@@ -128,6 +128,10 @@ defmodule Alternera.Testing.AssertionSchemas do
     end
   end
 
+  # A schema that only a request's test names is in use too.
+  defp with_requests(PipelineTest), do: Ash.Query.for_read(PipelineTest, :any)
+  defp with_requests(resource), do: resource
+
   defp naming_registry(query, :assertions),
     do: Ash.Query.filter(query, fragment("?::text LIKE ?", assertions, "%registry:%"))
 
@@ -142,6 +146,7 @@ defmodule Alternera.Testing.AssertionSchemas do
   # match only narrows; `references/1` decides.
   defp read(resource, field, fields, tenant_id) do
     resource
+    |> with_requests()
     |> Ash.Query.filter(tenant_id == ^tenant_id)
     |> naming_registry(field)
     |> Ash.Query.select([field | fields])

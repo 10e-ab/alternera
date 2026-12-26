@@ -54,6 +54,8 @@ defmodule Alternera.Proxy.ReplayExecutor do
   require Logger
 
   alias Alternera.HeaderUtils
+  alias Alternera.Plugin.Body
+  alias Alternera.Proxy.ForwardCall
   alias Alternera.Proxy.HttpProxyServer
   alias Alternera.Proxy.InternalAuth
   alias Alternera.Proxy.ResponseBodyLimit
@@ -101,13 +103,26 @@ defmodule Alternera.Proxy.ReplayExecutor do
   - `:environment` - `:proxy` mode only; `{:chosen, id | nil}`, the
     environment the replay runs in (none for nil), whatever sign-in would
     resolve. Through the reverse door the site's environment decides.
+  - `:request_draft` (a request's id), `:open_draft` (a `Pipeline` with its
+    unsaved edits, `Editing.UnsavedPipeline`) or `:in_app` - `:proxy` mode
+    only; the request is served in this process's app (`Proxy.ForwardCall`),
+    with the drafts in place of their pipelines, and needs no listener. Any
+    door then takes `:environment`.
   - `:record_exchange` - `:proxy` mode only; persist the replay as a new
     exchange (default `true`)
 
   Returns `{:ok, %{status: integer, headers: [{name, value}], body: binary,
   time_us: integer}}` or `{:error, message}`.
   """
-  def replay(attrs, opts \\ []) do
+  def replay(attrs, opts \\ [])
+
+  def replay(%{request_draft: request_id} = attrs, opts) when is_binary(request_id),
+    do: in_process(attrs, request_id, opts)
+
+  def replay(%{open_draft: %{id: _}} = attrs, opts), do: in_process(attrs, nil, opts)
+  def replay(%{in_app: true} = attrs, opts), do: in_process(attrs, nil, opts)
+
+  def replay(attrs, opts) do
     timeout = Keyword.get(opts, :timeout, @default_timeout)
     # The response body is read up to this size (`ResponseBodyLimit`).
     max_body_bytes = Keyword.get(opts, :max_body_bytes, ResponseBodyLimit.max_bytes())
@@ -157,6 +172,93 @@ defmodule Alternera.Proxy.ReplayExecutor do
       end
     end
   end
+
+  # Served in process (`ForwardCall`): which draft runs is an argument here,
+  # never a header or token a client could send, and no listener is needed.
+  defp in_process(attrs, request_id, opts) do
+    uri = URI.parse(attrs.url || "")
+    start_time = System.monotonic_time(:microsecond)
+
+    with :ok <- draft_mode(attrs),
+         {:ok, _scheme} <- scheme_atom(uri.scheme),
+         {:ok, host} <- require_host(uri.host),
+         {:ok, door} <- draft_door(attrs, host) do
+      %{
+        method: normalize_method(attrs.method),
+        url: attrs.url,
+        tenant_id: attrs.tenant_id,
+        headers: attrs.headers |> List.wrap() |> sanitize_headers(true),
+        body: normalize_body(attrs.body) || "",
+        timeout_ms: Keyword.get(opts, :timeout, @default_timeout),
+        trace_id: Map.get(attrs, :trace_id),
+        record_exchange: Map.get(attrs, :record_exchange, true),
+        environment: Map.get(attrs, :environment),
+        depth: 0,
+        in_app: true,
+        door: door,
+        request_draft: request_id,
+        open_draft: Map.get(attrs, :open_draft)
+      }
+      |> ForwardCall.request(
+        cap: Keyword.get(opts, :max_body_bytes, ResponseBodyLimit.max_bytes())
+      )
+      |> draft_result(start_time)
+    end
+  end
+
+  defp draft_mode(attrs) do
+    if Map.get(attrs, :mode, :proxy) == :proxy,
+      do: :ok,
+      else: {:error, "Direct to upstream runs no pipeline, so no draft either"}
+  end
+
+  defp draft_door(attrs, host) do
+    tenant_id = attrs.tenant_id
+
+    case {to_string(Map.get(attrs, :direction)), SiteCache.match(host)} do
+      {"reverse", {:ok, %{tenant_id: ^tenant_id} = site}} ->
+        {:ok, {:site, site}}
+
+      {"reverse", :no_match} ->
+        if reverse_listener?(),
+          do: {:error, "#{host} is not a reverse site of this tenant"},
+          else: {:ok, :no_site}
+
+      {"reverse", {:ok, _another_tenants}} ->
+        Logger.warning("[ReplayExecutor] refused a draft's request to #{host}: not the tenant's")
+        {:error, "#{host} is not a reverse site of this tenant"}
+
+      _forward ->
+        {:ok, :forward}
+    end
+  end
+
+  @doc "Whether this node listens at the door requests of `direction` come in by."
+  @spec listening?(:forward | :reverse | nil) :: boolean()
+  def listening?(:reverse), do: reverse_listener?()
+  def listening?(_forward), do: Process.whereis(HttpProxyServer) != nil
+
+  defp reverse_listener?,
+    do: :alternera |> Application.get_env(:reverse_proxy, []) |> Keyword.get(:enabled, false)
+
+  defp draft_result({:ok, response}, start_time) do
+    body = Body.wrap(response.body)
+    bytes = Body.read(body)
+    Body.release(body)
+
+    {:ok,
+     %{
+       status: response.status,
+       headers: response.headers,
+       body: bytes,
+       time_us: System.monotonic_time(:microsecond) - start_time
+     }}
+  end
+
+  defp draft_result({:error, type, message}, _start_time), do: {:error, "#{message} (#{type})"}
+
+  defp draft_result({:error, type, message, _details}, _start_time),
+    do: {:error, "#{message} (#{type})"}
 
   # The way in: what the caller asked for, and for `:proxy` the door the
   # exchange came through.

@@ -26,6 +26,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestActions do
 
   require Logger
 
+  alias Alternera.Intakes.Drafts
   alias Alternera.Licensing
   alias Alternera.Testing.PipelineTest
   alias Alternera.Testing.PipelineTestFromExchange
@@ -34,6 +35,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestActions do
   alias Alternera.Workers.TestStalenessChecker
   alias AlterneraWeb.NotificationHelpers
   alias AlterneraWeb.PipelinesLive.FlowInputs
+  alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.FlowState
   alias AlterneraWeb.PipelinesLive.FlowTests
   alias AlterneraWeb.PipelinesLive.TestSchedule
@@ -75,7 +77,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestActions do
   @spec accept(FlowState.t(), String.t(), term()) :: FlowState.t()
   def accept(state, id, user) do
     with :granted <- access(state, user, "accept", "change tests"),
-         %PipelineTest{} = test <- find(state, id),
+         %PipelineTest{} = test <- own(state, id),
          %{} = result <- state.tests.results[test.id] do
       case PipelineTests.accept_result(test, result, actor: user, tenant: state.tenant_id) do
         {:ok, _updated} ->
@@ -192,12 +194,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestActions do
 
   # The test, its run here and the failed row `failure_id` of it, or nil.
   defp failure(%{tests: %{} = tests} = state, test_id, failure_id) do
-    with %PipelineTest{} = test <- find(state, test_id),
+    with %PipelineTest{} = test <- own(state, test_id),
          %{detail: %{} = detail} = result <- tests.results[test.id],
          %{} = failure <-
            Enum.find(List.wrap(detail[:failed]), &(to_string(&1[:id]) == failure_id)) do
       {test, result, failure}
     else
+      {:refused, _message} = refused -> refused
       _none -> nil
     end
   end
@@ -224,7 +227,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestActions do
   @spec delete(FlowState.t(), String.t(), term()) :: FlowState.t()
   def delete(state, id, user) do
     with :granted <- access(state, user, "delete", "change tests"),
-         %PipelineTest{} = test <- find(state, id) do
+         %PipelineTest{} = test <- own(state, id) do
       case destroy(test, user, state.tenant_id) do
         :ok ->
           state |> FlowTests.reload(user) |> notice(:info, "Deleted test #{test.name}.")
@@ -292,7 +295,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestActions do
       pipeline_id = to_string(state.pipeline.id)
 
       case PipelineTests.save_from_exchange(id, pipeline_id, user, state.tenant_id,
-             call: call_values(state, user)
+             call: call_values(state, user),
+             request_draft: FlowRequestDraft.row(state)
            ) do
         {:ok, test} ->
           state
@@ -329,7 +333,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestActions do
          call = if(preview_exchange(state) == exchange_id, do: call_values(state, user)),
          {:ok, test} <-
            PipelineTests.save_from_exchange(exchange_id, pipeline_id, user, state.tenant_id,
-             call: call
+             call: call,
+             request_draft: FlowRequestDraft.row(state)
            ) do
       state
       |> FlowState.show_details_tab("tests", user)
@@ -474,16 +479,23 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestActions do
   def take(%{tests: %{jobs: [_ | _] = jobs} = tests} = state, user) do
     tenant_id = state.tenant_id
     pipeline_id = to_string(state.pipeline.id)
+    draft = FlowRequestDraft.row(state)
+    scope = if draft, do: {:request_draft, draft}, else: {:pipeline, pipeline_id}
 
     started =
       Enum.map(Enum.reverse(jobs), fn
         :run_saved ->
           {:flow_tests_saved,
            fn ->
-             PipelineTests.run_scope({:pipeline, pipeline_id}, tenant_id,
-               trigger: :manual,
-               actor: user
-             )
+             PipelineTests.run_scope(scope, tenant_id, trigger: :manual, actor: user)
+           end}
+
+        # A draft's failures are for whoever works on the request: nobody is
+        # notified, and nothing of it is live.
+        :run_after_save when draft != nil ->
+          {:flow_tests_saved,
+           fn ->
+             PipelineTests.run_scope(scope, tenant_id, trigger: :manual, actor: user)
            end}
 
         :run_after_save ->
@@ -613,10 +625,27 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestActions do
     end
   end
 
+  # The test, when `state` may change it: on a request's draft only one it holds.
+  defp own(state, id) do
+    with %PipelineTest{} = test <- find(state, id) do
+      if FlowTests.own?(state, test),
+        do: test,
+        else: {:refused, "This is the pipeline's test: change it on the pipeline, not here."}
+    end
+  end
+
   defp access(state, user, event, action) do
+    draft = FlowRequestDraft.row(state)
+
     case TestWriteAccess.check(user, state.tenant_id) do
       :granted ->
-        :granted
+        # Read now: the request may have been closed since the flow was.
+        if draft == nil or Drafts.open?(draft) do
+          :granted
+        else
+          Logger.warning("Pipeline flow tests #{event}: refused, the draft's request is closed")
+          {:refused, "The request is closed, so its tests cannot be changed."}
+        end
 
       access ->
         TestWriteAccess.log_refusal("Pipeline flow tests #{event}", user, state.tenant_id, access)

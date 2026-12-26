@@ -11,6 +11,11 @@ defmodule Alternera.Testing.PipelineTestResult do
     * `duration_us`, `timings` — how long the run took, and where the time
       went (`Pipelines.TestRun.timings/0`, microseconds by phase).
 
+    * `request_draft_id` — set when the test ran against a request's draft
+      of the pipeline (`Pipelines.RequestDraft`), in place of the version: such
+      a result says nothing of the pipeline, so its badge, history and
+      counts leave it out. No foreign key, as the table has none.
+
   Partitioned and retained as `Testing.PipelineTestRun` is. A pipeline's
   badge reads its latest result per test through the
   `(tenant_id, pipeline_test_id, id)` and `(tenant_id, pipeline_id, id)`
@@ -43,6 +48,7 @@ defmodule Alternera.Testing.PipelineTestResult do
         :pipeline_test_id,
         :pipeline_id,
         :pipeline_version_id,
+        :request_draft_id,
         :outcome,
         :detail,
         :assertion_results,
@@ -79,6 +85,7 @@ defmodule Alternera.Testing.PipelineTestResult do
     attribute :pipeline_test_id, :uuid, allow_nil?: false, public?: true
     attribute :pipeline_id, :uuid, allow_nil?: false, public?: true
     attribute :pipeline_version_id, :uuid, public?: true
+    attribute :request_draft_id, :uuid, public?: true
 
     attribute :outcome, :atom do
       allow_nil? false

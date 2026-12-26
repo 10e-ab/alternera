@@ -56,6 +56,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   alias AlterneraWeb.PipelinesLive.FlowParallel
   alias AlterneraWeb.PipelinesLive.FlowPipelinePanel
   alias AlterneraWeb.PipelinesLive.FlowRequest
+  alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.FlowRequestForm
   alias AlterneraWeb.PipelinesLive.FlowRuns
   alias AlterneraWeb.PipelinesLive.FlowState
@@ -66,6 +67,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   alias AlterneraWeb.PipelinesLive.FlowTestSidebar
   alias AlterneraWeb.PipelinesLive.FlowTestsPanel
   alias AlterneraWeb.PipelinesLive.FlowTimings
+  alias AlterneraWeb.PipelinesLive.FlowVersions
   alias AlterneraWeb.PipelinesLive.LastMatch
   alias AlterneraWeb.PipelinesLive.OnErrorRaises
   alias AlterneraWeb.PipelinesLive.PreviewPanel
@@ -80,7 +82,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   (the editor's preview exchange, an exchange's executions) when given,
   at `revision:`, in edit mode with `edit: true`, on Executions with
   `tab: :executions`, and with the step `step:` brought into view, when
-  given (`flow_path/3`). The third argument may be the linking flow's tab
+  given (`flow_path/3`). `request_draft:` (a request's id) is the tab of
+  that request's draft of the pipeline, `tab: :tests` on its Tests. The third argument may be the linking flow's tab
   instead: Executions links to Executions, any other tab to Configuration.
   """
   @spec workbench_key(String.t(), String.t() | nil, keyword() | atom()) :: String.t()
@@ -88,7 +91,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
     opts = flow_options(opts)
 
     "pipeline-flow:#{pipeline_id}" <>
-      flow_query(exchange_id, Keyword.take(opts, [:revision, :edit, :tab, :step]))
+      flow_query(exchange_id, Keyword.take(opts, [:revision, :request_draft, :edit, :tab, :step]))
   end
 
   @doc """
@@ -122,7 +125,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   from another flow's Executions, `step:` brings that step into view
   (`FlowParallel.show_step/3`), and `test:` opens Tests with that test
   picked (`FlowTests.open_test/3`, a test just saved from an execution
-  elsewhere). The third argument may be the linking
+  elsewhere), `request_draft:` (a request's id) that request's draft of the
+  pipeline (`FlowRequestDraft`). The third argument may be the linking
   flow's tab, as `workbench_key/3` takes it.
   """
   @spec flow_path(String.t(), String.t() | nil, keyword() | atom()) :: String.t()
@@ -144,6 +148,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
         [
           {"exchange", exchange_id},
           {"revision", revision_string(Keyword.get(opts, :revision))},
+          {"request_draft", Keyword.get(opts, :request_draft)},
           {"tenant_id", Keyword.get(opts, :tenant_id)},
           {"edit", if(Keyword.get(opts, :edit), do: "true")},
           {"pipeline_tab", if(Keyword.get(opts, :tab), do: to_string(Keyword.get(opts, :tab)))},
@@ -250,6 +255,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
       assign(assigns,
         frames: wrapper_frames(assigns.state),
         pair_lines: canvas_pair_lines(assigns.state),
+        # A request's draft has Configuration and Tests alone.
+        request_draft?: FlowRequestDraft.draft?(assigns.state),
         tabbed?: tabbed?(assigns.state),
         test_editing?: FlowTestEditing.open?(assigns.state),
         test_layout: FlowTestEditing.layout(assigns.state),
@@ -377,6 +384,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
               noun="pipeline"
             />
           </div>
+          <%!-- The page has it beside the pipeline's name; a Workbench tab
+             has no heading of its own. --%>
+          <FlowVersions.switcher :if={@host_tag} id={@id} state={@state} workbench? />
           <div id={"#{@id}-mode"} class="alternera-segmented" role="radiogroup" aria-label="Show">
             <button
               type="button"
@@ -420,6 +430,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
                `AlertsHere`); not for a new pipeline, nor at an earlier
                revision: rules are not part of a revision. --%>
             <button
+              :if={not @request_draft?}
               type="button"
               role="radio"
               id={"#{@id}-mode-alerts"}
@@ -460,6 +471,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
                 cond do
                   FlowState.new?(@state) -> "A new pipeline has no executions until it is created"
                   FlowHistory.opened_earlier?(@state) -> "Not at an earlier revision"
+                  @request_draft? -> "The live pipeline's last executions, to run this draft on"
                   true -> "The pipeline's last executions, to preview or connect it to"
                 end
               }
@@ -471,7 +483,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
                pipeline. History draws earlier revisions itself, and stays
                on while it does. --%>
             <button
-              :if={FlowState.history?()}
+              :if={FlowState.history?() and not @request_draft?}
               type="button"
               role="radio"
               id={"#{@id}-mode-history"}
@@ -1690,6 +1702,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   defp api_section?(state, ctx, parallel?),
     do:
       not parallel? and not ctx.private? and not FlowState.new?(state) and
+        not FlowRequestDraft.draft?(state) and
         not FlowState.historical?(state)
 
   # Whether Wrapped by has a wrapper to offer: one not drawn yet.
@@ -1846,8 +1859,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   # Tests edits a test and nothing else: one Edit, on the picked test
   # (`FlowTestEditing`), in every layout, and none with no test picked or for
   # a member who may not change it.
-  defp test_actions?(%{details_tab: :tests, tests: %{} = tests} = state),
-    do: tests.can_write? and not tests.masked? and FlowTests.picked(state) != nil
+  defp test_actions?(%{details_tab: :tests, tests: %{} = tests} = state) do
+    case FlowTests.picked(state) do
+      {test, _result} -> tests.can_write? and not tests.masked? and FlowTests.own?(state, test)
+      nil -> false
+    end
+  end
 
   defp test_actions?(_state), do: false
 
@@ -1910,7 +1927,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
       phx-click="flow_edit"
       phx-target={@target}
       class="alternera-btn alternera-btn-primary w-full sm:w-auto"
-      title="Change the pipeline here: the changes go into its draft"
+      title={
+        if FlowRequestDraft.draft?(@state),
+          do: "Change the request's draft here: the pipeline stays as it is",
+          else: "Change the pipeline here: the changes go into its draft"
+      }
     >
       <.icon name="hero-pencil" class="w-4 h-4 mr-1" /> Edit
     </button>
@@ -2050,13 +2071,16 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
         class="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
       />
       <span class="flex-1">
-        This exchange went through revision {@ran}; the preview runs revision {@drawn}. Steps that differ from revision {@ran} have no recorded calls, so the preview may answer otherwise than the exchange did.
+        This exchange went through revision {@ran}; the preview runs {drawn_text(@drawn)}. Steps that differ from revision {@ran} have no recorded calls, so the preview may answer otherwise than the exchange did.
       </span>
     </div>
     """
   end
 
   defp revision_gap_note(assigns), do: ~H""
+
+  defp drawn_text({:draft, base}), do: "this draft, taken from revision #{base}"
+  defp drawn_text(revision), do: "revision #{revision}"
 
   attr :id, :string, required: true
   attr :gap, :map, default: nil
@@ -2073,10 +2097,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
         class="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
       />
       <span class="flex-1">
-        <%= if @gap.reason == :no_revision do %>
-          This execution was recorded before revisions were kept:
-        <% else %>
-          Revision {@gap.revision}, the one that ran, is not kept:
+        <%= case @gap.reason do %>
+          <% :draft -> %>
+            A draft of the pipeline ran, not a saved revision:
+          <% :no_revision -> %>
+            This execution was recorded before revisions were kept:
+          <% :not_kept -> %>
+            Revision {@gap.revision}, the one that ran, is not kept:
         <% end %>
         its outcomes are laid over the pipeline as it is now.
         <span :if={@gap.unplaced != []} id={"#{@id}-recorded-gap-unplaced"}>
@@ -2107,18 +2134,40 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
         changes: (draft && draft.changes) || 0,
         problems: FlowEditing.problems(draft),
         diverged: draft && draft[:diverged],
-        saved: Map.get(assigns.state, :saved)
+        saved: Map.get(assigns.state, :saved),
+        request_draft: FlowRequestDraft.of(assigns.state)
       )
 
     ~H"""
     <%!-- `-edit-bar` while editing, as it was; `-saved-bar` when the row
          only names the saved revision. --%>
     <div
-      :if={@state.editing? or @saved}
+      :if={(@state.editing? or @saved) || @request_draft}
       id={if(@state.editing?, do: "#{@id}-edit-bar", else: "#{@id}-saved-bar")}
       class="flex flex-wrap items-center gap-2 border-b border-gray-200 bg-white px-3 py-1.5 text-xs dark:border-gray-700 dark:bg-gray-800"
     >
       <span :if={@state.editing?} class="alternera-pill alternera-pill-amber">Editing</span>
+      <%!-- A request's draft: whose it is, what it was taken from and its own
+           last save. --%>
+      <span
+        :if={@request_draft}
+        id={"#{@id}-request-draft"}
+        class="text-gray-600 dark:text-gray-300"
+      >
+        <.link
+          navigate={
+            ~p"/requests/#{@request_draft.request.id}?#{[tab: "draft", tenant_id: @state.tenant_id]}"
+          }
+          class="font-medium text-blue-600 hover:underline dark:text-blue-400"
+        >Draft of {@request_draft.request.title}</.link>
+        · from version {@request_draft.draft.base_revision} · {FlowVersions.behind_words(
+          @request_draft.behind
+        )}<span :if={@request_draft.draft.saved_at}> · saved {LastMatch.absolute_time(
+          @request_draft.draft.saved_at,
+          @current_user
+        )}</span><span :if={@request_draft.draft.saved_by_name}> by {@request_draft.draft.saved_by_name}</span>
+        · no traffic runs it<span :if={not FlowRequestDraft.open?(@state)}> · read only: the request is closed</span>
+      </span>
       <span
         :if={@saved}
         id={"#{@id}-saved-revision"}
@@ -2145,7 +2194,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
         :if={@dirty?}
         id={"#{@id}-edit-unsaved"}
         phx-hook="UnsavedGuard"
-        data-message="This pipeline has unsaved changes in its draft. Leave anyway?"
+        data-message={
+          if @request_draft,
+            do: "This draft has unsaved changes. Leave anyway?",
+            else: "This pipeline has unsaved changes in its draft. Leave anyway?"
+        }
         data-survives-reload
         class="hidden"
       >
@@ -2223,12 +2276,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
       class="flex flex-wrap items-center gap-2 border-b border-gray-200 border-l-4 border-l-amber-500 bg-white px-3 py-1.5 text-xs text-gray-800 dark:border-gray-700 dark:bg-gray-900/60 dark:text-gray-100"
     >
       <span class="flex-1">
-        {EditingFeedback.diverged_saver(@diverged, @current_user)} saved this pipeline{if EditingFeedback.own_save?(
-                                                                                            @diverged,
-                                                                                            @current_user
-                                                                                          ),
-                                                                                          do:
-                                                                                            " on another page"} after you started editing. Your changes are not saved yet.
+        {EditingFeedback.diverged_saver(@diverged, @current_user)} saved this {if @request_draft,
+          do: "draft",
+          else: "pipeline"}{if EditingFeedback.own_save?(
+                                 @diverged,
+                                 @current_user
+                               ),
+                               do: " on another page"} after you started editing. Your changes are not saved yet.
       </span>
       <DivergenceChoice.divergence_choice
         :if={FlowParallel.available?(@state)}
@@ -2248,7 +2302,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
     <div
       :if={
         @state.edit_notice &&
-          not (inline_notice?(@state.edit_notice) and (@state.editing? or @saved != nil))
+          not (inline_notice?(@state.edit_notice) and
+                 (@state.editing? or @saved != nil or @request_draft != nil))
       }
       id={"#{@id}-edit-notice"}
       role={if elem(@state.edit_notice, 0) == :error, do: "alert", else: "status"}
@@ -4593,7 +4648,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   defp review_failures?(%{draft: %{dirty?: true}}), do: false
 
   defp review_failures?(%{tests: %{can_write?: true}} = state),
-    do: FlowTests.failing(state) > 0
+    do: not FlowRequestDraft.draft?(state) and FlowTests.failing(state) > 0
 
   defp review_failures?(_state), do: false
 

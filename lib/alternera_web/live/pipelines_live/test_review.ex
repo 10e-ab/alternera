@@ -457,7 +457,12 @@ defmodule AlterneraWeb.PipelinesLive.TestReview do
   defp reload_and_rerun(socket, test_id) do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
 
-    case Ash.get(PipelineTest, test_id, load: :stubs, actor: user, tenant: tenant_id) do
+    case Ash.get(PipelineTest, test_id,
+           action: :any,
+           load: :stubs,
+           actor: user,
+           tenant: tenant_id
+         ) do
       {:ok, test} ->
         socket = update(socket, :queue, &replace_test(&1, test))
 

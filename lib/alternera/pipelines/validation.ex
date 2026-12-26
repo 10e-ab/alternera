@@ -77,21 +77,7 @@ defmodule Alternera.Pipelines.Validation do
   @spec validate(map(), keyword()) :: result()
   def validate(attrs, opts) when is_map(attrs) do
     tenant_id = Keyword.fetch!(opts, :tenant_id)
-    actor = Keyword.get(opts, :actor)
-
-    changeset =
-      attrs
-      |> changeset(
-        Keyword.get(opts, :pipeline),
-        tenant_id,
-        actor,
-        opts
-        |> Keyword.get(:context, %{})
-        |> Map.put(
-          ValidateSections.no_plugin_checks_key(),
-          not Keyword.get(opts, :plugin_checks, true)
-        )
-      )
+    changeset = checked(attrs, opts)
 
     errors =
       changeset.errors
@@ -118,6 +104,42 @@ defmodule Alternera.Pipelines.Validation do
       on_error: lists["on_error"],
       streaming: if(errors == [], do: streaming(lists, tenant_id))
     }
+  end
+
+  @doc """
+  `validate/2` (the same options) for a save that is not the pipeline's own
+  but must pass as one (`Changes.ValidateRequestDraft`): `{:ok, warnings}`,
+  or `{:error, errors}` with the action's errors as they are, for that
+  save's changeset to carry.
+  """
+  @spec check(map(), keyword()) :: {:ok, [String.t()]} | {:error, [Exception.t()]}
+  def check(attrs, opts) when is_map(attrs) do
+    case checked(attrs, opts) do
+      %{errors: []} = changeset ->
+        {:ok, Map.get(changeset.context, ValidateSections.warnings_key(), [])}
+
+      %{errors: errors} ->
+        {:error, errors}
+    end
+  end
+
+  # The save's changeset, checked but not run.
+  defp checked(attrs, opts) do
+    context =
+      opts
+      |> Keyword.get(:context, %{})
+      |> Map.put(
+        ValidateSections.no_plugin_checks_key(),
+        not Keyword.get(opts, :plugin_checks, true)
+      )
+
+    changeset(
+      attrs,
+      Keyword.get(opts, :pipeline),
+      Keyword.fetch!(opts, :tenant_id),
+      Keyword.get(opts, :actor),
+      context
+    )
   end
 
   defp changeset(attrs, nil, tenant_id, actor, context) do

@@ -378,7 +378,8 @@ defmodule Alternera.Editing.RenamePlan do
   `actor`: `{:ok, edited, changes, items}`, the edited pipeline as the save
   stores it (`subject/2`), the names the draft renames and the affected
   pipelines; `:none` when the save renames nothing another pipeline uses
-  (or the draft is of a pipeline not saved yet, which nothing names), or
+  (or the draft is of a pipeline not saved yet, which nothing names, or a
+  request's draft), or
   `{:error, message}` (logged).
   """
   @spec for_session(pid(), String.t(), term()) ::
@@ -400,6 +401,8 @@ defmodule Alternera.Editing.RenamePlan do
   defp draft_of(session) do
     case Session.snapshot(session) do
       %{document_id: "new:" <> _} -> :none
+      # Nothing calls a request's draft: the others follow when it is built.
+      %{kind: :request_draft} -> :none
       %{document_id: id, document: %{} = document} -> {:ok, id, document}
       _other -> :none
     end

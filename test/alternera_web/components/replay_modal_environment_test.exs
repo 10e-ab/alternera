@@ -109,7 +109,7 @@ defmodule AlterneraWeb.Components.ReplayModalEnvironmentTest do
   defp choose(view, environment_id) do
     view
     |> form("#replay-modal-form")
-    |> render_change(%{"_target" => ["environment"], "environment" => environment_id})
+    |> render_change(%{"_target" => ["run"], "run" => environment_id})
   end
 
   test "offers Saved alone without the licence", ctx do
@@ -118,8 +118,14 @@ defmodule AlterneraWeb.Components.ReplayModalEnvironmentTest do
     {:ok, saved} = Environment.saved(ctx.tenant.id)
     view = open(ctx, @pipeline)
 
-    assert has_element?(view, "#replay-environment option[value='#{saved.id}']", "Saved")
-    refute has_element?(view, "#replay-environment option[value='#{dev.id}']")
+    assert has_element?(
+             view,
+             "#replay-run option[value='environment:#{saved.id}']",
+             "Last saved version"
+           )
+
+    refute has_element?(view, "#replay-run optgroup")
+    refute has_element?(view, "#replay-run option[value='environment:#{dev.id}']")
   end
 
   test "starts on the exchange's environment, and the callout follows the choice", ctx do
@@ -130,14 +136,14 @@ defmodule AlterneraWeb.Components.ReplayModalEnvironmentTest do
 
     view = open(ctx, @pipeline, qa.id)
 
-    assert has_element?(view, ~s|#replay-environment option[value="#{qa.id}"][selected]|)
+    assert has_element?(view, ~s|#replay-run option[value="environment:#{qa.id}"][selected]|)
     assert has_element?(view, "#replay-pipeline-callout", "Runs what QA serves")
 
-    choose(view, dev.id)
+    choose(view, "environment:#{dev.id}")
     assert has_element?(view, "#replay-pipeline-callout", "Runs saved revision 15")
 
-    choose(view, "")
-    assert has_element?(view, ~s|#replay-environment option[value=""][selected]|)
+    choose(view, "live")
+    assert has_element?(view, ~s|#replay-run option[value="live"][selected]|)
     assert has_element?(view, "#replay-pipeline-callout", "Runs what is live")
   end
 
@@ -169,9 +175,9 @@ defmodule AlterneraWeb.Components.ReplayModalEnvironmentTest do
     for forged <- [foreign.id, "not-a-uuid"] do
       view
       |> element("#replay-modal-form")
-      |> render_change(%{"_target" => ["environment"], "environment" => forged})
+      |> render_change(%{"_target" => ["run"], "run" => "environment:#{forged}"})
 
-      assert has_element?(view, ~s|#replay-environment option[value="#{qa.id}"][selected]|)
+      assert has_element?(view, ~s|#replay-run option[value="environment:#{qa.id}"][selected]|)
       assert has_element?(view, "#replay-pipeline-callout", "Runs what QA serves")
     end
   end
@@ -192,16 +198,16 @@ defmodule AlterneraWeb.Components.ReplayModalEnvironmentTest do
     # Recorded there, the replay does not start in it.
     view = open(ctx, @pipeline, prod.id)
 
-    assert has_element?(view, ~s|#replay-environment option[value="#{qa.id}"]|)
-    refute has_element?(view, ~s|#replay-environment option[value="#{prod.id}"]|)
-    assert has_element?(view, ~s|#replay-environment option[value=""][selected]|)
+    assert has_element?(view, ~s|#replay-run option[value="environment:#{qa.id}"]|)
+    refute has_element?(view, ~s|#replay-run option[value="environment:#{prod.id}"]|)
+    assert has_element?(view, ~s|#replay-run option[value="live"][selected]|)
 
     # Past the select's options, as a forged event would be.
     view
     |> element("#replay-modal-form")
-    |> render_change(%{"_target" => ["environment"], "environment" => prod.id})
+    |> render_change(%{"_target" => ["run"], "run" => "environment:#{prod.id}"})
 
-    assert has_element?(view, ~s|#replay-environment option[value=""][selected]|)
+    assert has_element?(view, ~s|#replay-run option[value="live"][selected]|)
   end
 
   test "through the reverse door the callout names the site's environment", ctx do
@@ -223,7 +229,12 @@ defmodule AlterneraWeb.Components.ReplayModalEnvironmentTest do
     RequestEnvironment.forget_site(site.id)
     view = open(ctx, @pipeline, nil, %{direction: :reverse, reverse_site_id: site.id})
 
-    refute has_element?(view, "#replay-environment")
+    assert has_element?(view, ~s|#replay-run option[value="live"][selected]|)
     assert has_element?(view, "#replay-pipeline-callout", "Runs what QA serves")
+
+    # Saved, which follows saves, is offered there too.
+    {:ok, saved} = Environment.saved(ctx.tenant.id)
+    choose(view, "environment:#{saved.id}")
+    assert has_element?(view, "#replay-pipeline-callout", "Runs the last saved version")
   end
 end

@@ -63,11 +63,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   alias AlterneraWeb.PipelinesLive.FlowInputs
   alias AlterneraWeb.PipelinesLive.FlowParallel
   alias AlterneraWeb.PipelinesLive.FlowRequest
+  alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.FlowRuns
   alias AlterneraWeb.PipelinesLive.FlowStepChanges
   alias AlterneraWeb.PipelinesLive.FlowTestEditing
   alias AlterneraWeb.PipelinesLive.FlowTests
   alias AlterneraWeb.PipelinesLive.FlowTriggers
+  alias AlterneraWeb.PipelinesLive.FlowVersions
   alias AlterneraWeb.PipelinesLive.LastMatch
   alias AlterneraWeb.PipelinesLive.LoopPipeline
   alias AlterneraWeb.PipelinesLive.PreviewSetup
@@ -197,6 +199,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
           show_calls?: boolean(),
           call_overrides: %{String.t() => boolean()},
           show_result?: boolean(),
+          versions: AlterneraWeb.PipelinesLive.FlowVersions.t() | nil,
           layout: :canvas | :parallel | :text,
           parallel: FlowParallel.t(),
           history: AlterneraWeb.PipelinesLive.FlowHistory.t() | nil,
@@ -332,13 +335,17 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   @doc """
   Reads pipeline `id` as `user` in `tenant_id` and builds its state.
   `{:error, :not_found}` when there is none the user may read there.
+  `request_draft:` (a request's id) reads that request's draft of it
+  (`FlowRequestDraft`), `{:error, :no_draft}` when it holds none.
   """
   @spec read(String.t(), term(), String.t() | nil, keyword()) :: {:ok, t()} | {:error, term()}
   def read(id, user, tenant_id, opts \\ []) do
     # With its saved step outputs, which `build/3` takes, in the same read.
     case Ash.get(Pipeline, id, actor: user, tenant: tenant_id, load: [:step_outputs]) do
       {:ok, pipeline} ->
-        {:ok, build(pipeline, user, opts)}
+        with {:ok, pipeline} <-
+               FlowRequestDraft.lay_over(pipeline, Keyword.get(opts, :request_draft), user),
+             do: build_beside(pipeline, user, opts)
 
       {:error, error} ->
         if not_found?(error) do
@@ -348,6 +355,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
           {:error, error}
         end
     end
+  end
+
+  defp build_beside(pipeline, user, opts) do
+    with {:ok, pipeline} <-
+           FlowRequestDraft.mark(pipeline, Keyword.get(opts, :beside_draft), user),
+         do: {:ok, build(pipeline, user, opts)}
   end
 
   @doc """
@@ -372,7 +385,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
       {:ok, %{revision: ^revision} = pipeline} ->
         marker = %{number: revision, current: revision, saved_at: nil, missing?: false}
         revisions = exchange_revisions(Keyword.get(opts, :exchange), user, pipeline.tenant_id)
-        {:ok, build(pipeline, user, Keyword.merge(opts, revision: marker, revisions: revisions))}
+        build_beside(pipeline, user, Keyword.merge(opts, revision: marker, revisions: revisions))
 
       {:ok, pipeline} ->
         at_revision(id, revision, pipeline, user, pipeline.tenant_id, opts)
@@ -449,14 +462,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
 
         revisions = exchange_revisions(Keyword.get(opts, :exchange), user, tenant_id)
 
-        state =
-          build(pipeline, user, Keyword.merge(opts, revision: marker, revisions: revisions))
+        opts = Keyword.merge(opts, revision: marker, revisions: revisions)
 
-        {:ok, %{state | deleted?: is_nil(live)}}
+        with {:ok, state} <- build_beside(pipeline, user, opts),
+             do: {:ok, %{state | deleted?: is_nil(live)}}
 
       {:error, :not_found} when not is_nil(live) ->
         marker = %{number: revision, current: live.revision, saved_at: nil, missing?: true}
-        {:ok, build(live, user, Keyword.put(opts, :revision, marker))}
+        build_beside(live, user, Keyword.put(opts, :revision, marker))
 
       {:error, :not_found} ->
         {:error, :not_found}
@@ -596,7 +609,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
     memberships = Keyword.get(opts, :memberships)
 
     can_write? =
-      not historical? and
+      not historical? and FlowRequestDraft.open?(pipeline) and
         PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant_id, memberships))
 
     state = %{
@@ -617,9 +630,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
       # (`FlowPipelinePanel`), read here once rather than on each render.
       access_roster: access_roster_of(drawn_from, wrappers, can_write?, tenant_id, user),
       # The offers of a replay (`FlowExecutions.replay/3`, which reads it again).
-      can_replay?:
-        not historical? and
-          TestWriteAccess.granted?(TestWriteAccess.check(user, tenant_id, memberships)),
+      can_replay?: not historical? and can_replay?(pipeline, user, tenant_id, memberships),
       show_wrappers?: false,
       hidden_wrappers: MapSet.new(),
       # The Preview's "Ignore cached entries" (`toggle_ignore_cache/1`).
@@ -637,6 +648,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
       # Configuration with a step picked: its details or the pipeline's
       # (`show_pipeline_panel/3`).
       pipeline_panel: :selection,
+      # What the switcher offers (`FlowVersions`).
+      versions: FlowVersions.load(to_string(pipeline.id), user, tenant_id),
       tests: nil,
       executions: nil,
       executions_window: FlowExecutions.default_window(),
@@ -696,8 +709,17 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
     |> read_tests(user, new_or_historical?, memberships)
   end
 
+  # A request's draft runs what is sent through it while its request is open.
+  defp can_replay?(pipeline, user, tenant_id, memberships) do
+    FlowRequestDraft.open?(pipeline) and
+      TestWriteAccess.granted?(TestWriteAccess.check(user, tenant_id, memberships))
+  end
+
   defp saved_of(_pipeline, true), do: nil
-  defp saved_of(pipeline, _new_or_historical?), do: last_save(pipeline)
+
+  # A request's draft has saves of its own, which the edit bar tells.
+  defp saved_of(pipeline, _new_or_historical?),
+    do: if(FlowRequestDraft.draft?(pipeline), do: nil, else: last_save(pipeline))
 
   # Read when the panel can show them: a member who may edit the block, or
   # a block (its own or a wrapper's) whose clients the panel names.
@@ -709,12 +731,18 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   end
 
   defp access_live_of(_pipeline, true), do: :saved
-  defp access_live_of(pipeline, _new_or_historical?), do: Releases.live_access(pipeline)
+
+  defp access_live_of(pipeline, _new_or_historical?),
+    do: if(FlowRequestDraft.draft?(pipeline), do: :saved, else: Releases.live_access(pipeline))
 
   # A read-only drawing of Executions' (`FlowExecutionMode`) keeps what it
   # carried from the flow as opened: the read gives it neither.
   defp keep_view_only(fresh, %{view_only?: true} = state),
-    do: %{fresh | can_write?: state.can_write?, saved: state.saved}
+    do: %{
+      fresh
+      | can_write?: state.can_write? and FlowRequestDraft.open?(fresh),
+        saved: state.saved
+    }
 
   defp keep_view_only(fresh, _state), do: fresh
 
@@ -769,12 +797,21 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   changed since have no recorded calls on that exchange, so the dry run
   can answer otherwise than the exchange did.
   """
-  @spec preview_revision_gap(t()) :: {pos_integer(), pos_integer()} | nil
-  def preview_revision_gap(%{preview: %{exchange: %{} = exchange}, pipeline: pipeline}) do
-    drawn = Map.get(pipeline, :revision)
+  @spec preview_revision_gap(t()) ::
+          {pos_integer(), pos_integer() | {:draft, pos_integer()}} | nil
+  def preview_revision_gap(%{preview: %{exchange: %{} = exchange}, pipeline: pipeline} = state) do
     ran = Revisions.of_exchange(exchange, to_string(pipeline.id))
 
-    if is_integer(drawn) and is_integer(ran) and ran != drawn, do: {ran, drawn}
+    {revision, drawn} =
+      if FlowRequestDraft.drawn?(state) do
+        base = FlowRequestDraft.row(state).base_revision
+        {base, {:draft, base}}
+      else
+        revision = Map.get(pipeline, :revision)
+        {revision, revision}
+      end
+
+    if is_integer(revision) and is_integer(ran) and ran != revision, do: {ran, drawn}
   end
 
   def preview_revision_gap(_state), do: nil
@@ -936,7 +973,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   end
 
   defp open_draft(pipeline, user) do
-    key = Sessions.key(pipeline.tenant_id, :pipeline, to_string(pipeline.id))
+    key = draft_key(pipeline)
 
     with pid when is_pid(pid) <- Sessions.lookup(key),
          participant_id when is_binary(participant_id) <-
@@ -1056,11 +1093,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   def refresh(%{pipeline: %{id: "new:" <> _uuid}} = state, user), do: follow_draft(state, user)
 
   def refresh(state, user) do
-    opts = [
-      exchange: state.opened_exchange_id,
-      preview: state.preview,
-      read_only: Map.get(state, :view_only?, false)
-    ]
+    opts =
+      [
+        exchange: state.opened_exchange_id,
+        preview: state.preview,
+        read_only: Map.get(state, :view_only?, false)
+      ] ++ FlowRequestDraft.read_opts(state)
 
     reread =
       case state.revision do
@@ -1114,6 +1152,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
 
       {:error, :not_found} ->
         %{state | deleted?: true}
+
+      # The request's draft was discarded: the host, told of it, leaves.
+      {:error, :no_draft} ->
+        state
 
       {:error, _logged} ->
         state
@@ -1295,6 +1337,16 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   """
   @spec make_loop_pipeline(t(), map(), map(), term()) :: {:ok, map()} | {:error, String.t()}
   def make_loop_pipeline(
+        %{pipeline: %{__metadata__: %{request_draft: %{}}}},
+        _node,
+        _settings,
+        _user
+      ) do
+    Logger.warning("Pipeline flow: Make it a pipeline refused in a request's draft")
+    {:error, FlowRequestDraft.refusal("Make it a pipeline")}
+  end
+
+  def make_loop_pipeline(
         %{draft: %{session: session} = draft} = state,
         %{step_id: step_id} = node,
         settings,
@@ -1384,6 +1436,18 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   end
 
   defp write_step(state, pipeline_id, path, settings, plugin_id, user) do
+    if FlowRequestDraft.draft?(state) do
+      Logger.warning(
+        "Pipeline flow: step #{path} of pipeline #{pipeline_id} not saved from a request's draft"
+      )
+
+      {:error, FlowRequestDraft.refusal("Saving this step here")}
+    else
+      write_live_step(state, pipeline_id, path, settings, plugin_id, user)
+    end
+  end
+
+  defp write_live_step(state, pipeline_id, path, settings, plugin_id, user) do
     {_scope, local} =
       split_scope(path)
 
@@ -1530,6 +1594,16 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
     do: show_details_tab(%{state | selected: nil}, tab, user)
 
   def show_details_tab(state, "preview", user), do: show_details_tab(state, "configuration", user)
+
+  # A request's draft has Configuration and Tests alone: the rest is the
+  # live pipeline's.
+  def show_details_tab(
+        %{pipeline: %{__metadata__: %{request_draft: %{}}}} = state,
+        tab,
+        user
+      )
+      when tab in ~w(alerts history),
+      do: show_details_tab(state, "configuration", user)
 
   # Tests (`FlowTests`): the pipeline's tests, read again; the
   # host starts their run (`FlowTests.take_run/1`). A step's details close,
@@ -2992,12 +3066,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
 
   @doc """
   The key of the pipeline's editing session (`Editing.Sessions.key/3`):
-  what an `{:editing_observed, key}` names. Takes the state or the
-  pipeline itself.
+  what an `{:editing_observed, key}` names; a request's draft has its own
+  (`FlowRequestDraft.key/1`). Takes the state or the pipeline itself.
   """
   @spec draft_key(t() | map()) :: Sessions.key()
   def draft_key(%{pipeline: pipeline}), do: draft_key(pipeline)
-  def draft_key(pipeline), do: Sessions.key(pipeline.tenant_id, :pipeline, to_string(pipeline.id))
+  def draft_key(pipeline), do: FlowRequestDraft.key(pipeline)
 
   @doc """
   Has `pid` (default the caller) told when the pipeline's draft changes
@@ -3111,6 +3185,51 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
       do: %{fresh | edit_notice: {:info, saved_notice(meta, user)}},
       else: fresh
   end
+
+  @doc """
+  The flow after a request's draft of the tenant changed or was discarded
+  (`Pipelines.RequestDraft.topic/1`): `{:ok, state}`, or `:gone` when it was
+  the one shown. The switcher follows a draft of the flow's pipeline; the
+  draft shown is read again.
+  """
+  @spec follow_request_draft(t(), tuple(), term()) :: {:ok, t()} | :gone
+  def follow_request_draft(state, {event, _tenant_id, id, %{pipeline_id: pipeline_id}}, user) do
+    shown? =
+      case FlowRequestDraft.row(state) do
+        nil -> false
+        draft -> to_string(draft.id) == to_string(id)
+      end
+
+    cond do
+      shown? and event == :request_draft_deleted -> :gone
+      shown? -> {:ok, state |> refresh(user) |> follow_openness(state, user)}
+      to_string(pipeline_id) != to_string(state.pipeline.id) -> {:ok, state}
+      true -> {:ok, state |> read_versions(user) |> FlowTests.refresh_requests(user)}
+    end
+  end
+
+  # The draft's request was closed, or opened again: its flow and its tests
+  # are read only, or can be changed again.
+  defp follow_openness(fresh, state, user) do
+    open? = FlowRequestDraft.open?(fresh)
+
+    cond do
+      open? == FlowRequestDraft.open?(state) ->
+        fresh
+
+      fresh.tests ->
+        FlowTests.reload(%{fresh | editing?: fresh.editing? and open?}, user)
+
+      true ->
+        %{fresh | editing?: fresh.editing? and open?}
+    end
+  end
+
+  defp read_versions(state, user),
+    do: %{
+      state
+      | versions: FlowVersions.load(to_string(state.pipeline.id), user, state.tenant_id)
+    }
 
   # The user's own save on another page (another tab, the Workbench) says
   # so rather than naming them.

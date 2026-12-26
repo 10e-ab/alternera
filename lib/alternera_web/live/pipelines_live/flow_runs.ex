@@ -32,6 +32,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowRuns do
   alias AlterneraWeb.PipelinesLive.Editor.NodeCard
   alias AlterneraWeb.PipelinesLive.Editor.PreviewRuntime
   alias AlterneraWeb.PipelinesLive.Editor.Save
+  alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.FlowState
   alias AlterneraWeb.PipelinesLive.PreviewPanel
 
@@ -77,11 +78,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowRuns do
     }
   end
 
-  @doc "Whether `state`'s steps can be run: a saved pipeline its viewer may change, on a stored exchange."
+  @doc "Whether `state`'s steps can be run: a saved pipeline its viewer may change, on a stored exchange. Not in a request's draft: a run keeps its output on the pipeline."
   @spec can_run?(FlowState.t()) :: boolean()
   def can_run?(%{preview: %{runs: %{exchange_id: id}}} = state) when is_binary(id),
     do:
-      state.can_write? and saved?(state.pipeline) and not FlowState.historical?(state) and
+      state.can_write? and saved?(state.pipeline) and not FlowRequestDraft.draft?(state) and
+        not FlowState.historical?(state) and
         not FlowState.view_only?(state)
 
   def can_run?(_state), do: false

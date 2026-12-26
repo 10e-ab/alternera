@@ -9901,6 +9901,9 @@ defmodule Alternera.Pipelines.Runner do
   end
 
   defp inline_mark(summary, %{inline?: true}), do: Map.put(summary, :inline, true)
+
+  # A draft a send ran (`Pipelines.Engine`): it has no revision to name.
+  defp inline_mark(summary, %{draft_run?: true}), do: Map.put(summary, :draft_run, true)
   defp inline_mark(summary, _callee), do: summary
 
   # A Call step's outcome holds the called pipeline's outcomes (`calls`)

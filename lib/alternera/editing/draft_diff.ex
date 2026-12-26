@@ -51,7 +51,8 @@ defmodule Alternera.Editing.DraftDiff do
     "take theirs",
     "discard",
     "followed the stored pipeline",
-    "followed the stored test"
+    "followed the stored test",
+    "followed the stored request's draft"
   ]
 
   @container_ops ~w(add_branch remove_branch move_branch set_branch add_otherwise remove_otherwise

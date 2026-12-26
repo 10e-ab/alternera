@@ -98,6 +98,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
   alias AlterneraWeb.PipelinesLive.Editor.TextMode
   alias AlterneraWeb.PipelinesLive.EditorSync
   alias AlterneraWeb.PipelinesLive.EditorTree
+  alias AlterneraWeb.PipelinesLive.FlowRequestDraft
 
   # The Activity panel keeps as many entries as the session's snapshot
   # carries.
@@ -129,7 +130,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
     # switch) names the one it started with (`new_document_id`).
     key =
       cond do
-        given.id -> Sessions.key(tenant_id, :pipeline, given.id)
+        given.id -> FlowRequestDraft.key(given)
         doc_id = socket.assigns[:new_document_id] -> Sessions.key(tenant_id, :pipeline, doc_id)
         true -> Sessions.new_key(tenant_id, :pipeline)
       end

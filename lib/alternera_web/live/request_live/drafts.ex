@@ -1,0 +1,254 @@
+defmodule AlterneraWeb.RequestLive.Drafts do
+  @moduledoc """
+  The Draft section of a request's page: the drafts the request holds of
+  the pipelines it links to or names on its flows (`Alternera.Intakes.Drafts`).
+
+    * One card per draft: its pipeline, the revision it was taken from and
+      when, how much it changes, who saved it last, and how many versions
+      it is behind the pipeline, with the way into its editor and, for
+      those who may write it, Discard.
+    * Under them, the pipelines without a draft, to take one of
+      (`free/2`), or why none can be taken: the request is built or
+      declined, or has no pipeline.
+
+  The section is a builder's; everyone who reads the request sees it once
+  there is a draft, without the buttons that write. How much a draft
+  changes reads the revision it was taken from, so `RequestLive.Show`
+  counts it only while the section is open. Show handles the events sent
+  here (`take_draft`, `discard_draft`) and decides again who may send them.
+  """
+
+  use AlterneraWeb, :html
+
+  import AlterneraWeb.RequestLive.Components, only: [day: 1]
+
+  alias Alternera.Intakes.Flow
+  alias AlterneraWeb.Components.AskAssistant
+  alias AlterneraWeb.PipelinesLive.FlowComponents
+  alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
+
+  attr :request, :map, required: true
+  attr :drafts, :list, required: true, doc: "`Intakes.Drafts.for_request/2`"
+  attr :changes, :map, required: true, doc: "`Intakes.Drafts.changes/1` by the draft's id"
+  attr :candidates, :list, required: true, doc: "`Intakes.Drafts.candidates/2`"
+  attr :can_build, :boolean, required: true, doc: "whether the reader may write drafts"
+  attr :tenant_query, :map, required: true
+
+  @doc "The Draft section."
+  def drafts_section(assigns) do
+    open = open?(assigns.request)
+
+    assigns =
+      assign(assigns,
+        open: open,
+        writes: open and assigns.can_build,
+        free: free(assigns.candidates, assigns.drafts)
+      )
+
+    ~H"""
+    <section id="request-drafts">
+      <h2 class="alternera-page-h2 flex items-center gap-1.5" id="request-drafts-heading">
+        Pipeline drafts <.help_link topic={:request_drafts} />
+      </h2>
+      <p class="alternera-page-note mb-3" id="request-drafts-lede">
+        You work on a copy. The live pipeline stays as it is.
+      </p>
+
+      <div
+        :for={entry <- @drafts}
+        id={"request-draft-#{entry.draft.id}"}
+        class="alternera-card px-5 py-4 mb-3.5 flex flex-wrap items-center justify-between gap-x-6 gap-y-3"
+      >
+        <div class="min-w-0 grow basis-80">
+          <div class="flex flex-wrap items-center gap-2">
+            <b class="break-words" id={"request-draft-#{entry.draft.id}-name"}>{entry.pipeline.name}</b>
+            <.alternera_badge
+              color={if entry.behind > 0, do: "amber", else: "sky"}
+              variant="pill"
+              id={"request-draft-#{entry.draft.id}-behind"}
+            >
+              {behind_words(entry.behind)}
+            </.alternera_badge>
+          </div>
+          <p class="alternera-page-note mt-1" id={"request-draft-#{entry.draft.id}-about"}>
+            {about(entry.draft, @changes[entry.draft.id])}
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <.link
+            id={"request-draft-#{entry.draft.id}-open"}
+            class="alternera-btn alternera-btn-primary alternera-btn-sm"
+            navigate={editor_path(@tenant_query, @request.id, entry.pipeline.id)}
+            data-workbench-open={
+              FlowComponents.workbench_key(entry.pipeline.id, nil, request_draft: @request.id)
+            }
+          >
+            Open the draft
+          </.link>
+          <.alternera_button
+            :if={@writes}
+            id={"request-draft-#{entry.draft.id}-discard"}
+            variant="danger-outline"
+            size="sm"
+            phx-click="discard_draft"
+            phx-value-id={entry.draft.id}
+            data-confirm={"Discard the draft of #{entry.pipeline.name}? Its changes and the tests written for it go with it."}
+          >
+            Discard
+          </.alternera_button>
+        </div>
+      </div>
+
+      <%= cond do %>
+        <% not @open -> %>
+          <p class="alternera-page-note" id="request-drafts-closed">
+            {closed_words(@request.status, @drafts)}
+          </p>
+        <% not @can_build -> %>
+          <p :if={@drafts == []} class="alternera-page-note" id="request-drafts-none">
+            No pipeline is being changed yet. A tenant admin or a developer starts one.
+          </p>
+        <% @candidates == [] and @drafts == [] -> %>
+          <div class="alternera-card px-5 py-4" id="request-drafts-no-pipeline">
+            <p class="text-sm">This request has no pipeline to change yet.</p>
+            <p class="alternera-page-note mt-1">
+              Name the pipeline on one of the flows under Landscape, or have the assistant link it to the request.
+            </p>
+            <button
+              type="button"
+              id="request-drafts-to-flows"
+              class="alternera-btn alternera-btn-secondary alternera-btn-sm mt-3"
+              phx-click="tab"
+              phx-value-tab="systems"
+            >
+              Open Landscape
+            </button>
+            <AskAssistant.button
+              id="request-drafts-ask-link"
+              label="Ask the assistant to link one"
+              variant="secondary"
+              size="sm"
+              class="mt-3"
+              text={link_prompt(@request)}
+            />
+          </div>
+        <% @free == [] -> %>
+        <% match?([_], @free) -> %>
+          <% [{id, name}] = @free %>
+          <.alternera_button
+            id="request-draft-take"
+            variant={take_variant(@drafts)}
+            size="sm"
+            phx-click="take_draft"
+            phx-value-pipeline={id}
+          >
+            Change {name}
+          </.alternera_button>
+        <% true -> %>
+          <.actions_menu
+            id="request-draft-take"
+            palette_scope="Draft"
+            class="relative inline-block"
+            menu_id="request-draft-take-menu"
+            width="left-0 right-auto w-80 max-w-[90vw]"
+            trigger_class={"alternera-btn alternera-btn-#{take_variant(@drafts)} alternera-btn-sm"}
+          >
+            <:trigger>
+              {if @drafts == [], do: "Change a pipeline", else: "Change another pipeline"}
+              <.icon name="hero-chevron-down" class="w-3.5 h-3.5 ml-1" />
+            </:trigger>
+            <:group>
+              <button
+                :for={{id, name} <- @free}
+                type="button"
+                id={"request-draft-take-#{id}"}
+                class="alternera-menu-item"
+                phx-click="take_draft"
+                phx-value-pipeline={id}
+              >
+                {name}
+              </button>
+            </:group>
+          </.actions_menu>
+      <% end %>
+    </section>
+    """
+  end
+
+  @doc "Whether the request takes and drops drafts: it is neither built nor declined."
+  @spec open?(map()) :: boolean()
+  def open?(%{status: status}), do: status in Flow.open()
+
+  @doc "The pipelines the request may still take a draft of, `{id, name}` by name."
+  @spec free([{String.t(), String.t()}], [map()]) :: [{String.t(), String.t()}]
+  def free(candidates, drafts) do
+    taken = MapSet.new(drafts, & &1.pipeline.id)
+    Enum.reject(candidates, fn {id, _name} -> id in taken end)
+  end
+
+  @doc "The pipelines the request holds a draft of, by id, to the request: what a link opens."
+  @spec held([map()]) :: %{String.t() => String.t()}
+  def held(drafts), do: Map.new(drafts, &{&1.pipeline.id, &1.request.id})
+
+  @doc "How far a draft is behind its pipeline, in words."
+  @spec behind_words(non_neg_integer()) :: String.t()
+  def behind_words(0), do: "Up to date"
+  def behind_words(1), do: "1 version behind"
+  def behind_words(n), do: "#{n} versions behind"
+
+  @doc """
+  The line under a draft's name. `changes` is `Intakes.Drafts.changes/1`;
+  nil, when it is not known, leaves its part out.
+  """
+  @spec about(map(), map() | nil) :: String.t()
+  def about(draft, changes) do
+    [
+      "Copied from version #{draft.base_revision} on #{day(draft.taken_at)}",
+      changes_words(changes),
+      saved_words(draft)
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join(" · ")
+  end
+
+  defp changes_words(nil), do: nil
+  defp changes_words(%{steps: 0, settings: 0}), do: "nothing changed yet"
+  defp changes_words(%{steps: steps, settings: 0}), do: "#{count(steps, "step")} changed"
+  defp changes_words(%{steps: 0, settings: n}), do: "#{count(n, "setting")} changed"
+
+  defp changes_words(%{steps: steps, settings: settings}),
+    do: "#{count(steps, "step")} and #{count(settings, "setting")} changed"
+
+  defp count(1, word), do: "1 #{word}"
+  defp count(n, word), do: "#{n} #{word}s"
+
+  defp saved_words(%{saved_at: nil}), do: "not saved yet"
+  defp saved_words(%{saved_at: at, saved_by_name: nil}), do: "last saved #{day(at)}"
+  defp saved_words(%{saved_at: at, saved_by_name: name}), do: "last saved by #{name}, #{day(at)}"
+
+  defp closed_words(status, drafts) do
+    state = "This request is #{status |> Flow.label() |> String.downcase()}"
+
+    case drafts do
+      [] -> "#{state}, so no pipeline can be changed for it."
+      [_] -> "#{state}. It keeps its draft, and no other pipeline can be changed for it."
+      _ -> "#{state}. It keeps its drafts, and no other pipeline can be changed for it."
+    end
+  end
+
+  # The first draft is what the section is for; one more is not.
+  defp take_variant([]), do: "primary"
+  defp take_variant(_drafts), do: "secondary"
+
+  defp editor_path(tenant_query, request_id, pipeline_id) do
+    SystemsComponents.href(tenant_query, FlowComponents.flow_path(pipeline_id), %{
+      "request_draft" => request_id
+    })
+  end
+
+  defp link_prompt(request) do
+    "Link a pipeline to request #{request.id} (#{request.title}) with link_request. " <>
+      "Read the request with get_request, tell me which existing pipelines it is about, " <>
+      "and ask me which of them to link before you do."
+  end
+end

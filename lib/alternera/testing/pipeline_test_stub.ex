@@ -221,6 +221,8 @@ defmodule Alternera.Testing.PipelineTestStub do
     belongs_to :pipeline_test, Alternera.Testing.PipelineTest do
       allow_nil? false
       public? true
+      # A request's test has stubs too.
+      read_action :any
     end
   end
 

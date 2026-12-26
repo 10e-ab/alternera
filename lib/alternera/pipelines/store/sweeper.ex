@@ -210,8 +210,13 @@ defmodule Alternera.Pipelines.Store.Sweeper do
     end)
     |> Enum.each(fn scoped ->
       case Store.drop_tenant(scoped) do
+        # A draft's sends leave theirs for the next one: nothing went wrong.
         :ok ->
-          Logger.warning("Pipeline store: dropped #{scoped}, left behind by a pipeline test run")
+          if not Scope.draft?(scoped) do
+            Logger.warning(
+              "Pipeline store: dropped #{scoped}, left behind by a pipeline test run"
+            )
+          end
 
         {:error, reason} ->
           Logger.error("Pipeline store: could not drop #{scoped}: #{inspect(reason)}")

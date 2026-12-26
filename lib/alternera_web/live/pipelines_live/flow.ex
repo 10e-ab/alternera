@@ -63,6 +63,11 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   a callout and links to the pipeline as it is now; a deleted pipeline is
   drawn from its versions (`?tenant_id=` names its tenant).
 
+  `?request_draft=<request id>` opens the draft that request holds of the
+  pipeline (`FlowRequestDraft`); a request that holds none, or whose draft is
+  discarded while it is open, leads to the pipeline's own flow. The switcher
+  beside the name (`FlowVersions`) goes between them.
+
   What the flow offers to send (`FlowExecutions.replay/3`) opens as a Replay
   tab in the Workbench, or with it off the Replay dialog over the page, whose
   Show on the flow picks the replay on Executions
@@ -82,6 +87,7 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   alias Alternera.Editing.Sessions
   alias Alternera.Pipelines.ApiDefinitions
   alias Alternera.Pipelines.Pipeline
+  alias Alternera.Pipelines.RequestDraft
   alias Alternera.Pipelines.Triggers
   alias AlterneraWeb.Components.ReplayModal
   alias AlterneraWeb.PipelinesLive.ApiSection
@@ -94,12 +100,14 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   alias AlterneraWeb.PipelinesLive.FlowExecutions
   alias AlterneraWeb.PipelinesLive.FlowHistory
   alias AlterneraWeb.PipelinesLive.FlowParallel
+  alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.FlowRuns
   alias AlterneraWeb.PipelinesLive.FlowState
   alias AlterneraWeb.PipelinesLive.FlowTestActions
   alias AlterneraWeb.PipelinesLive.FlowTestEditing
   alias AlterneraWeb.PipelinesLive.FlowTests
   alias AlterneraWeb.PipelinesLive.FlowTriggers
+  alias AlterneraWeb.PipelinesLive.FlowVersions
   alias AlterneraWeb.PipelinesLive.OtherPipelines
   alias AlterneraWeb.PipelinesLive.ReplayHost
   alias AlterneraWeb.PipelineWriteAccess
@@ -114,6 +122,9 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   `"new:<uuid>"`, which the agent joins like a saved pipeline's id.
   """
   @spec assistant_page_context(map()) :: keyword()
+  # A request's draft is not the pipeline the assistant would read and change.
+  def assistant_page_context(%{flow: %{pipeline: %{__metadata__: %{request_draft: %{}}}}}), do: []
+
   def assistant_page_context(%{flow: %{pipeline: %{id: id}}}) when is_binary(id),
     do: [pipeline_id: id]
 
@@ -134,7 +145,7 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   defp mount_static(id, params, socket) do
     user = socket.assigns.current_user
 
-    case check(id, revision_param(params), socket) do
+    case check(id, revision_param(params), request_draft_param(params), socket) do
       {:ok, name} ->
         {:ok,
          socket
@@ -149,12 +160,24 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
          |> assign(:url_orientation, url_orientation(params, user))
          |> assign(:flow, nil)}
 
-      {:error, message} ->
-        {:ok,
-         socket
-         |> put_flash(:error, message)
-         |> push_navigate(to: ~p"/pipelines")}
+      {:error, reason} ->
+        {:ok, refuse(socket, id, reason)}
     end
+  end
+
+  # A pipeline whose request holds no draft of it is shown as it is.
+  defp refuse(socket, id, :no_draft) do
+    Logger.warning("Pipeline flow: the request holds no draft of pipeline #{id}")
+
+    socket
+    |> put_flash(:error, "The request holds no draft of this pipeline.")
+    |> push_navigate(to: ~p"/pipelines/#{id}/flow")
+  end
+
+  defp refuse(socket, _id, message) do
+    socket
+    |> put_flash(:error, message)
+    |> push_navigate(to: ~p"/pipelines")
   end
 
   defp new_id?("new"), do: true
@@ -169,6 +192,7 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
     opts = [
       exchange: exchange_param(params),
       seed: FlowState.seed_params(params),
+      request_draft: request_draft_param(params),
       memberships: socket.assigns[:mount_memberships]
     ]
 
@@ -187,6 +211,9 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
         # tab's counts (`FlowTests.refresh_counts/1`).
         Phoenix.PubSub.subscribe(Alternera.PubSub, "pipeline_tests:#{pipeline.tenant_id}")
 
+        # The requests' drafts of it: the switcher, and the one shown.
+        Phoenix.PubSub.subscribe(Alternera.PubSub, RequestDraft.topic(pipeline.tenant_id))
+
         # The API section's drift and examples (`ApiSection.refresh/1`).
         Phoenix.PubSub.subscribe(Alternera.PubSub, ApiDefinitions.topic(pipeline.tenant_id))
 
@@ -203,20 +230,34 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
              else: "/pipelines/#{pipeline.id}/flow"
            )
          )
-         |> assign(:page_title, "Flow: #{pipeline.name || "New pipeline"}")
+         |> assign(:page_title, flow_title(flow))
          |> assign(:url_orientation, url_orientation(params, user))
          |> assign(
            :flow,
            flow |> url_layout(params, user) |> url_edit(params, socket)
          )}
 
-      {:error, message} ->
-        {:ok,
-         socket
-         |> put_flash(:error, message)
-         |> push_navigate(to: ~p"/pipelines")}
+      {:error, reason} ->
+        {:ok, refuse(socket, id, reason)}
     end
   end
+
+  defp flow_title(%{pipeline: pipeline} = flow) do
+    if FlowRequestDraft.draft?(flow),
+      do: "Draft: #{pipeline.name}",
+      else: "Flow: #{pipeline.name || "New pipeline"}"
+  end
+
+  # `?request_draft=`: the request whose draft of the pipeline is shown.
+  # Anything but a UUID is none.
+  defp request_draft_param(%{"request_draft" => id}) do
+    case Ecto.UUID.cast(id) do
+      {:ok, uuid} -> uuid
+      :error -> nil
+    end
+  end
+
+  defp request_draft_param(_params), do: nil
 
   # `?exchange=`: the exchange the Preview shows, as the editor's preview
   # or an exchange's executions linked here. Anything but a UUID is none.
@@ -481,7 +522,8 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   defp load(id, nil, opts, socket) do
     user = socket.assigns.current_user
 
-    with {:ok, pipeline} <- load_pipeline(id, user, [:step_outputs]) do
+    with {:ok, pipeline} <- load_pipeline(id, user, [:step_outputs]),
+         {:ok, pipeline} <- lay_over(pipeline, opts[:request_draft], user) do
       {:ok, FlowState.build(pipeline, user, opts)}
     end
   end
@@ -534,7 +576,7 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   # `{:ok, name}` (nil for a new pipeline) when the connected mount's
   # `load/4` would draw the flow, else the `{:error, message}` it would
   # give, logged as it logs it, from the reads that decide it and no more.
-  defp check("new" <> rest = id, _revision, socket)
+  defp check("new" <> rest = id, _revision, _request_id, socket)
        when rest == "" or binary_part(rest, 0, 1) == ":" do
     user = socket.assigns.current_user
 
@@ -551,12 +593,15 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
     end
   end
 
-  defp check(id, nil, socket) do
-    with {:ok, pipeline} <- load_pipeline(id, socket.assigns.current_user, []),
+  defp check(id, nil, request_id, socket) do
+    user = socket.assigns.current_user
+
+    with {:ok, pipeline} <- load_pipeline(id, user, []),
+         {:ok, pipeline} <- lay_over(pipeline, request_id, user),
          do: {:ok, pipeline.name}
   end
 
-  defp check(id, revision, socket) do
+  defp check(id, revision, _request_id, socket) do
     user = socket.assigns.current_user
     tenant_id = socket.assigns[:current_tenant_id]
     with_revision(id, revision, user, &FlowState.revision_name(&1, revision, user, tenant_id))
@@ -604,6 +649,13 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
           Logger.error("Pipeline flow: failed to load pipeline #{id}: #{inspect(error)}")
           {:error, "Could not load that pipeline"}
         end
+    end
+  end
+
+  defp lay_over(pipeline, request_id, user) do
+    case FlowRequestDraft.lay_over(pipeline, request_id, user) do
+      {:error, reason} when reason != :no_draft -> {:error, "Could not load that draft"}
+      laid_or_none -> laid_or_none
     end
   end
 
@@ -808,6 +860,26 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
     end
   end
 
+  # A request's draft saved, taken or discarded: the switcher and the group
+  # of its tests, or the draft shown. Discarded, that one leads to the
+  # pipeline's own flow.
+  def handle_info({event, _tenant_id, _id, _meta} = message, socket)
+      when event in [:request_draft_changed, :request_draft_deleted] do
+    flow = socket.assigns.flow
+
+    case FlowState.follow_request_draft(flow, message, socket.assigns.current_user) do
+      {:ok, flow} ->
+        {:noreply, socket |> assign(:flow, flow) |> run_background()}
+
+      :gone ->
+        {:noreply,
+         socket
+         |> assign(:flow_gone?, true)
+         |> put_flash(:info, FlowRequestDraft.gone_message(flow))
+         |> push_navigate(to: ~p"/pipelines/#{flow.pipeline.id}/flow")}
+    end
+  end
+
   # The tenant's triggers changed: the Triggers sheet reads its own again.
   def handle_info({:triggers_changed, tenant_id}, socket) do
     flow = socket.assigns.flow
@@ -900,14 +972,24 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   def handle_info({ReplayModal, :closed, _id}, socket),
     do: {:noreply, assign(socket, :replay, nil)}
 
-  def handle_info({ReplayModal, :show_run, _id, %{exchange_id: exchange_id}}, socket) do
-    user = socket.assigns.current_user
+  def handle_info({ReplayModal, :show_run, _id, %{exchange_id: exchange_id} = run}, socket) do
+    %{flow: flow, current_user: user} = socket.assigns
+    ran = Map.get(run, :request_draft)
 
-    {:noreply,
-     socket
-     |> update(:flow, &FlowExecutions.show_run(&1, exchange_id, user))
-     |> patch_url_params()
-     |> run_background()}
+    # What ran is not what this page draws: the live pipeline from a request's
+    # draft, or a request's draft from the live pipeline.
+    if ran == FlowRequestDraft.request_id(flow) do
+      {:noreply,
+       socket
+       |> update(:flow, &FlowExecutions.show_run(&1, exchange_id, user))
+       |> patch_url_params()
+       |> run_background()}
+    else
+      opts = [tab: :executions, request_draft: ran]
+
+      {:noreply,
+       push_navigate(socket, to: FlowComponents.flow_path(run.pipeline_id, exchange_id, opts))}
+    end
   end
 
   # A step's configuration saved from the details (`FlowStepEditor`): into
@@ -1045,7 +1127,11 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
       persistent_notifications={@persistent_notifications}
     >
       <%= if @flow do %>
-        <.page_heading name={@flow.pipeline.name || "New pipeline"} enabled={@flow.pipeline.enabled} />
+        <.page_heading
+          name={@flow.pipeline.name || "New pipeline"}
+          enabled={@flow.pipeline.enabled}
+          flow={@flow}
+        />
 
         <.callout :if={@flow.deleted?} kind={:warning} class="mb-4">
           This pipeline was deleted. The flow shows it as it was.
@@ -1098,6 +1184,7 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
 
   attr :name, :string, required: true
   attr :enabled, :boolean, default: true
+  attr :flow, :map, default: nil, doc: "nil before the socket connects"
 
   defp page_heading(assigns) do
     ~H"""
@@ -1113,9 +1200,12 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
           <span class="mx-1 text-gray-400">/</span>
           <span class="text-gray-600 dark:text-gray-300">Flow</span>
         </nav>
-        <h1 class="truncate text-xl font-bold text-gray-900 dark:text-white">
-          {@name} <.help_link topic={:pipeline_flow} />
-        </h1>
+        <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <h1 class="min-w-0 truncate text-xl font-bold text-gray-900 dark:text-white">
+            {@name} <.help_link topic={:pipeline_flow} />
+          </h1>
+          <FlowVersions.switcher :if={@flow} id="pipeline-flow" state={@flow} />
+        </div>
       </div>
       <span :if={not @enabled} class="alternera-pill alternera-pill-gray">Disabled</span>
     </div>

@@ -36,7 +36,7 @@ defmodule Alternera.Testing.StalenessOwner do
   @spec reload(map(), String.t()) :: {:ok, map()} | {:error, term()}
   def reload(%StubView{} = view, tenant_id) do
     with {:ok, stub} <- get(PipelineTestStub, view.id, tenant_id),
-         {:ok, test} <- get(PipelineTest, stub.pipeline_test_id, tenant_id) do
+         {:ok, test} <- get(PipelineTest, stub.pipeline_test_id, tenant_id, action: :any) do
       {:ok, StubView.new(stub, test)}
     end
   end
@@ -57,8 +57,8 @@ defmodule Alternera.Testing.StalenessOwner do
   def record_state(test, attrs, tenant_id),
     do: Test.record_staleness_state(test, attrs, tenant: tenant_id, actor: SystemActor.new())
 
-  defp get(resource, id, tenant_id) do
-    case Ash.get(resource, id, tenant: tenant_id, actor: SystemActor.new()) do
+  defp get(resource, id, tenant_id, opts \\ []) do
+    case Ash.get(resource, id, [tenant: tenant_id, actor: SystemActor.new()] ++ opts) do
       {:ok, record} ->
         {:ok, record}
 

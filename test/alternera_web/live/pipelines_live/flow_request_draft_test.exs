@@ -1,0 +1,588 @@
+defmodule AlterneraWeb.PipelinesLive.FlowRequestDraftTest do
+  @moduledoc """
+  A request's draft of a pipeline in the flow (`PipelinesLive.FlowRequestDraft`),
+  on its page and in the Workbench: the switcher between Live, Saved and the
+  open requests' drafts (`FlowVersions`), a save that writes the draft and
+  never the pipeline, whatever the layout, the tests written for a request
+  and the pipeline's own running on the draft, and what is the live
+  pipeline's alone left out.
+
+  Sessions are keyed by each test's own tenant, so the application's
+  registry and supervisor are shared without one test seeing another's.
+  """
+
+  use AlterneraWeb.ConnCase, async: true
+
+  import Phoenix.LiveViewTest
+  import Alternera.ListFixtures, only: [create_http_exchange: 2]
+  import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
+  import Alternera.TestHelpers
+
+  alias Alternera.Editing.Session
+  alias Alternera.Editing.Sessions
+  alias Alternera.Intakes.Drafts
+  alias Alternera.Intakes.Submissions
+  alias Alternera.Intakes.Types
+  alias Alternera.MaskingFixtures
+  alias Alternera.Pipelines.Pipeline
+  alias Alternera.Pipelines.Releases
+  alias Alternera.Pipelines.RequestDraft
+  alias Alternera.Testing.PipelineTest
+  alias Alternera.Testing.PipelineTests
+  alias AlterneraWeb.PipelinesLive.FlowTestActions
+  alias AlterneraWeb.Workbench.PipelineTestEditorItem
+  alias AlterneraWeb.WorkbenchLive
+
+  setup %{conn: conn} do
+    tenant = create_tenant(%{name: "T#{System.unique_integer([:positive])}"})
+    admin = MaskingFixtures.member(tenant, "tenant_admin")
+
+    {:ok, type} =
+      Types.create(tenant.id, admin, %{key: "request", name: "Request"}, [
+        %{"key" => "purpose", "label" => "Purpose", "type" => "long_text"}
+      ])
+
+    pipeline =
+      Pipeline
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: tenant.id,
+        name: "Orders #{System.unique_integer([:positive])}",
+        host_pattern: "orders.example",
+        priority: 50,
+        implementation: [%{"id" => "up", "type" => "upstream"}],
+        after: [tag("1")]
+      })
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+    ctx = %{tenant: tenant, admin: admin, type: type, pipeline: pipeline}
+    request = request!(ctx, "Retry of a failed line")
+    {:ok, draft} = Drafts.take(request, pipeline.id, admin)
+
+    on_exit(fn ->
+      for {{tenant_id, _kind, _id}, pid} <-
+            Registry.select(Alternera.Editing.SessionRegistry, [
+              {{:"$1", :"$2", :_}, [], [{{:"$1", :"$2"}}]}
+            ]),
+          tenant_id == tenant.id,
+          do: DynamicSupervisor.terminate_child(Alternera.Editing.SessionSupervisor, pid)
+    end)
+
+    {:ok, Map.merge(ctx, %{conn: log_in_user(conn, admin), request: request, draft: draft})}
+  end
+
+  defp tag(value) do
+    %{
+      "id" => "tag",
+      "plugin" => "rewrite",
+      "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{"x-part" => value}}]}
+    }
+  end
+
+  defp request!(ctx, title) do
+    {:ok, request} = Submissions.start(ctx.tenant.id, ctx.admin, ctx.type.id, title, %{}, [])
+    {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, request.id)
+    {:ok, _link} = Submissions.link(request, ctx.admin, :pipeline, ctx.pipeline.id)
+    {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, request.id)
+    request
+  end
+
+  defp decline!(ctx) do
+    {:ok, request} = Submissions.submit(ctx.request, ctx.admin, %{})
+    {:ok, _request} = Submissions.transition(request, ctx.admin, :declined)
+  end
+
+  defp stored(ctx, resource, id),
+    do: Ash.get!(resource, id, authorize?: false, tenant: ctx.tenant.id)
+
+  defp pipeline(ctx), do: stored(ctx, Pipeline, ctx.pipeline.id)
+  defp definition(ctx), do: stored(ctx, RequestDraft, ctx.draft.id).definition
+
+  # The draft holds the header another value.
+  defp write_draft(ctx, value) do
+    {:ok, session, me, _snapshot} =
+      Sessions.open_and_join(
+        Sessions.key(ctx.tenant.id, :request_draft, ctx.draft.id),
+        ctx.admin,
+        [],
+        idle_ms: 60_000
+      )
+
+    {:ok, _rev} =
+      Session.apply(session, me, %{
+        "type" => "set_settings",
+        "id" => "tag",
+        "settings" => tag(value)["settings"]
+      })
+
+    {:ok, _saved} = Session.commit(session, me)
+    Session.leave(session, me)
+    stored(ctx, RequestDraft, ctx.draft.id)
+  end
+
+  defp exchange(ctx) do
+    create_http_exchange(ctx.tenant, %{
+      url: "http://orders.example/orders/1",
+      status_code: 200,
+      upstream: "called",
+      applied_pipeline_ids: [ctx.pipeline.id],
+      response_headers: %{"content-type" => "application/json", "x-part" => "1"},
+      original_response: %{"headers" => %{"content-type" => "application/json"}},
+      response_storage_type: :inline_text,
+      response_text_body: ~s({"a":1}),
+      response_body_size: 7
+    })
+  end
+
+  defp saved_test(ctx, exchange, opts \\ []) do
+    {:ok, test} =
+      PipelineTests.save_from_exchange(
+        exchange.id,
+        ctx.pipeline.id,
+        ctx.admin,
+        ctx.tenant.id,
+        opts
+      )
+
+    test
+  end
+
+  defp draft_path(ctx, more \\ ""),
+    do: "/pipelines/#{ctx.pipeline.id}/flow?request_draft=#{ctx.request.id}#{more}"
+
+  defp flow(view), do: :sys.get_state(view.pid).socket.assigns.flow
+
+  defp outcome(view, test) do
+    render_async(view, 10_000)
+
+    view
+    |> element("#pipeline-flow-test-#{test.id}-result")
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.attribute("data-outcome")
+    |> List.first()
+  end
+
+  describe "the switcher" do
+    test "is not drawn for a pipeline with nothing but Live", ctx do
+      :ok = Drafts.discard(ctx.draft, ctx.admin)
+      {:ok, view, _html} = live(ctx.conn, ~p"/pipelines/#{ctx.pipeline}/flow")
+      assert has_element?(view, "#pipeline-flow")
+      refute has_element?(view, "#pipeline-flow-versions")
+    end
+
+    test "names Live and each open request's draft, and goes between them", ctx do
+      {:ok, view, _html} = live(ctx.conn, ~p"/pipelines/#{ctx.pipeline}/flow")
+
+      assert has_element?(view, "#pipeline-flow-versions-shown", "Live")
+      assert has_element?(view, "#pipeline-flow-version-live[aria-current]", "handles traffic")
+      refute has_element?(view, "#pipeline-flow-version-saved")
+
+      entry = "#pipeline-flow-version-draft-#{ctx.request.id}"
+      assert has_element?(view, entry, "Draft of Retry of a failed line")
+      assert has_element?(view, entry, "from version 1 · up to date")
+
+      {:ok, view, _html} = view |> element(entry) |> render_click() |> follow_redirect(ctx.conn)
+
+      assert has_element?(
+               view,
+               "#pipeline-flow-versions-shown",
+               "Draft of Retry of a failed line"
+             )
+
+      assert has_element?(view, "#pipeline-flow-request-draft", "no traffic runs it")
+      assert flow(view).pipeline.__metadata__.request_draft.draft.id == ctx.draft.id
+    end
+
+    test "says Saved apart from Live with release control", ctx do
+      {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.admin)
+      assert Releases.control?(tenant.id)
+
+      # Turning it on releases what is saved: a later save is not live.
+      ctx.pipeline
+      |> Ash.Changeset.for_update(:update, %{priority: 60})
+      |> Ash.update!(authorize?: false, tenant: tenant.id)
+
+      {:ok, view, _html} = live(ctx.conn, ~p"/pipelines/#{ctx.pipeline}/flow")
+
+      assert has_element?(
+               view,
+               "#pipeline-flow-version-saved[aria-current]",
+               "Saved, not released"
+             )
+
+      live = element(view, "#pipeline-flow-version-live", "version 1")
+      {:ok, view, _html} = live |> render_click() |> follow_redirect(ctx.conn)
+      assert has_element?(view, "#pipeline-flow-version-live[aria-current]")
+      assert has_element?(view, "#pipeline-flow-version-saved", "version 2")
+      refute has_element?(view, "#pipeline-flow-edit")
+    end
+
+    test "follows a draft taken and one discarded elsewhere", ctx do
+      {:ok, view, _html} = live(ctx.conn, ~p"/pipelines/#{ctx.pipeline}/flow")
+
+      other = request!(ctx, "A second look")
+      {:ok, _draft} = Drafts.take(other, ctx.pipeline.id, ctx.admin)
+      assert render(view) =~ "Draft of A second look"
+
+      :ok = Drafts.discard(ctx.draft, ctx.admin)
+      refute render(view) =~ "Draft of Retry of a failed line"
+    end
+
+    test "says how far behind the draft is, once the pipeline was saved", ctx do
+      {:ok, view, _html} = live(ctx.conn, draft_path(ctx))
+
+      ctx.pipeline
+      |> Ash.Changeset.for_update(:update, %{priority: 60})
+      |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
+
+      _ = render(view)
+      assert has_element?(view, "#pipeline-flow-request-draft", "1 behind")
+    end
+  end
+
+  describe "the draft's flow" do
+    test "leaves out what is the live pipeline's alone", ctx do
+      {:ok, view, _html} = live(ctx.conn, draft_path(ctx, "&pipeline_tab=history"))
+
+      assert flow(view).details_tab == :configuration
+
+      for tab <- ~w(alerts history),
+          do: refute(has_element?(view, "#pipeline-flow-mode-#{tab}"))
+
+      assert has_element?(view, "#pipeline-flow-mode-tests")
+    end
+
+    test "offers the executions, and requests to send through the draft", ctx do
+      {:ok, view, _html} = live(ctx.conn, draft_path(ctx, "&pipeline_tab=executions"))
+
+      assert flow(view).details_tab == :executions
+      assert flow(view).can_replay?
+    end
+
+    test "a new request is sent through it from Configuration", ctx do
+      {:ok, view, _html} = live(ctx.conn, draft_path(ctx))
+      assert flow(view).executions == nil
+
+      view |> element("#pipeline-flow-send-request") |> render_click()
+      view |> element("#pipeline-flow-replay-picker-new") |> render_click()
+      assert has_element?(view, "[id$='replay-run'] option[selected]", "This draft")
+    end
+
+    test "a request that holds none leads to the pipeline's own flow", ctx do
+      other = request!(ctx, "Holds nothing")
+
+      assert {:error, {:live_redirect, %{to: to, flash: flash}}} =
+               live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?request_draft=#{other.id}")
+
+      assert to == "/pipelines/#{ctx.pipeline.id}/flow"
+      assert flash["error"] =~ "holds no draft"
+    end
+
+    test "discarded while it is open, it leads to the pipeline's own flow", ctx do
+      {:ok, view, _html} = live(ctx.conn, draft_path(ctx))
+      :ok = Drafts.discard(ctx.draft, ctx.admin)
+      assert_redirect(view, "/pipelines/#{ctx.pipeline.id}/flow", 1_000)
+    end
+
+    test "of a declined request is read only", ctx do
+      decline!(ctx)
+      {:ok, view, _html} = live(ctx.conn, draft_path(ctx))
+
+      assert has_element?(view, "#pipeline-flow-request-draft", "read only")
+      refute has_element?(view, "#pipeline-flow-edit")
+    end
+
+    test "of a request declined while it is open becomes read only", ctx do
+      {:ok, view, _html} = live(ctx.conn, draft_path(ctx, "&edit=true"))
+      assert has_element?(view, "#pipeline-flow-edit-bar")
+      decline!(ctx)
+      _ = render(view)
+
+      assert has_element?(view, "#pipeline-flow-request-draft", "read only")
+      refute has_element?(view, "#pipeline-flow-edit-bar")
+      refute has_element?(view, "#pipeline-flow-edit")
+    end
+
+    test "leads back to the request in the draft's tenant", ctx do
+      {:ok, view, _html} = live(ctx.conn, draft_path(ctx))
+
+      [href] =
+        view
+        |> element("#pipeline-flow-request-draft a")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.attribute("href")
+
+      assert href =~ "/requests/#{ctx.request.id}?"
+      assert URI.decode_query(URI.parse(href).query)["tenant_id"] == ctx.tenant.id
+    end
+
+    test "Edit and Save on the canvas write the draft, never the pipeline", ctx do
+      before = pipeline(ctx)
+      {:ok, view, _html} = live(ctx.conn, draft_path(ctx, "&edit=true"))
+      assert has_element?(view, "#pipeline-flow-edit-bar")
+
+      # Someone in the same draft changes a step; the flow draws and saves it.
+      key = Sessions.key(ctx.tenant.id, :request_draft, ctx.draft.id)
+      {:ok, session, me, _snapshot} = Sessions.open_and_join(key, ctx.admin, [], [])
+
+      {:ok, _rev} =
+        Session.apply(session, me, %{
+          "type" => "set_settings",
+          "id" => "tag",
+          "settings" => tag("2")["settings"]
+        })
+
+      send(view.pid, {:flow_follow_draft, key})
+      _ = render(view)
+      view |> element("#pipeline-flow-edit-save") |> render_click()
+
+      assert render(view) =~ "Saved to the draft of Retry of a failed line. Nothing is live."
+      assert [%{"settings" => settings}] = definition(ctx)["after"]
+      assert settings == tag("2")["settings"]
+      assert pipeline(ctx).updated_at == before.updated_at
+      assert pipeline(ctx).after == before.after
+    end
+
+    test "a save in Parallel writes the draft, never the pipeline", ctx do
+      before = pipeline(ctx)
+      {:ok, view, _html} = live(ctx.conn, draft_path(ctx))
+      view |> element("#pipeline-flow-layout-parallel") |> render_click()
+
+      view
+      |> form("#pipeline-editor-form", %{"pipeline" => %{"priority" => "70"}})
+      |> render_submit()
+
+      _ = render(view)
+      assert definition(ctx)["priority"] == 70
+      assert pipeline(ctx).priority == before.priority
+      assert pipeline(ctx).revision == before.revision
+      assert flow(view).pipeline.priority == 70
+      assert has_element?(view, "#pipeline-editor-form")
+    end
+  end
+
+  describe "the tests" do
+    setup ctx do
+      exchange = exchange(ctx)
+      own = saved_test(ctx, exchange)
+      draft = write_draft(ctx, "2")
+      held = saved_test(ctx, exchange, request_draft: draft)
+      {:ok, own: own, held: held, exchange: exchange}
+    end
+
+    test "of the request and of the pipeline run on the draft", ctx do
+      {:ok, view, _html} = live(ctx.conn, draft_path(ctx, "&pipeline_tab=tests"))
+
+      assert has_element?(view, "#pipeline-flow-tests-summary", "the request's draft")
+      assert has_element?(view, "#pipeline-flow-test-#{ctx.held.id}-for-request")
+      refute has_element?(view, "#pipeline-flow-test-#{ctx.own.id}-for-request")
+
+      # The pipeline's own test expects x-part 1; the draft answers 2.
+      assert outcome(view, ctx.own) == "failed"
+      assert outcome(view, ctx.held) == "passed"
+      refute has_element?(view, "#pipeline-flow-tests-schedule")
+    end
+
+    test "of a closed request are shown and run, not changed", ctx do
+      {:ok, view, _html} = live(ctx.conn, draft_path(ctx, "&pipeline_tab=tests"))
+      assert flow(view).tests.can_write?
+      open = flow(view)
+      decline!(ctx)
+      _ = render(view)
+      refute flow(view).tests.can_write?
+      assert outcome(view, ctx.held) == "passed"
+
+      # A flow that has not heard of it yet is refused.
+      refused = FlowTestActions.accept(open, to_string(ctx.held.id), ctx.admin)
+      assert {:error, "The request is closed" <> _} = refused.tests.notice
+
+      assert %PipelineTest{} =
+               Ash.get!(PipelineTest, ctx.held.id,
+                 authorize?: false,
+                 tenant: ctx.tenant.id,
+                 action: :any
+               )
+
+      item = %{current_user: ctx.admin, tenant_id: ctx.tenant.id}
+      assert {:ok, %{read_only: true}} = PipelineTestEditorItem.load(to_string(ctx.held.id), item)
+    end
+
+    test "Parallel offers no save as a test of the pipeline", ctx do
+      {:ok, view, _html} =
+        live(ctx.conn, draft_path(ctx, "&exchange=#{ctx.exchange.id}&pipeline_layout=parallel"))
+
+      assert has_element?(view, "#pipeline-editor-form")
+      refute render(view) =~ "save_pipeline_test"
+    end
+
+    test "of the pipeline are not changed from the draft", ctx do
+      {:ok, view, _html} = live(ctx.conn, draft_path(ctx, "&pipeline_tab=tests"))
+      render_async(view, 10_000)
+
+      refute has_element?(view, "#pipeline-flow-test-#{ctx.own.id}-accept")
+      view |> element("#pipeline-flow-test-#{ctx.own.id}-pick") |> render_click()
+      refute has_element?(view, "#pipeline-flow-test-edit")
+
+      for event <- ~w(flow_test_accept flow_test_delete flow_test_edit) do
+        render_click(view, event, %{"id" => ctx.own.id})
+      end
+
+      assert render(view) =~ "change it on the pipeline"
+      assert flow(view).tests.editing == nil
+      assert stored(ctx, PipelineTest, ctx.own.id).updated_at == ctx.own.updated_at
+
+      view |> element("#pipeline-flow-test-#{ctx.held.id}-pick") |> render_click()
+      assert has_element?(view, "#pipeline-flow-test-edit")
+    end
+
+    test "made from the draft's flow belong to the request", ctx do
+      {:ok, view, _html} = live(ctx.conn, draft_path(ctx, "&pipeline_tab=tests"))
+      render_click(view, "flow_test_new", %{})
+      assert flow(view).tests.editing.request_draft.id == ctx.draft.id
+
+      ids = Enum.map(flow(view).tests.list, & &1.id)
+      {:ok, view, _html} = live(ctx.conn, draft_path(ctx, "&exchange=#{ctx.exchange.id}"))
+      view |> element("#pipeline-flow-mode-tests") |> render_click()
+      view |> element("#pipeline-flow-tests-save-preview") |> render_click()
+
+      assert [new] = Enum.reject(flow(view).tests.list, &(&1.id in ids))
+      assert to_string(new.request_draft_id) == ctx.draft.id
+    end
+
+    test "Run and save keeps the results with the draft", ctx do
+      {:ok, view, _html} = live(ctx.conn, draft_path(ctx, "&pipeline_tab=tests"))
+      view |> element("#pipeline-flow-tests-run-saved") |> render_click()
+      render_async(view, 10_000)
+
+      ids = [ctx.pipeline.id]
+      drafts = PipelineTests.latest_results(ids, ctx.tenant.id, ctx.draft.id)
+      assert drafts[ctx.held.id].outcome == :passed
+      assert drafts[ctx.own.id].outcome == :failed
+      assert PipelineTests.latest_results(ids, ctx.tenant.id) == %{}
+    end
+
+    test "for open requests are a group of their own on the pipeline", ctx do
+      {:ok, _run, _results} =
+        PipelineTests.run_scope(
+          {:request_draft, stored(ctx, RequestDraft, ctx.draft.id)},
+          ctx.tenant.id,
+          trigger: :manual,
+          actor: ctx.admin
+        )
+
+      {:ok, view, _html} =
+        live(ctx.conn, ~p"/pipelines/#{ctx.pipeline}/flow?pipeline_tab=tests")
+
+      assert outcome(view, ctx.own) == "passed"
+      refute has_element?(view, "#pipeline-flow-test-#{ctx.held.id}")
+      assert has_element?(view, "#pipeline-flow-tests-requests", "For open requests")
+      assert has_element?(view, "#pipeline-flow-tests-requests-test-#{ctx.held.id}", "Passed")
+
+      {:ok, view, _html} =
+        view
+        |> element("#pipeline-flow-tests-requests-#{ctx.request.id}")
+        |> render_click()
+        |> follow_redirect(ctx.conn)
+
+      assert has_element?(view, "#pipeline-flow-test-#{ctx.held.id}")
+    end
+  end
+
+  describe "the Workbench" do
+    setup do
+      set_feature_flag(:workbench_enabled, true)
+      raise_module_level(WorkbenchLive, :info)
+      :ok
+    end
+
+    defp workbench(conn, items) do
+      {:ok, view, _html} = live_isolated(conn, WorkbenchLive, session: %{})
+      render_hook(view, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})
+      for item <- items, do: render_hook(view, "open", %{"item" => item})
+      view
+    end
+
+    defp tabs(view), do: :sys.get_state(view.pid).socket.assigns.tabs.tabs
+
+    test "a draft is a tab of its own beside the pipeline's, which closes with it", ctx do
+      own = "pipeline-flow:#{ctx.pipeline.id}"
+      held = own <> "?request_draft=#{ctx.request.id}"
+      view = workbench(ctx.conn, [own, held, held <> "&pipeline_tab=tests"])
+
+      assert Enum.map(tabs(view), & &1.key) |> Enum.sort() == [own, held]
+      _ = render(view)
+      assert %{state: state} = Enum.find(tabs(view), &(&1.key == held))
+      assert state.details_tab == :tests
+      assert render(view) =~ "Draft · #{ctx.pipeline.name} (Retry of a failed line)"
+
+      :ok = Drafts.discard(ctx.draft, ctx.admin)
+      _ = render(view)
+      assert Enum.map(tabs(view), & &1.key) == [own]
+    end
+
+    test "its Send request says what is not saved, and refuses a draft no request reaches", ctx do
+      exchange = exchange(ctx)
+      item = "replay:#{exchange.id}?pipeline=#{ctx.pipeline.id}&request_draft=#{ctx.request.id}"
+      callout = "#p0-replay-pipeline-callout"
+      key = Sessions.key(ctx.tenant.id, :request_draft, ctx.draft.id)
+      {:ok, session, me, _} = Sessions.open_and_join(key, ctx.admin, [], idle_ms: 60_000)
+
+      {:ok, _rev} =
+        Session.apply(session, me, %{
+          "type" => "set_settings",
+          "id" => "tag",
+          "settings" => tag("7")["settings"]
+        })
+
+      view = workbench(ctx.conn, [item])
+      assert has_element?(view, callout, "Runs the draft of")
+      assert has_element?(view, callout, "not saved")
+
+      {:ok, _saved} = Session.commit(session, me)
+      Session.leave(session, me)
+      _ = render(view)
+      refute has_element?(view, callout, "not saved")
+
+      for {change, words} <- [
+            {%{"enabled" => false}, "switches the pipeline off"},
+            {%{"enabled" => true, "private" => true}, "makes the pipeline private"}
+          ] do
+        RequestDraft
+        |> stored_as(ctx, change)
+        |> Ash.update!(tenant: ctx.tenant.id)
+
+        view |> element("form[id$='-replay-form']") |> render_submit()
+        assert render(view) =~ words
+      end
+    end
+
+    defp stored_as(resource, ctx, change) do
+      draft = stored(ctx, resource, ctx.draft.id)
+
+      Ash.Changeset.for_update(
+        draft,
+        :update,
+        %{definition: Map.merge(draft.definition, change)},
+        actor: ctx.admin
+      )
+    end
+
+    test "a save in Parallel writes the draft, never the pipeline", ctx do
+      item = "pipeline-flow:#{ctx.pipeline.id}?request_draft=#{ctx.request.id}"
+      view = workbench(ctx.conn, [item])
+      view |> element("[id$='-flow-layout-parallel']") |> render_click()
+
+      view
+      |> form("#p0-pipeline-editor-form", %{"pipeline" => %{"priority" => "70"}})
+      |> render_submit()
+
+      _ = render(view)
+      assert definition(ctx)["priority"] == 70
+      assert pipeline(ctx).priority == 50
+      # Its unsaved changes are no other flow's preview.
+      assert [%{state: %{parallel: %{called_drafts: called}}}] = tabs(view)
+      assert called == %{}
+    end
+  end
+end

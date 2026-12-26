@@ -212,9 +212,17 @@ request the panel sends `{:task_open, open?}`, and the page drops its
 right-hand column while a task is open (`task_open`, reset by a patch
 to another section or request).
 
-The request page shows **Check request**, **Plan** and **Tasks**
-to `Builder.builder?/3`: a tenant admin, a developer or the request's
-builder, on any request past draft. Check request asks about the sections
+The request page shows **Check request**, **Plan**, **Draft** and
+**Tasks** to `Builder.builder?/3`: a tenant admin, a developer or the
+request's builder, on any request past draft. Draft and Tasks are shown to
+every reader while the request has a draft of a pipeline or a task;
+when the last one goes, a reader who does not build the request is sent
+to Landscape. Draft (`RequestLive.Drafts`, over `Intakes.Drafts`) lists
+the drafts and takes and discards them; the page subscribes to
+`RequestDraft.topic/1` and reads its drafts again on a message that names
+the request. How much a draft changes (`Drafts.changes/1`) is computed
+only while the section is open, because it reads a pipeline revision per
+draft. Check request asks about the sections
 `Builder.asked_sections/2` gives, out of `request`, `systems`,
 `features`, `technical` and `files`. It gives none when
 `Builder.same_person?/2` holds (the request's `assignee_id` is its

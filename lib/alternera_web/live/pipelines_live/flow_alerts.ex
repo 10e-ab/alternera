@@ -21,7 +21,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowAlerts do
   """
 
   alias AlterneraWeb.AlertsHere
-  alias AlterneraWeb.PipelinesLive.{FlowEditing, FlowGraph, FlowParallel, FlowState}
+
+  alias AlterneraWeb.PipelinesLive.{
+    FlowEditing,
+    FlowGraph,
+    FlowParallel,
+    FlowRequestDraft,
+    FlowState
+  }
 
   @type t :: %{
           open: non_neg_integer(),
@@ -42,7 +49,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowAlerts do
 
   @doc "Whether the view can be shown: a saved pipeline at its current revision."
   @spec available?(FlowState.t()) :: boolean()
-  def available?(state), do: not (FlowState.new?(state) or FlowState.historical?(state))
+  def available?(state),
+    do:
+      not (FlowState.new?(state) or FlowState.historical?(state) or
+             FlowRequestDraft.draft?(state))
 
   @doc "The view shown: edit mode stopped, the canvas drawn, the marks read."
   @spec enter(FlowState.t(), term()) :: FlowState.t()

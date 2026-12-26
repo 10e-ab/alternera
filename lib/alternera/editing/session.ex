@@ -784,7 +784,9 @@ defmodule Alternera.Editing.Session do
                :test_changed,
                :tests_deleted,
                :api_definition_changed,
-               :api_definitions_deleted
+               :api_definitions_deleted,
+               :request_draft_changed,
+               :request_draft_deleted
              ] do
     case kind_of(state).outside(message, state.tenant_id, stored_id(state)) do
       :changed -> {:noreply, follow_stored(state)}
@@ -1505,7 +1507,7 @@ defmodule Alternera.Editing.Session do
   # pipeline editors say "No unsaved changes" by the same measure. The test
   # editor judges by `dirty` alone, so a test draft keeps that measure here
   # too: once written, it stays unsaved until it is saved or discarded.
-  defp unsaved?(%{kind: kind} = state) when kind in [:pipeline, "pipeline"],
+  defp unsaved?(%{kind: kind} = state) when kind in [:pipeline, "pipeline", :request_draft],
     do: state.dirty and state.changes not in [nil, []]
 
   defp unsaved?(state), do: state.dirty
@@ -2171,8 +2173,8 @@ defmodule Alternera.Editing.Session do
   defp document_of(state), do: kind_of(state).document()
 
   # What a save returns and broadcasts. `pipeline_id` / `test_id` /
-  # `api_definition_id` name the saved document for the participants that read
-  # it by its kind's name;
+  # `api_definition_id` / `request_draft_id` name the saved document for the
+  # participants that read it by its kind's name;
   # `warnings` are the save's own (a pipeline's validations put them on the
   # record's metadata, `Pipelines.Changes.ValidateDeclarations`), for the
   # editor to show.
@@ -2198,7 +2200,23 @@ defmodule Alternera.Editing.Session do
   defp latest_version(%{document_id: "new:" <> _}), do: nil
 
   defp latest_version(state) do
-    kind_of(state).version_resource()
+    case kind_of(state).version_resource() do
+      nil -> last_save(state)
+      versions -> latest_version(state, versions)
+    end
+  end
+
+  # A kind without versions: the stored record says who saved it last.
+  defp last_save(state) do
+    case read_stored(state) do
+      {:ok, %{} = stored} -> Kernel.apply(kind_of(state), :last_save, [stored])
+      # Gone, or not read (logged there).
+      _none -> nil
+    end
+  end
+
+  defp latest_version(state, versions) do
+    versions
     |> Ash.Query.filter(version_source_id == ^state.document_id)
     |> Ash.Query.sort(version_inserted_at: :desc, id: :desc)
     |> Ash.Query.limit(1)

@@ -161,6 +161,36 @@ defmodule AlterneraWeb.Components.ReplayModalPipelineTest do
       assert has_element?(view, "#replay-pipeline-callout", "Your draft is not live")
     end
 
+    test "Run offers the unsaved changes only while there are any", ctx do
+      view = ctx |> host() |> open(exchange(ctx.tenant), @pipeline)
+      assert has_element?(view, "#replay-run option[value=live][selected]", "Live pipeline")
+      refute has_element?(view, "#replay-run option[value=unsaved]")
+
+      open(view, exchange(ctx.tenant), @pipeline, true)
+
+      view
+      |> form("#replay-modal-form", %{"run" => "unsaved"})
+      |> render_change(%{"_target" => ["run"]})
+
+      assert has_element?(view, "#replay-run option[value=unsaved][selected]")
+      assert has_element?(view, "#replay-pipeline-callout", "changes not saved yet")
+      refute has_element?(view, "input[name=record_exchange]")
+      refute has_element?(view, "select[name=mode]")
+
+      # The box, drawn again, is as it was.
+      view
+      |> form("#replay-modal-form", %{"run" => "live"})
+      |> render_change(%{"_target" => ["run"]})
+
+      assert has_element?(view, "input[name=record_exchange][checked]")
+    end
+
+    test "a direct send has no Run, as no pipeline runs", ctx do
+      view = ctx |> host() |> open(exchange(ctx.tenant), @pipeline)
+      view |> form("#replay-modal-form", %{"mode" => "direct"}) |> render_change()
+      refute has_element?(view, "#replay-run")
+    end
+
     test "a later open with no pipeline clears it", ctx do
       view = ctx |> host() |> open(exchange(ctx.tenant), @pipeline, true)
 

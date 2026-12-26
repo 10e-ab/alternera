@@ -2,17 +2,18 @@
 title: Building a request and tasks
 section: Tenant administration
 order: 41
-summary: Check a request section by section, keep its build plan, get the owner's yes, keep one task list for people and the assistant, build it with its scenarios proven, and have the requester confirm it.
+summary: Check a request section by section, keep its build plan, change its pipelines in a draft, get the owner's yes, keep one task list for people and the assistant, build it with its scenarios proven, and have the requester confirm it.
 verified: "0.9.0"
 ---
 
 Once a request is submitted, its builder (or a tenant admin or a
 developer) works on it from the same page. Its steps are the **Build** group of the page's
-sections: **Check request**, **Plan** and **Tasks**, and the request ends with
+sections: **Check request**, **Plan**, **Pipeline drafts** and **Tasks**, and the request ends with
 **Build version 1** in the column on the right. The requester sees
 none of them; they see the status, the conversation and, at the end, the
-message they were sent. The one exception is **Tasks**: once a request
-has a task, everyone who opens it sees **Tasks**, a draft's included.
+message they were sent. There are two exceptions: once a request has a
+task, everyone who opens it sees **Tasks**, also before it is submitted,
+and once it holds a draft of a pipeline, everyone sees **Pipeline drafts**.
 
 ## The Requests and Tasks tabs
 
@@ -135,6 +136,43 @@ again. None of this applies to a request you asked for yourself.
 **What was agreed** keeps what you agreed with the requester and the
 owners, edited in place in Markdown (see [Writing in
 Markdown](requests.md#writing-in-markdown)).
+
+## Pipeline drafts
+
+**Pipeline drafts** holds the request's drafts of the pipelines it will change. A
+draft is a whole copy of a pipeline, kept with the request: you change
+and test the copy while the pipeline stays as it is. Saving a draft
+changes only the draft. Nothing in it is live, and no caller reaches it;
+you can send a request through it yourself, with **Send request** on the
+draft.
+
+**Change** and a pipeline's name copies the pipeline as it is saved now,
+whether or not that version is released. With several pipelines to choose
+from, the button is **Change a pipeline** and lists them. A request holds one draft per
+pipeline, and only of a pipeline that it names on one of its flows under
+**Landscape** or that is linked to it. One the assistant made for the
+request is linked, and the assistant or the MCP tool `link_request` links
+one you already have. Drafts are started, changed and discarded by a tenant
+admin or a developer.
+
+Each draft says which version of the pipeline it was copied from and
+when, how many steps and settings it changes, and who saved it last.
+**Up to date** means that the pipeline has not been saved since. **2
+versions behind** means that it was saved twice since, and that the draft
+does not have those changes. **Open the draft** opens it in the
+[flow view](pipelines.md#live-saved-and-drafts-for-requests), where a
+switcher beside the pipeline's name goes between the draft and what is
+live. Tests written in a draft belong to the request: they
+are not among the pipeline's own tests.
+
+**Discard** removes the draft with its changes and the tests written for
+it, after asking.
+
+A request that holds a draft can't be marked as built, because the
+draft's changes are not in the pipeline yet. Save the changes in the
+pipeline yourself, discard the draft, and then build the request. A
+declined request keeps its drafts, but no other pipeline can be changed
+for it.
 
 ## Before you approve
 

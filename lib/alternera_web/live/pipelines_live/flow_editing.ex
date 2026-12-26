@@ -66,6 +66,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
   alias AlterneraWeb.PipelinesLive.ExchangePairs
   alias AlterneraWeb.PipelinesLive.FlowGraph
   alias AlterneraWeb.PipelinesLive.FlowParallel
+  alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.FlowState
   alias AlterneraWeb.PipelinesLive.FlowTestActions
   alias AlterneraWeb.PipelinesLive.FlowTestEditing
@@ -1810,7 +1811,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
   end
 
   defp save_done(state, info, user) do
-    saved = "Saved." <> Releases.save_note(state.tenant_id)
+    saved =
+      FlowRequestDraft.saved_message(state) || "Saved." <> Releases.save_note(state.tenant_id)
 
     # A save the checks warned about says so as a warning, on the edit
     # bar's line (`FlowComponents.edit_bar/1`), one sentence per warning.
@@ -1845,7 +1847,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
         )
 
         {:error,
-         "The pipeline was saved elsewhere since this draft began: take theirs or overwrite."}
+         "The #{saved_thing(state)} was saved elsewhere since this draft began: take theirs or overwrite."}
 
       {:error, error} ->
         Logger.warning("Pipeline flow: save of #{state.pipeline.id} refused: #{inspect(error)}")
@@ -1860,6 +1862,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
       Logger.error("Pipeline flow: save of #{state.pipeline.id} failed: #{inspect(reason)}")
       {:error, "The save did not answer. Try again."}
   end
+
+  defp saved_thing(state),
+    do: if(FlowRequestDraft.draft?(state), do: "request's draft", else: "pipeline")
 
   @doc """
   The divergence row's question (`DivergenceChoice`): `choice`

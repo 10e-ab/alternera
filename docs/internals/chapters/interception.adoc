@@ -4900,6 +4900,14 @@ neither a long run nor a crash reaches the page, and builds a node's pairs
 from the tree's root down to it, after the page's label filters
 (`PipelinesLive.TestStatus.node_pairs/2`).
 
+A test with a `request_draft_id` belongs to a request's draft of the
+pipeline (`Pipelines.RequestDraft`) and is in none of these scopes; the
+scope `{:request_draft, draft}` runs it together with the enabled tests of
+the draft's pipeline, on `tenant_pipelines/2`: the saved pipelines with every
+draft of that request in the place of its pipeline. The rows of such a
+run carry the draft's id, `latest_results/3` reads them only when given it,
+and they name no version, because they ran on none.
+
 * A `Testing.PipelineTestRun` row keeps the trigger (`:manual`,
   `:schedule`, `:api`), who or what started it, the scope and the counts
   per outcome.
@@ -6048,6 +6056,17 @@ A seed is written with `put/5`'s `:age_ms`, which back-dates
 `Store.drop_tenant/1` on its scope. The sweeper's pass also drops any
 scope made more than 10 minutes ago (`Sweeper.drop_stale_scopes/1`,
 logged as a warning): only a crashed run leaves one behind.
+
+[[interception-draft-stores]]
+*A draft's stores.* A send of a draft (<<replay-in-app>>) runs under a scope
+too, but not as a dry run: `Store.Scope.draft/3` makes its key from the
+store key of the environment it runs in, the draft's request (or, for unsaved
+changes, the pipeline) and the hour. Live traffic never reads what a draft
+stored or cached, and the draft reads nothing that live traffic stored. The
+sends of one draft within the hour share the scope, so a second send can hit
+what the first one cached. The key's time is the end of that hour, so the
+sweeper drops it 10 minutes after the hour is over, without a warning. A
+persistent store is kept in memory under a scope and writes no row.
 
 *An environment's stores.* A request that runs in an environment
 (<<request-environment>>) uses the store key
@@ -7662,7 +7681,9 @@ trigger's run) gets them interpreted, with no host check
 (`apply_given/3`), and every other request gets what the environment it
 runs in serves (<<environment-releases>>). Trying pipelines before they are
 live is a matter of running in another environment, chosen by the
-client, the reverse site or a replay, not of a token on the request.
+client, the reverse site or a replay, not of a token on the request. The
+exception is a request the app itself sends through a draft
+(<<replay-in-app>>).
 `release_control` is read per request from `SettingsCache`, which is per
 node: every write of it broadcasts `{:release_settings_changed, tenant_id,
 node}` on `pipelines:releases` and each other node's `Pipelines.Engine`
@@ -8716,7 +8737,8 @@ each converted value to its schema (`Declarations.schema_check/2`): a value
 that does not match, or a schema that could not be read, is an
 `input_error`. That message names the parameter, the callee or wrapper and
 the reason, never the value, since an input may be a body or a secret.
-`SchemaRegistry.UsedBy` counts a parameter's reference as a use, so it
+`SchemaRegistry.UsedBy` counts a parameter's reference as a use, and what a
+request's draft of a pipeline names that the pipeline does not, so it
 holds a delete as a step's does.
 
 A save holds a caller's constant to the callee's schema before any run:
@@ -11315,7 +11337,7 @@ output goes first), and `FlowState` shows those executions on the diagram.
 `ApiActions`' preview does the same for the copy of a deleted exchange.
 
 A replay made from a pipeline's page is not a preview: it reaches the real
-upstream through saved revisions. `Proxy.ReplayExecutor.replay/2` takes the
+upstream. `Proxy.ReplayExecutor.replay/2` takes the
 exchange's `:direction`, and `:reverse` in `:proxy` mode dials the reverse
 listener on loopback for the URL's scheme, carrying the replay's trace as a
 `traceparent`, where the forward door takes it in the `InternalAuth` token;
@@ -11331,6 +11353,51 @@ the newest: a token fetch has no parent and shares the trace, before the replay
 (an auth profile's) or after it (a pipeline step's), so order does not tell them
 apart. A pipeline that did not run is reported on the exchange others ran on,
 else the newest.
+
+[[replay-in-app]]
+*Run.* On a pipeline's page the dialog asks what the send runs
+(`ReplayModal.run_options/1`): the request's draft the page is of or the
+unsaved changes, the built-in Saved environment ("Last saved version"), the
+live pipeline, the other open requests' drafts, and the tenant's own
+environments. A choice from Run, and any send where this node does not listen
+at the exchange's door (`ReplayExecutor.listening?/1`), is served in the app:
+`ReplayExecutor.replay/2` with `:request_draft`, `:open_draft` or `:in_app`
+hands the request to `Proxy.ForwardCall` with `in_app: true` instead of
+dialing a listener. Which draft runs is an argument and never a header or a
+token, so no client can ask for one. A `:reverse` request whose host is a
+site of the tenant's comes in with that site's context (`SiteCache.context/3`,
+which `ReverseProxy.Ingress` builds its own with), its sign-in and upstream
+included. While the reverse proxy is off, no site is served and the call
+carries `no_site: true`: the pipelines run, and a request none of them
+answers or moves gets the answer-only site's 404 and is not dialed. With it
+on, a host that is no site of the tenant's is refused. An in-app call has no
+`report`, so a failure is the answer a client would have got.
+
+`auth_info.request_draft` (a request's id) and `auth_info.open_draft` (the
+`Pipeline` with its unsaved edits, whole) make `Engine.served/1` answer
+`{:request_draft | :open_draft, draft, base}`: the set the environment serves,
+`base`, with the drafts, prepared for this request, in place of the pipelines
+they are of (`drafted_set/2`), in order of priority and then name, as the live
+list. A disabled draft takes its pipeline out of the set, and a Call step that
+names it fails: its target is held as `:off` (`CallTargets.find/3`), so the
+live one is not found in its place. A draft that cannot be read refuses the request
+(503) and the live pipeline never runs in its place, and an `open_draft` of
+another tenant is refused the same way. A draft's execution is recorded with no
+`pipeline_revision` and with `summary.draft_run`
+(`PipelineExecution.draft_run?/1`), which the executions show as *Draft*; a
+called draft's entry and row carry the mark too.
+`OutboundCall.context_fields/1` passes both on, so the calls the pipelines make
+run the drafts too, and so does an Async step's run, whose Call steps find the
+same set (`Engine.with_environment_targets/2`). The dialog reads the draft again
+on every send, as the viewer: a closed request's is refused, and so is a draft
+that disables the pipeline or makes it private;
+`Editing.UnsavedPipeline.read/2` refuses unsaved changes for the same two
+reasons, or when the save would refuse them.
+
+The stores and caches of such a send are a scope of the draft's own
+(`Store.Scope.draft/3`, <<interception-draft-stores>>). Throttle and Circuit
+breaker keep their state by name for the tenant's environment, drafts and live
+traffic together: both guard one backend.
 
 In `:direct` mode a `:reverse` exchange goes to the origin of its site:
 `site_origin/3` looks the URL's host up in `SiteCache.match/1`, and a site of
