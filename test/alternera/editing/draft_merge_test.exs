@@ -509,7 +509,7 @@ defmodule Alternera.Editing.DraftMergeTest do
       assert result.definition["before"] == theirs["before"]
 
       assert {:conflicts, result} = DraftMerge.merge(base, theirs, mine)
-      assert [%{key: "step:l", inside: ["a"]}] = result.conflicts
+      assert [%{key: "step:l", inside: ["a"], holder: :mine}] = result.conflicts
       assert result.definition["before"] == mine["before"]
 
       assert {:ok, result} = DraftMerge.merge(base, theirs, mine, %{"step:l" => :theirs})
@@ -531,10 +531,21 @@ defmodule Alternera.Editing.DraftMergeTest do
 
       assert {:ok, result} = DraftMerge.merge(base, theirs, mine)
       assert result.renumbered == %{"rewrite-2" => "rewrite-4"}
+      assert DraftMerge.moved_ids(base, theirs, mine, result) == result.renumbered
       assert ids(result) == ["rewrite-1", "rewrite-2", "rewrite-4", "rewrite-3"]
 
       assert Enum.map(result.definition["before"], & &1["settings"]["v"]) ==
                [1, "theirs", "mine", "${steps.rewrite-4.body}"]
+    end
+
+    test "the pipeline's rename of a step the draft kept moves it, the draft's own does not" do
+      base = before([step("a"), step("b")])
+      theirs = before([step("a2"), step("b")])
+      mine = before([step("a"), step("b2")])
+
+      assert {:ok, result} = DraftMerge.merge(base, theirs, mine)
+      assert ids(result) == ["a2", "b2"]
+      assert DraftMerge.moved_ids(base, theirs, mine, result) == %{"a" => "a2"}
     end
 
     test "the same step added on both sides is one" do

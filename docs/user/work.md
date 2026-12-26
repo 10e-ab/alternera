@@ -165,12 +165,40 @@ switcher beside the pipeline's name goes between the draft and what is
 live. Tests written in a draft belong to the request: they
 are not among the pipeline's own tests.
 
+**Make it live** saves the draft as the pipeline's new version, and
+traffic runs its changes at once. With [release control](pipelines.md#releases)
+on, the button is **Save into the pipeline**: traffic keeps running the
+released version until the next release. It asks first. The tests written
+in the draft move to the pipeline and run on it, and the draft is gone. A
+scenario proven by one of them is proven again once that run passes. The
+same button is on the draft itself, in the flow view.
+
+If the draft renames a parameter that other pipelines use, the page names
+those pipelines and nothing is saved. Change them first, or press the
+button again to go on. Nothing happens either, and the page says why, when
+someone has unsaved changes in the draft or saved it after you opened the
+page.
+
+While the draft is behind the pipeline the button is **Bring up to date**
+instead. It opens a window that shows what comes in from the pipeline and
+what stays as you made it in the draft. Where the same thing was changed
+in both places, it shows the two beside each other, and you choose: **Use
+the pipeline's**, **Keep the draft's** or, where the two changes fit
+together, **Keep both**. Nothing is chosen for you, and you can't go on
+until each one is. **Bring up to date** then changes the draft, never the
+pipeline, and runs the draft's tests. If the pipeline is saved again while
+you look, the window shows it as it is then, and you choose again.
+
+The pipeline's own tests follow a step that the draft renamed. If the
+step was changed or moved as well, they still name the old step: open
+them and pick the new one.
+
 **Discard** removes the draft with its changes and the tests written for
 it, after asking.
 
 A request that holds a draft can't be marked as built, because the
-draft's changes are not in the pipeline yet. Save the changes in the
-pipeline yourself, discard the draft, and then build the request. A
+draft's changes are not in the pipeline yet. Put each draft into its
+pipeline, or discard it, and then build the request. A
 declined request keeps its drafts, but no other pipeline can be changed
 for it.
 

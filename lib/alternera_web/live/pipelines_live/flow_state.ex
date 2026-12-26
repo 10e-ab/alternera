@@ -3190,10 +3190,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   The flow after a request's draft of the tenant changed or was discarded
   (`Pipelines.RequestDraft.topic/1`): `{:ok, state}`, or `:gone` when it was
   the one shown. The switcher follows a draft of the flow's pipeline; the
-  draft shown is read again.
+  draft shown is read again. Put into its pipeline while a test with unsaved
+  changes is open here, it is `{:pipeline, state}`: the pipeline's own flow,
+  with that test still open, since it is one of the pipeline's now.
   """
-  @spec follow_request_draft(t(), tuple(), term()) :: {:ok, t()} | :gone
-  def follow_request_draft(state, {event, _tenant_id, id, %{pipeline_id: pipeline_id}}, user) do
+  @spec follow_request_draft(t(), tuple(), term()) :: {:ok, t()} | {:pipeline, t()} | :gone
+  def follow_request_draft(state, {event, _tenant_id, id, meta}, user) do
+    %{pipeline_id: pipeline_id} = meta
+
     shown? =
       case FlowRequestDraft.row(state) do
         nil -> false
@@ -3201,10 +3205,46 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
       end
 
     cond do
-      shown? and event == :request_draft_deleted -> :gone
-      shown? -> {:ok, state |> refresh(user) |> follow_openness(state, user)}
-      to_string(pipeline_id) != to_string(state.pipeline.id) -> {:ok, state}
-      true -> {:ok, state |> read_versions(user) |> FlowTests.refresh_requests(user)}
+      shown? and event == :request_draft_deleted ->
+        shown_draft_gone(state, meta, user)
+
+      shown? ->
+        {:ok, state |> refresh(user) |> follow_openness(state, user)}
+
+      to_string(pipeline_id) != to_string(state.pipeline.id) ->
+        {:ok, state}
+
+      # Its tests are the pipeline's own now.
+      meta[:into_pipeline?] && Map.get(state, :tests) ->
+        {:ok, state |> read_versions(user) |> FlowTests.reload(user)}
+
+      true ->
+        {:ok, state |> read_versions(user) |> FlowTests.refresh_requests(user)}
+    end
+  end
+
+  defp shown_draft_gone(state, meta, user) do
+    if meta[:into_pipeline?] && FlowTestEditing.dirty?(state),
+      do: pipeline_with_test(state, user),
+      else: :gone
+  end
+
+  defp pipeline_with_test(state, user) do
+    case read(to_string(state.pipeline.id), user, state.tenant_id) do
+      {:ok, own} ->
+        own = Map.merge(own, Map.take(state, [:url_orientation, :executions_window]))
+
+        {:pipeline,
+         %{own | tests: FlowTestEditing.of_pipeline(state, user)}
+         |> show_details_tab("tests", user)}
+
+      {:error, error} ->
+        Logger.warning(
+          "Pipeline flow: pipeline #{state.pipeline.id} was not read when its draft went in, so " <>
+            "the unsaved changes of a test were not kept: #{inspect(error)}"
+        )
+
+        :gone
     end
   end
 

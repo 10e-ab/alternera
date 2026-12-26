@@ -21,10 +21,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestDraft do
   A draft of a request no longer open (declined) is shown read only.
   """
 
+  require Logger
+
   alias Alternera.Editing.Sessions
+  alias Alternera.ErrorMessage
   alias Alternera.Intakes.Drafts
   alias Alternera.Intakes.Flow
   alias Alternera.Pipelines.RequestDraft
+  alias Alternera.Testing.PipelineTests
 
   @typedoc "`Intakes.Drafts`'s entry: the draft, its request, its pipeline as saved."
   @type entry :: Drafts.entry()
@@ -143,14 +147,128 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestDraft do
     end
   end
 
-  @doc "What is said when the draft was discarded while it was open."
-  @spec gone_message(term()) :: String.t()
-  def gone_message(state) do
-    case of(state) do
-      nil -> "The draft was discarded."
-      %{request: request} -> "The draft of #{request.title} was discarded."
+  @doc """
+  What is said when the draft went while it was open: discarded, or put into
+  its pipeline (`meta` of `Changes.AnnounceRequestDraft`'s message). A page
+  goes on to the pipeline and says so (`closed_message/2` does not).
+  """
+  @spec gone_message(term(), map()) :: String.t()
+  def gone_message(state, %{into_pipeline?: true} = meta),
+    do: String.trim_trailing(closed_message(state, meta), ".") <> ": this is the pipeline itself."
+
+  def gone_message(state, meta), do: closed_message(state, meta)
+
+  @doc "`gone_message/2` where the draft's tab closes and nothing takes its place."
+  @spec closed_message(term(), map()) :: String.t()
+  def closed_message(state, meta) do
+    draft =
+      case of(state) do
+        nil -> "The draft"
+        %{request: request} -> "The draft of #{request.title}"
+      end
+
+    if meta[:into_pipeline?],
+      do: "#{draft} is in the pipeline now.",
+      else: "#{draft} was discarded."
+  end
+
+  @doc "What is said when it went into its pipeline and an unsaved test stayed open."
+  @spec kept_test_message(term(), map()) :: String.t()
+  def kept_test_message(state, meta),
+    do: gone_message(state, meta) <> " Your unsaved changes to the test are still here."
+
+  @doc "The button that puts a draft into its pipeline: what it does depends on release control."
+  @spec into_label(boolean()) :: String.t()
+  def into_label(false), do: "Make it live"
+  def into_label(true), do: "Save into the pipeline"
+
+  @doc "What that button asks first: what happens to traffic, to the tests and to the draft."
+  @spec into_confirm(String.t(), RequestDraft.t(), boolean()) :: String.t()
+  def into_confirm(name, draft, release_control) do
+    question =
+      if release_control,
+        do: "Save the draft into #{name}?",
+        else: "Make the draft of #{name} live?"
+
+    off? = RequestDraft.attrs(draft.definition)[:enabled] == false
+
+    traffic =
+      cond do
+        release_control and off? ->
+          "Traffic keeps running the released version until the next release, which switches the pipeline off."
+
+        release_control ->
+          "Traffic keeps running the released version until the next release."
+
+        off? ->
+          "The draft has the pipeline switched off, so no traffic runs it from then on."
+
+        true ->
+          "Traffic runs the draft's changes at once."
+      end
+
+    "#{question} #{traffic} The tests written in the draft move to the pipeline, and the draft is gone."
+  end
+
+  @doc "Whether the draft shown can be put into its pipeline: nothing unsaved, not behind."
+  @spec ready?(term()) :: boolean()
+  def ready?(state), do: match?(%{behind: 0}, of(state)) and saved?(state)
+
+  @doc "Whether the draft shown can be brought up to date: behind, and nothing unsaved."
+  @spec behind?(term()) :: boolean()
+  def behind?(state), do: match?(%{behind: n} when n > 0, of(state)) and saved?(state)
+
+  defp saved?(state),
+    do: drawn?(state) and open?(state) and not match?(%{dirty?: true}, state.draft)
+
+  @doc """
+  Puts the draft shown into its pipeline (`Drafts.put_into_pipeline/2`) and
+  runs the pipeline's tests on it. The hosts leave the draft when they are
+  told it is gone; a refusal is the state's notice. `read` is the draft's
+  `updated_at` as the button showed it: one saved while the question was up is
+  not what was said yes to.
+  """
+  @spec put_into_pipeline(map(), String.t() | nil, term()) :: map()
+  def put_into_pipeline(state, read, user) do
+    with %RequestDraft{} = draft <- row(state),
+         :ok <- as_shown(draft, read),
+         {:ok, %{pipeline: pipeline}} <-
+           Drafts.put_into_pipeline(draft, user, told: told(state, draft)) do
+      PipelineTests.after_save(pipeline.id, pipeline.tenant_id, actor: user)
+      state
+    else
+      nil ->
+        Logger.warning("Pipeline flow: no request's draft to put into #{state.pipeline.id}")
+        state
+
+      {:error, error} ->
+        Logger.error("Pipeline flow: draft not put into #{state.pipeline.id}: #{inspect(error)}")
+
+        why = Drafts.refusal(error) || ErrorMessage.human(error)
+
+        state
+        |> Map.put(:edit_notice, {:error, "The draft was not put into the pipeline: " <> why})
+        |> Map.put(:into_told, told_now(error, row(state)))
     end
   end
+
+  @doc "`:ok` when `read` is the `updated_at` of `draft`, as the button that was pressed showed it."
+  @spec as_shown(RequestDraft.t(), String.t() | nil) :: :ok | {:error, :draft_changed}
+  def as_shown(%{updated_at: at}, read),
+    do: if(DateTime.to_iso8601(at) == read, do: :ok, else: {:error, :draft_changed})
+
+  @doc """
+  What a page keeps of a refusal `{:others_use, names}`, for the next press
+  (`told/2`); nil for any other.
+  """
+  @spec told_now(term(), RequestDraft.t() | nil) :: {String.t(), DateTime.t(), [String.t()]} | nil
+  def told_now({:others_use, names}, %{id: id, updated_at: at}), do: {id, at, names}
+  def told_now(_error, _draft), do: nil
+
+  @doc "The pipelines the page (`into_told`) has said `draft`, as it is now, would break."
+  @spec told(map(), RequestDraft.t()) :: [String.t()]
+  def told(%{into_told: {id, at, names}}, %{id: id, updated_at: at}), do: names
+  def told(_page, _draft), do: []
 
   @doc "Why the draft does not take `what`, which writes to the live pipelines at once."
   @spec refusal(String.t()) :: String.t()

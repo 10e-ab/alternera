@@ -384,7 +384,24 @@ defmodule AlterneraWeb.Workbench.PipelineTestEditorItem do
       else: {:ok, state, []}
   end
 
+  # The request's draft went into its pipeline: the test is one of the
+  # pipeline's now, and so is a new one not saved yet.
+  def handle_info(
+        {:request_draft_deleted, _tenant_id, id, %{into_pipeline?: true}},
+        %{state: %{request_draft: %{id: draft_id}} = state, tenant_id: tenant_id},
+        ctx
+      ) do
+    if to_string(draft_id) == id,
+      do: {:ok, of_pipeline(state, ctx.current_user, tenant_id, @kept), []},
+      else: {:ok, state, []}
+  end
+
   def handle_info(_message, _tab, _ctx), do: :unhandled
+
+  @doc "`state` once the request's draft it runs on went into its pipeline: read again (`reread/4`) as the pipeline's."
+  @spec of_pipeline(map(), term(), String.t(), [atom()]) :: map()
+  def of_pipeline(state, user, tenant_id, keep),
+    do: reread(%{state | request_draft: nil, rev: state.rev + 1}, user, tenant_id, keep)
 
   @doc """
   `state` after its test was perhaps changed elsewhere: unchanged while the

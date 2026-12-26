@@ -10,6 +10,14 @@ defmodule Alternera.Intakes.Drafts do
   the revision (`Pipelines.Revisions.pin/2`), so what the draft started from
   can still be read when the pipeline has moved on.
 
+  One whose pipeline was saved since is brought up to date with it:
+  `up_to_date/2` shows what that does, `bring_up_to_date/2` does it
+  (`Intakes.DraftUpToDate`).
+
+  `put_into_pipeline/2` ends one: the pipeline is saved with what the draft
+  says, takes over its tests, and the draft goes
+  (`Intakes.DraftIntoPipeline`).
+
   A declined request keeps its drafts but offers them nowhere, and has them
   again when it is submitted anew. One that holds a draft cannot be marked
   as built (`Changes.RefuseBuiltWithDraft`): what the draft says would be
@@ -22,6 +30,8 @@ defmodule Alternera.Intakes.Drafts do
   alias Alternera.Editing.Document
   alias Alternera.Editing.DraftDiff
   alias Alternera.Editing.Kinds
+  alias Alternera.Intakes.DraftIntoPipeline
+  alias Alternera.Intakes.DraftUpToDate
   alias Alternera.Intakes.Flow
   alias Alternera.Intakes.Intake
   alias Alternera.Intakes.IntakeLink
@@ -108,7 +118,7 @@ defmodule Alternera.Intakes.Drafts do
   defp flow_pipelines(request),
     do: for(%{"pipeline_id" => id} <- List.wrap(request.flows), is_binary(id), do: id)
 
-  @doc "A refusal of `take/3` as the page says it; nil for any other error."
+  @doc "A refusal of `take/3` or `put_into_pipeline/2` as the page says it; nil for any other error."
   @spec refusal(term()) :: String.t() | nil
   def refusal(:closed), do: "Only a request that is neither built nor declined takes a draft."
 
@@ -117,7 +127,99 @@ defmodule Alternera.Intakes.Drafts do
 
   def refusal(:already_taken), do: "The request already has a draft of this pipeline."
   def refusal(:gone), do: "The pipeline no longer exists."
+
+  # `put_into_pipeline/2`'s.
+  def refusal(:pipeline_gone), do: refusal(:gone)
+
+  def refusal(:request_closed),
+    do: "The request is built or declined, so its drafts stay as they are."
+
+  def refusal(:draft_gone), do: "That draft is not there any more."
+
+  def refusal(:draft_changed),
+    do: "The draft was saved after this page read it. Look at it again, then try once more."
+
+  def refusal(:unsaved_changes),
+    do: "Someone has unsaved changes in the draft. Save or discard them in the draft first."
+
+  # `up_to_date/2`'s and `bring_up_to_date/2`'s.
+  def refusal(:up_to_date), do: "The draft is up to date with the pipeline already."
+
+  def refusal(:pipeline_changed),
+    do:
+      "The pipeline was saved again while you looked at this. " <>
+        "Here is what it says now; make your choices once more."
+
+  def refusal(:choices_open), do: "Something changed in both places still needs a choice."
+
+  def refusal(:start_unreadable),
+    do:
+      "The version of the pipeline the draft was copied from can no longer be read, " <>
+        "so the two cannot be put together. Take a new draft and make the changes there."
+
+  def refusal({:duplicate_ids, side, ids}) do
+    where =
+      case side do
+        :base -> "the version the draft was copied from"
+        :theirs -> "the pipeline"
+        :mine -> "the draft"
+      end
+
+    "Two steps are named #{sentence(ids)} in #{where}. Rename one of them first."
+  end
+
+  def refusal(:others_unread),
+    do: "Whether other pipelines use what the draft renamed could not be read. Try again."
+
+  def refusal({:others_use, names}) do
+    {use, they, them} =
+      if match?([_], names), do: {"uses", "it fails", "it"}, else: {"use", "they fail", "them"}
+
+    "The draft renames an input, a context name or a store that #{sentence(names)} still #{use}. " <>
+      "Once the draft is live, #{they} until you change #{them} too. " <>
+      "Press the button again to go on anyway."
+  end
+
+  def refusal({:behind, behind}) do
+    times = if behind == 1, do: "once", else: "#{behind} times"
+
+    "The pipeline was saved #{times} since the draft was copied from it. " <>
+      "Bring the draft up to date first, or those changes would be lost."
+  end
+
+  def refusal(%Ash.Error.Forbidden{}), do: "You may not save this pipeline."
   def refusal(_error), do: nil
+
+  defp sentence([name]), do: name
+  defp sentence(names), do: Enum.join(Enum.drop(names, -1), ", ") <> " and " <> List.last(names)
+
+  @doc """
+  Saves the pipeline with what `draft` says, as `actor`, moves the draft's
+  tests to the pipeline and drops the draft, all or nothing
+  (`Intakes.DraftIntoPipeline`). `draft` is the one the caller read: one
+  saved since is refused. Refused too, once, while other pipelines use a name
+  it renamed: `told:` takes the names of `{:others_use, names}`. `refusal/1`
+  says a refusal in words.
+  """
+  @spec put_into_pipeline(RequestDraft.t(), term(), keyword()) ::
+          {:ok, DraftIntoPipeline.result()} | {:error, DraftIntoPipeline.refusal() | term()}
+  defdelegate put_into_pipeline(draft, actor, opts \\ []), to: DraftIntoPipeline, as: :run
+
+  @doc """
+  What bringing `draft` up to date with its pipeline would do, with `picks`
+  for what both changed (`Intakes.DraftUpToDate.preview/2`); writes nothing.
+  """
+  @spec up_to_date(RequestDraft.t(), DraftUpToDate.picks()) ::
+          {:ok, DraftUpToDate.preview()} | {:error, DraftUpToDate.refusal() | term()}
+  defdelegate up_to_date(draft, picks \\ %{}), to: DraftUpToDate, as: :preview
+
+  @doc """
+  Brings a draft up to date with its pipeline, as `actor`, the way `preview`
+  (`up_to_date/2`) showed it. `refusal/1` says a refusal in words.
+  """
+  @spec bring_up_to_date(DraftUpToDate.preview(), term()) ::
+          {:ok, RequestDraft.t()} | {:error, DraftUpToDate.refusal() | term()}
+  defdelegate bring_up_to_date(preview, actor), to: DraftUpToDate, as: :run
 
   @doc "Drops a draft, with the tests written for it."
   @spec discard(RequestDraft.t(), term()) :: :ok | {:error, term()}

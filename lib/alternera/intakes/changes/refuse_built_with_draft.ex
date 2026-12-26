@@ -34,8 +34,8 @@ defmodule Alternera.Intakes.Changes.RefuseBuiltWithDraft do
         Ash.Changeset.add_error(changeset,
           field: :to,
           message:
-            "the request still has a draft of #{Enum.join(names, " and ")}: save its changes in " <>
-              "the pipeline and discard the draft first"
+            "the request still has a draft of #{Enum.join(names, " and ")}: put it into its " <>
+              "pipeline, or discard it, first"
         )
 
       {:error, _logged} ->

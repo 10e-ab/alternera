@@ -84,6 +84,19 @@ defmodule Alternera.Pipelines.RequestDraft do
       change Changes.AnnounceRequestDraft
     end
 
+    # What the pipeline changed since is in the definition now
+    # (`Intakes.DraftUpToDate`), so both move together.
+    update :bring_up_to_date do
+      accept [:definition, :base_revision]
+      require_atomic? false
+
+      change set_attribute(:taken_at, &DateTime.utc_now/0)
+      change Alternera.Intakes.Changes.RequestOpen
+      change Changes.ValidateRequestDraft
+      change Changes.StampRequestDraft
+      change Changes.AnnounceRequestDraft
+    end
+
     destroy :destroy do
       primary? true
       require_atomic? false
@@ -136,10 +149,15 @@ defmodule Alternera.Pipelines.RequestDraft do
     attribute :base_revision, :integer do
       allow_nil? false
       public? true
-      description "The pipeline's revision the draft was taken from."
+
+      description "The pipeline's revision the draft was taken from, or last brought up to date with."
     end
 
-    attribute :taken_at, :utc_datetime_usec, allow_nil?: false, public?: true
+    attribute :taken_at, :utc_datetime_usec do
+      allow_nil? false
+      public? true
+      description "When the draft was taken from that revision, or brought up to date with it."
+    end
 
     attribute :definition, :map do
       allow_nil? false

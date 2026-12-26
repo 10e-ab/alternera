@@ -138,8 +138,9 @@ defmodule Alternera.Editing.DraftMerge.Ids do
     take_free_id(state, sides, id)
   end
 
-  # The steps `side` renamed: `%{old => new}`.
-  defp renames(base, side) do
+  @doc "The steps `side` renamed of `base` (their sections): `%{old id => new id}`."
+  @spec renames(map(), map()) :: %{String.t() => String.t()}
+  def renames(base, side) do
     shared = MapSet.intersection(MapSet.new(ids(base)), MapSet.new(ids(side)))
     base_places = places(base, shared)
     side_places = places(side, shared)

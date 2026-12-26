@@ -163,7 +163,8 @@ defmodule AlterneraWeb.PipelinesLive.EditingPanels do
   attr :target, :any, required: true
   attr :id_prefix, :string, required: true
 
-  defp change_row(assigns) do
+  @doc "One change (a `DraftDiff` item) as a list row; `toggle_change_diff` with its `key` opens its diff."
+  def change_row(assigns) do
     item = assigns.item
 
     assigns =
@@ -286,10 +287,22 @@ defmodule AlterneraWeb.PipelinesLive.EditingPanels do
   # The label of the diff box behind *Show diff*.
   defp label(item), do: item |> what() |> Enum.map_join(&elem(&1, 1))
 
-  defp meta_label(field), do: Map.get(@meta_labels, field) || humanize(field)
+  @doc "A pipeline field as the screens name it."
+  @spec meta_label(String.t()) :: String.t()
+  def meta_label(field), do: Map.get(@meta_labels, field) || humanize(field)
+
+  @doc "A step's field as the screens name it; a setting by its own name."
+  @spec field_label(String.t()) :: String.t()
+  def field_label("settings." <> key), do: key
+  def field_label(field), do: node_field(field)
+
   defp node_field(field), do: Map.get(@node_fields, field) || humanize(field)
 
   defp humanize(field), do: field |> to_string() |> String.replace("_", " ")
+
+  @doc "A step or a list as `Editing.DraftMerge` names it (`before`, `choice-1/branch:0`), in words."
+  @spec place(String.t()) :: String.t()
+  def place(name), do: name |> String.replace("/", " / ", global: false) |> where()
 
   # A section by its title; a list in a container as "<id> / <list>".
   defp where(nil), do: "(none)"
@@ -339,7 +352,9 @@ defmodule AlterneraWeb.PipelinesLive.EditingPanels do
   defp show_value(value), do: to_string(value)
 
   # Maps and lists as indented JSON, so the diff goes line by line.
-  defp diff_values(%{from: from, to: to}), do: %{from: diff_text(from), to: diff_text(to)}
+  @doc "The two values of a change as `VersionDiff` compares them line by line."
+  @spec diff_values(%{from: term(), to: term()}) :: %{from: term(), to: term()}
+  def diff_values(%{from: from, to: to}), do: %{from: diff_text(from), to: diff_text(to)}
 
   defp diff_text(nil), do: ""
 

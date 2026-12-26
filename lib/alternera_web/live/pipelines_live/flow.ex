@@ -863,7 +863,7 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   # A request's draft saved, taken or discarded: the switcher and the group
   # of its tests, or the draft shown. Discarded, that one leads to the
   # pipeline's own flow.
-  def handle_info({event, _tenant_id, _id, _meta} = message, socket)
+  def handle_info({event, _tenant_id, _id, meta} = message, socket)
       when event in [:request_draft_changed, :request_draft_deleted] do
     flow = socket.assigns.flow
 
@@ -871,12 +871,24 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
       {:ok, flow} ->
         {:noreply, socket |> assign(:flow, flow) |> run_background()}
 
+      {:pipeline, own} ->
+        FlowState.observe_draft(own)
+        path = created_path(socket, own.pipeline.id)
+        join = if String.contains?(path, "?"), do: "&", else: "?"
+
+        {:noreply,
+         socket
+         |> notify_success(FlowRequestDraft.kept_test_message(flow, meta))
+         |> assign(flow: own, page_title: flow_title(own))
+         |> run_background()
+         |> push_patch(to: path <> join <> "pipeline_tab=tests", replace: true)}
+
       :gone ->
         {:noreply,
          socket
          |> assign(:flow_gone?, true)
-         |> put_flash(:info, FlowRequestDraft.gone_message(flow))
-         |> push_navigate(to: ~p"/pipelines/#{flow.pipeline.id}/flow")}
+         |> put_flash(:info, FlowRequestDraft.gone_message(flow, meta))
+         |> push_navigate(to: created_path(socket, flow.pipeline.id))}
     end
   end
 

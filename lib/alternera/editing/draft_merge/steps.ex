@@ -146,6 +146,7 @@ defmodule Alternera.Editing.DraftMerge.Steps do
             kind: :step,
             name: id,
             fields: field_list(values),
+            holder: holder,
             inside: inside
           })
         )

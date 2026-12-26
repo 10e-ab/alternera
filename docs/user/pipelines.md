@@ -4714,7 +4714,15 @@ The preview runs the draft, and the other pipelines it calls or
 that wrap it as they are saved; its [tests](#tests-in-a-requests-draft)
 run on all of the request's drafts.
 
-Drafts are started and discarded on the request
+**Make it live**, beside Save, puts the draft into the pipeline; with
+release control on it is **Save into the pipeline**, and the next release
+makes it live. It is there when the draft has no unsaved changes. While
+the draft is behind the pipeline, the button is **Bring up to date**, which
+brings the pipeline's changes into the draft first. Anyone who has the draft open is taken to the
+pipeline; in the Workbench the draft's tab closes. If they have unsaved
+changes in one of its tests, the test stays open as the pipeline's, with
+the changes. Drafts are started on the request, and can be brought up to
+date, put into the pipeline or discarded there too
 ([Pipeline drafts](work.md#pipeline-drafts)).
 If the draft you have open is discarded there, you go to the pipeline
 instead, or its Workbench tab closes. The draft of a declined request can
@@ -5091,7 +5099,8 @@ lists the tests written for the request first, marked **this request**,
 then the pipeline's own. All of them run on the request's drafts, so you
 see what the change breaks before it is live. **New test** and **Save as
 test** there make tests for the request: they stay with the draft, do not
-count for the pipeline and go when the draft is discarded. The
+count for the pipeline, go when the draft is discarded, and become the
+pipeline's own when the draft is put into it. The
 pipeline's own tests are changed on the pipeline, not in the draft. **Run
 and save** keeps the results with the draft.
 

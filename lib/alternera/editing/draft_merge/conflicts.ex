@@ -11,6 +11,7 @@ defmodule Alternera.Editing.DraftMerge.Conflicts do
     mine: nil,
     fields: [],
     removed_by: nil,
+    holder: nil,
     inside: [],
     choices: [:mine, :theirs]
   }

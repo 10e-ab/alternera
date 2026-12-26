@@ -92,6 +92,8 @@ defmodule Alternera.Editing.DraftMerge do
           mine: term(),
           fields: [map()],
           removed_by: :mine | :theirs | nil,
+          # Whose loop has the steps in `inside`, when only one side has any.
+          holder: :mine | :theirs | nil,
           inside: [String.t()],
           choices: [pick()],
           pick: pick() | nil
@@ -148,6 +150,42 @@ defmodule Alternera.Editing.DraftMerge do
       if Enum.any?(conflicts, &is_nil(&1.pick)), do: {:conflicts, result}, else: {:ok, result}
     end
   end
+
+  @doc """
+  The steps `mine` renamed of `base` (each as `merge/4` takes them), old id
+  to new: those the merge recognises as one step, so not one renamed and
+  changed at once.
+  """
+  @spec renames(map(), map()) :: %{String.t() => String.t()}
+  def renames(base, mine) do
+    Ids.renames(
+      Flow.sections(definition(base, base)),
+      Flow.sections(definition(mine, base))
+    )
+  end
+
+  @doc """
+  The steps of `mine` that have another id in `result`, what `merge/4` made
+  of the same three, old id to new: those renumbered, and those that took
+  the pipeline's rename.
+  """
+  @spec moved_ids(map(), map(), map(), result()) :: %{String.t() => String.t()}
+  def moved_ids(base, theirs, mine, result) do
+    renamed = renames(base, mine)
+    had = step_ids(definition(mine, base))
+    now = step_ids(result.definition)
+
+    followed =
+      for {old, new} <- renames(base, theirs),
+          before = Map.get(renamed, old, old),
+          before in had and before not in now and new in now,
+          into: %{},
+          do: {before, new}
+
+    Map.merge(followed, result.renumbered)
+  end
+
+  defp step_ids(definition), do: definition |> Flow.sections() |> Ids.ids()
 
   # The definition as a document stores it, so the three compare alike.
   defp definition(source, base) do

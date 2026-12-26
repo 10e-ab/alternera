@@ -103,12 +103,20 @@ defmodule Alternera.Editing.DraftDiff do
     fallback
   end
 
-  @doc "The draft's changes against `base`, in pipeline order, each with who made it."
-  @spec diff(Document.t(), Document.t(), [map()]) :: [item()]
+  @doc """
+  The draft's changes against `base`, in pipeline order, each with who made
+  it. Of two documents with no log between them, `log` is the steps' renames,
+  old id to new, all made at once: a new id may be another's old one.
+  """
+  @spec diff(Document.t(), Document.t(), [map()] | %{String.t() => String.t()}) :: [item()]
+  def diff(base, draft, %{} = renames), do: diff(base, draft, [], {:at_once, renames})
+
   def diff(base, draft, log) do
     log = since_rebase(log)
-    renames = renames(log)
+    diff(base, draft, log, renames(log))
+  end
 
+  defp diff(base, draft, log, renames) do
     (meta_items(base, draft) ++
        label_items(base, draft) ++
        parameter_items(base, draft) ++
@@ -317,6 +325,15 @@ defmodule Alternera.Editing.DraftDiff do
   end
 
   defp final_id(nil, _renames), do: nil
+
+  # A step whose id another one took, itself not renamed, is gone.
+  defp final_id(id, {:at_once, renames}) do
+    case renames do
+      %{^id => new} -> new
+      _not_renamed -> if id in Map.values(renames), do: {:gone, id}, else: id
+    end
+  end
+
   defp final_id(id, renames), do: final_id(id, renames, 0)
 
   defp final_id(id, renames, depth) when depth < 50 do
@@ -329,6 +346,8 @@ defmodule Alternera.Editing.DraftDiff do
   defp final_id(id, _renames, _depth), do: id
 
   # Every id a node went by in this draft, ending with `id`.
+  defp aliases(id, {:at_once, _renames}), do: [id]
+
   defp aliases(id, renames) do
     earlier = for {old, _new} <- renames, final_id(old, renames) == id, do: old
     [id | earlier]

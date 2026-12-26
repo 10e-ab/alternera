@@ -1317,6 +1317,40 @@ defmodule Alternera.Testing.PipelineTests do
 
   def rename_steps(_tenant_id, _pipeline_id, _renames, _request_draft_id), do: :ok
 
+  @doc """
+  Makes the tests of a request's draft the pipeline's own, as `actor`, and
+  says how many: the draft was put into the pipeline and is about to go,
+  which would delete them. Their results stay the draft's
+  (`latest_results/3`), so each counts as not run until it runs on the
+  pipeline. The first one refused is returned (logged).
+  """
+  @spec take_over(RequestDraft.t(), term()) :: {:ok, non_neg_integer()} | {:error, term()}
+  def take_over(%RequestDraft{id: id, tenant_id: tenant_id}, actor) do
+    PipelineTest
+    |> Ash.Query.for_read(:any)
+    |> Ash.Query.filter(request_draft_id == ^id)
+    |> Ash.read(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, tests} ->
+        Enum.reduce_while(tests, {:ok, 0}, fn test, {:ok, count} ->
+          case Ash.update(test, %{}, action: :take_over, actor: actor, tenant: tenant_id) do
+            {:ok, _test} -> {:cont, {:ok, count + 1}}
+            {:error, error} -> {:halt, {:error, error}}
+          end
+        end)
+
+      {:error, error} ->
+        {:error, error}
+    end
+    |> tap(fn
+      {:ok, _count} ->
+        :ok
+
+      {:error, error} ->
+        Logger.error("Pipeline tests: draft #{id}'s tests were not taken over: #{inspect(error)}")
+    end)
+  end
+
   # Whose tests run on the renamed step: `{:only, requests}`, or all but
   # those of the requests with a draft of the pipeline of their own.
   defp draft_requests(tenant_id, pipeline_id, nil) do
@@ -1372,7 +1406,10 @@ defmodule Alternera.Testing.PipelineTests do
         :ok
 
       {:ok, stubs} ->
-        moves = Enum.map(stubs, &{&1, renames[&1.step_id]})
+        moves =
+          stubs
+          |> Enum.map(&{&1, renames[&1.step_id]})
+          |> free_moves(tenant_id, pipeline_id, renames)
 
         if Enum.any?(Map.values(renames), &Map.has_key?(renames, &1)) do
           moves
@@ -1391,10 +1428,54 @@ defmodule Alternera.Testing.PipelineTests do
     end
   end
 
+  # The moves whose call has no stub yet. One left over from a step that is
+  # gone would refuse the move in the database, and with it everything else
+  # written in the caller's transaction.
+  defp free_moves(moves, tenant_id, pipeline_id, renames) do
+    tests = moves |> Enum.map(fn {stub, _new} -> stub.pipeline_test_id end) |> Enum.uniq()
+    staying = Map.values(renames) -- Map.keys(renames)
+
+    PipelineTestStub
+    |> Ash.Query.filter(
+      pipeline_test_id in ^tests and pipeline_id == ^pipeline_id and step_id in ^staying
+    )
+    |> Ash.read(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, there} ->
+        taken = MapSet.new(there, &{&1.pipeline_test_id, &1.kind, &1.step_id, &1.ordinal})
+
+        Enum.reject(moves, fn {stub, new} ->
+          taken? =
+            MapSet.member?(taken, {stub.pipeline_test_id, stub.kind, new, stub.ordinal})
+
+          if taken?,
+            do:
+              Logger.warning(
+                "Pipeline tests: stub #{stub.id} was not moved to step #{new}: its test has " <>
+                  "a stub of that call already"
+              )
+
+          taken?
+        end)
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline tests: the stubs under the new step ids of #{pipeline_id} were not read, so " <>
+            "none was moved: #{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
+  # In a caller's transaction too: a test refused is left, not a reason to
+  # roll back what the caller wrote.
+  defp update_or_leave(changeset), do: Ash.update(changeset, rollback_on_error?: false)
+
   defp set_stub_step(stub, step_id, tenant_id) do
     stub
     |> Ash.Changeset.for_update(:edit, %{step_id: step_id}, tenant: tenant_id, authorize?: false)
-    |> Ash.update()
+    |> update_or_leave()
     |> case do
       {:ok, stub} ->
         stub
@@ -1423,7 +1504,7 @@ defmodule Alternera.Testing.PipelineTests do
             tenant: tenant_id,
             authorize?: false
           )
-          |> Ash.update()
+          |> update_or_leave()
           |> case do
             {:ok, _test} ->
               :ok

@@ -250,4 +250,30 @@ defmodule Alternera.Editing.DraftDiffTest do
              end) =~ "no readable time"
     end
   end
+
+  test "renames made at once: a step that took another's id, and that one's new id" do
+    doc = &Document.new(%{"name" => "Orders", "before" => &1})
+    renames = %{"x" => "two", "two" => "three"}
+
+    assert [
+             %{kind: :renamed, node: "two", from: "x"},
+             %{kind: :renamed, node: "three", from: "two"}
+           ] =
+             DraftDiff.diff(
+               doc.([rewrite("x", "1"), rewrite("two", "2")]),
+               doc.([rewrite("two", "1"), rewrite("three", "2")]),
+               renames
+             )
+  end
+
+  test "renames made at once: the step whose id was taken is removed" do
+    doc = &Document.new(%{"name" => "Orders", "before" => &1})
+
+    assert [%{kind: :renamed, node: "two", from: "x"}, %{kind: :removed, node: "two"}] =
+             DraftDiff.diff(
+               doc.([rewrite("x", "1"), rewrite("two", "2")]),
+               doc.([rewrite("two", "1")]),
+               %{"x" => "two"}
+             )
+  end
 end

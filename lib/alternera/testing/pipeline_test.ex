@@ -346,6 +346,14 @@ defmodule Alternera.Testing.PipelineTest do
               validation: Alternera.Testing.Validations.ExpectedUpdatedAt, read: :any}
     end
 
+    # `PipelineTests.take_over/2`: the request's draft went into the pipeline.
+    update :take_over do
+      description "Make a request's test one of the pipeline's own."
+      accept []
+      change set_attribute(:request_draft_id, nil)
+      require_atomic? false
+    end
+
     update :accept_result do
       description "Accept new result: the run's snapshot becomes the expectations"
       accept []

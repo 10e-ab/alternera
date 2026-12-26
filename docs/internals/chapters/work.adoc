@@ -218,9 +218,11 @@ request's builder, on any request past draft. Draft and Tasks are shown to
 every reader while the request has a draft of a pipeline or a task;
 when the last one goes, a reader who does not build the request is sent
 to Landscape. Draft (`RequestLive.Drafts`, over `Intakes.Drafts`) lists
-the drafts and takes and discards them; the page subscribes to
-`RequestDraft.topic/1` and reads its drafts again on a message that names
-the request. How much a draft changes (`Drafts.changes/1`) is computed
+the drafts, takes and discards them, and puts one into its pipeline or,
+when it is behind, brings it up to date first; the page subscribes to `RequestDraft.topic/1` and reads its
+drafts again on a message that names the request, and to
+`pipeline_tests:<tenant>`, because a run on the pipeline may prove a
+scenario. How much a draft changes (`Drafts.changes/1`) is computed
 only while the section is open, because it reads a pipeline revision per
 draft. Check request asks about the sections
 `Builder.asked_sections/2` gives, out of `request`, `systems`,

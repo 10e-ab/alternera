@@ -5,9 +5,14 @@ defmodule Alternera.Pipelines.Changes.AnnounceRequestDraft do
   `RequestDraft.topic/1`:
 
     * `{:request_draft_changed, tenant_id, id, %{pipeline_id, intake_id}}`
-    * `{:request_draft_deleted, tenant_id, id, %{pipeline_id, intake_id}}`
+    * `{:request_draft_deleted, tenant_id, id, %{pipeline_id, intake_id}}`,
+      with `into_pipeline?: true` when it went because it was put into its
+      pipeline (`put_into_pipeline/1`)
 
   Never on a pipeline's own topic: nothing about the pipeline changed.
+
+  A write inside a surrounding transaction (`Pipelines.in_transaction_context/0`)
+  announces nothing: whoever runs the transaction does, once it committed.
   """
   use Ash.Resource.Change
 
@@ -18,6 +23,9 @@ defmodule Alternera.Pipelines.Changes.AnnounceRequestDraft do
   @impl true
   def change(changeset, _opts, _context) do
     Ash.Changeset.after_transaction(changeset, fn
+      %{context: %{announce: :after_commit}}, {:ok, _draft} = result ->
+        result
+
       changeset, {:ok, draft} ->
         broadcast(changeset.action_type, draft)
         {:ok, draft}
@@ -31,10 +39,14 @@ defmodule Alternera.Pipelines.Changes.AnnounceRequestDraft do
   @spec changed(RequestDraft.t()) :: :ok | {:error, term()}
   def changed(draft), do: broadcast(:update, draft)
 
-  defp broadcast(action_type, draft) do
+  @doc "Announces a draft that is gone because its pipeline has it now."
+  @spec put_into_pipeline(RequestDraft.t()) :: :ok | {:error, term()}
+  def put_into_pipeline(draft), do: broadcast(:destroy, draft, %{into_pipeline?: true})
+
+  defp broadcast(action_type, draft, more \\ %{}) do
     tag = if action_type == :destroy, do: :request_draft_deleted, else: :request_draft_changed
     meta = %{pipeline_id: to_string(draft.pipeline_id), intake_id: to_string(draft.intake_id)}
-    message = {tag, draft.tenant_id, to_string(draft.id), meta}
+    message = {tag, draft.tenant_id, to_string(draft.id), Map.merge(meta, more)}
 
     case Phoenix.PubSub.broadcast(
            Alternera.PubSub,
