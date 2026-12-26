@@ -454,6 +454,20 @@ defmodule Alternera.Testing.IgnoreRuleMatcher do
   end
 
   @doc """
+  Whether an `ignored_field_patterns` entry covers `path`, a path known from
+  the root of the body. The functions above also take a pattern that *ends*
+  with the path, since a path read out of a diff can lack its start; for a
+  whole path that would let a rule for `$.order.id` cover a top-level `id`.
+  """
+  @spec whole_path_ignored?(String.t(), map() | nil) :: boolean()
+  def whole_path_ignored?(path, rules) when is_binary(path) do
+    field = normalize_json_path(path)
+
+    (get_in(rules || %{}, ["body", "ignored_field_patterns"]) || [])
+    |> Enum.any?(&covers_path?(field, normalize_json_path(&1["path"] || "")))
+  end
+
+  @doc """
   Indexes (0-based, into `String.split(diff, "\\n")`) of the changed lines
   of a JSON body diff whose field an `ignored_field_patterns` entry covers,
   so the review can mark them as ignored. Lines that name no key (a bare
@@ -1137,24 +1151,27 @@ defmodule Alternera.Testing.IgnoreRuleMatcher do
     pattern_normalized = normalize_json_path(pattern)
     field_normalized = normalize_json_path(field)
 
+    # Pattern ends with the field (for nested paths)
+    String.ends_with?(pattern_normalized, ".#{field_normalized}") or
+      covers_path?(field_normalized, pattern_normalized)
+  end
+
+  # Both normalized.
+  defp covers_path?(field, pattern) do
     cond do
       # Exact match
-      pattern_normalized == field_normalized ->
+      pattern == field ->
         true
 
       # Prefix match: pattern "data" matches field "data.languages.language"
-      String.starts_with?(field_normalized, "#{pattern_normalized}.") ->
-        true
-
-      # Pattern ends with the field (for nested paths)
-      String.ends_with?(pattern_normalized, ".#{field_normalized}") ->
+      String.starts_with?(field, "#{pattern}.") ->
         true
 
       # Wildcard matching
-      String.contains?(pattern_normalized, "*") ->
-        pattern_normalized
+      String.contains?(pattern, "*") ->
+        pattern
         |> wildcard_to_regex()
-        |> RegexCache.match_compiled?(field_normalized)
+        |> RegexCache.match_compiled?(field)
 
       true ->
         false
