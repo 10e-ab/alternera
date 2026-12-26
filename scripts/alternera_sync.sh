@@ -38,7 +38,11 @@ since=${4:-}
 bin=${ALTERNERA_BIN:-alternera}
 state_dir=${ALTERNERA_SYNC_STATE:-$HOME/.local/state/alternera-sync}
 mode=${ALTERNERA_SYNC_MODE:-update_existing}
-state_file="$state_dir/$source_context--$target_context--$tenant.since"
+# The names go into the file's name with everything but letters, digits,
+# dot, dash and underscore replaced: a tenant "Sales/EU" must not name a
+# folder.
+state_name=$(printf '%s' "$source_context--$target_context--$tenant" | LC_ALL=C tr -c 'A-Za-z0-9._-' '_')
+state_file="$state_dir/$state_name.since"
 
 # What a later kind names comes first: an API definition's releases hold the
 # schema versions a pipeline step names (common/HealthResponse@^1.0), a
