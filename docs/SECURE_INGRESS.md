@@ -193,8 +193,8 @@ its endpoint certificate nor its CA.
 
 Caddy keeps its certificate directory `0700` and the key `0600`, owned by
 its own user, so the user the container runs as (`USER_UID` in
-`docker-compose.yml`, 1000 by default) needs read access. A POSIX ACL with a
-default entry makes renewed files inherit it:
+`docker-compose.yml`, 1000 by default) needs read access. A POSIX ACL
+grants it:
 
 ```bash
 D=/var/lib/caddy/.local/share/caddy/certificates/acme-v02.api.letsencrypt.org-directory/<host>
@@ -202,6 +202,61 @@ sudo setfacl -m u:<app-user>:rx "$D"
 sudo setfacl -d -m u:<app-user>:r "$D"
 sudo setfacl -m u:<app-user>:r "$D"/<host>.crt "$D"/<host>.key
 ```
+
+The default entry does not carry the access over a renewal by itself. Caddy
+writes a renewed file with mode `0600`, that mode becomes the new file's ACL
+mask, and the inherited entry then grants nothing (`getfacl` shows
+`user:<app-user>:r--  #effective:---`). The third command has to run again
+after every renewal, and soon: the listener re-validates the pair when the
+files change, so TLS on the proxy port is refused from the renewal until
+the access is back (the log reads
+`endpoint certificate unusable ({:certfile, :eacces})`). A systemd path
+unit on the host runs it the moment Caddy replaces a file. The script
+changes a file only when its entry is missing or masked, so its own change
+does not start it again:
+
+```sh
+#!/bin/sh
+# /usr/local/sbin/alternera-endpoint-cert-acl (mode 755)
+set -eu
+APP_USER=<app-user>
+D=/var/lib/caddy/.local/share/caddy/certificates/acme-v02.api.letsencrypt.org-directory/<host>
+for f in "$D/<host>.crt" "$D/<host>.key"; do
+  [ -e "$f" ] || continue
+  if getfacl -pc "$f" | grep "^user:$APP_USER:r" | grep -qv "#effective:-"; then
+    continue
+  fi
+  setfacl -m "u:$APP_USER:r" "$f"
+  echo "restored read access for $APP_USER on $f"
+done
+```
+
+```ini
+# /etc/systemd/system/alternera-endpoint-cert-acl.service
+[Unit]
+Description=Restore the Alternera app's read access to Caddy's renewed certificate
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/alternera-endpoint-cert-acl
+```
+
+```ini
+# /etc/systemd/system/alternera-endpoint-cert-acl.path
+[Unit]
+Description=Watch Caddy's certificate folder for a renewed pair
+
+[Path]
+PathChanged=/var/lib/caddy/.local/share/caddy/certificates/acme-v02.api.letsencrypt.org-directory/<host>
+Unit=alternera-endpoint-cert-acl.service
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Enable it with `sudo systemctl daemon-reload` and
+`sudo systemctl enable --now alternera-endpoint-cert-acl.path`. The
+listener picks the readable pair up without a restart.
 
 Then recreate the container (`docker compose up -d app`; a plain restart
 does not apply a new mount). The boot log reads
