@@ -17,10 +17,13 @@ defmodule AlterneraWeb.Live.Shared.TraceMembers do
 
   require Logger
 
+  alias Alternera.DataMasker
+  alias Alternera.HeaderUtils
   alias Alternera.Proxy.ExchangeTrace
   alias Alternera.Proxy.HttpExchange
   alias Alternera.Proxy.TraceContext
   alias Alternera.ScopedEnv
+  alias Alternera.Settings
   alias AlterneraWeb.Live.Shared.ExchangeDetail
   alias AlterneraWeb.Live.Shared.ExchangePipelineChanges
 
@@ -52,12 +55,16 @@ defmodule AlterneraWeb.Live.Shared.TraceMembers do
     modal = %{
       trace_hex: TraceContext.to_hex(trace_id),
       opened_from: exchange.id,
+      # The correlation header's value the members share, or nil.
+      correlation_id: Map.get(exchange, :correlation_id),
+      correlation_names: correlation_names(exchange),
       count: exchange.trace_count
     }
 
     case ExchangeTrace.members(tenant_id, trace_id,
            limit: limit,
            select: @member_columns,
+           correlation_id: Map.get(exchange, :correlation_id),
            around: exchange.id
          ) do
       {:ok, %{rows: rows, more?: more?}} ->
@@ -98,10 +105,55 @@ defmodule AlterneraWeb.Live.Shared.TraceMembers do
     with {:ok, id} <- Ecto.UUID.cast(value),
          {:ok, exchange} <- Ash.get(HttpExchange, id, actor: user, tenant: tenant_id),
          count when count > 1 <-
-           ExchangeTrace.count(tenant_id, TraceContext.effective(exchange), around: id) do
+           ExchangeTrace.count(tenant_id, TraceContext.effective(exchange),
+             around: id,
+             correlation_id: exchange.correlation_id
+           ) do
       {:ok, read(Map.put(exchange, :trace_count, count), tenant_id)}
     else
       reason -> {:refused, reason}
+    end
+  end
+
+  # The request headers of `exchange` that hold its correlation id: the one
+  # it was read from, which the setting may not name any more.
+  defp correlation_names(%{correlation_id: id, request_headers: %{} = headers})
+       when is_binary(id) do
+    for {name, value} <- headers, is_binary(value), HeaderUtils.trim(value) == id, do: name
+  end
+
+  defp correlation_names(_exchange), do: []
+
+  @doc """
+  What the button that applies `table_filter/3` says. The members of a trace
+  with a correlation id are the trace's exchanges and those that share the
+  id, and the table filters on one of the two, so it promises no number.
+  """
+  @spec table_label(map()) :: String.t()
+  def table_label(%{correlation_id: id}) when is_binary(id), do: "Filter the table"
+  def table_label(modal), do: "Show all #{modal.count} in the table"
+
+  @doc """
+  The monitor filter behind `table_label/1`'s button: the correlation id
+  when the exchange the modal was opened from has one, else the trace.
+  `viewer` holds `:tenant_id`, `:masking_enabled` and `:mask_headers`; one
+  who sees the header the id came from masked gets the trace, since the
+  filter's value is in the URL.
+  """
+  @spec table_filter(map() | nil, String.t(), map()) :: %{String.t() => String.t()}
+  def table_filter(modal, trace_id, viewer) do
+    masked? = &DataMasker.config_masked_key?(&1, viewer.masking_enabled, viewer.mask_headers)
+
+    case modal do
+      %{correlation_id: value, correlation_names: names} when is_binary(value) ->
+        current = List.wrap(Settings.get_correlation_header(viewer.tenant_id))
+
+        if Enum.any?(current ++ names, masked?),
+          do: %{"trace_id" => TraceContext.to_hex(trace_id)},
+          else: %{"correlation_id" => value}
+
+      _no_shared_value ->
+        %{"trace_id" => TraceContext.to_hex(trace_id)}
     end
   end
 

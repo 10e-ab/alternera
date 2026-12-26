@@ -8,6 +8,7 @@ defmodule Alternera.Proxy.QueryFilters do
   import Ash.Query
   import Ash.Expr
 
+  alias Alternera.MaskedSearch
   alias Alternera.Proxy.TraceContext
 
   @doc """
@@ -133,4 +134,38 @@ defmodule Alternera.Proxy.QueryFilters do
       :error -> filter(query, false)
     end
   end
+
+  @doc """
+  Filter exchanges to one value of the tenant's correlation header
+  (`Proxy.CorrelationHeader`), whole and as sent. Blank is a no-op. `masked`
+  is the search's masking configuration (`MaskedSearch.config/1`): where the
+  header is masked, nothing matches, nor does a row whose value came from
+  another masked header.
+  """
+  def apply_correlation_filter(query, value, _masked) when value in [nil, ""], do: query
+
+  def apply_correlation_filter(query, value, masked) do
+    if MaskedSearch.correlation_masked?(masked),
+      do: match_nothing(query),
+      else: query |> filter(correlation_id == ^value) |> visible_correlation(masked)
+  end
+
+  @doc """
+  Leaves out the rows whose correlation id is the value of a request header
+  masked for the search (`MaskedSearch.ash_correlation_visible/3`).
+  """
+  def visible_correlation(query, masked) do
+    visible =
+      MaskedSearch.ash_correlation_visible(masked, ref(:correlation_id), ref(:request_headers))
+
+    if visible == true, do: query, else: filter(query, ^visible)
+  end
+
+  @doc """
+  A filter no row passes, which keeps the query's other filters.
+  `filter(query, false)` drops them, the time range with them, and
+  `Preparations.RequireTimeRange` then refuses the read instead of answering
+  nothing.
+  """
+  def match_nothing(query), do: filter(query, is_nil(id))
 end

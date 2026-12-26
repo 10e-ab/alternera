@@ -179,6 +179,16 @@ defmodule Alternera.Proxy.ReverseHeaders do
     end
   end
 
+  @doc """
+  The names in `headers` (lower-case names) that are twins of `header`
+  (lower case), which the proxy is about to add: they would shadow it as
+  `shadowing_twins/1` says, which ran before the header was there.
+  """
+  @spec twins_of([{String.t(), String.t()}], String.t()) :: [String.t()]
+  def twins_of(headers, header) when is_list(headers) and is_binary(header) do
+    for {name, _value} <- headers, twin_bytes?(name), fold_twin(name) == header, do: name
+  end
+
   defp twin_bytes?(name) when is_binary(name), do: :binary.match(name, ["_", "."]) != :nomatch
   defp twin_bytes?(_name), do: false
 

@@ -15,6 +15,7 @@ defmodule Alternera.Mcp.ProxyTools do
   alias Alternera.MaskingAccess
   alias Alternera.Mcp.QueryGuards
   alias Alternera.Mcp.ToolFailure
+  alias Alternera.Proxy.CorrelationHeader
   alias Alternera.Proxy.HttpExchange
   alias Alternera.Proxy.TraceContext
   alias Alternera.Search.Timeline
@@ -140,6 +141,10 @@ defmodule Alternera.Mcp.ProxyTools do
       argument :trace_id, :string do
         description "Only the exchanges of this trace: 32 hex digits, a UUID or a whole traceparent " <>
                       "(the client's exchange and every call its pipelines made, at any depth)"
+      end
+
+      argument :correlation_id, :string do
+        description "Exact value of the tenant's correlation_header"
       end
 
       argument :termination, :string do
@@ -279,6 +284,10 @@ defmodule Alternera.Mcp.ProxyTools do
       argument :trace_id, :string do
         description "Only the exchanges of this trace: 32 hex digits, a UUID or a whole traceparent " <>
                       "(the client's exchange and every call its pipelines made, at any depth)"
+      end
+
+      argument :correlation_id, :string do
+        description "Exact value of the tenant's correlation_header"
       end
 
       argument :termination, :string do
@@ -566,6 +575,7 @@ defmodule Alternera.Mcp.ProxyTools do
         :client_protocol,
         :parent_exchange_id,
         :trace_id,
+        :correlation_id,
         :termination,
         :all
       ]
@@ -617,6 +627,7 @@ defmodule Alternera.Mcp.ProxyTools do
       |> QueryBuilder.apply_client_protocol_filter(arguments[:client_protocol])
       |> QueryBuilder.apply_parent_exchange_filter(arguments[:parent_exchange_id])
       |> QueryBuilder.apply_trace_filter(arguments[:trace_id])
+      |> QueryBuilder.apply_correlation_filter(arguments[:correlation_id])
       |> QueryBuilder.apply_termination_filter(arguments[:termination])
       |> QueryBuilder.apply_all_filter(arguments[:all])
 
@@ -685,6 +696,10 @@ defmodule Alternera.Mcp.ProxyTools do
       # `url`'s is.
       result = put_forwarded_target(result, exchange, scope)
 
+      # The correlation header's value (`Proxy.CorrelationHeader`); omitted
+      # when NULL, masked as that header is.
+      result = put_correlation_id(result, exchange, masked_headers)
+
       # The forwarding headers a reverse site dropped from the client's
       # request (`http_exchanges.dropped_request_headers`); omitted when
       # NULL, masked as `headers` are.
@@ -746,6 +761,17 @@ defmodule Alternera.Mcp.ProxyTools do
         result
       end
     end)
+  end
+
+  defp put_correlation_id(result, exchange, masked_headers) do
+    case CorrelationHeader.mask(
+           Map.get(exchange, :correlation_id),
+           exchange.request_headers,
+           masked_headers
+         ) do
+      nil -> result
+      correlation_id -> Map.put(result, :correlation_id, correlation_id)
+    end
   end
 
   defp put_forwarded_target(result, exchange, scope) do

@@ -37,6 +37,7 @@ defmodule Alternera.ExportImport.SettingsRoundTripTest do
     save_large_payload_to_file_domains: ["files.example.com"],
     websocket_close_on_recording_stop: true,
     pipeline_calls_send_traceparent: true,
+    correlation_header: "x-correlation-id",
     # protocol + ssl
     outbound_protocol_preference: :http2,
     inbound_protocol_preference: :http2,

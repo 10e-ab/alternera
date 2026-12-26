@@ -430,6 +430,16 @@ not recorded; the client sees the connection close. Over the API and the MCP too
 `websocket_close_on_recording_stop`. Fields:
 [Recording](reference-settings.md#recording).
 
+**Correlation header** (empty by default) names the one request header
+whose value ties an inbound request to the backend calls made for it, for
+an integration that passes on an id of its own instead of a
+`traceparent`. Each exchange records its value, at both proxies
+([correlation IDs](recording.md#correlation-ids)). The name is stored in
+lower case. Headers that hold credentials, that belong to the connection
+or the trace, or that start with `alternera-` or `x-forwarded-` are
+refused. Over the API and the MCP tool `update_tenant_recording` the
+field is `correlation_header`.
+
 **Send a traceparent on pipeline calls**, on the **Resilience** card
 (off by default), makes the calls a pipeline's Request step makes carry the
 exchange's trace as a W3C `traceparent` header, so the services they call

@@ -555,6 +555,7 @@ defmodule Alternera.ReverseProxy.Ingress do
             host_header_policy: entry.host_header_policy,
             forward_headers: entry.forward_headers,
             send_traceparent: entry.send_traceparent,
+            send_correlation_id: Map.get(entry, :send_correlation_id, false),
             send_request_start: entry.send_request_start,
             send_server_timing: entry.send_server_timing,
             sign_in: Map.get(entry, :sign_in, :open),

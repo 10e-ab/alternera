@@ -1103,7 +1103,8 @@ defmodule Alternera.ExportImport.Exporter do
       "ignored_hosts" => tenant.ignored_hosts || [],
       "save_large_payload_to_file_domains" => tenant.save_large_payload_to_file_domains || [],
       "websocket_close_on_recording_stop" => tenant.websocket_close_on_recording_stop,
-      "pipeline_calls_send_traceparent" => tenant.pipeline_calls_send_traceparent
+      "pipeline_calls_send_traceparent" => tenant.pipeline_calls_send_traceparent,
+      "correlation_header" => tenant.correlation_header
     }
   end
 

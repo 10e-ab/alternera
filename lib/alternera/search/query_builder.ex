@@ -1074,6 +1074,12 @@ defmodule Alternera.Search.QueryBuilder do
   @doc "See `Proxy.QueryFilters.apply_trace_filter/2`."
   defdelegate apply_trace_filter(query, value), to: QueryFilters
 
+  @doc "See `Proxy.QueryFilters.apply_correlation_filter/3`; the query must have been gated."
+  def apply_correlation_filter(query, value) when value in [nil, ""], do: query
+
+  def apply_correlation_filter(query, value),
+    do: QueryFilters.apply_correlation_filter(query, value, masked_config(query))
+
   @doc """
   Filter by request ID: one full UUID. See `apply_uuid_filter/3`.
 

@@ -24,6 +24,7 @@ defmodule Alternera.Search.Fields.HttpExchange do
 
   alias Alternera.MaskedSearch
   alias Alternera.Proxy.ExchangeMetadata
+  alias Alternera.Proxy.QueryFilters
   alias Alternera.Proxy.Streaming.Termination
   alias Alternera.Proxy.TraceContext
   alias Alternera.Search.ClientConditions
@@ -174,6 +175,27 @@ defmodule Alternera.Search.Fields.HttpExchange do
         Logger.warning("Search: trace_id is not a trace id: #{inspect(value)}")
 
         if FieldOps.negated?(operator, negate), do: query, else: filter(query, false)
+    end
+  end
+
+  # The value of the tenant's correlation header (`Proxy.CorrelationHeader`),
+  # whole. Where that header is masked nothing matches, negated or not: a
+  # match, or its absence, would confirm a guess.
+  def apply_condition(query, "correlation_id", operator, value, negate)
+      when operator in ["eq", "not_eq"] do
+    masked = QueryBuilder.masked_config(query)
+
+    cond do
+      MaskedSearch.correlation_masked?(masked) ->
+        QueryFilters.match_nothing(query)
+
+      FieldOps.negated?(operator, negate) ->
+        query
+        |> filter(is_nil(correlation_id) or correlation_id != ^value)
+        |> QueryFilters.visible_correlation(masked)
+
+      true ->
+        QueryFilters.apply_correlation_filter(query, value, masked)
     end
   end
 
@@ -1091,6 +1113,7 @@ defmodule Alternera.Search.Fields.HttpExchange do
       "connection_id",
       "parent_exchange_id",
       "trace_id",
+      "correlation_id",
       "secrets",
       "client",
       "headers",
@@ -1500,6 +1523,11 @@ defmodule Alternera.Search.Fields.HttpExchange do
         type: :string,
         operators: [:eq, :not_eq],
         label: "Trace ID"
+      },
+      "correlation_id" => %{
+        type: :string,
+        operators: [:eq, :not_eq],
+        label: "Correlation ID"
       },
       "alpn_protocol" => %{
         type: :string,

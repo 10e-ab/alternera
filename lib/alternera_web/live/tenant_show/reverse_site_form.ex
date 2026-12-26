@@ -37,6 +37,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
       "host_header_policy" => "preserve",
       "forward_headers" => "true",
       "send_traceparent" => "false",
+      "send_correlation_id" => "false",
       "send_request_start" => "false",
       "send_server_timing" => "false",
       "max_concurrent_connections" => "",
@@ -75,6 +76,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
       "host_header_policy" => to_string(site.host_header_policy),
       "forward_headers" => to_string(site.forward_headers),
       "send_traceparent" => to_string(site.send_traceparent),
+      "send_correlation_id" => to_string(site.send_correlation_id),
       "send_request_start" => to_string(site.send_request_start),
       "send_server_timing" => to_string(site.send_server_timing),
       # nil (no cap of the site's own) shows as an empty box.
@@ -148,6 +150,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
       host_header_policy: params["host_header_policy"],
       forward_headers: params["forward_headers"] == "true",
       send_traceparent: params["send_traceparent"] == "true",
+      send_correlation_id: params["send_correlation_id"] == "true",
       send_request_start: params["send_request_start"] == "true",
       send_server_timing: params["send_server_timing"] == "true",
       # An empty box is nil: no cap, and on an edit it clears a stored one.

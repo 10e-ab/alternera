@@ -55,6 +55,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   alias Alternera.Proxy.ClientLimits
   alias Alternera.Proxy.ConnectionRecorder
   alias Alternera.Proxy.ConnectionTracker
+  alias Alternera.Proxy.CorrelationHeader
   alias Alternera.Proxy.ExchangeBuffer
   alias Alternera.Proxy.ExchangeMetadata
   alias Alternera.Proxy.ForwardCall
@@ -6520,6 +6521,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
         |> reverse_apply_host_policy(reverse, fixed)
         |> reverse_apply_forwarded_headers(state, parsed, reverse)
         |> reverse_apply_trace_headers(parsed, reverse)
+        |> reverse_put_correlation_id(state, parsed, reverse)
         |> Kernel.++(tail)
         |> Enum.join("\r\n")
 
@@ -6646,6 +6648,26 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
   defp reverse_put_traceparent(lines, _parsed, _reverse), do: lines
 
+  # The tenant's correlation header holding the exchange's id
+  # (`Proxy.CorrelationHeader`), for a site that adds it, only when no line
+  # of that name is left. A client's `_` or `.` twin of it goes, as in
+  # `reverse_drop_shadowing_twins/2`.
+  defp reverse_put_correlation_id(lines, state, parsed, reverse) do
+    with {name, value} <-
+           CorrelationHeader.added(reverse, state.tenant_id, Map.get(parsed, :exchange_record_id)),
+         false <- Enum.any?(lines, &reverse_header_line_parts(&1, name)) do
+      lines =
+        case ReverseHeaders.twins_of(parsed.headers, name) do
+          [] -> lines
+          twins -> Enum.reject(lines, &header_line_named?(&1, twins))
+        end
+
+      lines ++ [name <> ": " <> value]
+    else
+      _ -> lines
+    end
+  end
+
   defp reverse_put_request_start(lines, %{arrived_at: %DateTime{} = at}, %{
          send_request_start: true
        }),
@@ -6726,6 +6748,22 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp reverse_trace_header_list(headers, _parsed, _reverse), do: headers
+
+  # `reverse_put_correlation_id/4` on the bridge's header list.
+  defp reverse_correlation_header_list(headers, state, parsed) do
+    with {name, _value} = header <-
+           CorrelationHeader.added(
+             Map.get(state, :reverse),
+             state.tenant_id,
+             Map.get(parsed, :exchange_record_id)
+           ),
+         false <- Enum.any?(headers, fn {key, _value} -> HeaderUtils.lower?(key, name) end) do
+      twins = ReverseHeaders.twins_of(headers, name)
+      Enum.reject(headers, fn {key, _value} -> key in twins end) ++ [header]
+    else
+      _ -> headers
+    end
+  end
 
   defp reverse_set_xff(lines, client_ip) when is_binary(client_ip) and client_ip != "",
     do: reverse_replace_or_append(lines, "x-forwarded-for", "X-Forwarded-For", client_ip)
@@ -7701,6 +7739,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
           |> reverse_twinless_header_list(Map.get(state, :reverse))
           |> reverse_forwarded_header_list(state, parsed, Map.get(state, :reverse))
           |> reverse_trace_header_list(parsed, Map.get(state, :reverse))
+          |> reverse_correlation_header_list(state, parsed)
         ),
         owner,
         has_body?,
@@ -12720,10 +12759,12 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       end
 
     case Map.get(state, :reverse) do
-      %{site_id: site_id} ->
+      %{site_id: site_id} = reverse ->
         ctx
         |> Map.put(:direction, :reverse)
         |> Map.put(:reverse_site_id, site_id)
+        # The header this site adds on the wire is not in the recorded head.
+        |> Map.put(:sends_correlation_id, Map.get(reverse, :send_correlation_id) == true)
 
       _ ->
         ctx

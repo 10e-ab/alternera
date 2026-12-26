@@ -79,8 +79,8 @@ defmodule AlterneraWeb.Workbench.TraceItem do
 
   @doc """
   The buttons the Workbench floats in its frame's corner for this tab:
-  "Show all N in the table" for a trace over the members limit. `target` is
-  the item component's element.
+  the one that filters the table (`TraceMembers.table_label/1`), for a trace
+  over the members limit. `target` is the item component's element.
   """
   attr :state, :map, required: true
   attr :target, :string, required: true
@@ -98,7 +98,7 @@ defmodule AlterneraWeb.Workbench.TraceItem do
       phx-target={@target}
       class="alternera-btn alternera-btn-primary w-full sm:w-auto"
     >
-      <.icon name="hero-funnel" class="w-4 h-4 mr-1.5" /> Show all {@state.count} in the table
+      <.icon name="hero-funnel" class="w-4 h-4 mr-1.5" /> {TraceMembers.table_label(@state)}
     </button>
     """
   end
@@ -190,12 +190,13 @@ defmodule AlterneraWeb.Workbench.TraceItem do
     {:noreply, socket}
   end
 
-  # "Show all N in the table": the page behind becomes the monitor's HTTP
-  # tab filtered to the trace, under its "Trace" chip.
+  # The button of `actions/1`: the page behind becomes the monitor's HTTP tab
+  # with `TraceMembers.table_filter/3`'s filter, under its chip.
   def handle_event("show_trace", %{"trace" => trace}, socket) do
     case TraceContext.from_input(trace) do
       {:ok, trace_id} ->
-        href = monitor_href(socket, %{"trace_id" => TraceContext.to_hex(trace_id)})
+        filter = TraceMembers.table_filter(socket.assigns.modal, trace_id, socket.assigns)
+        href = monitor_href(socket, filter)
         {:noreply, Workbench.navigate(socket, href, false)}
 
       :error ->

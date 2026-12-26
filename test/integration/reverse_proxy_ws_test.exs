@@ -91,6 +91,33 @@ defmodule Alternera.Integration.ReverseProxyWsTest do
     end
   end
 
+  describe "the correlation header" do
+    # The WebSocket door's own copy (`reverse_put_correlation_id/4` in
+    # websocket_upgrade.ex), and its own recording of the handshake.
+    setup ctx do
+      RP.set_correlation_header!(ctx.tenant, "X-Correlation-ID")
+      RP.update_reverse_site!(ctx.site, %{send_correlation_id: true})
+      :ok
+    end
+
+    test "is added to the upgrade request with the exchange's id", ctx do
+      head = ws_upgrade_head(ctx, [{"X_Correlation_Id", "abc"}])
+      assert head_values(head, "x_correlation_id") == []
+      row = RP.await_recorded_exchange(ctx.tenant.id, "/ws/fwd")
+
+      assert head_values(head, "x-correlation-id") == [row.id]
+      assert row.correlation_id == row.id
+    end
+
+    test "goes as the client sent it", ctx do
+      head = ws_upgrade_head(ctx, [{"X-Correlation-Id", "abc"}])
+      row = RP.await_recorded_exchange(ctx.tenant.id, "/ws/fwd")
+
+      assert head_values(head, "x-correlation-id") == ["abc"]
+      assert row.correlation_id == "abc"
+    end
+  end
+
   # F14: the WebSocket door's copy of the round count
   # (`reverse_upgrade_headers_block/2` in websocket_upgrade.ex).
   describe "the round count (Alternera-Hops)" do
