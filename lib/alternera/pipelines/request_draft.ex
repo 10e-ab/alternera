@@ -35,6 +35,9 @@ defmodule Alternera.Pipelines.RequestDraft do
   alias Alternera.Pipelines.Validations.ExpectedDraftUpdatedAt
   alias Ash.Resource.Info
 
+  require Ash.Query
+  require Logger
+
   postgres do
     table "pipeline_request_drafts"
     repo Alternera.Repo
@@ -209,6 +212,27 @@ defmodule Alternera.Pipelines.RequestDraft do
     pipeline
     |> struct(attrs(definition))
     |> Map.put(:updated_at, updated_at)
+  end
+
+  @doc "The pipelines request `request_id` holds drafts of, each as its draft, read as the system."
+  @spec pipelines(String.t(), String.t()) :: {:ok, [Pipeline.t()]} | {:error, term()}
+  def pipelines(request_id, tenant_id) do
+    __MODULE__
+    |> Ash.Query.filter(intake_id == ^request_id)
+    |> Ash.Query.load(:pipeline)
+    |> Ash.read(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, [_ | _] = drafts} ->
+        {:ok, for(%{pipeline: %Pipeline{} = live} = draft <- drafts, do: pipeline(draft, live))}
+
+      {:ok, []} ->
+        Logger.warning("Request #{request_id} holds no draft: nothing to run")
+        {:error, :no_draft}
+
+      {:error, error} ->
+        Logger.error("The drafts of request #{request_id} were not read: #{inspect(error)}")
+        {:error, error}
+    end
   end
 
   @doc "A definition with the atom keys an action or `struct/2` takes; other keys are left out."

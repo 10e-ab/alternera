@@ -351,7 +351,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutions do
   end
 
   defp kept_mode(%{executions: %{mode: mode}}), do: mode
-  defp kept_mode(_state), do: :recorded
+  defp kept_mode(state), do: FlowExecutionMode.default_mode(state)
 
   # One execution is always picked: the one held, the exchange the preview
   # shows, else the newest row. None only with nothing to pick. What is
@@ -633,11 +633,25 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutions do
   defp open_replay_picker(state, user) do
     case ReplayPicker.read(to_string(state.pipeline.id), user, state.tenant_id) do
       {:ok, picker} ->
-        Map.put(state, :replay_picker, picker)
+        Map.put(state, :replay_picker, of_draft(picker, state))
 
       {:refused, reason} ->
         Logger.warning("Pipeline flow: Send request refused: #{reason}")
         %{state | edit_notice: {:error, "That pipeline offers no request to send."}}
+    end
+  end
+
+  defp of_draft(picker, state) do
+    case FlowRequestDraft.replay_summary(state) do
+      nil ->
+        picker
+
+      request ->
+        %{
+          picker
+          | pipeline: Map.put(picker.pipeline, :request_draft, request),
+            request: ReplayRequest.new(state.pipeline, state.tenant_id)
+        }
     end
   end
 
@@ -700,7 +714,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutions do
         pipeline: %{
           id: to_string(state.pipeline.id),
           name: state.pipeline.name,
-          revision: Map.get(state.pipeline, :revision)
+          revision: Map.get(state.pipeline, :revision),
+          request_draft: FlowRequestDraft.replay_summary(state)
         },
         draft?: open_draft?(state)
       })

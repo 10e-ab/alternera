@@ -3370,6 +3370,9 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   defp with_no_upstream(request, %{reverse: %{fixed_upstream: nil}}),
     do: Map.put(request, :no_upstream?, true)
 
+  defp with_no_upstream(request, %{forward_call: %{no_site: true}}),
+    do: Map.put(request, :no_upstream?, true)
+
   defp with_no_upstream(request, _state), do: request
 
   # Where a reverse site sends the request: its fixed upstream, whose scheme,
@@ -7107,6 +7110,9 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   defp no_upstream?(%{reverse: %{fixed_upstream: nil}}, parsed),
     do: not reverse_pipeline_rewrote_target?(parsed)
 
+  defp no_upstream?(%{forward_call: %{no_site: true}}, parsed),
+    do: not reverse_pipeline_rewrote_target?(parsed)
+
   defp no_upstream?(_state, _parsed), do: false
 
   # The proxy's own 404 for `no_upstream?/2`, served the way a pipeline
@@ -7144,11 +7150,9 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp answer_no_upstream(state, parsed, acc, keep_alive?) do
-    site_id = state.reverse.site_id
-
     Logger.info(
       "[H1PoolForwarder] no pipeline answered #{parsed.method} #{recorded_path(parsed)} " <>
-        "on answer-only reverse site #{site_id}: 404"
+        "on answer-only reverse site #{inspect(reverse_site_id(state))}: 404"
     )
 
     headers = [{"content-type", "text/plain; charset=utf-8"}]

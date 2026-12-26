@@ -105,7 +105,7 @@ defmodule AlterneraWeb.RequestLive.DraftsTest do
   describe "the tab" do
     test "is a builder's, between Plan and Tasks, and everyone's once there is a draft", ctx do
       view = open(ctx, ctx.request)
-      assert has_element?(view, "#request-drafts-lede", "The pipelines stay as they are")
+      assert has_element?(view, "#request-drafts-lede", "The live pipeline stays as it is")
 
       build =
         view
@@ -153,7 +153,7 @@ defmodule AlterneraWeb.RequestLive.DraftsTest do
     test "of the one linked pipeline shows its row and leaves nothing to take", ctx do
       view = open(ctx, ctx.request)
       refute has_element?(view, "#request-tabs-draft", "1")
-      view |> element("#request-draft-take", "Take a draft of orders-to-erp") |> render_click()
+      view |> element("#request-draft-take", "Change orders-to-erp") |> render_click()
 
       assert [%{draft: draft}] = drafts(ctx)
       row = "#request-draft-#{draft.id}"
@@ -173,7 +173,7 @@ defmodule AlterneraWeb.RequestLive.DraftsTest do
       ctx = %{ctx | request: request!(ctx, [ctx.pipeline, other, third])}
 
       view = open(ctx, ctx.request)
-      assert has_element?(view, "#request-draft-take [data-actions-trigger]", "Take a draft")
+      assert has_element?(view, "#request-draft-take [data-actions-trigger]", "Change a pipeline")
       view |> element("#request-draft-take-#{other.id}") |> render_click()
       assert [%{pipeline: %{name: "stock-to-shop"}}] = drafts(ctx)
       refute has_element?(view, "#request-draft-take-#{other.id}")
@@ -181,7 +181,7 @@ defmodule AlterneraWeb.RequestLive.DraftsTest do
       assert has_element?(
                view,
                "#request-draft-take [data-actions-trigger]",
-               "Take a draft of another pipeline"
+               "Change another pipeline"
              )
 
       assert has_element?(view, "#request-draft-take-#{third.id}")
@@ -203,7 +203,7 @@ defmodule AlterneraWeb.RequestLive.DraftsTest do
 
     test "needs a pipeline", ctx do
       view = open(ctx, request!(ctx, []))
-      assert has_element?(view, "#request-drafts-no-pipeline", "has no pipeline yet")
+      assert has_element?(view, "#request-drafts-no-pipeline", "has no pipeline to change yet")
       assert has_element?(view, "#request-drafts-to-flows")
       assert has_element?(view, "#request-drafts-ask-link")
       refute has_element?(view, "#request-draft-take")
@@ -219,7 +219,7 @@ defmodule AlterneraWeb.RequestLive.DraftsTest do
       # Saved elsewhere: the open page follows.
       save_draft(ctx, draft, %{"after" => [tag("2")]})
       about = view |> element("#{row}-about") |> render()
-      assert about =~ "Taken from version #{ctx.pipeline.revision} on "
+      assert about =~ "Copied from version #{ctx.pipeline.revision} on "
       assert about =~ "1 step changed"
       assert about =~ "last saved by "
       refute about =~ "not saved yet"
@@ -244,13 +244,13 @@ defmodule AlterneraWeb.RequestLive.DraftsTest do
       }
 
       assert Section.about(draft, %{steps: 3, settings: 0}) ==
-               "Taken from version 41 on 25 Dec · 3 steps changed · last saved by admin@example.com, 26 Dec"
+               "Copied from version 41 on 25 Dec · 3 steps changed · last saved by admin@example.com, 26 Dec"
 
       assert Section.about(draft, %{steps: 3, settings: 1}) =~ "3 steps and 1 setting changed"
       assert Section.about(draft, %{steps: 0, settings: 2}) =~ "· 2 settings changed ·"
 
       assert Section.about(%{draft | saved_at: nil}, nil) ==
-               "Taken from version 41 on 25 Dec · not saved yet"
+               "Copied from version 41 on 25 Dec · not saved yet"
 
       assert Section.behind_words(7) == "7 versions behind"
     end

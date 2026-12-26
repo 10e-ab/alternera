@@ -157,6 +157,29 @@ defmodule Alternera.Proxy.SiteCache do
     end
   end
 
+  @doc "The `:reverse` context of the site `entry` for a request from `client_ip` (as `ReverseProxy.Ingress` builds it)."
+  @spec context(entry(), String.t(), binary() | nil) :: map()
+  def context(entry, client_ip, client_certificate_der \\ nil) do
+    %{
+      site_id: entry.site_id,
+      fixed_upstream: entry.upstream,
+      host_header_policy: entry.host_header_policy,
+      forward_headers: entry.forward_headers,
+      send_traceparent: entry.send_traceparent,
+      send_correlation_id: Map.get(entry, :send_correlation_id, false),
+      send_request_start: entry.send_request_start,
+      send_server_timing: entry.send_server_timing,
+      sign_in: Map.get(entry, :sign_in, :open),
+      sign_in_methods: Map.get(entry, :sign_in_methods, [:api_key]),
+      api_key_header: Map.get(entry, :api_key_header),
+      trusted_issuer_ids: Map.get(entry, :trusted_issuer_ids, []),
+      pass_token_upstream: Map.get(entry, :pass_token_upstream, false),
+      rate_limit_fields: Map.get(entry, :rate_limit_fields, false),
+      client_certificate_der: client_certificate_der,
+      client_ip: client_ip
+    }
+  end
+
   @doc """
   Is the site among the served ones? True when the table is not there to
   ask, so that a caller that drops what belongs to sites no longer served

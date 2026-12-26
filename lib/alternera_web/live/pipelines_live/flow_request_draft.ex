@@ -39,6 +39,18 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestDraft do
   @spec draft?(term()) :: boolean()
   def draft?(state), do: of(state) != nil
 
+  @doc "Whether the flow draws the request's draft itself, not a revision of the live pipeline."
+  @spec drawn?(term()) :: boolean()
+  def drawn?(%{executions: %{home: %{}}}), do: false
+  def drawn?(state), do: draft?(state)
+
+  @doc "What `FlowState.read/4` and `read_revision/5` take to read `state` again as it is drawn."
+  @spec read_opts(term()) :: keyword()
+  def read_opts(state) do
+    id = request_id(state)
+    if drawn?(state), do: [request_draft: id], else: [beside_draft: id]
+  end
+
   @doc "The draft row a test run or a new test is given (`PipelineTests`), or nil."
   @spec row(term()) :: RequestDraft.t() | nil
   def row(state) do
@@ -66,11 +78,25 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestDraft do
   def lay_over(pipeline, nil, _user), do: {:ok, pipeline}
 
   def lay_over(pipeline, request_id, user) do
+    with {:ok, entry} <- entry(pipeline, request_id, user),
+         do: {:ok, entry.draft |> RequestDraft.pipeline(pipeline) |> put_entry(entry)}
+  end
+
+  @doc "`pipeline` as it is, marked as drawn from the request's draft of it (`of/1`)."
+  @spec mark(map(), String.t() | nil, term()) :: {:ok, map()} | {:error, :no_draft | term()}
+  def mark(pipeline, nil, _user), do: {:ok, pipeline}
+
+  def mark(pipeline, request_id, user) do
+    with {:ok, entry} <- entry(pipeline, request_id, user), do: {:ok, put_entry(pipeline, entry)}
+  end
+
+  defp put_entry(pipeline, entry),
+    do: %{pipeline | __metadata__: Map.put(pipeline.__metadata__ || %{}, :request_draft, entry)}
+
+  defp entry(pipeline, request_id, user) do
     case Drafts.fetch(request_id, to_string(pipeline.id), user, pipeline.tenant_id) do
       {:ok, entry} ->
-        laid = RequestDraft.pipeline(entry.draft, pipeline)
-        metadata = Map.put(laid.__metadata__ || %{}, :request_draft, entry)
-        {:ok, %{laid | __metadata__: metadata}}
+        {:ok, entry}
 
       {:error, :not_found} ->
         {:error, :no_draft}
@@ -78,6 +104,15 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestDraft do
       # Logged by `Drafts.fetch/4`.
       {:error, error} ->
         {:error, error}
+    end
+  end
+
+  @doc "The request whose drafts a send runs, `%{id:, title:}`, or nil for the pipeline itself."
+  @spec replay_summary(term()) :: %{id: String.t(), title: String.t()} | nil
+  def replay_summary(state) do
+    case of(state) do
+      %{request: %{id: id, title: title}} -> %{id: id, title: title}
+      nil -> nil
     end
   end
 

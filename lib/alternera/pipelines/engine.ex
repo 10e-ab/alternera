@@ -275,7 +275,7 @@ defmodule Alternera.Pipelines.Engine do
   # runs, and a request an access check would have decided on is refused
   # (`apply_off/3`).
   defp apply_served(request, tenant_id, opts) do
-    served = Pipelines.EnvironmentReleases.served(request)
+    served = served(request)
     off? = TenantFeatures.off?(tenant_id, :pipelines)
 
     case api_access(request, tenant_id, served) do
@@ -295,7 +295,28 @@ defmodule Alternera.Pipelines.Engine do
 
           {:releases, environment_id} ->
             apply_environment(request, tenant_id, environment_id, opts)
+
+          {kind, draft, base} when kind in [:request_draft, :open_draft] ->
+            apply_drafts(request, tenant_id, {kind, draft, base}, opts)
         end
+    end
+  end
+
+  # A request's drafts, or a pipeline's unsaved one, lie over its environment's
+  # set when the app itself put them on `auth_info` (`Proxy.ForwardCall`); no
+  # header does.
+  defp served(request) do
+    base = Pipelines.EnvironmentReleases.served(request)
+
+    case request do
+      %{auth_info: %{request_draft: request_id}} when is_binary(request_id) ->
+        {:request_draft, request_id, base}
+
+      %{auth_info: %{open_draft: %Pipelines.Pipeline{} = pipeline}} ->
+        {:open_draft, pipeline, base}
+
+      _request ->
+        base
     end
   end
 
@@ -368,6 +389,10 @@ defmodule Alternera.Pipelines.Engine do
     with :error <- saved_set(tenant_id), do: :unread
   end
 
+  defp served_list(tenant_id, {kind, _draft, _base} = served)
+       when kind in [:request_draft, :open_draft],
+       do: drafted_set(tenant_id, served)
+
   defp served_list(tenant_id, {:releases, environment_id}) do
     case environment_set(tenant_id, environment_id) do
       {:ok, :default} -> read_tenant_pipelines(tenant_id)
@@ -412,6 +437,9 @@ defmodule Alternera.Pipelines.Engine do
   defp access_table(:default), do: :live
   defp access_table(:saves), do: :saved
   defp access_table({:releases, environment_id}), do: {:environment, environment_id}
+
+  defp access_table({kind, _draft, base}) when kind in [:request_draft, :open_draft],
+    do: access_table(base)
 
   defp decide_api(request, entries) do
     case ApiDefinitions.Access.hosted(entries, request) do
@@ -476,6 +504,52 @@ defmodule Alternera.Pipelines.Engine do
       {:ok, prepared} -> apply_prepared(request, tenant_id, prepared, opts)
       :error -> refuse_unread(request, tenant_id, System.monotonic_time(:microsecond))
     end
+  end
+
+  defp apply_drafts(request, tenant_id, served, opts) do
+    case drafted_set(tenant_id, served) do
+      {:ok, prepared} -> apply_prepared(request, tenant_id, prepared, opts)
+      :unread -> refuse_unread(request, tenant_id, System.monotonic_time(:microsecond))
+    end
+  end
+
+  # The set `base` names, with the drafts in place of their
+  # pipelines. A draft has no revision, so its execution records none.
+  defp drafted_set(tenant_id, {_kind, _draft, base} = served) do
+    with {:ok, live} <- served_list(tenant_id, base),
+         {:ok, drafts} <- drafts(tenant_id, served),
+         {:ok, prepared} <- prepare_drafts(tenant_id, drafts) do
+      drafted = MapSet.new(drafts, &to_string(&1.id))
+      others = Enum.reject(live, &MapSet.member?(drafted, to_string(&1.id)))
+      {:ok, Enum.sort_by(prepared ++ others, & &1.priority)}
+    else
+      # Logged where it was read.
+      _error -> :unread
+    end
+  end
+
+  defp drafts(tenant_id, {:request_draft, request_id, _base}),
+    do: Pipelines.RequestDraft.pipelines(request_id, tenant_id)
+
+  defp drafts(tenant_id, {:open_draft, %{tenant_id: tenant_id} = pipeline, _base}),
+    do: {:ok, [pipeline]}
+
+  defp drafts(tenant_id, {:open_draft, pipeline, _base}) do
+    Logger.error("Unsaved draft of pipeline #{pipeline.id} refused: not tenant #{tenant_id}'s")
+    {:error, :other_tenant}
+  end
+
+  defp prepare_drafts(tenant_id, drafts) do
+    prepared_on_good_reads(tenant_id, fn ->
+      SchemaRegistry.with_snapshot(tenant_id, :newest, fn lookup ->
+        {:ok,
+         for(
+           draft <- drafts,
+           draft.enabled,
+           do: compile_pipeline(%{draft | revision: nil}, :newest, lookup, nil)
+         )}
+      end)
+    end)
   end
 
   # A request in an environment that takes releases: the set of the

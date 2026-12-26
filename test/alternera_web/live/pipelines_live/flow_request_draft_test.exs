@@ -242,15 +242,21 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestDraftTest do
 
   describe "the draft's flow" do
     test "leaves out what is the live pipeline's alone", ctx do
-      {:ok, view, _html} = live(ctx.conn, draft_path(ctx, "&pipeline_tab=executions"))
+      {:ok, view, _html} = live(ctx.conn, draft_path(ctx, "&pipeline_tab=history"))
 
       assert flow(view).details_tab == :configuration
 
-      for tab <- ~w(alerts executions history),
+      for tab <- ~w(alerts history),
           do: refute(has_element?(view, "#pipeline-flow-mode-#{tab}"))
 
       assert has_element?(view, "#pipeline-flow-mode-tests")
-      refute flow(view).can_replay?
+    end
+
+    test "offers the executions, and requests to send through the draft", ctx do
+      {:ok, view, _html} = live(ctx.conn, draft_path(ctx, "&pipeline_tab=executions"))
+
+      assert flow(view).details_tab == :executions
+      assert flow(view).can_replay?
     end
 
     test "a request that holds none leads to the pipeline's own flow", ctx do

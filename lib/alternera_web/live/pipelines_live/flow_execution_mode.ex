@@ -47,6 +47,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionMode do
   alias AlterneraWeb.PipelinesLive.FlowExecutions
   alias AlterneraWeb.PipelinesLive.FlowHistory
   alias AlterneraWeb.PipelinesLive.FlowParallel
+  alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.FlowState
 
   @param "execution_preview"
@@ -55,6 +56,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionMode do
 
   @type mode :: :recorded | {:preview, :draft | :current | pos_integer()}
 
+  @doc "What Executions shows first: As recorded, or in a request's draft that draft's preview."
+  @spec default_mode(FlowState.t()) :: mode()
+  def default_mode(state),
+    do: if(FlowRequestDraft.draft?(state), do: {:preview, :draft}, else: :recorded)
+
   @doc """
   The tab entered (`FlowExecutions.enter/2` has picked an execution): As
   recorded, what the flow draws now (its draft, the current revision) and
@@ -62,19 +68,26 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionMode do
   """
   @spec enter(FlowState.t(), term()) :: FlowState.t()
   def enter(%{executions: %{} = executions} = state, user) do
+    request_draft? = FlowRequestDraft.draft?(state)
+
     executions =
       Map.merge(executions, %{
-        mode: still_offered(Map.get(executions, :mode) || :recorded, state),
+        mode: still_offered(Map.get(executions, :mode) || default_mode(state), state),
         home: nil,
         drawn: nil,
         current: Map.get(state.pipeline, :revision),
         # The flow draws a draft (the user's own, open in their editor);
         # one with unsaved changes is offered to preview against.
-        home_draft?: state.draft != nil,
-        draft?: state.draft != nil and state.draft.dirty? == true,
+        home_draft?: request_draft? or state.draft != nil,
+        draft?: request_draft? or (state.draft != nil and state.draft.dirty? == true),
         # Read when Preview is first chosen (`with_revisions/2`).
         revisions: nil
       })
+
+    executions =
+      if match?({:preview, _which}, executions.mode),
+        do: with_revisions(executions, state),
+        else: executions
 
     apply_mode(%{state | executions: executions}, user)
   end
@@ -84,7 +97,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionMode do
   # The mode kept from before: a preview of a draft that has no unsaved
   # changes any more previews the current revision.
   defp still_offered({:preview, :draft}, %{draft: %{dirty?: true}}), do: {:preview, :draft}
-  defp still_offered({:preview, :draft}, _state), do: {:preview, :current}
+
+  defp still_offered({:preview, :draft}, state),
+    do: if(FlowRequestDraft.draft?(state), do: {:preview, :draft}, else: {:preview, :current})
+
   defp still_offered(mode, _state), do: mode
 
   @doc """
@@ -181,6 +197,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionMode do
   def mode(_state), do: :recorded
 
   # A choice as the browser or the address names it, when offered.
+  defp parse("recorded", _executions), do: :recorded
   defp parse("draft", %{draft?: true}), do: {:preview, :draft}
   defp parse("current", _executions), do: {:preview, :current}
 
@@ -205,16 +222,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionMode do
   """
   @spec url_params(FlowState.t()) :: %{String.t() => String.t()}
   def url_params(state) do
-    remembered =
-      case state do
-        %{executions: %{mode: mode}} -> mode
-        _none -> :recorded
-      end
+    default = default_mode(state)
 
     value =
-      case remembered do
-        {:preview, which} -> to_string(which)
-        :recorded -> ""
+      case state do
+        %{executions: %{mode: ^default}} -> ""
+        %{executions: %{mode: {:preview, which}}} -> to_string(which)
+        %{executions: %{mode: :recorded}} -> "recorded"
+        _none -> ""
       end
 
     %{@param => value}
@@ -230,11 +245,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionMode do
     {wanted, executions} =
       case params[@param] do
         value when value in [nil, ""] ->
-          {:recorded, executions}
+          {default_mode(state), executions}
 
         value ->
           executions = with_revisions(executions, state)
-          {parse(value, executions) || :recorded, executions}
+          {parse(value, executions) || default_mode(state), executions}
       end
 
     if wanted == executions.mode,
@@ -342,7 +357,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionMode do
     preview =
       if state.executions.mode == :recorded, do: FlowState.without_dry(state.preview), else: nil
 
-    opts = [exchange: state.opened_exchange_id, read_only: read_only?, preview: preview]
+    opts = [
+      exchange: state.opened_exchange_id,
+      read_only: read_only?,
+      preview: preview,
+      beside_draft: FlowRequestDraft.request_id(state)
+    ]
 
     case read(state, revision, user, opts) do
       {:ok, fresh} ->
@@ -376,7 +396,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionMode do
         user
       ) do
     revision = marker && marker.number
-    opts = [exchange: state.opened_exchange_id, preview: nil]
+
+    opts = [
+      exchange: state.opened_exchange_id,
+      preview: nil,
+      request_draft: FlowRequestDraft.request_id(state)
+    ]
 
     case read(state, revision, user, opts) do
       {:ok, fresh} ->
@@ -485,13 +510,17 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionMode do
 
     case mode do
       :recorded -> {:recorded, recorded_revision(state), at}
-      {:preview, :draft} -> {:preview, "your draft", at}
+      {:preview, :draft} -> {:preview, String.downcase(draft_label(state)), at}
       {:preview, :current} -> {:preview, "rev #{state.executions.current}", at}
       {:preview, revision} -> {:preview, "rev #{revision}", at}
     end
   end
 
   def heading(_state), do: nil
+
+  # A request's draft is everybody's; the pipeline's is the user's own.
+  defp draft_label(state),
+    do: if(FlowRequestDraft.draft?(state), do: "This draft", else: "Your draft")
 
   @doc """
   Preview against's options, `{value, label}`, in the order shown: the
@@ -503,7 +532,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionMode do
     recorded = recorded_revision(state)
     mark = fn number -> if number == recorded, do: ", recorded", else: "" end
 
-    draft = if executions.draft?, do: [{"draft", "Your draft"}], else: []
+    draft = if executions.draft?, do: [{"draft", draft_label(state)}], else: []
 
     current_option =
       if is_integer(current),

@@ -58,17 +58,37 @@ pipeline keeps its copy.
 
 It is the same screen, with the pipeline named above the request. A
 warning says what the send does: a method other than GET, HEAD or
-OPTIONS **reaches the real upstream**, and the send runs the pipeline's
-saved revision, so save an open draft first or use Preview.
+OPTIONS **reaches the real upstream**, and so does everything a draft
+calls.
 
-**Environment** beside **Record this replay** picks the environment the
-request runs in through the proxy: **None** (Live),
-[**Saved**](variables-and-auth-profiles.md#saved-and-live), or, where
-licensing covers [environments](variables-and-auth-profiles.md#environments),
-any other of the tenant's that runs on this installation. It starts on the one the exchange ran in, and the pipeline warning says
-what that environment runs (the saved revision for one that follows
-saves). A token the request fetches for an auth profile is that
-environment's. A direct send runs no pipeline, and a reverse site's
+**Run** picks what the request goes through:
+
+- **Live pipeline**: what is live now. A reverse site's exchange runs in
+  its site's environment.
+- **Last saved version**: every pipeline as last saved, released or not
+  ([Saved](variables-and-auth-profiles.md#saved-and-live)).
+- **Unsaved changes**, while there are any: the pipeline with its open
+  draft's changes as they are when you send, and the live pipelines around
+  it. Nothing is saved. A draft with errors, or one that switches the
+  pipeline off or makes it private, is refused with the reason and
+  nothing is sent.
+- **Draft in request**, one for each open request that holds a draft of
+  the pipeline: the draft as last saved. On that draft's own page it is
+  **This draft**, and the one Run starts on.
+- **Environments**: any other of the tenant's
+  [environments](variables-and-auth-profiles.md#environments) that runs on
+  this installation, where licensing covers them.
+
+On the pipeline's own pages Run starts on the environment the exchange
+ran in, else on the live pipeline. A token the request fetches for an
+auth profile is that environment's. A send through a draft is always
+recorded. A direct send runs no pipeline, so it has no Run. A pipeline
+that was never saved has to be saved once first; saved switched off, it
+can be tried with the unsaved change that switches it on.
+
+An exchange replayed from the monitor has **Environment** in place of
+Run, beside **Record this replay**: **None** (Live) or one of the
+environments, starting on the one the exchange ran in; a reverse site's
 exchange goes back in through its site, which decides.
 
 After a recorded send through the proxy the **Response** column says
