@@ -324,8 +324,9 @@ Spy** is. The editor opens pre-filled:
   path and its query string under **Equals without query params** (pick
   **Equals with query params** to match the query string too), an
   `ALTERNERA-TEST-ID` header and every other `alternera-*`
-  header the request carried, except `alternera-depth` and the
-  creation instructions listed under
+  header the request carried, except `alternera-depth`, the
+  `alternera-migration-*` headers, whose values change from one
+  migration run to the next, and the creation instructions listed under
   [Creating tests with headers](#creating-tests-with-headers). If the
   recorded request already had a test-id header its value is adopted, so
   the test matches the traffic it came from; otherwise a UUID is

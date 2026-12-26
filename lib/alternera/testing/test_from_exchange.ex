@@ -28,7 +28,8 @@ defmodule Alternera.Testing.TestFromExchange do
 
     * **Conditions** — method, URL, the test-id header for mocks and spies (see
       `Alternera.Testing.TestIdHeader`), then every other `alternera-*`
-      header the request carried. Two surfaces special-cased only `TEST-SEQ` and
+      header the request carried, except creation instructions and
+      `alternera-migration-*`. Two surfaces special-cased only `TEST-SEQ` and
       one dropped the lot. Probes get no conditions at all: `TestMatcher` skips
       them, so conditions on a probe are dead data.
     * **Assertions** — a probe asserts the recorded status code, which is what
@@ -125,6 +126,11 @@ defmodule Alternera.Testing.TestFromExchange do
     MapSet.member?(@creation_instruction_headers, downcased) or
       downcased == ForwardCall.depth_header()
   end
+
+  # `alternera-migration-*` headers name one migration run and the call's place
+  # in it. The next run sends other values, or none once the migration is over,
+  # so a test conditioned on them would only ever match the run it was made from.
+  @migration_header_prefix "alternera-migration-"
 
   @default_priority 100
 
@@ -557,7 +563,8 @@ defmodule Alternera.Testing.TestFromExchange do
 
     ControlHeaders.control?(downcased) and
       not TestIdHeader.test_id_header?(key) and
-      not creation_instruction_header?(downcased)
+      not creation_instruction_header?(downcased) and
+      not String.starts_with?(downcased, @migration_header_prefix)
   end
 
   # Rebuilt through URI rather than deleting the "?<query>" substring: that

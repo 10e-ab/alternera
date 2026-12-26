@@ -568,6 +568,30 @@ defmodule Alternera.Testing.TestFromExchangeTest do
       assert TestFromExchange.creation_instruction_header?("Alternera-Depth")
     end
 
+    test "migration headers are no condition: the next run sends other values" do
+      headers = %{
+        "ALTERNERA-MIGRATION-ID" => "run-1",
+        "alternera-migration-seq" => "2.1",
+        "alternera-test-id" => "cart-42",
+        "alternera-test-seq" => "2",
+        "alternera-env" => "staging"
+      }
+
+      for type <- [:mock, :spy] do
+        params =
+          TestFromExchange.params(full_exchange(%{request_headers: headers}), type, "tenant-1")
+
+        fields =
+          for %{"type" => "header", "field" => field} <- Map.values(params.conditions),
+              do: String.downcase(field)
+
+        assert Enum.sort(fields) == ["alternera-env", "alternera-test-id", "alternera-test-seq"]
+
+        # The recorded request is kept as it was.
+        assert params.request_headers["ALTERNERA-MIGRATION-ID"] == "run-1"
+      end
+    end
+
     test "minted and adopted ids get the same condition" do
       minted = TestFromExchange.params(full_exchange(), :mock, "tenant-1").conditions["2"]
 

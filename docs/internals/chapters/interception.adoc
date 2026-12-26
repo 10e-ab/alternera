@@ -12705,8 +12705,10 @@ included. Two narrower rules apply instead: `TestFromExchange` never
 derives a condition from a creation-instruction header (`-CREATE`,
 `-UPDATE`, `-DELETE`, the URL and depth scopes, `-LABELS`, `-DELAY`, the
 assert-body pair), because a test conditioned on one could only match
-another creation request, while every other `alternera-*` header the
-call carried becomes a header-equality condition; and a mock's stored
+another creation request, nor from an `alternera-migration-*` header,
+because its value belongs to one migration run, while every other
+`alternera-*` header the call carried becomes a header-equality
+condition; and a mock's stored
 *response* headers drop every `alternera-*` name, since the proxy
 writes those itself. Replay strips the prefix outright so a replayed
 exchange cannot re-trigger creation. Any `ALTERNERA-*` header that is
