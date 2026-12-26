@@ -93,7 +93,7 @@ defmodule Alternera.Testing.RecordedAnswers do
 
   @doc "The steps that reached outside in a way no recorded call answers."
   @spec not_replayable(pid()) :: [%{pipeline_id: term(), step_id: term(), plugin: String.t()}]
-  def not_replayable(pid), do: Agent.get(pid, &Enum.reverse(&1.not_replayable))
+  def not_replayable(pid), do: Agent.get(pid, &Enum.reverse(&1.not_replayable), :infinity)
 
   @doc """
   Why the request a pipeline forwarded got no answer: the recording has no
@@ -101,7 +101,7 @@ defmodule Alternera.Testing.RecordedAnswers do
   """
   @spec unanswered(pid()) ::
           nil | :no_recorded_call | :not_delivered | {:body, RecordedBody.reason()}
-  def unanswered(pid), do: Agent.get(pid, & &1.unanswered)
+  def unanswered(pid), do: Agent.get(pid, & &1.unanswered, :infinity)
 
   @doc "The run's `call_answers` (`TestRun.run/3`)."
   @spec answers(pid()) :: (map(), map() | nil, map() ->
@@ -124,7 +124,7 @@ defmodule Alternera.Testing.RecordedAnswers do
           recorded
 
         reason ->
-          Agent.update(pid, &%{&1 | unanswered: reason})
+          Agent.update(pid, &%{&1 | unanswered: reason}, :infinity)
           nil
       end
     end
@@ -145,11 +145,11 @@ defmodule Alternera.Testing.RecordedAnswers do
   defp answered?(recorded),
     do: is_integer(recorded.status_code) and FlowDiff.delivered?(recorded)
 
-  defp tenant_id(pid), do: Agent.get(pid, & &1.tenant_id)
+  defp tenant_id(pid), do: Agent.get(pid, & &1.tenant_id, :infinity)
 
   defp answer(pid, step, nil, context) do
     at = %{pipeline_id: Map.get(context, :pipeline_id), step_id: step.id, plugin: step.plugin}
-    Agent.update(pid, &%{&1 | not_replayable: [at | &1.not_replayable]})
+    Agent.update(pid, &%{&1 | not_replayable: [at | &1.not_replayable]}, :infinity)
 
     {:error, "not_replayable",
      "a recorded call cannot answer a #{step.plugin} step, and it was not run"}
