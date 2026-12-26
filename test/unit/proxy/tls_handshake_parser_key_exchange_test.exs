@@ -62,7 +62,12 @@ defmodule Alternera.Proxy.TlsHandshakeParserKeyExchangeTest do
   end
 
   # A ClientHello as `:ssl.connect/3` sends it, read off a plain TCP socket
-  # that never answers.
+  # that never answers. The waits are long: on a busy runner the client
+  # took more than two seconds to build its key shares and send the hello,
+  # and the accept or the read timed out. Nothing waits that long when the
+  # hello arrives.
+  @wait 30_000
+
   defp capture_client_hello(ssl_opts) do
     {:ok, listen} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
     {:ok, port} = :inet.port(listen)
@@ -73,11 +78,11 @@ defmodule Alternera.Proxy.TlsHandshakeParserKeyExchangeTest do
           ~c"localhost",
           port,
           [verify: :verify_none, versions: [:"tlsv1.3", :"tlsv1.2"]] ++ ssl_opts,
-          2_000
+          @wait
         )
       end)
 
-    {:ok, sock} = :gen_tcp.accept(listen, 2_000)
+    {:ok, sock} = :gen_tcp.accept(listen, @wait)
     hello = read_record(sock, <<>>)
     :gen_tcp.close(sock)
     :gen_tcp.close(listen)
@@ -92,7 +97,7 @@ defmodule Alternera.Proxy.TlsHandshakeParserKeyExchangeTest do
         acc
 
       _ ->
-        {:ok, more} = :gen_tcp.recv(sock, 0, 2_000)
+        {:ok, more} = :gen_tcp.recv(sock, 0, @wait)
         read_record(sock, acc <> more)
     end
   end
