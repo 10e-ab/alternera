@@ -706,9 +706,18 @@ defmodule Alternera.Mcp.WorkTools do
       yes = stringify(yes)
 
       case maybe_system(tenant_id, actor, yes["system"]) do
-        {:ok, nil} -> {:halt, {:error, "each yes names its system"}}
-        {:ok, system} -> {:cont, {:ok, Map.put(notes, system.id, yes["note"])}}
-        {:error, error} -> {:halt, {:error, error}}
+        {:ok, nil} ->
+          {:halt, {:error, "each yes names its system"}}
+
+        # Two for one system: the later would silently replace the earlier.
+        {:ok, %{id: id, name: name}} when is_map_key(notes, id) ->
+          {:halt, {:error, "#{name} is named twice in yeses: give one yes per system"}}
+
+        {:ok, system} ->
+          {:cont, {:ok, Map.put(notes, system.id, yes["note"])}}
+
+        {:error, error} ->
+          {:halt, {:error, error}}
       end
     end)
   end
