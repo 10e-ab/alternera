@@ -1,6 +1,7 @@
 defmodule Alternera.Editing.Draft do
   @moduledoc """
-  The working copy of one document being edited (a pipeline or a test).
+  The working copy of one document being edited (a pipeline, a test, an API
+  definition or a request's draft of a pipeline).
 
   `rev` only ever increases; `apply_op` and `rebase` are compare-and-set on
   it, so two writers from the same base cannot both succeed. `dirty` is true
@@ -129,7 +130,7 @@ defmodule Alternera.Editing.Draft do
 
     attribute :kind, :atom do
       allow_nil? false
-      constraints one_of: [:pipeline, :test, :api_definition]
+      constraints one_of: [:pipeline, :test, :api_definition, :request_draft]
       public? true
     end
 

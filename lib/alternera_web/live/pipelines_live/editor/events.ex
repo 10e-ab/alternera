@@ -115,6 +115,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Events do
   alias AlterneraWeb.PipelinesLive.Editor.TextMode
   alias AlterneraWeb.PipelinesLive.EditorTree
   alias AlterneraWeb.PipelinesLive.ExchangePairs
+  alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.GuardText
   alias AlterneraWeb.PipelinesLive.NewStep
   alias AlterneraWeb.PipelinesLive.OnErrorRaises
@@ -1529,6 +1530,17 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Events do
     end
   end
 
+  # A request's draft keeps no output: what these write is the pipeline's.
+  defp run_event(
+         event,
+         _params,
+         %{assigns: %{given_pipeline: %{__metadata__: %{request_draft: %{}}}}} = socket
+       )
+       when event in ["forget_step_output", "use_recorded_call"] do
+    Editor.log(:warning, "PipelinesLive.Editor refused #{event} in a request's draft")
+    {:noreply, socket}
+  end
+
   # An unsaved pipeline's call is only held here: forgetting drops it.
   defp run_event("forget_step_output", %{"step-id" => step_id}, socket)
        when is_binary(step_id) and is_nil(socket.assigns.pipeline.id) do
@@ -1947,6 +1959,9 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Events do
         info = RenameWizard.settled(socket.assigns.rename_wizard, info)
         saved(assign(socket, :rename_wizard, nil), id, close?, save_warnings(info))
 
+      {:ok, %{request_draft_id: _id} = info} ->
+        draft_saved(socket, close?, save_warnings(info))
+
       {:error, {:with, index, reason}} when socket.assigns.rename_wizard != nil ->
         {:noreply,
          assign(
@@ -2024,6 +2039,24 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Events do
         Editor.notify_host(socket, {:pipeline_saved, :updated, warnings})
         {:noreply, socket}
     end
+  end
+
+  # A request's draft saved: the host, told, reads it again and runs its
+  # tests (`FlowState.refresh/2`); the pipeline is as it was.
+  defp draft_saved(socket, close?, warnings) do
+    given = socket.assigns.given_pipeline
+
+    Editor.notify_host(
+      socket,
+      {:pipeline_saved, if(close?, do: :updated, else: {:kept_open, given}), warnings}
+    )
+
+    {:noreply,
+     socket
+     |> assign(:step_errors, %{})
+     |> assign(:form_error, nil)
+     |> assign(:editing_diverged, nil)
+     |> assign(:editing_confirm, nil)}
   end
 
   # The content type a new step's field starts with: the one the step
@@ -2115,8 +2148,16 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Events do
     }
   end
 
-  defp can_run?(assigns),
-    do: is_binary(assigns.pipeline.id) and is_binary(assigns.preview_exchange_id)
+  @doc """
+  Whether a step can be run for real: on a saved pipeline with an exchange
+  to preview against. Not in a request's draft: the run keeps its output on
+  the pipeline.
+  """
+  @spec can_run?(map()) :: boolean()
+  def can_run?(assigns) do
+    is_binary(assigns.pipeline.id) and is_binary(assigns.preview_exchange_id) and
+      not FlowRequestDraft.draft?(assigns.given_pipeline)
+  end
 
   # The upstream of a pipeline not stored yet: called and held in the
   # editor until Create saves it. Other steps still need a saved pipeline.

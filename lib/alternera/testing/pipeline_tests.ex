@@ -25,6 +25,7 @@ defmodule Alternera.Testing.PipelineTests do
   alias Alternera.DataMasker
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Preview
+  alias Alternera.Pipelines.RequestDraft
   alias Alternera.Pipelines.TestRun
   alias Alternera.Pipelines.TestRun.Compare
   alias Alternera.SystemActor
@@ -87,12 +88,15 @@ defmodule Alternera.Testing.PipelineTests do
   (a second run, `unstable_rules/5`), the redaction flags, the record. Capture saves through
   it too, without the second run: capture saves from live traffic, where a
   second run per exchange would double its cost. Options: `:name`, `:labels`,
-  `:capture_test_id`.
+  `:capture_test_id`, `:request_draft`: the request's draft
+  (`Pipelines.RequestDraft`) the test is written for, which it then belongs to and
+  runs on, in place of the saved pipeline.
   """
   @spec save(map(), String.t(), term(), String.t(), keyword()) ::
           {:ok, PipelineTest.t()} | {:error, String.t()}
   def save(params, owner_id, actor, tenant_id, opts \\ []) do
-    pipelines = tenant_pipelines(tenant_id)
+    draft = Keyword.get(opts, :request_draft)
+    pipelines = tenant_pipelines(tenant_id, draft)
     test = run_input(params, owner_id)
 
     ran? = Map.get(params, :ran_on_exchange, true)
@@ -102,6 +106,7 @@ defmodule Alternera.Testing.PipelineTests do
 
       attrs = %{
         pipeline_id: owner_id,
+        request_draft_id: draft && draft.id,
         name: Keyword.get(opts, :name) || params.name,
         labels: Keyword.get(opts, :labels) || %{},
         capture_test_id: Keyword.get(opts, :capture_test_id),
@@ -216,9 +221,9 @@ defmodule Alternera.Testing.PipelineTests do
           {:ok, PipelineTest.t()} | {:error, term()}
   def refresh(%PipelineTest{} = test, params, actor, tenant_id) do
     opts = [actor: actor, tenant: tenant_id]
-    pipelines = tenant_pipelines(tenant_id)
 
-    with {:ok, observed} <-
+    with {:ok, pipelines} <- pipelines_for(test, tenant_id),
+         {:ok, observed} <-
            snapshot_run(
              run_input(params, test.pipeline_id),
              pipelines,
@@ -278,7 +283,8 @@ defmodule Alternera.Testing.PipelineTests do
 
   @doc """
   Runs a stored test (its stubs loaded). Options: `:pipelines` (stored
-  form; default the tenant's saved ones), and `TestRun.run/3`'s. A run on
+  form; default the tenant's saved ones, with the request's drafts in place
+  for a test that belongs to one), and `TestRun.run/3`'s. A run on
   the saved pipelines records the owner's latest version on the result
   (`:pipeline_version_id`, read before the pipelines, so a save in between
   leaves it older than what ran, never newer); `accept_pipeline_result/3`
@@ -288,14 +294,20 @@ defmodule Alternera.Testing.PipelineTests do
   @spec run(PipelineTest.t(), String.t(), keyword()) :: TestRun.result()
   def run(%PipelineTest{} = test, tenant_id, opts \\ []) do
     opts =
-      if Keyword.has_key?(opts, :pipelines),
+      if Keyword.has_key?(opts, :pipelines) or test.request_draft_id != nil,
         do: opts,
         else:
           Keyword.put_new_lazy(opts, :pipeline_version_id, fn ->
             latest_version_id(to_string(test.pipeline_id), tenant_id)
           end)
 
-    {pipelines, opts} = Keyword.pop_lazy(opts, :pipelines, fn -> tenant_pipelines(tenant_id) end)
+    {pipelines, opts} =
+      Keyword.pop_lazy(opts, :pipelines, fn ->
+        case pipelines_for(test, tenant_id) do
+          {:ok, pipelines} -> pipelines
+          {:error, _logged} -> []
+        end
+      end)
 
     test
     |> test_input(tenant_id)
@@ -329,10 +341,68 @@ defmodule Alternera.Testing.PipelineTests do
   test run takes them.
   """
   @spec tenant_pipelines(String.t()) :: [map()]
-  def tenant_pipelines(tenant_id) do
-    case read_pipelines(tenant_id) do
+  def tenant_pipelines(tenant_id), do: tenant_pipelines(tenant_id, nil)
+
+  @doc """
+  `tenant_pipelines/1` with the drafts of `draft`'s request in place of the
+  pipelines they are drafts of, each as it is stored now, so a request that
+  changes two pipelines that call each other is tested as it will be built.
+  `draft` only names the request: one read a while ago does for it. None, and
+  logged, when it was discarded since. With nil, the saved pipelines alone.
+  """
+  @spec tenant_pipelines(String.t(), RequestDraft.t() | nil) :: [map()]
+  def tenant_pipelines(tenant_id, draft) do
+    case read_pipelines(tenant_id, draft) do
       {:ok, pipelines} -> pipelines
       {:error, _logged} -> []
+    end
+  end
+
+  # The pipelines `test` runs on: a request's test on that request's drafts.
+  defp pipelines_for(test, tenant_id) do
+    with {:ok, draft} <- request_draft(test, tenant_id), do: read_pipelines(tenant_id, draft)
+  end
+
+  defp request_draft(%{request_draft_id: nil}, _tenant_id), do: {:ok, nil}
+
+  defp request_draft(%{request_draft_id: id}, tenant_id) do
+    case Ash.get(RequestDraft, id, tenant: tenant_id, authorize?: false) do
+      {:ok, draft} ->
+        {:ok, draft}
+
+      {:error, error} = failed ->
+        Logger.error("Pipeline tests: could not read request draft #{id}: #{inspect(error)}")
+        failed
+    end
+  end
+
+  defp read_pipelines(tenant_id, nil), do: read_pipelines(tenant_id)
+
+  defp read_pipelines(tenant_id, %RequestDraft{} = draft) do
+    drafts =
+      RequestDraft
+      |> Ash.Query.filter(intake_id == ^draft.intake_id)
+      |> Ash.read(tenant: tenant_id, authorize?: false)
+
+    with {:ok, drafts} <- drafts,
+         :ok <- if(Enum.any?(drafts, &(&1.id == draft.id)), do: :ok, else: {:error, :discarded}),
+         {:ok, pipelines} <- read_pipelines(tenant_id) do
+      drafts = Map.new(drafts, &{to_string(&1.pipeline_id), &1})
+
+      {:ok,
+       Enum.map(pipelines, fn pipeline ->
+         case Map.get(drafts, to_string(pipeline.id)) do
+           nil -> pipeline
+           draft -> Map.merge(pipeline, RequestDraft.attrs(draft.definition))
+         end
+       end)}
+    else
+      {:error, error} = failed ->
+        Logger.error(
+          "Pipeline tests: could not read the drafts of request #{draft.intake_id}: #{inspect(error)}"
+        )
+
+        failed
     end
   end
 
@@ -1092,7 +1162,10 @@ defmodule Alternera.Testing.PipelineTests do
   of the Pipelines tree: every pipeline carrying all those labels, P6;
   `{:label, key, value}` for one; `host` and `name` are the host pattern
   and the name, as the tree groups by them, and a nil value is a group's
-  "(no key)") or `:all`. Disabled tests are left
+  "(no key)"), `{:request_draft, draft}` (the tests the request's draft
+  holds and its pipeline's own, on that request's drafts) or `:all`. A test
+  that belongs to a draft runs on it under `{:test, test}` too. What ran on a
+  draft is stored as such (`request_draft_id`). Disabled tests are left
   out; a pipeline under several groups runs once. Options: `:trigger`
   (`:manual`, `:schedule`, `:api`; default `:manual`), `:actor` (a user,
   recorded as who started it), `:api_key_name`, `:schedule_id`, and
@@ -1107,20 +1180,25 @@ defmodule Alternera.Testing.PipelineTests do
   def run_scope(scope, tenant_id, opts \\ []) do
     # A failed read is no run: on no pipelines every test would be stored
     # as a failure.
-    with {:ok, pipelines} <- read_pipelines(tenant_id),
-         do: run_scope(scope, pipelines, tenant_id, opts)
+    with {:ok, draft} <- scope_draft(scope, tenant_id),
+         {:ok, pipelines} <- read_pipelines(tenant_id, draft),
+         do: run_scope(scope, draft, pipelines, tenant_id, opts)
   end
 
-  defp run_scope(scope, pipelines, tenant_id, opts) do
+  defp scope_draft({:request_draft, %RequestDraft{} = draft}, _tenant_id), do: {:ok, draft}
+  defp scope_draft({:test, test}, tenant_id), do: request_draft(test, tenant_id)
+  defp scope_draft(_scope, _tenant_id), do: {:ok, nil}
+
+  defp run_scope(scope, draft, pipelines, tenant_id, opts) do
     owners = scope_pipeline_ids(scope, pipelines)
 
     # As for the pipelines: a failed read of the tests is no run, not an
     # empty one.
-    with {:ok, tests} <- scope_tests(owners, tenant_id) do
+    with {:ok, tests} <- scope_tests(owners, tenant_id, draft) do
       tests = Enum.filter(tests, &(&1.enabled and in_scope?(&1, scope)))
 
       with :ok <- within_max(scope, length(tests), opts[:max_tests], tenant_id),
-           do: run_tests(scope, tests, owners, pipelines, tenant_id, opts)
+           do: run_tests(scope, tests, {owners, draft}, pipelines, tenant_id, opts)
     end
   end
 
@@ -1136,8 +1214,9 @@ defmodule Alternera.Testing.PipelineTests do
     {:error, {:too_many_tests, count, max}}
   end
 
-  defp run_tests(scope, tests, owners, pipelines, tenant_id, opts) do
-    versions = Map.new(owners, &{&1, latest_version_id(&1, tenant_id)})
+  defp run_tests(scope, tests, {owners, draft}, pipelines, tenant_id, opts) do
+    # What ran on a draft ran on no version of the pipeline.
+    versions = if draft, do: %{}, else: Map.new(owners, &{&1, latest_version_id(&1, tenant_id)})
     started_at = DateTime.utc_now()
 
     results =
@@ -1154,7 +1233,8 @@ defmodule Alternera.Testing.PipelineTests do
     stored =
       Alternera.Repo.transaction(fn ->
         with {:ok, run} <- create_run(scope, counts, started_at, tenant_id, opts),
-             {:ok, stored} <- store_results(run, results, versions, tenant_id) do
+             {:ok, stored} <-
+               store_results(run, results, {versions, draft && draft.id}, tenant_id) do
           {run, stored}
         else
           {:error, error} -> Alternera.Repo.rollback(error)
@@ -1205,25 +1285,86 @@ defmodule Alternera.Testing.PipelineTests do
   swaps their references. Done as the system: it keeps the tests about
   the steps they were written for, whoever saved the pipeline. A test
   that cannot be changed is logged and left as it was.
+
+  Only the tests that run on the renamed step move, each of a request's on
+  all of its drafts (`tenant_pipelines/2`): for steps renamed in a draft
+  (`request_draft_id`), the tests of every draft of the same request; for
+  steps renamed in the pipeline, the pipelines' own tests and those of the
+  requests that hold no draft of it.
   """
-  @spec rename_steps(String.t(), String.t(), %{String.t() => String.t()}) :: :ok
-  def rename_steps(tenant_id, pipeline_id, renames) when map_size(renames) > 0 do
+  @spec rename_steps(String.t(), String.t(), %{String.t() => String.t()}, String.t() | nil) ::
+          :ok
+  def rename_steps(tenant_id, pipeline_id, renames, request_draft_id \\ nil)
+
+  def rename_steps(tenant_id, pipeline_id, renames, request_draft_id)
+      when map_size(renames) > 0 do
     pipeline_id = to_string(pipeline_id)
-    rename_stubs(tenant_id, pipeline_id, renames)
-    rename_expectations(tenant_id, pipeline_id, renames)
+
+    case draft_requests(tenant_id, pipeline_id, request_draft_id) do
+      {:ok, requests} ->
+        rename_stubs(tenant_id, pipeline_id, renames, requests)
+        rename_expectations(tenant_id, pipeline_id, renames, requests)
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline tests: the drafts of #{pipeline_id} were not read, so no test followed " <>
+            "its renamed steps: #{inspect(error)}"
+        )
+    end
+
     :ok
   end
 
-  def rename_steps(_tenant_id, _pipeline_id, _renames), do: :ok
+  def rename_steps(_tenant_id, _pipeline_id, _renames, _request_draft_id), do: :ok
+
+  # Whose tests run on the renamed step: `{:only, requests}`, or all but
+  # those of the requests with a draft of the pipeline of their own.
+  defp draft_requests(tenant_id, pipeline_id, nil) do
+    with {:ok, drafts} <-
+           RequestDraft
+           |> Ash.Query.filter(pipeline_id == ^pipeline_id)
+           |> Ash.Query.select([:id, :intake_id])
+           |> Ash.read(tenant: tenant_id, authorize?: false),
+         do: {:ok, {:except, Enum.map(drafts, & &1.intake_id)}}
+  end
+
+  defp draft_requests(tenant_id, _pipeline_id, id) do
+    with {:ok, draft} <- Ash.get(RequestDraft, id, tenant: tenant_id, authorize?: false),
+         do: {:ok, {:only, [draft.intake_id]}}
+  end
+
+  defp running_on(query, :stubs, {:only, requests}),
+    do: Ash.Query.filter(query, pipeline_test.request_draft.intake_id in ^requests)
+
+  defp running_on(query, :stubs, {:except, requests}) do
+    Ash.Query.filter(
+      query,
+      is_nil(pipeline_test.request_draft_id) or
+        pipeline_test.request_draft.intake_id not in ^requests
+    )
+  end
+
+  defp running_on(query, :tests, {:only, requests}) do
+    query
+    |> Ash.Query.for_read(:any)
+    |> Ash.Query.filter(request_draft.intake_id in ^requests)
+  end
+
+  defp running_on(query, :tests, {:except, requests}) do
+    query
+    |> Ash.Query.for_read(:any)
+    |> Ash.Query.filter(is_nil(request_draft_id) or request_draft.intake_id not in ^requests)
+  end
 
   # The stubs' unique call (test, kind, pipeline, step, ordinal) would
   # refuse a swap row by row: when one new id is another's old one, every
   # stub goes to a name no step can have first (`~` is not allowed in an
   # id), then to its new id.
-  defp rename_stubs(tenant_id, pipeline_id, renames) do
+  defp rename_stubs(tenant_id, pipeline_id, renames, requests) do
     olds = Map.keys(renames)
 
     PipelineTestStub
+    |> running_on(:stubs, requests)
     |> Ash.Query.filter(pipeline_id == ^pipeline_id and step_id in ^olds)
     |> Ash.read(tenant: tenant_id, authorize?: false)
     |> case do
@@ -1267,8 +1408,9 @@ defmodule Alternera.Testing.PipelineTests do
     end
   end
 
-  defp rename_expectations(tenant_id, pipeline_id, renames) do
+  defp rename_expectations(tenant_id, pipeline_id, renames, requests) do
     PipelineTest
+    |> running_on(:tests, requests)
     |> Ash.Query.filter(fragment("(?)::text LIKE ?", expectations, ^"%#{pipeline_id}%"))
     |> Ash.read(tenant: tenant_id, authorize?: false)
     |> case do
@@ -1344,6 +1486,7 @@ defmodule Alternera.Testing.PipelineTests do
 
   defp scope_pipeline_ids({:test, test}, _pipelines), do: [to_string(test.pipeline_id)]
   defp scope_pipeline_ids({:pipeline, id}, _pipelines), do: [to_string(id)]
+  defp scope_pipeline_ids({:request_draft, draft}, _pipelines), do: [to_string(draft.pipeline_id)]
   defp scope_pipeline_ids({:tests, id, _test_ids}, _pipelines), do: [to_string(id)]
 
   defp scope_pipeline_ids({:label, key, value}, pipelines),
@@ -1367,10 +1510,13 @@ defmodule Alternera.Testing.PipelineTests do
   defp blank_nil(""), do: nil
   defp blank_nil(value), do: value
 
-  defp scope_tests([], _tenant_id), do: {:ok, []}
+  # The owners' own tests, with those `draft` holds when there is one.
+  defp scope_tests(owner_ids, tenant_id, draft \\ nil)
+  defp scope_tests([], _tenant_id, _draft), do: {:ok, []}
 
-  defp scope_tests(owner_ids, tenant_id) do
+  defp scope_tests(owner_ids, tenant_id, draft) do
     PipelineTest
+    |> held_by(draft)
     |> Ash.Query.filter(pipeline_id in ^owner_ids)
     |> Ash.Query.sort(inserted_at: :asc)
     |> Ash.Query.load(:stubs)
@@ -1386,6 +1532,14 @@ defmodule Alternera.Testing.PipelineTests do
 
         {:error, error}
     end
+  end
+
+  defp held_by(query, nil), do: Ash.Query.for_read(query, :read)
+
+  defp held_by(query, %RequestDraft{id: id}) do
+    query
+    |> Ash.Query.for_read(:any)
+    |> Ash.Query.filter(is_nil(request_draft_id) or request_draft_id == ^id)
   end
 
   @doc "The id of `pipeline_id`'s latest saved version, nil when it has none."
@@ -1452,9 +1606,16 @@ defmodule Alternera.Testing.PipelineTests do
       "labels" => Enum.map(pairs, fn {key, value} -> [key, value] end)
     }
 
+  defp stored_scope({:request_draft, draft}),
+    do: %{
+      "kind" => "request_draft",
+      "request_draft_id" => to_string(draft.id),
+      "pipeline_id" => to_string(draft.pipeline_id)
+    }
+
   defp stored_scope(:all), do: %{"kind" => "all"}
 
-  defp store_results(run, results, versions, tenant_id) do
+  defp store_results(run, results, {versions, request_draft_id}, tenant_id) do
     rows =
       Enum.map(results, fn {test, result} ->
         %{
@@ -1462,6 +1623,7 @@ defmodule Alternera.Testing.PipelineTests do
           pipeline_test_id: test.id,
           pipeline_id: test.pipeline_id,
           pipeline_version_id: Map.get(versions, to_string(test.pipeline_id)),
+          request_draft_id: request_draft_id,
           outcome: result.outcome,
           detail: plain(result.detail),
           assertion_results: plain(result.assertion_results),
@@ -1540,23 +1702,28 @@ defmodule Alternera.Testing.PipelineTests do
   @doc """
   The latest stored result of each test of `pipeline_ids`, by test id:
   what a pipeline's badge shows (FR-040), with how long it took
-  (`duration_us`, `timings` under string keys).
+  (`duration_us`, `timings` under string keys). Runs against a request's
+  draft say nothing of the pipeline and are left out; with the id of a
+  draft (`Pipelines.RequestDraft`) the results are that draft's alone.
   """
-  @spec latest_results([String.t()], String.t()) :: %{String.t() => map()}
-  def latest_results([], _tenant_id), do: %{}
+  @spec latest_results([String.t()], String.t(), String.t() | nil) :: %{String.t() => map()}
+  def latest_results(pipeline_ids, tenant_id, request_draft_id \\ nil)
+  def latest_results([], _tenant_id, _request_draft_id), do: %{}
 
-  def latest_results(pipeline_ids, tenant_id) do
+  def latest_results(pipeline_ids, tenant_id, request_draft_id) do
     sql = """
     SELECT DISTINCT ON (pipeline_test_id) pipeline_test_id, pipeline_id, outcome, id, inserted_at,
            pipeline_version_id, duration_us, timings
     FROM pipeline_test_results
     WHERE tenant_id = $1 AND pipeline_id = ANY($2)
+      AND request_draft_id IS NOT DISTINCT FROM $3
     ORDER BY pipeline_test_id, id DESC
     """
 
     with {:ok, tenant} <- Ecto.UUID.dump(tenant_id),
          {:ok, ids} <- dump_all(pipeline_ids),
-         {:ok, %{rows: rows}} <- Alternera.Repo.query(sql, [tenant, ids]) do
+         {:ok, [draft]} <- dump_draft(request_draft_id),
+         {:ok, %{rows: rows}} <- Alternera.Repo.query(sql, [tenant, ids, draft]) do
       Map.new(rows, fn [test_id, pipeline_id, outcome, id, inserted_at, version_id, us, timings] ->
         {Ecto.UUID.cast!(test_id),
          %{
@@ -1576,6 +1743,9 @@ defmodule Alternera.Testing.PipelineTests do
     end
   end
 
+  defp dump_draft(nil), do: {:ok, [nil]}
+  defp dump_draft(id), do: dump_all([id])
+
   @doc """
   The enabled tests of `scope` (as `run_scope/3` takes it) whose latest
   stored result is a failure (failed, stopped matching, answered by
@@ -1585,10 +1755,11 @@ defmodule Alternera.Testing.PipelineTests do
   """
   @spec failing_tests(term(), String.t()) :: [PipelineTest.t()]
   def failing_tests(scope, tenant_id) do
-    with {:ok, pipelines} <- read_pipelines(tenant_id),
+    with {:ok, draft} <- scope_draft(scope, tenant_id),
+         {:ok, pipelines} <- read_pipelines(tenant_id),
          owners = scope_pipeline_ids(scope, pipelines),
-         {:ok, tests} <- scope_tests(owners, tenant_id) do
-      latest = latest_results(owners, tenant_id)
+         {:ok, tests} <- scope_tests(owners, tenant_id, draft) do
+      latest = latest_results(owners, tenant_id, draft && draft.id)
 
       tests
       |> Enum.filter(fn test ->
@@ -1818,12 +1989,18 @@ defmodule Alternera.Testing.PipelineTests do
   @doc """
   A test's stored results, newest first (at most `limit`), each with the
   ordinal of the owner's version it ran against ("version 13", P8) and
-  when that version was saved: a test's history (FR-041).
+  when that version was saved: a test's history (FR-041). Runs against a
+  request's draft are in the history of that draft's own tests only.
   """
   @spec history(PipelineTest.t(), String.t(), pos_integer()) :: [map()]
   def history(%PipelineTest{} = test, tenant_id, limit \\ 20) do
     PipelineTestResult
     |> Ash.Query.filter(pipeline_test_id == ^test.id)
+    |> then(fn query ->
+      if test.request_draft_id,
+        do: query,
+        else: Ash.Query.filter(query, is_nil(request_draft_id))
+    end)
     |> Ash.Query.sort(id: :desc)
     |> Ash.Query.limit(limit)
     |> Ash.read(tenant: tenant_id, authorize?: false)

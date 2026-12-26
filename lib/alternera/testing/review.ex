@@ -1574,7 +1574,7 @@ defmodule Alternera.Testing.Review do
   end
 
   defp get_pipeline_test(id, opts) do
-    case Ash.get(PipelineTest, id, ash_opts(opts)) do
+    case Ash.get(PipelineTest, id, [action: :any] ++ ash_opts(opts)) do
       {:ok, test} ->
         {:ok, test}
 

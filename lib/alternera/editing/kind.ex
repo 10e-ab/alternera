@@ -4,8 +4,9 @@ defmodule Alternera.Editing.Kind do
   of document it edits: how to read, check and save the stored one, its
   document and diff modules, its versions and the PubSub topic that says
   it changed. One module per kind: `Editing.Kinds.Pipeline`,
-  `Editing.Kinds.Test`, `Editing.Kinds.ApiDefinition`. The session itself is
-  the same process for all of them.
+  `Editing.Kinds.Test`, `Editing.Kinds.ApiDefinition`,
+  `Editing.Kinds.RequestDraft`. The session itself is the same process for
+  all of them.
   """
 
   @type document :: map()
@@ -13,8 +14,15 @@ defmodule Alternera.Editing.Kind do
   @doc "The Ash resource the documents are stored as."
   @callback resource() :: module()
 
-  @doc "The resource's AshPaperTrail version resource."
-  @callback version_resource() :: module()
+  @doc "The resource's AshPaperTrail version resource, nil when it keeps none (`last_save/1`)."
+  @callback version_resource() :: module() | nil
+
+  @doc """
+  Who saved `stored` last, and when, for a kind without a version resource:
+  the record itself says it.
+  """
+  @callback last_save(stored :: struct()) ::
+              %{version_id: nil, at: DateTime.t(), by: String.t(), by_user_id: String.t() | nil}
 
   @doc "The document module (`new/1`, `from_stored/1`, `to_stored/1`, `apply/2`)."
   @callback document() :: module()
@@ -77,11 +85,12 @@ defmodule Alternera.Editing.Kind do
   @callback in_transaction_context() :: map()
   @callback committed(changeset :: Ash.Changeset.t(), saved :: struct()) :: :ok
 
-  @optional_callbacks saved: 3, in_transaction_context: 0, committed: 2
+  @optional_callbacks last_save: 1, saved: 3, in_transaction_context: 0, committed: 2
 
   @doc "The module of `kind`."
-  @spec module(:pipeline | :test | :api_definition) :: module()
+  @spec module(:pipeline | :test | :api_definition | :request_draft) :: module()
   def module(:pipeline), do: Alternera.Editing.Kinds.Pipeline
   def module(:test), do: Alternera.Editing.Kinds.Test
   def module(:api_definition), do: Alternera.Editing.Kinds.ApiDefinition
+  def module(:request_draft), do: Alternera.Editing.Kinds.RequestDraft
 end

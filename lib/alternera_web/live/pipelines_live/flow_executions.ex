@@ -78,6 +78,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutions do
   alias AlterneraWeb.PipelinesLive.FlowExecutionMode
   alias AlterneraWeb.PipelinesLive.FlowHistory
   alias AlterneraWeb.PipelinesLive.FlowParallel
+  alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.FlowState
   alias AlterneraWeb.PipelinesLive.FlowTestEditing
   alias AlterneraWeb.PipelinesLive.PreviewSetup
@@ -500,7 +501,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutions do
   # the flow may not have read: a write past any of them would refuse its
   # Save as moved.
   defp draft?(state),
-    do: state.draft != nil or state.unseen_draft? or FlowParallel.parallel?(state)
+    do:
+      state.draft != nil or state.unseen_draft? or FlowParallel.parallel?(state) or
+        FlowRequestDraft.draft?(state)
 
   defp connect_in_draft(state, id, user) do
     state = FlowEditing.link_exchange_in_draft(state, id, user)

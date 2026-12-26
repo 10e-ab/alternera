@@ -4900,6 +4900,14 @@ neither a long run nor a crash reaches the page, and builds a node's pairs
 from the tree's root down to it, after the page's label filters
 (`PipelinesLive.TestStatus.node_pairs/2`).
 
+A test with a `request_draft_id` belongs to a request's draft of the
+pipeline (`Pipelines.RequestDraft`) and is in none of these scopes; the
+scope `{:request_draft, draft}` runs it together with the enabled tests of
+the draft's pipeline, on `tenant_pipelines/2`: the saved pipelines with every
+draft of that request in the place of its pipeline. The rows of such a
+run carry the draft's id, `latest_results/3` reads them only when given it,
+and they name no version, because they ran on none.
+
 * A `Testing.PipelineTestRun` row keeps the trigger (`:manual`,
   `:schedule`, `:api`), who or what started it, the scope and the counts
   per outcome.
@@ -8716,7 +8724,8 @@ each converted value to its schema (`Declarations.schema_check/2`): a value
 that does not match, or a schema that could not be read, is an
 `input_error`. That message names the parameter, the callee or wrapper and
 the reason, never the value, since an input may be a body or a secret.
-`SchemaRegistry.UsedBy` counts a parameter's reference as a use, so it
+`SchemaRegistry.UsedBy` counts a parameter's reference as a use, and what a
+request's draft of a pipeline names that the pipeline does not, so it
 holds a delete as a step's does.
 
 A save holds a caller's constant to the callee's schema before any run:

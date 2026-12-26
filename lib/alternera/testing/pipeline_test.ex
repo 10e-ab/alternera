@@ -26,6 +26,14 @@ defmodule Alternera.Testing.PipelineTest do
       traffic: on their structure (the default) or in full, and the
       response headers a person watches per answer (`Testing.StubStaleness`).
 
+  A test may belong to a request's draft of the pipeline
+  (`request_draft_id`, `Pipelines.RequestDraft`): it says what the request
+  asks for, runs against the draft, and is not one of the pipeline's tests.
+  So `:read` and `:list_for_pipeline` leave such tests out, for every
+  count, export, release and staleness check that reads a pipeline's tests;
+  `:any` reads both, for a test named by its id or a reader that shows the
+  requests' own.
+
   The test goes with its pipeline: the foreign key removes it, and its
   stubs, when the pipeline is deleted. Who may write one is who may write
   a mock: a tenant admin or a developer.
@@ -36,7 +44,9 @@ defmodule Alternera.Testing.PipelineTest do
     domain: Alternera.Testing,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshPaperTrail.Resource, AshJsonApi.Resource]
+    extensions: [AshPaperTrail.Resource, AshJsonApi.Resource],
+    # On purpose: `:any` reads the requests' tests too.
+    primary_read_warning?: false
 
   alias Alternera.Testing.PipelineTestApi
   alias Alternera.Testing.PipelineTestFromExchange
@@ -63,10 +73,12 @@ defmodule Alternera.Testing.PipelineTest do
     references do
       reference :pipeline, on_delete: :delete
       reference :tenant, on_delete: :restrict
+      reference :request_draft, on_delete: :delete
     end
 
     custom_indexes do
       index [:pipeline_id]
+      index [:request_draft_id], where: "request_draft_id IS NOT NULL"
       index [:tenant_id, :capture_test_id]
     end
   end
@@ -121,10 +133,21 @@ defmodule Alternera.Testing.PipelineTest do
     define :accept_result, args: [:expectations]
     define :destroy
     define :list_for_pipeline, args: [:pipeline_id]
+    define :list_for_requests, args: [:pipeline_id]
   end
 
   actions do
-    defaults [:read, :destroy]
+    defaults [:destroy]
+
+    # The pipelines' own tests: a request's stay with its draft.
+    read :read do
+      primary? true
+      filter expr(is_nil(request_draft_id))
+    end
+
+    read :any do
+      description "Tests of the pipelines and of the requests' drafts alike."
+    end
 
     action :api_list, :map do
       description "The tenant's pipeline tests: name, labels, enabled, owner, latest stored outcome, pending updates."
@@ -277,7 +300,13 @@ defmodule Alternera.Testing.PipelineTest do
       primary? true
 
       accept @editable ++
-               [:pipeline_id, :capture_test_id, :input_digest, :source_exchange_id]
+               [
+                 :pipeline_id,
+                 :request_draft_id,
+                 :capture_test_id,
+                 :input_digest,
+                 :source_exchange_id
+               ]
 
       argument :stubs, {:array, :map}, default: []
       change set_attribute(:last_snapshot_at, &DateTime.utc_now/0)
@@ -314,7 +343,7 @@ defmodule Alternera.Testing.PipelineTest do
       end
 
       change {Alternera.Editing.RecheckUpdatedAt,
-              validation: Alternera.Testing.Validations.ExpectedUpdatedAt}
+              validation: Alternera.Testing.Validations.ExpectedUpdatedAt, read: :any}
     end
 
     update :accept_result do
@@ -331,7 +360,7 @@ defmodule Alternera.Testing.PipelineTest do
       validate Alternera.Testing.Validations.ExpectedUpdatedAt
 
       change {Alternera.Editing.RecheckUpdatedAt,
-              validation: Alternera.Testing.Validations.ExpectedUpdatedAt}
+              validation: Alternera.Testing.Validations.ExpectedUpdatedAt, read: :any}
 
       change set_attribute(:expectations, arg(:expectations))
       change set_attribute(:last_snapshot_at, &DateTime.utc_now/0)
@@ -340,7 +369,14 @@ defmodule Alternera.Testing.PipelineTest do
 
     read :list_for_pipeline do
       argument :pipeline_id, :uuid, allow_nil?: false
-      filter expr(pipeline_id == ^arg(:pipeline_id))
+      filter expr(pipeline_id == ^arg(:pipeline_id) and is_nil(request_draft_id))
+      prepare build(sort: [inserted_at: :asc], load: [:stubs])
+    end
+
+    read :list_for_requests do
+      description "The tests the requests' drafts of a pipeline hold."
+      argument :pipeline_id, :uuid, allow_nil?: false
+      filter expr(pipeline_id == ^arg(:pipeline_id) and not is_nil(request_draft_id))
       prepare build(sort: [inserted_at: :asc], load: [:stubs])
     end
   end
@@ -428,6 +464,8 @@ defmodule Alternera.Testing.PipelineTest do
     # A json_schema expectation's registry names exist (`AssertionSchemas`).
     validate {Alternera.Testing.Validations.AssertionSchemas, field: :expectations},
       before_action?: true
+
+    validate Alternera.Testing.Validations.DraftOfPipeline, on: [:create]
 
     validate Alternera.Testing.Validations.StubStaleness do
       on [:create, :update]
@@ -540,6 +578,14 @@ defmodule Alternera.Testing.PipelineTest do
       allow_nil? false
       public? true
       domain Alternera.Pipelines
+    end
+
+    belongs_to :request_draft, Alternera.Pipelines.RequestDraft do
+      public? true
+      attribute_writable? true
+      domain Alternera.Pipelines
+
+      description "The request's draft the test belongs to; nil for one of the pipeline's own tests."
     end
 
     has_many :stubs, Alternera.Testing.PipelineTestStub do

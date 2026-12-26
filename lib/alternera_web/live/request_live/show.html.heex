@@ -269,6 +269,13 @@
           />
           <:tab :if={builder} id="plan" label="Plan" group="Build" />
           <:tab
+            :if={builder or @drafts != []}
+            id="draft"
+            label="Draft"
+            group="Build"
+            count={if @drafts != [], do: length(@drafts)}
+          />
+          <:tab
             :if={builder or @tasks != []}
             id="work"
             label="Tasks"
@@ -430,6 +437,17 @@
                 />
               </section>
             </section>
+
+            <%!-- DRAFT (the builder; everyone once there is a draft) --%>
+            <AlterneraWeb.RequestLive.Drafts.drafts_section
+              :if={@tab == "draft"}
+              request={@request}
+              drafts={@drafts}
+              changes={@draft_changes}
+              candidates={@draft_candidates}
+              can_build={@can_build}
+              tenant_query={@tenant_query}
+            />
 
             <%!-- WORK (the builder) --%>
             <section :if={@tab == "work"} id="request-work">
@@ -632,6 +650,7 @@
                 editable={editable}
                 remove_event="remove_flow"
                 href={href}
+                drafts={DraftsSection.held(@drafts)}
               />
               <.page_add :if={editable} id="add-flow" kind="flow">Add a flow</.page_add>
               <.add_flow_modal
@@ -910,6 +929,7 @@
               pipelines={@pipelines}
               href={&href.("/systems/#{&1}")}
               link={href}
+              drafts={DraftsSection.held(@drafts)}
               clear_event="clear_picture_selection"
             />
             <.next_step
@@ -1098,7 +1118,7 @@
               </p>
             </div>
             <.changes_card
-              :if={@request.version > 0 and not (builder and @tab in ~w(check plan work))}
+              :if={@request.version > 0 and not (builder and @tab in ~w(check plan draft work))}
               request={@request}
               versions={@versions}
               asks={@asks}
@@ -1144,7 +1164,7 @@
               </p>
             </div>
             <div
-              :if={not (builder and @tab in ~w(check plan work))}
+              :if={not (builder and @tab in ~w(check plan draft work))}
               class="alternera-card"
               id="request-missing"
             >

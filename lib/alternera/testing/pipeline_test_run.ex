@@ -6,8 +6,8 @@ defmodule Alternera.Testing.PipelineTestRun do
 
     * `trigger` — `:manual` (a person, `actor_user_id`), `:schedule`
       (`schedule_id`) or `:api` (`actor_user_id` or `api_key_name`);
-    * `scope` — `%{"kind" => "test" | "pipeline" | "label_group" | "all", "pipeline_test_id",
-      "pipeline_id", "label" => [key, value]}`;
+    * `scope` — `%{"kind" => "test" | "pipeline" | "label_group" | "all" |
+      "request_draft", "pipeline_test_id", "pipeline_id", "request_draft_id", "label" => [key, value]}`;
     * `counts` — the results per outcome.
 
   The table is partitioned as `test_executions` is (list by tenant, range

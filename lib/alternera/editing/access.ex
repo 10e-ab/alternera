@@ -17,13 +17,14 @@ defmodule Alternera.Editing.Access do
 
   alias Alternera.Accounts.EffectiveRole
 
-  @type kind :: :pipeline | :test | :api_definition
+  @type kind :: :pipeline | :test | :api_definition | :request_draft
   @type t :: :granted | :denied | :unknown
 
   @editors %{
     pipeline: [:tenant_admin, :developer],
     test: [:tenant_admin, :developer],
-    api_definition: [:tenant_admin, :developer]
+    api_definition: [:tenant_admin, :developer],
+    request_draft: [:tenant_admin, :developer]
   }
 
   @doc "Whether `actor` may edit a document of `kind` in the tenant."

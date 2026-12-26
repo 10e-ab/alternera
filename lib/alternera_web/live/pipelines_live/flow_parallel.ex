@@ -38,13 +38,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallel do
 
   require Logger
 
-  alias Alternera.Editing.Sessions
   alias Alternera.Pipelines.Releases
   alias AlterneraWeb.Live.Shared.ModalEditorNav
   alias AlterneraWeb.Live.Shared.PipelineEditorHost
   alias AlterneraWeb.PipelinesLive.FlowEditing
   alias AlterneraWeb.PipelinesLive.FlowGraph
   alias AlterneraWeb.PipelinesLive.FlowHistory
+  alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.FlowState
   alias AlterneraWeb.PipelinesLive.FlowTriggers
 
@@ -344,7 +344,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallel do
   @doc "The editor component's id: one per pipeline. It ends up in a DOM id."
   @spec editor_id(map()) :: String.t()
   def editor_id(%{pipeline: %{id: "new:" <> uuid}}), do: "flow-parallel-new-" <> uuid
-  def editor_id(state), do: "flow-parallel-#{state.pipeline.id}"
+
+  def editor_id(state) do
+    case FlowRequestDraft.row(state) do
+      nil -> "flow-parallel-#{state.pipeline.id}"
+      draft -> "flow-parallel-draft-#{draft.id}"
+    end
+  end
 
   @doc """
   The editor component's assigns, for `host_tag` (the Workbench tab's
@@ -447,7 +453,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallel do
   @doc "The editing session the editor is in, for the Workbench's routing."
   @spec editing_key(map()) :: term()
   def editing_key(state),
-    do: Sessions.key(state.tenant_id, :pipeline, to_string(state.pipeline.id))
+    do: FlowState.draft_key(state)
 
   @doc """
   One of the editor's messages (`PipelineEditorHost.message/2`), as the
@@ -506,9 +512,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallel do
   defp effect(state, {:forward, _key, message}), do: {state, [{:forward, message}]}
 
   defp effect(state, {:kept_open, _pipeline}),
-    do:
-      {state,
-       [:refresh, {:notify, :info, PipelineEditorHost.saved_message(:updated, state.tenant_id)}]}
+    do: {state, [:refresh, {:notify, :info, saved_message(state, :updated)}]}
 
   # Already followed (`ended/2`): the editor's own word on the same Create.
   defp effect(%{created: id} = state, {:created_open, _pipeline}) when is_binary(id),
@@ -520,13 +524,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallel do
 
   # A create whose pipeline could not be read back (logged): no flow to go to.
   defp effect(%{pipeline: %{id: "new:" <> _uuid}} = state, {:saved, action, _warnings}),
-    do: {state, [{:gone, :info, PipelineEditorHost.saved_message(action, state.tenant_id)}]}
+    do: {state, [{:gone, :info, saved_message(state, action)}]}
 
   # Save and close has nothing to close here: the flow stays, saved.
   defp effect(state, {:saved, action, _warnings}),
-    do:
-      {state,
-       [:refresh, {:notify, :info, PipelineEditorHost.saved_message(action, state.tenant_id)}]}
+    do: {state, [:refresh, {:notify, :info, saved_message(state, action)}]}
 
   # A new pipeline is only its draft: discarded, no flow is left to draw.
   defp effect(%{pipeline: %{id: "new:" <> _uuid}} = state, {:discarded, message}),
@@ -555,5 +557,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallel do
     )
 
     {state, []}
+  end
+
+  # A request's draft says where it was saved: nothing of it is live.
+  defp saved_message(state, action) do
+    FlowRequestDraft.saved_message(state) ||
+      PipelineEditorHost.saved_message(action, state.tenant_id)
   end
 end

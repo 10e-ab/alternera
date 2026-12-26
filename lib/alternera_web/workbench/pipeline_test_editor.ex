@@ -48,6 +48,7 @@ defmodule AlterneraWeb.Workbench.PipelineTestEditor do
 
   require Logger
 
+  alias Alternera.Intakes.Drafts
   alias Alternera.Pipelines.Conventions
   alias Alternera.Pipelines.TestRun.Compare
   alias Alternera.Testing.Assertions.IgnoreFields
@@ -82,6 +83,7 @@ defmodule AlterneraWeb.Workbench.PipelineTestEditor do
       else
         socket
         |> assign(Map.take(state, [:test, :owner, :new_id, :draft, :loaded, :read_only]))
+        |> assign(:request_draft, Map.get(state, :request_draft))
         |> assign(Map.take(state, [:masked, :active_tab, :last_run, :owner_draft, :error, :rev]))
         |> assign(:changed_elsewhere, Map.get(state, :changed_elsewhere, false))
         |> assign_new(:running, fn -> false end)
@@ -1171,20 +1173,27 @@ defmodule AlterneraWeb.Workbench.PipelineTestEditor do
   # ---- Run and save ------------------------------------------------------------
 
   # The draft, unsaved, through the tenant's saved pipelines, the owner as
-  # its unsaved draft (`owner_draft`) when there is one.
+  # its unsaved draft (`owner_draft`) when there is one; a request's test
+  # through that request's drafts.
   defp run(socket) do
     %{draft: draft, owner: owner, test: original, tenant_id: tenant_id} = socket.assigns
+    request_draft = socket.assigns.request_draft
     owner_draft = socket.assigns.owner_draft
 
     case PipelineTestDraft.to_test(draft, to_string(owner.id), original) do
       {:ok, test} ->
-        against = if owner_draft, do: {:draft, owner_draft.name}, else: :saved
+        against =
+          cond do
+            owner_draft -> {:draft, owner_draft.name}
+            request_draft -> {:draft, owner.name}
+            true -> :saved
+          end
 
         socket
         |> assign(running: true, error: nil)
         |> report(%{running: true, error: nil})
         |> start_async(:pte_run, fn ->
-          pipelines = PipelineTests.tenant_pipelines(tenant_id)
+          pipelines = PipelineTests.tenant_pipelines(tenant_id, request_draft)
 
           pipelines =
             if owner_draft,
@@ -1218,31 +1227,50 @@ defmodule AlterneraWeb.Workbench.PipelineTestEditor do
   end
 
   defp save(socket) do
-    %{draft: draft, owner: owner, test: original, current_user: user, tenant_id: tenant_id} =
-      socket.assigns
+    %{current_user: user, tenant_id: tenant_id, request_draft: request_draft} = socket.assigns
 
     case TestWriteAccess.check(user, tenant_id) do
       :granted ->
-        case PipelineTestDraft.save(draft, to_string(owner.id), original, user, tenant_id) do
-          {:ok, test} ->
-            socket.assigns.notify.({:pte_saved, test})
-            name_warning(socket, original, test)
-
-          # Logged by `save/5`. Refused because the test was stored
-          # since it was read: the draft line offers what to do.
-          {:error, message} ->
-            socket
-            |> put(:error, message)
-            |> put(:changed_elsewhere, changed_elsewhere?(original, user, tenant_id))
-            |> NotificationHelpers.notify_error(message)
+        if request_draft == nil or Drafts.open?(request_draft) do
+          store(socket)
+        else
+          Logger.warning("[#{@log}] save refused: the request of the test's draft is closed")
+          refuse(socket, "The request is closed, so its tests cannot be changed.")
         end
 
       access ->
         TestWriteAccess.log_refusal("#{@log} save", user, tenant_id, access)
-        message = TestWriteAccess.refusal_message(access, "change tests")
-        socket |> put(:error, message) |> NotificationHelpers.notify_error(message)
+        refuse(socket, TestWriteAccess.refusal_message(access, "change tests"))
     end
   end
+
+  defp store(socket) do
+    %{draft: draft, owner: owner, test: original, current_user: user, tenant_id: tenant_id} =
+      socket.assigns
+
+    case PipelineTestDraft.save(
+           draft,
+           to_string(owner.id),
+           original,
+           user,
+           tenant_id,
+           request_draft_id(socket.assigns)
+         ) do
+      {:ok, test} ->
+        socket.assigns.notify.({:pte_saved, test})
+        name_warning(socket, original, test)
+
+      # Logged by `save/5`. Refused because the test was stored
+      # since it was read: the draft line offers what to do.
+      {:error, message} ->
+        socket
+        |> put(:changed_elsewhere, changed_elsewhere?(original, user, tenant_id))
+        |> refuse(message)
+    end
+  end
+
+  defp refuse(socket, message),
+    do: socket |> put(:error, message) |> NotificationHelpers.notify_error(message)
 
   defp changed_elsewhere?(nil, _user, _tenant_id), do: false
 
@@ -1272,4 +1300,7 @@ defmodule AlterneraWeb.Workbench.PipelineTestEditor do
       _ -> socket
     end
   end
+
+  defp request_draft_id(%{request_draft: %{id: id}}), do: id
+  defp request_draft_id(_assigns), do: nil
 end

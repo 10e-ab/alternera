@@ -393,6 +393,17 @@ defmodule AlterneraWeb.PipelinesLive.TestsPanel do
     end
   end
 
+  # It would be a test of the pipeline: a request's draft takes its own on
+  # the flow's Tests (`FlowTestActions`).
+  def handle_event(
+        "save_pipeline_test",
+        _params,
+        %{assigns: %{given_pipeline: %{__metadata__: %{request_draft: %{}}}}} = socket
+      ) do
+    Logger.warning("PipelinesLive.TestsPanel: save_pipeline_test refused in a request's draft")
+    {:noreply, NotificationHelpers.notify_error(socket, "Save the test from Tests")}
+  end
+
   # The preview's Save as pipeline test: its exchange, owned by the
   # pipeline being edited (FR-013). The panel opens on the new test.
   def handle_event("save_pipeline_test", _params, socket) do

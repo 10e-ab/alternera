@@ -4668,6 +4668,44 @@ a loop adds up its iterations, a call refused before its pipeline ran is
 not counted, and a failed Script shows none. Tests and History draw none
 of this.
 
+### Live, saved and drafts for requests
+
+A [request](requests.md) can hold a draft of a pipeline: a whole copy to
+change and test before anything goes live. While an open request holds
+one, a switcher stands beside the pipeline's name on the flow page, and
+first in the flow's toolbar in a Workbench tab. It names the version you
+look at and opens the others:
+
+- **Live** is what traffic gets: the pipeline as it is saved, or with
+  [release control](#releases) on, the released version, read only when a
+  later one is saved.
+- **Saved, not released**, with release control on, is the pipeline as it
+  is saved when that is not what is live.
+- **Draft of** and a request's title is that request's draft, with the
+  version it was taken from and how many versions it is behind.
+
+There is no switcher when there is only Live. Opening a pipeline from a
+request that holds a draft of it opens the draft. Each one has an address
+of its own, and in the Workbench a tab of its own, so you can put the
+draft beside the pipeline.
+
+You change a request's draft as you change a pipeline, in every layout,
+alone or with others. **Save** writes the draft and says "Saved to the
+draft of …. Nothing is live." The line under the toolbar names the
+request, the version the draft was taken from, how far behind it is and
+who saved it last. A draft has **Configuration** and **Tests**;
+**Alerts**, **Executions** and **History** are the pipeline's. Also left
+out are its triggers, its API section, running a step for real, and
+changing another pipeline from here, since those act on live pipelines at
+once. The preview runs the draft, and the other pipelines it calls or
+that wrap it as they are saved; its [tests](#tests-in-a-requests-draft)
+run on all of the request's drafts.
+
+Drafts are taken and discarded on the request ([Draft](work.md#draft)).
+If the draft you have open is discarded there, you go to the pipeline
+instead, or its Workbench tab closes. The draft of a declined request can
+be opened and its tests run, but neither can be changed.
+
 ### Executions in the flow
 
 **Executions** lists the pipeline's executions in a time range, newest
@@ -5029,6 +5067,21 @@ A Call step's details list the **Inputs** it gave, each as
 `input.<name>` with the value it resolved to on the exchange, masked as
 a variable of that name. The pipeline executions show them on the Call
 step too, and on a For each step the inputs its iterations share.
+
+#### Tests in a request's draft
+
+In a [request's draft](#live-saved-and-drafts-for-requests), **Tests**
+lists the tests written for the request first, marked **this request**,
+then the pipeline's own. All of them run on the request's drafts, so you
+see what the change breaks before it is live. **New test** and **Save as
+test** there make tests for the request: they stay with the draft, do not
+count for the pipeline and go when the draft is discarded. The
+pipeline's own tests are changed on the pipeline, not in the draft. **Run
+and save** keeps the results with the draft.
+
+On the pipeline itself, its **Tests** end with **For open requests**: the
+tests that requests hold for it, by request, each with the outcome of its
+last stored run on that draft. The request's title opens its draft there.
 
 ### Moving around the flow
 
