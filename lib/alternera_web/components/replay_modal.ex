@@ -197,7 +197,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
     alternera-test-create-include-url alternera-test-create-exclude-url
     alternera-test-create-max-depth alternera-test-spy-url
     alternera-test-mock-url alternera-test-spy-seq
-    alternera-test-count-exclude-path alternera-test-delay
+    alternera-test-exclude-path alternera-test-delay
     alternera-test-assert-request-body alternera-test-assert-request-body-skip
   )
 

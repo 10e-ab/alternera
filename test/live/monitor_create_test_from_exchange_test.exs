@@ -163,7 +163,7 @@ defmodule AlterneraWeb.MonitorCreateTestFromExchangeTest do
           "alternera-test-flow" => "checkout",
           "ALTERNERA-TEST-CREATE" => "true",
           "ALTERNERA-TEST-LABELS" => "smoke",
-          "ALTERNERA-TEST-COUNT-EXCLUDE-PATH" => "/health"
+          "ALTERNERA-TEST-EXCLUDE-PATH" => "/health"
         }
       })
 

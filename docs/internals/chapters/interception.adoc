@@ -12762,7 +12762,7 @@ assertion is added to a spy.
 | When both types are requested, which calls become mocks and which spies,
   by URL regex or by exact sequence value.
 
-| `ALTERNERA-TEST-COUNT-EXCLUDE-PATH`
+| `ALTERNERA-TEST-EXCLUDE-PATH`
 | Read by the instrumenting client policy, not the proxy: calls whose path
   matches are sent no test headers at all.
 

@@ -453,7 +453,7 @@ These narrow what a session records:
 
 `ALTERNERA-TEST-SEQ` itself is not an instruction, but it becomes
 a header condition and the `test-seq` label on the created test.
-`ALTERNERA-TEST-COUNT-EXCLUDE-PATH` is addressed to an
+`ALTERNERA-TEST-EXCLUDE-PATH` is addressed to an
 instrumented client, not to the proxy, which only keeps it from becoming
 a label or a condition.
 

@@ -104,7 +104,7 @@ defmodule Alternera.Testing.TestMatcher do
                      # Consumed by the instrumenting policy (count scoping), which
                      # forwards every alternera-test-* header to in-scope
                      # backend calls — so the proxy sees it too. Never a label.
-                     "ALTERNERA-TEST-COUNT-EXCLUDE-PATH",
+                     "ALTERNERA-TEST-EXCLUDE-PATH",
                      "ALTERNERA-TEST-LABELS",
                      "ALTERNERA-TEST-SEQ",
                      "ALTERNERA-TEST-DELAY",

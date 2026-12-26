@@ -103,7 +103,7 @@ defmodule Alternera.Testing.TestFromExchange do
                                   "alternera-test-spy-url",
                                   "alternera-test-mock-url",
                                   "alternera-test-spy-seq",
-                                  "alternera-test-count-exclude-path",
+                                  "alternera-test-exclude-path",
                                   "alternera-test-labels",
                                   "alternera-test-delay",
                                   "alternera-test-assert-request-body",
