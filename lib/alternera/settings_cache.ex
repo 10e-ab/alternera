@@ -933,6 +933,7 @@ defmodule Alternera.SettingsCache do
       save_large_payload_to_file_domains: tenant.save_large_payload_to_file_domains || [],
       websocket_close_on_recording_stop: tenant.websocket_close_on_recording_stop == true,
       pipeline_calls_send_traceparent: tenant.pipeline_calls_send_traceparent == true,
+      correlation_header: tenant.correlation_header,
       # Read at the recording buffers' watermark while the database is
       # away (`Proxy.RecordingWatermark`, `Proxy.RecordingOutage`).
       database_outage_policy: tenant.database_outage_policy || :hold,

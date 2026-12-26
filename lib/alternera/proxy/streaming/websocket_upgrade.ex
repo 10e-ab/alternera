@@ -58,6 +58,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
   alias Alternera.Proxy.BridgePolicy
   alias Alternera.Proxy.CertificateErrorRecorder
   alias Alternera.Proxy.ConnectionTracker
+  alias Alternera.Proxy.CorrelationHeader
   alias Alternera.Proxy.ExchangeMetadata
   alias Alternera.Proxy.Hops
   alias Alternera.Proxy.HttpExchangeRecorder
@@ -1096,6 +1097,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
         |> reverse_apply_host_policy(reverse, fixed)
         |> reverse_apply_forwarded_headers(state, parsed, reverse)
         |> reverse_put_traceparent(parsed, reverse)
+        |> reverse_put_correlation_id(state, parsed, reverse)
         |> reverse_put_request_start(parsed, reverse)
         # The round count, as `H1PoolForwarder` writes it (`Proxy.Hops`).
         |> drop_header_lines(Hops.header())
@@ -1199,6 +1201,23 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
   end
 
   defp reverse_put_traceparent(lines, _parsed, _reverse), do: lines
+
+  # The tenant's correlation header holding the exchange's id
+  # (`Proxy.CorrelationHeader`), for a site that adds it, only when no line
+  # of that name is left. A client's `_` or `.` twin of it goes, as in
+  # `reverse_drop_shadowing_twins/2`.
+  defp reverse_put_correlation_id(lines, state, parsed, reverse) do
+    with {name, value} <-
+           CorrelationHeader.added(reverse, state.tenant_id, Map.get(parsed, :exchange_record_id)),
+         false <- Enum.any?(lines, &reverse_header_line_parts(&1, name)) do
+      twins = ReverseHeaders.twins_of(parsed.headers, name)
+
+      Enum.reject(lines, fn line -> Enum.any?(twins, &reverse_header_line_parts(line, &1)) end) ++
+        [name <> ": " <> value]
+    else
+      _ -> lines
+    end
+  end
 
   defp reverse_put_request_start(lines, %{arrived_at: %DateTime{} = at}, %{
          send_request_start: true
@@ -2260,6 +2279,13 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
         # The handshake's trace when it is not its own id: the client's valid
         # `traceparent`, read by the HTTP/1.1 door (`Proxy.TraceContext`).
         trace_id: Map.get(parsed, :trace_id),
+        # The tenant's correlation header's value (`Proxy.CorrelationHeader`):
+        # the handshake's, else the exchange's id where the site adds it.
+        correlation_id:
+          CorrelationHeader.for_recording(parsed.headers, state.tenant_id, state.tenant_id,
+            exchange_id: Map.get(parsed, :exchange_record_id),
+            sends?: get_in(state, [:reverse, :send_correlation_id]) == true
+          ),
         # The forwarding headers the reverse site dropped from the handshake
         # (`H1PoolForwarder`'s `parsed.dropped_forwarding`); nil when none.
         dropped_request_headers:

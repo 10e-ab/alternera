@@ -60,6 +60,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   alias Alternera.Proxy.ClientLimits
   alias Alternera.Proxy.ConnectionRecorder
   alias Alternera.Proxy.ConnectionTracker
+  alias Alternera.Proxy.CorrelationHeader
   alias Alternera.Proxy.ExchangeMetadata
   alias Alternera.Proxy.ForwardCall
   alias Alternera.Proxy.ForwardedTarget
@@ -9778,6 +9779,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
           decoded_headers
           |> apply_reverse_request_headers(state)
           |> apply_reverse_trace_headers(state, pending_meta_for(state, inbound_sid))
+          |> put_reverse_correlation_id(state, pending_meta_for(state, inbound_sid))
           |> apply_reverse_hops(state, pending_meta_for(state, inbound_sid))
 
         # The upstream's wait in a reverse site's `Server-Timing` runs from here.
@@ -11417,10 +11419,12 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # `Streaming.Recording.emit/2` reads exactly these keys into the
   # persisted exchange. Forward-path ctxs are returned untouched
   # (Recording defaults `direction` to `:forward`).
-  defp put_reverse_recording_ctx(ctx, %{reverse: %{site_id: site_id}}) do
+  defp put_reverse_recording_ctx(ctx, %{reverse: %{site_id: site_id} = reverse}) do
     ctx
     |> Map.put(:direction, :reverse)
     |> Map.put(:reverse_site_id, site_id)
+    # The header this site adds on the wire is not in the recorded head.
+    |> Map.put(:sends_correlation_id, Map.get(reverse, :send_correlation_id) == true)
   end
 
   defp put_reverse_recording_ctx(ctx, _state), do: ctx
@@ -12046,6 +12050,21 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   end
 
   defp apply_reverse_trace_headers(headers, _state, _meta), do: headers
+
+  # The tenant's correlation header holding the exchange's id
+  # (`Proxy.CorrelationHeader`), for a site that adds it, only when the
+  # stream carries none. A client's `_` or `.` twin of it goes, as in
+  # `drop_shadowing_twins/1`.
+  defp put_reverse_correlation_id(headers, state, meta) do
+    with {name, _value} = header <-
+           CorrelationHeader.added(Map.get(state, :reverse), state.tenant_id, meta.record_id),
+         false <- Enum.any?(headers, fn {k, _v} -> HeaderUtils.lower?(k, name) end) do
+      twins = ReverseHeaders.twins_of(headers, name)
+      Enum.reject(headers, fn {k, _v} -> k in twins end) ++ [header]
+    else
+      _ -> headers
+    end
+  end
 
   # The round count toward a site's upstream (`Proxy.Hops`), from the count
   # the stream arrived with, whatever a step wrote under the name since.

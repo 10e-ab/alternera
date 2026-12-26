@@ -50,7 +50,7 @@ defmodule Alternera.Assistant.UiForms do
     {"proxy", "Proxy settings",
      ~w(recording_mode database_outage_policy ignored_hosts recorded_hosts
         websocket_close_on_recording_stop
-        pipeline_calls_send_traceparent allowed_inbound_protocols allowed_outbound_protocols
+        pipeline_calls_send_traceparent correlation_header allowed_inbound_protocols allowed_outbound_protocols
         protocol_bridging allowed_protocol_bridges
         retry_policy enable_response_decompression body_inspect_max_bytes
         body_matching_enabled body_transformations_enabled body_match_max_bytes

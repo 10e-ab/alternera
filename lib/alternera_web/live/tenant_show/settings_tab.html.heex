@@ -455,6 +455,37 @@
             </p>
           </:more>
         </.setting_check>
+
+        <.setting_row
+          field="correlation_header"
+          changed={@changed}
+          label="Correlation header"
+          for="tenant-settings-correlation-header"
+          default="none"
+        >
+          <input
+            type="text"
+            id="tenant-settings-correlation-header"
+            name="form[correlation_header]"
+            value={@form_data["correlation_header"]}
+            maxlength="100"
+            placeholder="x-correlation-id"
+            autocomplete="off"
+            spellcheck="false"
+            class="alternera-input w-full font-mono text-sm"
+          />
+          <:help>
+            The request header whose value ties an inbound request to the backend calls made for it.
+          </:help>
+          <:more>
+            <p>
+              Each exchange records the header's value, at the forward and the reverse proxy, and you can search for it. Name the header your integration passes on to its backends. Leave it empty when it passes on <code>traceparent</code>: a trace is recorded without a setting.
+            </p>
+            <p>
+              Nothing is recorded when the header comes twice, is longer than 200 bytes, or is on the redaction list. A reverse site can add the header to requests that come without it.
+            </p>
+          </:more>
+        </.setting_row>
       </.settings_section>
 
       <.settings_section

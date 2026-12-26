@@ -117,6 +117,7 @@ defmodule Alternera.Proxy.ReverseSite do
       :host_header_policy,
       :forward_headers,
       :send_traceparent,
+      :send_correlation_id,
       :send_request_start,
       :send_server_timing,
       :server_certificate_id,
@@ -158,6 +159,7 @@ defmodule Alternera.Proxy.ReverseSite do
         :host_header_policy,
         :forward_headers,
         :send_traceparent,
+        :send_correlation_id,
         :send_request_start,
         :send_server_timing,
         :server_certificate_id,
@@ -218,6 +220,7 @@ defmodule Alternera.Proxy.ReverseSite do
         :host_header_policy,
         :forward_headers,
         :send_traceparent,
+        :send_correlation_id,
         :send_request_start,
         :send_server_timing,
         :server_certificate_id,
@@ -431,6 +434,14 @@ defmodule Alternera.Proxy.ReverseSite do
       public? true
 
       description "Start a W3C trace for a request that reaches the upstream without a traceparent: the proxy writes one naming the exchange's trace and, as its parent-id, the exchange's own id, so the upstream's logs can be matched to the proxy's recordings. A traceparent the client sent, or a pipeline step wrote, goes as it is."
+    end
+
+    attribute :send_correlation_id, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description "Add the tenant's correlation header, holding the exchange's id, to a request that reaches the upstream without it, so an integration that hands the header on ties its backend calls to this request. A value the client sent, or a pipeline step wrote, goes as it is. Does nothing while the tenant names no correlation header."
     end
 
     attribute :send_request_start, :boolean do

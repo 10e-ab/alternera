@@ -1710,6 +1710,93 @@ defmodule Alternera.Integration.ReverseProxyH1Test do
     end
   end
 
+  describe "the correlation header" do
+    # The recorder's processes write through `TrafficRepo`.
+    @describetag use_traffic_repo: true
+
+    defp correlated_get(ctx, path, headers) do
+      assert {:ok, %{status: 200}} =
+               h1_request(ctx.http_port, "GET", path, [{"Host", ctx.host} | headers])
+
+      raw = List.last(upstream_requests(ctx.upstream))
+      {_line, sent} = parse_h1_head(raw)
+      {values(sent, "x-correlation-id"), await_recorded_exchange(ctx.tenant.id, path)}
+    end
+
+    test "is neither recorded nor added while the tenant names none", ctx do
+      update_reverse_site!(ctx.site, %{send_correlation_id: true})
+
+      assert {["abc"], %{correlation_id: nil}} =
+               correlated_get(ctx, "/correlation-unset", [{"X-Correlation-ID", "abc"}])
+
+      assert {[], %{correlation_id: nil}} = correlated_get(ctx, "/correlation-unset-2", [])
+    end
+
+    test "is recorded as the client sent it, and not added without the option", ctx do
+      set_correlation_header!(ctx.tenant, "X-Correlation-ID")
+
+      assert {["abc"], %{correlation_id: "abc"}} =
+               correlated_get(ctx, "/correlation-client", [{"X-Correlation-ID", "abc"}])
+
+      assert {[], %{correlation_id: nil}} = correlated_get(ctx, "/correlation-none", [])
+    end
+
+    test "is added with the exchange's id, which the row records", ctx do
+      set_correlation_header!(ctx.tenant, "X-Correlation-ID")
+      update_reverse_site!(ctx.site, %{send_correlation_id: true})
+
+      assert {[sent], row} = correlated_get(ctx, "/correlation-added", [])
+      assert sent == row.id
+      assert row.correlation_id == row.id
+      # Added on the wire: the recorded head is the client's.
+      refute Map.has_key?(row.request_headers, "x-correlation-id")
+    end
+
+    test "sent twice is left alone and records nothing", ctx do
+      set_correlation_header!(ctx.tenant, "X-Correlation-ID")
+      update_reverse_site!(ctx.site, %{send_correlation_id: true})
+      twice = [{"X-Correlation-ID", "a"}, {"x-correlation-id", "b"}]
+
+      assert {["a", "b"], %{correlation_id: nil}} =
+               correlated_get(ctx, "/correlation-twice", twice)
+    end
+
+    test "is added without the client's twins of it", ctx do
+      set_correlation_header!(ctx.tenant, "X-Correlation-ID")
+      update_reverse_site!(ctx.site, %{send_correlation_id: true})
+      twins = [{"X_Correlation_Id", "abc"}, {"x.correlation.id", "abc"}]
+
+      assert {[sent], row} = correlated_get(ctx, "/correlation-twins", twins)
+      assert sent == row.id
+      {_line, headers} = parse_h1_head(List.last(upstream_requests(ctx.upstream)))
+      assert values(headers, "x_correlation_id") == []
+      assert values(headers, "x.correlation.id") == []
+    end
+
+    test "is added on the way to an HTTP/2 upstream", ctx do
+      update_reverse_site!(ctx.site, %{
+        upstream_port: start_hops_h2_upstream!(),
+        send_correlation_id: true
+      })
+
+      refresh_site_cache()
+      set_tenant!(ctx.tenant, %{streaming_bridge_h1_to_h2: :force_on})
+      set_correlation_header!(ctx.tenant, "X-Correlation-ID")
+
+      assert {:ok, %{status: 200, body: "HTTP/2" <> _}} =
+               h1_request(ctx.http_port, "GET", "/correlation-h2", [
+                 {"Host", ctx.host},
+                 {"X_Correlation_Id", "abc"}
+               ])
+
+      assert_receive {:h2_upstream_headers, headers}, 5_000
+      row = await_recorded_exchange(ctx.tenant.id, "/correlation-h2")
+      assert values(headers, "x-correlation-id") == [row.id]
+      assert values(headers, "x_correlation_id") == []
+      assert row.correlation_id == row.id
+    end
+  end
+
   describe "trace and timing headers" do
     defp values(headers, lname), do: for({k, v} <- headers, String.downcase(k) == lname, do: v)
 
@@ -1845,6 +1932,7 @@ defmodule Alternera.Integration.ReverseProxyH1Test do
       protocol = conn |> Plug.Conn.get_http_protocol() |> to_string()
       hops = for {"alternera-hops", value} <- conn.req_headers, do: value
       send(parent, {:hops_upstream, protocol, hops})
+      send(parent, {:h2_upstream_headers, conn.req_headers})
       Plug.Conn.send_resp(conn, 200, Enum.join([protocol | hops], " "))
     end
 

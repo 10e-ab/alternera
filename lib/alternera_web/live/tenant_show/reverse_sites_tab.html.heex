@@ -436,6 +436,13 @@
         />
 
         <.alternera_checkbox
+          label="Send the correlation header"
+          name="site_form[send_correlation_id]"
+          checked={@site_form["send_correlation_id"] == "true"}
+          help="Add the tenant's correlation header, holding the exchange's id, to a request that comes without it, so the calls an integration makes can be tied to the request. A value the client sent goes as it is. Name the header under Settings, Recording."
+        />
+
+        <.alternera_checkbox
           label="Send X-Request-Start"
           name="site_form[send_request_start]"
           checked={@site_form["send_request_start"] == "true"}

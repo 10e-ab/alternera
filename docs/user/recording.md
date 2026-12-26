@@ -741,6 +741,43 @@ requests it forwards one too: see **Send traceparent** in
 [reverse proxy](reverse-proxy.md#trace-and-timing-headers). On the
 forward proxy, the client's request is never given one.
 
+## Correlation IDs
+
+Some integrations pass on an id of their own, such as
+`X-Correlation-ID`, and no `traceparent`. Their backend calls then end up
+in traces of their own. Name that header as the tenant's **Correlation
+header** ([tenant settings](tenant-settings.md#recording)) and each
+exchange records the header's value, at the forward and the reverse
+proxy. An exchange recorded before the header was named has none.
+
+The value shows as **Correlation ID** in the **Transport** group. An
+exchange's trace then includes the exchanges with the same correlation
+ID, so **Show trace** on an inbound request lists the backend calls made
+for it.
+
+An exchange records no correlation ID when:
+
+- the request has no such header, or more than one;
+- the value is empty, longer than 200 bytes, or not printable text;
+- the header is on the tenant's [redaction](#redaction) list.
+
+The value is masked wherever it shows when the header it came from is on
+the tenant's masking list, and searching for it then finds nothing for
+those who see it masked. That also holds for exchanges recorded under a
+header the tenant named before.
+
+To list one ID's exchanges, use the **Correlation ID** field in
+[search](search.md), or the monitor's `correlation_id` parameter. Both
+take the whole value, in the case it was sent. When the trace window of
+an exchange with a correlation ID has more exchanges than it lists,
+**Filter the table** sets that filter under a **Correlation** chip. The
+table then lists the exchanges with the ID, and not those that belong to
+the trace alone.
+
+A reverse site can add the header to requests that come without it: see
+**Send the correlation header** in
+[reverse proxy](reverse-proxy.md#trace-and-timing-headers).
+
 ## Retention
 
 Recorded data is kept per tenant for a set number of periods, four weeks

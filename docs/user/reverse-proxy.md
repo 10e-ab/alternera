@@ -108,6 +108,7 @@ with the same fields, under the labels the table uses.
 | **Server Certificate**  | The certificate presented on the TLS listener; **None (plain HTTP only)** limits the site to port 8080 |
 | **Forward headers**     | Send `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` upstream, in place of what the client sent (on by default) |
 | **Send traceparent**   | Start a trace for a request that reaches the upstream without a `traceparent`; see [trace and timing headers](#trace-and-timing-headers) (off by default) |
+| **Send the correlation header** | Add the tenant's correlation header to a request that reaches the upstream without it; see [trace and timing headers](#trace-and-timing-headers) (off by default) |
 | **Send X-Request-Start** | Tell the upstream when the request arrived at the proxy (off by default) |
 | **Add Server-Timing**   | Add the proxy's timings to the upstream's responses (off by default) |
 | **Max connections**     | Most client connections the site holds open at once, 1 or more; empty (the default) means no cap of the site's own |
@@ -169,6 +170,16 @@ exchange. A tracing library in the upstream then joins that trace, and
 its logs carry the trace id the monitor's **Trace ID** filter takes. A
 `traceparent` the client sent, or a pipeline step wrote, goes as it is;
 the exchange already joined that trace.
+
+**Send the correlation header** gives a request that reaches the upstream
+without the tenant's **Correlation header**
+([tenant settings](tenant-settings.md#recording)) one, holding the
+exchange's id. An integration that passes the header on to its backends
+then ties their calls to the request
+([correlation IDs](recording.md#correlation-ids)), and the exchange shows
+that id as its correlation ID. A value the client sent, or a pipeline step
+wrote, goes as it is. The option does nothing while the tenant names no
+correlation header.
 
 **Send X-Request-Start** sends `X-Request-Start: t=` followed by the time
 the request arrived at the proxy, in microseconds since the Unix epoch.

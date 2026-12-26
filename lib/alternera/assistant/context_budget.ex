@@ -231,8 +231,14 @@ defmodule Alternera.Assistant.ContextBudget do
     # 213,600 and 252,000, 300 and 342 on 2026-12-25: delete_spec and
     # delete_request at config_only, what the pages delete and no tool did;
     # about 490 bytes (213,485 and 251,889 measured).
-    config_only: %{tools: 213_600, count: 300},
-    masked: %{tools: 252_000, count: 342},
+    # 214,150 and 252,800 on 2026-12-26: the correlation header, which ties
+    # an integration's backend calls to the request they were made for:
+    # update_tenant_recording's correlation_header, a reverse site's
+    # send_correlation_id and, at masked, the traffic searches'
+    # correlation_id, with their descriptions cut to the minimum; about 570
+    # and 800 bytes (214,052 and 252,688 measured).
+    config_only: %{tools: 214_150, count: 300},
+    masked: %{tools: 252_800, count: 342},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and

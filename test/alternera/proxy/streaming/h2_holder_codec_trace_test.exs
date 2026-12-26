@@ -116,6 +116,16 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecTraceTest do
       end
 
       @tag timeout: 15_000
+      test "the tenant's correlation header is recorded" do
+        tenant = RP.set_correlation_header!(create_tenant(), "X-Correlation-ID")
+        upstream_port = H2TestClient.start_bandit(EchoTracePlug)
+        extra = [{"x-correlation-id", "order-4711"}]
+
+        assert {"200", _body} = request(@door, tenant.id, upstream_port, extra)
+        assert RP.await_recorded_exchange(tenant.id, "/traced").correlation_id == "order-4711"
+      end
+
+      @tag timeout: 15_000
       test "a pipeline's own answer carries the trace" do
         tenant = create_tenant()
 

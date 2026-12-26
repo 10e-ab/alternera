@@ -14,6 +14,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTraceTest do
   import Alternera.TestHelpers
 
   alias Alternera.Proxy.Streaming.H1PoolForwarder
+  alias Alternera.ReverseProxyTestHelpers, as: RP
   alias Alternera.TrafficRepo
 
   @ok "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
@@ -80,8 +81,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTraceTest do
   # Sends one GET carrying `extra_header_lines` through the forward door and
   # returns
   # the head the upstream received and the row's trace_id.
-  defp exchange(extra_header_lines) do
-    tenant = create_tenant()
+  defp exchange(extra_header_lines, tenant \\ create_tenant()) do
     upstream_port = start_capturing_upstream()
     host = "127.0.0.1:#{upstream_port}"
 
@@ -137,6 +137,14 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTraceTest do
       assert trace_id == @trace_uuid
       assert line in String.split(head, "\r\n")
       assert "TraceState: vendor=abc" in String.split(head, "\r\n")
+    end
+
+    test "the tenant's correlation header is recorded and forwarded as sent" do
+      tenant = RP.set_correlation_header!(create_tenant(), "X-Correlation-ID")
+      {head, _trace_id} = exchange(["X-Correlation-Id: order-4711"], tenant)
+
+      assert "X-Correlation-Id: order-4711" in String.split(head, "\r\n")
+      assert RP.await_recorded_exchange(tenant.id, "/traced").correlation_id == "order-4711"
     end
 
     test "an invalid traceparent is not adopted and is forwarded as sent" do

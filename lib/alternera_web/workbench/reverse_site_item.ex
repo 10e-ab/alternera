@@ -869,6 +869,13 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
         help="Start a W3C trace for a request that reaches the upstream without a traceparent, naming the exchange, so the upstream's logs can be matched to the recordings. A traceparent the client sent goes as it is."
       />
       <.check
+        id={@prefix <> "send-correlation-id"}
+        name="send_correlation_id"
+        label="Send the correlation header"
+        form={@state.form}
+        help="Add the tenant's correlation header, holding the exchange's id, to a request that comes without it, so the calls an integration makes can be tied to the request. A value the client sent goes as it is. Name the header under Settings, Recording."
+      />
+      <.check
         id={@prefix <> "send-request-start"}
         name="send_request_start"
         label="Send X-Request-Start"

@@ -10,7 +10,7 @@ defmodule Alternera.Proxy.SiteCache do
       `{{:wildcard, suffix}, entry}` for `*.suffix` patterns, where `entry`
       is `%{site_id:, tenant_id:, upstream: %{scheme:, host:, port:} | nil,
       host_header_policy:, forward_headers:, send_traceparent:,
-      send_request_start:, send_server_timing:, cert_id:, hostname:}`;
+      send_correlation_id:, send_request_start:, send_server_timing:, cert_id:, hostname:}`;
       `upstream` is nil for an answer-only site (no upstream).
     * `:reverse_proxy_cert_keys` — `cert_id → [cert: [der], key: {type, der}]`,
       the `:ssl.handshake_continue/3` options for a site's certificate,
@@ -79,6 +79,7 @@ defmodule Alternera.Proxy.SiteCache do
           host_header_policy: :preserve | :rewrite,
           forward_headers: boolean(),
           send_traceparent: boolean(),
+          send_correlation_id: boolean(),
           send_request_start: boolean(),
           send_server_timing: boolean(),
           max_concurrent_connections: pos_integer() | nil,
@@ -513,6 +514,7 @@ defmodule Alternera.Proxy.SiteCache do
       host_header_policy: site.host_header_policy,
       forward_headers: site.forward_headers,
       send_traceparent: site.send_traceparent,
+      send_correlation_id: site.send_correlation_id,
       send_request_start: site.send_request_start,
       send_server_timing: site.send_server_timing,
       # The site's own connection cap, nil for none. `Ingress` reads it when

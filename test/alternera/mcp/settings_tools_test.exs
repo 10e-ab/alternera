@@ -279,6 +279,7 @@ defmodule Alternera.Mcp.SettingsToolsTest do
     # A valid non-nil value for every clearable field that the generic 100
     # would not pass validation for.
     @sample_values %{
+      correlation_header: "x-correlation-id",
       http2_max_connections_per_host: 5,
       http2_busy_threshold: 0.5,
       http2_fallback_to_http1: true,
@@ -327,7 +328,16 @@ defmodule Alternera.Mcp.SettingsToolsTest do
         end
 
       assert Enum.sort(cleared) ==
-               [:connection_quota, :monitor, :pool, :rate_limits, :retention, :storage, :store]
+               [
+                 :connection_quota,
+                 :monitor,
+                 :pool,
+                 :rate_limits,
+                 :recording,
+                 :retention,
+                 :storage,
+                 :store
+               ]
     end
 
     test "an argument left out is not touched, a null one next to it is cleared", %{

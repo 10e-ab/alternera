@@ -347,6 +347,7 @@ hostname, local address and ALPN, and the connection is dispatched through
   host_header_policy: :preserve | :rewrite,
   forward_headers: boolean,
   send_traceparent: boolean,
+  send_correlation_id: boolean,
   send_request_start: boolean,
   send_server_timing: boolean,
   sign_in: :open | :optional | :required,
@@ -479,8 +480,9 @@ attribution either way; the recording uses the connection's peer address.
 Every other byte of the header block keeps its exact casing, order and
 value.
 
-Three more site flags, all off by default, add trace and timing headers;
-`Proxy.ReverseHeaders` makes their values. They run with the forwarded
+Four more site flags, all off by default, add trace, correlation and timing
+headers; `Proxy.ReverseHeaders` makes their values, and
+`Proxy.CorrelationHeader` the correlation header's. They run with the forwarded
 headers, after the pipelines, in the same seams:
 `reverse_upstream_headers_block/2` and the H1→H2 bridge's header list in
 `H1PoolForwarder`, `apply_reverse_trace_headers/3` in `H2HolderCodec`
@@ -495,6 +497,11 @@ them, as it does before the trio.
   A client's `traceparent`, valid or not, is never rewritten. A WebSocket
   handshake row takes the id the HTTP/1.1 door minted for the request
   (`exchange_record_id`), so the parent-id names that row.
+* `send_correlation_id` writes the tenant's correlation header holding the
+  exchange's id, only when no field of that name is left and the tenant
+  names one (`CorrelationHeader.added/3`), and drops the client's `_` and
+  `.` twins of it (`ReverseHeaders.twins_of/2`). The recording's ctx carries
+  `sends_correlation_id`, so the row records the id as its value.
 * `send_request_start` writes `X-Request-Start: t=` and the request's
   arrival (`arrived_at`) in microseconds since the epoch, replacing every
   client copy, as the trio does.

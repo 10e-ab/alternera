@@ -11,8 +11,10 @@ defmodule Alternera.Accounts.Tenant do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshAuthentication, AshJsonApi.Resource, AshPaperTrail.Resource]
 
+  alias Alternera.Accounts.CorrelationHeaderName
   alias Alternera.Accounts.Hooks
   alias Alternera.Accounts.KeyExchangeExceptions
+  alias Alternera.HeaderUtils
   alias Alternera.HostPattern
   alias Alternera.Monitoring.SystemNotifications
   alias Alternera.Settings.Defaults
@@ -44,7 +46,8 @@ defmodule Alternera.Accounts.Tenant do
     :ignored_hosts,
     :save_large_payload_to_file_domains,
     :websocket_close_on_recording_stop,
-    :pipeline_calls_send_traceparent
+    :pipeline_calls_send_traceparent,
+    :correlation_header
   ]
 
   @protocol_fields [
@@ -767,6 +770,10 @@ defmodule Alternera.Accounts.Tenant do
     # came through (the tab, MCP, an import): the proxy matches the stored
     # pattern as it is, so `"legacy.example.com "` would never match.
     change &__MODULE__.normalise_key_exchange_exceptions/2, on: [:create, :update]
+
+    # The doors compare the correlation header with a head's lower-cased
+    # names, so it is stored that way, whichever door it came through.
+    change &__MODULE__.normalise_correlation_header/2, on: [:create, :update]
   end
 
   validations do
@@ -811,6 +818,8 @@ defmodule Alternera.Accounts.Tenant do
     validate {Ash.Resource.Validation.Function, [fun: &__MODULE__.validate_body_patterns/2]}
 
     validate {Ash.Resource.Validation.Function, [fun: &__MODULE__.validate_host_lists/2]}
+
+    validate {Ash.Resource.Validation.Function, [fun: &__MODULE__.validate_correlation_header/2]}
   end
 
   attributes do
@@ -943,6 +952,15 @@ defmodule Alternera.Accounts.Tenant do
       public? true
 
       description "Pipeline calls carry a W3C traceparent naming the exchange's trace, so a backend can match its logs to the proxy's recordings. A Request step's trace_context setting overrides it. This setting leaves the client's forwarded request alone; a reverse site's own Send traceparent covers that."
+    end
+
+    attribute :correlation_header, :string do
+      allow_nil? true
+      public? true
+
+      constraints max_length: 100, match: ~r/\A[a-zA-Z0-9!#$%&'*+.^_`|~-]+\z/
+
+      description "The request header whose value ties an inbound request to the backend calls made for it, for an integration that hands on an id of its own (x-correlation-id). Each exchange records the header's value, at both proxies, and it can be searched. Stored in lower case; empty means none, and only the W3C trace ties exchanges together."
     end
 
     attribute :outbound_protocol_preference, :atom do
@@ -2354,6 +2372,41 @@ defmodule Alternera.Accounts.Tenant do
       end
     else
       :ok
+    end
+  end
+
+  # The correlation header must be a header that can carry one request's id
+  # and whose value may be kept in a searchable column.
+  def validate_correlation_header(changeset, _context) do
+    case Ash.Changeset.fetch_change(changeset, :correlation_header) do
+      {:ok, name} when is_binary(name) ->
+        if CorrelationHeaderName.refused?(HeaderUtils.lower_value(name)) do
+          {:error,
+           field: :correlation_header,
+           message:
+             "cannot be #{name}: it is a credential, a header the proxy or the connection " <>
+               "writes, or one of Alternera's own. Name the header that carries the request's id"}
+        else
+          :ok
+        end
+
+      _unchanged_or_cleared ->
+        :ok
+    end
+  end
+
+  @doc "Lower-cases the correlation header's name (see the change's note)."
+  def normalise_correlation_header(changeset, _context) do
+    case Ash.Changeset.fetch_change(changeset, :correlation_header) do
+      {:ok, name} when is_binary(name) ->
+        Ash.Changeset.force_change_attribute(
+          changeset,
+          :correlation_header,
+          HeaderUtils.lower_value(name)
+        )
+
+      _unchanged_or_cleared ->
+        changeset
     end
   end
 
