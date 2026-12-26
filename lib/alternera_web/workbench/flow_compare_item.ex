@@ -43,6 +43,7 @@ defmodule AlterneraWeb.Workbench.FlowCompareItem do
   alias AlterneraWeb.PipelineWriteAccess
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraWeb.Workbench
+  alias AlterneraWeb.Workbench.FlowBatchItem
   alias AlterneraWeb.Workbench.FlowComparison
 
   @log "Workbench.FlowCompareItem"
@@ -108,7 +109,9 @@ defmodule AlterneraWeb.Workbench.FlowCompareItem do
 
   defp options(pipelines), do: Enum.map(pipelines, &{&1.name, to_string(&1.id)})
 
-  defp load_exchange(exchange_id, user, tenant_id) do
+  @doc "Reads exchange `exchange_id` as `user`; the error says why, for the log."
+  @spec load_exchange(String.t(), term(), String.t()) :: {:ok, struct()} | {:error, String.t()}
+  def load_exchange(exchange_id, user, tenant_id) do
     case Preview.load_exchange(exchange_id, user, tenant_id) do
       {:ok, exchange} -> {:ok, exchange}
       :gone -> {:error, "exchange #{exchange_id} is no longer stored"}
@@ -116,7 +119,9 @@ defmodule AlterneraWeb.Workbench.FlowCompareItem do
     end
   end
 
-  defp read_pipelines(user, tenant_id) do
+  @doc "The tenant's pipelines as `user` may read them, by name."
+  @spec read_pipelines(term(), String.t()) :: {:ok, [Pipeline.t()]} | {:error, String.t()}
+  def read_pipelines(user, tenant_id) do
     case Ash.read(Pipeline, actor: user, tenant: tenant_id) do
       {:ok, pipelines} -> {:ok, Enum.sort_by(pipelines, &String.downcase(&1.name || ""))}
       {:error, error} -> {:error, "pipelines not readable in #{tenant_id} (#{inspect(error)})"}
@@ -186,6 +191,15 @@ defmodule AlterneraWeb.Workbench.FlowCompareItem do
   # Called by the Workbench with a plain map, so it cannot `assign/3`.
   def actions(assigns) do
     ~H"""
+    <a
+      :if={@state.pipeline_id}
+      id={Workbench.pane_id("workbench-flow-compare-many", @pane)}
+      href={~p"/monitor?monitor_tab=http"}
+      data-workbench-open={FlowBatchItem.workbench_key(@state.pipeline_id, @state.exchange_id)}
+      class="alternera-btn alternera-btn-secondary w-full sm:w-auto"
+    >
+      <.icon name="hero-queue-list" class="w-4 h-4 mr-1.5" /> Compare more requests
+    </a>
     <button
       :if={@state.pipeline_id}
       type="button"
@@ -421,7 +435,8 @@ defmodule AlterneraWeb.Workbench.FlowCompareItem do
   attr :id, :string, required: true
   attr :reason, :any, required: true
 
-  defp refused(assigns) do
+  @doc "Why nothing was compared, as a notice."
+  def refused(assigns) do
     assigns = assign(assigns, :text, refusal(assigns.reason))
 
     ~H"""
@@ -432,28 +447,31 @@ defmodule AlterneraWeb.Workbench.FlowCompareItem do
     """
   end
 
-  defp refusal(:ambiguous),
+  @doc "Why a request was not compared, in words (`FlowRun.run/4`'s reasons and this item's own)."
+  @spec refusal(term()) :: String.t()
+  def refusal(:ambiguous),
     do:
       "More than one recorded request has this correlation id, so the backend calls cannot be " <>
         "told apart."
 
-  defp refusal(:incomplete),
+  def refusal(:incomplete),
     do: "Backend calls may still arrive for this request. Run again in half a minute."
 
-  defp refusal({:request_body, reason}),
+  def refusal({:request_body, reason}),
     do: "The request body #{RecordedBody.describe(reason)}, so the request cannot be run again."
 
-  defp refusal({:not_matched, detail}),
+  def refusal({:not_matched, detail}),
     do: "The pipeline's conditions do not match this request: #{condition(detail[:condition])}."
 
-  defp refusal({:failed, %{reason: :timeout}}), do: "The run took too long and was stopped."
-  defp refusal({:failed, %{message: message}}), do: "The run stopped: #{message}"
+  def refusal({:failed, %{reason: :timeout}}), do: "The run took too long and was stopped."
+  def refusal({:failed, %{message: message}}), do: "The run stopped: #{message}"
 
-  defp refusal({:access, access}),
+  def refusal({:access, access}),
     do: PipelineWriteAccess.refusal_message(access, "run a request through a pipeline")
 
-  defp refusal(:no_pipeline), do: "The pipeline no longer exists."
-  defp refusal(_logged), do: "Something went wrong while running it. The log says what."
+  def refusal(:no_pipeline), do: "The pipeline no longer exists."
+  def refusal(:not_read), do: "The request is no longer stored."
+  def refusal(_logged), do: "Something went wrong while running it. The log says what."
 
   defp condition(%{"type" => type} = condition) do
     value = condition["pattern"] || condition["value"]
@@ -694,7 +712,8 @@ defmodule AlterneraWeb.Workbench.FlowCompareItem do
   attr :outcome, :atom, required: true
   slot :inner_block, required: true
 
-  defp pill(assigns) do
+  @doc "A result as a pill, in the colours of an outcome."
+  def pill(assigns) do
     ~H"""
     <span class={["alternera-pill", colour(@outcome)]}>{render_slot(@inner_block)}</span>
     """

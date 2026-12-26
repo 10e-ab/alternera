@@ -19,6 +19,7 @@ defmodule AlterneraWeb.WorkbenchFlowCompareTest do
   alias Alternera.Partition.UUIDv7
   alias Alternera.Proxy.HttpExchange
   alias AlterneraWeb.Workbench
+  alias AlterneraWeb.Workbench.Tabs
   alias AlterneraWeb.WorkbenchLive
 
   setup %{conn: conn} do
@@ -47,8 +48,10 @@ defmodule AlterneraWeb.WorkbenchFlowCompareTest do
 
   # A request that came in, and the one backend call made for it.
   defp flow(tenant, attrs \\ %{}) do
-    id = "flow-#{System.unique_integer([:positive])}"
-    at = DateTime.add(DateTime.utc_now(), -300, :second)
+    number = System.unique_integer([:positive])
+    id = "flow-#{number}"
+    # An id is made of its time, so each flow has one of its own.
+    at = DateTime.add(DateTime.utc_now(), -300_000 - rem(number, 100_000) * 10, :millisecond)
 
     json = %{
       correlation_id: id,
@@ -440,5 +443,151 @@ defmodule AlterneraWeb.WorkbenchFlowCompareTest do
     assert {:ok, _} = Workbench.parse_key("flow-compare:#{a}:#{b}")
     assert :error = Workbench.parse_key("flow-compare:#{a}:#{b}:#{b}")
     assert :error = Workbench.parse_key("flow-compare:live")
+  end
+
+  # -- Many requests (`Workbench.FlowBatchItem`) -----------------------------------
+
+  defp compare_many(view, pipeline, exchange) do
+    open(view, "flow-compare-many:#{pipeline.id}:#{exchange.id}")
+    counted(view)
+  end
+
+  # The run is a task that the component does not own.
+  defp counted(view) do
+    assert_eventually(fn ->
+      assert has_element?(view, "#p0-flow-batch")
+      refute has_element?(view, "#p0-flow-batch-running")
+    end)
+
+    render(view)
+  end
+
+  test "many requests: a difference they share is one row that opens to them", ctx do
+    same = flow(ctx.tenant)
+
+    other =
+      flow(ctx.tenant, %{response_text_body: ~s({"id":5512,"state":"OPEN","phone":"555-0177"})})
+
+    another =
+      flow(ctx.tenant, %{response_text_body: ~s({"id":5512,"state":"OPEN","phone":"555-0100"})})
+
+    pipeline = pipeline(ctx, "Customer")
+
+    view = mount_workbench(ctx.conn)
+    html = compare_many(view, pipeline, same)
+
+    assert has_element?(view, "#p0-flow-batch-summary", "1 the same")
+    assert has_element?(view, "#p0-flow-batch-summary", "2 different")
+    assert has_element?(view, "#p0-flow-batch-finding-0", "$.state")
+    assert has_element?(view, "#p0-flow-batch-finding-0", "2 of 3")
+    assert has_element?(view, "#p0-flow-batch-finding-1", "$.phone")
+    refute html =~ "555-0177"
+
+    refute has_element?(view, "#p0-flow-batch-finding-0-requests")
+    view |> element("#p0-flow-batch-finding-0 button") |> render_click()
+    render(view)
+
+    for exchange <- [other, another] do
+      assert has_element?(
+               view,
+               "#p0-flow-batch-finding-0-requests " <>
+                 "a[data-workbench-open='flow-compare:#{exchange.id}:#{pipeline.id}']"
+             )
+    end
+
+    view |> element("#p0-flow-batch-show-same") |> render_click()
+    render(view)
+    assert has_element?(view, "#p0-flow-batch-request-#{same.id}[data-outcome=same]")
+    refute has_element?(view, "#p0-flow-batch-request-#{other.id}")
+  end
+
+  test "many requests: missing, extra and failing steps are findings too", ctx do
+    exchange = flow(ctx.tenant)
+
+    pipeline =
+      pipeline(ctx, "Customer", %{
+        steps: [
+          request_step(ctx.client, "orders", "https://erp.example.com/orders")
+          |> Map.put("on_error", "continue")
+        ]
+      })
+
+    view = mount_workbench(ctx.conn)
+    compare_many(view, pipeline, exchange)
+
+    for text <- [
+          "Only the old platform makes this call",
+          "Only the new pipeline makes this call",
+          "the recording has no call to"
+        ],
+        do: assert(has_element?(view, "#p0-flow-batch-findings", text))
+
+    assert has_element?(view, "#p0-flow-batch-findings tr[data-outcome=failed] a", "orders")
+  end
+
+  test "many requests: none that match is said, and Run again picks up a change", ctx do
+    exchange = flow(ctx.tenant)
+    pipeline = pipeline(ctx, "Create order", %{method: "POST"})
+
+    view = mount_workbench(ctx.conn)
+    compare_many(view, pipeline, exchange)
+    assert has_element?(view, "#p0-flow-batch-none")
+
+    pipeline
+    |> Ash.Changeset.for_update(:update, %{
+      conditions: [%{"type" => "method", "operator" => "equals", "value" => "GET"}]
+    })
+    |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
+
+    view |> element("#workbench-flow-batch-run") |> render_click()
+    counted(view)
+    assert has_element?(view, "#p0-flow-batch-summary", "1 the same")
+  end
+
+  test "many requests: the run goes on while another tab is in front", ctx do
+    exchange = flow(ctx.tenant)
+    pipeline = pipeline(ctx, "Customer")
+    key = "flow-compare-many:#{pipeline.id}:#{exchange.id}"
+
+    view = mount_workbench(ctx.conn)
+    open(view, key)
+    assert_eventually(fn -> assert has_element?(view, "#p0-flow-batch") end)
+    open(view, "flow-compare:#{exchange.id}:#{pipeline.id}")
+    settled(view)
+    refute has_element?(view, "#p0-flow-batch")
+
+    # The result reaches the tab's state, not a component that is not there.
+    assert_eventually(fn ->
+      %{socket: %{assigns: assigns}} = :sys.get_state(view.pid)
+      assert {:ok, %{total: 1}} = Tabs.get(assigns.tabs, key).state.run
+    end)
+
+    open(view, key)
+    assert has_element?(view, "#p0-flow-batch-summary", "1 the same")
+  end
+
+  test "the tab of one request leads to many, once a pipeline is picked", ctx do
+    exchange = flow(ctx.tenant)
+    pipeline = pipeline(ctx, "Customer")
+
+    view = mount_workbench(ctx.conn)
+    compare(view, exchange)
+
+    assert has_element?(
+             view,
+             "#workbench-flow-compare-many" <>
+               "[data-workbench-open='flow-compare-many:#{pipeline.id}:#{exchange.id}']"
+           )
+  end
+
+  test "many requests are not run for a viewer", ctx do
+    exchange = flow(ctx.tenant)
+    pipeline = pipeline(ctx, "Customer")
+    viewer = MaskingFixtures.member(ctx.tenant, "log_viewer", %{name: "Viewer"})
+
+    view = mount_workbench(log_in_user(build_conn(), viewer))
+    log = capture_log(fn -> open(view, "flow-compare-many:#{pipeline.id}:#{exchange.id}") end)
+    assert log =~ "may not"
+    refute has_element?(view, "#p0-flow-batch")
   end
 end

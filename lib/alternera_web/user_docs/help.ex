@@ -73,6 +73,7 @@ defmodule AlterneraWeb.UserDocs.Help do
     pipeline_context: {"pipelines", "context"},
     pipeline_tests: {"pipeline-tests", nil},
     flow_comparison: {"flow-comparison", nil},
+    flow_comparison_many: {"flow-comparison", "comparing-many-requests"},
     pipeline_test_editor: {"pipeline-tests", "editing-and-writing-tests"},
     stores: {"caching-and-store", "the-stores-tab"},
     pipeline_triggers: {"pipeline-triggers", "the-triggers-tab"},

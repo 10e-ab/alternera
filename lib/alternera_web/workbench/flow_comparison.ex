@@ -41,6 +41,93 @@ defmodule AlterneraWeb.Workbench.FlowComparison do
     }
   end
 
+  @doc """
+  What `run` found, for `Testing.FlowBatch`: each difference, each part that
+  could not be compared and each step that failed, with the difference's key,
+  `where` it is and one example of the values. Arguments as `view/4`'s.
+  """
+  @spec findings(FlowRun.t(), [map()], String.t(), DataMasker.scope()) :: [map()]
+  def findings(run, pipelines, tenant_id, scope) do
+    show = %{tenant_id: tenant_id, scope: scope, pipelines: pipelines}
+    %{old: %{inbound: old}, new: %{inbound: new}, diff: %{answer: answer}} = run
+    bodies = with_bodies(show, response(old), response(new))
+
+    in_answer =
+      for item <- answer.differences ++ answer.not_comparable do
+        found = found(item, :answer, bodies)
+
+        # The answer as a whole: why there is none to compare.
+        if item.part == :answer,
+          do: %{found | note: unanswered(run.unanswered), key: "#{item.key}|#{found.note}"},
+          else: found
+      end
+
+    in_answer ++
+      Enum.flat_map(run.diff.calls, &call_findings(&1, show)) ++
+      order_finding(run.diff.order) ++ Enum.map(run.failures, &failure(&1, show))
+  end
+
+  defp call_findings(%{match: match} = call, show) when match in [:missing, :extra] do
+    for difference <- call.differences do
+      note =
+        if match == :missing,
+          do: "Only the old platform makes this call",
+          else: "Only the new pipeline makes this call"
+
+      difference
+      |> found(call.endpoint, show)
+      |> Map.merge(%{part: "Call", name: nil, old: nil, new: nil, note: note})
+    end
+  end
+
+  defp call_findings(call, show) do
+    show = with_bodies(show, request(call.old), request(call.new))
+    Enum.map(call.differences ++ call.not_comparable, &found(&1, call.endpoint, show))
+  end
+
+  defp order_finding(nil), do: []
+
+  defp order_finding(order) do
+    [
+      %{
+        key: order.key,
+        where: :order,
+        part: "Order",
+        name: nil,
+        old: Enum.join(order.old, ", "),
+        new: Enum.join(order.new, ", "),
+        diff: nil,
+        outcome: :different,
+        note: nil
+      }
+    ]
+  end
+
+  # The message is left out of the key: it may name a value.
+  defp failure(failure, show) do
+    %{message: message, step: step} = with_step(failure, show)
+
+    %{
+      key: "step|#{step.pipeline_id}|#{step.step_id}|#{failure.type}",
+      where: :step,
+      part: step.name,
+      name: nil,
+      step: step,
+      old: nil,
+      new: nil,
+      diff: nil,
+      outcome: :failed,
+      note: message
+    }
+  end
+
+  defp found(item, where, show) do
+    item
+    |> row(part_word(item.part), show)
+    |> Map.merge(%{key: item.key, where: where})
+    |> Map.put_new(:diff, nil)
+  end
+
   # -- The answer --------------------------------------------------------------
 
   # The status, headers and body each have a line, whether they differ or not,

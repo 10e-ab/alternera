@@ -2768,6 +2768,16 @@ state keeps rows (`Workbench.FlowComparison`), masked for the viewer, not
 the exchanges. The panel takes the height it may (`data-flow-compare-fill`
 in `app.css`), as Replay's does.
 
+Many requests against one pipeline are a tab of their own
+(`Workbench.FlowBatchItem`, over `Testing.FlowBatch`), keyed
+`flow-compare-many:<pipeline id>:<exchange id>`, where the exchange names the
+host. The component starts a run it finds `:queued` as a task under
+`Alternera.TaskSupervisor`, which goes on while another tab is in front. It sends
+the tab `:flow_batch_progress` after every fifth request and
+`:flow_batch_done`, each with the run's number, and stops when the page is
+closed. The state keeps the summary:
+one masked example of each difference and a line for each request.
+
 A release comparison is a tab (`Workbench.ReleaseCompareItem`), keyed
 `release-compare:<from>..<to>`, each side `live`, `saved`,
 `pick:<id>,<id>…` (the ticked pipelines, `ReleaseCompareItem.pick_side/1`)
