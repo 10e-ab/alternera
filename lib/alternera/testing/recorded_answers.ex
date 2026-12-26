@@ -425,5 +425,5 @@ defmodule Alternera.Testing.RecordedAnswers do
     end
   end
 
-  defp without_query(url), do: url |> String.split("?") |> hd()
+  defp without_query(url), do: url |> String.split("?", parts: 2) |> hd()
 end

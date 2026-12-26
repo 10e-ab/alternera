@@ -1011,7 +1011,7 @@ defmodule Alternera.Pipelines.TestRun do
   # that ran, another pipeline's answer before the owner's turn, else the
   # comparison with the expectations. An owner that runs alone and did not
   # match is why there was no answer.
-  defp judged(%{error: _no_answer} = run, %{alone?: true} = test, []),
+  defp judged(%{error: %{reason: :no_stub_for_upstream}} = run, %{alone?: true} = test, []),
     do: not_reached(Map.put(run, :stop, nil), test, to_string(test.owner_id), observed(run))
 
   defp judged(%{error: detail} = run, _test, _applied),
