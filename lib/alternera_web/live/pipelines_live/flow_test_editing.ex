@@ -261,6 +261,24 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestEditing do
   end
 
   @doc """
+  The tests of a request's draft that went into its pipeline, for the
+  pipeline's own flow: the test open for editing stays open, as one of the
+  pipeline's. The draft's results are not the pipeline's.
+  """
+  @spec of_pipeline(FlowState.t(), term()) :: map()
+  def of_pipeline(%{tests: tests} = state, user) do
+    editing = Item.of_pipeline(editing(state), user, state.tenant_id, @kept)
+
+    Map.merge(tests, %{
+      editing: editing,
+      results: %{},
+      running?: false,
+      ran_for: nil,
+      generation: tests.generation + 1
+    })
+  end
+
+  @doc """
   A message of the component opened as `session`; one of an opening since
   left is dropped.
   """

@@ -4906,7 +4906,9 @@ scope `{:request_draft, draft}` runs it together with the enabled tests of
 the draft's pipeline, on `tenant_pipelines/2`: the saved pipelines with every
 draft of that request in the place of its pipeline. The rows of such a
 run carry the draft's id, `latest_results/3` reads them only when given it,
-and they name no version, because they ran on none.
+and they name no version, because they ran on none. When the draft is put
+into its pipeline, the test loses its `request_draft_id` and is one of the
+pipeline's; those rows stay the draft's.
 
 * A `Testing.PipelineTestRun` row keeps the trigger (`:manual`,
   `:schedule`, `:api`), who or what started it, the scope and the counts

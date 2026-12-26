@@ -89,8 +89,8 @@ defmodule Alternera.Intakes.Built do
           by_id: %{String.t() => test()}
         }
   def built(%Intake{tenant_id: tenant_id} = request, links, test_ids \\ []) do
-    pipeline_ids = pipeline_ids(links)
-    columns = if pipeline_ids == [], do: [], else: columns(tenant_id)
+    pipeline_ids = pipeline_ids(request, links)
+    columns = if links == [], do: [], else: columns(tenant_id)
     draft_ids = draft_ids(request)
     tests = read_tests(tenant_id, {pipeline_ids, draft_ids}, Enum.uniq(test_ids))
     linked = Enum.filter(tests, &choice?(&1, pipeline_ids, draft_ids))
@@ -115,11 +115,12 @@ defmodule Alternera.Intakes.Built do
   @doc """
   The tests a scenario change may be proven with, as `built/3` gives them
   in `choices`, without reading where anything runs: the enabled tests of
-  the pipelines linked to the request (`links`, resolved) and of its drafts.
+  the pipelines linked to the request (`links`, resolved) or named on its
+  flows, and of its drafts.
   """
   @spec choices(Intake.t(), [map()]) :: [test()]
   def choices(%Intake{tenant_id: tenant_id} = request, links) do
-    pipeline_ids = pipeline_ids(links)
+    pipeline_ids = pipeline_ids(request, links)
     draft_ids = draft_ids(request)
 
     tenant_id
@@ -149,18 +150,23 @@ defmodule Alternera.Intakes.Built do
     end
   end
 
-  defp pipeline_ids(links),
-    do: for(%{link: %{kind: :pipeline, target_id: id}, exists?: true} <- links, do: id)
+  # Those linked and those the request's flows name: it may take a draft of
+  # either (`Intakes.Drafts.candidates/2`), whose tests become the pipeline's.
+  defp pipeline_ids(request, links) do
+    linked = for %{link: %{kind: :pipeline, target_id: id}, exists?: true} <- links, do: id
+    named = for %{"pipeline_id" => id} <- List.wrap(request.flows), is_binary(id), do: id
+    Enum.uniq(linked ++ named)
+  end
 
   @doc """
   The ids of the tests a scenario change may be proven with: the enabled
-  tests of the pipelines linked to the request (`links`, resolved) and of
-  its drafts, as
+  tests of the pipelines linked to the request (`links`, resolved) or named
+  on its flows, and of its drafts, as
   `built/3` offers them in `choices`.
   """
   @spec choice_ids(Intake.t(), [map()]) :: [String.t()]
   def choice_ids(%Intake{tenant_id: tenant_id} = request, links) do
-    pipeline_ids = pipeline_ids(links)
+    pipeline_ids = pipeline_ids(request, links)
     draft_ids = draft_ids(request)
 
     if pipeline_ids == [] and draft_ids == [] do

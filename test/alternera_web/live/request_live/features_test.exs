@@ -296,6 +296,10 @@ defmodule AlterneraWeb.RequestLive.FeaturesTest do
       "note" => "Seen on live traffic"
     }
 
+    # A run stored meanwhile takes nothing from the dialog.
+    send(view.pid, {:pipeline_test_run, Ecto.UUID.generate(), %{}})
+    assert has_element?(view, "#request-scenario-option-#{ctx.proving.id}")
+
     # A picked test is a chip, and no longer offered.
     view |> element("#request-scenario-form") |> render_change(%{"f" => values})
     assert has_element?(view, "#request-scenario-chip-#{ctx.proving.id}", "sends a quotation")

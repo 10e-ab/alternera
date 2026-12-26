@@ -79,11 +79,14 @@ defmodule AlterneraWeb.RequestLive.Show do
   alias Alternera.Intakes.Versions
   alias Alternera.Landscape.People
   alias Alternera.Landscape.Systems
+  alias Alternera.Pipelines.Releases
   alias Alternera.Pipelines.RequestDraft
+  alias Alternera.Testing.PipelineTests
   alias Alternera.Work.PipelineChanges
   alias Alternera.Work.Tasks
   alias AlterneraWeb.Components.Picture
   alias AlterneraWeb.LandscapeRows
+  alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.RequestLive.Builder
   alias AlterneraWeb.RequestLive.Drafts, as: DraftsSection
   alias AlterneraWeb.RequestLive.EstimateCard
@@ -103,7 +106,8 @@ defmodule AlterneraWeb.RequestLive.Show do
   @write_events ~w(inline_save save_answers pick_role add_system remove_system add_flow
                    remove_flow add_data remove_data submit reschedule withdraw_coming undo_version undo_step restore_version
                    open_scenario save_scenario drop_scenario set_estimate_wanted)
-  @build_events ~w(move assign delete_request take_draft discard_draft)
+  @build_events ~w(move assign delete_request take_draft put_draft_into_pipeline
+                   discard_draft)
   # The events that add a flow, a system or a data row from their modal, or
   # save one edited there (the form then carries `index`, the row's place,
   # or for a system its id): the modal closes once the row is saved, and
@@ -122,6 +126,10 @@ defmodule AlterneraWeb.RequestLive.Show do
     # A draft taken, saved or discarded elsewhere shows here at once.
     if connected?(socket) && tenant_id,
       do: Phoenix.PubSub.subscribe(Alternera.PubSub, RequestDraft.topic(tenant_id))
+
+    # What the tests of a pipeline that took a draft came to.
+    if connected?(socket) && tenant_id,
+      do: Phoenix.PubSub.subscribe(Alternera.PubSub, "pipeline_tests:#{tenant_id}")
 
     {:ok,
      socket
@@ -155,7 +163,8 @@ defmodule AlterneraWeb.RequestLive.Show do
      |> assign(:counts, %{messages: 0, documents: 0})
      |> assign(:asks, [])
      |> assign(:tasks, [])
-     |> assign(drafts: [], draft_changes: %{}, draft_candidates: [])
+     |> assign(:into_told, nil)
+     |> assign(drafts: [], draft_changes: %{}, draft_candidates: [], release_control: false)
      |> assign(:time, %{agent: 0, people: 0})
      |> assign(:estimate_from, [])
      |> assign(:asking, nil)
@@ -303,6 +312,12 @@ defmodule AlterneraWeb.RequestLive.Show do
       )
       when tag in [:request_draft_changed, :request_draft_deleted],
       do: {:noreply, socket |> load_drafts(request) |> leave_empty()}
+
+  # The pipeline's tests ran after a draft went into it (or anywhere else):
+  # a scenario may be proven now. Only that is read again: a run may be of any
+  # pipeline of the tenant, and a dialog may be open.
+  def handle_info({:pipeline_test_run, _run_id, _counts}, %{assigns: %{request: %{}}} = socket),
+    do: {:noreply, refresh_proof(socket)}
 
   # A task's page in the Tasks section takes the right-hand column's width.
   def handle_info({:task_open, open?}, socket), do: {:noreply, assign(socket, :task_open, open?)}
@@ -1218,6 +1233,44 @@ defmodule AlterneraWeb.RequestLive.Show do
     end
   end
 
+  # The draft goes in as this page showed it (`read`): one saved since, here
+  # or elsewhere, is refused and shown again. The pipeline's tests then run on
+  # what was saved, as after a save in the editor.
+  defp build_event("put_draft_into_pipeline", %{"id" => draft_id} = params, socket) do
+    %{request: request, drafts: drafts, current_user: user, tenant_id: tenant_id} = socket.assigns
+
+    with %{draft: draft} <- Enum.find(drafts, &(&1.draft.id == draft_id)),
+         :ok <- FlowRequestDraft.as_shown(draft, params["read"]),
+         told = FlowRequestDraft.told(socket.assigns, draft),
+         {:ok, result} <- Drafts.put_into_pipeline(draft, user, told: told) do
+      PipelineTests.after_save(result.pipeline.id, tenant_id, actor: user)
+
+      {:noreply,
+       socket
+       |> assign(:error, nil)
+       |> put_flash(:info, DraftsSection.into_done(result, Releases.control?(tenant_id)))
+       |> reload()
+       |> leave_empty()}
+    else
+      nil ->
+        Logger.warning("Requests: #{request.id} holds no draft #{inspect(draft_id)} to put in")
+        {:noreply, socket |> reload() |> assign(:error, Drafts.refusal(:draft_gone))}
+
+      {:error, error} ->
+        Logger.error(
+          "Requests: draft #{draft_id} of #{request.id} not put into its pipeline: #{inspect(error)}"
+        )
+
+        why = Drafts.refusal(error) || ErrorMessage.human(error)
+
+        {:noreply,
+         socket
+         |> reload()
+         |> assign(:into_told, FlowRequestDraft.told_now(error, shown_draft(drafts, draft_id)))
+         |> assign(:error, "The draft was not put into the pipeline: " <> why)}
+    end
+  end
+
   defp build_event("discard_draft", %{"id" => draft_id}, socket) do
     %{request: request, drafts: drafts, current_user: user} = socket.assigns
 
@@ -1519,6 +1572,12 @@ defmodule AlterneraWeb.RequestLive.Show do
     )
   end
 
+  defp refresh_proof(socket),
+    do: socket |> assign(:scenario_view, nil) |> assign_built() |> assign_features()
+
+  defp shown_draft(drafts, id),
+    do: Enum.find_value(drafts, &if(&1.draft.id == id, do: &1.draft))
+
   # The drafts the request holds. When they cannot be read
   # (`Drafts.for_request/2` logs it), the page keeps those it shows.
   defp load_drafts(socket, request) do
@@ -1539,7 +1598,8 @@ defmodule AlterneraWeb.RequestLive.Show do
     do:
       assign(socket,
         draft_changes: Map.new(assigns.drafts, &{&1.draft.id, Drafts.changes(&1.draft)}),
-        draft_candidates: Drafts.candidates(assigns.request, assigns.links)
+        draft_candidates: Drafts.candidates(assigns.request, assigns.links),
+        release_control: Releases.control?(assigns.tenant_id)
       )
 
   defp assign_draft_changes(socket), do: socket

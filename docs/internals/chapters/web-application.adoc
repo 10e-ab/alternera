@@ -1984,7 +1984,8 @@ with `expected_updated_at` (`ExpectedDraftUpdatedAt`, refusing with
 `{:request_draft_changed | :request_draft_deleted, tenant_id, id,
 %{pipeline_id, intake_id}}` on `RequestDraft.topic/1`, so a save of the
 pipeline never disturbs an open draft. `Intakes.Drafts` takes and discards
-them; `Intakes.Changes.RefuseBuiltWithDraft` refuses `built` while the request
+them, brings one up to date with its pipeline and puts one into it;
+`Intakes.Changes.RefuseBuiltWithDraft` refuses `built` while the request
 holds one, and `Intakes.Changes.RequestOpen` refuses to take or save one of a
 request that is built or declined. Both lock the request's row first, so a
 draft taken while its request is being built is seen by whichever commits
@@ -1995,6 +1996,52 @@ save takes along the tests that run on it
 (`PipelineTests.rename_steps/4`): from a draft, those of all the request's
 drafts; from the pipeline, its own and those of requests that hold no draft of
 it.
+
+Two writes depend on a draft and its pipeline both, and take the same locks
+first (`Intakes.DraftLock.take/1`): the request, the draft, its editing draft
+and the pipeline, in that order. It refuses a closed request, a draft whose
+`updated_at` is not the one the caller read, and unsaved changes. An editing
+draft that is `dirty` but differs in nothing (`Editing.DraftDiff`: edits undone
+by hand) is not refused; it is set back onto the stored draft, so that a session
+started later does not take its old content for changes.
+
+`Intakes.Drafts.put_into_pipeline/3` (`Intakes.DraftIntoPipeline`) ends a
+draft by saving its pipeline. Before the transaction it looks for pipelines
+that use what the draft renames (`Editing.RenamePlan`) and refuses with
+`{:others_use, names}` unless the caller passes those names as `told:`; the
+page and the flow keep them and pass them on the second press. Under the
+locks it also refuses a draft that is behind. It leaves the pipeline's
+`source_exchange_id` alone, because an exchange can be connected without a new
+revision. It saves the pipeline through its own
+`:update` as the actor, moves the pipeline's own tests along with the steps the
+draft renamed (`Editing.DraftMerge.renames/2`, which does not recognise a step
+renamed and changed at once), clears `request_draft_id` on the draft's tests
+(`PipelineTests.take_over/2`) and destroys the draft. What the save and the
+destroy announce waits for the commit (`announce: :after_commit`); the
+`:request_draft_deleted` message then carries `into_pipeline?: true`, so an open
+flow says where the draft went. With unsaved changes to a test open in it, the
+flow becomes the pipeline's own in place (`FlowState.follow_request_draft/3`
+gives `{:pipeline, state}`) and keeps the test open; a Workbench tab takes the
+pipeline's key unless another tab has it. A result stored on the draft is not carried
+over: the page and the flow call `PipelineTests.after_save/3`, as after a save
+in the editor.
+
+`Intakes.Drafts.up_to_date/2` and `bring_up_to_date/2`
+(`Intakes.DraftUpToDate`) bring a draft that is behind to the pipeline's
+present revision. The preview merges three definitions with
+`Editing.DraftMerge.merge/4` (the revision at `base_revision`, the pipeline,
+the draft) and writes nothing. It returns what comes in, what the draft keeps
+and what both changed, each with its choices, and is made again after every
+choice. A choice that finds the pipeline at another revision drops them all. The write merges once more under the locks and is refused with
+`:pipeline_changed` when the pipeline's revision is not the preview's, and
+with `:choices_open` while a choice is missing. It pins the revision
+(`Pipelines.Revisions.pin/2`), writes `definition` and `base_revision` through
+the draft's `:bring_up_to_date` action, and moves the tests of the request's
+drafts to the steps' new ids (`DraftMerge.moved_ids/4`). In both writes a
+stub whose new call has a stub already is left where it is and logged: moving
+it would break the `unique_call` index and roll everything back. The dialog,
+`AlterneraWeb.DraftUpToDate`, is one LiveComponent on the request page and in
+the flow; it runs the draft's tests afterwards in a `start_async`.
 
 The flow draws one with the state it draws the pipeline with
 (`PipelinesLive.FlowRequestDraft`): `lay_over/3` puts the draft's definition

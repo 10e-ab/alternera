@@ -72,6 +72,7 @@ defmodule AlterneraWeb.Workbench.Item do
   @type effect ::
           :close
           | {:rekey, String.t()}
+          | {:rekey_if_free, String.t()}
           | {:notify, :success | :error | :info | :warning, String.t()}
           | {:push_event, String.t(), map()}
           | :persist

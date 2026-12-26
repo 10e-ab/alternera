@@ -478,15 +478,21 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
   # of its tests, or the draft shown (`FlowState.follow_request_draft/3`).
   # Not drawn, the tab is read again when shown, but closes at once when its
   # draft is gone.
-  def handle_info({event, _tenant_id, _id, _meta} = message, %{state: state}, ctx)
+  def handle_info({event, _tenant_id, _id, meta} = message, %{state: state}, ctx)
       when event in [:request_draft_changed, :request_draft_deleted] do
     if ctx.shown? or event == :request_draft_deleted do
       case FlowState.follow_request_draft(state, message, ctx.current_user) do
         {:ok, state} ->
           {:ok, state, []}
 
+        {:pipeline, own} ->
+          if ctx.shown?, do: FlowState.observe_draft(own)
+          notify = {:notify, :success, FlowRequestDraft.kept_test_message(state, meta)}
+          {:ok, own, [{:rekey_if_free, key(own)}, notify]}
+
         :gone ->
-          {:ok, state, [:close, {:notify, :success, FlowRequestDraft.gone_message(state)}]}
+          {:ok, state,
+           [:close, {:notify, :success, FlowRequestDraft.closed_message(state, meta)}]}
       end
     else
       {:ok, state, []}

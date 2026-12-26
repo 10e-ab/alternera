@@ -30,11 +30,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   alias Alternera.Pipelines.Nesting
   alias Alternera.Pipelines.Node
   alias Alternera.Pipelines.PreviewInputs
+  alias Alternera.Pipelines.Releases
   alias AlterneraWeb.AlertsHere
   alias AlterneraWeb.Components.DivergenceChoice
   alias AlterneraWeb.Components.HostPatternField
   alias AlterneraWeb.Components.HttpExchangeComponents
   alias AlterneraWeb.Components.PipelineExecutionComponents
+  alias AlterneraWeb.DraftUpToDate
   alias AlterneraWeb.EditingFeedback
   alias AlterneraWeb.Live.Shared.PipelineEditorHost
   alias AlterneraWeb.PipelinesLive.ClampBox
@@ -1171,6 +1173,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
           />
         </div>
       </div>
+      <.live_component
+        :if={FlowRequestDraft.drawn?(@state) and FlowEditing.can_edit?(@state)}
+        module={DraftUpToDate}
+        id={"#{@id}-update"}
+        draft={FlowRequestDraft.row(@state)}
+        name={@state.pipeline.name}
+        current_user={@current_user}
+      />
       <RenameWizard.wizard
         :if={@state.rename_wizard}
         id={"#{@id}-rename-wizard"}
@@ -1917,7 +1927,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
        do: ~H""
 
   defp pipeline_actions(assigns) do
-    assigns = assign(assigns, :dirty?, assigns.state.draft != nil and assigns.state.draft.dirty?)
+    assigns =
+      assign(assigns,
+        dirty?: assigns.state.draft != nil and assigns.state.draft.dirty?,
+        release_control: Releases.control?(assigns.state.tenant_id)
+      )
 
     ~H"""
     <button
@@ -1935,6 +1949,33 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
     >
       <.icon name="hero-pencil" class="w-4 h-4 mr-1" /> Edit
     </button>
+    <DraftUpToDate.button
+      :if={FlowEditing.can_edit?(@state) and FlowRequestDraft.behind?(@state)}
+      id={"#{@id}-up-to-date"}
+      for={"#{@id}-update"}
+      class="w-full sm:w-auto"
+    />
+    <%!-- A request's draft with nothing unsaved goes into its pipeline from
+         here too, asked as on the request's page. --%>
+    <.alternera_button
+      :if={FlowEditing.can_edit?(@state) and FlowRequestDraft.ready?(@state)}
+      id={"#{@id}-into-pipeline"}
+      variant="secondary"
+      busy
+      phx-click="flow_put_into_pipeline"
+      phx-value-read={DateTime.to_iso8601(FlowRequestDraft.row(@state).updated_at)}
+      phx-target={@target}
+      data-confirm={
+        FlowRequestDraft.into_confirm(
+          @state.pipeline.name,
+          FlowRequestDraft.row(@state),
+          @release_control
+        )
+      }
+      class="w-full sm:w-auto"
+    >
+      {FlowRequestDraft.into_label(@release_control)}
+    </.alternera_button>
     <%= if @state.editing? do %>
       <button
         type="button"

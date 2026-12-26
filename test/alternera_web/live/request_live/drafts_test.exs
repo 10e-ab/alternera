@@ -16,7 +16,9 @@ defmodule AlterneraWeb.RequestLive.DraftsTest do
   alias Alternera.Intakes.Drafts
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Types
+  alias Alternera.Pipelines.Releases
   alias Alternera.Pipelines.RequestDraft
+  alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.RequestLive.Components
   alias AlterneraWeb.RequestLive.Drafts, as: Section
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
@@ -326,6 +328,263 @@ defmodule AlterneraWeb.RequestLive.DraftsTest do
     end
   end
 
+  defp update!(pipeline, changes) do
+    pipeline
+    |> Ash.Changeset.for_update(:update, changes)
+    |> Ash.update!(authorize?: false, tenant: pipeline.tenant_id)
+  end
+
+  describe "bringing a draft up to date" do
+    defp dialog(draft, part \\ ""), do: "#request-draft-#{draft.id}-update#{part}"
+
+    defp press(view, selector), do: view |> element(selector) |> render_click()
+
+    test "with nothing changed in both places", ctx do
+      draft = save_draft(ctx, take!(ctx), %{"after" => [tag("2")]})
+      view = open(ctx, ctx.request)
+      refute has_element?(view, "#request-draft-#{draft.id}-up-to-date")
+
+      update!(ctx.pipeline, %{description: "Sends them on"})
+      view = open(ctx, ctx.request)
+      press(view, "#request-draft-#{draft.id}-up-to-date")
+
+      assert has_element?(view, dialog(draft, "-lede"), "Nothing was changed in both places")
+      assert has_element?(view, dialog(draft, "-incoming"), "Sends them on")
+      assert has_element?(view, dialog(draft, "-kept"), "tag")
+      refute has_element?(view, dialog(draft, "-both"))
+
+      press(view, dialog(draft, "-bring"))
+      assert has_element?(view, dialog(draft, "-done"), "The draft is up to date with version 2")
+      render_async(view, 5_000)
+      assert has_element?(view, dialog(draft, "-tests"), "has no tests to run")
+      press(view, dialog(draft, "-close"))
+      refute has_element?(view, dialog(draft, "-dialog"))
+
+      # The page behind it offers the next step.
+      assert has_element?(view, "#request-draft-#{draft.id}-into-pipeline")
+      refute has_element?(view, "#request-draft-#{draft.id}-up-to-date")
+      assert [%{draft: %{definition: %{"description" => "Sends them on"}}}] = drafts(ctx)
+    end
+
+    test "asks for each thing changed in both places, with nothing chosen", ctx do
+      draft = save_draft(ctx, take!(ctx), %{"after" => [tag("2")], "priority" => 7})
+      update!(ctx.pipeline, %{after: [tag("3")], priority: 8})
+      view = open(ctx, ctx.request)
+      press(view, "#request-draft-#{draft.id}-up-to-date")
+
+      assert has_element?(view, dialog(draft, "-chosen"), "0 of 2 chosen")
+      refute has_element?(view, "#{dialog(draft)} [aria-checked=true]")
+      assert has_element?(view, dialog(draft, "-bring[disabled]"))
+      assert has_element?(view, dialog(draft, "-both-0-about"), "Priority")
+      assert has_element?(view, dialog(draft, "-both-0-theirs"), "8")
+      assert has_element?(view, dialog(draft, "-both-0-mine"), "7")
+
+      press(view, dialog(draft, "-both-0-mine-pick"))
+      assert has_element?(view, dialog(draft, "-chosen"), "1 of 2 chosen")
+      assert has_element?(view, dialog(draft, "-bring[disabled]"))
+      press(view, dialog(draft, "-both-1-theirs-pick"))
+      refute has_element?(view, dialog(draft, "-bring[disabled]"))
+
+      press(view, dialog(draft, "-bring"))
+      render_async(view, 5_000)
+      assert [%{behind: 0, draft: %{definition: definition}}] = drafts(ctx)
+      assert definition["priority"] == 7
+
+      assert [%{"settings" => %{"rewrites" => [%{"set" => %{"x-part" => "3"}}]}}] =
+               definition["after"]
+    end
+
+    test "shows the pipeline again, with nothing chosen, when it was saved meanwhile", ctx do
+      draft = save_draft(ctx, take!(ctx), %{"priority" => 7})
+      update!(ctx.pipeline, %{priority: 8})
+      view = open(ctx, ctx.request)
+      press(view, "#request-draft-#{draft.id}-up-to-date")
+      press(view, dialog(draft, "-both-0-mine-pick"))
+
+      ctx.pipeline |> fresh() |> update!(%{priority: 9})
+      press(view, dialog(draft, "-bring"))
+
+      assert has_element?(view, dialog(draft, "-error"), "saved again while you looked")
+      assert has_element?(view, dialog(draft, "-both-0-theirs"), "9")
+      assert has_element?(view, dialog(draft, "-chosen"), "0 of 1 chosen")
+      assert [%{behind: 2}] = drafts(ctx)
+    end
+
+    test "a choice finds that the pipeline was saved, and takes none along", ctx do
+      draft = save_draft(ctx, take!(ctx), %{"priority" => 7, "description" => "draft"})
+      update!(ctx.pipeline, %{priority: 8, description: "pipeline"})
+      view = open(ctx, ctx.request)
+      press(view, "#request-draft-#{draft.id}-up-to-date")
+      press(view, dialog(draft, "-both-0-mine-pick"))
+
+      ctx.pipeline |> fresh() |> update!(%{priority: 9})
+      press(view, dialog(draft, "-both-1-mine-pick"))
+
+      assert has_element?(view, dialog(draft, "-error"), "saved again while you looked")
+      assert has_element?(view, dialog(draft, "-chosen"), "0 of 2 chosen")
+    end
+
+    test "a write refused for anything else keeps the choices", ctx do
+      draft = save_draft(ctx, take!(ctx), %{"priority" => 7, "context" => [%{"name" => "part"}]})
+      update!(ctx.pipeline, %{priority: 8, parameters: [%{"name" => "part"}]})
+      view = open(ctx, ctx.request)
+      press(view, "#request-draft-#{draft.id}-up-to-date")
+      press(view, dialog(draft, "-both-0-mine-pick"))
+      press(view, dialog(draft, "-bring"))
+
+      assert has_element?(view, dialog(draft, "-error"))
+      assert has_element?(view, dialog(draft, "-chosen"), "1 of 1 chosen")
+      assert [%{behind: 1}] = drafts(ctx)
+    end
+
+    test "names the steps changed inside a loop the pipeline replaced", ctx do
+      loop = &%{"id" => "each", "type" => "for_each", "settings" => &1}
+
+      settings = %{
+        "each" => %{"in" => "request_body", "path" => "$.items"},
+        "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "out"}}]
+      }
+
+      own = &(settings |> loop.() |> Map.put("steps", [tag(&1)]))
+      update!(ctx.pipeline, %{before: [own.("1")]})
+      draft = save_draft(ctx, take!(ctx), %{"before" => [own.("2")]})
+      other = pipeline!(ctx.tenant, "order-lines")
+
+      update!(ctx.pipeline, %{before: [loop.(Map.put(settings, "pipeline_id", other.id))]})
+
+      view = open(ctx, ctx.request)
+      press(view, "#request-draft-#{draft.id}-up-to-date")
+      assert has_element?(view, dialog(draft, "-both-0-mine"), "Changed inside it: tag")
+      refute has_element?(view, dialog(draft, "-both-0-mine"), "No changes")
+      refute has_element?(view, dialog(draft, "-both-0-theirs"), "Changed inside it")
+    end
+
+    test "is a writer's, on an open request", ctx do
+      draft = take!(ctx)
+      update!(ctx.pipeline, %{priority: 8})
+      view = open(as(ctx, "log_viewer"), ctx.request)
+      assert has_element?(view, "#request-draft-#{draft.id}")
+      refute has_element?(view, dialog(draft))
+      refute has_element?(view, "#request-draft-#{draft.id}-up-to-date")
+
+      set_status(ctx.request, :declined)
+      refute ctx |> open(ctx.request) |> has_element?(dialog(draft))
+    end
+
+    defp fresh(pipeline),
+      do:
+        Ash.get!(pipeline.__struct__, pipeline.id, authorize?: false, tenant: pipeline.tenant_id)
+  end
+
+  describe "putting a draft into its pipeline" do
+    defp into(draft), do: "#request-draft-#{draft.id}-into-pipeline"
+
+    test "makes it live at once, after asking", ctx do
+      draft = save_draft(ctx, take!(ctx), %{"after" => [tag("2")]})
+      view = open(ctx, ctx.request)
+
+      assert has_element?(view, into(draft), "Make it live")
+      assert has_element?(view, "#{into(draft)}[data-confirm*='changes at once']")
+      assert has_element?(view, "#{into(draft)}[data-confirm*='tests written in the draft move']")
+
+      html = view |> element(into(draft)) |> render_click()
+      assert html =~ "The draft of orders-to-erp is live."
+      assert drafts(ctx) == []
+      refute has_element?(view, "#request-draft-#{draft.id}")
+      assert [%{"settings" => %{"rewrites" => [%{"set" => %{"x-part" => "2"}}]}}] = after_of(ctx)
+    end
+
+    test "waits for the next release with release control on", ctx do
+      {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.admin)
+      draft = save_draft(ctx, take!(ctx), %{"after" => [tag("2")]})
+      view = open(ctx, ctx.request)
+
+      assert has_element?(view, into(draft), "Save into the pipeline")
+      assert has_element?(view, "#{into(draft)}[data-confirm*='until the next release']")
+      html = view |> element(into(draft)) |> render_click()
+      assert html =~ "The next release makes it live."
+      assert [_saved] = after_of(ctx)
+    end
+
+    test "while the draft is behind, it is brought up to date first", ctx do
+      draft = take!(ctx)
+      view = open(ctx, ctx.request)
+      assert has_element?(view, into(draft))
+
+      save_pipeline(ctx.pipeline, "orders-to-erp-2")
+      # A click made before the page heard of the save.
+      assert view |> element(into(draft)) |> render_click() =~ "The pipeline was saved once since"
+      refute has_element?(view, into(draft))
+      assert has_element?(view, "#request-draft-#{draft.id}-up-to-date", "Bring up to date")
+      assert [_kept] = drafts(ctx)
+    end
+
+    test "warns of the pipelines a rename breaks, and goes on when pressed again", ctx do
+      input = &%{"name" => &1, "type" => "text", "kind" => "input", "required" => false}
+
+      update!(ctx.pipeline, %{parameters: [input.("part_no")]})
+
+      call = %{
+        "id" => "lookup",
+        "plugin" => "call",
+        "settings" => %{
+          "pipeline_id" => to_string(ctx.pipeline.id),
+          "inputs" => [%{"name" => "part_no", "value" => "42"}]
+        }
+      }
+
+      update!(pipeline!(ctx.tenant, "order-lines"), %{before: [call]})
+      draft = save_draft(ctx, take!(ctx), %{"parameters" => [input.("part")]})
+      view = open(ctx, ctx.request)
+
+      assert view |> element(into(draft)) |> render_click() =~ "that order-lines still uses"
+      assert [_kept] = drafts(ctx)
+
+      assert view |> element(into(draft)) |> render_click() =~
+               "The draft of orders-to-erp is live."
+
+      assert drafts(ctx) == []
+    end
+
+    test "says what happens to a pipeline the draft switches off" do
+      draft = %{definition: %{"enabled" => false}}
+      assert FlowRequestDraft.into_confirm("a", draft, false) =~ "no traffic runs it from then on"
+      later = FlowRequestDraft.into_confirm("a", draft, true)
+      assert later =~ "keeps running the released version until the next release"
+      assert later =~ "switches the pipeline off"
+    end
+
+    test "a click made on an older draft than the one stored is refused", ctx do
+      draft = take!(ctx)
+      view = open(ctx, ctx.request)
+      save_draft(ctx, draft, %{"after" => [tag("2")]})
+      read = DateTime.to_iso8601(draft.updated_at)
+
+      html = render_hook(view, "put_draft_into_pipeline", %{"id" => draft.id, "read" => read})
+      assert html =~ "The draft was saved after this page read it."
+      assert [_kept] = drafts(ctx)
+    end
+
+    test "is a writer's, on an open request", ctx do
+      draft = take!(ctx)
+      event = %{"id" => draft.id, "read" => DateTime.to_iso8601(draft.updated_at)}
+      view = open(as(ctx, "log_viewer"), ctx.request)
+      refute has_element?(view, into(draft))
+      assert render_hook(view, "put_draft_into_pipeline", event) =~ "Only a tenant admin"
+
+      set_status(ctx.request, :declined)
+      view = open(ctx, ctx.request)
+      refute has_element?(view, into(draft))
+      render_hook(view, "put_draft_into_pipeline", event)
+      assert [_kept] = drafts(ctx)
+    end
+
+    defp after_of(ctx) do
+      opts = [authorize?: false, tenant: ctx.tenant.id]
+      Ash.get!(Alternera.Pipelines.Pipeline, ctx.pipeline.id, opts).after
+    end
+  end
+
   describe "a request that holds a draft is not marked as built" do
     test "from the actions menu", ctx do
       take!(ctx)
@@ -345,7 +604,7 @@ defmodule AlterneraWeb.RequestLive.DraftsTest do
       assert has_element?(
                view,
                "#request-build-error",
-               "Not built: the request still has a draft of orders-to-erp: save its changes in the pipeline and discard the draft first"
+               "Not built: the request still has a draft of orders-to-erp: put it into its pipeline, or discard it, first"
              )
 
       request = fetch(ctx, ctx.request)

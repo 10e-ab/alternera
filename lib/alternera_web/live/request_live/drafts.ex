@@ -6,7 +6,9 @@ defmodule AlterneraWeb.RequestLive.Drafts do
     * One card per draft: its pipeline, the revision it was taken from and
       when, how much it changes, who saved it last, and how many versions
       it is behind the pipeline, with the way into its editor and, for
-      those who may write it, Discard.
+      those who may write it, the button that puts it into the pipeline
+      (`FlowRequestDraft.into_label/1`) or, while it is behind, the one
+      that brings it up to date first (`DraftUpToDate`), and Discard.
     * Under them, the pipelines without a draft, to take one of
       (`free/2`), or why none can be taken: the request is built or
       declined, or has no pipeline.
@@ -15,7 +17,7 @@ defmodule AlterneraWeb.RequestLive.Drafts do
   there is a draft, without the buttons that write. How much a draft
   changes reads the revision it was taken from, so `RequestLive.Show`
   counts it only while the section is open. Show handles the events sent
-  here (`take_draft`, `discard_draft`) and decides again who may send them.
+  here (`take_draft`, `put_draft_into_pipeline`, `discard_draft`) and decides again who may send them.
   """
 
   use AlterneraWeb, :html
@@ -24,7 +26,9 @@ defmodule AlterneraWeb.RequestLive.Drafts do
 
   alias Alternera.Intakes.Flow
   alias AlterneraWeb.Components.AskAssistant
+  alias AlterneraWeb.DraftUpToDate
   alias AlterneraWeb.PipelinesLive.FlowComponents
+  alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
   attr :request, :map, required: true
@@ -33,6 +37,11 @@ defmodule AlterneraWeb.RequestLive.Drafts do
   attr :candidates, :list, required: true, doc: "`Intakes.Drafts.candidates/2`"
   attr :can_build, :boolean, required: true, doc: "whether the reader may write drafts"
   attr :tenant_query, :map, required: true
+  attr :current_user, :any, required: true
+
+  attr :release_control, :boolean,
+    required: true,
+    doc: "whether only a release makes a saved pipeline live (`Releases.control?/1`)"
 
   @doc "The Draft section."
   def drafts_section(assigns) do
@@ -85,6 +94,27 @@ defmodule AlterneraWeb.RequestLive.Drafts do
           >
             Open the draft
           </.link>
+          <DraftUpToDate.button
+            :if={@writes and entry.behind > 0}
+            id={"request-draft-#{entry.draft.id}-up-to-date"}
+            for={"request-draft-#{entry.draft.id}-update"}
+            size="sm"
+          />
+          <.alternera_button
+            :if={@writes and entry.behind == 0}
+            id={"request-draft-#{entry.draft.id}-into-pipeline"}
+            variant="secondary"
+            size="sm"
+            busy
+            phx-click="put_draft_into_pipeline"
+            phx-value-id={entry.draft.id}
+            phx-value-read={DateTime.to_iso8601(entry.draft.updated_at)}
+            data-confirm={
+              FlowRequestDraft.into_confirm(entry.pipeline.name, entry.draft, @release_control)
+            }
+          >
+            {FlowRequestDraft.into_label(@release_control)}
+          </.alternera_button>
           <.alternera_button
             :if={@writes}
             id={"request-draft-#{entry.draft.id}-discard"}
@@ -97,6 +127,14 @@ defmodule AlterneraWeb.RequestLive.Drafts do
             Discard
           </.alternera_button>
         </div>
+        <.live_component
+          :if={@writes}
+          module={DraftUpToDate}
+          id={"request-draft-#{entry.draft.id}-update"}
+          draft={entry.draft}
+          name={entry.pipeline.name}
+          current_user={@current_user}
+        />
       </div>
 
       <%= cond do %>
@@ -195,6 +233,31 @@ defmodule AlterneraWeb.RequestLive.Drafts do
   def behind_words(0), do: "Up to date"
   def behind_words(1), do: "1 version behind"
   def behind_words(n), do: "#{n} versions behind"
+
+  @doc "What is said once the draft is in: `result` is `Intakes.Drafts.put_into_pipeline/2`'s."
+  @spec into_done(map(), boolean()) :: String.t()
+  def into_done(%{pipeline: pipeline} = result, release_control) do
+    saved =
+      cond do
+        not result.changed? ->
+          "#{pipeline.name} already said what the draft says."
+
+        release_control ->
+          "The draft is saved into #{pipeline.name}. The next release makes it live."
+
+        pipeline.enabled == false ->
+          "The draft is saved into #{pipeline.name}, which is switched off."
+
+        true ->
+          "The draft of #{pipeline.name} is live."
+      end
+
+    case result.tests do
+      0 -> saved
+      1 -> saved <> " Its test moved to the pipeline."
+      n -> saved <> " Its #{n} tests moved to the pipeline."
+    end
+  end
 
   @doc """
   The line under a draft's name. `changes` is `Intakes.Drafts.changes/1`;

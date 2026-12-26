@@ -1487,6 +1487,12 @@ defmodule AlterneraWeb.WorkbenchLive do
         {:rekey, new_key}, {socket, key} ->
           {change(socket, &Tabs.rekey(&1, key, new_key)), new_key}
 
+        # The tab that has the key stays, and so does this one, under its old.
+        {:rekey_if_free, new_key}, {socket, key} ->
+          if Tabs.open?(socket.assigns.tabs, new_key),
+            do: {socket, key},
+            else: {change(socket, &Tabs.rekey(&1, key, new_key)), new_key}
+
         {:notify, level, message}, {socket, key} ->
           {notify(socket, level, message), key}
 

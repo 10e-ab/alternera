@@ -3,7 +3,8 @@ defmodule Alternera.Intakes.DraftsTest do
   A request's draft of a pipeline: taken from the pipeline as saved, worked
   on in an editing session and saved while the pipeline stays as it was, how
   far behind it is, and who may do what. Then its tests: they belong to
-  the draft, run on it, and count for nothing of the pipeline's.
+  the draft, run on it, and count for nothing of the pipeline's, until the
+  draft is put into its pipeline.
   """
 
   use Alternera.DataCase, async: true
@@ -620,6 +621,248 @@ defmodule Alternera.Intakes.DraftsTest do
         }
       ]
     }
+  end
+
+  defp write_draft(ctx, draft, changes) do
+    draft
+    |> Ash.Changeset.for_update(:update, %{definition: Map.merge(draft.definition, changes)},
+      actor: ctx.admin,
+      tenant: ctx.tenant.id
+    )
+    |> Ash.update!()
+  end
+
+  # Refused with `reason`, said in words, with nothing written or announced.
+  defp assert_kept(ctx, draft, reason, actor \\ nil) do
+    before = stored(ctx, Pipeline, ctx.pipeline.id)
+    kept = stored(ctx, RequestDraft, draft.id)
+    flush_messages()
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      assert {:error, refused} = Drafts.put_into_pipeline(draft, actor || ctx.admin)
+      if reason, do: assert(refused == reason)
+      assert Drafts.refusal(refused)
+    end)
+
+    assert stored(ctx, Pipeline, ctx.pipeline.id).revision == before.revision
+    assert stored(ctx, RequestDraft, draft.id).updated_at == kept.updated_at
+    refute_received {:request_draft_deleted, _tenant, _id, _meta}
+  end
+
+  defp flush_messages do
+    receive do
+      _message -> flush_messages()
+    after
+      0 -> :ok
+    end
+  end
+
+  describe "putting a draft into its pipeline" do
+    setup ctx do
+      Phoenix.PubSub.subscribe(Alternera.PubSub, RequestDraft.topic(ctx.tenant.id))
+      draft = write_draft(ctx, take!(ctx), %{"after" => [tag("draft")]})
+      Map.put(ctx, :draft, draft)
+    end
+
+    test "saves the pipeline as the actor, moves the tests and ends the draft", ctx do
+      own = saved_test(ctx)
+      asked = saved_test(ctx, request_draft: ctx.draft, name: "As asked")
+      {:ok, _run, _} = PipelineTests.run_scope({:request_draft, ctx.draft}, ctx.tenant.id)
+
+      assert {:ok, %{changed?: true, tests: 1, pipeline: saved}} =
+               Drafts.put_into_pipeline(ctx.draft, ctx.admin)
+
+      pipeline = stored(ctx, Pipeline, ctx.pipeline.id)
+      assert {value(pipeline), pipeline.revision} == {"draft", ctx.pipeline.revision + 1}
+      assert saved.revision == pipeline.revision
+      assert {:ok, []} = Drafts.for_request(ctx.request, ctx.admin)
+
+      opts = [actor: ctx.admin, tenant: ctx.tenant.id]
+      tests = PipelineTest.list_for_pipeline!(ctx.pipeline.id, opts)
+      assert Enum.sort(Enum.map(tests, & &1.id)) == Enum.sort([own.id, asked.id])
+
+      # What it came to on the draft says nothing of the pipeline.
+      links = Submissions.resolve_links(ctx.request)
+      assert asked.id in Built.choice_ids(ctx.request, links)
+      assert PipelineTests.latest_results([ctx.pipeline.id], ctx.tenant.id) == %{}
+      {:ok, _run, results} = PipelineTests.run_scope({:pipeline, ctx.pipeline.id}, ctx.tenant.id)
+      assert %{outcome: :passed} = Enum.find(results, &(&1.pipeline_test_id == asked.id))
+
+      id = to_string(ctx.draft.id)
+      assert_received {:request_draft_deleted, _tenant, ^id, %{into_pipeline?: true}}
+      refute_received {:request_draft_deleted, _tenant, ^id, _meta}
+    end
+
+    test "a draft that says what the pipeline says takes no revision", ctx do
+      draft = write_draft(ctx, ctx.draft, %{"after" => [tag("1")]})
+      asked = saved_test(ctx, request_draft: draft)
+
+      assert {:ok, %{changed?: false, tests: 1}} = Drafts.put_into_pipeline(draft, ctx.admin)
+      assert stored(ctx, Pipeline, ctx.pipeline.id).revision == ctx.pipeline.revision
+      assert stored(ctx, PipelineTest, asked.id).request_draft_id == nil
+      assert {:ok, []} = Drafts.for_request(ctx.request, ctx.admin)
+    end
+
+    test "a request is built once its last draft is in", ctx do
+      request =
+        ctx.request |> Ecto.Changeset.change(status: :in_progress) |> Alternera.Repo.update!()
+
+      {:ok, _result} = Drafts.put_into_pipeline(ctx.draft, ctx.admin)
+
+      assert {:ok, %{status: :built}} =
+               request
+               |> Ash.Changeset.for_update(:transition, %{to: :built},
+                 actor: ctx.admin,
+                 tenant: ctx.tenant.id
+               )
+               |> Ash.update()
+    end
+
+    test "the pipeline's own tests follow a step the draft renamed", ctx do
+      own = saved_test(ctx)
+      opts = [actor: ctx.admin, tenant: ctx.tenant.id]
+      {:ok, _test} = PipelineTest.update(own, %{expectations: check_on("tag", ctx)}, opts)
+      renamed = Map.put(tag("1"), "id", "mark")
+      draft = write_draft(ctx, ctx.draft, %{"after" => [renamed]})
+
+      assert {:ok, _result} = Drafts.put_into_pipeline(draft, ctx.admin)
+      assert step_checked(ctx, own) == "mark"
+    end
+
+    test "a step renamed and changed at once is not recognised", ctx do
+      own = saved_test(ctx)
+      opts = [actor: ctx.admin, tenant: ctx.tenant.id]
+      {:ok, _test} = PipelineTest.update(own, %{expectations: check_on("tag", ctx)}, opts)
+      draft = write_draft(ctx, ctx.draft, %{"after" => [Map.put(tag("9"), "id", "mark")]})
+
+      assert {:ok, _result} = Drafts.put_into_pipeline(draft, ctx.admin)
+      assert step_checked(ctx, own) == "tag"
+    end
+
+    test "is refused while the draft is behind the pipeline", ctx do
+      save_pipeline(ctx.pipeline, "2")
+      save_pipeline(stored(ctx, Pipeline, ctx.pipeline.id), "3")
+      assert_kept(ctx, ctx.draft, {:behind, 2})
+      assert Drafts.refusal({:behind, 1}) =~ "saved once since"
+      assert Drafts.refusal({:behind, 2}) =~ "saved 2 times since"
+    end
+
+    test "is refused when the draft was saved since it was read", ctx do
+      write_draft(ctx, ctx.draft, %{"after" => [tag("later")]})
+      assert_kept(ctx, ctx.draft, :draft_changed)
+    end
+
+    test "is refused while someone has unsaved changes in it, and not once saved", ctx do
+      {session, me, _snapshot} = open!(ctx, ctx.draft)
+      {:ok, _rev} = Session.apply(session, me, set_tag("unsaved"))
+      assert_kept(ctx, ctx.draft, :unsaved_changes)
+
+      {:ok, _info} = Session.commit(session, me)
+      saved = stored(ctx, RequestDraft, ctx.draft.id)
+      assert {:ok, _result} = Drafts.put_into_pipeline(saved, ctx.admin)
+      assert value(stored(ctx, Pipeline, ctx.pipeline.id)) == "unsaved"
+    end
+
+    test "is refused on a request that is built or declined", ctx do
+      for status <- [:built, :declined] do
+        ctx.request |> Ecto.Changeset.change(status: status) |> Alternera.Repo.update!()
+        assert_kept(ctx, ctx.draft, :request_closed)
+      end
+    end
+
+    test "is refused to someone who may not save the pipeline", ctx do
+      assert_kept(ctx, ctx.draft, nil, member(ctx.tenant, "log_viewer"))
+    end
+
+    test "is refused once the draft is gone, whichever way it went", ctx do
+      :ok = Drafts.discard(ctx.draft, ctx.admin)
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, :draft_gone} = Drafts.put_into_pipeline(ctx.draft, ctx.admin)
+      end)
+    end
+
+    test "names the pipelines that use what it renamed, once, then goes on", ctx do
+      input = &%{"name" => &1, "type" => "text", "kind" => "input", "required" => false}
+
+      ctx.pipeline
+      |> Ash.Changeset.for_update(:update, %{parameters: [input.("part_no")]})
+      |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
+
+      caller =
+        ctx.tenant
+        |> add_pipeline("caller.example")
+        |> Ash.Changeset.for_update(:update, %{
+          before: [
+            %{
+              "id" => "lookup",
+              "plugin" => "call",
+              "settings" => %{
+                "pipeline_id" => to_string(ctx.pipeline.id),
+                "inputs" => [%{"name" => "part_no", "value" => "42"}]
+              }
+            }
+          ]
+        })
+        |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
+
+      {:ok, draft} = Drafts.up_to_date(ctx.draft) |> elem(1) |> Drafts.bring_up_to_date(ctx.admin)
+      draft = write_draft(ctx, draft, %{"parameters" => [input.("part")]})
+
+      assert_kept(ctx, draft, {:others_use, [caller.name]})
+      assert Drafts.refusal({:others_use, ["A"]}) =~ "that A still uses."
+      assert Drafts.refusal({:others_use, ["A", "B", "C"]}) =~ "that A, B and C still use."
+
+      # Told of another pipeline than the one that uses it: said again.
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, {:others_use, _names}} =
+                 Drafts.put_into_pipeline(draft, ctx.admin, told: ["another"])
+      end)
+
+      assert {:ok, _result} = Drafts.put_into_pipeline(draft, ctx.admin, told: [caller.name])
+      assert [%{"name" => "part"}] = stored(ctx, Pipeline, ctx.pipeline.id).parameters
+    end
+
+    test "the exchange connected meanwhile stays connected", ctx do
+      exchange = create_http_exchange(ctx.tenant, url: "https://orders.example/a")
+
+      ctx.pipeline
+      |> Ecto.Changeset.change(source_exchange_id: exchange.id)
+      |> Alternera.Repo.update!()
+
+      assert {:ok, _result} = Drafts.put_into_pipeline(ctx.draft, ctx.admin)
+      assert stored(ctx, Pipeline, ctx.pipeline.id).source_exchange_id == exchange.id
+    end
+
+    test "its tests still count for a request that only names the pipeline on a flow", ctx do
+      other = add_pipeline(ctx.tenant, "other.example")
+      flow = %{"id" => "f1", "name" => "Orders", "pipeline_id" => other.id}
+      request = %{request!(ctx, "By its flow", []) | flows: [flow]}
+      {:ok, draft} = Drafts.take(request, other.id, ctx.admin)
+      asked = saved_test(%{ctx | pipeline: other}, request_draft: draft)
+
+      assert {:ok, %{tests: 1}} = Drafts.put_into_pipeline(draft, ctx.admin)
+      assert Built.choice_ids(request, []) == [asked.id]
+      assert [%{id: id}] = Built.choices(request, [])
+      assert id == asked.id
+    end
+
+    test "what the pipeline refuses leaves both as they were", ctx do
+      other = add_pipeline(ctx.tenant, "other.example")
+      draft = write_draft(ctx, ctx.draft, %{"name" => other.name})
+      asked = saved_test(ctx, request_draft: draft)
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, error} = Drafts.put_into_pipeline(draft, ctx.admin)
+        assert Drafts.refusal(error) == nil
+        assert Exception.message(error) =~ "name"
+      end)
+
+      assert stored(ctx, Pipeline, ctx.pipeline.id).name == ctx.pipeline.name
+      assert stored(ctx, RequestDraft, draft.id)
+      opts = [authorize?: false, tenant: ctx.tenant.id, action: :any]
+      assert Ash.get!(PipelineTest, asked.id, opts).request_draft_id == draft.id
+    end
   end
 
   # A test of `caller` that `draft` holds, checking a step of `ctx.pipeline`.

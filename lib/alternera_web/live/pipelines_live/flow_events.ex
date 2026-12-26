@@ -13,6 +13,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
       `flow_dismiss_notice`: edit mode and the draft (`FlowEditing`);
       `flow_confirm_resolve` (`choice`), `flow_take_theirs` and
       `flow_overwrite` answer a draft the pipeline was saved under elsewhere.
+    * `flow_put_into_pipeline`: the request's draft shown goes into its
+      pipeline (`FlowRequestDraft.put_into_pipeline/3`; `read`: its
+      `updated_at` as drawn).
     * `flow_set_meta`: the settings form changed one of the pipeline's
       fields (`_target` names it), a `set_meta` operation; the access
       block's fields too.
@@ -94,6 +97,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
   alias AlterneraWeb.PipelinesLive.FlowHistory
   alias AlterneraWeb.PipelinesLive.FlowInputs
   alias AlterneraWeb.PipelinesLive.FlowParallel
+  alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.FlowRuns
   alias AlterneraWeb.PipelinesLive.FlowState
   alias AlterneraWeb.PipelinesLive.FlowTestActions
@@ -101,7 +105,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
   alias AlterneraWeb.PipelinesLive.FlowTests
   alias AlterneraWeb.PipelinesLive.RenameWizard
 
-  @events ~w(editing_mark_seen flow_edit flow_close_stay flow_save flow_discard flow_confirm_resolve flow_take_theirs flow_overwrite flow_dismiss_notice flow_noop flow_layout
+  @events ~w(editing_mark_seen flow_edit flow_close_stay flow_save flow_discard flow_put_into_pipeline flow_confirm_resolve flow_take_theirs flow_overwrite flow_dismiss_notice flow_noop flow_layout
              flow_set_meta flow_add_label flow_add_path_label flow_set_label flow_remove_label flow_add_at
              flow_add_filter flow_add flow_add_error_switch flow_move flow_move_by flow_remove flow_move_branch
              flow_test_pick flow_test_edit flow_test_new flow_test_edit_close flow_test_edit_stay
@@ -157,6 +161,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
   def handle("flow_toggle_result", _params, state, _user), do: FlowState.toggle_result(state)
   def handle("flow_save", _params, state, user), do: FlowEditing.save(state, user)
   def handle("flow_discard", _params, state, user), do: FlowEditing.discard(state, user)
+
+  def handle("flow_put_into_pipeline", params, state, user) do
+    if FlowEditing.can_edit?(state) and FlowRequestDraft.ready?(state),
+      do: FlowRequestDraft.put_into_pipeline(state, params["read"], user),
+      else: state
+  end
 
   def handle("flow_confirm_resolve", %{"choice" => choice}, state, _user),
     do: FlowEditing.confirm_resolve(state, choice)
