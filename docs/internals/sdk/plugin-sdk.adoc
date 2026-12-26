@@ -1038,7 +1038,12 @@ a whole text). The pass validates the text with OTP's `:json`
 (`decode_start/3` and `decode_continue/2` over the same pieces, with
 decoders that keep no value), so a text it indexes is one `JsonPath.decode/1`
 decodes too, and `finish/1` answers `{:error, :not_json}` for any other,
-an empty one included. The index is one binary (`"JIX1"`, a 40-byte
+an empty one included. That covers the numbers: the pass builds no
+integer and converts a float only to learn that it is in range, and a
+literal over the 400 bytes of `JsonPath.max_number_bytes/0` is not JSON
+to it, as it is not to `JsonPath.decode/1` and `decode_plain/1` (the
+decode of `JSON.decode/1`, objects as maps, with the same bound, which
+`ValueType` and `Provisional.JsonSchema` decode with). The index is one binary (`"JIX1"`, a 40-byte
 header, 32-byte entries sorted by start, then 64-bit checkpoint offsets)
 and records the root value's start and end, an entry for every value of
 at least `min_entry_bytes` (4,096 by default: object, array, string or

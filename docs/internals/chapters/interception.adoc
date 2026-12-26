@@ -11196,7 +11196,11 @@ decoders that build
 `Jason.OrderedObject`, which keeps key order and a key that appears twice,
 the values Jason's `objects: :ordered_objects` builds. Against Jason it is
 about 40% faster on a 10 MiB nested body, even at 1 MiB, and slower on a
-100 KB nested one (0.60 against 0.48 ms). `Plugin.JsonPath` holds what
+100 KB nested one (0.60 against 0.48 ms). A number literal over 400 bytes
+(`JsonPath.max_number_bytes/0`) is not JSON to it: the decoders it passes
+for integers and floats refuse one, where OTP's own make a bignum of a
+literal of any length, at about 136 ms of CPU per MiB of digits.
+`Plugin.JsonPath` holds what
 Map shares with Transform: a
 path is dot-separated keys, a non-negative integer segment indexes an
 array, a leading `$.` is dropped and `$` or blank is the root; a literal
