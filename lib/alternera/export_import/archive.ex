@@ -274,9 +274,14 @@ defmodule Alternera.ExportImport.Archive do
     # Intake types and requests (`IntakeRecords`).
     {files, used} = add_intake_files(intake_records, {files, used})
 
-    # Tests (organized by type)
+    # Tests (organized by type), the oldest first in every export alike:
+    # tests of one name then get the same file names each time, and an
+    # import that pairs by position (`Importer.match_tests/2`) the same
+    # pairs.
     {files, bodies, _used} =
-      Enum.reduce(tests, {files, %{}, used}, &add_test_entry(&1, &2, scope))
+      tests
+      |> Enum.sort_by(&{&1.inserted_at && DateTime.to_unix(&1.inserted_at, :microsecond), &1.id})
+      |> Enum.reduce({files, %{}, used}, &add_test_entry(&1, &2, scope))
 
     # Add body files
     files =

@@ -1489,7 +1489,17 @@ session must stick to one node.
   A request the tenant has (`IntakeRecords.match/2`: the same id, else
   the same type, title and submission time, else the same type and
   submission time when exactly one request has them) is left as it is
-  under `:create_only`. Under the other two modes `compare_intake/6`
+  under `:create_only`. `IntakeRecords.matches/2` gives each request of
+  the tenant to one document of the file at most: of several with the
+  same type, title and submission time a document takes the one created
+  at its own `created_at` (an imported request keeps it), else the
+  oldest when it was submitted or carries no `created_at`, and a draft
+  whose creation time is not here is created. The tests are paired the
+  same way (`Importer.match_tests/2`): by exported id, else by name and
+  creation time (`created_at` in the file, which `Exporter.export_test/2`
+  writes and a test the import creates keeps as its `inserted_at`), else
+  by name alone, the tenant's tests of one name taken oldest first in the
+  file's order. `Archive.create_archive/4` writes the tests oldest first. Under the other two modes `compare_intake/6`
   builds what the import would write (`intake_attrs/4`, the history
   entries, the revisions and the links, each resolved against the
   tenant) and compares it with the stored request: the same is
