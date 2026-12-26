@@ -28,6 +28,7 @@ defmodule Alternera.Integration.ReverseProxyWsTest do
   import Alternera.TestHelpers
 
   alias Alternera.ReverseProxyTestHelpers, as: RP
+  alias Alternera.Testing.TestMatcher
   alias Alternera.TrafficRepo
 
   @ws_guid "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -532,6 +533,8 @@ defmodule Alternera.Integration.ReverseProxyWsTest do
     end
 
     defp assert_handshake_stored_redacted(ctx, sock, target, host, extra) do
+      spy = create_handshake_spy(ctx.tenant)
+
       :ok =
         :gen_tcp.send(
           sock,
@@ -574,7 +577,58 @@ defmodule Alternera.Integration.ReverseProxyWsTest do
                    "SELECT query_params FROM websocket_sessions WHERE tenant_id = $1",
                    tenant_id
                  )
+
+        # A spy that matched the handshake keeps a record of its own.
+        assert [["success", snapshot, results]] =
+                 ws_query(
+                   "SELECT execution_result, request_snapshot, assertion_results " <>
+                     "FROM test_executions WHERE test_id = $1",
+                   [Ecto.UUID.dump!(spy.id)]
+                 )
+
+        assert snapshot["query_string"] == "token=#{redacted}&room=1"
+        refute inspect([snapshot, results], limit: :infinity) =~ "-secret"
       end)
+    end
+
+    defp create_handshake_spy(tenant) do
+      spy =
+        Alternera.Testing.Test
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant.id,
+          name: "spy on the handshake",
+          type: :spy,
+          enabled: true,
+          priority: 100,
+          status_code: 200,
+          conditions: %{
+            "1" => %{
+              "type" => "path",
+              "pattern" => "/ws/redacted",
+              "operator" => "equals",
+              "enabled" => true
+            }
+          },
+          assertions: %{
+            "combinator" => "and",
+            "groups" => [],
+            "assertions" => [
+              %{
+                "id" => "token",
+                "type" => "request_query",
+                "param_name" => "token",
+                "operator" => "equals",
+                "value" => "query-secret"
+              }
+            ]
+          }
+        })
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      :ok = TestMatcher.invalidate_test_list_cache(tenant.id)
+      :ok = TestMatcher.invalidate_host_no_match_cache(tenant.id)
+      on_exit(fn -> TestMatcher.invalidate_for_tenant(tenant.id) end)
+      spy
     end
   end
 

@@ -869,12 +869,20 @@ text or binary, has the tenant's body patterns applied to the part of it
 that is kept: of a message longer than that, a match the cut splits is
 not redacted.
 
+A matched test's [execution](tests.md) is redacted by the same lists: the
+query and body it keeps of the request, and the values its conditions and
+assertions compared. Whether an assertion passed is decided on the real
+values and does not change. An assertion on a body that holds a redacted
+value says only that it passed or failed, with the body as redacted.
+
 A pipeline's [Configuration step](pipelines.md#the-configuration-plugin)
 can add header names, query parameters and body patterns (for the
 request or the response body) for the exchanges it matches, even while
 the tenant's redaction is off, and can turn recording off for them
 (**Record exchange**). For a WebSocket, its lists apply to the
 handshake; the messages after it follow the tenant's patterns alone.
+They apply to the execution of a spy, but not to that of a mock, which
+follows the tenant's lists alone.
 
 A secret a pipeline step sends (`{{secret.NAME}}`, see
 [pipelines](pipelines.md#tenant-variables-and-secrets)) is recorded as

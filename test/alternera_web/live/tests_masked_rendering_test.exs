@@ -117,7 +117,7 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
     render(view)
   end
 
-  defp failed_execution(ctx) do
+  defp failed_execution(ctx, observed \\ @observed_value) do
     TestExecution
     |> Ash.Changeset.for_create(
       :create,
@@ -128,12 +128,12 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
         execution_result: :failure,
         match_type: :conditions,
         failure_reason:
-          "Header '#{@header}' has value '#{@observed_value}' but expected '#{@expected_value}'",
+          "Header '#{@header}' has value '#{observed}' but expected '#{@expected_value}'",
         request_snapshot: %{
           "method" => "GET",
           "host" => "masked.example.test",
           "path" => "/pay?token=tok-SEKRIT-param",
-          "headers" => %{@header => @observed_value, "accept" => "application/json"},
+          "headers" => %{@header => observed, "accept" => "application/json"},
           "body_preview" => @body
         },
         response_snapshot: %{
@@ -151,9 +151,9 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
               "operator" => "equals",
               "passed" => false,
               "expected" => @expected_value,
-              "actual" => @observed_value,
+              "actual" => observed,
               "reason" =>
-                "Header '#{@header}' has value '#{@observed_value}' " <>
+                "Header '#{@header}' has value '#{observed}' " <>
                   "but expected '#{@expected_value}'"
             }
           ]
@@ -283,6 +283,65 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
 
       assert html =~ @observed_value
       assert html =~ @expected_value
+    end
+
+    test "do not accept a value redacted before it was stored", ctx do
+      execution = failed_execution(ctx, "[REDACTED]")
+
+      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.admin), "/tests?tests_tab=executions")
+
+      assert expand_row(view, execution.id) =~ "Assertion Results"
+      refute has_element?(view, ~s(button[phx-click="update_assertion"]))
+
+      # A page rendered before the button was hidden can still send the event.
+      view
+      |> with_target("[data-phx-component]:has(#test-executions-table)")
+      |> render_click("update_assertion", %{
+        "assertion-id" => @assertion_id,
+        "execution-id" => execution.id,
+        "actual" => "posted-value"
+      })
+
+      assert_push_event(view, "notification", %{
+        type: "error",
+        message:
+          "The observed value was redacted before it was stored. Edit the assertion by hand."
+      })
+
+      [assertion] = get_in(stored(ctx.spy, ctx.tenant).assertions, ["request", "assertions"])
+      assert assertion["value"] == @expected_value
+    end
+
+    # Both sides are masked for a developer, so nothing differs on the page and
+    # only the record tells that the value was redacted.
+    test "say in the executions tab that the compared values were redacted", ctx do
+      execution = failed_execution(ctx, "[REDACTED]")
+
+      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.editor), "/tests?tests_tab=executions")
+
+      html = expand_row(view, execution.id)
+
+      assert html =~ "The compared values were redacted before they were stored."
+      refute html =~ "Content is identical"
+      refute has_element?(view, ~s(button[phx-click="enable_normalize_json"]))
+      refute has_element?(view, ~s(button[phx-click="update_assertion"]))
+    end
+
+    test "say in the execution modal that the compared values were redacted", ctx do
+      execution = failed_execution(ctx, "[REDACTED]")
+
+      {:ok, view, _html} =
+        live(
+          log_in_user(ctx.conn, ctx.editor),
+          "/tests?tests_view=table&execution_id=#{execution.id}"
+        )
+
+      html = render(view)
+
+      assert html =~ "The compared values were redacted before they were stored."
+      refute html =~ "Content is identical"
+      refute has_element?(view, ~s(button[phx-click="enable_normalize_json"]))
+      refute has_element?(view, ~s(button[phx-click="update_assertion"]))
     end
   end
 

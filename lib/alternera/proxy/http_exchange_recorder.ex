@@ -590,7 +590,8 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
       exchange_id,
       tenant_id,
       headers,
-      Map.get(result, :trace_id)
+      Map.get(result, :trace_id),
+      Map.get(result, :redaction)
     )
   end
 
@@ -801,7 +802,8 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
         exchange.id,
         tenant_id,
         prepared_request[:headers] || %{},
-        prepared_request[:trace_id]
+        prepared_request[:trace_id],
+        prepared_request[:redaction]
       )
     end
 
@@ -847,10 +849,11 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
       if spy_test_info = prepared_request[:spy_test_info] do
         test_result = %{
           test_executed: true,
-          spy_test_info: spy_test_info,
+          spy_test_info: redact_spy_test_info(spy_test_info, prepared_request),
           headers: prepared_request[:headers] || %{},
           # For the test execution's log lines (`with_exchange_log_metadata/3`).
-          trace_id: prepared_request[:trace_id]
+          trace_id: prepared_request[:trace_id],
+          redaction: :applied
         }
 
         Keyword.put(opts, :test_result, test_result)
@@ -885,6 +888,20 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
       end
 
     opts
+  end
+
+  # A spy's execution is written in the buffer's process after the flush,
+  # which must not run body patterns: what it stores is redacted here, by the
+  # exchange's scope.
+  defp redact_spy_test_info(spy_test_info, prepared_request) do
+    spy_test_info
+    |> Map.merge(%{
+      tenant_id: prepared_request[:tenant_id],
+      execution_type: :spy,
+      redaction: prepared_request[:redaction]
+    })
+    |> TestHook.redact_execution()
+    |> Map.drop([:tenant_id, :execution_type, :redaction])
   end
 
   defp build_exchange_for_broadcast(exchange, attrs) do
@@ -2069,18 +2086,31 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
          exchange_id,
          tenant_id,
          headers,
-         trace_id
+         trace_id,
+         redaction
        ) do
     # This can run in the ExchangeBuffer process (via
     # create_test_execution_from_result/1, after the bulk insert), not just the
     # per-exchange recording Task — scope+restore so exch_id doesn't leak into
     # the buffer's subsequent unrelated log lines.
     with_exchange_log_metadata(exchange_id, trace_id, fn ->
-      do_create_test_execution_for_assertion(spy_test_info, exchange_id, tenant_id, headers)
+      do_create_test_execution_for_assertion(
+        spy_test_info,
+        exchange_id,
+        tenant_id,
+        headers,
+        redaction
+      )
     end)
   end
 
-  defp do_create_test_execution_for_assertion(spy_test_info, exchange_id, tenant_id, headers) do
+  defp do_create_test_execution_for_assertion(
+         spy_test_info,
+         exchange_id,
+         tenant_id,
+         headers,
+         redaction
+       ) do
     # Only create if we have assertion results (evaluation was done)
     has_results = Map.has_key?(spy_test_info, :assertion_status)
     test_id = spy_test_info[:test_id]
@@ -2101,7 +2131,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
         nil
 
       true ->
-        execution_data = %{
+        execution_attrs = %{
           tenant_id: tenant_id,
           test_id: test_id,
           http_exchange_id: exchange_id,
@@ -2118,8 +2148,14 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
           matching_duration_us: spy_test_info[:matching_duration_us] || 0,
           execution_duration_us: spy_test_info[:evaluation_duration] || 0,
           request_snapshot: spy_test_info[:request_snapshot],
-          response_snapshot: spy_test_info[:response_snapshot] || %{}
+          response_snapshot: spy_test_info[:response_snapshot] || %{},
+          # The exchange's scope, so the execution loses what its row lost,
+          # or `:applied` from the buffer (`redact_spy_test_info/2`).
+          redaction: redaction
         }
+
+        # Once, for the row and the broadcast.
+        execution_data = TestHook.redact_execution(execution_attrs)
 
         # Reached from ExchangeBuffer's flush loop as well as from the async
         # recording task: `create_test_execution_from_result/1` runs in that

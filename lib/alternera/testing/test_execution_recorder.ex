@@ -6,12 +6,22 @@ defmodule Alternera.Testing.TestExecutionRecorder do
   write operations in the hot path. Inserts go through
   `Alternera.Proxy.RecordingRetry` so a transient database failure retries
   instead of dropping the execution.
+
+  Every row and every live broadcast is redacted here, whichever path
+  assembled it: for a request that carries credentials
+  (`ExecutionRedaction`), and by the redaction of the exchange it belongs to
+  (`ExecutionScopeRedaction`). `:redaction` in the attributes is that
+  exchange's `Alternera.DataRedactor.Scope`; without one the tenant's own
+  lists apply. It is not stored. `redact/1` does this once ahead of time, for
+  a caller that builds both or hands the execution to a buffer process.
   """
 
   require Logger
 
+  alias Alternera.DataRedactor
   alias Alternera.Proxy.RecordingRetry
   alias Alternera.Testing.ExecutionRedaction
+  alias Alternera.Testing.ExecutionScopeRedaction
 
   @doc """
   Creates a test execution record using direct database insert.
@@ -94,7 +104,8 @@ defmodule Alternera.Testing.TestExecutionRecorder do
     now = DateTime.utc_now()
 
     attrs
-    |> ExecutionRedaction.execution()
+    |> redact()
+    |> Map.delete(:redaction)
     |> Map.put(:id, record_id)
     |> Map.put(:inserted_at, now)
     |> Map.put_new(:matched_conditions, %{})
@@ -114,15 +125,31 @@ defmodule Alternera.Testing.TestExecutionRecorder do
     |> Map.put_new(:environment_id, nil)
   end
 
-  # Convert attrs map to a database-ready record for the bulk insert.
-  #
-  # Every row of `test_executions` is built here — `create/2` and, through
-  # `build_db_record/1`, `TestExecutionBuffer` — so this is where an
-  # execution for a request that carries credentials loses the values it
-  # compared, whichever path assembled it.
-  defp attrs_to_db_record(attrs, record_id, now) do
+  @doc """
+  `attrs` redacted as they are stored, marked so that it is done once: the
+  body patterns run over whole bodies, and an execution is built twice, as a
+  row and as a broadcast.
+  """
+  @spec redact(map()) :: map()
+  def redact(%{redaction: :applied} = attrs), do: attrs
+
+  def redact(attrs) do
+    scope = DataRedactor.scope(Map.get(attrs, :redaction) || Map.get(attrs, :tenant_id))
+
     attrs
     |> ExecutionRedaction.execution()
+    |> ExecutionScopeRedaction.execution(scope)
+    |> Map.put(:redaction, :applied)
+  end
+
+  # Convert attrs map to a database-ready record for the bulk insert.
+  #
+  # Every row of `test_executions` the proxy writes is built here:
+  # `create/2` and, through `build_db_record/1`, `TestExecutionBuffer`.
+  defp attrs_to_db_record(attrs, record_id, now) do
+    attrs
+    |> redact()
+    |> Map.delete(:redaction)
     |> Map.put(:id, dump_uuid(record_id))
     |> Map.put(:inserted_at, now)
     |> Map.update(:tenant_id, nil, &dump_uuid/1)

@@ -860,8 +860,9 @@ steps add (`redact_headers`, `redact_query_params`,
 `redact_request_body`, `redact_response_body`), which apply either way.
 The tenant's body patterns cover both sides; a step's apply to its side
 only. The scope travels on the prepared request (`redaction`) to the
-recorder, `RewrittenBodies.store/5` and the execution records
-(`Pipelines.Engine.build_execution_records/4`), so every copy of the
+recorder, `RewrittenBodies.store/5`, the execution records
+(`Pipelines.Engine.build_execution_records/4`) and a matched spy's test
+execution (`Testing.ExecutionScopeRedaction`), so every copy of the
 exchange is redacted alike. Every `DataRedactor` entry point takes a
 scope or a tenant id, which stands for the tenant-only scope; the
 callers outside the exchange recording (the WebSocket recorder, the

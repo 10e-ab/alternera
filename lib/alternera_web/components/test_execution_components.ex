@@ -25,6 +25,9 @@ defmodule AlterneraWeb.Components.TestExecutionComponents do
 
   import AlterneraWeb.AlterneraCoreComponents, only: [alternera_detail_list: 1]
 
+  alias Alternera.Testing.Review.Assertions, as: ReviewAssertions
+  alias Alternera.Testing.TestDisplayMasking
+
   @doc """
   Total cost of an execution: matching + execution.
 
@@ -157,6 +160,26 @@ defmodule AlterneraWeb.Components.TestExecutionComponents do
         nil
     end
   end
+
+  @doc """
+  Whether the expected and the actual value of assertion result `item` were
+  redacted before they were stored. `item` may be masked for display, which
+  hides the redaction marker, so the values are read from `execution`.
+  """
+  @spec redacted_values(map(), map()) :: %{expected: boolean(), actual: boolean()}
+  def redacted_values(execution, item) do
+    id = result_id(item)
+
+    stored =
+      (id && Enum.find(ReviewAssertions.result_list(execution), &(result_id(&1) == id))) || item
+
+    %{
+      expected: TestDisplayMasking.redacted_actual?(stored["expected"] || stored[:expected]),
+      actual: TestDisplayMasking.redacted_actual?(stored["actual"] || stored[:actual])
+    }
+  end
+
+  defp result_id(item), do: item["assertion_id"] || item[:assertion_id]
 
   @doc """
   The timing breakdown as a labelled list, for a detail panel or modal.

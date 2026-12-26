@@ -21,9 +21,11 @@ defmodule Alternera.Testing.TestDisplayMasking do
   require Logger
 
   alias Alternera.DataMasker
+  alias Alternera.DataRedactor
   alias Alternera.MaskingAccess
   alias Alternera.Settings.Defaults
   alias Alternera.Testing.AssertionHelpers
+  alias Alternera.Testing.ExecutionRedaction
   alias Alternera.Testing.Test
   alias Alternera.Testing.TestMasking
 
@@ -308,6 +310,22 @@ defmodule Alternera.Testing.TestDisplayMasking do
         posted
     end
   end
+
+  @doc """
+  Whether an observed value (`observed_actual/3`) was redacted before it was
+  stored, whole or in part. Such a value must not be accepted into a test: the
+  redaction marker would become its expected value.
+  """
+  @spec redacted_actual?(term()) :: boolean()
+  def redacted_actual?(actual) when is_binary(actual),
+    do: String.contains?(actual, [DataRedactor.redacted_value(), ExecutionRedaction.marker()])
+
+  # A JSONPath assertion observes a decoded value.
+  def redacted_actual?(%{} = actual) when not is_struct(actual),
+    do: actual |> Map.values() |> Enum.any?(&redacted_actual?/1)
+
+  def redacted_actual?(actual) when is_list(actual), do: Enum.any?(actual, &redacted_actual?/1)
+  def redacted_actual?(_actual), do: false
 
   @doc """
   An execution's failure reason masked for display: the body patterns, and

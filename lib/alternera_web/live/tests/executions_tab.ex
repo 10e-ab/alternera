@@ -708,29 +708,43 @@ defmodule AlterneraWeb.Tests.ExecutionsTab do
       {:ok, %{test: test} = execution} ->
         # The observed value is read from the execution, not from the page:
         # the page is sent it masked, and what is accepted is what was seen.
-        parsed_actual =
+        observed =
           execution
           |> enrich_assertion_results()
           |> TestDisplayMasking.observed_actual(assertion_id, actual)
-          |> parse_actual_value()
 
         # Update the assertion's value in the test's assertions structure
-        updated_assertions = update_assertion_value(test.assertions, assertion_id, parsed_actual)
+        updated_assertions =
+          update_assertion_value(test.assertions, assertion_id, parse_actual_value(observed))
 
-        if updated_assertions == test.assertions do
-          {:noreply, notify_error(socket, "Assertion not found in test")}
-        else
-          case Test.update(test, %{assertions: updated_assertions},
-                 tenant: tenant_id,
-                 actor: current_user
-               ) do
-            {:ok, _updated_test} ->
-              {:noreply, notify_success(socket, "Assertion updated to match actual value")}
+        cond do
+          TestDisplayMasking.redacted_actual?(observed) ->
+            Logger.warning(
+              "[ExecutionsTab] Cannot update assertion #{inspect(assertion_id)}: " <>
+                "the observed value was redacted"
+            )
 
-            {:error, error} ->
-              Logger.error("[ExecutionsTab] Failed to update assertion: #{inspect(error)}")
-              {:noreply, notify_error(socket, "Failed to update assertion")}
-          end
+            {:noreply,
+             notify_error(
+               socket,
+               "The observed value was redacted before it was stored. Edit the assertion by hand."
+             )}
+
+          updated_assertions == test.assertions ->
+            {:noreply, notify_error(socket, "Assertion not found in test")}
+
+          true ->
+            case Test.update(test, %{assertions: updated_assertions},
+                   tenant: tenant_id,
+                   actor: current_user
+                 ) do
+              {:ok, _updated_test} ->
+                {:noreply, notify_success(socket, "Assertion updated to match actual value")}
+
+              {:error, error} ->
+                Logger.error("[ExecutionsTab] Failed to update assertion: #{inspect(error)}")
+                {:noreply, notify_error(socket, "Failed to update assertion")}
+            end
         end
 
       {:error, _reason} ->

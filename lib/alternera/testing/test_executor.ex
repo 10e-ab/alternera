@@ -1405,6 +1405,9 @@ defmodule Alternera.Testing.TestExecutor do
         response_snapshot: response_snapshot
       }
 
+      # Once, for the row and the broadcast.
+      execution_data = TestExecutionRecorder.redact(execution_data)
+
       case TestExecutionRecorder.create(execution_data) do
         {:ok, execution_id} ->
           execution_map = TestExecutionRecorder.build_execution_map(execution_data, execution_id)
@@ -1777,6 +1780,9 @@ defmodule Alternera.Testing.TestExecutor do
           execution_data
       end
 
+    # Once, for the row and the broadcast, and not in the buffer's process.
+    execution_data = TestExecutionRecorder.redact(execution_data)
+
     # Broadcast callback invoked after bulk insert completes
     broadcast_fn = fn record_id, exec_data ->
       execution_map = TestExecutionRecorder.build_execution_map(exec_data, record_id)
@@ -1855,6 +1861,9 @@ defmodule Alternera.Testing.TestExecutor do
       # which never reaches this function, never pays for it.
       response_snapshot: build_response_snapshot(test, tenant_id)
     }
+
+    # Once, for the row and the broadcast.
+    execution_data = TestExecutionRecorder.redact(execution_data)
 
     # Runs inline on the connection process, and this execution_id is folded
     # into the mock response the client is waiting for. Same rule as

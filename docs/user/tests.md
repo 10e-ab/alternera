@@ -1000,7 +1000,9 @@ snapshots with headers and a body preview, and **Assertion Results**
 with expected and actual values and a diff. A failure whose two sides
 are identical apart from whitespace says so and offers **Enable JSON
 normalization**; a real difference offers **Update assertion to match
-actual**. **View Exchange** opens the exchange in [Search](app:/search)
+actual**, except when the actual value was
+[redacted](recording.md#redaction) before it was stored. Values that
+look the same because they were redacted say so instead. **View Exchange** opens the exchange in [Search](app:/search)
 and **Show in Test** opens that run in the editor; closing it comes back
 to this tab with its filters and expanded rows.
 

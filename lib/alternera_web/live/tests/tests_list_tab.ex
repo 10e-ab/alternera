@@ -7072,13 +7072,17 @@ defmodule AlterneraWeb.Tests.TestsListTab do
   defdelegate flip_presence(operator), to: ReviewAssertions
 
   @doc false
+  # A failure whose observed value was redacted cannot be accepted, but it is
+  # still open: it keeps the review unresolved.
   def failure_review_resolved?(execution, resolved_assertions, assertion_states \\ %{}) do
-    case acceptable_assertions(execution) do
+    acceptable = Enum.map(acceptable_assertions(execution), fn {id, _edit} -> id end)
+
+    case acceptable ++ ReviewAssertions.redacted_failures(execution) do
       [] ->
         false
 
-      pairs ->
-        Enum.all?(pairs, fn {id, _} ->
+      ids ->
+        Enum.all?(ids, fn id ->
           Map.get(assertion_states, id) == :passing or MapSet.member?(resolved_assertions, id)
         end)
     end
