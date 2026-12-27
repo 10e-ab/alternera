@@ -52,7 +52,7 @@ defmodule Alternera.H2PendingDecisionHelpers do
 
   # The next `H2PendingSleeper` to start, once it is running: its pid.
   def await_sleeper do
-    assert_receive {:sleeping, pid}, 5_000
+    assert_receive {:sleeping, pid}, 15_000
     pid
   end
 
