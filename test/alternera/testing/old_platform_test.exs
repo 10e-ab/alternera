@@ -15,11 +15,11 @@ defmodule Alternera.Testing.OldPlatformTest do
 
   alias Alternera.H2TestClient
   alias Alternera.MaskingFixtures
-  alias Alternera.Partition.UUIDv7
   alias Alternera.Pipelines.MigrationUnit
   alias Alternera.Proxy.HttpExchange
   alias Alternera.Testing.MigrationComparison
   alias Alternera.TrafficRepo
+  alias Alternera.UUIDv7TestHelper
   alias Ecto.Adapters.SQL.Sandbox
 
   defmodule Platform do
@@ -129,7 +129,7 @@ defmodule Alternera.Testing.OldPlatformTest do
 
     HttpExchange
     |> Ash.Changeset.for_create(:create, Map.merge(base, attrs))
-    |> Ash.Changeset.force_change_attribute(:id, UUIDv7.from_datetime(at))
+    |> Ash.Changeset.force_change_attribute(:id, UUIDv7TestHelper.uuid7_from_datetime(at))
     |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
   end
 
@@ -165,6 +165,14 @@ defmodule Alternera.Testing.OldPlatformTest do
 
     assert {%{compared_ids: [^copy_id]}, _findings, _counts} = run!(ctx)
     refute_received {:asked, _method, _path, _headers}
+  end
+
+  test "a host that the client wrote in capitals is still the site's", ctx do
+    host = String.upcase(ctx.host)
+    request(ctx, 100, %{url: "http://#{host}/orders/1", request_headers: %{"host" => host}})
+
+    assert {_site, _findings, %{different: 1, not_compared: 0}} = run!(ctx)
+    assert_received {:asked, "GET", "/orders/1", _headers}
   end
 
   test "a read from before the switch is compared as it is", ctx do

@@ -642,11 +642,15 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
   # A request the app itself sends to a site (`Proxy.ForwardCall`'s `:door`),
   # which need not be served to clients: the one host it was sent to.
-  defp reverse_site_relation(%{forward_call: %{site_host: host}}, host, _pinned_site_id)
-       when is_binary(host),
-       do: :pinned
+  defp reverse_site_relation(%{forward_call: %{site_host: site_host}}, host, pinned_site_id)
+       when is_binary(site_host) do
+    if HeaderUtils.lower?(host, site_host), do: :pinned, else: site_relation(host, pinned_site_id)
+  end
 
-  defp reverse_site_relation(_state, host, pinned_site_id) do
+  defp reverse_site_relation(_state, host, pinned_site_id),
+    do: site_relation(host, pinned_site_id)
+
+  defp site_relation(host, pinned_site_id) do
     case SiteCache.match(host) do
       {:ok, %{site_id: ^pinned_site_id}} -> :pinned
       {:ok, _other_site} -> :other_site
