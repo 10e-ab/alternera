@@ -80,6 +80,7 @@ defmodule Alternera.Assistant.Turn.ToolProfile do
       list_pipeline_executions list_pipeline_releases
       lint_pipelines rename_in_pipelines check_pipeline_changes save_pipeline_changes
       explain_exchange_performance get_pipeline_performance find_costly_exchanges
+      compare_traffic_with_pipeline
     ),
     # A spec's page and the list of them: reading, drafting, asking,
     # linking the tests that prove a scenario.

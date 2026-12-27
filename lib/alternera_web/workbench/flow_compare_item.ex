@@ -16,7 +16,7 @@ defmodule AlterneraWeb.Workbench.FlowCompareItem do
 
   The run is a task of the component (`start_async/3`), which a tab that is
   not drawn does not have: the state says `:running`, and drawing the tab
-  again starts it. The state keeps the rows (`Workbench.FlowComparison`,
+  again starts it. The state keeps the rows (`Testing.FlowComparison`,
   masked for the viewer), not the exchanges.
 
   For those who may write pipelines.
@@ -35,16 +35,14 @@ defmodule AlterneraWeb.Workbench.FlowCompareItem do
   alias Alternera.Pipelines.Preview
   alias Alternera.Pipelines.Private
   alias Alternera.Proxy.CorrelationHeader
-  alias Alternera.Proxy.RecordedBody
+  alias Alternera.Testing.FlowComparison
   alias Alternera.Testing.FlowRun
-  alias Alternera.Testing.PipelineTests
   alias AlterneraWeb.ObservatoryLive.StatusColours
   alias AlterneraWeb.PipelinesLive.FlowComponents
   alias AlterneraWeb.PipelineWriteAccess
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.FlowBatchItem
-  alias AlterneraWeb.Workbench.FlowComparison
 
   @log "Workbench.FlowCompareItem"
 
@@ -268,11 +266,7 @@ defmodule AlterneraWeb.Workbench.FlowCompareItem do
   defp compare(exchange, pipelines, pipeline_id, user, tenant_id) do
     with {:ok, pipeline} <- pick(pipelines, pipeline_id),
          {:ok, tenant} <- Ash.get(Tenant, tenant_id, actor: user),
-         stored = Enum.map(pipelines, &PipelineTests.stored_form/1),
-         {:ok, run} <-
-           FlowRun.run(exchange, PipelineTests.stored_form(pipeline), stored, tenant: tenant) do
-      {:ok, FlowComparison.view(run, stored, tenant_id, MaskingAccess.scope(user, tenant_id))}
-    end
+         do: FlowComparison.one(exchange, pipeline, pipelines, actor: user, tenant: tenant)
   end
 
   defp pick(pipelines, id) do
@@ -447,38 +441,13 @@ defmodule AlterneraWeb.Workbench.FlowCompareItem do
     """
   end
 
-  @doc "Why a request was not compared, in words (`FlowRun.run/4`'s reasons and this item's own)."
+  @doc "Why a request was not compared, in words (`FlowComparison.refusal/1`'s and this item's own)."
   @spec refusal(term()) :: String.t()
-  def refusal(:ambiguous),
-    do:
-      "More than one recorded request has this correlation id, so the backend calls cannot be " <>
-        "told apart."
-
-  def refusal(:incomplete),
-    do: "Backend calls may still arrive for this request. Run again in half a minute."
-
-  def refusal({:request_body, reason}),
-    do: "The request body #{RecordedBody.describe(reason)}, so the request cannot be run again."
-
-  def refusal({:not_matched, detail}),
-    do: "The pipeline's conditions do not match this request: #{condition(detail[:condition])}."
-
-  def refusal({:failed, %{reason: :timeout}}), do: "The run took too long and was stopped."
-  def refusal({:failed, %{message: message}}), do: "The run stopped: #{message}"
-
   def refusal({:access, access}),
     do: PipelineWriteAccess.refusal_message(access, "run a request through a pipeline")
 
   def refusal(:no_pipeline), do: "The pipeline no longer exists."
-  def refusal(:not_read), do: "The request is no longer stored."
-  def refusal(_logged), do: "Something went wrong while running it. The log says what."
-
-  defp condition(%{"type" => type} = condition) do
-    value = condition["pattern"] || condition["value"]
-    if is_binary(value), do: "#{type} #{value}", else: type
-  end
-
-  defp condition(_unnamed), do: "none of them names why"
+  def refusal(reason), do: FlowComparison.refusal(reason)
 
   attr :id, :string, required: true
   attr :view, :map, required: true

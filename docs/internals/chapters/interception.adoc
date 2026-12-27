@@ -13490,7 +13490,8 @@ difference that many requests share is one finding with a count. A request whose
 pipeline has a step no recording can answer is never counted as the same.
 Nothing is stored.
 
-`Workbench.FlowComparison` turns the result into rows. A difference in a
+`Testing.FlowComparison` runs either for the Workbench's tabs and the
+`compare_traffic_with_pipeline` tool, and turns the result into rows. A difference in a
 body is masked by what masking does to the whole body: its value is shown
 only when the body comes through unchanged, or when the value is still in it
 and its own field, in the objects and arrays around it, is not masked.

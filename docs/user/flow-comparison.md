@@ -138,3 +138,11 @@ requests again.
 - **The request body was not kept whole.** A body that was cut when it was
   recorded cannot be sent through the pipeline
   ([recording](recording.md)).
+
+## Asking the assistant
+
+The assistant can run the same comparison. On a recorded request, ask for
+example "Is Create order (new) ready to take over these requests?". It takes
+up to 100 requests at a time, and needs to be allowed to read recorded
+traffic. Agents and scripts reach it as the
+`compare_traffic_with_pipeline` tool ([MCP](mcp.md)).

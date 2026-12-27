@@ -2811,7 +2811,7 @@ may write pipelines, which a run asks again. The run is a `start_async` of
 the component, which a tab that is not drawn does not have: the state says
 `:running` and drawing the tab starts it, and a run that ends after another
 pipeline was picked is thrown away and followed by one of that pipeline. The
-state keeps rows (`Workbench.FlowComparison`), masked for the viewer, not
+state keeps rows (`Testing.FlowComparison`), masked for the viewer, not
 the exchanges. The panel takes the height it may (`data-flow-compare-fill`
 in `app.css`), as Replay's does.
 

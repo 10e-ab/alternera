@@ -28,17 +28,14 @@ defmodule AlterneraWeb.Workbench.FlowBatchItem do
   require Logger
 
   alias Alternera.Accounts.Tenant
-  alias Alternera.DataMasker
-  alias Alternera.MaskingAccess
   alias Alternera.Pipelines.Private
   alias Alternera.Testing.FlowBatch
-  alias Alternera.Testing.PipelineTests
+  alias Alternera.Testing.FlowComparison
   alias AlterneraWeb.PipelinesLive.FlowComponents
   alias AlterneraWeb.PipelineWriteAccess
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.FlowCompareItem
-  alias AlterneraWeb.Workbench.FlowComparison
 
   @log "Workbench.FlowBatchItem"
 
@@ -220,40 +217,17 @@ defmodule AlterneraWeb.Workbench.FlowBatchItem do
          {:ok, exchange} <- FlowCompareItem.load_exchange(state.exchange_id, user, tenant_id),
          {:ok, pipelines} <- FlowCompareItem.read_pipelines(user, tenant_id),
          {:ok, pipeline} <- pick(pipelines, state.pipeline_id),
-         {:ok, tenant} <- Ash.get(Tenant, tenant_id, actor: user),
-         {:ok, picked} <- FlowBatch.requests(exchange, pipeline, actor: user, limit: state.limit) do
-      stored = Enum.map(pipelines, &PipelineTests.stored_form/1)
-      scope = MaskingAccess.scope(user, tenant_id)
-      total = length(picked.ids)
-      tell.(0, total)
-
-      summary =
-        picked.ids
-        |> FlowBatch.run(PipelineTests.stored_form(pipeline), stored,
-          actor: user,
-          tenant: tenant_id,
-          describe: &request(&1, tenant_id, scope),
-          summarise: &FlowComparison.findings(&1, stored, tenant_id, scope),
-          progress: &tell.(&1, total),
-          run: [tenant: tenant]
-        )
-        |> FlowBatch.add_up()
-
-      {:ok, Map.merge(summary, Map.take(picked, [:scanned, :more?]))}
+         {:ok, tenant} <- Ash.get(Tenant, tenant_id, actor: user) do
+      FlowComparison.many(exchange, pipeline, pipelines,
+        actor: user,
+        tenant: tenant,
+        limit: state.limit,
+        progress: tell
+      )
     else
       {:error, reason} -> {:error, reason}
       access -> {:error, {:access, access}}
     end
-  end
-
-  defp request(exchange, tenant_id, scope) do
-    url = DataMasker.shown_url(exchange.url, tenant_id, scope)
-
-    %{
-      method: exchange.method |> to_string() |> String.upcase(),
-      path: String.replace_prefix(url, FlowBatch.origin(url) || "", ""),
-      requested_at: exchange.requested_at
-    }
   end
 
   defp put_state(socket, state) do
@@ -516,7 +490,7 @@ defmodule AlterneraWeb.Workbench.FlowBatchItem do
         )
       }
       class="text-blue-600 hover:underline dark:text-blue-300"
-    >{@finding.step.name}</a> failed
+    >{@finding.step.name}</a> {if(@finding.outcome == :failed, do: "failed", else: "was not run")}
     """
   end
 
