@@ -82,14 +82,14 @@ defmodule Alternera.Proxy.Streaming.WebSocketTelemetryTest do
       # ── message: one per completed message, per direction ───────────
       # The relay sends a frame on before it feeds the recorder that emits
       # this, so the event can trail the bytes the test just read; a loaded
-      # CI runner took longer than the default 1 s.
+      # CI runner took longer than the default 1 s. The directions are two
+      # processes, so either event may come first: both are taken as they come,
+      # since a wait for one direction would throw the other's event away.
       messages =
-        for direction <- [:c2u, :u2c] do
-          assert_event(ctx.ref, @message,
-            timeout: 5_000,
-            only: Map.put(ctx.only, :direction, direction)
-          )
-        end
+        for _ <- 1..2, do: assert_event(ctx.ref, @message, timeout: 5_000, only: ctx.only)
+
+      assert messages |> Enum.map(fn {_, meta} -> meta.direction end) |> Enum.sort() ==
+               [:c2u, :u2c]
 
       Enum.each(messages, fn {measurements, meta} ->
         assert measurements.count == 1
