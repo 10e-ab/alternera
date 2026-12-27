@@ -13752,3 +13752,6 @@ wrote it into the spec.
 body is masked by what masking does to the whole body: its value is shown
 only when the body comes through unchanged, or when the value is still in it
 and its own field, in the objects and arrays around it, is not masked.
+The tabs and a migration's examples are masked for every viewer, one
+`MaskingAccess` lets see unmasked values too: they have no eye that reveals one
+value. The tool answers one actor and passes that actor's scope.

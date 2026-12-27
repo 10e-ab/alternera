@@ -3,15 +3,18 @@ defmodule Alternera.Testing.FlowComparison do
   What the comparison of recorded flows with a pipeline shows, as plain rows
   for the Workbench's tabs and the `compare_traffic_with_pipeline` tool: words
   for each difference, the step that made each call, and every recorded value
-  masked as the viewer sees recorded traffic. Only the rows are kept, not the
-  exchanges.
+  masked by the tenant's lists. Only the rows are kept, not the exchanges.
+
+  The rows are masked for every viewer, as `ExchangeChanges`' are: a screen
+  keeps them and has no eye to reveal one value with, which the exchange itself
+  has. A caller that answers one actor, as the tool does, passes that actor's
+  scope (`:scope`).
 
   `one/4` runs one request (`FlowRun`), `many/4` the newest at a host
   (`FlowBatch`).
   """
 
   alias Alternera.DataMasker
-  alias Alternera.MaskingAccess
   alias Alternera.Pipelines.Flow
   alias Alternera.Proxy.HttpExchange
   alias Alternera.Proxy.RecordedBody
@@ -26,15 +29,16 @@ defmodule Alternera.Testing.FlowComparison do
 
   @doc """
   Runs the flow of `exchange` through `pipeline` and answers its `view/4`.
-  `pipelines` are the tenant's. Options: `:actor`, who reads the exchanges and
-  whose masking applies, and `:tenant`, the record.
+  `pipelines` are the tenant's. Options: `:actor`, who reads the exchanges,
+  `:tenant`, the record, and `:scope`, the `t:DataMasker.scope/0` the values are
+  shown under, else the tenant's, which masks them.
   """
   @spec one(HttpExchange.t(), map(), [map()], keyword()) ::
           {:ok, map()} | {:error, FlowRun.refusal()}
   def one(exchange, pipeline, pipelines, opts) do
-    %{actor: actor, tenant: tenant} = Map.new(opts)
+    tenant = Keyword.fetch!(opts, :tenant)
     stored = Enum.map(pipelines, &PipelineTests.stored_form/1)
-    scope = MaskingAccess.scope(actor, tenant.id)
+    scope = Keyword.get(opts, :scope, tenant.id)
 
     case FlowRun.run(exchange, PipelineTests.stored_form(pipeline), stored, tenant: tenant) do
       {:ok, run} -> {:ok, view(run, stored, tenant.id, scope)}
@@ -68,7 +72,7 @@ defmodule Alternera.Testing.FlowComparison do
     %{actor: actor, tenant: tenant} = Map.new(opts)
     tell = Keyword.get(opts, :progress, fn _done, _total -> :ok end)
     stored = Enum.map(pipelines, &PipelineTests.stored_form/1)
-    scope = MaskingAccess.scope(actor, tenant.id)
+    scope = Keyword.get(opts, :scope, tenant.id)
     total = length(ids)
     tell.(0, total)
 
@@ -130,7 +134,7 @@ defmodule Alternera.Testing.FlowComparison do
 
   @doc """
   The rows of `run`. `pipelines` are the tenant's (stored form), for the
-  names of the steps, and `scope` is the viewer's masking scope.
+  names of the steps, and `scope` is the masking scope.
   """
   @spec view(FlowRun.t(), [map()], String.t(), DataMasker.scope()) :: map()
   def view(run, pipelines, tenant_id, scope) do

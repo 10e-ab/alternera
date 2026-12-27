@@ -46,7 +46,7 @@ defmodule AlterneraWeb.WorkbenchFlowCompareTest do
   @answer ~s({"id":5512,"state":"NEW","phone":"555-0100"})
 
   # A request that came in, and the one backend call made for it.
-  defp flow(tenant, attrs \\ %{}) do
+  defp flow(tenant, attrs \\ %{}, call_attrs \\ %{}) do
     number = System.unique_integer([:positive])
     id = "flow-#{number}"
     # An id is made of its time, so each flow has one of its own.
@@ -61,11 +61,13 @@ defmodule AlterneraWeb.WorkbenchFlowCompareTest do
     record(
       tenant,
       DateTime.add(at, 1, :second),
-      Map.merge(json, %{
+      json
+      |> Map.merge(%{
         direction: :forward,
         url: "https://crm.example.com/customers/5512",
         response_text_body: ~s({"id":5512})
       })
+      |> Map.merge(call_attrs)
     )
 
     record(
@@ -289,6 +291,66 @@ defmodule AlterneraWeb.WorkbenchFlowCompareTest do
     assert has_element?(view, "#p0-flow-compare-answer tr[data-outcome=different]", "$.n")
     refute html =~ "old-1"
     refute html =~ "new-1"
+  end
+
+  # Its backend call has a key in the address and one in a header, on both sides.
+  defp keyed(ctx) do
+    tenant =
+      Ash.update!(
+        ctx.tenant,
+        %{mask_query_params: ["subscription"], mask_headers: ["x-subscription"]},
+        authorize?: false
+      )
+
+    Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    address = "https://crm.example.com/customers/5512?subscription="
+
+    exchange =
+      flow(tenant, %{url: "https://old.example.com/customers/5512?subscription=client-key"}, %{
+        url: address <> "old-key",
+        request_headers: %{"x-subscription" => "old-header-key"}
+      })
+
+    step =
+      ctx.client
+      |> request_step("customer", address <> "new-key")
+      |> put_in(["settings", "headers"], [
+        %{"name" => "x-subscription", "value" => "new-header-key"}
+      ])
+
+    {exchange, pipeline(ctx, "Customer", %{steps: [step]})}
+  end
+
+  # An administrator may see the values, one at a time and on the exchange.
+  defp as_admin(ctx),
+    do: log_in_user(build_conn(), MaskingFixtures.member(ctx.tenant, "tenant_admin"))
+
+  defp refute_keys(html) do
+    for key <- ~w(client-key old-key new-key old-header-key new-header-key),
+        do: refute(html =~ key)
+  end
+
+  test "a masked parameter and header of a call are masked for an administrator too", ctx do
+    {exchange, _pipeline} = keyed(ctx)
+
+    view = mount_workbench(as_admin(ctx))
+    html = compare(view, exchange)
+
+    assert has_element?(view, "#p0-flow-compare-call-0-details", "subscription")
+    assert has_element?(view, "#p0-flow-compare-call-0-details", "x-subscription")
+    assert has_element?(view, "#p0-flow-compare-call-0-details", "**********")
+    refute_keys(html)
+  end
+
+  test "many requests: a masked parameter is masked for an administrator too", ctx do
+    {exchange, pipeline} = keyed(ctx)
+
+    view = mount_workbench(as_admin(ctx))
+    html = compare_many(view, pipeline, exchange)
+
+    assert has_element?(view, "#p0-flow-batch-finding-0", "**********")
+    assert html =~ "subscription"
+    refute_keys(html)
   end
 
   test "an answer the client never got whole is not blamed on the pipeline", ctx do
