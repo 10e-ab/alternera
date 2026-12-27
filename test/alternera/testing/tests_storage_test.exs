@@ -142,7 +142,7 @@ defmodule Alternera.Testing.TestsStorageTest do
         [:alternera, :repo, :query],
         fn _event, _measurements, _metadata, _config ->
           if self() == test_pid or test_pid in Process.get(:"$callers", []),
-            do: Process.sleep(3_000)
+            do: Process.sleep(10_000)
         end,
         nil
       )
@@ -157,7 +157,8 @@ defmodule Alternera.Testing.TestsStorageTest do
       :telemetry.detach(handler)
 
       assert {^stale, _log} = answer
-      assert micros < 2_900_000
+      # Well short of the read's ten, with room for a busy machine.
+      assert micros < 9_000_000
 
       assert [{^tenant_id, ^stale, expiry}] =
                :ets.lookup(:test_compilation_status_cache, tenant_id)
