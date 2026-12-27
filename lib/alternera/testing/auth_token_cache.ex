@@ -71,6 +71,9 @@ defmodule Alternera.Testing.AuthTokenCache do
   `opts`: `:trace_id`, the trace a fetch this call starts is recorded in
   (`Proxy.TraceContext`): the replay's or probe's that needs the token. A
   caller that joins a fetch already in flight leaves it in the starter's.
+  `:scope`, a simulation run's id: the token is kept for that run alone, so a
+  token its mocks gave out is never used for ordinary traffic, nor the other
+  way round (`drop_scope/1`).
   """
   @spec ensure_token(String.t(), AuthProfile.t(), String.t() | nil, keyword()) ::
           {:ok, token()} | {:error, error()}
@@ -83,15 +86,16 @@ defmodule Alternera.Testing.AuthTokenCache do
   # the proxy. A failure is read here as the refresh would read it, so that
   # the wait timed below is a real fetch.
   defp timed_token(tenant_id, profile, environment_id, opts) do
-    key = key(tenant_id, profile.id, environment_id)
+    scope = Keyword.get(opts, :scope)
+    key = key(tenant_id, profile.id, environment_id, scope)
 
     with :stale <- lookup_valid(key),
          nil <- recent_failure(key) do
-      trace_id = Keyword.get(opts, :trace_id)
+      origin = %{trace_id: Keyword.get(opts, :trace_id), scope: scope}
 
       {time_us, result} =
         :timer.tc(fn ->
-          call_refresh({:refresh, tenant_id, profile, environment_id, trace_id})
+          call_refresh({:refresh, tenant_id, profile, environment_id, origin})
         end)
 
       {result, time_us}
@@ -147,7 +151,9 @@ defmodule Alternera.Testing.AuthTokenCache do
   def authorize_timed(headers, tenant_id, %AuthProfile{} = profile, environment_id, opts \\ []) do
     {rejected, opts} = Keyword.pop(opts, :renew)
 
-    case rejected && drop_rejected(key(tenant_id, profile.id, environment_id), rejected) do
+    key = key(tenant_id, profile.id, environment_id, opts[:scope])
+
+    case rejected && drop_rejected(key, rejected) do
       {:recent, first?} ->
         # Once per fetched token: a client that provokes 401s must not
         # write one line per request.
@@ -186,7 +192,7 @@ defmodule Alternera.Testing.AuthTokenCache do
   @spec fetch_now(String.t(), AuthProfile.t(), String.t() | nil) ::
           {:ok, token()} | {:error, error()}
   def fetch_now(tenant_id, %AuthProfile{} = profile, environment_id) do
-    call_refresh({:force, tenant_id, profile, environment_id, nil})
+    call_refresh({:force, tenant_id, profile, environment_id, %{trace_id: nil, scope: nil}})
   end
 
   # Callers must always get a loud {:error, _} rather than a bare exit —
@@ -243,6 +249,15 @@ defmodule Alternera.Testing.AuthTokenCache do
     :ok
   end
 
+  @doc "Drops the tokens kept for a simulation run (`ensure_token/4`'s `:scope`)."
+  @spec drop_scope(String.t()) :: :ok
+  def drop_scope(scope) do
+    if :ets.info(@table) != :undefined,
+      do: :ets.match_delete(@table, {{:_, :_, {:_, scope}}, :_})
+
+    :ok
+  end
+
   @doc """
   Tells the other nodes a profile changed: they drop its tokens and the
   tenant's profile list. Called by `AuthProfile` once the change has committed.
@@ -292,8 +307,8 @@ defmodule Alternera.Testing.AuthTokenCache do
   end
 
   @impl true
-  def handle_call({:refresh, tenant_id, profile, environment_id, trace_id}, from, state) do
-    key = key(tenant_id, profile.id, environment_id)
+  def handle_call({:refresh, tenant_id, profile, environment_id, origin}, from, state) do
+    key = key(tenant_id, profile.id, environment_id, origin.scope)
 
     # Double-check: a fetch may have completed between the caller's fast-path
     # miss and this call being served.
@@ -307,13 +322,18 @@ defmodule Alternera.Testing.AuthTokenCache do
             {:reply, error, state}
 
           nil ->
-            join_or_start_fetch(key, {tenant_id, profile, environment_id, trace_id}, from, state)
+            join_or_start_fetch(
+              key,
+              {tenant_id, profile, environment_id, origin.trace_id},
+              from,
+              state
+            )
         end
     end
   end
 
-  def handle_call({:force, tenant_id, profile, environment_id, trace_id}, from, state) do
-    key = key(tenant_id, profile.id, environment_id)
+  def handle_call({:force, tenant_id, profile, environment_id, origin}, from, state) do
+    key = key(tenant_id, profile.id, environment_id, origin.scope)
 
     # Bypasses the token/negative cache, but rate-limited: a forced fetch within
     # @force_cooldown_seconds of the previous one returns that outcome instead of
@@ -323,7 +343,7 @@ defmodule Alternera.Testing.AuthTokenCache do
       {:reply, force_cooldown_reply(key), state}
     else
       stamp_forced(key)
-      join_or_start_fetch(key, {tenant_id, profile, environment_id, trace_id}, from, state)
+      join_or_start_fetch(key, {tenant_id, profile, environment_id, origin.trace_id}, from, state)
     end
   end
 
@@ -549,7 +569,13 @@ defmodule Alternera.Testing.AuthTokenCache do
 
   defp skewed(expires_at), do: DateTime.add(expires_at, -@skew_seconds, :second)
 
-  defp key(tenant_id, profile_id, environment_id), do: {tenant_id, profile_id, environment_id}
+  defp key(tenant_id, profile_id, environment_id, scope \\ nil)
+
+  defp key(tenant_id, profile_id, environment_id, nil),
+    do: {tenant_id, profile_id, environment_id}
+
+  defp key(tenant_id, profile_id, environment_id, scope),
+    do: {tenant_id, profile_id, {environment_id, scope}}
 
   # Deletes the cached entry only while it still holds the rejected token
   # (`delete_object` compares the whole entry), so a token another caller

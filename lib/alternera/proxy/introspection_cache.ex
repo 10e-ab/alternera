@@ -40,6 +40,12 @@ defmodule Alternera.Proxy.IntrospectionCache do
 
   A request that misses the cache waits for the call in the codec process,
   which on HTTP/2 holds the connection's other streams for as long.
+
+  A simulated request's issuer carries its run (`:simulation`,
+  `Simulated.sign_in_at/3`). The call then goes out in the run's trace, so the
+  run's rules answer it, and its answer, its failures and its calls in flight
+  are kept for that run alone: a mock's word about a token never reaches
+  ordinary traffic, nor the other way round (`forget_run/1`).
   """
 
   use GenServer
@@ -66,13 +72,14 @@ defmodule Alternera.Proxy.IntrospectionCache do
   # The in-flight refusal is logged at most this often per issuer.
   @full_warning_ms 10_000
 
-  @typedoc "What a call is made for: the issuer's id, endpoint, auth profile, tenant and cache time."
+  @typedoc "What a call is made for: the issuer's id, endpoint, auth profile, tenant and cache time, and the run it belongs to."
   @type issuer :: %{
           required(:id) => String.t(),
           required(:tenant_id) => String.t(),
           required(:introspection_url) => String.t(),
           required(:introspection_auth_profile_id) => String.t(),
           required(:introspection_cache_s) => non_neg_integer(),
+          optional(:simulation) => %{run_id: String.t(), trace_id: String.t() | nil},
           optional(atom()) => term()
         }
 
@@ -95,14 +102,14 @@ defmodule Alternera.Proxy.IntrospectionCache do
         answer
 
       _ ->
-        if breaker_open?(issuer.id, now),
+        if breaker_open?(cache_id(issuer), now),
           do: {:unavailable, "the introspection endpoint failed repeatedly; not asked for now"},
           else: call(issuer, token, key)
     end
   end
 
-  defp breaker_open?(issuer_id, now) do
-    case table?() && :ets.lookup(@table, {issuer_id, :failures}) do
+  defp breaker_open?(cache_id, now) do
+    case table?() && :ets.lookup(@table, {cache_id, :failures}) do
       [{_key, _failures, open_until}] when is_integer(open_until) -> open_until > now
       _ -> false
     end
@@ -127,6 +134,13 @@ defmodule Alternera.Proxy.IntrospectionCache do
     :ok
   end
 
+  @doc "Drops what was kept for a simulation run."
+  @spec forget_run(String.t()) :: :ok
+  def forget_run(run_id) do
+    if table?(), do: :ets.match_delete(@table, {{{:run, run_id, :_}, :_}, :_, :_})
+    :ok
+  end
+
   @doc "Drops every kept answer."
   @spec clear() :: :ok
   def clear do
@@ -138,7 +152,11 @@ defmodule Alternera.Proxy.IntrospectionCache do
   @spec size() :: non_neg_integer()
   def size, do: if(table?(), do: :ets.info(@table, :size), else: 0)
 
-  defp key(issuer, token), do: {issuer.id, :crypto.hash(:sha256, token)}
+  defp key(issuer, token), do: {cache_id(issuer), :crypto.hash(:sha256, token)}
+
+  # The issuer, or the issuer as one simulation run knows it.
+  defp cache_id(%{simulation: %{run_id: run_id}, id: id}), do: {:run, run_id, id}
+  defp cache_id(%{id: id}), do: id
 
   defp lookup(key) do
     case table?() && :ets.lookup(@table, key) do
@@ -182,7 +200,7 @@ defmodule Alternera.Proxy.IntrospectionCache do
         {:noreply, put_in(state.calls[key], {ref, [from | waiters], issuer})}
 
       _ ->
-        if Map.get(state.in_flight, issuer.id, 0) >= @max_in_flight_per_issuer do
+        if Map.get(state.in_flight, cache_id(issuer), 0) >= @max_in_flight_per_issuer do
           {:reply, {:unavailable, "too many introspection calls in flight"},
            warn_full(state, issuer.id)}
         else
@@ -223,7 +241,7 @@ defmodule Alternera.Proxy.IntrospectionCache do
       state
       | calls: Map.put(state.calls, key, {task.ref, [from], issuer}),
         refs: Map.put(state.refs, task.ref, key),
-        in_flight: Map.update(state.in_flight, issuer.id, 1, &(&1 + 1))
+        in_flight: Map.update(state.in_flight, cache_id(issuer), 1, &(&1 + 1))
     }
   end
 
@@ -232,10 +250,12 @@ defmodule Alternera.Proxy.IntrospectionCache do
     {key, refs} = Map.pop(state.refs, ref)
     {{_ref, waiters, issuer}, calls} = Map.pop(state.calls, key)
 
+    cache_id = cache_id(issuer)
+
     in_flight =
-      case Map.get(state.in_flight, issuer.id, 1) do
-        n when n <= 1 -> Map.delete(state.in_flight, issuer.id)
-        n -> Map.put(state.in_flight, issuer.id, n - 1)
+      case Map.get(state.in_flight, cache_id, 1) do
+        n when n <= 1 -> Map.delete(state.in_flight, cache_id)
+        n -> Map.put(state.in_flight, cache_id, n - 1)
       end
 
     {key, waiters, issuer, %{state | calls: calls, refs: refs, in_flight: in_flight}}
@@ -288,7 +308,7 @@ defmodule Alternera.Proxy.IntrospectionCache do
   # other. A call that ends while the breaker is open, one that was in
   # flight when it opened, changes nothing: it would otherwise close it.
   defp count_failure(issuer, :down) do
-    key = {issuer.id, :failures}
+    key = {cache_id(issuer), :failures}
     now = System.monotonic_time(:millisecond)
 
     failures =
@@ -306,7 +326,7 @@ defmodule Alternera.Proxy.IntrospectionCache do
     end
   end
 
-  defp count_failure(issuer, :up), do: :ets.delete(@table, {issuer.id, :failures})
+  defp count_failure(issuer, :up), do: :ets.delete(@table, {cache_id(issuer), :failures})
 
   defp open_breaker(issuer, key, failures, now) do
     Logger.error(
@@ -372,6 +392,7 @@ defmodule Alternera.Proxy.IntrospectionCache do
 
     case InternalHttpClient.request("POST", issuer.introspection_url, headers, body,
            tenant_id: issuer.tenant_id,
+           trace_id: get_in(issuer, [:simulation, :trace_id]),
            redact_credentials: true,
            timeout: @call_timeout_ms,
            max_body_bytes: @max_body_bytes

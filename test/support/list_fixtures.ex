@@ -87,6 +87,8 @@ defmodule Alternera.ListFixtures do
       response_body_size: record.response_body_size,
       inbound_connection_id: record.inbound_connection_id,
       outbound_connection_id: record.outbound_connection_id,
+      simulation_run_id: record.simulation_run_id,
+      metadata: record.metadata,
       requested_at: record.requested_at,
       responded_at: record.responded_at,
       direction: record.direction,

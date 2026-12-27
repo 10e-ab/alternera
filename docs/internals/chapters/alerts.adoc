@@ -178,7 +178,10 @@ door put on the recording context, else `RequestEnvironment.resolve/2`
 the call's, nil being Live), then `made_by?/2`, and its conditions are
 evaluated with `CallCounts.matches_call?/2`, which
 calls `Matching.all?/2`. `count/5` rescues everything and logs: a
-counting fault never reaches the exchange.
+counting fault never reaches the exchange. A simulation's exchange
+(<<simulator>>) is counted for its run in the same place and never here,
+the queries over `http_exchanges` below leave rows with a
+`simulation_run_id` out, and a Raise an alert step does nothing in a run.
 
 `Alerts.Live`, one per node, puts each tenant's live map (`refresh/1`:
 the index, the own rules by system, host, `:all` or `:other`, and the

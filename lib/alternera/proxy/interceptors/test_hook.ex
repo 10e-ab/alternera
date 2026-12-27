@@ -133,6 +133,9 @@ defmodule Alternera.Proxy.Interceptors.TestHook do
   def create_error_response(status_code, message, test_id),
     do: impl().create_error_response(status_code, message, test_id)
 
+  # A simulated request makes and changes no test (`Proxy.Simulated`).
+  def mutation?(_headers, _reverse, %{simulation: %{}}, _tenant_id), do: false
+
   def mutation?(headers, reverse, auth_info, tenant_id),
     do: impl().mutation?(headers, reverse, auth_info, tenant_id)
 

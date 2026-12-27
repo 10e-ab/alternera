@@ -32,6 +32,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   alias Alternera.Settings
   alias Alternera.Settings.Defaults
   alias Alternera.SettingsCache
+  alias Alternera.TenantFeatures
   alias AlterneraWeb.Components.BlockedAddressNote
   alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.Components.PipelineExecutionsLink
@@ -385,6 +386,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
       |> sync_parent_assigns(assigns)
       |> sync_optional_assigns(assigns)
       |> maybe_initialize(assigns)
+      |> drop_simulation_filter()
       |> sync_viewer_params(assigns)
       |> reload_for_masking(reload?)
       |> load_skipped_http_stats()
@@ -479,6 +481,11 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     |> assign(:tenant_id, assigns.tenant_id)
     |> assign(:current_user, assigns[:current_user])
     |> assign_environments(assigns.tenant_id, assigns[:current_user])
+    # The Simulation filter is there while the tenant has the simulator on.
+    |> assign(
+      :simulator,
+      is_binary(assigns.tenant_id) and TenantFeatures.on?(assigns.tenant_id, :simulator)
+    )
     # A refused address's note shows the allowlist to the operator only.
     |> assign(:operator, BlockedAddressNote.operator?(assigns[:current_user]))
     |> assign(:timezone, assigns[:timezone] || "UTC")
@@ -508,6 +515,16 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
       |> assign(:environments, EnvironmentTag.stages(tenant_id, current_user))
     end
   end
+
+  # The simulator was turned off while the page is open: its filter goes
+  # with its control, so that it does not narrow the rows unseen.
+  defp drop_simulation_filter(%{assigns: %{simulator: false, filters: filters}} = socket) do
+    if filters["simulation"] in [nil, ""],
+      do: socket,
+      else: apply_filters_immediately(socket, filters)
+  end
+
+  defp drop_simulation_filter(socket), do: socket
 
   defp sync_parent_masking_assigns(socket, assigns) do
     socket
@@ -1352,6 +1369,18 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     {:noreply, socket}
   end
 
+  # The "Simulation run" chip's remove button, likewise.
+  def handle_event("remove_simulation_filter", _params, socket) do
+    filters = Map.put(socket.assigns.filters, "simulation", "")
+
+    socket =
+      socket
+      |> assign(:filter_ref, nil)
+      |> apply_filters_immediately(filters)
+
+    {:noreply, socket}
+  end
+
   # The "Trace" chip's remove button: that filter goes, the others stay.
   def handle_event("remove_trace_filter", _params, socket) do
     filters = Map.put(socket.assigns.filters, "trace_id", "")
@@ -1595,6 +1624,10 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
       # The exchanges with one value of the tenant's correlation header: set
       # by the URL and by the trace modal's footer, a chip likewise.
       "correlation_id" => "",
+      # The simulation runs' exchanges: "" any, "only", "without", or a run's
+      # id, which its page's link sets and a chip shows. Hidden while the
+      # tenant's simulator is off; see `sanitize_filters/2`.
+      "simulation" => "",
       "row_limit" => "500"
     }
   end
@@ -1847,9 +1880,10 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
       # Streaming codecs stamp the direction on the pending broadcast; the
       # legacy CONNECT-failure broadcast doesn't (it is forward-only).
       direction: Map.get(request, :direction, :forward),
-      # The Trace and Correlation filters match on them.
+      # The Trace, Correlation and Simulation filters match on them.
       trace_id: Map.get(request, :trace_id),
       correlation_id: Map.get(request, :correlation_id),
+      simulation_run_id: Map.get(request, :simulation_run_id),
       expanded: false
     }
   end
@@ -2027,7 +2061,8 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
       exchange_connection_id_matches?(exchange, filters["connection_id"]) and
       exchange_parent_matches?(exchange, filters["parent_exchange_id"]) and
       exchange_trace_matches?(exchange, filters["trace_id"]) and
-      exchange_correlation_matches?(exchange, filters["correlation_id"])
+      exchange_correlation_matches?(exchange, filters["correlation_id"]) and
+      exchange_simulation_matches?(exchange, filters["simulation"])
   end
 
   defp exchange_passes_content_filters?(exchange, filters, filters_lc) do
@@ -2080,6 +2115,19 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
 
   defp exchange_correlation_matches?(exchange, value),
     do: Map.get(exchange, :correlation_id) == value
+
+  # The live twin of `QueryBuilder.apply_simulation_filter/2`, which ignores
+  # a value it does not know.
+  defp exchange_simulation_matches?(exchange, value) do
+    run_id = Map.get(exchange, :simulation_run_id)
+
+    case QueryBuilder.parse_simulation_filter(value) do
+      :only -> not is_nil(run_id)
+      :without -> is_nil(run_id)
+      {:run, wanted} -> normalize_uuid(run_id) == wanted
+      ignored when ignored in [:all, :error] -> true
+    end
+  end
 
   defp exchange_trace(exchange) do
     normalize_uuid(Map.get(exchange, :trace_id)) || normalize_uuid(Map.get(exchange, :id))
@@ -2208,6 +2256,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
       # The Environment filter is hidden while licensing does not cover
       # environments; a URL cannot drive it either.
       |> Map.update("environment", "", &EnvironmentTag.sanitize_filter/1)
+      |> Map.update("simulation", "", &sanitize_simulation(&1, socket.assigns[:simulator]))
 
     if socket.assigns[:reverse_proxy_enabled] do
       filters
@@ -2215,6 +2264,27 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
       Map.put(filters, "direction", "")
     end
   end
+
+  # Like the direction, nothing while its control is hidden. A value the
+  # select cannot show is dropped, so that it says All while all rows show.
+  defp sanitize_simulation(value, true) do
+    case QueryBuilder.parse_simulation_filter(value) do
+      :all ->
+        ""
+
+      {:run, id} ->
+        id
+
+      :error ->
+        Logger.warning("[HTTP Tab] Ignoring unknown simulation filter: #{inspect(value)}")
+        ""
+
+      _only_or_without ->
+        value
+    end
+  end
+
+  defp sanitize_simulation(_value, _off), do: ""
 
   # Traffic direction filter (feature 026): "" / nil = all, "forward" =
   # outbound (explicit proxy), "reverse" = inbound (reverse-proxy ingress).
@@ -3031,6 +3101,23 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     if String.length(value) > 40, do: String.slice(value, 0, 40) <> "…", else: value
   end
 
+  # The run whose exchanges the Simulation filter names, or nil.
+  defp simulation_run(value) do
+    case QueryBuilder.parse_simulation_filter(value) do
+      {:run, id} -> id
+      _no_run -> nil
+    end
+  end
+
+  # The Simulation select's options. A run is no choice of its own, but while
+  # the filter holds one the select shows it, and the form sends it along.
+  defp simulation_options(value) do
+    run = simulation_run(value)
+
+    [{"All", ""}, {"Simulated only", "only"}, {"Without simulated", "without"}] ++
+      if(run, do: [{"Run #{String.slice(run, 0, 8)}", run}], else: [])
+  end
+
   # The trace panel of the expanded row (feature 054): `:trace_count`. Read
   # here, when a row is expanded, like the call count, never per table row,
   # and as little as the answer needs:
@@ -3346,6 +3433,8 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
       :trace_id,
       # The live Correlation filter matches on it (`Proxy.CorrelationHeader`).
       :correlation_id,
+      # The simulation run: the live Simulation filter and the Simulated pill.
+      :simulation_run_id,
       # The exchange's recorded facts (ExchangeMetadata): the detail's
       # Metadata field and the test badge's kind.
       :metadata
@@ -3398,6 +3487,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     |> QueryBuilder.apply_parent_exchange_filter(filters["parent_exchange_id"])
     |> QueryBuilder.apply_trace_filter(filters["trace_id"])
     |> QueryBuilder.apply_correlation_filter(filters["correlation_id"])
+    |> QueryBuilder.apply_simulation_filter(filters["simulation"])
   end
 
   defp apply_tenant_context(query, nil), do: query

@@ -410,6 +410,7 @@ defmodule AlterneraWeb.TenantShow.ClientsTab do
     FROM http_exchanges
     WHERE tenant_id = $1 AND client_id IS NOT NULL
       AND id >= $2::uuid
+      AND simulation_run_id IS NULL
     GROUP BY client_id
     """
 

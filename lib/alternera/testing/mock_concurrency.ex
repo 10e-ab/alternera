@@ -43,14 +43,17 @@ defmodule Alternera.Testing.MockConcurrency do
   `{:ok, slot, waited_us}` when the mock may answer, and the caller owes a
   `release/1`; `{:over_limit, reason, waited_us}` when it may not.
 
+  `scope` counts apart what shares the mock: a simulation run's requests have
+  slots of their own, so they do not take those of ordinary traffic.
+
   This process being gone must not cost the client the mock (see
   `TestExecutor.safely/2` for why): the mock then answers unlimited.
   """
-  @spec acquire(map(), GenServer.server()) ::
+  @spec acquire(map(), GenServer.server(), term()) ::
           {:ok, slot(), non_neg_integer()} | {:over_limit, reason(), non_neg_integer()}
-  def acquire(test, server \\ __MODULE__) do
+  def acquire(test, server \\ __MODULE__, scope \\ nil) do
     case Map.get(test, :concurrency_limit) do
-      limit when is_integer(limit) and limit > 0 -> claim(test, limit, server)
+      limit when is_integer(limit) and limit > 0 -> claim(test, scope, limit, server)
       _no_limit -> {:ok, nil, 0}
     end
   end
@@ -68,12 +71,12 @@ defmodule Alternera.Testing.MockConcurrency do
         }
   def usage(test_id, server \\ __MODULE__), do: GenServer.call(server, {:usage, test_id})
 
-  defp claim(test, limit, server) do
+  defp claim(test, scope, limit, server) do
     started = System.monotonic_time(:microsecond)
     waited = fn -> System.monotonic_time(:microsecond) - started end
 
     request = %{
-      test_id: Map.get(test, :id),
+      test_id: if(scope, do: {scope, Map.get(test, :id)}, else: Map.get(test, :id)),
       limit: limit,
       queue_size: Map.get(test, :queue_size) || 0,
       queue_timeout_ms: Map.get(test, :queue_timeout_ms) || @default_queue_timeout_ms

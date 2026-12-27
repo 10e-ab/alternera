@@ -35,7 +35,7 @@ defmodule Alternera.Plugins.RaiseAlertTest do
     %{tenant: tenant, admin: admin, erp: erp}
   end
 
-  defp run(tenant_id, settings) do
+  defp run(tenant_id, settings, request \\ @request) do
     sections = %{
       before: [%{"id" => "alert", "plugin" => "raise_alert", "settings" => settings}],
       implementation: [
@@ -57,7 +57,7 @@ defmodule Alternera.Plugins.RaiseAlertTest do
         })
       )
 
-    {request, one, _continue?} = Runner.cascade_step(pipeline, @request)
+    {request, one, _continue?} = Runner.cascade_step(pipeline, request)
     {request, _applied} = Runner.finish_cascade(request, [one])
     request.pipeline_result
   end
@@ -99,6 +99,13 @@ defmodule Alternera.Plugins.RaiseAlertTest do
     {:ok, [alert]} = Book.list(ctx.tenant.id, ctx.admin)
     assert alert.state == :over
     assert alert.ended_how =~ "orders-to-erp"
+  end
+
+  test "a simulation's exchange raises none", ctx do
+    simulated = %Alternera.Proxy.Simulated{run_id: Ecto.UUID.generate(), row: "s"}
+    request = Map.put(@request, :auth_info, %{simulation: simulated})
+    assert %{} = run(ctx.tenant.id, %{"title" => "Down"}, request)
+    assert Book.list(ctx.tenant.id, ctx.admin) == {:ok, []}
   end
 
   test "kept and lost go on the alert, raised again replace them, and an end sets them", ctx do

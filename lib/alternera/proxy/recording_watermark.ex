@@ -102,7 +102,13 @@ defmodule Alternera.Proxy.RecordingWatermark do
       reason ->
         if shed?(spec, tenant) do
           RecordingOutage.count_shed(tenant, spec.kind)
-          :telemetry.execute(spec.event, %{wait_ms: 0}, %{reason: reason, shed: true})
+
+          :telemetry.execute(spec.event, %{wait_ms: 0}, %{
+            reason: reason,
+            shed: true,
+            tenant: tenant
+          })
+
           :shed
         else
           wait(spec, tenant, reason)
@@ -214,7 +220,7 @@ defmodule Alternera.Proxy.RecordingWatermark do
     :telemetry.execute(
       spec.event,
       %{wait_ms: System.monotonic_time(:millisecond) - started},
-      %{reason: reason, shed: false}
+      %{reason: reason, shed: false, tenant: tenant}
     )
   end
 

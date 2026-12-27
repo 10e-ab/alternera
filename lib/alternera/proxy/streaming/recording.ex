@@ -84,12 +84,14 @@ defmodule Alternera.Proxy.Streaming.Recording do
   alias Alternera.Proxy.ForwardedTarget
   alias Alternera.Proxy.HttpExchangeRecorder
   alias Alternera.Proxy.Interceptors.PipelineHook
+  alias Alternera.Proxy.Interceptors.SimulationHook
   alias Alternera.Proxy.Interceptors.TestHook
   alias Alternera.Proxy.OriginalRequest
   alias Alternera.Proxy.OriginalResponse
   alias Alternera.Proxy.PassthroughStatsCollector
   alias Alternera.Proxy.RequestEnvironment
   alias Alternera.Proxy.Response
+  alias Alternera.Proxy.Simulated
   alias Alternera.Proxy.Streaming.BodyRewrite
   alias Alternera.Proxy.Streaming.ExchangeHeads
   alias Alternera.Proxy.Streaming.HeaderFold
@@ -1062,7 +1064,8 @@ defmodule Alternera.Proxy.Streaming.Recording do
       direction: Map.get(ctx, :direction, :forward),
       # The live Trace and Correlation filters match a pending row too.
       trace_id: trace_id(acc, ctx),
-      correlation_id: correlation_id(acc, ctx, regular, scope)
+      correlation_id: correlation_id(acc, ctx, regular, scope),
+      simulation_run_id: Simulated.run_id(Map.get(ctx, :simulation))
     }
 
     # The head as the steps left it, with their secret references as the
@@ -1098,8 +1101,9 @@ defmodule Alternera.Proxy.Streaming.Recording do
   # Internal-token replays that opted out of recording: skip the row AND the
   # throughput telemetry, so a throwaway replay is fully invisible. Normal
   # traffic never sets this key (absent ⇒ record).
-  def emit(%Accumulator{} = acc, %{record_exchange: false}) do
+  def emit(%Accumulator{} = acc, %{record_exchange: false} = ctx) do
     acc = discard_cache_fill(acc, "aborted")
+    count_simulated(acc, ctx)
     finish_response_decompressor(acc)
     :noop
   end
@@ -1132,8 +1136,8 @@ defmodule Alternera.Proxy.Streaming.Recording do
 
     # The live counts behind alerts (`Alternera.CallCounts`): every served
     # exchange, recorded or not. One `persistent_term` read for a tenant
-    # without systems.
-    count_call(acc, ctx)
+    # without systems. A simulated one counts in its run instead.
+    if Map.get(ctx, :simulation), do: count_simulated(acc, ctx), else: count_call(acc, ctx)
 
     # Honor the tenant's rate-limit gate on SUCCESS recordings only.
     # `check_http_limit/1` returns `{:ok, :record}` and increments the
@@ -1229,6 +1233,36 @@ defmodule Alternera.Proxy.Streaming.Recording do
     # Telemetry must never break forwarding/recording.
     _ -> :ok
   end
+
+  # A simulated exchange's result, for its run (`Proxy.Simulated`): recorded
+  # or not, and refused ones with why.
+  defp count_simulated(acc, %{simulation: %Simulated{} = simulated} = ctx) do
+    %{method: method, authority: authority} = split_request_headers(acc.request_headers)
+
+    duration_us =
+      if acc.started_mono, do: System.monotonic_time(:microsecond) - acc.started_mono, else: 0
+
+    SimulationHook.count(simulated, %{
+      method: method,
+      host: URI.parse("//" <> authority).host || "",
+      status: acc.response_status,
+      duration_us: duration_us,
+      refused: refused_reason(Map.get(ctx, :termination)),
+      completed?: completed?(ctx)
+    })
+  rescue
+    error ->
+      Logger.error(
+        "[Streaming.Recording] a simulated exchange was not counted: #{inspect(error)}"
+      )
+
+      :ok
+  end
+
+  defp count_simulated(_acc, _ctx), do: :ok
+
+  defp refused_reason({:proxy_refused, reason}), do: reason
+  defp refused_reason(_termination), do: nil
 
   defp count_call(%Accumulator{} = acc, %{tenant_id: tenant_id} = ctx) do
     if CallCounts.live(tenant_id) do
@@ -1459,7 +1493,12 @@ defmodule Alternera.Proxy.Streaming.Recording do
              :draft_not_accepted,
              :rate_limited,
              :quota_exceeded,
-             :loop_detected
+             :loop_detected,
+             :simulation_no_answer,
+             :simulation_host,
+             :simulation_write,
+             :simulation_rate,
+             :simulation_over
            ] ->
         "not_called"
 
@@ -1806,6 +1845,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
     meta =
       (Map.get(ctx, :metadata) || %ExchangeMetadata{})
       |> ExchangeMetadata.put(:draft, Map.get(ctx, :draft))
+      |> ExchangeMetadata.put(:simulation, Simulated.recorded(Map.get(ctx, :simulation)))
 
     recorded_url = acc.request_url || build_url(scheme, authority, clean_path)
 
@@ -1871,6 +1911,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
       # the codecs put it in ctx from its `auth_info`; a request refused
       # before sign-in has none set, and the recorder resolves it itself.
       |> put_environment(Map.get(ctx, :environment))
+      |> maybe_put(:simulation_run_id, Simulated.run_id(Map.get(ctx, :simulation)))
       |> maybe_put(:first_byte_response_time_us, first_byte_response_time_us)
       |> maybe_put(:request_body_received_us, request_body_received_us)
       # Realizing a truncated-inline capture drops the pre-baked storage map

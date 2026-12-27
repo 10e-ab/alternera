@@ -67,7 +67,12 @@ defmodule Alternera.Proxy.Streaming.TerminationTest do
     :rate_limited,
     :quota_exceeded,
     :loop_detected,
-    :draft_not_accepted
+    :draft_not_accepted,
+    :simulation_no_answer,
+    :simulation_host,
+    :simulation_write,
+    :simulation_rate,
+    :simulation_over
   ]
 
   @proxy_error_reasons [

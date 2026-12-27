@@ -112,7 +112,8 @@ pinned to it (<<boot-and-supervision>>).
 | `Workers.OrphanSweepWorker`
 | every minute
 | Closes connection and session rows owned by dead instances
-  (<<multi-instance>>).
+  (<<multi-instance>>), and marks a simulation's run interrupted when its
+  row has not been written for 60 seconds (<<simulator>>).
 
 | `Workers.HealthCheckWorker`
 | every 5 minutes

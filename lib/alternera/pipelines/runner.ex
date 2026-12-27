@@ -197,6 +197,8 @@ defmodule Alternera.Pipelines.Runner do
   alias Alternera.Proxy.ExchangeMetadata
   alias Alternera.Proxy.HeldDiskBudget
   alias Alternera.Proxy.Interceptors.PipelineHook
+  alias Alternera.Proxy.Interceptors.SimulationHook
+  alias Alternera.Proxy.Simulated
   alias Alternera.Proxy.Streaming.BodyRewrite.Unheld
   alias Alternera.Proxy.Streaming.H1Grammar
   alias Alternera.Proxy.Streaming.LocalAnswer
@@ -1563,6 +1565,30 @@ defmodule Alternera.Pipelines.Runner do
 
       _cont ->
         finish_unanswered(request, applied, last)
+    end
+  end
+
+  @doc """
+  The request as a private pipeline (`prepared`) changes it just before it
+  goes out, after the cascade that ends at an Upstream, or after none: a
+  simulation's Real system rule with a "Prepared by"
+  (`Proxy.Simulated`). It joins the applied pipelines last, so its body
+  steps run after theirs, and its failure ends the exchange like any other,
+  handled by no On error of theirs. A request the cascade answered, or
+  that its own steps answer, is no call: it stays as it is. A pipeline's
+  response cache is not filled by the answer to a changed request.
+  """
+  @spec prepare_call(map(), [map()], map()) :: {map(), [map()]}
+  def prepare_call(%{pipeline_result: _stop} = request, applied, _prepared),
+    do: {request, applied}
+
+  def prepare_call(request, applied, prepared) do
+    if applied != [] and pivotless?(List.last(applied)) do
+      {request, applied}
+    else
+      {request, ran, _continue?} = cascade_step(prepared, request)
+      {request, ran} = finish_cascade(request, [ran])
+      {request, applied ++ ran}
     end
   end
 
@@ -5333,10 +5359,41 @@ defmodule Alternera.Pipelines.Runner do
 
         fail_step(step, frame, error)
 
+      left_out_of_simulation?(step, frame) ->
+        error =
+          step_error(
+            step,
+            frame,
+            "simulation",
+            "this step reaches outside, and the simulation does not let it"
+          )
+
+        fail_step(step, frame, error)
+
       true ->
         run_step_within(step, context, frame, timeout_ms, min(budget_us, call_us || budget_us))
     end
   end
+
+  # A step that reaches outside the proxy (a queue, a command, a Camel route)
+  # is out of the simulation's rules, so in a run it fails unless the
+  # simulation lets that step through. One whose calls come back in at the
+  # proxy's own door (`calls_through_proxy?/0`) meets the rules there.
+  defp left_out_of_simulation?(%{side_effect?: true, through_proxy?: false} = step, frame) do
+    case Simulated.of(Map.get(exchange_request(frame) || %{}, :auth_info)) do
+      nil ->
+        false
+
+      simulated ->
+        not SimulationHook.step_allowed?(
+          simulated,
+          pipeline_id(frame.pipeline),
+          Map.get(step, :id)
+        )
+    end
+  end
+
+  defp left_out_of_simulation?(_step, _frame), do: false
 
   # The time a Request step's call has left to answer in, in microseconds,
   # or nil for an exchange that is not one (`call_deadline`). It bounds a

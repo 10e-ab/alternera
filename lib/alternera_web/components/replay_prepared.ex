@@ -37,7 +37,6 @@ defmodule AlterneraWeb.Components.ReplayPrepared do
   alias Alternera.DataMasker
   alias Alternera.DataRedactor
   alias Alternera.HeaderUtils
-  alias Alternera.MaskingAccess
   alias Alternera.Pipelines.Flow
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.PreparedRequest
@@ -45,7 +44,6 @@ defmodule AlterneraWeb.Components.ReplayPrepared do
   alias Alternera.Pipelines.WireSecrets
   alias Alternera.Plugin.Location
   alias Alternera.Proxy.ReplayExecutor
-  alias Alternera.Settings
   alias Alternera.TenantFeatures
   alias Alternera.Testing.AuthHostMatcher
   alias AlterneraWeb.Components.ReplayModal
@@ -92,28 +90,15 @@ defmodule AlterneraWeb.Components.ReplayPrepared do
 
   @doc "Whether `user` may prepare a request in `tenant_id` now (see the module doc)."
   @spec may_prepare?(term(), String.t()) :: boolean()
-  def may_prepare?(user, tenant_id),
-    do: not masks_anything?(tenant_id) or MaskingAccess.unmasked?(user, tenant_id)
+  defdelegate may_prepare?(user, tenant_id), to: PreparedRequest
 
   @doc "Whether the tenant masks a header, a query parameter or a body pattern."
   @spec masks_anything?(String.t()) :: boolean()
-  def masks_anything?(tenant_id) do
-    Enum.any?(
-      [
-        Settings.get_mask_headers(tenant_id),
-        Settings.get_mask_query_params(tenant_id),
-        Settings.get_mask_body_patterns(tenant_id)
-      ],
-      &(&1 not in [nil, []])
-    )
-  end
+  defdelegate masks_anything?(tenant_id), to: PreparedRequest
 
   @doc "Why `may_prepare?/2` said no, in words."
   @spec not_permitted() :: String.t()
-  def not_permitted do
-    "This tenant masks values, and a pipeline could show them, so only someone who may see " <>
-      "masked values can prepare a request with a pipeline."
-  end
+  defdelegate not_permitted, to: PreparedRequest
 
   @doc "Why a request set to be prepared is not, when `offered?/1` said no."
   @spec turned_off(String.t() | nil) :: String.t()

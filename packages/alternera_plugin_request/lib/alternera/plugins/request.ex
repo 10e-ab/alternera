@@ -610,6 +610,12 @@ defmodule Alternera.Plugins.Request do
   @impl true
   def side_effect?, do: true
 
+  @doc """
+  Its calls go through the proxy (`Plugin.Provisional`'s call), so a
+  simulation's rules decide what answers them; the step itself runs in one.
+  """
+  def calls_through_proxy?, do: true
+
   # The step's templates beside what the schema derives: each header value,
   # labelled by its header as the editor names it (`header Accept`), secret
   # as the URL is. A value without a name is a template still, unlabelled.

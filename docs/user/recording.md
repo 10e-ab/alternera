@@ -270,6 +270,7 @@ once. The label of a field with a value turns amber.
 | **Upstream**         | [What happened to the upstream](#what-happened-to-the-upstream): **Called**, **Not called**, **Failed** or **Replaced** |
 | **On error**         | Whether a pipeline's On error ran: **Ran** (answered or not), **Answered**, or **Ran, did not answer** |
 | **Environment**      | The environment the request ran in: [**Saved**](variables-and-auth-profiles.md#saved-and-live) (and, where licensing covers [environments](variables-and-auth-profiles.md#environments), each of the tenant's), **None** for Live, or **Any**. The expanded exchange's **Environment** line names it |
+| **Simulation**       | **Simulated only** or **Without simulated**, for exchanges marked **Simulated**: requests a simulation's run sent, and the calls they led to. One run's exchanges have a chip that takes the filter off. Shown while a tenant admin has [**Simulator**](tenant-settings.md) on |
 | **Min Time (ms)**, **Max Time (ms)** | Response time bounds                                |
 | **Request Size**, **Response Size** | Body size expressions: `>100` (bytes), `>100KB`, `>=1MB`, `<500KB`, `>100&<1MB` |
 | **Exchange ID**, **Connection ID** | One exchange by its full id, or every exchange on one connection, inbound or outbound |

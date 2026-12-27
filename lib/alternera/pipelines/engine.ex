@@ -21,6 +21,7 @@ defmodule Alternera.Pipelines.Engine do
   alias Alternera.Pipelines.Runner
   alias Alternera.Pipelines.Runner.Error
   alias Alternera.Pipelines.SchemaRegistry
+  alias Alternera.Pipelines.SimulatedCall
   alias Alternera.Pipelines.StepOutcomes
   alias Alternera.Pipelines.StepVars
   alias Alternera.Pipelines.Store.Scope
@@ -158,7 +159,36 @@ defmodule Alternera.Pipelines.Engine do
     else
       apply_served(request, tenant_id, opts)
     end
+    |> prepare_unmatched(tenant_id, opts)
     |> with_environment_settings()
+  end
+
+  # A simulated call no pipeline matched is prepared all the same
+  # (`Pipelines.SimulatedCall`): its pipeline runs alone.
+  defp prepare_unmatched({:ok, tracked, []} = none, tenant_id, opts) do
+    prepared = not is_map_key(tracked, :pipeline_result) and SimulatedCall.pipeline(tracked)
+
+    if prepared do
+      steps_possible!(opts)
+      started = System.monotonic_time(:microsecond)
+      input = with_targets(tracked, tenant_id)
+      {request, applied} = Runner.prepare_call(input, [], prepared)
+      took = System.monotonic_time(:microsecond) - started
+      {request, applied} = with_execution_data(request, applied, tracked, tenant_id, took)
+      {:ok, request, applied}
+    else
+      none
+    end
+  end
+
+  defp prepare_unmatched(applied, _tenant_id, _opts), do: applied
+
+  # Without its environment's set a Call step finds no callee and fails.
+  defp with_targets(request, tenant_id) do
+    case with_environment_targets(request, tenant_id) do
+      :unread -> request
+      request -> request
+    end
   end
 
   # The settings of the environment the request runs in, beneath the

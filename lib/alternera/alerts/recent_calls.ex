@@ -156,7 +156,9 @@ defmodule Alternera.Alerts.RecentCalls do
     end
   end
 
-  defp window_where, do: "tenant_id = $1 and id >= $2 and id <= $3"
+  # A simulation's calls opened no alert (`Streaming.Recording`).
+  defp window_where,
+    do: "tenant_id = $1 and id >= $2 and id <= $3 and simulation_run_id is null"
 
   # Every host and port called in the window, with the calls refused since
   # the alert opened ($4): the system's hosts are picked from these.

@@ -195,7 +195,9 @@ written by `ExchangeMetadata.facts/1` with only the facts that were set:
 (held or streamed per side, from `BodyRewrite.record_on/3`, and `spooled`
 when a held body went to a file); `test_kind`, `mock` or `spy`; `draft`,
 which draft the call ran, over what (`base`), with which token, or why its `Alternera-Draft`
-header was refused (`Proxy.DraftCall.recorded/1`);
+header was refused (`Proxy.DraftCall.recorded/1`); `simulation`, which send
+row of a simulation's run it belongs to, whether the run sent it, and the
+answer rule that decided it (<<simulator>>);
 `pipeline_time`, where the pipelines' time went (Timing, below). A plain
 exchange, and every row recorded before the column, holds `{}`; readers go
 through `ExchangeMetadata.get/2`, which reads the struct and the stored map
@@ -1577,8 +1579,8 @@ ctx: the H1 forwarder's `emit_mock_recording/3`, and
 holder codec for a `mock_served?` stream, which a pipeline's answer on
 the request is too) or for a `refused_capacity`, `refused_policy`,
 `refused_address`, `no_upstream`, `unauthenticated`, `sign_in_blocked`,
-`source_not_allowed`, `rate_limited`, `quota_exceeded`, `loop_detected` or
-`draft_not_accepted` refusal, decided before the dial; `replaced` for a completed exchange a
+`source_not_allowed`, `rate_limited`, `quota_exceeded`, `loop_detected`,
+`draft_not_accepted` or `simulation_*` refusal, decided before the dial; `replaced` for a completed exchange a
 pipeline answered (`answered_by` `"pipeline"`) after the dial; `called` for any other completed one;
 and NULL for a client abort, a proxy error or another refusal, where the
 termination already says it. A dial that failed before an HTTP/2 stream
@@ -1758,6 +1760,13 @@ that module first, never at an emit site:
   a site whose upstream leads back to the proxy (`Proxy.Hops`, Self-loop
   protection in the reverse ingress chapter); answered 508 before sign-in
   or any pipeline ran.
+
+| `simulation_no_answer`, `simulation_host`, `simulation_write`, `simulation_rate`, `simulation_over`
+| `proxy_refused`
+| A request of a simulation's run that may not be dialled: nothing in the
+  simulation answers it, the tenant allows no simulation to call the host,
+  the rule does not let writes through, the host's highest rate stayed
+  reached for 30 seconds, or the run is over (<<simulator>>); answered 502.
 
 | `idle_timeout`
 | `proxy_error`

@@ -149,7 +149,7 @@ also type the tenant's name.
 | Releases | The **Releases** tab goes away from Pipelines, and with it the release columns, the release settings of an environment and the **Git repository** entry. Everything saved is live, as it already was. |
 | Tests | Mocks stop answering, so those requests reach the real server. Checks on traffic and scheduled runs stop. |
 | Resources | The pages, API and tools go away. Pipelines keep reading the records. |
-| Simulator | Off from the start. [Replay](replay.md) sends requests as recorded or edited: it offers no pipeline to prepare them and no **Save request**, and the Tests page has no **Saved requests** tab. |
+| Simulator | Off from the start. [Replay](replay.md) sends requests as recorded or edited: it offers no pipeline to prepare them and no **Save request**, and the Tests page has no **Saved requests** tab. The monitor has no **Simulation** filter. |
 | Systems | The Systems and People pages go away, and mail to a system's address is not taken in. Mail about what is written on a system stops. |
 | Specs | The pages go away. Tests linked to scenarios keep running. |
 | Requests | Requests, tasks and guest pages go away, and their mail stops. A release that waits for a yes keeps waiting. |

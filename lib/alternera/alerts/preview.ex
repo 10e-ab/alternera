@@ -164,7 +164,8 @@ defmodule Alternera.Alerts.Preview do
     end
   end
 
-  # Reads newest first, a batch at a time, counting each call into
+  # Reads newest first, a batch at a time, without a simulation's calls (no
+  # alert counts them, `Streaming.Recording`), counting each call into
   # `%{{system, minute} => {calls, hits}}`.
   defp recorded(tenant_id, rule, matcher, now) do
     {narrow, params} = narrowing(rule.conditions, rule[:environment_id])
@@ -178,7 +179,7 @@ defmodule Alternera.Alerts.Preview do
              WHERE p.tenant_id = $1 AND p.id >= $2 AND p.id = e.parent_exchange_id), '{}'),
            e.reverse_site_id, (extract(epoch FROM date_trunc('minute', e.requested_at)) / 60)::bigint
     FROM http_exchanges e
-    WHERE e.tenant_id = $1 AND e.id >= $2 AND e.id < $3#{narrow}
+    WHERE e.tenant_id = $1 AND e.id >= $2 AND e.id < $3 AND e.simulation_run_id IS NULL#{narrow}
     ORDER BY e.id DESC
     LIMIT #{@batch}
     """

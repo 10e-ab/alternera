@@ -139,8 +139,9 @@ defmodule Alternera.Landscape.Calls do
     end
   end
 
+  # The systems' real traffic: a simulation's calls are left out.
   defp window_where,
-    do: "tenant_id = $1 and id >= $2 and id <= $3"
+    do: "tenant_id = $1 and id >= $2 and id <= $3 and simulation_run_id is null"
 
   defp per_host_sql do
     """

@@ -27,6 +27,7 @@ defmodule Alternera.Proxy.Supervisor do
   use Supervisor
 
   alias Alternera.Proxy.Interceptors.PipelineHook
+  alias Alternera.Proxy.Interceptors.SimulationHook
   alias Alternera.Proxy.Interceptors.TestHook
   alias Alternera.Proxy.Streaming.H1Dialer
 
@@ -102,6 +103,7 @@ defmodule Alternera.Proxy.Supervisor do
           # and sweeper (`Proxy.Interceptors`).
         ] ++
         TestHook.service_children() ++
+        SimulationHook.children() ++
         PipelineHook.service_children() ++
         [
           # Reaps per-connection handler processes for ConnectionTracker cleanup.

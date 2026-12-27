@@ -1,0 +1,136 @@
+defmodule Alternera.Testing.Simulator do
+  @moduledoc """
+  Runs a simulation (`Testing.Simulation`): sends its saved requests through
+  the proxy at their rates, answers the calls they lead to by the run's own
+  rules, and adds up what happened.
+
+  A run belongs to the node it was started on, which owns its process
+  (`Simulator.Run`) and sends its requests (`Simulator.Sender`). The rules and
+  the trace ids are on every node (`Simulator.Registry`), so a call is
+  answered the same wherever it comes in.
+
+  Its safety does not lie in the sender: every request of the run, sent or
+  led to, meets the rules at the door it comes in by, and nothing is dialled
+  that a rule and the tenant's allowed hosts (`Testing.SimulatorHost`) do not
+  let through (`Simulator.ProxyHook`).
+  """
+
+  require Logger
+
+  alias Alternera.SystemActor
+  alias Alternera.TenantFeatures
+  alias Alternera.Testing.Simulation
+  alias Alternera.Testing.SimulationRun
+  alias Alternera.Testing.Simulator.Plan
+  alias Alternera.Testing.Simulator.Registry, as: Runs
+  alias Alternera.Testing.Simulator.Run
+  alias Alternera.Testing.Simulator.Supervisor, as: Processes
+
+  # A `:running` row is written every few seconds; one this old has no process.
+  @stale_after_s 60
+
+  @doc """
+  Starts a run of `simulation` as `actor`. `{:error, messages}` says, in
+  words, everything that keeps it from starting.
+  """
+  @spec start(Simulation.t(), term()) :: {:ok, SimulationRun.t()} | {:error, [String.t()]}
+  def start(%Simulation{} = simulation, actor) do
+    with :ok <- switched_on(simulation.tenant_id),
+         :ok <- may_run(simulation, actor),
+         {:ok, plan} <- Plan.build(simulation, actor) do
+      start_run(plan)
+    end
+  end
+
+  defp switched_on(tenant_id) do
+    if TenantFeatures.on?(tenant_id, :simulator),
+      do: :ok,
+      else: {:error, ["The simulator is turned off for this tenant."]}
+  end
+
+  # Who may change the simulation may run it.
+  defp may_run(simulation, actor) do
+    if Ash.can?({simulation, :update}, actor, tenant: simulation.tenant_id),
+      do: :ok,
+      else: {:error, ["You may not run simulations in this tenant."]}
+  end
+
+  defp start_run(plan) do
+    case DynamicSupervisor.start_child(Processes.runs(), {Run, plan}) do
+      {:ok, pid} -> {:ok, Run.row(pid)}
+      {:error, {:already_started, _pid}} -> {:error, [Run.already_running()]}
+      {:error, {:shutdown, {:refused, message}}} -> {:error, [message]}
+      {:error, reason} -> not_started(plan, reason)
+    end
+  end
+
+  defp not_started(plan, reason) do
+    Logger.error("[Simulator] simulation #{plan.simulation_id} did not start: #{inspect(reason)}")
+    {:error, ["The run could not be started. The error log says why."]}
+  end
+
+  @doc "Ends a run at once, on whichever node it goes. `by` is who asked, for its result."
+  @spec stop(SimulationRun.t(), String.t()) :: :ok | {:error, :not_running}
+  def stop(%SimulationRun{id: run_id}, by) do
+    case Runs.part(run_id, :head) do
+      %{over_at: nil, owner: owner} -> Run.stop({:run, run_id}, owner, by)
+      _over_or_unknown -> {:error, :not_running}
+    end
+  end
+
+  @doc "Subscribes to `{:simulation_run, run_id, result}`, sent every second of the run."
+  @spec subscribe(String.t()) :: :ok | {:error, term()}
+  def subscribe(run_id), do: Phoenix.PubSub.subscribe(Alternera.PubSub, topic(run_id))
+
+  @doc "Ends `subscribe/1`."
+  @spec unsubscribe(String.t()) :: :ok
+  def unsubscribe(run_id), do: Phoenix.PubSub.unsubscribe(Alternera.PubSub, topic(run_id))
+
+  @doc false
+  def announce(run_id, result),
+    do:
+      Phoenix.PubSub.broadcast(Alternera.PubSub, topic(run_id), {:simulation_run, run_id, result})
+
+  defp topic(run_id), do: "simulation_run:#{run_id}"
+
+  @doc "The mocks that may answer a request of a run (`Testing.TestMatcher`), as they were at its start."
+  @spec mocks(map()) :: [map()]
+  def mocks(%{answer: :mock, run_id: run_id, rule: rule_id}),
+    do: Runs.part(run_id, {:mocks, rule_id}, [])
+
+  def mocks(_simulated), do: []
+
+  @doc """
+  Marks the runs whose process is gone without having written how they ended:
+  their node was killed. Called every minute (`Workers.OrphanSweepWorker`).
+  """
+  @spec sweep_interrupted() :: :ok
+  def sweep_interrupted do
+    before = DateTime.add(DateTime.utc_now(), -@stale_after_s, :second)
+    actor = SystemActor.new()
+
+    SimulationRun
+    |> Ash.Query.for_read(:interrupted, %{before: before}, actor: actor)
+    |> Ash.read()
+    |> case do
+      {:ok, runs} -> Enum.each(runs, &interrupted(&1, actor))
+      {:error, error} -> Logger.error("[Simulator] the runs were not checked: #{inspect(error)}")
+    end
+  end
+
+  defp interrupted(run, actor) do
+    attrs = %{
+      status: :interrupted,
+      stop_reason: "The node it ran on stopped.",
+      finished_at: run.updated_at
+    }
+
+    case SimulationRun.record(run, attrs, actor: actor, tenant: run.tenant_id) do
+      {:ok, _run} ->
+        :ok
+
+      {:error, error} ->
+        Logger.error("[Simulator] run #{run.id} was not ended: #{inspect(error)}")
+    end
+  end
+end

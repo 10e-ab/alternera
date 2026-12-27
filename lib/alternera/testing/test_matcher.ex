@@ -65,6 +65,7 @@ defmodule Alternera.Testing.TestMatcher do
   alias Alternera.Matching
   alias Alternera.Proxy.Interceptors.TestHook
   alias Alternera.SingleFlight
+  alias Alternera.Testing.Simulator
 
   alias Alternera.Testing.{
     ConditionEvaluator,
@@ -778,6 +779,24 @@ defmodule Alternera.Testing.TestMatcher do
           {{:ok, map(), map()} | {:error, term()}, :compiled | :interpreted | :no_host_tests}
   def find_matching_test_with_mode(request, tenant_id, opts \\ [])
 
+  # A simulation run's request is answered by the mocks its rule chose, on
+  # or off, and by no other test of the tenant (`Testing.Simulator`).
+  def find_matching_test_with_mode(
+        %{auth_info: %{simulation: %{} = simulated}} = request,
+        _,
+        opts
+      ) do
+    prepare = Keyword.get(opts, :prepare) || (& &1)
+
+    case simulated |> Simulator.mocks() |> find_simulated(request, prepare) do
+      {:ok, test, matched} ->
+        {{:ok, test, %{match_type: :conditions, matched_conditions: matched}}, :interpreted}
+
+      :no_match ->
+        {{:error, :no_match}, :interpreted}
+    end
+  end
+
   def find_matching_test_with_mode(%{auth_info: %{redact_credentials: true}}, tenant_id, _opts) do
     log_credentials_request(tenant_id)
     {{:error, :no_match}, :no_host_tests}
@@ -833,6 +852,10 @@ defmodule Alternera.Testing.TestMatcher do
   @spec find_matching_spy(map(), term(), keyword()) ::
           {:ok, map(), map()} | {:error, term()}
   def find_matching_spy(request, tenant_id, opts \\ [])
+
+  # No spy watches a simulation run.
+  def find_matching_spy(%{auth_info: %{simulation: %{}}}, _tenant_id, _opts),
+    do: {:error, :no_match}
 
   def find_matching_spy(%{auth_info: %{redact_credentials: true}}, tenant_id, _opts) do
     log_credentials_request(tenant_id)
@@ -1428,6 +1451,10 @@ defmodule Alternera.Testing.TestMatcher do
 
   def find_switched_mock(_request, nil, _opts), do: {:error, :no_match}
 
+  # A mock that takes a pipeline's place does so for ordinary traffic.
+  def find_switched_mock(%{auth_info: %{simulation: %{}}}, _tenant_id, _opts),
+    do: {:error, :no_match}
+
   def find_switched_mock(%{auth_info: %{redact_credentials: true}}, tenant_id, _opts) do
     log_credentials_request(tenant_id)
     {:error, :no_match}
@@ -1515,6 +1542,9 @@ defmodule Alternera.Testing.TestMatcher do
 
   defp first_match(tests, type, request),
     do: tests |> Enum.filter(&(&1.type == type)) |> find_first_match(request)
+
+  defp find_simulated([], _request, _prepare), do: :no_match
+  defp find_simulated(mocks, request, prepare), do: find_first_match(mocks, prepare.(request))
 
   defp find_first_match([], _request), do: :no_match
 

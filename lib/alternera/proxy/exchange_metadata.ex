@@ -24,6 +24,7 @@ defmodule Alternera.Proxy.ExchangeMetadata do
   | `test_kind` | `:mock` or `:spy` | last | yes | the door, when a mock answered or a spy was selected |
   | `auth_renewal` | `:renewed`, `:failed` or `:unrenewable` | last | yes | the door, when the upstream answered an Authorize step's token with a `401`: renewed it and sent the request again, could not renew it and passed the `401` on, or passed the `401` on without renewing because the request could not go again (`Proxy.AuthRenewal`) |
   | `draft` | `t:Proxy.DraftCall.recorded/0` | last | yes | `Streaming.Recording`, from the request's `auth_info`: the draft the call ran, or why its `Alternera-Draft` header was refused |
+  | `simulation` | `%{row: id, sent: boolean, rule: id or nil}` | last | yes | `Streaming.Recording`, from the request's `auth_info` (`Proxy.Simulated`): the send row of the run it belongs to, whether it is the request that row sent or a call it led to, and the answer rule that decided it |
   | `pipeline_time` | `t:pipeline_time/0` | last | yes | `put_pipeline_time/1`, when the exchange is recorded and a pipeline applied |
   | `pipeline_phase_us` | `t:Pipelines.Runner.phase_us/0` | last | no (goes into `pipeline_time`) | `put_exchange/2`, from the runner's exchange; the H1 door from the bridge translator's summary |
   | `pipelines_applied` | boolean | last | its column | `from_engine/3` |
@@ -133,6 +134,7 @@ defmodule Alternera.Proxy.ExchangeMetadata do
       merge: :last,
       persist: true
     },
+    simulation: %{type: {:map, [:row, :sent, :rule]}, merge: :last, persist: true},
     pipeline_time: %{
       type: {:map, [:match, :request, :response, :outbound, :reductions, :outside_us, :outside]},
       merge: :last,
@@ -159,6 +161,7 @@ defmodule Alternera.Proxy.ExchangeMetadata do
             test_kind: nil,
             auth_renewal: nil,
             draft: nil,
+            simulation: nil,
             pipeline_time: nil,
             pipeline_phase_us: nil,
             pipelines_applied: false,

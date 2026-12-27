@@ -37,13 +37,15 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabFilterOracleTest do
   import Alternera.FilterGenerators
   import AlterneraWeb.ListHelpers
 
+  alias Alternera.SimulatorFixtures
   alias AlterneraWeb.ProxyMonitor.FilterHelpers
   alias AlterneraWeb.ProxyMonitor.HttpTab
 
   @table "#http-exchanges-stream"
 
   setup %{conn: conn} do
-    tenant = create_tenant()
+    # The Simulation filter is ignored while the tenant's simulator is off.
+    tenant = SimulatorFixtures.switch_simulator(create_tenant(), true)
 
     user =
       create_user(%{
@@ -218,7 +220,8 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabFilterOracleTest do
             " req=#{record.request_body_size}b resp=#{record.response_body_size}b" <>
             " #{record.client_protocol}/#{record.upstream_protocol}" <>
             " termination=#{inspect(record.termination)}" <>
-            " upstream=#{inspect(record.upstream)} on_error=#{inspect(record.on_error)}"
+            " upstream=#{inspect(record.upstream)} on_error=#{inspect(record.on_error)}" <>
+            " simulation_run_id=#{inspect(record.simulation_run_id)}"
 
         :error ->
           "  #{id} (not one of this run's rows)"

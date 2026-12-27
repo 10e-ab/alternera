@@ -394,6 +394,17 @@
           options={EnvironmentTag.filter_options(@environments)}
           id="environment-filter"
         />
+        <%!-- Simulation Filter: the simulation runs' exchanges
+              (`http_exchanges.simulation_run_id`). Hidden while the
+              tenant's simulator is off. --%>
+        <.alternera_filter_select
+          :if={@simulator}
+          label="Simulation"
+          name="filters[simulation]"
+          value={@filters["simulation"] || ""}
+          options={simulation_options(@filters["simulation"])}
+          id="simulation-filter"
+        />
         <%!-- Response Time Min --%>
         <.alternera_filter_text_input
           label="Min Time (ms)"
@@ -642,6 +653,30 @@
       id="remove-correlation-filter"
       aria-label="Remove the Correlation filter"
       phx-click="remove_correlation_filter"
+      phx-target={@myself}
+      class="ml-0.5 rounded-full p-0.5 hover:bg-blue-100 dark:hover:bg-blue-800"
+    >
+      <.icon name="hero-x-mark-mini" class="w-3.5 h-3.5" />
+    </button>
+  </div>
+
+  <%!-- The "Simulation" filter holding one run, set by that run's page
+        through the URL. --%>
+  <div
+    :if={simulation_run(@filters["simulation"])}
+    id="simulation-filter-chip"
+    class="mb-2 inline-flex items-center gap-1.5 rounded-full border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/20 px-3 py-1 text-xs text-blue-800 dark:text-blue-200"
+    title={@filters["simulation"]}
+  >
+    <.icon name="hero-funnel-mini" class="w-3.5 h-3.5" />
+    <span>
+      Simulation run <code class="font-mono">{String.slice(@filters["simulation"], 0, 8)}</code>
+    </span>
+    <button
+      type="button"
+      id="remove-simulation-filter"
+      aria-label="Remove the Simulation run filter"
+      phx-click="remove_simulation_filter"
       phx-target={@myself}
       class="ml-0.5 rounded-full p-0.5 hover:bg-blue-100 dark:hover:bg-blue-800"
     >

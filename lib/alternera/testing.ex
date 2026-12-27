@@ -40,5 +40,8 @@ defmodule Alternera.Testing do
     resource Alternera.Testing.PipelineTestResult
     resource Alternera.Testing.PipelineTestSchedule
     resource Alternera.Testing.SavedRequest
+    resource Alternera.Testing.Simulation
+    resource Alternera.Testing.SimulationRun
+    resource Alternera.Testing.SimulatorHost
   end
 end

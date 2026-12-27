@@ -50,6 +50,7 @@ defmodule Alternera.Pipelines.PreparedRequest do
 
   alias Alternera.HeaderUtils
   alias Alternera.HttpUtils
+  alias Alternera.MaskingAccess
   alias Alternera.Pipelines.BodyPhase
   alias Alternera.Pipelines.CallTargets
   alias Alternera.Pipelines.Engine
@@ -60,7 +61,9 @@ defmodule Alternera.Pipelines.PreparedRequest do
   alias Alternera.Pipelines.Runner
   alias Alternera.Pipelines.WireSecrets
   alias Alternera.Plugin.Body
+  alias Alternera.Proxy.Simulated
   alias Alternera.Proxy.Streaming.HeaderFold
+  alias Alternera.Settings
   alias Alternera.TenantFeatures
 
   @typedoc "A request as it is stored and as it is sent, its body decompressed."
@@ -77,6 +80,9 @@ defmodule Alternera.Pipelines.PreparedRequest do
           secret_token: String.t() | nil,
           steps: [map()]
         }
+
+  @typedoc "A pipeline ready to prepare requests (`compile/2`)."
+  @type compiled :: %{pipeline: struct(), prepared: map(), options: map() | keyword()}
 
   @typedoc """
   Why nothing may be sent: `reason`, a `message` to show, and the outcomes
@@ -96,11 +102,58 @@ defmodule Alternera.Pipelines.PreparedRequest do
   """
   @spec prepare(request(), String.t(), keyword()) :: {:ok, prepared()} | {:error, refusal()}
   def prepare(request, pipeline_id, opts) do
+    with {:ok, compiled} <- compile(pipeline_id, opts), do: run(request, compiled, opts)
+  end
+
+  @doc """
+  The pipeline ready to prepare many requests with `run/3`: read and
+  compiled once, so a run that sends hundreds a second reads nothing per
+  request. `opts` as `prepare/3` takes them.
+  """
+  @spec compile(String.t(), keyword()) :: {:ok, compiled()} | {:error, refusal()}
+  def compile(pipeline_id, opts) do
     tenant_id = Keyword.fetch!(opts, :tenant_id)
 
     with {:ok, pipeline} <- fetch(pipeline_id, opts[:actor], tenant_id) do
-      run(request, pipeline, tenant_id, opts)
+      # The tenant's switch for rewriting bodies in passing traffic is not
+      # asked: this is no traffic, and a step left out would send the stored
+      # body in place of the prepared one.
+      {:ok,
+       %{
+         pipeline: pipeline,
+         prepared: prepared_pipeline(pipeline, tenant_id, Keyword.get(opts, :dry_run, false)),
+         options: BodyPhase.options(tenant_id, body_transformations_enabled: true)
+       }}
     end
+  end
+
+  @doc """
+  Whether `user` may prepare a request in `tenant_id` now. A pipeline can copy
+  any value of a stored request to anywhere, so while the tenant masks
+  anything only someone who may see unmasked values may use one.
+  """
+  @spec may_prepare?(term(), String.t()) :: boolean()
+  def may_prepare?(user, tenant_id),
+    do: not masks_anything?(tenant_id) or MaskingAccess.unmasked?(user, tenant_id)
+
+  @doc "Whether the tenant masks a header, a query parameter or a body pattern."
+  @spec masks_anything?(String.t()) :: boolean()
+  def masks_anything?(tenant_id) do
+    Enum.any?(
+      [
+        Settings.get_mask_headers(tenant_id),
+        Settings.get_mask_query_params(tenant_id),
+        Settings.get_mask_body_patterns(tenant_id)
+      ],
+      &(&1 not in [nil, []])
+    )
+  end
+
+  @doc "Why `may_prepare?/2` said no, in words."
+  @spec not_permitted() :: String.t()
+  def not_permitted do
+    "This tenant masks values, and a pipeline could show them, so only someone who may see " <>
+      "masked values can prepare a request with a pipeline."
   end
 
   @doc """
@@ -202,14 +255,17 @@ defmodule Alternera.Pipelines.PreparedRequest do
 
   # -- the run ---------------------------------------------------------------
 
-  defp run(request, pipeline, tenant_id, opts) do
-    dry_run? = Keyword.get(opts, :dry_run, false)
-    prepared = prepared_pipeline(pipeline, tenant_id, dry_run?)
+  @doc """
+  Prepares `request` with a pipeline from `compile/2`. Answers as `prepare/3`.
 
-    # The tenant's switch for rewriting bodies in passing traffic is not
-    # asked: this is no traffic, and a step left out would send the stored
-    # body in place of the prepared one.
-    options = BodyPhase.options(tenant_id, body_transformations_enabled: true)
+  A simulation's run passes itself as `:simulated` (`Proxy.Simulated`) and a
+  trace of its own as `:trace_id`: the pipeline's calls then fall under the
+  run's rules, and its steps that reach outside fail unless the run lets them.
+  """
+  @spec run(request(), compiled(), keyword()) :: {:ok, prepared()} | {:error, refusal()}
+  def run(request, %{pipeline: pipeline, prepared: prepared, options: options}, opts) do
+    tenant_id = Keyword.fetch!(opts, :tenant_id)
+    dry_run? = Keyword.get(opts, :dry_run, false)
 
     if BodyPhase.over_hold?([prepared], :request_body, request.body || "", options) do
       refuse(
@@ -228,6 +284,7 @@ defmodule Alternera.Pipelines.PreparedRequest do
     input =
       request
       |> runner_request(tenant_id, token, opts[:environment_id])
+      |> put_run(opts[:simulated], opts[:trace_id])
       |> Map.put(:pipeline_dry_run, dry_run?)
       |> put_call_targets(tenant_id, opts[:environment_id])
       |> with_path_params(pipeline)
@@ -340,6 +397,15 @@ defmodule Alternera.Pipelines.PreparedRequest do
       body: body,
       has_body: body != ""
     }
+  end
+
+  defp put_run(request, nil, _trace_id), do: request
+
+  defp put_run(request, simulated, trace_id) do
+    Map.merge(request, %{
+      auth_info: Simulated.put(request.auth_info, simulated),
+      trace_id: trace_id
+    })
   end
 
   defp decode_query(query) do

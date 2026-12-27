@@ -215,7 +215,8 @@ warm, 38 ms cold, for the inventory and the client count of a tenant with
 
 `Landscape.Calls.read/5` counts the HTTP calls the tenant recorded in
 `http_exchanges` over a window, which is what the pages mean by "calls"
-and "failed"; `Traffic` counts connections and bytes. A call's host and
+and "failed"; `Traffic` counts connections and bytes. A simulation's calls
+(<<simulator>>) are left out. A call's host and
 port come from `coalesce(forwarded_url, url)` with a regular expression in
 SQL (`forwarded_host` is not filled), so a reverse site's call counts for
 its upstream. Three grouped queries run over the tenant's partition,
