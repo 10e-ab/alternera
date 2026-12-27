@@ -117,11 +117,15 @@ defmodule Alternera.RateLimiting.RateLimitManager do
     Process.put(@pdict_counter_table_key, counter_table)
     Process.put(@pdict_mode_table_key, mode_table)
 
-    # Skip the initial DB load for tests.
+    # Skip the initial DB load for tests. The limits are the tenant's
+    # settings, which the test's own cache has: from the application-wide one
+    # every counter would be without a limit, and the once-a-second check
+    # would resume recording in a full window.
     opts = [
       counter_table: counter_table,
       mode_table: mode_table,
-      skip_initial_load: true
+      skip_initial_load: true,
+      inherit_pdict: Alternera.SettingsCache.instance_pdict_entries()
     ]
 
     with {:ok, pid} <- GenServer.start_link(__MODULE__, opts) do
@@ -270,6 +274,9 @@ defmodule Alternera.RateLimiting.RateLimitManager do
     counter_table = Keyword.get(opts, :counter_table, @default_counter_table)
     mode_table = Keyword.get(opts, :mode_table, @default_mode_table)
     skip_initial_load = Keyword.get(opts, :skip_initial_load, false)
+
+    # Set by start_test_instance/1 only; see the note there.
+    for {key, value} <- Keyword.get(opts, :inherit_pdict, []), do: Process.put(key, value)
 
     # Create the ETS tables, unless a test instance handed over ready-made ones
     # (references rather than names — see start_test_instance/1).

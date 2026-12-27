@@ -75,6 +75,9 @@ defmodule Alternera.Integration.RateLimiting.AutoResumeIntegrationTest do
           # Manually set to passthrough (simulating rate limit trigger)
           RateLimitManager.set_mode(tenant.id, :http, :passthrough, "5/second exceeded")
 
+          # The once-a-second check resumes nothing while the window is full.
+          send(server, :check_window_resets)
+
           # Flush pending casts
           :sys.get_state(server)
 
