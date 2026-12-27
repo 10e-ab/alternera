@@ -9,10 +9,10 @@ defmodule Alternera.Testing.FlowBatchTest do
   import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
   import ExUnit.CaptureLog
 
-  alias Alternera.Partition.UUIDv7
   alias Alternera.Proxy.HttpExchange
   alias Alternera.SystemActor
   alias Alternera.Testing.FlowBatch
+  alias Alternera.UUIDv7TestHelper
 
   setup do
     %{tenant: create_tenant()}
@@ -40,7 +40,7 @@ defmodule Alternera.Testing.FlowBatchTest do
 
     HttpExchange
     |> Ash.Changeset.for_create(:create, Map.merge(base, attrs))
-    |> Ash.Changeset.force_change_attribute(:id, UUIDv7.from_datetime(at))
+    |> Ash.Changeset.force_change_attribute(:id, UUIDv7TestHelper.uuid7_from_datetime(at))
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 

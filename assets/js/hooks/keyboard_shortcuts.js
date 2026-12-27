@@ -4,6 +4,7 @@
  *   G L  → /monitor  (Live monitor)
  *   G S  → /search
  *   G P  → /pipelines
+ *   G M  → /migrations
  *   G R  → /resources (when the navbar shows Resources)
  *   G Y  → /systems
  *   G W  → /specs (specs, requests and tasks)
@@ -30,6 +31,7 @@ const PAGE_SHORTCUTS = {
   l: "/monitor",
   s: "/search",
   p: "/pipelines",
+  m: "/migrations",
   r: "/resources",
   y: "/systems",
   w: "/specs",

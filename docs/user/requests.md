@@ -512,6 +512,14 @@ the estimate afterwards, the card says **It changed since you accepted
 it** and asks you again. Who accepted which estimate is in the
 **History**. A request you build yourself has no such box.
 
+## Migrations
+
+When the tenant has [migrations](migrations.md), this part lists the
+integrations moved here from another platform for this request, with who answers
+in each environment. **Start a migration** makes one for the request. A
+difference accepted in a migration can be proposed for the spec: it is then a
+scenario under **Features**.
+
 ## Result and history
 
 **What came of it** lists what was built from the request: pipelines, API

@@ -134,6 +134,7 @@ defmodule Alternera.Proxy.ForwardCall do
           optional(:request_draft) => String.t() | nil,
           optional(:open_draft) => struct() | nil,
           optional(:draft_call) => DraftCall.draft() | nil,
+          optional(:without_pipeline) => %{id: String.t(), name: String.t()} | nil,
           optional(:in_app) => boolean(),
           optional(:door) => :forward | {:site, map()} | :no_site
         }
@@ -531,6 +532,11 @@ defmodule Alternera.Proxy.ForwardCall do
   defp with_request_draft(auth_info, %{draft_call: %{} = draft}),
     do: DraftCall.carry(auth_info, draft)
 
+  # A request for the platform a pipeline took over from (`Testing.OldPlatform`):
+  # it is served as if that pipeline were not there.
+  defp with_request_draft(auth_info, %{without_pipeline: %{id: _, name: _} = pipeline}),
+    do: Map.put(auth_info, :without_pipeline, pipeline)
+
   defp with_request_draft(auth_info, _call), do: auth_info
 
   defp serve(call, uri, user, depth, exchange_id, deadline, read) do
@@ -617,7 +623,10 @@ defmodule Alternera.Proxy.ForwardCall do
         # exchange runs in place of the ones its host matches.
         candidates: Map.get(call, :candidates),
         no_bypass: Map.get(call, :no_bypass) == true,
-        no_site: Map.get(call, :door) == :no_site
+        no_site: Map.get(call, :door) == :no_site,
+        # The app chose the site for this host itself, so the handler does not
+        # look it up among the sites served to clients.
+        site_host: if(match?(%{door: {:site, _}}, call), do: HeaderUtils.lower_value(uri.host))
       }
     ]
 

@@ -204,6 +204,33 @@ defmodule AlterneraWeb.FeatureUse do
     end
   end
 
+  # What a migration keeps from clients stays kept (`MigrationUnit.held/3`).
+  def read(tenant_id, :migrations) do
+    with {:ok, [migrations, held]} <-
+           counts(tenant_id, """
+           SELECT (SELECT count(*) FROM migration_units WHERE tenant_id = $1),
+                  (SELECT count(*) FROM migration_units u
+                   WHERE tenant_id = $1 AND pipeline_id IS NOT NULL
+                     AND NOT EXISTS (SELECT 1 FROM migration_sites s
+                                     WHERE s.unit_id = u.id AND s.answers = 'new'))
+           """) do
+      used(migrations, fn ->
+        %{
+          count: migrations,
+          title: "#{counted(migrations, "migration")} will be hidden",
+          effects:
+            [
+              "Whoever answers now goes on answering, and the requests are recorded as before.",
+              held > 0 &&
+                "#{counted(held, "new pipeline")} in a migration still cannot be reached by clients."
+            ]
+            |> Enum.filter(& &1),
+          link: %{label: "Show the migrations", path: "/migrations"}
+        }
+      end)
+    end
+  end
+
   # Nothing of these runs for the tenant: pipelines go on reading the
   # resources, and the Observatory's runs are the installation's.
   def read(_tenant_id, id) when id in [:resources, :assistant, :observatory], do: {:ok, nil}

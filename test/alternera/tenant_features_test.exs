@@ -99,6 +99,13 @@ defmodule Alternera.TenantFeaturesTest do
     assert length(ids) == length(TenantFeatures.all()) - 1
   end
 
+  test "migrations are closed by their own switch, and by the pipelines'", ctx do
+    {:ok, _} = TenantFeatures.put(ctx.tenant, :pipelines, false, ctx.admin)
+    assert TenantFeatures.page_off(ctx.tenant.id, "/migrations/1") == :pipelines
+    {:ok, _} = TenantFeatures.put(ctx.tenant, :migrations, false, ctx.admin)
+    assert TenantFeatures.page_off(ctx.tenant.id, "/migrations") == :migrations
+  end
+
   test "a page is closed by its feature, a document only by both of its", ctx do
     {:ok, _} = TenantFeatures.put(ctx.tenant, :requests, false, ctx.admin)
     assert TenantFeatures.page_off(ctx.tenant.id, "/requests/new") == :requests
@@ -106,6 +113,7 @@ defmodule Alternera.TenantFeaturesTest do
     assert TenantFeatures.page_off(ctx.tenant.id, "/documents/1") == nil
     assert TenantFeatures.page_off(ctx.tenant.id, "/monitor") == nil
     assert TenantFeatures.page_off(ctx.tenant.id, "/") == nil
+    assert TenantFeatures.page_off(ctx.tenant.id, "/migrations") == nil
 
     {:ok, _} = TenantFeatures.put(ctx.tenant, :systems, false, ctx.admin)
     assert TenantFeatures.page_off(ctx.tenant.id, "/documents/1") == :requests

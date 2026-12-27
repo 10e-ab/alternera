@@ -79,7 +79,7 @@ defmodule AlterneraWeb.Layouts do
     default: nil,
     doc: """
     Which nav item to highlight — :monitor, :search, :tests, :pipelines,
-    :resources, :systems, :specs, :alerts, :observatory, :docs, :settings or :admin; nil highlights none.
+    :migrations, :resources, :systems, :specs, :alerts, :observatory, :docs, :settings or :admin; nil highlights none.
 
     A literal from the caller on purpose. This used to be derived from
     `current_uri` inside this function, and a value computed in a function
@@ -316,6 +316,15 @@ defmodule AlterneraWeb.Layouts do
             count_label="open, nobody has it"
           />
           <.nav_link
+            :if={nav_feature?(@current_user, :migrations) and nav_feature?(@current_user, :pipelines)}
+            navigate={"/migrations" <> nav_query(@current_uri)}
+            active={@active_section == :migrations}
+            icon="hero-arrows-right-left"
+            label="Migrations"
+            shortcut="G M"
+            class="lg:max-xl:hidden"
+          />
+          <.nav_link
             :if={nav_feature?(@current_user, :systems)}
             navigate={"/systems" <> nav_query(@current_uri)}
             active={@active_section == :systems}
@@ -407,6 +416,18 @@ defmodule AlterneraWeb.Layouts do
             More <.icon name="hero-chevron-down" class="w-3.5 h-3.5 ml-0.5" />
           </:trigger>
           <:group>
+            <.nav_link
+              :if={
+                nav_feature?(@current_user, :migrations) and nav_feature?(@current_user, :pipelines)
+              }
+              navigate={"/migrations" <> nav_query(@current_uri)}
+              active={@active_section == :migrations}
+              icon="hero-arrows-right-left"
+              label="Migrations"
+              in_menu
+              palette={false}
+              class="xl:hidden"
+            />
             <.nav_link
               :if={nav_feature?(@current_user, :systems)}
               navigate={"/systems" <> nav_query(@current_uri)}
@@ -740,7 +761,7 @@ defmodule AlterneraWeb.Layouts do
   defp tenant_switcher?(_user), do: false
 
   # The sections More holds at some width; More is marked active on them.
-  defp more_sections, do: [:systems, :resources, :specs, :observatory]
+  defp more_sections, do: [:migrations, :systems, :resources, :specs, :observatory]
 
   attr :current_user, :map, required: true
   attr :current_scope, :map, default: nil

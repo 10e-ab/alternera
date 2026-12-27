@@ -959,7 +959,7 @@ defmodule Alternera.Proxy.HttpExchange do
       allow_nil? true
       public? true
 
-      description "The exchange whose pipeline's Request step made this call."
+      description "The exchange whose pipeline's Request step made this call, or the request this one is a copy of, sent to the old platform of a migration."
     end
 
     attribute :trace_id, :uuid do

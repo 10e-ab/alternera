@@ -63,6 +63,7 @@ defmodule Alternera.Pipelines.OutboundCall do
       request_draft: request_draft(request),
       open_draft: open_draft(request),
       draft_call: DraftCall.of(Map.get(request, :auth_info)),
+      without_pipeline: without_pipeline(request),
       depth: Map.get(context, :call_depth, 0) + 1
     }
     |> with_record_exchange(request, context)
@@ -75,6 +76,13 @@ defmodule Alternera.Pipelines.OutboundCall do
   # steps make run it too.
   defp open_draft(%{auth_info: %{open_draft: %{id: _} = pipeline}}), do: pipeline
   defp open_draft(_request), do: nil
+
+  # A request served without one pipeline (`Testing.OldPlatform`): so are the
+  # calls other pipelines make for it.
+  defp without_pipeline(%{auth_info: %{without_pipeline: %{id: _, name: _} = pipeline}}),
+    do: pipeline
+
+  defp without_pipeline(_request), do: nil
 
   # An exchange that is not recorded (a trigger's run with recording off)
   # makes calls that are not recorded either (`Proxy.ForwardCall`), and a

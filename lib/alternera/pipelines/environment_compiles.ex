@@ -201,6 +201,36 @@ defmodule Alternera.Pipelines.EnvironmentCompiles do
   end
 
   @doc """
+  Follows a change of what the tenant's migrations hold
+  (`MigrationUnit.holds/1`): a compiled set was built with, or without, the
+  pipeline. Each environment that compiles runs interpreted at once, and is
+  compiled again in the background. Always `:ok`.
+  """
+  @spec follow_holds(String.t()) :: :ok
+  def follow_holds(tenant_id) do
+    case SQL.query(
+           Repo,
+           "SELECT id::text FROM environments WHERE tenant_id = $1 AND compile_releases",
+           [Ecto.UUID.dump!(tenant_id)]
+         ) do
+      {:ok, %{rows: rows}} ->
+        for [environment_id] <- rows, on? <- [false, true] do
+          setting_changed(tenant_id, environment_id, on?)
+        end
+
+        :ok
+
+      {:error, error} ->
+        Logger.error(
+          "The compiled environments of tenant #{tenant_id} were not read, and may run what a " <>
+            "migration changed: #{inspect(error)}"
+        )
+
+        :ok
+    end
+  end
+
+  @doc """
   Compiles again, for every tenant, each environment whose compile is
   undone (see the moduledoc): the boot task (`Alternera.Application`)
   when `background?/0`. Logs what it did; always `:ok`.
@@ -311,10 +341,13 @@ defmodule Alternera.Pipelines.EnvironmentCompiles do
     activation_id = active.activation.id
     record(activation_id, environment_id, :compiling, nil, nil)
 
-    with {:ok, pipelines} <- set_pipelines(tenant_id, active),
-         {:ok, key} <- key(tenant_id, active),
+    # The key is read before the set and again once it is built: a migration may
+    # hold, or let go, one of its pipelines meanwhile (`follow_holds/1`).
+    with {:ok, key} <- key(tenant_id, active),
+         {:ok, pipelines} <- set_pipelines(tenant_id, active),
          {:ok, version} <- shared_or_built(tenant_id, environment_id, active, pipelines, key),
-         {:ok, version} <- still_there(tenant_id, environment_id, active, pipelines, key, version) do
+         {:ok, version} <- still_there(tenant_id, environment_id, active, pipelines, key, version),
+         {:current, {:ok, ^key}} <- {:current, key(tenant_id, active)} do
       case record(activation_id, environment_id, :compiled, version, nil) do
         :newest ->
           Logger.info(
@@ -329,6 +362,8 @@ defmodule Alternera.Pipelines.EnvironmentCompiles do
           :superseded
       end
     else
+      {:current, {:ok, _other}} -> compile_active(tenant_id, environment_id, active)
+      {:current, {:error, reason}} -> failed(tenant_id, environment_id, activation_id, reason)
       {:error, reason} -> failed(tenant_id, environment_id, activation_id, reason)
     end
   end
@@ -411,8 +446,9 @@ defmodule Alternera.Pipelines.EnvironmentCompiles do
   reason}`. Two activations with the same key compile to the same module.
   """
   @spec key(String.t(), map()) :: {:ok, String.t()} | {:error, term()}
-  def key(tenant_id, %{release: release, items: items}) do
-    with {:ok, seen} <- definition_releases_seen(tenant_id, release.api_releases_as_of) do
+  def key(tenant_id, %{release: release} = active) do
+    with {:ok, items} <- run_items(tenant_id, active),
+         {:ok, seen} <- definition_releases_seen(tenant_id, release.api_releases_as_of) do
       term = {
         items |> Enum.map(fn {id, revision} -> {to_string(id), revision} end) |> Enum.sort(),
         sorted(release.pinned_schemas),
@@ -426,6 +462,10 @@ defmodule Alternera.Pipelines.EnvironmentCompiles do
 
       {:ok, :crypto.hash(:sha256, :erlang.term_to_binary(term)) |> Base.encode16(case: :lower)}
     end
+  end
+
+  defp run_items(tenant_id, active) do
+    with :error <- EnvironmentReleases.run_items(tenant_id, active), do: {:error, :unread}
   end
 
   defp sorted(%{} = map), do: map |> Enum.map(fn {k, v} -> {to_string(k), v} end) |> Enum.sort()

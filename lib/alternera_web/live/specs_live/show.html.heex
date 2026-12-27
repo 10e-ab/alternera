@@ -89,6 +89,7 @@
           <:tab id="landscape" label="Landscape" group="" count={length(@view.participants)} />
           <:tab id="features" label="Features" group="" count={totals.total} />
           <:tab id="requests" label="Open requests" group="" count={length(@open_requests)} />
+          <:tab :if={@migrations} id="migrations" label="Migrations" group="" />
           <:tab id="history" label="History" group="" />
           <:under for="features">
             <a
@@ -721,6 +722,16 @@
 
           <%!-- THE CHANGES. As a request's Changes: who, when, and what was
                before and after. --%>
+          <.live_component
+            :if={@section == "migrations" and @migrations}
+            module={AlterneraWeb.MigrationsLive.Section}
+            id="spec-migrations"
+            belongs_to={{:spec, @view.spec.id}}
+            tenant_id={@tenant_id}
+            tenant_query={@tenant_query}
+            current_user={@current_user}
+          />
+
           <div :if={@section == "history" and @history} class="alternera-card" id="spec-history">
             <.card_head title="History" help={:spec_history} />
             <div class="grid gap-3.5 p-4" id="spec-history-list">

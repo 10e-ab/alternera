@@ -50,30 +50,38 @@ defmodule Alternera.Testing.FlowComparison do
   """
   @spec many(HttpExchange.t(), map(), [map()], keyword()) :: {:ok, map()} | {:error, term()}
   def many(exchange, pipeline, pipelines, opts) do
-    %{actor: actor, tenant: tenant, limit: limit} = Map.new(opts)
-    tell = Keyword.get(opts, :progress, fn _done, _total -> :ok end)
+    %{actor: actor, limit: limit} = Map.new(opts)
 
     with {:ok, picked} <- FlowBatch.requests(exchange, pipeline, actor: actor, limit: limit) do
-      stored = Enum.map(pipelines, &PipelineTests.stored_form/1)
-      scope = MaskingAccess.scope(actor, tenant.id)
-      total = length(picked.ids)
-      tell.(0, total)
-
-      summary =
-        picked.ids
-        |> FlowBatch.run(PipelineTests.stored_form(pipeline), stored,
-          actor: actor,
-          tenant: tenant.id,
-          describe: &request(&1, tenant.id, scope),
-          summarise: &findings(&1, stored, tenant.id, scope),
-          progress: &tell.(&1, total),
-          run: [tenant: tenant]
-        )
-        |> Enum.map(&%{&1 | reason: shown_reason(&1.reason, tenant.id, scope)})
-        |> FlowBatch.add_up()
-
+      summary = picked.ids |> results(pipeline, pipelines, opts) |> FlowBatch.add_up()
       {:ok, Map.merge(summary, Map.take(picked, [:scanned, :more?]))}
     end
+  end
+
+  @doc """
+  Runs the exchanges `ids` through `pipeline` and answers `FlowBatch.run/4`'s
+  results, their findings as `findings/4`'s. Options: `many/4`'s but `:limit`,
+  and `:quiet_seconds`, `Proxy.ExchangeFlow.fetch/2`'s.
+  """
+  @spec results([String.t()], map(), [map()], keyword()) :: [FlowBatch.result()]
+  def results(ids, pipeline, pipelines, opts) do
+    %{actor: actor, tenant: tenant} = Map.new(opts)
+    tell = Keyword.get(opts, :progress, fn _done, _total -> :ok end)
+    stored = Enum.map(pipelines, &PipelineTests.stored_form/1)
+    scope = MaskingAccess.scope(actor, tenant.id)
+    total = length(ids)
+    tell.(0, total)
+
+    ids
+    |> FlowBatch.run(PipelineTests.stored_form(pipeline), stored,
+      actor: actor,
+      tenant: tenant.id,
+      describe: &request(&1, tenant.id, scope),
+      summarise: &findings(&1, stored, tenant.id, scope),
+      progress: &tell.(&1, total),
+      run: [{:tenant, tenant} | Keyword.take(opts, [:quiet_seconds])]
+    )
+    |> Enum.map(&%{&1 | reason: shown_reason(&1.reason, tenant.id, scope)})
   end
 
   # What stopped a run may quote what it read.

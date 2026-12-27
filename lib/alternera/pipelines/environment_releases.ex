@@ -47,6 +47,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   alias Alternera.Pipelines.EnvironmentCompiles
   alias Alternera.Pipelines.EnvironmentGit
   alias Alternera.Pipelines.EnvironmentSettings
+  alias Alternera.Pipelines.MigrationUnit
   alias Alternera.Pipelines.PipelineRelease
   alias Alternera.Pipelines.PipelineReleaseActivation
   alias Alternera.Pipelines.Releases
@@ -60,7 +61,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   require Ash.Query
 
   @typedoc "What a request's environment serves (`served/1`)."
-  @type served :: :default | :saves | {:releases, String.t()}
+  @type served :: :default | {:saves, String.t()} | {:releases, String.t()}
 
   @typedoc """
   An environment's active release as its traffic reads it: the release
@@ -758,7 +759,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
 
       environment_id ->
         case EnvironmentSettings.source(environment_id) do
-          :saves -> :saves
+          :saves -> {:saves, environment_id}
           :releases -> {:releases, environment_id}
           nil -> :default
         end
@@ -809,12 +810,30 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
 
   @doc """
   The pipelines `active` serves, in evaluation order, each read back at its
-  revision (a pipeline disabled at it left out): `{:ok, pipelines}`, or
+  revision (a pipeline disabled at it, or held there by a migration
+  (`run_items/2`), left out): `{:ok, pipelines}`, or
   `:error` (logged) when one cannot be read: a set without it could skip an
   auth pipeline, so the environment's requests are refused instead.
   """
   @spec pipelines(String.t(), active()) :: {:ok, [map()]} | :error
-  def pipelines(tenant_id, %{items: items}) do
+  def pipelines(tenant_id, active) do
+    with {:ok, items} <- run_items(tenant_id, active), do: read_back(tenant_id, items)
+  end
+
+  @doc """
+  What `active` runs, pipeline id => revision: its set without the pipelines a
+  migration holds in its environment (`MigrationUnit.held/3`), or `:error`
+  (logged). The set itself keeps them, for the next release over it.
+  """
+  @spec run_items(String.t(), active()) :: {:ok, %{String.t() => pos_integer()}} | :error
+  def run_items(tenant_id, %{items: items, activation: activation}) do
+    with {:ok, holds} <- MigrationUnit.holds(tenant_id) do
+      held = MigrationUnit.held(holds, to_string(activation.environment_id))
+      {:ok, Map.reject(items, fn {id, _revision} -> to_string(id) in held end)}
+    end
+  end
+
+  defp read_back(tenant_id, items) do
     items
     |> Enum.sort()
     |> Enum.reduce_while({:ok, []}, fn {id, revision}, {:ok, acc} ->

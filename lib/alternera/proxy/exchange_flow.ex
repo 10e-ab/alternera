@@ -134,7 +134,8 @@ defmodule Alternera.Proxy.ExchangeFlow do
       |> Enum.reject(&(&1.id == inbound.id))
       |> Enum.map(&{&1, sequence(&1)})
       |> Enum.filter(fn {row, seq} ->
-        row.parent_exchange_id == inbound.id or under?(seq, prefix)
+        not copy?(row, inbound) and
+          (row.parent_exchange_id == inbound.id or under?(seq, prefix))
       end)
 
     {arrivals, sent} = Enum.split_with(numbered, fn {row, _seq} -> inbound?(row) end)
@@ -200,6 +201,13 @@ defmodule Alternera.Proxy.ExchangeFlow do
 
   # A request that arrived at a reverse site and that no pipeline of ours made.
   defp inbound?(row), do: row.direction == :reverse and is_nil(row.parent_exchange_id)
+
+  # The request sent once more to the platform a pipeline took over from
+  # (`Testing.OldPlatform`): not a call made for it.
+  defp copy?(row, inbound) do
+    row.parent_exchange_id == inbound.id and row.direction == :reverse and
+      row.method == inbound.method and row.url == inbound.url
+  end
 
   # Whether a row belongs to what `inbound` caused, by its number: every row
   # when `inbound` has none, else those numbered under it (and one with its

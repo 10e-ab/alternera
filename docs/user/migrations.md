@@ -1,0 +1,118 @@
+---
+title: Migrations
+section: Testing
+order: 24
+summary: Follow an integration on its way here from another platform, compare the new pipeline with the old platform, and switch to it one environment at a time.
+verified: "0.9.0"
+---
+
+A migration follows one integration that you move here from another
+platform. The old platform goes on answering while the new pipeline is
+compared with it on the recorded requests. When you trust the pipeline you
+switch to it, one environment at a time. The
+[**Migrations**](app:/migrations) page lists them. It is there when both
+**Migrations** and **Pipelines** are on under the tenant's
+[Features](tenant-settings.md#features).
+
+## Starting one
+
+Choose **New migration** and give it a name, the
+[reverse sites](reverse-proxy.md) its requests come in through, one for each
+environment. A site's environment is the one set on the site. **Live (default)**
+is the default environment, the one of every site without an environment of its
+own.
+Which requests belong to the migration you say with the same
+[conditions](pipelines.md#conditions) as a pipeline's, such as a method and a
+path. Without any, every request of the sites does. Conditions on the client, its
+address and the key exchange are not offered, because a recorded request cannot
+be matched on them here. The new pipeline and
+more sites can be added later with **Edit** under **Actions**. A tenant admin
+or a developer does this; every member can read.
+
+A migration can belong to a [request](requests.md) or a [spec](specs.md).
+**Start a migration** in the **Migrations** part of either fills that in, and
+both list their migrations there.
+
+## An environment at a time
+
+The page of a migration has a card for each environment. The line in it says
+how far you have come there: **Record**, **Compare**, **New pipeline
+answers**, **Keep checking**, **Done**. **Keep checking** is there only for
+requests that [can be checked after the switch](#keep-checking). Under the line
+stands who answers now, and the button that changes it:
+
+- **Switch to the new pipeline** makes the pipeline answer from the next
+  request on. The pipeline has to be enabled, and in an environment that takes
+  releases a [release](pipelines.md#releases) with it has to be live there.
+- **Switch back to the old platform** undoes that, also from the next request
+  on.
+
+Where the pipeline answers, **Mark as done** says that you no longer need the
+old platform there. It turns **Compare** off and changes nothing for clients.
+**Not done yet** takes it back, and so does switching back.
+
+Until you switch, no client reaches the pipeline in that environment, even when
+it is enabled or released. An enabled pipeline that already answers clients
+stops when you put it in a migration. A call with a
+[draft token](work.md#calling-a-draft-from-outside) for what is saved still runs it, so you can try it.
+
+If the pipeline is turned off or deleted after the switch, or a release without it
+is made live, the card says **The new pipeline does not run**, and requests go on
+without it.
+
+A migration that gets another pipeline starts over: the old platform answers in
+every environment, and what was compared and decided is gone.
+
+While a migration has a site, the site keeps its environment and cannot be
+deleted. Turn the pipeline off before you delete a migration whose old platform
+still answers somewhere.
+
+## Comparing
+
+Turn on **Compare** in the environments whose requests you want to compare. The
+comparison runs the pipeline on up to 100 of the newest recorded requests of each
+with the recorded backend answers, as in
+[comparing many requests](flow-comparison.md#comparing-many-requests), so
+nothing is sent to the backends. What has to be recorded is the same. **Compare
+again** runs it once more. Requests that the old platform did not answer, such as
+one refused at the site's sign-in, are left out.
+
+Each difference is listed once. It names the environments it comes from, each
+with how many of the requests compared there have it, as in **Test: 3 of 9
+requests**. Choose one under **Show**, or select **Show** in the card of an
+environment, to see only its differences. A difference is decided once, for all
+environments:
+
+- **Accept the new way** when the pipeline is right.
+- **Ignore from now on** when the difference does not matter.
+- A difference that a later comparison no longer finds moves to **Fixed**.
+
+A request counts as different for as long as one of its differences is open.
+
+## Keep checking
+
+When the pipeline answers, **Compare** can stay on for requests that only read
+(`GET` and `HEAD`). Each comparison then sends copies of up to 50 of the newest of
+them to the old platform behind the site, and compares the pipeline with what it
+answers now. The copies carry the client's own headers, go to nobody but the old
+platform, and are recorded. A request is copied once.
+
+**Compare** is not possible after the switch when:
+
+- the migration is only about requests that change something. The old platform
+  would do each of them twice, such as creating an order again;
+- the site has no upstream, so there is no old platform behind it;
+- the site requires clients to sign in, because what they sign in with is not
+  recorded.
+
+A request that could not be checked is listed with the reason, for example that
+the recording masks its credentials or that the client's sign-in has run out.
+
+## Telling the spec
+
+When the migration belongs to a request that changes a spec, or to a spec, an
+accepted difference has **Propose for the spec**. Write in a sentence what the
+spec should say. It becomes a scenario that the request adds, gets the request's
+usual approval, and reaches the spec when the request is built. A migration that
+belongs to a spec gets a new request for it. **Undo** or **Open again** takes the
+sentence off the request, unless it was built.

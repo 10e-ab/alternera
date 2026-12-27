@@ -50,6 +50,10 @@ defmodule AlterneraWeb.SpecsLive.Show do
   to the request's Landscape belongs in those components, so that both
   pages get it.
 
+  **Migrations** (`MigrationsLive.Section`) is there only for a tenant that
+  has the feature: the integrations moved here from another platform for this
+  spec.
+
   A refusal from the Library is shown as its own sentence
   (`SpecsLive.Components.page_message/1`). A feature's actions are buttons
   from the `md` breakpoint up and an Actions menu below it.
@@ -76,6 +80,7 @@ defmodule AlterneraWeb.SpecsLive.Show do
   alias Alternera.Specs.Library
   alias AlterneraWeb.Components.Picture
   alias AlterneraWeb.LandscapeRows
+  alias AlterneraWeb.MigrationsLive.Components, as: MigrationsComponents
   alias AlterneraWeb.RequestLive.Components, as: RequestComponents
   alias AlterneraWeb.SpecsLive.Choices
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
@@ -89,7 +94,7 @@ defmodule AlterneraWeb.SpecsLive.Show do
     remove_flow remove_data add_system remove_system)
 
   # The page opens on the landscape, as a request does on its systems.
-  @sections ~w(landscape features requests history)
+  @sections ~w(landscape features requests migrations history)
   @landing "landscape"
 
   @kinds %{"system" => :system, "pipeline" => :pipeline, "api_definition" => :api_definition}
@@ -112,6 +117,7 @@ defmodule AlterneraWeb.SpecsLive.Show do
      |> assign(:view, nil)
      |> assign(:open, MapSet.new())
      |> assign(:history, nil)
+     |> assign(:migrations, MigrationsComponents.available?(tenant_id))
      |> assign(:open_requests, [])
      |> assign(:open_requests_error, false)
      |> assign(:request_changes, %{})
@@ -138,6 +144,9 @@ defmodule AlterneraWeb.SpecsLive.Show do
     end
 
     section = if params["section"] in @sections, do: params["section"], else: @landing
+
+    section =
+      if section == "migrations" and not socket.assigns.migrations, do: @landing, else: section
 
     socket =
       socket

@@ -16,6 +16,7 @@ defmodule Alternera.Pipelines.Engine do
   alias Alternera.Pipelines.CalledExecutions
   alias Alternera.Pipelines.Flow
   alias Alternera.Pipelines.Hooks
+  alias Alternera.Pipelines.MigrationUnit
   alias Alternera.Pipelines.ReadFailures
   alias Alternera.Pipelines.Runner
   alias Alternera.Pipelines.Runner.Error
@@ -61,6 +62,10 @@ defmodule Alternera.Pipelines.Engine do
   # What `served/1` calls a request that runs drafts, or what is saved, in a
   # space of its own.
   @drafted [:request_draft, :open_draft, :saved_call]
+
+  # The sets that are laid over another: those, and an environment's without
+  # one pipeline.
+  @overlays [:without_pipeline | @drafted]
 
   # Client API
 
@@ -219,7 +224,7 @@ defmodule Alternera.Pipelines.Engine do
     case {served(request), Pipelines.TenantVars.environment(request)} do
       # An Async step's run that a draft started: the drafts run in it too.
       {{kind, _draft, _base} = drafted, _environment}
-      when kind in @drafted ->
+      when kind in @overlays ->
         with {:ok, prepared, off} <- draft_run_set(tenant_id, drafted) do
           request
           |> with_draft_store(tenant_id, drafted)
@@ -265,8 +270,8 @@ defmodule Alternera.Pipelines.Engine do
       :default ->
         :default
 
-      :saves ->
-        saved_set(tenant_id)
+      {:saves, id} ->
+        saved_set(tenant_id, id)
 
       {:releases, id} ->
         case environment_set(tenant_id, id) do
@@ -316,13 +321,13 @@ defmodule Alternera.Pipelines.Engine do
           :default ->
             apply_live(request, tenant_id, opts)
 
-          :saves ->
-            apply_saved(request, tenant_id, opts)
+          {:saves, environment_id} ->
+            apply_saved(request, tenant_id, environment_id, opts)
 
           {:releases, environment_id} ->
             apply_environment(request, tenant_id, environment_id, opts)
 
-          {kind, draft, base} when kind in @drafted ->
+          {kind, draft, base} when kind in @overlays ->
             apply_drafts(request, tenant_id, {kind, draft, base}, blocks, opts)
         end
     end
@@ -421,7 +426,7 @@ defmodule Alternera.Pipelines.Engine do
   defp tenants_live?(tenant_id, {:releases, environment_id}),
     do: environment_set(tenant_id, environment_id) == {:ok, :default}
 
-  defp tenants_live?(_tenant_id, :saves), do: false
+  defp tenants_live?(_tenant_id, {:saves, _environment_id}), do: false
 
   # None where an API granted the call Live: its blocks step aside there.
   defp live_blocks(_pipelines, %{api_access: api}) when is_binary(api), do: %{}
@@ -451,20 +456,26 @@ defmodule Alternera.Pipelines.Engine do
   # drafts over what is saved, or runs what is saved, whatever its
   # environment serves: the environment gives it the variables, secrets and
   # settings alone, and the access its caller must have there too
-  # (`live_gate/4`).
+  # (`live_gate/4`). It runs what a migration holds there as well
+  # (`{:saves, :all}`), so a pipeline can be called before it answers. A copy
+  # for the platform a pipeline took over from (`auth_info.without_pipeline`,
+  # `Testing.OldPlatform`) runs its environment's set without that pipeline.
   defp served(request) do
     case request do
       %{auth_info: %{draft_call: %{kind: :request, request_id: request_id}}} ->
-        {:request_draft, request_id, :saves}
+        {:request_draft, request_id, {:saves, :all}}
 
       %{auth_info: %{draft_call: %{kind: :saved}}} ->
-        {:saved_call, "saved", :saves}
+        {:saved_call, "saved", {:saves, :all}}
 
       %{auth_info: %{request_draft: request_id}} when is_binary(request_id) ->
         {:request_draft, request_id, Pipelines.EnvironmentReleases.served(request)}
 
       %{auth_info: %{open_draft: %Pipelines.Pipeline{} = pipeline}} ->
         {:open_draft, pipeline, Pipelines.EnvironmentReleases.served(request)}
+
+      %{auth_info: %{without_pipeline: %{id: _, name: _} = pipeline}} ->
+        {:without_pipeline, pipeline, Pipelines.EnvironmentReleases.served(request)}
 
       _request ->
         Pipelines.EnvironmentReleases.served(request)
@@ -550,12 +561,12 @@ defmodule Alternera.Pipelines.Engine do
   # The enabled pipelines the request's environment serves.
   defp served_list(tenant_id, :default), do: read_tenant_pipelines(tenant_id)
 
-  defp served_list(tenant_id, :saves) do
-    with :error <- saved_set(tenant_id), do: :unread
+  defp served_list(tenant_id, {:saves, environment_id}) do
+    with :error <- saved_set(tenant_id, environment_id), do: :unread
   end
 
   defp served_list(tenant_id, {kind, _draft, _base} = served)
-       when kind in @drafted,
+       when kind in @overlays,
        do: drafted_set(tenant_id, served)
 
   defp served_list(tenant_id, {:releases, environment_id}) do
@@ -600,10 +611,10 @@ defmodule Alternera.Pipelines.Engine do
   end
 
   defp access_table(:default), do: :live
-  defp access_table(:saves), do: :saved
+  defp access_table({:saves, _environment_id}), do: :saved
   defp access_table({:releases, environment_id}), do: {:environment, environment_id}
 
-  defp access_table({kind, _draft, base}) when kind in @drafted,
+  defp access_table({kind, _draft, base}) when kind in @overlays,
     do: access_table(base)
 
   defp decide_api(request, entries) do
@@ -664,8 +675,8 @@ defmodule Alternera.Pipelines.Engine do
   # prepared once per clear of the tenant's lists (`saved_set/1`). A failed
   # read (logged) refuses the request: running another environment's set
   # instead would be a release nobody made here.
-  defp apply_saved(request, tenant_id, opts) do
-    case saved_set(tenant_id) do
+  defp apply_saved(request, tenant_id, environment_id, opts) do
+    case saved_set(tenant_id, environment_id) do
       {:ok, prepared} -> apply_prepared(request, tenant_id, prepared, opts)
       :error -> refuse_unread(request, tenant_id, System.monotonic_time(:microsecond))
     end
@@ -718,6 +729,11 @@ defmodule Alternera.Pipelines.Engine do
   end
 
   # `drafted_set/2`, and the drafts that are turned off.
+  defp draft_run_set(tenant_id, {:without_pipeline, %{id: id} = pipeline, base}) do
+    with {:ok, live} <- served_list(tenant_id, base),
+         do: {:ok, Enum.reject(live, &(to_string(&1.id) == to_string(id))), [pipeline]}
+  end
+
   defp draft_run_set(tenant_id, {_kind, _draft, base} = served) do
     with {:ok, live} <- served_list(tenant_id, base),
          {:ok, numbered} <- drafts(tenant_id, served),
@@ -862,6 +878,25 @@ defmodule Alternera.Pipelines.Engine do
   # What is saved, prepared, for the environments that follow saves: kept
   # under `{tenant_id, :saved_pipelines}` as an environment's set is, with
   # the Draft of every API definition (no release's versions).
+  # Without what a migration holds in `environment_id`, kept apart.
+  defp saved_set(tenant_id, :all), do: saved_set(tenant_id)
+
+  defp saved_set(tenant_id, environment_id) do
+    with {:ok, held} <- held_in(tenant_id, environment_id),
+         {:ok, prepared} <- saved_set(tenant_id) do
+      if MapSet.size(held) == 0,
+        do: {:ok, prepared},
+        else: {:ok, Enum.reject(prepared, &(to_string(&1.id) in held))}
+    end
+  end
+
+  defp held_in(tenant_id, environment_id) do
+    kept_set({tenant_id, :environment_pipelines, {:held, environment_id}}, fn ->
+      with {:ok, holds} <- MigrationUnit.holds(tenant_id),
+           do: {:ok, MigrationUnit.held(holds, environment_id)}
+    end)
+  end
+
   defp saved_set(tenant_id) do
     kept_set({tenant_id, :saved_pipelines}, fn ->
       with {:ok, pipelines} <- Pipelines.Releases.candidate_pipelines(tenant_id) do
@@ -907,7 +942,7 @@ defmodule Alternera.Pipelines.Engine do
   defp read_environment_set(tenant_id, environment_id) do
     case Pipelines.EnvironmentReleases.active(tenant_id, environment_id) do
       {:ok, nil} ->
-        {:ok, :default}
+        follow_live(tenant_id, environment_id)
 
       {:ok, active} ->
         with {:ok, pipelines} <- Pipelines.EnvironmentReleases.pipelines(tenant_id, active) do
@@ -930,6 +965,19 @@ defmodule Alternera.Pipelines.Engine do
 
       :error ->
         :error
+    end
+  end
+
+  # No release of its own: Live's list, unless a migration has another answer
+  # here than in Live.
+  defp follow_live(tenant_id, environment_id) do
+    with {:ok, holds} <- MigrationUnit.holds(tenant_id) do
+      if MigrationUnit.held(holds, environment_id, true) == MigrationUnit.held(holds, nil) do
+        {:ok, :default}
+      else
+        with {:ok, prepared} <- read_now(tenant_id, environment_id),
+             do: {:ok, %{pipelines: prepared, compiled_version: nil}}
+      end
     end
   end
 
@@ -1438,8 +1486,8 @@ defmodule Alternera.Pipelines.Engine do
     result
   end
 
-  defp read_now(tenant_id) do
-    with {:ok, pipelines} <- fetch_pipelines_inline(tenant_id) do
+  defp read_now(tenant_id, environment_id \\ nil) do
+    with {:ok, pipelines} <- fetch_pipelines_inline(tenant_id, environment_id) do
       # The registry's bodies read once for the whole list, and only when a
       # step names one (`SchemaRegistry.with_snapshot/3`).
       # The API versions live traffic reads, read once for the whole list
@@ -1672,7 +1720,8 @@ defmodule Alternera.Pipelines.Engine do
   end
 
   # `{:ok, pipelines}` or `:error` (logged).
-  defp fetch_pipelines_inline(tenant_id), do: Pipelines.Releases.live_pipelines(tenant_id)
+  defp fetch_pipelines_inline(tenant_id, environment_id),
+    do: Pipelines.Releases.live_pipelines(tenant_id, environment_id)
 
   defp list_length(:unread), do: 0
   defp list_length(pipelines), do: length(pipelines)

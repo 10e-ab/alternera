@@ -306,6 +306,13 @@ beside the name does.
 The list is read when the page opens and when you move between its
 sections. A request made or moved meanwhile shows after a reload.
 
+## Migrations
+
+When the tenant has [migrations](migrations.md), this part lists the
+integrations moved here from another platform for this spec, those of its
+requests too, with who answers in each environment. **Start a migration** makes
+one for the spec.
+
 ## History
 
 The **History** section, also opened by **History** beside the name,

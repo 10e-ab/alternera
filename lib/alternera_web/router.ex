@@ -304,6 +304,11 @@ defmodule AlterneraWeb.Router do
       live "/specs", SpecsLive, :index
       live "/specs/:id", SpecsLive.Show, :show
       live "/work", WorkLive, :index
+
+      # Integrations on their way here from another platform.
+      live "/migrations", MigrationsLive, :index
+      live "/migrations/:id", MigrationsLive.Show, :show
+
       live "/requests/new", RequestLive.New, :new
       live "/requests/types", RequestLive.Types, :index
       live "/requests/types/:id", RequestLive.Types, :edit
