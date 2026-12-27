@@ -72,16 +72,39 @@ defmodule AlterneraWeb.ImportValidateStatusTest do
   end
 
   test "a multipart text field over 1 MB is read", %{conn: conn, tenant: tenant} do
-    body =
-      "--boundary\r\ncontent-disposition: form-data; name=\"data\"\r\n\r\n" <>
-        large_yaml() <> "\r\n--boundary--\r\n"
-
     conn =
       conn
       |> put_req_header("content-type", "multipart/form-data; boundary=boundary")
-      |> post("/api/tenants/#{tenant.id}/import/validate", body)
+      |> post(
+        "/api/tenants/#{tenant.id}/import/validate",
+        multipart(~s(name="data"), large_yaml())
+      )
 
     assert %{"data" => %{"valid" => true}} = json_response(conn, 200)
+  end
+
+  test "a body over 8 MB answers 413 in every form", %{conn: conn, tenant: tenant} do
+    text = String.duplicate("x", 8_100_000)
+
+    bodies = [
+      {"application/json", Jason.encode!(%{"data" => text})},
+      {"multipart/form-data; boundary=boundary", multipart(~s(name="data"), text)},
+      {"multipart/form-data; boundary=boundary",
+       multipart(~s(name="file"; filename="export.yaml"), text)}
+    ]
+
+    for {type, body} <- bodies do
+      assert_error_sent 413, fn ->
+        conn
+        |> put_req_header("content-type", type)
+        |> post("/api/tenants/#{tenant.id}/import/validate", body)
+      end
+    end
+  end
+
+  defp multipart(disposition, content) do
+    "--boundary\r\ncontent-disposition: form-data; #{disposition}\r\n\r\n" <>
+      content <> "\r\n--boundary--\r\n"
   end
 
   defp large_yaml do
