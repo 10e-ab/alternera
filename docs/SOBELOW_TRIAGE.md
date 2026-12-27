@@ -2,7 +2,7 @@
 
 **Date**: 2026-08-10 (baseline extended 2026-08-11; second pass 2026-09-26;
 third pass 2026-10-14; fourth pass 2026-10-18; fifth pass 2026-10-31; sixth
-pass 2026-11-09; seventh pass 2026-12-04)
+pass 2026-11-09; seventh pass 2026-12-04; eighth pass 2026-12-27)
 **Scope**: all 196 findings from the weekly low-threshold audit
 (`.github/workflows/sobelow-audit.yml`, scan of 2026-08-09, issue #62), then
 the 113 call sites added by 2026-09-26 (issue #87), then the 40 added by
@@ -581,3 +581,71 @@ itself. PCRE refuses a pattern past its compiled-size limit.
 - **Hash (1)** — `ApiDefinitions.library_name/2` takes six hex characters
   of an MD5 of a namespace only to tell generated definitions' names
   apart.
+
+## Eighth pass (2026-12-27)
+
+Issue #13 listed 65 findings beyond the baseline on 2026-12-27, and
+`FlowCompareTools`, merged the same day, added one. All 66 were traced to
+their origin and are false positives, now in the baseline. The 12 baselined
+entries the scan no longer reports were dropped, 8 of them because their
+package moved to its own repository.
+
+- **SQL, literal queries (17)** — `Alerts.Book` (`admins/1`),
+  `Alerts.Preview` (`minutes/2`), `Alerts.Watcher` (4), `Intakes.Mail`,
+  `Proxy.ClientUse` (module attributes), `ClientUse.Flusher.sweep/3`,
+  `Work.Tasks`, `FeatureUse`, `AlertRulesLive` and
+  `HandlesClientKeys.Create` run a text written in the module. The two in
+  `Landscape.KeyExchangeInventory` build theirs from tuples in its own
+  attributes, and `Alerts.RecentCalls` and `Landscape.Calls` from their own
+  column expressions; the only argument is a `bucket` guarded to `:hour` or
+  `:day`.
+- **SQL, a name from a fixed set (6)** — `Alerts.Book.changed_by/4`,
+  `AlertTools.name_of/3`, `EnvironmentGit.record/6`,
+  `ConnectionKeyExchange.read/3`, `RequestEnvironment.load/2` and
+  `TenantCleanup.delete/2` name a table or a column prefix. Each comes from
+  a literal at the caller, a guard, a map of literals, or (the last) the
+  compiled registry through `quoted/1`.
+- **SQL, built from parts (2)** — `Alerts.Preview.narrowing/2` joins
+  literal conditions, numbers their placeholders and binds what the rule
+  holds; `ClientUse.Flusher.run_sql/2` gets literal targets and types,
+  generated `$N` placeholders and an integer limit from config.
+- **SQL, quoted identifiers (2)** — `Resources.Orphans` drops a schema and
+  counts tables it read from `information_schema`, quoted by
+  `quote_ident/1`, which doubles a `"`. Dropping needs a super admin.
+- **Git releases (10)** — `Pipelines.Git` works in a directory named by 12
+  random bytes under the system's temporary directory, mode 0700. The
+  paths of a release that is written pass `release_path?/1`
+  (`Path.safe_relative/1` and a first segment from `@release_paths`), and
+  those paths are removed from the checkout first, so a link on the branch
+  is not written through. A release that is read takes its paths from
+  `git ls-tree`, and one holding a link or a submodule is refused.
+- **Assistant history (5)** — `Turn.Api.save/3` and `remove_stale/1` write
+  `<assistant_dir>/history/<conversation id>/<session id>.json`; the server
+  makes both ids.
+- **Other files (2)** — `InstallationSettings` reads the `${file:…}` the
+  operator wrote in the installation's YAML file; `FilesPanel` reads the
+  temporary file LiveView hands `consume_uploaded_entry/3`.
+- **Atoms (4)** — `Importer.included/3`, `VersionTools.import_choices/1` and
+  `FlowCompareTools` build atoms from literal keys or `Importer.groups/0`;
+  `InstallationSettings.defaults/1` from the settings the build's own
+  plugins declare.
+- **Regex (2)** — `SettingOverrides.compile_all/1` compiles a masking
+  pattern only to refuse one that does not compile (`BodyPatterns` matches
+  it under the limit, see the seventh pass); the Spark formatter's is made
+  of escaped names from config, at format time.
+- **Hash (4)** — SHA-1 is what RFC 6455 defines `Sec-WebSocket-Accept` as.
+  The MD5s in `SpecContext` and `Markdown` (2) tell texts apart and make
+  element ids.
+- **Not HTML (4)** — `DraftMerge.Steps` calls a private function of its own
+  named `raw`, which reads a step's map.
+- **HTML (4)** — `Markdown.to_html/2` serialises an allowlist of tags and
+  no attributes but its own, every text escaped and links limited to
+  `http(s)` and in-app paths. `Avatar.icon_markup/1` looks up fixed SVG.
+  The invitation in `PeopleLive.Show` is `GuestLogins.invitation_html/3`,
+  which escapes every value. `PersonMail.html/2` escapes its text before
+  it links addresses, and an address ends at any quote.
+- **Responses (4)** — `DocumentController` sends a file as an attachment,
+  its media type only when it is a plain `type/subtype`.
+  `PictureController` serves the type `PictureFile` read from the bytes
+  (PNG, JPEG, or an SVG rebuilt from an allowlist). Both send `nosniff`
+  and a `default-src 'none'; sandbox` policy.

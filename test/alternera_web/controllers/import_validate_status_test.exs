@@ -60,4 +60,39 @@ defmodule AlterneraWeb.ImportValidateStatusTest do
     conn = post(conn, "/api/tenants/#{tenant.id}/import/validate", %{"data" => yaml})
     assert %{"data" => %{"valid" => true}} = json_response(conn, 200)
   end
+
+  # Plug's own limit for what it keeps in memory is 1 MB; the endpoint sets
+  # 8 MB, as for an uploaded file. The bodies are sent as text, so that they
+  # are parsed.
+  test "a JSON import over 1 MB is read", %{conn: conn, tenant: tenant} do
+    body = Jason.encode!(%{"data" => large_yaml()})
+
+    conn = post(conn, "/api/tenants/#{tenant.id}/import/validate", body)
+    assert %{"data" => %{"valid" => true}} = json_response(conn, 200)
+  end
+
+  test "a multipart text field over 1 MB is read", %{conn: conn, tenant: tenant} do
+    body =
+      "--boundary\r\ncontent-disposition: form-data; name=\"data\"\r\n\r\n" <>
+        large_yaml() <> "\r\n--boundary--\r\n"
+
+    conn =
+      conn
+      |> put_req_header("content-type", "multipart/form-data; boundary=boundary")
+      |> post("/api/tenants/#{tenant.id}/import/validate", body)
+
+    assert %{"data" => %{"valid" => true}} = json_response(conn, 200)
+  end
+
+  defp large_yaml do
+    yaml =
+      Exporter.to_yaml(%{
+        "format_version" => 1,
+        "resource_type" => "test",
+        "name" => "Large",
+        "type" => "mock"
+      })
+
+    yaml <> "\n# " <> String.duplicate("x", 1_500_000)
+  end
 end

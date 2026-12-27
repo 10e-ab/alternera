@@ -3,9 +3,16 @@
 # after triaging the diff; see docs/SOBELOW_TRIAGE.md.
 CI.System: Command Injection via `System` function|lib/alternera/conformance/h2spec_runner.ex|path
 CI.System: Command Injection via `System` function|lib/alternera/observatory/process_tree.ex|executable
+Crypto.WeakHash: Weak or Inappropriate Hash|lib/alternera/assistant/spec_context.ex|md5
 Crypto.WeakHash: Weak or Inappropriate Hash|lib/alternera/pipelines/api_definitions.ex|md5
+Crypto.WeakHash: Weak or Inappropriate Hash|lib/alternera/proxy/streaming/websocket_upgrade.ex|sha
+Crypto.WeakHash: Weak or Inappropriate Hash|lib/alternera_web/markdown.ex|md5
+Crypto.WeakHash: Weak or Inappropriate Hash|lib/alternera_web/markdown.ex|md5
 DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/assistant/ui_forms.ex|group
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/export_import/importer.ex|group
 DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/matching/heads.ex|op
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/mcp/flow_compare_tools.ex|key
+DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/mcp/version_tools.ex|&1
 DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/pipelines/compiler.ex|clean_tenant_id and version
 DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/proxy/proxy_helpers.ex|key
 DOS.BinToAtom: Unsafe atom interpolation|lib/alternera/proxy/recorded_body.ex|side and suffix
@@ -45,22 +52,18 @@ DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_web/live/tenant_show/assi
 DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_web/live/tenant_show/assistant_section.ex|id
 DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_web/live/tenant_show/storage_tab.ex|key
 DOS.BinToAtom: Unsafe atom interpolation|lib/alternera_web/live/tenant_show/storage_tab.ex|key
-DOS.BinToAtom: Unsafe atom interpolation|packages/alternera_resource_sdk/lib/alternera/resource/transformers/add_reference_keys.ex|rel and key
 DOS.Decompression: Potential Resource Exhaustion in Decompression|lib/alternera/compression.ex|data
 DOS.ModuleConcat: Atom Creation in Dynamic Module Names|lib/alternera/pipelines/compiler.ex|dynamic value
 DOS.ModuleConcat: Atom Creation in Dynamic Module Names|lib/alternera/testing/tests_compiler.ex|namespace and dynamic value
 DOS.ModuleConcat: Atom Creation in Dynamic Module Names|lib/alternera/testing/validations/expected_updated_at.ex|resource
 DOS.ModuleConcat: Atom Creation in Dynamic Module Names|lib/alternera_web/components/version_history.ex||>
-DOS.ModuleConcat: Atom Creation in Dynamic Module Names|packages/alternera_resource_sdk/lib/alternera/resource/domain_extension.ex|resource
-DOS.ModuleConcat: Atom Creation in Dynamic Module Names|packages/alternera_resource_sdk/lib/alternera/resource/test/contract.ex|resource
-DOS.ModuleConcat: Atom Creation in Dynamic Module Names|packages/alternera_resource_ui/lib/alternera/resource/ui/test/host.ex|resource
 DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation|lib/alternera/accounts/tenant.ex|pattern
 DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation|lib/alternera/body_patterns.ex|pattern
 DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation|lib/alternera/pipelines/conventions.ex|source
 DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation|lib/alternera/pipelines/explore/grep.ex|source
 DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation|lib/alternera/pipelines/flow_check.ex|pattern
 DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation|lib/alternera/pipelines/refs.ex|prefix and follow
-DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation|lib/alternera/plugins/configuration/overrides.ex|pattern
+DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation|lib/alternera/pipelines/setting_overrides.ex|pattern
 DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation|lib/alternera/regex_cache.ex|pattern
 DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation|lib/alternera/testing/assertions/request_body_assertion.ex|pattern
 DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation|lib/alternera/testing/assertions/request_header_assertion.ex|pattern
@@ -74,8 +77,10 @@ DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation|lib/alternera/te
 DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation|lib/alternera/testing/similarity_matcher.ex|regex_pattern
 DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation|lib/alternera_web/live/tenant_show/settings_tab.ex|regex
 DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation|packages/alternera_plugin_transform/lib/alternera/plugins/transform/regex.ex|pattern
+DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation|packages/alternera_spark_formatter/lib/alternera/spark_formatter.ex|Elixir.Enum
 DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera/pipelines/plugin_tool_specs.ex|name
 DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera/pipelines/plugin_tool_specs.ex|name
+DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera/plugins/installation_settings.ex|key
 DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera/stream_buffer.ex|Elixir.List
 DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera/stream_types.ex|Elixir.List
 DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera/stream_types.ex|tenant_id_str
@@ -96,12 +101,27 @@ DOS.StringToAtom: Unsafe `String.to_atom`|lib/alternera_web/live/observatory_liv
 RCE.CodeModule: Code Execution in `Code.eval_file`|lib/alternera/release.ex|seed_script
 RCE.Compile: Code Execution in Compilation or Loading|lib/alternera/pipelines/compiler.ex|source_code
 RCE.Compile: Code Execution in Compilation or Loading|lib/alternera/testing/tests_compiler.ex|source_code
-SQL.Query: SQL injection|lib/alternera/accounts/proxy_ip_address.ex|sql
 SQL.Query: SQL injection|lib/alternera/accounts/client.ex|sql
+SQL.Query: SQL injection|lib/alternera/accounts/proxy_ip_address.ex|sql
+SQL.Query: SQL injection|lib/alternera/alerts/book.ex|sql
+SQL.Query: SQL injection|lib/alternera/alerts/book.ex|sql
+SQL.Query: SQL injection|lib/alternera/alerts/preview.ex|sql
+SQL.Query: SQL injection|lib/alternera/alerts/preview.ex|sql
+SQL.Query: SQL injection|lib/alternera/alerts/recent_calls.ex|sql
+SQL.Query: SQL injection|lib/alternera/alerts/watcher.ex|sql
+SQL.Query: SQL injection|lib/alternera/alerts/watcher.ex|sql
+SQL.Query: SQL injection|lib/alternera/alerts/watcher.ex|sql
+SQL.Query: SQL injection|lib/alternera/alerts/watcher.ex|sql
+SQL.Query: SQL injection|lib/alternera/checks/handles_client_keys/create.ex|Elixir.HandlesClientKeys
 SQL.Query: SQL injection|lib/alternera/deleted_version_pruner.ex|sql
 SQL.Query: SQL injection|lib/alternera/deleted_version_pruner.ex|sql
 SQL.Query: SQL injection|lib/alternera/export_import/api_definition_import.ex|sql
 SQL.Query: SQL injection|lib/alternera/export_import/resource_records.ex|sql
+SQL.Query: SQL injection|lib/alternera/intakes/mail.ex|sql
+SQL.Query: SQL injection|lib/alternera/landscape/calls.ex|sql
+SQL.Query: SQL injection|lib/alternera/landscape/key_exchange_inventory.ex|sql
+SQL.Query: SQL injection|lib/alternera/landscape/key_exchange_inventory.ex|would_refuse_sql
+SQL.Query: SQL injection|lib/alternera/mcp/alert_tools.ex|column and table
 SQL.Query: SQL injection|lib/alternera/partition/manager.ex|default_table
 SQL.Query: SQL injection|lib/alternera/partition/manager.ex|partition_name
 SQL.Query: SQL injection|lib/alternera/partition/manager.ex|sql
@@ -117,6 +137,7 @@ SQL.Query: SQL injection|lib/alternera/partition/manager.ex|sql
 SQL.Query: SQL injection|lib/alternera/partition/manager.ex|sql
 SQL.Query: SQL injection|lib/alternera/pipelines/api_definitions.ex|column
 SQL.Query: SQL injection|lib/alternera/pipelines/changes/apply_release.ex|column
+SQL.Query: SQL injection|lib/alternera/pipelines/environment_git.ex|prefix and prefix and prefix and prefix and prefix
 SQL.Query: SQL injection|lib/alternera/pipelines/revisions.ex|whole_version_exists
 SQL.Query: SQL injection|lib/alternera/pipelines/revisions.ex|whole_version_exists
 SQL.Query: SQL injection|lib/alternera/pipelines/store/persistent.ex|sql
@@ -125,12 +146,20 @@ SQL.Query: SQL injection|lib/alternera/pipelines/store/persistent.ex|sql
 SQL.Query: SQL injection|lib/alternera/proxy/client_limits/flusher.ex|sql
 SQL.Query: SQL injection|lib/alternera/proxy/client_limits/flusher.ex|sql
 SQL.Query: SQL injection|lib/alternera/proxy/client_limits/plans.ex|sql
+SQL.Query: SQL injection|lib/alternera/proxy/client_use.ex|sql
+SQL.Query: SQL injection|lib/alternera/proxy/client_use/flusher.ex|sql
+SQL.Query: SQL injection|lib/alternera/proxy/client_use/flusher.ex|sql
+SQL.Query: SQL injection|lib/alternera/proxy/connection_key_exchange.ex|table
 SQL.Query: SQL injection|lib/alternera/proxy/host_traffic_summary.ex|sql
-SQL.Query: SQL injection|lib/alternera/resources/orphans.ex|Elixir.TenantCleanup
+SQL.Query: SQL injection|lib/alternera/proxy/request_environment.ex|query
+SQL.Query: SQL injection|lib/alternera/resources/orphans.ex|quote_ident
+SQL.Query: SQL injection|lib/alternera/resources/orphans.ex|quote_ident and quote_ident
+SQL.Query: SQL injection|lib/alternera/resources/tenant_cleanup.ex|quoted
 SQL.Query: SQL injection|lib/alternera/resources/tenant_sweeper.ex|Elixir.TenantCleanup
 SQL.Query: SQL injection|lib/alternera/resources/tenant_sweeper.ex|union
 SQL.Query: SQL injection|lib/alternera/ssl/tenant_ca_key_migration.ex|sql
 SQL.Query: SQL injection|lib/alternera/testing/pipeline_tests.ex|sql
+SQL.Query: SQL injection|lib/alternera/work/tasks.ex|sql
 SQL.Query: SQL injection|lib/alternera/workers/partition_maintenance_worker.ex|count_sql
 SQL.Query: SQL injection|lib/alternera/workers/partition_maintenance_worker.ex|create_staging_sql
 SQL.Query: SQL injection|lib/alternera/workers/partition_maintenance_worker.ex|insert_sql
@@ -144,12 +173,14 @@ SQL.Query: SQL injection|lib/alternera/workers/partition_maintenance_worker.ex|s
 SQL.Query: SQL injection|lib/alternera/workers/partition_maintenance_worker.ex|staging_table
 SQL.Query: SQL injection|lib/alternera/workers/partition_maintenance_worker.ex|staging_table
 SQL.Query: SQL injection|lib/alternera/workers/partition_maintenance_worker.ex|staging_table
+SQL.Query: SQL injection|lib/alternera_web/feature_use.ex|sql
+SQL.Query: SQL injection|lib/alternera_web/live/alert_rules_live.ex|sql
 SQL.Query: SQL injection|lib/alternera_web/live/observatory_live.ex|query
 SQL.Query: SQL injection|lib/alternera_web/live/observatory_live.ex|query
 SQL.Query: SQL injection|lib/alternera_web/live/tenant_show/clients_tab.ex|sql
 SQL.Query: SQL injection|lib/alternera_web/live/tenant_show_live.ex|sql
 SQL.Query: SQL injection|lib/alternera_web/live/tenant_show_live.ex|stmt
-SQL.Query: SQL injection|packages/alternera_resource_sdk/lib/alternera/resource/migrations.ex|schema
+Traversal.FileModule: Directory Traversal in `File.chmod!`|lib/alternera/pipelines/git.ex|dir
 Traversal.FileModule: Directory Traversal in `File.chmod!`|lib/alternera/ssl/certificate_helper.ex|Elixir.Path
 Traversal.FileModule: Directory Traversal in `File.chmod!`|lib/alternera/ssl/certificate_helper.ex|path
 Traversal.FileModule: Directory Traversal in `File.chmod!`|lib/alternera/ssl/endpoint_certificate_provisioner.ex|dir
@@ -158,8 +189,11 @@ Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera/assistan
 Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera/assistant/agent/claude.ex|path
 Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera/assistant/turn.ex|dir
 Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera/assistant/turn.ex|path
+Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera/assistant/turn/api.ex|dir
+Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera/assistant/turn/api.ex|tmp
 Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera/data_redactor/staged_file.ex|target
 Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera/download/maven_runner.ex|Elixir.Path
+Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera/pipelines/git.ex|path
 Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera/pipelines/preview_upstream.ex|tmp
 Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera/proxy/body_tee.ex|path
 Traversal.FileModule: Directory Traversal in `File.chmod`|lib/alternera/ssl/leaf_certificate_minter.ex|dir
@@ -203,11 +237,12 @@ Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/assist
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/assistant/conversation_server.ex|Elixir.Paths
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/assistant/turn.ex|Elixir.Path
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/assistant/turn.ex|dir
-Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/assistant/turn/api.ex|Elixir.Path
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/assistant/turn/api.ex|dir
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/body_storage.ex|dir
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/body_storage.ex|path
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/body_storage.ex|storage_dir
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/mcp/proxy_tools.ex|Elixir.Path
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/pipelines/git.ex|Elixir.Path
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/pipelines/preview_upstream.ex|Elixir.Path
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/pipelines/store/response_fill.ex|dir
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/pipelines/store/response_fill.ex|fill
@@ -215,6 +250,7 @@ Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/proxy/
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/proxy/websocket_recorder.ex|dir
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/ssl/leaf_certificate_minter.ex|dir
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/alternera/testing/test.ex|Elixir.Path
+Traversal.FileModule: Directory Traversal in `File.mkdir`|lib/alternera/pipelines/git.ex|dir
 Traversal.FileModule: Directory Traversal in `File.open`|lib/alternera/assistant/turn.ex|path
 Traversal.FileModule: Directory Traversal in `File.open`|lib/alternera/data_masker.ex|file_path
 Traversal.FileModule: Directory Traversal in `File.open`|lib/alternera/data_redactor/staged_file.ex|path
@@ -231,8 +267,6 @@ Traversal.FileModule: Directory Traversal in `File.read!`|lib/alternera/conforma
 Traversal.FileModule: Directory Traversal in `File.read!`|lib/alternera/conformance/testssl_runner.ex|paths
 Traversal.FileModule: Directory Traversal in `File.read!`|lib/alternera_web/live/tenant_show/certificates_tab.ex|cert
 Traversal.FileModule: Directory Traversal in `File.read!`|lib/alternera_web/user_docs/builder.ex|path
-Traversal.FileModule: Directory Traversal in `File.read!`|packages/alternera_resource_sdk/lib/alternera/resource/test/contract.ex|&1
-Traversal.FileModule: Directory Traversal in `File.read!`|packages/alternera_resource_sdk/lib/alternera/resource/test/contract.ex|path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/assistant/turn/api.ex|spec
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/body_storage.ex|file_path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/conformance/autobahn_runner.ex|Elixir.Path
@@ -253,8 +287,11 @@ Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/observato
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/observatory/test_worker.ex|path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/observatory/test_worker.ex|path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/observatory/test_worker.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/pipelines/git.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/pipelines/git.ex|target
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/pipelines/preview_upstream.ex|file
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/pipelines/runner.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/plugins/installation_settings.ex|file
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/proxy/connect.ex|path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/proxy/http_exchange_recorder.ex|path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/proxy/memory_pressure.ex|path
@@ -283,16 +320,17 @@ Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/telemetry
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/testing/child_process_cpu.ex|entry
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/testing/load_test_setup.ex|key_file
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera/testing/pipeline_profiles.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_web/live/components/files_panel.ex|path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_web/live/import_live.ex|path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_web/live/pipelines_live/api_definitions_tab.ex|path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_web/live/resources_live.ex|path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/alternera_web/workbench/api_definition_item.ex|path
-Traversal.FileModule: Directory Traversal in `File.read`|packages/alternera_resource_sdk/lib/alternera/resource/domain.ex|path
 Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera/accounts/tenant_deletion.ex|path
 Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera/assistant/conversation_server.ex|Elixir.Paths
 Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera/assistant/conversations.ex|Elixir.Paths
 Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera/body_storage.ex|path
 Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera/partition/file_cleanup.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera/pipelines/git.ex|dir
 Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera/pipelines/store/sweeper.ex|dir
 Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera/proxy/site_cache.ex|dir
 Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera/ssl/certificate_manager.ex|cert_dir
@@ -301,6 +339,7 @@ Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/alternera/ssl/leaf
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/assistant/agent/claude.ex|path
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/assistant/turn.ex|path
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/assistant/turn.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/assistant/turn/api.ex|path
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/data_redactor/staged_file.ex|path
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/pipelines/preview_upstream.ex|path
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/alternera/pipelines/preview_upstream.ex|tmp
@@ -371,10 +410,14 @@ Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/assistan
 Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/assistant/turn.ex|path
 Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/assistant/turn.ex|path
 Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/assistant/turn/api.ex|tmp
+Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/assistant/turn/api.ex|tmp
 Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/body_storage.ex|file_path
 Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/conformance/autobahn_runner.ex|path
 Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/conformance/http_garden_runner.ex|path
 Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/mcp/proxy_tools.ex|file_path
+Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/pipelines/git.ex|path
+Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/pipelines/git.ex|path
+Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/pipelines/git.ex|target
 Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/pipelines/preview_upstream.ex|tmp
 Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/proxy/rewritten_bodies.ex|path
 Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/proxy/websocket_recorder.ex|file_path
@@ -383,10 +426,21 @@ Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/ssl/leaf
 Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/ssl/leaf_certificate_minter.ex|paths
 Traversal.FileModule: Directory Traversal in `File.write`|lib/alternera/testing/test.ex|file_path
 Traversal.SendDownload: Directory Traversal in `send_download`|lib/alternera_web/controllers/test_body_controller.ex|body
+XSS.ContentType: XSS in `put_resp_content_type`|lib/alternera_web/controllers/document_controller.ex|type
+XSS.ContentType: XSS in `put_resp_content_type`|lib/alternera_web/controllers/picture_controller.ex|image
+XSS.HTML: XSS in `html`|lib/alternera/landscape/person_mail.ex|person
+XSS.Raw: XSS|lib/alternera/editing/draft_merge/steps.ex|build.trees
+XSS.Raw: XSS|lib/alternera/editing/draft_merge/steps.ex|tree
+XSS.Raw: XSS|lib/alternera/editing/draft_merge/steps.ex|tree
+XSS.Raw: XSS|lib/alternera/editing/draft_merge/steps.ex|tree
 XSS.Raw: XSS|lib/alternera/pipelines/api_definitions/traffic.ex|side
-XSS.Raw: XSS|lib/alternera_web/assistant/markdown.ex|Elixir.Html
+XSS.Raw: XSS|lib/alternera_web/components/avatar.ex|Elixir.Map
 XSS.Raw: XSS|lib/alternera_web/live/docs_live.html.heex|@page_html
 XSS.Raw: XSS|lib/alternera_web/live/docs_live.html.heex|Elixir.AlterneraWeb.UserDocs
+XSS.Raw: XSS|lib/alternera_web/live/people_live/show.html.heex|@mail_preview
 XSS.Raw: XSS|lib/alternera_web/live/resources_live.ex|html
+XSS.Raw: XSS|lib/alternera_web/markdown.ex|Elixir.Html
 XSS.Raw: XSS|packages/alternera_plugin_script/lib/alternera/plugins/script/json_edits.ex|span
 XSS.SendResp: XSS in `send_resp`|lib/alternera_web/controllers/assistant_attachment_controller.ex|attachment
+XSS.SendResp: XSS in `send_resp`|lib/alternera_web/controllers/document_controller.ex|body
+XSS.SendResp: XSS in `send_resp`|lib/alternera_web/controllers/picture_controller.ex|image
