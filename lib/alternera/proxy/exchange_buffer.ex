@@ -668,6 +668,8 @@ defmodule Alternera.Proxy.ExchangeBuffer do
       trace_id: Map.get(exchange, :trace_id),
       # The correlation filter on live rows (`Proxy.CorrelationHeader`).
       correlation_id: Map.get(exchange, :correlation_id),
+      # The Simulated pill and filter on live rows.
+      simulation_run_id: Map.get(exchange, :simulation_run_id),
       # What the exchange's metadata records (`Proxy.ExchangeMetadata`):
       # the detail's Metadata field and the test badge's kind.
       metadata: Map.get(exchange, :metadata, %{}),

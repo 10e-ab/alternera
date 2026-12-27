@@ -62,6 +62,22 @@ defmodule Alternera.Proxy.Streaming.WebSocketRelayTest do
     end
   end
 
+  describe "a simulation's session" do
+    setup :sockets
+
+    test "ends at once when its run is over", ctx do
+      {relay_pid, ref} = start_relay(ctx.inbound, ctx.upstream)
+      :ok = :gen_tcp.send(ctx.client, "before")
+      assert {:ok, "before"} = :gen_tcp.recv(ctx.server, 6, 1_000)
+
+      send(relay_pid, :simulation_over)
+      assert %{close_reason: :simulation_over} = summary = await_relay(ref, 1_000)
+      assert summary.bytes_client_to_upstream == 6
+      assert {:error, :closed} = :gen_tcp.recv(ctx.server, 0, 1_000)
+      assert {:error, :closed} = :gen_tcp.recv(ctx.client, 0, 1_000)
+    end
+  end
+
   describe "mask bytes preserved on client → server frames" do
     setup :sockets
 

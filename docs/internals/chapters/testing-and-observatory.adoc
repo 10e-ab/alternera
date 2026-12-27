@@ -1132,3 +1132,182 @@ guard rather than the common case), and a zombie counts as dead. Aborting one ru
 download legs, a load sweep) stops the whole batch; a failed leg does not,
 because the remaining legs are independent evidence. `:cancelled` is not
 `:failed`: nothing errored, and the reason names the operator.
+
+[[simulator]]
+=== The traffic simulator
+
+A simulation (`Testing.Simulation`) sends several saved requests through the
+proxy, each at its own steady rate, and says what answers the calls they lead
+to: mocks, or the real systems the tenant allows. It is no part of the
+Observatory: it belongs to a tenant, runs in the application, and is there
+only with the tenant's feature switch `:simulator`, which is off by default.
+It has no setup or run screens yet: `Simulator.start/2` and `stop/2` are
+called from code.
+
+`send_rows` and `answer_rules` are lists of maps, checked by
+`Simulation.Rows` whenever they are saved. A send row names a saved request,
+a rate per second, minute or hour, a Volume the rate is multiplied by (0
+sends nothing) and, optionally, the private pipeline that prepares each
+request. An answer rule has a host pattern and conditions on the request's
+head, and answers with mocks or with the real system. A request no rule
+matches falls under the rest (`rest_mock_ids`).
+
+[cols="1,2"]
+|===
+| Module (`Testing.Simulator.*`) | Does
+
+| `Plan`
+| Reads all a run needs once, when it starts, and answers with every reason
+  it cannot start. The mocks, rules, pipelines, saved requests and the
+  variables the rules' conditions use are a snapshot: a change made meanwhile
+  takes effect in the next run. Without the licence for environments a run
+  starts in Saved alone.
+
+| `Run`
+| Owns the run on the node it was started on: one process. One run of a
+  simulation goes at a time in the whole cluster: a start takes a lock on
+  every node (`:global.trans/4`) and is refused while any node's registry
+  holds a run of the simulation. It opens the run on every node, starts a sender for
+  each share, adds up the counts each second, and ends it.
+
+| `Sender`, `Connection`
+| Send one share of the requests, each at its planned time.
+
+| `Registry`
+| The runs and their trace ids in ETS, on every node.
+
+| `ProxyHook`, `Rules`, `Hosts`
+| Answer the doors: whose request it is, which rule it falls under, whether
+  it may be dialled.
+
+| `Counts`, `Results`
+| Count what happens on each node, and add it up into the row of
+  `Testing.SimulationRun`.
+|===
+
+==== Sending
+
+Request number `n` of a row is due `n` divided by its rate after the start,
+whatever the answers to earlier ones do. A sender hands a due request to a
+free `Connection` 100 ms ahead, or opens a new one, up to 500
+(`max_connections`). With all of them waiting for answers the next request
+goes out late: its lateness is counted, no request is skipped to catch up,
+and what is left when the time is out counts as not sent. A run sends at most
+1,000 requests a second (`max_per_second`), and a request waits 30 seconds
+for its answer (`request_timeout_ms`), all three under
+`config :alternera, :simulator`. The run is split into shares, every
+`count`-th request each; today there is one share, on the run's own node.
+
+A request goes in by the door its saved request came in by, as HTTP/1.1
+whatever the client once used: the reverse listener on loopback, for a host
+that is a site of the tenant (`SiteCache`), or the forward door, signed in
+with an `InternalAuth` token issued as `reusable: true`, which the run's end
+revokes. An `https` URL goes through a `CONNECT` tunnel, which needs an
+active CA in the tenant: a tunnel the proxy cannot see into is refused to an
+internal client, never relayed. "Prepared by" is Replay's own
+(`Pipelines.PreparedRequest`, compiled once), run in a trace of the run's:
+the pipeline's own calls fall under the rules, and its steps that reach
+outside are held to `allowed_steps`. A saved request with
+Re-authorize gets its token from `AuthTokenCache` in a scope of the run's
+own, so a token a mock issued never reaches ordinary traffic.
+
+==== Recognising a request
+
+Each sent request gets a fresh random trace id in `traceparent`.
+`Registry.expect/2` puts the id on every node before the request leaves; one
+whose id did not reach them all is not sent. At both doors
+`Proxy.Simulated.arrive/2` looks the trace id up, for a request of the same
+tenant only, and the answer travels as `auth_info.simulation`. The first
+arrival is the sent request, the later ones the calls it led to; a system
+that passes `traceparent` on is recognised without any other header. The id
+says nothing by itself and is never derived from anything.
+
+An id is kept for ten minutes, and a run for as long after its end. Until
+then a late call is refused as `simulation_over`; after that it is ordinary
+traffic.
+
+A reverse site that signs clients in with a trusted issuer's token may have to
+ask the provider for its keys or about the token. For a simulated request that
+call goes out in the request's trace, so the rules answer it, and what comes
+back is kept for the run alone (`Simulated.sign_in_at/3`, `JwksCache`,
+`IntrospectionCache`): the provider's cached keys are not used either.
+
+==== What answers
+
+The rule is settled when the request arrives, on the identity the client gave
+it, before a pipeline runs (`Simulated.decide/3`). A `{{NAME}}` in a rule's
+condition reads the environment's variables but the secret ones. A condition
+the matcher cannot read is refused when the simulation is saved:
+
+* *Mock*: no pipeline runs, and `TestMatcher` tries the rule's mocks and no
+  other test, on or off. No spy watches. Ordinary traffic never sees them,
+  and the run has concurrency slots of its own (`MockConcurrency`). A mock
+  with no conditions matches nothing, here as elsewhere, so a run does not
+  start with one.
+* *Real system*: the pipelines run, then the rule's "Prepared by"
+  (`Pipelines.SimulatedCall`, `Runner.prepare_call/3`), then the dial is
+  asked for.
+* *Nothing*: the pipelines run, since one may answer by itself, and a dial
+  is refused.
+
+`Simulated.dial/5` is asked at the last point before a connection to the
+upstream: in `H1PoolForwarder.forward/2` and before a WebSocket handshake is
+handed over, and in the HTTP/2 codec where a stream's target is resolved. It
+lets a call through only when the run is still going, a Real system rule
+decided the request, the rule allows the method (`allow_writes` for anything
+but GET, HEAD, OPTIONS and TRACE), and the *final* host, after the pipelines,
+is one of the tenant's `Testing.SimulatorHost` rows. Of several that cover the
+host the narrowest counts, an exact host before the longest `*.` pattern. Only
+a tenant admin writes them, and they are read again when they change. Anything else is
+answered 502 and recorded with its reason (<<exchange-termination>>).
+
+A host's `max_per_second` is a `ClientLimits.Rate` bucket on the node that
+owns its key, so it holds for the cluster and for all runs together. A call
+over it waits for up to 30 seconds in the process that serves the request.
+The HTTP/2 connection loop must not wait, so there the task that decided the
+stream waits and keeps the place (`Simulated.reserve/5`), which the loop's
+dial takes.
+
+A step that reaches outside in another way (`side_effect?/0`: a queue, a
+Camel route, a command) fails in a run with the error type `simulation`,
+unless `allowed_steps` names it by pipeline and step and the run is still
+going. A plugin whose calls
+come back in at the proxy's own door says so with `calls_through_proxy?/0`,
+as Request does, and is left to the rules.
+
+==== The end and the result
+
+A run ends when its time is out and the last answers are in, when somebody
+stops it or deletes the simulation (seen at the next write of the result,
+within five seconds), or by itself: when more than `stop_at_failed_percent` of the last
+ten seconds' requests failed (at least 20 of them), when the simulator is
+turned off, or when a node joins the cluster, which would take the run's
+calls for ordinary traffic. The nodes are those in the `:pg` group of
+`Registry`, so a connected shell does not count. Ending begins by closing the
+run on every node and killing the sender with its connections; only then is
+the result written. A WebSocket a simulated request opened is told by its
+node's registry (`SimulationHook.watch_end/2`) and closed. A run whose node was killed is marked `:interrupted` by
+`Workers.OrphanSweepWorker`.
+
+Counts are numbers that can be added, answer times included: each falls in a
+bucket a quarter of a doubling wide, so a percentile is at most a fifth too
+high. The result has at most 300 points over time, 200 different calls a
+node, the rest of a rule's together, and 20 different problems for each send
+row, the rest as "Other problems". A WebSocket counts as one call, its
+handshake. It is broadcast every second
+(`Simulator.subscribe/1`) and written every fifth. When a recording buffer
+holds a connection back (`RecordingWatermark`), the result says when and for
+how long.
+
+==== Simulated traffic among the rest
+
+An exchange of a run is recorded as any other, bodies included, with
+`simulation_run_id` and the metadata fact `simulation` (the send row, whether
+the run sent it, the rule). The monitor marks it Simulated, and its Simulation
+filter and the search field `simulation_run_id` narrow to one run
+(`QueryBuilder.parse_simulation_filter/1` reads the filter for the query and
+the live match alike); both are offered only with the switch on, while a row
+recorded earlier keeps its mark. It is left out of alerts, clients' usage, usage
+plans and the Landscape's counts. It runs in the simulation's environment,
+the tenant's built-in Saved unless another is chosen, and shares that
+environment's stores and response cache with whatever else runs in it.

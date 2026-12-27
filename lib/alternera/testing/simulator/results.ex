@@ -1,0 +1,224 @@
+defmodule Alternera.Testing.Simulator.Results do
+  @moduledoc """
+  A run's result as it grows: the counts of every node (`Simulator.Counts`)
+  added up for each send row, each call and over time.
+
+  `totals/2` and `series/1` give it as plain values, the shape
+  `Testing.SimulationRun` stores and a page draws.
+  """
+
+  alias Alternera.Testing.Simulator.Counts
+
+  @points 300
+  @window_s 10
+  @min_requests 20
+  # A problem's text may hold a value of its request, so a row keeps this many
+  # different ones and adds the rest up.
+  @max_problems 20
+  @max_problem_chars 300
+  @other_problems "Other problems"
+
+  defstruct planned: %{},
+            sent: %{},
+            calls: %{},
+            hosts: %{},
+            recorder: %{},
+            points: %{},
+            recent: %{},
+            width: 1
+
+  @type t :: %__MODULE__{}
+
+  @doc "An empty result of a run with `plan`."
+  @spec new(map()) :: t()
+  def new(plan) do
+    %__MODULE__{
+      planned: Map.new(plan.rows, &{&1.id, ceil(&1.per_second * plan.duration_s)}),
+      sent: Map.new(plan.rows, &{&1.id, %{}}),
+      width: max(ceil(plan.duration_s / @points), 1)
+    }
+  end
+
+  @doc "Adds what a node counted."
+  @spec add(t(), [{Counts.key(), non_neg_integer()}]) :: t()
+  def add(results, counts), do: Enum.reduce(counts, results, &add_one/2)
+
+  defp add_one({{_second, :sent, row, {:problem, text}}, amount}, results) do
+    bounded = {:problem, problem(Map.get(results.sent, row, %{}), text)}
+    bump(results, :sent, row, bounded, amount)
+  end
+
+  defp add_one({{second, :sent, row, field}, amount}, results) do
+    results
+    |> bump(:sent, row, field, amount)
+    |> point(second, sent_point(field), amount)
+    |> recent(second, field, amount)
+  end
+
+  defp add_one({{second, :call, key, field}, amount}, results) do
+    results |> bump(:calls, key, field, amount) |> point(second, call_point(field), amount)
+  end
+
+  defp add_one({{second, :host, host, field}, amount}, results) do
+    results |> bump(:hosts, host, field, amount) |> point(second, host_point(field), amount)
+  end
+
+  defp add_one({{second, :recorder, buffer, field}, amount}, results) do
+    results
+    |> bump(:recorder, buffer, field, amount)
+    |> point(second, recorder_point(field), amount)
+  end
+
+  defp problem(counts, text) do
+    text = String.slice(text, 0, @max_problem_chars)
+
+    if is_map_key(counts, {:problem, text}) or problems(counts) < @max_problems,
+      do: text,
+      else: @other_problems
+  end
+
+  defp problems(counts), do: Enum.count(counts, &match?({{:problem, _text}, _amount}, &1))
+
+  defp sent_point(field) when field in [:sent, :failed, :not_sent], do: field
+  defp sent_point({:late, _bucket} = late), do: late
+  defp sent_point({:us, _bucket} = us), do: us
+  defp sent_point(_field), do: nil
+
+  defp call_point(:calls), do: :calls
+  defp call_point(_field), do: nil
+  defp host_point(:held_ms), do: :held_ms
+  defp host_point(_field), do: nil
+  defp recorder_point(:held_ms), do: :recorder_held_ms
+  defp recorder_point(_field), do: nil
+
+  defp bump(results, part, key, field, amount) do
+    Map.update!(results, part, fn rows ->
+      Map.update(
+        rows,
+        key,
+        %{field => amount},
+        &Map.update(&1, field, amount, fn n -> n + amount end)
+      )
+    end)
+  end
+
+  defp point(results, _second, nil, _amount), do: results
+
+  defp point(results, second, field, amount),
+    do: bump(results, :points, div(second, results.width), field, amount)
+
+  defp recent(results, second, field, amount) when field in [:failed, :answered] do
+    recent =
+      results.recent
+      |> Map.update(
+        second,
+        %{field => amount},
+        &Map.update(&1, field, amount, fn n -> n + amount end)
+      )
+      |> Map.reject(fn {at, _counts} -> at < second - 2 * @window_s end)
+
+    %{results | recent: recent}
+  end
+
+  defp recent(results, _second, _field, _amount), do: results
+
+  @doc """
+  The percentage of the requests settled in the ten seconds up to `second`
+  that failed, or nil for fewer than #{@min_requests}: a few failures of a
+  slow run say nothing yet.
+  """
+  @spec failing(t(), non_neg_integer()) :: float() | nil
+  def failing(results, second) do
+    window = for {at, counts} <- results.recent, at > second - @window_s, do: counts
+    failed = sum(window, :failed)
+    settled = failed + sum(window, :answered)
+    if settled >= @min_requests, do: failed * 100 / settled
+  end
+
+  defp sum(rows, field), do: rows |> Enum.map(&Map.get(&1, field, 0)) |> Enum.sum()
+
+  @doc "The counts and times of each part, `elapsed_s` into the run."
+  @spec totals(t(), non_neg_integer()) :: map()
+  def totals(results, elapsed_s) do
+    sent = Map.values(results.sent)
+
+    %{
+      "elapsed_s" => elapsed_s,
+      "planned" => results.planned |> Map.values() |> Enum.sum(),
+      "sent" => sum(sent, :sent),
+      "failed" => sum(sent, :failed),
+      "not_sent" => sum(sent, :not_sent),
+      "rows" =>
+        for {id, counts} <- results.sent do
+          counts
+          |> times()
+          |> Map.merge(%{
+            "id" => id,
+            "planned" => results.planned[id],
+            "sent" => Map.get(counts, :sent, 0),
+            "failed" => Map.get(counts, :failed, 0),
+            "not_sent" => Map.get(counts, :not_sent, 0),
+            "statuses" => tagged(counts, :status),
+            "problems" => tagged(counts, :problem),
+            "late_p95_ms" => percentile(counts, :late, 0.95)
+          })
+        end,
+      "calls" =>
+        for {{answered_by, method, host}, counts} <- results.calls do
+          counts
+          |> times()
+          |> Map.merge(%{
+            "answered_by" => answered_by,
+            "method" => method,
+            "host" => host,
+            "calls" => Map.get(counts, :calls, 0),
+            "failed" => Map.get(counts, :failed, 0),
+            "statuses" => tagged(counts, :status),
+            "refused" => tagged(counts, :refused)
+          })
+        end,
+      "held_hosts" => held(results.hosts),
+      "held_by_recorder" => held(results.recorder)
+    }
+  end
+
+  @doc "The counts over time, each point `second` into the run and as many seconds long as the first two are apart."
+  @spec series(t()) :: [map()]
+  def series(results) do
+    for {index, counts} <- Enum.sort(results.points) do
+      %{
+        "second" => index * results.width,
+        "seconds" => results.width,
+        "sent" => Map.get(counts, :sent, 0),
+        "failed" => Map.get(counts, :failed, 0),
+        "not_sent" => Map.get(counts, :not_sent, 0),
+        "calls" => Map.get(counts, :calls, 0),
+        "p95_ms" => percentile(counts, :us, 0.95),
+        "late_p95_ms" => percentile(counts, :late, 0.95),
+        "held_ms" => Map.get(counts, :held_ms, 0),
+        "recorder_held_ms" => Map.get(counts, :recorder_held_ms, 0)
+      }
+    end
+  end
+
+  defp held(rows) do
+    for {name, counts} <- rows,
+        do: %{
+          "name" => to_string(name),
+          "held" => Map.get(counts, :held, 0),
+          "held_ms" => Map.get(counts, :held_ms, 0)
+        }
+  end
+
+  defp times(counts),
+    do: %{"p50_ms" => percentile(counts, :us, 0.5), "p95_ms" => percentile(counts, :us, 0.95)}
+
+  defp percentile(counts, tag, share) do
+    buckets = for {{^tag, bucket}, amount} <- counts, into: %{}, do: {bucket, amount}
+    ms = Counts.percentile(buckets, share)
+    ms && Float.round(ms, 1)
+  end
+
+  defp tagged(counts, tag),
+    do: for({{^tag, value}, amount} <- counts, into: %{}, do: {to_string(value), amount})
+end

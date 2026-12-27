@@ -81,7 +81,11 @@ defmodule Alternera.Proxy.Streaming.Termination do
   # header was refused (`Proxy.DraftCall`). `refused_address` is the SSRF guard
   # refusing the address a dial would reach (loopback, private, link-local,
   # metadata, reserved); it is its own reason, not `refused_policy`, because
-  # the monitor tells the operator how to allow it. Correct
+  # the monitor tells the operator how to allow it. The `simulation_` ones
+  # are the 502 of a simulation run's call (`Proxy.Simulated`): nothing in the
+  # run answers it, its host is not allowed, it would change something and the
+  # rule does not let writes through, its host's rate stayed reached, or the
+  # run is over. Correct
   # behaviour, deliberately NOT filed with the malfunctions below — a rate
   # limit doing its job must not read as a proxy bug in the monitor.
   @proxy_refused_reasons [
@@ -98,7 +102,12 @@ defmodule Alternera.Proxy.Streaming.Termination do
     :rate_limited,
     :quota_exceeded,
     :loop_detected,
-    :draft_not_accepted
+    :draft_not_accepted,
+    :simulation_no_answer,
+    :simulation_host,
+    :simulation_write,
+    :simulation_rate,
+    :simulation_over
   ]
 
   # The proxy failed or gave up. Nothing was decided: `idle_timeout` is us

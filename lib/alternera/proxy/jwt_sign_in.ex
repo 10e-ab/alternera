@@ -111,10 +111,10 @@ defmodule Alternera.Proxy.JwtSignIn do
   defp check_jwt(reverse, token, header, claims, tenant_id) do
     case site_issuer(reverse, claims["iss"], tenant_id) do
       {:ok, %{kind: :introspection} = issuer} ->
-        introspected(issuer, token, reverse.site_id)
+        issuer |> in_run(reverse) |> introspected(token, reverse.site_id)
 
       {:ok, issuer} ->
-        case verify(issuer, header, token) do
+        case issuer |> in_run(reverse) |> verify(header, token) do
           {:ok, claims} -> sign_in(issuer, claims, reverse.site_id)
           {:error, detail} -> {:error, "token of issuer #{issuer.id}: #{detail}"}
           {:unavailable, detail} -> {:unavailable, "token of issuer #{issuer.id}: #{detail}"}
@@ -124,6 +124,10 @@ defmodule Alternera.Proxy.JwtSignIn do
         other
     end
   end
+
+  # The issuer as a simulated request asks it (`Simulated.sign_in_at/3`).
+  defp in_run(issuer, %{simulation: %{} = run}), do: Map.put(issuer, :simulation, run)
+  defp in_run(issuer, _reverse), do: issuer
 
   # A token that is no JWT names no issuer: each introspection issuer of the
   # site is asked in turn until one answers active. Inactive everywhere is
@@ -138,7 +142,7 @@ defmodule Alternera.Proxy.JwtSignIn do
       {issuers, unreadable} ->
         issuers
         |> Enum.reduce_while(unreadable, fn issuer, failures ->
-          case introspected(issuer, token, reverse.site_id) do
+          case issuer |> in_run(reverse) |> introspected(token, reverse.site_id) do
             {:error, detail} -> {:cont, [{:error, detail} | failures]}
             {:unavailable, detail} -> {:cont, [{:unavailable, detail} | failures]}
             signed_in -> {:halt, signed_in}

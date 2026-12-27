@@ -1070,6 +1070,7 @@ defmodule AlterneraWeb.TenantShow.ClientForm do
   SELECT COUNT(*), MAX(requested_at)
   FROM http_exchanges
   WHERE tenant_id = $1 AND client_id = $2 AND id >= $3::uuid
+    AND simulation_run_id IS NULL
   """
 
   @doc """

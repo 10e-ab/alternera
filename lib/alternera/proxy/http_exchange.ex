@@ -42,6 +42,12 @@ defmodule Alternera.Proxy.HttpExchange do
       index [:tenant_id, :correlation_id],
         where: "correlation_id IS NOT NULL",
         name: "http_exchanges_correlation_idx"
+
+      # Only a simulation run's exchanges name one; a partial index finds a
+      # run's exchanges without reading the rest.
+      index [:tenant_id, :simulation_run_id],
+        where: "simulation_run_id IS NOT NULL",
+        name: "http_exchanges_simulation_run_idx"
     end
   end
 
@@ -73,6 +79,7 @@ defmodule Alternera.Proxy.HttpExchange do
       :trace_id,
       :effective_trace_id,
       :correlation_id,
+      :simulation_run_id,
       :metadata,
       :request_headers,
       :response_headers,
@@ -168,6 +175,7 @@ defmodule Alternera.Proxy.HttpExchange do
         :parent_exchange_id,
         :trace_id,
         :correlation_id,
+        :simulation_run_id,
         # What happened to the exchange (`Proxy.ExchangeMetadata`)
         :metadata,
         :response_headers,
@@ -975,6 +983,15 @@ defmodule Alternera.Proxy.HttpExchange do
       constraints trim?: false, max_length: 200
 
       description "The value of the tenant's correlation header on this request, which ties an inbound request to the backend calls made for it (`Proxy.CorrelationHeader`). Nil when the tenant names no such header, the request had none or more than one, the value was over 200 bytes, or the header is redacted."
+    end
+
+    # No foreign key: rows are written in batches while the run goes, and a
+    # deleted run leaves its recorded traffic readable.
+    attribute :simulation_run_id, :uuid do
+      allow_nil? true
+      public? true
+
+      description "The simulation run that sent this request, or whose request led to it. Nil for ordinary traffic. Simulated exchanges are left out of alerts, usage counts and the systems' call counts."
     end
 
     # What happened to the exchange, as the code that made it true recorded

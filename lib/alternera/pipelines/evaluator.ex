@@ -15,6 +15,7 @@ defmodule Alternera.Pipelines.Evaluator do
   alias Alternera.Pipelines.Runner
   alias Alternera.Pipelines.Runner.Error
   alias Alternera.Pipelines.Runtime
+  alias Alternera.Pipelines.SimulatedCall
   alias Alternera.Pipelines.Storage
   alias Alternera.SingleFlight
   # Evaluation-mode cache timings.
@@ -601,6 +602,7 @@ defmodule Alternera.Pipelines.Evaluator do
               transformed_request,
               Enum.map(pipeline_maps, &normalize_compiled_pipeline/1)
             )
+            |> SimulatedCall.prepare()
 
           evaluation_time = System.monotonic_time(:microsecond) - start_time
 
@@ -877,7 +879,11 @@ defmodule Alternera.Pipelines.Evaluator do
       end
 
     {transformed, applied} = result
-    {transformed, applied} = Runner.finish_cascade(transformed, :lists.reverse(applied))
+
+    {transformed, applied} =
+      transformed
+      |> Runner.finish_cascade(:lists.reverse(applied))
+      |> SimulatedCall.prepare()
 
     {transformed, applied, System.convert_time_unit(match_time, :native, :microsecond),
      System.convert_time_unit(transform_time, :native, :microsecond),

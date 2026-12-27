@@ -1,0 +1,163 @@
+defmodule Alternera.Testing.Simulator.ProxyHook do
+  @moduledoc """
+  The simulator's answers to the proxy (`Proxy.Interceptors.SimulationHook`):
+  which run a request belongs to, which rule it falls under, whether it may
+  be sent on, and the counting of what became of it.
+
+  A run that is over keeps its answers for a while (`Simulator.Registry`):
+  its late requests are refused, never taken for ordinary traffic.
+  """
+
+  @behaviour Alternera.Proxy.Interceptors.SimulationHook
+
+  alias Alternera.Pipelines.WireSecrets
+  alias Alternera.Proxy.ClientLimits.Rate
+  alias Alternera.Proxy.Simulated
+  alias Alternera.Testing.Simulator.Counts
+  alias Alternera.Testing.Simulator.Hosts
+  alias Alternera.Testing.Simulator.Registry, as: Runs
+  alias Alternera.Testing.Simulator.Rules
+
+  # A run's result lists this many different calls apart, the rest together.
+  @max_calls 200
+
+  @impl true
+  def children, do: [Alternera.Testing.Simulator.Supervisor]
+
+  @impl true
+  def arrive(tenant_id, trace_id) do
+    case Runs.arrive(trace_id) do
+      %{head: %{tenant_id: ^tenant_id} = head} = arrival ->
+        %Simulated{
+          run_id: arrival.run_id,
+          row: arrival.row,
+          environment_id: head.environment_id,
+          secret_token: arrival.secret_token,
+          sent?: arrival.first?,
+          over?: head.over_at != nil
+        }
+
+      _none_or_another_tenants ->
+        nil
+    end
+  end
+
+  @impl true
+  def decide(%Simulated{over?: true} = simulated, _request), do: %{simulated | answer: :none}
+
+  def decide(%Simulated{} = simulated, request) do
+    rules = Runs.part(simulated.run_id, :rules, [])
+    variables = Runs.part(simulated.run_id, :variables, %{})
+
+    case Rules.find(rules, WireSecrets.unstamp_request(request), variables) do
+      :rest ->
+        answer =
+          if Runs.part(simulated.run_id, {:mocks, Rules.rest()}, []) == [], do: :none, else: :mock
+
+        %{simulated | answer: answer, rule: if(answer == :mock, do: Rules.rest())}
+
+      rule ->
+        %{simulated | answer: rule.answer, rule: rule.id}
+    end
+  end
+
+  @impl true
+  def dial(%Simulated{} = simulated, method, host, _port, ref) do
+    with %{over_at: nil, tenant_id: tenant_id} <- Runs.part(simulated.run_id, :head),
+         :real <- simulated.answer,
+         %{} = rule <- rule(simulated),
+         {:write, false} <- {:write, Rules.write?(method) and not rule.allow_writes},
+         %{} = allowed <- Hosts.find(Runs.hosts(tenant_id), host) do
+      if ref && Runs.take_place(ref, host), do: :ok, else: rate(tenant_id, allowed)
+    else
+      {:write, true} ->
+        {:refuse,
+         {:simulation_write,
+          "#{method} to #{host} was left out: the rule does not let requests that change something through."}}
+
+      nil ->
+        {:refuse,
+         {:simulation_host, "#{host} is not a system the simulator may call in this tenant."}}
+
+      %{over_at: _at} ->
+        {:refuse, {:simulation_over, "The simulation this request belongs to is over."}}
+
+      _mock_or_none ->
+        {:refuse, {:simulation_no_answer, "Nothing in the simulation answers this request."}}
+    end
+  end
+
+  @impl true
+  def keep_place(%Simulated{}, host, ref), do: Runs.keep_place(ref, host)
+
+  defp rule(%{run_id: run_id, rule: rule_id}),
+    do: run_id |> Runs.part(:rules, []) |> Enum.find(&(&1.id == rule_id))
+
+  defp rate(_tenant_id, %{max_per_second: nil}), do: :ok
+
+  # Counted on the node that owns the host's key, so the rate holds for the
+  # whole cluster, and for all runs together.
+  defp rate(tenant_id, %{id: id, max_per_second: max}) do
+    limit = %{requests: max, per_seconds: 1, burst: 1}
+
+    case Rate.check_owned({tenant_id, "simulator_host", id}, limit) do
+      {:refuse, retry_ms, _state} -> {:hold, retry_ms}
+      {:ok, _state} -> :ok
+    end
+  end
+
+  @impl true
+  def watch_end(%Simulated{run_id: run_id}, pid), do: Runs.watch_end(run_id, pid)
+
+  @impl true
+  def unwatch_end(%Simulated{run_id: run_id}, pid), do: Runs.unwatch_end(run_id, pid)
+
+  @impl true
+  def prepared(%Simulated{answer: :real, rule: rule_id, run_id: run_id}),
+    do: Runs.part(run_id, {:prepared, rule_id})
+
+  def prepared(%Simulated{}), do: nil
+
+  # Asked of the run as it is now: a request in flight when it was stopped
+  # reaches nothing more.
+  @impl true
+  def step_allowed?(%Simulated{run_id: run_id}, pipeline_id, step_id) do
+    match?(%{over_at: nil}, Runs.part(run_id, :head)) and
+      MapSet.member?(Runs.part(run_id, :allowed_steps, MapSet.new()), "#{pipeline_id}/#{step_id}")
+  end
+
+  @impl true
+  def held(%Simulated{run_id: run_id}, host, ms) do
+    count(run_id, :host, host, [{:held, 1}, {:held_ms, ms}])
+  end
+
+  @impl true
+  def count(%Simulated{} = simulated, facts) do
+    failed? = facts.refused != nil or not facts.completed? or (facts.status || 500) >= 400
+
+    fields =
+      [{:calls, 1}, {{:us, Counts.bucket(facts.duration_us)}, 1}] ++
+        if(failed?, do: [{:failed, 1}], else: []) ++
+        if(facts.refused, do: [{{:refused, facts.refused}, 1}], else: []) ++
+        if(facts.status, do: [{{:status, facts.status}, 1}], else: [])
+
+    key = {answered_by(simulated, facts), facts.method, facts.host}
+    count(simulated.run_id, :call, bounded(simulated.run_id, key), fields)
+  end
+
+  defp count(run_id, kind, key, fields) do
+    case Runs.part(run_id, :head) do
+      nil -> :ok
+      head -> Counts.add(run_id, Runs.second(head), kind, key, fields)
+    end
+  end
+
+  # What answered: the rule, a pipeline where no rule did, or nothing.
+  defp answered_by(%{rule: nil}, %{refused: nil}), do: "pipeline"
+  defp answered_by(%{rule: nil}, _facts), do: "nothing"
+  defp answered_by(%{rule: rule_id}, _facts), do: rule_id
+
+  defp bounded(run_id, {rule, _method, _host} = key) do
+    if Counts.known?(run_id, key, @max_calls), do: key, else: {rule, "", ""}
+  end
+end

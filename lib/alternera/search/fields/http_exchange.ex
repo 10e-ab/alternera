@@ -48,7 +48,8 @@ defmodule Alternera.Search.Fields.HttpExchange do
     "executed_test_id" => :executed_test_id,
     "test_execution_id" => :test_execution_id,
     "inbound_connection_id" => :inbound_connection_id,
-    "outbound_connection_id" => :outbound_connection_id
+    "outbound_connection_id" => :outbound_connection_id,
+    "simulation_run_id" => :simulation_run_id
   }
 
   # String columns with a fixed vocabulary, offered as a dropdown. A NULL
@@ -1547,6 +1548,11 @@ defmodule Alternera.Search.Fields.HttpExchange do
         type: :string,
         operators: [:eq, :not_eq],
         label: "Correlation ID"
+      },
+      "simulation_run_id" => %{
+        type: :string,
+        operators: [:eq, :not_eq],
+        label: "Simulation Run ID"
       },
       "alpn_protocol" => %{
         type: :string,

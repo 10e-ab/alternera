@@ -910,6 +910,7 @@ defmodule Alternera.Accounts.Client do
     WHERE tenant_id = ANY($1::uuid[])
       AND client_id = ANY($2::uuid[])
       AND id >= $3::uuid
+      AND simulation_run_id IS NULL
     GROUP BY client_id
     """
 

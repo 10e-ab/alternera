@@ -65,10 +65,12 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
   alias Alternera.Proxy.Hops
   alias Alternera.Proxy.HttpExchangeRecorder
   alias Alternera.Proxy.Interceptors.PipelineHook
+  alias Alternera.Proxy.Interceptors.SimulationHook
   alias Alternera.Proxy.RecordedClient
   alias Alternera.Proxy.RequestEnvironment
   alias Alternera.Proxy.Response
   alias Alternera.Proxy.ReverseHeaders
+  alias Alternera.Proxy.Simulated
   alias Alternera.Proxy.Streaming.H1ChunkedDecoder
   alias Alternera.Proxy.Streaming.H1PoolForwarder
   alias Alternera.Proxy.Streaming.HeaderFold
@@ -254,11 +256,19 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
         telemetry_session_id = session_id || untracked_session_id()
         emit_ws_session_start(state, telemetry_session_id)
 
-        case WebSocketRelay.relay(
-               state.inbound_socket,
-               normalize_upstream(upstream, transport),
-               relay_opts
-             ) do
+        simulated = state |> Map.get(:auth_info) |> Simulated.of()
+        if simulated, do: SimulationHook.watch_end(simulated, self())
+
+        relayed =
+          WebSocketRelay.relay(
+            state.inbound_socket,
+            normalize_upstream(upstream, transport),
+            relay_opts
+          )
+
+        if simulated, do: SimulationHook.unwatch_end(simulated, self())
+
+        case relayed do
           {:ok, summary} ->
             finalize_session_recording(session_id, summary)
             emit_ws_session_stop(state, telemetry_session_id, summary)
@@ -2361,6 +2371,8 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
       private: termination_private(Keyword.get(opts, :termination))
     }
 
+    count_simulated(state, prepared_request, status, response_time_us, opts)
+
     HttpExchangeRecorder.record_exchange_async(
       prepared_request,
       response_struct,
@@ -2386,10 +2398,38 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
   # the recorder also writes the pipeline executions when the pipelines ask
   # for them. Without them a pipeline could change a handshake and leave no
   # trace.
+  # A simulated handshake in its run's result, as `Recording.emit/2` counts
+  # the exchanges it records.
+  defp count_simulated(state, request, status, response_time_us, opts) do
+    case state |> Map.get(:auth_info) |> Simulated.of() do
+      nil ->
+        :ok
+
+      simulated ->
+        SimulationHook.count(simulated, %{
+          method: request.method,
+          host: URI.parse(request.url).host || "",
+          status: status,
+          duration_us: response_time_us,
+          refused: nil,
+          completed?: Keyword.get(opts, :termination) == nil
+        })
+    end
+  end
+
   defp put_pipeline_fields(prepared_request, parsed, auth_info) do
     case Map.get(parsed, :metadata) do
       %ExchangeMetadata{} = meta ->
-        meta = ExchangeMetadata.put(meta, :draft, DraftCall.recorded(auth_info))
+        simulated = Simulated.of(auth_info)
+
+        meta =
+          meta
+          |> ExchangeMetadata.put(:draft, DraftCall.recorded(auth_info))
+          |> ExchangeMetadata.put(:simulation, Simulated.recorded(simulated))
+
+        prepared_request =
+          Map.put(prepared_request, :simulation_run_id, Simulated.run_id(simulated))
+
         Map.merge(prepared_request, Recording.exchange_fields(meta))
 
       _none ->

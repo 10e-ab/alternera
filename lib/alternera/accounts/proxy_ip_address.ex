@@ -253,6 +253,7 @@ defmodule Alternera.Accounts.ProxyIpAddress do
     WHERE tenant_id = ANY($1::uuid[])
       AND auth_ip = ANY($2::text[])
       AND id >= $3::uuid
+      AND simulation_run_id IS NULL
     GROUP BY auth_ip
     """
 

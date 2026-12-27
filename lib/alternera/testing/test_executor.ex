@@ -12,6 +12,8 @@ defmodule Alternera.Testing.TestExecutor do
   alias Alternera.Pipelines.WireSecrets
   alias Alternera.Proxy.Response
 
+  alias Alternera.Proxy.Simulated
+
   alias Alternera.Testing.Assertions.{
     Evaluator,
     IgnoreFields,
@@ -835,7 +837,9 @@ defmodule Alternera.Testing.TestExecutor do
   # script and the delay. `try`/`after` gives it back on an exception; a
   # killed process is `MockConcurrency`'s monitor's to clean up.
   defp execute_mock_response(test, request, tenant_id) do
-    case MockConcurrency.acquire(test) do
+    run_id = request |> Map.get(:auth_info) |> Simulated.of() |> Simulated.run_id()
+
+    case MockConcurrency.acquire(test, MockConcurrency, run_id) do
       {:ok, slot, waited_us} ->
         try do
           {:ok, response} = build_and_delay_mock_response(test, request, tenant_id)

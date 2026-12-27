@@ -7,6 +7,7 @@ defmodule AlterneraWeb.Search.AdvancedSearchTab do
   require Logger
 
   alias Alternera.Search.{QueryHelper, SavedSearch}
+  alias Alternera.TenantFeatures
   alias AlterneraWeb.Search.TimeRangeFilters
 
   import AlterneraWeb.Components.AdvancedSearch
@@ -52,6 +53,7 @@ defmodule AlterneraWeb.Search.AdvancedSearchTab do
       |> assign(:save_form, assigns.save_form)
       |> assign(:current_user, assigns.current_user)
       |> assign(:current_tenant_id, assigns.current_tenant_id)
+      |> assign(:fields, offered_fields(assigns.target, assigns.current_tenant_id))
       |> assign(:filter_errors, assigns[:filter_errors] || %{})
       |> assign(:chunked_search_active, assigns[:chunked_search_active] || false)
       |> assign(:rows_scanned, assigns[:rows_scanned] || 0)
@@ -63,6 +65,15 @@ defmodule AlterneraWeb.Search.AdvancedSearchTab do
       |> assign(:initialized, true)
 
     {:ok, socket}
+  end
+
+  # A tenant with the simulator off sees nothing of it, its search field included.
+  defp offered_fields(target, tenant_id) do
+    fields = target.catalogue().supported_fields()
+
+    if is_binary(tenant_id) and TenantFeatures.on?(tenant_id, :simulator),
+      do: fields,
+      else: Map.delete(fields, "simulation_run_id")
   end
 
   # Search mode toggle

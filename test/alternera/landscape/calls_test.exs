@@ -55,6 +55,12 @@ defmodule Alternera.Landscape.CallsTest do
 
     create_http_exchange(ctx.tenant, %{url: "https://elsewhere.example/"})
 
+    # A simulation's call is not the system's real traffic.
+    create_http_exchange(ctx.tenant, %{
+      url: "https://api.erp.example/simulated",
+      simulation_run_id: Ecto.UUID.generate()
+    })
+
     assert {:ok, calls} = read(ctx)
     summary = Calls.for_system(calls, erp.id)
 

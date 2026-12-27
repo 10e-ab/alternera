@@ -77,6 +77,9 @@ defmodule Alternera.Proxy.InternalAuth do
     * `:assistant_traffic` — the request is one of the assistant's own model
       calls (`Alternera.AssistantTraffic`): recorded with the marker and
       its keys masked, and passed by the tenant's pipelines and mocks.
+    * `:reusable` — the token signs in every connection that presents it
+      until `revoke/1` or its lifetime ends it, for a simulation run's
+      sender (`Testing.Simulator.Run`), which sends many requests a second.
     * `:ttl_ms` — token lifetime (default #{@default_ttl_ms}ms).
 
   Returns the opaque token string to place after `Internal ` in the
@@ -87,9 +90,14 @@ defmodule Alternera.Proxy.InternalAuth do
     GenServer.call(__MODULE__, {:issue, tenant_id, opts})
   end
 
+  @doc "Ends a token before its lifetime does."
+  @spec revoke(String.t()) :: :ok
+  def revoke(token) when is_binary(token), do: GenServer.call(__MODULE__, {:revoke, token})
+
   @doc """
   Atomically consume a token. Returns `{:ok, payload}` exactly once for a
-  valid, unexpired token; `:error` if it's unknown, already spent, or expired.
+  valid, unexpired token, and each time for a `:reusable` one; `:error` if it's
+  unknown, already spent, or expired.
   """
   @spec consume(String.t()) :: {:ok, payload()} | :error
   def consume(token) when is_binary(token) do
@@ -132,14 +140,19 @@ defmodule Alternera.Proxy.InternalAuth do
       |> put_environment(Keyword.fetch(opts, :environment))
       |> put_assistant_traffic(Keyword.get(opts, :assistant_traffic))
 
-    :ets.insert(@table, {token, payload, expires_at})
+    :ets.insert(@table, {token, payload, expires_at, opts[:reusable] == true})
     {:reply, token, state}
+  end
+
+  def handle_call({:revoke, token}, _from, state) do
+    :ets.delete(@table, token)
+    {:reply, :ok, state}
   end
 
   def handle_call({:consume, token}, _from, state) do
     result =
-      case :ets.take(@table, token) do
-        [{^token, payload, expires_at}] ->
+      case take(token) do
+        [{^token, payload, expires_at, _reusable?}] ->
           if System.monotonic_time(:millisecond) <= expires_at do
             {:ok, payload}
           else
@@ -171,12 +184,19 @@ defmodule Alternera.Proxy.InternalAuth do
   def handle_info(:sweep, state) do
     now = System.monotonic_time(:millisecond)
     # match_delete every row whose expiry is at or before now.
-    :ets.select_delete(@table, [{{:_, :_, :"$1"}, [{:"=<", :"$1", now}], [true]}])
+    :ets.select_delete(@table, [{{:_, :_, :"$1", :_}, [{:"=<", :"$1", now}], [true]}])
     schedule_sweep()
     {:noreply, state}
   end
 
   def handle_info(_msg, state), do: {:noreply, state}
+
+  defp take(token) do
+    case :ets.lookup(@table, token) do
+      [{_token, _payload, _expires_at, true}] = reusable -> reusable
+      _single_use_or_unknown -> :ets.take(@table, token)
+    end
+  end
 
   defp put_trace(payload, trace_id) when is_binary(trace_id),
     do: Map.put(payload, :trace_id, trace_id)

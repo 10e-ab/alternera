@@ -65,6 +65,12 @@ defmodule Alternera.FilterGenerators do
     "019ff1b3-d09b-791e-86d1-4f9145fd58b7",
     nil
   ]
+  # The simulation runs a row can belong to; nil is ordinary traffic.
+  @simulation_runs [
+    "019ff1b3-d09b-791e-86d1-4f9145fd58c1",
+    "019ff1b3-d09b-791e-86d1-4f9145fd58c2",
+    nil
+  ]
   # A well-formed uuid that is never put on a row.
   @unused_connection_id "019ff1b3-d09b-791e-86d1-4f9145fd58ff"
 
@@ -92,6 +98,7 @@ defmodule Alternera.FilterGenerators do
           body_word <- member_of(@path_words),
           inbound_connection_id <- member_of(@connection_ids),
           outbound_connection_id <- member_of(@connection_ids),
+          simulation_run_id <- member_of(@simulation_runs),
           response_time_ms <- member_of([1, 50, 250, 1_000])
         ) do
       %{
@@ -111,6 +118,7 @@ defmodule Alternera.FilterGenerators do
         query_params: %{"scope" => query_word},
         inbound_connection_id: inbound_connection_id,
         outbound_connection_id: outbound_connection_id,
+        simulation_run_id: simulation_run_id,
         request_text_body: "request body mentioning #{body_word}",
         response_text_body: "response body mentioning #{body_word}",
         response_time_us: response_time_ms * 1_000
@@ -144,7 +152,7 @@ defmodule Alternera.FilterGenerators do
   defp filter_fields do
     ~w(methods url status protocol client_protocol termination upstream on_error query_params headers body
        response_time_min response_time_max request_body_size response_body_size
-       id connection_id)
+       id connection_id simulation)
   end
 
   # Only whole uuids: `FilterHelpers.validate_uuid_field/4` rejects anything
@@ -203,6 +211,15 @@ defmodule Alternera.FilterGenerators do
 
   defp value_gen("upstream"), do: member_of(~w(called not_called failed replaced))
   defp value_gen("on_error"), do: member_of(~w(any answered ran))
+
+  # A run's id, and values that are none of the filter's, which it ignores.
+  # The tab ignores the filter unless the tenant has the simulator on.
+  defp value_gen("simulation") do
+    member_of(
+      ["only", "without", "sometimes", "019ff1b3", @unused_connection_id] ++
+        Enum.reject(@simulation_runs, &is_nil/1)
+    )
+  end
 
   defp value_gen("query_params"), do: member_of(@path_words)
   defp value_gen("headers"), do: member_of(["content-type", "X-Request-Id", "x-load-test-run"])

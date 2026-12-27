@@ -61,6 +61,13 @@ defmodule Alternera.Alerts.RecentCallsTest do
         response_text_body: ~s({ "error": "backend not available" })
       })
 
+    # A simulation's call opened no alert, so it is not counted.
+    create_http_exchange(ctx.tenant, %{
+      url: "https://api.erp.example/simulated",
+      status_code: 503,
+      simulation_run_id: Ecto.UUID.generate()
+    })
+
     # Another system's port, and another host: neither is counted.
     create_http_exchange(ctx.tenant, %{url: "https://api.erp.example:8443/x", status_code: 500})
     create_http_exchange(ctx.tenant, %{url: "https://elsewhere.example/", status_code: 500})

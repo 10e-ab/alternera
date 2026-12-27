@@ -1039,6 +1039,11 @@ subjects drops the user's entries and every "mapped to no one"
 (`JwtSignIn.forget_user/1`). A failed read is logged and refuses the
 request.
 
+A simulated request (<<simulator>>) has its run on the issuer it asks about
+(`Simulated.sign_in_at/3`): both caches below then call the provider in the
+run's trace, so the run's rules answer, and keep the answer under the run's
+id until ten minutes after its end, apart from what ordinary traffic uses.
+
 `Proxy.JwksCache` holds each issuer's key set in the ETS table
 `:proxy_jwks_cache`, owned by a server the application starts before
 `Proxy.Supervisor`. A set is used for `client_jwks_cache_ttl_ms` under
@@ -1374,7 +1379,8 @@ requests are parsed, so a request decrypted inside a `CONNECT` tunnel is
 counted and a tunnel relayed without decrypting is not.
 
 `Proxy.ClientLimits.check/5` counts one request under the
-<<client-ref,client key>> (an internal replay has none and is not counted)
+<<client-ref,client key>> (an internal replay has none and is not counted,
+nor is any request of a simulation's run)
 in a bucket, `site:<reverse_site_id>` or `forward`, so a plan limits a
 client at each site apart. It peeks at the quota without counting, checks
 the rate, then counts the quota, so a request the rate refuses takes
@@ -1541,7 +1547,9 @@ step's call keeps its caller's: `OutboundCall.context_fields/1` passes
 the exchange's environment and `ForwardCall` puts it on the call's
 `auth_info` with `inherited_environment: true`, which `put/2` and
 `forget/1` leave alone, so the call runs in the caller's environment
-whichever client it is made as. A trigger's call carries none, so it
+whichever client it is made as. A request of a simulation's run
+(<<simulator>>) runs in the simulation's environment, whoever signed in,
+which `put/2` checks first. A trigger's call carries none, so it
 runs and is recorded in no environment. An auth profile's token fetch
 runs in the environment whose token it fetches, the
 `token_fetch.environment_id` `Proxy.InternalAuth` puts on its

@@ -340,6 +340,8 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
             # The tenant's correlation header's value
             # (`Proxy.CorrelationHeader`), read by the caller; nil when none.
             |> Map.put(:correlation_id, Map.get(prepared_request, :correlation_id))
+            # The simulation run it belongs to (`Proxy.Simulated`).
+            |> Map.put(:simulation_run_id, Map.get(prepared_request, :simulation_run_id))
 
           now = DateTime.utc_now()
           db_record = attrs_to_db_record(attrs, record_id, now)
@@ -431,6 +433,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
       # The trace when it is not this exchange's own id (`Proxy.TraceContext`).
       trace_id: Map.get(prepared_request, :trace_id),
       correlation_id: Map.get(prepared_request, :correlation_id),
+      simulation_run_id: Map.get(prepared_request, :simulation_run_id),
       direction: Map.get(prepared_request, :direction, :forward),
       reverse_site_id: Map.get(prepared_request, :reverse_site_id),
       client_id: prepared_request.client_id,
@@ -1557,6 +1560,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
       trace_id: Map.get(prepared_request, :trace_id),
       # The correlation header's value (`Proxy.CorrelationHeader`).
       correlation_id: Map.get(prepared_request, :correlation_id),
+      simulation_run_id: Map.get(prepared_request, :simulation_run_id),
       # Traffic direction (feature 026): reverse-ingress traffic threads
       # :reverse + the site id via prepared_request; legacy/forward
       # builders omit both keys and default to :forward / nil.
@@ -1645,6 +1649,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
       trace_id: Map.get(prepared_request, :trace_id),
       # The correlation header's value (`Proxy.CorrelationHeader`).
       correlation_id: Map.get(prepared_request, :correlation_id),
+      simulation_run_id: Map.get(prepared_request, :simulation_run_id),
       # Traffic direction (feature 026) — same threading as
       # build_exchange_attrs/6 so failure rows attribute reverse traffic.
       direction: Map.get(prepared_request, :direction, :forward),
@@ -2243,6 +2248,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
     # 'forward'); builders that predate the field omit it.
     |> Map.update(:direction, "forward", &direction_to_string/1)
     |> Map.update(:reverse_site_id, nil, &dump_uuid/1)
+    |> Map.update(:simulation_run_id, nil, &dump_uuid/1)
     |> Map.update(:usage_plan_id, nil, &dump_uuid/1)
     # Feature 038: nullable text columns; atoms from the streaming ctx.
     |> Map.update(:termination, nil, &atom_to_string/1)

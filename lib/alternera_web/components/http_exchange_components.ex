@@ -656,7 +656,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
         sortable
       >
         <%!-- Full size for up to two items; with the timing badge and two
-              outcome pills all three go compact, to stay within the row.
+              pills all three go compact, to stay within the row.
               Hidden with max-xl: rather than hidden + xl:flex, so a Search
               table layout that shows the column on a narrower window (by
               forcing display: flex) keeps it a column. --%>
@@ -679,6 +679,11 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
         />
         <.draft_pill
           draft={ExchangeMetadata.get(Map.get(exchange, :metadata), :draft)}
+          exchange_id={Map.get(exchange, :id)}
+        />
+        <.simulated_pill
+          simulation={ExchangeMetadata.get(Map.get(exchange, :metadata), :simulation)}
+          run_id={Map.get(exchange, :simulation_run_id)}
           exchange_id={Map.get(exchange, :id)}
         />
       </:col>
@@ -1463,6 +1468,20 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
                     {draft_words(draft)}
                   </.link>
                   <span :if={!draft[:request_id]}>{draft_words(draft)}</span>
+                </div>
+              </.details_field>
+
+              <% simulated =
+                simulated_words(
+                  ExchangeMetadata.get(Map.get(@response, :metadata), :simulation),
+                  Map.get(@full_exchange, :simulation_run_id)
+                ) %>
+              <.details_field :if={simulated} label="Simulation">
+                <div
+                  id={"#{@dom_id_prefix}exchange-simulation-#{@response.id || @request.id}"}
+                  class="text-sm text-gray-600 dark:text-gray-300 break-words"
+                >
+                  {simulated}
                 </div>
               </.details_field>
 
@@ -3467,12 +3486,19 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   end
 
   @doc """
-  Whether the Pipelines cell holds three items (the timing badge and two
-  outcome pills), the one case where they are drawn compact to fit the row.
+  Whether the Pipelines cell holds three items or more (the timing badge and
+  two pills, the Simulated one counted), when they are drawn compact to fit
+  the row.
   """
   @spec pipelines_cell_compact?(map()) :: boolean()
   def pipelines_cell_compact?(exchange),
-    do: Map.get(exchange, :pipelines_applied, false) == true and outcome_pill_count(exchange) == 2
+    do: Map.get(exchange, :pipelines_applied, false) == true and cell_pill_count(exchange) >= 2
+
+  defp cell_pill_count(exchange) do
+    fact = ExchangeMetadata.get(Map.get(exchange, :metadata), :simulation)
+    simulated? = simulated_words(fact, Map.get(exchange, :simulation_run_id)) != nil
+    outcome_pill_count(exchange) + if(simulated?, do: 1, else: 0)
+  end
 
   @doc """
   The pill of a call that ran a request's draft or what is saved rather than
@@ -3521,6 +3547,43 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   end
 
   defp draft_refusal(draft), do: draft[:refused]
+
+  @doc """
+  The pill of an exchange of a simulation run: the request the run sent, or a
+  call one of its requests led to, which its title says (`simulated_words/2`).
+  Nothing for ordinary traffic. Written out, as `draft_pill/1` is.
+  """
+  attr :simulation, :map, default: nil
+  attr :run_id, :string, default: nil
+  attr :exchange_id, :string, default: nil
+
+  def simulated_pill(assigns) do
+    ~H"""
+    <span
+      :if={simulated_words(@simulation, @run_id)}
+      id={"simulated-pill-#{@exchange_id}"}
+      class="alternera-pill alternera-pill-teal px-1 py-0 text-[10px] leading-tight whitespace-nowrap"
+      title={simulated_words(@simulation, @run_id)}
+    >
+      Simulated
+    </span>
+    """
+  end
+
+  @doc """
+  How an exchange belongs to a simulation run, in words, from its
+  `simulation` fact (`Proxy.Simulated.recorded/1`); nil for ordinary traffic.
+  A request still waiting for its answer has only the run's id.
+  """
+  @spec simulated_words(map() | nil, String.t() | nil) :: String.t() | nil
+  def simulated_words(%{sent: true}, _run_id), do: "Sent by a simulation run"
+
+  def simulated_words(%{sent: false}, _run_id),
+    do: "A call that a simulation run's request led to"
+
+  def simulated_words(_fact, run_id) when is_binary(run_id), do: "Part of a simulation run"
+  # Nil, or not loaded: the Search table's rows leave the column out.
+  def simulated_words(_fact, _none), do: nil
 
   @doc "Whether `upstream_badge/1` draws a pill for this `upstream` value."
   @spec upstream_pill?(term()) :: boolean()

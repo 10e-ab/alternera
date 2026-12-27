@@ -3,8 +3,10 @@ defmodule Alternera.Proxy.InterceptorsTest do
 
   alias Alternera.Pipelines.ProxyHook, as: PipelinesProxyHook
   alias Alternera.Proxy.Interceptors.PipelineHook
+  alias Alternera.Proxy.Interceptors.SimulationHook
   alias Alternera.Proxy.Interceptors.TestHook
   alias Alternera.Testing.ProxyHook, as: TestingProxyHook
+  alias Alternera.Testing.Simulator.ProxyHook, as: SimulatorProxyHook
 
   @proxy ~r/^Elixir\.Alternera\.(Proxy|ReverseProxy)(\.|$)/
   @interceptors ~r/^Elixir\.Alternera\.(Pipelines|Plugins?|Testing|Review)(\.|$)/
@@ -53,6 +55,7 @@ defmodule Alternera.Proxy.InterceptorsTest do
   test "the configured implementations are registered at start" do
     assert :persistent_term.get(PipelineHook) == PipelinesProxyHook
     assert :persistent_term.get(TestHook) == TestingProxyHook
+    assert :persistent_term.get(SimulationHook) == SimulatorProxyHook
   end
 
   test "the proxy calls neither pipelines nor tests but through a hook" do
@@ -91,7 +94,8 @@ defmodule Alternera.Proxy.InterceptorsTest do
              secret_owner: 2
            ]},
           {TestHook,
-           [register: 1, unavailable: 1, cap_bytes: 1, control_header_key?: 1, dispatch: 6]}
+           [register: 1, unavailable: 1, cap_bytes: 1, control_header_key?: 1, dispatch: 6]},
+          {SimulationHook, [register: 1]}
         ] do
       functions = hook.__info__(:functions) -- plain
       callbacks = hook.behaviour_info(:callbacks)

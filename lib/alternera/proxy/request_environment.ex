@@ -76,6 +76,10 @@ defmodule Alternera.Proxy.RequestEnvironment do
   and the recording from the codecs' recording context.
   """
   @spec put(map() | nil, String.t() | nil) :: map() | nil
+  # A simulated request's is its run's (`Proxy.Simulated.put/2`).
+  def put(%{simulation: %{environment_id: environment_id}} = auth_info, _site_id),
+    do: Map.put(auth_info, :environment_id, environment_id)
+
   def put(%{inherited_environment: true} = auth_info, _site_id), do: auth_info
 
   def put(%{token_fetch: %{environment_id: environment_id}} = auth_info, _site_id),
@@ -104,8 +108,13 @@ defmodule Alternera.Proxy.RequestEnvironment do
 
   The draft an `Alternera-Draft` header named (`Proxy.DraftCall`) goes the
   same way, and stays for the same connections: it belongs to one request.
+  So does the simulation run it belongs to (`Proxy.Simulated`), on every
+  connection.
   """
   @spec forget(map() | nil) :: map() | nil
+  def forget(%{simulation: _} = auth_info),
+    do: auth_info |> Map.delete(:simulation) |> forget()
+
   def forget(%{inherited_environment: true} = auth_info), do: auth_info
   def forget(%{token_fetch: %{environment_id: _}} = auth_info), do: auth_info
   def forget(%{chosen_environment: %{id: _}} = auth_info), do: auth_info

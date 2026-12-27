@@ -33,6 +33,7 @@ defmodule Alternera.Plugins.PluginHost.Credentials do
   alias Alternera.Pipelines.OutboundCall
   alias Alternera.Pipelines.TenantVars
   alias Alternera.Proxy.AuthRenewal
+  alias Alternera.Proxy.Simulated
   alias Alternera.Testing.AuthHostMatcher
   alias Alternera.Testing.AuthTokenCache
   alias Alternera.Testing.VariableSubstitutor
@@ -64,7 +65,8 @@ defmodule Alternera.Plugins.PluginHost.Credentials do
       # `{{VARS}}` resolve there (`Pipelines.TenantVars.environment/1`).
       case AuthTokenCache.authorize_timed([], tenant_id, profile, fields.environment_id,
              renew: Keyword.get(opts, :renew),
-             trace_id: fields.trace_id
+             trace_id: fields.trace_id,
+             scope: scope(Map.get(context, :exchange_request))
            ) do
         {{:ok, headers}, outbound_us} ->
           {:ok,
@@ -89,6 +91,10 @@ defmodule Alternera.Plugins.PluginHost.Credentials do
       end
     end
   end
+
+  # A simulated request's tokens are its run's alone.
+  defp scope(%{auth_info: auth_info}), do: auth_info |> Simulated.of() |> Simulated.run_id()
+  defp scope(_no_exchange), do: nil
 
   defp call_profile(tenant_id, url) do
     case AuthHostMatcher.match_url(tenant_id, url) do
@@ -133,7 +139,8 @@ defmodule Alternera.Plugins.PluginHost.Credentials do
     environment_id = TenantVars.environment(request)
 
     case AuthTokenCache.authorize_timed(%{}, tenant_id, profile, environment_id,
-           trace_id: trace_id
+           trace_id: trace_id,
+           scope: scope(request)
          ) do
       {{:ok, headers}, outbound_us} ->
         value = AuthRenewal.authorization(headers)

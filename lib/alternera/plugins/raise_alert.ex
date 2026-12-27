@@ -46,6 +46,7 @@ defmodule Alternera.Plugins.RaiseAlert do
   alias Alternera.CallCounts
   alias Alternera.Landscape.Systems
   alias Alternera.Plugin.Inputs
+  alias Alternera.Proxy.Simulated
   alias Alternera.SystemActor
   alias Alternera.TenantFeatures
 
@@ -103,10 +104,16 @@ defmodule Alternera.Plugins.RaiseAlert do
   # A tenant that does not use Alerts gets none, and the step passes.
   @impl true
   def call(inputs, opts, context) do
-    if TenantFeatures.off?(context[:tenant_id], :alerts),
+    # Nor does a simulated exchange: nothing is wrong with the system.
+    if TenantFeatures.off?(context[:tenant_id], :alerts) or simulated?(context),
       do: {:ok, []},
       else: act_on(inputs, opts, context)
   end
+
+  defp simulated?(%{exchange_request: %{auth_info: auth_info}}),
+    do: Simulated.of(auth_info) != nil
+
+  defp simulated?(_context), do: false
 
   defp act_on(inputs, opts, context) do
     title = Inputs.resolve(inputs, ["title"])

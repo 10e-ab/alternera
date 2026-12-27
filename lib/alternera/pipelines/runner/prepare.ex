@@ -1858,6 +1858,12 @@ defmodule Alternera.Pipelines.Runner.Prepare do
 
       step
       |> Map.put(:side_effect?, true)
+      # Whether what it calls comes in at the proxy's own door, where a
+      # simulation's rules apply (`Runner`'s `left_out_of_simulation?/2`).
+      |> Map.put(
+        :through_proxy?,
+        function_exported?(module, :calls_through_proxy?, 0) and module.calls_through_proxy?()
+      )
       |> then(&if(is_map(saved), do: Map.put(&1, :saved, saved), else: &1))
     else
       step

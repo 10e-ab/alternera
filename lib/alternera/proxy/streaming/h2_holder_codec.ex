@@ -57,8 +57,8 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   alias Alternera.Proxy.BodySpool
   alias Alternera.Proxy.BridgePolicy
   alias Alternera.Proxy.CertificateErrorRecorder
-  alias Alternera.Proxy.ClientLimits
   alias Alternera.Proxy.ClientGroups
+  alias Alternera.Proxy.ClientLimits
   alias Alternera.Proxy.ConnectionRecorder
   alias Alternera.Proxy.ConnectionTracker
   alias Alternera.Proxy.CorrelationHeader
@@ -82,6 +82,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   alias Alternera.Proxy.RecordingOutage
   alias Alternera.Proxy.RequestEnvironment
   alias Alternera.Proxy.ReverseHeaders
+  alias Alternera.Proxy.Simulated
   alias Alternera.Proxy.SiteCache
   alias Alternera.Proxy.StreamBudget
   alias Alternera.Proxy.Streaming.BodyRateFloor
@@ -1468,6 +1469,15 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
         stream_trace(state, decoded)
       )
 
+    # A stream in a simulation run's trace is the run's (`Proxy.Simulated`).
+    # It carries the run in an `auth_info` of its own: another stream of the
+    # connection may be ordinary traffic.
+    arrival =
+      case Simulated.arrive(state.tenant_id, Map.get(arrival, :trace_id)) do
+        nil -> arrival
+        simulated -> Map.put(arrival, :auth_info, Simulated.put(state.auth_info, simulated))
+      end
+
     # A draft token leaves the head before anything reads it, its hash alone
     # kept (`Proxy.DraftCall`).
     {presented, decoded} = DraftCall.take(decoded)
@@ -1612,10 +1622,17 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     client_ip = sign_in_address(state)
     limiter_key = sign_in_limiter_key(state.reverse, client_ip)
 
+    site =
+      Simulated.sign_in_at(
+        state.reverse,
+        Map.get(arrival, :auth_info),
+        Map.get(arrival, :trace_id)
+      )
+
     result =
-      if ReverseSignIn.signs_in?(state.reverse) and AuthRateLimiter.blocked?(limiter_key),
-        do: ReverseSignIn.check_blocked(state.reverse, decoded, state.tenant_id, limiter_key),
-        else: ReverseSignIn.check(state.reverse, decoded, state.tenant_id)
+      if ReverseSignIn.signs_in?(site) and AuthRateLimiter.blocked?(limiter_key),
+        do: ReverseSignIn.check_blocked(site, decoded, state.tenant_id, limiter_key),
+        else: ReverseSignIn.check(site, decoded, state.tenant_id)
 
     case result do
       :blocked ->
@@ -1625,7 +1642,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
         limited_stream(state, sid, decoded, end_stream?, arrival, client_ip)
 
       {:signed_in, identity, drop} ->
-        arrival = Map.put(arrival, :auth_info, Map.merge(state.auth_info || %{}, identity))
+        arrival = signed_in_arrival(state, arrival, identity)
         decoded = Enum.reject(decoded, &(elem(&1, 0) in drop))
         limited_stream(state, sid, decoded, end_stream?, arrival, client_ip)
 
@@ -1639,6 +1656,11 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       {:refuse, detail} ->
         refuse_unauthenticated(state, sid, decoded, end_stream?, arrival, detail)
     end
+  end
+
+  defp signed_in_arrival(state, arrival, identity) do
+    auth_info = Map.get(arrival, :auth_info) || state.auth_info || %{}
+    Map.put(arrival, :auth_info, Map.merge(auth_info, identity))
   end
 
   defp sign_in_limiter_key(%{site_id: site_id}, client_ip) when is_binary(site_id),
@@ -1665,16 +1687,20 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   defp limited_stream(state, sid, decoded, end_stream?, arrival, client_ip) do
     auth_info = Map.get(arrival, :auth_info) || state.auth_info
 
+    # A simulated stream is not counted, as at the HTTP/1.1 door.
     {result, plan_id} =
-      ClientLimits.check_with_plan(
-        state.tenant_id,
-        state.reverse || :forward,
-        auth_info,
-        client_ip,
-        # A draft call waits for the answer here: its token is judged after
-        # the plan and before the decision, which reads what it names.
-        defer_remote: not is_map_key(arrival, :presented_draft)
-      )
+      if Simulated.of(auth_info),
+        do: {:unlimited, nil},
+        else:
+          ClientLimits.check_with_plan(
+            state.tenant_id,
+            state.reverse || :forward,
+            auth_info,
+            client_ip,
+            # A draft call waits for the answer here: its token is judged after
+            # the plan and before the decision, which reads what it names.
+            defer_remote: not is_map_key(arrival, :presented_draft)
+          )
 
     # The plan goes on the stream's recording, a refused stream's too
     # (`Proxy.RecordedClient`), with the environment the stream runs in
@@ -1933,7 +1959,46 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   defp dispatch_admitted_stream(%{tenant_id: nil} = state, sid, decoded, end_stream?, arrival),
     do: decide_inline(state, sid, decoded, end_stream?, arrival)
 
-  defp dispatch_admitted_stream(state, sid, decoded, end_stream?, arrival) do
+  # What answers a simulated stream is settled first, as at the HTTP/1.1 door
+  # (`H1PoolForwarder.dispatch_simulated/2`).
+  defp dispatch_admitted_stream(
+         state,
+         sid,
+         decoded,
+         end_stream?,
+         %{auth_info: %{simulation: %{}} = auth_info} = arrival
+       ) do
+    request = pipeline_request_for(state, decoded, end_stream?, stream_ids(arrival))
+    auth_info = Simulated.decide(auth_info, request, false)
+    arrival = %{arrival | auth_info: auth_info}
+
+    case Simulated.of(auth_info).answer do
+      :mock ->
+        outcome = {:unchanged, empty_metadata()}
+        continue_decided(state, sid, decoded, end_stream?, arrival, outcome)
+
+      # In the task whatever runs: a host's highest rate may hold it back
+      # (`reserve_dial/5`), and this loop serves the other streams.
+      :real ->
+        start_decision(
+          state,
+          sid,
+          decoded,
+          end_stream?,
+          arrival,
+          %{request | auth_info: auth_info},
+          []
+        )
+
+      :none ->
+        decide_admitted_stream(state, sid, decoded, end_stream?, arrival)
+    end
+  end
+
+  defp dispatch_admitted_stream(state, sid, decoded, end_stream?, arrival),
+    do: decide_admitted_stream(state, sid, decoded, end_stream?, arrival)
+
+  defp decide_admitted_stream(state, sid, decoded, end_stream?, arrival) do
     case decide_without_steps(state, decoded, end_stream?, arrival) do
       {:ok, outcome} ->
         continue_decided(state, sid, decoded, end_stream?, arrival, outcome)
@@ -2278,6 +2343,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     context = task_context()
 
     limit_check = Map.get(arrival, :client_limit_check)
+    reserve = dial_reservation(state, sid, decoded, arrival)
 
     # A deferred client limits check first (`limited_stream/6`): a refused
     # stream runs no pipeline.
@@ -2287,7 +2353,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       outcome =
         case limit_check && ClientLimits.check_deferred(limit_check) do
           nil ->
-            decide_stream(request, tenant_id, end_stream?, opts, decoded)
+            request |> decide_stream(tenant_id, end_stream?, opts, decoded) |> reserve.()
 
           {:refuse, _reason, _retry_ms, _fields} = refused ->
             {:client_limits, refused}
@@ -2342,6 +2408,46 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
         decide_inline(state, sid, decoded, end_stream?, arrival)
     end
   end
+
+  # For the task that decided a simulated stream: waits there while the
+  # highest rate of the host the stream is going to is reached, and keeps the
+  # place for the dial (`Simulated.reserve/5`), which is made in the loop. A
+  # function of the task's outcome, which it answers unchanged.
+  defp dial_reservation(state, sid, decoded, %{auth_info: %{simulation: %{answer: :real}}} = meta) do
+    # What the target is read from, without the connection's other streams.
+    target_state = %{
+      state
+      | streams: %{},
+        pending_meta: %{sid => %{empty_pending_meta() | original_decoded: decoded}}
+    }
+
+    fn outcome ->
+      headers =
+        case outcome do
+          {:transformed, headers, _metadata} -> headers
+          {:body_unread, {:transformed, headers, _metadata}} -> headers
+          _unchanged -> decoded
+        end
+
+      with true <- outcome != :read_body and not answered?(outcome),
+           {:ok, host, port, _scheme} <- upstream_target(target_state, sid, headers) do
+        method = find_pseudo(headers, ":method")
+        Simulated.reserve(meta.auth_info, meta.record_id, method, host, port)
+      end
+
+      outcome
+    end
+  end
+
+  defp dial_reservation(_state, _sid, _decoded, _meta), do: & &1
+
+  # A pipeline answered it, so nothing is dialled.
+  defp answered?({:body_unread, outcome}), do: answered?(outcome)
+
+  defp answered?({:transformed, _headers, metadata}),
+    do: LocalAnswer.request_stop(metadata) != nil
+
+  defp answered?({:unchanged, metadata}), do: LocalAnswer.request_stop(metadata) != nil
 
   # What a stream released while its decision is pending records: the
   # request's head and ids, as a holder's recording starts. Nothing of a
@@ -4875,7 +4981,9 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     tenant_id = state.tenant_id
     label = "[H2HolderCodec] the request steps on the held body of stream #{sid}"
 
-    {fn -> body_outcome(request, tenant_id, match_body, [], decoded) end,
+    reserve = dial_reservation(state, sid, decoded, pending_meta_for(state, sid))
+
+    {fn -> request |> body_outcome(tenant_id, match_body, [], decoded) |> reserve.() end,
      &settle_request_pass(&1, request, decoded, label), label}
   end
 
@@ -9864,7 +9972,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     # connection's host override) were folded into `:authority` before the
     # rules ran (`resolve_forward_target/2`), so the dial reads `:authority`
     # as the rules left it.
-    case upstream_target(state, inbound_sid, decoded_headers) do
+    case dial_target(state, inbound_sid, decoded_headers) do
       {:ok, host, port, scheme} ->
         # Reverse mode: apply forwarded-header injection + Host/:authority
         # policy toward the upstream ONCE here, so both downstream dispatch
@@ -9943,12 +10051,40 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
         if claimed?, do: StreamBudget.release_stream(state.tenant_id)
         refuse_no_upstream(state, inbound_sid, decoded_headers, end_stream?)
 
+      {:refuse, {reason, text}} ->
+        if claimed?, do: StreamBudget.release_stream(state.tenant_id)
+
+        refuse_locally(
+          state,
+          inbound_sid,
+          decoded_headers,
+          end_stream?,
+          {502, text <> "\n", reason}
+        )
+
       {:error, reason} ->
         Logger.warning("[H2HolderCodec] open_upstream_stream failed: #{inspect(reason)}")
         if claimed?, do: StreamBudget.release_stream(state.tenant_id)
         state = count_refusal_if_refused(state, reason)
         state = send_inbound_rst(state, inbound_sid, h2_internal_error_for(reason))
         drop_pending_meta(state, inbound_sid)
+    end
+  end
+
+  # The target, when the stream may go there: a simulated one goes only where
+  # its run allows (`Simulated.dial/5`). Its place in the host's rate was kept
+  # by the task that decided it; without one (the target changed since) a
+  # reached rate refuses it, for this loop does not wait.
+  defp dial_target(state, sid, headers) do
+    with {:ok, host, port, _scheme} = target <- upstream_target(state, sid, headers) do
+      method = find_pseudo(headers, ":method")
+      record_id = stream_record_id(state, sid)
+
+      case Simulated.dial(stream_auth_info(state, sid), method, host, port, record_id) do
+        :ok -> target
+        {:hold, _ms} -> {:refuse, Simulated.rate_refusal(host)}
+        {:refuse, _refusal} = refused -> refused
+      end
     end
   end
 
@@ -11493,6 +11629,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
           client: RecordedClient.fields(stream_auth_info(state, inbound_sid)),
           environment: RequestEnvironment.fetch(stream_auth_info(state, inbound_sid)),
           draft: DraftCall.recorded(stream_auth_info(state, inbound_sid)),
+          simulation: Simulated.of(stream_auth_info(state, inbound_sid)),
           # Feature 038: the refusal's own reason when the caller had one,
           # else what the synthesized status says. The head is synthesized,
           # so the phase must be explicit.
@@ -11540,17 +11677,31 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   defp refuse_no_upstream(state, sid, decoded_headers, end_stream?) do
     %{site_id: site_id} = state.reverse
     method = find_pseudo(decoded_headers, ":method")
-    default_scheme = normalize_scheme(state.upstream_scheme)
-
-    {host, port, scheme} =
-      authority_target(decoded_headers, default_scheme) || {"", 0, default_scheme}
 
     Logger.info(
       "[H2HolderCodec] no pipeline answered #{method} #{find_pseudo(decoded_headers, ":path")} " <>
         "on answer-only reverse site #{site_id}: 404"
     )
 
-    body = if method == "HEAD", do: <<>>, else: @no_upstream_body
+    refuse_locally(
+      state,
+      sid,
+      decoded_headers,
+      end_stream?,
+      {404, @no_upstream_body, :no_upstream}
+    )
+  end
+
+  # An answer of the proxy's own in the place of a dial: `{status, body,
+  # reason}`, recorded as `proxy_refused` with that reason.
+  defp refuse_locally(state, sid, decoded_headers, end_stream?, {status, text, reason}) do
+    method = find_pseudo(decoded_headers, ":method")
+    default_scheme = normalize_scheme(state.upstream_scheme)
+
+    {host, port, scheme} =
+      authority_target(decoded_headers, default_scheme) || {"", 0, default_scheme}
+
+    body = if method == "HEAD", do: <<>>, else: text
 
     emit_bridge_refusal_recording(state, sid, %{
       decoded_headers: decoded_headers,
@@ -11558,9 +11709,9 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       port: port,
       scheme: scheme,
       upstream_protocol: nil,
-      error_status: 404,
+      error_status: status,
       error_body: body,
-      termination: {:proxy_refused, :no_upstream}
+      termination: {:proxy_refused, reason}
     })
 
     # A client on a plan hears where it stands on this answer too; the
@@ -11570,27 +11721,27 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     state =
       state
       |> drop_pending_meta(sid)
-      |> send_no_upstream_answer(sid, body, fields)
+      |> send_local_refusal(sid, {status, text}, body, fields)
 
     if end_stream?, do: state, else: send_inbound_rst(state, sid, @h2_no_error)
   end
 
-  defp send_no_upstream_answer(state, sid, <<>>, fields) do
+  defp send_local_refusal(state, sid, {status, text}, <<>>, fields) do
     {:ok, header_block, hpack} =
       H2HpackCodecPair.encode(
         state.hpack,
         [
-          {":status", "404"},
+          {":status", Integer.to_string(status)},
           {"content-type", "text/plain"},
-          {"content-length", Integer.to_string(byte_size(@no_upstream_body))}
+          {"content-length", Integer.to_string(byte_size(text))}
         ] ++ fields
       )
 
     send_inbound(%{state | hpack: hpack}, headers_frames(state, sid, header_block, true))
   end
 
-  defp send_no_upstream_answer(state, sid, body, fields),
-    do: send_bridge_refused(state, sid, 404, body, fields)
+  defp send_local_refusal(state, sid, {status, _text}, body, fields),
+    do: send_bridge_refused(state, sid, status, body, fields)
 
   defp refusal_recording_body(403), do: "Forbidden"
   defp refusal_recording_body(502), do: "Bad Gateway"
@@ -14735,7 +14886,8 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       client_id: auth_info_field(state, sid, :client_id),
       client: RecordedClient.fields(stream_auth_info(state, sid)),
       environment: RequestEnvironment.fetch(stream_auth_info(state, sid)),
-      draft: DraftCall.recorded(stream_auth_info(state, sid))
+      draft: DraftCall.recorded(stream_auth_info(state, sid)),
+      simulation: Simulated.of(stream_auth_info(state, sid))
     }
 
     # Feature 026: reverse-ingress exchanges carry the traffic-direction

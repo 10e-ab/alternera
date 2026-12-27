@@ -839,7 +839,8 @@ config :alternera, :guards, %{
 # owns the hooks and names neither implementation.
 config :alternera, :proxy_interceptors,
   pipelines: Alternera.Pipelines.ProxyHook,
-  tests: Alternera.Testing.ProxyHook
+  tests: Alternera.Testing.ProxyHook,
+  simulations: Alternera.Testing.Simulator.ProxyHook
 
 # Configures the endpoint
 config :alternera, AlterneraWeb.Endpoint,

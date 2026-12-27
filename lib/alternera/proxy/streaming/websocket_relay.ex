@@ -35,6 +35,9 @@ defmodule Alternera.Proxy.Streaming.WebSocketRelay do
   alias Alternera.Proxy.WebSocketFrameRecorder
 
   @drain_timeout_ms 2_000
+  # How long each direction has to report once the session's simulation is
+  # over, before the sockets are closed under it.
+  @over_ms 250
 
   @type socket :: :gen_tcp.socket() | :ssl.sslsocket()
   @type close_reason ::
@@ -43,6 +46,8 @@ defmodule Alternera.Proxy.Streaming.WebSocketRelay do
           | :half_close
           | :reset
           | :peer_send_failed
+          | :recording_stopped
+          | :simulation_over
   @type summary :: %{
           bytes_client_to_upstream: non_neg_integer(),
           bytes_upstream_to_client: non_neg_integer(),
@@ -58,6 +63,10 @@ defmodule Alternera.Proxy.Streaming.WebSocketRelay do
 
   Returns `{:ok, summary}`. Errors during socket setup return
   `{:error, reason}` without launching sub-processes.
+
+  The message `:simulation_over` to the calling process ends the session at
+  once: a simulation's run is over, and nothing more of it may reach a real
+  system (`Alternera.Proxy.Interceptors.SimulationHook`).
 
   ## Options
 
@@ -336,7 +345,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketRelay do
       reason_u2c: nil
     }
 
-    state = await_first(state)
+    state = await_first(state, {c2u_pid, u2c_pid})
 
     # The first direction finished. How we treat the surviving direction
     # depends on WHY the first one ended:
@@ -358,6 +367,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketRelay do
     survivor_pid =
       survivor_after_first(state, half_close?, inbound, upstream, c2u_pid, u2c_pid)
 
+    drain_timeout = if state[:over?], do: 0, else: drain_timeout
     state = if survivor_pid, do: await_second(state, drain_timeout), else: state
 
     # If the survivor still hasn't reported after the drain window it is blocked
@@ -452,13 +462,18 @@ defmodule Alternera.Proxy.Streaming.WebSocketRelay do
 
   defp maybe_log_relay_error(_clean), do: :ok
 
-  defp await_first(state) do
+  defp await_first(state, {c2u_pid, u2c_pid}) do
     receive do
       {:direction_done, :c2u, reason, bytes} ->
         %{state | reason_c2u: reason, bytes_c2u: bytes}
 
       {:direction_done, :u2c, reason, bytes} ->
         %{state | reason_u2c: reason, bytes_u2c: bytes}
+
+      :simulation_over ->
+        send(c2u_pid, :shutdown)
+        send(u2c_pid, :shutdown)
+        state |> Map.put(:over?, true) |> await_second(@over_ms) |> await_second(@over_ms)
     end
   end
 
@@ -482,6 +497,8 @@ defmodule Alternera.Proxy.Streaming.WebSocketRelay do
   # still nil at this point).
   defp first_done_reason(%{reason_c2u: nil, reason_u2c: r}), do: r
   defp first_done_reason(%{reason_c2u: r}), do: r
+
+  defp derive_close_reason(%{over?: true}), do: :simulation_over
 
   # A direction that ended because its recorder stopped names the session's
   # close, whatever the other direction reported while it was torn down.

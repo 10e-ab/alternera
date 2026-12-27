@@ -21,6 +21,11 @@ defmodule Alternera.Proxy.JwksCache do
   while no keys are held the set is fetched again at most once per 5 seconds
   per issuer, so a failing key set URL is not asked once per token. The first token of an issuer waits for its fetch, which
   on HTTP/2 holds the connection's other streams for as long.
+
+  A simulated request's issuer carries its run (`:simulation`,
+  `Simulated.sign_in_at/3`). Its fetch goes out in the run's trace, so the
+  run's rules answer it, and the keys are kept for that run alone: a key a
+  mock gave out never signs ordinary traffic in (`forget_run/1`).
   """
 
   use GenServer
@@ -37,8 +42,14 @@ defmodule Alternera.Proxy.JwksCache do
   @fetch_timeout_ms 4_000
   @max_body_bytes 256 * 1024
 
-  @typedoc "What a key set is fetched for: the issuer's id, key set URL and tenant."
-  @type issuer :: %{id: String.t(), jwks_url: String.t(), tenant_id: String.t()}
+  @typedoc "What a key set is fetched for: the issuer's id, key set URL and tenant, and the run it belongs to."
+  @type issuer :: %{
+          required(:id) => String.t(),
+          required(:jwks_url) => String.t(),
+          required(:tenant_id) => String.t(),
+          optional(:simulation) => %{run_id: String.t(), trace_id: String.t() | nil},
+          optional(atom()) => term()
+        }
 
   def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
@@ -48,10 +59,10 @@ defmodule Alternera.Proxy.JwksCache do
   last #{div(@refetch_interval_ms, 1000)} seconds.
   """
   @spec keys(issuer(), String.t() | nil) :: {:ok, [JOSE.JWK.t()]} | {:error, String.t()}
-  def keys(%{id: id, jwks_url: url} = issuer, wanted_kid \\ nil) do
+  def keys(%{jwks_url: url} = issuer, wanted_kid \\ nil) do
     now = System.monotonic_time(:millisecond)
 
-    case lookup(id) do
+    case lookup(cache_id(issuer)) do
       %{url: ^url, keys: keys, expires_at: expires_at} = entry when expires_at > now ->
         if wanted_kid && not has_kid?(keys, wanted_kid) &&
              entry.attempted_at + @refetch_interval_ms <= now,
@@ -83,7 +94,7 @@ defmodule Alternera.Proxy.JwksCache do
 
     :ets.insert(
       @table,
-      {issuer.id,
+      {cache_id(issuer),
        %{
          url: issuer.jwks_url,
          keys: keys,
@@ -102,6 +113,17 @@ defmodule Alternera.Proxy.JwksCache do
     if table?(), do: :ets.delete(@table, issuer_id)
     :ok
   end
+
+  @doc "Drops the key sets kept for a simulation run."
+  @spec forget_run(String.t()) :: :ok
+  def forget_run(run_id) do
+    if table?(), do: :ets.match_delete(@table, {{:run, run_id, :_}, :_})
+    :ok
+  end
+
+  # The issuer, or the issuer as one simulation run knows it.
+  defp cache_id(%{simulation: %{run_id: run_id}, id: id}), do: {:run, run_id, id}
+  defp cache_id(%{id: id}), do: id
 
   @doc "Drops every cached key set."
   @spec clear() :: :ok
@@ -189,46 +211,49 @@ defmodule Alternera.Proxy.JwksCache do
     if not table?(),
       do: :ets.new(@table, [:set, :public, :named_table, {:read_concurrency, true}])
 
+    # fetching: {cache id, URL} => {task ref, waiters, issuer}.
     {:ok, %{fetching: %{}}}
   end
 
   @impl true
   def handle_call({:fetch, issuer}, from, state) do
+    key = {cache_id(issuer), issuer.jwks_url}
+
     case state.fetching do
-      %{^issuer => {ref, waiters}} ->
-        {:noreply, put_in(state.fetching[issuer], {ref, [from | waiters]})}
+      %{^key => {ref, waiters, issuer}} ->
+        {:noreply, put_in(state.fetching[key], {ref, [from | waiters], issuer})}
 
       _ ->
         # Not linked: a fetch that crashes arrives as `:DOWN` and fails that
         # issuer's waiters, not this process and its table.
         task =
           Task.Supervisor.async_nolink(Alternera.TaskSupervisor, fn ->
-            {issuer, do_fetch(issuer)}
+            {key, do_fetch(issuer)}
           end)
 
-        {:noreply, put_in(state.fetching[issuer], {task.ref, [from]})}
+        {:noreply, put_in(state.fetching[key], {task.ref, [from], issuer})}
     end
   end
 
   @impl true
-  def handle_info({ref, {issuer, result}}, state) when is_reference(ref) do
+  def handle_info({ref, {key, result}}, state) when is_reference(ref) do
     Process.demonitor(ref, [:flush])
-    {{_ref, waiters}, fetching} = Map.pop(state.fetching, issuer)
+    {{_ref, waiters, issuer}, fetching} = Map.pop(state.fetching, key)
     reply = store(issuer, result)
     Enum.each(waiters, &GenServer.reply(&1, reply))
     {:noreply, %{state | fetching: fetching}}
   end
 
   def handle_info({:DOWN, ref, :process, _pid, reason}, state) do
-    case Enum.find(state.fetching, fn {_issuer, {r, _}} -> r == ref end) do
-      {issuer, {_ref, waiters}} ->
+    case Enum.find(state.fetching, fn {_key, {r, _waiters, _issuer}} -> r == ref end) do
+      {key, {_ref, waiters, issuer}} ->
         Logger.error(
           "[JwksCache] fetch of issuer #{issuer.id}'s key set crashed: #{inspect(reason)}"
         )
 
         reply = store(issuer, {:error, "the key set fetch failed"})
         Enum.each(waiters, &GenServer.reply(&1, reply))
-        {:noreply, %{state | fetching: Map.delete(state.fetching, issuer)}}
+        {:noreply, %{state | fetching: Map.delete(state.fetching, key)}}
 
       nil ->
         {:noreply, state}
@@ -239,13 +264,13 @@ defmodule Alternera.Proxy.JwksCache do
 
   defp store(issuer, result) do
     now = System.monotonic_time(:millisecond)
-    previous = lookup(issuer.id)
+    previous = lookup(cache_id(issuer))
 
     case result do
       {:ok, keys} ->
         :ets.insert(
           @table,
-          {issuer.id,
+          {cache_id(issuer),
            %{
              url: issuer.jwks_url,
              keys: keys,
@@ -281,7 +306,7 @@ defmodule Alternera.Proxy.JwksCache do
 
         :ets.insert(
           @table,
-          {issuer.id,
+          {cache_id(issuer),
            %{
              url: issuer.jwks_url,
              keys: kept,
@@ -302,6 +327,7 @@ defmodule Alternera.Proxy.JwksCache do
            [{"accept", "application/json, application/jwk-set+json"}],
            nil,
            tenant_id: issuer.tenant_id,
+           trace_id: get_in(issuer, [:simulation, :trace_id]),
            timeout: @fetch_timeout_ms,
            max_body_bytes: @max_body_bytes
          ) do

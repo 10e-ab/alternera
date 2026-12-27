@@ -303,7 +303,8 @@ runtimes, `Pipelines.OverLimitNotices` unless `:over_limit_notices` is
 false, then `Testing.TestsRuntime`) and `service_children/0` after
 `InternalAuth` (`Testing.AuthTokenCache`, then the pipeline store's writers,
 ring, read cache, flights and sweeper, `Pipelines.AsyncRuns` and
-`Pipelines.Triggers.Supervisor`).
+`Pipelines.Triggers.Supervisor`), followed by `SimulationHook.children/0`
+(`Testing.Simulator.Supervisor`, <<simulator>>).
 
 ifdef::env-github[]
 image::images/proxy-supervisor.svg[proxy supervisor]

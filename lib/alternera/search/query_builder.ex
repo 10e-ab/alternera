@@ -1068,6 +1068,57 @@ defmodule Alternera.Search.QueryBuilder do
     end
   end
 
+  @doc """
+  Filter exchanges by the simulation run they belong to
+  (`http_exchanges.simulation_run_id`).
+
+      apply_simulation_filter(query, "only")     # of any run
+      apply_simulation_filter(query, "without")  # ordinary traffic
+      apply_simulation_filter(query, run_id)     # of that run
+      apply_simulation_filter(query, "")         # all traffic
+
+  A value that is none of these is ignored, as for `apply_upstream_filter/2`.
+  """
+  def apply_simulation_filter(query, value) do
+    case parse_simulation_filter(value) do
+      :all ->
+        query
+
+      :only ->
+        filter(query, not is_nil(simulation_run_id))
+
+      :without ->
+        filter(query, is_nil(simulation_run_id))
+
+      {:run, id} ->
+        filter(query, simulation_run_id == ^id)
+
+      :error ->
+        Logger.warning(
+          "[QueryBuilder] Ignoring unknown simulation filter value: #{inspect(value)}"
+        )
+
+        query
+    end
+  end
+
+  @doc """
+  What a simulation filter's value asks for. The one reading of it: the
+  query above and the monitor's match of a live row both go by it.
+  """
+  @spec parse_simulation_filter(term()) ::
+          :all | :only | :without | {:run, String.t()} | :error
+  def parse_simulation_filter(value) when value in [nil, ""], do: :all
+  def parse_simulation_filter("only"), do: :only
+  def parse_simulation_filter("without"), do: :without
+
+  # The size: `cast/1` also takes any 16 bytes for a raw uuid.
+  def parse_simulation_filter(value) when is_binary(value) and byte_size(value) == 36 do
+    with {:ok, id} <- Ecto.UUID.cast(value), do: {:run, id}
+  end
+
+  def parse_simulation_filter(_value), do: :error
+
   @doc "See `Proxy.QueryFilters.apply_parent_exchange_filter/2`."
   defdelegate apply_parent_exchange_filter(query, value), to: QueryFilters
 

@@ -52,6 +52,7 @@ defmodule Alternera.Workers.OrphanSweepWorker do
   alias Alternera.Monitoring.InstanceHeartbeat
   alias Alternera.Repo
   alias Alternera.Settings.Defaults
+  alias Alternera.Testing.Simulator
 
   @connection_close_reason "server_restart"
   @session_close_code 1006
@@ -68,6 +69,9 @@ defmodule Alternera.Workers.OrphanSweepWorker do
 
   @impl Oban.Worker
   def perform(%Oban.Job{}) do
+    # Simulation runs go by how old their row is, not by the instance.
+    Simulator.sweep_interrupted()
+
     now = DateTime.utc_now()
     self_id = InstanceIdentity.id()
 
