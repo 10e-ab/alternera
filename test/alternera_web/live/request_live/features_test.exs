@@ -335,11 +335,11 @@ defmodule AlterneraWeb.RequestLive.FeaturesTest do
     assert has_element?(view, "#request-scenario-#{added["id"]}[data-proof=proven]")
     assert has_element?(view, "#request-proof-counts", "1 of 1 proven")
     refute has_element?(view, "#request-not-proven")
-    assert has_element?(view, "#request-build-headline", "Every changed scenario is proven")
+    assert has_element?(view, "#request-turn-mark", "Everything is proven.")
     refute has_element?(view, "#request-ask-tests")
   end
 
-  test "a scenario under no feature is listed first and keeps Build off", ctx do
+  test "a scenario under no feature is listed first and keeps the button away", ctx do
     {:ok, _} = ScenarioChanges.add(ctx.request, ctx.admin, %{text: "A copy goes to the seller"})
     in_progress!(ctx)
     added = row(ctx, "A copy goes to the seller")
@@ -348,24 +348,24 @@ defmodule AlterneraWeb.RequestLive.FeaturesTest do
     assert has_element?(view, "#request-features-unplaced #request-scenario-#{added["id"]}")
     assert has_element?(view, "#request-features-unplaced-note", "before the request is built")
 
-    assert has_element?(view, "#request-build-headline", "0 of 1 changed scenarios are proven")
-    assert has_element?(view, "#request-build-unproven", "1 has no test yet.")
-    assert has_element?(view, "#request-build-open[disabled]", "Build version 1")
-    assert has_element?(view, "#request-build-blocked", "1 scenario is not placed")
-    assert has_element?(view, "#request-ask-tests", "Ask for the test first")
+    assert has_element?(view, "#request-turn-write", "1 scenario has no test yet.")
+    assert has_element?(view, "#request-turn-place", "1 scenario is not under a feature yet.")
+    refute has_element?(view, "#request-build-open")
+    assert has_element?(view, "#request-agree-ask-tests", "Ask for the test first")
 
     # Placed and proven, it can be built.
     view |> element("#request-scenario-edit-#{added["id"]}") |> render_click()
     save(view, %{"text" => "A copy goes to the seller", "feature" => "Create"})
     refute has_element?(view, "#request-features-unplaced")
-    assert has_element?(view, "#request-build-blocked", "once every changed scenario is proven")
+    refute has_element?(view, "#request-turn-place")
+    refute has_element?(view, "#request-build-open")
     proven!(request(ctx), ctx.admin)
     view = features(ctx)
-    refute has_element?(view, "#request-build-blocked")
     assert has_element?(view, "#request-build-open:not([disabled])")
   end
 
-  test "Build version 1 sends the message, marks the request built and writes the spec", ctx do
+  test "Mark version 1 as built sends the message, marks the request built and writes the spec",
+       ctx do
     {:ok, _} =
       ScenarioChanges.add(ctx.request, ctx.admin, %{
         feature: "Reminders",
@@ -384,12 +384,12 @@ defmodule AlterneraWeb.RequestLive.FeaturesTest do
     assert has_element?(
              view,
              "#request-build-writes",
-             "Building writes 1 new scenario and 1 new wording into Sales quotations"
+             "Marking it as built writes 1 new scenario and 1 new wording into Sales quotations"
            )
 
     refute has_element?(view, "#request-build-modal")
     view |> element("#request-build-open") |> render_click()
-    assert has_element?(view, "#request-build-modal", "Build version 1")
+    assert has_element?(view, "#request-build-modal", "Mark version 1 as built")
     assert has_element?(view, "#request-build-summary", "1 new scenario and 1 new wording")
 
     # Without a message nothing is built, and the dialog says so.

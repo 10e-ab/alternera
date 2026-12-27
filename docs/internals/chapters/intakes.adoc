@@ -188,7 +188,10 @@ Reading, `start` and the type reads are open to any member of the tenant
 `edit`, `submit` and destroying a draft are allowed to the requester as a
 member, or to a tenant admin or a developer. `transition`, `assign`,
 `plan`, the link actions and every write to types and versions need a
-tenant admin or a developer. An API key is held
+tenant admin or a developer. `assign` takes only a builder who may build
+in the tenant: an enabled tenant admin or developer there, or a super
+admin (`Validations.MayBuild`, by `Accounts.EffectiveRole`), and nobody.
+An API key is held
 to its own role: `Checks.ViaApiKey` forbids the membership path for a key
 whose role does not allow the action, so a log-viewer key of a tenant
 admin cannot act as one. `edit` takes `expected_updated_at` and refuses a
@@ -530,7 +533,12 @@ rule.
 `RequestLive.TestWord` draws it: the words and marks per standing, what a
 test sends and checks (`AssertionBuilder.row_summary/2`, values masked for
 a reader `MaskingAccess` masks for, the URL's path only), the button, and
-the lines of the Next step card. `agree_all_tests` is there only when the
+the sentences of the Next step card (`TestWord.card/1`, from `approved`
+until it is built): one per thing the request waits for (a word on its
+tests, an open question, a test to write, the start, a feature to place
+under, a failing test, one not run, a scenario whose tests are all off, a draft not in its pipeline yet), in
+the words of the reader, the reader's own first, and last who marks the
+version as built. `agree_all_tests` is there only when the
 word is the builder's own, and leaves out the scenarios that are
 `:changed`.
 
@@ -760,12 +768,14 @@ after `built_version`), the coming changes and the open task with a
 `request_version` or `request_change_id`; the button shows only to the
 builder (`Builder.builder?/3`). For the builder of a request in
 progress the card's `build` slot holds `RequestLive.Features.build_step/1`:
-how many of the changed scenarios are proven (the `totals` of
-`ScenarioChanges.view/2`), **Build version N** (off while
-`LandInSpec.unplaced/1` counts a row, and for a builder who may not
-`:transition`), the assistant asked for the missing tests
-(`Builder.tests_prompt/2`) and what a build writes
-(`ScenarioChanges.summary/1`). The button opens
+**Mark version N as built** and what that writes
+(`ScenarioChanges.summary/1`). Under the rule on tests it is drawn once
+nothing is left to prove or to place (`LandInSpec.unplaced/1`), and only
+for a reader who may `:transition`. Without the rule it is always there,
+off for those two reasons, with how many of the changed scenarios are
+proven (the `totals` of `ScenarioChanges.view/2`) and the assistant asked
+for the missing tests (`Builder.tests_prompt/2`), which `TestWord.card/1`
+offers under the rule. The button opens
 `Features.build_modal/1` with the hand-over message, whose submit is the
 `handover` event: the message as a note in the conversation, then the
 transition to `built`. The
@@ -775,6 +785,22 @@ hand-over message is the request's `handover_draft` (Markdown, through
 assistant's draft there (`Builder.handover_prompt/1` asks for it), and
 the page shows it after the turn's `:conversation_changed` reload; a
 build sends it and empties it.
+
+**Edit** in the title bar (`RequestLive.EditDialog`) holds the request's
+particulars: `assignee_id`, `title`, `description` and the answers
+`desired_date` and `priority` (`Intakes.Particulars.keys/0`). The type and
+the requester are shown and fixed: whose word the tests need follows from
+the requester. `Particulars.save/4` writes only what differs from what the
+dialog was opened with, in one transaction: it locks the request
+(`FOR UPDATE`), reads it again as the actor, and refuses with
+`{:changed, now}` when one of the particulars it would write is no longer
+what the dialog was opened with; a change of anything else does not stop
+it. The builder goes through `:assign`, the rest through `:edit` before
+the first submit and `Versions.write/4` after it. After a refusal the
+dialog keeps what was typed and takes `now` as opened, so a second Save
+writes. The builders to pick are the members who may build, the reader who
+may (a super admin is no member), and the present builder, marked when
+they no longer may.
 
 The **Features** section (`RequestLive.Features.features_section/1`)
 draws `ScenarioChanges.view/2`, which the page reads once per load

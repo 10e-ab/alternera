@@ -149,7 +149,9 @@ defmodule Alternera.Intakes.TestAgreements do
   nil when there is none), the ids of the tests `changed` since, whether
   the scenario itself was (`reworded?`), `seen`, which the page sends
   back with a word about it, and on each test what it `does` (`method`,
-  `url` and `expectations`, not masked; nil for one that is gone). `tests` is `read_tests/2`'s.
+  `url` and `expectations`, not masked; nil for one that is gone) and
+  whether its latest result is of the test as it is now (`ran?`). `tests`
+  is `read_tests/2`'s.
   """
   @spec judge(map(), Intake.t(), map()) :: map()
   def judge(entry, %Intake{} = request, tests) do
@@ -159,7 +161,11 @@ defmodule Alternera.Intakes.TestAgreements do
     agreed = agreement["what"]
 
     Map.merge(entry, %{
-      tests: Enum.map(entry.tests, &Map.put(&1, :does, does(tests[&1.id]))),
+      tests:
+        for test <- entry.tests do
+          read = tests[test.id]
+          Map.merge(test, %{does: does(read), ran?: read != nil and read.ran?})
+        end,
       standing: standing(entry, held, what, agreed),
       agreement: agreement,
       changed: changed(held, agreed),

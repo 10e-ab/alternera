@@ -248,9 +248,9 @@ settles it. Plan holds the estimate's card and What was agreed
 (`decisions`, written through `:plan`). The flows have no builder's table: they are changed on
 Landscape, which `can_edit?/3` opens to the builder, through
 `Versions.write/4` after the first submit. A builder lands on Check request while the request is
-submitted, and on Tasks once it is approved or in progress. **Build
-version N** on the Next step card opens a dialog whose
-**Build version N and send** transitions to `:built` with the message as
+submitted, and on Tasks once it is approved or in progress. **Mark
+version N as built** on the Next step card opens a dialog whose
+**Mark as built and send** transitions to `:built` with the message as
 the note, which stamps `built_version` (<<intakes>>) and writes the
 request's scenario changes into its spec (<<intakes-scenario-changes>>),
 and then posts the message as a note in the request's conversation: a

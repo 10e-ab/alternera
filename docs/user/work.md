@@ -9,7 +9,7 @@ verified: "0.9.0"
 Once a request is submitted, its builder (or a tenant admin or a
 developer) works on it from the same page. Its steps are the **Build** group of the page's
 sections: **Check request**, **Plan**, **Pipeline drafts** and **Tasks**, and the request ends with
-**Build version 1** in the column on the right. The requester sees
+**Mark version 1 as built** in the column on the right. The requester sees
 none of them; they see the status, the conversation and, at the end, the
 message they were sent. There are two exceptions: once a request has a
 task, everyone who opens it sees **Tasks**, also before it is submitted,
@@ -419,13 +419,17 @@ its spec, rewords there and removes. The builder says what proves each
 one there, by naming tests of the pipelines linked to the request, or in
 a note when no test can.
 
-While the request is **In progress**, **Next step**, first in the column
-on the right, says how far that has come: "3 of 5 changed scenarios are
-proven", **Every changed scenario is proven**, or
-**No scenario changes yet**, and what the others lack, such as "2 have
-no test yet". Above it the card still says what is left of the work: the
-tasks to do (**Show the tasks**) or, on a rebuild, the things built that
-need the changes (**Show what is left**).
+From the moment the request is approved, **Next step**, first in the
+column on the right, says whose turn it is and what they do, in the words
+of the one who reads it: "2 tests wait for you. Say whether they are
+right.", or "Eva reads 2 tests and says whether they are right." Your own
+turn comes first, and a scenario it names opens under Features. It says
+which scenarios have no test yet, have an open question or are not under
+a feature, which tests fail or have not run, that the change is still a
+draft of its pipeline, and last who marks the version as built. The
+card also says what is left of the work: the tasks to do (**Show the
+tasks**) or, on a rebuild, the things built that need the changes
+(**Show what is left**).
 
 **Ask for the 2 tests first** asks the assistant to write the tests that
 are missing, from what each scenario says, to run them and to name them
@@ -438,7 +442,7 @@ pipeline does what it checks.
 
 A test that passes proves little if it checks the wrong thing. So a
 person says that each scenario's test is right, best before the pipeline
-is built. **Next step** says how many wait for you: **Read them** opens
+is built. **Next step** says when some wait for you: **Read them** opens
 each one under Features, with what its test sends and checks. Press
 **This test is right**, or **I have seen the note** when the scenario
 has a note in place of a test. **Ask about it** takes you to the
@@ -468,14 +472,14 @@ name, a step renamed in the pipeline and the test's move from the draft
 into the pipeline change nothing. Put back as it was, it is agreed on
 again.
 
-**Build version 1** opens the build: what it writes into the spec ("4
+**Mark version 1 as built** opens a dialog: what it writes into the spec ("4
 new scenarios and 1 new wording into Sales quotations"), how far the
 scenarios are proven, and the message to the requester. Write the
 message in the same editor as the request's answers (headings, lists,
 bold and links), or **Draft it with the assistant**: it writes the
 message into the field, for you to read and change. What the field holds
 is kept on the request until it is sent, so it is still there after a
-reload. **Build version 1 and send** then does it all at once: the
+reload. **Mark as built and send** then does it all at once: the
 request is built as of the version it is on, its scenarios and its
 landscape are written into the spec, whose History says this request
 did it, and the message goes into the request's conversation. If the
@@ -486,12 +490,13 @@ nothing is sent.
 The build waits until every scenario the request adds or rewords is
 proven: its tests are agreed on and pass as they are now, or a person has
 seen its note. A scenario with an open question is not proven. Until then
-the button is off, and a status change over the API or MCP is refused
-too. A scenario that sits under no feature also stops the build: the card
-says how many to place first. A request that was already approved when
-this rule came is built once more without it; the rule holds from its
-next version. Marking a request as built is a tenant admin's and
-a developer's; a builder who is neither sees the button off.
+the button is not there, and a status change over the API or MCP is
+refused too. A scenario that sits under no feature also stops the build:
+the card says how many to place first. A request that was already approved
+when this rule came is built once more without it, and its card counts
+the proven scenarios beside the button; the rule holds from its next
+version. Marking a request as built is a tenant admin's and a
+developer's.
 
 When a built request [changes](requests.md#when-a-request-changes), the
 change says **Not built yet**, and the builder gets one task,

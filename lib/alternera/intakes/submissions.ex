@@ -423,26 +423,20 @@ defmodule Alternera.Intakes.Submissions do
     )
   end
 
-  @doc "Assigns the builder, or unassigns with nil (a tenant admin or a developer)."
+  @doc """
+  Assigns the builder, or unassigns with nil (a tenant admin or a
+  developer). The action takes only someone who may build in the tenant
+  (`Validations.MayBuild`).
+  """
   @spec assign(Intake.t(), term(), String.t() | nil) :: {:ok, Intake.t()} | {:error, term()}
   def assign(%Intake{} = intake, actor, assignee_id) do
     assignee_id = if assignee_id in ["", "none"], do: nil, else: assignee_id
 
-    with :ok <- member(intake.tenant_id, assignee_id) do
-      Ash.update(intake, %{assignee_id: assignee_id},
-        action: :assign,
-        actor: actor,
-        tenant: intake.tenant_id
-      )
-    end
-  end
-
-  defp member(_tenant_id, nil), do: :ok
-
-  defp member(tenant_id, user_id) do
-    if Enum.any?(members(tenant_id), &(&1.id == user_id)),
-      do: :ok,
-      else: {:error, "the assignee must be a member of the tenant"}
+    Ash.update(intake, %{assignee_id: assignee_id},
+      action: :assign,
+      actor: actor,
+      tenant: intake.tenant_id
+    )
   end
 
   @doc """

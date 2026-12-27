@@ -415,6 +415,8 @@ defmodule Alternera.Intakes.Intake do
       accept [:assignee_id]
       require_atomic? false
       validate Alternera.Intakes.Validations.NotByAssistant
+      # After the policies: who may not assign is told that, and nothing else.
+      validate Validations.MayBuild, before_action?: true
 
       change {Changes.RecordEvent, kind: :assigned}
     end

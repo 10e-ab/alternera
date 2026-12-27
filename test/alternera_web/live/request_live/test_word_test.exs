@@ -72,7 +72,12 @@ defmodule AlterneraWeb.RequestLive.TestWordTest do
     made = request!(ctx, ctx.asker)
     view = page(ctx.asker, made)
 
-    assert has_element?(view, "#request-agree-waits", "2 scenarios wait for your word")
+    assert has_element?(
+             view,
+             "#request-turn-agree[data-mine=true]",
+             "1 test and 1 note wait for you. Say whether they are right."
+           )
+
     # Someone else's tests are read one by one.
     refute has_element?(view, "#request-agree-all")
     view |> element("#request-agree-show") |> render_click()
@@ -96,7 +101,7 @@ defmodule AlterneraWeb.RequestLive.TestWordTest do
     |> render_click()
 
     assert has_element?(view, "#request-scenario-#{made.printed} [data-state=proven_by_note]")
-    refute has_element?(view, "#request-agree")
+    refute has_element?(view, "#request-turn-agree")
   end
 
   test "a test changed since says so, and is agreed on again", ctx do
@@ -139,12 +144,13 @@ defmodule AlterneraWeb.RequestLive.TestWordTest do
     open(view, made.taken)
     asker = Submissions.user_name(ctx.asker)
     assert has_element?(view, "#request-scenario-waits-#{made.taken}", "Waiting for #{asker}")
-    assert has_element?(view, "#request-agree-others", asker)
+    assert has_element?(view, "#request-turn-agree[data-mine=false]", "#{asker} reads")
     refute has_element?(view, "#request-scenario-agree-#{made.taken}")
     render_click(view, "agree_test", %{"key" => made.taken, "in-place" => "true"})
     assert has_element?(view, "#request-scenario-waits-#{made.taken}")
-    assert has_element?(view, "#request-build-open[disabled]")
-    assert has_element?(view, "#request-build-blocked", "once every changed scenario is proven")
+    # The card says what comes last, and the button is not there before that.
+    assert has_element?(view, "#request-turn-mark", "After that you mark version 1 as built.")
+    refute has_element?(view, "#request-build-open")
 
     # The other admin does not build it, so they may.
     view = page(other, made)
@@ -179,13 +185,49 @@ defmodule AlterneraWeb.RequestLive.TestWordTest do
     made = request!(ctx, ctx.admin)
     view = page(ctx.admin, made)
     view |> element("#request-agree-all", "Both are right") |> render_click()
-    refute has_element?(view, "#request-agree")
+    refute has_element?(view, "#request-turn-agree")
     result!(ctx.proving, :passed)
     view = page(ctx.admin, made)
     assert has_element?(view, "#request-build-open:not([disabled])")
   end
 
-  test "a scenario that is in the spec already does not keep Build off", ctx do
+  test "only the tests that failed or have not run are counted", ctx do
+    passes = pipeline_test!(ctx.pipeline, "answers the caller", %{input: ctx.proving.input})
+    made = request!(ctx, ctx.admin)
+    {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, made.request.id)
+
+    # One without a feature too: with no spec there is none to place it under.
+    {:ok, request} =
+      ScenarioChanges.put_all(request, ctx.admin, [
+        %{text: "Taken once", test_ids: [ctx.proving.id, passes.id]}
+      ])
+
+    proven!(request, ctx.admin)
+    result!(passes, :passed)
+    view = page(ctx.admin, made)
+    assert has_element?(view, "#request-turn-run", "1 test has not run as it is now. Run it.")
+    refute has_element?(view, "#request-turn-place")
+
+    result!(ctx.proving, :failed)
+    view = page(ctx.admin, made)
+    assert has_element?(view, "#request-turn-failing", "1 test fails.")
+
+    result!(ctx.proving, :passed)
+    view = page(ctx.admin, made)
+    assert has_element?(view, "#request-turn-mark", "Everything is proven.")
+
+    for test <- [ctx.proving, passes] do
+      PipelineTest.update!(test, %{enabled: false}, tenant: ctx.tenant.id, authorize?: false)
+    end
+
+    {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, made.request.id)
+    proven!(request, ctx.admin)
+    view = page(ctx.admin, made)
+    refute has_element?(view, "#request-turn-run")
+    assert has_element?(view, "#request-turn-off", "only tests that are turned off")
+  end
+
+  test "a scenario that is in the spec already does not keep the button away", ctx do
     {:ok, spec} =
       Library.create(ctx.tenant.id, ctx.admin, %{name: "Orders", features: ["Orders"]})
 
@@ -208,7 +250,7 @@ defmodule AlterneraWeb.RequestLive.TestWordTest do
       ])
 
     view = page(ctx.admin, made)
-    assert has_element?(view, "#request-build-open[disabled]")
+    refute has_element?(view, "#request-build-open")
     view |> element("#request-agree-all", "It is right") |> render_click()
     assert has_element?(view, "#request-build-open:not([disabled])")
   end
@@ -222,7 +264,7 @@ defmodule AlterneraWeb.RequestLive.TestWordTest do
 
     view = page(ctx.admin, made)
     open(view, made.taken)
-    refute has_element?(view, "#request-agree")
+    refute has_element?(view, "#request-turns")
     refute has_element?(view, "#request-scenario-word-#{made.taken}")
     assert has_element?(view, "#request-build-open:not([disabled])")
   end

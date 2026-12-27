@@ -950,6 +950,15 @@ defmodule AlterneraWeb.RequestLive.Changes do
     doc:
       "what the scenarios' tests wait for, the reader's word or someone else's (`RequestLive.TestWord.card/1`)"
 
+  attr :told, :boolean,
+    default: false,
+    doc: "whether the `agree` slot says whose turn it is, in place of Start building and of done"
+
+  attr :builds, :boolean,
+    default: true,
+    doc:
+      "whether the reader is the one who builds it; with `told`, the builder's tasks are for them alone"
+
   slot :confirm, doc: "the requester's word on what was built, under a built request's step"
 
   @doc """
@@ -979,6 +988,7 @@ defmodule AlterneraWeb.RequestLive.Changes do
               labels(since |> Enum.flat_map(&Map.keys(&1.changes)) |> Enum.uniq(), assigns.fields)
           ),
         coming: if(request.build_number > 0, do: coming, else: []),
+        said: assigns.told and said?(step, request, assigns.builds),
         building:
           assigns.builder and request.status == :in_progress and assigns.build != [] and
             step != nil,
@@ -1011,11 +1021,13 @@ defmodule AlterneraWeb.RequestLive.Changes do
       <p :for={coming <- @coming} class="text-sm mb-2">
         Coming on {day(coming.starts_on)}: {Enum.join(labels(Map.keys(coming.changes), @fields), ", ")}.
       </p>
+      {render_slot(@agree)}
+      {if @building and @told, do: render_slot(@build)}
       <%!-- With the build step under it, "everything is done" is said by
            that step's button. --%>
       <p
-        :if={@step && not (@building and Map.get(@step, :ready, false))}
-        class="text-sm"
+        :if={@step && not @said && not (@building and Map.get(@step, :ready, false))}
+        class={["text-sm", @told && "mt-3"]}
         id="request-next-step-text"
       >
         {@step.text}
@@ -1031,7 +1043,7 @@ defmodule AlterneraWeb.RequestLive.Changes do
         </dd>
       </dl>
       <button
-        :if={(@builder and @step) && @step.button}
+        :if={(@builder and @step) && @step.button && not @said}
         type="button"
         id="request-next-step-go"
         class={[
@@ -1043,12 +1055,19 @@ defmodule AlterneraWeb.RequestLive.Changes do
       >
         {elem(@step.button, 0)}
       </button>
-      {render_slot(@agree)}
-      {if @building, do: render_slot(@build)}
+      {if @building and not @told, do: render_slot(@build)}
       {render_slot(@confirm)}
     </div>
     """
   end
+
+  # Whether the `agree` slot has said it all: the start of an approved
+  # request, that nothing is left, and to a reader who does not build it
+  # whose turn it is.
+  defp said?(nil, _request, _builds?), do: false
+  defp said?(_step, _request, false), do: true
+  defp said?(_step, %{status: :approved}, _builds?), do: true
+  defp said?(step, _request, _builds?), do: Map.get(step, :ready, false)
 
   # Where the request stands, in one sentence, and the button that does
   # the next thing: `{label, event, tab}` (the `tab` event takes the tab,

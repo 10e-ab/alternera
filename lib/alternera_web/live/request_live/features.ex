@@ -279,7 +279,7 @@ defmodule AlterneraWeb.RequestLive.Features do
   @doc "What a build writes into the spec, in the quiet line under the button."
   @spec writes_words(struct(), map() | nil) :: String.t()
   def writes_words(_request, nil),
-    do: "This request names no spec: building it writes its scenarios nowhere."
+    do: "This request names no spec: marking it as built writes its scenarios nowhere."
 
   def writes_words(request, spec) do
     summary = ScenarioChanges.summary(request)
@@ -295,10 +295,10 @@ defmodule AlterneraWeb.RequestLive.Features do
 
     case parts do
       [] ->
-        "Building writes no scenario into #{spec.name}."
+        "Marking it as built writes no scenario into #{spec.name}."
 
       parts ->
-        "Building writes #{sentence_list(parts)} into #{spec.name}, and its History says this request did it."
+        "Marking it as built writes #{sentence_list(parts)} into #{spec.name}, and its History says this request did it."
     end
   end
 
@@ -416,7 +416,7 @@ defmodule AlterneraWeb.RequestLive.Features do
               navigate={href(@tenant_query, "/specs/#{@spec.id}", %{"section" => "features"})}
             >{@spec.name}</.link>, feature by feature. Building the request writes these scenarios into the spec; until then the spec reads as before.
           <% else %>
-            This request names no spec, so its scenarios stay with the request: building it writes them nowhere.
+            This request names no spec, so its scenarios stay with the request: marking it as built writes them nowhere.
           <% end %>
           <.help_link topic={:request_features} />
         </p>
@@ -698,10 +698,13 @@ defmodule AlterneraWeb.RequestLive.Features do
               phx-click="drop_scenario"
               phx-value-key={@key}
               data-confirm={drop_question(@entry)}
-              aria-label={"Drop this change: #{@entry.text}"}
-              title="Drop this change"
+              aria-label={"#{drop_label(@entry)}: #{@entry.text}"}
+              title={drop_label(@entry)}
             >
-              <.icon name="hero-arrow-uturn-left" class="w-3.5 h-3.5" />
+              <.icon
+                name={if @entry.kind == :added, do: "hero-trash", else: "hero-arrow-uturn-left"}
+                class="w-3.5 h-3.5"
+              />
             </button>
           <% else %>
             <button
@@ -849,11 +852,21 @@ defmodule AlterneraWeb.RequestLive.Features do
     """
   end
 
+  # A new scenario is deleted; one of the spec's goes back to how it was.
+  defp drop_label(%{kind: :added}), do: "Delete"
+  defp drop_label(_entry), do: "Undo this change"
+
   defp drop_question(%{kind: :added, text: text}),
-    do: "Drop this scenario from the request? \"#{text}\" is no longer added to the spec."
+    do: "Delete \"#{text}\"? The scenario is deleted from the request."
+
+  defp drop_question(%{kind: :removed, text: text}),
+    do: "Undo this change? \"#{text}\" is not removed: it stays as it is worded in the spec."
+
+  defp drop_question(%{was: %{"text" => was}}),
+    do: "Undo this change? The scenario goes back to its wording in the spec: \"#{was}\"."
 
   defp drop_question(%{text: text}),
-    do: "Drop this change? The spec's scenario \"#{text}\" stays as the spec has it."
+    do: "Undo this change? \"#{text}\" goes back to its wording in the spec."
 
   # ── the dialog of one scenario ─────────────────────────────────────
 
@@ -1216,12 +1229,14 @@ defmodule AlterneraWeb.RequestLive.Features do
   The build step, inside the Next step card of a request in progress, for
   its builder: how far the changed scenarios are proven, the button that
   opens the build dialog, the assistant asked for the missing tests, and
-  what a build writes.
+  what a build writes. Under the rule on tests `TestWord.card/1` says how far
+  it is, and this is only the button, once everything is proven.
   """
   attr :request, :map, required: true
   attr :view, :map, default: nil
   attr :spec, :map, default: nil, doc: "the spec the request names, `%{id, name}`"
   attr :can_build, :boolean, required: true
+  attr :main, :boolean, default: true, doc: "whether the reader is the one who builds it"
 
   def build_step(assigns) do
     totals = assigns.view && assigns.view.totals
@@ -1236,52 +1251,46 @@ defmodule AlterneraWeb.RequestLive.Features do
         unplaced: unplaced,
         missing: missing,
         next: assigns.request.build_number + 1,
-        blocked:
-          cond do
-            unplaced == 1 ->
-              "1 scenario is not placed under a feature yet. Place it under Features first."
-
-            unplaced > 1 ->
-              "#{unplaced} scenarios are not placed under a feature yet. Place them under Features first."
-
-            rule and pending_unproven?(assigns.view) ->
-              "The button is on once every changed scenario is proven."
-
-            not assigns.can_build ->
-              "A tenant admin or a developer marks the request as built."
-
-            true ->
-              nil
-          end
+        ready:
+          not rule or
+            (unplaced == 0 and assigns.can_build and not pending_unproven?(assigns.view)),
+        blocked: blocked(unplaced, assigns.can_build)
       )
 
     ~H"""
-    <div class="mt-3" id="request-build">
-      <p class="text-base font-semibold text-gray-900 dark:text-white" id="request-build-headline">
+    <div :if={@ready} class="mt-3" id="request-build">
+      <p
+        :if={not @rule}
+        class="text-base font-semibold text-gray-900 dark:text-white"
+        id="request-build-headline"
+      >
         {headline(@totals)}
       </p>
       <p
-        :if={unproven_words(@totals)}
+        :if={not @rule && unproven_words(@totals)}
         class="mt-1 text-sm text-gray-700 dark:text-gray-200"
         id="request-build-unproven"
       >
-        {unproven_words(@totals)}{unless @rule,
-          do: " Build with them named as not proven, or have the tests written first."}
+        {unproven_words(@totals)} Mark it as built with them named as not proven, or have the tests written first.
       </p>
       <button
         type="button"
         id="request-build-open"
-        class="alternera-btn alternera-btn-primary mt-3 w-full justify-center"
+        class={[
+          "alternera-btn w-full justify-center",
+          not @rule && "mt-3",
+          if(@main, do: "alternera-btn-primary", else: "alternera-btn-secondary")
+        ]}
         phx-click="open_build"
         disabled={@blocked != nil}
       >
-        Build version {@next}
+        Mark version {@next} as built
       </button>
       <p :if={@blocked} class="alternera-needed mt-2 text-sm" id="request-build-blocked">
         {@blocked}
       </p>
       <AskAssistant.button
-        :if={@missing != []}
+        :if={not @rule and @missing != []}
         id="request-ask-tests"
         label={ask_label(@missing)}
         variant="secondary"
@@ -1296,13 +1305,24 @@ defmodule AlterneraWeb.RequestLive.Features do
     """
   end
 
+  # Why the button is off, without the rule on tests.
+  defp blocked(1, _can_build),
+    do: "1 scenario is not placed under a feature yet. Place it under Features first."
+
+  defp blocked(unplaced, _can_build) when unplaced > 1,
+    do:
+      "#{unplaced} scenarios are not placed under a feature yet. Place them under Features first."
+
+  defp blocked(_none, false), do: "A tenant admin or a developer marks the request as built."
+  defp blocked(_none, _can_build), do: nil
+
   @doc "The button that asks the assistant for the tests of `missing` scenarios."
   @spec ask_label([String.t()]) :: String.t()
   def ask_label([_one]), do: "Ask for the test first"
   def ask_label(missing), do: "Ask for the #{length(missing)} tests first"
 
   @doc """
-  The dialog of Build version N: what will be written into the spec and
+  The dialog of Mark version N as built: what will be written into the spec and
   the message to the requester, sent as the request is marked built.
   """
   attr :show, :boolean, required: true
@@ -1325,7 +1345,7 @@ defmodule AlterneraWeb.RequestLive.Features do
     <.alternera_modal
       :if={@show}
       id="request-build-modal"
-      title={"Build version #{@next}"}
+      title={"Mark version #{@next} as built"}
       on_cancel="close_build"
       size="lg"
     >
@@ -1374,7 +1394,7 @@ defmodule AlterneraWeb.RequestLive.Features do
           Cancel
         </.alternera_button>
         <.alternera_button id="handover-send" type="submit" variant="primary" form="handover-form">
-          Build version {@next} and send
+          Mark as built and send
         </.alternera_button>
       </:actions>
     </.alternera_modal>

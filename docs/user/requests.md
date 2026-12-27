@@ -231,10 +231,10 @@ refused submit marks the answers to fix and changes nothing.
 
 **Features** says what the request changes in the scenarios of its
 [spec](specs.md#features): one sentence for each thing that should
-happen, grouped under the spec's features. Building the request writes
-them into the spec; until then the spec reads as before. A request that
+happen, grouped under the spec's features. Marking the request as built
+writes them into the spec; until then the spec reads as before. A request that
 names no spec keeps its scenarios for itself: it can only add them, and
-building it writes them nowhere.
+marking it as built writes them nowhere.
 
 A feature the request changes is listed with all its scenarios, in the
 spec's order. To the right of its name is the count, such as "4 added ·
@@ -272,9 +272,9 @@ while it has one: edit it and choose its feature.
 Whoever may change the request changes its scenarios: **Add a scenario**
 at the top and under each feature, the pencil on a changed scenario to
 edit it, and on a scenario the request leaves alone the pencil to reword
-it or the bin to remove it. **Drop this change** (the arrow) takes a
-change off the request, and the spec's scenario shows as the spec has
-it. The form asks for the sentence and its feature (one of the spec's,
+it or the bin to remove it. **Undo this change** (the arrow) takes a
+rewording or a removal off the request, and the scenario shows as the
+spec has it. A scenario the request adds has a bin instead, **Delete**. The form asks for the sentence and its feature (one of the spec's,
 or **New feature…** with a name); Given, When, Then, an open question
 and why are optional. A removal asks only why. For the request's
 builder, a tenant admin and a developer the form also has **Tests that
@@ -379,8 +379,19 @@ new version (below). A question for the requester is a **Question** on
 its [conversation](conversation.md); it waits on them until they write
 on the request again.
 
-A tenant admin or a developer picks the **Builder** in the line under
-the title. The builder checks, plans, approves and hands over a submitted request from
+**Edit**, in the title bar, opens the request's particulars in one
+dialog: the builder, the name, the purpose in one sentence, and, where
+its type asks for them, the day it is wanted by and its priority. It is there for whoever may change the
+request. The type and the person who asked are shown and can't be
+changed. **Save** writes everything as one change; × and **Cancel** close
+the dialog and change nothing. If someone else changed one of the same
+things while you had it open, nothing is saved: the dialog says what they
+changed it to, and a second **Save** uses what you wrote. The answers are
+edited on their own tabs.
+
+A tenant admin or a developer picks the **Builder** there: a tenant admin
+or a developer of the tenant, or **Nobody yet**. Others see who it is.
+The builder checks, plans, approves and hands over a submitted request from
 tabs of its own, and approval waits for the yes of whoever decides about
 its systems: see [Building a request and tasks](work.md).
 
@@ -424,8 +435,8 @@ card lists what changed since the last build (**What changed** opens the
 Changes tab), the changes coming, the task that brings what was built up
 to date, and **Start version 2**. Once version 2 is started it counts
 the things built that still need the changes (**Show what is left**),
-and when none do the builder's **Build version 2** is all that is left
-(see [Build](work.md#build)). A submitted request
+and when none do the builder's **Mark version 2 as built** is all that is
+left (see [Build](work.md#build)). A submitted request
 has **Before you approve** there instead. Once the request is built by
 someone other than its requester, the card asks the requester to
 [confirm that it works as asked](work.md#confirming-what-was-built).

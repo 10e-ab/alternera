@@ -39,7 +39,7 @@ defmodule AlterneraWeb.RequestLive.Show do
     * **What the assistant reads**: the brief, the same Markdown an agent
       gets from `get_request` and the Markdown export.
     * **Rail**: the next step (for the builder of a request in progress:
-      how far its changed scenarios are proven and Build version N, which
+      how far its changed scenarios are proven and Mark version N as built, which
       opens the dialog with the message to the requester), the proof of
       the change, what is still missing, the details, the people.
 
@@ -74,6 +74,7 @@ defmodule AlterneraWeb.RequestLive.Show do
   alias Alternera.Intakes.Links
   alias Alternera.Intakes.Markdown
   alias Alternera.Intakes.Owners
+  alias Alternera.Intakes.Particulars
   alias Alternera.Intakes.ScenarioChanges
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.TestAgreements
@@ -90,6 +91,7 @@ defmodule AlterneraWeb.RequestLive.Show do
   alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.RequestLive.Builder
   alias AlterneraWeb.RequestLive.Drafts, as: DraftsSection
+  alias AlterneraWeb.RequestLive.EditDialog
   alias AlterneraWeb.RequestLive.EstimateCard
   alias AlterneraWeb.RequestLive.Features
   alias AlterneraWeb.RequestLive.SpecMarks
@@ -107,8 +109,9 @@ defmodule AlterneraWeb.RequestLive.Show do
                      ask_yes waive_yes approve start_building handover open_build)
   @write_events ~w(inline_save save_answers pick_role add_system remove_system add_flow
                    remove_flow add_data remove_data submit reschedule withdraw_coming undo_version undo_step restore_version
-                   open_scenario save_scenario drop_scenario set_estimate_wanted)
-  @build_events ~w(move assign delete_request take_draft put_draft_into_pipeline
+                   open_scenario save_scenario drop_scenario set_estimate_wanted
+                   open_edit_request save_edit_request)
+  @build_events ~w(move delete_request take_draft put_draft_into_pipeline
                    discard_draft)
   # The events that add a flow, a system or a data row from their modal, or
   # save one edited there (the form then carries `index`, the row's place,
@@ -152,7 +155,7 @@ defmodule AlterneraWeb.RequestLive.Show do
      |> assign(:pipelines, [])
      |> assign(:deciders, %{})
      |> assign(:options, %{})
-     |> assign(:members, [])
+     |> assign(members: nil, editing: nil)
      |> assign(:links, [])
      |> assign(:pipeline_work, [])
      |> assign(:built, %{rows: [], tests: %{count: 0}, choices: [], by_id: %{}})
@@ -190,7 +193,7 @@ defmodule AlterneraWeb.RequestLive.Show do
      |> assign(:estimate_errors, %{})
      |> assign(:estimate_editing, false)
      |> assign(:can_confirm, false)
-     |> assign(:word, %{may: false, in_place: false, whose: nil, own?: false, masked: true})
+     |> assign(:word, TestWord.nobody())
      |> assign(:can_accept_estimate, false)
      |> assign(:picture_selected, nil)}
   end
@@ -409,6 +412,13 @@ defmodule AlterneraWeb.RequestLive.Show do
     end
   end
 
+  def handle_event("edit_request_typed", %{"request" => params}, socket) do
+    {:noreply, update(socket, :editing, &(&1 && EditDialog.typed(&1, params)))}
+  end
+
+  def handle_event("close_edit_request", _params, socket),
+    do: {:noreply, assign(socket, :editing, nil)}
+
   def handle_event("open_ask", %{"section" => key}, socket),
     do: {:noreply, assign(socket, :asking, key)}
 
@@ -514,6 +524,17 @@ defmodule AlterneraWeb.RequestLive.Show do
     )
   end
 
+  # Features, with one scenario opened and brought into view.
+  def handle_event("show_scenario", %{"key" => key}, socket) do
+    params = %{"tab" => "features", "at" => "request-scenario-#{key}"}
+    path = "/requests/#{socket.assigns.request.id}"
+
+    {:noreply,
+     socket
+     |> update(:open_scenarios, &MapSet.put(&1, key))
+     |> push_patch(to: SystemsComponents.href(socket.assigns.tenant_query, path, params))}
+  end
+
   # The requester's word on an estimate they asked for (`:accept_estimate`:
   # the requester or a tenant admin, while there is one to accept).
   def handle_event("accept_estimate", _params, socket) do
@@ -592,11 +613,43 @@ defmodule AlterneraWeb.RequestLive.Show do
 
   # ---- Writes -------------------------------------------------------------
 
-  defp write_event("inline_save", %{"field" => "title", "value" => value}, socket),
-    do: save(socket, %{title: String.trim(value)}, "title")
+  # Edit, in the title bar: the request's particulars in one dialog, saved
+  # as one change (`Intakes.Particulars`).
+  defp write_event("open_edit_request", _params, socket) do
+    %{request: request, members: members, current_user: user, can_build: can_build} =
+      socket.assigns
 
-  defp write_event("inline_save", %{"field" => "description", "value" => value}, socket),
-    do: save(socket, %{description: blank(value)}, "description")
+    {:noreply, assign(socket, :editing, EditDialog.open(request, members, can_build && user))}
+  end
+
+  defp write_event("save_edit_request", _params, %{assigns: %{editing: nil}} = socket),
+    do: {:noreply, socket}
+
+  defp write_event("save_edit_request", %{"request" => params}, socket) do
+    %{request: request, current_user: user, editing: editing, can_build: can_build} =
+      socket.assigns
+
+    editing = EditDialog.typed(editing, params)
+
+    with {:ok, wanted} <- EditDialog.wanted(editing, can_build),
+         {:ok, _saved} <- Particulars.save(request, user, editing.opened, wanted) do
+      {:noreply, socket |> assign(editing: nil, error: nil) |> reload() |> saved()}
+    else
+      {:error, {:changed, now}} ->
+        Logger.warning("Requests: #{request.id} changed while its Edit was open")
+        {:noreply, socket |> reload() |> assign(:editing, EditDialog.changed(editing, now))}
+
+      {:error, {:field, _key, _message} = refused} ->
+        Logger.warning("Requests: Edit of #{request.id} not saved: #{inspect(refused)}")
+        {:noreply, assign(socket, :editing, EditDialog.refused(editing, refused))}
+
+      {:error, error} ->
+        Logger.error("Requests: failed to save Edit of #{request.id}: #{inspect(error)}")
+
+        {:noreply,
+         assign(socket, :editing, EditDialog.failed(editing, ErrorMessage.human(error)))}
+    end
+  end
 
   defp write_event("inline_save", %{"field" => "answer:" <> key, "value" => value}, socket) do
     answers = Map.put(socket.assigns.view.answers, key, blank(value))
@@ -775,7 +828,7 @@ defmodule AlterneraWeb.RequestLive.Show do
         {:noreply,
          socket
          |> reload()
-         |> put_flash(:error, "Not dropped: " <> ScenarioChanges.error_message(error))}
+         |> put_flash(:error, "Not changed: " <> ScenarioChanges.error_message(error))}
     end
   end
 
@@ -1054,14 +1107,14 @@ defmodule AlterneraWeb.RequestLive.Show do
     end
   end
 
-  # Build version N: the dialog with what a build writes and the message.
+  # Mark version N as built: the dialog with what a build writes and the message.
   defp builder_event("open_build", _params, socket),
     do: {:noreply, assign(socket, build_open: true, error: nil)}
 
   defp builder_event("approve", _params, socket), do: move(socket, :approved, nil)
   defp builder_event("start_building", _params, socket), do: move(socket, :in_progress, nil)
 
-  # Build (the dialog of Build version N): the request is built (as of
+  # The dialog of Mark version N as built: the request is built (as of
   # its version now), what it changed is written into its spec, and then
   # the message goes into the conversation.
   defp builder_event("handover", %{"message" => text}, socket) do
@@ -1226,23 +1279,6 @@ defmodule AlterneraWeb.RequestLive.Show do
       {:error, error} ->
         Logger.error("Requests: failed to move #{request.id} to #{to}: #{inspect(error)}")
         {:noreply, put_flash(socket, :error, "Not moved: " <> move_refusal(error))}
-    end
-  end
-
-  defp build_event("assign", %{"value" => value}, socket) do
-    request = socket.assigns.request
-    assignee = if value in ["", "none"], do: nil, else: value
-
-    case Submissions.assign(request, socket.assigns.current_user, assignee) do
-      {:ok, _} ->
-        {:noreply, socket |> reload() |> saved()}
-
-      {:error, error} ->
-        Logger.error(
-          "Requests: failed to assign #{request.id} to #{inspect(assignee)}: #{inspect(error)}"
-        )
-
-        {:noreply, put_flash(socket, :error, "Not assigned: " <> ErrorMessage.human(error))}
     end
   end
 
@@ -1481,13 +1517,13 @@ defmodule AlterneraWeb.RequestLive.Show do
         |> assign(:spec_marks, SpecMarks.read(request))
         |> assign(:can_confirm, Submissions.may_confirm?(request, user))
         |> assign(:can_accept_estimate, Submissions.may_accept_estimate?(request, user))
-        |> assign(:word, TestWord.reader(request, user))
+        |> assign(:word, TestWord.reader(request, user, socket.assigns.can_build))
         |> load_conversation(request)
         |> load_registry()
         |> load_work(request)
         |> load_drafts(request)
         |> load_options(request)
-        |> assign_new(:members, fn -> Submissions.members(tenant_id) end)
+        |> load_members()
         |> assign_built()
         |> assign_features()
 
@@ -1496,6 +1532,12 @@ defmodule AlterneraWeb.RequestLive.Show do
         not_found(socket, "The request could not be read: " <> ErrorMessage.human(error))
     end
   end
+
+  # Read once for the page.
+  defp load_members(%{assigns: %{members: nil, tenant_id: tenant_id}} = socket),
+    do: assign(socket, :members, Submissions.members(tenant_id))
+
+  defp load_members(socket), do: socket
 
   # The history and coming changes, and the marks they put on the answers.
   defp load_versions(socket, request) do
