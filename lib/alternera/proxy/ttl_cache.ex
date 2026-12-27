@@ -71,6 +71,19 @@ defmodule Alternera.Proxy.TtlCache do
   @spec member?(atom(), term()) :: boolean()
   def member?(table, key), do: lookup(table, key) != []
 
+  @doc """
+  The value of `key`'s row, expired or not: what stood when it was last
+  read, for a caller whose read just failed. `:none` when a drop removed it
+  or nothing was stored.
+  """
+  @spec last(atom(), term()) :: {:ok, term()} | :none
+  def last(table, key) do
+    case lookup(table, key) do
+      [{^key, value, _expires_at}] -> {:ok, value}
+      [] -> :none
+    end
+  end
+
   @doc "Drops the entry under `key`."
   @spec delete(atom(), term()) :: :ok
   def delete(table, key), do: drop(table, &:ets.delete(&1, key))

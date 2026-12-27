@@ -1641,7 +1641,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       result when result in [:open, :anonymous] ->
         limited_stream(state, sid, decoded, end_stream?, arrival, client_ip)
 
-      {:signed_in, identity, drop} ->
+      {outcome, identity, drop} when outcome in [:signed_in, :passed_on] ->
         arrival = signed_in_arrival(state, arrival, identity)
         decoded = Enum.reject(decoded, &(elem(&1, 0) in drop))
         limited_stream(state, sid, decoded, end_stream?, arrival, client_ip)

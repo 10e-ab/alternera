@@ -2,7 +2,8 @@ defmodule Alternera.Proxy.ReverseSignIn do
   @moduledoc """
   Signs a request in at a reverse site by the site's policy (`sign_in`) and
   the methods it accepts (`sign_in_methods`): an API key
-  (`Proxy.ApiKeySignIn`), a JWT from a trusted issuer (`Proxy.JwtSignIn`),
+  (`Proxy.ApiKeySignIn`), a client ID and secret the client has from another
+  platform (`:client_secret`, `ApiKeySignIn.attempt_pair/3`), a JWT from a trusted issuer (`Proxy.JwtSignIn`),
   an access token from the tenant's own token endpoint
   (`Proxy.AccessToken`), or the client certificate of the TLS connection
   (`ProxyClientCertStore.match_at_reverse_site/2`). Both codecs ask it once
@@ -24,11 +25,16 @@ defmodule Alternera.Proxy.ReverseSignIn do
 
   The credential that signed in is removed, except a trusted issuer's token
   at a site with `pass_token_upstream`, which goes on for an upstream that
-  checks it itself; the tenant's own tokens always go. A client
+  checks it itself, and a client ID and secret at a site with
+  `upstream_checks_client_secret`; the tenant's own tokens always go. A client
   certificate belongs to the connection and has nothing to remove.
 
   A credential that is presented and fails is refused, never taken for
-  anonymous, whatever else the request presents. Two that sign in as
+  anonymous, whatever else the request presents. The one exception is a
+  client ID and secret no client has, at a site with
+  `upstream_checks_client_secret`: under `:optional` it is passed on,
+  since the upstream knows clients this proxy does not. The request goes on
+  signed in as no one, and is known to carry a credential. Two that sign in as
   different clients are refused as well. A credential of a method the site
   does not accept is not looked at.
 
@@ -62,13 +68,16 @@ defmodule Alternera.Proxy.ReverseSignIn do
   alias Alternera.Proxy.AuthRateLimiter
   alias Alternera.Proxy.ClientNetworks
   alias Alternera.Proxy.JwtSignIn
+  alias Alternera.Proxy.ReverseHeaders
   alias Alternera.SSL.ProxyClientCertStore
 
-  @methods [:api_key, :jwt, :tenant_token, :client_certificate, :client_address]
+  @methods [:api_key, :client_secret, :jwt, :tenant_token, :client_certificate, :client_address]
 
   @typedoc """
   * `:open` — the site does not sign clients in; nothing changes.
   * `:anonymous` — an `:optional` site and no credential; nothing changes.
+  * `{:passed_on, identity, []}` — an `:optional` site and a client ID and secret only the
+    upstream may know: merge `identity` into `auth_info`, and go on unsigned.
   * `{:signed_in, identity, headers}` — merge `identity` into `auth_info` and
     remove `headers` (lower case) from the request.
   * `{:failed, detail}` — a credential was presented and did not sign in:
@@ -82,6 +91,7 @@ defmodule Alternera.Proxy.ReverseSignIn do
   @type result ::
           :open
           | :anonymous
+          | {:passed_on, map(), []}
           | {:signed_in, map(), [String.t()]}
           | {:failed, String.t()}
           | {:forbidden, String.t()}
@@ -97,7 +107,8 @@ defmodule Alternera.Proxy.ReverseSignIn do
 
   @doc """
   The answer for a request from an address `AuthRateLimiter` has blocked at
-  this site: `check/3`'s when it signs the request in, else `:blocked`
+  this site: `check/3`'s when it signs the request in or passes its client
+  ID and secret on for the upstream to judge, else `:blocked`
   (429), and nothing more is counted.
 
   A blocked address is shared by every client behind it (a balancer in
@@ -117,11 +128,14 @@ defmodule Alternera.Proxy.ReverseSignIn do
   without asking (`ApiKeySignIn`'s `cached/2`), so spending the budget on
   unknown keys locks no good client out.
 
-  No sign-in method takes a secret its client chose: keys are minted with
-  192 random bits (`Accounts.ClientApiKey`), tokens are signed.
+  Keys are minted with 192 random bits (`Accounts.ClientApiKey`) and tokens
+  are signed. A client secret from another platform was made there; it is
+  taken only at 16 characters or more, and guessed only within the budget
+  above. Where an `:optional` site's upstream checks it too, a guess is
+  passed on uncounted: it is a guess at the upstream, as it was before.
   """
   @spec check_blocked(map(), [{String.t(), String.t()}], String.t() | nil, term()) ::
-          {:signed_in, map(), [String.t()]} | :blocked
+          {:signed_in, map(), [String.t()]} | {:passed_on, map(), []} | :blocked
   def check_blocked(reverse, headers, tenant_id, limiter_key) do
     if :jwt in accepted(reverse) and JwtSignIn.introspects?(reverse) do
       :blocked
@@ -130,6 +144,7 @@ defmodule Alternera.Proxy.ReverseSignIn do
 
       case check(Map.put(reverse, :key_lookup_gate, gate), headers, tenant_id) do
         {:signed_in, _identity, _drop} = signed_in -> signed_in
+        {:passed_on, _identity, []} = passed_on -> passed_on
         _other -> :blocked
       end
     end
@@ -142,7 +157,8 @@ defmodule Alternera.Proxy.ReverseSignIn do
   @doc """
   The sign-in answer for a request with `headers` (lower-case names) at the
   reverse site `reverse` (the codec's `reverse` context: `site_id`,
-  `sign_in`, `sign_in_methods`, `api_key_header`, `trusted_issuer_ids`,
+  `sign_in`, `sign_in_methods`, `api_key_header`, `client_id_header`,
+  `client_secret_header`, `upstream_checks_client_secret`, `trusted_issuer_ids`,
   `pass_token_upstream`, `client_certificate_der`, `client_ip`), of tenant
   `tenant_id`. A
   request that is not on a reverse site (`reverse` nil) is `:open`.
@@ -172,12 +188,15 @@ defmodule Alternera.Proxy.ReverseSignIn do
          do: [attempt(:client_address, reverse, headers, tenant_id) | results],
          else: results
 
+    results = judge_passed_on(policy, results, reverse, headers, tenant_id)
+
     case failure(results) do
       nil ->
         signed_in = for {:ok, identity, drop} <- results, do: {identity, drop}
 
         policy
         |> settle(reverse, signed_in)
+        |> passed_on(results)
         |> user_methods(signed_in, reverse)
         |> within_networks(reverse)
 
@@ -186,9 +205,32 @@ defmodule Alternera.Proxy.ReverseSignIn do
     end
   end
 
+  # Nothing goes upstream unsigned under `:required`, so there a client ID and
+  # secret left for the upstream is judged here, unless another credential
+  # signs the request in or refuses it.
+  defp judge_passed_on(:required, results, reverse, headers, tenant_id) do
+    if :passed_on in results and Enum.all?(results, &(&1 in [:absent, :passed_on])) do
+      case ApiKeySignIn.look_up_pair(reverse, headers, tenant_id) do
+        {:ok, identity} -> [{:ok, identity, pair_drop(reverse)}]
+        other -> [other]
+      end
+    else
+      results
+    end
+  end
+
+  defp judge_passed_on(_policy, results, _reverse, _headers, _tenant_id), do: results
+
   defp credential_header?(reverse, headers) do
-    List.keymember?(headers, "authorization", 0) or
-      List.keymember?(headers, ApiKeySignIn.key_header(reverse), 0)
+    names = ["authorization", ApiKeySignIn.key_header(reverse) | pair_names(reverse)]
+    Enum.any?(headers, fn {name, _value} -> name in names end)
+  end
+
+  # The headers of the client ID and secret, where the site accepts them.
+  defp pair_names(reverse) do
+    if :client_secret in accepted(reverse),
+      do: Tuple.to_list(ApiKeySignIn.pair_headers(reverse)),
+      else: []
   end
 
   # The client's own policy (`Accounts.SignInMethods`): a credential
@@ -320,6 +362,19 @@ defmodule Alternera.Proxy.ReverseSignIn do
     end
   end
 
+  defp passed_on(:anonymous, results),
+    do: if(:passed_on in results, do: {:passed_on, passed_on_identity(), []}, else: :anonymous)
+
+  defp passed_on(result, _results), do: result
+
+  @doc """
+  What a passed-on request's `auth_info` carries: that the upstream will
+  authorize it by a credential of its own, which a response cache must know
+  (`Pipelines.Store.ResponseLookup.decide/3`), as no header it knows says so.
+  """
+  @spec passed_on_identity() :: map()
+  def passed_on_identity, do: %{credential_passed_on: true}
+
   defp caller(identity), do: client_ref(identity, nil)
 
   @doc """
@@ -339,6 +394,13 @@ defmodule Alternera.Proxy.ReverseSignIn do
   defp attempt(:api_key, reverse, headers, tenant_id) do
     case ApiKeySignIn.attempt(reverse, headers, tenant_id) do
       {:ok, identity, header} -> {:ok, identity, [header]}
+      other -> other
+    end
+  end
+
+  defp attempt(:client_secret, reverse, headers, tenant_id) do
+    case ApiKeySignIn.attempt_pair(reverse, headers, tenant_id) do
+      {:ok, identity} -> {:ok, identity, pair_drop(reverse)}
       other -> other
     end
   end
@@ -393,6 +455,9 @@ defmodule Alternera.Proxy.ReverseSignIn do
   defp token_drop(%{pass_token_upstream: true}), do: []
   defp token_drop(_reverse), do: ["authorization"]
 
+  defp pair_drop(%{upstream_checks_client_secret: true}), do: []
+  defp pair_drop(reverse), do: Tuple.to_list(ApiKeySignIn.pair_headers(reverse))
+
   defp certificate(der, site_id, tenant_id) do
     case ProxyClientCertStore.match_at_reverse_site(der, site_id) do
       {:ok, %{tenant_id: ^tenant_id} = entry} ->
@@ -440,6 +505,10 @@ defmodule Alternera.Proxy.ReverseSignIn do
           header -> ~s(ApiKey realm="api", header="#{header}")
         end
 
+      :client_secret ->
+        {id_header, secret_header} = ApiKeySignIn.pair_headers(reverse)
+        ~s(ClientSecret realm="api", id_header="#{id_header}", secret_header="#{secret_header}")
+
       method when method in [:jwt, :tenant_token] ->
         ~s(Bearer realm="api")
 
@@ -459,7 +528,7 @@ defmodule Alternera.Proxy.ReverseSignIn do
 
   @doc """
   `headers` (lower-case names) without every copy of the header the site
-  reads its API key from: what the recording keeps of the forwarding
+  reads its API key or client secret from: what the recording keeps of the forwarding
   headers a site dropped (`ReverseHeaders.drop_client_forwarding/1`). A
   site may name its key header as one of that family (`X-Forwarded-Key`);
   the drop then takes the key before sign-in reads it, and it must not be
@@ -468,7 +537,21 @@ defmodule Alternera.Proxy.ReverseSignIn do
   @spec strip_key_header(map(), [{String.t(), String.t()}]) :: [{String.t(), String.t()}]
   def strip_key_header(reverse, headers) do
     key_header = ApiKeySignIn.key_header(reverse)
-    Enum.reject(headers, fn {name, _value} -> name == key_header end)
+
+    Enum.reject(headers, fn {name, _value} ->
+      name == key_header or secret_header?(reverse, name)
+    end)
+  end
+
+  # Whether `name` holds a client secret, where the site accepts one: its
+  # header, or one that `ApiKeySignIn.attempt_pair/3` reads as that header.
+  defp secret_header?(reverse, name) do
+    if :client_secret in accepted(reverse) do
+      {_id_header, header} = ApiKeySignIn.pair_headers(reverse)
+      name == header or ReverseHeaders.same_to_cgi?(name, header)
+    else
+      false
+    end
   end
 
   @doc """
@@ -487,6 +570,8 @@ defmodule Alternera.Proxy.ReverseSignIn do
       if :api_key in methods and ApiKeySignIn.presents_key?(reverse, headers),
         do: List.keydelete(headers, ApiKeySignIn.key_header(reverse), 0),
         else: headers
+
+    headers = Enum.reject(headers, fn {name, _value} -> secret_header?(reverse, name) end)
 
     if (:jwt in methods or :tenant_token in methods) and
          presented_bearer?(reverse, methods, headers),

@@ -330,6 +330,42 @@ defmodule AlterneraWeb.WorkbenchClientItemTest do
       refute has_element?(view, "#p0-client-api-key-#{api_key.id}")
     end
 
+    test "adds a client ID and secret it already uses, and never shows the secret", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      client = create_client(tenant, %{auth_methods: [:password, :api_key]})
+      view = mount_workbench(conn, ClientItem.key(tenant.id, client.id))
+      secret = "s3cr3t-of-the-old-platform"
+      pair = %{"name" => "orders", "existing_id" => "orders-app", "secret" => "short"}
+
+      html =
+        view
+        |> form("#p0-client-add-client-secret", %{"client_secret" => pair})
+        |> render_submit()
+
+      assert has_element?(view, "#p0-client-client-secret-error", "16 to 500 characters")
+      assert has_element?(view, "#p0-client-client-secret-id[value=orders-app]")
+      refute html =~ "short"
+
+      html =
+        view
+        |> form("#p0-client-add-client-secret", %{"client_secret" => %{pair | "secret" => secret}})
+        |> render_submit()
+
+      refute html =~ secret
+
+      assert [key] =
+               ClientApiKey
+               |> Ash.Query.filter(client_id == ^client.id)
+               |> Ash.read!(authorize?: false, tenant: tenant.id)
+
+      assert key.existing_client_id == "orders-app"
+      assert has_element?(view, "#p0-client-api-key-#{key.id} code", "orders-app")
+      refute has_element?(view, "#p0-client-client-secret-id[value=orders-app]")
+      refute has_element?(view, "#p0-client-client-secret-error")
+    end
+
     test "adds and removes a token subject", %{conn: conn, tenant: tenant} do
       tag = System.unique_integer([:positive])
 

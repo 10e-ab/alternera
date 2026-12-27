@@ -54,9 +54,14 @@ defmodule Alternera.Accounts.ClientKeys do
 
   @doc """
   Replaces `key`: a new key of the same name, and `key` phased out, in one
-  transaction. `{:ok, new_key, text, old_key}`.
+  transaction. `{:ok, new_key, text, old_key}`. A client ID and secret from
+  another platform is not replaced (`{:error, :existing}`): a key made here
+  is sent in another way, so it would not take its place.
   """
   @spec replace(key(), term()) :: {:ok, key(), String.t(), key()} | {:error, term()}
+  def replace(%ClientApiKey{existing_client_id: id} = key, _actor) when is_binary(id),
+    do: logged({:error, :existing}, "replace key #{key.id}")
+
   def replace(%ClientApiKey{} = key, actor) do
     Ash.DataLayer.transaction(
       [ClientApiKey],

@@ -844,7 +844,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       result when result in [:open, :anonymous] ->
         limited_request(state, parsed, client_ip)
 
-      {:signed_in, identity, drop} ->
+      {outcome, identity, drop} when outcome in [:signed_in, :passed_on] ->
         state = %{state | auth_info: Map.merge(state.auth_info || %{}, identity)}
         parsed = put_request_head(parsed, Enum.reject(parsed.headers, &(elem(&1, 0) in drop)))
         limited_request(state, parsed, client_ip)

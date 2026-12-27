@@ -155,6 +155,8 @@ defmodule Alternera.Accounts.Client do
           delete_ip_addresses(changeset)
         end
       end
+
+      change Alternera.Accounts.Changes.KeepDeletedClientPairs
     end
 
     # Deletes a minted test identity whether or not it served traffic.

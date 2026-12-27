@@ -294,6 +294,29 @@ defmodule Alternera.Proxy.ClientUseTest do
       assert %DateTime{} = unknown.removed_at
     end
 
+    test "a client ID and secret removed twice counts its calls once", ctx do
+      attrs = %{
+        name: "Orders",
+        client_id: ctx.client.id,
+        tenant_id: ctx.tenant,
+        existing_client_id: "orders-app",
+        secret: "a-secret-from-the-old-platform"
+      }
+
+      [first, _second] =
+        for _ <- 1..2 do
+          {:ok, pair} = ClientApiKey.add_existing(attrs, actor: ctx.admin, tenant: ctx.tenant)
+          :ok = ClientKeys.remove(pair, ctx.admin)
+          pair
+        end
+
+      ClientUse.unknown_key(ctx.tenant, first.key_hash, "203.0.113.8")
+      :ok = Flusher.flush()
+
+      assert {:ok, [%{refused: 1}]} =
+               ClientUse.unknown_keys(ctx.tenant, ctx.client.id, Date.utc_today())
+    end
+
     test "a removed key of another client that starts the same is not shown", ctx do
       other = TestHelpers.create_client(%{id: ctx.tenant}, %{auth_methods: [:api_key]})
       {:ok, mine, _text} = ClientKeys.make(ctx.tenant, ctx.client.id, "mine", ctx.admin)

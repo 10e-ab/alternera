@@ -8,7 +8,7 @@ defmodule Alternera.Accounts.SignInMethods do
   | method | forward proxy port | reverse site |
   |---|---|---|
   | `:password` | yes | no |
-  | `:api_key` | no | yes (and the tenant's tokens minted from a key) |
+  | `:api_key` | no | yes (and the tenant's tokens minted from a key, and an existing client ID and secret) |
   | `:jwt` | no | yes (a trusted issuer's token for one of the user's subjects) |
   | `:client_cert` | yes | yes |
   | `:ip` | yes | yes, where the site accepts the client address |
@@ -41,11 +41,13 @@ defmodule Alternera.Accounts.SignInMethods do
 
   @doc """
   The user method a reverse sign-in method (`Proxy.ReverseSignIn`) proves:
-  a key and the tenant's token minted from one prove `:api_key`.
+  a key, the tenant's token minted from one, and an existing client ID and
+  secret (kept as a key of the client) prove `:api_key`.
   """
   @spec of_reverse_method(atom()) :: atom()
   def of_reverse_method(:api_key), do: :api_key
   def of_reverse_method(:tenant_token), do: :api_key
+  def of_reverse_method(:client_secret), do: :api_key
   def of_reverse_method(:jwt), do: :jwt
   def of_reverse_method(:client_certificate), do: :client_cert
   def of_reverse_method(:client_address), do: :ip

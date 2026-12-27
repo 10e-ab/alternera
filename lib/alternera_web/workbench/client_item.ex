@@ -49,6 +49,7 @@ defmodule AlterneraWeb.Workbench.ClientItem do
   import AlterneraWeb.Components.SectionJump, only: [section_jump: 1]
 
   alias Alternera.Accounts.Client
+  alias Alternera.Accounts.ClientApiKey
   alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.GuestLive.Client, as: GuestClient
   alias AlterneraWeb.TenantShow.{ClientForm, ClientUsage}
@@ -76,6 +77,8 @@ defmodule AlterneraWeb.Workbench.ClientItem do
     client_cert: "Forward proxy port and reverse sites",
     ip: "Forward proxy port, and reverse sites that accept Client address"
   }
+
+  @empty_client_secret %{"name" => "", "existing_id" => "", "expires_on" => ""}
 
   @pin_types [
     {"mock", "Mock", :mock_version},
@@ -271,6 +274,9 @@ defmodule AlterneraWeb.Workbench.ClientItem do
       new_api_key: nil,
       api_key_form: %{"name" => "", "expires_on" => ""},
       api_key_error: nil,
+      client_secret_form: @empty_client_secret,
+      client_secret_error: nil,
+      client_secret_round: 0,
       jwt_subject_form: %{"trusted_issuer_id" => "", "subject" => ""},
       jwt_subject_error: nil,
       ip_error: nil
@@ -505,6 +511,43 @@ defmodule AlterneraWeb.Workbench.ClientItem do
 
       {:error, message} ->
         push_state(socket, %{state | api_key_form: params, api_key_error: message})
+    end
+  end
+
+  # The secret stays in the browser: no event puts it in the state.
+  def handle_event("client_secret_form", %{"client_secret" => params}, socket) do
+    push_state(socket, %{
+      socket.assigns.state
+      | client_secret_form: Map.delete(params, "secret"),
+        client_secret_error: nil
+    })
+  end
+
+  def handle_event("add_client_secret", %{"client_secret" => params}, socket) do
+    %{state: %{user: user, tenant_id: tenant_id} = state, current_user: current_user} =
+      socket.assigns
+
+    case ClientForm.add_client_secret(user.id, tenant_id, current_user, params) do
+      :ok ->
+        ClientForm.broadcast_changed(tenant_id)
+
+        state = %{
+          state
+          | client_secret_form: @empty_client_secret,
+            client_secret_error: nil,
+            client_secret_round: state.client_secret_round + 1,
+            api_keys: ClientForm.load_api_keys(user.id, tenant_id, current_user),
+            key_log: ClientForm.load_key_log(user.id, tenant_id, current_user)
+        }
+
+        push_state(socket, state, [{:notify, :success, "Client ID and secret added"}])
+
+      {:error, message} ->
+        push_state(socket, %{
+          state
+          | client_secret_form: Map.delete(params, "secret"),
+            client_secret_error: message
+        })
     end
   end
 
@@ -1345,7 +1388,12 @@ defmodule AlterneraWeb.Workbench.ClientItem do
           class="flex flex-wrap items-center gap-x-2 gap-y-1"
         >
           <span class="text-sm text-gray-900 dark:text-white break-all">{key.name}</span>
-          <code class="font-mono text-xs text-gray-500 dark:text-gray-300">{key.key_hint}…</code>
+          <code class="font-mono text-xs text-gray-500 dark:text-gray-300 break-all">{ClientForm.key_hint(
+            key
+          )}</code>
+          <.alternera_badge :if={ClientApiKey.existing?(key)} color="gray" variant="small">
+            Existing ID and secret
+          </.alternera_badge>
           <.credential_state
             id={@prefix <> "api-key-state-" <> key.id}
             active={key.active}
@@ -1418,6 +1466,90 @@ defmodule AlterneraWeb.Workbench.ClientItem do
       >
         {@state.api_key_error}
       </p>
+      <form
+        id={@prefix <> "add-client-secret"}
+        phx-submit="add_client_secret"
+        phx-change="client_secret_form"
+        phx-target={@myself}
+        class="space-y-2 pt-1"
+      >
+        <h4 class="text-xs font-medium text-gray-700 dark:text-gray-300">
+          Add a client ID and secret it already uses
+        </h4>
+        <div class="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            id={@prefix <> "client-secret-name"}
+            name="client_secret[name]"
+            value={@state.client_secret_form["name"]}
+            required
+            maxlength="100"
+            autocomplete="off"
+            placeholder="Name"
+            aria-label="Name of the client ID and secret"
+            class="alternera-input-sm flex-1 min-w-[8rem]"
+          />
+          <input
+            type="text"
+            id={@prefix <> "client-secret-id"}
+            name="client_secret[existing_id]"
+            value={@state.client_secret_form["existing_id"]}
+            required
+            maxlength="255"
+            autocomplete="off"
+            placeholder="Client ID"
+            aria-label="Client ID"
+            class="alternera-input-sm flex-1 min-w-[10rem] font-mono"
+          />
+          <%!-- Typed text stays in the browser until Add: the server never
+               renders it back, so a patch must not blank it. A new id after
+               a pair is added gives an empty field. --%>
+          <div
+            id={@prefix <> "client-secret-field-#{@state.user.id}-#{@state.client_secret_round}"}
+            phx-update="ignore"
+            class="flex-1 min-w-[10rem]"
+          >
+            <input
+              type="password"
+              id={@prefix <> "client-secret-secret-#{@state.user.id}-#{@state.client_secret_round}"}
+              name="client_secret[secret]"
+              required
+              minlength={ClientApiKey.min_secret_length()}
+              maxlength="500"
+              autocomplete="new-password"
+              placeholder="Client secret"
+              aria-label="Client secret"
+              class="alternera-input-sm w-full font-mono"
+            />
+          </div>
+          <input
+            type="date"
+            id={@prefix <> "client-secret-expires"}
+            name="client_secret[expires_on]"
+            value={@state.client_secret_form["expires_on"]}
+            aria-label="Expires at the end of (UTC), optional"
+            title="Expires at the end of this day (UTC). Empty: never."
+            class="alternera-input-sm"
+          />
+          <button
+            type="submit"
+            id={@prefix <> "add-client-secret-button"}
+            class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+          >
+            Add
+          </button>
+        </div>
+        <p class="text-xs text-gray-500 dark:text-gray-300">
+          For sites that accept Existing client ID and secret. Only a hash is stored, and the secret can't be shown again.
+        </p>
+        <p
+          :if={@state.client_secret_error}
+          id={@prefix <> "client-secret-error"}
+          class="text-xs text-red-700 dark:text-red-300"
+        >
+          {@state.client_secret_error}
+        </p>
+      </form>
       <div :if={@state.key_log != []} id={@prefix <> "key-log"} class="space-y-1 pt-1">
         <h4 class="text-xs font-medium text-gray-700 dark:text-gray-300">
           What happened with the keys

@@ -48,6 +48,7 @@ defmodule Alternera.Proxy.ReverseSite do
   alias Alternera.Proxy.ReverseSite.Validations.{
     AnonymousUsagePlan,
     ClientCertificateSettings,
+    ClientSecretHeaders,
     HostnameCount,
     HostnameSyntax,
     UpstreamAllOrNone,
@@ -175,6 +176,9 @@ defmodule Alternera.Proxy.ReverseSite do
         :sign_in,
         :sign_in_methods,
         :api_key_header,
+        :client_id_header,
+        :client_secret_header,
+        :upstream_checks_client_secret,
         :trusted_issuer_ids,
         :pass_token_upstream,
         :default_usage_plan_id,
@@ -196,6 +200,7 @@ defmodule Alternera.Proxy.ReverseSite do
       validate {UpstreamAllOrNone, []}
       validate {UpstreamHostAllowed, []}
       validate {ClientCertificateSettings, []}
+      validate {ClientSecretHeaders, []}
       validate {AnonymousUsagePlan, []}
 
       validate {UsagePlanInTenant, attributes: [:default_usage_plan_id, :anonymous_usage_plan_id]}
@@ -237,6 +242,9 @@ defmodule Alternera.Proxy.ReverseSite do
         :sign_in,
         :sign_in_methods,
         :api_key_header,
+        :client_id_header,
+        :client_secret_header,
+        :upstream_checks_client_secret,
         :trusted_issuer_ids,
         :pass_token_upstream,
         :default_usage_plan_id,
@@ -256,6 +264,7 @@ defmodule Alternera.Proxy.ReverseSite do
       validate {UpstreamAllOrNone, []}
       validate {UpstreamHostAllowed, []}
       validate {ClientCertificateSettings, []}
+      validate {ClientSecretHeaders, []}
       validate {AnonymousUsagePlan, []}
 
       validate {UsagePlanInTenant, attributes: [:default_usage_plan_id, :anonymous_usage_plan_id]}
@@ -494,10 +503,17 @@ defmodule Alternera.Proxy.ReverseSite do
 
       constraints min_length: 1,
                   items: [
-                    one_of: [:api_key, :jwt, :tenant_token, :client_certificate, :client_address]
+                    one_of: [
+                      :api_key,
+                      :client_secret,
+                      :jwt,
+                      :tenant_token,
+                      :client_certificate,
+                      :client_address
+                    ]
                   ]
 
-      description "How clients sign in when sign_in is optional or required: api_key (a client's API key), jwt (a token from one of trusted_issuer_ids), tenant_token (an access token from the tenant's own token endpoint, minted for this site), client_certificate (a client's registered certificate, asked for in the TLS handshake) and client_address (an IP address reserved to a client that signs in by address; only when the request presents no other credential, and only the connection's own address: behind a load balancer it is the balancer's). A credential of a method not listed is not looked at."
+      description "How clients sign in when sign_in is optional or required: api_key (a client's API key), client_secret (a client ID and secret the client has from another platform, in client_id_header and client_secret_header), jwt (a token from one of trusted_issuer_ids), tenant_token (an access token from the tenant's own token endpoint, minted for this site), client_certificate (a client's registered certificate, asked for in the TLS handshake) and client_address (an IP address reserved to a client that signs in by address; only when the request presents no other credential, and only the connection's own address: behind a load balancer it is the balancer's). A credential of a method not listed is not looked at."
     end
 
     attribute :trusted_issuer_ids, {:array, :uuid} do
@@ -539,6 +555,32 @@ defmodule Alternera.Proxy.ReverseSite do
       constraints max_length: 100, match: ~r/^[a-z0-9!#$%&'*+.^_`|~-]+$/
 
       description "The request header the API key is read from, lower case; empty means Authorization, as Bearer <key>."
+    end
+
+    attribute :client_id_header, :string do
+      allow_nil? false
+      default "client-id"
+      public? true
+      constraints max_length: 100, match: ~r/^[a-z0-9!#$%&'*+.^_`|~-]+$/
+
+      description "The request header the client ID is read from, lower case, for the client_secret method."
+    end
+
+    attribute :client_secret_header, :string do
+      allow_nil? false
+      default "client-secret"
+      public? true
+      constraints max_length: 100, match: ~r/^[a-z0-9!#$%&'*+.^_`|~-]+$/
+
+      description "The request header the client secret is read from, lower case, for the client_secret method."
+    end
+
+    attribute :upstream_checks_client_secret, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description "Whether the upstream still checks the client ID and secret itself (the client_secret method), as while an API moves here: both headers go on to it unchanged, and a pair no client has here goes on as if none was sent instead of being answered 401. Off: a pair that signs in is removed before the request goes on, and an unknown one is refused."
     end
 
     attribute :max_concurrent_connections, :integer do

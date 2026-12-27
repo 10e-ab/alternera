@@ -226,6 +226,7 @@ defmodule Alternera.ExportImport.TenantResources do
                   max_concurrent_connections upstream_pool_size upstream_http2_connections
                   client_certificate client_ca_pem key_exchange_client
                   key_exchange_client_report_only sign_in sign_in_methods api_key_header
+                  client_id_header client_secret_header upstream_checks_client_secret
                   pass_token_upstream rate_limit_fields)a
 
   @site_atoms ~w(upstream_scheme host_header_policy client_certificate key_exchange_client
