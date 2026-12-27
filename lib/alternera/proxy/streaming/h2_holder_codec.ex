@@ -58,6 +58,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   alias Alternera.Proxy.BridgePolicy
   alias Alternera.Proxy.CertificateErrorRecorder
   alias Alternera.Proxy.ClientLimits
+  alias Alternera.Proxy.ClientGroups
   alias Alternera.Proxy.ConnectionRecorder
   alias Alternera.Proxy.ConnectionTracker
   alias Alternera.Proxy.CorrelationHeader
@@ -1723,7 +1724,8 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     door = %{
       tenant_id: state.tenant_id,
       client_ip: sign_in_address(state),
-      accepted?: DraftCall.accepted_at?(state.reverse)
+      accepted?: DraftCall.accepted_at?(state.reverse),
+      signed_in?: ClientGroups.signed_in?(auth_info)
     }
 
     case DraftCall.check(presented, door) do

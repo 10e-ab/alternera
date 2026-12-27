@@ -14,12 +14,15 @@ defmodule Alternera.Proxy.DraftCall do
     * no header: `:none`, and nothing else is done;
     * a good token: `{:ok, draft}`, put on the request's `auth_info`
       (`put/2`);
+    * a good token of a client that did not sign in: a refusal too. A token
+      works only together with a client's own sign-in, by any method the door
+      takes, an address reserved to the client included, never alone;
     * anything else: a refusal. The header is never ignored, because the
       call would then run Live while its sender believes it runs a draft.
 
   Every refusal for what the token is (empty, malformed, sent twice,
   unknown, another tenant's, expired, ended, a request that holds no draft any
-  more, a site that does not take the header) is the same 403 with the same
+  more, a site that does not take the header, a client that did not sign in) is the same 403 with the same
   text, so the answer says nothing about the token; the reason goes to the
   monitor. An address that sends too
   many bad tokens gets 429 from a bucket of its own
@@ -84,7 +87,8 @@ defmodule Alternera.Proxy.DraftCall do
   @type door :: %{
           tenant_id: String.t() | nil,
           client_ip: tuple() | binary() | nil,
-          accepted?: boolean()
+          accepted?: boolean(),
+          signed_in?: boolean()
         }
 
   @type refusal :: %{
@@ -199,6 +203,14 @@ defmodule Alternera.Proxy.DraftCall do
 
   def check(_presented, %{tenant_id: nil}),
     do: refuse("the call has no tenant to run a draft of")
+
+  # Before the token is read, so that the call learns nothing about it.
+  def check(_presented, %{signed_in?: false}) do
+    refuse(
+      "the client did not sign in: a draft token works only together with a client's own " <>
+        "sign-in. A site that takes draft calls needs its Sign-in set to Optional or Required"
+    )
+  end
 
   def check(:malformed, door), do: failed("the token is malformed or was sent twice", door)
 

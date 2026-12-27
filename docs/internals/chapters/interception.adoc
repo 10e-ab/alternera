@@ -574,7 +574,8 @@ status 500), and the compiled version stays on the request. The runner
 marks the process when a step runs (`Runner.step_ran?/0`, cleared by the
 evaluator before the module runs).
 `for_request/1` reads `module.match_definitions/0` for a compiled set:
-the `id`, `priority`, `host_pattern`, `conditions` and `private` of
+the `id`, `priority`, `host_pattern`, `conditions`, `private` and access
+block (<<draft-access>>) of
 each enabled pipeline the module was compiled from, in priority order,
 the keys the interpreted cache's entries carry, and `continue?`, which the compiler
 fills with `continue?/1` from the Implementation the cache's entries
@@ -585,8 +586,8 @@ the list is empty. Both go through `candidates/2`, so the engines agree
 by construction. A module compiled before `match_definitions/0` existed
 carries semantics version 2; version 3 makes the evaluator run such a
 tenant interpreted until it recompiles (<<compiling-pipelines-and-tests>>),
-and versions 11 and 14 do the same for a module whose definitions have
-no `continue?` or no `private`.
+and versions 11, 14 and 17 do the same for a module whose definitions have
+no `continue?`, no `private` or no access block.
 
 Nothing computes the list on a request no step asks about it on.
 `resolve_variables/2` scans only a value containing `${allowed_methods}`,
@@ -11437,11 +11438,60 @@ Pipelines feature is off (`apply_off/3`). A decision that raises, after which
 an ordinary request goes on with no pipeline applied, fails a draft call
 closed (`ProxyHook.decision_errored/1`), so that it never reaches the upstream
 with nothing of the draft run. The host check that skips a host no
-live pipeline names is not made. `OutboundCall` puts the draft on the calls
+live pipeline names is not made. Before any of this the call passes the access
+of what its environment serves (<<draft-access>>). `OutboundCall` puts the draft on the calls
 the steps make through `DraftCall.carry/2`, which marks it `carried?`: those
 calls run the drafts, and their answers, which the steps read, get neither the
 marker nor the caching rule. The execution's summary holds `draft_save`, the
 draft's `save_number`, beside `draft_run`.
+
+[[draft-access]]
+*Access of a draft called from outside.* A token names a draft and gives no
+access: `Engine.live_gate/4` asks first whether the same call without the token
+would be let in, on the request as it arrived and before any step of the draft
+runs. It reads what the call's environment serves
+(`EnvironmentReleases.served/1`), and refuses with Live's own answer:
+
+. the API access table of that set (<<api-access>>): 401 with its challenge, or
+  403;
+. the access blocks of the pipelines the request would enter there
+  (`Access.live_refusal/2`), in the cascade's order: the first matching
+  pipeline that does not let the client in gives 403. While the body is not
+  read yet (`body_match: :assumed`) a body condition holds, and the pipelines
+  after its pipeline are asked too, as are those after a Continue. When Live
+  runs a compiled module, the set in its `match_definitions/0` is asked as
+  well, since it is the one before the last release until the next compile is
+  done; a module that raises is logged and left out, as Live then runs the
+  list.
+
+A set that cannot be read is 503. Then the draft's own side is asked, from the
+start: the API access as saved, and the block of each pipeline entered. An
+API's grant on one side does not make the block on the other step aside.
+
+A step of the draft may send the request elsewhere. What Live lets in
+(`pipeline_state.live_access`) therefore goes with the cascade, and
+`Runner.cascade_step/2` asks it again for the request each Continue hands on,
+also when no pipeline of the draft's set is left to match it, and for one
+that goes upstream to another method, host, port or path than it arrived with
+(`Access.sent_elsewhere_refusal/3`), unless Live runs the same revision of the
+pipeline that sends it. An API's grant
+is for the method, host, port and path the call arrived with; a request a step
+has pointed elsewhere meets the blocks. Each pipeline of the draft's set also
+carries its Live block (`:live_block`), which `Access.allows?/2` holds the
+client to besides the draft's, for a pipeline whose conditions the draft
+widened. `Engine` drops `live_access` when the cascade is done.
+
+So the draft can be stricter than Live and never looser, and it can be stricter
+than both: a guarded pipeline whose body condition would not have matched
+refuses the call while the body is not read. What a Live pipeline's steps before
+a Continue would have changed is not known here, and the API access is asked
+for the call as it arrived only, as for Live. A pipeline run by a Call or Async step
+is not checked, as for Live, and the checks that are steps of a flow (Rate
+limit, Throttle, a signature checked in a script, a Respond with 401) are the
+draft's own: Live's are not run. The calls the steps make carry the token's id
+and pass the gate as the client they are made as. A send in the app
+(`Proxy.ForwardCall`), and a replay of a token call there, have no token id and
+do not pass it.
 
 In `:direct` mode a `:reverse` exchange goes to the origin of its site:
 `site_origin/3` looks the URL's host up in `SiteCache.match/1`, and a site of

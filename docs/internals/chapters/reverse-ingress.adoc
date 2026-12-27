@@ -1745,7 +1745,9 @@ passes the header on unseen.
 
 *Checked.* After loop protection, sign-in, allowed networks and the usage
 plan, `DraftCall.check/2` judges the token, in this order: whether the door
-takes it (the forward door always, a site with `accept_draft_calls`), its
+takes it (the forward door always, a site with `accept_draft_calls`), whether
+the client signed in (`ClientGroups.signed_in?/1`: by any method, an address
+reserved to the client included, or a JWT whose subject maps to no client), its
 shape, then the row, one statement on the index of `token_hash`, with no
 cache. The token must be the caller's tenant's, not ended, not expired, owned
 by an enabled admin or developer, and of a request that is open and holds a
@@ -1772,6 +1774,15 @@ left they run over what is saved, the pipeline just saved with them.
 | 503
 | The token, or the draft, could not be read.
 |===
+
+A token never works alone: a site with sign-in open refuses every draft call,
+and one with optional sign-in takes them from signed-in clients. The client's
+sign-in is asked before the token is read and is not counted as a bad token.
+Both site forms say so under a switch that is on while sign-in is open
+(`ReverseSiteForm.draft_calls_need_sign_in/1`).
+
+An accepted token is still held to the access that is live
+(<<draft-access>>).
 
 No upstream is dialled for any of them, and the call never runs Live instead.
 

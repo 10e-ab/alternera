@@ -920,6 +920,10 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
         form={@state.form}
         help={ReverseSiteForm.draft_calls_help()}
       />
+      <ReverseSiteForm.draft_calls_need_sign_in
+        id={@prefix <> "draft-calls-need-sign-in"}
+        form={@state.form}
+      />
     </.section>
     """
   end

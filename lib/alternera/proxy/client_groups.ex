@@ -34,6 +34,15 @@ defmodule Alternera.Proxy.ClientGroups do
   def init_cache, do: TtlCache.init(@table)
 
   @doc """
+  Whether `auth_info` is of a client that signed in, by any method: it names
+  a client, or a JWT whose subject maps to none.
+  """
+  @spec signed_in?(map() | nil) :: boolean()
+  def signed_in?(%{client_id: id}) when is_binary(id), do: true
+  def signed_in?(%{method: :jwt, subject: subject}) when is_binary(subject), do: true
+  def signed_in?(_auth_info), do: false
+
+  @doc """
   `request` with `auth_info.groups` set: the groups of its client, `[]`
   when it authenticated as none. A request whose
   `auth_info` already carries `:groups` is returned as it is.

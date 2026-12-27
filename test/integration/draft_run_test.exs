@@ -52,8 +52,9 @@ defmodule Alternera.Integration.DraftRunTest do
 
     site =
       create_reverse_site!(tenant, hostname: host, upstream_port: upstream.port)
-      |> update_reverse_site!(%{accept_draft_calls: true})
+      |> update_reverse_site!(%{accept_draft_calls: true, sign_in: :optional})
 
+    {client, key} = client_with_key!(tenant, site)
     pipeline = pipeline!(tenant, host, [respond("live")])
     request = request!(tenant, admin, [pipeline])
     draft = draft!(request, admin, pipeline, %{implementation: [respond("draft")]})
@@ -62,6 +63,8 @@ defmodule Alternera.Integration.DraftRunTest do
     %{
       tenant: tenant,
       admin: admin,
+      client: client,
+      key: "Authorization: Bearer #{key}",
       host: host,
       site: site,
       upstream: upstream,
@@ -105,7 +108,7 @@ defmodule Alternera.Integration.DraftRunTest do
   defp live(ctx, path), do: raw_h1_request(ctx.http_port, head(ctx, path, nil))
 
   defp head(ctx, path, token) do
-    line = if token, do: "Alternera-Draft: #{token}\r\n", else: ""
+    line = if token, do: "#{ctx.key}\r\nAlternera-Draft: #{token}\r\n", else: ""
     "GET #{path} HTTP/1.1\r\nHost: #{ctx.host}\r\n#{line}\r\n"
   end
 
@@ -121,7 +124,7 @@ defmodule Alternera.Integration.DraftRunTest do
 
   defp h2(ctx, port \\ nil) do
     H2TestClient.connect(ctx.tenant.id,
-      auth_info: %{},
+      auth_info: %{client_id: ctx.client.id},
       reverse: %{
         site_id: ctx.site.id,
         fixed_upstream: %{scheme: :http, host: "127.0.0.1", port: port || ctx.upstream.port},
@@ -329,6 +332,80 @@ defmodule Alternera.Integration.DraftRunTest do
     end
   end
 
+  # The draft empties the block: without the token the call is refused.
+  describe "a pipeline whose access block the draft drops" do
+    setup ctx do
+      staff = create_client(ctx.tenant, %{pipelines_may_act_as: true})
+
+      guarded =
+        ctx.pipeline
+        |> Ash.Changeset.for_update(:update, %{access_clients: [staff.id]}, authorize?: false)
+        |> Ash.update!(tenant: ctx.tenant.id)
+
+      save_draft!(ctx.draft, ctx.admin, guarded, %{
+        access_clients: [],
+        implementation: [respond("draft")]
+      })
+
+      Engine.clear_cache(ctx.tenant.id)
+      %{staff: staff}
+    end
+
+    test "is refused as without the token, over HTTP/1.1, HTTP/2 and as a WebSocket", ctx do
+      assert {:ok, %{status: 403, body: refusal}} = live(ctx, "/live")
+      assert {:ok, %{status: 403, body: body}} = get(ctx, "/draft")
+      assert without_id(body) == without_id(refusal)
+
+      conn = h2(ctx)
+      assert {conn, "403", _, _} = h2_get(conn, 1, ctx, "/live-h2", [])
+      assert {_conn, "403", _, _} = h2_get(conn, 3, ctx, "/draft-h2", draft_header(ctx))
+
+      upgrade =
+        "GET /ws HTTP/1.1\r\nHost: #{ctx.host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" <>
+          "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n" <>
+          "#{ctx.key}\r\nAlternera-Draft: #{ctx.token}\r\n\r\n"
+
+      assert {:ok, %{status: 403}} = raw_h1_request(ctx.http_port, upgrade)
+      assert upstream_request_count(ctx.upstream) == 0
+    end
+
+    test "is refused to a call a step of the draft makes, unless Live lets its client in", ctx do
+      other = create_client(ctx.tenant, %{pipelines_may_act_as: true})
+      host = "open-#{System.unique_integer([:positive])}.test"
+
+      call = fn client ->
+        %{
+          "id" => "call",
+          "plugin" => "request",
+          "settings" => %{
+            "url" => "http://#{ctx.host}/inner",
+            "method" => "GET",
+            "as_client_id" => client.id,
+            "targets" => [%{"output" => "body", "to" => %{"in" => "response_body"}}]
+          }
+        }
+      end
+
+      open = pipeline!(ctx.tenant, host, [respond("open")])
+      {:ok, _link} = Submissions.link(ctx.request, ctx.admin, :pipeline, open.id)
+      {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, ctx.request.id)
+      draft = draft!(request, ctx.admin, open, %{implementation: [call.(other)]})
+      site = create_reverse_site!(ctx.tenant, hostname: host, upstream_port: ctx.upstream.port)
+      update_reverse_site!(site, %{accept_draft_calls: true, sign_in: :optional})
+      {_client, key} = client_with_key!(ctx.tenant, site)
+      Engine.clear_cache(ctx.tenant.id)
+
+      ctx = %{ctx | host: host, key: "Authorization: Bearer #{key}"}
+      assert {:ok, %{body: body}} = get(ctx, "/as-other")
+      refute body == "draft"
+
+      save_draft!(draft, ctx.admin, open, %{implementation: [call.(ctx.staff)]})
+      assert {:ok, %{body: "draft"}} = get(ctx, "/as-staff")
+    end
+  end
+
+  defp without_id(body), do: String.replace(body, ~r/"request_id":"[^"]+"/, "")
+
   describe "the decision" do
     test "is not made in the connection's own process: the draft's steps may wait", ctx do
       draft = %{kind: :request, request_id: ctx.request.id, reference: "x", token_id: "t"}
@@ -423,7 +500,7 @@ defmodule Alternera.Integration.DraftRunTest do
     test "from HTTP/2 to an HTTP/2 upstream", ctx do
       # At the forward door: the authority names the upstream.
       ctx = %{ctx | host: "127.0.0.1:#{prefer_h2!(ctx)}"}
-      conn = H2TestClient.connect(ctx.tenant.id, auth_info: %{})
+      conn = H2TestClient.connect(ctx.tenant.id, auth_info: %{client_id: ctx.client.id})
       {conn, "200", "h2-ok", headers} = h2_get(conn, 1, ctx, "/public", draft_header(ctx))
       assert_marked(headers, ctx.ran)
       {_conn, "200", "h2-ok", headers} = h2_get(conn, 3, ctx, "/public", [])
@@ -445,7 +522,7 @@ defmodule Alternera.Integration.DraftRunTest do
       raw =
         "GET /ws HTTP/1.1\r\nHost: #{ctx.host}\r\nUpgrade: websocket\r\n" <>
           "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" <>
-          "Sec-WebSocket-Version: 13\r\nAlternera-Draft: #{ctx.token}\r\n\r\n"
+          "Sec-WebSocket-Version: 13\r\n#{ctx.key}\r\nAlternera-Draft: #{ctx.token}\r\n\r\n"
 
       assert {:ok, %{status: 200, headers: headers}} = raw_h1_request(ctx.http_port, raw)
       assert_marked(headers, ctx.ran)

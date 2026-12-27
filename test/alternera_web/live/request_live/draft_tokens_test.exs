@@ -155,6 +155,19 @@ defmodule AlterneraWeb.RequestLive.DraftTokensTest do
       %{view: view}
     end
 
+    test "says that sign-in is needed while the switch is on without it", ctx do
+      notice = "#reverse-site-draft-calls-need-sign-in"
+      refute has_element?(ctx.view, notice)
+
+      ctx.view
+      |> form("#reverse-site-form", %{"site_form" => %{"accept_draft_calls" => "true"}})
+      |> render_change()
+
+      assert has_element?(ctx.view, notice)
+      ctx.view |> element("#reverse-site-sign-in [phx-value-mode='optional']") |> render_click()
+      refute has_element?(ctx.view, notice)
+    end
+
     test "is off by default, and named on the request's tab once it is on", ctx do
       box = "#reverse-site-form input[type='checkbox'][name='site_form[accept_draft_calls]']"
       assert has_element?(ctx.view, box)
@@ -172,6 +185,17 @@ defmodule AlterneraWeb.RequestLive.DraftTokensTest do
         }
       })
       |> render_submit()
+
+      # Every draft call is refused there until its clients sign in.
+      assert DraftTokens.accepting_sites(ctx.tenant.id, ctx.admin) == []
+
+      require Ash.Query
+
+      Alternera.Proxy.ReverseSite
+      |> Ash.Query.filter(name == "Shop front")
+      |> Ash.read_one!(tenant: ctx.tenant.id, authorize?: false)
+      |> Ash.Changeset.for_update(:update, %{sign_in: :optional}, authorize?: false)
+      |> Ash.update!(tenant: ctx.tenant.id)
 
       assert DraftTokens.accepting_sites(ctx.tenant.id, ctx.admin) == ["Shop front"]
       assert has_element?(open(ctx, ctx.admin), "#request-draft-tokens-where", "Shop front")

@@ -126,7 +126,8 @@ defmodule AlterneraWeb.RequestLive.DraftTokens do
       </h2>
       <p class="alternera-page-note mb-3">
         Run this request's drafts from your own API client: send its calls with a token in the
-        Alternera-Draft header. Calls without it run what is live.
+        Alternera-Draft header, beside the client's own key or other sign-in. A token does not work
+        alone. Calls without it run what is live.
       </p>
 
       <div class="alternera-card px-5 py-4 space-y-4">

@@ -51,7 +51,12 @@ defmodule Alternera.Pipelines.DraftTokenTest do
   defp seen_by(ctx, actor), do: Ash.read(DraftToken, actor: actor, tenant: ctx.tenant.id)
 
   defp check(ctx, token, door \\ %{}) do
-    door = Map.merge(%{tenant_id: ctx.tenant.id, client_ip: ctx.ip, accepted?: true}, door)
+    door =
+      Map.merge(
+        %{tenant_id: ctx.tenant.id, client_ip: ctx.ip, accepted?: true, signed_in?: true},
+        door
+      )
+
     [token] |> DraftCall.presented() |> DraftCall.check(door)
   end
 
@@ -256,12 +261,14 @@ defmodule Alternera.Pipelines.DraftTokenTest do
         check(ctx, ended),
         check(ctx, expired),
         check(ctx, good, %{accepted?: false}),
+        check(ctx, good, %{signed_in?: false}),
         check(ctx, good, %{tenant_id: nil}),
         check(ctx, good, %{tenant_id: other.id}),
         DraftCall.check(DraftCall.presented([good, good]), %{
           tenant_id: ctx.tenant.id,
           client_ip: ctx.ip,
-          accepted?: true
+          accepted?: true,
+          signed_in?: true
         })
       ]
 

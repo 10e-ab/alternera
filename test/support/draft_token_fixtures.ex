@@ -5,6 +5,7 @@ defmodule Alternera.DraftTokenFixtures do
 
   import Alternera.PipelineFactory, only: [insert_pipeline: 1]
 
+  alias Alternera.Accounts.ClientApiKey
   alias Alternera.Accounts.Tenant
   alias Alternera.Editing.Document
   alias Alternera.Editing.Kinds.RequestDraft
@@ -13,6 +14,7 @@ defmodule Alternera.DraftTokenFixtures do
   alias Alternera.Intakes.Types
   alias Alternera.Pipelines.DraftToken
   alias Alternera.SettingsCache
+  alias Alternera.TestHelpers
 
   @doc "An open request of `tenant`, linked to `pipelines`."
   def request!(tenant, admin, pipelines \\ []) do
@@ -90,6 +92,26 @@ defmodule Alternera.DraftTokenFixtures do
   def token!(tenant, actor, request, attrs \\ %{}) do
     {:ok, token, _record} = make(tenant, actor, Map.put(attrs, :intake_id, request.id))
     token
+  end
+
+  @doc "A client of `tenant` that may sign in at `site`, and an API key of its own."
+  def client_with_key!(tenant, site) do
+    client =
+      TestHelpers.create_client(tenant, %{
+        auth_methods: [:password, :api_key],
+        reverse_site_ids: [site.id]
+      })
+
+    key =
+      ClientApiKey
+      |> Ash.Changeset.for_create(:create, %{
+        client_id: client.id,
+        tenant_id: tenant.id,
+        name: "Draft calls"
+      })
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+    {client, key.__metadata__.plaintext_key}
   end
 
   @doc "The row of `record` as stored now."

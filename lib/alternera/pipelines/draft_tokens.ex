@@ -115,11 +115,14 @@ defmodule Alternera.Pipelines.DraftTokens do
     end
   end
 
-  @doc "The names of the enabled reverse sites that take the header, as `user` may read them."
+  @doc """
+  The names of the enabled reverse sites that take the header, as `user` may
+  read them. One with sign-in open refuses every draft call and is left out.
+  """
   @spec accepting_sites(String.t(), map()) :: [String.t()]
   def accepting_sites(tenant_id, user) do
     ReverseSite
-    |> Ash.Query.filter(enabled == true and accept_draft_calls == true)
+    |> Ash.Query.filter(enabled == true and accept_draft_calls == true and sign_in != :open)
     |> Ash.Query.sort(:name)
     |> Ash.read(tenant: tenant_id, actor: user)
     |> case do

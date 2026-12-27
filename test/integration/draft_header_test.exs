@@ -54,6 +54,7 @@ defmodule Alternera.Integration.DraftHeaderTest do
     upstream = start_upstream!(keep_alive: true)
     host = unique_hostname("draft")
     site = create_reverse_site!(tenant, hostname: host, upstream_port: upstream.port)
+    {_caller, key} = client_with_key!(tenant, site)
     client = TestHelpers.create_client(tenant, %{auth_methods: [:password], auth_match: :any})
 
     %{
@@ -63,6 +64,8 @@ defmodule Alternera.Integration.DraftHeaderTest do
       upstream: upstream,
       host: host,
       site: site,
+      client: client,
+      key: "Authorization: Bearer #{key}",
       http_port: listeners.http_port,
       forward_port: forward_port,
       auth: Forward.basic_auth_header(client.username, client.__metadata__[:plaintext_password])
@@ -87,10 +90,17 @@ defmodule Alternera.Integration.DraftHeaderTest do
   end
 
   defp accept_draft_calls!(ctx, attrs \\ %{}),
-    do: update_reverse_site!(ctx.site, Map.merge(%{accept_draft_calls: true}, attrs))
+    do:
+      update_reverse_site!(
+        ctx.site,
+        Map.merge(%{accept_draft_calls: true, sign_in: :optional}, attrs)
+      )
 
   defp h2(ctx, opts \\ []) do
-    H2TestClient.connect(ctx.tenant.id, Keyword.merge([auth_info: %{}], opts))
+    H2TestClient.connect(
+      ctx.tenant.id,
+      Keyword.merge([auth_info: %{client_id: ctx.client.id}], opts)
+    )
   end
 
   defp h2_get(conn, sid, authority, path, extra) do
@@ -217,12 +227,30 @@ defmodule Alternera.Integration.DraftHeaderTest do
       accept_draft_calls!(ctx)
 
       assert {:ok, %{status: 200}} =
-               reverse(ctx, "/site-good", ["Alternera-Draft: #{ctx.token}", "X-Other: Kept"])
+               reverse(ctx, "/site-good", [
+                 ctx.key,
+                 "Alternera-Draft: #{ctx.token}",
+                 "X-Other: Kept"
+               ])
 
       assert [raw] = upstream_requests(ctx.upstream)
       refute_leaked(raw, ctx.token)
       assert raw =~ "X-Other: Kept"
       refute_leaked(row(ctx, "/site-good"), ctx.token)
+    end
+
+    test "at the forward door opens no pipeline that refuses the client without it", ctx do
+      admin = member(ctx.tenant, "tenant_admin")
+      guarded = pipeline!(ctx.tenant, "127.0.0.1", [respond("live")], %{access_groups: ["staff"]})
+      request = request!(ctx.tenant, admin, [guarded])
+
+      draft!(request, admin, guarded, %{access_groups: [], implementation: [respond("draft")]})
+      Engine.clear_cache(ctx.tenant.id)
+      header = "Alternera-Draft: #{token!(ctx.tenant, admin, request)}"
+
+      assert {:ok, %{status: 403}} = forward(ctx, "/guarded", [])
+      assert {:ok, %{status: 403}} = forward(ctx, "/guarded", [header])
+      assert upstream_request_count(ctx.upstream) == 0
     end
 
     test "through the bridge to an HTTP/2 upstream", ctx do
@@ -276,12 +304,14 @@ defmodule Alternera.Integration.DraftHeaderTest do
       ]
 
       # The upstream answers 200, which is relayed as it is.
-      _answer = reverse(ctx, "/ws", upgrade ++ ["Alternera-Draft: #{ctx.token}"])
+      _answer = reverse(ctx, "/ws", upgrade ++ [ctx.key, "Alternera-Draft: #{ctx.token}"])
       assert [raw] = upstream_requests(ctx.upstream)
       assert String.downcase(raw) =~ "upgrade: websocket"
       refute_leaked(raw, ctx.token)
 
-      assert {:ok, response} = reverse(ctx, "/ws-bad", upgrade ++ ["Alternera-Draft: no"])
+      assert {:ok, response} =
+               reverse(ctx, "/ws-bad", upgrade ++ [ctx.key, "Alternera-Draft: no"])
+
       assert_refused(response)
       assert upstream_request_count(ctx.upstream) == 1
     end
@@ -381,6 +411,28 @@ defmodule Alternera.Integration.DraftHeaderTest do
       assert upstream_connection_count(ctx.upstream) == 0
     end
 
+    test "a good one of a client that did not sign in is refused, and says why in the monitor",
+         ctx do
+      key = AuthRateLimiter.draft_key({127, 0, 0, 1})
+
+      for {sign_in, n} <- Enum.with_index([:open, :optional]) do
+        accept_draft_calls!(ctx, %{sign_in: sign_in})
+        assert {:ok, response} = reverse(ctx, "/alone-#{n}", ["Alternera-Draft: #{ctx.token}"])
+        assert_refused(response)
+        row = assert_refused_row(ctx, "/alone-#{n}", ctx.token)
+        assert inspect(row["metadata"]) =~ "the client did not sign in"
+      end
+
+      opts = [auth_info: %{}, reverse: reverse_opts(ctx, true)]
+
+      assert {_conn, "403", @refused, _} =
+               h2_get(h2(ctx, opts), 1, ctx.host, "/alone-h2", [{"alternera-draft", ctx.token}])
+
+      assert AuthRateLimiter.get_failure_count(key) == 0
+      assert upstream_connection_count(ctx.upstream) == 0
+      assert {:ok, %{status: 200}} = reverse(ctx, "/no-token", [])
+    end
+
     test "too many bad ones get 429, and other calls from the address go on", ctx do
       statuses =
         for n <- 1..15 do
@@ -411,8 +463,8 @@ defmodule Alternera.Integration.DraftHeaderTest do
         response
       end
 
-      assert %{status: 200} = send_get.("/one", "Alternera-Draft: #{ctx.token}\r\n")
-      assert_refused(send_get.("/two", "Alternera-Draft: bad\r\n"))
+      assert %{status: 200} = send_get.("/one", "#{ctx.key}\r\nAlternera-Draft: #{ctx.token}\r\n")
+      assert_refused(send_get.("/two", "#{ctx.key}\r\nAlternera-Draft: bad\r\n"))
       assert %{status: 200} = send_get.("/three", "")
       close_client(sock)
     end

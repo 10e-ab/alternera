@@ -11,6 +11,10 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
   site list again.
   """
 
+  use Phoenix.Component
+
+  import AlterneraWeb.Components.Callout, only: [callout: 1]
+
   require Logger
   require Ash.Query
 
@@ -466,7 +470,26 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
   def draft_calls_help do
     "A call may name a request's draft with the Alternera-Draft header and a token from the " <>
       "request's Pipeline drafts tab. It then runs that draft instead of what is live, and its " <>
-      "steps call the real systems. The site's sign-in still applies. Off, a call with the " <>
-      "header is refused."
+      "steps call the real systems. A token works only for a client that signs in: with " <>
+      "Sign-in Open, every draft call is refused. Off, a call with the header is refused."
+  end
+
+  attr :id, :string, required: true
+  attr :form, :map, required: true
+
+  @doc "Says, under a switch that is on, that no draft call can sign in at the site."
+  def draft_calls_need_sign_in(assigns) do
+    ~H"""
+    <.callout
+      :if={@form["accept_draft_calls"] == "true" and @form["sign_in"] == "open"}
+      id={@id}
+      kind={:warning}
+      size={:sm}
+    >
+      <:title>Draft calls need sign-in</:title>
+      A draft token works only together with a client's own sign-in. Set Sign-in to Optional or
+      Required; until then this site refuses every draft call.
+    </.callout>
+    """
   end
 end

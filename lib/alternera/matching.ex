@@ -77,10 +77,12 @@ defmodule Alternera.Matching do
   a module built under 15 embeds each pipeline
   with its access list under `access_proxy_users`, which the access check
   reads as `access_clients` now, and its conditions and steps under the
-  old type and plugin names.
+  old type and plugin names; 17, `match_definitions/0` carries each
+  pipeline's access block, without which a call with a draft token passes one
+  that the module still enforces (`Pipelines.Access.live_refusal/2`).
   """
   @spec semantics_version() :: pos_integer()
-  def semantics_version, do: 16
+  def semantics_version, do: 17
 
   @doc """
   The facts a compiled clause head may prove for `conditions` and a

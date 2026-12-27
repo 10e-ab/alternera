@@ -1427,6 +1427,11 @@ defmodule Alternera.Pipelines.Runner do
   A caller the pipeline's access block does not allow (`Pipelines.Access`)
   runs none of its steps: the cascade ends on a `forbidden` error stop,
   marked `refused`, which `finish_cascade/2` hands to no On error.
+
+  A pipeline of a call with a draft token may have changed the request it hands
+  on, to the next pipeline or the upstream: where Live refuses the client that
+  request (`pipeline_state.live_access`, `Access.live_refusal/2` and
+  `sent_elsewhere_refusal/3`), the cascade ends the same way.
   """
   @spec cascade_step(map(), map()) :: {map(), map(), boolean()}
   def cascade_step(pipeline, request) do
@@ -1434,15 +1439,39 @@ defmodule Alternera.Pipelines.Runner do
 
     if Access.allows?(pipeline, request) do
       result = run_request(pipeline, request)
-      applied = applied(pipeline, result)
       continue? = match?(%{kind: :continue}, pivot(pipeline)) and result.status == :cont
-      {result.message, applied, continue?}
+
+      case hand_on(result, continue?, pipeline, request) do
+        %Error{} = error -> refuse_client(pipeline, result, error)
+        message -> {message, applied(pipeline, result), continue?}
+      end
     else
       error = Access.forbidden(pipeline_id(pipeline))
-      result = %Result{status: :error, message: request, error: error}
-      applied = applied(pipeline, result)
-      {request, Map.update!(applied, :result, &Map.put(&1, :refused, true)), false}
+      refuse_client(pipeline, %Result{status: :cont, message: request}, error)
     end
+  end
+
+  # The message as the pipeline leaves it, for the next one or the upstream,
+  # or the refusal Live gives the client it (a call with a draft token). The
+  # runner's state is made anew by `run_request/2`, so what Live lets in is put
+  # on it again for the next pipeline.
+  defp hand_on(%{message: message, status: :cont}, continue?, pipeline, %{
+         pipeline_state: %{live_access: live}
+       }) do
+    refusal =
+      if continue?,
+        do: Access.live_refusal(live, message),
+        else: Access.sent_elsewhere_refusal(live, pipeline, message)
+
+    refusal ||
+      Map.update(message, :pipeline_state, %{live_access: live}, &Map.put(&1, :live_access, live))
+  end
+
+  defp hand_on(result, _continue?, _pipeline, _request), do: result.message
+
+  defp refuse_client(pipeline, result, error) do
+    applied = applied(pipeline, %{result | status: :error, error: error})
+    {result.message, Map.update!(applied, :result, &Map.put(&1, :refused, true)), false}
   end
 
   # The matched pipelines in the order they were entered, for context's

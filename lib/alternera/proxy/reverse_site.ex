@@ -526,7 +526,7 @@ defmodule Alternera.Proxy.ReverseSite do
       default false
       public? true
 
-      description "Whether a call at this site may name a draft with the Alternera-Draft header, to run a request's drafts or what is saved instead of Live. It adds to the site's sign-in. Off, a call with the header is refused. Only a signed-in person can turn it on; an API key can turn it off."
+      description "Whether a call at this site may name a draft with the Alternera-Draft header, to run a request's drafts or what is saved instead of Live. Only a client that signed in may: with sign_in open every such call is refused. Off, a call with the header is refused. Only a signed-in person can turn it on; an API key can turn it off."
     end
 
     attribute :api_key_header, :string do

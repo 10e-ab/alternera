@@ -513,6 +513,10 @@
           checked={@site_form["accept_draft_calls"] == "true"}
           help={ReverseSiteForm.draft_calls_help()}
         />
+        <ReverseSiteForm.draft_calls_need_sign_in
+          id="reverse-site-draft-calls-need-sign-in"
+          form={@site_form}
+        />
 
         <div id="reverse-site-sign-in" class="space-y-3">
           <span
