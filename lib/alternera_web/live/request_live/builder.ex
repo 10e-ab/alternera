@@ -588,6 +588,9 @@ defmodule AlterneraWeb.RequestLive.Builder do
     Read the request with get_request: its scenario_changes are the scenarios, its links the pipelines built for it. \
     For each scenario below, write a pipeline test of a linked pipeline that proves it, run it, and name it on the \
     scenario with plan_request's scenarios ({id, tests}). A test that fails is a finding: say so, do not bend the test. \
+    While the pipeline is not built yet, write the test in the request's draft from what the scenario says: it is \
+    expected to fail until the pipeline does it. Do not change a test a person has agreed on (get_request's scenario_tests says who); \
+    if it seems wrong, say why and let them decide. \
     Where no test can prove a scenario, say why in its note ({id, note}) and leave it without one. \
     Do not mark the request as built. Then tell me which scenarios are proven now and which are not, and why.
 

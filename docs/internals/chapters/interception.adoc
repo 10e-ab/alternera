@@ -4917,7 +4917,8 @@ pipeline's; those rows stay the draft's.
 * A `Testing.PipelineTestResult` row per test keeps the owner's latest
   `Pipeline.Version` id at the start of the run, the outcome, the detail,
   the assertion results and what was observed, without the per-step
-  outcomes.
+  outcomes, and `fingerprint`, what the test was when it ran
+  (<<intakes-test-agreements>>).
 
 Both tables are partitioned like `test_executions`: by list on
 `tenant_id`, then by range on the UUIDv7 id. They are registered in

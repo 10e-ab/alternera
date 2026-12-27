@@ -21,6 +21,7 @@ defmodule Alternera.Intakes.DraftUpToDateTest do
   alias Alternera.Pipelines.RequestDraft
   alias Alternera.TestHelpers
   alias Alternera.Testing.PipelineTest
+  alias Alternera.Testing.PipelineTestFingerprint
   alias Alternera.Testing.PipelineTests
   alias Alternera.Testing.PipelineTestStub
 
@@ -81,6 +82,15 @@ defmodule Alternera.Intakes.DraftUpToDateTest do
 
   defp stored(ctx, resource, id),
     do: Ash.get!(resource, id, authorize?: false, tenant: ctx.tenant.id)
+
+  defp asked_now(ctx) do
+    Ash.get!(PipelineTest, ctx.asked.id,
+      action: :any,
+      load: :stubs,
+      authorize?: false,
+      tenant: ctx.tenant.id
+    )
+  end
 
   defp values(steps) do
     for %{"id" => id, "settings" => %{"rewrites" => [%{"set" => set}]}} <- steps,
@@ -276,12 +286,17 @@ defmodule Alternera.Intakes.DraftUpToDateTest do
 
     test "follow a step the pipeline renamed", ctx do
       check(ctx, "one")
+      agreed = ctx |> asked_now() |> PipelineTestFingerprint.of()
       draft = write_draft(ctx, %{"after" => [tag("one", "1"), tag("two", "draft")]})
       save_pipeline(ctx, %{after: [tag("first", "1"), tag("two", "1")]})
 
       {:ok, draft} = draft |> preview!() |> Drafts.bring_up_to_date(ctx.admin)
       assert values(draft.definition["after"]) == [{"first", "1"}, {"two", "draft"}]
       assert checked(ctx) == "first"
+
+      # It is still the test a person agreed on (`Intakes.TestAgreements`).
+      refute ctx |> asked_now() |> PipelineTestFingerprint.of() == agreed
+      assert ctx |> asked_now() |> PipelineTestFingerprint.same?(agreed)
     end
 
     test "stay as they are when a left-over stub is in the way, and nothing else fails", ctx do
@@ -302,6 +317,7 @@ defmodule Alternera.Intakes.DraftUpToDateTest do
         end
 
       check(ctx, "one")
+      agreed = ctx |> asked_now() |> PipelineTestFingerprint.of()
       draft = write_draft(ctx, %{"after" => [tag("one", "1"), tag("two", "draft")]})
       save_pipeline(ctx, %{after: [tag("gone", "1"), tag("two", "1")]})
 
@@ -310,6 +326,9 @@ defmodule Alternera.Intakes.DraftUpToDateTest do
 
       assert Enum.map(stubs, &stored(ctx, PipelineTestStub, &1.id).step_id) == ["one", "gone"]
       assert checked(ctx) == "gone"
+
+      # It runs on another answer now, so it is not the test agreed on.
+      refute ctx |> asked_now() |> PipelineTestFingerprint.same?(agreed)
     end
 
     test "follow a step of the draft that made way for one of the pipeline's", ctx do

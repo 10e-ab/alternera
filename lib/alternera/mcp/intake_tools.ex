@@ -42,8 +42,10 @@ defmodule Alternera.Mcp.IntakeTools do
   alias Alternera.Intakes.IntakeLink
   alias Alternera.Intakes.Links
   alias Alternera.Intakes.Markdown
+  alias Alternera.Intakes.ScenarioChanges
   alias Alternera.Intakes.SpecChange
   alias Alternera.Intakes.Submissions
+  alias Alternera.Intakes.TestAgreements
   alias Alternera.Intakes.Types
   alias Alternera.Intakes.Versions
   alias Alternera.Landscape.Systems
@@ -431,7 +433,7 @@ defmodule Alternera.Mcp.IntakeTools do
     end
 
     action :change_request_status, :map do
-      description "Move a request along the flow, with a note."
+      description "Move a request along the flow, with a note. Built is refused until every scenario it adds or rewords is proven (get_request's scenario_tests)."
 
       argument :request, :string, allow_nil?: false, description: "Request id"
 
@@ -1019,6 +1021,7 @@ defmodule Alternera.Mcp.IntakeTools do
       systems: intake.systems,
       flows: intake.flows,
       scenario_changes: intake.scenario_changes || [],
+      scenario_tests: scenario_tests(intake),
       data_rows: intake.data_rows,
       drafted_by_assistant: intake.drafted_fields,
       answers:
@@ -1056,6 +1059,26 @@ defmodule Alternera.Mcp.IntakeTools do
           }
         end)
     }
+  end
+
+  # Where each scenario a build looks at stands by the rule on tests
+  # (`TestAgreements`), and who agreed on its tests; nil for a request the
+  # rule does not hold for.
+  defp scenario_tests(intake) do
+    with true <- TestAgreements.applies?(intake),
+         {:ok, entries, _tests} <- ScenarioChanges.judged(intake) do
+      for %{id: id, standing: standing, agreement: agreement} <- entries do
+        %{
+          id: id,
+          standing: standing,
+          agreed_by: agreement && agreement["name"],
+          agreed_at: agreement && agreement["at"]
+        }
+      end
+    else
+      # Logged by `judged/1`.
+      _none -> nil
+    end
   end
 
   defp user(nil), do: nil

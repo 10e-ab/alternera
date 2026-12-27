@@ -62,13 +62,18 @@
       id="request"
       title={@view.title}
       lede={@view.description}
-      editable={editable}
-      title_field="title"
-      lede_field="description"
-      lede_placeholder="Say in one sentence what this request is for."
     >
       <:help><.help_link topic={:request_page} /></:help>
       <:actions>
+        <button
+          :if={editable}
+          type="button"
+          id="request-edit"
+          class="alternera-btn alternera-btn-secondary"
+          phx-click="open_edit_request"
+        >
+          Edit
+        </button>
         <button
           :if={builder and @can_build and @request.status == :submitted}
           type="button"
@@ -162,6 +167,8 @@
       </:actions>
     </.page_titlebar>
 
+    <EditDialog.dialog :if={@editing} editing={@editing} request={@request} />
+
     <div class="alternera-page-meta" id="request-meta">
       <% {colour, words} = status_pill(@request.status, @request.build_number) %>
       <span class={"alternera-pill alternera-pill-#{colour}"} id="request-status">{words}</span>
@@ -202,20 +209,7 @@
         )}</span>
       </span>
       <span class="inline-flex items-center gap-1.5" id="request-builder">
-        Builder
-        <%= if @can_build do %>
-          <.inline_pick
-            id="request-assignee"
-            field="assignee"
-            event="assign"
-            value={@request.assignee_id || "none"}
-            label={person_name(@request.assignee, "Nobody yet")}
-            strong
-            options={[{"none", "Nobody yet"} | Enum.map(@members, &{&1.id, &1.name})]}
-          />
-        <% else %>
-          <strong>{person_name(@request.assignee, "Nobody yet")}</strong>
-        <% end %>
+        Builder <strong>{person_name(@request.assignee, "Nobody yet")}</strong>
       </span>
       <span :if={answer_text(@request, "desired_date")}>Wanted by
       <strong>{day(answer_text(@request, "desired_date"))}</strong></span>
@@ -489,6 +483,7 @@
               open={@open_scenarios}
               shown={@shown_features}
               tenant_query={@tenant_query}
+              word={@word}
             />
             <%!-- THE REQUEST --%>
             <section :if={@tab == "request"} id="request-prose" class="alternera-prose">
@@ -952,6 +947,8 @@
               tasks={@tasks}
               fields={all_fields}
               builder={builder}
+              told={TestWord.tells?(@request, @scenario_view)}
+              builds={@word.builds?}
             >
               <:estimate :if={estimate_asked}>
                 <EstimateCard.next
@@ -962,6 +959,19 @@
                   is_requester={requester?(@request, @current_user)}
                 />
               </:estimate>
+              <:agree :if={TestWord.tells?(@request, @scenario_view)}>
+                <% missing = Features.unproven(@scenario_view) %>
+                <TestWord.card
+                  request={@request}
+                  view={@scenario_view}
+                  word={@word}
+                  can_build={@can_build}
+                  drafts={@drafts}
+                  tenant_query={@tenant_query}
+                  ask_text={Builder.tests_prompt(@request, missing)}
+                  ask_label={Features.ask_label(missing)}
+                />
+              </:agree>
               <:confirm :if={@request.status == :built and not same_person}>
                 <% confirmed = Alternera.Intakes.Submissions.confirmed(@request) %>
                 <div class="mt-3" id="request-confirmation">
@@ -993,6 +1003,7 @@
                   view={@scenario_view}
                   spec={@spec_marks.spec}
                   can_build={@can_build}
+                  main={not @word.applies? or @word.builds?}
                 />
               </:build>
             </.next_step>

@@ -54,7 +54,8 @@ defmodule Alternera.Testing.PipelineTestResult do
         :assertion_results,
         :observed,
         :duration_us,
-        :timings
+        :timings,
+        :fingerprint
       ]
     end
   end
@@ -106,6 +107,10 @@ defmodule Alternera.Testing.PipelineTestResult do
     attribute :observed, :map, public?: true
     attribute :duration_us, :integer, public?: true
     attribute :timings, :map, public?: true
+
+    attribute :fingerprint, :string do
+      description "What the test was when it ran (`Testing.PipelineTestFingerprint`); nil on older results."
+    end
 
     create_timestamp :inserted_at, public?: true
   end

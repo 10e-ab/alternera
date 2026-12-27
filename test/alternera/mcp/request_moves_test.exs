@@ -8,6 +8,8 @@ defmodule Alternera.Mcp.RequestMovesTest do
 
   use Alternera.DataCase, async: true
 
+  import Alternera.SpecsFixtures, only: [proven!: 2]
+
   alias Alternera.Conversations.Threads
   alias Alternera.Intakes.Submissions
   alias Alternera.Landscape.People
@@ -121,6 +123,39 @@ defmodule Alternera.Mcp.RequestMovesTest do
     assert request(ctx).yes_waived["reason"] == "Sam is away"
     assert [body] = told(ctx)
     assert body =~ "without your yes: Sam is away"
+  end
+
+  test "built is refused until a person has agreed on what proves its scenarios", ctx do
+    {:ok, _} = move(ctx, %{to: :approved, without_yes: "Sam is away"})
+    row = %{"kind" => "added", "feature" => "Orders", "text" => "Paid orders", "note" => "Seen"}
+
+    # Nothing the tool is given says that a person agreed.
+    row = Map.merge(row, %{"standing" => "proven", "agreement" => %{"by" => ctx.admin.id}})
+    {:ok, _} = plan(ctx, %{scenarios: [row]})
+
+    details = fn ->
+      {:ok, %{scenario_tests: [row]}} =
+        run(ctx, IntakeTools, :get_request, %{request: ctx.id})
+
+      row
+    end
+
+    assert %{standing: :note_waiting, agreed_by: nil} = details.()
+
+    for actor <- [ctx.admin, as_assistant(ctx.admin)] do
+      assert {:error, _} = move(ctx, %{to: :built}, actor)
+      assert request(ctx).status == :approved
+    end
+
+    assert {:error, error} = move(ctx, %{to: :built})
+    assert Exception.message(error) =~ ~s(the scenario "Paid orders" is not proven yet)
+
+    # The same person, signed in instead of by their key.
+    person = %{ctx.admin | __metadata__: Map.delete(ctx.admin.__metadata__, :api_key)}
+    proven!(request(ctx), person)
+    assert %{standing: :proven_by_note, agreed_by: name} = details.()
+    assert name == Submissions.user_name(person)
+    assert {:ok, %{status: :built}} = move(ctx, %{to: :built})
   end
 
   test "a refused without_yes keeps no reason and tells nobody", ctx do

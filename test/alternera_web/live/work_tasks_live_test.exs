@@ -643,7 +643,8 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     refute view |> element("#request-tabs button[phx-value-tab=check]") |> render() =~ " of "
 
     # Given to someone else to build, it is checked as any other.
-    {:ok, _} = Submissions.assign(mine, ctx.admin, ctx.asker.id)
+    builder = member!(ctx.tenant, "developer", "Bo Builder")
+    {:ok, _} = Submissions.assign(mine, ctx.admin, builder.id)
     {:ok, view, _html} = live(ctx.conn, "/requests/#{mine.id}?tab=check")
     assert has_element?(view, "#check-request")
     assert has_element?(view, "#check-sections")
@@ -942,7 +943,7 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
   test "the request's builder adds a flow on Landscape after the submit, as a new version",
        ctx do
     builder = create_user()
-    create_membership(builder, ctx.tenant, "log_viewer")
+    create_membership(builder, ctx.tenant, "developer")
 
     builder =
       Ash.update!(builder, %{current_tenant_id: ctx.tenant.id},
@@ -988,7 +989,7 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     assert Enum.any?(messages, &(&1.body =~ "without your yes"))
   end
 
-  test "Build version 1 posts the message and marks the request built as of its version",
+  test "Mark version 1 as built posts the message and marks the request built as of its version",
        ctx do
     {:ok, request} =
       Submissions.plan(ctx.request, ctx.admin, %{yeses: %{ctx.erp.id => %{"by" => "Admin"}}})
@@ -1003,7 +1004,10 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     {:ok, _} = Submissions.plan(request, ctx.admin, %{handover_draft: "It **runs**."})
     {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=result")
     refute has_element?(view, "#handover-form")
-    view |> element("#request-build-open", "Build version 1") |> render_click()
+
+    # A request without a spec writes its scenarios nowhere.
+    assert has_element?(view, "#request-build-writes", "names no spec")
+    view |> element("#request-build-open", "Mark version 1 as built") |> render_click()
     assert has_element?(view, "#request-build-modal #handover-message-shown strong", "runs")
 
     view
@@ -1063,8 +1067,8 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     assert request.status == :in_progress
 
     # The task to bring what was built up to version 2 is still open, so
-    # the rebuild is not done yet; once it is, Build version 2 is what is
-    # left.
+    # the rebuild is not done yet; once it is, Mark version 2 as built
+    # is what is left.
     assert has_element?(view, "#request-next-step-go", "Show the tasks")
 
     {:ok, tasks} =
@@ -1078,10 +1082,10 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=request")
     refute has_element?(view, "#request-next-step-go")
     refute has_element?(view, "#request-next-step-text")
-    assert has_element?(view, "#request-next-step #request-build-open", "Build version 2")
+    assert has_element?(view, "#request-next-step #request-build-open", "Mark version 2 as built")
   end
 
-  test "while tasks are open the build step is under what is left; the assistant is asked for the missing tests",
+  test "while tasks are open the turns are under what is left; the assistant is asked for the missing tests",
        ctx do
     {:ok, request} =
       ScenarioChanges.add(ctx.request, ctx.admin, %{
@@ -1100,18 +1104,16 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
 
     {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=request")
 
-    # What is left of the work, with its button, and the build under it.
+    # What is left of the work, with its button, and what the request waits for
+    # under it. Marking it as built comes last, once everything is proven.
     assert has_element?(view, "#request-next-step-text", "1 of 1 tasks still to do.")
     assert has_element?(view, "#request-next-step-go.alternera-btn-secondary", "Show the tasks")
-    assert has_element?(view, "#request-build-headline", "0 of 1 changed scenarios are proven")
-    assert has_element?(view, "#request-build-unproven", "1 has no test yet.")
-    assert has_element?(view, "#request-build-open.alternera-btn-primary", "Build version 1")
-
-    # A request without a spec writes its scenarios nowhere.
-    assert has_element?(view, "#request-build-writes", "names no spec")
+    assert has_element?(view, "#request-turn-write", "1 scenario has no test yet.")
+    assert has_element?(view, "#request-turn-mark", "After that you mark version 1 as built.")
+    refute has_element?(view, "#request-build-open")
 
     # The assistant is asked for the tests of what is not proven.
-    assert has_element?(view, "#request-ask-tests", "Ask for the test first")
+    assert has_element?(view, "#request-agree-ask-tests", "Ask for the test first")
 
     prompt =
       Builder.tests_prompt(ctx.request, ["A failed order is tried once more (No test yet)"])

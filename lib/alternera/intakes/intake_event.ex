@@ -32,7 +32,8 @@ defmodule Alternera.Intakes.IntakeEvent do
     :estimated,
     :estimate_changed,
     :estimate_accepted,
-    :confirmed
+    :confirmed,
+    :tests_agreed
   ]
 
   @doc "The kinds of entry."

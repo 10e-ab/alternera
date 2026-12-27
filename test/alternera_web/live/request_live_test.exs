@@ -153,10 +153,7 @@ defmodule AlterneraWeb.RequestLiveTest do
     assert has_element?(view, "#request-missing li", "Business purpose")
     assert has_element?(view, "#request-tabs .alternera-tab-mark[data-mark=missing]")
 
-    render_hook(view, "inline_save", %{
-      "field" => "description",
-      "value" => "Paid orders become sales orders."
-    })
+    edit!(view, %{description: "Paid orders become sales orders."})
 
     render_hook(view, "inline_save", %{
       "field" => "answer:business_purpose",
@@ -647,6 +644,11 @@ defmodule AlterneraWeb.RequestLiveTest do
     refute has_element?(view, "#change-coming-#{coming.id}")
   end
 
+  defp edit!(view, values) do
+    view |> element("#request-edit") |> render_click()
+    view |> form("#request-edit-form", request: values) |> render_submit()
+  end
+
   test "a tenant admin moves a request, asks a question and assigns a builder", ctx do
     request = reload(ctx, request!(ctx))
     {:ok, request} = Submissions.save(request, ctx.admin, %{answers: fill_all(request)})
@@ -656,7 +658,7 @@ defmodule AlterneraWeb.RequestLiveTest do
     view |> element("#request-move-approved") |> render_click()
     assert %{status: :approved} = reload(ctx, request)
 
-    render_hook(view, "assign", %{"field" => "assignee", "value" => ctx.admin.id})
+    edit!(view, %{assignee_id: ctx.admin.id})
     assert reload(ctx, request).assignee_id == ctx.admin.id
     assert has_element?(view, "#request-builder", to_string(ctx.admin.email))
 
@@ -684,7 +686,8 @@ defmodule AlterneraWeb.RequestLiveTest do
     {:ok, view, _html} = live(conn, "/requests/#{request.id}")
     refute has_element?(view, "#submit-request")
     refute has_element?(view, "#delete-request")
-    render_hook(view, "inline_save", %{"field" => "title", "value" => "Mine now"})
+    refute has_element?(view, "#request-edit")
+    render_hook(view, "save_edit_request", %{"request" => %{"title" => "Mine now"}})
     render_hook(view, "move", %{"to" => "approved"})
 
     assert %{title: "Orders to the ERP", status: :draft} = reload(ctx, request)
@@ -718,11 +721,10 @@ defmodule AlterneraWeb.RequestLiveTest do
 
     {:ok, view, _html} = live(conn, "/requests/#{request.id}")
     assert has_element?(view, "#request-approve")
-    assert has_element?(view, "#request-assignee")
+    assert has_element?(view, "#request-edit")
     assert has_element?(view, "#delete-request")
 
-    render_hook(view, "inline_save", %{"field" => "title", "value" => "Orders, all of them"})
-    render_hook(view, "assign", %{"field" => "assignee", "value" => developer.id})
+    edit!(view, %{title: "Orders, all of them", assignee_id: developer.id})
     view |> element("#request-move-approved") |> render_click()
 
     assert %{title: "Orders, all of them", status: :approved, assignee_id: assignee} =
@@ -966,7 +968,7 @@ defmodule AlterneraWeb.RequestLiveTest do
 
     # With no scenario changes the build step says so, and offers the build.
     assert has_element?(view, "#request-build-headline", "No scenario changes yet")
-    assert has_element?(view, "#request-build-open", "Build version 1")
+    assert has_element?(view, "#request-build-open", "Mark version 1 as built")
     refute has_element?(view, "#request-proof")
   end
 

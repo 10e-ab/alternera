@@ -8,9 +8,13 @@ defmodule Alternera.SpecsFixtures do
   # own that is not checked (see `Alternera.PipelineFactory`).
   use Boundary, top_level?: true, check: [in: false, out: false]
 
+  alias Alternera.Intakes.ScenarioChanges
+  alias Alternera.Intakes.Submissions
+  alias Alternera.Intakes.TestAgreements
   alias Alternera.PipelineFactory
   alias Alternera.TestHelpers
   alias Alternera.Testing.PipelineTest
+  alias Alternera.Testing.PipelineTestFingerprint
   alias Alternera.Testing.PipelineTestResult
   alias Alternera.Testing.PipelineTestRun
 
@@ -42,8 +46,16 @@ defmodule Alternera.SpecsFixtures do
     )
   end
 
-  @doc "A stored result of `test` with `outcome`, in a run of its own."
+  @doc "A stored result of `test`, as it is now, with `outcome`, in a run of its own."
   def result!(test, outcome) do
+    now =
+      Ash.get!(PipelineTest, test.id,
+        action: :any,
+        load: :stubs,
+        authorize?: false,
+        tenant: test.tenant_id
+      )
+
     run =
       Ash.create!(PipelineTestRun, %{trigger: :manual, scope: %{"all" => true}},
         authorize?: false,
@@ -56,10 +68,42 @@ defmodule Alternera.SpecsFixtures do
         run_id: run.id,
         pipeline_test_id: test.id,
         pipeline_id: test.pipeline_id,
-        outcome: outcome
+        outcome: outcome,
+        fingerprint: PipelineTestFingerprint.of(now)
       },
       authorize?: false,
       tenant: test.tenant_id
     )
+  end
+
+  @doc """
+  The request with every scenario a build looks at proven, by the shortest
+  way: one without a test gets a note, and `actor`, whose word it is, says
+  that each is right. A test's own result is the caller's to store.
+  """
+  def proven!(request, actor) do
+    {:ok, entries, _tests} = ScenarioChanges.judged(request)
+
+    request =
+      for %{standing: :no_test, id: id} <- entries, reduce: request do
+        request ->
+          {:ok, request} =
+            ScenarioChanges.set_proof(request, actor, id, %{note: "Seen on live traffic"})
+
+          request
+      end
+
+    {:ok, entries, _tests} = ScenarioChanges.judged(request)
+
+    case for(entry <- entries, TestAgreements.to_agree?(entry.standing), do: entry) do
+      [] ->
+        :ok
+
+      waiting ->
+        {:ok, _} = TestAgreements.agree(request, actor, Map.new(waiting, &{&1.id, &1.seen}))
+    end
+
+    {:ok, request} = Submissions.get(request.tenant_id, actor, request.id)
+    request
   end
 end

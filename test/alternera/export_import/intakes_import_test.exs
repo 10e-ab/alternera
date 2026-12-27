@@ -29,9 +29,10 @@ defmodule Alternera.ExportImport.IntakesImportTest do
     source_admin = admin(source)
     target_admin = admin(target)
 
-    # A requester who is a member of both tenants: named by email.
+    # A requester who is a member of both tenants, and may build in the
+    # source: named by email.
     requester = TestHelpers.create_user(%{})
-    TestHelpers.create_membership(requester, source, "log_viewer")
+    TestHelpers.create_membership(requester, source, "developer")
     TestHelpers.create_membership(requester, target, "log_viewer")
     requester = %{requester | current_tenant_id: source.id}
 

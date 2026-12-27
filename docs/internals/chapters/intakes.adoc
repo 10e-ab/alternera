@@ -188,7 +188,10 @@ Reading, `start` and the type reads are open to any member of the tenant
 `edit`, `submit` and destroying a draft are allowed to the requester as a
 member, or to a tenant admin or a developer. `transition`, `assign`,
 `plan`, the link actions and every write to types and versions need a
-tenant admin or a developer. An API key is held
+tenant admin or a developer. `assign` takes only a builder who may build
+in the tenant: an enabled tenant admin or developer there, or a super
+admin (`Validations.MayBuild`, by `Accounts.EffectiveRole`), and nobody.
+An API key is held
 to its own role: `Checks.ViaApiKey` forbids the membership path for a key
 whose role does not allow the action, so a log-viewer key of a tenant
 admin cannot act as one. `edit` takes `expected_updated_at` and refuses a
@@ -197,14 +200,17 @@ stale save (`Validations.ExpectedUpdatedAt`, with
 
 `Changes.RecordEvent` and `Changes.RecordLinkEvent` write the history in
 the same transaction as the change; events are created only that way. An
-`IntakeEvent` has one of ten kinds (`IntakeEvent.kinds/0`): `:created`,
+`IntakeEvent` has one of eleven kinds (`IntakeEvent.kinds/0`): `:created`,
 `:status`, `:answers_changed`, `:assigned`, `:linked`, `:unlinked`,
 `:estimated` and `:estimate_changed` (the builder's estimate, written by
 `:plan`: `details` is the estimate, or `%{"from", "to"}`; see <<work>>),
 `:estimate_accepted` (the requester's word on an estimate they asked
 for, written by `:accept_estimate`: `details` is the estimate accepted)
 and `:confirmed` (the requester's word on what was built, written by
-`:confirm`: `details` holds the built revision). The kind is an atom
+`:confirm`: `details` holds the built revision), and `:tests_agreed`
+(a person's word on scenarios' tests, written by `:agree_tests`:
+`details` holds the scenarios' sentences and, for a word in the
+requester's place, `in_place_of`; <<intakes-test-agreements>>). The kind is an atom
 checked by the attribute, not by the database. `Intakes.Markdown.describe/3`
 says each in words, for the page's History and the Markdown download.
 
@@ -402,14 +408,17 @@ the spec's `scenario`, the words that will stand, `was`, `why`, `note`,
 `Built.tests_by_id/2` for a row's own), `proof` (`Specs.Proof.state/2`,
 nil on a removed row), `landed_build` and `stale?` (the spec's scenario
 differs from `was`). `totals` counts the kinds, `pending`, `landed`,
-`unplaced`, `proven` and the proof states. `summary/1` gives the pending
+`unplaced`, `proven`, the proof states and `standings`. An entry's
+`standing` is its `proof`, or where it is by the rule on tests
+(<<intakes-test-agreements>>), and `proven` counts by it. `summary/1` gives the pending
 rows' sentences per kind without a read, for a list.
 
 On a move to `built`, `LandInSpec` first counts the added rows without a
 feature that have not landed (`LandInSpec.unplaced/1`) and refuses the
 move while there is one: "2 scenarios have no feature yet: place each
-under a feature of the spec before the request is built". A scenario
-without proof does not stop a build. `Specs.ScenarioChange.apply/6` then
+under a feature of the spec before the request is built". Before it,
+`RefuseUnproven` has refused a request with a scenario that is not proven
+(<<intakes-test-agreements>>). `Specs.ScenarioChange.apply/6` then
 writes every row without `landed_build`, in the spec's transaction with
 the spec row locked, past the policies with the acting user as the
 actor, and with the request in `paper_trail_metadata`
@@ -440,6 +449,102 @@ something else. A row the request does not hold has not landed but keeps
 its `scenario_id`: a row dropped after a build that comes back through
 `Versions.undo/3` names the scenario that build wrote, so the next build
 edits that scenario and does not create a second one.
+
+[[intakes-test-agreements]]
+==== Agreeing on what proves a scenario
+
+`Intakes.TestAgreements` holds the rule that a request is built only once
+every scenario it adds or rewords, and that is not in the spec yet, is
+proven by something a person agreed on. It holds for a request with
+`tests_first` in status `approved`, `in_progress` or `built`
+(`applies?/1`). `Changes.RefuseUnproven`, on `:transition`, sets
+`tests_first` on a move to `approved` and on a move to `built`, so a
+request that was past approval when the column was added (default false)
+is built once more without the rule and falls under it from then on. An
+export carries neither `tests_first` nor the agreements, so an imported
+request starts without them, and an import writes the status its file
+has: `RefuseUnproven` runs on `:transition` alone.
+
+A word is stored by `:agree_tests` in `Intake.scenario_agreements`, by
+the row's id: `%{"by", "name", "at", "what"}`, `"what"` being the
+fingerprints of the scenario's words (`"said"`: text, given, when, then)
+and of its tests (`"tests"`, by test id) or, when it has none, its note
+(`"note"`). It is never cleared; it counts while all of them are the
+same, so a test that is put back is agreed on again. No other action
+accepts the attribute.
+
+`standing/3` (through `judge/3`) gives the first of these that holds:
+
+[cols="1,4"]
+|===
+| Standing | When
+
+| `:question` | the scenario has an open question
+| `:no_test` | it names no test that exists and has no note
+| `:proven_by_note` / `:note_waiting` | it names no test that exists: its note is, or is not, the one a person has seen
+| `:waiting` | nobody has agreed on its tests
+| `:changed` | agreed on, but the scenario's words, the set of its tests or a test's fingerprint differ from then
+| `:failing` | agreed on, and `Specs.Proof.state/2` says failing
+| `:proven` | agreed on, proven by `Proof.state/2`, and the latest result of each enabled test has the fingerprint the test has now
+| `:not_run` | agreed on, and none of the above
+|===
+
+`Testing.PipelineTestFingerprint.of/1` is a SHA-256 of the test's
+`enabled`, `input`, `expectations` without their editing ids,
+`ignored_diff_patterns`, `store_seed` and its stubs' answers in any
+order. The name, the labels and the draft the test belongs to are left
+out, so a draft's test keeps it when the draft goes into its pipeline.
+`PipelineTests.store_results` writes it to each
+`PipelineTestResult.fingerprint`; a result from before the column has
+none and proves nothing under the rule until the test runs again.
+`PipelineTests.rename_steps/4` changes the step names inside stubs and
+checks, so it keeps the fingerprints from before in `PipelineTest.renamed`
+(`%{"now", "before"}`, at most 50, written by the system-only action
+`:keep_fingerprints`), and `same?/2` accepts them while `"now"` is still
+the test's fingerprint. A test that was moved in part (a left-over stub
+under the new step id stays in the way) keeps none.
+
+`may_agree/2` decides whose word it is. `who/1` gives the requester when
+they are not a builder (the assignee, or without one those who moved the
+request to `approved`, `in_progress` or `built`) and have an enabled
+account and membership that reads requests; else the builders. When one
+of the two reads fails it is `:unknown`, and `may_agree/2` refuses
+everyone ("whose word it is could not be checked; try again"). The
+requester may, as may a tenant admin who is no builder; for a request
+that is the builders', a builder who is a tenant admin or developer. An
+actor with an API key, the system actor and no actor are refused there,
+and `Checks.ViaApiKey` and `Validations.NotByAssistant` refuse the keys
+on the action as well. `Intakes.AgreedInPlace.may?/3` is asked last: a
+builder who is a tenant admin while the tenant has no other enabled
+tenant admin (the requester not counted) gets `:in_place`, which
+`:agree_tests` takes only with `in_place: true`. The page sends that from
+a button with a `data-confirm` question, and the word is stored with
+`"in_place_of"`, the requester's name.
+
+`:agree_tests` takes `seen`, a map from row id to the `seen` of the entry
+the page showed (a digest of `"what"`). `Changes.AgreeTests` locks the
+request (`RequestOpen.lock/2`), reads it again, and refuses the call when
+an entry is no longer that. `RefuseUnproven` takes the same lock before a
+move to `built`, judges what is stored as the system
+(`ScenarioChanges.judged/1`), and refuses the move with the number of
+scenarios that are not proven and the first one's sentence, whoever asks;
+a failed read refuses it too. `get_request` returns `scenario_tests`: per
+row `id`, `standing`, `agreed_by` and `agreed_at`, or nil without the
+rule.
+
+`RequestLive.TestWord` draws it: the words and marks per standing, what a
+test sends and checks (`AssertionBuilder.row_summary/2`, values masked for
+a reader `MaskingAccess` masks for, the URL's path only), the button, and
+the sentences of the Next step card (`TestWord.card/1`, from `approved`
+until it is built): one per thing the request waits for (a word on its
+tests, an open question, a test to write, the start, a feature to place
+under, a failing test, one not run, a scenario whose tests are all off, a draft not in its pipeline yet), in
+the words of the reader, the reader's own first, and last who marks the
+version as built. `agree_all_tests` is there only when the
+word is the builder's own, and leaves out the scenarios that are
+`:changed`.
+
+==== Rows in an export
 
 An export (format version 30) carries the rows without `test_ids` and
 `scenario_id`: the tests as `tests`, pairs of `pipeline` and `test` by
@@ -665,12 +770,14 @@ after `built_version`), the coming changes and the open task with a
 `request_version` or `request_change_id`; the button shows only to the
 builder (`Builder.builder?/3`). For the builder of a request in
 progress the card's `build` slot holds `RequestLive.Features.build_step/1`:
-how many of the changed scenarios are proven (the `totals` of
-`ScenarioChanges.view/2`), **Build version N** (off while
-`LandInSpec.unplaced/1` counts a row, and for a builder who may not
-`:transition`), the assistant asked for the missing tests
-(`Builder.tests_prompt/2`) and what a build writes
-(`ScenarioChanges.summary/1`). The button opens
+**Mark version N as built** and what that writes
+(`ScenarioChanges.summary/1`). Under the rule on tests it is drawn once
+nothing is left to prove or to place (`LandInSpec.unplaced/1`), and only
+for a reader who may `:transition`. Without the rule it is always there,
+off for those two reasons, with how many of the changed scenarios are
+proven (the `totals` of `ScenarioChanges.view/2`) and the assistant asked
+for the missing tests (`Builder.tests_prompt/2`), which `TestWord.card/1`
+offers under the rule. The button opens
 `Features.build_modal/1` with the hand-over message, whose submit is the
 `handover` event: the message as a note in the conversation, then the
 transition to `built`. The
@@ -680,6 +787,22 @@ hand-over message is the request's `handover_draft` (Markdown, through
 assistant's draft there (`Builder.handover_prompt/1` asks for it), and
 the page shows it after the turn's `:conversation_changed` reload; a
 build sends it and empties it.
+
+**Edit** in the title bar (`RequestLive.EditDialog`) holds the request's
+particulars: `assignee_id`, `title`, `description` and the answers
+`desired_date` and `priority` (`Intakes.Particulars.keys/0`). The type and
+the requester are shown and fixed: whose word the tests need follows from
+the requester. `Particulars.save/4` writes only what differs from what the
+dialog was opened with, in one transaction: it locks the request
+(`FOR UPDATE`), reads it again as the actor, and refuses with
+`{:changed, now}` when one of the particulars it would write is no longer
+what the dialog was opened with; a change of anything else does not stop
+it. The builder goes through `:assign`, the rest through `:edit` before
+the first submit and `Versions.write/4` after it. After a refusal the
+dialog keeps what was typed and takes `now` as opened, so a second Save
+writes. The builders to pick are the members who may build, the reader who
+may (a super admin is no member), and the present builder, marked when
+they no longer may.
 
 The **Features** section (`RequestLive.Features.features_section/1`)
 draws `ScenarioChanges.view/2`, which the page reads once per load

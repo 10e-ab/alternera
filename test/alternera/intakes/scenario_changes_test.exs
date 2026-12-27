@@ -88,10 +88,19 @@ defmodule Alternera.Intakes.ScenarioChangesTest do
     Submissions.transition(request, ctx.admin, :built)
   end
 
+  # With every scenario proven first, which a build asks for.
   defp build!(ctx, request) do
-    {:ok, request} = try_build(ctx, request)
+    {:ok, request} = try_build(ctx, approved_and_proven!(ctx, request))
     request
   end
+
+  defp approved_and_proven!(ctx, %{status: :draft} = request) do
+    {:ok, request} = Submissions.submit(request, ctx.admin, %{})
+    {:ok, request} = Submissions.transition(request, ctx.admin, :approved)
+    approved_and_proven!(ctx, request)
+  end
+
+  defp approved_and_proven!(ctx, request), do: proven!(request, ctx.admin)
 
   defp reopen!(ctx, request) do
     {:ok, request} = Submissions.transition(request, ctx.admin, :in_progress)
@@ -374,7 +383,8 @@ defmodule Alternera.Intakes.ScenarioChangesTest do
                landed: 0,
                unplaced: 1,
                proven: 1,
-               states: %{proven: 1, failing: 0, not_run: 0, no_test: 2, question: 1}
+               states: %{proven: 1, failing: 0, not_run: 0, no_test: 2, question: 1},
+               standings: %{proven: 1, no_test: 2, question: 1}
              }
 
       # A scenario the spec changed since is said.
@@ -405,6 +415,7 @@ defmodule Alternera.Intakes.ScenarioChangesTest do
     test "added under a feature the spec has and under a new one, with tests and the pipeline",
          ctx do
       request = ctx |> request!() |> then(&linked!(ctx, &1))
+      result!(ctx.proving, :passed)
 
       {:ok, request} =
         ScenarioChanges.add(request, ctx.admin, %{
@@ -565,11 +576,11 @@ defmodule Alternera.Intakes.ScenarioChangesTest do
       {:ok, request} = ScenarioChanges.add(request, ctx.admin, %{text: "Somewhere else"})
       {:ok, request} = ScenarioChanges.add(request, ctx.admin, %{feature: "Create", text: "Here"})
 
-      assert {:error, error} = try_build(ctx, request)
+      assert {:error, error} = try_build(ctx, approved_and_proven!(ctx, request))
       assert Exception.message(error) =~ "2 scenarios have no feature yet"
       assert texts(spec!(ctx), "Create") == ["A quotation is sent to the ERP"]
 
-      # Not proven is no reason to refuse: placed, it is built.
+      # Placed, it is built.
       {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, request.id)
 
       request =
