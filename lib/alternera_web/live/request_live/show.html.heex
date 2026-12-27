@@ -489,6 +489,7 @@
               open={@open_scenarios}
               shown={@shown_features}
               tenant_query={@tenant_query}
+              word={@word}
             />
             <%!-- THE REQUEST --%>
             <section :if={@tab == "request"} id="request-prose" class="alternera-prose">
@@ -962,6 +963,18 @@
                   is_requester={requester?(@request, @current_user)}
                 />
               </:estimate>
+              <:agree :if={@scenario_view && Alternera.Intakes.TestAgreements.applies?(@request)}>
+                <% missing = Features.unproven(@scenario_view) %>
+                <TestWord.card
+                  request={@request}
+                  view={@scenario_view}
+                  word={@word}
+                  builder={builder}
+                  missing={missing}
+                  ask_text={Builder.tests_prompt(@request, missing)}
+                  ask_label={Features.ask_label(missing)}
+                />
+              </:agree>
               <:confirm :if={@request.status == :built and not same_person}>
                 <% confirmed = Alternera.Intakes.Submissions.confirmed(@request) %>
                 <div class="mt-3" id="request-confirmation">

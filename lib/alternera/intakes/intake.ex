@@ -339,6 +339,7 @@ defmodule Alternera.Intakes.Intake do
       validate Alternera.Intakes.Validations.OwnersSaidYes
       change Changes.Transition
       change Changes.RefuseBuiltWithDraft
+      change Changes.RefuseUnproven
       change Changes.StampBuilt
       change Changes.LandInSpec
       change Changes.EndDraftTokens
@@ -385,6 +386,28 @@ defmodule Alternera.Intakes.Intake do
       validate Validations.EstimateToAccept
       change Changes.AcceptEstimate
       change {Changes.RecordEvent, kind: :estimate_accepted}
+    end
+
+    update :agree_tests do
+      description "A person's word that the tests of scenarios the request changes are right, or that they have seen the note of one no test can prove (`Intakes.TestAgreements`): the requester's when someone else builds, else the builder's; never an API key's or the assistant's."
+      accept []
+      require_atomic? false
+      validate Alternera.Intakes.Validations.NotByAssistant
+
+      argument :seen, :map do
+        allow_nil? false
+
+        description "The id of each scenario change, to the `seen` of what the person looked at."
+      end
+
+      argument :in_place, :boolean do
+        default false
+
+        description "The builder has confirmed that they say it in the requester's place, as nobody else can (`Intakes.AgreedInPlace`)."
+      end
+
+      change Changes.AgreeTests
+      change {Changes.RecordEvent, kind: :tests_agreed}
     end
 
     update :assign do
@@ -512,6 +535,13 @@ defmodule Alternera.Intakes.Intake do
                        user_id == ^actor(:id) and disabled == false and role == :tenant_admin
                      )
                    )
+    end
+
+    # Whose word it is depends on who builds: `TestAgreements.may_agree/2`,
+    # which the action asks itself, a super admin's API key included.
+    policy action(:agree_tests) do
+      forbid_if Alternera.Checks.ViaApiKey
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
 
     policy action([:transition, :assign]) do
@@ -651,6 +681,22 @@ defmodule Alternera.Intakes.Intake do
       public? true
 
       description ~s[What the request changes in the scenarios of its spec, one row per change: %{"id", "kind", "scenario_id", "feature", "text", "given", "when", "then", "question", "was", "why", "test_ids", "note", "landed_build"}. "kind" is added, reworded or removed; "scenario_id" the spec's scenario a reworded or removed row changes (on an added row: the scenario it created, once built); "feature" the feature it sits under (left out: not placed yet); "text", "given", "when", "then" and "question" what the scenario says after the change; "was" what the spec's scenario said when the row last met it; "why" the reason; "test_ids" the pipeline tests that prove it and "note" what else shows it; "landed_build" the build number that wrote the row into the spec.]
+    end
+
+    attribute :scenario_agreements, :map do
+      allow_nil? false
+      default %{}
+      public? true
+
+      description ~s[A person's word on the tests of each scenario change, by its row id: %{"by" => user id, "name", "at", "what" => fingerprints of the scenario's words and of its tests or note}. It counts only while those are the same (Intakes.TestAgreements).]
+    end
+
+    attribute :tests_first, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description "Whether the request is built only once every scenario it adds or rewords has a test a person agreed on that passes, or a note a person has seen: set when it is approved, and for the next build when it is built."
     end
 
     attribute :answer_sources, :map do

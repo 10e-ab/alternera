@@ -76,6 +76,7 @@ defmodule AlterneraWeb.RequestLive.Show do
   alias Alternera.Intakes.Owners
   alias Alternera.Intakes.ScenarioChanges
   alias Alternera.Intakes.Submissions
+  alias Alternera.Intakes.TestAgreements
   alias Alternera.Intakes.Versions
   alias Alternera.Landscape.People
   alias Alternera.Landscape.Systems
@@ -92,6 +93,7 @@ defmodule AlterneraWeb.RequestLive.Show do
   alias AlterneraWeb.RequestLive.EstimateCard
   alias AlterneraWeb.RequestLive.Features
   alias AlterneraWeb.RequestLive.SpecMarks
+  alias AlterneraWeb.RequestLive.TestWord
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
@@ -188,6 +190,7 @@ defmodule AlterneraWeb.RequestLive.Show do
      |> assign(:estimate_errors, %{})
      |> assign(:estimate_editing, false)
      |> assign(:can_confirm, false)
+     |> assign(:word, %{may: false, in_place: false, whose: nil, own?: false, masked: true})
      |> assign(:can_accept_estimate, false)
      |> assign(:picture_selected, nil)}
   end
@@ -480,6 +483,35 @@ defmodule AlterneraWeb.RequestLive.Show do
         Logger.error("Requests: failed to confirm #{request.id}: #{inspect(error)}")
         {:noreply, put_flash(socket, :error, "Not confirmed: " <> ErrorMessage.human(error))}
     end
+  end
+
+  # A person's word that a scenario's tests are right (`TestAgreements`): of
+  # the scenario as this page shows it.
+  def handle_event("agree_test", %{"key" => key} = params, socket) do
+    socket.assigns.scenario_view
+    |> TestWord.waiting()
+    |> Enum.filter(&(&1.id == key))
+    |> then(&agree(socket, &1, in_place: params["in-place"] == "true"))
+  end
+
+  # Of all at once, for the one who asked for the request and builds it. One
+  # changed since it was agreed on is looked at by itself.
+  def handle_event("agree_all_tests", _params, %{assigns: %{word: %{own?: true}}} = socket) do
+    socket.assigns.scenario_view
+    |> TestWord.waiting()
+    |> Enum.reject(&(&1.standing == :changed))
+    |> then(&agree(socket, &1))
+  end
+
+  # Features, with every scenario that waits for a word opened.
+  def handle_event("show_waiting_tests", _params, socket) do
+    keys = socket.assigns.scenario_view |> TestWord.waiting() |> MapSet.new(& &1.id)
+
+    handle_event(
+      "tab",
+      %{"tab" => "features"},
+      update(socket, :open_scenarios, &MapSet.union(&1, keys))
+    )
   end
 
   # The requester's word on an estimate they asked for (`:accept_estimate`:
@@ -1145,6 +1177,25 @@ defmodule AlterneraWeb.RequestLive.Show do
     if MapSet.member?(set, value), do: MapSet.delete(set, value), else: MapSet.put(set, value)
   end
 
+  defp agree(socket, entries, opts \\ []) do
+    %{request: request, current_user: user} = socket.assigns
+
+    case TestAgreements.agree(request, user, Map.new(entries, &{&1.id, &1.seen}), opts) do
+      {:ok, _agreed} ->
+        {:noreply, socket |> assign(:error, nil) |> reload() |> saved()}
+
+      {:error, error} ->
+        Logger.warning("Requests: a word on the tests of #{request.id}: #{inspect(error)}")
+
+        {:noreply, socket |> reload() |> put_flash(:error, "Not saved: " <> word_refusal(error))}
+    end
+  end
+
+  defp word_refusal(%Ash.Error.Invalid{errors: [%{field: :seen, message: message} | _]}),
+    do: message
+
+  defp word_refusal(error), do: ErrorMessage.human(error)
+
   defp close_scenario(socket),
     do:
       assign(socket,
@@ -1430,6 +1481,7 @@ defmodule AlterneraWeb.RequestLive.Show do
         |> assign(:spec_marks, SpecMarks.read(request))
         |> assign(:can_confirm, Submissions.may_confirm?(request, user))
         |> assign(:can_accept_estimate, Submissions.may_accept_estimate?(request, user))
+        |> assign(:word, TestWord.reader(request, user))
         |> load_conversation(request)
         |> load_registry()
         |> load_work(request)

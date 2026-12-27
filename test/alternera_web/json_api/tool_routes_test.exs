@@ -198,6 +198,35 @@ defmodule AlterneraWeb.ToolRoutesTest do
     assert %{"data" => [_ | _]} = admin.api.(:get, "/request-types", nil) |> json_response(200)
   end
 
+  test "a request is not built over the API before a person agreed on its scenarios", ctx do
+    admin = Map.put(client(ctx.tenant, :tenant_admin), :tenant, ctx.tenant)
+    [type | _] = tool(admin, Mcp.IntakeTools, :list_request_types, %{})["request_types"]
+    start = %{type: type["key"], title: "New order feed"}
+    %{"id" => id} = admin.api.(:post, "/requests", start) |> json_response(201)
+
+    Alternera.Repo.query!(
+      "UPDATE intakes SET status = 'approved', version = 1, decision_version = 1, " <>
+        "tests_first = true WHERE id = $1",
+      [Ecto.UUID.dump!(id)]
+    )
+
+    scenario = %{kind: "added", feature: "Orders", text: "Paid orders", note: "Seen"}
+    tool(admin, Mcp.WorkTools, :plan_request, %{request: id, scenarios: [scenario]})
+
+    assert %{"errors" => [error]} =
+             admin.api.(:post, "/requests/#{id}/status", %{to: "built"}) |> json_response(422)
+
+    assert error["detail"] =~ "is not proven yet"
+
+    # There is nowhere to agree, and what is sent along is not taken.
+    for {method, path} <- [{:post, "/requests/#{id}/agree"}, {:patch, "/requests/#{id}"}] do
+      admin.api.(method, path, %{tests_first: false, scenario_agreements: %{}})
+    end
+
+    assert %{"scenario_tests" => [%{"standing" => "note_waiting", "agreed_by" => nil}]} =
+             admin.api.(:get, "/requests/#{id}/details", nil) |> json_response(200)
+  end
+
   describe "what MCP holds back" do
     # The key the assistant's agent has, as `ConversationKey` mints it.
     defp conversation_key(tenant) do

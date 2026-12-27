@@ -406,6 +406,17 @@ defmodule Alternera.Intakes.Markdown do
 
   def describe(%{kind: :confirmed}, _labels, _members), do: "confirmed that it works as asked"
 
+  # An imported entry holds whatever its file had.
+  def describe(%{kind: :tests_agreed, details: details}, _labels, _members) do
+    of = details["in_place_of"]
+    in_place = if is_binary(of), do: ", who builds it, in place of #{of},", else: ""
+
+    case for(text <- List.wrap(details["scenarios"]), is_binary(text), do: ~s("#{text}")) do
+      [] -> "agreed#{in_place} on what proves a scenario"
+      texts -> "agreed#{in_place} on what proves " <> Enum.join(texts, ", ")
+    end
+  end
+
   def describe(%{kind: kind, details: details}, _labels, _members)
       when kind in [:linked, :unlinked] do
     verb = if kind == :linked, do: "linked", else: "unlinked"

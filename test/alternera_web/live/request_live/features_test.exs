@@ -315,8 +315,8 @@ defmodule AlterneraWeb.RequestLive.FeaturesTest do
     assert saved["test_ids"] == [ctx.proving.id]
     assert saved["note"] == "Seen on live traffic"
 
-    # Not run yet: the note shows under the sentence, the test when opened.
-    assert has_element?(view, "#request-scenario-#{added["id"]} [data-state]", "Test not run")
+    # Nobody has agreed on the test yet: the note shows under the sentence, the test when opened.
+    assert has_element?(view, "#request-scenario-#{added["id"]} [data-state=waiting]")
     assert has_element?(view, "#request-scenario-note-#{added["id"]}", "Seen on live traffic")
     view |> element("#request-scenario-toggle-#{added["id"]}") |> render_click()
 
@@ -328,8 +328,9 @@ defmodule AlterneraWeb.RequestLive.FeaturesTest do
 
     assert has_element?(view, "#request-scenario-tests-#{added["id"]}", "Not run")
 
-    # Once it passes the scenario is proven, here and on the rail.
+    # Agreed on and passing, the scenario is proven, here and on the rail.
     result!(ctx.proving, :passed)
+    proven!(request(ctx), ctx.admin)
     view = features(ctx)
     assert has_element?(view, "#request-scenario-#{added["id"]}[data-proof=proven]")
     assert has_element?(view, "#request-proof-counts", "1 of 1 proven")
@@ -353,10 +354,13 @@ defmodule AlterneraWeb.RequestLive.FeaturesTest do
     assert has_element?(view, "#request-build-blocked", "1 scenario is not placed")
     assert has_element?(view, "#request-ask-tests", "Ask for the test first")
 
-    # Placed, it can be built.
+    # Placed and proven, it can be built.
     view |> element("#request-scenario-edit-#{added["id"]}") |> render_click()
     save(view, %{"text" => "A copy goes to the seller", "feature" => "Create"})
     refute has_element?(view, "#request-features-unplaced")
+    assert has_element?(view, "#request-build-blocked", "once every changed scenario is proven")
+    proven!(request(ctx), ctx.admin)
+    view = features(ctx)
     refute has_element?(view, "#request-build-blocked")
     assert has_element?(view, "#request-build-open:not([disabled])")
   end
@@ -374,6 +378,7 @@ defmodule AlterneraWeb.RequestLive.FeaturesTest do
       })
 
     in_progress!(ctx)
+    proven!(request(ctx), ctx.admin)
     view = features(ctx)
 
     assert has_element?(

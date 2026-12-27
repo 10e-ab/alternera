@@ -17,6 +17,8 @@ defmodule Alternera.Intakes.Changes.RecordEvent do
       with the estimate accepted.
     * `kind: :confirmed`: the requester confirmed what was built, with the
       revision it was built as of.
+    * `kind: :tests_agreed`: a person said that the tests of scenarios are
+      right, or that they have seen a note, with the scenarios' sentences.
 
   A failed write fails the action, so no change goes unrecorded.
   """
@@ -101,6 +103,13 @@ defmodule Alternera.Intakes.Changes.RecordEvent do
 
   defp entries(_changeset, :confirmed, intake),
     do: [%{kind: :confirmed, details: %{"version" => intake.built_version}}]
+
+  defp entries(changeset, :tests_agreed, intake) do
+    [id | _] = ids = changeset |> Ash.Changeset.get_argument(:seen) |> Map.keys()
+    texts = for %{"id" => id, "text" => text} <- intake.scenario_changes, id in ids, do: text
+    in_place = Map.take(intake.scenario_agreements[id], ["in_place_of"])
+    [%{kind: :tests_agreed, details: Map.put(in_place, "scenarios", texts)}]
+  end
 
   defp answers_entries(changeset, intake) do
     before = changeset.data.answers || %{}

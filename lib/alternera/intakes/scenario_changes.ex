@@ -49,6 +49,7 @@ defmodule Alternera.Intakes.ScenarioChanges do
   alias Alternera.Intakes.Changes.LandInSpec
   alias Alternera.Intakes.Intake
   alias Alternera.Intakes.Submissions
+  alias Alternera.Intakes.TestAgreements
   alias Alternera.Intakes.Versions
   alias Alternera.Specs.Library
   alias Alternera.Specs.Proof
@@ -80,6 +81,9 @@ defmodule Alternera.Intakes.ScenarioChanges do
       for `:removed`;
     * `landed_build`: the build that wrote the row into the spec, nil
       while it is still to be written;
+    * `standing`: `proof`, or, for a row the rule on tests is about, where
+      it is by that rule (`TestAgreements.judge/3`, which adds `agreement`,
+      `changed`, `reworded?` and `seen`);
     * `stale?`: the spec's scenario was changed since `was`, or is gone
       though the row rewords it (what a build then does:
       `Specs.ScenarioChange`).
@@ -93,7 +97,8 @@ defmodule Alternera.Intakes.ScenarioChanges do
   [entry]}`, and `totals`: `changed` (every row), `added`, `reworded`,
   `removed`, `pending` (rows a build would still write), `landed`,
   `unplaced`, `proven`, and `states`, how many of the added and reworded
-  rows are in each proof state (`Specs.Proof.states/0`).
+  rows are in each proof state (`Specs.Proof.states/0`), and `standings`,
+  the same of `standing`, which `proven` counts by.
   """
   @type view :: %{spec: map() | nil, features: [map()], totals: map()}
 
@@ -140,9 +145,9 @@ defmodule Alternera.Intakes.ScenarioChanges do
   def view(%Intake{} = request, actor) do
     rows = List.wrap(request.scenario_changes)
 
-    with {:ok, spec} <- spec_view(request, actor) do
-      tests = Built.tests_by_id(request.tenant_id, test_ids(request))
-      features = features(spec, rows, tests)
+    with {:ok, spec} <- spec_view(request, actor),
+         tests = Built.tests_by_id(request.tenant_id, test_ids(request)),
+         {:ok, features, _read} <- judge(features(spec, rows, tests), request) do
       entries = Enum.flat_map(features, & &1.scenarios)
 
       {:ok,
@@ -155,8 +160,53 @@ defmodule Alternera.Intakes.ScenarioChanges do
     |> logged("read the scenario changes", request)
   end
 
+  @doc """
+  The rows a build must find proven (`TestAgreements.row?/1`), as entries of
+  `view/2` judged by the rule whether or not the request is under it, and
+  the tests they were judged by. Read as the system: what is proven does
+  not depend on who asks.
+  """
+  @spec judged(Intake.t()) :: {:ok, [entry()], map()} | {:error, term()}
+  def judged(%Intake{} = request) do
+    with {:ok, spec} <- spec_view(request, Alternera.SystemActor.new()),
+         tests = Built.tests_by_id(request.tenant_id, test_ids(request)),
+         features = features(spec, List.wrap(request.scenario_changes), tests),
+         {:ok, features, read} <- judge(features, %{request | tests_first: true}) do
+      {:ok, for(%{scenarios: entries} <- features, %{agreement: _} = e <- entries, do: e), read}
+    end
+    |> logged("judge the scenario changes", request)
+  end
+
+  # Every entry with its `standing`: by the rule for one it is about, else
+  # its proof alone.
+  defp judge(features, request) do
+    about? = &(&1.kind in [:added, :reworded] and &1.landed_build == nil)
+
+    ids =
+      if TestAgreements.applies?(request),
+        do: for(%{scenarios: all} <- features, e <- all, about?.(e), t <- e.tests, do: t.id),
+        else: []
+
+    with {:ok, read} <- TestAgreements.read_tests(request.tenant_id, ids) do
+      judged =
+        for feature <- features do
+          scenarios =
+            for entry <- feature.scenarios do
+              if TestAgreements.applies?(request) and about?.(entry),
+                do: TestAgreements.judge(entry, request, read),
+                else: Map.put(entry, :standing, entry.proof)
+            end
+
+          %{feature | scenarios: scenarios}
+        end
+
+      {:ok, judged, read}
+    end
+  end
+
   defp totals(rows, changed) do
     proofs = for %{proof: proof} <- changed, proof != nil, do: proof
+    standings = for %{standing: standing} <- changed, standing != nil, do: standing
     count = fn kind -> Enum.count(rows, &(&1["kind"] == kind)) end
     landed = Enum.count(rows, &ScenarioRows.landed?/1)
 
@@ -168,8 +218,9 @@ defmodule Alternera.Intakes.ScenarioChanges do
       pending: length(rows) - landed,
       landed: landed,
       unplaced: LandInSpec.unplaced(rows),
-      proven: Enum.count(proofs, &(&1 == :proven)),
-      states: Proof.counts(proofs)
+      proven: Enum.count(standings, &TestAgreements.proven?/1),
+      states: Proof.counts(proofs),
+      standings: Enum.frequencies(standings)
     }
   end
 

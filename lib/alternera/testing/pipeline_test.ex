@@ -354,6 +354,13 @@ defmodule Alternera.Testing.PipelineTest do
       require_atomic? false
     end
 
+    # `PipelineTests.rename_steps/4`: the fingerprints from before the rename.
+    update :keep_fingerprints do
+      description "Remember what the test was before a renamed step was carried through it."
+      accept [:renamed]
+      require_atomic? false
+    end
+
     update :accept_result do
       description "Accept new result: the run's snapshot becomes the expectations"
       accept []
@@ -416,6 +423,11 @@ defmodule Alternera.Testing.PipelineTest do
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
 
       authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :developer]}
+    end
+
+    # The system's alone: it says that a test is still the one agreed on.
+    policy action(:keep_fingerprints) do
+      forbid_if always()
     end
 
     policy action_type([:update, :destroy]) do
@@ -566,6 +578,10 @@ defmodule Alternera.Testing.PipelineTest do
 
       description ~s(How the staleness check compares the stubs: {"compare": "structure" | "full", ) <>
                     ~s("headers": {"<answer>": [name]}}; structure when compare is absent)
+    end
+
+    attribute :renamed, :map do
+      description ~s(The test's fingerprints before its steps were renamed, `%{"now", "before"}` (`Testing.PipelineTestFingerprint`\).)
     end
 
     attribute :last_snapshot_at, :utc_datetime_usec do

@@ -249,12 +249,18 @@ grey. A changed one has a mark:
 
 Beside the mark is the scenario's proof, with the spec's own marks and
 words: a tick when every test named for it passes, otherwise
-**No test yet**, **Test not run**, **Failing** or **Has a question**. A
+**No test yet**, **Test not run**, **Failing** or **Has a question**.
+Once the request is approved, the tests of a scenario it adds or rewords
+are also [agreed on by a person](work.md#agree-that-the-tests-are-right):
+until then it says **Test not agreed on yet**, or **Has a note, not seen
+yet**, and after that **Test agreed, failing**, **Test changed since it
+was agreed** or, with a tick, **Proven by a note**. A
 scenario that is not proven shows its note under the sentence: what else
 shows it, or why no test can. A click on a scenario opens it: Given,
 When and Then, its open question, **Why** the request changes it, and
-**Tests that prove it**, each test with its pipeline and latest outcome,
-linked to the test.
+**Tests that prove it**, each test with what it sends and checks, its
+pipeline and latest outcome, linked to the test. Below them is who said
+that the tests are right, or the button to say it.
 
 A feature the request does not change is one line, "7 scenarios,
 unchanged by this request", with **Show them** to list them.

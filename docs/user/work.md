@@ -427,10 +427,46 @@ no test yet". Above it the card still says what is left of the work: the
 tasks to do (**Show the tasks**) or, on a rebuild, the things built that
 need the changes (**Show what is left**).
 
-**Ask for the 2 tests first** asks the assistant to write the missing
-tests for the scenarios that are not proven, to run them and to name
-them on the scenarios, or to say in a scenario's note why no test can
-prove it. It shows only while something is not proven.
+**Ask for the 2 tests first** asks the assistant to write the tests that
+are missing, from what each scenario says, to run them and to name them
+on the scenarios, or to say in a scenario's note why no test can prove
+it. It is there from the moment the request is approved, so the tests
+can be written before the pipeline is. Such a test fails until the
+pipeline does what it checks.
+
+### Agree that the tests are right
+
+A test that passes proves little if it checks the wrong thing. So a
+person says that each scenario's test is right, best before the pipeline
+is built. **Next step** says how many wait for you: **Read them** opens
+each one under Features, with what its test sends and checks. Press
+**This test is right**, or **I have seen the note** when the scenario
+has a note in place of a test. **Ask about it** takes you to the
+conversation instead.
+
+Whose word it is:
+
+- When someone else builds the request, it is the requester's. A tenant
+  admin who does not build it may say it for them.
+- When you build what you asked for yourself, it is yours, and one button
+  on **Next step** agrees on all of them at once. A test that changed
+  since you agreed on it is left out: read it first.
+- When the requester has no login here that opens requests, such as a
+  guest, it is the builder's.
+- When the builder is the only tenant admin, nobody else can speak for a
+  requester who is away. The builder may then agree in the requester's
+  place, after a question that says so, and the scenario and the history
+  read "agreed by …, who builds it, in place of …".
+
+An API key and the assistant can't agree on a test.
+
+The scenario shows who agreed and when. When the test then changes in
+what it sends, checks or answers with, is turned off, or the scenario is
+reworded or given another test, it says **Test changed since it was
+agreed** and counts as not proven until it is agreed on again. A new
+name, a step renamed in the pipeline and the test's move from the draft
+into the pipeline change nothing. Put back as it was, it is agreed on
+again.
 
 **Build version 1** opens the build: what it writes into the spec ("4
 new scenarios and 1 new wording into Sales quotations"), how far the
@@ -447,10 +483,14 @@ build is refused, no message is sent. The notice says
 what landed there. The dialog closes on ×, **Cancel** or Escape, and
 nothing is sent.
 
-A scenario that is not proven does not stop the build: it is written
-into the spec as not proven, with its tests when it has any. A scenario
-that sits under no feature does: the button is off and the card says how
-many to place first. Marking a request as built is a tenant admin's and
+The build waits until every scenario the request adds or rewords is
+proven: its tests are agreed on and pass as they are now, or a person has
+seen its note. A scenario with an open question is not proven. Until then
+the button is off, and a status change over the API or MCP is refused
+too. A scenario that sits under no feature also stops the build: the card
+says how many to place first. A request that was already approved when
+this rule came is built once more without it; the rule holds from its
+next version. Marking a request as built is a tenant admin's and
 a developer's; a builder who is neither sees the button off.
 
 When a built request [changes](requests.md#when-a-request-changes), the

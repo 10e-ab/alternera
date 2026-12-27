@@ -946,6 +946,10 @@ defmodule AlterneraWeb.RequestLive.Changes do
     doc:
       "an estimate the requester asked for (`RequestLive.EstimateCard.next/1`): first in the card"
 
+  slot :agree,
+    doc:
+      "what the scenarios' tests wait for, the reader's word or someone else's (`RequestLive.TestWord.card/1`)"
+
   slot :confirm, doc: "the requester's word on what was built, under a built request's step"
 
   @doc """
@@ -1039,6 +1043,7 @@ defmodule AlterneraWeb.RequestLive.Changes do
       >
         {elem(@step.button, 0)}
       </button>
+      {render_slot(@agree)}
       {if @building, do: render_slot(@build)}
       {render_slot(@confirm)}
     </div>

@@ -33,6 +33,7 @@ defmodule Alternera.Testing.PipelineTests do
   alias Alternera.Testing.AssertionSchemas
   alias Alternera.Testing.IgnoreRuleMatcher
   alias Alternera.Testing.PipelineTest
+  alias Alternera.Testing.PipelineTestFingerprint
   alias Alternera.Testing.PipelineTestFromExchange
   alias Alternera.Testing.PipelineTestResult
   alias Alternera.Testing.PipelineTestRun
@@ -1302,8 +1303,10 @@ defmodule Alternera.Testing.PipelineTests do
 
     case draft_requests(tenant_id, pipeline_id, request_draft_id) do
       {:ok, requests} ->
+        before = named(tenant_id, pipeline_id, renames, requests)
         rename_stubs(tenant_id, pipeline_id, renames, requests)
         rename_expectations(tenant_id, pipeline_id, renames, requests)
+        keep_fingerprints(tenant_id, before)
 
       {:error, error} ->
         Logger.error(
@@ -1349,6 +1352,92 @@ defmodule Alternera.Testing.PipelineTests do
       {:error, error} ->
         Logger.error("Pipeline tests: draft #{id}'s tests were not taken over: #{inspect(error)}")
     end)
+  end
+
+  # The tests that name a renamed step, by id, before the rename: the
+  # fingerprints each has, and the one it gets when all of it is moved.
+  defp named(tenant_id, pipeline_id, renames, requests) do
+    olds = Map.keys(renames)
+
+    PipelineTest
+    |> running_on(:tests, requests)
+    |> Ash.Query.filter(
+      exists(stubs, pipeline_id == ^pipeline_id and step_id in ^olds) or
+        fragment("(?)::text LIKE ?", expectations, ^"%#{pipeline_id}%")
+    )
+    |> Ash.Query.load(:stubs)
+    |> Ash.read(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, tests} ->
+        Map.new(tests, fn test ->
+          {test.id,
+           {PipelineTestFingerprint.all(test),
+            PipelineTestFingerprint.of(moved(test, pipeline_id, renames))}}
+        end)
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline tests: the tests on renamed steps of #{pipeline_id} were not read, so a " <>
+            "person is asked about them again: #{inspect(error)}"
+        )
+
+        %{}
+    end
+  end
+
+  defp moved(test, pipeline_id, renames) do
+    stubs =
+      for stub <- test.stubs do
+        if to_string(stub.pipeline_id) == pipeline_id,
+          do: %{stub | step_id: Map.get(renames, stub.step_id, stub.step_id)},
+          else: stub
+      end
+
+    %{test | stubs: stubs, expectations: rename_checks(test.expectations, pipeline_id, renames)}
+  end
+
+  # A rename changes no test's meaning, so each keeps the fingerprints it had
+  # (`PipelineTestFingerprint`). One that was moved in part (a stub in the
+  # way, a refused write) does something else now, and is asked about again.
+  defp keep_fingerprints(_tenant_id, before) when map_size(before) == 0, do: :ok
+
+  defp keep_fingerprints(tenant_id, before) do
+    PipelineTest
+    |> Ash.Query.for_read(:any)
+    |> Ash.Query.filter(id in ^Map.keys(before))
+    |> Ash.Query.load(:stubs)
+    |> Ash.read(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, tests} ->
+        for test <- tests,
+            {[first | _] = held, whole} <- [Map.fetch!(before, test.id)],
+            now = PipelineTestFingerprint.of(test),
+            now == whole and now != first do
+          test
+          |> Ash.Changeset.for_update(
+            :keep_fingerprints,
+            %{renamed: PipelineTestFingerprint.renamed(test, held)},
+            tenant: tenant_id,
+            authorize?: false
+          )
+          |> update_or_leave()
+          |> case do
+            {:ok, _test} ->
+              :ok
+
+            {:error, error} ->
+              Logger.error(
+                "Pipeline tests: test #{test.id} did not keep its fingerprint over a rename: " <>
+                  inspect(error)
+              )
+          end
+        end
+
+        :ok
+
+      {:error, error} ->
+        Logger.error("Pipeline tests: the renamed tests were not read: #{inspect(error)}")
+    end
   end
 
   # Whose tests run on the renamed step: `{:only, requests}`, or all but
@@ -1711,7 +1800,8 @@ defmodule Alternera.Testing.PipelineTests do
           observed:
             plain(result.observed && Map.drop(result.observed, [:steps, :pipeline_steps])),
           duration_us: result.duration_us,
-          timings: plain(Map.get(result, :timings))
+          timings: plain(Map.get(result, :timings)),
+          fingerprint: PipelineTestFingerprint.of(test)
         }
       end)
 
@@ -1794,7 +1884,7 @@ defmodule Alternera.Testing.PipelineTests do
   def latest_results(pipeline_ids, tenant_id, request_draft_id) do
     sql = """
     SELECT DISTINCT ON (pipeline_test_id) pipeline_test_id, pipeline_id, outcome, id, inserted_at,
-           pipeline_version_id, duration_us, timings
+           pipeline_version_id, duration_us, timings, fingerprint
     FROM pipeline_test_results
     WHERE tenant_id = $1 AND pipeline_id = ANY($2)
       AND request_draft_id IS NOT DISTINCT FROM $3
@@ -1805,7 +1895,17 @@ defmodule Alternera.Testing.PipelineTests do
          {:ok, ids} <- dump_all(pipeline_ids),
          {:ok, [draft]} <- dump_draft(request_draft_id),
          {:ok, %{rows: rows}} <- Alternera.Repo.query(sql, [tenant, ids, draft]) do
-      Map.new(rows, fn [test_id, pipeline_id, outcome, id, inserted_at, version_id, us, timings] ->
+      Map.new(rows, fn [
+                         test_id,
+                         pipeline_id,
+                         outcome,
+                         id,
+                         inserted_at,
+                         version_id,
+                         us,
+                         timings,
+                         fingerprint
+                       ] ->
         {Ecto.UUID.cast!(test_id),
          %{
            pipeline_id: Ecto.UUID.cast!(pipeline_id),
@@ -1814,7 +1914,8 @@ defmodule Alternera.Testing.PipelineTests do
            inserted_at: inserted_at,
            pipeline_version_id: version_id && Ecto.UUID.cast!(version_id),
            duration_us: us,
-           timings: timings
+           timings: timings,
+           fingerprint: fingerprint
          }}
       end)
     else

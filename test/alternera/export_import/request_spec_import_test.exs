@@ -187,6 +187,7 @@ defmodule Alternera.ExportImport.RequestSpecImportTest do
     # Built there, the changes land in the spec there.
     {:ok, request} = Submissions.submit(request, ctx.target_admin, %{})
     {:ok, request} = Submissions.transition(request, ctx.target_admin, :approved)
+    request = proven!(request, ctx.target_admin)
     {:ok, _built} = Submissions.transition(request, ctx.target_admin, :built)
 
     spec = spec!(ctx.target, ctx.target_admin)
