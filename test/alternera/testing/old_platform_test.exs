@@ -199,6 +199,16 @@ defmodule Alternera.Testing.OldPlatformTest do
     refute_received {:asked, _method, _path, _headers}
   end
 
+  test "a URL with a stray percent sign stops nothing, and a mask in it is still seen", ctx do
+    request(ctx, 100, %{url: "http://#{ctx.host}/orders/1?discount=5%zz"})
+    request(ctx, 200, %{url: "http://#{ctx.host}/orders/1?discount=5%zz&key=%5BREDACTED%5D"})
+
+    assert {_site, findings, %{not_compared: 1, different: 1}} = run!(ctx)
+    assert Enum.any?(findings, &(&1.key == "copy|masked"))
+    assert_received {:asked, "GET", "/orders/1", _headers}
+    refute_received {:asked, _method, _path, _headers}
+  end
+
   test "back on the old platform, what the pipeline answered is left out", ctx do
     request(ctx, 100)
     change!(ctx, ctx.unit, :answer, %{answers: :old})

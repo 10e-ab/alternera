@@ -290,11 +290,18 @@ defmodule Alternera.Testing.OldPlatform do
 
   defp unmasked(%{url: url, headers: headers}) do
     mask = DataRedactor.redacted_value()
-    texts = [url, URI.decode(url || "") | Enum.map(headers, fn {_name, value} -> value end)]
+    texts = [url, decoded(url || "") | Enum.map(headers, fn {_name, value} -> value end)]
 
     if Enum.any?(texts, &(is_binary(&1) and String.contains?(&1, mask))),
       do: {:error, :masked},
       else: :ok
+  end
+
+  # A client's URL may have a "%" that is no escape, which `URI.decode/1` raises on.
+  defp decoded(url) do
+    Regex.replace(~r/%([0-9a-fA-F]{2})/, url, fn _escape, hex ->
+      <<String.to_integer(hex, 16)>>
+    end)
   end
 
   defp headers(%{headers: headers}, tenant_id) do
