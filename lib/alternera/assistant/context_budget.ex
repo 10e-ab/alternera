@@ -241,8 +241,13 @@ defmodule Alternera.Assistant.ContextBudget do
     # change_request_status's without_yes, so a client approves a request
     # whose systems have someone who decides, as the page does; about 240
     # bytes (214,289 and 252,925 measured).
+    # masked 253,950 and 343 on 2026-12-26: compare_traffic_with_pipeline,
+    # recorded requests of an old system run through a new pipeline and what
+    # differs, so the assistant can say whether the pipeline is ready to take
+    # over, where it otherwise previewed and read exchanges one by one; about
+    # 870 bytes (253,797 measured).
     config_only: %{tools: 214_400, count: 300},
-    masked: %{tools: 253_050, count: 342},
+    masked: %{tools: 253_950, count: 343},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and

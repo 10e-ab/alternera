@@ -1,22 +1,124 @@
-defmodule AlterneraWeb.Workbench.FlowComparison do
+defmodule Alternera.Testing.FlowComparison do
   @moduledoc """
-  What the comparison of a recorded flow with a pipeline
-  (`Alternera.Testing.FlowRun`) shows, as plain rows for
-  `Workbench.FlowCompareItem`: words for each difference, the step that made
-  each call, and every recorded value masked as the viewer sees recorded
-  traffic. Only the rows are kept, not the exchanges.
+  What the comparison of recorded flows with a pipeline shows, as plain rows
+  for the Workbench's tabs and the `compare_traffic_with_pipeline` tool: words
+  for each difference, the step that made each call, and every recorded value
+  masked as the viewer sees recorded traffic. Only the rows are kept, not the
+  exchanges.
+
+  `one/4` runs one request (`FlowRun`), `many/4` the newest at a host
+  (`FlowBatch`).
   """
 
   alias Alternera.DataMasker
+  alias Alternera.MaskingAccess
   alias Alternera.Pipelines.Flow
   alias Alternera.Proxy.HttpExchange
   alias Alternera.Proxy.RecordedBody
   alias Alternera.Proxy.RewrittenBodies
   alias Alternera.Testing.Difference
+  alias Alternera.Testing.FlowBatch
   alias Alternera.Testing.FlowRun
+  alias Alternera.Testing.PipelineTests
 
   # The most of a body kept for a call's side by side view.
   @body_max 64 * 1024
+
+  @doc """
+  Runs the flow of `exchange` through `pipeline` and answers its `view/4`.
+  `pipelines` are the tenant's. Options: `:actor`, who reads the exchanges and
+  whose masking applies, and `:tenant`, the record.
+  """
+  @spec one(HttpExchange.t(), map(), [map()], keyword()) ::
+          {:ok, map()} | {:error, FlowRun.refusal()}
+  def one(exchange, pipeline, pipelines, opts) do
+    %{actor: actor, tenant: tenant} = Map.new(opts)
+    stored = Enum.map(pipelines, &PipelineTests.stored_form/1)
+    scope = MaskingAccess.scope(actor, tenant.id)
+
+    case FlowRun.run(exchange, PipelineTests.stored_form(pipeline), stored, tenant: tenant) do
+      {:ok, run} -> {:ok, view(run, stored, tenant.id, scope)}
+      {:error, reason} -> {:error, shown_reason(reason, tenant.id, scope)}
+    end
+  end
+
+  @doc """
+  Runs the newest requests like `exchange` (`FlowBatch.requests/3`) through
+  `pipeline` and answers `FlowBatch.add_up/1`'s summary with `:scanned` and
+  `:more?`. Options: `one/4`'s, `:limit`, and `:progress`, called with how many
+  are done and how many there are.
+  """
+  @spec many(HttpExchange.t(), map(), [map()], keyword()) :: {:ok, map()} | {:error, term()}
+  def many(exchange, pipeline, pipelines, opts) do
+    %{actor: actor, tenant: tenant, limit: limit} = Map.new(opts)
+    tell = Keyword.get(opts, :progress, fn _done, _total -> :ok end)
+
+    with {:ok, picked} <- FlowBatch.requests(exchange, pipeline, actor: actor, limit: limit) do
+      stored = Enum.map(pipelines, &PipelineTests.stored_form/1)
+      scope = MaskingAccess.scope(actor, tenant.id)
+      total = length(picked.ids)
+      tell.(0, total)
+
+      summary =
+        picked.ids
+        |> FlowBatch.run(PipelineTests.stored_form(pipeline), stored,
+          actor: actor,
+          tenant: tenant.id,
+          describe: &request(&1, tenant.id, scope),
+          summarise: &findings(&1, stored, tenant.id, scope),
+          progress: &tell.(&1, total),
+          run: [tenant: tenant]
+        )
+        |> Enum.map(&%{&1 | reason: shown_reason(&1.reason, tenant.id, scope)})
+        |> FlowBatch.add_up()
+
+      {:ok, Map.merge(summary, Map.take(picked, [:scanned, :more?]))}
+    end
+  end
+
+  # What stopped a run may quote what it read.
+  defp shown_reason({:failed, %{message: message} = failed}, tenant_id, scope),
+    do: {:failed, %{failed | message: DataMasker.shown_body(message, tenant_id, scope)}}
+
+  defp shown_reason(reason, _tenant_id, _scope), do: reason
+
+  defp request(exchange, tenant_id, scope) do
+    url = DataMasker.shown_url(exchange.url, tenant_id, scope)
+
+    %{
+      method: exchange.method |> to_string() |> String.upcase(),
+      path: String.replace_prefix(url, FlowBatch.origin(url) || "", ""),
+      requested_at: exchange.requested_at
+    }
+  end
+
+  @doc "Why a request was not compared, in words (`FlowRun.run/4`'s and `FlowBatch.run/4`'s reasons)."
+  @spec refusal(term()) :: String.t()
+  def refusal(:ambiguous),
+    do:
+      "More than one recorded request has this correlation id, so the backend calls cannot be " <>
+        "told apart."
+
+  def refusal(:incomplete),
+    do: "Backend calls may still arrive for this request. Run again in half a minute."
+
+  def refusal({:request_body, reason}),
+    do: "The request body #{RecordedBody.describe(reason)}, so the request cannot be run again."
+
+  def refusal({:not_matched, detail}),
+    do: "The pipeline's conditions do not match this request: #{condition(detail[:condition])}."
+
+  def refusal({:failed, %{reason: :timeout}}), do: "The run took too long and was stopped."
+  def refusal({:failed, %{message: message}}), do: "The run stopped: #{message}"
+  def refusal(:not_read), do: "The request is no longer stored."
+  def refusal(_logged), do: "Something went wrong while running it. The log says what."
+
+  defp condition(%{"type" => type} = condition) do
+    value = condition["pattern"] || condition["value"]
+    if is_binary(value), do: "#{type} #{value}", else: type
+  end
+
+  defp condition(_unnamed), do: "none of them names why"
 
   @doc """
   The rows of `run`. `pipelines` are the tenant's (stored form), for the
@@ -36,14 +138,14 @@ defmodule AlterneraWeb.Workbench.FlowComparison do
       calls: calls,
       counts: Enum.frequencies_by(calls, & &1.outcome),
       order: run.diff.order,
-      failures: Enum.map(run.failures, &with_step(&1, show)),
+      failures: run |> failures() |> Enum.map(&with_step(&1, show)),
       not_replayable: Enum.map(run.not_replayable, &with_step(&1, show))
     }
   end
 
   @doc """
   What `run` found, for `Testing.FlowBatch`: each difference, each part that
-  could not be compared and each step that failed, with the difference's key,
+  could not be compared and each step that failed or was not run, with the difference's key,
   `where` it is and one example of the values. Arguments as `view/4`'s.
   """
   @spec findings(FlowRun.t(), [map()], String.t(), DataMasker.scope()) :: [map()]
@@ -64,7 +166,9 @@ defmodule AlterneraWeb.Workbench.FlowComparison do
 
     in_answer ++
       Enum.flat_map(run.diff.calls, &call_findings(&1, show)) ++
-      order_finding(run.diff.order) ++ Enum.map(run.failures, &failure(&1, show))
+      order_finding(run.diff.order) ++
+      (run |> failures() |> Enum.map(&failure(&1, show))) ++
+      Enum.map(run.not_replayable, &not_run(&1, show))
   end
 
   defp call_findings(%{match: match} = call, show) when match in [:missing, :extra] do
@@ -103,12 +207,27 @@ defmodule AlterneraWeb.Workbench.FlowComparison do
     ]
   end
 
+  # A step no recorded call can answer ends as failed too, and is listed as not
+  # run.
+  defp failures(run) do
+    not_run = MapSet.new(run.not_replayable, &{&1.pipeline_id, &1.step_id})
+    Enum.reject(run.failures, &MapSet.member?(not_run, {&1.pipeline_id, &1.step_id}))
+  end
+
   # The message is left out of the key: it may name a value.
   defp failure(failure, show) do
     %{message: message, step: step} = with_step(failure, show)
+    step_finding(step, failure.type, :failed, message)
+  end
 
+  defp not_run(at, show) do
+    note = "Not run: only HTTP calls can be answered from the recording"
+    step_finding(with_step(at, show).step, :not_replayable, :not_compared, note)
+  end
+
+  defp step_finding(step, type, outcome, note) do
     %{
-      key: "step|#{step.pipeline_id}|#{step.step_id}|#{failure.type}",
+      key: "step|#{step.pipeline_id}|#{step.step_id}|#{type}",
       where: :step,
       part: step.name,
       name: nil,
@@ -116,8 +235,8 @@ defmodule AlterneraWeb.Workbench.FlowComparison do
       old: nil,
       new: nil,
       diff: nil,
-      outcome: :failed,
-      note: message
+      outcome: outcome,
+      note: note
     }
   end
 
@@ -269,7 +388,7 @@ defmodule AlterneraWeb.Workbench.FlowComparison do
       name: difference.name,
       old: value(difference, difference.old, side(show, :old_body)),
       new: value(difference, difference.new, side(show, :new_body)),
-      diff: DataMasker.shown_body(difference.diff, show.tenant_id, show.scope),
+      diff: shown_diff(difference.diff, show),
       outcome: if(difference.ignored?, do: :ignored, else: :different),
       note: note(difference)
     }
@@ -324,8 +443,44 @@ defmodule AlterneraWeb.Workbench.FlowComparison do
   defp value(_difference, value, _show), do: to_string(value)
 
   # What masking does to each side's body, read once for all its values.
-  defp with_bodies(show, old, new),
-    do: Map.merge(show, %{old_body: masked_body(old, show), new_body: masked_body(new, show)})
+  defp with_bodies(show, old, new) do
+    Map.merge(show, %{
+      old_body: masked_body(old, show),
+      new_body: masked_body(new, show),
+      old_lines: shown_lines(old, show),
+      new_lines: shown_lines(new, show)
+    })
+  end
+
+  # The lines of a body as masking leaves them, nil when it leaves all of them.
+  defp shown_lines(text, show) do
+    shown = DataMasker.shown_body(text, show.tenant_id, show.scope)
+    if shown != text, do: shown |> String.split("\n") |> MapSet.new(&String.trim/1)
+  end
+
+  # A body pattern may span lines, which it no longer does in a diff, where each
+  # line has a mark before it. So a line is shown only when masking left it in
+  # the whole body it is from. An unchanged line is in both.
+  defp shown_diff(nil, _show), do: nil
+
+  defp shown_diff(diff, show) do
+    sides = %{"-" => [show[:old_lines]], "+" => [show[:new_lines]]}
+    both = [show[:old_lines], show[:new_lines]]
+
+    if both == [nil, nil] do
+      diff
+    else
+      diff
+      |> String.split("\n")
+      |> Enum.map_join("\n", fn line ->
+        {mark, text} = String.split_at(line, 1)
+
+        if Enum.all?(Map.get(sides, mark, both), &(&1 == nil or String.trim(text) in &1)),
+          do: line,
+          else: mark <> " " <> DataMasker.mask_value()
+      end)
+    end
+  end
 
   defp side(show, side), do: Map.put(show, :body, Map.get(show, side, :unmasked))
 

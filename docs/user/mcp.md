@@ -100,7 +100,7 @@ The full list, with every argument, is generated from the code on
 | Tests                     | `list_tests`, `get_test_guide`, `create_test`, `create_test_from_exchange`, `grep_tests`, `lint_tests`, `save_test_changes` | Writes need `developer` or above            |
 | Pipeline tests            | `list_pipeline_tests`, `create_pipeline_test`, `run_pipeline_tests`, `set_pipeline_test_schedule` | Reads any role; writes and runs `developer` or above |
 | Pipeline releases         | `list_pipeline_releases`, `create_pipeline_release`, `activate_pipeline_release` (`environment_id` for one environment), `promote_pipeline_release`, `roll_back_pipeline_release`, `list_environments`, `export_pipeline_release`, `discard_pipeline_release`, `set_pipeline_release_control` | Reads any role; writes `developer` or above; `set_pipeline_release_control` changes a tenant setting and needs `tenant_admin` |
-| Pipelines                 | `list_pipelines`, `grep_pipelines`, `find_pipeline_references`, `lint_pipelines`, `check_pipeline_changes`, `rename_in_pipelines`, `replace_in_pipelines`, `extract_pipeline`, `inline_pipeline`, `save_pipeline_changes`, `create_pipeline_tests_from_traffic`, `explain_exchange_performance`, `get_pipeline_performance`, `find_costly_exchanges`, `get_pipeline_guide`, `describe_pipelines`, `list_pipeline_plugins`, `get_pipeline_text`, `check_pipeline_text`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `save_pipeline_text`, `run_pipeline_step`, `compile_pipelines`, `list_recipes`, `save_recipe`, `delete_recipe` | Reads any role; writes, `run_pipeline_step`, a `preview_pipeline` given steps (rather than a saved pipeline as it is) and `create_pipeline_tests_from_traffic` `developer` or above |
+| Pipelines                 | `list_pipelines`, `grep_pipelines`, `find_pipeline_references`, `lint_pipelines`, `check_pipeline_changes`, `rename_in_pipelines`, `replace_in_pipelines`, `extract_pipeline`, `inline_pipeline`, `save_pipeline_changes`, `create_pipeline_tests_from_traffic`, `explain_exchange_performance`, `get_pipeline_performance`, `find_costly_exchanges`, `compare_traffic_with_pipeline`, `get_pipeline_guide`, `describe_pipelines`, `list_pipeline_plugins`, `get_pipeline_text`, `check_pipeline_text`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `save_pipeline_text`, `run_pipeline_step`, `compile_pipelines`, `list_recipes`, `save_recipe`, `delete_recipe` | Reads any role; writes, `run_pipeline_step`, a `preview_pipeline` given steps (rather than a saved pipeline as it is) `compare_traffic_with_pipeline` and `create_pipeline_tests_from_traffic` `developer` or above |
 | Stores                    | `list_stores`, `list_store_keys`, `get_store_entry`, `clear_store`, `update_store_config` | Reads any role; writes `developer` or above; `secret` in `update_store_config` takes `tenant_admin` |
 | Tenant settings           | `get_tenant_settings`, one `update_tenant_<group>` tool per settings group       | Reads any role; writes `tenant_admin`        |
 | Certificates              | `list_tenant_certificates`, `create_upstream_client_cert`, `generate_proxy_client_cert` | Reads any role; writes `tenant_admin`   |
@@ -528,6 +528,16 @@ tests, or for the pipelines you name. `list_pipelines` gives one short
 row per pipeline (its plugins and step count, not the steps themselves)
 and says how many there are in all; `detail: true` adds each section's
 steps.
+
+`compare_traffic_with_pipeline` runs requests an old system handled
+through a new pipeline, as [Compare with a pipeline](flow-comparison.md)
+does: the backends' answers come from the recording, so nothing is sent,
+and nothing is saved. Give it an `exchange_id` and a `pipeline`. It answers
+with that request call by call or, with `requests` (up to 100), with what
+differs in the newest ones to the same host, each difference counted once
+with up to five exchange ids. Values are masked as you see recorded
+traffic, and cut at 300 characters (a text diff at 1,000). Over HTTP it is
+`POST /pipelines/compare-traffic`.
 
 Three tools say where pipelines spend their time and reductions, step by
 step, with no recorded value in their answers (no URL, header, body or

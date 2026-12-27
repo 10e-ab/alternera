@@ -75,6 +75,7 @@ defmodule AlterneraWeb.FeatureSurfaces do
     Alternera.Mcp.PipelinesTools => [:pipelines],
     Alternera.Mcp.PipelineExploreTools => [:pipelines],
     Alternera.Mcp.PipelinePerformanceTools => [:pipelines],
+    Alternera.Mcp.FlowCompareTools => [:pipelines],
     Alternera.Mcp.PipelineRefactorTools => [:pipelines],
     Alternera.Mcp.ApiDefinitionTools => [:pipelines],
     Alternera.Mcp.ApiExampleTools => [:pipelines],

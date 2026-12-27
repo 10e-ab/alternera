@@ -296,6 +296,7 @@ through `ash_ai`; the tool implementations are grouped by area under
 | `PipelinesTools` | Pipelines, their executions, compilation and active versions; describing, validating, previewing and match-testing pipelines; running a step from the preview and keeping or dropping its output.
 | `PipelineExploreTools` | Every pipeline at once: `grep_pipelines`, `find_pipeline_references` and `lint_pipelines`.
 | `PipelinePerformanceTools` | What steps cost: `get_pipeline_performance`, `find_costly_exchanges` and `explain_exchange_performance`.
+| `FlowCompareTools` | `compare_traffic_with_pipeline`: recorded requests of an old system run through a pipeline (`Testing.FlowComparison`), one call by call, or up to 100 with their differences counted. For developers and tenant admins; values are masked for the caller.
 | `PipelineRefactorTools` | Changes across pipelines: `check_pipeline_changes`, `save_pipeline_changes`, `rename_in_pipelines`, `replace_in_pipelines`, `extract_pipeline`, `inline_pipeline` and `create_pipeline_tests_from_traffic`.
 | `TriggerTools` | Pipeline triggers: listing, reading, saving and deleting them, and `run_pipeline_trigger_now`.
 | `ReviewTools` | Review sessions: joining and leaving one, listing and reading its items and changes, focusing an item, proposing and applying a verdict, and the dismissed changes.

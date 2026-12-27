@@ -385,6 +385,7 @@ defmodule AlterneraWeb.Router do
         :explain_exchange_performance,
         :get_pipeline_performance,
         :find_costly_exchanges,
+        :compare_traffic_with_pipeline,
         :check_pipeline_changes,
         :rename_in_pipelines,
         :replace_in_pipelines,

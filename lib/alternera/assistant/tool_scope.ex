@@ -56,6 +56,8 @@ defmodule Alternera.Assistant.ToolScope do
     # types of their bodies, and the ids of the exchanges a check faults.
     :infer_api_definition,
     :check_api_definition_traffic,
+    # Recorded requests run through a pipeline: the values that differ.
+    :compare_traffic_with_pipeline,
     # The pipeline store's keys and values hold what pipelines kept of
     # requests and responses.
     :get_store_entry,

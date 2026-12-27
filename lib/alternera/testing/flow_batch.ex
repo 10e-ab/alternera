@@ -232,11 +232,14 @@ defmodule Alternera.Testing.FlowBatch do
       %{outcome: :not_compared, reason: :crashed, findings: []}
   end
 
-  # A step no recording can answer was not run, so nothing after it can be
-  # called the same.
-  defp outcome(%{diff: %{result: :same}, not_replayable: [_ | _]}), do: :not_compared
-  defp outcome(%{diff: %{result: :not_comparable}}), do: :not_compared
-  defp outcome(%{diff: %{result: result}}), do: result
+  @doc """
+  How a run counts. A step no recording can answer was not run, so nothing
+  after it can be called the same.
+  """
+  @spec outcome(FlowRun.t() | map()) :: :same | :different | :not_compared
+  def outcome(%{diff: %{result: :same}, not_replayable: [_ | _]}), do: :not_compared
+  def outcome(%{diff: %{result: :not_comparable}}), do: :not_compared
+  def outcome(%{diff: %{result: result}}), do: result
 
   @doc """
   Adds the results up. A finding is the first run's that had it, with `count`

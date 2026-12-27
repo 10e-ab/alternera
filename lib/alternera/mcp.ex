@@ -379,6 +379,19 @@ defmodule Alternera.Mcp do
       """
     end
 
+    # Recorded requests of an old system through a new pipeline
+    # (`Mcp.FlowCompareTools`).
+    tool :compare_traffic_with_pipeline,
+         Alternera.Mcp.FlowCompareTools,
+         :compare_traffic_with_pipeline do
+      description """
+      Is a new pipeline ready to replace an old system? Runs requests the
+      old one handled through it, the backends answering from the recording,
+      and lists what differs: answers, backend calls changed, missing or
+      extra, failed steps. Sends and saves nothing.
+      """
+    end
+
     # Several pipelines changed as one (`Mcp.PipelineRefactorTools`).
     tool :check_pipeline_changes,
          Alternera.Mcp.PipelineRefactorTools,
@@ -2871,6 +2884,7 @@ defmodule Alternera.Mcp do
     resource Alternera.Mcp.PipelinesTools
     resource Alternera.Mcp.PipelineExploreTools
     resource Alternera.Mcp.PipelinePerformanceTools
+    resource Alternera.Mcp.FlowCompareTools
     resource Alternera.Mcp.PipelineRefactorTools
     resource Alternera.Mcp.EditingTools
     resource Alternera.Mcp.ReviewTools

@@ -2,7 +2,7 @@ defmodule AlterneraWeb.WorkbenchFlowCompareTest do
   @moduledoc """
   A recorded request compared with a pipeline as a Workbench tab
   (`Workbench.FlowCompareItem`): which pipelines it offers, what it says of a
-  run (`Workbench.FlowComparison`), and one tab per request. How the request
+  run (`Testing.FlowComparison`), and one tab per request. How the request
   runs is `Alternera.Testing.FlowRunTest`'s.
   """
 
