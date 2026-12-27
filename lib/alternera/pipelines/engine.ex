@@ -58,6 +58,10 @@ defmodule Alternera.Pipelines.Engine do
     errors: 5
   }
 
+  # What `served/1` calls a request that runs drafts, or what is saved, in a
+  # space of its own.
+  @drafted [:request_draft, :open_draft, :saved_call]
+
   # Client API
 
   @doc """
@@ -215,7 +219,7 @@ defmodule Alternera.Pipelines.Engine do
     case {served(request), Pipelines.TenantVars.environment(request)} do
       # An Async step's run that a draft started: the drafts run in it too.
       {{kind, _draft, _base} = drafted, _environment}
-      when kind in [:request_draft, :open_draft] ->
+      when kind in @drafted ->
         with {:ok, prepared, off} <- draft_run_set(tenant_id, drafted) do
           request
           |> with_draft_store(tenant_id, drafted)
@@ -288,8 +292,17 @@ defmodule Alternera.Pipelines.Engine do
   # runs, and a request an access check would have decided on is refused
   # (`apply_off/3`).
   defp apply_served(request, tenant_id, opts) do
-    served = served(request)
     off? = TenantFeatures.off?(tenant_id, :pipelines)
+
+    case live_gate(request, tenant_id, off?, opts) do
+      {:refuse, error} -> refuse_before_pipelines(request, error)
+      :unread -> refuse_unread(request, tenant_id, System.monotonic_time(:microsecond))
+      {request, blocks} -> apply_gated(request, tenant_id, off?, blocks, opts)
+    end
+  end
+
+  defp apply_gated(request, tenant_id, off?, blocks, opts) do
+    served = served(request)
 
     case api_access(request, tenant_id, served) do
       {:refuse, error} ->
@@ -309,27 +322,152 @@ defmodule Alternera.Pipelines.Engine do
           {:releases, environment_id} ->
             apply_environment(request, tenant_id, environment_id, opts)
 
-          {kind, draft, base} when kind in [:request_draft, :open_draft] ->
-            apply_drafts(request, tenant_id, {kind, draft, base}, opts)
+          {kind, draft, base} when kind in @drafted ->
+            apply_drafts(request, tenant_id, {kind, draft, base}, blocks, opts)
         end
     end
   end
 
-  # A request's drafts, or a pipeline's unsaved one, lie over its environment's
-  # set when the app itself put them on `auth_info` (`Proxy.ForwardCall`); no
-  # header does.
-  defp served(request) do
-    base = Pipelines.EnvironmentReleases.served(request)
+  # A draft token gives its call a draft to run, never access: the call
+  # first passes what the same call without the token would meet, the API
+  # access and the access blocks its environment serves
+  # (`EnvironmentReleases.served/1`), decided on the request as it arrived,
+  # before a step of the draft runs. A refusal is the one Live gives. What
+  # the draft asks for is checked after it, on its own: an API's grant on
+  # one side does not make the block on the other step aside.
+  #
+  # Returns the request, unmarked, carrying what Live lets in
+  # (`pipeline_state.live_access`), which the runner asks again for a request
+  # a step of the draft changed, and the access blocks Live has, by pipeline
+  # id: the draft's cascade holds each pipeline it enters to its Live block
+  # too (`with_live_blocks/2`). An ordinary call and a send in the app
+  # (`ForwardCall`), which carry no token, pass untouched.
+  defp live_gate(%{auth_info: %{draft_call: %{token_id: id}}} = request, tenant_id, off?, opts)
+       when is_binary(id) do
+    # Its reads are the decision's own process's.
+    steps_possible!(opts)
+    live = Pipelines.EnvironmentReleases.served(request)
 
+    case api_access(request, tenant_id, live) do
+      {:refuse, error} ->
+        {:refuse, error}
+
+      # Nothing runs (`apply_off/3`), so no block opens anything.
+      _allowed when off? ->
+        {request, %{}}
+
+      allowed ->
+        # The groups its clients are in are read once for both sides.
+        allowed = ClientGroups.stamp(allowed)
+
+        with {:ok, pipelines} <- served_list(tenant_id, live) do
+          access =
+            Pipelines.Access.live([pipelines | module_set(tenant_id, live, opts)], allowed)
+
+          case Pipelines.Access.live_refusal(access, allowed) do
+            nil ->
+              {allowed |> Map.delete(:api_access) |> put_live_access(access),
+               live_blocks(pipelines, allowed)}
+
+            error ->
+              {:refuse, error}
+          end
+        end
+    end
+  end
+
+  defp live_gate(request, _tenant_id, _off?, _opts), do: {request, %{}}
+
+  defp put_live_access(request, %{sets: []}), do: request
+
+  defp put_live_access(request, access),
+    do:
+      Map.update(
+        request,
+        :pipeline_state,
+        %{live_access: access},
+        &Map.put(&1, :live_access, access)
+      )
+
+  # Its work is done with the cascade: it is not kept with the exchange.
+  defp drop_live_access({:ok, %{pipeline_state: %{live_access: _}} = request, applied}),
+    do: {:ok, Map.update!(request, :pipeline_state, &Map.delete(&1, :live_access)), applied}
+
+  defp drop_live_access(result), do: result
+
+  # The set of the module a compiled Live runs, beside the list: until a
+  # compile of what was released last is done, the module holds the set before
+  # it. An environment's own module holds the set its list does. One that
+  # raises is left out, as Live then runs the list (`Evaluator`).
+  defp module_set(tenant_id, live, opts) do
+    case tenants_live?(tenant_id, live) && evaluation_mode(tenant_id, opts) do
+      {:compiled, module, _version} -> [module.match_definitions()]
+      _interpreted -> []
+    end
+  rescue
+    error ->
+      Logger.error(
+        "Access of the compiled pipelines of tenant #{tenant_id} could not be read, " <>
+          "the list decides: #{Exception.message(error)}"
+      )
+
+      []
+  end
+
+  # An environment with no release of its own yet runs the tenant's Live
+  # (`apply_environment/4`).
+  defp tenants_live?(_tenant_id, :default), do: true
+
+  defp tenants_live?(tenant_id, {:releases, environment_id}),
+    do: environment_set(tenant_id, environment_id) == {:ok, :default}
+
+  defp tenants_live?(_tenant_id, :saves), do: false
+
+  # None where an API granted the call Live: its blocks step aside there.
+  defp live_blocks(_pipelines, %{api_access: api}) when is_binary(api), do: %{}
+
+  defp live_blocks(pipelines, _request) do
+    for pipeline <- pipelines,
+        Pipelines.Access.restricted?(pipeline),
+        into: %{},
+        do: {to_string(pipeline.id), Pipelines.Access.block(pipeline)}
+  end
+
+  defp with_live_blocks(prepared, blocks) when blocks == %{}, do: prepared
+
+  defp with_live_blocks(prepared, blocks) do
+    Enum.map(prepared, fn pipeline ->
+      case Map.fetch(blocks, to_string(pipeline.id)) do
+        {:ok, block} -> Map.put(pipeline, :live_block, block)
+        :error -> pipeline
+      end
+    end)
+  end
+
+  # A send from the app lays a request's drafts, or a pipeline's unsaved one,
+  # over its environment's set (`auth_info.request_draft` and `open_draft`,
+  # `Proxy.ForwardCall`). A call whose `Alternera-Draft` header the door
+  # accepted (`auth_info.draft_call`, `Proxy.DraftCall`) lays the request's
+  # drafts over what is saved, or runs what is saved, whatever its
+  # environment serves: the environment gives it the variables, secrets and
+  # settings alone, and the access its caller must have there too
+  # (`live_gate/4`).
+  defp served(request) do
     case request do
+      %{auth_info: %{draft_call: %{kind: :request, request_id: request_id}}} ->
+        {:request_draft, request_id, :saves}
+
+      %{auth_info: %{draft_call: %{kind: :saved}}} ->
+        {:saved_call, "saved", :saves}
+
       %{auth_info: %{request_draft: request_id}} when is_binary(request_id) ->
-        {:request_draft, request_id, base}
+        {:request_draft, request_id, Pipelines.EnvironmentReleases.served(request)}
 
       %{auth_info: %{open_draft: %Pipelines.Pipeline{} = pipeline}} ->
-        {:open_draft, pipeline, base}
+        {:open_draft, pipeline, Pipelines.EnvironmentReleases.served(request)}
 
       _request ->
-        base
+        Pipelines.EnvironmentReleases.served(request)
     end
   end
 
@@ -343,6 +481,20 @@ defmodule Alternera.Pipelines.Engine do
   # No step runs, so nothing here asks for the decision's own process
   # (`steps_possible!/1`) and no body is read: a body condition of a
   # guarded pipeline, assumed to hold (`Pipelines.BodyMatch`), refuses.
+  #
+  # A send of a draft, with a token or from the app, is refused as well: it
+  # would go on with nothing of the draft run.
+  defp apply_off(request, _tenant_id, {kind, _draft, _base}) when kind in @drafted do
+    refuse_before_pipelines(
+      request,
+      Error.new(
+        "pipelines_off",
+        "the tenant's Pipelines feature is turned off, so the draft was not run",
+        status: 503
+      )
+    )
+  end
+
   defp apply_off(%{api_access: api} = request, _tenant_id, _served) when is_binary(api),
     do: refuse_before_pipelines(request, pipelines_off())
 
@@ -403,7 +555,7 @@ defmodule Alternera.Pipelines.Engine do
   end
 
   defp served_list(tenant_id, {kind, _draft, _base} = served)
-       when kind in [:request_draft, :open_draft],
+       when kind in @drafted,
        do: drafted_set(tenant_id, served)
 
   defp served_list(tenant_id, {:releases, environment_id}) do
@@ -451,7 +603,7 @@ defmodule Alternera.Pipelines.Engine do
   defp access_table(:saves), do: :saved
   defp access_table({:releases, environment_id}), do: {:environment, environment_id}
 
-  defp access_table({kind, _draft, base}) when kind in [:request_draft, :open_draft],
+  defp access_table({kind, _draft, base}) when kind in @drafted,
     do: access_table(base)
 
   defp decide_api(request, entries) do
@@ -519,16 +671,21 @@ defmodule Alternera.Pipelines.Engine do
     end
   end
 
-  defp apply_drafts(request, tenant_id, served, opts) do
+  # Its steps may run: asked before the drafts are read, which the decision's
+  # own process then does.
+  defp apply_drafts(request, tenant_id, served, live_blocks, opts) do
+    steps_possible!(opts)
+
     case draft_run_set(tenant_id, served) do
       {:ok, prepared, off} ->
         request
         |> with_draft_store(tenant_id, served)
         |> apply_prepared(
           tenant_id,
-          prepared,
+          with_live_blocks(prepared, live_blocks),
           Keyword.put(opts, :call_targets, draft_targets(prepared, off, tenant_id))
         )
+        |> drop_live_access()
 
       :unread ->
         refuse_unread(request, tenant_id, System.monotonic_time(:microsecond))
@@ -563,8 +720,9 @@ defmodule Alternera.Pipelines.Engine do
   # `drafted_set/2`, and the drafts that are turned off.
   defp draft_run_set(tenant_id, {_kind, _draft, base} = served) do
     with {:ok, live} <- served_list(tenant_id, base),
-         {:ok, drafts} <- drafts(tenant_id, served),
-         {:ok, prepared} <- prepare_drafts(tenant_id, drafts) do
+         {:ok, numbered} <- drafts(tenant_id, served),
+         {:ok, prepared} <- prepare_drafts(tenant_id, numbered) do
+      drafts = Enum.map(numbered, &elem(&1, 0))
       drafted = MapSet.new(drafts, &to_string(&1.id))
       others = Enum.reject(live, &MapSet.member?(drafted, to_string(&1.id)))
       set = Enum.sort_by(prepared ++ others, &{&1.priority, &1.name})
@@ -575,11 +733,13 @@ defmodule Alternera.Pipelines.Engine do
     end
   end
 
+  defp drafts(_tenant_id, {:saved_call, _key, _base}), do: {:ok, []}
+
   defp drafts(tenant_id, {:request_draft, request_id, _base}),
-    do: Pipelines.RequestDraft.pipelines(request_id, tenant_id)
+    do: Pipelines.RequestDraft.numbered(request_id, tenant_id)
 
   defp drafts(tenant_id, {:open_draft, %{tenant_id: tenant_id} = pipeline, _base}),
-    do: {:ok, [pipeline]}
+    do: {:ok, [{pipeline, nil}]}
 
   defp drafts(tenant_id, {:open_draft, pipeline, _base}) do
     Logger.error("Unsaved draft of pipeline #{pipeline.id} refused: not tenant #{tenant_id}'s")
@@ -591,12 +751,12 @@ defmodule Alternera.Pipelines.Engine do
       SchemaRegistry.with_snapshot(tenant_id, :newest, fn lookup ->
         {:ok,
          for(
-           draft <- drafts,
+           {draft, save_number} <- drafts,
            draft.enabled,
            do:
              %{draft | revision: nil}
              |> compile_pipeline(:newest, lookup, nil)
-             |> Map.put(:draft_run?, true)
+             |> Map.merge(%{draft_run?: true, draft_save: save_number})
          )}
       end)
     end)
@@ -661,6 +821,7 @@ defmodule Alternera.Pipelines.Engine do
   # A prepared list run interpreted, its Call steps finding their callees
   # in the same list.
   defp apply_prepared(request, tenant_id, prepared, opts) do
+    steps_possible!(opts)
     start_time = System.monotonic_time(:microsecond)
     {targets, opts} = Keyword.pop(opts, :call_targets)
     targets = targets || Pipelines.Releases.call_targets(prepared, tenant_id)
@@ -1934,7 +2095,10 @@ defmodule Alternera.Pipelines.Engine do
   defp with_consumed(summary, _pipeline), do: summary
 
   # A draft ran, not a saved revision (`PipelineExecution.draft_run?/1`).
-  defp with_draft_mark(summary, %{draft_run?: true}), do: Map.put(summary, :draft_run, true)
+  # `draft_save` is the number of the save it held, nil for unsaved changes.
+  defp with_draft_mark(summary, %{draft_run?: true} = pipeline),
+    do: Map.merge(summary, %{draft_run: true, draft_save: Map.get(pipeline, :draft_save)})
+
   defp with_draft_mark(summary, _pipeline), do: summary
 
   defp answered_by(%{status: :respond} = stop),

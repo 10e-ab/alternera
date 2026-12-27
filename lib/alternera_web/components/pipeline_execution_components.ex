@@ -444,7 +444,7 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
             </span>
             <span
               :if={PipelineExecution.draft_run?(execution)}
-              title="A draft of the pipeline ran, sent with Send request"
+              title="A draft of the pipeline ran, asked for with Send request or an Alternera-Draft header"
               class="alternera-pill alternera-pill-gray flex-shrink-0"
             >
               Draft
@@ -823,7 +823,7 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
             <.details_field
               :if={PipelineExecution.draft_run?(@execution)}
               label="Revision"
-              value="None: a draft ran, sent with Send request"
+              value="None: a draft ran"
             />
 
             <.details_field
@@ -1664,7 +1664,7 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
         <span
           :if={PipelineExecution.draft_run?(@execution)}
           data-draft-badge
-          title="A draft of the pipeline ran, sent with Send request"
+          title="A draft of the pipeline ran, asked for with Send request or an Alternera-Draft header"
           class="alternera-pill alternera-pill-gray"
         >
           Draft

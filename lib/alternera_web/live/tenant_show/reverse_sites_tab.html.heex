@@ -507,6 +507,17 @@
           help="The environment this site's requests run in. A signed-in client's own environment wins over it. Saved runs the pipelines as saved, before a release makes them live. None: what is live."
         />
 
+        <.alternera_checkbox
+          label="Accept draft calls"
+          name="site_form[accept_draft_calls]"
+          checked={@site_form["accept_draft_calls"] == "true"}
+          help={ReverseSiteForm.draft_calls_help()}
+        />
+        <ReverseSiteForm.draft_calls_need_sign_in
+          id="reverse-site-draft-calls-need-sign-in"
+          form={@site_form}
+        />
+
         <div id="reverse-site-sign-in" class="space-y-3">
           <span
             id="reverse-site-sign-in-label"

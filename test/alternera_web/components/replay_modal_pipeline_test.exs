@@ -11,6 +11,8 @@ defmodule AlterneraWeb.Components.ReplayModalPipelineTest do
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
+  alias Alternera.DraftTokenFixtures
+  alias Alternera.Pipelines.PipelineExecution
   alias Alternera.Proxy.HttpExchange
   alias AlterneraWeb.Components.ReplayModal
 
@@ -103,7 +105,203 @@ defmodule AlterneraWeb.Components.ReplayModalPipelineTest do
     view
   end
 
+  # An exchange that ran `request`'s drafts of `pipelines`.
+  defp ran_drafts(ctx, request, pipelines) do
+    fact = %{"ran" => "draft", "request_id" => request.id, "reference" => "456789ab"}
+    ran = exchange(ctx.tenant, %{metadata: %{"draft" => fact}})
+
+    for pipeline <- pipelines do
+      PipelineExecution
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: ctx.tenant.id,
+        pipeline_id: pipeline.id,
+        exchange_id: ran.id,
+        method: "PUT",
+        original_url: ran.url,
+        transformed_url: ran.url,
+        conditions_matched: true,
+        summary: %{"draft_run" => true},
+        execution_time_us: 10,
+        success: true
+      })
+      |> Ash.create!(tenant: ctx.tenant.id, authorize?: false)
+    end
+
+    ran
+  end
+
+  defp two_drafts(ctx) do
+    [first, second] =
+      for _ <- 1..2, do: DraftTokenFixtures.pipeline!(ctx.tenant, "192.0.2.10", [])
+
+    request = DraftTokenFixtures.request!(ctx.tenant, ctx.user, [first, second])
+
+    drafts =
+      for pipeline <- [first, second],
+          do: DraftTokenFixtures.draft!(request, ctx.user, pipeline, %{})
+
+    {request, [first, second], drafts}
+  end
+
   @pipeline %{"id" => "11111111-1111-7111-8111-111111111111", "name" => "erp", "revision" => 15}
+
+  describe "an exchange that ran a draft" do
+    test "from the monitor says that the draft is gone and what runs instead", ctx do
+      draft = %{"ran" => "draft", "request_id" => Ecto.UUID.generate(), "reference" => "456789ab"}
+      ran = exchange(ctx.tenant, %{metadata: %{"draft" => draft}})
+      view = ctx |> host() |> open(ran)
+      assert has_element?(view, "[id$=replay-draft-callout]", "is gone")
+      assert has_element?(view, "[id$=replay-draft-callout]", "Draft of 456789ab")
+      assert has_element?(view, "[id$=replay-draft-callout]", "runs what is live")
+      refute has_element?(view, "[id$=replay-run]")
+
+      view = ctx |> host() |> open(exchange(ctx.tenant))
+      refute has_element?(view, "[id$=replay-draft-callout]")
+      refute has_element?(view, "[id$=replay-run]")
+    end
+
+    test "from the monitor starts on that draft while its request is open", ctx do
+      pipeline = DraftTokenFixtures.pipeline!(ctx.tenant, "192.0.2.10", [])
+      request = DraftTokenFixtures.request!(ctx.tenant, ctx.user, [pipeline])
+      draft = DraftTokenFixtures.draft!(request, ctx.user, pipeline, %{})
+      fact = %{"ran" => "draft", "request_id" => request.id, "reference" => "456789ab"}
+      view = ctx |> host() |> open(exchange(ctx.tenant, %{metadata: %{"draft" => fact}}))
+
+      assert has_element?(view, "[id$=replay-run] option[value='draft:#{request.id}'][selected]")
+      assert has_element?(view, "[id$=replay-runs-draft-callout]", "Retry a line")
+      refute has_element?(view, "[id$=replay-draft-callout]")
+      refute has_element?(view, "select[name=mode]")
+
+      form = element(view, "form[phx-submit]")
+      render_change(form, %{"_target" => ["run"], "run" => "live"})
+      assert has_element?(view, "[id$=replay-draft-callout]", "Pick it under Run")
+      assert has_element?(view, "[id$=replay-draft-callout]", "what is live")
+      refute has_element?(view, "[id$=replay-runs-draft-callout]")
+      render_change(form, %{"_target" => ["run"], "run" => "draft:#{request.id}"})
+
+      # Gone between the look and the send: refused, never sent to Live.
+      Ash.destroy!(draft, authorize?: false, tenant: ctx.tenant.id)
+      render_submit(form)
+      assert render(view) =~ "The draft is no longer there, so nothing was sent."
+    end
+
+    test "that a closed request holds is not offered from the monitor", ctx do
+      pipeline = DraftTokenFixtures.pipeline!(ctx.tenant, "192.0.2.10", [])
+      request = DraftTokenFixtures.request!(ctx.tenant, ctx.user, [pipeline])
+      DraftTokenFixtures.draft!(request, ctx.user, pipeline, %{})
+
+      Alternera.Repo.query!("UPDATE intakes SET status = 'declined' WHERE id = $1", [
+        Ecto.UUID.dump!(request.id)
+      ])
+
+      fact = %{"ran" => "draft", "request_id" => request.id, "reference" => "456789ab"}
+      view = ctx |> host() |> open(exchange(ctx.tenant, %{metadata: %{"draft" => fact}}))
+      assert has_element?(view, "[id$=replay-draft-callout]", "is gone")
+      refute has_element?(view, "[id$=replay-run]")
+    end
+
+    test "or was refused says that nothing ran and what this send runs", ctx do
+      fact = %{"refused" => "the token is not known"}
+      view = ctx |> host() |> open(exchange(ctx.tenant, %{metadata: %{"draft" => fact}}))
+      callout = "[id$=replay-draft-callout]"
+      assert has_element?(view, callout, "This call was refused")
+      assert has_element?(view, callout, "without its Alternera-Draft header")
+      assert has_element?(view, callout, "runs what is live")
+      refute has_element?(view, "[id$=replay-run]")
+    end
+
+    test "is not offered when one of the drafts that ran is gone", ctx do
+      {request, pipelines, [gone, _held]} = two_drafts(ctx)
+      ran = ran_drafts(ctx, request, pipelines)
+      view = ctx |> host() |> open(ran)
+      assert has_element?(view, "option[value='draft:#{request.id}'][selected]")
+
+      # Gone after the look: the send is refused, though one draft is left.
+      Ash.destroy!(gone, authorize?: false, tenant: ctx.tenant.id)
+      view |> element("form[phx-submit]") |> render_submit()
+      assert render(view) =~ "The draft is no longer there, so nothing was sent."
+
+      view = ctx |> host() |> open(ran)
+      assert has_element?(view, "[id$=replay-draft-callout]", "is gone")
+      refute has_element?(view, "[id$=replay-run]")
+    end
+
+    test "is refused from the monitor once it is switched off or private", ctx do
+      {request, [first, second], [draft, _other]} = two_drafts(ctx)
+      ran = ran_drafts(ctx, request, [first])
+
+      for {changes, why} <- [
+            {%{enabled: false}, "switches the pipeline off"},
+            {%{private: true}, "makes the pipeline private"}
+          ] do
+        DraftTokenFixtures.save_draft!(draft, ctx.user, first, changes)
+        view = ctx |> host() |> open(ran)
+        view |> element("form[phx-submit]") |> render_submit()
+        assert render(view) =~ why
+      end
+
+      assert second.enabled
+    end
+
+    test "of another pipeline is not called gone on this one's page", ctx do
+      pipeline = DraftTokenFixtures.pipeline!(ctx.tenant, "192.0.2.10", [])
+      beside = DraftTokenFixtures.pipeline!(ctx.tenant, "192.0.2.10", [])
+      request = DraftTokenFixtures.request!(ctx.tenant, ctx.user, [pipeline])
+      DraftTokenFixtures.draft!(request, ctx.user, pipeline, %{})
+      ran = ran_drafts(ctx, request, [pipeline])
+      named = %{"id" => beside.id, "name" => beside.name, "revision" => 1}
+
+      view = ctx |> host() |> open(ran, named)
+      callout = "[id$=replay-draft-callout]"
+      refute has_element?(view, callout, "is gone")
+      assert has_element?(view, callout, "It is not a draft of this pipeline")
+      assert has_element?(view, callout, "This send runs what is live")
+    end
+
+    test "of another tenant is never offered", ctx do
+      other = create_tenant()
+      admin = create_user(%{name: "Other admin"})
+      create_membership(admin, other, "tenant_admin")
+      pipeline = DraftTokenFixtures.pipeline!(other, "192.0.2.10", [])
+      request = DraftTokenFixtures.request!(other, admin, [pipeline])
+      DraftTokenFixtures.draft!(request, admin, pipeline, %{})
+
+      view = ctx |> host() |> open(ran_drafts(ctx, request, []))
+      assert has_element?(view, "[id$=replay-draft-callout]", "is gone")
+      refute has_element?(view, "[id$=replay-run]")
+    end
+
+    test "whose body was not recorded is not sent without it", ctx do
+      fact = %{"refused" => "the token is not known"}
+      headers = %{"host" => "192.0.2.10", "content-length" => "12"}
+      attrs = %{metadata: %{"draft" => fact}, request_headers: headers}
+      view = ctx |> host() |> open(exchange(ctx.tenant, attrs))
+      assert has_element?(view, "[id$=replay-copy-body-callout]", "was not recorded")
+      view |> element("form[phx-submit]") |> render_submit()
+      assert render(view) =~ "body was not recorded: write one, or clear it"
+
+      view |> element("[id$=replay-copy-body-clear]") |> render_click()
+      refute has_element?(view, "[id$=replay-copy-body-callout]")
+    end
+
+    test "on the pipeline's page starts on that draft while its request is open", ctx do
+      pipeline = DraftTokenFixtures.pipeline!(ctx.tenant, "192.0.2.10", [])
+      request = DraftTokenFixtures.request!(ctx.tenant, ctx.user, [pipeline])
+      draft = DraftTokenFixtures.draft!(request, ctx.user, pipeline, %{})
+      fact = %{"ran" => "draft", "request_id" => request.id, "reference" => "456789ab"}
+      ran = exchange(ctx.tenant, %{metadata: %{"draft" => fact}})
+      named = %{"id" => pipeline.id, "name" => pipeline.name, "revision" => 1}
+
+      view = ctx |> host() |> open(ran, named)
+      assert has_element?(view, "option[value='draft:#{request.id}'][selected]")
+      refute has_element?(view, "[id$=replay-draft-callout]")
+
+      Ash.destroy!(draft, authorize?: false, tenant: ctx.tenant.id)
+      view = ctx |> host() |> open(ran, named)
+      assert has_element?(view, "option[value=live][selected]")
+      assert has_element?(view, "[id$=replay-draft-callout]", "what is live")
+    end
+  end
 
   describe "the way through" do
     test "a forward exchange offers the proxy and the Record box", ctx do

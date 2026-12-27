@@ -92,6 +92,14 @@ Run, beside **Record this replay**: **None** (Live) or one of the
 environments, starting on the one the exchange ran in; a reverse site's
 exchange goes back in through its site, which decides.
 
+An exchange that ran a [draft](work.md#calling-a-draft-from-outside) has
+**Run** as well. It starts on that draft, in the environment the exchange
+ran in, and no token is needed; pick **What is live** to compare. When a
+draft that ran was made live or discarded, or its request is closed, the
+dialog says that the draft is gone and what runs instead. A call that was refused for its Alternera-Draft header is replayed
+without the header, and the dialog says what it runs. Its body was not
+recorded: write it again under **Body**, or clear it, before you send.
+
 After a recorded send through the proxy the **Response** column says
 what the pipeline did. Either a **Pipeline** section shows its revision,
 its time and its steps under the chevron, with **Show on the flow** to

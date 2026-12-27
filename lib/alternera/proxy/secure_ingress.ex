@@ -48,6 +48,7 @@ defmodule Alternera.Proxy.SecureIngress do
   alias Alternera.Proxy.ConnectionAdmission
   alias Alternera.Proxy.ConnectionRecorder
   alias Alternera.Proxy.ConnectionTracker
+  alias Alternera.Proxy.DraftCall
   alias Alternera.Proxy.Interceptors.TestHook
   alias Alternera.Proxy.ProxyHelpers
   alias Alternera.Proxy.RelayClientAddressAccess
@@ -1217,6 +1218,7 @@ defmodule Alternera.Proxy.SecureIngress do
          # its CONNECT — the plain leg's stamp has the same meaning.
          connect_start = System.monotonic_time(:microsecond),
          {:ok, host, port, headers} <- parse_connect_head(head),
+         {presented_draft, headers} = DraftCall.take_map(headers),
          {:ok, tenant_id, auth_stamp} <-
            authorize_connect(headers, client_ip, pre_auth, ssl_socket, recorded_id),
          :ok <- claim_tunnel_slot(tenant_id, ssl_socket, client_ip, recorded_id) do
@@ -1233,6 +1235,7 @@ defmodule Alternera.Proxy.SecureIngress do
         # duration, so this leg has to keep both rather than drop the parsed
         # head after authorize_connect.
         headers: headers,
+        presented_draft: presented_draft,
         connect_start: connect_start
       })
     else
@@ -1558,6 +1561,24 @@ defmodule Alternera.Proxy.SecureIngress do
   # tunnel's real dial is validated against the post-rewrite target by the
   # codecs. Same branch order as the plain leg's
   # `Connect.route_connect_request/7` → `handle_non_test_connect/8`.
+  #
+  # A CONNECT that names a draft is refused as on the plain leg, before both.
+  defp dial_and_relay(ssl_socket, host, port, _leftover, %{presented_draft: presented} = ctx)
+       when presented != nil do
+    _ = :ssl.send(ssl_socket, Connect.draft_refusal_response())
+
+    Connect.record_refused_connect_exchange(
+      connect_request_data(ctx),
+      host,
+      port,
+      {:draft_header, :connect},
+      connect_record_ctx(ctx)
+    )
+
+    ProxyHelpers.close_connection(ssl_socket, ctx.inbound_id, :error)
+    :handled
+  end
+
   defp dial_and_relay(ssl_socket, host, port, leftover, ctx) do
     # A test-id on the CONNECT line means "serve this test's mock and never
     # dial anything" — the plain leg branches on it in route_connect_request/7

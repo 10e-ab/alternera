@@ -1,6 +1,6 @@
-defmodule Alternera.Intakes.Checks.ViaApiKey do
+defmodule Alternera.Checks.ViaApiKey do
   @moduledoc """
-  `true` when the actor authenticated with an API key. An intake policy
+  `true` when the actor authenticated with an API key. A policy
   `forbid_if`s it before the session path that grants a tenant admin's
   membership, so a key is held to its own role (`Checks.ApiKeyRole`) and
   never acts with more than it carries.

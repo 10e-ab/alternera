@@ -103,6 +103,8 @@ defmodule AlterneraWeb.GuestSweepTest do
     "lib/alternera/alerts/book.ex" => "tenant_admin only",
     "lib/alternera/accounts/tenant_deletion.ex" => "deletes every membership of a deleted tenant",
     "lib/alternera/conversations/inbound.ex" => "leaves guests out (role <> 'guest')",
+    "lib/alternera/proxy/draft_call.ex" =>
+      "a draft token's owner: works for an enabled tenant_admin or developer only",
     "lib/alternera/checks/handles_client_keys.ex" =>
       "counts a guest's membership on purpose: a person who handles a client's keys, any role, enabled"
   }

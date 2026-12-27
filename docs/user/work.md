@@ -144,7 +144,7 @@ draft is a whole copy of a pipeline, kept with the request: you change
 and test the copy while the pipeline stays as it is. Saving a draft
 changes only the draft. Nothing in it is live, and no caller reaches it;
 you can send a request through it yourself, with **Send request** on the
-draft.
+draft, or [from your own API client](#calling-a-draft-from-outside).
 
 **Change** and a pipeline's name copies the pipeline as it is saved now,
 whether or not that version is released. With several pipelines to choose
@@ -201,6 +201,92 @@ draft's changes are not in the pipeline yet. Put each draft into its
 pipeline, or discard it, and then build the request. A
 declined request keeps its drafts, but no other pipeline can be changed
 for it.
+
+### Calling a draft from outside
+
+**Call it from outside**, under the drafts, lets you run them from an API
+client, a script or an application under test. The call goes to the same
+address as always, with one header more:
+
+```
+Alternera-Draft: <the token>
+```
+
+The call then runs the request's drafts together with the other pipelines as
+last saved. A call without the header runs what is live, on the same
+connection too. The pipelines that the draft calls, with a Call, Request or
+Async step, run their drafts of the same request as well. **The systems the
+steps call are the real ones.**
+
+**Make a token** asks what it is for and how long it works: 7 days unless
+you choose otherwise, 30 at most. The whole header is shown once, to copy.
+You have one token per request; a new one ends the one before. A tenant
+admin or a developer makes tokens, and a token works only while its owner is
+one. With [release control](pipelines.md#releases) on, a token can instead
+run the **Last saved version** of every pipeline.
+
+A request that holds no draft any more, because each was put into its
+pipeline or discarded, refuses its tokens: nothing runs, and the call does
+not run what is live instead.
+
+Where the call may go:
+
+- **A reverse site** takes the header only where a tenant admin has switched
+  on [**Accept draft calls**](reverse-proxy.md#accepting-draft-calls), and only
+  from a client that signs in there.
+- **The forward proxy** takes it from any client that signs in. For an
+  `https://` address the proxy must decrypt the connection: in a tunnel that
+  it passes on unread it can neither see the header nor take it out, so the
+  token would reach the other side. Do not send it there.
+
+A token works only together with a client's own sign-in, never alone, so
+somebody who finds one can do nothing with it without a client's key too. Send
+both: the client's key, token or certificate as always, and the
+`Alternera-Draft` header beside it. A client that the site knows by its
+[address](reverse-proxy.md#asking-clients-to-sign-in) alone counts as signed in.
+
+The token opens nothing either:
+a client that may not make the call without the token may not make it with it.
+The [access settings](pipelines.md#who-may-run-a-pipeline) of the pipelines and
+the APIs that are live decide first, and then the draft's own, so a draft can
+be stricter than what is live and never looser. The same holds for the address a
+draft's step sends the call on to: where the client may not call that address
+live, the draft may not take it there. A pipeline that is limited by what the
+body holds refuses such a client before the body is read, whatever it holds. To try looser access, release
+it, or send the request [from the app](replay.md).
+
+**Checks that are steps are the draft's own.** A Rate limit, a Throttle, a
+script that checks a signature or a Respond step that answers `401` is part of
+the flow: where the draft has changed or removed it, the call runs the draft's
+version, also for a client that the live check would have stopped. Put a rule that must always hold in the site's sign-in, the access
+settings or a [usage plan](usage-plans.md).
+
+The header is taken out before a pipeline, a recording or the upstream sees
+the call.
+
+The answer says what ran: `Alternera-Ran: draft` and the request's reference
+(the last eight characters of its id), or `Alternera-Ran: saved`. It also
+carries `Cache-Control: private, no-store`, so that no cache keeps a draft's
+answer for others.
+
+A header that isn't accepted is never ignored, because the call would then
+run live. It gets `403` with the text "The Alternera-Draft header was not
+accepted. Nothing was run." The reason is in the monitor and not in the
+answer: the token expired, was ended or is unknown, the client did not sign
+in, or the site does not accept draft calls. Many wrong tokens from one address get `429`, with
+`Retry-After`. A draft that can't be read, or that was discarded, gets
+`503`.
+
+In the [monitor](app:/monitor?monitor_tab=http) such a call is marked
+**Draft of** and the request's reference. Search finds them with the
+**Draft** field, by the reference or the request's whole id. They are always
+recorded: where a pipeline or a pause would leave the call out, its head is
+kept without the bodies. What a draft stores, caches, throttles and counts
+in a circuit breaker is kept apart from live traffic. The client's usage
+plan is shared, so draft calls count against it.
+
+**End** stops a token at once, also when the request holds no draft any more. All of a request's tokens end when it is
+built or declined.
 
 ## Before you approve
 

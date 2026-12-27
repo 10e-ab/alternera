@@ -1358,6 +1358,12 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       :pipeline_alerts,
       "../alerts_here.ex"
     ),
+    section.(
+      :section_request_draft_tokens,
+      "/requests/:id?tab=draft (Call it from outside)",
+      :draft_tokens,
+      "request_live/draft_tokens.ex"
+    ),
 
     # ── the flow's Executions mode (a toolbar mode, no `<:tab>`) ────────
     section.(

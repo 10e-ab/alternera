@@ -28,6 +28,7 @@ defmodule Alternera.Pipelines.ExchangeSnapshot do
   alias Alternera.Pipelines.PipelineExecution
   alias Alternera.Plugin.Body
   alias Alternera.Plugin.Provisional.SavedOutput
+  alias Alternera.Proxy.ExchangeMetadata
   alias Alternera.Proxy.HttpExchange
 
   # 64KB
@@ -93,6 +94,8 @@ defmodule Alternera.Pipelines.ExchangeSnapshot do
       stored as binary or in a file (the copy keeps text only), nil
       without a body;
     * `original_request` and `original_response` as recorded;
+    * `draft`, what the exchange ran instead of Live, if anything
+      (`Proxy.DraftCall.recorded/1`);
     * `rewritten_bodies`, per side: an inline text entry with its text cut
       the same way (`"truncated"` says whether it was), any other entry as
       `"not_copied"` (or `"capture_failed"`) with its size and content
@@ -123,8 +126,14 @@ defmodule Alternera.Pipelines.ExchangeSnapshot do
       "response_storage_type" => copy_storage_type(exchange, :response),
       "original_request" => fetch(exchange, :original_request),
       "original_response" => fetch(exchange, :original_response),
+      "draft" => draft_fact(exchange),
       "rewritten_bodies" => copy_rewritten_bodies(fetch(exchange, :rewritten_bodies))
     })
+  end
+
+  defp draft_fact(exchange) do
+    with %{} = fact <- ExchangeMetadata.get(fetch(exchange, :metadata), :draft),
+         do: Map.new(fact, fn {key, value} -> {Atom.to_string(key), value} end)
   end
 
   # The fields `as_exchange/1` gives back, as the exchange's atom keys.
@@ -148,6 +157,7 @@ defmodule Alternera.Pipelines.ExchangeSnapshot do
     |> Map.merge(%{
       id: snapshot["exchange_id"],
       tenant_id: tenant_id,
+      metadata: %{"draft" => snapshot["draft"]},
       requested_at: parse_datetime(snapshot["requested_at"])
     })
   end

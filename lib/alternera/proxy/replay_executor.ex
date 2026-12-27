@@ -104,8 +104,8 @@ defmodule Alternera.Proxy.ReplayExecutor do
     environment the replay runs in (none for nil), whatever sign-in would
     resolve. Through the reverse door the site's environment decides.
   - `:request_draft` (a request's id), `:open_draft` (a `Pipeline` with its
-    unsaved edits, `Editing.UnsavedPipeline`) or `:in_app` - `:proxy` mode
-    only; the request is served in this process's app (`Proxy.ForwardCall`),
+    unsaved edits, `Editing.UnsavedPipeline`), `:draft_call` (what a token's
+    call ran, `DraftCall.again/1`) or `:in_app` - `:proxy` mode only; the request is served in this process's app (`Proxy.ForwardCall`),
     with the drafts in place of their pipelines, and needs no listener. Any
     door then takes `:environment`.
   - `:record_exchange` - `:proxy` mode only; persist the replay as a new
@@ -120,6 +120,7 @@ defmodule Alternera.Proxy.ReplayExecutor do
     do: in_process(attrs, request_id, opts)
 
   def replay(%{open_draft: %{id: _}} = attrs, opts), do: in_process(attrs, nil, opts)
+  def replay(%{draft_call: %{}} = attrs, opts), do: in_process(attrs, nil, opts)
   def replay(%{in_app: true} = attrs, opts), do: in_process(attrs, nil, opts)
 
   def replay(attrs, opts) do
@@ -197,7 +198,8 @@ defmodule Alternera.Proxy.ReplayExecutor do
         in_app: true,
         door: door,
         request_draft: request_id,
-        open_draft: Map.get(attrs, :open_draft)
+        open_draft: Map.get(attrs, :open_draft),
+        draft_call: Map.get(attrs, :draft_call)
       }
       |> ForwardCall.request(
         cap: Keyword.get(opts, :max_body_bytes, ResponseBodyLimit.max_bytes())

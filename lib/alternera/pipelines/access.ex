@@ -32,11 +32,25 @@ defmodule Alternera.Pipelines.Access do
   error.
 
   A Call step's pipeline is not checked: the pipeline that calls it was.
+
+  ## A call with a draft token
+
+  A draft's block may be looser than the one its pipeline has Live, and a
+  token must not open what the same call without it is refused. The engine
+  asks who Live lets in before anything of the draft runs
+  (`live_refusal/2`), and the runner asks again for the request each Continue
+  of the draft hands on, which its steps may have changed. A pipeline of the
+  draft's set also carries its Live block (`:live_block`), which `allows?/2`
+  holds the caller to besides the draft's own.
   """
 
+  alias Alternera.Pipelines.AllowedMethods
+  alias Alternera.Pipelines.BodyMatch
   alias Alternera.Pipelines.ErrorAnswer
+  alias Alternera.Pipelines.Matcher
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Runner.Error
+  alias Alternera.Proxy.ClientGroups
   alias Alternera.RegexCache
   alias Ash.Resource.Info, as: ResourceInfo
 
@@ -118,17 +132,111 @@ defmodule Alternera.Pipelines.Access do
   Whether the caller of `request` may run `pipeline`. A request an API
   that checks access let through (`:api_access`, set by
   `Pipelines.Engine`) has been decided there: the pipeline's own block
-  steps aside.
+  steps aside. A `:live_block` does not: the engine leaves it out where the
+  API granted the call Live.
   """
   @spec allows?(map(), map()) :: boolean()
+  def allows?(%{live_block: block} = pipeline, request) do
+    allows?(block, Map.delete(request, :api_access)) and
+      allows?(Map.delete(pipeline, :live_block), request)
+  end
+
   def allows?(_pipeline, %{api_access: api}) when is_binary(api), do: true
 
   def allows?(pipeline, request) do
     auth_info = Map.get(request, :auth_info)
 
     not restricted?(pipeline) or
-      (signed_in?(auth_info) and who_allowed?(pipeline, auth_info) and
+      (ClientGroups.signed_in?(auth_info) and who_allowed?(pipeline, auth_info) and
          scopes_held?(pipeline, auth_info))
+  end
+
+  @doc "The access block of `pipeline` alone."
+  @spec block(map()) :: map()
+  def block(pipeline) do
+    %{
+      access_groups: groups(pipeline),
+      access_clients: clients(pipeline),
+      access_scopes: scopes(pipeline)
+    }
+  end
+
+  @typedoc """
+  What Live lets in, for a call with a draft token: the sets Live runs (the
+  list and, compiled, the module's `match_definitions/0`), the API that
+  granted the call, and what it granted: the call as it arrived.
+  """
+  @type live :: %{sets: [[map()]], api: String.t() | nil, arrived: tuple()}
+
+  @doc "The `t:live/0` of `sets` for `request` as it arrived, with the engine's `:api_access`."
+  @spec live([[map()]], map()) :: live()
+  def live(sets, request) do
+    %{
+      sets: Enum.filter(sets, fn set -> Enum.any?(set, &restricted?/1) end),
+      api: Map.get(request, :api_access),
+      arrived: target(request)
+    }
+  end
+
+  @doc """
+  The refusal Live would give the client of `request`, or nil: of the first
+  pipeline of a set, in the order the cascade enters them, whose block does
+  not allow it. No step runs.
+
+  An API's grant is for the call as it arrived: a request a step has pointed
+  elsewhere meets the blocks. While the body is not read yet
+  (`body_match: :assumed`) a body condition holds, and the pipelines after
+  its pipeline are asked too, since it may not. So are the ones after a
+  Continue, for the request as it is: what the steps before it would change
+  is not known here.
+  """
+  @spec live_refusal(live(), map()) :: Error.t() | nil
+  def live_refusal(live, request) do
+    request =
+      if live.api && target(request) == live.arrived,
+        do: Map.put(request, :api_access, live.api),
+        else: Map.delete(request, :api_access)
+
+    Enum.find_value(live.sets, &refusal(&1, request))
+  end
+
+  @doc """
+  `live_refusal/2` for a request `pipeline` sends upstream: only where its
+  steps pointed it elsewhere than it arrived, and not when Live runs this very
+  revision, which would send it there too.
+  """
+  @spec sent_elsewhere_refusal(live(), map(), map()) :: Error.t() | nil
+  def sent_elsewhere_refusal(live, pipeline, request) do
+    if target(request) != live.arrived and not runs_live?(live, pipeline),
+      do: live_refusal(live, request)
+  end
+
+  defp runs_live?(live, %{id: id, revision: revision}) when is_integer(revision),
+    do:
+      Enum.any?(live.sets, fn set ->
+        Enum.any?(set, &match?(%{id: ^id, revision: ^revision}, &1))
+      end)
+
+  defp runs_live?(_live, _pipeline), do: false
+
+  defp target(request),
+    do: {request[:method], request[:host], request[:port], request[:path]}
+
+  defp refusal(pipelines, request) do
+    target = Matcher.request_target(request)
+    assumed? = Map.get(request, :body_match) == :assumed
+
+    pipelines
+    |> Enum.sort_by(& &1.priority)
+    |> Enum.reduce_while(nil, fn pipeline, nil ->
+      cond do
+        not Matcher.matches?(pipeline, request, target) -> {:cont, nil}
+        not allows?(pipeline, request) -> {:halt, forbidden(pipeline[:id])}
+        assumed? and BodyMatch.body_conditions?(pipeline) -> {:cont, nil}
+        AllowedMethods.continue?(pipeline) -> {:cont, nil}
+        true -> {:halt, nil}
+      end
+    end)
   end
 
   @doc "The error a refused client's request stops with, for `pipeline_id`."
@@ -139,10 +247,6 @@ defmodule Alternera.Pipelines.Access do
       pipeline_id: pipeline_id
     )
   end
-
-  defp signed_in?(%{client_id: id}) when is_binary(id), do: true
-  defp signed_in?(%{method: :jwt, subject: subject}) when is_binary(subject), do: true
-  defp signed_in?(_auth_info), do: false
 
   defp who_allowed?(pipeline, auth_info) do
     case {groups(pipeline), clients(pipeline)} do

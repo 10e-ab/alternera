@@ -11,6 +11,10 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
   site list again.
   """
 
+  use Phoenix.Component
+
+  import AlterneraWeb.Components.Callout, only: [callout: 1]
+
   require Logger
   require Ash.Query
 
@@ -39,6 +43,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
       "send_traceparent" => "false",
       "send_correlation_id" => "false",
       "send_request_start" => "false",
+      "accept_draft_calls" => "false",
       "send_server_timing" => "false",
       "max_concurrent_connections" => "",
       "upstream_pool_size" => "",
@@ -78,6 +83,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
       "send_traceparent" => to_string(site.send_traceparent),
       "send_correlation_id" => to_string(site.send_correlation_id),
       "send_request_start" => to_string(site.send_request_start),
+      "accept_draft_calls" => to_string(site.accept_draft_calls),
       "send_server_timing" => to_string(site.send_server_timing),
       # nil (no cap of the site's own) shows as an empty box.
       "max_concurrent_connections" => to_string(site.max_concurrent_connections),
@@ -152,6 +158,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
       send_traceparent: params["send_traceparent"] == "true",
       send_correlation_id: params["send_correlation_id"] == "true",
       send_request_start: params["send_request_start"] == "true",
+      accept_draft_calls: params["accept_draft_calls"] == "true",
       send_server_timing: params["send_server_timing"] == "true",
       # An empty box is nil: no cap, and on an edit it clears a stored one.
       # Anything else goes to the resource as typed, which refuses what is
@@ -456,5 +463,33 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
 
         :ok
     end
+  end
+
+  @doc "What the Accept draft calls box says, in both site forms."
+  @spec draft_calls_help() :: String.t()
+  def draft_calls_help do
+    "A call may name a request's draft with the Alternera-Draft header and a token from the " <>
+      "request's Pipeline drafts tab. It then runs that draft instead of what is live, and its " <>
+      "steps call the real systems. A token works only for a client that signs in: with " <>
+      "Sign-in Open, every draft call is refused. Off, a call with the header is refused."
+  end
+
+  attr :id, :string, required: true
+  attr :form, :map, required: true
+
+  @doc "Says, under a switch that is on, that no draft call can sign in at the site."
+  def draft_calls_need_sign_in(assigns) do
+    ~H"""
+    <.callout
+      :if={@form["accept_draft_calls"] == "true" and @form["sign_in"] == "open"}
+      id={@id}
+      kind={:warning}
+      size={:sm}
+    >
+      <:title>Draft calls need sign-in</:title>
+      A draft token works only together with a client's own sign-in. Set Sign-in to Optional or
+      Required; until then this site refuses every draft call.
+    </.callout>
+    """
   end
 end

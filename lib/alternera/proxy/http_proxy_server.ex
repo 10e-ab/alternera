@@ -14,6 +14,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
   alias Alternera.Proxy.ConnectionProtocolDetector
   alias Alternera.Proxy.ConnectionRecorder
   alias Alternera.Proxy.ConnectionTracker
+  alias Alternera.Proxy.DraftCall
   alias Alternera.Proxy.Http2Handler
   alias Alternera.Proxy.ProxyHelpers
   alias Alternera.Proxy.ProxyProtocol
@@ -2175,6 +2176,8 @@ defmodule Alternera.Proxy.HttpProxyServer do
             request_data
           end
 
+        request_data = take_draft_header(request_data)
+
         # Add client_protocol to request data
         request_data_with_protocol = Map.put(request_data, :client_protocol, "HTTP/1.1")
 
@@ -2231,9 +2234,21 @@ defmodule Alternera.Proxy.HttpProxyServer do
         ProxyHelpers.lingering_close_socket(socket)
 
       {:error, reason} ->
-        Logger.error("Failed to parse request: #{inspect(reason)}")
+        Logger.error("Failed to parse request: #{inspect(DraftCall.mask(reason))}")
         ProxyHelpers.send_error_response(socket, 400, "Bad Request")
         ProxyHelpers.lingering_close_socket(socket)
+    end
+  end
+
+  # A draft token leaves the head before the head is logged, matched or
+  # recorded (`Proxy.DraftCall`); `Connect` refuses the CONNECT that had one.
+  defp take_draft_header(request_data) do
+    case DraftCall.take_map(request_data.headers) do
+      {nil, _headers} ->
+        request_data
+
+      {presented, headers} ->
+        Map.merge(request_data, %{headers: headers, presented_draft: presented})
     end
   end
 

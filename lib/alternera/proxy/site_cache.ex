@@ -86,6 +86,7 @@ defmodule Alternera.Proxy.SiteCache do
           upstream_pool_size: pos_integer() | nil,
           upstream_http2_connections: pos_integer() | nil,
           sign_in: :open | :optional | :required,
+          accept_draft_calls: boolean(),
           api_key_header: String.t() | nil,
           cert_id: String.t() | nil,
           hostname: String.t(),
@@ -175,6 +176,7 @@ defmodule Alternera.Proxy.SiteCache do
       trusted_issuer_ids: Map.get(entry, :trusted_issuer_ids, []),
       pass_token_upstream: Map.get(entry, :pass_token_upstream, false),
       rate_limit_fields: Map.get(entry, :rate_limit_fields, false),
+      accept_draft_calls: Map.get(entry, :accept_draft_calls, false),
       client_certificate_der: client_certificate_der,
       client_ip: client_ip
     }
@@ -559,6 +561,8 @@ defmodule Alternera.Proxy.SiteCache do
       trusted_issuer_ids: site.trusted_issuer_ids,
       pass_token_upstream: site.pass_token_upstream,
       rate_limit_fields: site.rate_limit_fields,
+      # Whether the site takes the `Alternera-Draft` header (`DraftCall`).
+      accept_draft_calls: site.accept_draft_calls,
       cert_id: site.server_certificate_id,
       # What the TLS listener asks a client for (`:off`, `:optional`,
       # `:required`) and the CA certificates, as DER, it verifies one
@@ -585,7 +589,8 @@ defmodule Alternera.Proxy.SiteCache do
     policy =
       :erlang.phash2(
         {entry.sign_in, entry.sign_in_methods, entry.api_key_header, entry.trusted_issuer_ids,
-         entry.pass_token_upstream, entry.client_certificate, entry.client_cas}
+         entry.pass_token_upstream, entry.client_certificate, entry.client_cas,
+         entry.accept_draft_calls}
       )
 
     Map.put(entry, :security_policy, policy)

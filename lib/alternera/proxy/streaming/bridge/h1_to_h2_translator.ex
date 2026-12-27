@@ -30,6 +30,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2Translator do
   require Logger
 
   alias Alternera.HeaderUtils
+  alias Alternera.Proxy.DraftCall
   alias Alternera.Proxy.Interceptors.PipelineHook
   alias Alternera.Proxy.Streaming.BodyRewrite.Unheld
   alias Alternera.Proxy.Streaming.Bridge.{HeaderTranslator, TrailerTranslator}
@@ -159,7 +160,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2Translator do
     server_timing = Keyword.get(opts, :server_timing)
     # A caller's RateLimit fields (`Proxy.ClientLimits`), for the final
     # response head; [] when the site does not send them.
-    client_limit_fields = Keyword.get(opts, :client_limit_fields, [])
+    answer_fields = Keyword.get(opts, :answer_fields, [])
     # Idle timeout for the response loop. Mirrors `H2ToH1Translator`'s
     # per-tenant `recv_timeout_ms` so a tenant can tune the bridged H1→H2
     # path the same way; defaults to 60s to preserve prior behavior.
@@ -338,7 +339,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2Translator do
               # The upstream's wait runs from the stream's open, just done;
               # its response head stamps `head_mono`.
               server_timing: server_timing_sent(server_timing),
-              client_limit_fields: client_limit_fields,
+              answer_fields: answer_fields,
               tenant_id: tenant_id,
               applied_pipelines: applied_pipelines,
               # What the response phases share with the request's
@@ -1826,7 +1827,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2Translator do
       )
 
     sent_headers =
-      wire_headers ++
+      put_answer_fields(wire_headers, state, answer.status) ++
         [{"content-length", Integer.to_string(byte_size(body))}, {"connection", "close"}]
 
     if state.stream_handle, do: H2ConnectionHolder.reset_stream(state.stream_handle, @h2_cancel)
@@ -1966,7 +1967,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2Translator do
       maybe_inject_bridge_spy_headers(state, status, h1_headers_out)
 
     h1_headers_out =
-      state |> put_server_timing(status, h1_headers_out) |> put_client_limit_fields(state, status)
+      state |> put_server_timing(status, h1_headers_out) |> put_answer_fields(state, status)
 
     head_iodata = [response_line, serialize_h1_headers(h1_headers_out), "\r\n"]
 
@@ -2257,15 +2258,17 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   defp put_server_timing(_state, _status, headers), do: headers
 
-  # The caller's RateLimit fields on a final head, in place of the
-  # upstream's own.
-  defp put_client_limit_fields(headers, %{client_limit_fields: [_ | _] = fields}, status)
+  # What the proxy writes on a final head in place of the upstream's own:
+  # the client's RateLimit fields and a draft call's
+  # (`DraftCall.answer_fields/1`). The translation dropped an upstream's own
+  # `Alternera-Ran` already (`HeaderTranslator`).
+  defp put_answer_fields(headers, %{answer_fields: [_ | _] = fields}, status)
        when status >= 200 do
-    names = Enum.map(fields, &elem(&1, 0))
+    names = DraftCall.replaced(fields)
     Enum.reject(headers, &HeaderUtils.lower_in?(elem(&1, 0), names)) ++ fields
   end
 
-  defp put_client_limit_fields(headers, _state, _status), do: headers
+  defp put_answer_fields(headers, _state, _status), do: headers
 
   # True when the spy needs the response body buffered before evaluation:
   # body assertion(s) present AND the response actually carries a body.
@@ -2612,7 +2615,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2Translator do
     head_headers =
       state
       |> put_server_timing(sb.status, head_headers)
-      |> put_client_limit_fields(state, sb.status)
+      |> put_answer_fields(state, sb.status)
 
     {payload, framing, sent_headers, sent_size} =
       case rewritten do
@@ -3499,11 +3502,23 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2Translator do
 
     {504,
      "HTTP/1.1 504 Gateway Timeout\r\nContent-Type: text/plain; charset=utf-8\r\n" <>
+       draft_lines(state) <>
        "Content-Length: #{byte_size(body)}\r\nConnection: close\r\n\r\n" <> body}
   end
 
-  defp fallback_response(_state, _reason),
-    do: {502, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"}
+  defp fallback_response(state, _reason), do: {502, bad_gateway(state)}
+
+  defp bad_gateway(state) do
+    "HTTP/1.1 502 Bad Gateway\r\n" <>
+      draft_lines(state) <> "Content-Length: 0\r\nConnection: close\r\n\r\n"
+  end
+
+  # A draft call's fields on an answer the translator writes itself.
+  defp draft_lines(%{answer_fields: fields}) do
+    if List.keymember?(fields, DraftCall.ran_header(), 0),
+      do: Enum.map_join(fields, fn {name, value} -> "#{name}: #{value}\r\n" end),
+      else: ""
+  end
 
   # What a Request step's call cut off at its deadline in the bridge says:
   # the 504's body, the warning and the error the call reports
@@ -3579,11 +3594,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2Translator do
         "#{inspect(reason)}; responding 502"
     )
 
-    _ =
-      inbound_send(
-        state,
-        "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-      )
+    _ = inbound_send(state, bad_gateway(state))
 
     state = %{
       state

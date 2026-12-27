@@ -40,6 +40,39 @@ defmodule AlterneraWeb.Components.HttpExchangeMetadataDisplayTest do
 
   defp metadata_field(doc, id), do: LazyHTML.query(doc, "#exchange-metadata-#{id}")
 
+  describe "a call that ran a draft" do
+    defp pill(draft) do
+      render_component(&HttpExchangeComponents.draft_pill/1, draft: draft, exchange_id: "x")
+    end
+
+    test "says which, in the row and expanded, with the way to the request" do
+      id = Ecto.UUID.generate()
+      draft = %{"ran" => "draft", "request_id" => id, "reference" => "456789ab"}
+      exchange = exchange(%{metadata: %{"draft" => draft}})
+      field = exchange |> details() |> LazyHTML.query("#exchange-draft-#{exchange.id}")
+
+      assert LazyHTML.text(field) =~ "Draft of 456789ab"
+      assert field |> LazyHTML.query("a") |> LazyHTML.attribute("href") == ["/requests/#{id}"]
+      assert pill(%{ran: "draft", reference: "456789ab"}) =~ "Draft of 456789ab"
+      assert pill(%{ran: "saved"}) =~ "Last saved version"
+    end
+
+    test "a refused header says why" do
+      refused = %{"refused" => "the token is not known"}
+      exchange = exchange(%{metadata: %{"draft" => refused}})
+      field = exchange |> details() |> LazyHTML.query("#exchange-draft-#{exchange.id}")
+
+      assert LazyHTML.text(field) =~ "the token is not known"
+      assert pill(%{refused: "the token is not known"}) =~ "Draft refused"
+    end
+
+    test "every other exchange shows nothing" do
+      exchange = exchange(%{metadata: %{}})
+      refute LazyHTML.text(details(exchange)) =~ "Draft"
+      refute pill(nil) =~ "span"
+    end
+  end
+
   describe "the Metadata field" do
     test "is absent when the metadata is empty" do
       exchange = exchange(%{metadata: %{}})

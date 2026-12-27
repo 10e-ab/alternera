@@ -450,6 +450,17 @@
               tenant_query={@tenant_query}
               current_user={@current_user}
             />
+            <.live_component
+              :if={@tab == "draft" and @can_build}
+              module={AlterneraWeb.RequestLive.DraftTokens}
+              id="request-draft-tokens"
+              tenant_id={@tenant_id}
+              request_id={@request.id}
+              open={AlterneraWeb.RequestLive.Drafts.open?(@request)}
+              drafts?={@drafts != []}
+              can_admin={@can_admin}
+              current_user={@current_user}
+            />
 
             <%!-- WORK (the builder) --%>
             <section :if={@tab == "work"} id="request-work">

@@ -12,6 +12,7 @@ defmodule AlterneraWeb.Components.ReplayModalEnvironmentTest do
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
+  alias Alternera.DraftTokenFixtures
   alias Alternera.Licensing
   alias Alternera.Pipelines.Releases
   alias Alternera.Proxy.HttpExchange
@@ -66,6 +67,43 @@ defmodule AlterneraWeb.Components.ReplayModalEnvironmentTest do
       :features,
       Map.merge(Map.new(Licensing.configured_features()), %{environments: enabled?})
     )
+  end
+
+  test "a draft's exchange is sent again in the environment it ran in", ctx do
+    licence(true)
+    qa = environment!(ctx, "QA", :saves)
+    pipeline = DraftTokenFixtures.pipeline!(ctx.tenant, "192.0.2.10", [])
+    request = DraftTokenFixtures.request!(ctx.tenant, ctx.user, [pipeline])
+    DraftTokenFixtures.draft!(request, ctx.user, pipeline, %{})
+    token = %{"base" => "saved", "reference" => "456789ab", "request_id" => request.id}
+
+    for {ran, run} <- [{"draft", "draft:#{request.id}"}, {"saved", "saved"}] do
+      fact = Map.put(token, "ran", ran)
+
+      exchange =
+        HttpExchange
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: ctx.tenant.id,
+          method: "GET",
+          url: "http://192.0.2.10/parts/7",
+          status_code: 200,
+          client_ip: "127.0.0.1",
+          environment_id: qa.id,
+          metadata: %{"draft" => fact},
+          requested_at: DateTime.utc_now()
+        })
+        |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
+
+      {:ok, view, _html} =
+        live_isolated(build_conn(), HostLive,
+          session: %{"tenant_id" => ctx.tenant.id, "user" => ctx.user}
+        )
+
+      render_hook(view, "open", %{"exchange" => exchange.id, "pipeline" => nil})
+      assert has_element?(view, "[id$=replay-run] option[value='#{run}'][selected]")
+      assert has_element?(view, "[id$=replay-environment] option[value='#{qa.id}'][selected]")
+      assert has_element?(view, "[id$=replay-runs-draft-callout]", "last saved")
+    end
   end
 
   defp environment!(ctx, name, source) do

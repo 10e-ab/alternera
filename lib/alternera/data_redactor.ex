@@ -16,6 +16,7 @@ defmodule Alternera.DataRedactor do
 
   alias Alternera.BodyPatterns
   alias Alternera.DataRedactor.Scope
+  alias Alternera.DraftTokenText
   alias Alternera.HeaderUtils
   alias Alternera.Settings
   alias Alternera.SettingsCache
@@ -72,7 +73,8 @@ defmodule Alternera.DataRedactor do
   def redact_headers(headers, scope) when is_map(headers) do
     # The assistant's own model call keeps its key out of the recording,
     # whatever the tenant's lists say (`Alternera.AssistantTraffic`).
-    headers = Alternera.AssistantTraffic.redact(headers)
+    # So does a draft token, wherever a client put it (`Proxy.DraftCall`).
+    headers = headers |> Alternera.AssistantTraffic.redact() |> mask_draft_tokens()
 
     case scope(scope) do
       %Scope{headers: [], query_params: []} ->
@@ -87,6 +89,9 @@ defmodule Alternera.DataRedactor do
   end
 
   def redact_headers(headers, _tenant_id), do: headers
+
+  defp mask_draft_tokens(map),
+    do: Map.new(map, fn {k, value} -> {k, DraftTokenText.mask(value)} end)
 
   # A `Referer` is a URL: the query params redacted in the request's own
   # URL are redacted in it too. A probe's response headers are a list of
@@ -120,6 +125,8 @@ defmodule Alternera.DataRedactor do
   def redact_query_params(query_params, tenant_id \\ nil)
 
   def redact_query_params(query_params, scope) when is_map(query_params) do
+    query_params = mask_draft_tokens(query_params)
+
     case scope(scope) do
       %Scope{query_params: []} -> query_params
       %Scope{query_params: names} -> redact_map_values(query_params, names)
@@ -140,6 +147,8 @@ defmodule Alternera.DataRedactor do
   """
   @spec redact_url_query(term(), scope()) :: term()
   def redact_url_query(url, scope) when is_binary(url) do
+    url = DraftTokenText.mask(url)
+
     case scope(scope) do
       %Scope{query_params: []} ->
         url

@@ -23,6 +23,7 @@ defmodule Alternera.Search.Fields.HttpExchange do
   require Logger
 
   alias Alternera.MaskedSearch
+  alias Alternera.Proxy.DraftCall
   alias Alternera.Proxy.ExchangeMetadata
   alias Alternera.Proxy.QueryFilters
   alias Alternera.Proxy.Streaming.Termination
@@ -154,6 +155,18 @@ defmodule Alternera.Search.Fields.HttpExchange do
           value,
           negate
         )
+
+  # A request's whole id, as its page's address holds it, finds what its
+  # reference (the id's last eight characters) finds.
+  def apply_condition(query, "draft_ran", operator, value, negate) do
+    value =
+      case Ecto.UUID.cast(value) do
+        {:ok, id} when byte_size(value) == 36 -> DraftCall.reference(id)
+        _word -> value
+      end
+
+    FieldOps.apply_string_field(query, :draft_ran, operator, value, negate)
+  end
 
   def apply_condition(query, "connection_id", operator, value, negate),
     do: apply_connection_id_field(query, operator, value, negate)
@@ -1137,6 +1150,7 @@ defmodule Alternera.Search.Fields.HttpExchange do
       "direction",
       "trailers",
       "dropped_headers",
+      "draft_ran",
       "first_byte_response_time_us",
       "retry_count",
       "response_delivered_bytes",
@@ -1442,6 +1456,11 @@ defmodule Alternera.Search.Fields.HttpExchange do
         operators: [:eq, :not_eq],
         values: @word_fields["test_kind"],
         label: "Test Kind"
+      },
+      "draft_ran" => %{
+        type: :string,
+        operators: [:eq, :not_eq, :contains, :not_contains],
+        label: "Draft"
       },
       "executed_test_id" => %{
         type: :string,

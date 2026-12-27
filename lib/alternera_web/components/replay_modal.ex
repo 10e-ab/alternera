@@ -146,15 +146,19 @@ defmodule AlterneraWeb.Components.ReplayModal do
   alias Alternera.Editing.UnsavedPipeline
   alias Alternera.HeaderUtils
   alias Alternera.Intakes.Drafts
+  alias Alternera.Intakes.Intake
   alias Alternera.Licensing
   alias Alternera.MaskingAccess
   alias Alternera.Pipelines.ApiDefinitions.ExampleExpect
+  alias Alternera.Pipelines.ExchangeExecutions
   alias Alternera.Pipelines.ExchangeSnapshot
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Releases
   alias Alternera.Pipelines.ReplayRun
   alias Alternera.Pipelines.RequestDraft
   alias Alternera.Plugin.Editor.HeaderSuggestions
+  alias Alternera.Proxy.DraftCall
+  alias Alternera.Proxy.ExchangeMetadata
   alias Alternera.Proxy.HttpExchange
   alias Alternera.Proxy.ReplayExecutor
   alias Alternera.Proxy.RequestEnvironment
@@ -228,7 +232,8 @@ defmodule AlterneraWeb.Components.ReplayModal do
     replay_summary sending response response_record response_headers response_error
     masking_permitted body_peeked response_headers_stored response_peeked auth_profile_match
     reauthorize reauthorize_touched trace_id run tasks example example_checks sent_request
-    environments environment_choice run_choice request_drafts)a
+    environments environment_choice run_choice request_drafts
+    drafts_ran draft_elsewhere?)a
 
   # A Workbench tab's component. Drawn for the first time it opens on what
   # the tab asks for, and drawn again it goes on from what the tab kept; a
@@ -270,8 +275,10 @@ defmodule AlterneraWeb.Components.ReplayModal do
          socket
          |> assign(open: true, source: source, exchange_id: source_exchange_id(source))
          |> load_environments()
+         |> assign(drafts_ran: [], draft_elsewhere?: false)
          |> load_request_drafts()
-         |> load_source(source)}
+         |> load_source(source)
+         |> load_recorded_draft()}
     end
   end
 
@@ -414,6 +421,8 @@ defmodule AlterneraWeb.Components.ReplayModal do
     |> assign_new(:environment_choice, fn -> nil end)
     |> assign_new(:run_choice, fn -> nil end)
     |> assign_new(:request_drafts, fn -> [] end)
+    |> assign_new(:drafts_ran, fn -> [] end)
+    |> assign_new(:draft_elsewhere?, fn -> false end)
     |> assign_new(:trace_id, fn -> nil end)
     |> assign_new(:run, fn -> nil end)
   end
@@ -475,9 +484,12 @@ defmodule AlterneraWeb.Components.ReplayModal do
            ]
          ) do
       {:ok, exchange} ->
+        body = load_request_body(exchange, socket.assigns[:tenant_id])
+
         fill_form(socket, %{
           record: exchange,
-          body: load_request_body(exchange, socket.assigns[:tenant_id]),
+          body: body,
+          body_problem: if(elem(body, 0) == nil and announces_body?(exchange), do: :not_recorded),
           body_truncated: exchange.request_is_truncated || false,
           uncheck: & &1
         })
@@ -636,6 +648,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
 
   defp body_problem_title(:cut), do: "The stored copy cut this body"
   defp body_problem_title(:redacted), do: "This body holds redacted values"
+  defp body_problem_title(:not_recorded), do: "This body was not recorded"
   defp body_problem_title(:not_kept), do: "The stored copy does not hold this body"
 
   defp body_problem_text(:cut) do
@@ -646,8 +659,24 @@ defmodule AlterneraWeb.Components.ReplayModal do
   defp body_problem_text(:redacted),
     do: "The token would go out as it stands; replace it with a real value."
 
+  defp body_problem_text(:not_recorded),
+    do: "The request had a body, and the recording does not hold it."
+
   defp body_problem_text(:not_kept),
     do: "The request had a body the copy has no text of."
+
+  # Whether the recorded head says that a body followed. A call refused at the
+  # door (a bad `Alternera-Draft` header), one recorded by its head alone and a
+  # failed capture have none stored, and would otherwise go out empty.
+  defp announces_body?(exchange) do
+    headers = exchange.request_headers || %{}
+    length = HeaderUtils.get_header_case_insensitive(headers, "content-length")
+
+    case Integer.parse(to_string(length)) do
+      {length, _rest} -> length > 0
+      :error -> HeaderUtils.get_header_case_insensitive(headers, "transfer-encoding") != nil
+    end
+  end
 
   # Returns {body_binary_or_nil, lock_reason_or_nil, size, decompressed?}
   defp load_request_body(exchange, tenant_id) do
@@ -1493,6 +1522,57 @@ defmodule AlterneraWeb.Components.ReplayModal do
 
   defp load_request_drafts(socket), do: assign(socket, request_drafts: [])
 
+  # With no pipeline (the monitor), Run is asked about an exchange that ran a
+  # request's draft alone: that request, while it is open and holds one.
+  # It is offered only while the request holds every draft that ran: with one
+  # made live or discarded, that pipeline would run live unsaid. On a pipeline's
+  # page, whose own drafts are listed already, this tells a draft that is gone
+  # from one of another pipeline.
+  defp load_recorded_draft(%{assigns: assigns} = socket) do
+    with %{ran: "draft", request_id: id} when is_binary(id) <- draft_fact(assigns),
+         false <- Enum.any?(assigns.request_drafts, &(&1.id == id)),
+         {:ok, ran} <- drafts_ran(assigns),
+         {:ok, [%{request: request} | _] = held} <- open_drafts(id, assigns),
+         [] <- missing(ran, held) do
+      if assigns.pipeline,
+        do: assign(socket, draft_elsewhere?: true),
+        else: assign(socket, request_drafts: [Map.take(request, [:id, :title])], drafts_ran: ran)
+    else
+      _none_or_logged -> socket
+    end
+  end
+
+  # The pipelines whose draft ran on the exchange. None for an exchange whose
+  # executions are not stored (any more): then only the request is asked.
+  defp drafts_ran(%{exchange_id: id} = assigns),
+    do: ExchangeExecutions.drafted(id, assigns[:current_user], assigns[:tenant_id])
+
+  defp missing(ran, held) do
+    held = MapSet.new(held, & &1.pipeline.id)
+    Enum.reject(ran, &MapSet.member?(held, &1.pipeline_id))
+  end
+
+  # The drafts an open request holds, as the viewer reads them.
+  defp open_drafts(request_id, assigns) do
+    request = %Intake{id: request_id, tenant_id: assigns[:tenant_id]}
+
+    with {:ok, [%{draft: draft} | _] = entries} <-
+           Drafts.for_request(request, assigns[:current_user]),
+         true <- Drafts.open?(draft) do
+      {:ok, entries}
+    else
+      {:error, _logged} = error -> error
+      _closed_or_none -> {:ok, []}
+    end
+  end
+
+  # What the exchange being repeated ran instead of Live, or why its draft
+  # header was refused.
+  defp draft_fact(%{exchange_record: %{} = exchange}),
+    do: ExchangeMetadata.get(Map.get(exchange, :metadata), :draft)
+
+  defp draft_fact(_assigns), do: nil
+
   # Only one of the tenant's environments, as the select lists them: the
   # id travels on the replay's internal token, which the door takes as
   # given (`RequestEnvironment.put/2`).
@@ -1542,7 +1622,8 @@ defmodule AlterneraWeb.Components.ReplayModal do
     if assigns.mode == "proxy" and not reverse?(assigns) do
       case assigns.environment_choice do
         {:chosen, id} -> id
-        nil -> recorded_environment(assigns)
+        # Live picked over what the exchange ran, which may be an environment.
+        nil -> if choice(assigns) != :live, do: recorded_environment(assigns)
       end
     end
   end
@@ -1568,7 +1649,8 @@ defmodule AlterneraWeb.Components.ReplayModal do
   defp run_environment(%{mode: "proxy"} = assigns) do
     case choice(assigns) do
       {:environment, id} -> id
-      nil when assigns.pipeline == nil -> outside_environment(assigns)
+      live when assigns.pipeline == nil and live in [nil, :live] -> outside_environment(assigns)
+      _same when assigns.pipeline == nil -> repeated_environment(assigns)
       _draft_or_live -> if reverse?(assigns), do: site_environment(assigns)
     end
   end
@@ -1577,6 +1659,14 @@ defmodule AlterneraWeb.Components.ReplayModal do
 
   defp outside_environment(assigns),
     do: if(reverse?(assigns), do: site_environment(assigns), else: chosen_environment(assigns))
+
+  # What the exchange ran, sent again in the app: in its environment, which gives
+  # it its variables, secrets and settings, unless another is picked.
+  defp repeated_environment(assigns) do
+    if reverse?(assigns),
+      do: recorded_environment(assigns) || site_environment(assigns),
+      else: chosen_environment(assigns)
+  end
 
   defp site_environment(%{exchange_record: %{} = exchange}) do
     RequestEnvironment.resolve(
@@ -1590,8 +1680,11 @@ defmodule AlterneraWeb.Components.ReplayModal do
   defp runs_what(assigns) do
     case choice(assigns) do
       {:draft, id} ->
-        "Runs the draft of #{request_title(assigns, id)} as last saved, with the live " <>
-          "pipelines around it. The live pipeline does not change."
+        "Runs the draft of #{request_title(assigns, id)} as last saved, with #{around(assigns)} " <>
+          "around it. The live pipeline does not change."
+
+      :saved ->
+        "Runs the last saved version of every pipeline, released or not."
 
       :unsaved ->
         "Runs the pipeline with the changes not saved yet, as they are when you send, with " <>
@@ -1600,6 +1693,14 @@ defmodule AlterneraWeb.Components.ReplayModal do
       _live_or_environment ->
         runs_revision(assigns)
     end
+  end
+
+  # A token's call lays the drafts over what is saved, and so does its replay
+  # from the monitor (`DraftCall.again/1`).
+  defp around(assigns) do
+    if assigns.pipeline == nil and DraftCall.again(draft_fact(assigns)) != nil,
+      do: "the other pipelines as last saved",
+      else: "the live pipelines"
   end
 
   defp runs_revision(assigns) do
@@ -1639,7 +1740,26 @@ defmodule AlterneraWeb.Components.ReplayModal do
     case choice(assigns) do
       {:draft, request_id} -> request_draft_to_run(request_id, assigns)
       :unsaved -> unsaved_to_run(assigns)
+      :saved -> {:ok, %{draft_call: DraftCall.again(draft_fact(assigns))}}
       _live_or_environment -> {:ok, %{}}
+    end
+  end
+
+  # All of the request's drafts run, as they did on the exchange, and every one
+  # that ran must still be there to.
+  defp request_draft_to_run(request_id, %{pipeline: nil} = assigns) do
+    ran = assigns.drafts_ran
+
+    with {:ok, [_ | _] = held} <- open_drafts(request_id, assigns),
+         [] <- missing(ran, held),
+         nil <- Enum.find_value(held, &draft_refusal(&1, ran)) do
+      case DraftCall.again(draft_fact(assigns)) do
+        nil -> {:ok, %{request_draft: request_id}}
+        draft_call -> {:ok, %{draft_call: draft_call}}
+      end
+    else
+      message when is_binary(message) -> {:refused, message}
+      _none_or_logged -> {:refused, "The draft is no longer there, so nothing was sent."}
     end
   end
 
@@ -1651,17 +1771,12 @@ defmodule AlterneraWeb.Components.ReplayModal do
            assigns[:tenant_id]
          ) do
       {:ok, %{draft: draft}} ->
-        definition = RequestDraft.attrs(draft.definition)
-
         cond do
           not Drafts.open?(draft) ->
             {:refused, "The request is closed, so its draft no longer runs."}
 
-          definition[:private] == true ->
-            {:refused, "The draft makes the pipeline private, so no request reaches it."}
-
-          definition[:enabled] == false ->
-            {:refused, "The draft switches the pipeline off, so no request runs it."}
+          message = unreachable(draft, false) ->
+            {:refused, message}
 
           true ->
             {:ok, %{request_draft: request_id}}
@@ -1670,6 +1785,30 @@ defmodule AlterneraWeb.Components.ReplayModal do
       # Logged by `fetch/4`, or no such draft any more.
       {:error, _reason} ->
         {:refused, "The draft is no longer there."}
+    end
+  end
+
+  # Why a held draft that ran on the exchange would not run now, nil when it
+  # would. A pipeline that a Call step ran may be private.
+  defp draft_refusal(%{draft: draft, pipeline: pipeline}, ran) do
+    case Enum.filter(ran, &(&1.pipeline_id == pipeline.id)) do
+      [] -> nil
+      runs -> unreachable(draft, Enum.all?(runs, & &1.called?))
+    end
+  end
+
+  defp unreachable(draft, called?) do
+    definition = RequestDraft.attrs(draft.definition)
+
+    cond do
+      definition[:private] == true and not called? ->
+        "The draft makes the pipeline private, so no request reaches it."
+
+      definition[:enabled] == false ->
+        "The draft switches the pipeline off, so no request runs it."
+
+      true ->
+        nil
     end
   end
 
@@ -1711,7 +1850,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
     case assigns.source do
       {:request, _request} -> unfinished_url(assigns)
       {:copy, _copy} -> redacted_row(assigns) || copy_body_refusal(assigns)
-      _exchange -> nil
+      _exchange -> copy_body_refusal(assigns)
     end
   end
 
@@ -1747,6 +1886,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
       nil -> nil
       :redacted -> "The body still holds redacted values: replace them, or clear the body."
       :cut -> "The stored copy cut this body: edit it, or clear it."
+      :not_recorded -> "This request's body was not recorded: write one, or clear it."
       :not_kept -> "The stored copy does not hold this body: write one, or clear it."
     end
   end
@@ -1870,15 +2010,37 @@ defmodule AlterneraWeb.Components.ReplayModal do
   end
 
   # What Run is on: what the viewer picked, else what the page is of. The
-  # live pipeline's page starts on the environment the exchange ran in, as the
-  # Monitor's Replay does. nil with no pipeline, where nothing is asked.
-  defp choice(%{pipeline: nil}), do: nil
+  # live pipeline's page starts on the open request's draft the exchange ran,
+  # if it did, else on the environment the exchange ran in, as the
+  # Monitor's Replay does. The monitor asks only about an exchange that ran a
+  # draft or the last saved version, and starts on it; nil for any other.
+  defp choice(%{pipeline: nil} = assigns) do
+    case run_options(assigns) do
+      [] -> nil
+      [%{choice: same} | _live] -> assigns.run_choice || same
+    end
+  end
+
   defp choice(%{run_choice: nil} = assigns), do: default_choice(assigns)
   defp choice(%{run_choice: choice}), do: choice
 
   defp default_choice(%{pipeline: %{request_draft: %{id: id}}}), do: {:draft, id}
 
   defp default_choice(assigns) do
+    case recorded_draft(assigns) do
+      nil -> recorded_choice(assigns)
+      id -> {:draft, id}
+    end
+  end
+
+  # The draft the exchange ran, while the pipeline still has one to run.
+  defp recorded_draft(assigns) do
+    draft = draft_fact(assigns)
+    id = draft && draft[:request_id]
+    if id != nil and Enum.any?(assigns.request_drafts, &(&1.id == id)), do: id
+  end
+
+  defp recorded_choice(assigns) do
     case if(reverse?(assigns), do: nil, else: recorded_environment(assigns)) do
       nil -> :live
       id -> {:environment, id}
@@ -1888,8 +2050,26 @@ defmodule AlterneraWeb.Components.ReplayModal do
   # What Run lists, `%{choice:, label:, environment?:}`: the draft the page is
   # of or the unsaved changes, the last saved version (the built-in Saved
   # environment), the live pipeline, the open requests' drafts, then the
-  # tenant's own environments, one that follows saves too.
-  defp run_options(%{pipeline: nil}), do: []
+  # tenant's own environments, one that follows saves too. With no pipeline:
+  # what the exchange ran and Live, or nothing.
+  defp run_options(%{pipeline: nil} = assigns) do
+    same =
+      case draft_fact(assigns) do
+        %{ran: "draft"} ->
+          for %{id: id, title: title} <- assigns.request_drafts,
+              do: option({:draft, id}, "Draft in request: #{title}")
+
+        %{ran: "saved"} ->
+          if Enum.any?(assigns.environments, & &1.builtin),
+            do: [option(:saved, "Last saved version")],
+            else: []
+
+        _live_or_refused ->
+          []
+      end
+
+    if same == [], do: [], else: same ++ [option(:live, "What is live")]
+  end
 
   defp run_options(assigns) do
     own = page_draft(assigns)
@@ -1935,6 +2115,77 @@ defmodule AlterneraWeb.Components.ReplayModal do
   defp runs_draft?(assigns), do: match?({:draft, _id}, choice(assigns)) or unsaved?(assigns)
   defp unsaved?(assigns), do: choice(assigns) == :unsaved
 
+  # `{title, text}` when the exchange being repeated ran something else than
+  # Live, or was refused, and this send does not do the same.
+  defp draft_notice(assigns) do
+    draft = draft_fact(assigns)
+
+    cond do
+      draft == nil or repeats?(draft, assigns) ->
+        nil
+
+      draft[:refused] ->
+        {"This call was refused, so nothing ran on it",
+         "This send goes without its Alternera-Draft header and runs #{runs_instead(assigns)}."}
+
+      assigns.draft_elsewhere? ->
+        {"#{draft_words(draft)} answered this exchange",
+         "It is not a draft of this pipeline: Replay in Live sends through it again. " <>
+           "This send runs #{runs_instead(assigns)}."}
+
+      draft[:ran] == "draft" and not offered?(draft, assigns) ->
+        {"The draft that answered this exchange is gone",
+         "#{draft_words(draft)} was made live, discarded, or its request is closed. " <>
+           "This send runs #{runs_instead(assigns)}."}
+
+      true ->
+        {"#{draft_words(draft)} answered this exchange",
+         "This send does not run it: it runs #{runs_instead(assigns)}." <>
+           pick_again(draft, assigns)}
+    end
+  end
+
+  defp offered?(draft, assigns),
+    do: Enum.any?(run_options(assigns), &(&1.choice == {:draft, draft[:request_id]}))
+
+  defp runs_instead(%{mode: "direct"}), do: "no pipeline, going direct to the upstream"
+
+  defp runs_instead(assigns) do
+    case choice(assigns) do
+      {:draft, id} -> "the draft of #{request_title(assigns, id)}"
+      :unsaved -> "the unsaved changes"
+      :saved -> "the last saved version"
+      _live_or_environment -> runs_place(assigns)
+    end
+  end
+
+  defp runs_place(assigns) do
+    case Enum.find(assigns.environments, &(&1.id == run_environment(assigns))) do
+      nil -> "what is live"
+      %{builtin: true} -> "the last saved version"
+      %{name: name} -> "what #{name} serves"
+    end
+  end
+
+  defp pick_again(draft, assigns) do
+    if assigns.mode == "proxy" and
+         (offered?(draft, assigns) or (draft[:ran] == "saved" and run_options(assigns) != [])),
+       do: " Pick it under Run to send through it again.",
+       else: ""
+  end
+
+  # `Last saved version` is the built-in environment on a pipeline's page.
+  defp repeats?(draft, assigns) do
+    case choice(assigns) do
+      {:draft, id} -> id == draft[:request_id]
+      :saved -> draft[:ran] == "saved"
+      {:environment, id} -> draft[:ran] == "saved" and builtin?(assigns, id)
+      _other -> false
+    end
+  end
+
+  defp builtin?(assigns, id), do: Enum.any?(assigns.environments, &(&1.id == id and &1.builtin))
+
   # The request whose draft this send runs, nil for any other.
   defp request_draft_id(assigns) do
     case choice(assigns) do
@@ -1951,21 +2202,28 @@ defmodule AlterneraWeb.Components.ReplayModal do
   # Served in the app rather than by a listener: what a client could not ask
   # for, and all of it on a node that does not listen at that door.
   defp in_app?(%{pipeline: %{}, mode: "proxy"} = assigns) do
-    assigns.run_choice != nil or page_draft(assigns) != nil or
+    assigns.run_choice != nil or runs_draft?(assigns) or
       not ReplayExecutor.listening?(exchange_direction(assigns))
   end
 
+  # From the monitor, Live goes in by the listener as any replay there does.
+  defp in_app?(%{mode: "proxy"} = assigns), do: choice(assigns) not in [nil, :live]
   defp in_app?(_assigns), do: false
 
   # nil leaves it to the site or the client.
   defp sent_environment(assigns) do
     cond do
       environment_picker?(assigns) -> {:chosen, chosen_environment(assigns)}
-      assigns.pipeline == nil or assigns.mode != "proxy" -> nil
+      assigns.mode != "proxy" or (assigns.pipeline == nil and not in_app?(assigns)) -> nil
+      assigns.pipeline == nil -> repeated_on_site(assigns)
       match?({:environment, _id}, choice(assigns)) -> {:chosen, run_environment(assigns)}
       reverse?(assigns) -> nil
       true -> {:chosen, nil}
     end
+  end
+
+  defp repeated_on_site(assigns) do
+    if id = recorded_environment(assigns), do: {:chosen, id}
   end
 
   defp ran_label(assigns) do
@@ -1973,6 +2231,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
       case choice(assigns) do
         {:draft, _id} -> "ran the draft"
         :unsaved -> "ran the unsaved changes"
+        :saved -> "ran the last saved version"
         :live -> "ran the live pipeline"
         {:environment, id} -> ran_in(Enum.find(assigns.environments, &(&1.id == id)))
       end
@@ -2967,7 +3226,10 @@ defmodule AlterneraWeb.Components.ReplayModal do
 
           <%!-- Send-via mode + record toggle --%>
           <div class="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
-            <label :if={@pipeline && @mode == "proxy"} class="flex items-center gap-2">
+            <label
+              :if={@mode == "proxy" and run_options(assigns) != []}
+              class="flex items-center gap-2"
+            >
               <span class="text-gray-600 dark:text-gray-300">Run</span>
               <select
                 id={@dom_prefix <> "replay-run"}
@@ -3054,6 +3316,30 @@ defmodule AlterneraWeb.Components.ReplayModal do
               Bypasses the proxy — no pipelines, mocks, or recording.
             </span>
           </div>
+
+          <%!-- The exchange ran a draft or was refused, and this send differs. --%>
+          <.callout
+            :if={notice = draft_notice(assigns)}
+            id={@dom_prefix <> "replay-draft-callout"}
+            kind={:warning}
+            size={:sm}
+            class="mt-3"
+          >
+            <:title>{elem(notice, 0)}</:title>
+            {elem(notice, 1)}
+          </.callout>
+
+          <%!-- What a draft's send does, from the monitor. --%>
+          <.callout
+            :if={@pipeline == nil and (runs_draft?(assigns) or choice(assigns) == :saved)}
+            id={@dom_prefix <> "replay-runs-draft-callout"}
+            kind={:warning}
+            size={:sm}
+            class="mt-3"
+          >
+            <:title>Sent for real: the systems the pipelines call are called</:title>
+            {runs_what(assigns)} No token is needed.
+          </.callout>
 
           <%!-- What this send does, on a pipeline's page. --%>
           <.callout

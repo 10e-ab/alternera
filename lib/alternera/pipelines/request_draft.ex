@@ -232,16 +232,37 @@ defmodule Alternera.Pipelines.RequestDraft do
     |> Map.put(:updated_at, updated_at)
   end
 
+  @doc """
+  The request's drafts as `pipelines/2` gives them, each with the number of
+  the save it holds (`save_number`), which its run is recorded with.
+  """
+  @spec numbered(String.t(), String.t()) ::
+          {:ok, [{Pipeline.t(), non_neg_integer()}]} | {:error, term()}
+  def numbered(request_id, tenant_id) do
+    with {:ok, drafts} <- read(request_id, tenant_id) do
+      {:ok,
+       for(
+         %{pipeline: %Pipeline{} = live} = draft <- drafts,
+         do: {pipeline(draft, live), draft.save_number}
+       )}
+    end
+  end
+
   @doc "The pipelines request `request_id` holds drafts of, each as its draft, read as the system."
   @spec pipelines(String.t(), String.t()) :: {:ok, [Pipeline.t()]} | {:error, term()}
   def pipelines(request_id, tenant_id) do
+    with {:ok, drafts} <- numbered(request_id, tenant_id),
+         do: {:ok, Enum.map(drafts, &elem(&1, 0))}
+  end
+
+  defp read(request_id, tenant_id) do
     __MODULE__
     |> Ash.Query.filter(intake_id == ^request_id)
     |> Ash.Query.load(:pipeline)
     |> Ash.read(tenant: tenant_id, authorize?: false)
     |> case do
       {:ok, [_ | _] = drafts} ->
-        {:ok, for(%{pipeline: %Pipeline{} = live} = draft <- drafts, do: pipeline(draft, live))}
+        {:ok, drafts}
 
       {:ok, []} ->
         Logger.warning("Request #{request_id} holds no draft: nothing to run")

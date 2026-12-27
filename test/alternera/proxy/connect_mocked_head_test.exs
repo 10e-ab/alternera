@@ -9,6 +9,7 @@ defmodule Alternera.Proxy.ConnectMockedHeadTest do
   use Alternera.DataCase, async: true
 
   alias Alternera.Proxy.Connect
+  alias Alternera.Proxy.DraftCall
   alias Alternera.Repo
   alias Alternera.TestHelpers
   alias Alternera.Testing.Test
@@ -64,6 +65,20 @@ defmodule Alternera.Proxy.ConnectMockedHeadTest do
     :ssl.close(client)
   end
 
+  test "a request that names a draft is refused, not answered from the mock" do
+    {server, client} = tls_pair()
+    serve_mocked(server, Ecto.UUID.generate(), %{})
+    token = DraftCall.mint()
+
+    request = "GET / HTTP/1.1\r\nHost: mocked.example\r\nAlternera-Draft: #{token}\r\n\r\n"
+    :ok = :ssl.send(client, request)
+    {status, headers, _rest} = read_head(client, "")
+    assert status =~ ~r/^HTTP\/1\.1 403/
+    assert headers["cache-control"] == "private, no-store"
+
+    :ssl.close(client)
+  end
+
   # Answers the tunnel's requests from `test_id`'s mock in a process of its
   # own, allowed this test's database connection.
   defp serve_mocked(server, test_id, auth_info) do
@@ -103,7 +118,7 @@ defmodule Alternera.Proxy.ConnectMockedHeadTest do
         rest =
           case :ssl.recv(socket, 0, 300) do
             {:ok, more} -> rest <> more
-            {:error, :timeout} -> rest
+            {:error, _timeout_or_closed} -> rest
           end
 
         {status, headers, rest}

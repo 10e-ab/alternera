@@ -285,8 +285,9 @@ defmodule Alternera.Pipelines.CalledExecutions do
       data
       |> Map.get(:summary, %{})
       |> consumed_only_by_harness(harness?)
-      |> Map.delete(:draft_run)
+      |> Map.drop([:draft_run, :draft_save])
       |> put_present(:draft_run, held |> field(:summary) |> field(:draft_run))
+      |> put_present(:draft_save, held |> field(:summary) |> field(:draft_save))
 
     # The request and context the call found are on the calling step's
     # entry (`Runner`'s `call_at/2`): a For each records them once, not per

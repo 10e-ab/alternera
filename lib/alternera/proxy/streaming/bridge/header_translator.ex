@@ -9,6 +9,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.HeaderTranslator do
   """
 
   alias Alternera.HeaderUtils
+  alias Alternera.Proxy.DraftCall
   alias Alternera.Proxy.ForwardCall
   alias Alternera.Proxy.Streaming.H1Grammar
 
@@ -20,8 +21,8 @@ defmodule Alternera.Proxy.Streaming.Bridge.HeaderTranslator do
   # `Connection` header's value list is also hop-by-hop and dropped at the
   # boundary.
   #
-  # `ForwardCall.depth_header/0` is the proxy's own, read at the door and never
-  # forwarded: the translation drops it with these.
+  # `own_headers/0` are the proxy's own, read at the door and never forwarded:
+  # the translation drops them with these.
   @standard_hop_by_hop ~w(connection keep-alive transfer-encoding te trailer
                           upgrade proxy-connection proxy-authenticate
                           proxy-authorization)
@@ -36,7 +37,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.HeaderTranslator do
   # `H1PoolForwarder.strip_hop_lines/1`, but that operates on `headers_block`, which
   # this bridge never reads — it takes `parsed.headers`. Without it here, an
   # h2c request that fell through to bridging still carried HTTP2-Settings to
-  # the H2 upstream. `ForwardCall.depth_header/0` goes the same way.
+  # the H2 upstream. `own_headers/0` go the same way.
   @h2_request_scrub ~w(proxy-authorization proxy-connection connection
                        keep-alive transfer-encoding upgrade http2-settings)
 
@@ -506,12 +507,12 @@ defmodule Alternera.Proxy.Streaming.Bridge.HeaderTranslator do
   """
   @spec scrub_h2_request_headers([h2_header_pair()]) :: [h2_header_pair()]
   def scrub_h2_request_headers(decoded) do
-    depth_header = ForwardCall.depth_header()
+    own = own_headers()
 
     Enum.reject(decoded, fn {k, v} ->
       cond do
         match?(<<?:, _rest::binary>>, k) -> false
-        HeaderUtils.lower_in?(k, @h2_request_scrub) or HeaderUtils.lower?(k, depth_header) -> true
+        HeaderUtils.lower_in?(k, @h2_request_scrub) or HeaderUtils.lower_in?(k, own) -> true
         HeaderUtils.lower?(k, "te") -> not HeaderUtils.lower?(String.trim(v), "trailers")
         true -> false
       end
@@ -810,6 +811,12 @@ defmodule Alternera.Proxy.Streaming.Bridge.HeaderTranslator do
         |> Enum.map(&HeaderUtils.lower_value/1)
       end)
 
-    MapSet.new([ForwardCall.depth_header() | @standard_hop_by_hop] ++ connection_values)
+    MapSet.new(own_headers() ++ @standard_hop_by_hop ++ connection_values)
   end
+
+  # A header of these names is the proxy's, whoever wrote it: the call depth,
+  # the draft token (`Proxy.DraftCall`), which the door took out already, so
+  # one here was set by a step, and on a response what a draft call ran.
+  defp own_headers,
+    do: [ForwardCall.depth_header(), DraftCall.header(), DraftCall.ran_header()]
 end

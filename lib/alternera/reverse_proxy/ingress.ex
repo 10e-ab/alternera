@@ -47,6 +47,7 @@ defmodule Alternera.ReverseProxy.Ingress do
   alias Alternera.Proxy.ConnectionAdmission
   alias Alternera.Proxy.ConnectionRecorder
   alias Alternera.Proxy.ConnectionTracker
+  alias Alternera.Proxy.DraftCall
   alias Alternera.Proxy.ProxyHelpers
   alias Alternera.Proxy.SiteCache
   alias Alternera.Proxy.Streaming.Forwarder
@@ -293,7 +294,7 @@ defmodule Alternera.ReverseProxy.Ingress do
 
       bad_field = Enum.find(parsed.headers, &invalid_field?/1) ->
         {:refuse, 400, :invalid_field,
-         "invalid header field #{inspect(bad_field)} (client=#{client_ip}) — RFC 9110 §5"}
+         "invalid header field #{inspect(DraftCall.mask(bad_field))} (client=#{client_ip}) — RFC 9110 §5"}
 
       refusal = invalid_version(parsed, client_ip) ->
         refusal

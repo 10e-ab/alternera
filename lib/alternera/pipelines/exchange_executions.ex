@@ -172,6 +172,28 @@ defmodule Alternera.Pipelines.ExchangeExecutions do
     end
   end
 
+  @doc """
+  The pipelines whose draft ran on exchange `exchange_id`, called ones too
+  (`called?`). An error is logged.
+  """
+  @spec drafted(String.t(), term(), String.t()) ::
+          {:ok, [%{pipeline_id: String.t(), called?: boolean()}]} | {:error, term()}
+  def drafted(exchange_id, actor, tenant_id) do
+    PipelineExecution
+    |> Ash.Query.filter(id >= ^TrafficQuery.id_floor_for(exchange_id))
+    |> Ash.Query.filter(exchange_id == ^exchange_id and draft_run)
+    |> Ash.Query.load(:called)
+    |> Ash.read(actor: actor, tenant: tenant_id)
+    |> case do
+      {:ok, executions} ->
+        {:ok, Enum.map(executions, &%{pipeline_id: &1.pipeline_id, called?: &1.called})}
+
+      {:error, error} ->
+        Logger.error("The drafts that ran on exchange #{exchange_id} not read: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
   defp list(exchange_id, actor, tenant_id) do
     # `pipeline_executions` is partitioned: `exchange_id` alone cannot prune and is
     # refused by `RequireTimeRange`. An execution is written at or after its

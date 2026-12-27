@@ -53,9 +53,11 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   alias Alternera.Proxy.BridgePolicy
   alias Alternera.Proxy.CertificateErrorRecorder
   alias Alternera.Proxy.ClientLimits
+  alias Alternera.Proxy.ClientGroups
   alias Alternera.Proxy.ConnectionRecorder
   alias Alternera.Proxy.ConnectionTracker
   alias Alternera.Proxy.CorrelationHeader
+  alias Alternera.Proxy.DraftCall
   alias Alternera.Proxy.ExchangeBuffer
   alias Alternera.Proxy.ExchangeMetadata
   alias Alternera.Proxy.ForwardCall
@@ -708,7 +710,12 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       # HTTP/1.1 only (a prior-knowledge preface is answered 505), so the
       # offer is ignored, which RFC 9110 §7.8 allows, and the request is
       # forwarded as the HTTP/1.1 request it also is.
+      #
+      # Nor for a request that named a draft: what is upgraded is served as
+      # HTTP/2 from its first stream, which carries no header the head had
+      # taken out, and would run Live. It is served as HTTP/1.1.
       is_nil(state.reverse) and state.inbound_transport == :tcp and
+        not is_map_key(parsed, :presented_draft) and
         H2cUpgrade.detect_upgrade?(parsed.headers) and
           tenant_allows_h2c_inbound?(state.tenant_id) ->
         # Feature 024 Phase D (T058): h2c upgrade dispatch. The
@@ -844,7 +851,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # over its rate or quota is answered 429 with `Retry-After` and the
   # RateLimit fields, before any pipeline, mock or upstream; one that
   # passes carries the fields to its response when the site asks for them
-  # (`put_client_limit_fields/2`).
+  # (`put_limit_fields/2`).
   defp limited_request(state, parsed, client_ip) do
     scope = Map.get(state, :reverse) || :forward
 
@@ -864,36 +871,68 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
     case result do
       :unlimited ->
-        admitted_request(state, parsed)
+        draft_checked_request(state, parsed, client_ip)
 
       {:ok, fields} ->
-        admitted_request(state, put_client_limit_fields(state, parsed, fields))
+        state
+        |> draft_checked_request(put_limit_fields(state, parsed, fields), client_ip)
 
       {:refuse, reason, _retry_after_ms, fields} ->
         serve_client_limited(state, parsed, reason, fields)
     end
   end
 
-  defp put_client_limit_fields(%{reverse: %{rate_limit_fields: true}}, parsed, [_ | _] = fields),
-    do: Map.put(parsed, :client_limit_fields, fields)
+  defp put_limit_fields(%{reverse: %{rate_limit_fields: true}}, parsed, [_ | _] = fields),
+    do: Map.put(parsed, :answer_fields, fields)
 
-  defp put_client_limit_fields(_state, parsed, _fields), do: parsed
+  defp put_limit_fields(_state, parsed, _fields), do: parsed
 
-  # The upstream's own RateLimit fields give way to the client's: they
-  # describe the plan this proxy enforces.
-  defp add_client_limit_fields(
-         %{client_limit_fields: fields} = parsed,
+  # What the proxy writes on the final answer in place of the answer's own:
+  # the client's RateLimit fields, which describe the plan this proxy
+  # enforces, and a draft call's (`DraftCall.answer_fields/1`). An answer
+  # that names what ran without being a draft call's loses that field.
+  defp add_answer_fields(
+         %{answer_fields: fields} = parsed,
          resp_headers,
          raw_resp_head
        ) do
-    names = Enum.map(fields, &elem(&1, 0))
+    names = DraftCall.replaced(fields)
     headers = Enum.reject(resp_headers, &(elem(&1, 0) in names)) ++ fields
     head = rebuild_resp_head(raw_resp_head, restore_response_header_case(parsed, headers))
     {headers, head}
   end
 
-  defp add_client_limit_fields(_parsed, resp_headers, raw_resp_head),
-    do: {resp_headers, raw_resp_head}
+  defp add_answer_fields(parsed, resp_headers, raw_resp_head) do
+    if List.keymember?(resp_headers, DraftCall.ran_header(), 0),
+      do: add_answer_fields(Map.put(parsed, :answer_fields, []), resp_headers, raw_resp_head),
+      else: {resp_headers, raw_resp_head}
+  end
+
+  # The draft an `Alternera-Draft` header names (`Proxy.DraftCall`), after
+  # the client signed in and was counted, so a client that may not call is
+  # told nothing about the token. Refused, no pipeline, mock or upstream
+  # sees the request, and it is recorded as `proxy_refused` /
+  # `draft_not_accepted`.
+  defp draft_checked_request(state, %{presented_draft: presented} = parsed, client_ip) do
+    door = %{
+      tenant_id: state.tenant_id,
+      client_ip: client_ip,
+      accepted?: DraftCall.accepted_at?(state.reverse),
+      signed_in?: ClientGroups.signed_in?(state.auth_info)
+    }
+
+    case DraftCall.check(presented, door) do
+      {:ok, draft} ->
+        state = %{state | auth_info: DraftCall.put(state.auth_info, draft)}
+        fields = client_fields(parsed) ++ DraftCall.answer_fields(state.auth_info)
+        admitted_request(state, Map.put(parsed, :answer_fields, fields))
+
+      {:refuse, refusal} ->
+        serve_draft_refused(state, parsed, refusal)
+    end
+  end
+
+  defp draft_checked_request(state, parsed, _client_ip), do: admitted_request(state, parsed)
 
   defp admitted_request(state, parsed) do
     # RFC 7231 §5.1.1: `Expect: 100-continue` makes the client
@@ -1886,6 +1925,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       client_id: get_in(state.auth_info || %{}, [:client_id]),
       client: RecordedClient.fields(state.auth_info),
       environment: RequestEnvironment.fetch(state.auth_info),
+      draft: DraftCall.recorded(state.auth_info),
       record_exchange: recording(state),
       redact_credentials: redact_credentials?(state),
       assistant_traffic: assistant_traffic?(state)
@@ -3716,6 +3756,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       client_id: get_in(state.auth_info || %{}, [:client_id]),
       client: RecordedClient.fields(state.auth_info),
       environment: RequestEnvironment.fetch(state.auth_info),
+      draft: DraftCall.recorded(state.auth_info),
       # T103: a mock match carries the matched test's id (stamped on
       # `parsed` by the serve path). Thread it so the recording records
       # `test_executed: true` + `executed_test_id` — mocks have no
@@ -3805,7 +3846,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       :error -> decision_errored(parsed, pipeline_request)
     end
   rescue
-    e -> engine_error(parsed, e, __STACKTRACE__)
+    e -> engine_error(state, parsed, e, __STACKTRACE__)
   end
 
   # The rules again, once the body was read for them: `match_body` is
@@ -3824,11 +3865,12 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       :error -> decision_errored(parsed, pipeline_request)
     end
   rescue
-    e -> engine_error(parsed, e, __STACKTRACE__)
+    e -> engine_error(state, parsed, e, __STACKTRACE__)
   end
 
   # A decision that raised: the request goes on as if no pipeline matched,
-  # under the settings of the environment it runs in.
+  # under the settings of the environment it runs in; a draft call is answered
+  # as a decision that failed.
   defp decision_errored(parsed, pipeline_request),
     do:
       {:unchanged,
@@ -3836,14 +3878,24 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
   # A raise while the request is built for the engine or its decision
   # applied, outside the task: logged, and the request goes on unchanged,
-  # as a raise anywhere in the decision did when it ran inline.
-  defp engine_error(parsed, exception, stacktrace) do
+  # as a raise anywhere in the decision did when it ran inline. A draft call
+  # is refused; the request for the engine may be what raised, so the stop is
+  # made from what is known without it.
+  defp engine_error(state, parsed, exception, stacktrace) do
     Logger.warning(
       "[H1PoolForwarder] Pipelines.Engine error: " <>
         Exception.format(:error, exception, stacktrace)
     )
 
-    {:unchanged, parsed}
+    if DraftCall.runs_draft?(state.auth_info) do
+      decision_errored(parsed, %{
+        id: Map.get(parsed, :exchange_record_id),
+        tenant_id: state.tenant_id,
+        auth_info: state.auth_info
+      })
+    else
+      {:unchanged, parsed}
+    end
   end
 
   # The request the decision runs on. It names this process as the
@@ -4337,14 +4389,15 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # `headers` may name a header in either case. `case_map` is the current
   # block's (`request_header_case/1`), when the caller has it.
   #
-  # The early scrub ran before any step, so the depth header is dropped again
-  # here: every changed head passes through, and it never reaches an upstream.
+  # The early scrub ran before any step, so the depth and draft headers are
+  # dropped again here: every changed head passes through, and neither ever
+  # reaches an upstream.
   defp put_request_head(parsed, headers, case_map \\ nil, known \\ %{}) do
     case_map = case_map || request_header_case(parsed)
 
     {lower, wire} =
       headers
-      |> drop_depth_header()
+      |> drop_own_headers()
       |> Enum.map(fn {name, value} ->
         name = to_string(name)
         key = request_header_key(name, case_map, known)
@@ -4388,15 +4441,16 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
   defp step_header_names(_request), do: %{}
 
-  defp drop_depth_header(headers) do
-    depth_header = ForwardCall.depth_header()
+  defp drop_own_headers(headers) do
+    own = [ForwardCall.depth_header(), DraftCall.header()]
 
     Enum.reject(headers, fn {name, _value} ->
-      dropped? = HeaderUtils.lower?(to_string(name), depth_header)
+      name = to_string(name)
+      dropped? = HeaderUtils.lower_in?(name, own)
 
       if dropped? do
         Logger.warning(
-          "[H1PoolForwarder] a step set #{depth_header}; ignored (the header is the " <>
+          "[H1PoolForwarder] a step set #{name}; ignored (the header is the " <>
             "proxy's own and never reaches an upstream)"
         )
       end
@@ -5026,7 +5080,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # beside the answer's own headers: the `Connection` decided for the
   # client's socket, the framing, then a reverse site's RateLimit fields
   # (`client_fields/1`), which replace any of the same names the answer
-  # carries, as they replace an upstream's (`add_client_limit_fields/3`).
+  # carries, as they replace an upstream's (`add_answer_fields/3`).
   defp answer_head(status, headers, [{"Connection", conn} | rest]) do
     {framing, fields} =
       case rest do
@@ -5038,7 +5092,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
           {"", fields}
       end
 
-    own = ["content-length", "transfer-encoding", "connection"] ++ Enum.map(fields, &elem(&1, 0))
+    own = ["content-length", "transfer-encoding", "connection"] ++ DraftCall.replaced(fields)
 
     header_block =
       headers
@@ -5236,8 +5290,8 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   end
 
   # A reverse site's RateLimit fields for an admitted client on a plan
-  # (`put_client_limit_fields/3`), [] otherwise.
-  defp client_fields(parsed), do: Map.get(parsed, :client_limit_fields, [])
+  # (`put_limit_fields/3`) and a draft call's own, [] otherwise.
+  defp client_fields(parsed), do: Map.get(parsed, :answer_fields, [])
 
   # Frame a binary body as HTTP/1.1 chunked-encoding wire bytes (64 KiB
   # chunks), excluding the terminating `0\r\n\r\n` (callers append it).
@@ -5622,6 +5676,10 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
           # (`Proxy.TraceContext`). Only read: the field is forwarded as the
           # client sent it.
           inbound_trace = inbound_trace(headers)
+          # A draft token leaves the head here, its hash alone kept
+          # (`Proxy.DraftCall`): before the fields `Connection` names are
+          # dropped, which could name this one and hide that it was sent.
+          {draft, _rest} = DraftCall.take(headers)
           {headers, rest} = scrub_upstream_request_headers(headers, rest)
 
           # Single-pass extraction: walk the headers list once and pluck
@@ -5637,8 +5695,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
               {headers, rest, nominated} =
                 strip_connection_nominated(headers, rest, extracted.connection)
 
-              raw
-              |> build_parsed_request(
+              build_parsed_request(
                 request_line,
                 rest,
                 method,
@@ -5650,6 +5707,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
               )
               |> put_request_header_case(header_case)
               |> put_call_depth(call_depth)
+              |> put_presented_draft(draft)
               |> put_inbound_trace(inbound_trace)
               |> put_connection_nominated(nominated)
 
@@ -5885,7 +5943,6 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp build_parsed_request(
-         raw,
          request_line,
          rest,
          method,
@@ -5910,7 +5967,6 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
         has_ws_handshake_headers?(headers)
 
     parsed = %{
-      raw: raw,
       request_line: upstream_request_line(method, target, version, request_line),
       headers_block: rest,
       method: method,
@@ -6003,14 +6059,24 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  # Drop `@upstream_strip_request_headers` and the depth header from both the
+  # What the head's `Alternera-Draft` header presented (`DraftCall.take/1`);
+  # a request without one carries no such key.
+  defp put_presented_draft({:ok, parsed}, nil), do: {:ok, parsed}
+
+  defp put_presented_draft({:ok, parsed}, presented),
+    do: {:ok, Map.put(parsed, :presented_draft, presented)}
+
+  # Drop `@upstream_strip_request_headers`, the depth and the draft header from both the
   # parsed `{name, value}` list (names already lowercased) and the raw header
   # block, keeping the two in sync. The block is filtered line-by-line so
   # surviving headers retain their original wire casing and order. The
   # parsed list was made from this block, line for line, so a head whose
   # list holds none of the names is left as it is without reading its lines.
   defp scrub_upstream_request_headers(headers, headers_block) do
-    stripped = [ForwardCall.depth_header() | @upstream_strip_request_headers]
+    stripped = [
+      ForwardCall.depth_header(),
+      DraftCall.header() | @upstream_strip_request_headers
+    ]
 
     if Enum.any?(headers, fn {name, _value} -> name in stripped end) do
       scrubbed_headers = Enum.reject(headers, fn {name, _value} -> name in stripped end)
@@ -7274,6 +7340,25 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     serve_sign_in_refusal(state, parsed, 429, fields, @sign_in_blocked_body, reason)
   end
 
+  # The 403, 429 or 503 of a call whose `Alternera-Draft` header was not
+  # accepted. The client reads only that; why is logged and recorded.
+  defp serve_draft_refused(state, parsed, refusal) do
+    Logger.warning(
+      "[H1PoolForwarder] draft call refused: #{refusal.reason} " <>
+        "(tenant=#{inspect(state.tenant_id)} site=#{inspect(reverse_site_id(state))} " <>
+        "client=#{inspect(state.client_ip)}) -> #{refusal.status}"
+    )
+
+    serve_sign_in_refusal(
+      %{state | auth_info: DraftCall.put_refusal(state.auth_info, refusal.reason)},
+      parsed,
+      refusal.status,
+      refusal.headers,
+      refusal.text,
+      :draft_not_accepted
+    )
+  end
+
   defp serve_sign_in_refusal(state, parsed, status, extra_headers, body, reason) do
     keep_alive? = parsed.keep_alive? and not request_has_body?(parsed)
 
@@ -7822,7 +7907,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
            # A reverse site's `Server-Timing`, written by the translator,
            # which sends the response head on this leg.
            server_timing: bridge_server_timing(state, parsed),
-           client_limit_fields: Map.get(parsed, :client_limit_fields, [])
+           answer_fields: Map.get(parsed, :answer_fields, [])
          ) do
       {:ok, handle} ->
         if has_body? do
@@ -8955,6 +9040,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       client_id: get_in(state.auth_info || %{}, [:client_id]),
       client: RecordedClient.fields(state.auth_info),
       environment: RequestEnvironment.fetch(state.auth_info),
+      draft: DraftCall.recorded(state.auth_info),
       record_exchange: recording(state),
       redact_credentials: redact_credentials?(state),
       assistant_traffic: assistant_traffic?(state)
@@ -9853,6 +9939,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       "HTTP/1.1 #{code} #{http_status_reason(code)}\r\n" <>
         "Content-Length: #{byte_size(body)}\r\n" <>
         "Content-Type: text/plain; charset=utf-8\r\n" <>
+        draft_lines(state) <>
         "Connection: close\r\n\r\n" <> body
 
     _ = send_inbound(state, response)
@@ -10301,7 +10388,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     {parsed, status, resp_headers, raw_resp_head} =
       maybe_apply_response_transformations(parsed, status, resp_headers, raw_resp_head)
 
-    {resp_headers, raw_resp_head} = add_client_limit_fields(parsed, resp_headers, raw_resp_head)
+    {resp_headers, raw_resp_head} = add_answer_fields(parsed, resp_headers, raw_resp_head)
 
     # The fills and body observers the response steps left are in this
     # exchange, not in the request's that `claim_and_forward/5` abandons,
@@ -12695,6 +12782,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       client_id: get_in(state.auth_info || %{}, [:client_id]),
       client: RecordedClient.fields(state.auth_info),
       environment: RequestEnvironment.fetch(state.auth_info),
+      draft: DraftCall.recorded(state.auth_info),
       record_exchange: recording(state),
       redact_credentials: redact_credentials?(state),
       assistant_traffic: assistant_traffic?(state),
@@ -12865,6 +12953,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       client_id: get_in(state.auth_info || %{}, [:client_id]),
       client: RecordedClient.fields(state.auth_info),
       environment: RequestEnvironment.fetch(state.auth_info),
+      draft: DraftCall.recorded(state.auth_info),
       record_exchange: recording(state),
       redact_credentials: redact_credentials?(state),
       assistant_traffic: assistant_traffic?(state)
@@ -13444,6 +13533,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
         "Content-Length: #{byte_size(body)}\r\n" <>
         content <>
         retry_after <>
+        draft_lines(state) <>
         "Connection: close\r\n\r\n" <> body
 
     incr_counter(state, @ctr_bytes_out, byte_size(response))
@@ -13452,6 +13542,14 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       :tcp -> :gen_tcp.send(state.inbound_socket, response)
       :tls -> :ssl.send(state.inbound_socket, response)
     end
+  end
+
+  # A draft call's fields on an error the proxy answers itself, "" for any
+  # other request.
+  defp draft_lines(state) do
+    state.auth_info
+    |> DraftCall.answer_fields()
+    |> Enum.map_join(fn {name, value} -> "#{name}: #{value}\r\n" end)
   end
 
   defp send_error_safe(state, code, body_override \\ nil, headers \\ @text_error_headers) do

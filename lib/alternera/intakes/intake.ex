@@ -235,6 +235,7 @@ defmodule Alternera.Intakes.Intake do
       require_atomic? false
       change {Changes.NormalizeScenarioChanges, import: true}
       change Changes.DeriveAnswers
+      change Changes.EndDraftTokens
     end
 
     update :edit do
@@ -340,6 +341,7 @@ defmodule Alternera.Intakes.Intake do
       change Changes.RefuseBuiltWithDraft
       change Changes.StampBuilt
       change Changes.LandInSpec
+      change Changes.EndDraftTokens
       change {Changes.RecordEvent, kind: :status}
       change Changes.AnnounceDrafts
       change Changes.MailPeople
@@ -440,7 +442,7 @@ defmodule Alternera.Intakes.Intake do
                    )
 
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
-      forbid_if Alternera.Intakes.Checks.ViaApiKey
+      forbid_if Alternera.Checks.ViaApiKey
 
       authorize_if expr(
                      exists(
@@ -469,7 +471,7 @@ defmodule Alternera.Intakes.Intake do
                    )
 
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
-      forbid_if Alternera.Intakes.Checks.ViaApiKey
+      forbid_if Alternera.Checks.ViaApiKey
 
       authorize_if expr(
                      exists(
@@ -483,7 +485,7 @@ defmodule Alternera.Intakes.Intake do
     policy action(:plan) do
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
-      forbid_if Alternera.Intakes.Checks.ViaApiKey
+      forbid_if Alternera.Checks.ViaApiKey
 
       authorize_if expr(
                      exists(
@@ -497,7 +499,7 @@ defmodule Alternera.Intakes.Intake do
     # The requester says it works, or accepts the estimate; a tenant admin
     # may say either for them.
     policy action([:confirm, :accept_estimate]) do
-      forbid_if Alternera.Intakes.Checks.ViaApiKey
+      forbid_if Alternera.Checks.ViaApiKey
 
       authorize_if expr(
                      requester_id == ^actor(:id) and

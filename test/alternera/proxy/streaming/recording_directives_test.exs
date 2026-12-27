@@ -171,6 +171,54 @@ defmodule Alternera.Proxy.Streaming.RecordingDirectivesTest do
     end
   end
 
+  describe "a draft call that something leaves out" do
+    test "keeps its heads and no copy of a body, and gives no view to mock from", ctx do
+      %{tenant: tenant} = ctx
+      acc = acc() |> served("secret body")
+
+      pipeline = %{
+        id: Uniq.UUID.uuid7(),
+        name: "Orders",
+        execution_data: %{"steps" => [%{"output" => "secret body"}]}
+      }
+
+      ctx =
+        ctx(tenant, %{record_exchange: false, record_execution: true}, %{
+          draft: %{
+            ran: "draft",
+            request_id: "r",
+            reference: "r",
+            base: "saved",
+            token_id: Uniq.UUID.uuid7(),
+            refused: nil
+          }
+        })
+
+      meta = %{
+        ctx.metadata
+        | rewritten_bodies: %{response: %{body: "secret body", content_type: "text/plain"}},
+          pipelines: [pipeline]
+      }
+
+      assert :noop = Recording.emit(acc, %{ctx | metadata: meta})
+      assert %{response_body: nil, response_binary_body: nil} = row(acc.record_id)
+
+      assert %{rows: [[json]]} =
+               TrafficRepo.query!(
+                 "SELECT row_to_json(e)::text FROM http_exchanges e WHERE id = $1",
+                 [Ecto.UUID.dump!(acc.record_id)]
+               )
+
+      refute json =~ "secret body"
+
+      assert %{rows: []} =
+               TrafficRepo.query!(
+                 "SELECT id FROM pipeline_executions WHERE exchange_id = $1",
+                 [Ecto.UUID.dump!(acc.record_id)]
+               )
+    end
+  end
+
   describe "the pending row" do
     setup %{tenant: tenant} do
       {:ok, pid} = StreamBuffer.start_test_instance(self())

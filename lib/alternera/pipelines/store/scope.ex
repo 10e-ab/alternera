@@ -72,6 +72,25 @@ defmodule Alternera.Pipelines.Store.Scope do
     end
   end
 
+  @doc """
+  The environment whose Throttle and Circuit breaker states a run in store
+  scope `scope` uses: `environment_id`, but for a draft's run (`draft/3`),
+  which has a space of its own, named after the draft, so that a draft never
+  spends a live throttle's turns nor opens a live breaker. It has no hour in
+  it: a gate's state ends by itself once it is idle.
+  """
+  @spec gates(binary() | nil, binary() | nil) :: binary() | nil
+  def gates(scope, environment_id) when is_binary(scope) do
+    with [_base, run] <- :binary.split(scope, @marker),
+         [_ends, key] <- :binary.split(run, "-" <> @draft) do
+      "#{environment_id}##{@draft}#{key}"
+    else
+      _not_a_drafts -> environment_id
+    end
+  end
+
+  def gates(nil, environment_id), do: environment_id
+
   @doc "Whether `tenant` is a run's scoped key."
   @spec scoped?(term()) :: boolean()
   def scoped?(tenant) when is_binary(tenant), do: String.contains?(tenant, @marker)

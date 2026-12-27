@@ -9,7 +9,8 @@ defmodule Alternera.Proxy.ControlHeaders do
 
   The proxy and its plugins also send headers of their own under the same
   prefix (the call depth, a plugin host's call framing, the assistant's
-  traffic mark, a release preview token, the caller identity). Those are
+  traffic mark, a release preview token, the caller identity, a draft token
+  and what a draft call ran). Those are
   not control headers: they behave like any other header. Every such
   header is listed in `@own`, so a new one is added here, or it turns into
   a label and a condition that can never hold.
@@ -32,6 +33,8 @@ defmodule Alternera.Proxy.ControlHeaders do
     alternera-answer-headers
     alternera-answer-headers-omitted
     alternera-hops
+    alternera-draft
+    alternera-ran
   )
 
   @doc "The prefix every control header starts with, lower case."

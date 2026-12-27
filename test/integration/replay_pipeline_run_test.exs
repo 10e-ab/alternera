@@ -14,6 +14,7 @@ defmodule AlterneraWeb.Integration.ReplayPipelineRunTest do
   import Alternera.TestHelpers
   import Phoenix.LiveViewTest
 
+  alias Alternera.DraftTokenFixtures
   alias Alternera.Pipelines.ExchangeSnapshot
   alias Alternera.Proxy.HttpExchange
   alias Alternera.Repo
@@ -230,6 +231,43 @@ defmodule AlterneraWeb.Integration.ReplayPipelineRunTest do
 
     assert has_element?(view, "#replay-run-ran", "Pipeline")
     assert replay_of(ctx.tenant, replayed) == gone.id
+  end
+
+  test "from the monitor a draft's exchange runs the draft again, and Live when picked", ctx do
+    request = DraftTokenFixtures.request!(ctx.tenant, ctx.user, [ctx.pipeline])
+    answer = [DraftTokenFixtures.respond("from the draft")]
+    DraftTokenFixtures.draft!(request, ctx.user, ctx.pipeline, %{implementation: answer})
+
+    fact = %{
+      "draft" => %{"ran" => "draft", "request_id" => request.id, "reference" => "456789ab"}
+    }
+
+    Repo.query!("UPDATE http_exchanges SET metadata = $1 WHERE id = $2", [
+      fact,
+      Ecto.UUID.dump!(ctx.source.id)
+    ])
+
+    {:ok, view, _html} =
+      live_isolated(build_conn(), HostLive,
+        session: %{
+          "tenant_id" => ctx.tenant.id,
+          "user" => ctx.user,
+          "pipeline" => nil,
+          "exchange_id" => ctx.source.id
+        }
+      )
+
+    form = element(view, "#replay-modal-form")
+    render_submit(form)
+    html = render_async(view, 10_000)
+    assert html =~ "from the draft"
+    assert html =~ "ran the draft"
+
+    render_change(form, %{"_target" => ["run"], "run" => "live"})
+    render_submit(form)
+    html = render_async(view, 10_000)
+    assert html =~ "answered"
+    refute html =~ "from the draft"
   end
 
   test "a new request finds its run, and carries no mark", ctx do

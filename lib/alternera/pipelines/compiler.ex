@@ -454,6 +454,8 @@ defmodule Alternera.Pipelines.Compiler do
         private: pipeline["private"] == true,
         continue?: Pipelines.AllowedMethods.continue?(pipeline)
       }
+      # Who may run it, for a call with a draft token (`Access.live_refusal/2`).
+      |> Map.merge(Pipelines.Access.block(pipeline))
     end)
   end
 

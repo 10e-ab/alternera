@@ -25,6 +25,7 @@ defmodule Alternera.Pipelines.ProxyHook do
   alias Alternera.Pipelines.Store.Flight
   alias Alternera.Pipelines.Store.ResponseFill
   alias Alternera.Pipelines.WireSecrets
+  alias Alternera.Proxy.DraftCall
   alias Alternera.SystemActor
 
   require Ash.Query
@@ -72,9 +73,14 @@ defmodule Alternera.Pipelines.ProxyHook do
     failed_request(request, Runner.fail_closed_stop(Error.new(type, message), request))
   end
 
+  # A send of a draft, with a token or from the app, is refused instead: going
+  # on, it would reach the upstream with nothing of the draft run.
   @impl true
-  def decision_errored(request),
-    do: Map.put(request, :directives, EnvironmentSettings.for_request(request))
+  def decision_errored(request) do
+    if DraftCall.runs_draft?(Map.get(request, :auth_info)),
+      do: decision_failed(request, "crashed", "the draft's pipelines could not be decided"),
+      else: Map.put(request, :directives, EnvironmentSettings.for_request(request))
+  end
 
   @impl true
   def stopped_phase(pid, exchange) do

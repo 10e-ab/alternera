@@ -1533,6 +1533,25 @@ defmodule Alternera.Proxy.HttpExchange do
                     "nil when no test ran."
     end
 
+    # The `draft` fact of `metadata` (`Proxy.DraftCall.recorded/1`) in one
+    # word, for the Search column and its filter.
+    calculate :draft_ran,
+              :string,
+              expr(
+                fragment(
+                  "CASE WHEN ?->'draft'->>'refused' IS NOT NULL THEN 'refused' ELSE coalesce(?->'draft'->>'reference', ?->'draft'->>'ran') END",
+                  metadata,
+                  metadata,
+                  metadata
+                )
+              ) do
+      public? true
+
+      description ~s{The reference of the request whose drafts the exchange ran (the last eight } <>
+                    ~s{characters of the request's id), "saved" when it ran the pipelines as saved, } <>
+                    ~s{"refused" when its Alternera-Draft header was not accepted; nil otherwise.}
+    end
+
     # The part of the request and response phases the steps spent waiting
     # on calls outside the proxy (the `pipeline_time` fact's
     # `outbound`). 0 when no pipeline applied; nil for a row with pipelines

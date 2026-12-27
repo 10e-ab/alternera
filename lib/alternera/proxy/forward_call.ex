@@ -88,6 +88,7 @@ defmodule Alternera.Proxy.ForwardCall do
   alias Alternera.HeaderUtils
   alias Alternera.Plugin.Body
   alias Alternera.Proxy.BodySpool
+  alias Alternera.Proxy.DraftCall
   alias Alternera.Proxy.GrantedClients
   alias Alternera.Proxy.Interceptors.PipelineHook
   alias Alternera.Proxy.SiteCache
@@ -132,6 +133,7 @@ defmodule Alternera.Proxy.ForwardCall do
           optional(:as_own_user) => boolean(),
           optional(:request_draft) => String.t() | nil,
           optional(:open_draft) => struct() | nil,
+          optional(:draft_call) => DraftCall.draft() | nil,
           optional(:in_app) => boolean(),
           optional(:door) => :forward | {:site, map()} | :no_site
         }
@@ -175,9 +177,10 @@ defmodule Alternera.Proxy.ForwardCall do
   @depth_header "alternera-depth"
 
   # The headers this module frames the call with, which a step's headers
-  # never set.
+  # never set. `alternera-draft` (`Proxy.DraftCall`) is among them: a call
+  # carries the draft of the request that makes it, never one a step names.
   @framing_headers ~w(host content-length transfer-encoding connection proxy-connection
-                      proxy-authorization te upgrade) ++ [@depth_header]
+                      proxy-authorization te upgrade) ++ [@depth_header, "alternera-draft"]
 
   # What a plugin's upstream headers may not name: those, and keep-alive,
   # the other connection-specific field HTTP/2 refuses.
@@ -523,6 +526,10 @@ defmodule Alternera.Proxy.ForwardCall do
   # see it as it was when it was sent.
   defp with_request_draft(auth_info, %{open_draft: %{id: _} = pipeline}),
     do: Map.put(auth_info, :open_draft, pipeline)
+
+  # The draft the outer request's header named: its calls run it too.
+  defp with_request_draft(auth_info, %{draft_call: %{} = draft}),
+    do: DraftCall.carry(auth_info, draft)
 
   defp with_request_draft(auth_info, _call), do: auth_info
 

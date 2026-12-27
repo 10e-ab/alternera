@@ -877,6 +877,9 @@ defmodule Alternera.Mcp.ReverseProxyTools do
       send_traceparent: site.send_traceparent,
       send_correlation_id: site.send_correlation_id,
       send_request_start: site.send_request_start,
+      # Read only here: a person switches it on, as a person makes the tokens
+      # it takes (`Pipelines.DraftToken`).
+      accept_draft_calls: site.accept_draft_calls,
       send_server_timing: site.send_server_timing,
       server_certificate_id: site.server_certificate_id,
       max_concurrent_connections: site.max_concurrent_connections,

@@ -56,6 +56,7 @@ defmodule AlterneraWeb.UserDocs.Help do
     building: {"work", "check-request"},
     request_plan: {"work", "plan"},
     request_drafts: {"work", "pipeline-drafts"},
+    draft_tokens: {"work", "calling-a-draft-from-outside"},
     request_work: {"work", "tasks"},
     request_build: {"work", "build"},
     entity_tasks: {"work", "tasks-on-a-system-and-a-person"},
