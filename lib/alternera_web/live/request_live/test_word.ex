@@ -80,6 +80,7 @@ defmodule AlterneraWeb.RequestLive.TestWord do
       masked: true
     }
 
+  defp theirs?(:unknown, _me), do: false
   defp theirs?({:requester, id}, me), do: id == me
   defp theirs?({:builders, ids}, me), do: ids == [] or me in ids
 
@@ -97,6 +98,10 @@ defmodule AlterneraWeb.RequestLive.TestWord do
 
       {:builders, []} ->
         "the builder"
+
+      # Not read: logged there, and nobody is offered the button.
+      :unknown ->
+        "the right person"
     end
   end
 

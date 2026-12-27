@@ -270,15 +270,29 @@ defmodule Alternera.Intakes.TestAgreements do
 
   @doc """
   Whose word it is: `{:requester, id}`, or `{:builders, ids}` (no ids:
-  anyone who builds here, as nobody is named yet).
+  anyone who builds here, as nobody is named yet), or `:unknown` when it
+  could not be read, which is nobody's.
   """
-  @spec who(Intake.t()) :: {:requester, String.t()} | {:builders, [String.t()]}
-  def who(%Intake{requester_id: requester} = request) do
-    builders = builders(request)
+  @spec who(Intake.t()) :: {:requester, String.t()} | {:builders, [String.t()]} | :unknown
+  def who(%Intake{} = request) do
+    case whose(request) do
+      {:ok, who, _builders} -> who
+      :error -> :unknown
+    end
+  end
 
-    if requester != nil and requester not in builders and reads_here?(request),
-      do: {:requester, requester},
-      else: {:builders, builders}
+  # With who builds it, read once for both.
+  defp whose(%Intake{requester_id: requester} = request) do
+    with {:ok, builders} <- builders(request),
+         {:ok, theirs?} <- requesters?(request, builders) do
+      {:ok, if(theirs?, do: {:requester, requester}, else: {:builders, builders}), builders}
+    end
+  end
+
+  defp requesters?(%Intake{requester_id: requester} = request, builders) do
+    if requester == nil or requester in builders,
+      do: {:ok, false},
+      else: reads_here(request)
   end
 
   @doc """
@@ -293,18 +307,17 @@ defmodule Alternera.Intakes.TestAgreements do
     if ActorRoles.api_key(actor) != nil or user_id == nil do
       {:error, "only a signed-in person can say that a test is right"}
     else
-      case who(request) do
-        {:requester, ^user_id} -> :ok
-        {:requester, _id} -> for_requester(request, actor, user_id)
-        {:builders, ids} -> as_builder(request, actor, user_id, ids)
+      case whose(request) do
+        {:ok, {:requester, ^user_id}, _builders} -> :ok
+        {:ok, {:requester, _id}, builders} -> for_requester(request, actor, user_id, builders)
+        {:ok, {:builders, ids}, _builders} -> as_builder(request, actor, user_id, ids)
+        :error -> {:error, "whose word it is could not be checked; try again"}
       end
     end
   end
 
   # Someone else than the requester, whose word it is.
-  defp for_requester(request, actor, user_id) do
-    builders = builders(request)
-
+  defp for_requester(request, actor, user_id, builders) do
     cond do
       user_id not in builders and ActorRoles.one_of?(actor, request.tenant_id, [:tenant_admin]) ->
         :ok
@@ -324,8 +337,9 @@ defmodule Alternera.Intakes.TestAgreements do
        else: {:error, "the one who builds the request says whether a test is right"}
   end
 
-  # The builder; while none is named, those who moved the request on.
-  defp builders(%Intake{assignee_id: id}) when is_binary(id), do: [id]
+  # The builder; while none is named, those who moved the request on. A
+  # failed read is told apart from nobody, which lets anyone who builds in.
+  defp builders(%Intake{assignee_id: id}) when is_binary(id), do: {:ok, [id]}
 
   defp builders(%Intake{id: id, tenant_id: tenant_id}) do
     IntakeEvent
@@ -337,15 +351,15 @@ defmodule Alternera.Intakes.TestAgreements do
     |> Ash.read(tenant: tenant_id, authorize?: false)
     |> case do
       {:ok, events} ->
-        events |> Enum.map(& &1.actor_id) |> Enum.uniq()
+        {:ok, events |> Enum.map(& &1.actor_id) |> Enum.uniq()}
 
       {:error, error} ->
         Logger.error("Intakes: who builds #{id} was not read: #{inspect(error)}")
-        []
+        :error
     end
   end
 
-  defp reads_here?(%Intake{requester_id: id, tenant_id: tenant_id}) do
+  defp reads_here(%Intake{requester_id: id, tenant_id: tenant_id}) do
     UserTenantMembership
     |> Ash.Query.filter(
       user_id == ^id and tenant_id == ^tenant_id and disabled == false and user.disabled == false and
@@ -354,12 +368,11 @@ defmodule Alternera.Intakes.TestAgreements do
     |> Ash.exists(authorize?: false)
     |> case do
       {:ok, reads?} ->
-        reads?
+        {:ok, reads?}
 
       {:error, error} ->
         Logger.error("Intakes: whether #{id} reads #{tenant_id} was not read: #{inspect(error)}")
-        # Theirs to say, then: nobody else gets it by a failed read.
-        true
+        :error
     end
   end
 

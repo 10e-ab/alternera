@@ -20,6 +20,7 @@ defmodule Alternera.Intakes.TestAgreementsTest do
   alias Alternera.TestHelpers
   alias Alternera.Testing.PipelineTest
   alias Alternera.Testing.PipelineTests
+  alias AlterneraWeb.RequestLive.TestWord
 
   setup do
     tenant = TestHelpers.create_tenant()
@@ -201,6 +202,28 @@ defmodule Alternera.Intakes.TestAgreementsTest do
       other = member(ctx.tenant, "tenant_admin")
       assert {:ok, _} = agree(ctx, other)
       refute is_map_key(entry(ctx).agreement, "in_place_of")
+    end
+  end
+
+  describe "when whose word it is cannot be read" do
+    # An id the database cannot take fails the read as such: of the events
+    # that say who builds it, and of the requester's membership.
+    test "nobody may say it, and the page offers nobody the button", ctx do
+      request = get(ctx)
+      unread = %{request | id: "not an id", assignee_id: nil}
+      no_requester = %{request | requester_id: "not an id", assignee_id: ctx.admin.id}
+
+      for request <- [unread, no_requester],
+          user <- [ctx.admin, ctx.asker, member(ctx.tenant, "tenant_admin")] do
+        assert TestAgreements.who(request) == :unknown
+        assert {:error, message} = TestAgreements.may_agree(request, user)
+        assert message =~ "could not be checked"
+
+        assert %{may: false, in_place: false, mine?: false, own?: false, whose: whose} =
+                 TestWord.reader(%{request | tests_first: true, status: :in_progress}, user, true)
+
+        assert whose == "the right person"
+      end
     end
   end
 

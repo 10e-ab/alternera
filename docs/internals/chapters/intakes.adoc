@@ -507,7 +507,9 @@ under the new step id stays in the way) keeps none.
 `may_agree/2` decides whose word it is. `who/1` gives the requester when
 they are not a builder (the assignee, or without one those who moved the
 request to `approved`, `in_progress` or `built`) and have an enabled
-account and membership that reads requests; else the builders. The
+account and membership that reads requests; else the builders. When one
+of the two reads fails it is `:unknown`, and `may_agree/2` refuses
+everyone ("whose word it is could not be checked; try again"). The
 requester may, as may a tenant admin who is no builder; for a request
 that is the builders', a builder who is a tenant admin or developer. An
 actor with an API key, the system actor and no actor are refused there,
