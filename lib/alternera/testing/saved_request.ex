@@ -24,6 +24,8 @@ defmodule Alternera.Testing.SavedRequest do
 
   require Logger
 
+  alias Alternera.Accounts.Validations.EnvironmentInTenant
+  alias Alternera.Testing.Validations.PipelineInTenant
   alias Alternera.Vault
 
   @max_body_bytes 1_048_576
@@ -218,6 +220,12 @@ defmodule Alternera.Testing.SavedRequest do
     change after_transaction(&__MODULE__.announce/3), on: [:create, :update, :destroy]
   end
 
+  # The foreign keys alone would take another tenant's.
+  validations do
+    validate PipelineInTenant, on: [:create, :update], where: [changing(:pipeline_id)]
+    validate EnvironmentInTenant, on: [:create, :update]
+  end
+
   multitenancy do
     strategy :attribute
     attribute :tenant_id
@@ -330,7 +338,8 @@ defmodule Alternera.Testing.SavedRequest do
   @doc false
   def put_content(changeset, _context) do
     case Ash.Changeset.fetch_argument(changeset, :content) do
-      {:ok, %{url: url, headers: headers, body: body}} when is_binary(url) and is_list(headers) ->
+      {:ok, %{url: url, headers: headers, body: body}}
+      when is_binary(url) and is_list(headers) and (is_binary(body) or is_nil(body)) ->
         head = Jason.encode!(%{url: url, headers: headers})
 
         cond do

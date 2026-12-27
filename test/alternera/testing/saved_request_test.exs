@@ -5,6 +5,7 @@ defmodule Alternera.Testing.SavedRequestTest do
   import Alternera.TestHelpers
 
   alias Alternera.PipelineFactory
+  alias Alternera.Testing.Environment
   alias Alternera.Testing.SavedRequest
 
   setup do
@@ -56,6 +57,47 @@ defmodule Alternera.Testing.SavedRequestTest do
     body = :binary.copy("a", SavedRequest.max_body_bytes() + 1)
     assert {:error, error} = save(ctx, %{content: %{@content | body: body}})
     assert Exception.message(error) =~ "larger than 1 MiB"
+  end
+
+  test "a body that is no binary is refused", ctx do
+    assert {:error, error} = save(ctx, %{content: %{@content | body: %{"a" => 1}}})
+    assert Exception.message(error) =~ "needs a url, headers and a body"
+  end
+
+  test "a pipeline and an environment are the tenant's own", ctx do
+    other = create_tenant()
+
+    for tenant <- [ctx.tenant, other] do
+      pipeline = PipelineFactory.insert_pipeline(%{tenant_id: tenant.id})
+      environment = environment(tenant)
+      own? = tenant.id == ctx.tenant.id
+      {:ok, saved} = save(ctx, %{name: "Plain #{tenant.id}"})
+
+      for {field, id} <- [pipeline_id: pipeline.id, environment_id: environment.id] do
+        created = save(ctx, %{:name => "#{field} #{tenant.id}", field => id})
+
+        updated =
+          SavedRequest.update(saved, %{field => id},
+            actor: ctx.developer,
+            tenant: ctx.tenant.id
+          )
+
+        for result <- [created, updated] do
+          if own? do
+            assert {:ok, stored} = result
+            assert Map.fetch!(stored, field) == id
+          else
+            assert {:error, %Ash.Error.Invalid{errors: [%{field: ^field}]}} = result
+          end
+        end
+      end
+    end
+  end
+
+  defp environment(tenant) do
+    Environment
+    |> Ash.Changeset.for_create(:create, %{tenant_id: tenant.id, name: "Staging"})
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
   test "members read, developers write, another tenant sees none", ctx do

@@ -1,8 +1,9 @@
 defmodule Alternera.Testing.Validations.PipelineInTenant do
   @moduledoc """
   A `pipeline_id` that names a pipeline of the changeset's tenant (spec 067,
-  `Testing.PipelineTestSchedule`): the foreign key alone would take another
-  tenant's pipeline. An absent value is left to the check constraint.
+  `Testing.PipelineTestSchedule`, `Testing.SavedRequest`): the foreign key
+  alone would take another tenant's pipeline. An absent value is left to the
+  resource.
   """
 
   use Ash.Resource.Validation
@@ -32,7 +33,7 @@ defmodule Alternera.Testing.Validations.PipelineInTenant do
         {:error, field: :pipeline_id, message: "is not a pipeline of this tenant"}
 
       {:error, error} ->
-        Logger.error("Test schedule: could not read pipeline #{id}: #{inspect(error)}")
+        Logger.error("[PipelineInTenant] could not read pipeline #{id}: #{inspect(error)}")
         {:error, field: :pipeline_id, message: "could not be checked"}
     end
   end
