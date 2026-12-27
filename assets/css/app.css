@@ -2375,42 +2375,6 @@ body:has(#assistant-sidebar[data-state="open"]) .modal-assistant-toggle {
   color: var(--color-blue-300);
 }
 
-/* A move within the modal stack swaps one modal for another (`ModalStack`):
-   no fade out and fade in, which would show the page between them. */
-html.alternera-modal-stack-quiet [role="dialog"][aria-modal="true"],
-html.alternera-modal-stack-quiet [role="dialog"][aria-modal="true"] * {
-  transition-duration: 0s !important;
-  animation-duration: 0s !important;
-}
-
-/* A stack that has held two or more modals gives each the biggest one's
-   frame (`ModalStack`) until it ends: its width and the full height, so the
-   strip and the frame stay where they are when the user switches. The widths
-   are what `alternera_modal`'s size classes give from `sm` up, where the
-   percentage of "4xl" and "full" wins over their pixel cap: a cap here would
-   make a wide window's stacked editor narrower than the same editor alone. */
-html[data-modal-stack-frame] [data-stack-panel] {
-  height: calc(100dvh - 2rem);
-  /* The panel's `transition-all` is for its fade and scale in: a frame
-     coming or changing must not be seen to grow the panel. */
-  transition-property: opacity, transform;
-}
-/* The page's scrollbar must not come and go under a framed modal: the frame
-   is a share of the viewport, so a scrollbar appearing as the page behind
-   loads would narrow it by the scrollbar's width a moment after it opened. */
-html[data-modal-stack-frame] { scrollbar-gutter: stable; }
-@media (min-width: 640px) {
-  html[data-modal-stack-frame] [data-stack-panel] { height: calc(100dvh - 2 * var(--alternera-modal-gutter, 2rem)); }
-  html[data-modal-stack-frame="sm"] [data-stack-panel] { max-width: 24rem !important; }
-  html[data-modal-stack-frame="md"] [data-stack-panel] { max-width: 32rem !important; }
-  html[data-modal-stack-frame="lg"] [data-stack-panel] { max-width: 36rem !important; }
-  html[data-modal-stack-frame="xl"] [data-stack-panel] { max-width: 42rem !important; }
-  html[data-modal-stack-frame="2xl"] [data-stack-panel] { max-width: 56rem !important; }
-  html[data-modal-stack-frame="3xl"] [data-stack-panel] { max-width: 72rem !important; }
-  html[data-modal-stack-frame="4xl"] [data-stack-panel] { max-width: 92% !important; }
-  html[data-modal-stack-frame="full"] [data-stack-panel] { max-width: 98% !important; }
-}
-
 /* The gap round a modal's panel from `sm` up: 2rem above and below
    (`sm:my-8`), unless a full-size modal sets `--alternera-modal-gutter`
    to the gap at its sides, so it has the same on all four. Its width is
@@ -2427,35 +2391,25 @@ html[data-modal-stack-frame] { scrollbar-gutter: stable; }
   }
 }
 
-/* A modal on its own is centred. Once a second one joins (a stack's second
-   modal, `ModalStack`; the Workbench's second tab, `Workbench` with
-   `alternera_modal`'s `pin`) the frame is pinned at the top-left corner the
-   first one had then, until the stack ends: the hook puts that top on
-   <html>, which LiveView never patches, so no render of the page can drop
-   it. The panel grows down from there and is capped at the viewport, its
-   body scrolling; the top is clamped so the panel keeps 20rem of height in
-   a short window. From `sm` up only: a phone keeps its bottom sheet. */
+/* A modal on its own is centred. Once the Workbench has a second tab
+   (`Workbench` with `alternera_modal`'s `pin`) the frame is pinned at the
+   top-left corner the first one had then, until the Workbench is empty: the
+   hook puts that top on <html>, which LiveView never patches, so no render
+   of the page can drop it. The panel grows down from there and is capped at
+   the viewport, its body scrolling; the top is clamped so the panel keeps
+   20rem of height in a short window. From `sm` up only: a phone keeps its
+   bottom sheet. */
 @media (min-width: 640px) {
-  html[data-modal-stack-top] [data-stack-row],
   html[data-modal-pin-top] [data-modal-pinned] {
     align-items: flex-start;
   }
-  html[data-modal-stack-top] [data-stack-row] [data-stack-panel] {
-    --alternera-modal-top: clamp(var(--alternera-modal-gutter, 2rem), var(--alternera-modal-stack-top), calc(100dvh - 22rem));
-  }
   html[data-modal-pin-top] [data-modal-pinned] [data-modal-panel] {
     --alternera-modal-top: clamp(var(--alternera-modal-gutter, 2rem), var(--alternera-modal-pin-top), calc(100dvh - 22rem));
-  }
-  html[data-modal-stack-top] [data-stack-row] [data-stack-panel],
-  html[data-modal-pin-top] [data-modal-pinned] [data-modal-panel] {
     margin-top: var(--alternera-modal-top);
     max-height: calc(100dvh - var(--alternera-modal-top) - var(--alternera-modal-gutter, 2rem));
     /* The move from centred to pinned lands on the same top: it must not
        be seen to slide there from `sm:my-8`'s. */
     transition-property: opacity, transform;
-  }
-  html[data-modal-stack-frame][data-modal-stack-top] [data-stack-row] [data-stack-panel] {
-    height: calc(100dvh - var(--alternera-modal-top) - var(--alternera-modal-gutter, 2rem));
   }
 }
 

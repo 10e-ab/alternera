@@ -232,18 +232,3 @@ With a named Workbench on screen, the list also offers:
   that no other browser tab shows, minimised.
 - Switching tenant keeps the named Workbench on screen and does the same
   in the other tenant; switching back brings the first one back.
-
-## Dialogs opened from dialogs
-
-A dialog that opens another outside the Workbench, such as the
-certificate dialogs, stacks the new one on the first. A strip of titles
-above the dialog lists the stack with the open one highlighted:
-
-- click a title to switch to it;
-- × drops it;
-- **Close all** goes back to the page;
-- **Close** and **Escape** close the top dialog and show the one
-  beneath.
-
-A second dialog keeps the top-left corner of the first; on a phone a
-dialog stays at the bottom of the screen.

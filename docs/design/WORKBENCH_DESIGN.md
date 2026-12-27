@@ -1,10 +1,11 @@
 # Workbench
 
-Status (2026-12-27): steps 1 to 5 are built, and the Workbench is always on
+Status (2026-12-27): all six steps are built, and the Workbench is always on
 (the `WORKBENCH_ENABLED` flag and the pages' own dialogs behind it are
 gone): the trace, the test execution, Pipeline Executions, the test editor,
 the pipeline editor and the exchange viewer open as Workbench tabs.
-`ModalStack` is left for the certificate dialogs only (step 6).
+`ModalStack` is gone too (step 6): the certificate dialogs that still used it
+open nothing from inside, so they are plain dialogs.
 
 ## Why
 
@@ -189,8 +190,9 @@ editor) navigates the page behind and leaves the Workbench open.
    pipeline preview's View Exchange and the Executions tab row's View
    Exchange (`data-workbench-open`). Replay opens as a tab of its own
    (`Workbench.ReplayItem`), from every page.
-6. Retire `ModalStack`: only the certificate dialogs still join a stack, and
-   they open nothing from inside. `ModalEditorNav` is gone.
+6. **Retire `ModalStack`** (built): only the certificate dialogs still joined
+   a stack, and they open nothing from inside, so the hook and
+   `alternera_modal`'s `stack_*` attrs are gone. `ModalEditorNav` is gone.
 
 ## The spike must show
 
@@ -215,9 +217,8 @@ editor) navigates the page behind and leaves the Workbench open.
   `pinned?`, the `Workbench` hook keeps the top on `<html>` and in
   sessionStorage); a taller tab grows down from there, capped at the
   window. Switching, closing down to one tab, minimising and a reload keep
-  that corner; an empty Workbench releases it. Today's stack does the
-  same from its second modal (`top` in the `ModalStack` state). From `sm`
-  up; a phone keeps its bottom sheet.
+  that corner; an empty Workbench releases it. From `sm` up; a
+  phone keeps its bottom sheet.
 - **History:** the Workbench is not in the URL. A move to a tab
   (selecting it, or opening it) is a history entry at the same URL: Back
   shows what the user came from, the tab before or the page (the
