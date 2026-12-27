@@ -115,6 +115,16 @@ defmodule AlterneraWeb.Components.ReplayPrepared do
           %{id: String.t(), name: String.t(), enabled: boolean()}
         ]
   def pipelines(user, tenant_id) do
+    case read_pipelines(user, tenant_id) do
+      {:ok, pipelines} -> pipelines
+      :error -> []
+    end
+  end
+
+  @doc "As `pipelines/2`, `{:ok, pipelines}`, or `:error` (logged) when they could not be read."
+  @spec read_pipelines(term(), String.t()) ::
+          {:ok, [%{id: String.t(), name: String.t(), enabled: boolean()}]} | :error
+  def read_pipelines(user, tenant_id) do
     Pipeline
     |> Ash.Query.filter(private == true)
     |> Ash.Query.select([:id, :name, :enabled, :private])
@@ -122,20 +132,23 @@ defmodule AlterneraWeb.Components.ReplayPrepared do
     |> Ash.read(actor: user, tenant: tenant_id)
     |> case do
       {:ok, pipelines} ->
-        for pipeline <- pipelines,
-            Private.private?(pipeline),
-            do: %{
-              id: to_string(pipeline.id),
-              name: pipeline.name,
-              enabled: pipeline.enabled != false
-            }
+        {:ok,
+         for(
+           pipeline <- pipelines,
+           Private.private?(pipeline),
+           do: %{
+             id: to_string(pipeline.id),
+             name: pipeline.name,
+             enabled: pipeline.enabled != false
+           }
+         )}
 
       {:error, error} ->
         Logger.error(
           "[ReplayPrepared] Private pipelines of tenant #{tenant_id} not read: #{inspect(error)}"
         )
 
-        []
+        :error
     end
   end
 

@@ -141,13 +141,25 @@ defmodule AlterneraWeb.FeatureUse do
   end
 
   def read(tenant_id, :simulator) do
-    with {:ok, [saved]} <-
-           counts(tenant_id, "SELECT count(*) FROM saved_requests WHERE tenant_id = $1") do
-      used(saved, fn ->
+    with {:ok, [saved, simulations, running]} <-
+           counts(tenant_id, """
+           SELECT (SELECT count(*) FROM saved_requests WHERE tenant_id = $1),
+                  (SELECT count(*) FROM simulations WHERE tenant_id = $1),
+                  (SELECT count(*) FROM simulation_runs WHERE tenant_id = $1 AND status = 'running')
+           """) do
+      used(saved + simulations, fn ->
         %{
           count: saved,
-          title: "#{counted(saved, "saved request")} will be hidden",
-          effects: ["Replay sends requests as recorded, and prepares none with a pipeline."],
+          title:
+            "#{counted(saved, "saved request")} and #{counted(simulations, "simulation")} will be hidden",
+          effects:
+            Enum.filter(
+              [
+                running > 0 && "#{counted(running, "simulation run")} will stop.",
+                "Replay sends requests as recorded, and prepares none with a pipeline."
+              ],
+              & &1
+            ),
           link: %{label: "Show the saved requests", path: "/tests?tests_tab=saved_requests"}
         }
       end)

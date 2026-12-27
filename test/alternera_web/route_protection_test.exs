@@ -84,6 +84,8 @@ defmodule AlterneraWeb.RouteProtectionTest do
                     {:get, "/export"},
                     {:get, "/tests"},
                     {:get, "/tests/new"},
+                    {:get, "/tests/simulations/:id"},
+                    {:get, "/tests/simulations/:id/runs/:run_id"},
                     {:get, "/tests/:id/edit"},
                     {:get, "/tests/:id/history"},
                     {:get, "/observatory"},

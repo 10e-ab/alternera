@@ -1141,8 +1141,11 @@ proxy, each at its own steady rate, and says what answers the calls they lead
 to: mocks, or the real systems the tenant allows. It is no part of the
 Observatory: it belongs to a tenant, runs in the application, and is there
 only with the tenant's feature switch `:simulator`, which is off by default.
-It has no setup or run screens yet: `Simulator.start/2` and `stop/2` are
-called from code.
+Its screens are the Simulations tab on the Tests page
+(`Tests.SimulationsTab`), a simulation's page (`SimulationLive`), a run's
+page (`SimulationRunLive`) and the allowed hosts in the tenant settings
+(`TenantShow.SimulatorTab`). They call `Simulator.start/2` and `stop/2`, and
+`FeatureGate` closes them while the switch is off.
 
 `send_rows` and `answer_rules` are lists of maps, checked by
 `Simulation.Rows` whenever they are saved. A send row names a saved request,
@@ -1237,7 +1240,9 @@ back is kept for the run alone (`Simulated.sign_in_at/3`, `JwksCache`,
 The rule is settled when the request arrives, on the identity the client gave
 it, before a pipeline runs (`Simulated.decide/3`). A `{{NAME}}` in a rule's
 condition reads the environment's variables but the secret ones. A condition
-the matcher cannot read is refused when the simulation is saved:
+the matcher cannot read, or that no request could meet (an empty path, an
+upstream key exchange), is refused when the simulation is saved
+(`Rows.condition_error/1`):
 
 * *Mock*: no pipeline runs, and `TestMatcher` tries the rule's mocks and no
   other test, on or off. No spy watches. Ordinary traffic never sees them,
@@ -1271,7 +1276,9 @@ dial takes.
 A step that reaches outside in another way (`side_effect?/0`: a queue, a
 Camel route, a command) fails in a run with the error type `simulation`,
 unless `allowed_steps` names it by pipeline and step and the run is still
-going. A plugin whose calls
+going. `Simulator.OutsideSteps` lists those a run could meet for the setup
+page: of the pipeline versions its environment serves, and of the private
+pipelines as saved. A plugin whose calls
 come back in at the proxy's own door says so with `calls_through_proxy?/0`,
 as Request does, and is left to the rules.
 
@@ -1291,9 +1298,14 @@ node's registry (`SimulationHook.watch_end/2`) and closed. A run whose node was 
 
 Counts are numbers that can be added, answer times included: each falls in a
 bucket a quarter of a doubling wide, so a percentile is at most a fifth too
-high. The result has at most 300 points over time, 200 different calls a
-node, the rest of a rule's together, and 20 different problems for each send
-row, the rest as "Other problems". A WebSocket counts as one call, its
+high. A call is counted under its send row, whether it is the row's own
+request, and what answered it, with its method and host but never its path. A refused call is counted by
+why, not by the status the proxy gave it, and a call held back under the rule
+that let it through.
+The sums by rule and by call are added up from those (`Results.totals/2`), so
+the parts agree. The result has at most 300 points over time, 500 different
+calls a node, the rest of a row's together by rule, and 20 different problems
+for each send row, the rest as "Other problems". A WebSocket counts as one call, its
 handshake. It is broadcast every second
 (`Simulator.subscribe/1`) and written every fifth. When a recording buffer
 holds a connection back (`RecordingWatermark`), the result says when and for

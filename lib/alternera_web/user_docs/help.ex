@@ -123,6 +123,10 @@ defmodule AlterneraWeb.UserDocs.Help do
     mocks_spies: {"tests", "the-tests-list"},
     tests_executions: {"tests", "executions"},
     tests_saved_requests: {"tests", "saved-requests"},
+    tests_simulations: {"simulations", nil},
+    simulation: {"simulations", "setting-up-a-simulation"},
+    simulation_run: {"simulations", "a-run"},
+    simulator_hosts: {"simulations", "allowed-hosts"},
     # personal settings pages
     settings_preferences: {"your-account", "preferences"},
     settings_assistant_personal: {"your-account", "assistant"},

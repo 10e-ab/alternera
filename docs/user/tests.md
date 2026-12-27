@@ -24,7 +24,9 @@ scratch or with request headers), the editor, executions and history.
 
 The page has two tabs:
 [**Mocks & Spies**](app:/tests?tests_tab=mocks_spies) and
-[**Executions**](app:/tests?tests_tab=executions). The header carries
+[**Executions**](app:/tests?tests_tab=executions), and two more,
+[Saved requests](#saved-requests) and [Simulations](simulations.md), while
+**Simulator** is on. The header carries
 **Export** (a ZIP of every test in the tenant) and
 [**Import**](app:/import) — see
 [Import and export](import-export.md#exporting).
@@ -1039,7 +1041,8 @@ nothing.
 | **Updated**  | When it was last saved, in your timezone                                |
 
 The list leaves the URL out, because a URL can hold credentials.
-It follows what is saved in Replay by itself. **Search** finds a request
+The list follows what is saved in Replay by itself. A
+[simulation](simulations.md) sends saved requests at a steady rate. **Search** finds a request
 by its name or its pipeline's. A click on a row, or **Open in Replay** in its
 menu, opens the request in Replay. **Delete** in the same menu deletes it
 for good.

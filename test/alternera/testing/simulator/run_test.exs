@@ -38,6 +38,14 @@ defmodule Alternera.Testing.Simulator.RunTest do
   defp real(attrs \\ %{}),
     do: rule("real", "real", Map.merge(%{"host_pattern" => "127.0.0.1"}, attrs))
 
+  # The counts of what a rule answered, once it has `calls` of them.
+  defp await_answer(rule_id, calls) do
+    assert_receive {:simulation_run, _id, %{totals: %{"answers" => answers}}}, 3_000
+
+    Enum.find(answers, &(&1["answered_by"] == rule_id and &1["calls"] == calls)) ||
+      await_answer(rule_id, calls)
+  end
+
   # A quiet run: its one request goes to a mock, and the rest of the test
   # sends calls of its own in the run's traces.
   defp open_run(ctx, rules, attrs \\ %{}) do
@@ -378,6 +386,14 @@ defmodule Alternera.Testing.Simulator.RunTest do
       assert %{status: 502} = call(ctx, auth, "/w", traceparent(run), method: "POST")
       assert upstream_request_count(ctx.upstream) == 0
       assert %{status: 200} = call(ctx, auth, "/r", traceparent(run))
+
+      # The proxy's own answer to the one it refused is no status of the rule's.
+      :ok = Simulator.subscribe(run.id)
+
+      assert %{"failed" => 1, "refused" => refused, "statuses" => statuses} =
+               await_answer("real", 2)
+
+      assert {refused, statuses} == {%{"simulation_write" => 1}, %{"200" => 1}}
       :ok = Simulator.stop(run, "the test")
 
       run = open_run(ctx, [real(%{"allow_writes" => true})])
@@ -491,7 +507,12 @@ defmodule Alternera.Testing.Simulator.RunTest do
         conn
       end)
 
-      assert_receive {:simulation_run, _id, %{totals: %{"held_hosts" => [%{"held" => held} | _]}}}
+      assert_receive {:simulation_run, _id,
+                      %{
+                        totals: %{
+                          "held_hosts" => [%{"held" => held, "answered_by" => "real"} | _]
+                        }
+                      }}
                      when held >= 4,
                      3_000
     end
@@ -653,6 +674,20 @@ defmodule Alternera.Testing.Simulator.RunTest do
   defp set_feature_licence(feature, on?) do
     features = Map.new(Alternera.Licensing.configured_features())
     Alternera.Licensing.put_test_override(:features, Map.put(features, feature, on?))
+  end
+
+  test "a request at Volume 0 is not sent, and the run's setup still names it", ctx do
+    saved = saved_request(ctx, ctx.url <> "/orders")
+    left_out = saved_request(ctx, ctx.url <> "/stock", %{name: "Check stock", method: "POST"})
+
+    {run, result} =
+      run_to_end!(ctx, %{
+        send_rows: [send_row(saved), send_row(left_out, %{"volume" => 0})],
+        rest_mock_ids: [mock(ctx).id]
+      })
+
+    assert result.totals["sent"] == 10
+    assert %{"name" => "Check stock", "method" => "POST"} = List.last(run.setup["sent"])
   end
 
   test "a start says everything that keeps it from starting", ctx do

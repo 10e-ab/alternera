@@ -329,6 +329,9 @@ defmodule AlterneraWeb.Router do
       # Tests
       live "/tests", TestsLive, :index
       live "/tests/new", TestsLive, :new
+      # A simulation (`new` for one not saved yet) and one run of it
+      live "/tests/simulations/:id", SimulationLive, :show
+      live "/tests/simulations/:id/runs/:run_id", SimulationRunLive, :show
       live "/tests/:id/edit", TestsLive, :edit
       live "/tests/:id/history", TestsLive, :history
 

@@ -33,6 +33,7 @@ defmodule AlterneraWeb.TestsLive do
   alias AlterneraWeb.Tests.ExecutionsTab
   alias AlterneraWeb.Tests.SavedRequestsTab
   alias AlterneraWeb.Tests.ScenariosTab
+  alias AlterneraWeb.Tests.SimulationsTab
   alias AlterneraWeb.Tests.TestsListTab
   alias AlterneraWeb.TestWriteAccess
   alias AlterneraWeb.Workbench
@@ -45,7 +46,8 @@ defmodule AlterneraWeb.TestsLive do
     %{id: "probes", label: "Probes", filter: :probe, feature: :probes_enabled},
     %{id: "scenarios", label: "Scenarios", filter: :scenario, feature: :scenarios_enabled},
     %{id: "executions", label: "Executions", filter: :execution},
-    %{id: "saved_requests", label: "Saved requests", filter: nil, feature: :saved_requests}
+    %{id: "saved_requests", label: "Saved requests", filter: nil, feature: :saved_requests},
+    %{id: "simulations", label: "Simulations", filter: nil, feature: :saved_requests}
   ]
 
   # The tabs the page's user has in its tenant, by feature flags, the
@@ -62,7 +64,7 @@ defmodule AlterneraWeb.TestsLive do
     end)
   end
 
-  # Whether the Saved requests tab shows: Replay's own rule
+  # Whether the Saved requests and Simulations tabs show: Replay's own rule
   # (`TestWriteAccess`) and the tenant's Simulator switch. `current_user` is
   # what makes the template ask again after a switch: `FeatureGate` stamps
   # the user when the tenant's features change.

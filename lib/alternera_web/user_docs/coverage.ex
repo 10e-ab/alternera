@@ -876,6 +876,28 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       :tests_saved_requests,
       "tests/saved_requests_tab.ex"
     ),
+    tab.(
+      :tests_simulations,
+      @tests_bar,
+      "simulations",
+      "/tests?tab=simulations",
+      :tests_simulations,
+      "tests/simulations_tab.ex"
+    ),
+    page.(
+      :simulation,
+      AlterneraWeb.SimulationLive,
+      "/tests/simulations/:id",
+      :simulation,
+      "simulation_live.ex"
+    ),
+    page.(
+      :simulation_run,
+      AlterneraWeb.SimulationRunLive,
+      "/tests/simulations/:id/runs/:run_id",
+      :simulation_run,
+      "simulation_run_live.ex"
+    ),
 
     # ── personal settings pages (the Settings page's side navigation) ──
     tab.(
@@ -1081,6 +1103,14 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       "/tenants/:id?tenants_tab=usage_plans",
       :usage_plans,
       "tenant_show/usage_plans_tab.html.heex"
+    ),
+    tab.(
+      :tenant_simulator,
+      @tenant_bar,
+      "simulator",
+      "/tenants/:id?tenants_tab=simulator",
+      :simulator_hosts,
+      "tenant_show/simulator_tab.ex"
     ),
     tab.(
       :tenant_api,

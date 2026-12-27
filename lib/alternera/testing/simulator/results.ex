@@ -1,7 +1,11 @@
 defmodule Alternera.Testing.Simulator.Results do
   @moduledoc """
   A run's result as it grows: the counts of every node (`Simulator.Counts`)
-  added up for each send row, each call and over time.
+  added up for each send row, each answer rule, each call and over time.
+
+  A call is counted once, under the send row it belongs to, whether it is the
+  row's own request or one that request led to, and what answered it. The
+  sums by rule and by call are made from those, so the parts always agree.
 
   `totals/2` and `series/1` give it as plain values, the shape
   `Testing.SimulationRun` stores and a page draws.
@@ -141,6 +145,7 @@ defmodule Alternera.Testing.Simulator.Results do
   @spec totals(t(), non_neg_integer()) :: map()
   def totals(results, elapsed_s) do
     sent = Map.values(results.sent)
+    led_to = Enum.group_by(results.calls, fn {{row, sent?, _, _, _}, _} -> {row, sent?} end)
 
     %{
       "elapsed_s" => elapsed_s,
@@ -160,25 +165,23 @@ defmodule Alternera.Testing.Simulator.Results do
             "not_sent" => Map.get(counts, :not_sent, 0),
             "statuses" => tagged(counts, :status),
             "problems" => tagged(counts, :problem),
-            "late_p95_ms" => percentile(counts, :late, 0.95)
+            "late_p95_ms" => percentile(counts, :late, 0.95),
+            # Where the row's own requests went, and what they led to.
+            "sent_to" => calls(Map.get(led_to, {id, true}, [])),
+            "led_to" => calls(Map.get(led_to, {id, false}, []))
           })
         end,
-      "calls" =>
-        for {{answered_by, method, host}, counts} <- results.calls do
-          counts
-          |> times()
-          |> Map.merge(%{
-            "answered_by" => answered_by,
-            "method" => method,
-            "host" => host,
-            "calls" => Map.get(counts, :calls, 0),
-            "failed" => Map.get(counts, :failed, 0),
-            "statuses" => tagged(counts, :status),
-            "refused" => tagged(counts, :refused)
-          })
+      "answers" =>
+        for {answered_by, counts} <- added_up(results.calls, &elem(&1, 2)) do
+          Map.put(call(counts), "answered_by", answered_by)
         end,
-      "held_hosts" => held(results.hosts),
-      "held_by_recorder" => held(results.recorder)
+      "calls" => calls(results.calls),
+      # By the rule that let the calls through, and the host.
+      "held_hosts" =>
+        for {{answered_by, host}, counts} <- results.hosts do
+          host |> held(counts) |> Map.put("answered_by", answered_by)
+        end,
+      "held_by_recorder" => for({buffer, counts} <- results.recorder, do: held(buffer, counts))
     }
   end
 
@@ -201,13 +204,43 @@ defmodule Alternera.Testing.Simulator.Results do
     end
   end
 
-  defp held(rows) do
-    for {name, counts} <- rows,
-        do: %{
-          "name" => to_string(name),
-          "held" => Map.get(counts, :held, 0),
-          "held_ms" => Map.get(counts, :held_ms, 0)
-        }
+  # The calls with the same answer, method and host as one.
+  defp calls(counted) do
+    for {{answered_by, method, host}, counts} <-
+          added_up(counted, fn {_row, _sent?, rule, method, host} -> {rule, method, host} end) do
+      Map.merge(call(counts), %{
+        "answered_by" => answered_by,
+        "method" => method,
+        "host" => host
+      })
+    end
+  end
+
+  defp call(counts) do
+    counts
+    |> times()
+    |> Map.merge(%{
+      "calls" => Map.get(counts, :calls, 0),
+      "failed" => Map.get(counts, :failed, 0),
+      "statuses" => tagged(counts, :status),
+      "refused" => tagged(counts, :refused)
+    })
+  end
+
+  defp added_up(counted, key) do
+    counted
+    |> Enum.reduce(%{}, fn {call, counts}, sums ->
+      Map.update(sums, key.(call), counts, &Map.merge(&1, counts, fn _field, a, b -> a + b end))
+    end)
+    |> Enum.sort()
+  end
+
+  defp held(name, counts) do
+    %{
+      "name" => to_string(name),
+      "held" => Map.get(counts, :held, 0),
+      "held_ms" => Map.get(counts, :held_ms, 0)
+    }
   end
 
   defp times(counts),

@@ -220,6 +220,12 @@
         <:tab id="key_exchange" label="Key exchange" group="Certificates" />
         <:tab id="automock" label="Auto-mock and staleness" group="Testing" />
         <:tab
+          :if={@tab_modes.simulator != :hidden}
+          id="simulator"
+          label="Simulator"
+          group="Testing"
+        />
+        <:tab
           id="variables"
           label="Variables"
           group="Testing"
@@ -443,6 +449,14 @@
             id="usage-plans-tab"
             tenant={@tenant}
             current_user={@current_user}
+          />
+        <% "simulator" -> %>
+          <.live_component
+            module={SimulatorTab}
+            id="simulator-tab"
+            tenant={@tenant}
+            current_user={@current_user}
+            timezone={@timezone}
           />
         <% "environments" -> %>
           <%= if @tab_modes.environments != :hidden do %>

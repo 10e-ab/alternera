@@ -86,6 +86,37 @@ defmodule Alternera.Testing.Simulator.RulesAndResultsTest do
     end
   end
 
+  test "a condition no request could meet is not stored, and says why" do
+    for {condition, words} <- [
+          {%{"type" => "path", "operator" => "equals", "pattern" => ""}, "needs a value"},
+          {%{"type" => "url", "operator" => "contains", "pattern" => " "}, "needs a value"},
+          {%{"type" => "port", "value" => ""}, "needs a value"},
+          {%{"type" => "client_ip", "pattern" => ""}, "needs a value"},
+          {%{"type" => "client", "value" => ""}, "needs a value"},
+          {%{"type" => "client_group", "value" => ""}, "needs a value"},
+          {%{"type" => "client_scope", "value" => ""}, "needs a value"},
+          {%{"type" => "header", "pattern" => "", "operator" => "exists"}, "needs a name"},
+          {%{"type" => "query", "pattern" => "", "operator" => "exists"}, "needs a name"},
+          {%{"type" => "path", "operator" => "regex", "pattern" => "("}, "cannot be read"},
+          {%{"type" => "client", "value" => "Kim"}, "must be the id"},
+          {%{"type" => "key_exchange", "field" => "upstream", "value" => "post_quantum"},
+           "upstream connection"}
+        ] do
+      assert Rows.condition_error(condition) =~ words
+      rule = %{"id" => "r", "answer" => "real", "conditions" => [condition]}
+
+      assert {:error, "row 1: a condition is not finished" <> _} =
+               Rows.check(:answer_rules, [rule])
+    end
+
+    for condition <- [
+          %{"type" => "key_exchange", "field" => "client", "value" => "post_quantum"},
+          %{"type" => "header", "pattern" => "x-a", "operator" => "equals", "value" => ""},
+          %{"type" => "path", "operator" => "regex", "pattern" => "^/a"}
+        ],
+        do: assert(Rows.condition_error(condition) == nil)
+  end
+
   test "Rules: the first rule whose host and conditions hold decides, else the rest" do
     rules =
       Rules.compile([
@@ -126,9 +157,9 @@ defmodule Alternera.Testing.Simulator.RulesAndResultsTest do
         {{0, :sent, "a", :sent}, 2},
         {{0, :sent, "a", :answered}, 1},
         {{0, :sent, "a", :failed}, 1},
-        {{1, :call, {"erp", "GET", "api.erp.example"}, :calls}, 3},
-        {{1, :host, "api.erp.example", :held}, 1},
-        {{1, :host, "api.erp.example", :held_ms}, 40}
+        {{1, :call, {"a", false, "erp", "GET", "api.erp.example"}, :calls}, 3},
+        {{1, :host, {"erp", "api.erp.example"}, :held}, 1},
+        {{1, :host, {"erp", "api.erp.example"}, :held_ms}, 40}
       ]
 
       results = plan(10) |> Results.new() |> Results.add(counts) |> Results.add(counts)
@@ -138,11 +169,52 @@ defmodule Alternera.Testing.Simulator.RulesAndResultsTest do
                "sent" => 4,
                "failed" => 2,
                "calls" => [%{"answered_by" => "erp", "calls" => 6}],
-               "held_hosts" => [%{"name" => "api.erp.example", "held" => 2, "held_ms" => 80}]
+               "held_hosts" => [
+                 %{
+                   "name" => "api.erp.example",
+                   "answered_by" => "erp",
+                   "held" => 2,
+                   "held_ms" => 80
+                 }
+               ]
              } = Results.totals(results, 2)
 
       assert [%{"second" => 0, "sent" => 4}, %{"second" => 1, "calls" => 6}] =
                Results.series(results)
+    end
+
+    test "a call is counted under its send row, its rule and its host at once" do
+      counts = [
+        {{0, :call, {"a", true, "shop", "POST", "shop.example"}, :calls}, 5},
+        {{0, :call, {"a", false, "erp", "GET", "api.erp.example"}, :calls}, 4},
+        {{0, :call, {"a", false, "erp", "POST", "api.erp.example"}, :calls}, 1},
+        {{0, :call, {"a", false, "erp", "POST", "api.erp.example"}, :failed}, 1},
+        {{0, :call, {"b", false, "erp", "GET", "api.erp.example"}, :calls}, 2}
+      ]
+
+      rows = for id <- ["a", "b"], do: %{id: id, per_second: 1.0}
+      results = Results.new(%{rows: rows, duration_s: 10}) |> Results.add(counts)
+
+      assert %{"rows" => [a, b], "answers" => answers, "calls" => calls} =
+               Results.totals(results, 1)
+
+      assert [%{"method" => "POST", "host" => "shop.example", "calls" => 5}] = a["sent_to"]
+
+      assert [%{"method" => "GET", "calls" => 4}, %{"method" => "POST", "calls" => 1}] =
+               a["led_to"]
+
+      assert %{"sent_to" => [], "led_to" => [%{"calls" => 2}]} = b
+
+      assert [
+               %{"answered_by" => "erp", "calls" => 7, "failed" => 1},
+               %{"answered_by" => "shop", "calls" => 5, "failed" => 0}
+             ] = answers
+
+      assert Enum.map(calls, &{&1["method"], &1["host"], &1["calls"]}) == [
+               {"GET", "api.erp.example", 6},
+               {"POST", "api.erp.example", 1},
+               {"POST", "shop.example", 5}
+             ]
     end
 
     test "a row keeps a few different problems apart and adds the rest up" do

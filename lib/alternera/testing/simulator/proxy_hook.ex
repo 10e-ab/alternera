@@ -18,8 +18,9 @@ defmodule Alternera.Testing.Simulator.ProxyHook do
   alias Alternera.Testing.Simulator.Registry, as: Runs
   alias Alternera.Testing.Simulator.Rules
 
-  # A run's result lists this many different calls apart, the rest together.
-  @max_calls 200
+  # A run's result lists this many different calls apart, the rest of a send
+  # row's together.
+  @max_calls 500
 
   @impl true
   def children, do: [Alternera.Testing.Simulator.Supervisor]
@@ -129,8 +130,8 @@ defmodule Alternera.Testing.Simulator.ProxyHook do
   end
 
   @impl true
-  def held(%Simulated{run_id: run_id}, host, ms) do
-    count(run_id, :host, host, [{:held, 1}, {:held_ms, ms}])
+  def held(%Simulated{run_id: run_id, rule: rule_id}, host, ms) do
+    count(run_id, :host, {rule_id, host}, [{:held, 1}, {:held_ms, ms}])
   end
 
   @impl true
@@ -140,12 +141,18 @@ defmodule Alternera.Testing.Simulator.ProxyHook do
     fields =
       [{:calls, 1}, {{:us, Counts.bucket(facts.duration_us)}, 1}] ++
         if(failed?, do: [{:failed, 1}], else: []) ++
-        if(facts.refused, do: [{{:refused, facts.refused}, 1}], else: []) ++
-        if(facts.status, do: [{{:status, facts.status}, 1}], else: [])
+        became(facts)
 
-    key = {answered_by(simulated, facts), facts.method, facts.host}
+    key =
+      {simulated.row, simulated.sent?, answered_by(simulated, facts), facts.method, facts.host}
+
     count(simulated.run_id, :call, bounded(simulated.run_id, key), fields)
   end
+
+  # The status of a refused call is the proxy's own, not an answer.
+  defp became(%{refused: nil, status: nil}), do: []
+  defp became(%{refused: nil, status: status}), do: [{{:status, status}, 1}]
+  defp became(%{refused: reason}), do: [{{:refused, reason}, 1}]
 
   defp count(run_id, kind, key, fields) do
     case Runs.part(run_id, :head) do
@@ -159,7 +166,7 @@ defmodule Alternera.Testing.Simulator.ProxyHook do
   defp answered_by(%{rule: nil}, _facts), do: "nothing"
   defp answered_by(%{rule: rule_id}, _facts), do: rule_id
 
-  defp bounded(run_id, {rule, _method, _host} = key) do
-    if Counts.known?(run_id, key, @max_calls), do: key, else: {rule, "", ""}
+  defp bounded(run_id, {row, sent?, rule, _method, _host} = key) do
+    if Counts.known?(run_id, key, @max_calls), do: key, else: {row, sent?, rule, "", ""}
   end
 end

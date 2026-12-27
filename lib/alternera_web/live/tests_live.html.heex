@@ -70,6 +70,11 @@
         id="saved_requests"
         label="Saved requests"
       />
+      <:tab
+        :if={saved_requests?(@can_create_test, @tenant_id, @current_user)}
+        id="simulations"
+        label="Simulations"
+      />
     </.alternera_tabs>
   </div>
 
@@ -203,6 +208,15 @@
         module={SavedRequestsTab}
         id="saved-requests-tab"
         tenant_id={@tenant_id}
+        current_user={@current_user}
+        timezone={@timezone}
+      />
+    <% @active_tab == "simulations" -> %>
+      <.live_component
+        module={SimulationsTab}
+        id="simulations-tab"
+        tenant_id={@tenant_id}
+        tenant_query={if @tenant_from_url, do: %{"tenant_id" => @tenant_id}, else: %{}}
         current_user={@current_user}
         timezone={@timezone}
       />
