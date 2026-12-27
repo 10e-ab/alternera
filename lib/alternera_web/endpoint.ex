@@ -94,9 +94,18 @@ defmodule AlterneraWeb.Endpoint do
 
   plug Plug.Parsers,
     # No `AshJsonApi.Plug.Parser`: it parses only Ash's file-upload format
-    # (`multipart/x.ash+form-data`), which no resource here takes, and its
-    # 1.8.0 init passes Plug a deprecated `:multipart_to_params` MFA.
-    parsers: [:urlencoded, :multipart, :json],
+    # (`multipart/x.ash+form-data`), which no resource here takes.
+    #
+    # 8 MB for JSON and for multipart text fields, as for an uploaded file:
+    # an import may send its whole file as `data` in either, and Plug's own
+    # default for what it keeps in memory is 1 MB since 1.21. This holds for
+    # every route, before sign-in, and is deliberate: it is the limit Plug
+    # had until then, not a higher one.
+    parsers: [
+      :urlencoded,
+      {:multipart, length: 8_000_000, file_length: 8_000_000},
+      {:json, length: 8_000_000}
+    ],
     pass: ["*/*"],
     json_decoder: Phoenix.json_library()
 

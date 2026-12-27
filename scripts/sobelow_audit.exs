@@ -21,7 +21,9 @@ scan = fn root ->
   {output, _exit} =
     System.cmd(
       "mix",
-      ~w(sobelow --threshold low --exit low --skip -i Config.CSP,Config.HTTPS --format json --root) ++
+      # `loadpaths` first: without it Mix runs a Sobelow archive installed on
+      # the machine, of whatever version, before the project's own.
+      ~w(do loadpaths + sobelow --threshold low --exit low --skip -i Config.CSP,Config.HTTPS --format json --root) ++
         [root],
       stderr_to_stdout: false
     )
@@ -38,8 +40,9 @@ scan = fn root ->
 end
 
 # A root scan stops at its own `lib`, so each package is a scan of its own.
+# A package that moved to its own repository can leave its build behind.
 findings =
-  ["." | Path.wildcard("packages/*")]
+  ["." | "packages/*/mix.exs" |> Path.wildcard() |> Enum.map(&Path.dirname/1)]
   |> Enum.flat_map(fn root -> scan.(root) |> Map.fetch!("findings") |> Map.values() end)
   |> List.flatten()
   |> Enum.map(fn f -> Map.put(f, "key", "#{f["type"]}|#{f["file"]}|#{f["variable"]}") end)
