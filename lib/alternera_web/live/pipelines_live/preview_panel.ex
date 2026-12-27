@@ -766,7 +766,7 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
                 </div>
               </details>
               <%!-- The wrapper's flow, previewing this exchange: a Workbench
-                   tab after this one, the flow page with the Workbench off. Beside
+                   tab after this one. Beside
                    the summary, not in it: a control in a summary is not
                    reachable as itself by a screen reader. --%>
               <.link
@@ -1417,7 +1417,7 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
                   </div>
                 </details>
                 <%!-- The wrapper's flow, previewing this exchange: a Workbench
-                     tab after this one, the flow page with the Workbench off. Beside
+                     tab after this one. Beside
                      the summary, not in it: a control in a summary is not
                      reachable as itself by a screen reader. --%>
                 <.link

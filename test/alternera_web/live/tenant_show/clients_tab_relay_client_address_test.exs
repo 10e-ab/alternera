@@ -1,7 +1,7 @@
 defmodule AlterneraWeb.TenantShow.ClientsTabRelayClientAddressTest do
   @moduledoc """
-  The "Relay client address" checkbox of the create and edit client
-  modals, and the badge the list shows for a client that has it.
+  The "Relay client address" switch of the client tab, and the
+  badge the list shows for a client that has it.
 
   The flag is `Client.relay_client_address`: it lets a connection that
   authenticates as that client over the companion relay's channel assert the
@@ -10,7 +10,7 @@ defmodule AlterneraWeb.TenantShow.ClientsTabRelayClientAddressTest do
 
   The relay channel needs the `:secure_relay` licence feature, so without it
   the box is not offered. A client that already holds the flag keeps the box in
-  its edit modal, where it can only be switched off.
+  its tab, where it can only be switched off.
 
   The tab loads its rows via Task + send_update, so row assertions poll with
   `assert_eventually/1`.
@@ -18,6 +18,7 @@ defmodule AlterneraWeb.TenantShow.ClientsTabRelayClientAddressTest do
 
   use AlterneraWeb.ConnCase, async: true
 
+  import AlterneraWeb.WorkbenchHelpers, only: [open_client: 3, save_client: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -26,10 +27,8 @@ defmodule AlterneraWeb.TenantShow.ClientsTabRelayClientAddressTest do
   alias Alternera.Accounts.Client
   alias Alternera.Licensing
 
-  @hint "Lets a connection that authenticates as this client over the companion relay's channel " <>
-          "say which client it is carrying; that address is then recorded as the client's. " <>
-          "Without it the address the proxy sees is recorded. Switch it on for the client the " <>
-          "relay itself connects as."
+  @hint "The companion relay connecting as this client may say which client it carries."
+  @lapsed "this can be switched off, not on"
 
   setup %{conn: conn} do
     tenant = create_tenant()
@@ -61,68 +60,32 @@ defmodule AlterneraWeb.TenantShow.ClientsTabRelayClientAddressTest do
     Ash.get!(Client, user.id, tenant: tenant.id, authorize?: false)
   end
 
-  defp open_create_modal(view) do
-    view |> element("#new-client") |> render_click()
-    assert has_element?(view, "form#create-client-form")
-  end
-
-  defp submit_create(view, params) do
-    view
-    |> form("form#create-client-form", %{"create_client_form" => params})
-    |> render_submit()
-  end
-
-  # The row's edit button arrives with the async load.
-  defp open_edit_modal(view, user) do
-    assert_eventually(fn ->
-      assert has_element?(view, "#edit-client-#{user.id}")
-    end)
-
-    view |> element("#edit-client-#{user.id}") |> render_click()
-    assert has_element?(view, "form#edit-client-form")
-  end
-
-  defp submit_edit(view, params) do
-    view
-    |> form("form#edit-client-form", %{"edit_client_form" => params})
-    |> render_submit()
-  end
-
-  describe "create modal" do
-    test "offers the box unticked, after Test-control headers, with its label and hint", %{
+  describe "a new client" do
+    test "offers the box unticked, with its label and hint", %{
       conn: conn,
       tenant: tenant
     } do
-      view = open_tab(conn, tenant)
-      open_create_modal(view)
+      view = open_client(conn, tenant, :new)
 
-      assert has_element?(view, "#create_client_relay_client_address")
-      refute has_element?(view, "#create_client_relay_client_address[checked]")
+      assert has_element?(view, "#p0-client-relay-client-address")
+      refute has_element?(view, "#p0-client-relay-client-address[checked]")
 
       assert has_element?(
                view,
-               "label[for='create_client_relay_client_address']",
+               "label[for='p0-client-relay-client-address']",
                "Relay client address"
              )
 
-      assert has_element?(view, "#create_client_relay_client_address_hint", @hint)
-
-      # Directly after the Test-control headers control.
-      assert has_element?(
-               view,
-               "#create_client_test_control_headers_field + " <>
-                 "#create_client_relay_client_address_field"
-             )
+      assert has_element?(view, "#p0-client-relay-client-address-hint", @hint)
     end
 
     test "a ticked box stores the flag, and the list marks the client", %{
       conn: conn,
       tenant: tenant
     } do
-      view = open_tab(conn, tenant)
-      open_create_modal(view)
+      view = open_client(conn, tenant, :new)
 
-      submit_create(view, %{
+      save_client(view, %{
         "display_name" => "Relay",
         "relay_client_address" => "true"
       })
@@ -130,6 +93,8 @@ defmodule AlterneraWeb.TenantShow.ClientsTabRelayClientAddressTest do
       assert [user] = tenant_clients(tenant)
       assert user.relay_client_address == true
       assert user.test_control_headers == false
+
+      view = open_tab(conn, tenant)
 
       assert_eventually(fn ->
         assert has_element?(
@@ -144,15 +109,16 @@ defmodule AlterneraWeb.TenantShow.ClientsTabRelayClientAddressTest do
       conn: conn,
       tenant: tenant
     } do
-      view = open_tab(conn, tenant)
-      open_create_modal(view)
+      view = open_client(conn, tenant, :new)
 
       # Submitted as the form stands: the hidden input beside the box sends
       # "false" for it.
-      submit_create(view, %{"display_name" => "Mobile App"})
+      save_client(view, %{"display_name" => "Mobile App"})
 
       assert [user] = tenant_clients(tenant)
       assert user.relay_client_address == false
+
+      view = open_tab(conn, tenant)
 
       assert_eventually(fn ->
         assert has_element?(view, "#edit-client-#{user.id}")
@@ -162,51 +128,41 @@ defmodule AlterneraWeb.TenantShow.ClientsTabRelayClientAddressTest do
     end
 
     test "a failed create keeps the box ticked", %{conn: conn, tenant: tenant} do
-      view = open_tab(conn, tenant)
-      open_create_modal(view)
+      view = open_client(conn, tenant, :new)
 
-      submit_create(view, %{
+      save_client(view, %{
         "display_name" => "No Methods",
         "method_password" => "false",
         "relay_client_address" => "true"
       })
 
-      assert has_element?(view, "#create-client-error")
-      assert has_element?(view, "#create_client_relay_client_address[checked]")
+      assert has_element?(view, "#p0-client-error")
+      assert has_element?(view, "#p0-client-relay-client-address[checked]")
       assert tenant_clients(tenant) == []
     end
   end
 
-  describe "edit modal" do
+  describe "an edit" do
     test "shows the stored value", %{conn: conn, tenant: tenant} do
       on = create_client(tenant, %{relay_client_address: true})
       off = create_client(tenant, %{})
-      view = open_tab(conn, tenant)
+      view = open_client(conn, tenant, on)
+      assert has_element?(view, "#p0-client-relay-client-address[checked]")
+      assert has_element?(view, "#p0-client-relay-client-address-hint", @hint)
 
-      open_edit_modal(view, on)
-      assert has_element?(view, "#edit_client_relay_client_address[checked]")
-      assert has_element?(view, "#edit_client_relay_client_address_hint", @hint)
-
-      assert has_element?(
-               view,
-               "#edit_client_test_control_headers_field + " <>
-                 "#edit_client_relay_client_address_field"
-             )
-
-      open_edit_modal(view, off)
-      assert has_element?(view, "#edit_client_relay_client_address")
-      refute has_element?(view, "#edit_client_relay_client_address[checked]")
+      view = open_client(conn, tenant, off)
+      assert has_element?(view, "#p0-client-relay-client-address")
+      refute has_element?(view, "#p0-client-relay-client-address[checked]")
     end
 
     test "unticking the box stores false", %{conn: conn, tenant: tenant} do
       user = create_client(tenant, %{relay_client_address: true})
-      view = open_tab(conn, tenant)
+      view = open_client(conn, tenant, user)
+      save_client(view, %{"relay_client_address" => "false"})
 
-      open_edit_modal(view, user)
-      submit_edit(view, %{"relay_client_address" => "false"})
-
-      refute has_element?(view, "form#edit-client-form")
       assert reload_user(user, tenant).relay_client_address == false
+
+      view = open_tab(conn, tenant)
 
       assert_eventually(fn ->
         assert has_element?(view, "#edit-client-#{user.id}")
@@ -216,12 +172,12 @@ defmodule AlterneraWeb.TenantShow.ClientsTabRelayClientAddressTest do
 
     test "ticking the box stores true", %{conn: conn, tenant: tenant} do
       user = create_client(tenant, %{})
-      view = open_tab(conn, tenant)
-
-      open_edit_modal(view, user)
-      submit_edit(view, %{"relay_client_address" => "true"})
+      view = open_client(conn, tenant, user)
+      save_client(view, %{"relay_client_address" => "true"})
 
       assert reload_user(user, tenant).relay_client_address == true
+
+      view = open_tab(conn, tenant)
 
       assert_eventually(fn ->
         assert has_element?(view, "#client-relay-client-address-#{user.id}")
@@ -230,11 +186,9 @@ defmodule AlterneraWeb.TenantShow.ClientsTabRelayClientAddressTest do
 
     test "editing another field keeps the flag on", %{conn: conn, tenant: tenant} do
       user = create_client(tenant, %{relay_client_address: true})
-      view = open_tab(conn, tenant)
-
-      open_edit_modal(view, user)
-      # Only the name is changed; the box goes out as the modal rendered it.
-      submit_edit(view, %{"display_name" => "Renamed"})
+      view = open_client(conn, tenant, user)
+      # Only the name is changed; the switch stays as it was drawn.
+      save_client(view, %{"display_name" => "Renamed"})
 
       reloaded = reload_user(user, tenant)
       assert reloaded.display_name == "Renamed"
@@ -243,10 +197,8 @@ defmodule AlterneraWeb.TenantShow.ClientsTabRelayClientAddressTest do
 
     test "the two permission boxes are independent", %{conn: conn, tenant: tenant} do
       user = create_client(tenant, %{test_control_headers: true})
-      view = open_tab(conn, tenant)
-
-      open_edit_modal(view, user)
-      submit_edit(view, %{"relay_client_address" => "true"})
+      view = open_client(conn, tenant, user)
+      save_client(view, %{"relay_client_address" => "true"})
 
       assert %{relay_client_address: true, test_control_headers: true} =
                reload_user(user, tenant)
@@ -292,43 +244,41 @@ defmodule AlterneraWeb.TenantShow.ClientsTabRelayClientAddressTest do
       view |> element(toggle) |> render_click()
       assert %{active: true, relay_client_address: true} = reload_user(user, tenant)
 
-      view |> element("#regenerate-client-#{user.id}") |> render_click()
-      assert has_element?(view, "#new-client-credentials")
+      view = open_client(conn, tenant, user)
+      view |> element("#p0-client-regenerate-password") |> render_click()
+      assert has_element?(view, "#p0-client-reveal")
       assert reload_user(user, tenant).relay_client_address == true
     end
   end
 
   describe "without the :secure_relay licence feature" do
-    test "the create modal does not offer the box, and a create stores false", %{
+    test "a new client is not offered the box, and a create stores false", %{
       conn: conn,
       tenant: tenant
     } do
       unlicense_secure_relay()
-      view = open_tab(conn, tenant)
-      open_create_modal(view)
+      view = open_client(conn, tenant, :new)
 
-      refute has_element?(view, "#create_client_relay_client_address")
+      refute has_element?(view, "#p0-client-relay-client-address")
       # The control beside it is not gated.
-      assert has_element?(view, "#create_client_test_control_headers")
+      assert has_element?(view, "#p0-client-test-control-headers")
 
-      submit_create(view, %{"display_name" => "Plain"})
+      save_client(view, %{"display_name" => "Plain"})
 
       assert [user] = tenant_clients(tenant)
       assert user.relay_client_address == false
     end
 
-    test "the edit modal of a client without the flag does not offer the box", %{
+    test "a client without the flag is not offered the box", %{
       conn: conn,
       tenant: tenant
     } do
       user = create_client(tenant, %{})
       unlicense_secure_relay()
-      view = open_tab(conn, tenant)
+      view = open_client(conn, tenant, user)
 
-      open_edit_modal(view, user)
-
-      refute has_element?(view, "#edit_client_relay_client_address")
-      assert has_element?(view, "#edit_client_test_control_headers")
+      refute has_element?(view, "#p0-client-relay-client-address")
+      assert has_element?(view, "#p0-client-test-control-headers")
     end
 
     test "a submit that asks for the flag anyway does not switch it on", %{
@@ -337,21 +287,14 @@ defmodule AlterneraWeb.TenantShow.ClientsTabRelayClientAddressTest do
     } do
       user = create_client(tenant, %{})
       unlicense_secure_relay()
-      view = open_tab(conn, tenant)
-
-      open_edit_modal(view, user)
+      view = open_client(conn, tenant, user)
 
       # Past the rendered form, which has no such field.
       view
-      |> element("form#edit-client-form")
-      |> render_submit(%{
-        "edit_client_form" => %{
-          "display_name" => "Forged",
-          "method_password" => "true",
-          "auth_match" => "any",
-          "relay_client_address" => "true"
-        }
-      })
+      |> element("form#p0-client-permissions-form")
+      |> render_change(%{"user" => %{"relay_client_address" => "true"}})
+
+      save_client(view, %{"display_name" => "Forged"})
 
       reloaded = reload_user(user, tenant)
       assert reloaded.display_name == "Forged"
@@ -370,12 +313,12 @@ defmodule AlterneraWeb.TenantShow.ClientsTabRelayClientAddressTest do
         assert has_element?(view, "#client-relay-client-address-#{user.id}")
       end)
 
-      open_edit_modal(view, user)
-      assert has_element?(view, "#edit_client_relay_client_address[checked]")
-      assert has_element?(view, "#edit_client_relay_client_address_lapsed")
+      view = open_client(conn, tenant, user)
+      assert has_element?(view, "#p0-client-relay-client-address[checked]")
+      assert has_element?(view, "#p0-client-relay-client-address-hint", @lapsed)
 
       # An unrelated edit, the box left as rendered, keeps the stored flag.
-      submit_edit(view, %{"display_name" => "Still Relay"})
+      save_client(view, %{"display_name" => "Still Relay"})
 
       reloaded = reload_user(user, tenant)
       assert reloaded.display_name == "Still Relay"
@@ -385,25 +328,21 @@ defmodule AlterneraWeb.TenantShow.ClientsTabRelayClientAddressTest do
     test "a client that holds the flag can have it switched off", %{conn: conn, tenant: tenant} do
       user = create_client(tenant, %{relay_client_address: true})
       unlicense_secure_relay()
-      view = open_tab(conn, tenant)
-
-      open_edit_modal(view, user)
-      submit_edit(view, %{"relay_client_address" => "false"})
+      view = open_client(conn, tenant, user)
+      save_client(view, %{"relay_client_address" => "false"})
 
       assert reload_user(user, tenant).relay_client_address == false
 
       # Gone for good while unlicensed: the box is no longer offered.
-      open_edit_modal(view, user)
-      refute has_element?(view, "#edit_client_relay_client_address")
+      view = open_client(conn, tenant, user)
+      refute has_element?(view, "#p0-client-relay-client-address")
     end
 
     test "licensed, the box carries no lapsed note", %{conn: conn, tenant: tenant} do
       user = create_client(tenant, %{relay_client_address: true})
-      view = open_tab(conn, tenant)
-
-      open_edit_modal(view, user)
-      assert has_element?(view, "#edit_client_relay_client_address[checked]")
-      refute has_element?(view, "#edit_client_relay_client_address_lapsed")
+      view = open_client(conn, tenant, user)
+      assert has_element?(view, "#p0-client-relay-client-address[checked]")
+      refute has_element?(view, "#p0-client-relay-client-address-hint", @lapsed)
     end
   end
 end

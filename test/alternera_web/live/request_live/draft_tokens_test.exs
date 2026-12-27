@@ -10,6 +10,7 @@ defmodule AlterneraWeb.RequestLive.DraftTokensTest do
   import Alternera.DraftTokenFixtures
   import Alternera.SpecsFixtures, only: [member: 2]
   import Alternera.TestHelpers
+  import AlterneraWeb.WorkbenchHelpers, only: [open_workbench: 2]
   import Phoenix.LiveViewTest
 
   alias Alternera.Pipelines.DraftTokens
@@ -146,35 +147,41 @@ defmodule AlterneraWeb.RequestLive.DraftTokensTest do
 
   describe "the reverse site's Accept draft calls" do
     setup ctx do
-      {:ok, view, _html} =
+      # The page behind stores the admin's tenant as their own.
+      _page = open(ctx, ctx.admin)
+
+      view =
         ctx.conn
         |> log_in_user(ctx.admin)
-        |> live("/tenants/#{ctx.tenant.id}?tenants_tab=reverse_sites")
+        |> open_workbench("reverse-site:#{ctx.tenant.id}:new")
 
-      view |> element("#new-reverse-site") |> render_click()
       %{view: view}
     end
 
     test "says that sign-in is needed while the switch is on without it", ctx do
-      notice = "#reverse-site-draft-calls-need-sign-in"
+      notice = "#p0-reverse-site-draft-calls-need-sign-in"
       refute has_element?(ctx.view, notice)
 
       ctx.view
-      |> form("#reverse-site-form", %{"site_form" => %{"accept_draft_calls" => "true"}})
+      |> form("#p0-reverse-site-form", %{"site_form" => %{"accept_draft_calls" => "true"}})
       |> render_change()
 
       assert has_element?(ctx.view, notice)
-      ctx.view |> element("#reverse-site-sign-in [phx-value-mode='optional']") |> render_click()
+
+      ctx.view
+      |> element("#p0-reverse-site-sign-in [phx-value-mode='optional']")
+      |> render_click()
+
       refute has_element?(ctx.view, notice)
     end
 
     test "is off by default, and named on the request's tab once it is on", ctx do
-      box = "#reverse-site-form input[type='checkbox'][name='site_form[accept_draft_calls]']"
+      box = "#p0-reverse-site-form input[type='checkbox'][name='site_form[accept_draft_calls]']"
       assert has_element?(ctx.view, box)
       refute has_element?(ctx.view, box <> "[checked]")
 
       ctx.view
-      |> form("#reverse-site-form", %{
+      |> form("#p0-reverse-site-form", %{
         "site_form" => %{
           "name" => "Shop front",
           "hostnames" => "d#{System.unique_integer([:positive])}.alternera-test.example",
@@ -184,7 +191,9 @@ defmodule AlterneraWeb.RequestLive.DraftTokensTest do
           "accept_draft_calls" => "true"
         }
       })
-      |> render_submit()
+      |> render_change()
+
+      ctx.view |> element("#wb-reverse-site-save") |> render_click()
 
       # Every draft call is refused there until its clients sign in.
       assert DraftTokens.accepting_sites(ctx.tenant.id, ctx.admin) == []

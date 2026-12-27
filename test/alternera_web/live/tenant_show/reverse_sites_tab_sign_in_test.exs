@@ -6,6 +6,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInTest do
   """
 
   use AlterneraWeb.ConnCase, async: true
+  import AlterneraWeb.WorkbenchHelpers, only: [open_workbench: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -31,15 +32,11 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInTest do
   end
 
   defp open_new_site_form(conn, tenant) do
-    view = open_tab(conn, tenant)
-    view |> element("#new-reverse-site") |> render_click()
-    view
+    open_workbench(conn, "reverse-site:#{tenant.id}:new")
   end
 
   defp open_edit_form(conn, tenant, site) do
-    view = open_tab(conn, tenant)
-    view |> element("#edit-site-#{site.id}") |> render_click()
-    view
+    open_workbench(conn, "reverse-site:#{tenant.id}:#{site.id}")
   end
 
   defp create_site(tenant, attrs \\ %{}) do
@@ -74,13 +71,15 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInTest do
   end
 
   defp pick_mode(view, mode) do
-    view |> element("#reverse-site-sign-in-#{mode}") |> render_click()
+    view |> element("#p0-reverse-site-sign-in-#{mode}") |> render_click()
   end
 
   defp submit(view, params) do
     view
-    |> form("form#reverse-site-form", %{"site_form" => params})
-    |> render_submit()
+    |> form("form#p0-reverse-site-form", %{"site_form" => params})
+    |> render_change()
+
+    view |> element("form#p0-reverse-site-form") |> render_submit()
   end
 
   defp stored_sites(tenant), do: Ash.read!(ReverseSite, tenant: tenant.id, authorize?: false)
@@ -92,10 +91,10 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInTest do
     test "a new site starts on Open with no key header field", %{conn: conn, tenant: tenant} do
       view = open_new_site_form(conn, tenant)
 
-      assert has_element?(view, "#reverse-site-sign-in [role='radiogroup']")
-      assert has_element?(view, "#reverse-site-sign-in-open[aria-checked='true']")
-      assert has_element?(view, "#reverse-site-sign-in-required[aria-checked='false']")
-      refute has_element?(view, "input#reverse-site-api-key-header")
+      assert has_element?(view, "#p0-reverse-site-sign-in [role='radiogroup']")
+      assert has_element?(view, "#p0-reverse-site-sign-in-open[aria-checked='true']")
+      assert has_element?(view, "#p0-reverse-site-sign-in-required[aria-checked='false']")
+      refute has_element?(view, "input#p0-reverse-site-api-key-header")
     end
 
     for mode <- [:open, :optional, :required] do
@@ -105,12 +104,12 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInTest do
 
         assert has_element?(
                  view,
-                 "#reverse-site-sign-in-#{unquote(mode)}[aria-checked='true']"
+                 "#p0-reverse-site-sign-in-#{unquote(mode)}[aria-checked='true']"
                )
 
         submit(view, new_site_params())
 
-        refute has_element?(view, "form#reverse-site-form")
+        refute has_element?(view, "#p0-reverse-site-error")
         assert [%{sign_in: unquote(mode), api_key_header: nil}] = stored_sites(tenant)
       end
     end
@@ -121,7 +120,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInTest do
 
       assert has_element?(
                view,
-               "input#reverse-site-api-key-header[placeholder='Authorization: Bearer']"
+               "input#p0-reverse-site-api-key-header[placeholder='Authorization: Bearer']"
              )
 
       submit(view, new_site_params(%{"api_key_header" => "x-api-key"}))
@@ -133,12 +132,12 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInTest do
       site = create_site(tenant, %{sign_in: :optional, api_key_header: "x-api-key"})
       view = open_edit_form(conn, tenant, site)
 
-      assert has_element?(view, "#reverse-site-sign-in-optional[aria-checked='true']")
-      assert has_element?(view, "input#reverse-site-api-key-header[value='x-api-key']")
+      assert has_element?(view, "#p0-reverse-site-sign-in-optional[aria-checked='true']")
+      assert has_element?(view, "input#p0-reverse-site-api-key-header[value='x-api-key']")
 
       submit(view, %{"api_key_header" => ""})
 
-      refute has_element?(view, "form#reverse-site-form")
+      refute has_element?(view, "#p0-reverse-site-error")
       assert %{sign_in: :optional, api_key_header: nil} = stored(tenant, site)
     end
 
@@ -147,7 +146,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInTest do
       view = open_edit_form(conn, tenant, site)
       pick_mode(view, :open)
 
-      refute has_element?(view, "input#reverse-site-api-key-header")
+      refute has_element?(view, "input#p0-reverse-site-api-key-header")
       submit(view, %{})
 
       assert stored(tenant, site).sign_in == :open

@@ -71,8 +71,8 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
       select, `select_example`, `selected_examples`, the first when none
       is picked) with the picked example's request
       (`ExampleRequest.build/3`: method, path, headers, body) beside the
-      responses it expects, its fit in words (`example_fit/1`) and, with
-      the Workbench on, Open (its editor) and Try (the Replay tab, as the
+      responses it expects, its fit in words (`example_fit/1`) and
+      Open (its editor) and Try (the Replay tab, as the
       editor's Try), and the drift facts that differ (`fact_table/1`);
     * the examples of operations the document no longer has;
     * the **schemas** it owns, each opening its tab in the Workbench.
@@ -123,18 +123,18 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
       Save writes it as a re-import does, its schemas into the registry.
       The read and the inference run in a task (`:infer_traffic`), the
       dialog's button saying Inferring…, and the definition is created when
-      it is done. Without the Workbench, or with no request recorded,
+      it is done. With no request recorded,
       nothing is created and the dialog says why.
 
   In every create dialog the namespace follows the name
   (`ApiDefinitionForm.suggest_namespace/2`: "Orders API" is `orders`)
   until the user types a namespace of their own (`namespace_edited?`).
 
-  With the Workbench on, a new definition opens in its editor
+  A new definition opens in its editor
   (`Workbench.ApiDefinitionItem`), and every row has Edit, which opens it
   there too, and, with version history licensed, History
   (`Workbench.ApiDefinitionHistoryItem`, for readers too). The editor is
-  the Workbench's only: with the Workbench off the table has no Edit.
+  the Workbench's only.
 
   Delete asks first. A write anywhere (the Workbench, the MCP tools, an
   import) broadcasts on `ApiDefinitions.topic/1`; the page hands it here
@@ -280,11 +280,7 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
       |> assign(:write_access, access)
       |> assign(:can_write, PipelineWriteAccess.granted?(access))
       |> assign(:tenant_id, assigns.tenant_id)
-      |> assign(:workbench?, Workbench.enabled?())
-      |> assign(
-        :history?,
-        Workbench.enabled?() and Alternera.Licensing.feature_enabled?(:version_history)
-      )
+      |> assign(:history?, Alternera.Licensing.feature_enabled?(:version_history))
 
     socket =
       if tenant_changed?,
@@ -1067,16 +1063,17 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
     base_path = BasePath.normalize(attrs.base_path)
     title = blank_default(params["title"], attrs.name)
 
-    with :ok <- workbench_on(socket),
-         {:ok, hosts} <- hosts_of(attrs, tenant_id) do
-      socket
-      |> assign(:inferring, true)
-      |> assign(:form_error, nil)
-      |> start_async(:infer_traffic, fn ->
-        {params, infer(tenant_id, hosts, user, title, base_path)}
-      end)
-    else
-      {:error, message} -> refused(socket, params, [], message)
+    case hosts_of(attrs, tenant_id) do
+      {:ok, hosts} ->
+        socket
+        |> assign(:inferring, true)
+        |> assign(:form_error, nil)
+        |> start_async(:infer_traffic, fn ->
+          {params, infer(tenant_id, hosts, user, title, base_path)}
+        end)
+
+      {:error, message} ->
+        refused(socket, params, [], message)
     end
   end
 
@@ -1282,13 +1279,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
     end
   end
 
-  # The editor shows the inferred text unsaved: without the Workbench there
-  # is nowhere to show it.
-  defp workbench_on(%{assigns: %{workbench?: true}}), do: :ok
-
-  defp workbench_on(_socket),
-    do: {:error, "Inferring from traffic opens the result in the Workbench, which is off."}
-
   # Logged by `Traffic.samples/4`.
   defp traffic_samples(tenant_id, hosts, user) do
     case Traffic.samples(tenant_id, hosts, user) do
@@ -1351,7 +1341,7 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
       |> NotificationHelpers.notify_success(message)
       |> load()
 
-    if socket.assigns.workbench?, do: open_editor(socket, definition.id), else: socket
+    open_editor(socket, definition.id)
   end
 
   defp refused(socket, params, field_errors, other) do
@@ -1698,7 +1688,7 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
         </p>
         <div class="flex items-center gap-2 shrink-0">
           <.alternera_button
-            :if={@can_write and @workbench?}
+            :if={@can_write}
             id="pipelines-apis-traffic"
             variant="secondary"
             size="sm"
@@ -1982,7 +1972,7 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
             <:row_action :let={definition}>
               <%!-- Edit without opening the row, as on a test's row. --%>
               <button
-                :if={@can_write and @workbench?}
+                :if={@can_write}
                 id={"pipelines-api-edit-#{definition.id}"}
                 type="button"
                 data-no-expand
@@ -2009,7 +1999,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
                 open={Map.get(@open_operations, definition.id, MapSet.new())}
                 selected={@selected_examples}
                 can_write={@can_write}
-                workbench?={@workbench?}
                 history?={@history?}
                 tenant_id={@tenant_id}
                 timezone={@timezone}
@@ -2043,7 +2032,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
               <tr :for={schema <- @loose_schemas} id={"pipelines-apis-loose-schema-#{schema.id}"}>
                 <td class="whitespace-nowrap">
                   <button
-                    :if={@workbench?}
                     type="button"
                     id={"pipelines-apis-loose-schema-open-#{schema.id}"}
                     data-workbench-open={SchemaItem.key(@tenant_id, schema.id)}
@@ -2051,7 +2039,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
                   >
                     {schema.name}
                   </button>
-                  <span :if={not @workbench?} class="font-mono">{schema.name}</span>
                 </td>
                 <td class="min-w-[12rem] text-gray-700 dark:text-gray-200">
                   {schema.description}

@@ -1,8 +1,8 @@
 defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
   @moduledoc """
-  A reverse site's form and writes, shared by the Reverse sites tab's modal
-  (`TenantShow.ReverseSitesTab`, while the Workbench is off) and the
-  Workbench's site editor (`Workbench.ReverseSiteItem`).
+  A reverse site's form and writes, for the Workbench's site editor
+  (`Workbench.ReverseSiteItem`), and the reads the Reverse sites tab shares
+  with it (`TenantShow.ReverseSitesTab`).
 
   The form is a map of string fields as the browser posts them
   (`default_form/0`, `form_for/1`); `attrs/2` turns it into the resource's

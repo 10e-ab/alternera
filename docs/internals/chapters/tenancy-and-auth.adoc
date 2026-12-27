@@ -714,7 +714,7 @@ versions only after the actor's read of the client's keys was allowed. The guest
 `GuestLive.Scope` (read as the system, after finding the person's part),
 the keys through `ClientKeys` with the guest as the actor, and a new key's
 text lives only in the page's assigns until "I have saved it". The
-admin's API keys window shows the same log.
+client's Workbench tab shows an admin the same log, its newest 20 entries.
 
 Opening the invitation adds the guest membership; taking the login away
 removes it and the login, keeps the person's parts and what they wrote,
@@ -1071,7 +1071,7 @@ warning raised for one.
 
 A tenant admin (or a super admin) chooses what the tenant uses on the
 tenant page's Features entry (`TenantShow.FeaturesTab`).
-`Alternera.TenantFeatures` is the registry: Pipelines, Tests, Resources,
+`Alternera.TenantFeatures` is the registry: Pipelines, Releases, Tests, Resources,
 Simulator, Systems, Specs, Requests, Alerts, Assistant and Observatory, the pages of
 each, and why one is not available on the installation (its feature flag or
 the licence), which shows a reason in place of the switch. The ids of the
@@ -1119,7 +1119,7 @@ proxy's test hook finds no test, while auth profiles keep working.
 | Background work
 | No trigger, scheduled pipeline test, probe or scenario runs (a scenario's
 webhook answers 404), no environment's git branch is read
-(`EnvironmentGitPoll`), no test is checked for staleness, `Alerts.Watcher` does not judge the tenant and Raise an alert
+(`EnvironmentGitPoll`, which Releases off stops as well), no test is checked for staleness, `Alerts.Watcher` does not judge the tenant and Raise an alert
 passes without raising, a coming request version waits
 (`Versions.apply_due/1`), and people get no mail about the feature
 (`PersonMail.timing/3`; a conversation's follows Systems or Requests, by what
@@ -1131,9 +1131,33 @@ again: the rule for a schedule that did not run counts from there.
 tool or a Workbench tab type that is neither mapped in `FeatureSurfaces`
 nor listed in that test as belonging to no feature.
 
+Releases is a part of Pipelines, so it is closed when either is off
+(`FeatureSurfaces`). Its page is the Pipelines page's Releases tab
+(`TenantFeatures.page_off/3` reads the query), its segment
+`pipeline-releases`, its Workbench tab `release-compare`; the Environments
+page leaves out what is about releases and keeps the stored values in hidden
+inputs, and the Git repository entry goes. It is the one feature that
+cannot be turned off while in use: `TenantFeatures.releases_in_use/1` reads
+the tenant's `release_control` and the environments with `source =
+releases` that have an activation (none counts without the `environments`
+licence, as none is served then), and `put/4` answers
+`{:error, :releases_in_use}` while there is either. The switch therefore
+never changes what a request meets, and the engine does not ask about it.
+`Releases.turn_on/2`, `EnvironmentReleases.activate/4` and
+`promote_pipeline/4` refuse while it is off, so neither can come back
+behind it. Both sides decide on the tenant's row, locked until they commit:
+`Changes.SwitchFeature` asks `releases_in_use/1` under its `FOR UPDATE`,
+and what puts a release to use (`Changes.GuardReleaseControl`, an
+activation's transaction) reads the feature `FOR SHARE`
+(`hold_releases_on/1`), so of two admins at the same moment the second is
+refused. An open Pipelines page reads its list again when a feature is
+switched (`tenant_features_changed/1`, called by `FeatureGate`).
+
 Before a feature with something active is turned off, `FeatureUse.read/2`
 counts it and the page asks; Pipelines and Tests also want the tenant's
-name typed. When the count cannot be read nothing is turned off.
+name typed, and for Releases the dialog says what to change first and has
+no button to go on (`blocked?` in what `FeatureUse.read/2` answers). When the count cannot be read
+nothing is turned off.
 
 === Roles and policies
 

@@ -1,7 +1,7 @@
 defmodule AlterneraWeb.TenantShow.ClientsTabTestControlTest do
   @moduledoc """
-  The "Test-control headers" checkbox of the create and edit client
-  modals, and the badge the list shows for a client that has it.
+  The "Test-control headers" switch of the client tab, and the
+  badge the list shows for a client that has it.
 
   The flag is `Client.test_control_headers`: it lets that client's requests
   create, update and delete the tenant's tests with the
@@ -15,6 +15,7 @@ defmodule AlterneraWeb.TenantShow.ClientsTabTestControlTest do
 
   use AlterneraWeb.ConnCase, async: true
 
+  import AlterneraWeb.WorkbenchHelpers, only: [open_client: 3, save_client: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -22,7 +23,7 @@ defmodule AlterneraWeb.TenantShow.ClientsTabTestControlTest do
 
   alias Alternera.Accounts.Client
 
-  @hint "Lets this client's requests create, update and delete tests with the ALTERNERA-TEST-* headers."
+  @hint "Its requests may create, change and delete tests with the ALTERNERA-TEST-* headers."
 
   setup %{conn: conn} do
     tenant = create_tenant()
@@ -50,64 +51,37 @@ defmodule AlterneraWeb.TenantShow.ClientsTabTestControlTest do
     Ash.get!(Client, user.id, tenant: tenant.id, authorize?: false)
   end
 
-  defp open_create_modal(view) do
-    view |> element("#new-client") |> render_click()
-    assert has_element?(view, "form#create-client-form")
-  end
-
-  defp submit_create(view, params) do
-    view
-    |> form("form#create-client-form", %{"create_client_form" => params})
-    |> render_submit()
-  end
-
-  # The row's edit button arrives with the async load.
-  defp open_edit_modal(view, user) do
-    assert_eventually(fn ->
-      assert has_element?(view, "#edit-client-#{user.id}")
-    end)
-
-    view |> element("#edit-client-#{user.id}") |> render_click()
-    assert has_element?(view, "form#edit-client-form")
-  end
-
-  defp submit_edit(view, params) do
-    view
-    |> form("form#edit-client-form", %{"edit_client_form" => params})
-    |> render_submit()
-  end
-
-  describe "create modal" do
+  describe "a new client" do
     test "offers the box unticked, with its label and hint", %{conn: conn, tenant: tenant} do
-      view = open_tab(conn, tenant)
-      open_create_modal(view)
+      view = open_client(conn, tenant, :new)
 
-      assert has_element?(view, "#create_client_test_control_headers")
-      refute has_element?(view, "#create_client_test_control_headers[checked]")
+      assert has_element?(view, "#p0-client-test-control-headers")
+      refute has_element?(view, "#p0-client-test-control-headers[checked]")
 
       assert has_element?(
                view,
-               "label[for='create_client_test_control_headers']",
+               "label[for='p0-client-test-control-headers']",
                "Test-control headers"
              )
 
-      assert has_element?(view, "#create_client_test_control_headers_hint", @hint)
+      assert has_element?(view, "#p0-client-test-control-headers-hint", @hint)
     end
 
     test "a ticked box stores the flag, and the list marks the client", %{
       conn: conn,
       tenant: tenant
     } do
-      view = open_tab(conn, tenant)
-      open_create_modal(view)
+      view = open_client(conn, tenant, :new)
 
-      submit_create(view, %{
+      save_client(view, %{
         "display_name" => "CI Pipeline",
         "test_control_headers" => "true"
       })
 
       assert [user] = tenant_clients(tenant)
       assert user.test_control_headers == true
+
+      view = open_tab(conn, tenant)
 
       assert_eventually(fn ->
         assert has_element?(view, "#client-test-control-#{user.id}", "Test control")
@@ -118,15 +92,16 @@ defmodule AlterneraWeb.TenantShow.ClientsTabTestControlTest do
       conn: conn,
       tenant: tenant
     } do
-      view = open_tab(conn, tenant)
-      open_create_modal(view)
+      view = open_client(conn, tenant, :new)
 
       # Submitted as the form stands: the hidden input beside the box sends
       # "false" for it.
-      submit_create(view, %{"display_name" => "Mobile App"})
+      save_client(view, %{"display_name" => "Mobile App"})
 
       assert [user] = tenant_clients(tenant)
       assert user.test_control_headers == false
+
+      view = open_tab(conn, tenant)
 
       assert_eventually(fn ->
         assert has_element?(view, "#edit-client-#{user.id}")
@@ -136,45 +111,41 @@ defmodule AlterneraWeb.TenantShow.ClientsTabTestControlTest do
     end
 
     test "a failed create keeps the box ticked", %{conn: conn, tenant: tenant} do
-      view = open_tab(conn, tenant)
-      open_create_modal(view)
+      view = open_client(conn, tenant, :new)
 
-      submit_create(view, %{
+      save_client(view, %{
         "display_name" => "No Methods",
         "method_password" => "false",
         "test_control_headers" => "true"
       })
 
-      assert has_element?(view, "#create-client-error")
-      assert has_element?(view, "#create_client_test_control_headers[checked]")
+      assert has_element?(view, "#p0-client-error")
+      assert has_element?(view, "#p0-client-test-control-headers[checked]")
       assert tenant_clients(tenant) == []
     end
   end
 
-  describe "edit modal" do
+  describe "an edit" do
     test "shows the stored value", %{conn: conn, tenant: tenant} do
       on = create_client(tenant, %{test_control_headers: true})
       off = create_client(tenant, %{})
-      view = open_tab(conn, tenant)
+      view = open_client(conn, tenant, on)
+      assert has_element?(view, "#p0-client-test-control-headers[checked]")
+      assert has_element?(view, "#p0-client-test-control-headers-hint", @hint)
 
-      open_edit_modal(view, on)
-      assert has_element?(view, "#edit_client_test_control_headers[checked]")
-      assert has_element?(view, "#edit_client_test_control_headers_hint", @hint)
-
-      open_edit_modal(view, off)
-      assert has_element?(view, "#edit_client_test_control_headers")
-      refute has_element?(view, "#edit_client_test_control_headers[checked]")
+      view = open_client(conn, tenant, off)
+      assert has_element?(view, "#p0-client-test-control-headers")
+      refute has_element?(view, "#p0-client-test-control-headers[checked]")
     end
 
     test "unticking the box stores false", %{conn: conn, tenant: tenant} do
       user = create_client(tenant, %{test_control_headers: true})
-      view = open_tab(conn, tenant)
+      view = open_client(conn, tenant, user)
+      save_client(view, %{"test_control_headers" => "false"})
 
-      open_edit_modal(view, user)
-      submit_edit(view, %{"test_control_headers" => "false"})
-
-      refute has_element?(view, "form#edit-client-form")
       assert reload_user(user, tenant).test_control_headers == false
+
+      view = open_tab(conn, tenant)
 
       assert_eventually(fn ->
         assert has_element?(view, "#edit-client-#{user.id}")
@@ -184,12 +155,12 @@ defmodule AlterneraWeb.TenantShow.ClientsTabTestControlTest do
 
     test "ticking the box stores true", %{conn: conn, tenant: tenant} do
       user = create_client(tenant, %{})
-      view = open_tab(conn, tenant)
-
-      open_edit_modal(view, user)
-      submit_edit(view, %{"test_control_headers" => "true"})
+      view = open_client(conn, tenant, user)
+      save_client(view, %{"test_control_headers" => "true"})
 
       assert reload_user(user, tenant).test_control_headers == true
+
+      view = open_tab(conn, tenant)
 
       assert_eventually(fn ->
         assert has_element?(view, "#client-test-control-#{user.id}")
@@ -198,11 +169,9 @@ defmodule AlterneraWeb.TenantShow.ClientsTabTestControlTest do
 
     test "editing another field keeps the flag on", %{conn: conn, tenant: tenant} do
       user = create_client(tenant, %{test_control_headers: true})
-      view = open_tab(conn, tenant)
-
-      open_edit_modal(view, user)
-      # Only the name is changed; the box goes out as the modal rendered it.
-      submit_edit(view, %{"display_name" => "Renamed"})
+      view = open_client(conn, tenant, user)
+      # Only the name is changed; the switch stays as it was drawn.
+      save_client(view, %{"display_name" => "Renamed"})
 
       reloaded = reload_user(user, tenant)
       assert reloaded.display_name == "Renamed"
@@ -242,8 +211,9 @@ defmodule AlterneraWeb.TenantShow.ClientsTabTestControlTest do
       view |> element(toggle) |> render_click()
       assert %{active: true, test_control_headers: true} = reload_user(user, tenant)
 
-      view |> element("#regenerate-client-#{user.id}") |> render_click()
-      assert has_element?(view, "#new-client-credentials")
+      view = open_client(conn, tenant, user)
+      view |> element("#p0-client-regenerate-password") |> render_click()
+      assert has_element?(view, "#p0-client-reveal")
       assert reload_user(user, tenant).test_control_headers == true
     end
   end

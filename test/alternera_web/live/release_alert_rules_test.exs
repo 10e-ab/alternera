@@ -191,7 +191,6 @@ defmodule AlterneraWeb.ReleaseAlertRulesTest do
     end
 
     test "Compare lists the rule and marks the step it watches", ctx do
-      set_feature_flag(:workbench_enabled, true)
       ready = release_moving_the_step(ctx)
 
       {:ok, view, _html} = live_isolated(ctx.conn, AlterneraWeb.WorkbenchLive, session: %{})

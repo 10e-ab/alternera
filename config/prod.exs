@@ -35,8 +35,7 @@ config :alternera,
   features: %{
     probes_enabled: false,
     scenarios_enabled: false,
-    observatory_enabled: false,
-    workbench_enabled: true
+    observatory_enabled: false
   }
 
 # Do not print debug messages in production

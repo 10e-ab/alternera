@@ -225,60 +225,8 @@
         can_create_test={@can_create_test}
         tenant_admin={@tenant_admin}
         masking_permitted={@masking_permitted}
-        editor_open={@show_editor}
       />
   <% end %>
-
-  <%!-- Test Editor Modal --%>
-  <.alternera_modal
-    id="test-editor-modal"
-    show={@show_editor}
-    title=""
-    aria_label="Test editor"
-    on_cancel="close_editor"
-    float_header
-    size="full"
-    stack_key={test_editor_stack_key(@selected_test)}
-    stack_title={test_editor_stack_title(@selected_test)}
-    stack_base={@return_to || ~p"/tests"}
-    stack_patch={ModalEditorNav.live_paths(AlterneraWeb.TestsLive)}
-  >
-    <:body>
-      <%= if @show_editor do %>
-        <.live_component
-          module={AlterneraWeb.TestsLive.Editor}
-          id={Map.get(@selected_test, :id) || :new}
-          test={@selected_test}
-          tenant_id={@tenant_id}
-          current_user={@current_user}
-          editor_layout={@url_params["test_layout"]}
-          editor_tab_given={@url_params["test_tab"]}
-          show_execution={@url_params["test_run"]}
-        />
-      <% end %>
-    </:body>
-    <%!-- The editor's buttons live in the modal footer so they stay on screen
-         however long the test is. Save submits the editor component's form
-         through the `form` attribute; the component handles the submit and
-         stays open. While the draft has unsaved changes Close asks first:
-         the row turns into the question, in the page. --%>
-    <:actions :if={@show_editor and not @editor_close_warning}>
-      <TestEditorHost.save_buttons
-        watching={@editor_watching}
-        viewing={@editor_viewing}
-        dirty={@editor_dirty}
-        new={is_nil(Map.get(@selected_test, :id))}
-        close_event="close_editor"
-      />
-    </:actions>
-    <:actions :if={@show_editor and @editor_close_warning}>
-      <TestEditorHost.close_warning
-        saved={not is_nil(Map.get(@selected_test, :id))}
-        discard_target={"#test-editor-component-#{Map.get(@selected_test, :id) || :new}"}
-        modal_stack
-      />
-    </:actions>
-  </.alternera_modal>
 
   <.alternera_modal
     id="test-history-modal"

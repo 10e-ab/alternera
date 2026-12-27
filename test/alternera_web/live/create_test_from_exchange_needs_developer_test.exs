@@ -10,6 +10,7 @@ defmodule AlterneraWeb.CreateTestFromExchangeNeedsDeveloperTest do
 
   use AlterneraWeb.ConnCase, async: true
 
+  import AlterneraWeb.WorkbenchHelpers, only: [asked_tab: 1]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
   import ExUnit.CaptureLog
@@ -225,14 +226,11 @@ defmodule AlterneraWeb.CreateTestFromExchangeNeedsDeveloperTest do
       test "creates a mock from the monitor row menu", ctx do
         view = open_monitor_row(ctx.conn, ctx.exchange)
 
-        path =
-          view
-          |> element(menu_item(ctx.exchange, "create_mock"))
-          |> render_click()
-          |> CreateFromExchangeDriver.editor_path()
+        view |> element(menu_item(ctx.exchange, "create_mock")) |> render_click()
+        key = asked_tab(view)
 
-        assert path =~ "from_exchange=#{ctx.exchange.id}"
-        CreateFromExchangeDriver.create_via_editor(ctx.conn, path)
+        assert key =~ "from_exchange=#{ctx.exchange.id}"
+        CreateFromExchangeDriver.create_via_editor(ctx.conn, key)
 
         assert [%{type: :mock} = mock] = tests(ctx.tenant)
         assert mock.created_from_request_id == ctx.exchange.id
@@ -248,14 +246,11 @@ defmodule AlterneraWeb.CreateTestFromExchangeNeedsDeveloperTest do
       test "creates a spy from the search row menu", ctx do
         view = open_search_row(ctx.conn, ctx.exchange)
 
-        path =
-          view
-          |> element(menu_item(ctx.exchange, "create_assertion"))
-          |> render_click()
-          |> CreateFromExchangeDriver.editor_path()
+        view |> element(menu_item(ctx.exchange, "create_assertion")) |> render_click()
+        key = asked_tab(view)
 
-        assert path =~ "from_exchange=#{ctx.exchange.id}"
-        CreateFromExchangeDriver.create_via_editor(ctx.conn, path)
+        assert key =~ "from_exchange=#{ctx.exchange.id}"
+        CreateFromExchangeDriver.create_via_editor(ctx.conn, key)
 
         assert [%{type: :spy} = spy] = tests(ctx.tenant)
         assert spy.created_from_request_id == ctx.exchange.id

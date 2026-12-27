@@ -9,6 +9,7 @@ defmodule AlterneraWeb.CorrelationHeaderScreensTest do
 
   import Alternera.ListFixtures, only: [create_http_exchange: 2]
   import Alternera.TestHelpers
+  import AlterneraWeb.WorkbenchHelpers, only: [open_workbench: 2]
   import Phoenix.LiveViewTest
 
   alias Alternera.Accounts.Tenant
@@ -92,15 +93,13 @@ defmodule AlterneraWeb.CorrelationHeaderScreensTest do
   describe "the reverse site form" do
     test "stores the option, off by default", ctx do
       conn = sign_in(ctx.conn, ctx.tenant, "tenant_admin")
-      {:ok, view, _html} = live(conn, "/tenants/#{ctx.tenant.id}?tenants_tab=reverse_sites")
-      view |> element("#new-reverse-site") |> render_click()
-
-      box = "#reverse-site-form input[type='checkbox'][name='site_form[send_correlation_id]']"
+      view = open_workbench(conn, "reverse-site:#{ctx.tenant.id}:new")
+      box = "#p0-reverse-site-form input[type='checkbox'][name='site_form[send_correlation_id]']"
       assert has_element?(view, box)
       refute has_element?(view, box <> "[checked]")
 
       view
-      |> form("#reverse-site-form", %{
+      |> form("#p0-reverse-site-form", %{
         "site_form" => %{
           "name" => "Correlated",
           "hostnames" => "c#{System.unique_integer([:positive])}.alternera-test.example",
@@ -110,7 +109,9 @@ defmodule AlterneraWeb.CorrelationHeaderScreensTest do
           "send_correlation_id" => "true"
         }
       })
-      |> render_submit()
+      |> render_change()
+
+      view |> element("#wb-reverse-site-save") |> render_click()
 
       assert [%{send_correlation_id: true}] =
                ReverseSite
@@ -142,10 +143,12 @@ defmodule AlterneraWeb.CorrelationHeaderScreensTest do
       assert has_element?(view, "#copy-correlation-id-#{call.id}")
       assert has_element?(view, "#exchange-trace-count-#{call.id}", "2 exchanges")
 
-      view |> element("#exchange-trace-show-#{call.id}") |> render_click()
-      assert has_element?(view, "#trace-modal-correlation")
-      assert has_element?(view, "#trace-modal-member-#{inbound.id}")
-      refute has_element?(view, "#trace-modal-member-#{other.id}")
+      trace =
+        ctx.conn |> sign_in(ctx.tenant, "log_viewer") |> open_workbench("trace:#{call.id}")
+
+      assert has_element?(trace, "#p0-trace-modal-correlation")
+      assert has_element?(trace, "#p0-trace-modal-member-#{inbound.id}")
+      refute has_element?(trace, "#p0-trace-modal-member-#{other.id}")
     end
 
     test "Show all in the table filters on the value, and the chip removes it", ctx do
@@ -154,12 +157,14 @@ defmodule AlterneraWeb.CorrelationHeaderScreensTest do
       call = seed(ctx.tenant, "call", @id)
       other = seed(ctx.tenant, "other", nil)
 
-      view = ctx.conn |> sign_in(ctx.tenant, "log_viewer") |> monitor()
-      expand(view, call)
-      view |> element("#exchange-trace-show-#{call.id}") |> render_click()
+      conn = sign_in(ctx.conn, ctx.tenant, "log_viewer")
+      trace = open_workbench(conn, "trace:#{call.id}")
       # Not a number: the table lists those that share the id, not the trace.
-      assert has_element?(view, "#trace-modal-show-all", "Filter the table")
-      view |> element("#trace-modal-show-all") |> render_click()
+      assert has_element?(trace, "#workbench-trace-show-all", "Filter the table")
+      trace |> element("#workbench-trace-show-all") |> render_click()
+      assert_push_event(trace, "workbench:navigate", %{href: href})
+
+      {:ok, view, _html} = live(conn, href)
       render_async(view, 5_000)
 
       assert has_element?(view, "#correlation-filter-chip", @id)

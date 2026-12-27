@@ -774,8 +774,8 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
             remember="execution-details-pipeline"
           >
             <.details_field :if={loaded?(@execution.pipeline)} label="Pipeline Name">
-              <%!-- The pipeline's flow, previewing this exchange (a Workbench
-                    tab with the Workbench on). --%>
+              <%!-- The pipeline's flow, previewing this exchange in a Workbench
+                    tab. --%>
               <.link
                 data-workbench-open={
                   FlowComponents.workbench_key(@execution.pipeline.id, @execution.exchange_id,
@@ -1534,8 +1534,8 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
         </span>
       </div>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-x-6">
-        <%!-- Show: with the Workbench on, the exchange opens as a tab
-             (`data-workbench-open`); without it, Search on the exchange. --%>
+        <%!-- Show: the exchange as a Workbench tab (`data-workbench-open`);
+             the link itself is Search on the exchange. --%>
         <.details_field
           :if={@execution.exchange_id}
           label="Exchange ID"
@@ -1707,8 +1707,7 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
             <.icon name="hero-document-plus" class="w-3.5 h-3.5 mr-1" /> Save as test
           </.save_test_button>
           <%!-- The pipeline: its flow, where it is edited, previewing this
-             exchange; a Workbench tab with the Workbench on
-             (`Workbench.PipelineFlowItem`), the flow page without. --%>
+             exchange, in a Workbench tab (`Workbench.PipelineFlowItem`). --%>
           <.link
             :if={loaded?(@execution.pipeline)}
             id={"#{@dom}-pipeline"}

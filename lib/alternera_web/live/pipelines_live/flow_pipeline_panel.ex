@@ -595,7 +595,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowPipelinePanel do
             size={:sm}
           />
           <button
-            :if={AlterneraWeb.Workbench.enabled?()}
             type="button"
             id={"#{@id}-linked-exchange-show"}
             data-workbench-open={"exchange:#{@linked}"}

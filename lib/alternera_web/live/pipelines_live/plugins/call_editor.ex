@@ -998,8 +998,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.CallEditor do
             </label>
             <%!-- The called pipeline's flow, previewing the exchange this
                  editor previews: a Workbench tab after this one, which
-                 stays open, or the flow page with the Workbench off; this
-                 one's unsaved changes wait in its draft. --%>
+                 stays open; this one's unsaved changes wait in its draft. --%>
             <.link
               :if={@selected && @known?}
               id={"#{@prefix}-pipeline-edit"}

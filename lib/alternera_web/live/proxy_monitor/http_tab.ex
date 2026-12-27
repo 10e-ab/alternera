@@ -34,7 +34,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   alias Alternera.SettingsCache
   alias AlterneraWeb.Components.BlockedAddressNote
   alias AlterneraWeb.Components.EnvironmentTag
-  alias AlterneraWeb.Components.PipelineExecutionsModal
+  alias AlterneraWeb.Components.PipelineExecutionsLink
   alias AlterneraWeb.Components.SaveAsExample
   alias AlterneraWeb.Components.SavePipelineTest
   alias AlterneraWeb.JsonFormatter
@@ -43,7 +43,6 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   alias AlterneraWeb.Live.Shared.ExchangePipelineChanges
   alias AlterneraWeb.Live.Shared.FrozenWindow
   alias AlterneraWeb.Live.Shared.MaskingReveal
-  alias AlterneraWeb.Live.Shared.TraceMembers
   alias AlterneraWeb.Live.Shared.ViewerModalParam
   alias AlterneraWeb.PipelinesLive.FlowComponents
   alias AlterneraWeb.PipelineWriteAccess
@@ -70,7 +69,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   @page_param "http_page"
 
   import AlterneraWeb.Components.HttpExchangeComponents,
-    only: [http_exchange_table: 1, trace_modal_body: 1]
+    only: [http_exchange_table: 1]
 
   import AlterneraWeb.NotificationHelpers
 
@@ -205,17 +204,13 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
      |> assign(:held_overflow, false)
      |> assign(:error_message, nil)
      # The pipeline-executions modal's URL value, as the page passes it down
-     # in `viewer_params`; the modal itself (`PipelineExecutionsModal`) keeps
+     # in `viewer_params`; the modal itself (`PipelineExecutionsLink`) keeps
      # what it shows.
      |> assign(:viewer_params, %{})
-     # The trace modal (feature 054): nil when closed, else what
-     # `open_trace_modal` read. It opens over the table and changes nothing
-     # under it.
-     |> assign(:trace_modal, nil)
      # Save as pipeline test's owner dialog (`SavePipelineTest`): nil, or
      # the pipelines an exchange executed to choose from.
      |> assign(:pipeline_test_owner_choice, nil)
-     # The trace modal's URL parameter (spec 066), `trace`, which the page
+     # The trace link's URL parameter (spec 066), `trace`, which the page
      # passes down in `viewer_params` (`ViewerModalParam`).
      |> ViewerModalParam.init()
      |> stream_configure(:http_exchanges,
@@ -950,29 +945,23 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     {:noreply, socket}
   end
 
-  # The modal reads the executions and puts the exchange in the URL
-  # (`PipelineExecutionsModal`).
+  # A Workbench tab, which reads the executions.
   def handle_event("show_pipeline_executions", %{"exchange-id" => exchange_id}, socket) do
     if socket.assigns[:current_user] && socket.assigns[:tenant_id] do
-      send_update(PipelineExecutionsModal,
-        id: "http-pipeline-executions-modal",
-        open: exchange_id
-      )
-
-      {:noreply, socket}
+      key = PipelineExecutionsLink.workbench_key(exchange_id)
+      {:noreply, Workbench.open_or_queue(socket, key)}
     else
       {:noreply, notify_error(socket, "No tenant assigned")}
     end
   end
 
   # The Pipelines badge: the innermost pipeline's flow, read on the click,
-  # else the modal (`PipelineExecutionsModal.open_flow/5`).
+  # else the executions (`PipelineExecutionsLink.open_flow/4`).
   def handle_event("show_exchange_pipeline", %{"exchange-id" => exchange_id}, socket) do
     if socket.assigns[:current_user] && socket.assigns[:tenant_id] do
       {:noreply,
-       PipelineExecutionsModal.open_flow(
+       PipelineExecutionsLink.open_flow(
          socket,
-         "http-pipeline-executions-modal",
          exchange_id,
          socket.assigns.current_user,
          socket.assigns.tenant_id
@@ -1267,27 +1256,9 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   end
 
   # Handle create_mock - opens the editor for a test with type :mock
-  # Handle replay - a Workbench tab, or with the Workbench off the page's
-  # Postman-style Replay modal, for an exchange
+  # Replay an exchange, in a Workbench tab
   def handle_event("replay_exchange", %{"request_id" => request_id}, socket) do
-    if Workbench.enabled?() do
-      {:noreply, Workbench.open_or_queue(socket, ReplayItem.key_for(%{exchange_id: request_id}))}
-    else
-      send_update(AlterneraWeb.Components.ReplayModal,
-        id: "monitor-replay-modal",
-        open_exchange: request_id,
-        current_user: socket.assigns[:current_user],
-        tenant_id: socket.assigns[:tenant_id],
-        # Pass masking config explicitly so the modal never falls back to
-        # "unmasked" defaults if the component hasn't retained these assigns.
-        masking_enabled: socket.assigns[:masking_enabled],
-        masking_permitted: socket.assigns[:masking_permitted],
-        mask_headers: socket.assigns[:mask_headers],
-        mask_query_params: socket.assigns[:mask_query_params]
-      )
-
-      {:noreply, socket}
-    end
+    {:noreply, Workbench.open_or_queue(socket, ReplayItem.key_for(%{exchange_id: request_id}))}
   end
 
   def handle_event("create_mock", %{"request_id" => request_id}, socket) do
@@ -1349,13 +1320,10 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     case Ecto.UUID.cast(parent_id) do
       {:ok, parent_id} ->
         expanded_rows = MapSet.new([parent_id])
-        # `trace` leaves the URL before the expansion's and the filter's patches.
-        socket = dismiss_trace_modal(socket)
         RowExpansion.notify(@expanded_param, expanded_rows)
 
         socket =
           socket
-          |> close_trace_modal()
           |> assign(:expanded_rows, expanded_rows)
           |> assign(:last_expanded_exchange_id, parent_id)
           |> assign(:filter_ref, nil)
@@ -1366,100 +1334,6 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
       :error ->
         Logger.warning(
           "[HTTP Tab] show_parent_exchange with a malformed id: #{inspect(parent_id)}"
-        )
-
-        {:noreply, socket}
-    end
-  end
-
-  # The button in the footer of the trace modal of a trace over the limit
-  # (`TraceMembers.table_label/1`): the modal closes and the table is
-  # filtered as `TraceMembers.table_filter/3` says, the other filters reset. The
-  # one place the trace leaves the table as it was, and only on that click.
-  # The value is kept as 32 hex, the form the URL carries.
-  def handle_event("show_trace", %{"trace" => trace}, socket) do
-    case TraceContext.from_input(trace) do
-      {:ok, trace_id} ->
-        modal = socket.assigns.trace_modal
-        socket = dismiss_trace_modal(socket)
-        RowExpansion.notify(@expanded_param, MapSet.new())
-
-        socket =
-          socket
-          |> close_trace_modal()
-          |> assign(:expanded_rows, MapSet.new())
-          |> assign(:last_expanded_exchange_id, nil)
-          |> assign(:filter_ref, nil)
-          |> apply_filters_immediately(
-            Map.merge(
-              default_filters(),
-              TraceMembers.table_filter(modal, trace_id, socket.assigns)
-            )
-          )
-
-        {:noreply, socket}
-
-      :error ->
-        Logger.warning("[HTTP Tab] show_trace with a malformed trace: #{inspect(trace)}")
-        {:noreply, socket}
-    end
-  end
-
-  # "Show trace" in an expanded exchange's trace panel: the trace in a modal
-  # over the table. Costs one members read (`ExchangeTrace.members/3`,
-  # within 60 minutes of the exchange); the exchange comes from the expanded-row
-  # cache and is not read again. The filters, the URL, the stream and the
-  # expanded rows stay as they were, so closing the modal leaves the
-  # operator where they were reading.
-  def handle_event("open_trace_modal", %{"id" => id}, socket) do
-    with {:ok, _uuid} <- Ecto.UUID.cast(id),
-         true <- MapSet.member?(socket.assigns.expanded_rows, id),
-         {:ok, %{trace_count: _count} = exchange} <-
-           Map.fetch(socket.assigns.expanded_exchange_cache, id) do
-      modal = read_trace_modal(exchange, socket.assigns.tenant_id)
-
-      # The page puts the exchange in the URL as `trace`, adding a history
-      # entry, so Back closes the modal and a reload opens it again.
-      {:noreply, socket |> assign(:trace_modal, modal) |> ViewerModalParam.opened("trace", id)}
-    else
-      _not_openable ->
-        Logger.warning(
-          "[HTTP Tab] open_trace_modal for #{inspect(id)}, which is not an expanded row " <>
-            "with a trace panel; ignored"
-        )
-
-        {:noreply, socket}
-    end
-  end
-
-  # The trace modal's close control and Escape. Reads nothing.
-  # `trace` leaves the URL (`ViewerModalParam.closed/2`).
-  def handle_event("close_trace_modal", _params, socket) do
-    {:noreply, socket |> close_trace_modal() |> ViewerModalParam.closed("trace")}
-  end
-
-  # A member's row in the trace modal: its exchange's details open under it,
-  # in the modal, or close again. The first opening reads the exchange as an
-  # expanded table row is read (`load_exchange_detail/3`) and keeps it in the
-  # modal, so closing and opening it again reads nothing; the reads go with
-  # the modal. The table, its filters and the URL are not touched.
-  def handle_event("toggle_trace_member", %{"id" => id}, socket) do
-    case socket.assigns.trace_modal do
-      %{status: :ok, member_ids: member_ids} = modal when is_binary(id) ->
-        if MapSet.member?(member_ids, id) do
-          {:noreply, toggle_trace_member(socket, modal, id)}
-        else
-          Logger.warning(
-            "[HTTP Tab] toggle_trace_member for #{inspect(id)}, which is not a member of " <>
-              "the open trace; ignored"
-          )
-
-          {:noreply, socket}
-        end
-
-      _no_open_trace ->
-        Logger.warning(
-          "[HTTP Tab] toggle_trace_member for #{inspect(id)} without an open trace; ignored"
         )
 
         {:noreply, socket}
@@ -3167,8 +3041,8 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   #   * otherwise one indexed count, within 60 minutes either side of the
   #     exchange (`ExchangeTrace.count/3`).
   #
-  # The members are read only when the panel's "Show trace" opens the
-  # modal (`open_trace_modal`), one read per opening, in the same window.
+  # The members are read only when the panel's "Show trace" opens the trace's
+  # Workbench tab (`Workbench.TraceItem`).
   defp put_trace(exchange, tenant_id) when is_binary(tenant_id) do
     correlation_id = Map.get(exchange, :correlation_id)
 
@@ -3191,39 +3065,10 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
 
   defp put_trace(exchange, _tenant_id), do: exchange
 
-  # The trace modal of an expanded row (`HttpExchangeComponents.trace_modal_body/1`):
-  # one members read within 60 minutes of the exchange (`TraceMembers.read/2`).
-  defp read_trace_modal(exchange, tenant_id), do: TraceMembers.read(exchange, tenant_id)
-
-  defp toggle_trace_member(socket, modal, id) do
-    if TraceMembers.expanded?(modal, id) do
-      socket
-      |> forget_trace_member_peeks([id])
-      |> assign(:trace_modal, TraceMembers.collapse(modal, id))
-    else
-      reader = {socket.assigns[:current_user], socket.assigns[:tenant_id]}
-      assign(socket, :trace_modal, TraceMembers.expand(modal, id, reader, "HTTP Tab"))
-    end
-  end
-
-  # The modal goes, and with it what was peeked at in the members it had
-  # open that are not also expanded in the table.
-  defp close_trace_modal(socket) do
-    case socket.assigns.trace_modal do
-      %{expanded: expanded} ->
-        socket
-        |> forget_trace_member_peeks(expanded)
-        |> assign(:trace_modal, nil)
-
-      _no_members_open ->
-        assign(socket, :trace_modal, nil)
-    end
-  end
-
   # The viewer modals' URL parameters (spec 066), as the page passes them
   # down: `trace`, the exchange whose trace the modal shows, and
   # `pipeline_executions`, the exchange whose pipeline executions it lists,
-  # which goes on to `PipelineExecutionsModal` from the template.
+  # which goes on to `PipelineExecutionsLink` from the template.
   # `ViewerModalParam.sync/4` acts only on a change.
   defp sync_viewer_params(socket, %{viewer_params: params}) do
     socket
@@ -3233,67 +3078,14 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
 
   defp sync_viewer_params(socket, _assigns), do: socket
 
-  defp apply_trace_param(socket, nil), do: close_trace_modal(socket)
+  defp apply_trace_param(socket, nil), do: socket
 
-  # With the Workbench on, the trace opens there instead (a tab, not in the
-  # URL), and `trace` leaves the URL as the page's own modal would on close.
+  # The trace opens as a Workbench tab, which is not in the URL, so `trace`
+  # leaves it.
   defp apply_trace_param(socket, id) do
-    if Workbench.enabled?() do
-      socket
-      |> close_trace_modal()
-      |> Workbench.open_or_queue("trace:" <> id)
-      |> ViewerModalParam.dismissed("trace")
-    else
-      apply_trace_param_to_modal(socket, id)
-    end
-  end
-
-  defp apply_trace_param_to_modal(socket, id) do
-    case socket.assigns.trace_modal do
-      %{opened_from: ^id} -> socket
-      _other -> open_trace_from_param(socket, id)
-    end
-  end
-
-  # The trace modal from the URL (a reload, a remount, Back or Forward, a
-  # link). There is no expanded row to start from, so the exchange is read
-  # first, as the user: one of another tenant, or one they may not read,
-  # stops there and nothing about it is shown (FR-015, FR-016). Its trace is
-  # then counted, as an expanded row counts it, and read as a click reads
-  # it. A value that opens nothing is logged and leaves the URL.
-  defp open_trace_from_param(socket, value) do
-    %{tenant_id: tenant_id, current_user: user} = socket.assigns
-
-    case TraceMembers.open(user, tenant_id, value) do
-      {:ok, modal} ->
-        socket
-        |> close_trace_modal()
-        |> assign(:trace_modal, modal)
-
-      {:refused, reason} ->
-        socket
-        |> close_trace_modal()
-        |> ViewerModalParam.refused("trace", value, refusal(reason, tenant_id))
-    end
-  end
-
-  # The footer button (`TraceMembers.table_label/1`) and a member's Open filter the table from the
-  # trace modal and close it: `trace` leaves the URL first, so the patches
-  # that follow (the expansion's, the filter's) no longer carry it.
-  defp dismiss_trace_modal(%{assigns: %{trace_modal: nil}} = socket), do: socket
-  defp dismiss_trace_modal(socket), do: ViewerModalParam.dismissed(socket, "trace")
-
-  defp refusal(:error, _tenant_id), do: "not an exchange id"
-
-  defp refusal({:error, error}, tenant_id),
-    do: "not readable in tenant #{tenant_id} (#{inspect(error)})"
-
-  defp refusal(count, _tenant_id) when is_integer(count), do: "the exchange is alone in its trace"
-
-  defp forget_trace_member_peeks(socket, ids) do
-    ids
-    |> Enum.reject(&MapSet.member?(socket.assigns.expanded_rows, &1))
-    |> Enum.reduce(socket, &MaskingReveal.forget_row(&2, &1))
+    socket
+    |> Workbench.open_or_queue("trace:" <> id)
+    |> ViewerModalParam.dismissed("trace")
   end
 
   # A value that could not be masked again in place is drawn again from the
@@ -3822,16 +3614,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
 
     case TestWriteAccess.check(user, tenant_id) do
       :granted ->
-        if Workbench.enabled?() do
-          open_test_in_workbench(socket, test_type, request_id)
-        else
-          return_to = socket.assigns[:return_to] || ~p"/monitor"
-
-          push_navigate(socket,
-            to:
-              ~p"/tests/new?type=#{test_type}&from_exchange=#{request_id}&return_to=#{return_to}"
-          )
-        end
+        open_test_in_workbench(socket, test_type, request_id)
 
       access ->
         TestWriteAccess.log_refusal("ProxyMonitor.HttpTab #{event}", user, tenant_id, access)
@@ -3839,7 +3622,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     end
   end
 
-  # With the Workbench on, the editor opens there as a tab, on a test seeded
+  # The editor opens as a Workbench tab, on a test seeded
   # from the exchange (`Workbench.TestEditorItem`), and the page stays.
   defp open_test_in_workbench(socket, test_type, request_id) do
     case TestEditorItem.new_key(%{"type" => to_string(test_type), "from_exchange" => request_id}) do
@@ -3859,23 +3642,17 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   # exchange (`PipelineFromExchange.seed/2`), and creates nothing. Writing a
   # pipeline needs the tenant admin role, read again here: the menu leaves the
   # item out for everyone else, and that stops nobody from pushing the event.
-  # With the Workbench on, the flow opens there as a tab
+  # The flow opens as a Workbench tab
   # (`Workbench.PipelineFlowItem`), and the page stays.
   defp open_pipeline_editor(socket, request_id) do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
 
     case PipelineWriteAccess.check(user, tenant_id) do
       :granted ->
-        if Workbench.enabled?() do
-          Workbench.open_or_queue(
-            socket,
-            FlowComponents.new_workbench_key(%{"from_exchange" => request_id})
-          )
-        else
-          push_navigate(socket,
-            to: FlowComponents.new_flow_path(%{"from_exchange" => request_id})
-          )
-        end
+        Workbench.open_or_queue(
+          socket,
+          FlowComponents.new_workbench_key(%{"from_exchange" => request_id})
+        )
 
       access ->
         PipelineWriteAccess.log_refusal(

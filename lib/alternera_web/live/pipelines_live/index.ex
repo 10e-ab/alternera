@@ -72,13 +72,11 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   alias Alternera.Testing.PipelineTests
   alias AlterneraWeb.Components.AlterneraExpandableTree
   alias AlterneraWeb.Components.EnvironmentTag
-  alias AlterneraWeb.Components.ReplayModal
   alias AlterneraWeb.ListChanges
   alias AlterneraWeb.Live.Hooks.VisibilityHook
   alias AlterneraWeb.Live.Shared.CompiledVersions
   alias AlterneraWeb.Live.Shared.ExpansionIds
   alias AlterneraWeb.Live.Shared.FrozenWindow
-  alias AlterneraWeb.Live.Shared.ModalEditorNav
   alias AlterneraWeb.Live.Shared.TreePaths
   alias AlterneraWeb.Live.Shared.ViewerModalParam
   alias AlterneraWeb.Periods
@@ -204,8 +202,8 @@ defmodule AlterneraWeb.PipelinesLive.Index do
       |> assign(:current_uri, current_uri)
       # The pipeline the match tester checks (`test_pipeline`).
       |> assign(:selected_pipeline, nil)
-      # The Pipeline Executions modal's URL parameter (spec 066), handed to
-      # `PipelineExecutionsModal` as it is; only an :index URL carries it.
+      # The pipeline executions' URL parameter (spec 066), handed to
+      # `PipelineExecutionsLink` as it is; only an :index URL carries it.
       |> assign(:pipeline_executions_param, nil)
       |> assign(:apis_generate_host, nil)
       |> assign(:apis_generate_pipeline, nil)
@@ -255,7 +253,6 @@ defmodule AlterneraWeb.PipelinesLive.Index do
       |> assign(:view_mode, :labels)
       # The send icon's popover, read on the click, and the Replay dialog.
       |> assign(:replay_picker, nil)
-      |> assign(:replay, nil)
       # The list has not been read yet (start_initial_load/1).
       |> assign(:list_loading, true)
       |> assign(:group_by_keys, [])
@@ -582,15 +579,31 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   end
 
   # Only consume the pipeline_executions stream while the Executions tab is visible
+  # `current_user` is stamped when a feature is switched (`FeatureGate`), so
+  # the tab bar that passes it is drawn again.
+  defp releases_on?(_current_user, tenant_id),
+    do: not Alternera.TenantFeatures.off?(tenant_id, :releases)
+
   defp release_control?(tenant_id),
     do: Alternera.SettingsCache.get_setting(tenant_id, :release_control, false) == true
+
+  @doc """
+  Draws the list again when a feature was switched (`FeatureGate`): with
+  Releases off its environment columns and Promote go.
+  """
+  def tenant_features_changed(socket) do
+    if socket.assigns.active_tab in [nil, "pipelines"] and not socket.assigns.list_loading,
+      do: maybe_load_view(socket),
+      else: socket
+  end
 
   # What each environment runs, for the list's environment columns: with
   # the licence and an environment besides the default one.
   defp load_environment_columns(socket, tenant_id) do
     columns =
       with true <- EnvironmentTag.licensed?(),
-           {:ok, [_named, _default | _] = columns} <- EnvironmentReleases.overview(tenant_id) do
+           {:ok, columns} <- EnvironmentReleases.overview(tenant_id),
+           [_named, _default | _] = columns <- without_releases(columns, tenant_id) do
         columns
       else
         # Unlicensed, no named environment, or a failed read (logged).
@@ -598,6 +611,14 @@ defmodule AlterneraWeb.PipelinesLive.Index do
       end
 
     assign(socket, :environment_columns, columns)
+  end
+
+  # With the Releases feature off there is nothing to promote, and an
+  # environment that takes releases serves what Live does.
+  defp without_releases(columns, tenant_id) do
+    if Alternera.TenantFeatures.off?(tenant_id, :releases),
+      do: Enum.reject(columns, &(&1.source == :releases)),
+      else: columns
   end
 
   # Saved on this installation past what the environment's own git branch
@@ -1801,14 +1822,6 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   defp build_version_update_message(version), do: "Active version updated to Version #{version}"
 
   @impl true
-  # The first list (start_initial_load/1). A load that ran in between, or a
-  # tab that is not the pipelines list, answered it already.
-  def handle_info({ReplayModal, :closed, _id}, socket),
-    do: {:noreply, assign(socket, :replay, nil)}
-
-  def handle_info({ReplayModal, :show_run, _id, run}, socket),
-    do: {:noreply, show_replay_run(socket, run)}
-
   def handle_info(:initial_list_load, socket) do
     if socket.assigns.list_loading and socket.assigns.active_tab in [nil, "pipelines"],
       do: {:noreply, maybe_load_view(socket)},
@@ -3123,7 +3136,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
         <%!-- The order of the expanded row's buttons: Edit, Send a request,
              Match tester, the on/off switch, Delete. --%>
         <%!-- The pipeline: its flow, in edit mode for a member who may edit
-             it; with the Workbench on, a tab there instead
+             it, as a Workbench tab
              (`Workbench.PipelineFlowItem`). --%>
         <.link
           id={"pipeline-tree-pipeline-#{@item.id}"}
@@ -3292,9 +3305,9 @@ defmodule AlterneraWeb.PipelinesLive.Index do
 
   # The expanded row's actions, in order, as `DetailPanel.detail_actions/1`
   # takes them (`pipeline-details-<key>-<id>` as a button,
-  # `pipeline-menu-<key>-<id>` in the menu). Edit opens the flow (a Workbench tab with the
-  # Workbench on); Save as recipe opens the tenant page's Recipes sub-tab
-  # with its editor filled from the pipeline and its stored tests.
+  # `pipeline-menu-<key>-<id>` in the menu). Edit opens the flow (a Workbench
+  # tab); Save as recipe opens the tenant page's Recipes sub-tab with its
+  # editor filled from the pipeline and its stored tests.
   defp pipeline_actions(assigns) do
     %{pipeline: pipeline, buttons: buttons, can_write: can_write} = assigns
     id = pipeline.id
@@ -4296,16 +4309,12 @@ defmodule AlterneraWeb.PipelinesLive.Index do
 
   defp replay_picked(socket, event, pick) do
     %{replay_picker: picker, current_user: user, tenant_id: tenant_id} = socket.assigns
-    draft? = picker != nil and Map.has_key?(socket.assigns.pipeline_drafts, picker.pipeline.id)
 
-    case ReplayPicker.ask(picker, pick, user, tenant_id,
-           who: "PipelinesLive #{event}",
-           draft?: draft?
-         ) do
+    case ReplayPicker.ask(picker, pick, user, tenant_id, who: "PipelinesLive #{event}") do
       {:ok, ask} ->
         socket
         |> assign(:replay_picker, nil)
-        |> ReplayHost.ask("pipelines-replay-modal", ask, tenant_id)
+        |> ReplayHost.ask(ask)
 
       {:refused, message} ->
         notify_error(socket, message)
@@ -4313,21 +4322,6 @@ defmodule AlterneraWeb.PipelinesLive.Index do
       :ignored ->
         socket
     end
-  end
-
-  # The dialog's Show on the flow: the flow's Executions on the exchange, a
-  # tab with the Workbench on, as the row's Pipeline link.
-  defp show_replay_run(socket, %{pipeline_id: pipeline_id, exchange_id: exchange_id} = run) do
-    # A send can run a request's draft from here: its flow is the draft's.
-    opts = [tab: :executions, request_draft: Map.get(run, :request_draft)]
-
-    if Workbench.enabled?(),
-      do:
-        Workbench.open_or_queue(
-          socket,
-          FlowComponents.workbench_key(pipeline_id, exchange_id, opts)
-        ),
-      else: push_navigate(socket, to: FlowComponents.flow_path(pipeline_id, exchange_id, opts))
   end
 
   # The test-writing role, read again for every event (as

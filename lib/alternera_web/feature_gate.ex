@@ -9,6 +9,8 @@ defmodule AlterneraWeb.FeatureGate do
   feature goes to that page, and any other draws its header again. The
   header (`Layouts.app`) reads the switches itself; it is drawn again
   because `current_user`, which every page passes it, is stamped with them.
+  A page that holds rows of a feature reads them again in its own
+  `tenant_features_changed/1`, called then when it has one.
   The assistant has no page of its own: its switch adds or drops its button
   and sidebar (`Live.Hooks.AssistantHook` answers them).
 
@@ -44,7 +46,7 @@ defmodule AlterneraWeb.FeatureGate do
     %URI{path: path, query: query} = URI.parse(uri)
     socket = Phoenix.LiveView.put_private(socket, :feature_gate_uri, {path, query})
 
-    case TenantFeatures.page_off(tenant_id(socket), path || "/") do
+    case TenantFeatures.page_off(tenant_id(socket), path || "/", query) do
       nil -> {:cont, socket}
       feature -> {:halt, push_navigate(socket, to: turned_off_path(feature, query))}
     end
@@ -65,8 +67,8 @@ defmodule AlterneraWeb.FeatureGate do
     {path, query} = socket.private[:feature_gate_uri] || {"/", nil}
     tenant_id = tenant_id(socket)
 
-    case turned_on(tenant_id, path) || TenantFeatures.page_off(tenant_id, path || "/") do
-      nil -> {:halt, stamp(socket, tenant_id)}
+    case turned_on(tenant_id, path) || TenantFeatures.page_off(tenant_id, path || "/", query) do
+      nil -> {:halt, socket |> stamp(tenant_id) |> reload()}
       {:on, feature} -> {:halt, push_navigate(socket, to: home_path(feature, query))}
       feature -> {:halt, push_navigate(socket, to: turned_off_path(feature, query))}
     end
@@ -81,6 +83,12 @@ defmodule AlterneraWeb.FeatureGate do
 
   defp stamp(socket, _tenant_id), do: socket
 
+  defp reload(%{view: view} = socket) do
+    if function_exported?(view, :tenant_features_changed, 1),
+      do: view.tenant_features_changed(socket),
+      else: socket
+  end
+
   # The page that says a feature is off, once it is on again.
   defp turned_on(tenant_id, "/turned-off/" <> id) do
     case TenantFeatures.get(id) do
@@ -92,7 +100,9 @@ defmodule AlterneraWeb.FeatureGate do
   defp turned_on(_tenant_id, _path), do: nil
 
   defp turned_off_path(feature, query), do: "/turned-off/#{feature}" <> tenant_query(query)
-  defp home_path(feature, query), do: TenantFeatures.home_path(feature) <> tenant_query(query)
+
+  defp home_path(feature, query),
+    do: feature |> TenantFeatures.home_path() |> TenantFeatures.with_query(tenant_query(query))
 
   # The tab's tenant (`?tenant_id=`) goes along.
   defp tenant_query(query) do

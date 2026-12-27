@@ -5,13 +5,13 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabTraceTest do
   Every exchange belongs to one trace (`Alternera.Proxy.TraceContext`):
   its stored `trace_id`, else its own id. An expanded exchange shows a trace
   panel: the trace as 32 hex, how many exchanges it has and, for more than
-  one, a "Show trace" button that opens the trace in a modal over the table:
-  the members as a tree nested by `parent_exchange_id` with waterfall bars,
-  each one opening that exchange. The table, its filters and the URL stay as
-  they were behind it; only a capped trace's "Show all" filters the table
-  (`trace_id` in the URL, shown as a removable "Trace" chip). The count is
-  read when the row is expanded, as the call count is (and not at all for a
-  trace of one); the members are read once, when the modal opens.
+  one, a "Show trace" button that opens the trace in the Workbench
+  (`Workbench.TraceItem`): the members as a tree nested by
+  `parent_exchange_id` with waterfall bars, each one opening that exchange. A
+  capped trace's "Show all" filters the table (`trace_id` in the URL, shown as
+  a removable "Trace" chip). The count is read when the row is expanded, as
+  the call count is (and not at all for a trace of one); the members are read
+  once, when the tab opens.
 
   Whether a trace was read is observed through Repo telemetry, as
   `http_tab_statistics_panel_test.exs` does: every trace read filters on
@@ -21,11 +21,12 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabTraceTest do
 
   use AlterneraWeb.ConnCase, async: true
   import ExUnit.CaptureLog
+  import AlterneraWeb.WorkbenchHelpers, only: [asked_tab: 1, open_workbench: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
   import Alternera.ListFixtures, only: [create_http_exchange: 2]
-  import Alternera.PipelineFactory, only: [insert_pipeline: 1]
   import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
+  import Alternera.PipelineFactory, only: [insert_pipeline: 1]
 
   alias Alternera.Proxy.TraceContext
   alias Alternera.ScopedEnv
@@ -91,11 +92,10 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabTraceTest do
 
   defp hex(id), do: TraceContext.to_hex(id)
 
-  defp open_modal(view, exchange_id) do
-    view |> element("#exchange-trace-show-#{exchange_id}") |> render_click()
-  end
+  # The Workbench with the trace `exchange` is in, as Show trace opens it.
+  defp open_trace(ctx, exchange), do: open_workbench(ctx.conn, "trace:#{exchange.id}")
 
-  defp member(exchange), do: "#trace-modal-member-#{exchange.id}"
+  defp member(exchange), do: "#p0-trace-modal-member-#{exchange.id}"
 
   # Telemetry fires in the process that ran the query, so a read is told
   # apart from those of the tests running alongside by that pid.
@@ -130,7 +130,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabTraceTest do
     on_exit(fn -> :telemetry.detach(handler) end)
   end
 
-  # The groups a member opened in the trace modal draws collapsed, by the
+  # The groups a member opened in the trace tab draws collapsed, by the
   # DOM id prefix of their section and their title. Pipelines and Test
   # Execution show only on an exchange that has them; these have neither.
   defp collapsed_groups do
@@ -166,7 +166,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabTraceTest do
   end
 
   defp toggle_member(view, exchange) do
-    view |> element("#trace-modal-toggle-#{exchange.id}") |> render_click()
+    view |> element("#p0-trace-modal-toggle-#{exchange.id}") |> render_click()
   end
 
   # Every read of an exchange row, by the pid that ran it, as the trace
@@ -234,7 +234,6 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabTraceTest do
       assert has_element?(view, "#exchange-trace-count-#{ctx.child.id}", "4 exchanges")
       assert has_element?(view, "#exchange-trace-show-#{ctx.child.id}")
       assert has_element?(view, "#copy-trace-id-#{ctx.child.id}")
-      refute has_element?(view, "#trace-modal")
     end
 
     test "keeps the call links working beside it", ctx do
@@ -321,7 +320,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabTraceTest do
       refute has_element?(view, "#exchange-trace-show-#{adopted.id}")
     end
 
-    test "the expand reads only the count; opening the modal reads the members once", ctx do
+    test "the expand reads only the count; opening the trace reads the members once", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
       render_async(view, 5_000)
       watch_trace_reads()
@@ -334,13 +333,12 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabTraceTest do
       assert [count] = trace_reads_by(view.pid)
       assert count =~ "count("
 
-      open_modal(view, ctx.root.id)
+      # The tab reads the exchange, counts its trace and reads the members.
+      view = open_trace(ctx, ctx.root)
+      assert has_element?(view, member(ctx.child))
+      assert [_members] = Enum.reject(trace_reads_by(view.pid), &(&1 =~ "count("))
 
-      assert has_element?(view, "#trace-modal")
-      assert [members] = trace_reads_by(view.pid)
-      refute members =~ "count("
-
-      # Rendering the open modal again reads nothing more.
+      # Rendering the open tab again reads nothing more.
       render(view)
       assert trace_reads_by(view.pid) == []
     end
@@ -359,40 +357,22 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabTraceTest do
       assert count =~ ~s("id"::uuid >= )
       assert count =~ ~s("id"::uuid <= )
     end
-
-    test "an open for a row that is not expanded, or a malformed id, is ignored", ctx do
-      # The suite logs at :none; the warning is what this asserts on.
-      raise_module_level(AlterneraWeb.ProxyMonitor.HttpTab, :warning)
-
-      {:ok, view, _html} = live(ctx.conn, "/monitor")
-      render_async(view, 5_000)
-
-      log =
-        capture_log(fn ->
-          for id <- [ctx.child.id, "not-a-uuid"] do
-            view |> with_target("#http-tab") |> render_click("open_trace_modal", %{"id" => id})
-          end
-        end)
-
-      assert log =~ "open_trace_modal"
-      assert log =~ "not-a-uuid"
-      refute has_element?(view, "#trace-modal")
-    end
   end
 
-  describe "the trace modal" do
+  describe "the trace tab" do
     test "lists the members as a tree with waterfall bars, the current one marked", ctx do
-      {:ok, view, _html} = live(ctx.conn, "/monitor")
-      render_async(view, 5_000)
+      view = open_trace(ctx, ctx.child)
 
-      toggle_row(view, ctx.child.id)
-      open_modal(view, ctx.child.id)
+      assert has_element?(
+               view,
+               "#workbench-tab-0-select",
+               "Trace · #{String.slice(hex(ctx.root.id), 0, 8)}"
+             )
 
-      assert has_element?(view, "#trace-modal", "Trace #{String.slice(hex(ctx.root.id), 0, 8)}")
-      assert has_element?(view, "#trace-modal-trace-id", hex(ctx.root.id))
-      assert has_element?(view, "#trace-modal-copy")
-      assert has_element?(view, "#trace-modal-count", "4 exchanges")
-      assert has_element?(view, "#trace-modal-span")
+      assert has_element?(view, "#p0-trace-modal-trace-id", hex(ctx.root.id))
+      assert has_element?(view, "#p0-trace-modal-copy")
+      assert has_element?(view, "#p0-trace-modal-count", "4 exchanges")
+      assert has_element?(view, "#p0-trace-modal-span")
 
       # Nested by parent: the root at the top, its call under it, the
       # call's call under that; the orphan is a top-level node.
@@ -402,13 +382,13 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabTraceTest do
       assert has_element?(view, member(ctx.orphan) <> "[data-depth='0']")
 
       for m <- members(ctx) do
-        assert has_element?(view, "#trace-modal-bar-#{m.id}[style*='left:'][style*='width:']")
+        assert has_element?(view, "#p0-trace-modal-bar-#{m.id}[style*='left:'][style*='width:']")
       end
 
       assert has_element?(view, member(ctx.child) <> "[data-current]", "(this exchange)")
       refute has_element?(view, member(ctx.root) <> "[data-current]")
-      refute has_element?(view, "#trace-modal-open-#{ctx.child.id}")
-      assert has_element?(view, "#trace-modal-open-#{ctx.root.id}")
+      refute has_element?(view, "#p0-trace-modal-open-#{ctx.child.id}")
+      assert has_element?(view, "#p0-trace-modal-open-#{ctx.root.id}")
 
       root = member(ctx.root)
       assert has_element?(view, root, "GET")
@@ -421,280 +401,140 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabTraceTest do
       assert has_element?(view, member(ctx.child), "2.5 ms")
     end
 
-    test "the table, its filters and the URL stay as they were, open and closed", ctx do
-      {:ok, view, _html} = live(ctx.conn, "/monitor?monitor_tab=http&methods=GET")
-      render_async(view, 5_000)
-
-      # The GET members and the plain exchange are rows; the POST call is not.
-      assert has_element?(view, row(ctx.plain.id))
-      refute has_element?(view, row(ctx.child.id))
-
-      toggle_row(view, ctx.root.id)
-      # The expansion publishes a patch of its own; drain it.
-      _expansion = patches(view)
-
-      open_modal(view, ctx.root.id)
-
-      assert has_element?(view, "#trace-modal")
-      # The modal shows the POST call the filter hides from the table.
-      assert has_element?(view, member(ctx.child))
-      refute has_element?(view, row(ctx.child.id))
-      assert has_element?(view, row(ctx.plain.id))
-      assert has_element?(view, row(ctx.root.id) <> "[data-expanded]")
-      refute has_element?(view, "#trace-filter-chip")
-      # The URL gains only the modal's parameter (spec 066).
-      assert [opened] = patches(view)
-      assert opened =~ "trace=#{ctx.root.id}"
-      assert opened =~ "methods=GET"
-      assert opened =~ "http_expanded="
-
-      view |> element("#trace-modal-close") |> render_click()
-
-      refute has_element?(view, "#trace-modal")
-      assert has_element?(view, row(ctx.plain.id))
-      refute has_element?(view, row(ctx.child.id))
-      assert has_element?(view, row(ctx.root.id) <> "[data-expanded]")
-      refute has_element?(view, "#trace-filter-chip")
-      # Opened by the click, so closing goes back in the browser's history.
-      assert_push_event(view, "history:back", %{})
-      assert patches(view) == []
-    end
-
-    test "Escape closes it", ctx do
-      {:ok, view, _html} = live(ctx.conn, "/monitor")
-      render_async(view, 5_000)
-
-      toggle_row(view, ctx.child.id)
-      open_modal(view, ctx.child.id)
-
-      view |> element("#trace-modal") |> render_keydown(%{"key" => "Escape"})
-
-      refute has_element?(view, "#trace-modal")
-      assert has_element?(view, row(ctx.child.id) <> "[data-expanded]")
-    end
-
-    test "Open on another member closes the modal and opens that exchange", ctx do
-      {:ok, view, _html} = live(ctx.conn, "/monitor")
-      render_async(view, 5_000)
-
-      toggle_row(view, ctx.child.id)
-      open_modal(view, ctx.child.id)
-
-      view |> element("#trace-modal-open-#{ctx.grandchild.id}") |> render_click()
-
-      refute has_element?(view, "#trace-modal")
-      assert has_element?(view, row(ctx.grandchild.id) <> "[data-expanded]")
-      refute has_element?(view, row(ctx.child.id))
-      assert has_element?(view, "#id-filter[value='#{ctx.grandchild.id}']")
-    end
-
     test "marks a member whose parent is gone with a placeholder above it", ctx do
-      {:ok, view, _html} = live(ctx.conn, "/monitor")
-      render_async(view, 5_000)
+      view = open_trace(ctx, ctx.child)
 
-      toggle_row(view, ctx.child.id)
-      open_modal(view, ctx.child.id)
-
-      assert has_element?(view, "#{member(ctx.orphan)} #trace-modal-orphan-#{ctx.orphan.id}")
-      refute has_element?(view, "#trace-modal-orphan-#{ctx.root.id}")
-      refute has_element?(view, "#trace-modal-orphan-#{ctx.child.id}")
+      assert has_element?(view, "#{member(ctx.orphan)} #p0-trace-modal-orphan-#{ctx.orphan.id}")
+      refute has_element?(view, "#p0-trace-modal-orphan-#{ctx.root.id}")
+      refute has_element?(view, "#p0-trace-modal-orphan-#{ctx.child.id}")
     end
 
     test "a trace over the limit shows the footer, and Show all applies the filter", ctx do
       ScopedEnv.put_test_override(:monitor_trace_limit, 2)
-      {:ok, view, _html} = live(ctx.conn, "/monitor")
-      render_async(view, 5_000)
-
-      toggle_row(view, ctx.grandchild.id)
-      open_modal(view, ctx.grandchild.id)
+      view = open_trace(ctx, ctx.grandchild)
 
       assert has_element?(view, member(ctx.root))
       assert has_element?(view, member(ctx.child))
       refute has_element?(view, member(ctx.grandchild))
-      assert has_element?(view, "#trace-modal-more", "Showing the first 2 of 4")
-      assert has_element?(view, "#trace-modal-show-all", "Show all 4 in the table")
+      assert has_element?(view, "#p0-trace-modal-more", "Showing the first 2 of 4")
+      assert has_element?(view, "#workbench-trace-show-all", "Show all 4 in the table")
 
-      view |> element("#trace-modal-show-all") |> render_click()
+      view |> element("#workbench-trace-show-all") |> render_click()
+      assert_push_event(view, "workbench:navigate", %{href: href})
+      assert href =~ "trace_id=#{hex(ctx.root.id)}"
 
-      refute has_element?(view, "#trace-modal")
+      {:ok, view, _html} = live(ctx.conn, href)
+      render_async(view, 5_000)
       assert has_element?(view, "#trace-filter-chip", "Trace")
       assert has_element?(view, "#trace-filter-chip", String.slice(hex(ctx.root.id), 0, 8))
       assert_only_members(view, ctx)
-      assert Enum.any?(patches(view), &(&1 =~ "trace_id=#{hex(ctx.root.id)}"))
     end
 
     test "a trace that fits shows no footer", ctx do
-      {:ok, view, _html} = live(ctx.conn, "/monitor")
-      render_async(view, 5_000)
+      view = open_trace(ctx, ctx.child)
 
-      toggle_row(view, ctx.child.id)
-      open_modal(view, ctx.child.id)
-
-      refute has_element?(view, "#trace-modal-more")
-      refute has_element?(view, "#trace-modal-show-all")
+      refute has_element?(view, "#p0-trace-modal-more")
+      refute has_element?(view, "#workbench-trace-show-all")
     end
   end
 
-  describe "a member's details in the trace modal" do
-    test "open under the member's line, inside the modal, and close again", ctx do
-      {:ok, view, _html} = live(ctx.conn, "/monitor?monitor_tab=http&methods=GET")
-      render_async(view, 5_000)
-
-      toggle_row(view, ctx.root.id)
-      _expansion = patches(view)
-      open_modal(view, ctx.root.id)
-
-      # The POST call the table's filter hides.
+  describe "a member's details in the trace tab" do
+    test "open under the member's line, and close again", ctx do
+      view = open_trace(ctx, ctx.root)
       toggle_member(view, ctx.child)
 
-      detail = "#trace-modal #{member(ctx.child)} #trace-modal-detail-#{ctx.child.id}"
+      detail = "#{member(ctx.child)} #p0-trace-modal-detail-#{ctx.child.id}"
       assert has_element?(view, detail)
-      assert has_element?(view, "#{detail} #copy-all-trace-modal-request-headers-#{ctx.child.id}")
-      assert has_element?(view, "#{detail} #trace-modal-req-section-#{ctx.child.id}")
-      assert has_element?(view, "#{detail} #trace-modal-resp-section-#{ctx.child.id}")
+
+      assert has_element?(
+               view,
+               "#{detail} #copy-all-p0-trace-modal-request-headers-#{ctx.child.id}"
+             )
+
+      assert has_element?(view, "#{detail} #p0-trace-modal-req-section-#{ctx.child.id}")
+      assert has_element?(view, "#{detail} #p0-trace-modal-resp-section-#{ctx.child.id}")
       assert has_element?(view, member(ctx.child) <> "[data-expanded]")
 
       assert has_element?(
                view,
-               "#trace-modal-toggle-#{ctx.child.id}[aria-expanded='true']" <>
-                 "[aria-controls='trace-modal-detail-#{ctx.child.id}']"
+               "#p0-trace-modal-toggle-#{ctx.child.id}[aria-expanded='true']" <>
+                 "[aria-controls='p0-trace-modal-detail-#{ctx.child.id}']"
              )
 
-      # What acts on the table, or opens a modal over this one, is left out.
+      # What acts on the table, or opens the trace again, is left out.
       refute has_element?(view, "#{detail} [phx-click='add_filter']")
-      refute has_element?(view, "#{detail} #trace-modal-exchange-call-links-#{ctx.child.id}")
+      refute has_element?(view, "#{detail} #p0-trace-modal-exchange-call-links-#{ctx.child.id}")
       refute has_element?(view, "#{detail} [id^='exchange-trace-']")
-      refute has_element?(view, "#{detail} [phx-click='replay_exchange']")
       refute has_element?(view, "#{detail} [phx-click='show_connection']")
-
-      # The table is as it was.
-      refute has_element?(view, row(ctx.child.id))
-      assert has_element?(view, row(ctx.plain.id))
-      assert has_element?(view, row(ctx.root.id) <> "[data-expanded]")
-      refute has_element?(view, "#trace-filter-chip")
-      # The only patch is the modal's own (spec 066): `trace` in the URL.
-      assert Enum.all?(patches(view), &(&1 =~ "trace="))
 
       toggle_member(view, ctx.child)
 
-      refute has_element?(view, "#trace-modal-detail-#{ctx.child.id}")
-      refute has_element?(view, "#copy-all-trace-modal-request-headers-#{ctx.child.id}")
+      refute has_element?(view, "#p0-trace-modal-detail-#{ctx.child.id}")
+      refute has_element?(view, "#copy-all-p0-trace-modal-request-headers-#{ctx.child.id}")
       refute has_element?(view, member(ctx.child) <> "[data-expanded]")
-      assert has_element?(view, "#trace-modal-toggle-#{ctx.child.id}[aria-expanded='false']")
-      assert has_element?(view, "#trace-modal")
-      assert patches(view) == []
+      assert has_element?(view, "#p0-trace-modal-toggle-#{ctx.child.id}[aria-expanded='false']")
     end
 
     test "several members can be open at once", ctx do
-      {:ok, view, _html} = live(ctx.conn, "/monitor")
-      render_async(view, 5_000)
-
-      toggle_row(view, ctx.child.id)
-      open_modal(view, ctx.child.id)
+      view = open_trace(ctx, ctx.child)
 
       toggle_member(view, ctx.root)
       toggle_member(view, ctx.grandchild)
 
-      assert has_element?(view, "#trace-modal-req-section-#{ctx.root.id}")
-      assert has_element?(view, "#trace-modal-req-section-#{ctx.grandchild.id}")
+      assert has_element?(view, "#p0-trace-modal-req-section-#{ctx.root.id}")
+      assert has_element?(view, "#p0-trace-modal-req-section-#{ctx.grandchild.id}")
     end
 
     test "opening one reads the exchange once; closing and opening it again reads nothing",
          ctx do
-      {:ok, view, _html} = live(ctx.conn, "/monitor")
-      render_async(view, 5_000)
-
-      toggle_row(view, ctx.child.id)
-      open_modal(view, ctx.child.id)
+      view = open_trace(ctx, ctx.child)
       watch_trace_reads()
       watch_exchange_reads()
 
       toggle_member(view, ctx.root)
 
-      assert has_element?(view, "#trace-modal-req-section-#{ctx.root.id}")
+      assert has_element?(view, "#p0-trace-modal-req-section-#{ctx.root.id}")
       assert exchange_reads_by(view.pid) != []
-      # Neither the call count nor the trace: the modal shows neither.
+      # Neither the call count nor the trace: the tab shows neither.
       assert trace_reads_by(view.pid) == []
 
       toggle_member(view, ctx.root)
       toggle_member(view, ctx.root)
 
-      assert has_element?(view, "#trace-modal-req-section-#{ctx.root.id}")
+      assert has_element?(view, "#p0-trace-modal-req-section-#{ctx.root.id}")
       assert exchange_reads_by(view.pid) == []
 
       render(view)
       assert exchange_reads_by(view.pid) == []
     end
 
-    test "the reads go with the modal", ctx do
-      {:ok, view, _html} = live(ctx.conn, "/monitor")
-      render_async(view, 5_000)
-
-      toggle_row(view, ctx.child.id)
-      open_modal(view, ctx.child.id)
+    test "the reads go with the tab", ctx do
+      view = open_trace(ctx, ctx.child)
       toggle_member(view, ctx.root)
-      view |> element("#trace-modal-close") |> render_click()
+      view |> element("#workbench-tab-0-close") |> render_click()
 
-      open_modal(view, ctx.child.id)
+      render_hook(view, "open", %{"item" => "trace:#{ctx.child.id}"})
 
-      refute has_element?(view, "#trace-modal-detail-#{ctx.root.id}")
+      refute has_element?(view, "#p0-trace-modal-detail-#{ctx.root.id}")
       watch_exchange_reads()
       toggle_member(view, ctx.root)
       assert exchange_reads_by(view.pid) != []
     end
 
-    test "the exchange it was opened from opens beside its table row, no id repeated", ctx do
-      {:ok, view, _html} = live(ctx.conn, "/monitor")
-      render_async(view, 5_000)
-
-      toggle_row(view, ctx.child.id)
-      open_modal(view, ctx.child.id)
-      toggle_member(view, ctx.child)
-
-      assert has_element?(view, "#{row(ctx.child.id)} #copy-all-request-headers-#{ctx.child.id}")
-
-      assert has_element?(
-               view,
-               "#trace-modal-detail-#{ctx.child.id} #copy-all-trace-modal-request-headers-#{ctx.child.id}"
-             )
-
-      document = view |> render() |> LazyHTML.from_fragment()
-
-      for id <- [
-            "req-section-#{ctx.child.id}",
-            "copy-exchange-id-#{ctx.child.id}",
-            "copy-all-request-headers-#{ctx.child.id}",
-            "trace-modal-req-section-#{ctx.child.id}",
-            "trace-modal-copy-exchange-id-#{ctx.child.id}",
-            "copy-all-trace-modal-request-headers-#{ctx.child.id}",
-            "actions_dropdown_trace-modal-detail_#{ctx.child.id}"
-          ] do
-        assert document |> LazyHTML.query("[id='#{id}']") |> Enum.count() == 1, id
-      end
-
-      ids = document |> LazyHTML.query("[id]") |> LazyHTML.attribute("id")
-      duplicates = ids |> Enum.frequencies() |> Enum.filter(fn {_id, n} -> n > 1 end)
-      assert duplicates == []
-    end
-
-    test "open with only Request Summary showing; the table row keeps every group open",
+    test "open with only Request Summary showing; a table row keeps every group open",
          ctx do
-      {:ok, view, _html} = live(ctx.conn, "/monitor")
-      render_async(view, 5_000)
-
-      toggle_row(view, ctx.child.id)
-      open_modal(view, ctx.child.id)
+      view = open_trace(ctx, ctx.child)
       toggle_member(view, ctx.child)
 
       document = view |> render() |> LazyHTML.from_fragment()
-      detail = "#trace-modal-detail-#{ctx.child.id}"
+      detail = "#p0-trace-modal-detail-#{ctx.child.id}"
 
-      summary = "#{detail} #trace-modal-req-summary-#{ctx.child.id}-content"
+      summary = "#{detail} #p0-trace-modal-req-summary-#{ctx.child.id}-content"
       assert has_element?(view, summary <> ":not([style])")
       assert has_element?(view, "#{detail} button[aria-label='Collapse Request Summary']")
 
       for {prefix, title} <- collapsed_groups() do
-        content = group_content(document, detail, "trace-modal-" <> prefix)
+        content = group_content(document, detail, "p0-trace-modal-" <> prefix)
         assert LazyHTML.attribute(content, "style") == ["display: none"], prefix
 
         chevron =
@@ -707,7 +547,11 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabTraceTest do
         assert LazyHTML.attribute(button, "aria-label") == ["Expand #{title}"], prefix
       end
 
-      # The table's expanded row behind the modal: every group open, as before.
+      # An expanded row of the table: every group open.
+      {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
+      toggle_row(view, ctx.child.id)
+      document = view |> render() |> LazyHTML.from_fragment()
       table_row = row(ctx.child.id)
 
       for {prefix, _title} <- [{"req-summary-", "Request Summary"} | collapsed_groups()] do
@@ -719,26 +563,22 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabTraceTest do
       refute has_element?(view, "#{table_row} [style='rotate: -90deg']")
     end
 
-    test "a collapsed group opens on its title, on the client, by the modal's ids", ctx do
-      {:ok, view, _html} = live(ctx.conn, "/monitor")
-      render_async(view, 5_000)
-
-      toggle_row(view, ctx.child.id)
-      open_modal(view, ctx.child.id)
+    test "a collapsed group opens on its title, on the client, by the tab's ids", ctx do
+      view = open_trace(ctx, ctx.child)
       toggle_member(view, ctx.child)
 
       document = view |> render() |> LazyHTML.from_fragment()
-      detail = "#trace-modal-detail-#{ctx.child.id}"
+      detail = "#p0-trace-modal-detail-#{ctx.child.id}"
 
       for {prefix, title} <- collapsed_groups() do
-        content = group_content(document, detail, "trace-modal-" <> prefix)
+        content = group_content(document, detail, "p0-trace-modal-" <> prefix)
         [content_id] = LazyHTML.attribute(content, "id")
         chevron_id = content_id_to_chevron(content)
 
         [js] = document |> group_button(detail, content) |> LazyHTML.attribute("phx-click")
         ops = Jason.decode!(js)
 
-        # No server event: the modal's groups toggle in the browser only.
+        # No server event: the tab's groups toggle in the browser only.
         refute Enum.any?(ops, &match?(["push", _], &1)), prefix
 
         assert ["toggle", %{"to" => "#" <> ^content_id}] =
@@ -765,35 +605,27 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabTraceTest do
     end
 
     test "a member opened again after closing shows only Request Summary again", ctx do
-      {:ok, view, _html} = live(ctx.conn, "/monitor")
-      render_async(view, 5_000)
-
-      toggle_row(view, ctx.child.id)
-      open_modal(view, ctx.child.id)
+      view = open_trace(ctx, ctx.child)
       toggle_member(view, ctx.root)
       toggle_member(view, ctx.root)
-      refute has_element?(view, "#trace-modal-detail-#{ctx.root.id}")
+      refute has_element?(view, "#p0-trace-modal-detail-#{ctx.root.id}")
       toggle_member(view, ctx.root)
 
-      detail = "#trace-modal-detail-#{ctx.root.id}"
+      detail = "#p0-trace-modal-detail-#{ctx.root.id}"
 
       assert has_element?(
                view,
-               "#{detail} #trace-modal-req-summary-#{ctx.root.id}-content:not([style])"
+               "#{detail} #p0-trace-modal-req-summary-#{ctx.root.id}-content:not([style])"
              )
 
       assert has_element?(
                view,
-               "#{detail} #trace-modal-req-client-#{ctx.root.id}-content[style='display: none']"
+               "#{detail} #p0-trace-modal-req-client-#{ctx.root.id}-content[style='display: none']"
              )
     end
 
     test "a member that cannot be read shows one line saying so", ctx do
-      {:ok, view, _html} = live(ctx.conn, "/monitor")
-      render_async(view, 5_000)
-
-      toggle_row(view, ctx.child.id)
-      open_modal(view, ctx.child.id)
+      view = open_trace(ctx, ctx.child)
 
       Alternera.Repo.query!("DELETE FROM http_exchanges WHERE id = $1", [
         Ecto.UUID.dump!(ctx.grandchild.id)
@@ -806,164 +638,47 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabTraceTest do
 
       assert has_element?(
                view,
-               "#trace-modal-detail-#{ctx.grandchild.id} " <>
-                 "#trace-modal-detail-error-#{ctx.grandchild.id}"
+               "#p0-trace-modal-detail-#{ctx.grandchild.id} " <>
+                 "#p0-trace-modal-detail-error-#{ctx.grandchild.id}"
              )
 
-      refute has_element?(view, "#trace-modal-req-section-#{ctx.grandchild.id}")
+      refute has_element?(view, "#p0-trace-modal-req-section-#{ctx.grandchild.id}")
       # The other members still open.
       toggle_member(view, ctx.root)
-      assert has_element?(view, "#trace-modal-req-section-#{ctx.root.id}")
+      assert has_element?(view, "#p0-trace-modal-req-section-#{ctx.root.id}")
     end
 
     test "a toggle for an exchange that is not a member is ignored", ctx do
-      {:ok, view, _html} = live(ctx.conn, "/monitor")
-      render_async(view, 5_000)
-
-      toggle_row(view, ctx.child.id)
-      open_modal(view, ctx.child.id)
+      view = open_trace(ctx, ctx.child)
 
       view
-      |> with_target("#http-tab")
+      |> with_target("[data-workbench-item]")
       |> render_click("toggle_trace_member", %{"id" => ctx.plain.id})
 
-      assert has_element?(view, "#trace-modal")
-      refute has_element?(view, "#trace-modal-detail-#{ctx.plain.id}")
-      refute has_element?(view, "#trace-modal-req-section-#{ctx.plain.id}")
+      refute has_element?(view, "#p0-trace-modal-detail-#{ctx.plain.id}")
+      refute has_element?(view, "#p0-trace-modal-req-section-#{ctx.plain.id}")
     end
   end
 
-  # Spec 066: the open trace modal is kept in the URL as `trace`, the
-  # exchange it was opened from, so a reload or a remount opens it again,
-  # Back closes it and a link opens it.
-  describe "the trace modal in the URL" do
-    test "a URL with trace opens the modal on that exchange's trace", ctx do
-      {:ok, view, _html} = monitor(ctx, "&trace=#{ctx.child.id}")
-
-      assert has_element?(view, "#trace-modal")
-      assert has_element?(view, "#trace-modal-count", "4 exchanges")
-      for m <- members(ctx), do: assert(has_element?(view, member(m)))
-      assert has_element?(view, member(ctx.child) <> "[data-current]")
-      # Nothing to undo: the URL already says what is open.
-      assert patches(view) == []
-    end
-
-    test "closing one the URL opened takes trace out, replacing the entry", ctx do
-      {:ok, view, _html} = monitor(ctx, "&trace=#{ctx.child.id}")
-
-      view |> element("#trace-modal-close") |> render_click()
-
-      refute has_element?(view, "#trace-modal")
-      assert [closed] = patches(view)
-      refute closed =~ "trace="
-      assert closed =~ "monitor_tab=http"
-    end
-
-    test "Back (the URL without trace) closes it and asks for nothing more", ctx do
-      {:ok, view, _html} = monitor(ctx, "&trace=#{ctx.child.id}")
-
-      render_patch(view, "/monitor?monitor_tab=http")
-
-      refute has_element?(view, "#trace-modal")
-      # The patch the test itself made, and nothing the modal asked for.
-      assert patches(view) == ["/monitor?monitor_tab=http"]
-    end
-
-    test "Back after a click closes it; the patch after the close changes nothing", ctx do
-      {:ok, view, _html} = monitor(ctx)
-      toggle_row(view, ctx.root.id)
-      open_modal(view, ctx.root.id)
-      assert Enum.any?(patches(view), &(&1 =~ "trace=#{ctx.root.id}"))
-
-      view |> element("#trace-modal-close") |> render_click()
-      assert_push_event(view, "history:back", %{})
-      # The browser goes back: the URL loses trace.
-      render_patch(view, "/monitor?monitor_tab=http&http_expanded=#{ctx.root.id}")
-
-      refute has_element?(view, "#trace-modal")
-      assert has_element?(view, row(ctx.root.id) <> "[data-expanded]")
-    end
-
-    # The click's history entry is the current one only while the URL still
-    # names the exchange it pushed: going back from a link's entry would
-    # reopen the trace the click opened rather than close this one.
-    test "after a link to another trace, closing replaces rather than goes back", ctx do
-      {:ok, view, _html} = monitor(ctx)
-      toggle_row(view, ctx.root.id)
-      open_modal(view, ctx.root.id)
-      assert Enum.any?(patches(view), &(&1 =~ "trace=#{ctx.root.id}"))
-
-      render_patch(view, "/monitor?monitor_tab=http&trace=#{ctx.grandchild.id}")
-      assert has_element?(view, member(ctx.grandchild) <> "[data-current]")
-      _link = patches(view)
-
-      view |> element("#trace-modal-close") |> render_click()
-
-      refute has_element?(view, "#trace-modal")
-      refute_push_event(view, "history:back", %{})
-      assert [closed] = patches(view)
-      refute closed =~ "trace="
-    end
-
-    test "another trace in the URL (Forward, a link) opens that one", ctx do
-      {:ok, view, _html} = monitor(ctx, "&trace=#{ctx.child.id}")
-
-      render_patch(view, "/monitor?monitor_tab=http&trace=#{ctx.grandchild.id}")
-
-      assert has_element?(view, member(ctx.grandchild) <> "[data-current]")
-      refute has_element?(view, member(ctx.child) <> "[data-current]")
-    end
-
-    test "a patch that only changes trace reads no list and no statistics", ctx do
+  # A link or a bookmark with `trace`, the exchange the trace is opened from.
+  describe "?trace= in the URL" do
+    test "a patch that carries it opens the trace and reads no list", ctx do
       {:ok, view, _html} = monitor(ctx)
       watch_exchange_reads()
       _ = exchange_reads_by(view.pid)
 
       render_patch(view, "/monitor?monitor_tab=http&trace=#{ctx.child.id}")
-      assert has_element?(view, "#trace-modal")
-      render_patch(view, "/monitor?monitor_tab=http")
-      refute has_element?(view, "#trace-modal")
 
-      reads = exchange_reads_by(view.pid)
-      assert reads != []
-
-      # The exchange, by id, and the trace's count and members, by trace_id.
-      # A list read or a statistics read names neither.
-      for query <- reads do
-        assert query =~ "trace_id" or query =~ ~r/\."id"(::uuid)? = \$/,
-               "not a trace read: #{query}"
-      end
+      assert asked_tab(view) == "trace:#{ctx.child.id}"
+      _ = render(view)
+      assert exchange_reads_by(view.pid) == []
+      refute List.last(patches(view)) =~ "trace="
     end
 
-    test "leaving the HTTP tab takes trace out", ctx do
-      {:ok, view, _html} = monitor(ctx, "&trace=#{ctx.child.id}")
+    test "a value that opens nothing is refused and logged", ctx do
+      # The suite logs at :none; the warnings are what this asserts on.
+      raise_module_level(AlterneraWeb.WorkbenchLive, :info)
 
-      render_hook(view, "switch_tab", %{"tab" => "websocket"})
-
-      assert [left] = patches(view)
-      assert left =~ "monitor_tab=websocket"
-      refute left =~ "trace="
-    end
-
-    test "Show all and a member's Open take trace out with their filter", ctx do
-      ScopedEnv.put_test_override(:monitor_trace_limit, 2)
-      {:ok, view, _html} = monitor(ctx, "&trace=#{ctx.grandchild.id}")
-
-      view |> element("#trace-modal-show-all") |> render_click()
-      assert [_ | _] = shown_all = patches(view)
-      refute Enum.any?(shown_all, &(&1 =~ "trace="))
-      assert has_element?(view, "#trace-filter-chip")
-
-      ScopedEnv.put_test_override(:monitor_trace_limit, 200)
-      {:ok, view, _html} = monitor(ctx, "&trace=#{ctx.child.id}")
-
-      view |> element("#trace-modal-open-#{ctx.grandchild.id}") |> render_click()
-      assert [_ | _] = opened = patches(view)
-      refute Enum.any?(opened, &(&1 =~ "trace="))
-      assert has_element?(view, "#id-filter[value='#{ctx.grandchild.id}']")
-    end
-
-    test "a value that opens nothing is refused, logged and taken out", ctx do
       other = create_tenant()
       other_root = create_http_exchange(other, %{url: "https://other.example.test/root"})
 
@@ -974,7 +689,6 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabTraceTest do
       })
 
       refusals = [
-        {"not-an-id", "not an exchange id"},
         {Uniq.UUID.uuid7(), "not readable"},
         {other_root.id, "not readable"},
         {ctx.plain.id, "alone in its trace"}
@@ -983,15 +697,11 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabTraceTest do
       for {value, reason} <- refusals do
         log =
           capture_log(fn ->
-            {:ok, view, _html} = monitor(ctx, "&trace=#{value}")
-
-            refute has_element?(view, "#trace-modal"), value
-            assert [refused] = patches(view)
-            refute refused =~ "trace="
-            assert refused =~ "monitor_tab=http"
+            view = open_workbench(ctx.conn, "trace:#{value}")
+            refute has_element?(view, "#workbench-modal"), value
           end)
 
-        assert log =~ "trace=#{inspect(value)}", "#{value}: #{log}"
+        assert log =~ "trace:#{value}", "#{value}: #{log}"
         assert log =~ reason, "#{value}: #{log}"
       end
     end

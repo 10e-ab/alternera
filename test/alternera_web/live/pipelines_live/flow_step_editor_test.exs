@@ -678,7 +678,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditorTest do
       pipeline: pipeline,
       key: key
     } do
-      set_feature_flag(:workbench_enabled, true)
       {:ok, session} = Sessions.open(key, idle_ms: 60_000)
       {:ok, participant_id, _snapshot} = Session.join(session, user)
 

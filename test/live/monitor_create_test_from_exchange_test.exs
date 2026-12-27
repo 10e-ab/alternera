@@ -2,14 +2,10 @@ defmodule AlterneraWeb.MonitorCreateTestFromExchangeTest do
   @moduledoc """
   Covers creating mocks and spies from an exchange in the monitor's HTTP tab.
 
-  The handlers are `phx-target={@myself}` on the HttpTab LiveComponent, so they
-  are driven at the component — pushing them at the parent view would not reach
-  them at all.
-
-  The click creates nothing: it navigates to the test editor on a seeded,
-  unsaved test, and saving there is what writes it. So each case runs the tab's
-  handler, follows the redirect and saves, through `CreateFromExchangeDriver`.
-  What is pinned here is the test the monitor's click ultimately produces.
+  The click creates nothing: it opens the test editor in the Workbench on a
+  seeded, unsaved test, and saving there is what writes it. So each case clicks
+  in the tab, follows it to the editor and saves, through
+  `CreateFromExchangeDriver`. What is pinned here is the test the monitor's click ultimately produces.
   """
 
   use AlterneraWeb.ConnCase, async: true
@@ -19,7 +15,6 @@ defmodule AlterneraWeb.MonitorCreateTestFromExchangeTest do
   alias Alternera.CreateFromExchangeDriver
   alias Alternera.HeaderUtils
   alias Alternera.Testing.Test
-  alias AlterneraWeb.ProxyMonitor.HttpTab
 
   @header "ALTERNERA-TEST-ID"
 
@@ -37,27 +32,10 @@ defmodule AlterneraWeb.MonitorCreateTestFromExchangeTest do
     %{tenant: tenant, user: user, conn: log_in_user(conn, user)}
   end
 
-  defp component_socket(tenant, user) do
-    socket = %Phoenix.LiveView.Socket{}
-    socket = %{socket | assigns: Map.put(socket.assigns, :flash, %{})}
-
-    socket
-    |> Phoenix.Component.assign(:current_user, user)
-    |> Phoenix.Component.assign(:tenant_id, tenant.id)
-    |> Phoenix.Component.assign(:return_to, "/monitor")
-  end
-
-  # The monitor's click, then the editor it navigates to.
+  # The monitor's click, then the editor it opens.
   defp create_from_monitor(ctx, event, exchange) do
-    path =
-      HttpTab.handle_event(
-        event,
-        %{"request_id" => exchange.id},
-        component_socket(ctx.tenant, ctx.user)
-      )
-      |> CreateFromExchangeDriver.editor_path()
-
-    CreateFromExchangeDriver.create_via_editor(ctx.conn, path)
+    key = CreateFromExchangeDriver.ask_in_monitor(ctx.conn, event, exchange)
+    CreateFromExchangeDriver.create_via_editor(ctx.conn, key)
   end
 
   defp create_exchange(tenant, attrs \\ %{}) do

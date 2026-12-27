@@ -35,7 +35,6 @@ defmodule AlterneraWeb.Tests.TestsListTab do
   alias AlterneraWeb.{JsonFormatter, XmlFormatter}
   alias AlterneraWeb.ListChanges
   alias AlterneraWeb.Live.Shared.ExpansionIds
-  alias AlterneraWeb.Live.Shared.ModalEditorNav
   alias AlterneraWeb.Live.Shared.TestExecutionView
   alias AlterneraWeb.Live.Shared.TreePaths
   alias AlterneraWeb.Live.Shared.ViewerModalParam
@@ -166,8 +165,6 @@ defmodule AlterneraWeb.Tests.TestsListTab do
      |> assign(:assertion_ignore_globals, [])
      |> assign(:resolved_assertions, MapSet.new())
      |> assign(:assertion_states, %{})
-     |> assign(:execution_return_to, nil)
-     |> assign(:execution_from_exchange, false)
      |> assign(:running_probes, MapSet.new())
      |> assign(:staleness_checking, MapSet.new())
      |> assign(:node_bulk_running, MapSet.new())
@@ -342,7 +339,6 @@ defmodule AlterneraWeb.Tests.TestsListTab do
     |> assign(:can_create_test, assigns[:can_create_test] == true)
     |> assign_is_tenant_admin(assigns[:tenant_admin], current_user, tenant_id)
     |> assign_masking_scope(current_user, tenant_id, assigns[:masking_permitted])
-    |> maybe_refresh_after_editor_close(assigns)
   end
 
   defp maybe_update_core_assigns(socket, _), do: socket
@@ -383,8 +379,6 @@ defmodule AlterneraWeb.Tests.TestsListTab do
   defp assign_is_tenant_admin(socket, _tenant_admin, current_user, tenant_id),
     do: assign_new(socket, :is_tenant_admin, fn -> tenant_admin?(current_user, tenant_id) end)
 
-  defp maybe_refresh_after_editor_close(socket, _assigns), do: socket
-
   defp reload_candidates_for_expanded_rows(socket) do
     expanded = socket.assigns.labels_expanded
 
@@ -400,80 +394,21 @@ defmodule AlterneraWeb.Tests.TestsListTab do
     end
   end
 
-  # The execution modal's URL parameter (spec 066, `ViewerModalParam`):
-  # `execution_id`, the name a link from an exchange's details has long used
-  # ("View Test Execution", with a `return_to` that closing goes back to).
-  # A click on an execution puts it there too. The failure review steps
-  # through several executions in the one modal and stays out of the URL.
-  defp sync_viewer_params(%{assigns: %{initialized: true}} = socket, %{url_params: params}) do
-    ViewerModalParam.sync(
-      socket,
-      "execution_id",
-      params["execution_id"],
-      &apply_execution_param(&1, &2, params)
-    )
-  end
+  # `execution_id` in the URL (spec 066, `ViewerModalParam`), the name a link
+  # from an exchange's details has long used: the execution opens as a
+  # Workbench tab, which reads it as the user in the page's tenant and logs
+  # one that does not open, and the parameter leaves the URL.
+  defp sync_viewer_params(%{assigns: %{initialized: true}} = socket, %{url_params: params}),
+    do: ViewerModalParam.sync(socket, "execution_id", params["execution_id"], &open_execution/2)
 
   defp sync_viewer_params(socket, _assigns), do: socket
 
-  defp apply_execution_param(%{assigns: %{failure_queue: [_ | _]}} = socket, nil, _params),
-    do: socket
+  defp open_execution(socket, nil), do: socket
 
-  defp apply_execution_param(socket, nil, _params),
-    do: socket |> assign(:selected_execution, nil) |> assign(:execution_return_to, nil)
-
-  defp apply_execution_param(
-         %{assigns: %{selected_execution: %{id: id}}} = socket,
-         execution_id,
-         _params
-       )
-       when id == execution_id,
-       do: socket
-
-  # With the Workbench on, the execution opens there instead (a tab, not in
-  # the URL; the Workbench reads it as the user in the page's tenant and
-  # logs one that does not open), and `execution_id` leaves the URL as the
-  # modal's own close would take it.
-  defp apply_execution_param(socket, execution_id, params) do
-    if Workbench.enabled?() do
-      socket
-      |> assign(:selected_execution, nil)
-      |> assign(:execution_return_to, nil)
-      |> Workbench.open_or_queue("test-execution:" <> execution_id)
-      |> ViewerModalParam.dismissed("execution_id")
-    else
-      apply_execution_param_to_modal(socket, execution_id, params)
-    end
-  end
-
-  # Read as the user in the tenant: an execution of another tenant, or one
-  # they may not read, opens nothing and says nothing about it.
-  defp apply_execution_param_to_modal(socket, execution_id, params) do
-    tenant_id = socket.assigns.tenant_id
-    current_user = socket.assigns.current_user
-
-    return_to = params["return_to"]
-    return_to = if return_to && return_to != "", do: return_to, else: nil
-
-    case TestExecutionView.load(execution_id, current_user, tenant_id) do
-      {:ok, execution} ->
-        socket
-        |> assign(:selected_execution, execution)
-        |> assign(:resolved_assertions, MapSet.new())
-        |> put_assertion_states()
-        |> assign(:execution_return_to, return_to)
-        # Deep links come from an exchange's details — hide the circular
-        # "View Exchange" action in the modal for this case.
-        |> assign(:execution_from_exchange, true)
-
-      {:error, error} ->
-        ViewerModalParam.refused(
-          socket,
-          "execution_id",
-          execution_id,
-          "not readable in tenant #{tenant_id} (#{inspect(error)})"
-        )
-    end
+  defp open_execution(socket, execution_id) do
+    socket
+    |> Workbench.open_or_queue("test-execution:" <> execution_id)
+    |> ViewerModalParam.dismissed("execution_id")
   end
 
   defp find_test_id_for_path(tree, target_path) do
@@ -1659,26 +1594,10 @@ defmodule AlterneraWeb.Tests.TestsListTab do
     end
   end
 
-  # With the Workbench on, the execution opens there (the Workbench reads it
-  # and logs one that does not open).
+  # The execution opens as a Workbench tab, which reads it and logs one that
+  # does not open.
   defp do_handle_event("show_execution_details", %{"execution-id" => execution_id}, socket) do
-    if Workbench.enabled?() do
-      {:noreply, Workbench.open_or_queue(socket, "test-execution:" <> execution_id)}
-    else
-      %{tenant_id: tenant_id, current_user: current_user} = socket.assigns
-
-      case TestExecutionView.load(execution_id, current_user, tenant_id) do
-        {:ok, execution} ->
-          {:noreply, show_execution(socket, execution)}
-
-        {:error, error} ->
-          Logger.error(
-            "[TestsListTab] Failed to load execution #{execution_id}: #{inspect(error)}"
-          )
-
-          {:noreply, socket}
-      end
-    end
+    {:noreply, Workbench.open_or_queue(socket, "test-execution:" <> execution_id)}
   end
 
   # Body-display controls (Prettify / Raw / nested JSON) for the execution
@@ -1721,22 +1640,7 @@ defmodule AlterneraWeb.Tests.TestsListTab do
       |> assign(:failure_review_changed?, false)
       |> then(fn s -> if reviewed_failures?, do: refresh_after_review(s), else: s end)
 
-    # `execution_id` leaves the URL (`ViewerModalParam.closed/2`); a modal a
-    # link from an exchange opened goes back to that exchange instead.
-    case socket.assigns[:execution_return_to] do
-      nil ->
-        {:noreply,
-         socket
-         |> assign(:selected_execution, nil)
-         |> ViewerModalParam.closed("execution_id")}
-
-      return_to ->
-        {:noreply,
-         socket
-         |> assign(:selected_execution, nil)
-         |> assign(:execution_return_to, nil)
-         |> push_navigate(to: return_to)}
-    end
+    {:noreply, assign(socket, :selected_execution, nil)}
   end
 
   # "Update assertion to match actual" (`TestExecutionView.accept_value/5`).
@@ -7006,19 +6910,10 @@ defmodule AlterneraWeb.Tests.TestsListTab do
     )
   end
 
-  # A click on an execution, or on a test's latest one: the modal, or with
-  # the Workbench on, a tab of its own.
+  # A click on an execution, or on a test's latest one: a Workbench
+  # tab of its own.
   defp show_execution(socket, execution) do
-    if Workbench.enabled?() do
-      Workbench.open_or_queue(socket, "test-execution:" <> execution.id)
-    else
-      socket
-      |> assign(:selected_execution, execution)
-      |> assign(:resolved_assertions, MapSet.new())
-      |> put_assertion_states()
-      |> assign(:execution_from_exchange, false)
-      |> ViewerModalParam.opened("execution_id", execution.id)
-    end
+    Workbench.open_or_queue(socket, "test-execution:" <> execution.id)
   end
 
   # An accepted value, operator or normalization: the modal follows the
@@ -7162,7 +7057,6 @@ defmodule AlterneraWeb.Tests.TestsListTab do
             )
             |> load_assertion_ignore_globals()
             |> put_assertion_states()
-            |> assign(:execution_from_exchange, false)
 
           :none ->
             advance_failure_review(socket)

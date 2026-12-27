@@ -118,7 +118,7 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
         minute = div(DateTime.to_unix(now), 60) * 60
 
         for {tenant_id, interval} <- tenants,
-            not TenantFeatures.off?(tenant_id, :pipelines),
+            not turned_off?(tenant_id),
             slot <- slots(minute, interval) do
           enqueue(tenant_id, slot, max(slot - DateTime.to_unix(now), 0))
         end
@@ -129,6 +129,10 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
       :ok
     end
   end
+
+  # What a branch brings is a release.
+  defp turned_off?(tenant_id),
+    do: Enum.any?([:pipelines, :releases], &TenantFeatures.off?(tenant_id, &1))
 
   @doc false
   # The multiples of `interval` seconds in the minute from `minute` (Unix
@@ -202,7 +206,7 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
   @spec read(String.t(), String.t() | nil) :: :ok
   def read(tenant_id, retry \\ nil) do
     with true <- Licensing.feature_enabled?(:environments),
-         false <- TenantFeatures.off?(tenant_id, :pipelines),
+         false <- turned_off?(tenant_id),
          {:ok, %GitConnection{} = connection} <-
            GitConnections.get(tenant_id, actor: SystemActor.new()),
          {:ok, environments} <- environments(tenant_id) do

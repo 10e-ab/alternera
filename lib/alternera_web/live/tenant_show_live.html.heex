@@ -235,10 +235,10 @@
           :if={@tab_modes.environments != :hidden}
           id="environments"
           label="Environments"
-          group="Releases"
+          group={if @tab_modes.releases != :hidden, do: "Releases", else: "Testing"}
         />
         <:tab
-          :if={@tab_modes.environments != :hidden}
+          :if={@tab_modes.releases != :hidden}
           id="git_repository"
           label="Git repository"
           group="Releases"
@@ -455,7 +455,7 @@
           <% end %>
         <% "git_repository" -> %>
           <.live_component
-            :if={@tab_modes.environments != :hidden}
+            :if={@tab_modes.releases != :hidden}
             module={GitConnectionSection}
             id="git-connection"
             tenant={@tenant}

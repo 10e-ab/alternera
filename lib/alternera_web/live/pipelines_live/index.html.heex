@@ -139,7 +139,7 @@
           <:tab id="stores" label="Stores" />
           <:tab id="triggers" label="Triggers" />
           <:tab id="apis" label="APIs" />
-          <:tab id="releases" label="Releases" />
+          <:tab :if={releases_on?(@current_user, @tenant_id)} id="releases" label="Releases" />
         </.alternera_tabs>
       </div>
 
@@ -230,8 +230,7 @@
                  so a navigation and no patch; the layout is picked in it. Its
                  address keeps the list's, whose `tenant_id` is where the
                  pipeline is created and whose `pipeline_layout` it opens in.
-                 `data-workbench-open`: with the Workbench on, it opens there as
-                 a tab instead (`AlterneraWeb.Workbench`). --%>
+                 A click opens it as a Workbench tab (`data-workbench-open`). --%>
             <a
               :if={@can_write_pipelines}
               id="new-pipeline-link"
@@ -894,18 +893,11 @@
       />
     </div>
 
-    <%!-- Pipeline executions modal: it keeps what it shows and follows
-          `pipeline_executions` in the URL (spec 066). This page is its home:
-          its links open the pipeline's flow. --%>
+    <%!-- `pipeline_executions` in the URL (spec 066) opens a Workbench tab. --%>
     <.live_component
-      module={AlterneraWeb.Components.PipelineExecutionsModal}
-      id="pipelines-pipeline-executions-modal"
+      module={AlterneraWeb.Components.PipelineExecutionsLink}
+      id="pipelines-pipeline-executions-link"
       param={@pipeline_executions_param}
-      current_user={@current_user}
-      tenant_id={@tenant_id}
-      timezone={@timezone}
-      return_to={@current_uri}
-      stack_patch={ModalEditorNav.live_paths(AlterneraWeb.PipelinesLive.Index)}
     />
 
     <.node_schedule_modal
@@ -939,13 +931,6 @@
         <ReplayPicker.list picker={@replay_picker} current_user={@current_user} />
       </:body>
     </.alternera_modal>
-
-    <ReplayHost.dialog
-      :if={@replay}
-      id="pipelines-replay-modal"
-      replay={@replay}
-      current_user={@current_user}
-    />
 
     <.compile_options_modal
       show_compile_modal={@show_compile_modal}

@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.WorkbenchTestEditorOpenersTest do
   @moduledoc """
-  Where the test editor opens from with the Workbench on (step 3 of
+  Where the test editor opens from (step 3 of
   `docs/design/WORKBENCH_DESIGN.md`): the Tests page's Edit and New, the
   `/tests/:id/edit` and `/tests/new` routes (which then show the list), the
   test execution item's Edit Test, an exchange's Edit test links, Create
@@ -9,9 +9,7 @@ defmodule AlterneraWeb.WorkbenchTestEditorOpenersTest do
   Workbench is not connected in a page test, so each request waits for it
   as the `workbench:open` event the hook holds.
 
-  With the feature off the pages behave as before (`tests_live/`,
-  `create_test_from_exchange_needs_developer_test.exs`, …); two of those
-  are checked here too. Last, the Tests list follows a save made in the
+  Last, the Tests list follows a save made in the
   Workbench.
   """
 
@@ -119,12 +117,7 @@ defmodule AlterneraWeb.WorkbenchTestEditorOpenersTest do
     view
   end
 
-  describe "with the Workbench on" do
-    setup do
-      set_feature_flag(:workbench_enabled, true)
-      :ok
-    end
-
+  describe "pages and routes" do
     test "the Tests list's Edit opens the tab", %{conn: conn} = ctx do
       {:ok, view, _html} = live(conn, "/tests?tests_view=table")
 
@@ -240,7 +233,7 @@ defmodule AlterneraWeb.WorkbenchTestEditorOpenersTest do
     end
   end
 
-  describe "with or without the Workbench" do
+  describe "links" do
     test "an exchange's Edit test link names the editor's tab", %{conn: conn} = ctx do
       _ = conn
 
@@ -298,38 +291,41 @@ defmodule AlterneraWeb.WorkbenchTestEditorOpenersTest do
         )
         |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
 
-      {:ok, view, _html} = live(conn, "/tests?tests_tab=executions")
-      await(fn -> render(view) =~ ~s(data-row-id="#{execution.id}") end)
+      {:ok, view, _html} =
+        live(conn, "/tests?tests_tab=executions&tests_exec_expanded=#{execution.id}")
 
-      view
-      |> element(~s([data-row-id="#{execution.id}"] div.main-row-content))
-      |> render_click()
+      await(fn -> render(view) =~ ~s(data-row-id="#{execution.id}") end)
 
       assert has_element?(
                view,
                "#execution-edit-test-#{execution.id}[data-workbench-open='test:#{ctx.mock.id}?run=#{execution.id}']"
              )
     end
-  end
 
-  describe "with the Workbench off" do
-    test "the Tests list's Edit goes to the editor route", %{conn: conn} = ctx do
-      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+    test "Edit Test in the failure review opens the tab", %{conn: conn} = ctx do
+      TestExecution
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: ctx.tenant.id,
+          test_id: ctx.mock.id,
+          execution_type: :mock,
+          execution_result: :failure,
+          match_type: :conditions
+        },
+        authorize?: false
+      )
+      |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
 
-      edit_from_list(view, ctx.mock)
-      {to, _flash} = assert_redirect(view)
+      {:ok, view, _html} = live(conn, "/tests")
+      view |> element("button[phx-click=review_failures]") |> render_click()
 
-      assert URI.parse(to).path == "/tests/#{ctx.mock.id}/edit"
-    end
+      view
+      |> element("#test-execution-details-modal button[phx-click=edit_test]")
+      |> render_click()
 
-    test "Create Mock in the monitor goes to /tests/new", %{conn: conn} = ctx do
-      view = open_monitor_row(conn, ctx.exchange)
-
-      assert {:error, {:live_redirect, %{to: to}}} =
-               view |> element(menu_item(ctx.exchange, "create_mock")) |> render_click()
-
-      assert URI.parse(to).path == "/tests/new"
-      assert params(to)["from_exchange"] == ctx.exchange.id
+      item = "test:#{ctx.mock.id}"
+      assert_push_event(view, "workbench:open", %{item: ^item})
     end
   end
 end

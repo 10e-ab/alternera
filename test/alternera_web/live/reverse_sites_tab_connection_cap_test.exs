@@ -7,12 +7,13 @@ defmodule AlterneraWeb.ReverseSitesTabConnectionCapTest do
   """
 
   use AlterneraWeb.ConnCase, async: true
+  import AlterneraWeb.WorkbenchHelpers, only: [open_workbench: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
   alias Alternera.Proxy.ReverseSite
 
-  @input "#reverse-site-form input#reverse-site-max-connections"
+  @input "#p0-reverse-site-form input#p0-reverse-site-max-connections"
 
   setup %{conn: conn} do
     unique_id = System.unique_integer([:positive])
@@ -28,21 +29,12 @@ defmodule AlterneraWeb.ReverseSitesTabConnectionCapTest do
     {:ok, conn: log_in_user(conn, admin), tenant: tenant}
   end
 
-  defp open_tab(conn, tenant) do
-    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=reverse_sites")
-    view
-  end
-
   defp open_new_site_form(conn, tenant) do
-    view = open_tab(conn, tenant)
-    view |> element("#new-reverse-site") |> render_click()
-    view
+    open_workbench(conn, "reverse-site:#{tenant.id}:new")
   end
 
   defp open_edit_form(conn, tenant, site) do
-    view = open_tab(conn, tenant)
-    view |> element("#edit-site-#{site.id}") |> render_click()
-    view
+    open_workbench(conn, "reverse-site:#{tenant.id}:#{site.id}")
   end
 
   defp create_site(tenant, attrs) do
@@ -80,8 +72,10 @@ defmodule AlterneraWeb.ReverseSitesTabConnectionCapTest do
   # below also proves the input exists under this name.
   defp submit(view, params) do
     view
-    |> form("form#reverse-site-form", %{"site_form" => params})
-    |> render_submit()
+    |> form("form#p0-reverse-site-form", %{"site_form" => params})
+    |> render_change()
+
+    view |> element("form#p0-reverse-site-form") |> render_submit()
   end
 
   defp stored_sites(tenant) do
@@ -106,7 +100,11 @@ defmodule AlterneraWeb.ReverseSitesTabConnectionCapTest do
 
     refute has_element?(view, @input <> "[required]")
     refute has_element?(view, @input <> "[value]:not([value=''])")
-    assert has_element?(view, "#reverse-site-form label[for='reverse-site-max-connections']")
+
+    assert has_element?(
+             view,
+             "#p0-reverse-site-form label[for='p0-reverse-site-max-connections']"
+           )
   end
 
   test "a site created with a cap stores it", %{conn: conn, tenant: tenant} do
@@ -114,7 +112,7 @@ defmodule AlterneraWeb.ReverseSitesTabConnectionCapTest do
 
     submit(view, new_site_params(%{"max_concurrent_connections" => "25"}))
 
-    refute has_element?(view, "form#reverse-site-form")
+    refute has_element?(view, "#p0-reverse-site-error")
     assert [%{max_concurrent_connections: 25}] = stored_sites(tenant)
   end
 
@@ -123,7 +121,7 @@ defmodule AlterneraWeb.ReverseSitesTabConnectionCapTest do
 
     submit(view, new_site_params(%{"max_concurrent_connections" => ""}))
 
-    refute has_element?(view, "form#reverse-site-form")
+    refute has_element?(view, "#p0-reverse-site-error")
     assert [%{max_concurrent_connections: nil}] = stored_sites(tenant)
   end
 
@@ -138,7 +136,7 @@ defmodule AlterneraWeb.ReverseSitesTabConnectionCapTest do
 
     submit(view, %{"max_concurrent_connections" => ""})
 
-    refute has_element?(view, "form#reverse-site-form")
+    refute has_element?(view, "#p0-reverse-site-error")
     assert stored(tenant, site).max_concurrent_connections == nil
   end
 
@@ -159,8 +157,8 @@ defmodule AlterneraWeb.ReverseSitesTabConnectionCapTest do
 
     submit(view, new_site_params(%{"max_concurrent_connections" => "0"}))
 
-    assert has_element?(view, "#reverse-site-form-error", "max_concurrent_connections")
-    assert has_element?(view, "form#reverse-site-form")
+    assert has_element?(view, "#p0-reverse-site-error", "max_concurrent_connections")
+    assert has_element?(view, "form#p0-reverse-site-form")
     assert stored_sites(tenant) == []
   end
 
@@ -173,8 +171,8 @@ defmodule AlterneraWeb.ReverseSitesTabConnectionCapTest do
 
     submit(view, %{"max_concurrent_connections" => "-3"})
 
-    assert has_element?(view, "#reverse-site-form-error", "max_concurrent_connections")
-    assert has_element?(view, "form#reverse-site-form")
+    assert has_element?(view, "#p0-reverse-site-error", "max_concurrent_connections")
+    assert has_element?(view, "form#p0-reverse-site-form")
     assert stored(tenant, site).max_concurrent_connections == 40
   end
 end

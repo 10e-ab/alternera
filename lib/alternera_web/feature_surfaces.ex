@@ -8,7 +8,8 @@ defmodule AlterneraWeb.FeatureSurfaces do
 
   A surface of several features (messages are about requests and systems)
   is closed only when all of them are off. Settings, clients, certificates,
-  sites, recorded traffic and the version history belong to none.
+  sites, recorded traffic and the version history belong to none. Releases
+  is a part of Pipelines, so its surfaces are closed when either is off.
   """
 
   alias Alternera.TenantFeatures
@@ -17,7 +18,7 @@ defmodule AlterneraWeb.FeatureSurfaces do
   # export routes.
   @segments %{
     "pipelines" => [:pipelines],
-    "pipeline-releases" => [:pipelines],
+    "pipeline-releases" => [:releases],
     "pipeline-triggers" => [:pipelines],
     "pipeline-executions" => [:pipelines],
     "pipeline-compilation-status" => [:pipelines],
@@ -105,7 +106,15 @@ defmodule AlterneraWeb.FeatureSurfaces do
     list_api_definition_versions: [:pipelines],
     export_pipeline: [:pipelines],
     list_test_versions: [:tests],
-    export_test: [:tests]
+    export_test: [:tests],
+    list_pipeline_releases: [:releases],
+    create_pipeline_release: [:releases],
+    activate_pipeline_release: [:releases],
+    promote_pipeline_release: [:releases],
+    roll_back_pipeline_release: [:releases],
+    discard_pipeline_release: [:releases],
+    export_pipeline_release: [:releases],
+    set_pipeline_release_control: [:releases]
   }
 
   # A Workbench tab's key type (`Workbench.parse_key/1`).
@@ -114,7 +123,7 @@ defmodule AlterneraWeb.FeatureSurfaces do
     "pipeline-executions" => :pipelines,
     "pipeline-test" => :pipelines,
     "pipeline-trigger" => :pipelines,
-    "release-compare" => :pipelines,
+    "release-compare" => :releases,
     "flow-compare" => :pipelines,
     "flow-compare-many" => :pipelines,
     "schema" => :pipelines,
@@ -185,6 +194,10 @@ defmodule AlterneraWeb.FeatureSurfaces do
   def tabs, do: Map.keys(@tabs)
 
   defp closed_by(_tenant_id, []), do: nil
+
+  # A part of Pipelines: closed with it too.
+  defp closed_by(tenant_id, [:releases]),
+    do: Enum.find([:pipelines, :releases], &TenantFeatures.off?(tenant_id, &1))
 
   defp closed_by(tenant_id, [first | _] = features),
     do: if(Enum.all?(features, &TenantFeatures.off?(tenant_id, &1)), do: first)

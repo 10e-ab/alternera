@@ -5,7 +5,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
   (`Pipelines.Releases`), what is saved but not released, from which a
   release is made, who may preview, and the releases: a ready one is
   previewed, activated, exported or deleted, the others exported or rolled
-  back to. With the Workbench on, Compare opens a comparison as a tab
+  back to. Compare opens a comparison as a Workbench tab
   (`Workbench.ReleaseCompareItem`): a ready release or an earlier one against
   what is live (what Activate or Roll back changes), the active one against
   the release before it, and what is not released against what is live.
@@ -415,7 +415,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
               <p class="text-xs text-gray-500 dark:text-gray-300">
                 A release pins these pipelines as they are saved now. Nothing goes live until you activate it.
               </p>
-              <div :if={@workbench?} class="flex flex-wrap items-center gap-2 max-w-full">
+              <div class="flex flex-wrap items-center gap-2 max-w-full">
                 <button
                   type="button"
                   id="pipelines-releases-compare-selected"
@@ -685,7 +685,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
                   <div class="flex flex-wrap items-center justify-end gap-1">
                     <% compare = compare_sides(release, @current_id, @previous_id) %>
                     <button
-                      :if={@workbench? and compare}
+                      :if={compare}
                       type="button"
                       id={"release-compare-#{release.id}"}
                       phx-click="compare"
@@ -1546,7 +1546,6 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
     |> assign(:git_writes?, EnvironmentGit.writes?(tenant_id))
     |> assign_overview(tenant_id)
     |> assign_alert_checks(tenant_id)
-    |> assign(:workbench?, Workbench.enabled?())
     |> assign_api_overview(tenant_id)
     |> assign_draft_links(tenant, unreleased)
   end

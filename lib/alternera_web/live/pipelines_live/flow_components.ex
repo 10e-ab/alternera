@@ -14,8 +14,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   With the wrappers drawn, each wrapper is a frame whose Continue step
   leads into the next one, the pipeline itself innermost, as a request
   passes through them. The links (a Call step's callee, a wrapper, Edit)
-  carry `data-workbench-open`, so with the Workbench on they open a tab;
-  without it their `href` goes to the page.
+  carry `data-workbench-open`, so a click opens a tab; their `href` is
+  the page.
   """
 
   use AlterneraWeb, :html
@@ -117,7 +117,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   end
 
   @doc """
-  The flow page of a pipeline: the link's `href` when the Workbench is off.
+  The flow page of a pipeline: the address a flow link holds, and its
+  `href` for a new browser tab.
 
   `revision:` draws the pipeline as it was at that revision (what an
   exchange recorded it ran at, `Pipelines.Revisions`), `tenant_id:` is the
@@ -5248,8 +5249,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   def revision_callout(assigns), do: ~H""
 
   @doc """
-  The Open flow link to a pipeline's flow: a Workbench tab with the
-  Workbench on (`workbench_key/3`), the flow page without (`flow_path/3`).
+  The Open flow link to a pipeline's flow: a Workbench tab
+  (`workbench_key/3`), its `href` the flow page (`flow_path/3`).
   It previews `exchange_id` and brings `step_id` into view, when given.
   """
   attr :id, :string, required: true

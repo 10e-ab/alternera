@@ -102,7 +102,6 @@ defmodule AlterneraWeb.PipelinesLive.OtherPipelinesTest do
     tenant: tenant,
     pipeline: pipeline
   } do
-    set_feature_flag(:workbench_enabled, true)
     {:ok, view, _html} = live_isolated(conn, AlterneraWeb.WorkbenchLive, session: %{})
 
     render_hook(view, "init", %{

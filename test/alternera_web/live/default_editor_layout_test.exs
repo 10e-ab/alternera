@@ -10,6 +10,7 @@ defmodule AlterneraWeb.DefaultEditorLayoutTest do
   # when it exits, so the application's registry and supervisor are
   # shared without one test seeing another's.
   use AlterneraWeb.ConnCase, async: true
+  import AlterneraWeb.WorkbenchHelpers, only: [open_workbench: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -19,6 +20,7 @@ defmodule AlterneraWeb.DefaultEditorLayoutTest do
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Testing.Test
   alias AlterneraWeb.Workbench.PipelineFlowItem
+  alias AlterneraWeb.Workbench.TestEditorItem
 
   setup %{conn: conn} do
     tenant = create_tenant(%{name: "Layout #{System.unique_integer([:positive])}"})
@@ -81,13 +83,11 @@ defmodule AlterneraWeb.DefaultEditorLayoutTest do
     view
   end
 
-  defp open_test(ctx, user, query \\ "") do
-    {:ok, view, _html} = live(log_in_user(ctx.conn, user), "/tests/#{ctx.mock.id}/edit#{query}")
-    view
-  end
+  defp open_test(ctx, user),
+    do: open_workbench(log_in_user(ctx.conn, user), "test:#{ctx.mock.id}")
 
   defp test_layout(view),
-    do: view |> element("#test-layout [aria-checked='true']") |> render()
+    do: view |> element("#p0-test-layout [aria-checked='true']") |> render()
 
   test "not set, pipelines keep the canvas and tests Parallel", ctx do
     assert has_element?(open_flow(ctx, ctx.user), "#pipeline-flow[data-layout='canvas']")
@@ -126,8 +126,13 @@ defmodule AlterneraWeb.DefaultEditorLayoutTest do
              "#pipeline-flow[data-layout='parallel']"
            )
 
-    assert test_layout(open_test(ctx, user, "?test_layout=parallel")) =~
-             ~s(data-layout="parallel")
+    item = %{
+      current_user: user,
+      tenant_id: ctx.mock.tenant_id,
+      page_url: "/tests?test_layout=parallel"
+    }
+
+    assert {:ok, %{layout: "parallel"}} = TestEditorItem.load(ctx.mock.id, item)
   end
 
   test "a new pipeline opens in it too, on the page and in a Workbench tab", ctx do
@@ -184,10 +189,10 @@ defmodule AlterneraWeb.DefaultEditorLayoutTest do
       })
       |> Ash.create!(authorize?: false, tenant: ctx.mock.tenant_id)
 
-    {:ok, view, _html} = live(log_in_user(ctx.conn, user), "/tests/#{probe.id}/edit")
+    view = open_workbench(log_in_user(ctx.conn, user), "test:#{probe.id}")
 
     assert test_layout(view) =~ ~s(data-layout="parallel")
-    refute has_element?(view, "#test-layout-vertical")
+    refute has_element?(view, "#p0-test-layout-vertical")
   end
 
   describe "Settings" do

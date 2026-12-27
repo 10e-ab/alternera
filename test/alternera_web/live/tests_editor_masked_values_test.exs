@@ -18,6 +18,7 @@ defmodule AlterneraWeb.TestsEditorMaskedValuesTest do
   use AlterneraWeb.ConnCase, async: true
 
   import ExUnit.CaptureLog
+  import AlterneraWeb.WorkbenchHelpers
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -75,14 +76,14 @@ defmodule AlterneraWeb.TestsEditorMaskedValuesTest do
   end
 
   defp open_editor(conn, user, mock) do
-    {:ok, view, html} = live(log_in_user(conn, user), "/tests/#{mock.id}/edit")
+    {:ok, view, html} = live_test_editor(log_in_user(conn, user), "/tests/#{mock.id}/edit")
     {view, html}
   end
 
   defp stored(mock, tenant), do: Ash.get!(Test, mock.id, authorize?: false, tenant: tenant.id)
 
   defp save(view, params \\ %{}) do
-    view |> form("#test-editor-form", %{"test" => params}) |> render_submit()
+    view |> form("#p0-test-editor-form", %{"test" => params}) |> render_submit()
   end
 
   # The key of the response header row that holds `@header`: the rows are
@@ -112,17 +113,17 @@ defmodule AlterneraWeb.TestsEditorMaskedValuesTest do
       refute_stored_values(render(view))
 
       key = header_key(view)
-      assert has_element?(view, "#response-header-value-#{key}-masked")
-      assert has_element?(view, "#response-header-value-#{key}-override")
-      refute has_element?(view, "#response-header-value-#{key}-reveal")
-      refute has_element?(view, "#response-header-value-#{key}")
+      assert has_element?(view, "#p0-response-header-value-#{key}-masked")
+      assert has_element?(view, "#p0-response-header-value-#{key}-override")
+      refute has_element?(view, "#p0-response-header-value-#{key}-reveal")
+      refute has_element?(view, "#p0-response-header-value-#{key}")
 
-      assert has_element?(view, "#condition-1-value-masked")
-      refute has_element?(view, "#condition-1-value-reveal")
+      assert has_element?(view, "#p0-condition-1-value-masked")
+      refute has_element?(view, "#p0-condition-1-value-reveal")
 
-      assert view |> element("#test_response_body") |> render() =~ "lunch"
-      assert has_element?(view, "#test_response_body_masking")
-      refute has_element?(view, "#test_response_body_masking-reveal")
+      assert view |> element("#p0-test_response_body") |> render() =~ "lunch"
+      assert has_element?(view, "#p0-test_response_body_masking")
+      refute has_element?(view, "#p0-test_response_body_masking-reveal")
       # The ordinary header is an ordinary input.
       assert render(view) =~ "application/json"
     end
@@ -168,16 +169,16 @@ defmodule AlterneraWeb.TestsEditorMaskedValuesTest do
       {view, _html} = open_editor(ctx.conn, ctx.editor, ctx.mock)
       key = header_key(view)
 
-      html = view |> element("#response-header-value-#{key}-override") |> render_click()
+      html = view |> element("#p0-response-header-value-#{key}-override") |> render_click()
       refute_stored_values(html)
 
       # An empty input, and the way back to the stored value.
-      assert has_element?(view, ~s(#response-header-value-#{key}[value=""]))
-      assert has_element?(view, "#response-header-value-#{key}-discard")
-      refute has_element?(view, "#response-header-value-#{key}-masked")
+      assert has_element?(view, ~s(#p0-response-header-value-#{key}[value=""]))
+      assert has_element?(view, "#p0-response-header-value-#{key}-discard")
+      refute has_element?(view, "#p0-response-header-value-#{key}-masked")
 
       view
-      |> element("#response-header-value-#{key}")
+      |> element("#p0-response-header-value-#{key}")
       |> render_blur(%{"value" => "cust-new-value"})
 
       save(view)
@@ -193,16 +194,16 @@ defmodule AlterneraWeb.TestsEditorMaskedValuesTest do
       {view, _html} = open_editor(ctx.conn, ctx.editor, ctx.mock)
       key = header_key(view)
 
-      view |> element("#response-header-value-#{key}-override") |> render_click()
+      view |> element("#p0-response-header-value-#{key}-override") |> render_click()
 
       view
-      |> element("#response-header-value-#{key}")
+      |> element("#p0-response-header-value-#{key}")
       |> render_blur(%{"value" => "typed-then-dropped"})
 
-      html = view |> element("#response-header-value-#{key}-discard") |> render_click()
+      html = view |> element("#p0-response-header-value-#{key}-discard") |> render_click()
       refute html =~ "typed-then-dropped"
       refute_stored_values(html)
-      assert has_element?(view, "#response-header-value-#{key}-masked")
+      assert has_element?(view, "#p0-response-header-value-#{key}-masked")
 
       save(view)
 
@@ -212,10 +213,10 @@ defmodule AlterneraWeb.TestsEditorMaskedValuesTest do
     test "replaces a masked condition value through the override", ctx do
       {view, _html} = open_editor(ctx.conn, ctx.editor, ctx.mock)
 
-      view |> element("#condition-1-value-override") |> render_click()
-      assert has_element?(view, ~s(#condition-1-value[value=""]))
+      view |> element("#p0-condition-1-value-override") |> render_click()
+      assert has_element?(view, ~s(#p0-condition-1-value[value=""]))
 
-      view |> element("#condition-1-value") |> render_keyup(%{"value" => "cond-new-value"})
+      view |> element("#p0-condition-1-value") |> render_keyup(%{"value" => "cond-new-value"})
       save(view)
 
       saved = stored(ctx.mock, ctx.tenant)
@@ -232,10 +233,10 @@ defmodule AlterneraWeb.TestsEditorMaskedValuesTest do
       html = capture_log_html(fn -> save(view, %{"response_text_body" => edited}) end)
 
       refute_stored_values(html)
-      assert has_element?(view, "#test-editor-form-error")
-      assert has_element?(view, "#test_response_body_errors")
+      assert has_element?(view, "#p0-test-editor-form-error")
+      assert has_element?(view, "#p0-test_response_body_errors")
 
-      message = view |> element("#test_response_body_errors") |> render()
+      message = view |> element("#p0-test_response_body_errors") |> render()
       assert message =~ "masked parts"
       assert message =~ "replace all of it"
       refute message =~ "%{"
@@ -270,8 +271,8 @@ defmodule AlterneraWeb.TestsEditorMaskedValuesTest do
         assert message =~ "not allowed"
       end
 
-      assert has_element?(view, "#response-header-value-#{key}-masked")
-      assert has_element?(view, "#condition-1-value-masked")
+      assert has_element?(view, "#p0-response-header-value-#{key}-masked")
+      assert has_element?(view, "#p0-condition-1-value-masked")
       refute_stored_values(render(view))
     end
 
@@ -282,12 +283,12 @@ defmodule AlterneraWeb.TestsEditorMaskedValuesTest do
       # The header is renamed under the token it shows: there is no stored
       # value for the new name.
       view
-      |> element("#response-header-name-#{key}")
+      |> element("#p0-response-header-name-#{key}")
       |> render_blur(%{"value" => "X-Renamed"})
 
       capture_log_html(fn -> save(view) end)
 
-      message = view |> element("#response-headers-errors") |> render()
+      message = view |> element("#p0-response-headers-errors") |> render()
       assert message =~ "X-Renamed"
       assert message =~ "nothing is stored"
 
@@ -301,27 +302,27 @@ defmodule AlterneraWeb.TestsEditorMaskedValuesTest do
 
       refute_stored_values(html)
       key = header_key(view)
-      assert has_element?(view, "#response-header-value-#{key}-masked")
-      assert has_element?(view, "#response-header-value-#{key}-reveal")
-      refute has_element?(view, "#response-header-value-#{key}-override")
-      assert has_element?(view, "#test_response_body[readonly]")
+      assert has_element?(view, "#p0-response-header-value-#{key}-masked")
+      assert has_element?(view, "#p0-response-header-value-#{key}-reveal")
+      refute has_element?(view, "#p0-response-header-value-#{key}-override")
+      assert has_element?(view, "#p0-test_response_body[readonly]")
 
-      html = view |> element("#response-header-value-#{key}-reveal") |> render_click()
+      html = view |> element("#p0-response-header-value-#{key}-reveal") |> render_click()
       assert html =~ @header_value
       # One row was revealed, not the form.
       refute html =~ @condition_value
       refute html =~ @card
 
-      html = view |> element("#condition-1-value-reveal") |> render_click()
+      html = view |> element("#p0-condition-1-value-reveal") |> render_click()
       assert html =~ @condition_value
 
-      html = view |> element("#test_response_body_masking-reveal") |> render_click()
+      html = view |> element("#p0-test_response_body_masking-reveal") |> render_click()
       assert html =~ @card
-      refute has_element?(view, "#test_response_body[readonly]")
+      refute has_element?(view, "#p0-test_response_body[readonly]")
 
-      html = view |> element("#response-header-value-#{key}-hide") |> render_click()
+      html = view |> element("#p0-response-header-value-#{key}-hide") |> render_click()
       refute html =~ @header_value
-      assert has_element?(view, "#response-header-value-#{key}-masked")
+      assert has_element?(view, "#p0-response-header-value-#{key}-masked")
     end
 
     test "keeps what they did not reveal when they save", ctx do
@@ -341,13 +342,13 @@ defmodule AlterneraWeb.TestsEditorMaskedValuesTest do
       {view, _html} = open_editor(ctx.conn, ctx.admin, ctx.mock)
       key = header_key(view)
 
-      view |> element("#response-header-value-#{key}-reveal") |> render_click()
+      view |> element("#p0-response-header-value-#{key}-reveal") |> render_click()
 
       view
-      |> element("#response-header-value-#{key}")
+      |> element("#p0-response-header-value-#{key}")
       |> render_blur(%{"value" => @header_value <> "-edited"})
 
-      view |> element("#test_response_body_masking-reveal") |> render_click()
+      view |> element("#p0-test_response_body_masking-reveal") |> render_click()
       edited = ~s({"card": "#{@card}", "note": "dinner"})
       save(view, %{"response_text_body" => edited})
 
@@ -369,7 +370,7 @@ defmodule AlterneraWeb.TestsEditorMaskedValuesTest do
     test "may write the mask token as a literal value", ctx do
       {view, _html} = open_editor(ctx.conn, ctx.admin, ctx.mock)
 
-      view |> element("#test_response_body_masking-reveal") |> render_click()
+      view |> element("#p0-test_response_body_masking-reveal") |> render_click()
       save(view, %{"response_text_body" => "literal #{@mask}"})
 
       assert stored(ctx.mock, ctx.tenant).response_text_body == "literal #{@mask}"
@@ -404,7 +405,7 @@ defmodule AlterneraWeb.TestsEditorMaskedValuesTest do
 
     test "stores the recorded values for a developer who was never sent them", ctx do
       {:ok, view, html} =
-        live(
+        live_test_editor(
           log_in_user(ctx.conn, ctx.editor),
           "/tests/new?type=mock&from_exchange=#{ctx.exchange.id}"
         )
@@ -429,12 +430,14 @@ defmodule AlterneraWeb.TestsEditorMaskedValuesTest do
 
     test "does not copy a masked value of the exchange into a new condition", ctx do
       {:ok, view, _html} =
-        live(
+        live_test_editor(
           log_in_user(ctx.conn, ctx.editor),
           "/tests/new?type=mock&from_exchange=#{ctx.exchange.id}"
         )
 
-      view |> element("#add-condition-picker") |> render_change(%{"condition_type" => "header"})
+      view
+      |> element("#p0-add-condition-picker")
+      |> render_change(%{"condition_type" => "header"})
 
       [key] =
         view
@@ -445,28 +448,28 @@ defmodule AlterneraWeb.TestsEditorMaskedValuesTest do
 
       html =
         view
-        |> element("#condition-#{key}-field")
+        |> element("#p0-condition-#{key}-field")
         |> render_keyup(%{"value" => @header})
 
       refute html =~ "req-SEKRIT-header"
       # An empty input to type the value into, not the token of a value that
       # is stored nowhere for this condition.
-      assert has_element?(view, ~s(#condition-#{key}-value[value=""]))
-      refute has_element?(view, "#condition-#{key}-value-masked")
+      assert has_element?(view, ~s(#p0-condition-#{key}-value[value=""]))
+      refute has_element?(view, "#p0-condition-#{key}-value-masked")
     end
 
     test "stores an override in place of the recorded value", ctx do
       {:ok, view, _html} =
-        live(
+        live_test_editor(
           log_in_user(ctx.conn, ctx.editor),
           "/tests/new?type=mock&from_exchange=#{ctx.exchange.id}"
         )
 
       key = header_key(view)
-      view |> element("#response-header-value-#{key}-override") |> render_click()
+      view |> element("#p0-response-header-value-#{key}-override") |> render_click()
 
       view
-      |> element("#response-header-value-#{key}")
+      |> element("#p0-response-header-value-#{key}")
       |> render_blur(%{"value" => "cust-overridden"})
 
       save(view, %{"response_text_body" => ~s({"note": "replaced"})})
@@ -478,7 +481,7 @@ defmodule AlterneraWeb.TestsEditorMaskedValuesTest do
 
     test "opens masked for a tenant admin and stores the recorded values", ctx do
       {:ok, view, html} =
-        live(
+        live_test_editor(
           log_in_user(ctx.conn, ctx.admin),
           "/tests/new?type=mock&from_exchange=#{ctx.exchange.id}"
         )

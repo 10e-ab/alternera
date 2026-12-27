@@ -1,7 +1,7 @@
 defmodule AlterneraWeb.TenantShow.ClientsTabIpClaimTest do
   @moduledoc """
   Adding a source address to a client claims that address for the whole
-  installation, so the Manage IP Addresses modal offers it only to a client
+  installation, so the client tab offers it only to a client
   the `ProxyIpAddress` create policy lets through: the licensed super admin
   anywhere, a tenant admin only while the installation has a single tenant.
 
@@ -14,6 +14,7 @@ defmodule AlterneraWeb.TenantShow.ClientsTabIpClaimTest do
 
   import Ecto.Query, only: [from: 2]
   import ExUnit.CaptureLog
+  import AlterneraWeb.WorkbenchHelpers, only: [open_client: 3]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -23,6 +24,8 @@ defmodule AlterneraWeb.TenantShow.ClientsTabIpClaimTest do
   alias Alternera.Accounts.Tenant
   alias Alternera.Licensing
   alias AlterneraWeb.TenantShow.ClientForm
+  alias AlterneraWeb.Workbench
+  alias AlterneraWeb.Workbench.ClientItem
 
   @sentence "Only a super admin can add an IP address on an installation with more than one tenant."
 
@@ -46,47 +49,29 @@ defmodule AlterneraWeb.TenantShow.ClientsTabIpClaimTest do
     |> Ash.count!(authorize?: false)
   end
 
-  # The tab loads its rows from a Task, so the row's button is polled for.
-  defp open_ip_modal(conn, user, tenant, client) do
-    {:ok, view, _html} =
-      live(log_in_user(conn, user), "/tenants/#{tenant.id}?tenants_tab=clients")
-
-    button = "button[phx-click='manage_ip_addresses'][phx-value-id='#{client.id}']"
-
-    assert_eventually(fn -> assert has_element?(view, button) end)
-
-    view |> element(button) |> render_click()
-    assert has_element?(view, "#ip-management-modal")
-    view
-  end
-
   # What the Add IP button sends, pushed straight at the component so it
   # arrives whether or not the button is on the page.
   defp push_add_ip(view, client, ip) do
     view
-    |> with_target("#clients-tab")
-    |> render_click("add_ip_address", %{
-      "client-id" => client.id,
-      "ip" => ip,
-      "description" => ""
-    })
+    |> with_target("#" <> Workbench.item_dom_id(ClientItem.key(client.tenant_id, client.id)))
+    |> render_click("add_ip", %{"ip" => ip, "description" => ""})
   end
 
   describe "a tenant admin on an installation with several tenants" do
     test "sees the sentence instead of the inputs, and keeps the list", ctx do
       row = create_proxy_ip(ctx.client, ctx.tenant, unique_ip())
-      view = open_ip_modal(ctx.conn, ctx.admin, ctx.tenant, ctx.client)
+      view = open_client(log_in_user(ctx.conn, ctx.admin), ctx.tenant, ctx.client)
 
-      assert has_element?(view, "#ip-claim-restricted", @sentence)
-      refute has_element?(view, "#new_ip_address")
-      refute has_element?(view, "#add-ip-form")
+      assert has_element?(view, "#p0-client-ip-claim-restricted", @sentence)
+      refute has_element?(view, "#p0-client-ip-address")
+      refute has_element?(view, "#p0-client-add-ip")
 
-      assert has_element?(view, "button[phx-click='toggle_ip_address'][phx-value-id='#{row.id}']")
-      assert has_element?(view, "button[phx-click='delete_ip_address'][phx-value-id='#{row.id}']")
+      assert has_element?(view, "#p0-client-toggle-ip-#{row.id}")
+      assert has_element?(view, "#p0-client-delete-ip-#{row.id}")
     end
 
     test "is answered with the sentence when the event is pushed anyway", ctx do
-      view = open_ip_modal(ctx.conn, ctx.admin, ctx.tenant, ctx.client)
+      view = open_client(log_in_user(ctx.conn, ctx.admin), ctx.tenant, ctx.client)
       ip = unique_ip()
 
       # The test env runs at `level: :none`. The level is raised for the
@@ -98,7 +83,7 @@ defmodule AlterneraWeb.TenantShow.ClientsTabIpClaimTest do
       log = capture_log(fn -> push_add_ip(view, ctx.client, ip) end)
       Logger.delete_module_level(ClientForm)
 
-      assert has_element?(view, "#ip-error", @sentence)
+      assert has_element?(view, "#p0-client-ip-error", @sentence)
       assert row_count(ip) == 0
 
       assert log =~ "add_ip_address refused"
@@ -110,21 +95,20 @@ defmodule AlterneraWeb.TenantShow.ClientsTabIpClaimTest do
   describe "a licensed super admin" do
     test "gets the inputs and can add an address", ctx do
       super_admin = create_user(%{is_super_admin: true})
-      view = open_ip_modal(ctx.conn, super_admin, ctx.tenant, ctx.client)
+      view = open_client(log_in_user(ctx.conn, super_admin), ctx.tenant, ctx.client)
 
-      assert has_element?(view, "#new_ip_address")
-      assert has_element?(view, "#add-ip-form")
-      refute has_element?(view, "#ip-claim-restricted")
+      assert has_element?(view, "#p0-client-ip-address")
+      assert has_element?(view, "#p0-client-add-ip")
+      refute has_element?(view, "#p0-client-ip-claim-restricted")
 
-      # Through the form itself: the client's id rides in a hidden
-      # field and the two inputs are named, with no script involved.
+      # Through the form itself.
       ip = unique_ip()
 
       view
-      |> form("#add-ip-form", %{"ip" => ip, "description" => "office"})
+      |> form("#p0-client-add-ip", %{"ip" => ip, "description" => "office"})
       |> render_submit()
 
-      refute has_element?(view, "#ip-error")
+      refute has_element?(view, "#p0-client-ip-error")
       assert row_count(ip) == 1
       assert render(view) =~ ip
     end
@@ -145,15 +129,15 @@ defmodule AlterneraWeb.TenantShow.ClientsTabIpClaimTest do
     end
 
     test "gets the inputs and can add an address", ctx do
-      view = open_ip_modal(ctx.conn, ctx.admin, ctx.tenant, ctx.client)
+      view = open_client(log_in_user(ctx.conn, ctx.admin), ctx.tenant, ctx.client)
 
-      assert has_element?(view, "#new_ip_address")
-      refute has_element?(view, "#ip-claim-restricted")
+      assert has_element?(view, "#p0-client-ip-address")
+      refute has_element?(view, "#p0-client-ip-claim-restricted")
 
       ip = unique_ip()
       push_add_ip(view, ctx.client, ip)
 
-      refute has_element?(view, "#ip-error")
+      refute has_element?(view, "#p0-client-ip-error")
       assert row_count(ip) == 1
     end
   end

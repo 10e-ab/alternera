@@ -19,7 +19,6 @@ defmodule AlterneraWeb.WorkbenchResourceUiItemTest do
   alias AlterneraWeb.WorkbenchLive
 
   setup %{conn: conn} do
-    set_feature_flag(:workbench_enabled, true)
     tenant = create_tenant()
     admin = create_user(%{current_tenant_id: tenant.id})
     ctx = %{tenant_id: tenant.id, actor: admin}

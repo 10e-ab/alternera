@@ -96,9 +96,12 @@
               class="whitespace-nowrap text-gray-500 dark:text-gray-300"
             >
               <span class="inline-flex items-center gap-2">
-                {source_label(env.source)}
+                {source_label(@releases? && env.source)}
                 <.alternera_badge
-                  :if={@compile_licensed and env.compile_releases and env.source == :releases}
+                  :if={
+                    @releases? and @compile_licensed and env.compile_releases and
+                      env.source == :releases
+                  }
                   color="green"
                 >
                   compiled
@@ -227,7 +230,19 @@
           </p>
         </div>
 
-        <div :if={!builtin?(@editing_environment)}>
+        <%!-- With the tenant's Releases feature off what is about releases is
+              not shown, and goes back as it is. The built-in environment
+              sends its source and place above. --%>
+        <div :if={!@releases?} id="environment-releases-kept">
+          <input
+            :for={field <- kept_fields(@editing_environment)}
+            type="hidden"
+            name={"environment_form[#{field}]"}
+            value={@environment_form[field]}
+          />
+        </div>
+
+        <div :if={@releases? and !builtin?(@editing_environment)}>
           <.input
             id="environment_form_source"
             type="select"
@@ -245,7 +260,7 @@
               traffic runs on its own installation. --%>
         <div
           :if={
-            @environment_form["source"] == "releases" and
+            @releases? and @environment_form["source"] == "releases" and
               @environment_form["location"] != "remote"
           }
           id="environment-compile"
@@ -265,7 +280,7 @@
           </p>
         </div>
 
-        <div id="environment-git" class="space-y-3">
+        <div :if={@releases?} id="environment-git" class="space-y-3">
           <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">Git</h4>
           <div>
             <.input

@@ -7,6 +7,7 @@ defmodule AlterneraWeb.TestsEditorSpyStatusTest do
   """
 
   use AlterneraWeb.ConnCase, async: true
+  import AlterneraWeb.WorkbenchHelpers
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -85,10 +86,11 @@ defmodule AlterneraWeb.TestsEditorSpyStatusTest do
     exchange = create_exchange(tenant, %{status_code: 201})
     name = "spy from 201 #{System.unique_integer([:positive])}"
 
-    {:ok, view, _html} = live(conn, "/tests/new?type=spy&from_exchange=#{exchange.id}")
+    {:ok, view, _html} =
+      live_test_editor(conn, "/tests/new?type=spy&from_exchange=#{exchange.id}")
 
     view
-    |> form("#test-editor-form", test: %{"name" => name, "type" => "spy", "enabled" => "true"})
+    |> form("#p0-test-editor-form", test: %{"name" => name, "type" => "spy", "enabled" => "true"})
     |> render_submit()
 
     assert %Test{status_code: 201, response_delay_ms: 0} = find_by_name(tenant, name)
@@ -97,10 +99,10 @@ defmodule AlterneraWeb.TestsEditorSpyStatusTest do
   test "updating a spy does not reset its status code", %{conn: conn, tenant: tenant} do
     spy = create_test(tenant, %{type: :spy, status_code: 404})
 
-    {:ok, view, _html} = live(conn, "/tests/#{spy.id}/edit")
+    {:ok, view, _html} = live_test_editor(conn, "/tests/#{spy.id}/edit")
 
     view
-    |> form("#test-editor-form",
+    |> form("#p0-test-editor-form",
       test: %{"name" => spy.name, "type" => "spy", "enabled" => "true"}
     )
     |> render_submit()

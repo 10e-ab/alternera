@@ -784,7 +784,7 @@ defmodule AlterneraWeb.TestsListIgnoreRulesTest do
   end
 
   describe "Edit Test button in the review modal" do
-    test "the review modal offers Edit Test and clicking it navigates to the edit page", %{
+    test "the review modal offers Edit Test, which opens the editor in the Workbench", %{
       conn: conn,
       tenant: tenant
     } do
@@ -798,8 +798,8 @@ defmodule AlterneraWeb.TestsListIgnoreRulesTest do
       |> element("#diff-modal-edit-test")
       |> render_click()
 
-      {path, _flash} = assert_redirect(view)
-      assert path =~ "/tests/#{test_record.id}/edit"
+      item = "test:#{test_record.id}"
+      assert_push_event(view, "workbench:open", %{item: ^item})
     end
 
     test "Edit Test is present on a body-drift finding modal", %{

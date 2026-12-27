@@ -9,6 +9,7 @@ defmodule AlterneraWeb.Components.ReplayModalCopyTest do
 
   use AlterneraWeb.ConnCase, async: true
 
+  import AlterneraWeb.ReplayHost, only: [open_replay: 4, replay_assigns: 1]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -19,71 +20,10 @@ defmodule AlterneraWeb.Components.ReplayModalCopyTest do
   alias Alternera.Repo
   alias Alternera.SettingsCache
   alias Alternera.Testing.AuthProfile
-  alias AlterneraWeb.Components.ReplayModal
 
   @redacted DataRedactor.redacted_value()
   @card "4111-2222-3333"
   @url "https://copy.example.test/parts/7?page=2"
-
-  defmodule HostLive do
-    @moduledoc false
-    use AlterneraWeb, :live_view
-
-    @impl true
-    def mount(_params, %{"tenant_id" => tenant_id, "user" => user} = session, socket) do
-      # The test's own settings cache: masking reads it here.
-      Enum.each(session["settings"], fn {key, value} -> Process.put(key, value) end)
-      {:ok, assign(socket, tenant_id: tenant_id, user: user, pipeline: session["pipeline"])}
-    end
-
-    @impl true
-    def handle_event("open_copy", %{"exchange" => exchange} = params, socket) do
-      copy = %{pipeline_id: socket.assigns.pipeline.id, exchange_id: exchange}
-
-      copy =
-        if params["reverse"], do: Map.put(copy, :direction, :reverse), else: copy
-
-      send_update(ReplayModal,
-        id: "replay-modal",
-        open_copy: copy,
-        pipeline: socket.assigns.pipeline
-      )
-
-      {:noreply, socket}
-    end
-
-    def handle_event("open_request", params, socket) do
-      send_update(ReplayModal,
-        id: "replay-modal",
-        open_request: %{
-          method: params["method"],
-          url: params["url"],
-          direction: String.to_existing_atom(params["direction"])
-        },
-        pipeline: socket.assigns.pipeline
-      )
-
-      {:noreply, socket}
-    end
-
-    @impl true
-    def render(assigns) do
-      ~H"""
-      <.live_component
-        module={ReplayModal}
-        id="replay-modal"
-        tenant_id={@tenant_id}
-        current_user={@user}
-        masking_enabled={true}
-        masking_permitted={false}
-        mask_headers={["x-secret"]}
-        mask_query_params={["token"]}
-        notify_close={true}
-        notify_run={true}
-      />
-      """
-    end
-  end
 
   setup do
     tenant = create_tenant(%{mask_body_patterns: [~s("card":\\s*"[^"]*")]})
@@ -141,53 +81,34 @@ defmodule AlterneraWeb.Components.ReplayModalCopyTest do
     id
   end
 
-  defp host(ctx, user \\ nil) do
-    {:ok, view, _html} =
-      live_isolated(build_conn(), HostLive,
-        session: %{
-          "tenant_id" => ctx.tenant.id,
-          "user" => user || ctx.user,
-          "settings" => SettingsCache.instance_pdict_entries(),
-          "pipeline" => %{
-            id: to_string(ctx.pipeline.id),
-            name: ctx.pipeline.name,
-            revision: ctx.pipeline.revision
-          }
-        }
-      )
-
-    view
+  defp open_copy(ctx, id, copy \\ %{}) do
+    copy = Map.merge(%{pipeline_id: to_string(ctx.pipeline.id), exchange_id: id}, copy)
+    open_on(ctx, open_copy: copy)
   end
 
-  defp open_copy(view, id, params \\ %{}) do
-    render_hook(view, "open_copy", Map.put(params, "exchange", id))
-    render(view)
-    view
-  end
+  defp open_request(ctx, method, url, direction \\ :forward),
+    do: open_on(ctx, open_request: %{method: method, url: url, direction: direction})
 
-  defp open_request(view, method, url, direction \\ "forward") do
-    render_hook(view, "open_request", %{
-      "method" => method,
-      "url" => url,
-      "direction" => direction
-    })
-
-    render(view)
-    view
-  end
-
-  defp modal(view) do
-    {cid_to_component, _id_to_cid, _uuids} = :sys.get_state(view.pid).components
-
-    Enum.find_value(cid_to_component, fn
-      {_cid, {_module, "replay-modal", assigns, _private, _prints}} -> assigns
-      _other -> nil
-    end)
+  defp open_on(ctx, opening) do
+    open_replay(ctx.tenant, ctx.user, opening,
+      settings: SettingsCache.instance_pdict_entries(),
+      pipeline: %{
+        id: to_string(ctx.pipeline.id),
+        name: ctx.pipeline.name,
+        revision: ctx.pipeline.revision
+      },
+      masking: %{
+        masking_enabled: true,
+        masking_permitted: false,
+        mask_headers: ["x-secret"],
+        mask_query_params: ["token"]
+      }
+    )
   end
 
   defp send_replay(view) do
     html = view |> form("#replay-modal-form") |> render_submit()
-    {modal(view).replay_summary != nil, html}
+    {replay_assigns(view).replay_summary != nil, html}
   end
 
   defp change(view, params) do
@@ -197,7 +118,7 @@ defmodule AlterneraWeb.Components.ReplayModalCopyTest do
   # Sets the rows named, leaving the rest as they stand.
   defp check_row(view, field, key, value \\ nil) do
     rows =
-      for {row, index} <- Enum.with_index(Map.fetch!(modal(view), field)),
+      for {row, index} <- Enum.with_index(Map.fetch!(replay_assigns(view), field)),
           row.enabled or row.key == key,
           into: %{} do
         {Integer.to_string(index),
@@ -219,10 +140,9 @@ defmodule AlterneraWeb.Components.ReplayModalCopyTest do
           request_storage_type: "inline_text"
         })
 
-      view = ctx |> host() |> open_copy(id)
-      assigns = modal(view)
+      view = open_copy(ctx, id)
+      assigns = replay_assigns(view)
 
-      assert assigns.open
       assert assigns.load_error == nil
       assert assigns.method == "POST"
       assert assigns.url == @url
@@ -235,26 +155,26 @@ defmodule AlterneraWeb.Components.ReplayModalCopyTest do
     end
 
     test "says so when the copy has gone", ctx do
-      view = ctx |> host() |> open_copy(Uniq.UUID.uuid7())
+      view = open_copy(ctx, Uniq.UUID.uuid7())
 
       assert render(view) =~ "no longer holds"
-      assert modal(view).load_error
+      assert replay_assigns(view).load_error
     end
 
     test "a member who may not replay gets nothing of it", ctx do
       id = keep_copy(ctx)
       viewer = MaskingFixtures.member(ctx.tenant, "log_viewer")
 
-      view = ctx |> host(viewer) |> open_copy(id)
+      view = open_copy(%{ctx | user: viewer}, id)
 
-      assert modal(view).load_error
-      assert modal(view).url == ""
+      assert replay_assigns(view).load_error
+      assert replay_assigns(view).url == ""
     end
 
     test "a reverse site's copy goes back through the site", ctx do
       id = keep_copy(ctx)
 
-      view = ctx |> host() |> open_copy(id, %{"reverse" => "true"})
+      view = open_copy(ctx, id, %{direction: :reverse})
 
       assert has_element?(view, "option[value=proxy]", "Through the reverse site")
       refute has_element?(view, "input[name=record_exchange]")
@@ -266,7 +186,7 @@ defmodule AlterneraWeb.Components.ReplayModalCopyTest do
           request_headers: %{"host" => "copy.example.test", "x-secret" => "real-secret"}
         })
 
-      view = ctx |> host() |> open_copy(id)
+      view = open_copy(ctx, id)
       html = render(view)
 
       refute html =~ "real-secret"
@@ -283,9 +203,9 @@ defmodule AlterneraWeb.Components.ReplayModalCopyTest do
 
       id = keep_copy(ctx, %{request_text_body: body, request_storage_type: "inline_text"})
 
-      view = ctx |> host() |> open_copy(id)
+      view = open_copy(ctx, id)
 
-      assert modal(view).body_lock == :masked
+      assert replay_assigns(view).body_lock == :masked
       refute render(view) =~ @card
     end
   end
@@ -297,10 +217,10 @@ defmodule AlterneraWeb.Components.ReplayModalCopyTest do
           request_headers: %{"authorization" => @redacted, "x-kept" => "yes"}
         })
 
-      {:ok, id: id, view: ctx |> host() |> open_copy(id)}
+      {:ok, id: id, view: open_copy(ctx, id)}
     end
 
-    defp header(view, key), do: Enum.find(modal(view).headers, &(&1.key == key))
+    defp header(view, key), do: Enum.find(replay_assigns(view).headers, &(&1.key == key))
 
     test "starts unchecked with a note", %{view: view} do
       assert header(view, "authorization").enabled == false
@@ -314,7 +234,7 @@ defmodule AlterneraWeb.Components.ReplayModalCopyTest do
       assert header(view, "authorization").enabled
       assert {false, html} = send_replay(view)
       assert html =~ "authorization"
-      assert modal(view).response_error =~ "redacted"
+      assert replay_assigns(view).response_error =~ "redacted"
     end
 
     test "goes once a value is typed", %{view: view} do
@@ -344,9 +264,9 @@ defmodule AlterneraWeb.Components.ReplayModalCopyTest do
       |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
 
       id = keep_copy(ctx, %{request_headers: %{"authorization" => @redacted}})
-      view = ctx |> host() |> open_copy(id)
+      view = open_copy(ctx, id)
 
-      assert modal(view).reauthorize
+      assert replay_assigns(view).reauthorize
 
       change(view, %{
         "reauthorize" => "true",
@@ -367,16 +287,18 @@ defmodule AlterneraWeb.Components.ReplayModalCopyTest do
     test "starts unchecked, out of the URL, and cannot come back as the token", ctx do
       id = keep_copy(ctx, %{url: "https://copy.example.test/p?key=#{@redacted}&page=2"})
 
-      view = ctx |> host() |> open_copy(id)
+      view = open_copy(ctx, id)
 
-      assert [%{key: "key", enabled: false}, %{key: "page", enabled: true}] = modal(view).params
-      assert modal(view).url == "https://copy.example.test/p?page=2"
+      assert [%{key: "key", enabled: false}, %{key: "page", enabled: true}] =
+               replay_assigns(view).params
+
+      assert replay_assigns(view).url == "https://copy.example.test/p?page=2"
       assert has_element?(view, "[id$='-params-0-redacted']")
 
       check_row(view, :params, "key")
 
       assert {false, _html} = send_replay(view)
-      assert modal(view).response_error =~ "redacted"
+      assert replay_assigns(view).response_error =~ "redacted"
     end
   end
 
@@ -389,15 +311,15 @@ defmodule AlterneraWeb.Components.ReplayModalCopyTest do
     end
 
     test "a cut body says so and is not sent as it stands", ctx do
-      view = ctx |> host() |> open_copy(cut_copy(ctx))
+      view = open_copy(ctx, cut_copy(ctx))
 
       assert has_element?(view, "#replay-copy-body-callout", "cut")
       assert {false, _html} = send_replay(view)
-      assert modal(view).response_error =~ "cut"
+      assert replay_assigns(view).response_error =~ "cut"
     end
 
     test "edited, it goes", ctx do
-      view = ctx |> host() |> open_copy(cut_copy(ctx))
+      view = open_copy(ctx, cut_copy(ctx))
 
       change(view, %{"body" => "short"})
 
@@ -406,11 +328,11 @@ defmodule AlterneraWeb.Components.ReplayModalCopyTest do
     end
 
     test "cleared, it goes without a body", ctx do
-      view = ctx |> host() |> open_copy(cut_copy(ctx))
+      view = open_copy(ctx, cut_copy(ctx))
 
       view |> element("#replay-copy-body-clear") |> render_click()
 
-      assert modal(view).body == ""
+      assert replay_assigns(view).body == ""
       assert {true, _html} = send_replay(view)
     end
 
@@ -421,7 +343,7 @@ defmodule AlterneraWeb.Components.ReplayModalCopyTest do
           request_storage_type: "inline_text"
         })
 
-      view = ctx |> host() |> open_copy(id)
+      view = open_copy(ctx, id)
 
       assert has_element?(view, "#replay-copy-body-callout", "redacted")
 
@@ -435,7 +357,7 @@ defmodule AlterneraWeb.Components.ReplayModalCopyTest do
     test "a body the copy kept none of is not sent as empty unasked", ctx do
       id = keep_copy(ctx, %{request_storage_type: "file", request_body_file_path: "/x/y"})
 
-      view = ctx |> host() |> open_copy(id)
+      view = open_copy(ctx, id)
 
       assert has_element?(view, "#replay-copy-body-callout", "does not hold")
       assert {false, _html} = send_replay(view)
@@ -449,25 +371,24 @@ defmodule AlterneraWeb.Components.ReplayModalCopyTest do
 
       id = keep_copy(ctx, %{request_text_body: body, request_storage_type: "inline_text"})
 
-      view = ctx |> host() |> open_copy(id)
+      view = open_copy(ctx, id)
 
-      assert modal(view).body_lock == :masked
+      assert replay_assigns(view).body_lock == :masked
       assert has_element?(view, "#replay-copy-body-callout", "cut")
       assert {false, _html} = send_replay(view)
 
       view |> element("#replay-copy-body-clear") |> render_click()
 
-      assert modal(view).body_lock == nil
+      assert replay_assigns(view).body_lock == nil
       assert {true, _html} = send_replay(view)
     end
   end
 
   describe "a new request" do
     test "opens empty on the values given, with no source", ctx do
-      view = ctx |> host() |> open_request("PUT", "https://copy.example.test/parts")
-      assigns = modal(view)
+      view = open_request(ctx, "PUT", "https://copy.example.test/parts")
+      assigns = replay_assigns(view)
 
-      assert assigns.open
       assert assigns.load_error == nil
       assert assigns.method == "PUT"
       assert assigns.url == "https://copy.example.test/parts"
@@ -479,41 +400,29 @@ defmodule AlterneraWeb.Components.ReplayModalCopyTest do
       assert assigns.exchange_record == nil
       assert has_element?(view, "#replay-pipeline-pill", ctx.pipeline.name)
       refute has_element?(view, "#replay-pipeline-source")
-      assert has_element?(view, "#replay-modal-dialog", "New Request")
-    end
-
-    test "leaves what an earlier open held behind", ctx do
-      id = keep_copy(ctx, %{request_text_body: "old", request_storage_type: "inline_text"})
-
-      view = ctx |> host() |> open_copy(id) |> open_request("GET", "https://copy.example.test/")
-
-      assert modal(view).body == ""
-      assert modal(view).headers == []
-      assert modal(view).exchange_id == nil
-      refute has_element?(view, "#replay-pipeline-source")
     end
 
     test "editing works, and a reverse direction goes through the site", ctx do
       view =
-        ctx |> host() |> open_request("GET", "https://copy.example.test/a", "reverse")
+        open_request(ctx, "GET", "https://copy.example.test/a", :reverse)
 
       assert has_element?(view, "option[value=proxy]", "Through the reverse site")
 
       change(view, %{"_target" => ["url"], "url" => "https://copy.example.test/a?x=1"})
-      assert [%{key: "x", value: "1"}] = modal(view).params
+      assert [%{key: "x", value: "1"}] = replay_assigns(view).params
 
       view |> element("#replay-modal-form button", "Add header") |> render_click()
-      assert [%{key: ""}] = modal(view).headers
+      assert [%{key: ""}] = replay_assigns(view).headers
     end
 
     test "sends once the URL is real", ctx do
-      view = ctx |> host() |> open_request("GET", "https://copy.example.test/a")
+      view = open_request(ctx, "GET", "https://copy.example.test/a")
 
       assert {true, _html} = send_replay(view)
     end
 
     test "a placeholder host is refused and shown, until it is filled", ctx do
-      view = ctx |> host() |> open_request("GET", "https://<host>/parts")
+      view = open_request(ctx, "GET", "https://<host>/parts")
 
       assert {false, html} = send_replay(view)
       assert html =~ "Fill in"
@@ -523,9 +432,9 @@ defmodule AlterneraWeb.Components.ReplayModalCopyTest do
     end
 
     test "a {param} left in the path is refused", ctx do
-      view = ctx |> host() |> open_request("GET", "https://copy.example.test/parts/{id}")
+      view = open_request(ctx, "GET", "https://copy.example.test/parts/{id}")
 
-      assert modal(view).url =~ "{id}"
+      assert replay_assigns(view).url =~ "{id}"
       assert {false, html} = send_replay(view)
       assert html =~ "Fill in"
     end
@@ -533,10 +442,10 @@ defmodule AlterneraWeb.Components.ReplayModalCopyTest do
     test "a member who may not replay gets nothing", ctx do
       viewer = MaskingFixtures.member(ctx.tenant, "log_viewer")
 
-      view = ctx |> host(viewer) |> open_request("GET", "https://copy.example.test/a")
+      view = open_request(%{ctx | user: viewer}, "GET", "https://copy.example.test/a")
 
-      assert modal(view).load_error
-      assert modal(view).url == ""
+      assert replay_assigns(view).load_error
+      assert replay_assigns(view).url == ""
     end
   end
 end

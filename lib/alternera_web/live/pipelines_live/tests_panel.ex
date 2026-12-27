@@ -67,7 +67,7 @@ defmodule AlterneraWeb.PipelinesLive.TestsPanel do
   `reload_updates/1` (through the editor) when a check or a verdict
   anywhere changes them.
 
-  With the Workbench on, for a member who may write tests, a test's pencil
+  For a member who may write tests, a test's pencil
   opens it in the pipeline test editor (`Workbench.PipelineTestEditorItem`,
   `"pipeline-test:<id>"`) and **New test** in the heading opens a new test
   of this pipeline there (`"pipeline-test:new?pipeline=<id>"`); New test
@@ -1064,10 +1064,6 @@ defmodule AlterneraWeb.PipelinesLive.TestsPanel do
 
   attr :staleness_checking, :any, default: nil, doc: "the test whose staleness check runs"
 
-  attr :workbench, :boolean,
-    default: false,
-    doc: "the Workbench is on: a test's pencil and New test open the test editor there"
-
   attr :pipeline_id, :any, default: nil, doc: "the pipeline's id, which New test opens with"
   attr :target, :any, required: true
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
@@ -1151,7 +1147,7 @@ defmodule AlterneraWeb.PipelinesLive.TestsPanel do
                 pipeline test editor as a tab (`Workbench.PipelineTestEditorItem`).
                 A viewer who sees recorded values masked edits nothing. --%>
           <button
-            :if={@workbench and @can_write and not @masked and @pipeline_id != nil}
+            :if={@can_write and not @masked and @pipeline_id != nil}
             type="button"
             id={@dom_prefix <> "pipeline-tests-new"}
             data-workbench-open={"pipeline-test:new?" <> URI.encode_query(%{"pipeline" => @pipeline_id})}
@@ -1230,7 +1226,6 @@ defmodule AlterneraWeb.PipelinesLive.TestsPanel do
           can_check={@can_write and @staleness_licensed}
           checking={@staleness_checking == test.id}
           checking_any={@staleness_checking != nil}
-          workbench={@workbench}
           target={@target}
         />
       </ul>
@@ -1324,7 +1319,6 @@ defmodule AlterneraWeb.PipelinesLive.TestsPanel do
   attr :can_check, :boolean, default: false
   attr :checking, :boolean, default: false
   attr :checking_any, :boolean, default: false
-  attr :workbench, :boolean, default: false
   attr :target, :any, required: true
 
   defp test_row(assigns) do
@@ -1423,7 +1417,7 @@ defmodule AlterneraWeb.PipelinesLive.TestsPanel do
             Accept new result
           </button>
           <button
-            :if={@workbench and @can_write}
+            :if={@can_write}
             type="button"
             id={"#{@dom_id}-edit"}
             data-workbench-open={"pipeline-test:#{@test.id}"}

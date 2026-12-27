@@ -21,7 +21,6 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionDocsTryTest do
   @panel "#p0-api-definition-docs-panel"
 
   setup %{conn: conn} do
-    set_feature_flag(:workbench_enabled, true)
     raise_module_level(WorkbenchLive, :info)
     raise_module_level(ApiDefinitionItem, :error)
 

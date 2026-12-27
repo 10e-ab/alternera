@@ -392,35 +392,15 @@
       form={@table_layout_form}
     />
 
-    <%!-- Pipeline executions modal: it keeps what it shows and follows
-          `pipeline_executions` in the URL (spec 066). --%>
+    <%!-- `pipeline_executions` in the URL (spec 066) opens a Workbench tab. --%>
     <.live_component
-      module={AlterneraWeb.Components.PipelineExecutionsModal}
-      id="search-pipeline-executions-modal"
+      module={AlterneraWeb.Components.PipelineExecutionsLink}
+      id="search-pipeline-executions-link"
       param={@url_params["pipeline_executions"]}
-      current_user={@current_user}
-      tenant_id={@current_tenant_id}
-      timezone={@timezone}
-      return_to={@current_uri}
-      relocate
     />
 
     <%!-- Save as pipeline test: the owner dialog, when several pipelines
           ran on the exchange (SavePipelineTest). --%>
     <SavePipelineTest.owner_choice_modal choice={@pipeline_test_owner_choice} />
-
-    <%!-- Replay modal, the page's while the Workbench is off --%>
-    <.live_component
-      :if={not Workbench.enabled?()}
-      module={AlterneraWeb.Components.ReplayModal}
-      id="search-replay-modal"
-      current_user={@current_user}
-      tenant_admin={@is_tenant_admin}
-      tenant_id={@current_tenant_id}
-      masking_enabled={@masking_enabled}
-      masking_permitted={@masking_permitted}
-      mask_headers={@mask_headers}
-      mask_query_params={@mask_query_params}
-    />
   </div>
 </Layouts.app>

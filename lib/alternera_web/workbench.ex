@@ -5,9 +5,6 @@ defmodule AlterneraWeb.Workbench do
   as tabs. `AlterneraWeb.WorkbenchLive` holds and draws them; this
   module is how the rest of the web layer reaches it.
 
-  Behind `Alternera.Features.workbench_enabled?/0`, on by default. Off, nothing
-  renders it and every page keeps its own dialogs.
-
   ## Opening an item
 
   An item is named by its key, `"<type>:<id>"` (`AlterneraWeb.Workbench.Item`):
@@ -99,10 +96,6 @@ defmodule AlterneraWeb.Workbench do
   @doc "The registry the Workbenches register in."
   @spec registry() :: atom()
   def registry, do: @registry
-
-  @doc "Whether the Workbench is on (`Alternera.Features.workbench_enabled?/0`)."
-  @spec enabled?() :: boolean()
-  def enabled?, do: Alternera.Features.workbench_enabled?()
 
   @doc """
   The item module and id a key names: `{:ok, {module, id}}`, or `:error`
@@ -268,8 +261,8 @@ defmodule AlterneraWeb.Workbench do
 
   @doc """
   What the Workbench of the page that owns `socket` shows (`t:on_screen/0`),
-  or nil without a Workbench (the feature off, not mounted yet, or a socket
-  that is not connected). Read by the assistant at send time
+  or nil without a Workbench (not mounted yet, or a socket that is not
+  connected). Read by the assistant at send time
   (`AlterneraWeb.Live.Hooks.AssistantHook.page_context/1`): the
   Workbench is a LiveView of its own, so the page's assigns do not hold its
   tabs.
@@ -279,8 +272,7 @@ defmodule AlterneraWeb.Workbench do
     # The socket's own field, not `Phoenix.LiveView.transport_pid/1`, which
     # works only in the LiveView's process (a test reads a page's socket
     # from its own); nil until the socket is connected.
-    with true <- enabled?(),
-         true <- is_pid(transport_pid),
+    with true <- is_pid(transport_pid),
          [{_pid, %{focused: _, shown: _} = on_screen}] <-
            Registry.lookup(@registry, transport_pid) do
       on_screen

@@ -65,8 +65,8 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
   actor for the resource's policies. Private stores of cache containers
   are listed read-only with their counters, each under its pipeline's name
   (one read of the tenant's pipelines by id, as the user, for all rows)
-  linked to the pipeline's flow (`FlowComponents.flow_path/3`, a Workbench
-  tab with the Workbench on), the version after it and the id as the
+  linked to the pipeline's flow (`FlowComponents.flow_path/3`, as a Workbench
+  tab), the version after it and the id as the
   tooltip. A pipeline deleted since shows the name its versions last
   recorded (`Pipelines.DeletedNames.last_names/2`) with "(deleted)" and no
   link; one with neither shows its id.

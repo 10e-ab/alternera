@@ -2,8 +2,8 @@ defmodule AlterneraWeb.PipelinesLive.SaveExecutionTestTest do
   @moduledoc """
   **Save as test** on a pipeline execution outside its flow
   (`Live.Hooks.SaveExecutionTestHook`): in the Pipelines page's Executions
-  tab's expanded row and on a pipeline's card in the Pipeline Executions
-  modal. The test is the execution's pipeline's, from its exchange; a
+  tab's expanded row and on a pipeline's card in the Workbench's Pipeline
+  Executions tab. The test is the execution's pipeline's, from its exchange; a
   notification links to it in the flow (`?pipeline_test=`). A member who may
   not write tests is refused and nothing is saved.
   """
@@ -13,6 +13,7 @@ defmodule AlterneraWeb.PipelinesLive.SaveExecutionTestTest do
   # and registry.
   use AlterneraWeb.ConnCase, async: false
 
+  import AlterneraWeb.WorkbenchHelpers, only: [open_workbench: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -125,11 +126,11 @@ defmodule AlterneraWeb.PipelinesLive.SaveExecutionTestTest do
     assert link =~ "pipeline_tab=tests"
   end
 
-  test "the Pipeline Executions modal saves a test from a pipeline's card", ctx do
+  test "the Pipeline Executions tab of the Workbench saves a test from a pipeline's card", ctx do
     conn = sign_in(ctx.conn, ctx.tenant, :tenant_admin)
-    {:ok, view, _html} = live(conn, "/pipelines?pipeline_executions=#{ctx.exchange.id}")
+    view = open_workbench(conn, "pipeline-executions:#{ctx.exchange.id}")
 
-    button = "#pipeline-executions-modal-content [id$='-save-test']"
+    button = "[data-workbench-item] [id$='-save-test']"
     assert has_element?(view, button)
     view |> element(button) |> render_click()
 

@@ -52,7 +52,6 @@ defmodule AlterneraWeb.WorkbenchApiDefinitionHistoryItemTest do
     }
 
   setup %{conn: conn} do
-    set_feature_flag(:workbench_enabled, true)
     raise_module_level(WorkbenchLive, :info)
 
     tenant = create_tenant()

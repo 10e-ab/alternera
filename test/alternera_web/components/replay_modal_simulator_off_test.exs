@@ -92,16 +92,6 @@ defmodule AlterneraWeb.Components.ReplayModalSimulatorOffTest do
     refute has_element?(view, "#replay-modal-mode")
   end
 
-  test "turned off, a dialog that was to prepare forgets it when closed" do
-    tenant = simulating_tenant()
-    view = tenant |> ctx() |> opened()
-    view |> prepare_by(private_pipeline(tenant, [])) |> previewed()
-    switch(tenant, :simulator, false)
-    forge(view, "close_replay")
-
-    assert %{open: false, request_mode: :as_recorded, preview: nil} = modal(view)
-  end
-
   test "a saved request does not open, and one open is not sent" do
     tenant = simulating_tenant()
     request = saved_request(tenant)

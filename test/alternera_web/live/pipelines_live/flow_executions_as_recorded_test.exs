@@ -26,7 +26,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
   alias Alternera.Pipelines.ResponseCacheStores
   alias Alternera.Pipelines.Store
   alias Alternera.Proxy.HttpExchange
-  alias AlterneraWeb.PipelinesLive.FlowExecutions
   alias AlterneraWeb.PipelinesLive.FlowState
   alias AlterneraWeb.PipelinesLive.FlowTimings
 
@@ -314,11 +313,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
     assert flow(view).draft == nil
     assert flow(view).drawn_from.name == pipeline.name
     assert "stored" in pills(view, "after/0")
-
-    # Send request still offers the unsaved changes.
-    [%{exchange_id: sent}] = flow(view).executions.rows
-    user = :sys.get_state(view.pid).socket.assigns.current_user
-    assert %{replay_asked: %{draft?: true}} = FlowExecutions.replay(flow(view), sent, user)
 
     # Preview offers the draft first.
     mode(view, "preview")

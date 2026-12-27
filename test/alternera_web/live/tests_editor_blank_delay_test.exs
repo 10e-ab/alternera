@@ -1,5 +1,6 @@
 defmodule AlterneraWeb.TestsEditorBlankDelayTest do
   use AlterneraWeb.ConnCase, async: true
+  import AlterneraWeb.WorkbenchHelpers
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -48,10 +49,10 @@ defmodule AlterneraWeb.TestsEditorBlankDelayTest do
     test "keeps the editor alive and stores 0", %{conn: conn, tenant: tenant} do
       mock = create_mock(tenant, %{response_delay_ms: 500})
 
-      {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
       form =
-        form(view, "#test-editor-form",
+        form(view, "#p0-test-editor-form",
           test: %{
             "name" => mock.name,
             "type" => "mock",
@@ -78,7 +79,7 @@ defmodule AlterneraWeb.TestsEditorBlankDelayTest do
   describe "the Serve compressed as picker" do
     defp submit_encoding(view, mock, encoding) do
       form =
-        form(view, "#test-editor-form",
+        form(view, "#p0-test-editor-form",
           test: %{
             "name" => mock.name,
             "type" => "mock",
@@ -103,17 +104,17 @@ defmodule AlterneraWeb.TestsEditorBlankDelayTest do
          %{conn: conn, tenant: tenant} do
       mock = create_mock(tenant, %{response_content_encoding: "br"})
 
-      {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
-      assert has_element?(view, "select#test_response_content_encoding")
-      assert has_element?(view, "#test_response_content_encoding option[value=br][selected]")
-      refute has_element?(view, "#test_response_content_encoding option[value=''][selected]")
+      assert has_element?(view, "select#p0-test_response_content_encoding")
+      assert has_element?(view, "#p0-test_response_content_encoding option[value=br][selected]")
+      refute has_element?(view, "#p0-test_response_content_encoding option[value=''][selected]")
     end
 
     test "stores the chosen coding", %{conn: conn, tenant: tenant} do
       mock = create_mock(tenant, %{})
 
-      {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
       submit_encoding(view, mock, "gzip")
 
       assert reload(mock, tenant).response_content_encoding == "gzip"
@@ -123,7 +124,7 @@ defmodule AlterneraWeb.TestsEditorBlankDelayTest do
          %{conn: conn, tenant: tenant} do
       mock = create_mock(tenant, %{})
 
-      {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
       submit_encoding(view, mock, "negotiate")
 
       assert reload(mock, tenant).response_content_encoding == "negotiate"
@@ -132,7 +133,7 @@ defmodule AlterneraWeb.TestsEditorBlankDelayTest do
     test "'Not compressed' clears the coding", %{conn: conn, tenant: tenant} do
       mock = create_mock(tenant, %{response_content_encoding: "gzip"})
 
-      {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
       submit_encoding(view, mock, "")
 
       assert reload(mock, tenant).response_content_encoding == nil
@@ -164,7 +165,7 @@ defmodule AlterneraWeb.TestsEditorBlankDelayTest do
     end
 
     defp repopulate(conn, mock) do
-      {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
       html =
         view
@@ -229,7 +230,7 @@ defmodule AlterneraWeb.TestsEditorBlankDelayTest do
       # The stored body is plaintext; the coding moves to the picker instead.
       assert html =~ ~s(value="Content-Type")
       refute html =~ ~s(value="Content-Encoding")
-      assert has_element?(view, "#test_response_content_encoding option[value=gzip][selected]")
+      assert has_element?(view, "#p0-test_response_content_encoding option[value=gzip][selected]")
     end
 
     test "says so when the linked exchange is no longer recorded", %{conn: conn, tenant: tenant} do

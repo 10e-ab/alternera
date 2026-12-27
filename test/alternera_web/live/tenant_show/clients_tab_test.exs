@@ -1,13 +1,14 @@
 defmodule AlterneraWeb.ClientsTabTest do
   @moduledoc """
-  T036 — Tests for the Clients tab under the 029 unified auth model:
+  T036 — Tests for the Clients tab, and the client tab its rows open in the
+  Workbench, under the 029 unified auth model:
   `auth_methods` ([:password, :ip, :client_cert], min 1) + `auth_match`
   (:any OR / :all AND) replaced the old `auth_mode` /
   `require_credentials_with_cert` pair.
 
-  Covers: create modal (method checkboxes + any/all control, at-least-one
-  validation), the new edit modal (method/operator changes, minted password
-  when :password is newly enabled on a previously password-less user),
+  Covers: a new client (method switches + any/all control, at-least-one
+  validation), an edit (method/operator changes, minted password when
+  :password is newly enabled on a previously password-less user),
   regenerate-button gating on :password, and method badges + operator chip
   in the row display.
 
@@ -16,6 +17,7 @@ defmodule AlterneraWeb.ClientsTabTest do
   """
 
   use AlterneraWeb.ConnCase, async: true
+  import AlterneraWeb.WorkbenchHelpers, only: [change_client: 2, open_client: 3, save_client: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -90,54 +92,22 @@ defmodule AlterneraWeb.ClientsTabTest do
 
   @pagination "[data-palette-section='Clients'] [data-palette-pagination]"
 
-  defp open_create_modal(view) do
-    view
-    |> element("#new-client")
-    |> render_click()
-  end
-
-  defp submit_create(view, params) do
-    view
-    |> form("form#create-client-form", %{"create_client_form" => params})
-    |> render_submit()
-  end
-
-  defp open_edit_modal(view, user) do
-    assert_eventually(fn ->
-      assert has_element?(view, "#edit-client-#{user.id}")
-    end)
-
-    view
-    |> element("#edit-client-#{user.id}")
-    |> render_click()
-  end
-
-  defp submit_edit(view, params) do
-    view
-    |> form("form#edit-client-form", %{"edit_client_form" => params})
-    |> render_submit()
-  end
-
-  describe "create modal" do
+  describe "a new client" do
     test "create with selected methods and operator persists", %{
       conn: conn,
       admin: admin,
       tenant: tenant
     } do
-      conn = log_in_user(conn, admin)
-      {:ok, view, _html} = live(conn, tab_path(tenant))
-
-      open_create_modal(view)
-      assert has_element?(view, "form#create-client-form")
+      view = open_client(log_in_user(conn, admin), tenant, :new)
 
       # Method checkboxes and the any/all control are present.
-      assert has_element?(view, "#create_client_method_password")
-      assert has_element?(view, "#create_client_method_ip")
-      assert has_element?(view, "#create_client_method_client_cert")
-      assert has_element?(view, "#create_client_auth_match_any")
-      assert has_element?(view, "#create_client_auth_match_all")
+      assert has_element?(view, "#p0-client-method_password")
+      assert has_element?(view, "#p0-client-method_ip")
+      assert has_element?(view, "#p0-client-method_client_cert")
+      assert has_element?(view, "#p0-client-auth-match-any")
+      assert has_element?(view, "#p0-client-auth-match-all")
 
-      submit_create(view, %{
+      save_client(view, %{
         "display_name" => "CI Pipeline",
         "method_password" => "true",
         "method_ip" => "true",
@@ -147,8 +117,8 @@ defmodule AlterneraWeb.ClientsTabTest do
 
       # Password is among the methods, so the one-time credentials box shows
       # the minted password.
-      assert has_element?(view, "#new-client-credentials")
-      assert has_element?(view, "#toggle-proxy-password")
+      assert has_element?(view, "#p0-client-reveal")
+      assert has_element?(view, "#p0-client-toggle-password")
 
       assert [user] = tenant_clients(tenant)
       assert user.display_name == "CI Pipeline"
@@ -157,6 +127,8 @@ defmodule AlterneraWeb.ClientsTabTest do
       assert user.password_hash != "not_used"
 
       # Row renders method badges plus the operator chip.
+      {:ok, view, _html} = live(log_in_user(conn, admin), tab_path(tenant))
+
       assert_eventually(fn ->
         assert has_element?(view, "#client-auth-method-password-#{user.id}", "Password")
         assert has_element?(view, "#client-auth-method-ip-#{user.id}", "IP")
@@ -169,12 +141,9 @@ defmodule AlterneraWeb.ClientsTabTest do
       admin: admin,
       tenant: tenant
     } do
-      conn = log_in_user(conn, admin)
-      {:ok, view, _html} = live(conn, tab_path(tenant))
+      view = open_client(log_in_user(conn, admin), tenant, :new)
 
-      open_create_modal(view)
-
-      submit_create(view, %{
+      save_client(view, %{
         "display_name" => "No Methods",
         "method_password" => "false",
         "method_ip" => "false",
@@ -184,17 +153,16 @@ defmodule AlterneraWeb.ClientsTabTest do
 
       assert has_element?(
                view,
-               "#create-client-error",
-               "Select at least one authentication method"
+               "#p0-client-error",
+               "Turn on at least one sign-in method"
              )
 
-      # Modal stays open, nothing was created.
-      assert has_element?(view, "form#create-client-form")
+      # Nothing was created.
       assert tenant_clients(tenant) == []
     end
   end
 
-  describe "edit modal" do
+  describe "an edit" do
     test "changes methods and operator and persists", %{
       conn: conn,
       admin: admin,
@@ -202,25 +170,21 @@ defmodule AlterneraWeb.ClientsTabTest do
     } do
       user = create_client(tenant, %{auth_methods: [:password], auth_match: :any})
 
-      conn = log_in_user(conn, admin)
-      {:ok, view, _html} = live(conn, tab_path(tenant))
-
-      open_edit_modal(view, user)
-      assert has_element?(view, "form#edit-client-form")
+      view = open_client(log_in_user(conn, admin), tenant, user)
 
       # Prefilled from the user: password checked, ip/client_cert unchecked,
       # any selected.
-      assert has_element?(view, "#edit_client_method_password[checked]")
-      refute has_element?(view, "#edit_client_method_ip[checked]")
-      refute has_element?(view, "#edit_client_method_client_cert[checked]")
-      assert has_element?(view, "#edit_client_auth_match_any[checked]")
+      assert has_element?(view, "#p0-client-method_password[checked]")
+      refute has_element?(view, "#p0-client-method_ip[checked]")
+      refute has_element?(view, "#p0-client-method_client_cert[checked]")
+      assert has_element?(view, "#p0-client-auth-match-any[aria-checked='true']")
 
       assert has_element?(
                view,
-               "input[name='edit_client_form[display_name]'][value='#{user.display_name}']"
+               "input#p0-client-display-name[value='#{user.display_name}']"
              )
 
-      submit_edit(view, %{
+      save_client(view, %{
         "display_name" => user.display_name,
         "method_password" => "true",
         "method_ip" => "true",
@@ -228,15 +192,12 @@ defmodule AlterneraWeb.ClientsTabTest do
         "auth_match" => "all"
       })
 
-      # Modal closed on success.
-      refute has_element?(view, "form#edit-client-form")
-
       reloaded = reload_user(user, tenant)
       assert Enum.sort(reloaded.auth_methods) == [:ip, :password]
       assert reloaded.auth_match == :all
 
       # Password was already a live method — no new credentials box.
-      refute has_element?(view, "#new-client-credentials")
+      refute has_element?(view, "#p0-client-reveal")
     end
 
     test "submitting with no method selected shows an error and does not persist", %{
@@ -246,12 +207,9 @@ defmodule AlterneraWeb.ClientsTabTest do
     } do
       user = create_client(tenant, %{auth_methods: [:password], auth_match: :any})
 
-      conn = log_in_user(conn, admin)
-      {:ok, view, _html} = live(conn, tab_path(tenant))
+      view = open_client(log_in_user(conn, admin), tenant, user)
 
-      open_edit_modal(view, user)
-
-      submit_edit(view, %{
+      save_client(view, %{
         "display_name" => user.display_name,
         "method_password" => "false",
         "method_ip" => "false",
@@ -261,11 +219,9 @@ defmodule AlterneraWeb.ClientsTabTest do
 
       assert has_element?(
                view,
-               "#edit-client-error",
-               "Select at least one authentication method"
+               "#p0-client-error",
+               "Turn on at least one sign-in method"
              )
-
-      assert has_element?(view, "form#edit-client-form")
 
       reloaded = reload_user(user, tenant)
       assert reloaded.auth_methods == [:password]
@@ -279,12 +235,9 @@ defmodule AlterneraWeb.ClientsTabTest do
       user = create_client(tenant, %{auth_methods: [:ip], auth_match: :any})
       assert user.password_hash == "not_used"
 
-      conn = log_in_user(conn, admin)
-      {:ok, view, _html} = live(conn, tab_path(tenant))
+      view = open_client(log_in_user(conn, admin), tenant, user)
 
-      open_edit_modal(view, user)
-
-      submit_edit(view, %{
+      save_client(view, %{
         "display_name" => user.display_name,
         "method_password" => "true",
         "method_ip" => "true",
@@ -298,15 +251,15 @@ defmodule AlterneraWeb.ClientsTabTest do
       assert reloaded.password_hash != "not_used"
 
       # The one-time credentials box appears with the reveal control...
-      assert has_element?(view, "#new-client-credentials")
-      assert has_element?(view, "#toggle-proxy-password")
+      assert has_element?(view, "#p0-client-reveal")
+      assert has_element?(view, "#p0-client-toggle-password")
 
       # ...and is gone once dismissed (shown exactly once).
       view
-      |> element("#close-new-client")
+      |> element("#p0-client-dismiss-reveal")
       |> render_click()
 
-      refute has_element?(view, "#new-client-credentials")
+      refute has_element?(view, "#p0-client-reveal")
     end
   end
 
@@ -323,30 +276,17 @@ defmodule AlterneraWeb.ClientsTabTest do
       cert = register_unassigned_cert!(tenant, "laptop-cert")
       assert cert.client_id == nil
 
-      conn = log_in_user(conn, admin)
-      {:ok, view, _html} = live(conn, tab_path(tenant))
-
-      open_create_modal(view)
+      view = open_client(log_in_user(conn, admin), tenant, :new)
 
       # The picker only appears once client-cert auth is selected.
-      refute has_element?(view, "#create_client-certificates")
+      refute has_element?(view, "#p0-client-certificates")
 
-      view
-      |> form("form#create-client-form", %{
-        "create_client_form" => %{
-          "display_name" => "Acme",
-          "method_password" => "false",
-          "method_ip" => "false",
-          "method_client_cert" => "true",
-          "auth_match" => "any"
-        }
-      })
-      |> render_change()
+      change_client(view, %{"method_client_cert" => "true"})
 
-      assert has_element?(view, "#create_client-certificates")
-      assert has_element?(view, "#create_client_cert_#{cert.id}")
+      assert has_element?(view, "#p0-client-certificates")
+      assert has_element?(view, "#p0-client-cert-#{cert.id}")
 
-      submit_create(view, %{
+      save_client(view, %{
         "display_name" => "Acme",
         "method_password" => "false",
         "method_ip" => "false",
@@ -372,27 +312,19 @@ defmodule AlterneraWeb.ClientsTabTest do
       user = create_client(tenant, %{auth_methods: [:password], auth_match: :any})
       cert = register_unassigned_cert!(tenant, "waiting-cert", user.id)
 
-      conn = log_in_user(conn, admin)
-      {:ok, view, _html} = live(conn, tab_path(tenant))
-      open_edit_modal(view, user)
+      view = open_client(log_in_user(conn, admin), tenant, user)
 
-      # The change that ticks the method comes from a form with no picker
-      # yet, so it posts no cert_ids.
-      view
-      |> form("form#edit-client-form", %{
-        "edit_client_form" => %{"method_client_cert" => "true"}
-      })
-      |> render_change()
+      change_client(view, %{"method_client_cert" => "true"})
 
-      assert has_element?(view, "#edit_client_cert_#{cert.id}[checked]")
+      assert has_element?(view, "#p0-client-cert-#{cert.id}[checked]")
 
-      view |> form("form#edit-client-form") |> render_submit()
+      save_client(view, %{})
 
       assert :client_cert in reload_user(user, tenant).auth_methods
       assert reload_cert(cert).client_id == user.id
     end
 
-    test "unchecking a certificate in the edit modal releases it without deleting it", %{
+    test "unchecking a certificate releases it without deleting it", %{
       conn: conn,
       admin: admin,
       tenant: tenant
@@ -401,29 +333,12 @@ defmodule AlterneraWeb.ClientsTabTest do
       cert = register_unassigned_cert!(tenant, "bound-cert", user.id)
       assert reload_cert(cert).client_id == user.id
 
-      conn = log_in_user(conn, admin)
-      {:ok, view, _html} = live(conn, tab_path(tenant))
-
-      open_edit_modal(view, user)
+      view = open_client(log_in_user(conn, admin), tenant, user)
 
       # Already-bound certificates start checked.
-      assert has_element?(view, "#edit_client_cert_#{cert.id}[checked]")
+      assert has_element?(view, "#p0-client-cert-#{cert.id}[checked]")
 
-      # Explicitly empty: the rendered checkbox is checked, and LiveViewTest
-      # submits the DOM's current values unless overridden — a real browser
-      # unchecking the only box simply omits the key, which is the [] case.
-      view
-      |> form("form#edit-client-form", %{
-        "edit_client_form" => %{
-          "display_name" => user.display_name,
-          "method_password" => "false",
-          "method_ip" => "false",
-          "method_client_cert" => "true",
-          "auth_match" => "any",
-          "cert_ids" => []
-        }
-      })
-      |> render_submit()
+      save_client(view, %{"cert_ids" => [""]})
 
       released = reload_cert(cert)
       assert released.client_id == nil, "unchecking must unbind the certificate"
@@ -435,34 +350,21 @@ defmodule AlterneraWeb.ClientsTabTest do
       admin: admin,
       tenant: tenant
     } do
-      # The certificates render in a SIBLING LiveComponent, so binding from
-      # here has to tell it to re-read — otherwise a certificate the operator
+      # The certificates render on the Clients page, beside the Workbench, so
+      # binding there has to tell the page to re-read — otherwise a certificate the operator
       # just assigned still reads "Unassigned" until a page reload.
       cert = register_unassigned_cert!(tenant, "sibling-refresh-cert")
 
       conn = log_in_user(conn, admin)
-      {:ok, view, _html} = live(conn, tab_path(tenant))
+      {:ok, page, _html} = live(conn, tab_path(tenant))
 
       assert_eventually(fn ->
-        assert has_element?(view, "#access-certificate-unassigned-#{cert.id}")
+        assert has_element?(page, "#access-certificate-unassigned-#{cert.id}")
       end)
 
-      open_create_modal(view)
-
-      # The picker only renders once client-cert auth is selected.
-      view
-      |> form("form#create-client-form", %{
-        "create_client_form" => %{
-          "display_name" => "Sibling Refresh",
-          "method_password" => "false",
-          "method_ip" => "false",
-          "method_client_cert" => "true",
-          "auth_match" => "any"
-        }
-      })
-      |> render_change()
-
-      submit_create(view, %{
+      conn
+      |> open_client(tenant, :new)
+      |> save_client(%{
         "display_name" => "Sibling Refresh",
         "method_password" => "false",
         "method_ip" => "false",
@@ -472,7 +374,7 @@ defmodule AlterneraWeb.ClientsTabTest do
       })
 
       assert_eventually(fn ->
-        refute has_element?(view, "#access-certificate-unassigned-#{cert.id}"),
+        refute has_element?(page, "#access-certificate-unassigned-#{cert.id}"),
                "the certificate section must drop the Unassigned marker once the cert is bound"
       end)
     end
@@ -500,31 +402,26 @@ defmodule AlterneraWeb.ClientsTabTest do
       user = create_client(tenant, %{auth_methods: [:password], auth_match: :any})
       original_hash = user.password_hash
 
-      conn = log_in_user(conn, admin)
-      {:ok, view, _html} = live(conn, tab_path(tenant))
-
-      assert_eventually(fn ->
-        assert has_element?(view, "#regenerate-client-#{user.id}")
-      end)
+      view = open_client(log_in_user(conn, admin), tenant, user)
 
       # Two steps: the browser asks before the event is sent (a test click
       # skips the dialog, so the attribute is what is checked here).
-      assert has_element?(view, "#regenerate-client-#{user.id}[data-confirm]")
+      assert has_element?(view, "#p0-client-regenerate-password[data-confirm]")
 
-      view |> element("#regenerate-client-#{user.id}") |> render_click()
+      view |> element("#p0-client-regenerate-password") |> render_click()
 
-      assert has_element?(view, "#new-client-credentials"),
+      assert has_element?(view, "#p0-client-reveal"),
              "the regenerated password must be revealed, not silently discarded"
 
-      assert has_element?(view, "#toggle-proxy-password")
+      assert has_element?(view, "#p0-client-toggle-password")
       assert render(view) =~ user.username
 
       # It really rotated, and the reveal can be dismissed.
       assert [reloaded] = tenant_clients(tenant)
       assert reloaded.password_hash != original_hash
 
-      view |> element("#close-new-client") |> render_click()
-      refute has_element?(view, "#new-client-credentials")
+      view |> element("#p0-client-dismiss-reveal") |> render_click()
+      refute has_element?(view, "#p0-client-reveal")
     end
   end
 
@@ -594,13 +491,14 @@ defmodule AlterneraWeb.ClientsTabTest do
       pw_user = create_client(tenant, %{auth_methods: [:password], auth_match: :any})
 
       conn = log_in_user(conn, admin)
-      {:ok, view, _html} = live(conn, tab_path(tenant))
 
-      assert_eventually(fn ->
-        assert has_element?(view, "#regenerate-client-#{pw_user.id}")
-      end)
+      assert conn
+             |> open_client(tenant, pw_user)
+             |> has_element?("#p0-client-regenerate-password")
 
-      refute has_element?(view, "#regenerate-client-#{ip_user.id}")
+      refute conn
+             |> open_client(tenant, ip_user)
+             |> has_element?("#p0-client-regenerate-password")
     end
 
     test "method badges, operator chip, and client-cert warnings render", %{

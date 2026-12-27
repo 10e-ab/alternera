@@ -1,10 +1,10 @@
 defmodule AlterneraWeb.TestsLive.Editor do
   @moduledoc """
   The test editor: a mock's, spy's or probe's fields, conditions,
-  response and assertions, in the Tests page's modal (`TestsLive`) or, with
-  the Workbench on, a Workbench tab (`AlterneraWeb.Workbench.TestEditorItem`).
-  Its messages to its LiveView process are the host's to handle; both hosts
-  hand them to `AlterneraWeb.Live.Shared.TestEditorHost`.
+  response and assertions, in a Workbench tab
+  (`AlterneraWeb.Workbench.TestEditorItem`). Its messages to its LiveView
+  process are the host's to handle, which hands them to
+  `AlterneraWeb.Live.Shared.TestEditorHost`.
 
   ## Editing together
 
@@ -1965,7 +1965,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
 
   # The session this editor is in, for the page: a live component has no
   # unmount, so the page leaves it once it shows another editor or none
-  # (`Live.Shared.ModalEditorNav.release_session/2`).
+  # (`Live.Shared.EditorSession.leave/1`).
   defp tell_session(%{assigns: %{editing: %{pid: pid, participant_id: participant_id}}} = socket) do
     notify_host(socket, {:test_editor_session, socket.assigns.id, pid, participant_id})
     socket
@@ -2852,11 +2852,9 @@ defmodule AlterneraWeb.TestsLive.Editor do
 
   defp assign_text_ai(socket), do: assign(socket, :layout_text, nil)
 
-  # An execution's details: a Workbench tab, else the tests page's dialog.
+  # An execution's details: a Workbench tab.
   defp open_execution(socket, id) do
-    if Workbench.enabled?(),
-      do: Workbench.open_or_queue(socket, "test-execution:" <> id),
-      else: push_navigate(socket, to: ~p"/tests?execution_id=#{id}")
+    Workbench.open_or_queue(socket, "test-execution:" <> id)
   end
 
   # The layout, Parallel or Text (`TextMode`): the one picked here, else
@@ -8222,10 +8220,8 @@ defmodule AlterneraWeb.TestsLive.Editor do
             text={Map.get(@test, :created_from_request_id)}
             title="Copy exchange ID"
           />
-          <%!-- With the Workbench on (the editor is one of its tabs), the
-               exchange opens as a tab beside it (`data-workbench-open`). --%>
+          <%!-- The exchange opens as a tab beside the editor's (`data-workbench-open`). --%>
           <button
-            :if={AlterneraWeb.Workbench.enabled?()}
             type="button"
             id={@dom_prefix <> "test-linked-exchange-show"}
             data-workbench-open={"exchange:#{Map.get(@test, :created_from_request_id)}"}

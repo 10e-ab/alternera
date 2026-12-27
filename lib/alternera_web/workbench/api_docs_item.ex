@@ -6,7 +6,7 @@ defmodule AlterneraWeb.Workbench.ApiDocsItem do
   (`Components.ApiDocsPanel`: version picker, Swagger UI, Try it out for the
   roles that may replay) without the definition's editor, for everyone who
   may read the definition. The Docs page (`PipelinesLive.ApiDocsLive`) is
-  the same with the Workbench off; every link to the docs carries both
+  the same at an address to share; every link to the docs carries both
   (`data-workbench-open` and `navigate`).
 
   A key may end in `?operation=<METHOD /path>` (`key/3`): the docs open at

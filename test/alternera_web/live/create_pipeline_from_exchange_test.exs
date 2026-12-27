@@ -13,6 +13,7 @@ defmodule AlterneraWeb.CreatePipelineFromExchangeTest do
 
   use AlterneraWeb.ConnCase, async: true
 
+  import AlterneraWeb.WorkbenchHelpers, only: [asked_tab: 1]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
   import ExUnit.CaptureLog
@@ -20,7 +21,6 @@ defmodule AlterneraWeb.CreatePipelineFromExchangeTest do
   import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
   import Alternera.RefusalLogHelpers
 
-  alias Alternera.CreateFromExchangeDriver
   alias Alternera.ListFixtures
   alias Alternera.MaskingFixtures
   alias Alternera.Pipelines.Pipeline
@@ -183,17 +183,17 @@ defmodule AlterneraWeb.CreatePipelineFromExchangeTest do
       view = open_monitor_row(ctx.conn, ctx.exchange)
       assert has_element?(view, menu_item(ctx.exchange), "Create Pipeline")
 
-      path =
-        view
-        |> element(menu_item(ctx.exchange))
-        |> render_click()
-        |> CreateFromExchangeDriver.editor_path()
-
-      assert %URI{path: "/pipelines/new/flow", query: query} = URI.parse(path)
-      assert URI.decode_query(query) == %{"from_exchange" => ctx.exchange.id}
+      view |> element(menu_item(ctx.exchange)) |> render_click()
+      assert asked_tab(view) == "pipeline-flow:new?from_exchange=#{ctx.exchange.id}"
       assert pipelines(ctx.tenant) == []
 
-      {:ok, editor, _html} = live(ctx.conn, path <> "&pipeline_layout=parallel")
+      # The same new pipeline on its page.
+      {:ok, editor, _html} =
+        live(
+          ctx.conn,
+          "/pipelines/new/flow?from_exchange=#{ctx.exchange.id}&pipeline_layout=parallel"
+        )
+
       render_async(editor, 5_000)
       editor |> form("#pipeline-editor-form") |> render_submit()
 
@@ -213,14 +213,8 @@ defmodule AlterneraWeb.CreatePipelineFromExchangeTest do
       view = open_search_row(ctx.conn, ctx.exchange)
       assert has_element?(view, menu_item(ctx.exchange), "Create Pipeline")
 
-      path =
-        view
-        |> element(menu_item(ctx.exchange))
-        |> render_click()
-        |> CreateFromExchangeDriver.editor_path()
-
-      assert %URI{path: "/pipelines/new/flow", query: query} = URI.parse(path)
-      assert URI.decode_query(query) == %{"from_exchange" => ctx.exchange.id}
+      view |> element(menu_item(ctx.exchange)) |> render_click()
+      assert asked_tab(view) == "pipeline-flow:new?from_exchange=#{ctx.exchange.id}"
       assert pipelines(ctx.tenant) == []
     end
   end

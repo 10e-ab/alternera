@@ -244,7 +244,6 @@ defmodule AlterneraWeb.PipelinesLive.TestReviewUpdatesTest do
     # The same flow as a Workbench tab: the Workbench follows the tenant's
     # pipeline tests and offers their events to every tab.
     test "a Workbench flow tab's Tests leave the update dismissed elsewhere", ctx do
-      set_feature_flag(:workbench_enabled, true)
       {:ok, view, _html} = live_isolated(ctx.conn, AlterneraWeb.WorkbenchLive, session: %{})
 
       render_hook(view, "init", %{

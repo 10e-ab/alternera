@@ -64,10 +64,8 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Layout do
             text={@linked_exchange_id}
             title="Copy exchange ID"
           />
-          <%!-- With the Workbench on (the editor is one of its tabs), the
-               exchange opens as a tab beside it (`data-workbench-open`). --%>
+          <%!-- The exchange opens as a tab beside the editor's (`data-workbench-open`). --%>
           <button
-            :if={AlterneraWeb.Workbench.enabled?()}
             type="button"
             id={@dom_prefix <> "pipeline-linked-exchange-show"}
             data-workbench-open={"exchange:#{@linked_exchange_id}"}

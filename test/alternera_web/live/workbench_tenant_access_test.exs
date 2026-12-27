@@ -19,7 +19,6 @@ defmodule AlterneraWeb.WorkbenchTenantAccessTest do
   alias AlterneraWeb.WorkbenchLive
 
   setup do
-    set_feature_flag(:workbench_enabled, true)
     :ok
   end
 

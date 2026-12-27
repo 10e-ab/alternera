@@ -43,7 +43,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutions do
       `replay_pick/3` asks for what is picked there. The
       connected exchange, once gone, goes from the pipeline's copy. Not for
       a private pipeline, which no request reaches, nor another exchange no
-      longer stored. `show_run/3` is the dialog's Show on the flow.
+      longer stored.
 
   The window functions take any map holding `executions_window`, and read
   a list only when it also holds `executions`: the test editor's Executions
@@ -80,7 +80,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutions do
   alias AlterneraWeb.PipelinesLive.FlowParallel
   alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.FlowState
-  alias AlterneraWeb.PipelinesLive.FlowTestEditing
   alias AlterneraWeb.PipelinesLive.PreviewSetup
   alias AlterneraWeb.PipelinesLive.ReplayPicker
   alias AlterneraWeb.PipelinesLive.ReplayRequest
@@ -672,10 +671,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutions do
   def replay_pick(state, pick, user) do
     picker = if replay_offered?(state), do: replay_picker(state)
 
-    case ReplayPicker.ask(picker, pick, user, state.tenant_id,
-           who: "Pipeline flow replay",
-           draft?: open_draft?(state)
-         ) do
+    case ReplayPicker.ask(picker, pick, user, state.tenant_id, who: "Pipeline flow replay") do
       {:ok, ask} -> state |> close_replay_picker() |> Map.put(:replay_asked, ask)
       {:refused, message} -> %{state | edit_notice: {:error, message}}
       :ignored -> state
@@ -717,19 +713,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutions do
           name: state.pipeline.name,
           revision: Map.get(state.pipeline, :revision),
           request_draft: FlowRequestDraft.replay_summary(state)
-        },
-        draft?: open_draft?(state)
+        }
       })
 
     Map.put(state, :replay_asked, ask)
-  end
-
-  # An execution drawn As recorded puts the editor away, with its draft:
-  # `executions.draft?` keeps whether that one had unsaved changes. A request's
-  # draft counts as one there whether it has any or not, so it does not say.
-  defp open_draft?(state) do
-    state.unseen_draft? or (is_map(state.draft) and Map.get(state.draft, :dirty?, false) == true) or
-      (match?(%{draft?: true}, state.executions) and not FlowRequestDraft.draft?(state))
   end
 
   defp stored?(state, id, user) do
@@ -753,23 +740,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutions do
     {ask, state} = Map.pop(state, :replay_asked)
     {state, ask}
   end
-
-  @doc """
-  The dialog's Show on the flow: Executions, read again, with the replay's
-  exchange picked and previewed on the diagram.
-  """
-  @spec show_run(FlowState.t(), String.t(), term()) :: FlowState.t()
-  def show_run(state, exchange_id, user) do
-    state
-    |> FlowState.open_exchange(exchange_id)
-    |> FlowTestEditing.show_tab("executions", user)
-    |> pick_shown(exchange_id, user)
-  end
-
-  # A connected exchange keeps the preview on opening the tab: the replay
-  # takes it. A test being edited can hold the tab back.
-  defp pick_shown(%{details_tab: :executions} = state, id, user), do: pick(state, id, user)
-  defp pick_shown(state, _id, _user), do: state
 
   @doc "The exchange the preview shows, if any: its row is the marked one."
   @spec previewed(FlowState.t()) :: String.t() | nil

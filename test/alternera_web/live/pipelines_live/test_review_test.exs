@@ -430,7 +430,6 @@ defmodule AlterneraWeb.PipelinesLive.TestReviewTest do
   test "in the Workbench the flow's review opens over it and closes back to the tab", ctx do
     {pipeline, test} = pipeline_with_test(ctx, "a.example")
     break_header(ctx, pipeline)
-    set_feature_flag(:workbench_enabled, true)
 
     {:ok, view, _html} =
       live_isolated(log_in_user(ctx.conn, ctx.admin), AlterneraWeb.WorkbenchLive, session: %{})
@@ -460,7 +459,6 @@ defmodule AlterneraWeb.PipelinesLive.TestReviewTest do
   test "a review the Workbench may not open leaves its frame closable", ctx do
     {pipeline, _test} = pipeline_with_test(ctx, "a.example")
     break_header(ctx, pipeline)
-    set_feature_flag(:workbench_enabled, true)
     viewer = MaskingFixtures.member(ctx.tenant, "log_viewer")
 
     {:ok, view, _html} =

@@ -16,7 +16,6 @@ defmodule AlterneraWeb.Tests.ExecutionsTab do
   alias Alternera.Testing.TestExecution
   alias AlterneraWeb.Components.TestExecutionComponents
   alias AlterneraWeb.Live.Shared.ExpansionIds
-  alias AlterneraWeb.Live.Shared.ModalEditorNav
   alias AlterneraWeb.Periods
   alias AlterneraWeb.ProxyMonitor.FilterHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.{DatetimeHelpers, FormatHelpers}
@@ -650,16 +649,14 @@ defmodule AlterneraWeb.Tests.ExecutionsTab do
     {:noreply, socket}
   end
 
-  # Server-side row expansion (alternera_expandable_table). With the
-  # Workbench on, a click on a collapsed row opens the execution there as a
-  # tab instead of expanding it in place (the Workbench reads it and logs
+  # Server-side row expansion (alternera_expandable_table). A
+  # click on a collapsed row opens the execution as a Workbench tab
+  # instead of expanding it in place (the Workbench reads it and logs
   # one that does not open); a row the URL expanded still collapses.
   def handle_event("toggle_expand", %{"id" => id}, socket) do
-    if Workbench.enabled?() and not MapSet.member?(socket.assigns.expanded_rows, id) do
-      {:noreply, Workbench.open_or_queue(socket, "test-execution:" <> id)}
-    else
-      toggle_expand(socket, id)
-    end
+    if MapSet.member?(socket.assigns.expanded_rows, id),
+      do: toggle_expand(socket, id),
+      else: {:noreply, Workbench.open_or_queue(socket, "test-execution:" <> id)}
   end
 
   def handle_event(

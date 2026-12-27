@@ -490,6 +490,23 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
       assert has_element?(view, "#pipeline-promote-#{id}-#{ctx.qa.id}")
     end
 
+    test "an open list drops Promote when Releases is turned off", ctx do
+      licence(true)
+      {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+      {:ok, dev} = Environment.saved(ctx.tenant.id)
+      id = save_again(ctx, 7).id
+      {:ok, view, _html} = live(ctx.conn, "/pipelines?pipelines_view=table")
+      assert has_element?(view, "#pipeline-env-#{id}-#{ctx.qa.id}")
+      assert has_element?(view, "#pipeline-promote-#{id}-#{dev.id}")
+
+      {:ok, tenant} = Releases.turn_off(tenant, ctx.user)
+      {:ok, _} = Alternera.TenantFeatures.put(tenant, :releases, false, ctx.user)
+      send(view.pid, {AlterneraWeb.FeatureGate, :look_again})
+
+      refute has_element?(view, "#pipeline-env-#{id}-#{ctx.qa.id}")
+      refute has_element?(view, "#pipeline-promote-#{id}-#{dev.id}")
+    end
+
     test "the list has no environment columns without the licence", ctx do
       licence(false)
       {:ok, view, _html} = live(ctx.conn, "/pipelines?pipelines_view=table")

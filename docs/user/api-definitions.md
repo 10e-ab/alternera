@@ -66,7 +66,7 @@ and whether it is still valid against the document. An operation with
 several examples names them in a row of buttons, or in a list to pick
 from when there are more than four, in the order set on the definition's
 [Examples](#examples) tab, and shows the first until you pick another.
-With the Workbench on, **Open** opens the example to edit it and **Try**
+**Open** opens the example to edit it and **Try**
 sends it, as in the editor's [Examples](#examples) tab.
 
 To change a definition, use **Edit** in the opened row or the pencil at
@@ -165,7 +165,7 @@ the same path (a `{variable}` in the host is fine, one in the path is
 not), and so does a re-import into a definition that has none; **Generate** keeps only the pipelines whose path
 templates or exact paths are under it, and writes their paths without it.
 
-With the Workbench on, a new definition opens in a Workbench tab of its
+A new definition opens in a Workbench tab of its
 own, and every row has **Edit**, which opens it there, and, where
 licensing covers version history, **History**.
 **Delete** asks first and deletes the definition's schemas with it,
@@ -704,11 +704,11 @@ same docs to the API's readers, put a
 The docs can be read without opening the editor, by everyone who may
 read the definition: **Docs** in the definition's opened row on the
 [**APIs**](app:/pipelines?pipelines_tab=apis) tab opens them, and
-**Open in the docs** on an operation opens them at that operation. With
-the Workbench on they open as a tab of their own, with **Edit** in its
-footer for whoever may change the definition; with it off, as a page
-whose address you can share inside the app. **Open as page** in the
-editor's **Docs** tab opens that page in a new browser tab. They are the
+**Open in the docs** on an operation opens them at that operation. They
+open as a Workbench tab of their own, with **Edit** in its footer for
+whoever may change the definition. **Open as page** in the editor's
+**Docs** tab opens them in a new browser tab, as a page whose address you
+can share inside the app. They are the
 same docs, with the same **Version** picker and **Try it out**, and the
 page follows a save made elsewhere.
 

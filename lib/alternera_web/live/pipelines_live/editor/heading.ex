@@ -89,8 +89,8 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Heading do
         dom_prefix={@dom_prefix}
       />
       <%!-- The saved pipeline as a diagram; a draft's unsaved edits are
-         not in it. A Workbench tab after this one with the Workbench
-         on (`Workbench.PipelineFlowItem`), the flow page without; its
+         not in it. A Workbench tab after this one
+         (`Workbench.PipelineFlowItem`); its
          Preview shows the exchange this editor previews. --%>
       <.link
         :if={@pipeline.id && not @embedded}

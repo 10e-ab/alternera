@@ -3,7 +3,7 @@ defmodule AlterneraWeb.WorkbenchClientItemTest do
   A client's editor as a Workbench tab (`Workbench.ClientItem`): it
   edits and saves the client, creates one from `client:<tenant>:new` and
   takes the saved client's key, asks before closing over unsaved changes,
-  adds credentials at once and deletes the client. With the Workbench on, the
+  adds credentials at once and deletes the client. The
   Clients tab's rows keep only Edit, Pause and Delete.
 
   As in `workbench_pipeline_history_item_test.exs`, the hook's events are
@@ -30,7 +30,6 @@ defmodule AlterneraWeb.WorkbenchClientItemTest do
   alias AlterneraWeb.WorkbenchLive
 
   setup %{conn: conn} do
-    set_feature_flag(:workbench_enabled, true)
     raise_module_level(WorkbenchLive, :info)
 
     tenant = create_tenant()

@@ -127,13 +127,13 @@ defmodule AlterneraWeb.Components.ReplayModalSavedTest do
     assert stored(ctx.tenant) == []
   end
 
-  test "Escape and Cancel close the name's form, not the dialog", ctx do
+  test "Cancel closes the name's form, not the request's", ctx do
     view = opened(ctx)
     view |> element("#replay-modal-save") |> render_click()
     view |> element("#replay-modal-save-form-cancel") |> render_click()
 
     refute has_element?(view, "#replay-modal-save-form")
-    assert modal(view).open
+    assert has_element?(view, "#replay-modal-form")
   end
 
   test "a saved request opens with all it holds, and is sent again", ctx do

@@ -8,14 +8,15 @@ defmodule AlterneraWeb.ReverseSitesTabClientCertificateTest do
   """
 
   use AlterneraWeb.ConnCase, async: true
+  import AlterneraWeb.WorkbenchHelpers, only: [open_workbench: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
   alias Alternera.Proxy.ReverseSite
   alias Alternera.ReverseProxyTestHelpers
 
-  @select "#reverse-site-form select#reverse-site-client-certificate"
-  @textarea "#reverse-site-form textarea#reverse-site-client-ca-pem"
+  @select "#p0-reverse-site-form select#p0-reverse-site-client-certificate"
+  @textarea "#p0-reverse-site-form textarea#p0-reverse-site-client-ca-pem"
 
   setup %{conn: conn} do
     unique_id = System.unique_integer([:positive])
@@ -48,15 +49,11 @@ defmodule AlterneraWeb.ReverseSitesTabClientCertificateTest do
   end
 
   defp open_new_site_form(conn, tenant) do
-    view = open_tab(conn, tenant)
-    view |> element("#new-reverse-site") |> render_click()
-    view
+    open_workbench(conn, "reverse-site:#{tenant.id}:new")
   end
 
   defp open_edit_form(conn, tenant, site) do
-    view = open_tab(conn, tenant)
-    view |> element("#edit-site-#{site.id}") |> render_click()
-    view
+    open_workbench(conn, "reverse-site:#{tenant.id}:#{site.id}")
   end
 
   defp create_site(tenant, attrs) do
@@ -92,7 +89,7 @@ defmodule AlterneraWeb.ReverseSitesTabClientCertificateTest do
 
   defp change(view, params) do
     view
-    |> form("form#reverse-site-form", %{"site_form" => params})
+    |> form("form#p0-reverse-site-form", %{"site_form" => params})
     |> render_change()
   end
 
@@ -100,8 +97,10 @@ defmodule AlterneraWeb.ReverseSitesTabClientCertificateTest do
   # below also proves the input exists under this name.
   defp submit(view, params) do
     view
-    |> form("form#reverse-site-form", %{"site_form" => params})
-    |> render_submit()
+    |> form("form#p0-reverse-site-form", %{"site_form" => params})
+    |> render_change()
+
+    view |> element("form#p0-reverse-site-form") |> render_submit()
   end
 
   defp stored_sites(tenant), do: Ash.read!(ReverseSite, tenant: tenant.id, authorize?: false)
@@ -144,9 +143,12 @@ defmodule AlterneraWeb.ReverseSitesTabClientCertificateTest do
       })
     )
 
-    refute has_element?(view, "form#reverse-site-form")
+    refute has_element?(view, "#p0-reverse-site-error")
     assert [%{client_certificate: :optional, client_ca_pem: ^pem} = site] = stored_sites(tenant)
-    assert has_element?(view, "#site-client-certificate-#{site.id}", "mTLS optional")
+
+    assert conn
+           |> open_tab(tenant)
+           |> has_element?("#site-client-certificate-#{site.id}", "mTLS optional")
   end
 
   test "editing shows the stored mode and bundle, and Required is saved", %{
@@ -171,7 +173,10 @@ defmodule AlterneraWeb.ReverseSitesTabClientCertificateTest do
     submit(view, %{"client_certificate" => "required"})
 
     assert %{client_certificate: :required, client_ca_pem: ^pem} = stored(tenant, site)
-    assert has_element?(view, "#site-client-certificate-#{site.id}", "mTLS required")
+
+    assert conn
+           |> open_tab(tenant)
+           |> has_element?("#site-client-certificate-#{site.id}", "mTLS required")
   end
 
   test "switching to Off on edit clears the stored bundle", %{
@@ -193,7 +198,7 @@ defmodule AlterneraWeb.ReverseSitesTabClientCertificateTest do
     submit(view, %{"client_certificate" => "off"})
 
     assert %{client_certificate: :off, client_ca_pem: nil} = stored(tenant, site)
-    refute has_element?(view, "#site-client-certificate-#{site.id}")
+    refute conn |> open_tab(tenant) |> has_element?("#site-client-certificate-#{site.id}")
   end
 
   test "a mode without a bundle is refused: the form names the field", %{
@@ -213,8 +218,8 @@ defmodule AlterneraWeb.ReverseSitesTabClientCertificateTest do
       })
     )
 
-    assert has_element?(view, "#reverse-site-form-error", "client_ca_pem")
-    assert has_element?(view, "form#reverse-site-form")
+    assert has_element?(view, "#p0-reverse-site-error", "client_ca_pem")
+    assert has_element?(view, "form#p0-reverse-site-form")
     assert stored_sites(tenant) == []
   end
 
@@ -230,7 +235,7 @@ defmodule AlterneraWeb.ReverseSitesTabClientCertificateTest do
       new_site_params(%{"client_certificate" => "optional", "client_ca_pem" => ca_pem()})
     )
 
-    assert has_element?(view, "#reverse-site-form-error", "only over TLS")
+    assert has_element?(view, "#p0-reverse-site-error", "only over TLS")
     assert stored_sites(tenant) == []
   end
 end

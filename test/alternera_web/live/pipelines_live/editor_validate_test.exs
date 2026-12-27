@@ -309,12 +309,10 @@ defmodule AlterneraWeb.PipelinesLive.EditorValidateTest do
              "a##{@card}-namespace-0-versions-open[href='/pipelines?pipelines_tab=apis']"
            )
 
-    if AlterneraWeb.Workbench.enabled?() do
-      assert has_element?(
-               view,
-               "##{@card}-namespace-0-versions-open[data-workbench-open='api-definition:#{ctx.tenant.id}:#{shop.id}']"
-             )
-    end
+    assert has_element?(
+             view,
+             "##{@card}-namespace-0-versions-open[data-workbench-open='api-definition:#{ctx.tenant.id}:#{shop.id}']"
+           )
 
     name = "#{@card}-namespace-0-version"
     view |> element("##{name}") |> render_change(%{"_target" => [name], name => "^1.0"})

@@ -40,8 +40,7 @@ config :alternera,
   features: %{
     probes_enabled: false,
     scenarios_enabled: false,
-    observatory_enabled: System.get_env("OBSERVATORY_ENABLED") == "true",
-    workbench_enabled: System.get_env("WORKBENCH_ENABLED") != "false"
+    observatory_enabled: System.get_env("OBSERVATORY_ENABLED") == "true"
   },
   # Observatory runner-script targets — follow whichever ports this
   # BEAM was started with (PORT for Phoenix, ALTERNERA_PROXY_PORT for

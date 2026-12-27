@@ -2,7 +2,7 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
   @moduledoc """
   The Replay screen (`Components.ReplayModal`) as a Workbench item
   (`AlterneraWeb.Workbench.Item`). Every Replay and Send request opens
-  here with the Workbench on; `key_for/1` turns a page's ask
+  here; `key_for/1` turns a page's ask
   (`PipelinesLive.ReplayHost`) into one of the keys:
 
     * `"replay:<exchange id>"`: a stored exchange;

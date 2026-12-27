@@ -6,6 +6,7 @@ defmodule AlterneraWeb.TenantShow.TrustedIssuersTabTest do
   """
 
   use AlterneraWeb.ConnCase, async: true
+  import AlterneraWeb.WorkbenchHelpers, only: [open_workbench: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -190,15 +191,14 @@ defmodule AlterneraWeb.TenantShow.TrustedIssuersTabTest do
 
       [issuer] = stored_issuers(tenant)
 
-      view |> element("#tenant-nav-reverse_sites") |> render_click()
-      view |> element("#new-reverse-site") |> render_click()
-      view |> element("#reverse-site-sign-in-optional") |> render_click()
+      site = open_workbench(conn, "reverse-site:#{tenant.id}:new")
+      site |> element("#p0-reverse-site-sign-in-optional") |> render_click()
 
-      view
-      |> form("form#reverse-site-form", %{"site_form" => %{"sign_in_methods" => ["", "jwt"]}})
+      site
+      |> form("form#p0-reverse-site-form", %{"site_form" => %{"sign_in_methods" => ["", "jwt"]}})
       |> render_change()
 
-      assert has_element?(view, "#reverse-site-trusted-issuer-#{issuer.id}")
+      assert has_element?(site, "#p0-reverse-site-trusted-issuer-#{issuer.id}")
     end
 
     test "an introspection issuer is created from the form", %{conn: conn, tenant: tenant} do

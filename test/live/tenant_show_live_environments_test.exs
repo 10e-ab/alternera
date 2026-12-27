@@ -12,6 +12,7 @@ defmodule AlterneraWeb.TenantShowLiveEnvironmentsTest do
 
   alias Alternera.Licensing
   alias Alternera.Pipelines.GitConnections
+  alias Alternera.TenantFeatures
   alias Alternera.Testing.Environment
   alias AlterneraWeb.TenantShow.EnvironmentsTab
 
@@ -65,6 +66,60 @@ defmodule AlterneraWeb.TenantShowLiveEnvironmentsTest do
       refute has_element?(view, "#delete-environment-#{saved.id}")
       assert has_element?(view, "#move-environment-up-#{saved.id}[disabled]")
       assert has_element?(view, "#move-environment-down-#{saved.id}[disabled]")
+    end
+
+    test "with Releases off its fields are gone, and a save keeps what they hold", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      qa =
+        Environment
+        |> Ash.Changeset.for_create(
+          :create,
+          %{name: "QA", source: :releases, git_branch: "qa"},
+          tenant: tenant.id
+        )
+        |> Ash.create!(authorize?: false)
+
+      {:ok, _} = TenantFeatures.put(tenant, :releases, false, user)
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
+      refute has_element?(view, "[phx-value-tab='git_repository']")
+
+      view |> element("#edit-environment-#{qa.id}") |> render_click()
+      refute has_element?(view, "#environment_form_source")
+      refute has_element?(view, "#environment-git")
+      assert has_element?(view, "#environment-releases-kept")
+
+      view
+      |> form("#environment-form", %{"environment_form" => %{"name" => "Quality"}})
+      |> render_submit()
+
+      assert %{name: "Quality", source: :releases, git_branch: "qa"} =
+               Ash.get!(Environment, qa.id, tenant: tenant.id, authorize?: false)
+    end
+
+    test "with Releases off a save of Saved keeps its git branch", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      {:ok, saved} = Environment.saved(tenant.id)
+
+      saved
+      |> Ash.Changeset.for_update(:update, %{git_branch: "release/dev"}, tenant: tenant.id)
+      |> Ash.update!(authorize?: false)
+
+      {:ok, _} = TenantFeatures.put(tenant, :releases, false, user)
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
+      view |> element("#edit-environment-#{saved.id}") |> render_click()
+
+      view
+      |> form("#environment-form", %{"environment_form" => %{"name" => "Dev"}})
+      |> render_submit()
+
+      assert {:ok, %{name: "Dev", source: :saves, location: :local, git_branch: "release/dev"}} =
+               Environment.saved(tenant.id)
     end
 
     test "editing Saved keeps its source and place, and saves a new name", %{

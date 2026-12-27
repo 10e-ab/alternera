@@ -1,7 +1,7 @@
 defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
   @moduledoc """
   Sending a request from the flow: the Execution panel's button, the selected
-  row's icon and the heading's Send request open the Replay dialog on an
+  row's icon and the heading's Send request open a Replay tab in the Workbench on an
   exchange the flow offers, for a member who may replay, on a pipeline
   requests reach; with no execution picked the heading's opens the chooser
   of the pipelines list (`ReplayPicker`), examples included. The replay's mark on the row and the panel (`replay_of`).
@@ -21,7 +21,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
   alias Alternera.Pipelines.ReplayRun
   alias Alternera.Proxy.HttpExchange
   alias Alternera.Repo
-  alias AlterneraWeb.Components.ReplayModal
   alias AlterneraWeb.PipelinesLive.FlowExecutions
   alias AlterneraWeb.PipelinesLive.ReplayPicker
   alias AlterneraWeb.Workbench
@@ -102,7 +101,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
 
   defp flow(view), do: :sys.get_state(view.pid).socket.assigns.flow
 
-  defp replay(view), do: :sys.get_state(view.pid).socket.assigns.replay
+  # The page asks the Workbench beside it to open the tab.
+  defp assert_asked(view, key), do: assert_push_event(view, "workbench:open", %{item: ^key})
+  defp refute_asked(view), do: refute_push_event(view, "workbench:open", %{}, 50)
+
+  defp replay_key(pipeline, exchange), do: "replay:#{exchange.id}?pipeline=#{pipeline.id}"
 
   defp modal(view, id) do
     {cid_to_component, _id_to_cid, _uuids} = :sys.get_state(view.pid).components
@@ -119,7 +122,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
   end
 
   describe "the offers" do
-    test "the panel's button and the selected row's icon open the dialog on its exchange",
+    test "the panel's button and the selected row's icon open a Replay tab on its exchange",
          %{conn: conn, tenant: tenant} do
       pipeline = pipeline(tenant)
       older = record(tenant, pipeline, exchange(tenant, "/older"))
@@ -134,33 +137,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
       refute has_element?(view, "#pipeline-flow-execution-pick-#{newest.id} button")
 
       view |> element("#pipeline-flow-execution-replay") |> render_click()
-      render(view)
+      assert_asked(view, replay_key(pipeline, shown))
 
-      assert replay(view).exchange_id == shown.id
-      assigns = modal(view, "pipeline-flow-replay-modal")
-      assert assigns.open
-      assert assigns.exchange_id == shown.id
-      assert assigns.pipeline.id == to_string(pipeline.id)
-      assert assigns.pipeline.name == pipeline.name
-      assert assigns.pipeline.revision == pipeline.revision
-      assert has_element?(view, "#replay-pipeline-pill", pipeline.name)
-    end
-
-    test "closing the dialog takes it away", %{conn: conn, tenant: tenant} do
-      pipeline = pipeline(tenant)
-      record(tenant, pipeline, exchange(tenant))
-      view = executions(conn, pipeline)
-
-      view |> element("#pipeline-flow-execution-replay") |> render_click()
-      assert has_element?(view, "#pipeline-flow-replay-modal")
-
-      send(view.pid, {ReplayModal, :closed, "pipeline-flow-replay-modal"})
-
-      # The page, not `modal/2`: a component left out of the render stays in the
-      # channel's state until the client answers the diff with `cids_destroyed`,
-      # which the test client sends after `render/1` has returned.
-      refute has_element?(view, "#pipeline-flow-replay-modal")
-      assert replay(view) == nil
+      view |> element("#pipeline-flow-execution-replay-#{newest.id}") |> render_click()
+      assert_asked(view, replay_key(pipeline, shown))
     end
 
     test "an exchange no longer stored offers no replay", %{conn: conn, tenant: tenant} do
@@ -175,7 +155,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
       refute has_element?(view, "#pipeline-flow-execution-replay-#{execution.id}")
 
       render_click(view, "flow_execution_replay", %{"exchange" => gone.id})
-      assert replay(view) == nil
+      refute_asked(view)
     end
 
     test "an id the flow does not offer is refused", %{conn: conn, tenant: tenant} do
@@ -186,8 +166,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
 
       render_click(view, "flow_execution_replay", %{"exchange" => elsewhere.id})
 
-      assert replay(view) == nil
-      assert modal(view, "pipeline-flow-replay-modal") == nil
+      refute_asked(view)
     end
 
     test "a member who may not replay is offered nothing, and refused the event",
@@ -204,7 +183,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
       refute has_element?(view, "#pipeline-flow-send-request")
 
       render_click(view, "flow_execution_replay", %{"exchange" => shown.id})
-      assert replay(view) == nil
+      refute_asked(view)
     end
 
     test "a private pipeline offers nothing", %{conn: conn, tenant: tenant} do
@@ -218,7 +197,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
       refute has_element?(view, "#pipeline-flow-send-request")
 
       render_click(view, "flow_execution_replay", %{"exchange" => shown.id})
-      assert replay(view) == nil
+      refute_asked(view)
     end
   end
 
@@ -231,7 +210,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
 
       view |> element("#pipeline-flow-send-request") |> render_click()
 
-      assert replay(view).exchange_id == shown.id
+      assert_asked(view, replay_key(pipeline, shown))
       assert FlowExecutions.replay_picker(flow(view)) == nil
       refute has_element?(view, "#pipeline-flow-replay-picker")
     end
@@ -249,7 +228,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
 
       view |> element("#pipeline-flow-send-request") |> render_click()
 
-      assert replay(view) == nil
+      refute_asked(view)
       assert has_element?(view, "#pipeline-flow-replay-picker")
     end
 
@@ -265,7 +244,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
 
       view |> element("#pipeline-flow-send-request") |> render_click()
 
-      assert replay(view) == nil
+      refute_asked(view)
       assert has_element?(view, "#pipeline-flow-replay-picker-connected", "/connected")
       assert has_element?(view, "#pipeline-flow-replay-picker-row-#{run.id}", "/last-match")
       assert has_element?(view, "#pipeline-flow-replay-picker-new")
@@ -310,10 +289,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
       refute switch =~ ~s("#replay-picker)
 
       view |> element("#pipeline-flow-replay-picker-row-#{run.id}") |> render_click()
-      render(view)
 
-      assert replay(view).exchange_id == last.id
-      assert replay(view).pipeline.id == to_string(pipeline.id)
+      assert_asked(view, replay_key(pipeline, last))
       refute has_element?(view, "#pipeline-flow-replay-picker")
     end
 
@@ -326,7 +303,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
       view |> element("#pipeline-flow-send-request") |> render_click()
       view |> element("#pipeline-flow-replay-picker-connected") |> render_click()
 
-      assert replay(view).exchange_id == connected.id
+      assert_asked(view, replay_key(pipeline, connected))
     end
 
     test "a click away closes the chooser", %{conn: conn, tenant: tenant} do
@@ -339,7 +316,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
       render_click(view, "replay_picker_close", %{})
 
       refute has_element?(view, "#pipeline-flow-replay-picker")
-      assert replay(view) == nil
+      refute_asked(view)
     end
 
     for layout <- ["parallel", "text"] do
@@ -358,7 +335,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
 
         view |> element("#pipeline-flow-send-request-picker-row-#{run.id}") |> render_click()
 
-        assert replay(view).exchange_id == last.id
+        assert_asked(view, replay_key(pipeline, last))
         refute has_element?(view, "#pipeline-flow-send-request-picker")
       end
     end
@@ -380,37 +357,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
       assert has_element?(view, "#pipeline-flow-replay-picker-empty")
 
       view |> element("#pipeline-flow-replay-picker-new") |> render_click()
-      render(view)
-
-      assert %{
-               request: %{
-                 method: "POST",
-                 url: "https://new-request.example.test/orders/{id}",
-                 direction: :forward
-               }
-             } = replay(view)
-
-      dialog = modal(view, "pipeline-flow-replay-modal")
-      assert dialog.open
-      assert dialog.exchange_id == nil
-      assert dialog.url == "https://new-request.example.test/orders/{id}"
+      assert_asked(view, "replay:new?pipeline=#{pipeline.id}")
       assert flow(view).edit_notice == nil
-    end
-
-    test "a draft open is passed on", %{conn: conn, tenant: tenant} do
-      pipeline = pipeline(tenant)
-      record(tenant, pipeline, exchange(tenant))
-      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
-
-      :sys.replace_state(view.pid, fn state ->
-        flow = %{state.socket.assigns.flow | unseen_draft?: true}
-        put_in(state.socket.assigns.flow, flow)
-      end)
-
-      view |> element("#pipeline-flow-send-request") |> render_click()
-      view |> element("#pipeline-flow-replay-picker-new") |> render_click()
-
-      assert replay(view).draft? == true
     end
 
     test "a pick the chooser does not hold, or with none open, is ignored",
@@ -422,13 +370,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
 
       render_click(view, "replay_picker_new", %{})
-      assert replay(view) == nil
+      refute_asked(view)
 
       view |> element("#pipeline-flow-send-request") |> render_click()
       render_click(view, "replay_picker_pick", %{"exchange" => elsewhere.id})
       render_click(view, "replay_picker_example", %{"example" => Ecto.UUID.generate()})
 
-      assert replay(view) == nil
+      refute_asked(view)
       assert has_element?(view, "#pipeline-flow-replay-picker")
     end
 
@@ -446,7 +394,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
       refute has_element?(view, "#pipeline-flow-replay-picker")
 
       render_click(view, "replay_picker_new", %{})
-      assert replay(view) == nil
+      refute_asked(view)
     end
   end
 
@@ -486,7 +434,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
       })
     end
 
-    test "lists the pipeline's examples; a pick tries one through the pipeline",
+    test "lists the pipeline's examples; a pick opens it through the pipeline",
          %{conn: conn, tenant: tenant, user: user} do
       pipeline = orders(tenant, user)
 
@@ -522,13 +470,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
              )
 
       view |> element("#pipeline-flow-replay-picker-example-#{beta.id}") |> render_click()
-      render(view)
-
-      dialog = modal(view, "pipeline-flow-replay-modal")
-      assert dialog.open
-      assert dialog.url == "https://flow-replay.example.test/orders/o-2"
-      assert dialog.example.key == "beta"
-      assert dialog.pipeline.id == to_string(pipeline.id)
+      assert_asked(view, "replay:example:#{beta.id}?pipeline=#{pipeline.id}")
       refute has_element?(view, "#pipeline-flow-replay-picker")
     end
 
@@ -551,7 +493,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
 
     test "in a Workbench tab, a pick opens the example's Replay tab through the pipeline",
          %{conn: conn, tenant: tenant, user: user} do
-      set_feature_flag(:workbench_enabled, true)
       pipeline = orders(tenant, user)
 
       {:ok, view, _html} = live_isolated(conn, WorkbenchLive, session: %{})
@@ -574,7 +515,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
         })
 
       dialog = modal(view, Workbench.item_dom_id(key) <> "-replay")
-      assert dialog.open
       assert dialog.url == "https://flow-replay.example.test/orders/o-1"
       assert dialog.example.key == "alpha"
       assert dialog.pipeline.id == to_string(pipeline.id)
@@ -598,26 +538,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
       exchange
     end
 
-    test "the panel's button opens the dialog from it", %{conn: conn, tenant: tenant} do
+    test "the panel's button opens a Replay tab from it", %{conn: conn, tenant: tenant} do
       pipeline = pipeline(tenant)
       gone = connected_and_gone(tenant, pipeline)
 
       view = executions(conn, pipeline)
 
       view |> element("#pipeline-flow-execution-replay") |> render_click()
-      render(view)
-
-      assert %{copy: %{pipeline_id: id, exchange_id: exchange_id, direction: :forward}} =
-               replay(view)
-
-      assert id == to_string(pipeline.id)
-      assert exchange_id == gone.id
-
-      dialog = modal(view, "pipeline-flow-replay-modal")
-      assert dialog.open
-      assert dialog.exchange_id == gone.id
-      assert dialog.url == gone.url
-      assert has_element?(view, "#replay-pipeline-source", "from the stored copy of")
+      assert_asked(view, "replay:copy:#{gone.id}?pipeline=#{pipeline.id}")
     end
 
     test "the heading's chooser offers it as Connected", %{conn: conn, tenant: tenant} do
@@ -630,8 +558,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
       assert has_element?(view, "#pipeline-flow-replay-picker-connected", "stored copy")
       view |> element("#pipeline-flow-replay-picker-connected") |> render_click()
 
-      assert %{copy: %{exchange_id: exchange_id}} = replay(view)
-      assert exchange_id == gone.id
+      assert_asked(view, "replay:copy:#{gone.id}?pipeline=#{pipeline.id}")
     end
 
     test "a member who may not replay is refused the event", %{conn: conn, tenant: tenant} do
@@ -643,68 +570,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
 
       refute has_element?(view, "#pipeline-flow-execution-replay")
       render_click(view, "flow_execution_replay", %{"exchange" => gone.id})
-      assert replay(view) == nil
-    end
-  end
-
-  describe "Show on the flow" do
-    test "the flow's Executions pick the replay's exchange", %{conn: conn, tenant: tenant} do
-      pipeline = pipeline(tenant)
-      record(tenant, pipeline, exchange(tenant, "/source"))
-      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
-
-      replayed = exchange(tenant, "/replayed")
-      execution = record(tenant, pipeline, replayed)
-
-      send(
-        view.pid,
-        {ReplayModal, :show_run, "pipeline-flow-replay-modal",
-         %{pipeline_id: to_string(pipeline.id), exchange_id: replayed.id}}
-      )
-
-      render(view)
-
-      assert flow(view).details_tab == :executions
-      assert flow(view).executions.picked == replayed.id
-      assert has_element?(view, "#pipeline-flow-execution-#{execution.id}[aria-current='true']")
-    end
-  end
-
-  describe "Show on the flow, on a pipeline connected to another exchange" do
-    test "previews the replay, not the connected exchange", %{conn: conn, tenant: tenant} do
-      connected = exchange(tenant)
-      pipeline = pipeline(tenant)
-      record(tenant, pipeline, connected)
-
-      {:ok, pipeline} =
-        Ash.update(pipeline, %{source_exchange_id: connected.id},
-          action: :connect_exchange,
-          authorize?: false,
-          tenant: tenant.id
-        )
-
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_tab=executions")
-
-      replayed = exchange(tenant)
-      execution = record(tenant, pipeline, replayed)
-
-      send(
-        view.pid,
-        {ReplayModal, :show_run, "pipeline-flow-replay-modal",
-         %{pipeline_id: to_string(pipeline.id), exchange_id: replayed.id}}
-      )
-
-      render(view)
-
-      assert flow(view).executions.picked == replayed.id
-      assert flow(view).preview.exchange_id == replayed.id
-      assert has_element?(view, "#pipeline-flow-execution-#{execution.id}[aria-current='true']")
+      refute_asked(view)
     end
   end
 
   describe "in a Workbench tab" do
     test "the chooser's New request opens as a Replay tab", %{conn: conn, tenant: tenant} do
-      set_feature_flag(:workbench_enabled, true)
       pipeline = pipeline(tenant, %{host_pattern: "workbench-new.example.test"})
 
       {:ok, view, _html} = live_isolated(conn, WorkbenchLive, session: %{})
@@ -733,7 +604,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
       shown = exchange(tenant)
       record(tenant, pipeline, shown)
 
-      set_feature_flag(:workbench_enabled, true)
       {:ok, view, _html} = live_isolated(conn, WorkbenchLive, session: %{})
       render_hook(view, "init", %{"url" => "http://localhost/monitor", "stored" => nil})
 
@@ -750,7 +620,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
       render(view)
       key = "replay:#{shown.id}?pipeline=#{pipeline.id}"
       assigns = modal(view, Workbench.item_dom_id(key) <> "-replay")
-      assert assigns.open
       assert assigns.exchange_id == shown.id
       assert assigns.pipeline.id == to_string(pipeline.id)
     end

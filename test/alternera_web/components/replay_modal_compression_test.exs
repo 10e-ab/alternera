@@ -16,37 +16,11 @@ defmodule AlterneraWeb.Components.ReplayModalCompressionTest do
 
   use AlterneraWeb.ConnCase, async: true
 
+  import AlterneraWeb.ReplayHost, only: [open_replay: 3]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
   alias AlterneraWeb.Components.ReplayModal
-
-  defmodule HostLive do
-    @moduledoc false
-    use AlterneraWeb, :live_view
-
-    @impl true
-    def mount(
-          _params,
-          %{"tenant_id" => tenant_id, "user" => user, "exchange_id" => exchange_id},
-          socket
-        ) do
-      {:ok, assign(socket, tenant_id: tenant_id, user: user, exchange_id: exchange_id)}
-    end
-
-    @impl true
-    def render(assigns) do
-      ~H"""
-      <.live_component
-        module={AlterneraWeb.Components.ReplayModal}
-        id="replay-modal"
-        open_exchange={@exchange_id}
-        tenant_id={@tenant_id}
-        current_user={@user}
-      />
-      """
-    end
-  end
 
   setup do
     tenant = create_tenant()
@@ -73,11 +47,8 @@ defmodule AlterneraWeb.Components.ReplayModalCompressionTest do
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
-  defp mount_modal(tenant, user, exchange) do
-    live_isolated(build_conn(), HostLive,
-      session: %{"tenant_id" => tenant.id, "user" => user, "exchange_id" => exchange.id}
-    )
-  end
+  defp mount_modal(tenant, user, exchange),
+    do: open_replay(tenant, user, open_exchange: exchange.id)
 
   describe "build_response_record/1 (response decompression)" do
     test "inflates a gzip response body into displayable text" do
@@ -184,7 +155,7 @@ defmodule AlterneraWeb.Components.ReplayModalCompressionTest do
           request_body_decompressed: false
         })
 
-      {:ok, view, _html} = mount_modal(tenant, user, exchange)
+      view = mount_modal(tenant, user, exchange)
 
       assert view |> element("textarea[name=body]") |> render() =~ "widget"
       assert has_element?(view, "#replay-body-decompressed-note")
@@ -209,7 +180,7 @@ defmodule AlterneraWeb.Components.ReplayModalCompressionTest do
           request_body_decompressed: true
         })
 
-      {:ok, view, _html} = mount_modal(tenant, user, exchange)
+      view = mount_modal(tenant, user, exchange)
 
       assert view |> element("textarea[name=body]") |> render() =~ "gadget"
       assert has_element?(view, "#replay-body-decompressed-note")
@@ -223,7 +194,7 @@ defmodule AlterneraWeb.Components.ReplayModalCompressionTest do
           request_body_size: 14
         })
 
-      {:ok, view, _html} = mount_modal(tenant, user, exchange)
+      view = mount_modal(tenant, user, exchange)
 
       refute has_element?(view, "#replay-body-decompressed-note")
     end

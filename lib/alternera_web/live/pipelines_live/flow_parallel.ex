@@ -39,7 +39,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallel do
   require Logger
 
   alias Alternera.Pipelines.Releases
-  alias AlterneraWeb.Live.Shared.ModalEditorNav
+  alias AlterneraWeb.Live.Shared.EditorSession
   alias AlterneraWeb.Live.Shared.PipelineEditorHost
   alias AlterneraWeb.PipelinesLive.FlowEditing
   alias AlterneraWeb.PipelinesLive.FlowGraph
@@ -265,7 +265,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallel do
     do: %{state | parallel: parallel |> Map.put(:draft, nil) |> Map.delete(:presence)}
 
   def leave(%{parallel: parallel} = state) do
-    ModalEditorNav.leave(parallel.session)
+    EditorSession.leave(parallel.session)
 
     parallel =
       %{
@@ -497,14 +497,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallel do
 
     if editor_id == editor_id(state) do
       case state.parallel.session do
-        %{pid: previous} = old when previous != pid -> ModalEditorNav.leave(old)
+        %{pid: previous} = old when previous != pid -> EditorSession.leave(old)
         _same_or_none -> :ok
       end
 
       state = FlowEditing.leave(state)
       {put_in(state.parallel.session, session), []}
     else
-      ModalEditorNav.leave(session)
+      EditorSession.leave(session)
       {state, []}
     end
   end

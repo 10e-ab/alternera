@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.WorkbenchPipelineEditorOpenersTest do
   @moduledoc """
-  Where a pipeline's flow opens from with the Workbench on (step 4 of
+  Where a pipeline's flow opens from (step 4 of
   `docs/design/WORKBENCH_DESIGN.md`): the Pipelines page's New, and Create
   pipeline from an exchange (the monitor, Search, the trace item), as a new
   pipeline's flow seeded from it (`pipeline-flow:new?from_exchange=`). The
@@ -11,9 +11,7 @@ defmodule AlterneraWeb.WorkbenchPipelineEditorOpenersTest do
   request from the server waits for it as the `workbench:open` event the
   hook holds; a link names its tab in `data-workbench-open`.
 
-  With the feature off the pages behave as before (`pipelines_live/`,
-  `create_pipeline_from_exchange_test.exs`, …); two of those are checked
-  here too. Last, the Pipelines list follows a save made in the Workbench.
+  Last, the Pipelines list follows a save made in the Workbench.
   """
 
   # Each test's editing sessions are keyed by its own tenant and stopped
@@ -95,9 +93,6 @@ defmodule AlterneraWeb.WorkbenchPipelineEditorOpenersTest do
         do: DynamicSupervisor.terminate_child(Alternera.Editing.SessionSupervisor, pid)
   end
 
-  defp params(path),
-    do: path |> URI.parse() |> Map.get(:query) |> Kernel.||("") |> URI.decode_query()
-
   defp menu_item(exchange, event, prefix \\ ""),
     do: "#actions_dropdown_#{prefix}detail_#{exchange.id} button[phx-click='#{event}']"
 
@@ -143,12 +138,7 @@ defmodule AlterneraWeb.WorkbenchPipelineEditorOpenersTest do
     view
   end
 
-  describe "with the Workbench on" do
-    setup do
-      set_feature_flag(:workbench_enabled, true)
-      :ok
-    end
-
+  describe "links and buttons" do
     test "the list's New and its Pipeline both name a flow's tab", %{conn: conn} = ctx do
       {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
       await(fn -> render(view) =~ ~s(data-row-id="#{ctx.pipeline.id}") end)
@@ -282,29 +272,6 @@ defmodule AlterneraWeb.WorkbenchPipelineEditorOpenersTest do
       workbench |> form("#p0-pipeline-editor-form") |> render_submit()
 
       await(fn -> render(page) =~ new_name end)
-    end
-  end
-
-  describe "with the Workbench off" do
-    test "the tree's pen goes to the flow, in edit mode", %{conn: conn} = ctx do
-      {:ok, view, _html} =
-        live(conn, "/pipelines?pipelines_group_by=name&pipelines_expanded=0")
-
-      link = "#pipeline-tree-pipeline-#{ctx.pipeline.id}"
-      await(fn -> has_element?(view, link) end)
-
-      assert {:error, {:live_redirect, %{to: to}}} = view |> element(link) |> render_click()
-      assert to == "/pipelines/#{ctx.pipeline.id}/flow?edit=true"
-    end
-
-    test "Create Pipeline in the monitor goes to a new pipeline's flow", %{conn: conn} = ctx do
-      view = open_monitor_row(conn, ctx.exchange)
-
-      assert {:error, {:live_redirect, %{to: to}}} =
-               view |> element(menu_item(ctx.exchange, "create_pipeline")) |> render_click()
-
-      assert URI.parse(to).path == "/pipelines/new/flow"
-      assert params(to)["from_exchange"] == ctx.exchange.id
     end
   end
 end

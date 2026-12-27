@@ -554,7 +554,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowExchangeTest do
       caller: caller,
       exchange: exchange
     } do
-      set_feature_flag(:workbench_enabled, true)
       raise_module_level(WorkbenchLive, :info)
 
       once =
@@ -616,7 +615,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowExchangeTest do
       callee: callee,
       exchange: exchange
     } do
-      set_feature_flag(:workbench_enabled, true)
       raise_module_level(WorkbenchLive, :info)
       ex = exchange.id
 

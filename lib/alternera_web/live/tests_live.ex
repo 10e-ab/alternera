@@ -25,7 +25,6 @@ defmodule AlterneraWeb.TestsLive do
   alias AlterneraWeb.Live.Shared.CompiledVersions
   alias AlterneraWeb.Live.Shared.ExpansionIds
   alias AlterneraWeb.Live.Shared.FrozenWindow
-  alias AlterneraWeb.Live.Shared.ModalEditorNav
   alias AlterneraWeb.Live.Shared.TestEditorHost
   alias AlterneraWeb.Live.Shared.TestExecutionView
   alias AlterneraWeb.Live.Shared.ViewerModalParam
@@ -90,7 +89,8 @@ defmodule AlterneraWeb.TestsLive do
 
   @doc """
   What the assistant sidebar is told is selected here (spec 057, FR-014):
-  the tests tab, the test open in it, and the item open in a test review
+  the tests tab, the test whose history is open, and the item open in a test
+  review
   (`{:assistant_review_item, item}` from the list tab). Read by
   `AlterneraWeb.Live.Hooks.AssistantHook.page_context/1` at send time.
   """
@@ -192,16 +192,6 @@ defmodule AlterneraWeb.TestsLive do
       |> assign(:filters, initial_filters)
       |> assign(:active_filter_count, 0)
       |> assign(:filters_collapsed, false)
-      # Editor modal state - managed by parent
-      |> assign(:show_editor, false)
-      # The open editor's editing session (feature 055): whether its draft
-      # has unsaved changes, whether it only reads or watches, and whether
-      # Close is asking first.
-      |> assign(:editor_dirty, false)
-      |> assign(:editor_watching, false)
-      |> assign(:editor_viewing, false)
-      |> assign(:editor_session, nil)
-      |> assign(:editor_close_warning, false)
       |> assign(:show_history_modal, false)
       |> assign(:selected_test, nil)
       |> assign(:assistant_review_item, nil)
@@ -326,26 +316,7 @@ defmodule AlterneraWeb.TestsLive do
       |> apply_action(socket.assigns.live_action, params)
       |> assign(:write_access_fresh, false)
 
-    {:noreply, ModalEditorNav.release_session(socket, shown_editor_id(socket.assigns))}
-  end
-
-  # The editor component shown now (its live component id), nil when none.
-  defp shown_editor_id(%{show_editor: true, selected_test: %{} = test}), do: editor_id(test)
-  defp shown_editor_id(_assigns), do: nil
-
-  # Another test's editor than the one shown (a patch from one test's
-  # editor to another's): what the page knew of the last one's draft is not
-  # this one's. The editor sends its own state once it joins.
-  defp reset_editor_state(socket, test) do
-    if shown_editor_id(socket.assigns) == editor_id(test) do
-      socket
-    else
-      socket
-      |> assign(:editor_dirty, false)
-      |> assign(:editor_close_warning, false)
-      |> assign(:editor_watching, false)
-      |> assign(:editor_viewing, false)
-    end
+    {:noreply, socket}
   end
 
   # Apply a `paused_at` URL-param change: update StreamBuffer delivery and inform
@@ -438,15 +409,14 @@ defmodule AlterneraWeb.TestsLive do
     Map.put(params, key, to_string(value))
   end
 
-  # With the Workbench on, the editor is a Workbench tab (`test:<id>`) and
+  # The editor is a Workbench tab (`test:<id>`) and
   # the page shows its list. The static render only draws the list: the
   # connected mount opens the tab and patches the URL.
+  # `test_run` names one of its executions to show it on
+  # (`TestEditorItem`, an execution's Show in Test).
   defp apply_action(socket, :edit, %{"id" => id} = params) do
-    if Workbench.enabled?() do
-      open_in_workbench(socket, "test:" <> id)
-    else
-      edit_in_modal(socket, id, params)
-    end
+    run = if params["test_run"] in [nil, ""], do: "", else: "?run=" <> params["test_run"]
+    open_in_workbench(socket, "test:" <> id <> run)
   end
 
   defp apply_action(socket, :history, %{"id" => id} = _params) do
@@ -493,9 +463,7 @@ defmodule AlterneraWeb.TestsLive do
 
     case socket.assigns.test_write_access do
       :granted ->
-        if Workbench.enabled?(),
-          do: open_new_test_in_workbench(socket, params, :route),
-          else: open_new_test(socket, params)
+        open_new_test_in_workbench(socket, params, :route)
 
       access ->
         %{current_user: user, tenant_id: tenant_id} = socket.assigns
@@ -511,48 +479,10 @@ defmodule AlterneraWeb.TestsLive do
     socket
     |> assign(:page_title, "Tests")
     |> assign(:selected_test, nil)
-    |> assign(:show_editor, false)
     |> assign(:return_to, nil)
   end
 
-  defp edit_in_modal(socket, id, params) do
-    case TestEditorHost.load_test(id, socket.assigns.current_user, socket.assigns.tenant_id) do
-      {:ok, test} ->
-        # Build return path from params (excluding "id")
-        # This preserves filter state when returning from edit
-        return_to =
-          case Map.get(params, "return_to") do
-            nil ->
-              # Build return path from current params
-              filter_params = Map.delete(params, "id")
-
-              if map_size(filter_params) > 0 do
-                "/tests?" <> SafeParams.encode_query(filter_params)
-              else
-                nil
-              end
-
-            path ->
-              path
-          end
-
-        socket
-        |> reset_editor_state(test)
-        |> assign(:page_title, "Edit Test")
-        |> assign(:selected_test, test)
-        |> assign(:show_editor, true)
-        |> assign(:return_to, return_to)
-
-      {:error, error} ->
-        Logger.warning("Test not found for edit #{id}: #{inspect(error)}")
-
-        socket
-        |> put_flash(:error, "Test not found")
-        |> push_navigate(to: ~p"/tests")
-    end
-  end
-
-  # `/tests/:id/edit` and `/tests/new` with the Workbench on: the editor
+  # `/tests/:id/edit` and `/tests/new`: the editor
   # opens as a tab there (`Workbench.TestEditorItem`, which reads the test
   # and refuses what it may not open) and the page behind is its list. The
   # URL goes to the list, with the list's own parameters, once this
@@ -591,63 +521,10 @@ defmodule AlterneraWeb.TestsLive do
 
   # The list's parameters, without the editor routes' own.
   defp list_params(url_params),
-    do: Map.drop(url_params || %{}, ["id", "type", "from_exchange", "return_to"])
-
-  defp open_new_test(socket, params) do
-    case TestEditorHost.parse_test_type(params["type"]) do
-      :probe ->
-        if Alternera.Features.probes_enabled?() do
-          open_new_test_editor(socket, params, :probe)
-        else
-          # The Probes tab and every "Create Probe" button are hidden with the
-          # flag off; a hand-typed `?type=probe` must not reach the editor.
-          Logger.warning("[TestsLive] Refused new probe editor: probes feature is disabled")
-
-          socket
-          |> put_flash(:error, "Probes are not enabled")
-          |> push_navigate(to: ~p"/tests")
-        end
-
-      test_type ->
-        open_new_test_editor(socket, params, test_type)
-    end
-  end
-
-  defp open_new_test_editor(socket, params, test_type) do
-    return_to = build_return_path(params)
-    %{current_user: user, tenant_id: tenant_id} = socket.assigns
-    {selected_test, refusal} = TestEditorHost.new_test(params, user, tenant_id)
-    socket = if refusal, do: put_flash(socket, :error, refusal), else: socket
-
-    socket
-    |> reset_editor_state(selected_test)
-    |> assign(:page_title, "New #{TestEditorHost.type_label(test_type)}")
-    |> assign(:selected_test, selected_test)
-    |> assign(:show_editor, true)
-    |> assign(:return_to, return_to)
-  end
-
-  # The editor's place in the browser tab's modal stack (`alternera_modal`
-  # `stack_key`): one entry per test; a new one is the one new test of the tab.
-  defp test_editor_stack_key(%{id: id}) when is_binary(id), do: "test:" <> id
-  defp test_editor_stack_key(_new), do: "test:new"
-
-  defp test_editor_stack_title(test), do: TestEditorHost.title(test)
+    do: Map.drop(url_params || %{}, ["id", "type", "from_exchange", "test_run", "return_to"])
 
   # The compiled versions' type: a spy, else a mock (a probe is never compiled).
   defp parse_test_type(type), do: TestEditorHost.parse_test_type(type)
-
-  defp build_return_path(%{"return_to" => return_to}) when is_binary(return_to), do: return_to
-
-  defp build_return_path(params) do
-    filter_params = Map.delete(params, "type")
-
-    if map_size(filter_params) > 0 do
-      "/tests?" <> SafeParams.encode_query(filter_params)
-    else
-      nil
-    end
-  end
 
   @impl true
   def handle_event("reorder_group_keys", params, socket) do
@@ -887,23 +764,6 @@ defmodule AlterneraWeb.TestsLive do
 
     {:noreply, socket}
   end
-
-  # Close, the modal's ✕ and Escape: a draft with unsaved
-  # changes asks first, in the action row (`TestEditorHost.request_close/1`).
-  def handle_event("close_editor", _, socket) do
-    case TestEditorHost.request_close(editor_host_state(socket.assigns)) do
-      {:ask, state} -> {:noreply, put_editor_host_state(socket, state)}
-      :close -> {:noreply, close_editor(socket)}
-    end
-  end
-
-  def handle_event("close_editor_stay", _params, socket),
-    do:
-      {:noreply,
-       put_editor_host_state(socket, TestEditorHost.stay(editor_host_state(socket.assigns)))}
-
-  # The draft stays in the session (and on the list's badge).
-  def handle_event("close_editor_keep", _params, socket), do: {:noreply, close_editor(socket)}
 
   def handle_event("close_history", _, socket) do
     {:noreply, push_navigate(socket, to: get_return_path(socket))}
@@ -1382,23 +1242,6 @@ defmodule AlterneraWeb.TestsLive do
         Logger.error("Exception in add_allowed_status_codes: #{inspect(e)}")
         socket = notify_error(socket, "An error occurred while adding allowed status codes")
         {:noreply, socket}
-    end
-  end
-
-  def handle_event("save_test", %{"test" => test_params}, socket) do
-    current_user = socket.assigns.current_user
-    tenant_id = socket.assigns.tenant_id
-    selected_test = socket.assigns.selected_test
-    updating? = selected_test && Map.has_key?(selected_test, :id)
-
-    # A create is refused here whatever the page rendered: hiding a control
-    # stops nobody from pushing its event.
-    access = if updating?, do: :granted, else: TestWriteAccess.check(current_user, tenant_id)
-
-    if access == :granted do
-      save_test(socket, selected_test, updating?, prepare_test_params(test_params))
-    else
-      {:noreply, refuse_test_create(socket, "save_test", access)}
     end
   end
 
@@ -1902,10 +1745,9 @@ defmodule AlterneraWeb.TestsLive do
   end
 
   @impl true
-  # The tests list's execution modal (spec 066, `ViewerModalParam`):
-  # `execution_id`. Opening adds a history entry; closing one the URL opened,
-  # or a refused value, replaces it. Nothing changes when the URL already
-  # says so (closing the failure review, which the URL never named).
+  # `execution_id` (spec 066, `ViewerModalParam`): the list tab opened the
+  # execution in the Workbench, and the parameter leaves the URL, replacing
+  # the entry. Nothing changes when the URL already says so.
   def handle_info({:viewer_modal, "execution_id" = param, outcome}, socket) do
     url_params = ViewerModalParam.next_params(socket.assigns.url_params, param, outcome)
     current_uri = build_current_uri(url_params)
@@ -2155,21 +1997,14 @@ defmodule AlterneraWeb.TestsLive do
     {:noreply, socket}
   end
 
-  # Handle TestsListTab navigation. With the Workbench on, New and Edit open
-  # the editor as a tab there and the list stays as it is.
+  # Handle TestsListTab navigation. New and Edit open the editor as a tab in
+  # the Workbench and the list stays as it is.
   def handle_info({:tests_list_tab_navigate, :new, test_type}, socket) do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
 
     case TestWriteAccess.check(user, tenant_id) do
       :granted ->
-        if Workbench.enabled?() do
-          {:noreply, open_new_test_in_workbench(socket, %{"type" => to_string(test_type)}, :list)}
-        else
-          url_params = socket.assigns.url_params || %{}
-          # Include current params (tab, filters) so we can return to the same state
-          params = Map.put(url_params, "type", to_string(test_type))
-          {:noreply, push_navigate(socket, to: ~p"/tests/new?#{params}")}
-        end
+        {:noreply, open_new_test_in_workbench(socket, %{"type" => to_string(test_type)}, :list)}
 
       access ->
         {:noreply, refuse_test_create(socket, "new_test", access)}
@@ -2177,14 +2012,7 @@ defmodule AlterneraWeb.TestsLive do
   end
 
   def handle_info({:tests_list_tab_navigate, {:edit, test_id}}, socket) do
-    if Workbench.enabled?() do
-      {:noreply, Workbench.open_or_queue(socket, "test:" <> test_id)}
-    else
-      url_params = socket.assigns.url_params || %{}
-
-      {:noreply,
-       push_navigate(socket, to: ~p"/tests/#{test_id}/edit?#{Map.delete(url_params, "id")}")}
-    end
+    {:noreply, Workbench.open_or_queue(socket, "test:" <> test_id)}
   end
 
   def handle_info({:tests_list_tab_navigate, {:history, test_id}}, socket) do
@@ -2590,113 +2418,18 @@ defmodule AlterneraWeb.TestsLive do
     {:noreply, socket}
   end
 
-  # The editor's messages (`TestEditorHost.message/2`), and a catch-all for
-  # unexpected ones, which helps diagnose wake-up issues.
+  # The version history dialog (`Components.VersionHistory`) restored a
+  # version, or failed to.
+  def handle_info({:version_restored, _test_id}, socket),
+    do: {:noreply, put_flash(socket, :info, "Version restored successfully")}
+
+  def handle_info({:version_restore_failed, _test_id}, socket),
+    do: {:noreply, notify_error(socket, "Failed to restore version")}
+
+  # A catch-all for unexpected ones, which helps diagnose wake-up issues.
   def handle_info(message, socket) do
-    case TestEditorHost.message(message, editor_host_state(socket.assigns)) do
-      {effect, state} ->
-        {:noreply, socket |> put_editor_host_state(state) |> editor_effect(effect)}
-
-      :unhandled ->
-        Logger.error("[TestsLive] Received unexpected message: #{inspect(message, limit: 200)}")
-        {:noreply, socket}
-    end
-  end
-
-  # What the page does on one of the editor's messages (`TestEditorHost`).
-  defp editor_effect(socket, :none), do: socket
-
-  # The editing session the shown editor joined, left when the page moves
-  # on to another editor or to the list (`ModalEditorNav`).
-  defp editor_effect(socket, {:session, editor_id, pid, participant_id}),
-    do:
-      ModalEditorNav.track_session(
-        socket,
-        editor_id,
-        pid,
-        participant_id,
-        shown_editor_id(socket.assigns)
-      )
-
-  # The editing session sends to this process; the open editor is the one
-  # it is about.
-  defp editor_effect(socket, {:forward, key, message}) do
-    if socket.assigns.show_editor and socket.assigns.selected_test do
-      send_update(AlterneraWeb.TestsLive.Editor,
-        id: editor_id(socket.assigns.selected_test),
-        editing_message: message,
-        editing_key: key
-      )
-    end
-
-    socket
-  end
-
-  defp editor_effect(socket, {:discarded, message}),
-    do: socket |> notify_success(message) |> close_editor()
-
-  # A save that keeps the editor open (feature 055, G2): the page holds the
-  # stored test the editor now holds, so the editor keeps its state.
-  defp editor_effect(socket, {:kept_open, test}) do
-    socket
-    |> notify_success(TestEditorHost.saved_message(:updated))
-    |> assign(:selected_test, test)
-    |> load_tests()
-  end
-
-  # A new test saved without closing: the editor opens again on the stored
-  # test, at its edit route, with the same way back, in the test's own
-  # editing session.
-  defp editor_effect(socket, {:created_open, test}) do
-    query = if return_to = socket.assigns[:return_to], do: %{return_to: return_to}, else: %{}
-
-    socket
-    |> notify_test_saved(TestEditorHost.saved_message(:created), test, get_return_path(socket))
-    |> load_tests()
-    |> push_patch(to: ~p"/tests/#{test.id}/edit?#{query}")
-  end
-
-  defp editor_effect(socket, {:saved, action, saved_test}) do
-    return_path = get_return_path(socket)
-
-    socket
-    |> notify_test_saved(TestEditorHost.saved_message(action), saved_test, return_path)
-    |> assign(:show_editor, false)
-    |> assign(:selected_test, nil)
-    |> load_tests()
-    |> ModalEditorNav.push_return(return_path)
-  end
-
-  defp editor_effect(socket, {:put_test, test}), do: assign(socket, :selected_test, test)
-
-  defp editor_effect(socket, :canceled) do
-    socket
-    |> assign(:show_editor, false)
-    |> assign(:selected_test, nil)
-  end
-
-  defp editor_effect(socket, {:version_restored, true}),
-    do: put_flash(socket, :info, "Version restored successfully")
-
-  defp editor_effect(socket, {:version_restored, false}),
-    do: notify_error(socket, "Failed to restore version")
-
-  # The page's assigns as `TestEditorHost`'s state, and back.
-  defp editor_host_state(assigns) do
-    %{
-      dirty: assigns.editor_dirty,
-      watching: assigns.editor_watching,
-      viewing: assigns.editor_viewing,
-      close_warning: assigns.editor_close_warning
-    }
-  end
-
-  defp put_editor_host_state(socket, state) do
-    socket
-    |> assign(:editor_dirty, state.dirty)
-    |> assign(:editor_watching, state.watching)
-    |> assign(:editor_viewing, state.viewing)
-    |> assign(:editor_close_warning, state.close_warning)
+    Logger.error("[TestsLive] Received unexpected message: #{inspect(message, limit: 200)}")
+    {:noreply, socket}
   end
 
   # The list tab on screen, if one is (the component's id names its tab).
@@ -3707,52 +3440,6 @@ defmodule AlterneraWeb.TestsLive do
     |> notify_error(TestWriteAccess.refusal_message(access, action))
   end
 
-  defp save_test(socket, selected_test, updating?, test_params) do
-    current_user = socket.assigns.current_user
-    tenant_id = socket.assigns.tenant_id
-
-    result =
-      if updating? do
-        # For update, don't include tenant_id in params
-        Test.update(selected_test.id, test_params, actor: current_user, tenant: tenant_id)
-      else
-        # For create, include tenant_id in params
-        Test.create(Map.put(test_params, :tenant_id, tenant_id),
-          actor: current_user,
-          tenant: tenant_id
-        )
-      end
-
-    case result do
-      {:ok, _test} ->
-        return_path = get_return_path(socket)
-
-        socket =
-          socket
-          |> notify_success(if(updating?, do: "Test updated", else: "Test created"))
-          |> assign(:show_editor, false)
-          |> assign(:selected_test, nil)
-          |> load_tests()
-          |> ModalEditorNav.push_return(return_path)
-
-        {:noreply, socket}
-
-      {:error, %Ash.Error.Forbidden{} = error} ->
-        Logger.warning(
-          "[TestsLive] save_test refused by policy for user #{current_user.id} in tenant " <>
-            "#{inspect(tenant_id)}: #{inspect(error)}"
-        )
-
-        action = if updating?, do: "change this test", else: "create tests"
-        {:noreply, notify_error(socket, TestWriteAccess.refusal_message(:denied, action))}
-
-      {:error, error} ->
-        Logger.error("Failed to save test: #{inspect(error)}")
-        socket = notify_error(socket, "Failed to save test: #{format_ash_error(error)}")
-        {:noreply, socket}
-    end
-  end
-
   defp count_active_filters(filters) do
     Enum.count(filters, fn {key, value} ->
       key not in ["row_limit"] and
@@ -3760,43 +3447,7 @@ defmodule AlterneraWeb.TestsLive do
     end)
   end
 
-  defp prepare_test_params(params) do
-    params
-    |> Map.update("enabled", true, fn v -> v == "true" end)
-    |> Map.update("priority", 100, &parse_int_param(&1, 100))
-    |> Map.update("status_code", 200, &parse_int_param(&1, 200))
-    |> Map.update("response_delay_ms", 0, &parse_int_param(&1, 0))
-    |> decode_json_fields()
-  end
-
-  defp parse_int_param(value, _default) when is_integer(value), do: value
-
-  defp parse_int_param(value, default) when is_binary(value) do
-    case Integer.parse(value) do
-      {int, ""} -> int
-      _ -> default
-    end
-  end
-
-  defp parse_int_param(_value, default), do: default
-
   # format_ash_error/1 comes from the imported NotificationHelpers.
-
-  defp decode_json_fields(params) do
-    params
-    |> Map.update("response_headers", %{}, &decode_json/1)
-    |> Map.update("conditions", %{}, &decode_json/1)
-    |> Map.update("assertions", %{}, &decode_json/1)
-  end
-
-  defp decode_json(value) when is_binary(value) do
-    case Jason.decode(value) do
-      {:ok, decoded} -> decoded
-      _ -> %{}
-    end
-  end
-
-  defp decode_json(value), do: value
 
   @doc """
   Prettifies body content for display based on content type.
@@ -3843,41 +3494,6 @@ defmodule AlterneraWeb.TestsLive do
   end
 
   def get_content_type(_), do: nil
-
-  # Get the return path from socket assigns, defaulting to /tests
-  # The save navigates away, often back to the monitor when the operator got
-  # here from a recorded exchange, so the toast carries a link to the test it
-  # just wrote. Without one the message names a test the operator then has to go
-  # and find in the list.
-  #
-  # The link carries `return_to` as well, so following it and then cancelling
-  # lands back where they started rather than on the tests page. The toast
-  # region is appended to `<body>`, outside the LiveView container, so it
-  # survives the navigation that follows this.
-  defp notify_test_saved(socket, message, saved_test, return_path) do
-    edit_url = ~p"/tests/#{saved_test.id}/edit?return_to=#{return_path}"
-
-    socket
-    |> put_flash(:info, message)
-    |> push_event(
-      "notification",
-      TestEditorHost.saved_notification(message, saved_test, edit_url)
-    )
-  end
-
-  # Closing the editor, by any of its ways out: back to where it opened
-  # from.
-  defp close_editor(socket) do
-    socket
-    |> assign(:show_editor, false)
-    |> assign(:editor_dirty, false)
-    |> assign(:editor_close_warning, false)
-    |> assign(:selected_test, nil)
-    |> ModalEditorNav.push_return(get_return_path(socket))
-  end
-
-  # The editor component's id: the test's, or `:new` for one not saved.
-  defp editor_id(test), do: Map.get(test, :id) || :new
 
   defp get_return_path(socket) do
     case Map.get(socket.assigns, :return_to) do

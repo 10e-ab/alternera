@@ -247,11 +247,3 @@ above the dialog lists the stack with the open one highlighted:
 
 A second dialog keeps the top-left corner of the first; on a phone a
 dialog stays at the bottom of the screen.
-
-A test execution's **Show in Test** opens that run in the test editor's
-**Executions** tab on the same [**Tests**](app:/tests) page, stacked on
-the execution: closing the editor shows the execution again.
-
-Where an operator has switched the Workbench off
-(`WORKBENCH_ENABLED=false`), traces, executions and editors stack this
-way too, and the navigation bar has no **Workbench** button.

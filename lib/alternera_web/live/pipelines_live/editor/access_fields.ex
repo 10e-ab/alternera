@@ -26,7 +26,6 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
   alias Alternera.Accounts.Client
   alias Alternera.Pipelines.Access
   alias AlterneraWeb.PipelinesLive.EditingPresence
-  alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.ApiDefinitionItem
 
   @help "Empty: anyone may run this pipeline. Otherwise a client outside it is answered 403, " <>
@@ -234,25 +233,23 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
 
   def covered_whole?(_coverage), do: false
 
-  # The API's name, opening it in the Workbench where it is on (its Access
-  # sub-tab says who may call what), else plain.
+  # The API's name, opening it in the Workbench (its Access sub-tab says who
+  # may call what); plain without a tenant.
   attr :id, :string, required: true
   attr :entry, :map, required: true
   attr :tenant_id, :string, default: nil
 
   defp api_link(assigns) do
-    assigns = assign(assigns, :workbench?, Workbench.enabled?() and is_binary(assigns.tenant_id))
-
     ~H"""
     <button
-      :if={@workbench?}
+      :if={@tenant_id}
       type="button"
       id={@id}
       data-workbench-open={ApiDefinitionItem.key(@tenant_id, @entry.id)}
       class="font-medium text-blue-700 hover:underline dark:text-blue-300"
     >
       {@entry.name}
-    </button><span :if={not @workbench?} id={@id} class="font-medium">{@entry.name}</span>
+    </button><span :if={is_nil(@tenant_id)} id={@id} class="font-medium">{@entry.name}</span>
     """
   end
 

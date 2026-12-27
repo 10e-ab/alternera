@@ -5,6 +5,7 @@ defmodule AlterneraWeb.VersionHistoryTest do
   """
 
   use AlterneraWeb.ConnCase, async: true
+  import AlterneraWeb.WorkbenchHelpers, only: [live_test_editor: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
   require Ash.Query
@@ -47,21 +48,21 @@ defmodule AlterneraWeb.VersionHistoryTest do
       test = create_test(tenant, %{name: "History Test"})
       conn = log_in_user(conn, user)
 
-      {:ok, view, _html} = live(conn, "/tests/#{test.id}/edit")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/#{test.id}/edit")
 
-      assert has_element?(view, "button", "History")
+      assert has_element?(view, "#p0-test-tab-history", "History")
     end
 
     test "clicking history shows version timeline", %{conn: conn, user: user, tenant: tenant} do
       test = create_test(tenant, %{name: "History Timeline Test"})
       conn = log_in_user(conn, user)
 
-      {:ok, view, _html} = live(conn, "/tests/#{test.id}/edit")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/#{test.id}/edit")
 
       # Click the history button
       html =
         view
-        |> element("button", "History")
+        |> element("#p0-test-tab-history")
         |> render_click()
 
       # Should show the version history component with at least the create version
@@ -77,10 +78,10 @@ defmodule AlterneraWeb.VersionHistoryTest do
       test = create_test(tenant, %{name: "Created Test"})
       conn = log_in_user(conn, user)
 
-      {:ok, view, _html} = live(conn, "/tests/#{test.id}/edit")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/#{test.id}/edit")
 
       # Toggle history on
-      view |> element("button", "History") |> render_click()
+      view |> element("#p0-test-tab-history") |> render_click()
 
       html = render(view)
       assert html =~ "create"
@@ -123,9 +124,9 @@ defmodule AlterneraWeb.VersionHistoryTest do
       |> Ash.update!(tenant: tenant.id)
 
       conn = log_in_user(conn, user)
-      {:ok, view, _html} = live(conn, "/tests/#{test.id}/edit")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/#{test.id}/edit")
 
-      view |> element("button", "History") |> render_click()
+      view |> element("#p0-test-tab-history") |> render_click()
 
       html = render(view)
       # Should show both create and update versions

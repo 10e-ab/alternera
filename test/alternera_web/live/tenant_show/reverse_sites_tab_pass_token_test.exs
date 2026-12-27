@@ -7,6 +7,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabPassTokenTest do
   """
 
   use AlterneraWeb.ConnCase, async: true
+  import AlterneraWeb.WorkbenchHelpers, only: [open_workbench: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -56,21 +57,12 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabPassTokenTest do
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
-  defp open_tab(conn, tenant) do
-    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=reverse_sites")
-    view
-  end
-
   defp open_new_site_form(conn, tenant) do
-    view = open_tab(conn, tenant)
-    view |> element("#new-reverse-site") |> render_click()
-    view
+    open_workbench(conn, "reverse-site:#{tenant.id}:new")
   end
 
   defp open_edit_form(conn, tenant, site) do
-    view = open_tab(conn, tenant)
-    view |> element("#edit-site-#{site.id}") |> render_click()
-    view
+    open_workbench(conn, "reverse-site:#{tenant.id}:#{site.id}")
   end
 
   defp new_site_params(overrides) do
@@ -89,18 +81,20 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabPassTokenTest do
   end
 
   defp pick_mode(view, mode),
-    do: view |> element("#reverse-site-sign-in-#{mode}") |> render_click()
+    do: view |> element("#p0-reverse-site-sign-in-#{mode}") |> render_click()
 
   defp change(view, params) do
     view
-    |> form("form#reverse-site-form", %{"site_form" => params})
+    |> form("form#p0-reverse-site-form", %{"site_form" => params})
     |> render_change()
   end
 
   defp submit(view, params) do
     view
-    |> form("form#reverse-site-form", %{"site_form" => params})
-    |> render_submit()
+    |> form("form#p0-reverse-site-form", %{"site_form" => params})
+    |> render_change()
+
+    view |> element("form#p0-reverse-site-form") |> render_submit()
   end
 
   defp stored_sites(tenant), do: Ash.read!(ReverseSite, tenant: tenant.id, authorize?: false)
@@ -115,16 +109,16 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabPassTokenTest do
     } do
       create_issuer(tenant)
       view = open_new_site_form(conn, tenant)
-      refute has_element?(view, "#reverse-site-pass-token-upstream")
+      refute has_element?(view, "#p0-reverse-site-pass-token-upstream")
 
       pick_mode(view, :required)
-      refute has_element?(view, "#reverse-site-pass-token-upstream")
+      refute has_element?(view, "#p0-reverse-site-pass-token-upstream")
 
       change(view, %{"sign_in_methods" => ["", "jwt"]})
 
-      assert has_element?(view, "#reverse-site-pass-token-upstream:not([checked])")
+      assert has_element?(view, "#p0-reverse-site-pass-token-upstream:not([checked])")
       assert has_element?(view, "label", "Pass the token on to the upstream")
-      assert has_element?(view, "#reverse-site-sign-in", "checks the same token itself")
+      assert has_element?(view, "#p0-reverse-site-sign-in", "checks the same token itself")
     end
 
     test "a ticked checkbox is saved", %{conn: conn, tenant: tenant} do
@@ -142,7 +136,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabPassTokenTest do
         })
       )
 
-      refute has_element?(view, "form#reverse-site-form")
+      refute has_element?(view, "#p0-reverse-site-error")
       assert [%{pass_token_upstream: true}] = stored_sites(tenant)
     end
 
@@ -161,7 +155,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabPassTokenTest do
         })
 
       view = open_edit_form(conn, tenant, site)
-      assert has_element?(view, "#reverse-site-pass-token-upstream[checked]")
+      assert has_element?(view, "#p0-reverse-site-pass-token-upstream[checked]")
 
       submit(view, %{"pass_token_upstream" => "false"})
 
@@ -184,7 +178,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabPassTokenTest do
 
       view = open_edit_form(conn, tenant, site)
       change(view, %{"sign_in_methods" => ["", "api_key"]})
-      refute has_element?(view, "#reverse-site-pass-token-upstream")
+      refute has_element?(view, "#p0-reverse-site-pass-token-upstream")
 
       assert has_element?(
                view,
@@ -192,7 +186,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabPassTokenTest do
              )
 
       pick_mode(view, :open)
-      refute has_element?(view, "#reverse-site-pass-token-upstream")
+      refute has_element?(view, "#p0-reverse-site-pass-token-upstream")
       submit(view, %{})
 
       assert %{sign_in: :open, pass_token_upstream: true} = stored(tenant, site)

@@ -736,8 +736,8 @@
               <td data-col="pipeline" title={store.pipeline_id}>
                 <%= case store.pipeline_name do %>
                   <% {:live, name} -> %>
-                    <%!-- `data-workbench-open`: with the Workbench on, the
-                         flow opens there as a tab instead. --%>
+                    <%!-- A click opens the flow as a Workbench tab
+                         (`data-workbench-open`). --%>
                     <.link
                       id={"pipelines-stores-private-row-#{store.pipeline_id}-#{store.version}-#{store.container_id}-edit"}
                       data-workbench-open={

@@ -736,100 +736,14 @@
     />
   </div>
 
-  <%!-- Pipeline executions modal: it keeps what it shows and follows
-        `pipeline_executions` in the URL (spec 066). --%>
+  <%!-- `pipeline_executions` in the URL (spec 066) opens a Workbench tab. --%>
   <.live_component
-    module={PipelineExecutionsModal}
-    id="http-pipeline-executions-modal"
+    module={PipelineExecutionsLink}
+    id="http-pipeline-executions-link"
     param={@viewer_params["pipeline_executions"]}
-    current_user={@current_user}
-    tenant_id={@tenant_id}
-    timezone={@timezone}
-    return_to={@return_to}
-    relocate
   />
-
-  <%!-- Trace modal (feature 054): opened from an expanded exchange's trace
-        panel, over the table, which it leaves as it was. Outside the
-        stream, so it re-renders on its own assign. --%>
-  <.alternera_modal
-    :if={@trace_modal}
-    id="trace-modal"
-    title={"Trace " <> String.slice(@trace_modal.trace_hex, 0, 8)}
-    size="full"
-    on_cancel="close_trace_modal"
-    on_cancel_target={@myself}
-    stack_key={"trace:#{@trace_modal.opened_from}"}
-    stack_title={"Trace · " <> String.slice(@trace_modal.trace_hex, 0, 8) <> "…"}
-    stack_param="trace"
-  >
-    <:body>
-      <%!-- A member's details open in the modal as the table's do, masked
-            and peeked at the same way. The modal leaves out what would act on
-            the table or open a modal over this one (see trace_modal_body/1). --%>
-      <.trace_modal_body
-        modal={@trace_modal}
-        timezone={@timezone}
-        target={@myself}
-        detail_attrs={
-          %{
-            show_ignore_buttons: true,
-            show_extract_cert_button: true,
-            show_file_storage_buttons: true,
-            masking_enabled: @masking_enabled,
-            mask_headers: @mask_headers,
-            mask_query_params: @mask_query_params,
-            peek: if(@masking_permitted, do: %{target: @myself, values: @peeked}),
-            tenant_id: @tenant_id,
-            return_to: @return_to,
-            probes_enabled: @probes_enabled,
-            can_create_test: @can_create_test,
-            can_create_pipeline: @can_create_pipeline,
-            operator: @operator
-          }
-        }
-      />
-    </:body>
-    <:actions>
-      <button
-        :if={Map.get(@trace_modal, :more?, false)}
-        type="button"
-        id="trace-modal-show-all"
-        phx-click="show_trace"
-        phx-value-trace={@trace_modal.trace_hex}
-        phx-target={@myself}
-        class="alternera-btn alternera-btn-primary w-full sm:w-auto"
-      >
-        <.icon name="hero-funnel" class="w-4 h-4 mr-1.5" />
-        {TraceMembers.table_label(@trace_modal)}
-      </button>
-      <button
-        type="button"
-        id="trace-modal-close"
-        phx-click="close_trace_modal"
-        phx-target={@myself}
-        class="alternera-btn alternera-btn-secondary w-full sm:w-auto"
-      >
-        Close
-      </button>
-    </:actions>
-  </.alternera_modal>
 
   <%!-- Save as pipeline test: the owner dialog, when several pipelines
         ran on the exchange (SavePipelineTest). --%>
   <SavePipelineTest.owner_choice_modal choice={@pipeline_test_owner_choice} target={@myself} />
-
-  <%!-- Replay modal, the page's while the Workbench is off --%>
-  <.live_component
-    :if={not Workbench.enabled?()}
-    module={AlterneraWeb.Components.ReplayModal}
-    id="monitor-replay-modal"
-    current_user={@current_user}
-    tenant_admin={@is_tenant_admin}
-    tenant_id={@tenant_id}
-    masking_enabled={@masking_enabled}
-    masking_permitted={@masking_permitted}
-    mask_headers={@mask_headers}
-    mask_query_params={@mask_query_params}
-  />
 </div>

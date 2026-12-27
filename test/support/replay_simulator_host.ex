@@ -1,7 +1,7 @@
 defmodule AlterneraWeb.ReplaySimulatorHost do
   @moduledoc """
-  A page that holds the Replay dialog (`Components.ReplayModal`) as a real
-  one does, its masking read at mount, and what the tests of Replay with the
+  A page that holds the Replay form (`Components.ReplayModal`) as a Workbench
+  tab does (`AlterneraWeb.ReplayHost`), its masking read at mount, and what the tests of Replay with the
   tenant's Simulator on share: the tenant, exchanges, private pipelines and
   saved requests, and the dialog opened on them.
   """
@@ -49,11 +49,21 @@ defmodule AlterneraWeb.ReplaySimulatorHost do
   end
 
   @impl true
+  def handle_info({:workbench_item, _key, {ReplayModal, :finished, name, ref, result}}, socket) do
+    send_update(ReplayModal, id: "replay-modal", inbox: [{name, ref, result}])
+    {:noreply, socket}
+  end
+
+  # What the tab would keep, and what it would open.
+  def handle_info(_message, socket), do: {:noreply, socket}
+
+  @impl true
   def render(assigns) do
     ~H"""
     <.live_component
       module={ReplayModal}
       id="replay-modal"
+      embedded="replay:test"
       tenant_id={@tenant_id}
       current_user={@user}
       masking_enabled={@masking.masking_enabled}

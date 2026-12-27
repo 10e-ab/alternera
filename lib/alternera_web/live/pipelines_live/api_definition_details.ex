@@ -8,8 +8,7 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionDetails do
 
     * A line of facts: the namespace, what the document depends on
       (`Versions.dependencies/1`) and the newest release, with Edit, Docs
-      (`Workbench.ApiDocsItem`, or `PipelinesLive.ApiDocsLive` with the
-      Workbench off), History and Delete beside it.
+      (`Workbench.ApiDocsItem`), History and Delete beside it.
     * The operations (`Operations.list/1`), one line each: method, path,
       summary and whether it drifts ("Not
       implemented" when no pipeline answers it, else
@@ -23,8 +22,8 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionDetails do
       with the picked one's request (`ExampleRequest.build/3`, as Try
       would send it: method, path and query, headers, body) beside the
       responses it expects, its fit in words
-      (`ApiDefinitionComponents.example_fit/1`) and, with the Workbench
-      on, Open (`Workbench.ExampleItem`) and Try (`Workbench.ReplayItem`,
+      (`ApiDefinitionComponents.example_fit/1`) and
+      Open (`Workbench.ExampleItem`) and Try (`Workbench.ReplayItem`,
       as the editor's Try), and the drift facts that differ
       (`ApiDefinitionComponents.fact_table/1`).
     * The examples of operations the document no longer has.
@@ -71,7 +70,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionDetails do
   attr :open, :any, required: true, doc: "a MapSet of the unfolded operations' keys"
   attr :selected, :map, required: true, doc: "the tab's `selected_examples`"
   attr :can_write, :boolean, required: true
-  attr :workbench?, :boolean, required: true
   attr :history?, :boolean, required: true
   attr :tenant_id, :string, required: true
   attr :timezone, :string, required: true
@@ -140,7 +138,7 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionDetails do
         </p>
         <div class="flex flex-wrap items-center gap-2">
           <.alternera_button
-            :if={@can_write and @workbench?}
+            :if={@can_write}
             id={"pipelines-api-details-edit-#{@definition.id}"}
             size="sm"
             phx-click="edit"
@@ -149,9 +147,8 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionDetails do
           >
             <.icon name="hero-pencil-square" class="mr-1 h-4 w-4" /> Edit
           </.alternera_button>
-          <%!-- The docs (`Workbench.ApiDocsItem`, the Docs page with the
-               Workbench off), for everyone who may read the definition. A
-               link styled as a button: it navigates without the Workbench. --%>
+          <%!-- The docs (`Workbench.ApiDocsItem`), for everyone who may read the
+               definition. A link styled as a button, to the Docs page. --%>
           <.link
             id={"pipelines-api-docs-#{@definition.id}"}
             navigate={ApiDocsLive.path(@definition.id, @tenant_id)}
@@ -218,7 +215,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionDetails do
               selected={Map.get(@selected, {@definition.id, operation.key})}
               drift={@drift}
               tenant_id={@tenant_id}
-              workbench?={@workbench?}
               myself={@myself}
             />
           </li>
@@ -239,7 +235,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionDetails do
           <li :for={row <- @detached} class="flex flex-wrap items-center gap-2">
             <span class="font-mono text-gray-700 dark:text-gray-200">{row.example.operation}</span>
             <button
-              :if={@workbench?}
               type="button"
               id={"pipelines-api-detached-open-#{row.example.id}"}
               data-workbench-open={ExampleItem.key(@tenant_id, row.example.id)}
@@ -247,7 +242,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionDetails do
             >
               {row.example.key}
             </button>
-            <span :if={not @workbench?} class="font-mono">{row.example.key}</span>
             <.example_fit row={row} />
           </li>
         </ul>
@@ -270,7 +264,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionDetails do
         >
           <li :for={schema <- if(is_list(@schemas), do: @schemas, else: [])}>
             <button
-              :if={@workbench?}
               type="button"
               id={"pipelines-api-schema-open-#{schema.id}"}
               data-workbench-open={SchemaItem.key(@tenant_id, schema.id)}
@@ -279,9 +272,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionDetails do
             >
               {schema.name}
             </button>
-            <span :if={not @workbench?} class="font-mono" title={schema.description}>
-              {schema.name}
-            </span>
           </li>
           <li
             :for={name <- @component_schemas}
@@ -336,7 +326,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionDetails do
   attr :selected, :any, required: true, doc: "the picked example's id, nil for the first"
   attr :drift, :any, required: true, doc: "the definition's drift, nil until read"
   attr :tenant_id, :string, required: true
-  attr :workbench?, :boolean, required: true
   attr :myself, :any, required: true
 
   # One operation of an opened row: a line that says what it is
@@ -431,8 +420,7 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionDetails do
 
       <%!-- The pipelines the operation's request goes through, the last
            one answering (`Links`), as the Workbench's Drift tab draws
-           them. `data-workbench-open`: with the Workbench on, a tab
-           instead of the page. --%>
+           them. Each opens as a Workbench tab. --%>
       <div
         :if={@row && @row.link.chain != []}
         id={@id <> "-pipelines"}
@@ -487,7 +475,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionDetails do
               definition={@definition}
               document={@document}
               tenant_id={@tenant_id}
-              workbench?={@workbench?}
             />
           <% rows when length(rows) > 4 -> %>
             <%!-- Past four, a row of buttons wraps into a block where the
@@ -522,7 +509,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionDetails do
               definition={@definition}
               document={@document}
               tenant_id={@tenant_id}
-              workbench?={@workbench?}
             />
           <% rows -> %>
             <div
@@ -554,7 +540,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionDetails do
               definition={@definition}
               document={@document}
               tenant_id={@tenant_id}
-              workbench?={@workbench?}
             />
         <% end %>
       </div>
@@ -602,7 +587,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionDetails do
   attr :definition, :map, required: true
   attr :document, :map, required: true
   attr :tenant_id, :string, required: true
-  attr :workbench?, :boolean, required: true
 
   # One example to read: its summary and fit, the request it sends
   # (`ExampleRequest.build/3`, as Try would send it) beside the responses
@@ -638,7 +622,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionDetails do
           <.example_fit row={@row} />
         </span>
         <button
-          :if={@workbench?}
           type="button"
           id={@id <> "-open"}
           data-workbench-open={ExampleItem.key(@tenant_id, @row.example.id)}
@@ -649,7 +632,7 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionDetails do
         </button>
         <%!-- As the editor's Try: the example as a request in the Replay tab. --%>
         <button
-          :if={@workbench? and @row.missing == []}
+          :if={@row.missing == []}
           type="button"
           id={@id <> "-try"}
           data-workbench-open={ReplayItem.key_for(%{example: %{example_id: @row.example.id}})}

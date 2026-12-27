@@ -31,8 +31,7 @@ named after the method and path, with the recorded request on the left
 and an empty response panel on the right. Switching tabs or minimising
 the Workbench keeps your edits and the response, and a send still
 running finishes there. Reloading the page reopens the request as
-recorded; **Close** closes the tab and drops the edits. With the
-Workbench off, Replay opens as the **Replay Request** dialog.
+recorded; **Close** closes the tab and drops the edits.
 
 **Send** also goes with Cmd+Enter on a Mac and Ctrl+Enter on Windows and
 Linux, from anywhere in the Replay (the button's tooltip names the keys),
@@ -97,8 +96,8 @@ An exchange that ran a [draft](work.md#calling-a-draft-from-outside) has
 **Run** as well. It starts on that draft, in the environment the exchange
 ran in, and no token is needed; pick **What is live** to compare. When a
 draft that ran was made live or discarded, or its request is closed, the
-dialog says that the draft is gone and what runs instead. A call that was refused for its Alternera-Draft header is replayed
-without the header, and the dialog says what it runs. Its body was not
+tab says that the draft is gone and what runs instead. A call that was refused for its Alternera-Draft header is replayed
+without the header, and the tab says what it runs. Its body was not
 recorded: write it again under **Body**, or clear it, before you send. A
 pipeline that prepares the request does not write it for you.
 

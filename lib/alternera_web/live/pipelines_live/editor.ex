@@ -904,18 +904,17 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
   @doc """
   The step editors' `api_definitions` for `tenant_id`:
   `ApiDefinitions.StepSettings.editor_list/1`, each entry with `href`
-  (the APIs tab) and, with the Workbench on, `open_key` (the
+  (the APIs tab) and `open_key` (the
   definition's tab), so an editor can link to the definition.
   """
   @spec api_definitions(String.t() | nil) :: [map()]
   def api_definitions(tenant_id) do
-    workbench? = AlterneraWeb.Workbench.enabled?()
     href = ~p"/pipelines?#{[pipelines_tab: "apis"]}"
 
     for entry <- StepSettings.editor_list(tenant_id) do
       entry
       |> Map.put(:href, href)
-      |> Map.put(:open_key, if(workbench?, do: ApiDefinitionItem.key(tenant_id, entry.id)))
+      |> Map.put(:open_key, ApiDefinitionItem.key(tenant_id, entry.id))
     end
   end
 
@@ -1760,7 +1759,6 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
               Alternera.Settings.staleness_enabled?(@tenant_id, :pipeline_tests)
           }
           staleness_checking={@tests_staleness_checking}
-          workbench={AlterneraWeb.Workbench.enabled?()}
           pipeline_id={@pipeline.id}
           target={@myself}
         />

@@ -1,16 +1,15 @@
 defmodule AlterneraWeb.Live.Shared.TestEditorHost do
   @moduledoc """
   What a host of the test editor (`AlterneraWeb.TestsLive.Editor`)
-  does around it, for its two hosts: the Tests page's modal (`TestsLive`,
-  with the Workbench off) and the Workbench's test tab
+  does around it: the Workbench's test tab
   (`AlterneraWeb.Workbench.TestEditorItem`).
 
   The editor is a live component. Its Save and Close sit outside it (in the
-  modal's or the tab's footer), so it tells its LiveView process what they
+  tab's footer), so it tells its LiveView process what they
   need: whether the draft has unsaved changes, whether it only watches,
-  which editing session it joined, that it saved or discarded. Both hosts
-  hand those messages to `message/2` and do what it answers in their own
-  way: the page patches and navigates, the tab closes, re-keys or retitles.
+  which editing session it joined, that it saved or discarded. The tab
+  hands those messages to `message/2` and does what it answers: it closes,
+  re-keys or retitles.
 
     * `load_test/3` and `new_test/3` read the test an editor opens on: a
       saved one, or a new one, blank or seeded from a recorded exchange
@@ -52,7 +51,7 @@ defmodule AlterneraWeb.Live.Shared.TestEditorHost do
     * `:none` — only the state changed;
     * `{:session, editor_id, pid, client_id}` — the editor `editor_id`
       joined this editing session; the host leaves it once that editor is
-      no longer shown (`ModalEditorNav`);
+      no longer shown;
     * `{:forward, key, message}` — a message of the editing session `key`
       for the editor shown (`send_update` with `editing_message:` and
       `editing_key:`);
@@ -373,8 +372,7 @@ defmodule AlterneraWeb.Live.Shared.TestEditorHost do
   component (`discard_target`), which holds the session; Keep editing
   (`stay_event`) and Close and keep the draft (`keep_event`, a saved test
   only) go to the host (`target`); Save and close submits the editor's form
-  with `close=true`. `modal_stack` marks the closing answers for the page
-  modal's stack (`data-modal-stack-close`).
+  with `close=true`.
   """
   attr :id_prefix, :string, default: "test-editor"
   attr :form_id, :string, default: "test-editor-form", doc: "the editor's form's DOM id"
@@ -383,7 +381,6 @@ defmodule AlterneraWeb.Live.Shared.TestEditorHost do
   attr :stay_event, :string, default: "close_editor_stay"
   attr :keep_event, :string, default: "close_editor_keep"
   attr :target, :any, default: nil
-  attr :modal_stack, :boolean, default: false
 
   def close_warning(assigns) do
     ~H"""
@@ -411,7 +408,6 @@ defmodule AlterneraWeb.Live.Shared.TestEditorHost do
         <button
           type="button"
           id={"#{@id_prefix}-close-discard"}
-          data-modal-stack-close={@modal_stack}
           phx-click="editing_discard_close"
           phx-target={@discard_target}
           class="alternera-btn alternera-btn-danger-outline shrink-0"
@@ -422,7 +418,6 @@ defmodule AlterneraWeb.Live.Shared.TestEditorHost do
           :if={@saved}
           type="button"
           id={"#{@id_prefix}-close-keep"}
-          data-modal-stack-close={@modal_stack}
           phx-click={@keep_event}
           phx-target={@target}
           class="alternera-btn alternera-btn-outline shrink-0"
@@ -431,7 +426,6 @@ defmodule AlterneraWeb.Live.Shared.TestEditorHost do
         </button>
         <button
           id={"#{@id_prefix}-close-save"}
-          data-modal-stack-close={@modal_stack}
           type="submit"
           form={@form_id}
           name="close"

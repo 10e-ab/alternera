@@ -5,10 +5,9 @@ defmodule AlterneraWeb.TenantShow.ClientForm do
   the reads and writes around a client (its certificates, IP addresses, API
   keys, token subjects and version pins).
 
-  Two editors use it: the Clients tab's own modals
-  (`AlterneraWeb.TenantShow.ClientsTab`, while the Workbench is
-  off) and the Workbench's client tab
-  (`AlterneraWeb.Workbench.ClientItem`). Nothing here holds a
+  The Workbench's client tab (`AlterneraWeb.Workbench.ClientItem`)
+  edits with it, and the Clients tab
+  (`AlterneraWeb.TenantShow.ClientsTab`) reads with it. Nothing here holds a
   socket; each function takes the tenant and the signed-in user it acts as.
 
   The `*_change/1` functions read the form the way the modals always have:
@@ -24,6 +23,7 @@ defmodule AlterneraWeb.TenantShow.ClientForm do
     Client,
     ClientApiKey,
     ClientJwtSubject,
+    ClientKeys,
     ProxyIpAddress,
     TenantRole,
     TrustedIssuer
@@ -598,6 +598,18 @@ defmodule AlterneraWeb.TenantShow.ClientForm do
         Logger.error("Failed to load the API keys of client #{client_id}: #{inspect(error)}")
 
         []
+    end
+  end
+
+  @doc """
+  What happened with the client's API keys, newest first, at most 20 entries
+  (`Accounts.ClientKeys.log/4`); empty when it cannot be read (logged there).
+  """
+  @spec load_key_log(String.t(), String.t(), term()) :: [map()]
+  def load_key_log(client_id, tenant_id, current_user) do
+    case ClientKeys.log(tenant_id, client_id, current_user, 20) do
+      {:ok, log} -> log
+      {:error, _logged} -> []
     end
   end
 

@@ -7,6 +7,7 @@ defmodule AlterneraWeb.TestsEditorEnabledSwitchTest do
   """
 
   use AlterneraWeb.ConnCase, async: true
+  import AlterneraWeb.WorkbenchHelpers
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -57,14 +58,14 @@ defmodule AlterneraWeb.TestsEditorEnabledSwitchTest do
       tenant: tenant
     } do
       test = create_test(tenant, %{type: unquote(type)})
-      {:ok, view, _html} = live(conn, "/tests/#{test.id}/edit")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/#{test.id}/edit")
 
-      assert has_element?(view, "#test_enabled[role='switch'][checked]")
-      refute has_element?(view, "#test-editor-fields #test_enabled")
+      assert has_element?(view, "#p0-test_enabled[role='switch'][checked]")
+      refute has_element?(view, "#p0-test-editor-fields #p0-test_enabled")
 
       submit = fn enabled ->
         view
-        |> form("#test-editor-form",
+        |> form("#p0-test-editor-form",
           test: %{"name" => test.name, "type" => to_string(unquote(type)), "enabled" => enabled}
         )
         |> render_submit()
@@ -73,12 +74,12 @@ defmodule AlterneraWeb.TestsEditorEnabledSwitchTest do
       submit.("false")
       refute stored(tenant, test).enabled
 
-      {:ok, view, _html} = live(conn, "/tests/#{test.id}/edit")
-      refute has_element?(view, "#test_enabled[checked]")
-      assert has_element?(view, "#test_enabled-off", "Disabled")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/#{test.id}/edit")
+      refute has_element?(view, "#p0-test_enabled[checked]")
+      assert has_element?(view, "#p0-test_enabled-off", "Disabled")
 
       view
-      |> form("#test-editor-form",
+      |> form("#p0-test-editor-form",
         test: %{"name" => test.name, "type" => to_string(unquote(type)), "enabled" => "true"}
       )
       |> render_submit()

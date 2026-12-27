@@ -448,7 +448,6 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
     end
 
     test "the expanded row runs and edits the trigger as its menu does", ctx do
-      set_feature_flag(:workbench_enabled, true)
       trigger = trigger!(ctx, %{enabled: true})
       raise_module_level(AlterneraWeb.PipelinesLive.TriggersTab, :none)
       {:ok, view, _html} = live(ctx.conn, @tab_path)
@@ -475,7 +474,6 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
     end
 
     test "New and Edit open the editor in the Workbench", ctx do
-      set_feature_flag(:workbench_enabled, true)
       trigger = trigger!(ctx)
       {:ok, view, _html} = live(ctx.conn, @tab_path)
 
@@ -576,7 +574,6 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
 
   describe "the editor" do
     setup do
-      set_feature_flag(:workbench_enabled, true)
       raise_module_level(WorkbenchLive, :info)
       :ok
     end
@@ -1180,7 +1177,6 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
     end
 
     test "Schedule opens a new schedule with the pipeline picked", ctx do
-      set_feature_flag(:workbench_enabled, true)
       raise_module_level(WorkbenchLive, :info)
 
       view =

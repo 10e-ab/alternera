@@ -69,6 +69,7 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
       |> assign(:tenant_id, tenant.id)
       |> assign(:current_user, current_user)
       |> assign(:licensed, Alternera.Licensing.feature_enabled?(:environments))
+      |> assign(:releases?, not Alternera.TenantFeatures.off?(tenant.id, :releases))
       |> assign(
         :compile_licensed,
         Alternera.Licensing.feature_enabled?(:compiled_pipelines)
@@ -365,10 +366,17 @@ defmodule AlterneraWeb.TenantShow.EnvironmentsTab do
     ]
   end
 
+  # What a form without the release fields sends back as it is stored.
+  defp kept_fields(%{builtin: true}), do: ~w(git_branch)
+
+  defp kept_fields(_environment),
+    do: ~w(source git_branch location activate_on_arrival compile_releases)
+
   defp builtin?(%{builtin: true}), do: true
   defp builtin?(_environment), do: false
 
-  defp source_label(:saves), do: "What is saved"
+  # Releases, or false with the feature off: Live then runs what is saved.
+  defp source_label(saves) when saves in [:saves, false], do: "What is saved"
   defp source_label(_releases), do: "Releases"
 
   defp read_opts(socket),

@@ -40,6 +40,8 @@ defmodule Alternera.Pipelines.Releases do
   alias Alternera.Repo
   alias Alternera.SettingsCache
   alias Alternera.SystemActor
+  alias Alternera.TenantFeatures
+  alias Ash.Error.Changes.InvalidArgument
 
   @doc "A release as a person reads it."
   @spec label(PipelineRelease.t()) :: String.t()
@@ -857,12 +859,14 @@ defmodule Alternera.Pipelines.Releases do
   Turns release control on: what the tenant serves now is released first,
   so nothing changes for traffic at the moment of the switch. That is what
   is stored, or on a compiled tenant the revisions its active version holds.
+  Refused while the tenant has the Releases feature off.
   """
   @spec turn_on(Tenant.t(), term()) :: {:ok, Tenant.t()} | {:error, term()}
   def turn_on(%Tenant{} = tenant, actor) do
     input = %{name: "Release control turned on", revisions: served_revisions(tenant.id)}
 
-    with {:ok, _release} <- create_release(tenant.id, actor, input) do
+    with :ok <- feature_on(tenant.id),
+         {:ok, _release} <- create_release(tenant.id, actor, input) do
       set_control(tenant, true, actor)
     end
   end
@@ -873,6 +877,29 @@ defmodule Alternera.Pipelines.Releases do
   """
   @spec turn_off(Tenant.t(), term()) :: {:ok, Tenant.t()} | {:error, term()}
   def turn_off(%Tenant{} = tenant, actor), do: set_control(tenant, false, actor)
+
+  @doc "`:ok`, or a refusal while the tenant has the Releases feature off."
+  @spec feature_on(String.t()) :: :ok | {:error, Exception.t()}
+  def feature_on(tenant_id) do
+    if TenantFeatures.off?(tenant_id, :releases) do
+      Logger.warning("Tenant #{tenant_id} has Releases turned off: nothing was changed")
+
+      {:error, feature_off_error()}
+    else
+      :ok
+    end
+  end
+
+  @doc "The refusal of `feature_on/1`."
+  @spec feature_off_error() :: Exception.t()
+  def feature_off_error do
+    Ash.Error.to_error_class(
+      InvalidArgument.exception(
+        field: :release_control,
+        message: "Releases is turned off for this tenant, on its Features page"
+      )
+    )
+  end
 
   defp set_control(tenant, control, actor) do
     update_tenant(tenant, :set_release_control, %{release_control: control}, actor)

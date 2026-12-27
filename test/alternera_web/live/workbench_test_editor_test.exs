@@ -28,7 +28,6 @@ defmodule AlterneraWeb.WorkbenchTestEditorTest do
   alias AlterneraWeb.WorkbenchLive
 
   setup %{conn: conn} do
-    set_feature_flag(:workbench_enabled, true)
     # What does not open or restore is logged at warning and info level.
     raise_module_level(WorkbenchLive, :info)
 

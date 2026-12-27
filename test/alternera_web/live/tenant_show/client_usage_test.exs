@@ -174,7 +174,6 @@ defmodule AlterneraWeb.TenantShow.ClientUsageTest do
       plan: plan,
       site: site
     } do
-      set_feature_flag(:workbench_enabled, true)
       raise_module_level(WorkbenchLive, :info)
 
       user = create_client(tenant, %{display_name: "Partner app", usage_plan_id: plan.id})

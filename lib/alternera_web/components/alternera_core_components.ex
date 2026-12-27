@@ -126,7 +126,7 @@ defmodule AlterneraWeb.AlterneraCoreComponents do
     default: [],
     doc:
       "the route patterns (\"/tests/:id/edit\") served by the LiveView this " <>
-        "modal is on (`Live.Shared.ModalEditorNav.live_paths/1`): the strip " <>
+        "modal is on: the strip " <>
         "patches to a stacked modal whose URL matches one instead of navigating, " <>
         "so the page stays mounted"
 

@@ -206,7 +206,7 @@ measure the origin while calling it the proxy, so the runner refuses
 Consequences (reverse suite):
 
 - The target must have the reverse proxy enabled
-  (`ALTERNERA_REVERSE_PROXY_ENABLED=true` + the `:reverse_proxy` licensed feature).
+  (`ALTERNERA_REVERSE_PROXY_ENABLED=true`; it needs no licence).
   The runner flips the System Test tenant's `reverse_proxy_enabled` on for
   the run and restores it.
 - **Local target only.** The proxy dials the suite's upstream back on

@@ -558,7 +558,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryTest do
 
   test "Compare on a Workbench tab already open ticks the two revisions again",
        %{conn: conn, pipeline: pipeline} do
-    set_feature_flag(:workbench_enabled, true)
     {:ok, view, _html} = live_isolated(conn, AlterneraWeb.WorkbenchLive, session: %{})
 
     render_hook(view, "init", %{

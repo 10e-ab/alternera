@@ -10,8 +10,8 @@ defmodule AlterneraWeb.PipelinesLive.ApiDocsLive do
   (`"METHOD /path"`) opens the docs at that operation; a patch of it moves
   there. The page reads the definition again on every write in the tenant
   (`ApiDefinitions.topic/1`), so a save shows the new revision, and sends
-  the reader back to the APIs tab when the definition is gone. With the
-  Workbench on, links here open `Workbench.ApiDocsItem` instead.
+  the reader back to the APIs tab when the definition is gone. A
+  click on a link here opens `Workbench.ApiDocsItem` instead.
   """
 
   use AlterneraWeb, :live_view

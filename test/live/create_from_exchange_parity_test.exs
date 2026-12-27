@@ -10,8 +10,8 @@ defmodule AlterneraWeb.CreateFromExchangeParityTest do
   condition sets. They all build through `Testing.TestFromExchange` now, and this
   is what pins that together.
 
-  The two UI surfaces have since stopped creating anything at all: both navigate
-  to the test editor on a test `TestFromExchange` seeded, and saving there is
+  The two UI surfaces have since stopped creating anything at all: both open
+  the test editor on a test `TestFromExchange` seeded, and saving there is
   what writes it. That makes their agreement with each other structural, but it
   puts a whole editor between the seed and the row — so what this pins now is
   that a click-through with nothing touched still lands the same test the
@@ -20,13 +20,13 @@ defmodule AlterneraWeb.CreateFromExchangeParityTest do
 
   use AlterneraWeb.ConnCase, async: true
 
+  import AlterneraWeb.WorkbenchHelpers, only: [asked_tab: 1]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
   alias Alternera.CreateFromExchangeDriver
   alias Alternera.Mcp.TestingTools
   alias Alternera.Testing.Test
-  alias AlterneraWeb.ProxyMonitor.HttpTab
 
   # Everything the four surfaces are expected to agree on. `name` and
   # `description` are in here deliberately: Search used to prefix the type and
@@ -115,36 +115,18 @@ defmodule AlterneraWeb.CreateFromExchangeParityTest do
   end
 
   defp via_monitor(ctx, event) do
-    socket = %Phoenix.LiveView.Socket{}
-    socket = %{socket | assigns: Map.put(socket.assigns, :flash, %{})}
-
-    socket =
-      socket
-      |> Phoenix.Component.assign(:current_user, ctx.user)
-      |> Phoenix.Component.assign(:tenant_id, ctx.tenant.id)
-      |> Phoenix.Component.assign(:return_to, "/monitor")
-
-    path =
-      HttpTab.handle_event(event, %{"request_id" => ctx.exchange.id}, socket)
-      |> CreateFromExchangeDriver.editor_path()
-
-    creating(ctx.tenant, fn ->
-      CreateFromExchangeDriver.create_via_editor(log_in_user(ctx.conn, ctx.user), path)
-    end)
+    conn = log_in_user(ctx.conn, ctx.user)
+    key = CreateFromExchangeDriver.ask_in_monitor(conn, event, ctx.exchange)
+    creating(ctx.tenant, fn -> CreateFromExchangeDriver.create_via_editor(conn, key) end)
   end
 
   defp via_search(ctx, event) do
     conn = log_in_user(ctx.conn, ctx.user)
     {:ok, view, _html} = live(conn, ~p"/search")
+    render_click(view, event, %{"request_id" => ctx.exchange.id})
+    key = asked_tab(view)
 
-    path =
-      view
-      |> render_click(event, %{"request_id" => ctx.exchange.id})
-      |> CreateFromExchangeDriver.editor_path()
-
-    creating(ctx.tenant, fn ->
-      CreateFromExchangeDriver.create_via_editor(conn, path)
-    end)
+    creating(ctx.tenant, fn -> CreateFromExchangeDriver.create_via_editor(conn, key) end)
   end
 
   defp via_action(ctx, type) do

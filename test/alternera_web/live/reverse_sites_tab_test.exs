@@ -9,6 +9,7 @@ defmodule AlterneraWeb.ReverseSitesTabTest do
   """
 
   use AlterneraWeb.ConnCase, async: true
+  import AlterneraWeb.WorkbenchHelpers, only: [open_workbench: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -62,8 +63,10 @@ defmodule AlterneraWeb.ReverseSitesTabTest do
       )
 
     view
-    |> form("form#reverse-site-form", %{"site_form" => params})
-    |> render_submit()
+    |> form("form#p0-reverse-site-form", %{"site_form" => params})
+    |> render_change()
+
+    view |> element("form#p0-reverse-site-form") |> render_submit()
   end
 
   describe "rendering" do
@@ -134,8 +137,7 @@ defmodule AlterneraWeb.ReverseSitesTabTest do
   describe "the New Reverse Site form" do
     test "the Hostnames placeholder breaks its lines",
          %{conn: conn, tenant: tenant, admin: admin} do
-      {:ok, view, _html} = conn |> log_in_user(admin) |> live(tab_path(tenant))
-      view |> element("#new-reverse-site") |> render_click()
+      view = open_workbench(log_in_user(conn, admin), "reverse-site:#{tenant.id}:new")
 
       placeholder =
         view
@@ -150,12 +152,7 @@ defmodule AlterneraWeb.ReverseSitesTabTest do
 
   describe "site create" do
     test "admin creates a site", %{conn: conn, admin: admin, tenant: tenant} do
-      conn = log_in_user(conn, admin)
-      {:ok, view, _html} = live(conn, tab_path(tenant))
-
-      view
-      |> element("#new-reverse-site")
-      |> render_click()
+      view = open_workbench(log_in_user(conn, admin), "reverse-site:#{tenant.id}:new")
 
       html =
         submit_site_form(view, %{
@@ -167,8 +164,7 @@ defmodule AlterneraWeb.ReverseSitesTabTest do
       assert html =~ "Created Site"
       assert html =~ "created.alternera-test.example"
 
-      # Modal closed after a successful create.
-      refute has_element?(view, "form#reverse-site-form")
+      refute has_element?(view, "#p0-reverse-site-error")
 
       # Persisted with the parsed hostname list.
       {:ok, [site]} =
@@ -202,27 +198,27 @@ defmodule AlterneraWeb.ReverseSitesTabTest do
       admin: admin,
       tenant: tenant
     } do
-      {:ok, view, _html} = live(log_in_user(conn, admin), tab_path(tenant))
-
-      view |> element("#new-reverse-site") |> render_click()
-      assert has_element?(view, "#reverse-site-upstream-fields")
+      view = open_workbench(log_in_user(conn, admin), "reverse-site:#{tenant.id}:new")
+      assert has_element?(view, "#p0-reverse-site-upstream-fields")
 
       view
-      |> form("form#reverse-site-form", %{
+      |> form("form#p0-reverse-site-form", %{
         "site_form" => %{"name" => "API platform", "answer_only" => "true"}
       })
       |> render_change()
 
-      refute has_element?(view, "#reverse-site-upstream-fields")
-      assert has_element?(view, "#reverse-site-answer-only[checked]")
+      refute has_element?(view, "#p0-reverse-site-upstream-fields")
+      assert has_element?(view, "#p0-reverse-site-answer-only[checked]")
 
       view
-      |> form("form#reverse-site-form", %{
+      |> form("form#p0-reverse-site-form", %{
         "site_form" => %{"hostnames" => "api-platform.alternera-test.example"}
       })
-      |> render_submit()
+      |> render_change()
 
-      refute has_element?(view, "form#reverse-site-form")
+      view |> element("form#p0-reverse-site-form") |> render_submit()
+
+      refute has_element?(view, "#p0-reverse-site-error")
 
       {:ok, [site]} = Ash.read(ReverseSite, tenant: tenant.id, authorize?: false)
       assert {site.upstream_scheme, site.upstream_host, site.upstream_port} == {nil, nil, nil}
@@ -234,24 +230,22 @@ defmodule AlterneraWeb.ReverseSitesTabTest do
       tenant: tenant
     } do
       site = create_site(tenant, %{name: "Fronting"})
-      {:ok, view, _html} = live(log_in_user(conn, admin), tab_path(tenant))
-
-      view |> element("#edit-site-#{site.id}") |> render_click()
-      refute has_element?(view, "#reverse-site-answer-only[checked]")
+      view = open_workbench(log_in_user(conn, admin), "reverse-site:#{tenant.id}:#{site.id}")
+      refute has_element?(view, "#p0-reverse-site-answer-only[checked]")
 
       view
-      |> form("form#reverse-site-form", %{"site_form" => %{"answer_only" => "true"}})
+      |> form("form#p0-reverse-site-form", %{"site_form" => %{"answer_only" => "true"}})
       |> render_change()
 
-      view |> form("form#reverse-site-form") |> render_submit()
+      view |> form("form#p0-reverse-site-form") |> render_submit()
 
       updated = Ash.get!(ReverseSite, site.id, tenant: tenant.id, authorize?: false)
       assert updated.upstream_host == nil
       assert updated.name == "Fronting"
 
-      view |> element("#edit-site-#{site.id}") |> render_click()
-      assert has_element?(view, "#reverse-site-answer-only[checked]")
-      refute has_element?(view, "#reverse-site-upstream-fields")
+      view = open_workbench(log_in_user(conn, admin), "reverse-site:#{tenant.id}:#{site.id}")
+      assert has_element?(view, "#p0-reverse-site-answer-only[checked]")
+      refute has_element?(view, "#p0-reverse-site-upstream-fields")
     end
   end
 
@@ -263,12 +257,7 @@ defmodule AlterneraWeb.ReverseSitesTabTest do
     } do
       create_site(tenant, %{hostnames: ["dupe.alternera-test.example"]})
 
-      conn = log_in_user(conn, admin)
-      {:ok, view, _html} = live(conn, tab_path(tenant))
-
-      view
-      |> element("#new-reverse-site")
-      |> render_click()
+      view = open_workbench(log_in_user(conn, admin), "reverse-site:#{tenant.id}:new")
 
       html =
         submit_site_form(view, %{
@@ -278,8 +267,8 @@ defmodule AlterneraWeb.ReverseSitesTabTest do
 
       assert html =~ "dupe.alternera-test.example"
       assert html =~ "already in use"
-      # Modal stays open with the form still present since creation failed.
-      assert has_element?(view, "form#reverse-site-form")
+      # The form keeps what was typed since creation failed.
+      assert has_element?(view, "form#p0-reverse-site-form")
     end
 
     test "site limit reached surfaces the configured limit", %{
@@ -293,12 +282,7 @@ defmodule AlterneraWeb.ReverseSitesTabTest do
 
       create_site(tenant, %{})
 
-      conn = log_in_user(conn, admin)
-      {:ok, view, _html} = live(conn, tab_path(tenant))
-
-      view
-      |> element("#new-reverse-site")
-      |> render_click()
+      view = open_workbench(log_in_user(conn, admin), "reverse-site:#{tenant.id}:new")
 
       html =
         submit_site_form(view, %{
@@ -308,7 +292,7 @@ defmodule AlterneraWeb.ReverseSitesTabTest do
 
       assert html =~ "limit reached"
       assert html =~ "max_reverse_sites: 1"
-      assert has_element?(view, "form#reverse-site-form")
+      assert has_element?(view, "form#p0-reverse-site-form")
     end
 
     test "invalid hostname surfaces the syntax error", %{
@@ -316,12 +300,7 @@ defmodule AlterneraWeb.ReverseSitesTabTest do
       admin: admin,
       tenant: tenant
     } do
-      conn = log_in_user(conn, admin)
-      {:ok, view, _html} = live(conn, tab_path(tenant))
-
-      view
-      |> element("#new-reverse-site")
-      |> render_click()
+      view = open_workbench(log_in_user(conn, admin), "reverse-site:#{tenant.id}:new")
 
       html =
         submit_site_form(view, %{
@@ -330,7 +309,7 @@ defmodule AlterneraWeb.ReverseSitesTabTest do
         })
 
       assert html =~ "invalid hostname"
-      assert has_element?(view, "form#reverse-site-form")
+      assert has_element?(view, "form#p0-reverse-site-form")
     end
 
     test "a one-label wildcard says why it is refused", %{
@@ -338,20 +317,16 @@ defmodule AlterneraWeb.ReverseSitesTabTest do
       admin: admin,
       tenant: tenant
     } do
-      conn = log_in_user(conn, admin)
-      {:ok, view, _html} = live(conn, tab_path(tenant))
-      view |> element("#new-reverse-site") |> render_click()
+      view = open_workbench(log_in_user(conn, admin), "reverse-site:#{tenant.id}:new")
 
       html = submit_site_form(view, %{"name" => "Broad", "hostnames" => "*.com"})
 
       assert html =~ "a wildcard needs at least two labels after"
-      assert has_element?(view, "form#reverse-site-form")
+      assert has_element?(view, "form#p0-reverse-site-form")
     end
 
     test "over 50 hostnames names the limit", %{conn: conn, admin: admin, tenant: tenant} do
-      conn = log_in_user(conn, admin)
-      {:ok, view, _html} = live(conn, tab_path(tenant))
-      view |> element("#new-reverse-site") |> render_click()
+      view = open_workbench(log_in_user(conn, admin), "reverse-site:#{tenant.id}:new")
 
       tag = System.unique_integer([:positive])
       hostnames = Enum.map_join(1..51, "\n", &"h#{&1}-#{tag}.alternera-test.example")

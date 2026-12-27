@@ -6,6 +6,7 @@ defmodule AlterneraWeb.TestsEditorBodyMatchingNoteTest do
   """
 
   use AlterneraWeb.ConnCase, async: true
+  import AlterneraWeb.WorkbenchHelpers
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
   import ExUnit.CaptureLog
@@ -61,20 +62,20 @@ defmodule AlterneraWeb.TestsEditorBodyMatchingNoteTest do
   } do
     mock = create_mock(tenant, %{"0" => @method, "1" => @body})
 
-    {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+    {:ok, view, _html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
-    note = view |> element("#body-matching-off-note") |> render()
+    note = view |> element("#p0-body-matching-off-note") |> render()
 
     assert note =~
              "Body matching is off for this tenant, so this condition never matches and the test never matches"
 
     assert has_element?(
              view,
-             "#body-matching-off-note a#body-matching-settings-link[href='/tenants/#{tenant.id}?tenants_tab=settings']"
+             "#p0-body-matching-off-note a#p0-body-matching-settings-link[href='/tenants/#{tenant.id}?tenants_tab=settings']"
            )
 
-    refute has_element?(view, "#body-matching-cost-note")
-    refute has_element?(view, "#body-matching-needs-other-condition")
+    refute has_element?(view, "#p0-body-matching-cost-note")
+    refute has_element?(view, "#p0-body-matching-needs-other-condition")
   end
 
   describe "the note itself" do
@@ -126,38 +127,38 @@ defmodule AlterneraWeb.TestsEditorBodyMatchingNoteTest do
 
     mock = create_mock(tenant, %{"0" => @method, "1" => @body, "2" => json})
 
-    {:ok, _view, html} = live(conn, "/tests/#{mock.id}/edit")
+    {:ok, _view, html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
-    assert html |> String.split(~s(id="body-matching-off-note")) |> length() == 2
+    assert html |> String.split(~s(id="p0-body-matching-off-note")) |> length() == 2
   end
 
   test "without a body condition neither note renders", %{conn: conn, tenant: tenant} do
     mock = create_mock(tenant, %{"0" => @method})
 
-    {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+    {:ok, view, _html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
-    refute has_element?(view, "#body-matching-off-note")
-    refute has_element?(view, "#body-matching-cost-note")
+    refute has_element?(view, "#p0-body-matching-off-note")
+    refute has_element?(view, "#p0-body-matching-cost-note")
   end
 
   test "a disabled body condition renders no note", %{conn: conn, tenant: tenant} do
     mock = create_mock(tenant, %{"0" => @method, "1" => Map.put(@body, "enabled", false)})
 
-    {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+    {:ok, view, _html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
-    refute has_element?(view, "#body-matching-off-note")
-    refute has_element?(view, "#body-matching-cost-note")
+    refute has_element?(view, "#p0-body-matching-off-note")
+    refute has_element?(view, "#p0-body-matching-cost-note")
   end
 
   test "the picker marks the three body types", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/tests/new?type=mock")
+    {:ok, view, _html} = live_test_editor(conn, "/tests/new?type=mock")
 
     for type <- ConditionEvaluator.body_condition_types() do
-      option = view |> element("#add-condition-picker option[value='#{type}']") |> render()
+      option = view |> element("#p0-add-condition-picker option[value='#{type}']") |> render()
       assert option =~ "holds the body in memory"
     end
 
-    option = view |> element("#add-condition-picker option[value='path']") |> render()
+    option = view |> element("#p0-add-condition-picker option[value='path']") |> render()
     refute option =~ "holds the body in memory"
   end
 
@@ -167,22 +168,25 @@ defmodule AlterneraWeb.TestsEditorBodyMatchingNoteTest do
   } do
     mock = create_mock(tenant, %{"0" => @method, "1" => @body})
 
-    {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+    {:ok, view, _html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
     view
     |> element("input[phx-click='toggle_condition'][phx-value-key='0']")
     |> render_click()
 
-    assert has_element?(view, "#body-matching-off-note #body-matching-needs-other-condition")
+    assert has_element?(
+             view,
+             "#p0-body-matching-off-note #p0-body-matching-needs-other-condition"
+           )
 
     # The refusal is logged as an error; keep it out of the test output.
     capture_log(fn ->
-      view |> form("#test-editor-form") |> render_submit()
+      view |> form("#p0-test-editor-form") |> render_submit()
     end)
 
-    assert has_element?(view, "#test-editor-form-error")
+    assert has_element?(view, "#p0-test-editor-form-error")
 
-    message = view |> element("#conditions-errors") |> render()
+    message = view |> element("#p0-conditions-errors") |> render()
     assert message =~ "a body condition needs at least one other condition"
 
     stored = Ash.get!(Test, mock.id, tenant: tenant.id, authorize?: false)
