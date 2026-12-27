@@ -537,7 +537,8 @@ test sends and checks (`AssertionBuilder.row_summary/2`, values masked for
 a reader `MaskingAccess` masks for, the URL's path only), the button, and
 the sentences of the Next step card (`TestWord.card/1`, from `approved`
 until it is built): one per thing the request waits for (a word on its
-tests, an open question, a test to write, the start, a feature to place
+tests, a draft to create or change (`RequestLive.Drafts.next/2`), an open
+question, a test to write, the start, a feature to place
 under, a failing test, one not run, a scenario whose tests are all off, a draft not in its pipeline yet), in
 the words of the reader, the reader's own first, and last who marks the
 version as built. `agree_all_tests` is there only when the
@@ -764,7 +765,11 @@ picture's selection: a sentence and a button by status (`approved`:
 request's version, else of the open tasks on any build, else no button
 of its own; `built` with a newer version or a link behind:
 `start_building` as the next version; a coming change alone: no
-button; `submitted`: no card, **Before you approve** is the next step).
+button; `draft`: Submit, once nothing required is missing
+(`submit_step/2`); `submitted`: no card, **Before you approve** is the next
+step). In progress, the builder's draft to create or change comes before the
+step (the `draft` slot, or a turn of `TestWord.card/1`), and
+**Mark version N as built** is then the secondary button.
 After a build it holds what changed since (the keys of the revisions
 after `built_version`), the coming changes and the open task with a
 `request_version` or `request_change_id`; the button shows only to the

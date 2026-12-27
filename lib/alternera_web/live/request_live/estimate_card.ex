@@ -200,7 +200,7 @@ defmodule AlterneraWeb.RequestLive.EstimateCard do
           <button
             type="submit"
             id={if @mode == :give, do: "estimate-give", else: "estimate-save"}
-            class="alternera-btn alternera-btn-primary alternera-btn-sm"
+            class="alternera-btn alternera-btn-secondary alternera-btn-sm"
           >
             {if @mode == :give, do: "Save estimate", else: "Save"}
           </button>
@@ -270,6 +270,8 @@ defmodule AlterneraWeb.RequestLive.EstimateCard do
     default: false,
     doc: "whether the reader asked for the request: they accept it even when they can build"
 
+  attr :main, :boolean, default: true, doc: "whether it is what the reader does next"
+
   @doc """
   The part of the Next step card for an estimate the requester asked
   for: the builder is sent to the Plan tab to give one, the requester (or
@@ -282,21 +284,21 @@ defmodule AlterneraWeb.RequestLive.EstimateCard do
         estimate: assigns.request.estimate || %{},
         requester: person_name(assigns.request.requester, "The requester"),
         maker: person_name(assigns.request.assignee, "the builder"),
+        look:
+          "alternera-btn alternera-btn-sm " <>
+            if(assigns.main, do: "alternera-btn-primary", else: "alternera-btn-secondary"),
         accepts: assigns.can_accept and (assigns.is_requester or not assigns.builder)
       )
 
     ~H"""
-    <div class="mb-3" id="request-estimate-step">
+    <div class="mt-0.5" id="request-estimate-step">
       <%= cond do %>
         <% @asked == :missing and @builder -> %>
-          <p class="text-sm font-semibold text-gray-900 dark:text-white" id="estimate-title">
-            Give an estimate
-          </p>
           <p class="text-sm">{@requester} asked for one before the build.</p>
           <button
             type="button"
             id="estimate-open-plan"
-            class="alternera-btn alternera-btn-primary alternera-btn-sm mt-2"
+            class={[@look, "mt-2"]}
             phx-click="go_to_check"
             phx-value-tab="plan"
             phx-value-to="estimate-until"
@@ -308,9 +310,6 @@ defmodule AlterneraWeb.RequestLive.EstimateCard do
             Waiting for {@maker} to give an estimate.
           </p>
         <% @asked in [:given, :changed] and @accepts -> %>
-          <p class="text-sm font-semibold text-gray-900 dark:text-white" id="estimate-title">
-            Accept the estimate
-          </p>
           <p :if={@asked == :changed} class="text-sm" id="estimate-changed-since">
             It changed since you accepted it.
           </p>
@@ -330,7 +329,7 @@ defmodule AlterneraWeb.RequestLive.EstimateCard do
           <button
             type="button"
             id="estimate-accept"
-            class="alternera-btn alternera-btn-primary alternera-btn-sm mt-2"
+            class={[@look, "mt-2"]}
             phx-click="accept_estimate"
           >
             Accept estimate

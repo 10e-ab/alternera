@@ -1,7 +1,7 @@
 defmodule AlterneraWeb.RequestLive.Drafts do
   @moduledoc """
   The Draft section of a request's page: the drafts the request holds of
-  the pipelines it links to or names on its flows (`Alternera.Intakes.Drafts`).
+  the pipelines it links to or names (`Alternera.Intakes.Drafts`).
 
     * One card per draft: its pipeline, the revision it was taken from and
       when, how much it changes, who saved it last, and how many versions
@@ -13,8 +13,10 @@ defmodule AlterneraWeb.RequestLive.Drafts do
       (`free/2`), or why none can be taken: the request is built or
       declined, or has no pipeline.
 
-  The section is a builder's; everyone who reads the request sees it once
-  there is a draft, without the buttons that write. How much a draft
+  A tenant admin and a developer see the section from the start, before the
+  request is submitted too (`shown?/2`), its builder once it is submitted,
+  and everyone who reads the request once there is a draft, without the
+  buttons that write. How much a draft
   changes reads the revision it was taken from, so `RequestLive.Show`
   counts it only while the section is open. Show handles the events sent
   here (`take_draft`, `put_draft_into_pipeline`, `discard_draft`) and decides again who may send them.
@@ -86,7 +88,7 @@ defmodule AlterneraWeb.RequestLive.Drafts do
         <div class="flex flex-wrap items-center gap-2">
           <.link
             id={"request-draft-#{entry.draft.id}-open"}
-            class="alternera-btn alternera-btn-primary alternera-btn-sm"
+            class="alternera-btn alternera-btn-secondary alternera-btn-sm"
             navigate={editor_path(@tenant_query, @request.id, entry.pipeline.id)}
             data-workbench-open={
               FlowComponents.workbench_key(entry.pipeline.id, nil, request_draft: @request.id)
@@ -175,12 +177,13 @@ defmodule AlterneraWeb.RequestLive.Drafts do
           <% [{id, name}] = @free %>
           <.alternera_button
             id="request-draft-take"
-            variant={take_variant(@drafts)}
+            variant="secondary"
+            title={"Create a draft of #{name}"}
             size="sm"
             phx-click="take_draft"
             phx-value-pipeline={id}
           >
-            Change {name}
+            {take_words(@drafts)}
           </.alternera_button>
         <% true -> %>
           <.actions_menu
@@ -189,10 +192,10 @@ defmodule AlterneraWeb.RequestLive.Drafts do
             class="relative inline-block"
             menu_id="request-draft-take-menu"
             width="left-0 right-auto w-80 max-w-[90vw]"
-            trigger_class={"alternera-btn alternera-btn-#{take_variant(@drafts)} alternera-btn-sm"}
+            trigger_class="alternera-btn alternera-btn-secondary alternera-btn-sm"
           >
             <:trigger>
-              {if @drafts == [], do: "Change a pipeline", else: "Change another pipeline"}
+              {take_words(@drafts)}
               <.icon name="hero-chevron-down" class="w-3.5 h-3.5 ml-1" />
             </:trigger>
             <:group>
@@ -212,6 +215,73 @@ defmodule AlterneraWeb.RequestLive.Drafts do
     </section>
     """
   end
+
+  attr :pipelines, :list, required: true, doc: "`{id, name}`, at least one"
+  attr :look, :string, required: true, doc: "the button's classes"
+
+  @doc """
+  Create draft on the Next step card: creates the draft and opens it; a
+  menu when there are several pipelines.
+  """
+  def create_button(%{pipelines: [{id, _name}]} = assigns) do
+    assigns = assign(assigns, :id, id)
+
+    ~H"""
+    <button
+      type="button"
+      id="request-next-draft-create"
+      class={[@look, "mt-2"]}
+      phx-click="take_draft"
+      phx-value-pipeline={@id}
+      phx-value-open="true"
+      phx-disable-with="Creating…"
+    >
+      Create draft
+    </button>
+    """
+  end
+
+  def create_button(assigns) do
+    ~H"""
+    <.actions_menu
+      id="request-next-draft-create"
+      palette_scope="Create draft"
+      class="relative mt-2"
+      menu_id="request-next-draft-menu"
+      width="left-0 right-0 w-full max-h-72 overflow-y-auto"
+      trigger_class={@look}
+    >
+      <:trigger>
+        Create draft <.icon name="hero-chevron-down" class="w-3.5 h-3.5 ml-1" />
+      </:trigger>
+      <:group>
+        <button
+          :for={{id, name} <- @pipelines}
+          type="button"
+          id={"request-next-draft-create-#{id}"}
+          class="alternera-menu-item"
+          phx-click="take_draft"
+          phx-value-pipeline={id}
+          phx-value-open="true"
+        >
+          <span class="min-w-0 break-words">{name}</span>
+        </button>
+      </:group>
+    </.actions_menu>
+    """
+  end
+
+  @doc "The step that creates a draft, in words."
+  @spec create_words([{String.t(), String.t()}]) :: String.t()
+  def create_words([{_id, name}]), do: "Create a draft of #{name}"
+  def create_words(_several), do: "Create a draft of the pipeline to change"
+
+  @doc """
+  Whether the section is shown in any status, to whoever is not the
+  request's builder too: there is a draft, or the reader may take one.
+  """
+  @spec shown?([map()], boolean()) :: boolean()
+  def shown?(drafts, can_build), do: can_build or drafts != []
 
   @doc "Whether the request takes and drops drafts: it is neither built nor declined."
   @spec open?(map()) :: boolean()
@@ -299,11 +369,12 @@ defmodule AlterneraWeb.RequestLive.Drafts do
     end
   end
 
-  # The first draft is what the section is for; one more is not.
-  defp take_variant([]), do: "primary"
-  defp take_variant(_drafts), do: "secondary"
+  defp take_words([]), do: "Create a draft"
+  defp take_words(_drafts), do: "Create another draft"
 
-  defp editor_path(tenant_query, request_id, pipeline_id) do
+  @doc "The page of request `request_id`'s draft of a pipeline."
+  @spec editor_path(map(), String.t(), String.t()) :: String.t()
+  def editor_path(tenant_query, request_id, pipeline_id) do
     SystemsComponents.href(tenant_query, FlowComponents.flow_path(pipeline_id), %{
       "request_draft" => request_id
     })

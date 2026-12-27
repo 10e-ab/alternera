@@ -191,6 +191,43 @@ defmodule AlterneraWeb.RequestLive.TestWordTest do
     assert has_element?(view, "#request-build-open:not([disabled])")
   end
 
+  test "the pipeline's draft is the builder's next thing after their word on the tests", ctx do
+    made = request!(ctx, ctx.admin)
+    view = page(ctx.admin, made)
+    create = "#request-turn-next_draft #request-next-draft-create"
+    text = "Create a draft of orders-to-erp"
+    assert has_element?(view, "#request-turn-next_draft[data-mine=true]", text)
+    assert has_element?(view, "#request-turns > :first-child#request-turn-agree")
+    assert has_element?(view, "#{create}.alternera-btn-secondary")
+    refute has_element?(view, "#request-next-draft-headline")
+
+    view |> element("#request-agree-all") |> render_click()
+    assert has_element?(view, "#request-turns > :first-child#request-turn-next_draft", text)
+    assert has_element?(view, "#{create}.alternera-btn-primary")
+    refute has_element?(view, "#request-next-step .alternera-btn-primary:not(#{create})")
+
+    # A failing test leads to the pipeline itself only when no draft is asked for.
+    result!(ctx.proving, :failed)
+    view = page(ctx.admin, made)
+    assert has_element?(view, "#request-turn-failing")
+    refute has_element?(view, "#request-turn-pipeline-#{ctx.pipeline.id}")
+
+    {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, made.request.id)
+    {:ok, _draft} = Alternera.Intakes.Drafts.take(request, ctx.pipeline.id, ctx.admin)
+    view = page(ctx.admin, made)
+    assert has_element?(view, "#request-turn-next_draft", "Change and test the draft of orders")
+    refute has_element?(view, "#request-turn-draft")
+
+    # Proven on the pipeline: nothing to change, and the held draft is said as before.
+    result!(ctx.proving, :passed)
+    view = page(ctx.admin, made)
+    refute has_element?(view, "#request-turn-next_draft")
+    assert has_element?(view, "#request-turn-draft")
+
+    # Nobody else is asked for one.
+    refute has_element?(page(ctx.asker, made), "#request-turn-next_draft")
+  end
+
   test "only the tests that failed or have not run are counted", ctx do
     passes = pipeline_test!(ctx.pipeline, "answers the caller", %{input: ctx.proving.input})
     made = request!(ctx, ctx.admin)

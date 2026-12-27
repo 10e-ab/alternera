@@ -4,8 +4,10 @@ defmodule Alternera.Intakes.Drafts do
   (`Pipelines.RequestDraft`): taking one, dropping one, and reading them for
   the request's Draft tab and for the switcher in a pipeline's editor.
 
-  A request takes a draft of a pipeline it links to or names on one of its
-  flows (`candidates/2`), one per pipeline, while it is still on its way (`Flow.open/0`). It copies the pipeline as it
+  A request takes a draft of a pipeline it links to, names on one of its
+  flows or gives as an answer (`candidates/2`), one per pipeline, while it is still on its way (`Flow.open/0`), before it is
+  submitted too: the Draft tab is there from the start for a tenant admin
+  and a developer, who take them. It copies the pipeline as it
   is saved now, whether or not a release serves that revision, and pins
   the revision (`Pipelines.Revisions.pin/2`), so what the draft started from
   can still be read when the pipeline has moved on.
@@ -96,7 +98,7 @@ defmodule Alternera.Intakes.Drafts do
   @doc """
   The pipelines a request may take a draft of, `{id, name}` by name: those
   among its links (`links`, `Submissions.resolve_links/1`) and those its flows
-  name, that still exist.
+  and answers name (`named/1`), that still exist.
   """
   @spec candidates(Intake.t(), [map()]) :: [{String.t(), String.t()}]
   def candidates(%Intake{} = request, links) do
@@ -105,25 +107,84 @@ defmodule Alternera.Intakes.Drafts do
           into: %{},
           do: {to_string(id), name}
 
-    on_flows =
-      case Links.names(request.tenant_id, :pipeline, flow_pipelines(request)) do
+    named =
+      case Links.names(request.tenant_id, :pipeline, named(request)) do
         {:ok, names} -> names
         # Logged by `names/3`.
         {:error, _error} -> %{}
       end
 
-    on_flows |> Map.merge(linked) |> Enum.sort_by(fn {_id, name} -> String.downcase(name) end)
+    named |> Map.merge(linked) |> Enum.sort_by(fn {_id, name} -> String.downcase(name) end)
   end
 
-  defp flow_pipelines(request),
-    do: for(%{"pipeline_id" => id} <- List.wrap(request.flows), is_binary(id), do: id)
+  @doc "The ids of the pipelines a request names, on its flows and in its answers (a \"Flow to change\")."
+  @spec named(Intake.t()) :: [String.t()]
+  def named(%Intake{} = request) do
+    on_flows = for %{"pipeline_id" => id} <- List.wrap(request.flows), is_binary(id), do: id
+    Enum.uniq(on_flows ++ answered(request))
+  end
+
+  # The pipelines given as the answer to a question that asks for one.
+  defp answered(%Intake{intake_type_version: %{fields: fields}, answers: answers})
+       when is_list(fields) do
+    for %{"type" => "pipeline", "key" => key} <- fields,
+        %{"id" => id} <- [Map.get(answers || %{}, key)],
+        is_binary(id),
+        uniq: true,
+        do: id
+  end
+
+  # Read without its type.
+  defp answered(_request), do: []
+
+  @doc """
+  Whether a request being built still has to begin with a draft:
+  `{:start, pipelines}`, `{id, name}` by name, its `candidates/2`, or only
+  the one its answers name when that is one; `:changed` once any of them
+  was saved since the building started (the change is under way without a
+  draft, or a draft was put into it already); `:none` without a pipeline.
+  """
+  @spec start(Intake.t(), [map()]) :: {:start, [{String.t(), String.t()}]} | :changed | :none
+  def start(%Intake{} = request, links) do
+    candidates = candidates(request, links)
+
+    pipelines =
+      case Enum.filter(candidates, fn {id, _name} -> id in answered(request) end) do
+        [one] -> [one]
+        _none_or_several -> candidates
+      end
+
+    cond do
+      pipelines == [] -> :none
+      saved_since?(request, pipelines) -> :changed
+      true -> {:start, pipelines}
+    end
+  end
+
+  # An approved request has not started: nothing was saved for it yet.
+  defp saved_since?(%{status: :approved}, _pipelines), do: false
+
+  defp saved_since?(request, pipelines) do
+    started =
+      for(
+        %{kind: :status, to_status: :in_progress, inserted_at: at} <- List.wrap(request.events),
+        do: at
+      )
+      |> Enum.max(DateTime, fn -> nil end)
+
+    started != nil and
+      request.tenant_id
+      |> Revisions.saved_at(Enum.map(pipelines, &elem(&1, 0)))
+      |> Enum.any?(fn {_revision, at} -> DateTime.after?(at, started) end)
+  end
 
   @doc "A refusal of `take/3` or `put_into_pipeline/2` as the page says it; nil for any other error."
   @spec refusal(term()) :: String.t() | nil
   def refusal(:closed), do: "Only a request that is neither built nor declined takes a draft."
 
   def refusal(:not_linked),
-    do: "The pipeline is neither linked to the request nor named on one of its flows."
+    do:
+      "The pipeline is neither linked to the request nor named on one of its flows or in an answer."
 
   def refusal(:already_taken), do: "The request already has a draft of this pipeline."
   def refusal(:gone), do: "The pipeline no longer exists."
@@ -408,13 +469,10 @@ defmodule Alternera.Intakes.Drafts do
     |> Ash.exists(opts)
     |> case do
       {:ok, true} -> :ok
-      {:ok, false} -> named_on_a_flow(request, pipeline_id)
+      {:ok, false} -> if pipeline_id in named(request), do: :ok, else: {:error, :not_linked}
       {:error, error} -> {:error, error}
     end
   end
-
-  defp named_on_a_flow(request, pipeline_id),
-    do: if(pipeline_id in flow_pipelines(request), do: :ok, else: {:error, :not_linked})
 
   defp not_taken(request, pipeline_id, opts) do
     RequestDraft

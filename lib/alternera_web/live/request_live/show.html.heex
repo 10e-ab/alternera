@@ -52,6 +52,32 @@
     <% same_person = Builder.same_person?(@request, check_context) %>
     <% estimate_asked = EstimateCard.asked(@request, same_person) %>
     <% approvable = Alternera.Intakes.Owners.approvable(@request) %>
+    <% flow =
+      NextStep.flow(@request, %{
+        missing: missing,
+        can_build: @can_build,
+        user: @current_user,
+        submittable: submittable,
+        same_person:
+          if(@request.status == :draft,
+            do: Builder.same_person?(%{@request | status: :submitted}, check_context),
+            else: same_person
+          ),
+        sections: check_sections,
+        asks: @asks,
+        approvable: approvable,
+        estimate: estimate_asked,
+        can_accept_estimate: @can_accept_estimate,
+        drafts: @drafts,
+        start: @draft_start,
+        release_control: @release_control,
+        view: @scenario_view,
+        word: @word,
+        tasks: @tasks,
+        links: @links,
+        versions: @versions,
+        can_confirm: @can_confirm
+      }) %>
     <.page_crumbs items={[
       {"Specs", href.("/specs")},
       {"Requests", href.("/work")},
@@ -84,47 +110,6 @@
           data-confirm={"Decline #{@request.title}? #{person_name(@request.requester, "The requester")} sees it on the request."}
         >
           Decline
-        </button>
-        <button
-          :if={builder and @can_build and @request.status == :submitted}
-          type="button"
-          id="request-approve"
-          class="alternera-btn alternera-btn-primary"
-          phx-click="approve"
-          disabled={approvable != :ok or not Builder.ready?(@request, @asks, check_sections)}
-          title={
-            cond do
-              match?({:error, _}, approvable) ->
-                elem(approvable, 1)
-
-              not Builder.ready?(@request, @asks, check_sections) ->
-                "Work through Before you approve first"
-
-              true ->
-                nil
-            end
-          }
-        >
-          Approve
-        </button>
-        <button
-          :if={builder and @can_build and @request.status == :approved}
-          type="button"
-          id="request-start-building"
-          class="alternera-btn alternera-btn-primary"
-          phx-click="start_building"
-        >
-          Start building
-        </button>
-        <button
-          :if={submittable}
-          type="button"
-          id="submit-request"
-          class="alternera-btn alternera-btn-primary"
-          phx-click="submit"
-          disabled={missing != []}
-        >
-          {if missing == [], do: "Submit", else: "Submit (#{length(missing)} missing)"}
         </button>
         <.actions_menu id="request-actions" palette_scope="Request">
           <:group>
@@ -217,6 +202,8 @@
       <strong>{answer_text(@request, "priority")}</strong></span>
     </div>
 
+    <NextStep.line flow={flow} request={@request} />
+
     <%!-- The page's sections down the left, grouped as on Settings and
          Admin: what was asked, the builder's steps, the talk, the history. --%>
     <div class="lg:grid lg:grid-cols-[290px_minmax(0,1fr)] lg:gap-6">
@@ -263,18 +250,21 @@
           />
           <:tab :if={builder} id="plan" label="Plan" group="Build" />
           <:tab
-            :if={builder or @drafts != []}
-            id="draft"
-            label="Pipeline drafts"
-            group="Build"
-            count={if @drafts != [], do: length(@drafts)}
-          />
-          <:tab
             :if={builder or @tasks != []}
             id="work"
             label="Tasks"
             group="Build"
-            count={"#{Enum.count(@tasks, &(&1.state == :done))} of #{length(@tasks)}"}
+            count={
+              @tasks != [] &&
+                "#{Enum.count(@tasks, &(&1.state == :done))} of #{length(@tasks)}"
+            }
+          />
+          <:tab
+            :if={builder or DraftsSection.shown?(@drafts, @can_build)}
+            id="draft"
+            label="Pipeline drafts"
+            group="Build"
+            count={if @drafts != [], do: length(@drafts)}
           />
           <:tab :if={@migrations} id="migrations" label="Migrations" group="Build" />
           <:tab id="conversation" label="Conversation" group="Context" count={@counts.messages} />
@@ -300,7 +290,27 @@
         <.callout :if={@error} kind={:error} id="request-error" class="mb-4">{@error}</.callout>
 
         <div class={["alternera-page-grid", @task_open && "alternera-page-grid-wide"]}>
-          <div>
+          <%!-- First on the page's right, and above the section when the page
+               is narrow: its button is what comes next. --%>
+          <NextStep.card
+            :if={not @task_open}
+            flow={flow}
+            request={@request}
+            missing={missing}
+            tenant_query={@tenant_query}
+            word={@word}
+            view={@scenario_view}
+            spec={@spec_marks.spec}
+            can_build={@can_build}
+            release_control={@release_control}
+            waiving={@waiving}
+            asks={@asks}
+            estimate={estimate_asked}
+            can_accept_estimate={@can_accept_estimate}
+            asker={requester?(@request, @current_user)}
+            news={news(@request, @versions, @tasks, all_fields)}
+          />
+          <div class="alternera-page-section">
             <.change_notices
               :if={@tab in ~w(request systems technical)}
               request={@request}
@@ -433,7 +443,7 @@
               </section>
             </section>
 
-            <%!-- DRAFT (the builder; everyone once there is a draft) --%>
+            <%!-- DRAFT (who may take one, and the builder; everyone once there is a draft) --%>
             <AlterneraWeb.RequestLive.Drafts.drafts_section
               :if={@tab == "draft"}
               request={@request}
@@ -950,207 +960,11 @@
               drafts={DraftsSection.held(@drafts)}
               clear_event="clear_picture_selection"
             />
-            <.next_step
-              request={@request}
-              versions={@versions}
-              links={@links}
-              tasks={@tasks}
-              fields={all_fields}
-              builder={builder}
-              told={TestWord.tells?(@request, @scenario_view)}
-              builds={@word.builds?}
-            >
-              <:estimate :if={estimate_asked}>
-                <EstimateCard.next
-                  request={@request}
-                  asked={estimate_asked}
-                  builder={builder}
-                  can_accept={@can_accept_estimate}
-                  is_requester={requester?(@request, @current_user)}
-                />
-              </:estimate>
-              <:agree :if={TestWord.tells?(@request, @scenario_view)}>
-                <% missing = Features.unproven(@scenario_view) %>
-                <TestWord.card
-                  request={@request}
-                  view={@scenario_view}
-                  word={@word}
-                  can_build={@can_build}
-                  drafts={@drafts}
-                  tenant_query={@tenant_query}
-                  ask_text={Builder.tests_prompt(@request, missing)}
-                  ask_label={Features.ask_label(missing)}
-                />
-              </:agree>
-              <:confirm :if={@request.status == :built and not same_person}>
-                <% confirmed = Alternera.Intakes.Submissions.confirmed(@request) %>
-                <div class="mt-3" id="request-confirmation">
-                  <%= cond do %>
-                    <% confirmed -> %>
-                      <p class="text-sm" id="request-confirmed">
-                        Confirmed by {confirmed["name"]}, {day(confirmed["at"])}: version {@request.build_number} works as asked.
-                      </p>
-                    <% @can_confirm -> %>
-                      <p class="text-sm">Does it work as asked?</p>
-                      <button
-                        type="button"
-                        id="request-confirm"
-                        class="alternera-btn alternera-btn-primary alternera-btn-sm mt-2"
-                        phx-click="confirm"
-                      >
-                        Works as asked
-                      </button>
-                    <% true -> %>
-                      <p class="text-sm" id="request-confirm-waiting">
-                        Waiting for {person_name(@request.requester, "the requester")} to confirm that it works as asked.
-                      </p>
-                  <% end %>
-                </div>
-              </:confirm>
-              <:build>
-                <Features.build_step
-                  request={@request}
-                  view={@scenario_view}
-                  spec={@spec_marks.spec}
-                  can_build={@can_build}
-                  main={not @word.applies? or @word.builds?}
-                />
-              </:build>
-            </.next_step>
-            <Features.proof_card :if={@scenario_view} totals={@scenario_view.totals} />
-            <% checklist = Builder.checklist(@request, @asks, check_sections) %>
-            <% left = Enum.count(checklist, fn {_id, ok, _text} -> !ok end) %>
-            <% ready = left == 0 %>
-            <%!-- First in the column while anything is open: it is what the
-                 builder has to do next. --%>
-            <div
-              :if={builder and @request.status == :submitted}
-              class="alternera-card alternera-approve-card"
-              id="request-before-approve"
-              data-ready={ready}
-            >
-              <div class="alternera-approve-head">
-                <h4>Before you approve</h4>
-                <span
-                  :if={left > 0}
-                  class="alternera-pill alternera-pill-amber"
-                  id="request-approve-left"
-                >
-                  {left} to do
-                </span>
-                <span
-                  :if={left == 0}
-                  class="alternera-pill alternera-pill-sky"
-                  id="request-approve-left"
-                >
-                  Ready to approve
-                </span>
-              </div>
-              <ul class="alternera-checklist" id="request-checklist">
-                <li
-                  :for={{id, ok, text} <- checklist}
-                  id={"check-#{id}"}
-                  data-ok={ok}
-                >
-                  <span class="sr-only">{if ok, do: "Done:", else: "Not yet:"}</span>
-                  <% target = !ok && Builder.check_target(id, @request, check_sections) %>
-                  <%!-- A line not done yet goes to where it is done. --%>
-                  <button
-                    :if={target}
-                    type="button"
-                    id={"check-#{id}-go"}
-                    class="alternera-link-btn text-left"
-                    phx-click="go_to_check"
-                    phx-value-tab={elem(target, 0)}
-                    phx-value-to={elem(target, 1)}
-                  >
-                    {text}
-                  </button>
-                  <span :if={!target}>{text}</span>
-                </li>
-              </ul>
-              <% missing_yes = Enum.filter(@asks, &is_nil(&1.yes)) %>
-              <div
-                :for={ask <- missing_yes}
-                class="alternera-card-foot"
-                style="display:block"
-                id={"owner-#{ask.system_id}"}
-              >
-                <div>
-                  {ask.system} needs {ask.decider}'s yes before anything is built against it{if ask.required,
-                    do: ": this system takes no approval without it",
-                    else: ""}.
-                </div>
-                <div class="flex flex-wrap items-center gap-2 mt-2">
-                  <button
-                    type="button"
-                    id={"ask-yes-#{ask.system_id}"}
-                    class="alternera-btn alternera-btn-outline alternera-btn-xs"
-                    phx-click="ask_yes"
-                    phx-value-system={ask.system_id}
-                  >
-                    Ask {ask.decider}
-                  </button>
-                  <form
-                    id={"record-yes-#{ask.system_id}"}
-                    phx-submit="record_yes"
-                    class="inline-flex items-center gap-1"
-                  >
-                    <input type="hidden" name="system" value={ask.system_id} />
-                    <input
-                      name="note"
-                      class="alternera-input-xs w-32"
-                      placeholder="Where they said it"
-                      aria-label={"Where #{ask.decider} said yes"}
-                    />
-                    <button type="submit" class="alternera-link-btn">Record their yes</button>
-                  </form>
-                </div>
-              </div>
-              <%= if @can_build and missing_yes != [] and not Enum.any?(missing_yes, & &1.required) do %>
-                <div class="alternera-card-foot" style="display:block">
-                  <button
-                    :if={not @waiving}
-                    type="button"
-                    id="open-waive"
-                    class="alternera-link-btn"
-                    phx-click="open_waive"
-                  >
-                    Approve without the yes…
-                  </button>
-                  <form :if={@waiving} id="waive-yes" phx-submit="waive_yes">
-                    <label for="waive-reason" class="block text-sm mb-1">Why it goes on without the yes</label>
-                    <textarea
-                      id="waive-reason"
-                      name="reason"
-                      rows="2"
-                      class="alternera-input-sm w-full"
-                      required
-                    ></textarea>
-                    <div class="flex items-center gap-2 mt-2">
-                      <button
-                        type="submit"
-                        class="alternera-btn alternera-btn-warning alternera-btn-xs"
-                      >Approve; tell the owner</button>
-                      <button type="button" class="alternera-link-btn" phx-click="close_waive">Cancel</button>
-                    </div>
-                  </form>
-                </div>
-              <% end %>
-              <p
-                :for={{system_id, yes} <- @request.yeses || %{}}
-                class="alternera-page-note mt-2"
-                id={"yes-#{system_id}"}
-              >
-                Yes for {Enum.find_value(
-                  @asks,
-                  "a system",
-                  &(&1.system_id == system_id && &1.system)
-                )}, recorded by {yes[
-                  "by"
-                ]}{if yes["note"], do: " · " <> yes["note"]}
-              </p>
-            </div>
+            <Features.proof_card
+              :if={@scenario_view}
+              totals={@scenario_view.totals}
+              early={Features.early?(@request)}
+            />
             <.changes_card
               :if={@request.version > 0 and not (builder and @tab in ~w(check plan draft work))}
               request={@request}
@@ -1197,13 +1011,20 @@
                                                                                    else: ""} · recorded when a task is done
               </p>
             </div>
+            <%!-- While the request is described the card lists what is missing. --%>
+            <% {done, of} = answered(@view) %>
             <div
-              :if={not (builder and @tab in ~w(check plan draft work))}
+              :if={
+                not (builder and @tab in ~w(check plan draft work)) and
+                  if(@request.status == :draft,
+                    do: missing == [] and done < of,
+                    else: missing != [] or done < of
+                  )
+              }
               class="alternera-card"
-              id="request-missing"
+              id="request-answers"
             >
-              <h4>Still missing</h4>
-              <% {done, of} = answered(@view) %>
+              <h4>{if missing == [], do: "Answers", else: "Still missing"}</h4>
               <p class="text-sm"><b>{done} of {of}</b> answered</p>
               <div
                 class="alternera-progress"

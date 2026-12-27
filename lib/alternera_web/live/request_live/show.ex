@@ -22,8 +22,9 @@ defmodule AlterneraWeb.RequestLive.Show do
   the tab (`Intakes.Form.tab/1`).
     * **Draft**: the drafts the request holds of the pipelines it links to or names on a flow, each
       a copy worked on while its pipeline stays as it is
-      (`RequestLive.Drafts`, over `Intakes.Drafts`). A builder's section,
-      and everyone's once there is a draft.
+      (`RequestLive.Drafts`, over `Intakes.Drafts`). A tenant admin's and a
+      developer's from the start, the builder's once the request is
+      submitted, and everyone's once there is a draft.
     * **Conversation**: what was said about it, with the assistant's
       suggested changes.
     * **Changes**: one timeline, newest first: each person's changes
@@ -89,15 +90,18 @@ defmodule AlterneraWeb.RequestLive.Show do
   alias AlterneraWeb.Components.Picture
   alias AlterneraWeb.LandscapeRows
   alias AlterneraWeb.MigrationsLive.Components, as: MigrationsComponents
+  alias AlterneraWeb.PipelinesLive.FlowComponents
   alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.RequestLive.Builder
   alias AlterneraWeb.RequestLive.Drafts, as: DraftsSection
   alias AlterneraWeb.RequestLive.EditDialog
   alias AlterneraWeb.RequestLive.EstimateCard
   alias AlterneraWeb.RequestLive.Features
+  alias AlterneraWeb.RequestLive.NextStep
   alias AlterneraWeb.RequestLive.SpecMarks
   alias AlterneraWeb.RequestLive.TestWord
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
+  alias AlterneraWeb.Workbench
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
 
@@ -171,7 +175,13 @@ defmodule AlterneraWeb.RequestLive.Show do
      |> assign(:asks, [])
      |> assign(:tasks, [])
      |> assign(:into_told, nil)
-     |> assign(drafts: [], draft_changes: %{}, draft_candidates: [], release_control: false)
+     |> assign(
+       drafts: [],
+       draft_changes: %{},
+       draft_candidates: [],
+       draft_start: :none,
+       release_control: false
+     )
      |> assign(:time, %{agent: 0, people: 0})
      |> assign(:estimate_from, [])
      |> assign(:asking, nil)
@@ -266,23 +276,26 @@ defmodule AlterneraWeb.RequestLive.Show do
         do: asked,
         else: default_tab(socket)
 
-    if tab in @builder_tabs and not builder_here?(socket) and not everyones?(socket, tab),
+    if tab in @builder_tabs and not builder_here?(socket) and not shown_anyway?(socket, tab),
       do: @default_tab,
       else: tab
   end
 
   # Tasks and Draft are a builder's tabs, but a request's tasks and drafts
   # are seen by everyone once it has any, a request not submitted yet
-  # included.
-  defp everyones?(%{assigns: %{tasks: [_ | _]}}, "work"), do: true
-  defp everyones?(%{assigns: %{drafts: [_ | _]}}, "draft"), do: true
-  defp everyones?(_socket, _tab), do: false
+  # included, and who may take a draft sees Draft from the start.
+  defp shown_anyway?(%{assigns: %{tasks: [_ | _]}}, "work"), do: true
+
+  defp shown_anyway?(%{assigns: assigns}, "draft"),
+    do: DraftsSection.shown?(assigns.drafts, assigns.can_build)
+
+  defp shown_anyway?(_socket, _tab), do: false
 
   # Someone who is not the builder sees Tasks only while there are tasks,
-  # and Draft while there are drafts: when the last one goes, they go back
-  # to Landscape.
+  # and Draft while there are drafts (or they may take one): when the last
+  # one goes, they go back to Landscape.
   defp leave_empty(%{assigns: %{tab: tab}} = socket) when tab in ~w(work draft) do
-    if builder_here?(socket) or everyones?(socket, tab) do
+    if builder_here?(socket) or shown_anyway?(socket, tab) do
       socket
     else
       push_patch(socket,
@@ -1304,13 +1317,14 @@ defmodule AlterneraWeb.RequestLive.Show do
   end
 
   # The request is read again first: one built or declined on another page
-  # takes no draft.
-  defp build_event("take_draft", %{"pipeline" => pipeline_id}, socket) do
+  # takes no draft. `open` (Next step's Create draft) opens the draft too.
+  defp build_event("take_draft", %{"pipeline" => pipeline_id} = params, socket) do
     %{request: %{id: id}, tenant_id: tenant_id, current_user: user} = socket.assigns
 
     with {:ok, %{} = request} <- Submissions.get(tenant_id, user, id),
          {:ok, _draft} <- Drafts.take(request, pipeline_id, user) do
-      {:noreply, socket |> assign(:error, nil) |> load_drafts(request) |> saved()}
+      socket = socket |> assign(:error, nil) |> load_drafts(request) |> saved()
+      {:noreply, if(params["open"], do: open_draft(socket, id, pipeline_id), else: socket)}
     else
       {:ok, nil} ->
         {:noreply, reload(socket)}
@@ -1674,6 +1688,22 @@ defmodule AlterneraWeb.RequestLive.Show do
   defp refresh_proof(socket),
     do: socket |> assign(:scenario_view, nil) |> assign_built() |> assign_features()
 
+  # As the link of its row: in the Workbench when the page has one, else on
+  # its own page.
+  defp open_draft(socket, request_id, pipeline_id) do
+    key = FlowComponents.workbench_key(pipeline_id, nil, request_draft: request_id)
+
+    case Workbench.open(socket, key) do
+      :ok ->
+        socket
+
+      {:error, :not_running} ->
+        push_navigate(socket,
+          to: DraftsSection.editor_path(socket.assigns.tenant_query, request_id, pipeline_id)
+        )
+    end
+  end
+
   defp shown_draft(drafts, id),
     do: Enum.find_value(drafts, &if(&1.draft.id == id, do: &1.draft))
 
@@ -1682,7 +1712,10 @@ defmodule AlterneraWeb.RequestLive.Show do
   defp load_drafts(socket, request) do
     case Drafts.for_request(request, socket.assigns.current_user) do
       {:ok, drafts} ->
-        socket |> assign(:drafts, drafts) |> assign_draft_changes()
+        socket
+        |> assign(:drafts, drafts)
+        |> assign_draft_start(request)
+        |> assign_draft_changes()
 
       {:error, error} ->
         Logger.error("Requests: failed to read the drafts of #{request.id}: #{inspect(error)}")
@@ -1702,6 +1735,14 @@ defmodule AlterneraWeb.RequestLive.Show do
       )
 
   defp assign_draft_changes(socket), do: socket
+
+  # Where the pipeline's draft stands for Next step (`Drafts.start/2`), on
+  # every tab, from the approval until it is built.
+  defp assign_draft_start(socket, %{status: status} = request)
+       when status in [:approved, :in_progress],
+       do: assign(socket, :draft_start, Drafts.start(request, socket.assigns.links))
+
+  defp assign_draft_start(socket, _request), do: assign(socket, :draft_start, :none)
 
   # The request's moves to Built, oldest first, each with the version it
   # stamped (counted back from `build_number`, as the Changes tab counts).

@@ -14,6 +14,8 @@ none of them; they see the status, the conversation and, at the end, the
 message they were sent. There are two exceptions: once a request has a
 task, everyone who opens it sees **Tasks**, also before it is submitted,
 and once it holds a draft of a pipeline, everyone sees **Pipeline drafts**.
+A tenant admin or a developer sees **Pipeline drafts** from the start,
+before the request is submitted.
 
 ## The Requests and Tasks tabs
 
@@ -150,10 +152,18 @@ draft, or [from your own API client](#calling-a-draft-from-outside).
 whether or not that version is released. With several pipelines to choose
 from, the button is **Change a pipeline** and lists them. A request holds one draft per
 pipeline, and only of a pipeline that it names on one of its flows under
-**Landscape** or that is linked to it. One the assistant made for the
+**Landscape** or in an answer (**Flow to change**), or that is linked to it. One the assistant made for the
 request is linked, and the assistant or the MCP tool `link_request` links
 one you already have. Drafts are started, changed and discarded by a tenant
-admin or a developer.
+admin or a developer, also before the request is submitted.
+
+While you build the request, **Next step** has the same button: **Create a
+draft of** the pipeline, with **Create draft**, which also opens the draft.
+With several pipelines to choose from the button lists them; if the answers
+name one, it is that one. When the draft is there and nothing is saved in it,
+the card says **Change and test the draft of** the pipeline, with **Open the
+draft**. It asks for no draft once the pipeline was saved after the building
+started, or once every scenario is proven.
 
 Each draft says which version of the pipeline it was copied from and
 when, how many steps and settings it changes, and who saved it last.
@@ -425,7 +435,8 @@ of the one who reads it: "2 tests wait for you. Say whether they are
 right.", or "Eva reads 2 tests and says whether they are right." Your own
 turn comes first, and a scenario it names opens under Features. It says
 which scenarios have no test yet, have an open question or are not under
-a feature, which tests fail or have not run, that the change is still a
+a feature, that a pipeline to change has no draft yet (**Create draft**),
+which tests fail or have not run, that the change is still a
 draft of its pipeline, and last who marks the version as built. The
 card also says what is left of the work: the tasks to do (**Show the
 tasks**) or, on a rebuild, the things built that need the changes

@@ -29,6 +29,8 @@ defmodule AlterneraWeb.RequestLive.TestWord do
   alias AlterneraWeb.Components.AskAssistant
   alias AlterneraWeb.Components.AssertionBuilder
   alias AlterneraWeb.PipelinesLive.FlowComponents
+  alias AlterneraWeb.RequestLive.Builder
+  alias AlterneraWeb.RequestLive.Features
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
   @shown_checks 5
@@ -117,7 +119,13 @@ defmodule AlterneraWeb.RequestLive.TestWord do
   def standing_icon(:proven_by_note), do: "hero-check"
   def standing_icon(proof), do: proof_icon(proof)
 
-  def standing_tone(standing) do
+  @doc "The mark's colour. Before the building starts (`early`) a test that is missing is no alarm."
+  def standing_tone(standing, early \\ false)
+
+  def standing_tone(standing, true) when standing not in [:proven, :proven_by_note, :question],
+    do: "text-gray-500 dark:text-gray-400"
+
+  def standing_tone(standing, _early) do
     if TestAgreements.proven?(standing), do: proof_tone(:proven), else: proof_tone(:failing)
   end
 
@@ -293,150 +301,139 @@ defmodule AlterneraWeb.RequestLive.TestWord do
       view != nil and request.status in [:approved, :in_progress] and
         TestAgreements.applies?(request)
 
+  @doc """
+  What the scenarios' tests wait for, `%{what, mine?, text, entries}` each:
+  a word on them (`:agree`), an open question, a test to write, a feature
+  to place under, a failing test, one not run, one that is off. `:any` is
+  there while a scenario needs a test at all.
+  """
+  @spec turns(struct(), map(), map()) :: [map()]
+  def turns(request, view, word) do
+    entries = entries(view)
+    by = Enum.group_by(entries, & &1.standing)
+    # Only a spec has features to place under (`Changes.LandInSpec`).
+    unplaced = if view.spec, do: view.totals.unplaced, else: 0
+    {off, not_run} = Enum.split_with(by[:not_run] || [], &(enabled(&1.tests) == []))
+
+    Enum.filter(
+      [
+        entries != [] && turn(:any, false, nil),
+        agree_turn(Enum.filter(entries, &TestAgreements.to_agree?(&1.standing)), word),
+        question_turn(by[:question], request, word),
+        write_turn(by[:no_test], request, word),
+        unplaced > 0 && place_turn(unplaced, request, word),
+        failing_turn(by[:failing], request, word),
+        run_turn(not_run, request, word),
+        off_turn(off, request, word)
+      ],
+      & &1
+    )
+  end
+
+  attr :turn, :map, required: true, doc: "one of `turns/3`"
   attr :request, :map, required: true
   attr :view, :map, required: true
   attr :word, :map, required: true, doc: "`reader/3`"
-  attr :can_build, :boolean, required: true
   attr :drafts, :list, required: true, doc: "the drafts the request holds, `%{draft, pipeline}`"
   attr :tenant_query, :map, required: true
-  attr :ask_text, :string, required: true
-  attr :ask_label, :string, required: true
+  attr :main, :boolean, required: true, doc: "whether it is what the reader does next"
 
-  @doc """
-  Whose turn it is and what they do, on the Next step card: a sentence for
-  each thing the request waits for, the reader's own first, each with its
-  button. The last one is who marks it as built, or that nothing is left.
-  """
-  def card(assigns) do
+  @doc "A turn's scenarios and its buttons, under its sentence on the Next step card."
+  def turn_body(assigns) do
     entries = entries(assigns.view)
-    turns = turns(assigns, entries)
+    missing = Features.unproven(assigns.view)
+    places = places(assigns.turn, assigns.drafts)
 
     assigns =
       assign(assigns,
-        turns: turns,
-        lead: lead(entries, assigns.word),
         waits: Enum.count(entries, &TestAgreements.to_agree?(&1.standing)),
-        first: Enum.count(entries, &(&1.standing in [:waiting, :note_waiting]))
+        first: Enum.count(entries, &(&1.standing in [:waiting, :note_waiting])),
+        ask_text: Builder.tests_prompt(assigns.request, missing),
+        ask_label: Features.ask_label(missing),
+        places: Enum.with_index(places),
+        look: "alternera-btn alternera-btn-sm mt-2 " <> look(assigns.main)
       )
 
     ~H"""
-    <div id="request-turns" class="space-y-3">
-      <div
-        :for={{turn, index} <- Enum.with_index(@turns)}
-        id={"request-turn-#{turn.what}"}
-        data-mine={to_string(turn.mine?)}
-      >
-        <p class={
-          if index == 0,
-            do: "text-base font-semibold text-gray-900 dark:text-white",
-            else: "text-sm text-gray-700 dark:text-gray-200"
-        }>
-          {if index == 0, do: @lead}{turn.text}
-        </p>
-        <ul :if={turn.entries != []} class="mt-1.5 space-y-1 text-sm">
-          <li :for={entry <- turn.entries} class="flex items-start gap-2">
-            <.icon
-              name={standing_icon(entry.standing)}
-              class={["mt-0.5 h-4 w-4 shrink-0", standing_tone(entry.standing)]}
-            />
-            <button
-              type="button"
-              id={"request-turn-scenario-#{entry.id}"}
-              class="alternera-link-btn text-left"
-              phx-click="show_scenario"
-              phx-value-key={entry.id}
-            >
-              {entry.text}
-            </button>
-          </li>
-        </ul>
-        <div :if={turn.what == :agree and @word.may} class="mt-2 flex flex-wrap gap-2">
-          <button
-            :if={@word.own? and @first > 0}
-            type="button"
-            id="request-agree-all"
-            class="alternera-btn alternera-btn-primary alternera-btn-sm"
-            phx-click="agree_all_tests"
-          >
-            {all_label(@first, @waits)}
-          </button>
+    <div id={"request-turn-#{@turn.what}"} data-mine={to_string(@turn.mine?)}>
+      <ul :if={@turn.entries != []} class="mt-1.5 space-y-1 text-sm">
+        <li :for={entry <- @turn.entries}>
           <button
             type="button"
-            id="request-agree-show"
-            class={[
-              "alternera-btn alternera-btn-sm",
-              if(turn.mine? and not (@word.own? and @first > 0),
-                do: "alternera-btn-primary",
-                else: "alternera-btn-secondary"
-              )
-            ]}
-            phx-click="show_waiting_tests"
+            id={"request-turn-scenario-#{entry.id}"}
+            class="alternera-link-btn text-left"
+            phx-click="show_scenario"
+            phx-value-key={entry.id}
           >
-            Read {if @waits == 1, do: "it", else: "them"}
+            {entry.text}
           </button>
-        </div>
+        </li>
+      </ul>
+      <div :if={@turn.what == :agree and @word.may} class="flex flex-wrap gap-2">
         <button
-          :if={turn.what == :start and @can_build}
+          :if={@word.own? and @first > 0}
           type="button"
-          id="request-next-step-go"
+          id="request-agree-all"
+          class={@look}
+          phx-click="agree_all_tests"
+        >
+          {all_label(@first, @waits)}
+        </button>
+        <button
+          type="button"
+          id="request-agree-show"
           class={[
             "alternera-btn alternera-btn-sm mt-2",
-            if(turn.mine?, do: "alternera-btn-primary", else: "alternera-btn-secondary")
+            look(@main and not (@word.own? and @first > 0))
           ]}
-          phx-click="start_building"
+          phx-click="show_waiting_tests"
         >
-          Start building
+          Read {if @waits == 1, do: "it", else: "them"}
         </button>
-        <AskAssistant.button
-          :if={turn.what == :write and turn.mine?}
-          id="request-agree-ask-tests"
-          label={@ask_label}
-          variant="secondary"
-          size="small"
-          class="mt-2 w-full justify-center"
-          text={@ask_text}
-        />
-        <p :for={place <- places(turn, @drafts)} class="mt-2 text-sm">
-          <.link
-            id={"request-turn-pipeline-#{place.id}"}
-            class="text-blue-600 dark:text-blue-400 hover:underline"
-            navigate={pipeline_path(@tenant_query, @request.id, place)}
-          >
-            Open {if place.draft?, do: "the draft of "}{place.name}
-          </.link>
-        </p>
       </div>
+      <AskAssistant.button
+        :if={@turn.what == :write and @turn.mine?}
+        id="request-agree-ask-tests"
+        label={@ask_label}
+        variant={if @main, do: "primary", else: "secondary"}
+        size="small"
+        class="mt-2"
+        text={@ask_text}
+      />
+      <button
+        :if={@turn.what == :question and @turn.mine?}
+        type="button"
+        id="request-turn-conversation"
+        class={@look}
+        phx-click="tab"
+        phx-value-tab="conversation"
+      >
+        Open the conversation
+      </button>
+      <button
+        :if={@turn.what in [:place, :run, :off] and @turn.mine?}
+        type="button"
+        id="request-turn-features"
+        class={@look}
+        phx-click="tab"
+        phx-value-tab="features"
+      >
+        Open Features
+      </button>
+      <.link
+        :for={{place, index} <- @places}
+        id={"request-turn-pipeline-#{place.id}"}
+        class={["alternera-btn alternera-btn-sm mt-2", look(@main and index == 0)]}
+        navigate={pipeline_path(@tenant_query, @request.id, place)}
+      >
+        Open {if place.draft?, do: "the draft of "}{place.name}
+      </.link>
     </div>
     """
   end
 
-  # Every thing the request waits for: `%{what, mine?, text, entries}`, the
-  # reader's own first. The first is the card's headline.
-  defp turns(assigns, entries) do
-    %{request: request, word: word} = assigns
-    building? = request.status == :in_progress
-    by = Enum.group_by(entries, & &1.standing)
-    # Only a spec has features to place under (`Changes.LandInSpec`).
-    unplaced = if assigns.view.spec, do: assigns.view.totals.unplaced, else: 0
-    {off, not_run} = Enum.split_with(by[:not_run] || [], &(enabled(&1.tests) == []))
-
-    open =
-      [
-        agree_turn(Enum.filter(entries, &TestAgreements.to_agree?(&1.standing)), word),
-        question_turn(by[:question], request, word),
-        write_turn(by[:no_test], request, word),
-        request.status == :approved && start_turn(request, word),
-        unplaced > 0 && place_turn(unplaced, request, word),
-        building? && failing_turn(by[:failing], request, word),
-        building? && run_turn(not_run, request, word),
-        building? && off_turn(off, request, word),
-        building? && draft_turn(assigns.drafts, request, word)
-      ]
-      |> Enum.filter(& &1)
-      |> Enum.sort_by(&(not &1.mine?))
-
-    open ++ if building?, do: [mark_turn(open, entries, assigns)], else: []
-  end
+  defp look(true), do: "alternera-btn-primary"
+  defp look(_other), do: "alternera-btn-secondary"
 
   defp turn(what, mine?, text, entries \\ []),
     do: %{what: what, mine?: mine?, text: text, entries: entries}
@@ -516,15 +513,6 @@ defmodule AlterneraWeb.RequestLive.TestWord do
     turn(:write, word.builds?, text, entries)
   end
 
-  defp start_turn(request, word) do
-    text =
-      if word.builds?,
-        do: "The request is approved. Start building it.",
-        else: "The request is approved: #{builder(request)} starts building it."
-
-    turn(:start, word.builds?, text)
-  end
-
   defp place_turn(count, request, word) do
     it = if count == 1, do: "it", else: "them"
 
@@ -584,58 +572,6 @@ defmodule AlterneraWeb.RequestLive.TestWord do
         else: "#{off}: #{who_builds(request)} turns on #{one}."
 
     turn(:off, word.builds?, text, entries)
-  end
-
-  defp draft_turn([], _request, _word), do: nil
-
-  defp draft_turn(drafts, request, word) do
-    names = Enum.map_join(drafts, " and ", & &1.pipeline.name)
-
-    text =
-      if word.builds?,
-        do: "The change is still a draft of #{names}. Put it into the pipeline.",
-        else:
-          "The change is still a draft of #{names}: #{builder(request)} puts it into the pipeline."
-
-    turn(:draft, word.builds?, text)
-  end
-
-  # Last: who marks it as built. Alone, it is the headline.
-  defp mark_turn(open, entries, %{request: request, word: word, can_build: can_build}) do
-    version = "version #{request.build_number + 1}"
-    mine? = word.builds? and can_build
-
-    who =
-      cond do
-        mine? -> "you mark"
-        word.builds? -> "a tenant admin or a developer marks"
-        true -> "#{builder(request)} marks"
-      end
-
-    text =
-      cond do
-        open != [] -> "After that #{who} #{version} as built."
-        entries == [] -> "No scenario waits for a test. #{capital(who)} #{version} as built."
-        mine? -> "Everything is proven. You can now mark #{version} as built."
-        true -> "Everything is proven. #{capital(who)} #{version} as built."
-      end
-
-    turn(:mark, mine?, text)
-  end
-
-  # Said before the first sentence, once nothing waits for a word.
-  defp lead(entries, word) do
-    agreements =
-      for %{agreement: %{} = agreement, standing: standing} <- entries,
-          standing not in [:no_test, :question],
-          do: agreement
-
-    cond do
-      agreements == [] or Enum.any?(entries, &TestAgreements.to_agree?(&1.standing)) -> nil
-      Enum.all?(entries, &TestAgreements.proven?(&1.standing)) -> nil
-      Enum.all?(agreements, &(&1["by"] == word.me)) -> "You have agreed on the tests. "
-      true -> "The tests are agreed on. "
-    end
   end
 
   defp enabled(tests), do: Enum.filter(tests, & &1.enabled)
@@ -703,6 +639,10 @@ defmodule AlterneraWeb.RequestLive.TestWord do
   @spec pending_unproven?(map() | nil) :: boolean()
   def pending_unproven?(view),
     do: view |> entries() |> Enum.any?(&(not TestAgreements.proven?(&1.standing)))
+
+  @doc "Whether the request changes scenarios and every one of them is proven."
+  @spec all_proven?(map() | nil) :: boolean()
+  def all_proven?(view), do: entries(view) != [] and not pending_unproven?(view)
 
   defp entries(nil), do: []
 

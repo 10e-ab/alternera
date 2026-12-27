@@ -105,7 +105,7 @@ defmodule AlterneraWeb.RequestLive.DraftsTest do
   end
 
   describe "the tab" do
-    test "is a builder's, between Plan and Tasks, and everyone's once there is a draft", ctx do
+    test "is a builder's, after Plan and Tasks, and everyone's once there is a draft", ctx do
       view = open(ctx, ctx.request)
       assert has_element?(view, "#request-drafts-lede", "The live pipeline stays as it is")
 
@@ -116,7 +116,7 @@ defmodule AlterneraWeb.RequestLive.DraftsTest do
         |> LazyHTML.query("#request-tabs button[phx-value-tab]")
         |> LazyHTML.attribute("phx-value-tab")
 
-      assert ["check", "plan", "draft", "work"] ==
+      assert ["check", "plan", "work", "draft"] ==
                Enum.filter(build, &(&1 in ~w(check plan draft work)))
 
       viewer = as(ctx, "log_viewer")
@@ -138,6 +138,55 @@ defmodule AlterneraWeb.RequestLive.DraftsTest do
       refute has_element?(view, "#request-tabs-draft")
     end
 
+    test "is there for an admin and a developer before the request is submitted", ctx do
+      other = pipeline!(ctx.tenant, "stock-to-shop")
+      ctx = %{ctx | request: request!(ctx, [ctx.pipeline, other], :draft)}
+
+      for reader <- [ctx, as(ctx, "developer")] do
+        view = open(reader, ctx.request, "systems")
+        for tab <- ~w(check plan work), do: refute(has_element?(view, "#request-tabs-#{tab}"))
+        view |> element("#request-tabs-draft") |> render_click()
+        assert has_element?(view, "#request-draft-take-#{ctx.pipeline.id}", "orders-to-erp")
+
+        # By its address, with the whole section working.
+        view = open(reader, ctx.request)
+        view |> element("#request-draft-take-#{other.id}", "stock-to-shop") |> render_click()
+        assert [%{draft: draft, pipeline: %{name: "stock-to-shop"}}] = drafts(ctx)
+
+        {:ok, flow, _html} =
+          live(reader.conn, "/pipelines/#{other.id}/flow?request_draft=#{ctx.request.id}")
+
+        assert has_element?(flow, "#pipeline-flow-request-draft", "no traffic runs it")
+
+        view |> element("#request-draft-#{draft.id}-discard") |> render_click()
+        assert drafts(ctx) == []
+        # The last draft went, and the section stays for who may take one.
+        assert has_element?(view, "#request-draft-take")
+      end
+    end
+
+    test "is not there for a requester before the request is submitted, until it has a draft",
+         ctx do
+      requester = member(ctx.tenant, "log_viewer")
+
+      {:ok, request} =
+        Submissions.start(ctx.tenant.id, requester, ctx.type.id, "Stock by mail", %{}, [])
+
+      {:ok, _link} = Submissions.link(request, ctx.admin, :pipeline, ctx.pipeline.id)
+      reader = %{ctx | conn: log_in_user(build_conn(), requester)}
+
+      view = open(reader, request)
+      assert has_element?(view, "#request-tabs-systems")
+      refute has_element?(view, "#request-tabs-draft")
+      refute has_element?(view, "#request-drafts")
+
+      take!(%{ctx | request: fetch(ctx, request)})
+      assert has_element?(view, "#request-tabs-draft", "1")
+      view = open(reader, request)
+      assert has_element?(view, "#request-drafts")
+      refute has_element?(view, "#request-draft-take")
+    end
+
     test "a member who may not write drafts cannot send the events either", ctx do
       draft = take!(ctx)
       other = pipeline!(ctx.tenant, "stock-to-shop")
@@ -148,6 +197,236 @@ defmodule AlterneraWeb.RequestLive.DraftsTest do
       assert render_hook(view, "discard_draft", %{"id" => draft.id}) =~ "Only a tenant admin"
       assert [%{draft: %{id: id}}] = drafts(ctx)
       assert id == draft.id
+    end
+  end
+
+  describe "Next step before the request is submitted" do
+    setup ctx, do: %{request: request!(ctx, [ctx.pipeline], :draft)}
+
+    defp answer!(ctx, request, answers \\ %{"purpose" => "Stop typing orders."}) do
+      request |> Ecto.Changeset.change(answers: answers) |> Alternera.Repo.update!()
+      fetch(ctx, request)
+    end
+
+    defp required!(ctx) do
+      {:ok, type} =
+        Types.create(ctx.tenant.id, ctx.admin, %{key: "strict", name: "Strict"}, [
+          %{"key" => "purpose", "label" => "Purpose", "type" => "long_text", "required" => true},
+          %{"key" => "note", "label" => "Note", "type" => "long_text"}
+        ])
+
+      request!(%{ctx | type: type}, [ctx.pipeline], :draft)
+    end
+
+    test "is no card while a required answer is missing", ctx do
+      request = required!(ctx)
+      view = open(ctx, request, "systems")
+      refute has_element?(view, "#request-next-step")
+      assert has_element?(view, "#request-missing h4", "Still missing")
+      assert has_element?(view, "#request-missing li", "Purpose")
+
+      # With the required one in, the open optional one keeps the panel.
+      view = open(ctx, answer!(ctx, request), "systems")
+      assert has_element?(view, "#request-next-step-headline", "Submit the request")
+      assert has_element?(view, "#request-missing h4", "Answers")
+      assert has_element?(view, "#request-missing", "1 of 2 answered")
+
+      view = open(ctx, answer!(ctx, request, %{"purpose" => "a", "note" => "b"}), "systems")
+      refute has_element?(view, "#request-missing")
+    end
+
+    test "is to submit, with a draft or without one", ctx do
+      request = answer!(ctx, ctx.request)
+
+      for reader <- [ctx, as(ctx, "developer")], tab <- ~w(systems draft) do
+        view = open(reader, request, tab)
+        assert has_element?(view, "#request-next-step-headline", "Submit the request")
+
+        assert has_element?(
+                 view,
+                 "#request-next-step-text",
+                 "Then you check it, approve it and start building."
+               )
+
+        assert has_element?(view, "#request-next-step-go.alternera-btn-primary", "Submit")
+        refute has_element?(view, "#request-next-draft")
+        refute has_element?(view, "#request-missing")
+      end
+
+      take!(ctx)
+      view = open(ctx, request)
+      refute has_element?(view, "#request-next-draft")
+      view |> element("#request-next-step-go", "Submit") |> render_click()
+      assert %{status: :submitted} = fetch(ctx, request)
+
+      # Submitted: Before you approve is the next step, as before.
+      refute has_element?(view, "#request-next-step")
+      assert has_element?(view, "#request-before-approve")
+    end
+
+    test "says who checks it when the reader does not build it", ctx do
+      other = member(ctx.tenant, "developer")
+
+      assigned =
+        ctx
+        |> answer!(ctx.request)
+        |> Ecto.Changeset.change(assignee_id: other.id)
+        |> Alternera.Repo.update!()
+
+      view = open(ctx, assigned, "systems")
+      name = AlterneraWeb.RequestLive.Components.person_name(other, "")
+      assert has_element?(view, "#request-next-step-text", "#{name} then checks it")
+
+      theirs = open(%{ctx | conn: log_in_user(build_conn(), other)}, assigned, "systems")
+      assert has_element?(theirs, "#request-next-step-text", "Then you check it")
+
+      requester = member(ctx.tenant, "log_viewer")
+
+      {:ok, asked} =
+        Submissions.start(ctx.tenant.id, requester, ctx.type.id, "Stock by mail", %{}, [])
+
+      asked = answer!(ctx, asked)
+      view = open(%{ctx | conn: log_in_user(build_conn(), requester)}, asked, "systems")
+      assert has_element?(view, "#request-next-step-text", "A tenant admin or a developer then")
+      view |> element("#request-next-step-go", "Submit") |> render_click()
+      assert %{status: :submitted} = fetch(ctx, asked)
+    end
+
+    test "is no card for a reader who may neither change nor submit it", ctx do
+      request = answer!(ctx, ctx.request)
+      view = open(as(ctx, "log_viewer"), request, "systems")
+      refute has_element?(view, "#request-next-step")
+      assert has_element?(view, "#request-missing h4", "Answers")
+    end
+  end
+
+  describe "Next step while the request is built" do
+    @create "#request-next-draft-create"
+
+    defp started!(ctx, request, at \\ DateTime.utc_now()) do
+      Alternera.Repo.insert!(%Alternera.Intakes.IntakeEvent{
+        tenant_id: ctx.tenant.id,
+        intake_id: request.id,
+        kind: :status,
+        from_status: :approved,
+        to_status: :in_progress,
+        actor_id: ctx.admin.id,
+        inserted_at: at
+      })
+    end
+
+    test "creates the draft and opens it", ctx do
+      view = open(ctx, ctx.request, "systems")
+
+      assert has_element?(
+               view,
+               "#request-next-step #request-next-draft-headline",
+               "Create a draft of orders-to-erp"
+             )
+
+      assert has_element?(view, "#request-next-draft-about", "until you put the draft into it")
+      assert has_element?(view, @create <> ".alternera-btn-primary", "Create draft")
+      refute has_element?(view, "#request-next-step .alternera-btn-primary:not(#{@create})")
+
+      view |> element(@create) |> render_click()
+      assert [%{pipeline: %{name: "orders-to-erp"}}] = drafts(ctx)
+      {path, _flash} = assert_redirect(view)
+      assert path =~ "/pipelines/#{ctx.pipeline.id}/flow?"
+      assert path =~ "request_draft=#{ctx.request.id}"
+      {:ok, flow, _html} = live(ctx.conn, path)
+      assert has_element?(flow, "#pipeline-flow-request-draft")
+    end
+
+    test "asks to change a draft nothing was saved in, then no more", ctx do
+      draft = take!(ctx)
+      view = open(ctx, ctx.request, "systems")
+      refute has_element?(view, @create)
+
+      assert has_element?(
+               view,
+               "#request-next-draft-headline",
+               "Change and test the draft of orders-to-erp"
+             )
+
+      assert has_element?(
+               view,
+               ~s(#request-next-draft-open[href*="request_draft=#{ctx.request.id}"])
+             )
+
+      save_draft(ctx, draft, %{"before" => [tag("a")]})
+      refute has_element?(open(ctx, ctx.request, "systems"), "#request-next-draft")
+    end
+
+    test "lists several pipelines, and takes the one the answers name", ctx do
+      other = pipeline!(ctx.tenant, "stock-to-shop")
+      request = request!(ctx, [ctx.pipeline, other])
+      view = open(ctx, request, "systems")
+
+      assert has_element?(
+               view,
+               "#request-next-draft-headline",
+               "Create a draft of the pipeline to change"
+             )
+
+      assert has_element?(view, "#{@create}-#{ctx.pipeline.id}", "orders-to-erp")
+      view |> element("#{@create}-#{other.id}", "stock-to-shop") |> render_click()
+      assert [%{pipeline: %{name: "stock-to-shop"}}] = drafts(%{ctx | request: request})
+
+      {:ok, type} =
+        Types.create(ctx.tenant.id, ctx.admin, %{key: "change", name: "Change"}, [
+          %{"key" => "flow", "label" => "Flow to change", "type" => "pipeline"}
+        ])
+
+      ctx = %{ctx | type: type}
+      answer = %{"flow" => %{"id" => other.id, "name" => "stock-to-shop"}}
+
+      # Named in the answer alone, or among those linked.
+      for linked <- [[], [ctx.pipeline, other]] do
+        request = answer!(ctx, request!(ctx, linked), answer)
+        view = open(ctx, request, "systems")
+        assert has_element?(view, "#request-next-draft-headline", "Create a draft of stock-to-shop")
+        view |> element(@create) |> render_click()
+        assert [%{pipeline: %{name: "stock-to-shop"}}] = drafts(%{ctx | request: request})
+      end
+    end
+
+    test "is gone once the pipeline was saved since the building started", ctx do
+      started!(ctx, ctx.request, DateTime.add(DateTime.utc_now(), 60))
+      assert has_element?(open(ctx, ctx.request, "systems"), @create)
+
+      request = request!(ctx, [ctx.pipeline])
+      started!(ctx, request)
+      save_pipeline(ctx.pipeline, "orders-to-erp-2")
+      view = open(ctx, request, "systems")
+      refute has_element?(view, "#request-next-draft")
+      assert has_element?(view, "#request-build-open")
+    end
+
+    test "is for the builder alone, and not before the building starts", ctx do
+      refute has_element?(open(as(ctx, "log_viewer"), ctx.request, "systems"), "#request-next-draft")
+
+      other = member(ctx.tenant, "developer")
+
+      ctx.request
+      |> Ecto.Changeset.change(assignee_id: other.id)
+      |> Alternera.Repo.update!()
+
+      refute has_element?(open(ctx, ctx.request, "systems"), "#request-next-draft")
+      theirs = open(%{ctx | conn: log_in_user(build_conn(), other)}, ctx.request, "systems")
+      assert has_element?(theirs, @create)
+
+      approved = request!(ctx, [ctx.pipeline], :approved)
+      view = open(ctx, approved, "systems")
+      refute has_element?(view, "#request-next-draft")
+      assert has_element?(view, "#request-next-step", "Start building")
+    end
+
+    test "a refusal is shown on the page", ctx do
+      view = open(ctx, ctx.request, "systems")
+      set_status(ctx.request, :declined)
+      view |> element(@create) |> render_click()
+      assert has_element?(view, "#request-error", "neither built nor declined")
+      assert drafts(ctx) == []
     end
   end
 

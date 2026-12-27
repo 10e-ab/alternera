@@ -931,83 +931,46 @@ defmodule AlterneraWeb.RequestLive.Changes do
 
   # ---- The rail -----------------------------------------------------------
 
-  attr :request, :map, required: true
-  attr :versions, :map, required: true
-  attr :links, :list, required: true, doc: "`Submissions.resolve_links/1`"
-  attr :tasks, :list, required: true
-  attr :fields, :list, required: true
-  attr :builder, :boolean, required: true, doc: "whether the reader builds the request"
-
-  slot :build,
-    doc:
-      "the build step of a request in progress, for its builder (`RequestLive.Features.build_step/1`)"
-
-  slot :estimate,
-    doc:
-      "an estimate the requester asked for (`RequestLive.EstimateCard.next/1`): first in the card"
-
-  slot :agree,
-    doc:
-      "what the scenarios' tests wait for, the reader's word or someone else's (`RequestLive.TestWord.card/1`)"
-
-  attr :told, :boolean,
-    default: false,
-    doc: "whether the `agree` slot says whose turn it is, in place of Start building and of done"
-
-  attr :builds, :boolean,
-    default: true,
-    doc:
-      "whether the reader is the one who builds it; with `told`, the builder's tasks are for them alone"
-
-  slot :confirm, doc: "the requester's word on what was built, under a built request's step"
-
   @doc """
-  The Next step card, first on the rail: where the request stands and the
-  one thing to do next, with its button for whoever builds it (others
-  read the sentence). After a build it also holds what changed since
-  (with What changed), the changes coming, and the task that brings what
-  was built up to date. A request in progress shows its builder the
-  build step under it (the `build` slot), whose button is then the
-  card's main one. An estimate the requester asked for comes first (the
-  `estimate` slot), a built request's confirmation is under the step
-  (the `confirm` slot). Nothing to do and neither of them, no card.
+  What the Next step card says of a request built before: the fields
+  `changed` since, the changes `coming` and the open `task` that brings it
+  up to date; nil when there is none of it.
   """
-  def next_step(assigns) do
-    request = assigns.request
-    since = since_built(assigns.versions, request)
-    coming = assigns.versions.coming
-
-    step = step(request, assigns.links, assigns.tasks, coming)
-
-    assigns =
-      assign(assigns,
-        step: step,
-        changed:
-          if(request.build_number > 0 and since != [],
-            do:
-              labels(since |> Enum.flat_map(&Map.keys(&1.changes)) |> Enum.uniq(), assigns.fields)
-          ),
-        coming: if(request.build_number > 0, do: coming, else: []),
-        said: assigns.told and said?(step, request, assigns.builds),
-        building:
-          assigns.builder and request.status == :in_progress and assigns.build != [] and
-            step != nil,
-        task:
-          Enum.find(assigns.tasks, fn task ->
-            task.state != :done and (is_integer(task.request_version) or task.request_change_id)
-          end)
+  @spec news(map(), map(), [map()], [map()]) :: map() | nil
+  def news(%{build_number: built} = request, versions, tasks, fields) when built > 0 do
+    changed =
+      labels(
+        versions
+        |> since_built(request)
+        |> Enum.flat_map(&Map.keys(&1.changes))
+        |> Enum.uniq(),
+        fields
       )
 
+    coming =
+      for coming <- versions.coming,
+          do: {coming.starts_on, labels(Map.keys(coming.changes), fields)}
+
+    task =
+      Enum.find(tasks, fn task ->
+        task.state != :done and (is_integer(task.request_version) or task.request_change_id)
+      end)
+
+    if changed != [] or coming != [] or task,
+      do: %{changed: changed, coming: coming, task: task}
+  end
+
+  def news(_request, _versions, _tasks, _fields), do: nil
+
+  attr :request, :map, required: true
+  attr :news, :map, required: true, doc: "`news/4`"
+
+  @doc "`news/4` in words, at the top of the Next step card."
+  def news(assigns) do
     ~H"""
-    <div
-      :if={@step || @estimate != [] || @confirm != []}
-      class="alternera-card alternera-next-step"
-      id="request-next-step"
-    >
-      <h4>Next step</h4>
-      {render_slot(@estimate)}
-      <p :if={@changed} class="text-sm mb-2" id="request-next-step-changed">
-        Changed since version {@request.build_number} was built: {Enum.join(@changed, ", ")}.
+    <div class="mb-3 text-sm" id="request-next-step-news">
+      <p :if={@news.changed != []} class="mb-1" id="request-next-step-changed">
+        Changed since version {@request.build_number} was built: {Enum.join(@news.changed, ", ")}.
         <button
           type="button"
           id="request-what-changed"
@@ -1018,114 +981,20 @@ defmodule AlterneraWeb.RequestLive.Changes do
           What changed
         </button>
       </p>
-      <p :for={coming <- @coming} class="text-sm mb-2">
-        Coming on {day(coming.starts_on)}: {Enum.join(labels(Map.keys(coming.changes), @fields), ", ")}.
+      <p :for={{day, fields} <- @news.coming} class="mb-1">
+        Coming on {day(day)}: {Enum.join(fields, ", ")}.
       </p>
-      {render_slot(@agree)}
-      {if @building and @told, do: render_slot(@build)}
-      <%!-- With the build step under it, "everything is done" is said by
-           that step's button. --%>
-      <p
-        :if={@step && not @said && not (@building and Map.get(@step, :ready, false))}
-        class={["text-sm", @told && "mt-3"]}
-        id="request-next-step-text"
-      >
-        {@step.text}
+      <p :if={@news.task} id="request-next-step-task">
+        Task: {@news.task.title}, {person_name(@news.task.assignee_user, "nobody yet")}{if @news.task.due_on,
+          do: ", by #{day(@news.task.due_on)}"}
       </p>
-      <dl :if={@task} class="alternera-rail-props mt-2">
-        <dt>Task</dt>
-        <dd>
-          {@task.title}
-          <small class="block alternera-page-note">
-            {person_name(@task.assignee_user, "Nobody yet")}{if @task.due_on,
-              do: " · by #{day(@task.due_on)}"}
-          </small>
-        </dd>
-      </dl>
-      <button
-        :if={(@builder and @step) && @step.button && not @said}
-        type="button"
-        id="request-next-step-go"
-        class={[
-          "alternera-btn alternera-btn-sm mt-3",
-          if(@building, do: "alternera-btn-secondary", else: "alternera-btn-primary")
-        ]}
-        phx-click={elem(@step.button, 1)}
-        phx-value-tab={elem(@step.button, 2)}
-      >
-        {elem(@step.button, 0)}
-      </button>
-      {if @building and not @told, do: render_slot(@build)}
-      {render_slot(@confirm)}
     </div>
     """
   end
 
-  # Whether the `agree` slot has said it all: the start of an approved
-  # request, that nothing is left, and to a reader who does not build it
-  # whose turn it is.
-  defp said?(nil, _request, _builds?), do: false
-  defp said?(_step, _request, false), do: true
-  defp said?(_step, %{status: :approved}, _builds?), do: true
-  defp said?(step, _request, _builds?), do: Map.get(step, :ready, false)
-
-  # Where the request stands, in one sentence, and the button that does
-  # the next thing: `{label, event, tab}` (the `tab` event takes the tab,
-  # another event none), or nil when only someone else can act. A
-  # submitted request has none: Before you approve is its next step.
-  defp step(%{status: :approved}, _links, _tasks, _coming),
-    do: %{text: "Approved. Start building it.", button: {"Start building", "start_building", nil}}
-
-  defp step(%{status: :in_progress} = request, links, tasks, _coming) do
-    next = request.build_number + 1
-
-    case {request.build_number, behind(request, links), Enum.reject(tasks, &(&1.state == :done))} do
-      {built, behind, _open} when built > 0 and behind != [] ->
-        %{
-          text:
-            "#{length(behind)} of #{length(links)} things built still need the changes since version #{built}. Mark each up to date, or finish its task.",
-          button: {"Show what is left", "tab", "result"}
-        }
-
-      # On any build, the first or a rebuild: a task still open is work
-      # still to do, whatever the links say.
-      {_built, _behind, open} when open != [] ->
-        %{
-          text: "#{length(open)} of #{length(tasks)} tasks still to do.",
-          button: {"Show the tasks", "tab", "work"}
-        }
-
-      _ready ->
-        %{
-          text: "Everything is done. It can be built as version #{next}.",
-          button: nil,
-          ready: true
-        }
-    end
-  end
-
-  defp step(%{status: :built, build_number: built} = request, links, _tasks, coming)
-       when built > 0 do
-    cond do
-      request.version > (request.built_version || request.version) or
-          behind(request, links) != [] ->
-        %{
-          text: "Start version #{built + 1} to bring what was built up to date.",
-          button: {"Start version #{built + 1}", "start_building", nil}
-        }
-
-      coming != [] ->
-        %{text: "Get what was built ready before the change's day.", button: nil}
-
-      true ->
-        nil
-    end
-  end
-
-  defp step(_request, _links, _tasks, _coming), do: nil
-
-  # The objects built against an older version than the request's.
-  defp behind(request, links) do
+  @doc "The objects built against an older version than the request's."
+  @spec behind(map(), [map()]) :: [map()]
+  def behind(request, links) do
     Enum.filter(links, fn %{link: link} ->
       against = link.built_version || request.built_version
       is_integer(against) and against < request.version

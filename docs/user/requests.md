@@ -213,8 +213,10 @@ reads:
 
 A tab with a required answer still empty has a hollow orange ring; a
 tab with nothing missing has no mark. The **Still missing** panel on the right
-counts the required answers and lists the empty ones, each with a link to
-its tab. The **People** panel names the requester, the builder and the
+counts the answers and lists the required ones still empty, each with a link to
+its tab. Once every required answer is in, the panel is called **Answers**
+while an optional one is empty, and it goes when all are answered and
+**Next step** says what to do. The **People** panel names the requester, the builder and the
 person who [decides](people.md) about each system.
 
 Some answers pick a record instead of taking text: a **System**,
@@ -429,7 +431,13 @@ was built up to date; building it again makes version 2.
 
 **Next step.** The first card on the right of a request's page says
 where it stands and what to do next, with a button for whoever builds
-it. An approved request says **Start building**. While it is built, the
+it. Once every required answer is in, it says **Submit the request** and
+what happens then: you approve it and start building, or who checks it.
+Whether the request has a draft of a pipeline makes no difference.
+An approved request says **Start building**. When you have started, it says
+**Create a draft of** the pipeline to change: **Create draft** copies the
+pipeline and opens the copy (see
+[Pipeline drafts](work.md#pipeline-drafts)). While it is built, the
 card lists what changed since the last build (**What changed** opens the
 Changes tab), the changes coming, the task that brings what was built up
 to date, and **Start version 2**. Once version 2 is started it counts
