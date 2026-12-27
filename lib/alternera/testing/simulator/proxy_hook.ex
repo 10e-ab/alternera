@@ -63,9 +63,10 @@ defmodule Alternera.Testing.Simulator.ProxyHook do
 
   @impl true
   def dial(%Simulated{} = simulated, method, host, _port, ref) do
-    with %{over_at: nil, tenant_id: tenant_id} <- Runs.part(simulated.run_id, :head),
+    with {:run, %{over_at: nil, tenant_id: tenant_id}} <-
+           {:run, Runs.part(simulated.run_id, :head)},
          :real <- simulated.answer,
-         %{} = rule <- rule(simulated),
+         {:run, %{} = rule} <- {:run, rule(simulated)},
          {:write, false} <- {:write, Rules.write?(method) and not rule.allow_writes},
          %{} = allowed <- Hosts.find(Runs.hosts(tenant_id), host) do
       if ref && Runs.take_place(ref, host), do: :ok, else: rate(tenant_id, allowed)
@@ -79,7 +80,8 @@ defmodule Alternera.Testing.Simulator.ProxyHook do
         {:refuse,
          {:simulation_host, "#{host} is not a system the simulator may call in this tenant."}}
 
-      %{over_at: _at} ->
+      # Over, or so long over that the registry has dropped it, rules and all.
+      {:run, _over_or_gone} ->
         {:refuse, {:simulation_over, "The simulation this request belongs to is over."}}
 
       _mock_or_none ->

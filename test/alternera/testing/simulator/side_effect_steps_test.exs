@@ -14,6 +14,7 @@ defmodule Alternera.Testing.Simulator.SideEffectStepsTest do
   alias Alternera.Proxy.JwksCache
   alias Alternera.Proxy.Simulated
   alias Alternera.Testing.Simulator.Hosts
+  alias Alternera.Testing.Simulator.ProxyHook
   alias Alternera.Testing.Simulator.Registry, as: Runs
 
   defmodule StubCall do
@@ -69,7 +70,7 @@ defmodule Alternera.Testing.Simulator.SideEffectStepsTest do
     )
   end
 
-  defp run_in(tenant, allowed) do
+  defp run_in(tenant, allowed, rules \\ []) do
     run_id = Ecto.UUID.generate()
 
     head = %{
@@ -81,7 +82,8 @@ defmodule Alternera.Testing.Simulator.SideEffectStepsTest do
       owner: node()
     }
 
-    :ok = Runs.open(run_id, %{head: head, parts: %{allowed_steps: MapSet.new(allowed)}})
+    parts = %{allowed_steps: MapSet.new(allowed), rules: rules}
+    :ok = Runs.open(run_id, %{head: head, parts: parts})
     %{simulation: %Simulated{run_id: run_id, row: "s"}}
   end
 
@@ -122,6 +124,21 @@ defmodule Alternera.Testing.Simulator.SideEffectStepsTest do
     result = Runner.run_request(pipeline(tenant), request(tenant, auth_info))
     refute_received {:called, _call}
     assert inspect(result.outcomes) =~ "the simulation does not let it"
+  end
+
+  test "a dial is refused for the host only when the host is why", %{tenant: tenant} do
+    %{simulation: simulated} = run_in(tenant, [], [%{id: "r", allow_writes: false}])
+    real = %{simulated | answer: :real, rule: "r"}
+    refused = fn simulated -> ProxyHook.dial(simulated, "GET", "a.example", 80, nil) end
+
+    assert {:refuse, {:simulation_host, _message}} = refused.(real)
+    assert {:refuse, {:simulation_over, _message}} = refused.(%{real | rule: "gone"})
+
+    assert {:refuse, {:simulation_over, _message}} =
+             refused.(%{real | run_id: Ecto.UUID.generate()})
+
+    :ok = Runs.close(simulated.run_id)
+    assert {:refuse, {:simulation_over, _message}} = refused.(real)
   end
 
   test "a host falls under its narrowest pattern, whose highest rate holds", %{tenant: tenant} do
