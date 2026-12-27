@@ -1,0 +1,1200 @@
+defmodule AlterneraWeb.SimulationLive.Components do
+  @moduledoc """
+  The parts of a simulation's page (`AlterneraWeb.SimulationLive`): its
+  settings, what they would lead to, what is sent, what answers, the steps
+  that reach outside, its runs, and the two dialogs that pick a saved request
+  and mocks.
+  """
+
+  use AlterneraWeb, :html
+
+  alias Alternera.Intakes.Submissions
+  alias Alternera.Matching.Conditions
+  alias Alternera.Testing.Simulator.Limits
+  alias AlterneraWeb.Components.ConditionEditor
+  alias AlterneraWeb.Components.HostPatternField
+  alias AlterneraWeb.Components.ReplayPrepared
+  alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
+  alias AlterneraWeb.SimulationLive.Form
+  alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
+  alias AlterneraWeb.Tests.SimulationParts
+
+  # The most a dialog lists at once; Search finds the others.
+  @listed 100
+
+  # -- the settings ----------------------------------------------------------
+
+  attr :form, :map, required: true
+  attr :errors, :map, required: true
+  attr :environments, :list, required: true, doc: "`{id, name}`, Saved first with the id \"\""
+
+  def settings(assigns) do
+    ~H"""
+    <div id="simulation-settings" class="alternera-card space-y-4 p-4 sm:p-6">
+      <div class="max-w-xl">
+        <.caption for="simulation-name">Name</.caption>
+        <input
+          type="text"
+          id="simulation-name"
+          name="simulation[name]"
+          value={@form.name}
+          maxlength="200"
+          autocomplete="off"
+          phx-debounce="300"
+          aria-required="true"
+          aria-invalid={to_string(is_map_key(@errors, :name))}
+          aria-describedby={@errors[:name] && "simulation-name-error"}
+          class={["alternera-input w-full", @errors[:name] && "alternera-input-error"]}
+        />
+        <.field_error id="simulation-name-error" text={@errors[:name]} />
+      </div>
+      <div class="grid gap-x-6 gap-y-4 sm:grid-cols-3">
+        <div>
+          <.caption for="simulation-minutes">Runs for</.caption>
+          <div class="flex items-center gap-2 text-sm">
+            <.number_input
+              id="simulation-minutes"
+              name="simulation[minutes]"
+              value={@form.minutes}
+              error={@errors[:minutes]}
+              described_by="simulation-minutes-help"
+            /> minutes
+          </div>
+          <.field_error id="simulation-minutes-error" text={@errors[:minutes]} />
+          <.hint id="simulation-minutes-help">24 hours at most</.hint>
+        </div>
+        <div>
+          <.caption for="simulation-environment">Environment</.caption>
+          <select
+            id="simulation-environment"
+            name="simulation[environment_id]"
+            aria-describedby="simulation-environment-help"
+            class="alternera-input-sm w-full max-w-xs"
+          >
+            <option
+              :for={{id, name} <- @environments}
+              value={id}
+              selected={id == @form.environment_id}
+            >
+              {name}
+            </option>
+          </select>
+          <.hint id="simulation-environment-help">Live is never offered</.hint>
+        </div>
+        <div>
+          <.caption for="simulation-stop">Stops by itself when</.caption>
+          <div class="flex items-center gap-2 text-sm">
+            <.number_input
+              id="simulation-stop"
+              name="simulation[stop]"
+              value={@form.stop}
+              error={@errors[:stop]}
+              described_by="simulation-stop-help"
+            /> % fail
+          </div>
+          <.field_error id="simulation-stop-error" text={@errors[:stop]} />
+          <.hint id="simulation-stop-help">
+            Counted over the last ten seconds, from 20 requests
+          </.hint>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  # -- what it would lead to -------------------------------------------------
+
+  attr :form, :map, required: true
+  attr :requests, :map, required: true
+  attr :hosts, :list, required: true
+
+  @doc "What would fail with the form as it is, said before it is run."
+  def warnings(assigns) do
+    assigns =
+      assign(assigns,
+        uncovered: Form.uncovered(assigns.form, assigns.requests),
+        not_allowed:
+          for(
+            rule <- assigns.form.rules,
+            rule.answer == "real",
+            Form.reach(rule, assigns.hosts) == :not_allowed,
+            do: rule
+          ),
+        per_second: Form.total_per_second(assigns.form),
+        max: Limits.max_per_second()
+      )
+
+    ~H"""
+    <div id="simulation-warnings" class="space-y-3 empty:hidden" role="status">
+      <.callout :if={@per_second > @max} kind={:warning} id="simulation-too-fast">
+        <:title>More than one run may send</:title>
+        This would send {SimulationParts.rate(@per_second)}. One run may send {SimulationParts.number(
+          @max
+        )} a second, so it does not start.
+      </.callout>
+      <.callout
+        :for={{place, index} <- Enum.with_index(@uncovered)}
+        kind={:warning}
+        id={"simulation-uncovered-#{index}"}
+      >
+        <:title>
+          No rule covers {[place.method, place.host] |> Enum.filter(& &1) |> Enum.join(" ")}
+        </:title>
+        {falls_under(place.count, @form)}
+      </.callout>
+      <.callout :for={rule <- @not_allowed} kind={:warning} id={"simulation-not-allowed-#{rule.key}"}>
+        <:title>{rule.host} is not an allowed host</:title>
+        Until a tenant admin allows it, every call to it fails.
+      </.callout>
+    </div>
+    """
+  end
+
+  defp falls_under(count, form) do
+    mocks? = form.rest == "mock" and form.rest_mock_ids != []
+
+    case {count, mocks?} do
+      {1, true} ->
+        "1 of the requests goes there. It falls under Everything else, so the mocks there answer it, or it fails."
+
+      {1, false} ->
+        "1 of the requests goes there. It falls under Everything else, so it fails."
+
+      {n, true} ->
+        "#{n} of the requests go there. They fall under Everything else, so the mocks there answer them, or they fail."
+
+      {n, false} ->
+        "#{n} of the requests go there. They fall under Everything else, so they all fail."
+    end
+  end
+
+  # -- what is sent ----------------------------------------------------------
+
+  attr :form, :map, required: true
+  attr :errors, :map, required: true
+  attr :requests, :map, required: true, doc: "each saved request's name, method and host, by id"
+
+  attr :prepare, :map,
+    required: true,
+    doc: "`offered?`, `may?`, the private `pipelines`, and `read?`: whether they were"
+
+  def sent(assigns) do
+    seconds = Form.seconds(assigns.form)
+    per_second = Form.total_per_second(assigns.form)
+
+    assigns =
+      assign(assigns,
+        seconds: seconds,
+        per_second: per_second,
+        total: seconds && Form.total_to_send(assigns.form, seconds),
+        prepare?: prepare?(assigns.prepare, assigns.form.sends)
+      )
+
+    ~H"""
+    <div id="simulation-sent">
+      <.alternera_section
+        title="What is sent"
+        description="Each saved request goes out at its own steady rate, times its Volume. Requests are sent at their planned times and never wait for earlier answers."
+      >
+        <p
+          :if={@prepare? and !@prepare.may?}
+          id="simulation-not-permitted"
+          class="mb-3 text-sm text-gray-600 dark:text-gray-300"
+        >
+          {ReplayPrepared.not_permitted()}
+        </p>
+        <p :if={@form.sends == []} id="simulation-sent-empty" class="text-sm">
+          Nothing is sent yet. Add a request you have saved in Replay.
+        </p>
+        <div :if={@form.sends != []} class="overflow-x-auto">
+          <table id="simulation-sent-table" class="alternera-table w-full min-w-[56rem]">
+            <thead>
+              <tr>
+                <th scope="col">Saved request</th>
+                <th :if={@prepare?} scope="col" class="w-56">Prepared by</th>
+                <th scope="col" class="w-60">Rate</th>
+                <th scope="col" class="w-36">Volume</th>
+                <th scope="col" class="w-36 !text-right">To send</th>
+              </tr>
+            </thead>
+            <tbody>
+              <.sent_row
+                :for={row <- @form.sends}
+                row={row}
+                saved={@requests[row.saved_request_id]}
+                errors={@errors}
+                prepare={@prepare}
+                prepare?={@prepare?}
+                seconds={@seconds}
+              />
+            </tbody>
+          </table>
+        </div>
+        <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <p id="simulation-total" class="text-sm text-gray-700 dark:text-gray-200">
+            <%= cond do %>
+              <% @form.sends == [] -> %>
+              <% @per_second == 0 -> %>
+                Nothing is sent.
+              <% @seconds == nil -> %>
+                About {SimulationParts.rate(@per_second)}.
+              <% true -> %>
+                <strong>{SimulationParts.counted(@total, "request")}</strong>
+                in {SimulationParts.duration(@seconds)}, about {SimulationParts.rate(@per_second)}.
+            <% end %>
+          </p>
+          <.alternera_button
+            id="simulation-add-request"
+            variant="secondary"
+            size="sm"
+            phx-click="open_requests"
+          >
+            Add saved request
+          </.alternera_button>
+        </div>
+      </.alternera_section>
+    </div>
+    """
+  end
+
+  attr :row, :map, required: true
+  attr :saved, :map, default: nil
+  attr :errors, :map, required: true
+  attr :prepare, :map, required: true
+  attr :prepare?, :boolean, required: true
+  attr :seconds, :integer, default: nil
+
+  defp sent_row(assigns) do
+    assigns =
+      assign(assigns,
+        id: "simulation-send-#{assigns.row.key}",
+        name: if(assigns.saved, do: assigns.saved.name, else: "Deleted request"),
+        effective: Form.effective(assigns.row),
+        rate_error: assigns.errors[{assigns.row.key, :rate}],
+        volume_error: assigns.errors[{assigns.row.key, :volume}]
+      )
+
+    ~H"""
+    <tr id={@id} class="align-top">
+      <td>
+        <div class="break-words font-semibold text-gray-900 dark:text-white">{@name}</div>
+        <div :if={@saved} id={"#{@id}-call"} class="break-all font-mono text-xs">
+          {@saved.method} {@saved.host || "(its host could not be read)"}
+        </div>
+        <p :if={!@saved} id={"#{@id}-gone"} class="text-xs text-gray-600 dark:text-gray-300">
+          The saved request is gone. Remove it, or the simulation does not start.
+        </p>
+        <button
+          type="button"
+          id={"#{@id}-remove"}
+          phx-click="remove_request"
+          phx-value-key={@row.key}
+          aria-label={"Remove #{@name}"}
+          class="alternera-link-btn mt-1"
+        >
+          Remove
+        </button>
+      </td>
+      <td :if={@prepare?}>
+        <.prepared_by
+          id={"#{@id}-pipeline"}
+          name={"send[#{@row.key}][pipeline_id]"}
+          value={@row.pipeline_id}
+          prepare={@prepare}
+          label={"Prepared by, #{@name}"}
+        />
+        <.hint :if={@row.pipeline_id == ""}>Sent as saved</.hint>
+      </td>
+      <td>
+        <div class="flex items-center gap-2">
+          <.number_input
+            id={"#{@id}-rate"}
+            name={"send[#{@row.key}][rate]"}
+            value={@row.rate}
+            error={@rate_error}
+            aria-label={"Rate of #{@name}"}
+          />
+          <select
+            id={"#{@id}-per"}
+            name={"send[#{@row.key}][per]"}
+            aria-label={"Rate unit of #{@name}"}
+            class="alternera-input-sm"
+          >
+            <option :for={unit <- ~w(second minute hour)} value={unit} selected={unit == @row.per}>
+              {per(unit)}
+            </option>
+          </select>
+        </div>
+        <.field_error id={"#{@id}-rate-error"} text={@rate_error} />
+      </td>
+      <td>
+        <div class="flex items-center gap-2">
+          <span aria-hidden="true">×</span>
+          <.number_input
+            id={"#{@id}-volume"}
+            name={"send[#{@row.key}][volume]"}
+            value={@row.volume}
+            error={@volume_error}
+            aria-label={"Volume of #{@name}"}
+          />
+        </div>
+        <.field_error id={"#{@id}-volume-error"} text={@volume_error} />
+      </td>
+      <td id={"#{@id}-total"} class="text-right tabular-nums">
+        <div class="font-semibold text-gray-900 dark:text-white">
+          {to_send(@row, @effective, @seconds)}
+        </div>
+        <.hint :if={@effective}>
+          {if @effective == 0,
+            do: "Not sent",
+            else: "#{SimulationParts.plain(@effective)} #{per(@row.per)}"}
+        </.hint>
+      </td>
+    </tr>
+    """
+  end
+
+  defp to_send(_row, effective, seconds) when effective == nil or seconds == nil, do: "–"
+
+  defp to_send(row, _effective, seconds),
+    do: SimulationParts.number(Form.to_send(row, seconds))
+
+  defp per("second"), do: "a second"
+  defp per("minute"), do: "a minute"
+  defp per("hour"), do: "an hour"
+
+  # -- what answers ----------------------------------------------------------
+
+  attr :form, :map, required: true
+  attr :errors, :map, required: true
+  attr :mocks, :map, required: true, doc: "the tenant's mocks by id"
+  attr :hosts, :list, required: true, doc: "the allowed hosts (`Simulator.Hosts`)"
+  attr :prepare, :map, required: true
+  attr :clients, :list, required: true
+  attr :open, :string, default: nil, doc: "the key of the rule being edited"
+
+  def answers(assigns) do
+    assigns =
+      assign(assigns,
+        prepare?: prepare?(assigns.prepare, assigns.form.rules),
+        last: length(assigns.form.rules)
+      )
+
+    ~H"""
+    <div id="simulation-answers">
+      <.alternera_section
+        title="What answers"
+        description="The first rule that matches a call decides, for the requests above and for every call they lead to. A call nothing answers fails and is counted; it never reaches a real system."
+      >
+        <div class="overflow-x-auto">
+          <table id="simulation-rules" class="alternera-table w-full min-w-[56rem]">
+            <thead>
+              <tr>
+                <th scope="col" class="w-2/5">Calls to</th>
+                <th scope="col" class="w-44">Answered by</th>
+                <th scope="col">With</th>
+              </tr>
+            </thead>
+            <tbody>
+              <%= for {rule, number} <- Enum.with_index(@form.rules, 1) do %>
+                <.rule_row
+                  rule={rule}
+                  number={number}
+                  last?={number == @last}
+                  open?={@open == rule.key}
+                  errors={@errors}
+                  mocks={@mocks}
+                  hosts={@hosts}
+                  prepare={@prepare}
+                  prepare?={@prepare?}
+                  clients={@clients}
+                />
+                <.rule_editor :if={@open == rule.key} rule={rule} number={number} clients={@clients} />
+              <% end %>
+              <tr id="simulation-rest" class="align-top">
+                <td class="font-semibold text-gray-900 dark:text-white">Everything else</td>
+                <td>
+                  <select
+                    id="simulation-rest-answer"
+                    name="rest[answer]"
+                    aria-label="Answered by, everything else"
+                    class="alternera-input-sm w-full"
+                  >
+                    <option value="mock" selected={@form.rest == "mock"}>Mock</option>
+                    <option value="none" selected={@form.rest == "none"}>Nothing</option>
+                  </select>
+                </td>
+                <td>
+                  <.chosen_mocks
+                    :if={@form.rest == "mock"}
+                    key="rest"
+                    label="everything else"
+                    ids={@form.rest_mock_ids}
+                    mocks={@mocks}
+                    error={@errors[{"rest", :mocks}]}
+                  />
+                  <span :if={@form.rest == "none"}>The call fails and is counted.</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <.alternera_button
+          id="simulation-add-rule"
+          variant="secondary"
+          size="sm"
+          class="mt-4"
+          phx-click="add_rule"
+        >
+          Add rule
+        </.alternera_button>
+      </.alternera_section>
+    </div>
+    """
+  end
+
+  attr :rule, :map, required: true
+  attr :number, :integer, required: true
+  attr :last?, :boolean, required: true
+  attr :open?, :boolean, required: true
+  attr :errors, :map, required: true
+  attr :mocks, :map, required: true
+  attr :hosts, :list, required: true
+  attr :prepare, :map, required: true
+  attr :prepare?, :boolean, required: true
+  attr :clients, :list, required: true
+
+  defp rule_row(assigns) do
+    assigns =
+      assign(assigns,
+        id: "simulation-rule-#{assigns.rule.key}",
+        host: host(assigns.rule),
+        label: "rule #{assigns.number}, #{host(assigns.rule)}"
+      )
+
+    ~H"""
+    <tr id={@id} class="align-top">
+      <td>
+        <div class="flex items-start gap-2">
+          <div class="flex flex-none flex-col">
+            <button
+              type="button"
+              id={"#{@id}-up"}
+              phx-click="move_rule"
+              phx-value-key={@rule.key}
+              phx-value-way="up"
+              disabled={@number == 1}
+              aria-label={"Move #{@label}, up"}
+              class="alternera-icon-btn p-0.5"
+            >
+              <.icon name="hero-chevron-up" class="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              id={"#{@id}-down"}
+              phx-click="move_rule"
+              phx-value-key={@rule.key}
+              phx-value-way="down"
+              disabled={@last?}
+              aria-label={"Move #{@label}, down"}
+              class="alternera-icon-btn p-0.5"
+            >
+              <.icon name="hero-chevron-down" class="h-4 w-4" />
+            </button>
+          </div>
+          <div class="min-w-0">
+            <div
+              id={"#{@id}-host"}
+              class="break-all font-mono text-xs font-semibold leading-5 text-gray-900 dark:text-white"
+            >
+              {@host}
+            </div>
+            <div id={"#{@id}-conditions"} class="break-words text-xs text-gray-600 dark:text-gray-300">
+              {conditions_text(Form.conditions(@rule), @clients)}
+            </div>
+            <.field_error id={"#{@id}-host-error"} text={@errors[{@rule.key, :host}]} />
+            <.field_error
+              id={"#{@id}-conditions-error"}
+              text={@errors[{@rule.key, :conditions}]}
+            />
+            <div class="mt-1 flex gap-3">
+              <button
+                type="button"
+                id={"#{@id}-edit"}
+                phx-click="edit_rule"
+                phx-value-key={@rule.key}
+                aria-expanded={to_string(@open?)}
+                aria-label={"#{if @open?, do: "Done with", else: "Edit"} #{@label}"}
+                class="alternera-link-btn"
+              >
+                {if @open?, do: "Done", else: "Edit"}
+              </button>
+              <button
+                type="button"
+                id={"#{@id}-remove"}
+                phx-click="remove_rule"
+                phx-value-key={@rule.key}
+                aria-label={"Remove #{@label}"}
+                class="alternera-link-btn"
+              >
+                Remove
+              </button>
+            </div>
+          </div>
+        </div>
+      </td>
+      <td>
+        <select
+          id={"#{@id}-answer"}
+          name={"rule[#{@rule.key}][answer]"}
+          aria-label={"Answered by, #{@label}"}
+          class="alternera-input-sm w-full"
+        >
+          <option value="mock" selected={@rule.answer == "mock"}>Mock</option>
+          <option value="real" selected={@rule.answer == "real"}>Real system</option>
+        </select>
+      </td>
+      <td>
+        <.chosen_mocks
+          :if={@rule.answer == "mock"}
+          key={@rule.key}
+          label={@label}
+          ids={@rule.mock_ids}
+          mocks={@mocks}
+          error={@errors[{@rule.key, :mocks}]}
+        />
+        <div :if={@rule.answer == "real"} class="space-y-3">
+          <.reach id={"#{@id}-reach"} reach={Form.reach(@rule, @hosts)} />
+          <div :if={@prepare?} class="flex flex-wrap items-center gap-2 text-sm">
+            <label for={"#{@id}-pipeline"}>Prepared by</label>
+            <.prepared_by
+              id={"#{@id}-pipeline"}
+              name={"rule[#{@rule.key}][pipeline_id]"}
+              value={@rule.pipeline_id}
+              prepare={@prepare}
+              label={"Prepared by, #{@label}"}
+              class="w-56"
+            />
+          </div>
+          <div>
+            <input type="hidden" name={"rule[#{@rule.key}][allow_writes]"} value="false" />
+            <label class="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                id={"#{@id}-writes"}
+                name={"rule[#{@rule.key}][allow_writes]"}
+                value="true"
+                checked={@rule.allow_writes}
+                aria-describedby={"#{@id}-writes-help"}
+                class="alternera-check mt-0.5"
+              /> Let requests that change something through
+            </label>
+            <.hint id={"#{@id}-writes-help"} class="ml-6">
+              Any method but GET, HEAD, OPTIONS and TRACE. Otherwise they fail and are counted.
+            </.hint>
+          </div>
+        </div>
+      </td>
+    </tr>
+    """
+  end
+
+  attr :rule, :map, required: true
+  attr :number, :integer, required: true
+  attr :clients, :list, required: true
+
+  # A row of its own: a condition's fields need the table's whole width.
+  defp rule_editor(assigns) do
+    assigns = assign(assigns, :id, "simulation-rule-#{assigns.rule.key}-editor")
+
+    ~H"""
+    <tr id={@id}>
+      <td colspan="3">
+        <div class="max-w-3xl space-y-3 py-2">
+          <HostPatternField.field
+            id_prefix={"#{@id}-host"}
+            input_id={"#{@id}-host-input"}
+            name={"rule[#{@rule.key}][host]"}
+            value={@rule.host}
+            any_host={@rule.any_host}
+            any_value=""
+            target={nil}
+            label="Calls to"
+            group_label={"Which hosts rule #{@number} matches"}
+            required={false}
+            any_note="Matches every call no rule above it matched."
+            debounce="300"
+          />
+          <ConditionEditor.rows
+            id_prefix={"#{@id}-condition-"}
+            conditions={@rule.conditions}
+            target={nil}
+            client_options={@clients}
+            text_event="keyup"
+            numbered_labels
+          />
+          <ConditionEditor.picker
+            id={"#{@id}-add-condition"}
+            types={Form.condition_types()}
+            target={nil}
+            hook="ResetPicker"
+            aria_label={"Add a condition to rule #{@number}"}
+          />
+          <.hint>
+            Conditions on the body are not offered: the rule is chosen before the body is read.
+          </.hint>
+        </div>
+      </td>
+    </tr>
+    """
+  end
+
+  defp host(rule), do: HostPatternField.display(if(rule.any_host, do: nil, else: rule.host))
+
+  attr :id, :string, required: true
+  attr :reach, :any, required: true
+
+  defp reach(assigns) do
+    {colour, words, note} =
+      case assigns.reach do
+        {:allowed, nil} ->
+          {"sky", "Allowed host", "No highest rate"}
+
+        {:allowed, max} ->
+          {"sky", "Allowed host",
+           "At most #{SimulationParts.number(max)} a second, for all runs together"}
+
+        :some ->
+          {"gray", "Only allowed hosts", "A call to any other host fails"}
+
+        :not_allowed ->
+          {"orange", "Not allowed",
+           "A tenant admin can allow the host under Simulator in the tenant settings"}
+
+        nil ->
+          {nil, nil, nil}
+      end
+
+    assigns = assign(assigns, colour: colour, words: words, note: note)
+
+    ~H"""
+    <div :if={@words} id={@id} class="flex flex-wrap items-center gap-2">
+      <.alternera_badge color={@colour}>{@words}</.alternera_badge>
+      <span class="text-xs text-gray-600 dark:text-gray-300">{@note}</span>
+    </div>
+    """
+  end
+
+  attr :key, :string, required: true
+  attr :label, :string, required: true
+  attr :ids, :list, required: true
+  attr :mocks, :map, required: true
+  attr :error, :string, default: nil
+
+  defp chosen_mocks(assigns) do
+    ~H"""
+    <div id={"simulation-mocks-#{@key}"} class="space-y-2">
+      <div :for={id <- @ids} class="flex flex-wrap items-center gap-2" data-mock-id={id}>
+        <%= case @mocks[id] do %>
+          <% nil -> %>
+            <span class="font-semibold text-gray-900 dark:text-white">Deleted mock</span>
+            <.alternera_badge color="orange">Gone</.alternera_badge>
+            <span class="text-xs text-gray-600 dark:text-gray-300">Choose again</span>
+          <% mock -> %>
+            <span class="break-words font-semibold text-gray-900 dark:text-white">{mock.name}</span>
+            <.on_off enabled={mock.enabled} />
+        <% end %>
+      </div>
+      <.alternera_button
+        id={"simulation-choose-mocks-#{@key}"}
+        variant="secondary"
+        size="sm"
+        phx-click="open_mocks"
+        phx-value-key={@key}
+        aria-label={"Choose mocks, #{@label}"}
+      >
+        Choose mocks
+      </.alternera_button>
+      <.field_error id={"simulation-mocks-#{@key}-error"} text={@error} />
+    </div>
+    """
+  end
+
+  attr :enabled, :boolean, required: true
+
+  defp on_off(assigns) do
+    ~H"""
+    <.alternera_badge color={if @enabled, do: "sky", else: "gray"}>
+      {if @enabled, do: "On", else: "Off"}
+    </.alternera_badge>
+    <span class="text-xs text-gray-600 dark:text-gray-300">
+      {if @enabled, do: "Answers ordinary traffic too", else: "Answers only simulations"}
+    </span>
+    """
+  end
+
+  @doc """
+  A rule's conditions in one line, in the condition editor's words.
+  `clients` are its `{name, id}` options, to name a client by.
+  """
+  @spec conditions_text([map()], [{String.t(), String.t()}]) :: String.t()
+  def conditions_text(conditions, clients \\ [])
+  def conditions_text([], _clients), do: "Every method and path"
+
+  def conditions_text(conditions, clients),
+    do: Enum.map_join(conditions, " and ", &condition_text(&1, clients))
+
+  defp condition_text(%{"type" => type} = condition, clients) do
+    operator = condition["operator"] || condition["comparison"]
+
+    [
+      if(Conditions.negated?(condition), do: "not"),
+      ConditionEditor.type_label(type),
+      condition_name(type, condition),
+      operator_words(type, operator),
+      if(operator != "exists", do: condition_value(type, condition, clients))
+    ]
+    |> Enum.reject(&(&1 in [nil, ""]))
+    |> Enum.join(" ")
+  end
+
+  defp condition_name(type, condition) when type in ["header", "headers"],
+    do: Conditions.field_name(condition, :header)
+
+  defp condition_name("query", condition), do: Conditions.field_name(condition, :query)
+  defp condition_name(_type, _condition), do: nil
+
+  defp condition_value("client", %{"value" => id}, clients) do
+    Enum.find_value(clients, id, fn {name, client_id} -> if client_id == id, do: name end)
+  end
+
+  defp condition_value(type, condition, _clients) when type in ["header", "headers", "query"],
+    do: condition["value"]
+
+  defp condition_value(_type, condition, _clients) do
+    case condition["value"] || condition["pattern"] do
+      values when is_list(values) -> Enum.join(values, " or ")
+      value -> value && to_string(value)
+    end
+  end
+
+  # "Contains (…)" as "contains".
+  defp operator_words(_type, nil), do: nil
+
+  defp operator_words(type, operator) do
+    operator = Conditions.canonical_operator(type, operator)
+
+    case List.keyfind(ConditionEditor.operators(type), operator, 1) do
+      {label, _operator} -> label |> String.replace(~r/ \(.*\)$/, "") |> String.downcase()
+      nil -> String.replace(to_string(operator), "_", " ")
+    end
+  end
+
+  # -- the steps that reach outside ------------------------------------------
+
+  attr :steps, :any, required: true, doc: "`OutsideSteps.list/2`'s, or `:unread`"
+  attr :ticked, :list, required: true
+  attr :tenant_query, :map, required: true
+
+  def outside_steps(assigns) do
+    ~H"""
+    <div :if={@steps == :unread or @steps != [] or @ticked != []} id="simulation-steps">
+      <.alternera_section
+        title="Steps that reach outside in another way"
+        description="No answer rule sees these. A step left unticked fails in the simulation."
+      >
+        <.callout :if={@steps == :unread} kind={:warning} size={:sm} id="simulation-steps-unread">
+          The steps could not be read. What was ticked before is kept.
+        </.callout>
+        <p :if={@steps == []} id="simulation-steps-gone" class="text-sm">
+          The steps that were ticked here are gone. The next save takes them out.
+        </p>
+        <div :if={@steps not in [:unread, []]} class="overflow-x-auto">
+          <input type="hidden" name="steps[]" value="" />
+          <table id="simulation-steps-table" class="alternera-table w-full min-w-[44rem]">
+            <thead>
+              <tr>
+                <th scope="col" class="w-28">Let it run</th>
+                <th scope="col">Step</th>
+                <th scope="col">Kind</th>
+                <th scope="col">Pipeline</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr :for={step <- @steps}>
+                <td>
+                  <input
+                    type="checkbox"
+                    id={"simulation-step-#{String.replace(step.key, "/", "-")}"}
+                    name="steps[]"
+                    value={step.key}
+                    checked={step.key in @ticked}
+                    aria-label={"Let #{step.name} in #{step.pipeline} run"}
+                    class="alternera-check"
+                  />
+                </td>
+                <td class="font-semibold text-gray-900 dark:text-white">{step.name}</td>
+                <td>{step.kind}</td>
+                <td>
+                  <.link
+                    navigate={
+                      SystemsComponents.href(@tenant_query, "/pipelines/#{step.pipeline_id}/flow")
+                    }
+                    class="text-blue-600 hover:underline dark:text-blue-400"
+                  >
+                    {step.pipeline}
+                  </.link>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </.alternera_section>
+    </div>
+    """
+  end
+
+  # -- the runs --------------------------------------------------------------
+
+  attr :runs, :map, required: true, doc: "`rows`, `page` from 0, `more?` and `error`"
+  attr :simulation_id, :string, required: true
+  attr :timezone, :string, required: true
+  attr :tenant_query, :map, required: true
+
+  def runs(assigns) do
+    ~H"""
+    <div id="simulation-runs">
+      <.alternera_section title="Runs">
+        <.callout :if={@runs.error} kind={:error} size={:sm} id="simulation-runs-error">
+          {@runs.error}
+        </.callout>
+        <p :if={@runs.rows == [] and !@runs.error} id="simulation-runs-empty" class="text-sm">
+          It has not been run yet.
+        </p>
+        <div :if={@runs.rows != []} class="overflow-x-auto">
+          <table id="simulation-runs-table" class="alternera-table w-full min-w-[44rem]">
+            <thead>
+              <tr>
+                <th scope="col">Started</th>
+                <th scope="col">By</th>
+                <th scope="col">Result</th>
+                <th scope="col" class="!text-right">Sent</th>
+                <th scope="col" class="!text-right">Failed</th>
+                <th scope="col" class="w-24"><span class="sr-only">Open</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr :for={run <- @runs.rows} id={"simulation-run-#{run.id}"}>
+                <td class="whitespace-nowrap">{started(run, @timezone)}</td>
+                <td>{Submissions.user_name(run.started_by)}</td>
+                <td>
+                  <SimulationParts.run_pill status={run.status} stop_reason={run.stop_reason} />
+                </td>
+                <td class="text-right tabular-nums">{SimulationParts.number(run.totals["sent"])}</td>
+                <td class="text-right tabular-nums">
+                  {SimulationParts.number(run.totals["failed"])}
+                </td>
+                <td class="text-right">
+                  <.link
+                    id={"simulation-run-#{run.id}-open"}
+                    navigate={SimulationParts.run_path(@simulation_id, run.id, @tenant_query)}
+                    aria-label={"#{open_words(run)} the run started #{started(run, @timezone)}"}
+                    class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+                  >
+                    {open_words(run)}
+                  </.link>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div :if={@runs.page > 0 or @runs.more?} class="mt-4 flex justify-end gap-2">
+          <.alternera_button
+            id="simulation-runs-newer"
+            variant="secondary"
+            size="sm"
+            phx-click="runs_page"
+            phx-value-way="newer"
+            disabled={@runs.page == 0}
+          >
+            Newer
+          </.alternera_button>
+          <.alternera_button
+            id="simulation-runs-older"
+            variant="secondary"
+            size="sm"
+            phx-click="runs_page"
+            phx-value-way="older"
+            disabled={!@runs.more?}
+          >
+            Older
+          </.alternera_button>
+        </div>
+      </.alternera_section>
+    </div>
+    """
+  end
+
+  defp started(run, timezone), do: FormatHelpers.format_timestamp(run.started_at, timezone)
+
+  defp open_words(%{status: :running}), do: "Watch"
+  defp open_words(_run), do: "Open"
+
+  # -- the dialogs -----------------------------------------------------------
+
+  attr :dialog, :map, required: true, doc: "`find` and the tenant's saved requests, `all`"
+
+  def request_dialog(assigns) do
+    found = found(assigns.dialog.all, assigns.dialog.find)
+    assigns = assign(assigns, shown: Enum.take(found, @listed), count: length(found))
+
+    ~H"""
+    <.alternera_modal
+      id="simulation-requests-dialog"
+      show
+      title="Add saved request"
+      size="xl"
+      on_cancel="close_dialog"
+    >
+      <:body>
+        <.dialog_search
+          :if={@dialog.all != []}
+          id="simulation-requests-find"
+          label="Search saved requests by name"
+          find={@dialog.find}
+        />
+        <p :if={@dialog.all == []} id="simulation-requests-none" class="text-sm">
+          There are no saved requests. Open a recorded request in Replay and choose Save request.
+        </p>
+        <ul
+          :if={@shown != []}
+          id="simulation-requests-list"
+          class="divide-y divide-gray-200 dark:divide-gray-700"
+        >
+          <li :for={saved <- @shown} class="flex items-center justify-between gap-3 py-2 text-sm">
+            <span class="min-w-0 break-words">
+              <span class="font-mono text-xs">{saved.method}</span> {saved.name}
+            </span>
+            <.alternera_button
+              id={"simulation-requests-add-#{saved.id}"}
+              variant="secondary"
+              size="sm"
+              phx-click="add_request"
+              phx-value-id={saved.id}
+              aria-label={"Add #{saved.name}"}
+            >
+              Add
+            </.alternera_button>
+          </li>
+        </ul>
+        <.listed total={length(@dialog.all)} count={@count} />
+      </:body>
+      <:actions>
+        <.alternera_button variant="secondary" phx-click="close_dialog">Cancel</.alternera_button>
+      </:actions>
+    </.alternera_modal>
+    """
+  end
+
+  attr :dialog, :map,
+    required: true,
+    doc: "`find`, the tenant's mocks, `all`, and the `chosen` ids"
+
+  def mock_dialog(assigns) do
+    found = found(assigns.dialog.all, assigns.dialog.find)
+    assigns = assign(assigns, shown: Enum.take(found, @listed), count: length(found))
+
+    ~H"""
+    <.alternera_modal
+      id="simulation-mocks-dialog"
+      show
+      title="Choose mocks"
+      size="xl"
+      on_cancel="close_dialog"
+    >
+      <:body>
+        <.dialog_search
+          :if={@dialog.all != []}
+          id="simulation-mocks-find"
+          label="Search mocks by name"
+          find={@dialog.find}
+        />
+        <p :if={@dialog.all == []} id="simulation-mocks-none" class="text-sm">
+          There are no mocks. Make one on the Tests page first.
+        </p>
+        <ul
+          :if={@shown != []}
+          id="simulation-mocks-list"
+          class="divide-y divide-gray-200 dark:divide-gray-700"
+        >
+          <li :for={mock <- @shown} class="flex flex-wrap items-center gap-2 py-2 text-sm">
+            <label class="flex min-w-0 items-center gap-2">
+              <input
+                type="checkbox"
+                id={"simulation-mock-#{mock.id}"}
+                checked={mock.id in @dialog.chosen}
+                phx-click="toggle_mock"
+                phx-value-id={mock.id}
+                class="alternera-check"
+              />
+              <span class="min-w-0 break-words font-medium">{mock.name}</span>
+            </label>
+            <.on_off enabled={mock.enabled} />
+          </li>
+        </ul>
+        <.listed total={length(@dialog.all)} count={@count} />
+      </:body>
+      <:actions>
+        <.alternera_button variant="secondary" phx-click="close_dialog">Cancel</.alternera_button>
+        <.alternera_button id="simulation-mocks-use" phx-click="use_mocks">
+          Use {SimulationParts.counted(length(@dialog.chosen), "mock")}
+        </.alternera_button>
+      </:actions>
+    </.alternera_modal>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :label, :string, required: true
+  attr :find, :string, required: true
+
+  defp dialog_search(assigns) do
+    ~H"""
+    <form id={"#{@id}-form"} phx-change="find" phx-submit="find" class="mb-3">
+      <input
+        type="search"
+        id={@id}
+        name="find"
+        value={@find}
+        aria-label={@label}
+        placeholder="Search by name"
+        autocomplete="off"
+        phx-debounce="150"
+        class="alternera-input w-full"
+      />
+    </form>
+    """
+  end
+
+  attr :total, :integer, required: true
+  attr :count, :integer, required: true
+
+  defp listed(assigns) do
+    assigns = assign(assigns, :listed, @listed)
+
+    ~H"""
+    <p :if={@total > 0 and @count == 0} class="text-sm">None has that name.</p>
+    <.hint :if={@count > @listed}>
+      The first {@listed} of {SimulationParts.number(@count)}. Search to find the others.
+    </.hint>
+    """
+  end
+
+  defp found(all, find) do
+    case find |> String.trim() |> String.downcase() do
+      "" -> all
+      find -> Enum.filter(all, &String.contains?(String.downcase(&1.name), find))
+    end
+  end
+
+  # -- shared ----------------------------------------------------------------
+
+  # A pipeline chosen before Pipelines was turned off can still be taken out.
+  defp prepare?(prepare, rows), do: prepare.offered? or Enum.any?(rows, &(&1.pipeline_id != ""))
+
+  attr :id, :string, required: true
+  attr :name, :string, required: true
+  attr :value, :string, required: true
+  attr :prepare, :map, required: true
+  attr :label, :string, required: true
+  attr :class, :string, default: "w-full"
+
+  defp prepared_by(assigns) do
+    %{prepare: prepare, value: value} = assigns
+
+    assigns =
+      assign(assigns,
+        choose?: prepare.offered? and prepare.may?,
+        gone?: value != "" and not Enum.any?(prepare.pipelines, &(&1.id == value)),
+        gone: if(prepare.read?, do: "Deleted pipeline", else: "Pipeline that could not be read")
+      )
+
+    ~H"""
+    <select
+      id={@id}
+      name={@name}
+      aria-label={@label}
+      disabled={!@choose? and @value == ""}
+      class={["alternera-input-sm", @class]}
+    >
+      <option value="" selected={@value == ""}>No pipeline</option>
+      <option :if={@gone?} value={@value} selected>{@gone}</option>
+      <option
+        :for={pipeline <- @prepare.pipelines}
+        value={pipeline.id}
+        selected={pipeline.id == @value}
+        disabled={!@choose? and pipeline.id != @value}
+      >
+        {pipeline.name}{if !pipeline.enabled, do: " (off)"}
+      </option>
+    </select>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :name, :string, required: true
+  attr :value, :string, required: true
+  attr :error, :string, default: nil
+  attr :described_by, :string, default: nil
+  attr :rest, :global
+
+  defp number_input(assigns) do
+    ~H"""
+    <input
+      type="text"
+      inputmode="decimal"
+      id={@id}
+      name={@name}
+      value={@value}
+      autocomplete="off"
+      phx-debounce="300"
+      aria-invalid={to_string(@error != nil)}
+      aria-describedby={if @error, do: "#{@id}-error", else: @described_by}
+      class={["alternera-input-sm w-20 tabular-nums", @error && "alternera-input-error"]}
+      {@rest}
+    />
+    """
+  end
+
+  attr :for, :string, required: true
+  slot :inner_block, required: true
+
+  defp caption(assigns) do
+    ~H"""
+    <label for={@for} class="mb-1 block text-sm font-semibold text-gray-900 dark:text-white">
+      {render_slot(@inner_block)}
+    </label>
+    """
+  end
+
+  attr :id, :string, default: nil
+  attr :class, :string, default: nil
+  slot :inner_block, required: true
+
+  defp hint(assigns) do
+    ~H"""
+    <p id={@id} class={["mt-1 text-xs text-gray-600 dark:text-gray-300", @class]}>
+      {render_slot(@inner_block)}
+    </p>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :text, :string, default: nil
+
+  defp field_error(assigns) do
+    ~H"""
+    <p :if={@text} id={@id} class="mt-1 text-xs text-red-600 dark:text-red-400">{@text}</p>
+    """
+  end
+end

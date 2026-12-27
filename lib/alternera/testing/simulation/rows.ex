@@ -28,11 +28,13 @@ defmodule Alternera.Testing.Simulation.Rows do
 
   alias Alternera.HostPattern
   alias Alternera.Matching.Conditions
+  alias Alternera.Pipelines.Condition
 
   @max_rows 100
   @max_volume 10_000
   @max_rate 100_000
   @body_types Conditions.body_types()
+  @needs_value ~w(url path host port client_ip client client_group client_scope)
   @per %{"second" => 1, "minute" => 60, "hour" => 3600}
 
   @impl true
@@ -102,6 +104,8 @@ defmodule Alternera.Testing.Simulation.Rows do
       {HostPattern.validate_match_host(row["host_pattern"]) == :ok, "the host is not a pattern"},
       {conditions?(row["conditions"]), "the conditions are not readable"},
       {not body_conditions?(row["conditions"]), "a rule cannot have a condition on the body"},
+      {not conditions?(row["conditions"]) or matchable?(row["conditions"]),
+       "a condition is not finished, or can never hold"},
       {row["answer"] in ["mock", "real"], "the answer must be mock or real"},
       {uuids?(row["mock_ids"] || []), "the mocks are not ids"},
       {row["answer"] != "mock" or row["mock_ids"] not in [nil, []], "needs a mock"},
@@ -157,4 +161,65 @@ defmodule Alternera.Testing.Simulation.Rows do
 
   # None, or none that can be read, which `conditions?/1` says.
   defp body_conditions?(_other), do: false
+
+  defp matchable?(conditions) when is_map(conditions), do: matchable?(Map.values(conditions))
+
+  defp matchable?(conditions) when is_list(conditions),
+    do: Enum.all?(conditions, &(is_map(&1) and condition_error(&1) == nil))
+
+  defp matchable?(_none), do: true
+
+  @doc """
+  Why a readable condition of a rule would match no request whatever it was
+  sent, to be read after the condition's name ("needs a value"), or nil.
+  """
+  @spec condition_error(map()) :: String.t() | nil
+  def condition_error(%{"type" => type} = condition) do
+    cond do
+      type in ["header", "headers"] and blank?(Conditions.field_name(condition, :header)) ->
+        "needs a name"
+
+      type == "query" and blank?(Conditions.field_name(condition, :query)) ->
+        "needs a name"
+
+      type in @needs_value and condition["operator"] != "exists" and
+        blank?(condition["pattern"]) and blank?(condition["value"]) ->
+        "needs a value"
+
+      type == "key_exchange" and Conditions.key_exchange_field(condition) == "upstream" ->
+        "cannot be about the upstream connection: the rule is chosen before it is made"
+
+      true ->
+        pattern_error(condition) || changeset_error(condition)
+    end
+  end
+
+  defp blank?(text), do: text in [nil, ""] or (is_binary(text) and String.trim(text) == "")
+
+  defp pattern_error(%{"operator" => "regex"} = condition) do
+    case Regex.compile(first_text(condition)) do
+      {:ok, _regex} -> nil
+      {:error, {reason, _at}} -> "has a pattern that cannot be read: #{reason}"
+    end
+  end
+
+  defp pattern_error(_condition), do: nil
+
+  # A header or query condition's `pattern` is its name, its value the regex.
+  defp first_text(%{"type" => type} = condition) when type in ["header", "headers", "query"],
+    do: condition["value"] || ""
+
+  defp first_text(condition), do: condition["pattern"] || condition["value"] || ""
+
+  # As a pipeline's conditions are checked when it is saved, where a boolean is
+  # text.
+  defp changeset_error(%{"value" => value} = condition) when is_boolean(value),
+    do: changeset_error(%{condition | "value" => to_string(value)})
+
+  defp changeset_error(condition) do
+    case Condition.changeset(%Condition{}, condition).errors do
+      [] -> nil
+      [{field, {message, _opts}} | _rest] -> "is not right: its #{field} #{message}"
+    end
+  end
 end

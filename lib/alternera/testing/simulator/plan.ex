@@ -55,7 +55,7 @@ defmodule Alternera.Testing.Simulator.Plan do
     used = pipeline_ids(sent ++ simulation.answer_rules)
 
     {environment, e0} = environment(simulation, ctx)
-    {requests, e1} = requests(sent, ctx)
+    {requests, e1} = requests(sent, simulation.send_rows, ctx)
     {compiled, e2} = pipelines(used, ctx)
     {mocks, e3} = mocks(simulation, ctx)
     {rows, e4} = rows(sent, requests, compiled, ctx)
@@ -134,15 +134,15 @@ defmodule Alternera.Testing.Simulator.Plan do
 
   # -- what is sent ----------------------------------------------------------
 
-  defp requests([], _ctx),
+  # A row at Volume 0 is read too, for its name in the setup. It may be gone.
+  defp requests([], _rows, _ctx),
     do: {%{}, ["Nothing would be sent: add a request with a Volume above 0."]}
 
-  defp requests(sent, ctx) do
-    ids = sent |> Enum.map(& &1["saved_request_id"]) |> Enum.uniq()
-    found = read(SavedRequest, ids, ctx)
+  defp requests(sent, rows, ctx) do
+    found = read(SavedRequest, rows |> Enum.map(& &1["saved_request_id"]) |> Enum.uniq(), ctx)
 
     missing =
-      if Enum.all?(ids, &is_map_key(found, &1)),
+      if Enum.all?(sent, &is_map_key(found, &1["saved_request_id"])),
         do: [],
         else: ["A saved request the simulation sends is gone: take it out of the list."]
 

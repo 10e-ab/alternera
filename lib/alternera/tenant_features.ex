@@ -112,7 +112,8 @@ defmodule Alternera.TenantFeatures do
       id: :simulator,
       name: "Simulator",
       group: "Build",
-      description: "Prepare a recorded request with a pipeline, and save it to send again."
+      description:
+        "Save recorded requests, prepare them with a pipeline, and send them at a steady rate against mocks or allowed systems."
     },
     %{
       id: :systems,
@@ -412,7 +413,18 @@ defmodule Alternera.TenantFeatures do
          true <- Enum.all?(features, &off?(tenant_id, &1)) do
       first
     else
-      _open -> migration_page_off(tenant_id, path)
+      _open -> migration_page_off(tenant_id, path) || simulation_page_off(tenant_id, path)
+    end
+  end
+
+  # A simulation's pages lie under Tests and are the Simulator's.
+  defp simulation_page_off(tenant_id, path) do
+    with ["tests", "simulations" | _rest] <-
+           path |> String.split("/", trim: true) |> Enum.map(&URI.decode/1),
+         true <- off?(tenant_id, :simulator) do
+      :simulator
+    else
+      _open -> nil
     end
   end
 

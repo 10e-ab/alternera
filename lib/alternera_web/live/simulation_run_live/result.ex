@@ -1,0 +1,534 @@
+defmodule AlterneraWeb.SimulationRunLive.Result do
+  @moduledoc """
+  A run's stored result (`Testing.SimulationRun`: its `setup`, `totals` and
+  `series`) as the rows and words its page shows.
+
+  The setup says what there is, in its own order, and the totals are looked up
+  by id, so a send row that sent nothing has its row too. A run stored before
+  the totals held a row's calls (`sent_to`, `led_to`) or the sums by rule
+  (`answers`) shows none.
+  """
+
+  import AlterneraWeb.Tests.SimulationParts,
+    only: [counted: 2, duration: 1, ms: 1, number: 1, plain: 1, rate: 1]
+
+  alias Alternera.HostPattern
+  alias Alternera.Testing.Simulation.Rows
+  alias AlterneraWeb.ProxyMonitor.FilterHelpers
+  alias AlterneraWeb.ProxyMonitor.UrlHelpers
+  alias Plug.Conn.Status
+
+  # Requests that leave later than this are behind: well above what a busy
+  # node's scheduling costs, well below what changes the load a second.
+  @behind_ms 100
+
+  # What the sender says of requests whose time ran out before they left.
+  @behind "Behind."
+
+  # The rate now is that of the last ten seconds, or of as long as ten
+  # requests take in a slower run.
+  @rate_window_s 10
+  @rate_window_requests 10
+
+  @shown_failures 3
+
+  # -- the figures -----------------------------------------------------------
+
+  @doc "How long the run sends, in seconds."
+  @spec duration_s(map()) :: pos_integer()
+  def duration_s(run), do: run.setup["duration_seconds"]
+
+  @doc "How far into its sending the run is, or ended, in seconds."
+  @spec elapsed_s(map()) :: non_neg_integer()
+  def elapsed_s(run), do: min(run.totals["elapsed_s"] || 0, duration_s(run))
+
+  @doc "The requests a second the setup asks for."
+  @spec planned_per_second(map()) :: float()
+  def planned_per_second(run),
+    do: run.setup |> list("sent") |> Enum.map(&Rows.per_second/1) |> Enum.sum()
+
+  @doc "How many seconds each point of the run's series covers."
+  @spec point_s(map()) :: pos_integer()
+  def point_s(%{series: [%{"seconds" => seconds} | _rest]}), do: seconds
+  def point_s(_run), do: 1
+
+  @doc "The four figures at the top; `ends` says when it ends or ended."
+  @spec tiles(map(), String.t()) :: [map()]
+  def tiles(run, ends) do
+    running? = run.status == :running
+    sent = run.totals["sent"] || 0
+
+    [
+      %{id: "time", label: "Time", value: time(run), detail: ends},
+      %{
+        id: "sent",
+        label: if(running?, do: "Sent so far", else: "Sent"),
+        value: "#{number(sent)} of #{number(planned(run))}",
+        detail: sent_detail(run.totals)
+      },
+      %{
+        id: "rate",
+        label: if(running?, do: "Rate now", else: "Average rate"),
+        value: rate_words(if(running?, do: rate_now(run), else: average_rate(run))),
+        detail: "Planned #{rate_words(planned_per_second(run))}"
+      },
+      Map.merge(%{id: "pace", label: "Pace"}, pace(run))
+    ]
+  end
+
+  defp time(run) do
+    total = duration_s(run)
+    elapsed = elapsed_s(run)
+    # While it goes, whole minutes are enough.
+    elapsed =
+      if run.status == :running and elapsed >= 60, do: elapsed - rem(elapsed, 60), else: elapsed
+
+    cond do
+      total < 60 ->
+        "#{elapsed} of #{duration(total)}"
+
+      total < 3600 and elapsed >= 60 and rem(elapsed, 60) == 0 and rem(total, 60) == 0 ->
+        "#{div(elapsed, 60)} of #{duration(total)}"
+
+      true ->
+        "#{duration(elapsed)} of #{duration(total)}"
+    end
+  end
+
+  defp planned(run),
+    do:
+      run.totals["planned"] ||
+        run.setup |> list("sent") |> Enum.map(&planned(&1, run)) |> Enum.sum()
+
+  defp planned(setup_row, run), do: ceil(Rows.per_second(setup_row) * duration_s(run))
+
+  defp sent_detail(totals) do
+    failed = totals["failed"] || 0
+    not_sent = totals["not_sent"] || 0
+
+    [
+      if(failed == 0, do: "None failed", else: "#{number(failed)} failed"),
+      not_sent > 0 && "#{number(not_sent)} not sent"
+    ]
+    |> Enum.filter(& &1)
+    |> Enum.join(", ")
+  end
+
+  @doc "The requests a second over the last points whose time is over, or nil before the first."
+  @spec rate_now(map()) :: float() | nil
+  def rate_now(run) do
+    point = point_s(run)
+    until = elapsed_s(run) |> div(point) |> Kernel.*(point)
+    planned = planned_per_second(run)
+    slow = if planned > 0, do: ceil(@rate_window_requests / planned), else: 0
+    window = ceil(max(@rate_window_s, slow) / point) * point
+    from = max(until - window, 0)
+
+    if until > 0 do
+      sent = for %{"second" => at, "sent" => n} <- run.series, at >= from, at < until, do: n
+      Enum.sum(sent) / (until - from)
+    end
+  end
+
+  defp average_rate(run) do
+    if elapsed_s(run) > 0, do: (run.totals["sent"] || 0) / elapsed_s(run)
+  end
+
+  defp rate_words(nil), do: "–"
+  defp rate_words(per_second) when per_second == 0, do: "0 a second"
+  defp rate_words(per_second), do: rate(per_second)
+
+  @doc "Whether the requests leave at their planned times, by the row that is latest."
+  @spec pace(map()) :: %{value: String.t(), detail: String.t()}
+  def pace(run) do
+    rows = list(run.totals, "rows")
+
+    late =
+      rows |> Enum.map(& &1["late_p95_ms"]) |> Enum.reject(&is_nil/1) |> Enum.max(fn -> nil end)
+
+    left_out = rows |> Enum.map(&behind/1) |> Enum.sum()
+
+    %{
+      value:
+        cond do
+          left_out > 0 or (late || 0) > @behind_ms -> "Behind"
+          late == nil -> "–"
+          true -> "On time"
+        end,
+      detail:
+        [
+          if(late,
+            do: "95 of 100 left within #{ms(late)} of their time",
+            else: "Nothing has left"
+          ),
+          left_out > 0 && "#{number(left_out)} never left"
+        ]
+        |> Enum.filter(& &1)
+        |> Enum.join(", ")
+    }
+  end
+
+  defp behind(row), do: map(row, "problems")[@behind] || 0
+
+  # -- why it ended ----------------------------------------------------------
+
+  @doc "What to say of a run that ended by itself or was interrupted: `{title, text}`, or nil."
+  @spec ending(map()) :: {String.t(), String.t()} | nil
+  def ending(%{status: :failing} = run),
+    do: {"Stopped by itself: #{reason(run)}", most_failures(run) || "No request had failed."}
+
+  def ending(%{status: :interrupted} = run),
+    do: {"Interrupted: #{reason(run)}", "The figures are what was counted until then."}
+
+  # A person's Stop is said by the pill.
+  def ending(%{status: :stopped, stop_reason: "Stopped by " <> _name}), do: nil
+
+  def ending(%{status: :stopped, stop_reason: reason} = run) when is_binary(reason),
+    do: {"Stopped: #{reason(run)}", "The figures are what was counted until then."}
+
+  def ending(_run), do: nil
+
+  defp reason(%{stop_reason: "The " <> rest}), do: "the " <> String.trim_trailing(rest, ".")
+
+  defp reason(%{stop_reason: reason}) when is_binary(reason),
+    do: String.trim_trailing(reason, ".")
+
+  defp reason(_run), do: "no reason was written"
+
+  defp most_failures(run) do
+    run.totals
+    |> list("rows")
+    |> Enum.flat_map(&sent_failures/1)
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.map(fn {kind, amounts} -> {kind, Enum.sum(amounts)} end)
+    |> Enum.max_by(&elem(&1, 1), fn -> nil end)
+    |> case do
+      nil -> nil
+      failure -> "The most common failure: #{failure_words(failure)}."
+    end
+  end
+
+  @doc "How long the recorder held connections back, and when: a sentence, or nil when it did not."
+  @spec recorder(map()) :: String.t() | nil
+  def recorder(run) do
+    case run.totals
+         |> list("held_by_recorder")
+         |> Enum.map(&(&1["held_ms"] || 0))
+         |> Enum.sum() do
+      0 -> nil
+      ms -> "The recorder held connections back for #{seconds(ms)}#{held_when(run)}"
+    end
+  end
+
+  defp held_when(run) do
+    minutes =
+      for %{"recorder_held_ms" => ms, "second" => at, "seconds" => seconds} when ms > 0 <-
+            run.series,
+          second <- [at, at + seconds - 1],
+          do: div(second, 60) + 1
+
+    case Enum.min_max(minutes, fn -> nil end) do
+      nil -> ""
+      {minute, minute} -> " in minute #{minute}"
+      {first, last} -> " between minutes #{first} and #{last}"
+    end
+  end
+
+  defp seconds(ms) when ms < 100, do: "#{ms} ms"
+  defp seconds(ms) when ms < 120_000, do: seconds_words(ms / 1000)
+  defp seconds(ms), do: duration(round(ms / 1000))
+
+  defp seconds_words(seconds) do
+    case plain(Float.round(seconds, 1)) do
+      "1" -> "1 second"
+      words -> "#{words} seconds"
+    end
+  end
+
+  # -- what was sent ---------------------------------------------------------
+
+  @doc """
+  A row for each send row of the setup, in its order.
+  """
+  @spec sent(map()) :: [map()]
+  def sent(run) do
+    totals = run.totals |> list("rows") |> Map.new(&{&1["id"], &1})
+    kinds = kinds(run)
+
+    for {setup_row, index} <- run.setup |> list("sent") |> Enum.with_index() do
+      row = Map.get(totals, setup_row["id"], %{})
+      targets = row |> list("sent_to") |> busiest_first()
+
+      %{
+        id: setup_row["id"],
+        dom_id: "sent-#{index}",
+        name: setup_row["name"] || "A saved request",
+        target: target(targets, setup_row["method"]),
+        narrow: narrow(targets),
+        opens: targets |> narrow() |> opens(),
+        notes: sent_notes(setup_row, row),
+        planned: row["planned"] || planned(setup_row, run),
+        sent: row["sent"] || 0,
+        failed: row["failed"] || 0,
+        p50_ms: row["p50_ms"],
+        p95_ms: row["p95_ms"],
+        hosts: hosts(targets),
+        led_to: row |> list("led_to") |> busiest_first() |> Enum.map(&call(&1, kinds))
+      }
+    end
+  end
+
+  defp busiest_first(calls), do: Enum.sort_by(calls, & &1["calls"], :desc)
+
+  defp target([], method), do: method || ""
+  defp target([call], _method), do: call_target(call)
+
+  defp target([call | others], _method),
+    do: "#{call_target(call)} and #{counted(length(others), "other")}"
+
+  # The host may be left out: a run's result lists so many calls apart, and
+  # adds the rest up under neither method nor host.
+  defp call_target(%{"method" => method, "host" => host}) do
+    case String.trim("#{method} #{host}") do
+      "" -> "Other calls"
+      target -> target
+    end
+  end
+
+  defp hosts(calls), do: for(%{"host" => host} when host not in [nil, ""] <- calls, do: host)
+
+  # The monitor's filters for a row's own requests, where they all went to one
+  # host or with one method.
+  defp narrow(calls) do
+    for {filter, field} <- [{"methods", "method"}, {"url", "host"}],
+        [only] when only not in [nil, ""] <- [calls |> Enum.map(& &1[field]) |> Enum.uniq()],
+        into: %{},
+        do: {filter, only}
+  end
+
+  # What the monitor then shows. Nothing recorded tells one row's requests
+  # from another's with the same method and host.
+  defp opens(narrow) do
+    requests =
+      ["this run’s", narrow["methods"], "requests"] |> Enum.filter(& &1) |> Enum.join(" ")
+
+    to = if host = narrow["url"], do: " to #{host}", else: ""
+    "Show #{requests}#{to} in the monitor"
+  end
+
+  defp call(call, kinds) do
+    %{
+      target: call_target(call),
+      by: Map.get(kinds, call["answered_by"], "Another rule"),
+      calls: call["calls"] || 0,
+      failed: call["failed"] || 0,
+      p50_ms: call["p50_ms"],
+      p95_ms: call["p95_ms"],
+      notes: call |> call_failures() |> words(),
+      hosts: hosts([call])
+    }
+  end
+
+  defp sent_notes(%{"volume" => volume}, _row) when volume == 0, do: ["Volume ×0, not sent"]
+
+  defp sent_notes(_setup_row, row) do
+    case behind(row) do
+      0 -> words(sent_failures(row))
+      n -> words(sent_failures(row)) ++ ["#{number(n)} not sent: the run was behind"]
+    end
+  end
+
+  # -- failures in words -----------------------------------------------------
+
+  defp sent_failures(row) do
+    problems = for {text, n} <- map(row, "problems"), text != @behind, do: {{:problem, text}, n}
+    bad_statuses(row) ++ problems
+  end
+
+  defp call_failures(call) do
+    refused = for {reason, n} <- map(call, "refused"), do: {{:refused, reason}, n}
+    refused ++ bad_statuses(call)
+  end
+
+  defp bad_statuses(counts) do
+    for {status, n} <- map(counts, "statuses"), String.to_integer(status) >= 400 do
+      {{:status, status}, n}
+    end
+  end
+
+  defp words(failures) do
+    {shown, rest} = failures |> Enum.sort_by(&elem(&1, 1), :desc) |> Enum.split(@shown_failures)
+    left = rest |> Enum.map(&elem(&1, 1)) |> Enum.sum()
+
+    Enum.map(shown, &failure_words/1) ++
+      if(left > 0, do: ["#{number(left)} in other ways"], else: [])
+  end
+
+  defp failure_words({{:status, status}, n}), do: "#{number(n)} answered #{status_words(status)}"
+
+  defp failure_words({{:problem, text}, n}),
+    do: "#{number(n)} failed: #{String.trim_trailing(text, ".")}"
+
+  defp failure_words({{:refused, reason}, n}), do: "#{number(n)} refused: #{refusal(reason)}"
+
+  defp status_words(status) do
+    "#{status} #{status |> String.to_integer() |> Status.reason_phrase()}"
+  rescue
+    # A code without a registered phrase says enough by itself.
+    ArgumentError -> status
+  end
+
+  @doc "Why the proxy refused a call of a run (`Streaming.Termination`), in words."
+  @spec refusal(String.t()) :: String.t()
+  def refusal("simulation_host"), do: "the host is not allowed"
+  def refusal("simulation_write"), do: "the rule lets nothing through that may change something"
+  def refusal("simulation_rate"), do: "the highest rate was reached for too long"
+  def refusal("simulation_over"), do: "the run was over"
+  def refusal("simulation_no_answer"), do: "nothing answers them"
+  def refusal(reason), do: String.replace(reason, "_", " ")
+
+  # -- what answered ---------------------------------------------------------
+
+  # What `answered_by` stands for: a rule's id, or one of the hook's own words.
+  defp kinds(run) do
+    run.setup
+    |> list("answers")
+    |> Map.new(&{&1["id"], if(&1["answer"] == "real", do: "Real system", else: "Mock")})
+    |> Map.merge(%{"rest" => "Mock", "pipeline" => "A pipeline", "nothing" => "Nothing"})
+  end
+
+  @doc """
+  A row for each rule of the setup, in its order, then for what no rule
+  answered, where there was any.
+  """
+  @spec answers(map()) :: [map()]
+  def answers(run) do
+    rules = list(run.setup, "answers")
+    totals = run.totals |> list("answers") |> Map.new(&{&1["answered_by"], &1})
+    kinds = kinds(run)
+    held = run.totals |> list("held_hosts") |> Enum.group_by(& &1["answered_by"])
+    by_id = Map.new(rules, &{&1["id"], &1})
+    rest? = list(run.setup, "rest_mocks") != []
+
+    hosts =
+      run.totals
+      |> list("calls")
+      |> Enum.group_by(& &1["answered_by"])
+      |> Map.new(fn {id, calls} -> {id, hosts(calls)} end)
+
+    others =
+      for {id, title} <- [
+            {"rest", "Everything else"},
+            {"pipeline", "No rule"},
+            {"nothing", "No rule"}
+          ],
+          is_map_key(totals, id) or (id == "rest" and rest?),
+          do: {id, title, nil}
+
+    for {{id, title, conditions}, index} <-
+          Enum.with_index(Enum.map(rules, &rule_title/1) ++ others) do
+      call = Map.get(totals, id, %{})
+
+      %{
+        dom_id: "answer-#{index}",
+        rule: title,
+        conditions: conditions,
+        by: kinds[id],
+        calls: call["calls"] || 0,
+        failed: call["failed"] || 0,
+        p50_ms: call["p50_ms"],
+        p95_ms: call["p95_ms"],
+        notes: held_notes(by_id[id], Map.get(held, id, [])) ++ words(call_failures(call)),
+        hosts: [title | Map.get(hosts, id, [])]
+      }
+    end
+  end
+
+  defp rule_title(rule) do
+    conditions = if rule["conditions"] not in [nil, [], %{}], do: "With conditions"
+    title = if rule["host_pattern"] in [nil, "", "*"], do: "Any host", else: rule["host_pattern"]
+    {rule["id"], title, conditions}
+  end
+
+  # The calls a rule let through that waited for a host's highest rate. A
+  # pipeline can send a call on to another host than the one its rule matched:
+  # that one is named.
+  defp held_notes(rule, held) do
+    {own, elsewhere} =
+      Enum.split_with(held, fn %{"name" => host} ->
+        HostPattern.match?(rule["host_pattern"], host)
+      end)
+
+    held_words(own, "") ++ Enum.flat_map(elsewhere, &held_words([&1], " at #{&1["name"]}"))
+  end
+
+  defp held_words(held, at) do
+    times = held |> Enum.map(&(&1["held"] || 0)) |> Enum.sum()
+    ms = held |> Enum.map(&(&1["held_ms"] || 0)) |> Enum.sum()
+
+    if times > 0,
+      do: ["Held back #{counted(times, "time")}#{at}, #{seconds(ms)} in all"],
+      else: []
+  end
+
+  # -- the filter ------------------------------------------------------------
+
+  @doc "The rows of `sent/2` whose name or a host contains `text`, or only those with a failure in them."
+  @spec filter_sent([map()], String.t(), boolean()) :: [map()]
+  def filter_sent(rows, text, only_failed?) do
+    Enum.filter(rows, fn row ->
+      contains?([row.name | row.hosts] ++ Enum.flat_map(row.led_to, & &1.hosts), text) and
+        (not only_failed? or row.failed > 0 or Enum.any?(row.led_to, &(&1.failed > 0)))
+    end)
+  end
+
+  @doc "As `filter_sent/3`, of `answers/1`."
+  @spec filter_answers([map()], String.t(), boolean()) :: [map()]
+  def filter_answers(rows, text, only_failed?) do
+    Enum.filter(rows, &(contains?(&1.hosts, text) and (not only_failed? or &1.failed > 0)))
+  end
+
+  defp contains?(texts, text) do
+    text = text |> String.trim() |> String.downcase()
+    Enum.any?(texts, &String.contains?(String.downcase(&1), text))
+  end
+
+  # -- the monitor -----------------------------------------------------------
+
+  @doc """
+  The monitor's address on this run's exchanges, narrowed by `filters`
+  (`methods`, `url`). The monitor shows the last hour unless told otherwise,
+  so the address names the run's own time; for one that goes, a range that
+  follows it.
+  """
+  @spec monitor_path(map(), String.t(), map()) :: String.t()
+  def monitor_path(run, timezone, filters \\ %{}) do
+    %{"monitor_tab" => "http", "simulation" => run.id}
+    |> Map.merge(period(run, timezone))
+    |> Map.merge(filters)
+    |> UrlHelpers.build_current_uri()
+  end
+
+  defp period(%{finished_at: nil} = run, _timezone) do
+    minutes = duration_s(run) / 60 + 5
+
+    %{
+      "time_range" =>
+        Enum.find(["60", "480", "1440"], "4320", &(String.to_integer(&1) >= minutes))
+    }
+  end
+
+  defp period(run, timezone) do
+    # The monitor's dates are whole minutes.
+    until = DateTime.add(run.finished_at, 60, :second)
+
+    %{
+      "time_range" => "custom",
+      "date_from" => FilterHelpers.format_datetime_local(run.started_at, timezone),
+      "date_to" => FilterHelpers.format_datetime_local(until, timezone)
+    }
+  end
+
+  defp list(map, key), do: map[key] || []
+  defp map(map, key), do: map[key] || %{}
+end

@@ -39,7 +39,9 @@ defmodule Alternera.H2TestClient do
           hpack: H2HpackCodecPair.t()
         }
 
-  @recv_timeout_ms 5_000
+  # Long: only a failing test waits it out, and a busy CI runner has taken
+  # over 5 s to an answer that takes milliseconds.
+  @recv_timeout_ms 15_000
 
   @doc """
   A connected `{client, server}` TCP socket pair on loopback, both owned by

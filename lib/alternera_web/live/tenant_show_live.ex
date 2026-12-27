@@ -47,6 +47,7 @@ defmodule AlterneraWeb.TenantShowLive do
     ServerCertificatesTab,
     SettingsTab,
     SigningKeysTab,
+    SimulatorTab,
     SslVerificationTab,
     StorageTab,
     TokenEndpointSection,
@@ -96,6 +97,7 @@ defmodule AlterneraWeb.TenantShowLive do
     "ssl_verification" => "Verification",
     "key_exchange" => "Key exchange",
     "automock" => "Auto-mock and staleness",
+    "simulator" => "Simulator",
     "environments" => "Environments",
     "git_repository" => "Git repository",
     "variables" => "Variables",
@@ -825,6 +827,7 @@ defmodule AlterneraWeb.TenantShowLive do
       assistant: if(Availability.licensed?(), do: :licensed, else: :hidden),
       rate_limits: if(rate_limits?, do: :licensed, else: :hidden),
       environments: environments,
+      simulator: if("simulator" in features_off(tenant), do: :hidden, else: :licensed),
       # The Git repository carries releases between environments.
       releases: if("releases" in features_off(tenant), do: :hidden, else: environments)
     }
@@ -838,6 +841,7 @@ defmodule AlterneraWeb.TenantShowLive do
       {:assistant, @assistant_pages},
       {:rate_limits, ["rate_limits"]},
       {:environments, ["environments"]},
+      {:simulator, ["simulator"]},
       {:releases, ["git_repository"]}
     ]
     |> Enum.any?(fn {key, tabs} -> active_tab in tabs and Map.get(tab_modes, key) == :hidden end)
@@ -1090,6 +1094,10 @@ defmodule AlterneraWeb.TenantShowLive do
     if match?({:success, _}, msg) and socket.assigns.active_tab == "tokens",
       do: send_update(TrustedIssuersTab, id: "trusted-issuers-tab", reload_usage_plans: true)
 
+    handle_component_notification(socket, msg)
+  end
+
+  def handle_info({:simulator_tab_notify, msg}, socket) do
     handle_component_notification(socket, msg)
   end
 

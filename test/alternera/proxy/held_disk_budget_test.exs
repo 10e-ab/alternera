@@ -63,13 +63,15 @@ defmodule Alternera.Proxy.HeldDiskBudgetTest do
 
     # Each change is made whole by the budget's process: every limit set is
     # returned as the one before by exactly one other call, or is the last.
+    # Few of them: each replaces a persistent term, for which the VM scans
+    # every process, and 200 took over 5 s on a busy CI runner.
     befores =
-      1..200
+      1..20
       |> Enum.map(fn n -> Task.async(fn -> HeldDiskBudget.set_limit(n, budget) end) end)
       |> Task.await_many()
 
     %{limit_bytes: last} = HeldDiskBudget.stats(budget)
-    assert Enum.sort([last | befores]) == Enum.to_list(0..200)
+    assert Enum.sort([last | befores]) == Enum.to_list(0..20)
   end
 
   test "the sweep gives back the claim of a file that is gone" do

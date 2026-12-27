@@ -119,6 +119,16 @@ defmodule Alternera.Landscape.PicturesTest do
     assert {:ok, %{picture_colour: :rose}} = Pictures.set(sam, viewer, %{"colour" => "rose"})
   end
 
+  # The work it took, in reductions: unlike time, the same on a busy machine.
+  # Four times the size is about four times the work, and was sixteen times
+  # when each tag walked the whole stack.
+  defp clean_counted(svg) do
+    {:reductions, before} = Process.info(self(), :reductions)
+    result = PictureFile.clean_svg(svg)
+    {:reductions, done} = Process.info(self(), :reductions)
+    {done - before, result}
+  end
+
   describe "SVG cleaning" do
     test "a style is checked with its entities decoded" do
       for css <- [
@@ -151,15 +161,14 @@ defmodule Alternera.Landscape.PicturesTest do
     end
 
     test "deep nesting is cleaned in time proportional to its size" do
-      depth = 36_000
-
-      svg =
+      nested = fn depth ->
         "<svg>" <> String.duplicate("<g>", depth) <> String.duplicate("</g>", depth) <> "</svg>"
+      end
 
-      assert byte_size(svg) < PictureFile.system_limit()
-      {micros, result} = :timer.tc(fn -> PictureFile.clean_svg(svg) end)
-      assert {:ok, _} = result
-      assert micros < 2_000_000
+      assert byte_size(nested.(36_000)) < PictureFile.system_limit()
+      {small, {:ok, _}} = clean_counted(nested.(9_000))
+      {large, {:ok, _}} = clean_counted(nested.(36_000))
+      assert large < 6 * small
 
       assert {:ok, clean} =
                PictureFile.clean_svg("<svg><g><script><g><rect/></g></script><rect/></g></svg>")
@@ -169,11 +178,14 @@ defmodule Alternera.Landscape.PicturesTest do
     end
 
     test "a long malformed tag is refused quickly" do
-      svg = "<svg" <> String.duplicate(~s( a="1"), 40_000) <> ~s( b="unclosed><rect/></svg>)
-      assert byte_size(svg) < PictureFile.system_limit()
-      {micros, result} = :timer.tc(fn -> PictureFile.clean_svg(svg) end)
-      assert {:error, _} = result
-      assert micros < 2_000_000
+      malformed = fn attributes ->
+        "<svg" <> String.duplicate(~s( a="1"), attributes) <> ~s( b="unclosed><rect/></svg>)
+      end
+
+      assert byte_size(malformed.(40_000)) < PictureFile.system_limit()
+      {small, {:error, _}} = clean_counted(malformed.(10_000))
+      {large, {:error, _}} = clean_counted(malformed.(40_000))
+      assert large < 6 * small
     end
 
     test "a wide or tall drawing is widened to a square around its middle" do

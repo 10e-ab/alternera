@@ -1,0 +1,650 @@
+defmodule AlterneraWeb.SimulationLive.Form do
+  @moduledoc """
+  A simulation (`Alternera.Testing.Simulation`) as its page edits it.
+
+  What is typed is kept as it was typed, so a half-typed number is not lost
+  and `errors/1` can say what is wrong with it; `attrs/2` gives what is
+  stored. A sent request and a rule go by a `key` of the page (`"s1"`,
+  `"r2"`), which names their inputs and events; their stored `id`, which
+  names them in a run's result, is kept beside it.
+  """
+
+  alias Alternera.HostPattern
+  alias Alternera.Matching
+  alias Alternera.Testing.Simulation
+  alias Alternera.Testing.Simulation.Rows
+  alias Alternera.Testing.Simulator.Hosts
+  alias AlterneraWeb.Components.ConditionEditor
+  alias AlterneraWeb.Components.HostPatternField
+
+  @units ~w(second minute hour)
+  @max_rate 100_000
+  @max_volume 10_000
+  @max_name 200
+  @max_typed 40
+
+  @type t :: map()
+
+  # -- from and to what is stored --------------------------------------------
+
+  @doc "A simulation not saved yet."
+  @spec new() :: t()
+  def new do
+    %{
+      name: "",
+      environment_id: "",
+      minutes: "10",
+      stop: "50",
+      sends: [],
+      rules: [],
+      rest: "none",
+      rest_mock_ids: [],
+      steps: [],
+      seq: 0
+    }
+  end
+
+  @doc "A saved simulation. `saved_id` is the built-in Saved environment's, the same as none."
+  @spec of(struct(), String.t() | nil) :: t()
+  def of(%Simulation{} = simulation, saved_id \\ nil) do
+    sends = numbered(simulation.send_rows, "s", &send_of/2)
+    rules = numbered(simulation.answer_rules, "r", &rule_of/2)
+
+    %{
+      name: simulation.name,
+      environment_id:
+        if(simulation.environment_id == saved_id, do: "", else: simulation.environment_id || ""),
+      minutes: text(Float.round(simulation.duration_seconds / 60, 4)),
+      stop: to_string(simulation.stop_at_failed_percent),
+      sends: sends,
+      rules: rules,
+      rest: if(simulation.rest_mock_ids == [], do: "none", else: "mock"),
+      rest_mock_ids: simulation.rest_mock_ids,
+      steps: simulation.allowed_steps,
+      seq: max(length(sends), length(rules))
+    }
+  end
+
+  defp numbered(rows, letter, fun) do
+    rows |> Enum.with_index(1) |> Enum.map(fn {row, n} -> fun.(row, "#{letter}#{n}") end)
+  end
+
+  defp send_of(row, key) do
+    %{
+      key: key,
+      id: row["id"],
+      saved_request_id: row["saved_request_id"],
+      rate: text(row["rate"]),
+      per: row["per"],
+      volume: text(row["volume"]),
+      pipeline_id: row["pipeline_id"] || ""
+    }
+  end
+
+  defp rule_of(row, key) do
+    any? = row["host_pattern"] == nil or HostPatternField.any_host_pattern?(row["host_pattern"])
+
+    %{
+      key: key,
+      id: row["id"],
+      any_host: any?,
+      host: if(any?, do: "", else: row["host_pattern"]),
+      conditions: conditions_of(row["conditions"]),
+      answer: row["answer"],
+      mock_ids: row["mock_ids"] || [],
+      pipeline_id: row["pipeline_id"] || "",
+      allow_writes: row["allow_writes"] == true
+    }
+  end
+
+  # The condition editor's map. Those switched off elsewhere decide nothing.
+  defp conditions_of(conditions) do
+    conditions
+    |> Matching.conditions()
+    |> Enum.with_index()
+    |> Map.new(fn {condition, index} -> {to_string(index), condition} end)
+  end
+
+  @doc """
+  What is stored. `steps` are the keys of the steps that can be ticked now,
+  so a ticked one that is gone is left out; `:unread` keeps them all.
+  """
+  @spec attrs(t(), [String.t()] | :unread) :: {:ok, map()} | {:error, map()}
+  def attrs(form, steps) do
+    errors = errors(form)
+
+    if errors == %{} do
+      {:ok, stop} = whole(form.stop)
+
+      {:ok,
+       %{
+         name: String.trim(form.name),
+         environment_id: blank_to_nil(form.environment_id),
+         duration_seconds: seconds(form),
+         stop_at_failed_percent: stop,
+         send_rows: Enum.map(form.sends, &send_attrs/1),
+         answer_rules: Enum.map(form.rules, &rule_attrs/1),
+         rest_mock_ids: if(form.rest == "mock", do: form.rest_mock_ids, else: []),
+         allowed_steps:
+           if(steps == :unread, do: form.steps, else: Enum.filter(form.steps, &(&1 in steps)))
+       }}
+    else
+      {:error, errors}
+    end
+  end
+
+  defp send_attrs(row) do
+    {:ok, rate} = number(row.rate)
+    {:ok, volume} = number(row.volume)
+
+    %{
+      "id" => row.id,
+      "saved_request_id" => row.saved_request_id,
+      "rate" => rate,
+      "per" => row.per,
+      "volume" => volume,
+      "pipeline_id" => blank_to_nil(row.pipeline_id)
+    }
+  end
+
+  defp rule_attrs(rule) do
+    {:ok, host} = if rule.any_host, do: {:ok, :any}, else: HostPattern.parse(rule.host)
+
+    common = %{
+      "id" => rule.id,
+      "host_pattern" => HostPattern.to_string(host),
+      "conditions" => conditions(rule),
+      "answer" => rule.answer
+    }
+
+    Map.merge(
+      common,
+      case rule.answer do
+        "mock" ->
+          %{"mock_ids" => rule.mock_ids}
+
+        "real" ->
+          %{
+            "pipeline_id" => blank_to_nil(rule.pipeline_id),
+            "allow_writes" => rule.allow_writes
+          }
+      end
+    )
+  end
+
+  defp blank_to_nil(""), do: nil
+  defp blank_to_nil(text), do: text
+
+  @doc "Whether the two would be stored as the same."
+  @spec same?(t(), t()) :: boolean()
+  def same?(a, b), do: comparable(a) == comparable(b)
+
+  defp comparable(form) do
+    %{
+      form
+      | seq: 0,
+        steps: Enum.sort(form.steps),
+        rest_mock_ids: if(form.rest == "mock", do: form.rest_mock_ids, else: []),
+        # Neither row's key is stored: a form saved and read again has others.
+        sends: Enum.map(form.sends, &%{&1 | key: nil}),
+        rules: Enum.map(form.rules, &comparable_rule/1)
+    }
+  end
+
+  defp comparable_rule(rule) do
+    rule = %{rule | key: nil, conditions: conditions(rule)}
+    rule = if rule.any_host, do: %{rule | host: ""}, else: rule
+
+    if rule.answer == "mock",
+      do: %{rule | pipeline_id: "", allow_writes: false},
+      else: %{rule | mock_ids: []}
+  end
+
+  # -- what is typed ---------------------------------------------------------
+
+  @doc """
+  The page's posted fields over the form. Only what the page offers is
+  taken: `known` holds the ids of the environments and the pipelines, and
+  the keys of the steps.
+  """
+  @spec put(t(), map(), %{
+          environments: [String.t()],
+          pipelines: [String.t()],
+          steps: [String.t()]
+        }) :: t()
+  def put(form, params, known) do
+    fields = group(params, "simulation")
+    sends = group(params, "send")
+    rules = group(params, "rule")
+
+    %{
+      form
+      | name: typed(fields["name"], form.name),
+        minutes: typed(fields["minutes"], form.minutes),
+        stop: typed(fields["stop"], form.stop),
+        environment_id:
+          one_of(fields["environment_id"], ["" | known.environments], form.environment_id),
+        sends: Enum.map(form.sends, &put_send(&1, group(sends, &1.key), known)),
+        rules: Enum.map(form.rules, &put_rule_fields(&1, group(rules, &1.key), known)),
+        rest: one_of(group(params, "rest")["answer"], ~w(mock none), form.rest),
+        steps: put_steps(params["steps"], form.steps, known.steps)
+    }
+  end
+
+  defp put_send(row, fields, known) do
+    %{
+      row
+      | rate: typed(fields["rate"], row.rate),
+        per: one_of(fields["per"], @units, row.per),
+        volume: typed(fields["volume"], row.volume),
+        pipeline_id: one_of(fields["pipeline_id"], ["" | known.pipelines], row.pipeline_id)
+    }
+  end
+
+  defp put_rule_fields(rule, fields, known) do
+    %{
+      rule
+      | answer: one_of(fields["answer"], ~w(mock real), rule.answer),
+        host: if(rule.any_host, do: rule.host, else: typed(fields["host"], rule.host)),
+        pipeline_id: one_of(fields["pipeline_id"], ["" | known.pipelines], rule.pipeline_id),
+        allow_writes:
+          one_of(fields["allow_writes"], ~w(true false), to_string(rule.allow_writes)) == "true"
+    }
+  end
+
+  defp put_steps(ticked, steps, known) when is_list(ticked),
+    do: Enum.reject(steps, &(&1 in known)) ++ Enum.filter(known, &(&1 in ticked))
+
+  defp put_steps(_not_posted, steps, _known), do: steps
+
+  defp group(params, name) do
+    case params[name] do
+      %{} = fields -> fields
+      _none -> %{}
+    end
+  end
+
+  defp typed(text, _before) when is_binary(text), do: text
+  defp typed(_not_posted, before), do: before
+
+  defp one_of(value, offered, before), do: if(value in offered, do: value, else: before)
+
+  # -- the rows --------------------------------------------------------------
+
+  @doc "The form with a saved request added, sent 10 times a minute."
+  @spec add_request(t(), String.t(), String.t()) :: t()
+  def add_request(form, saved_request_id, pipeline_id \\ "") do
+    seq = form.seq + 1
+
+    row = %{
+      key: "s#{seq}",
+      id: Uniq.UUID.uuid7(),
+      saved_request_id: saved_request_id,
+      rate: "10",
+      per: "minute",
+      volume: "1",
+      pipeline_id: pipeline_id
+    }
+
+    %{form | sends: form.sends ++ [row], seq: seq}
+  end
+
+  @spec remove_request(t(), String.t()) :: t()
+  def remove_request(form, key), do: %{form | sends: Enum.reject(form.sends, &(&1.key == key))}
+
+  @doc "The form with a rule added last, and the rule's key."
+  @spec add_rule(t()) :: {t(), String.t()}
+  def add_rule(form) do
+    seq = form.seq + 1
+
+    rule = %{
+      key: "r#{seq}",
+      id: Uniq.UUID.uuid7(),
+      any_host: false,
+      host: "",
+      conditions: %{},
+      answer: "mock",
+      mock_ids: [],
+      pipeline_id: "",
+      allow_writes: false
+    }
+
+    {%{form | rules: form.rules ++ [rule], seq: seq}, rule.key}
+  end
+
+  @spec remove_rule(t(), String.t()) :: t()
+  def remove_rule(form, key), do: %{form | rules: Enum.reject(form.rules, &(&1.key == key))}
+
+  @doc "The form with a rule one place up or down. At the end of the list it stays."
+  @spec move_rule(t(), String.t(), :up | :down) :: t()
+  def move_rule(form, key, way) do
+    from = Enum.find_index(form.rules, &(&1.key == key))
+    to = from && if(way == :up, do: from - 1, else: from + 1)
+
+    if to && to in 0..(length(form.rules) - 1)//1,
+      do: %{form | rules: Enum.slide(form.rules, from, to)},
+      else: form
+  end
+
+  @spec rule(t(), String.t() | nil) :: map() | nil
+  def rule(form, key), do: Enum.find(form.rules, &(&1.key == key))
+
+  @doc "The form with `fun` applied to the rule `key`, if it is there."
+  @spec update_rule(t(), String.t() | nil, (map() -> map())) :: t()
+  def update_rule(form, key, fun) do
+    %{
+      form
+      | rules:
+          Enum.map(form.rules, fn
+            %{key: ^key} = rule -> fun.(rule)
+            rule -> rule
+          end)
+    }
+  end
+
+  @doc "The mocks of a rule, or of `\"rest\"`, Everything else."
+  @spec mock_ids(t(), String.t()) :: [String.t()]
+  def mock_ids(form, "rest"), do: form.rest_mock_ids
+  def mock_ids(form, key), do: (rule(form, key) || %{mock_ids: []}).mock_ids
+
+  @spec put_mock_ids(t(), String.t(), [String.t()]) :: t()
+  def put_mock_ids(form, "rest", ids), do: %{form | rest_mock_ids: ids}
+  def put_mock_ids(form, key, ids), do: update_rule(form, key, &%{&1 | mock_ids: ids})
+
+  # -- a rule's conditions ---------------------------------------------------
+
+  @doc "The condition types a rule may use, `{label, type}`: none that reads the body."
+  @spec condition_types() :: [{String.t(), String.t()}]
+  def condition_types,
+    do:
+      Enum.reject(ConditionEditor.match_types(), fn {_label, type} ->
+        type in Matching.body_types()
+      end)
+
+  @doc "A rule's conditions in the order the editor shows them."
+  @spec conditions(map()) :: [map()]
+  def conditions(rule) do
+    rule.conditions
+    |> Enum.sort_by(fn {key, _condition} -> ConditionEditor.key_number(key) end)
+    |> Enum.map(&elem(&1, 1))
+  end
+
+  @spec add_condition(map(), String.t()) :: map()
+  def add_condition(rule, type) do
+    last = rule.conditions |> Map.keys() |> Enum.map(&ConditionEditor.key_number/1)
+    key = to_string(Enum.max(last, fn -> -1 end) + 1)
+    put_in(rule.conditions[key], ConditionEditor.default_condition(type))
+  end
+
+  @spec put_condition(map(), String.t(), String.t(), term()) :: map()
+  def put_condition(rule, key, field, value) do
+    if is_map_key(rule.conditions, key),
+      do: put_in(rule.conditions[key][field], value),
+      else: rule
+  end
+
+  # -- what is wrong ---------------------------------------------------------
+
+  @doc """
+  What keeps the form from being saved, by field: `:name`, `:minutes`,
+  `:stop`, or `{key, field}` for a row's.
+  """
+  @spec errors(t()) :: %{optional(atom() | {String.t(), atom()}) => String.t()}
+  def errors(form) do
+    [
+      {:name, name_error(form.name)},
+      {:minutes, unless(seconds(form), do: "Type a number of minutes, 24 hours at most.")},
+      {:stop, stop_error(form.stop)},
+      {{"rest", :mocks},
+       if(form.rest == "mock" and form.rest_mock_ids == [],
+         do: "Choose at least one mock, or Nothing."
+       )}
+      | Enum.flat_map(form.sends, &send_errors/1) ++ Enum.flat_map(form.rules, &rule_errors/1)
+    ]
+    |> Enum.reject(fn {_field, error} -> is_nil(error) end)
+    |> Map.new()
+  end
+
+  @doc "The errors of `errors/1` in a number typed, said at once; the others wait for Save."
+  @spec typing_errors(map()) :: map()
+  def typing_errors(errors) do
+    Map.filter(errors, fn
+      {{_key, field}, _error} -> field in [:rate, :volume]
+      {field, _error} -> field in [:minutes, :stop]
+    end)
+  end
+
+  defp name_error(name) do
+    case String.length(String.trim(name)) do
+      0 -> "Give the simulation a name."
+      length when length > @max_name -> "At most #{@max_name} characters."
+      _ok -> nil
+    end
+  end
+
+  defp stop_error(text) do
+    case whole(text) do
+      {:ok, percent} when percent in 1..100 -> nil
+      _other -> "Type a whole number from 1 to 100."
+    end
+  end
+
+  defp send_errors(row) do
+    [
+      {{row.key, :rate}, unless(rate(row), do: "Type a number above 0, at most 100,000.")},
+      {{row.key, :volume}, unless(volume(row), do: "Type a number from 0 to 10,000.")}
+    ]
+  end
+
+  defp rule_errors(rule) do
+    [
+      {{rule.key, :host}, unless(rule.any_host, do: host_error(rule.host))},
+      {{rule.key, :conditions}, conditions_error(rule)},
+      {{rule.key, :mocks},
+       if(rule.answer == "mock" and rule.mock_ids == [], do: "Choose at least one mock.")}
+    ]
+  end
+
+  # The first of its conditions that no request could meet.
+  defp conditions_error(rule) do
+    Enum.find_value(conditions(rule), fn condition ->
+      if error = Rows.condition_error(condition),
+        do: "#{ConditionEditor.type_label(condition["type"])} #{error}."
+    end)
+  end
+
+  defp host_error(host) do
+    case HostPatternField.kind(host) do
+      :empty -> "Give a host, or choose Any host."
+      {:invalid, message} -> message
+      _host -> nil
+    end
+  end
+
+  # -- numbers ---------------------------------------------------------------
+
+  @doc """
+  A number as typed: `0.5`, `0,5` and `1,000`, which is a thousand, as the
+  page writes one.
+  """
+  @spec number(String.t()) :: {:ok, number()} | :error
+  def number(text) do
+    text = String.trim(text)
+
+    cond do
+      byte_size(text) > @max_typed ->
+        :error
+
+      text =~ ~r/\A[1-9]\d{0,2}(,\d{3})+\z/ ->
+        {:ok, text |> String.replace(",", "") |> String.to_integer()}
+
+      text =~ ~r/\A\d+\z/ ->
+        {:ok, String.to_integer(text)}
+
+      text =~ ~r/\A\d*[.,]\d+\z/ ->
+        {:ok, String.to_float("0" <> String.replace(text, ",", "."))}
+
+      true ->
+        :error
+    end
+  end
+
+  defp whole(text) do
+    case number(text) do
+      {:ok, n} when is_integer(n) -> {:ok, n}
+      _other -> :error
+    end
+  end
+
+  defp text(n) when is_integer(n), do: Integer.to_string(n)
+
+  defp text(n) when is_float(n) do
+    if n == trunc(n),
+      do: Integer.to_string(trunc(n)),
+      else: :erlang.float_to_binary(n, [:compact, decimals: 15])
+  end
+
+  defp rate(row) do
+    case number(row.rate) do
+      {:ok, rate} when rate > 0 and rate <= @max_rate -> rate
+      _other -> nil
+    end
+  end
+
+  defp volume(row) do
+    case number(row.volume) do
+      {:ok, volume} when volume <= @max_volume -> volume
+      _other -> nil
+    end
+  end
+
+  @doc "How long a run sends, in seconds, or nil while it is not a length."
+  @spec seconds(t()) :: pos_integer() | nil
+  def seconds(form) do
+    with {:ok, minutes} <- number(form.minutes),
+         seconds = round(minutes * 60),
+         true <- seconds in 1..Simulation.max_duration_s() do
+      seconds
+    else
+      _other -> nil
+    end
+  end
+
+  @doc "A sent request's rate times its Volume, in its own unit; nil while either is not a number."
+  @spec effective(map()) :: number() | nil
+  def effective(row) do
+    with rate when rate != nil <- rate(row),
+         volume when volume != nil <- volume(row),
+         do: rate * volume
+  end
+
+  @doc "Requests a second of a sent request; nil while its numbers are not numbers."
+  @spec per_second(map()) :: float() | nil
+  def per_second(row) do
+    with effective when effective != nil <- effective(row),
+         do: Rows.per_second(%{"rate" => effective, "volume" => 1, "per" => row.per})
+  end
+
+  @doc """
+  How many requests a sent request makes in `seconds`, rounded up as the run
+  plans them (`Simulator.Results`); nil while its numbers are not numbers.
+  """
+  @spec to_send(map(), pos_integer()) :: non_neg_integer() | nil
+  def to_send(row, seconds) do
+    with per_second when per_second != nil <- per_second(row), do: ceil(per_second * seconds)
+  end
+
+  @doc "`to_send/2` of them all; one whose numbers are not numbers counts as none."
+  @spec total_to_send(t(), pos_integer()) :: non_neg_integer()
+  def total_to_send(form, seconds),
+    do: form.sends |> Enum.map(&(to_send(&1, seconds) || 0)) |> Enum.sum()
+
+  @doc "Requests a second of them all; one whose numbers are not numbers counts as none."
+  @spec total_per_second(t()) :: float()
+  def total_per_second(form),
+    do: form.sends |> Enum.map(&(per_second(&1) || 0)) |> Enum.sum() |> Kernel./(1)
+
+  # -- what a run would meet -------------------------------------------------
+
+  @doc """
+  Where the requests go that no rule covers, `%{host:, method:, count:}`.
+  `requests` says each saved request's method and host. A rule covers one
+  when its host does, unless a condition on the method alone rules it out;
+  `method` is set then. Other conditions cannot be judged by what the page
+  knows of a request, and count as holding.
+  """
+  @spec uncovered(t(), %{optional(String.t()) => map()}) :: [
+          %{host: String.t(), method: String.t() | nil, count: pos_integer()}
+        ]
+  def uncovered(form, requests) do
+    rules = for rule <- form.rules, host = parsed_host(rule), do: {host, method_conditions(rule)}
+
+    places =
+      for row <- form.sends,
+          (per_second(row) || 0) > 0,
+          %{host: host, method: method} when is_binary(host) <- [requests[row.saved_request_id]],
+          on_host = Enum.filter(rules, fn {pattern, _} -> HostPattern.match?(pattern, host) end),
+          not Enum.any?(on_host, fn {_, conditions} ->
+            Matching.all?(conditions, %{method: method})
+          end) do
+        {host, if(on_host != [], do: method)}
+      end
+
+    for {host, method} = place <- Enum.uniq(places),
+        do: %{host: host, method: method, count: Enum.count(places, &(&1 == place))}
+  end
+
+  defp method_conditions(rule) do
+    for %{"type" => "method"} = condition <- conditions(rule),
+        not Matching.needs_variables?([condition]),
+        do: condition
+  end
+
+  @doc """
+  Whether the tenant's allowed `hosts` (`Simulator.Hosts`) let a rule's calls
+  through: `{:allowed, max_per_second}`, `:not_allowed`, or `:some` for a rule
+  that matches more hosts than those allowed. nil for a host not typed yet.
+  """
+  @spec reach(map(), [Hosts.host()]) ::
+          {:allowed, pos_integer() | nil} | :some | :not_allowed | nil
+  def reach(rule, hosts) do
+    case parsed_host(rule) do
+      nil -> nil
+      :any -> :some
+      {:exact, host, _port} -> allowed(hosts, host) || :not_allowed
+      {:suffix, suffix, _port} -> below(hosts, suffix)
+    end
+  end
+
+  # Every host below the suffix is allowed when any one of them is by a
+  # suffix of its own.
+  defp below(hosts, suffix) do
+    wide = Enum.filter(hosts, &match?({:suffix, _suffix, _port}, &1.pattern))
+
+    cond do
+      allowed = allowed(wide, "any." <> suffix) -> allowed
+      Enum.any?(hosts, &below?(&1.pattern, suffix)) -> :some
+      true -> :not_allowed
+    end
+  end
+
+  defp below?({_tier, host, _port}, suffix) when is_binary(host),
+    do: String.ends_with?(host, "." <> suffix)
+
+  defp below?(_pattern, _suffix), do: false
+
+  defp allowed(hosts, host) do
+    with %{max_per_second: max} <- Hosts.find(hosts, host), do: {:allowed, max}
+  end
+
+  defp parsed_host(%{any_host: true}), do: :any
+
+  defp parsed_host(%{host: host}) do
+    with false <- host_error(host) != nil,
+         {:ok, parsed} <- HostPattern.parse(host) do
+      parsed
+    else
+      _not_a_host -> nil
+    end
+  end
+end
