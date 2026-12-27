@@ -37,6 +37,8 @@ defmodule Alternera.Pipelines do
     resource Alternera.Pipelines.Pipeline
     resource Alternera.Pipelines.RequestDraft
     resource Alternera.Pipelines.DraftToken
+    resource Alternera.Pipelines.MigrationUnit
+    resource Alternera.Pipelines.MigrationSite
     resource Alternera.Pipelines.PipelineExecution
     resource Alternera.Pipelines.PipelineRelease
     resource Alternera.Pipelines.PipelineReleaseActivation

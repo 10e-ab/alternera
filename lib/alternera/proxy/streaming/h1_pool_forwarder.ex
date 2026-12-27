@@ -52,8 +52,8 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   alias Alternera.Proxy.BodySpool
   alias Alternera.Proxy.BridgePolicy
   alias Alternera.Proxy.CertificateErrorRecorder
-  alias Alternera.Proxy.ClientLimits
   alias Alternera.Proxy.ClientGroups
+  alias Alternera.Proxy.ClientLimits
   alias Alternera.Proxy.ConnectionRecorder
   alias Alternera.Proxy.ConnectionTracker
   alias Alternera.Proxy.CorrelationHeader
@@ -597,7 +597,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp route_check(%{reverse: reverse}, parsed) do
+  defp route_check(%{reverse: reverse} = state, parsed) do
     pinned_site_id = Map.get(reverse, :site_id)
     host_header = parsed.original_host_header
 
@@ -618,12 +618,12 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       true ->
         {header_host, _port} = host_from_value(host_header, 0)
 
-        case reverse_site_relation(header_host, pinned_site_id) do
+        case reverse_site_relation(state, header_host, pinned_site_id) do
           :pinned ->
             # An absolute-form target is routed by its own authority, which
             # `upstream_target/3` put in `parsed.host`.
             if parsed.host == header_host or
-                 reverse_site_relation(parsed.host, pinned_site_id) == :pinned do
+                 reverse_site_relation(state, parsed.host, pinned_site_id) == :pinned do
               :ok
             else
               {:refuse, 421, :foreign_authority,
@@ -640,7 +640,13 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp reverse_site_relation(host, pinned_site_id) do
+  # A request the app itself sends to a site (`Proxy.ForwardCall`'s `:door`),
+  # which need not be served to clients: the one host it was sent to.
+  defp reverse_site_relation(%{forward_call: %{site_host: host}}, host, _pinned_site_id)
+       when is_binary(host),
+       do: :pinned
+
+  defp reverse_site_relation(_state, host, pinned_site_id) do
     case SiteCache.match(host) do
       {:ok, %{site_id: ^pinned_site_id}} -> :pinned
       {:ok, _other_site} -> :other_site

@@ -88,6 +88,7 @@ defmodule AlterneraWeb.RequestLive.Show do
   alias Alternera.Work.Tasks
   alias AlterneraWeb.Components.Picture
   alias AlterneraWeb.LandscapeRows
+  alias AlterneraWeb.MigrationsLive.Components, as: MigrationsComponents
   alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.RequestLive.Builder
   alias AlterneraWeb.RequestLive.Drafts, as: DraftsSection
@@ -100,7 +101,7 @@ defmodule AlterneraWeb.RequestLive.Show do
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
 
-  @tabs ~w(request systems features technical conversation documents changes result pipelines brief check plan draft work)
+  @tabs ~w(request systems features technical conversation documents changes result pipelines brief check plan draft work migrations)
   @builder_tabs ~w(check plan draft work)
   # A request opens on Landscape (the tab `systems`), for everyone and in every state:
   # the picture of what it connects is the quickest way into it.
@@ -159,6 +160,7 @@ defmodule AlterneraWeb.RequestLive.Show do
      |> assign(:links, [])
      |> assign(:pipeline_work, [])
      |> assign(:built, %{rows: [], tests: %{count: 0}, choices: [], by_id: %{}})
+     |> assign(:migrations, MigrationsComponents.available?(tenant_id))
      |> assign(:scenario_view, nil)
      |> assign(:open_scenarios, MapSet.new())
      |> assign(:shown_features, MapSet.new())
@@ -259,7 +261,10 @@ defmodule AlterneraWeb.RequestLive.Show do
   defp shown_tab(socket, "files"), do: shown_tab(socket, "documents")
 
   defp shown_tab(socket, asked) do
-    tab = if asked in @tabs, do: asked, else: default_tab(socket)
+    tab =
+      if asked in @tabs and (asked != "migrations" or socket.assigns.migrations),
+        do: asked,
+        else: default_tab(socket)
 
     if tab in @builder_tabs and not builder_here?(socket) and not everyones?(socket, tab),
       do: @default_tab,

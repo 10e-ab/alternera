@@ -53,6 +53,7 @@ defmodule Alternera.TenantFeatures do
   @type id ::
           :pipelines
           | :tests
+          | :migrations
           | :resources
           | :simulator
           | :systems
@@ -81,6 +82,12 @@ defmodule Alternera.TenantFeatures do
       name: "Tests",
       group: "Build",
       description: "Mocks and checks on traffic, and scheduled pipeline tests."
+    },
+    %{
+      id: :migrations,
+      name: "Migrations",
+      group: "Build",
+      description: "Move integrations here from another platform, compared on recorded traffic."
     },
     %{
       id: :resources,
@@ -252,6 +259,7 @@ defmodule Alternera.TenantFeatures do
   @pages %{
     "pipelines" => [:pipelines],
     "tests" => [:tests],
+    "migrations" => [:migrations],
     "resources" => [:resources],
     "systems" => [:systems],
     "people" => [:systems],
@@ -277,8 +285,15 @@ defmodule Alternera.TenantFeatures do
          true <- Enum.all?(features, &off?(tenant_id, &1)) do
       first
     else
-      _open -> nil
+      _open -> migration_page_off(tenant_id, path)
     end
+  end
+
+  # A migration moves requests to a pipeline, so its pages need both features.
+  defp migration_page_off(tenant_id, path) do
+    if path |> String.split("/", trim: true) |> Enum.map(&URI.decode/1) |> segment() ==
+         "migrations" and off?(tenant_id, :pipelines),
+       do: :pipelines
   end
 
   # `/export/pipelines` and `/export/tests/:id` are of what they export; the

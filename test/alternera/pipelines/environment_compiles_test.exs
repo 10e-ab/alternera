@@ -524,7 +524,8 @@ defmodule Alternera.Pipelines.EnvironmentCompilesTest do
     assert {:ok, qa_version} = EnvironmentCompiles.compile(ctx.tenant.id, ctx.qa.id)
 
     # One of the tenant's own, older than the environments' next builds.
-    {:ok, pipelines} = EnvironmentReleases.pipelines(ctx.tenant.id, newest(ctx, ctx.qa))
+    {:ok, active} = EnvironmentReleases.active(ctx.tenant.id, ctx.qa.id)
+    {:ok, pipelines} = EnvironmentReleases.pipelines(ctx.tenant.id, active)
     assert {:ok, own_version} = CompilationSupervisor.compile_set(ctx.tenant.id, pipelines, [])
 
     update!(ctx, ctx.pipeline, %{priority: 50})

@@ -7604,6 +7604,89 @@ compile both read this list, so `CallTargets.fetch/2`, the host index and a
 compiled version all follow the release. Disabling a row is outside the
 release: the row is not read at all, so the off switch is immediate.
 
+A migration (`Pipelines.MigrationUnit`, table `migration_units`) is one
+integration on its way here from another platform: the conditions that pick its
+requests, the pipeline that is to take over, the request or the spec it belongs
+to, and for each environment a reverse site (`Pipelines.MigrationSite`, table
+`migration_sites`) with who `answers` there, `old` or `new`, and whether the two
+are compared. A site is in the environment its `environment_id` names, and in
+Live, the default one, without it, or when that environment does not count for
+want of the `environments` licence (`MigrationSite.environment/2`).
+
+Where the old platform answers, the pipeline is held: `MigrationUnit.held/3`
+gives the pipelines kept out of an environment, and no client, trigger or Call
+step there reaches one, however it is saved, enabled or released. In Live a
+unit's pipeline is held until it is made to answer there, whether the unit has a
+site in Live or not. A named environment that the unit has no site in runs the
+pipeline as before, unless it runs Live's list. What an environment runs is left
+without its held pipelines in these places:
+
+* Live: `live_pipelines/2`, with release control on or off;
+* an environment that follows saves: `Engine.saved_set/2`, with the held ids
+  kept beside the saved set;
+* an environment with a release of its own: `EnvironmentReleases.run_items/2`,
+  which its compiled set's key is made from too, so a set compiled with the
+  pipeline is not the one served without it;
+* an environment that takes releases and has none: Live's list, or, where the
+  unit says something else for it than for Live, a list of its own
+  (`Engine.follow_live/2`).
+
+When the migrations cannot be read, the list fails as it does for an unreadable
+revision. The release itself keeps the pipeline, and so does
+`candidate_pipelines/1`. `Changes.HoldMigrationPipeline` compares what is held
+before and after a write, and when it differs clears the lists on every node,
+compiles a compiled tenant again, and has each environment that compiles run
+interpreted until its new set is built (`EnvironmentCompiles.follow_holds/1`). A
+compile that was already running reads what is held once more before its set is
+used, and goes round again when it changed.
+
+A call with a draft token (<<draft-header>>) runs what is saved with the held
+pipelines in it (`{:saves, :all}` in `Engine.served/1`), so one can be tried
+before it answers.
+
+`Validations.MigrationAnswer` lets the pipeline answer only where it would run:
+enabled, and in the environment's release where one decides. A site where it
+answers can be marked `done`, which ends comparing there and goes when the
+old platform is made to answer again. Nothing else may
+change who answers: an enabled pipeline that some environment holds is not let
+go, by deleting the unit or giving it another pipeline
+(`Validations.MigrationPipeline`) or by taking away its site in a named
+environment (`Changes.ManageMigrationSites`, which also keeps a unit to one site
+in each environment), and neither a site in a migration nor the environment it
+is in is deleted, nor the site moved to another environment
+(`Validations.SiteInMigration`, `Validations.EnvironmentInMigration`). A pipeline
+that another pipeline calls is not taken into a migration. Deleting a pipeline, or
+turning it off, is not refused: the screens compare each site that says `new` with
+what its environment serves (`Engine.served_set/2`), and say when the pipeline does
+not run there. A unit that gets another pipeline starts over
+(`Changes.RestartMigration`): every site answers `old`, and its comparisons and
+findings are deleted.
+
+`Testing.MigrationComparison` runs the pipeline on the newest recorded requests of
+each site that is compared and keeps what differs. Where the pipeline answers,
+nothing the old platform does is recorded any more, so `Testing.OldPlatform` asks
+it: only when someone compares, only with requests whose method is `GET` or
+`HEAD`, at most 50 a site, two at a time, 30 seconds each. `MigrationSite.asks?/2`
+says beforehand whether that is possible: not when the unit's method conditions
+leave out both methods, not at a site without an upstream, and not at one whose
+sign-in is `required`, since the credential is taken off a request before it is
+recorded. A copy is a
+`Proxy.ForwardCall` that goes in at the site (`SiteCache.entry_of/2`, so no
+listener is needed) with `without_pipeline`, which `Engine.served/1` turns into
+the environment's set without that pipeline; a Call step to it finds it off, and
+the run has the private stores a draft's has. The site's sign-in and access
+rules apply as for a client. The copy has the client's headers without the trace
+and correlation headers, and its exchange names the request in
+`parent_exchange_id`; `ExchangeFlow` leaves it out of that request's calls. An
+answered copy is used by later comparisons too. A request with a masked header or
+URL, without its whole body, or for a host the site no longer has is not sent,
+and those and unanswered copies (a 401 or 403 counts as one) become a finding
+with `where` `copy` and the reason. Where the old platform answers, requests the
+pipeline was applied to are left out, so switching there and back compares nothing
+with itself. So are requests the old platform did not answer, by the recorded
+`upstream` (`OldPlatform.handled?/1`): a refusal, a mock, another pipeline's answer,
+or an upstream that failed.
+
 A `PipelineRelease` row is one release: `number`, per tenant, and
 `selection`, the pipeline ids and revisions it holds, pinned when it is
 made. `Releases.create/3` makes a ready one (the `:prepare` action): nothing
@@ -7994,10 +8077,11 @@ request whose caller did not name the pipelines: `served/1` reads the environmen
 (`EnvironmentSettings.source/1`, nil without the `environments`
 licence, but `:saves` for the built-in Saved environment,
 <<saved-environment>>). `:default` (no environment, no licence) takes `apply_live/3`,
-the tenant's live list. `:saves` takes `apply_saved/3`: the enabled
+the tenant's live list. `{:saves, id}` takes `apply_saved/4`: the enabled
 rows, prepared on the `:newest` registry source with no release's API
 versions, and kept under `{tenant_id, :saved_pipelines}`
-(`saved_set/1`). `{:releases, id}` takes `apply_environment/4`: the set
+(`saved_set/1`), without what a migration holds in the environment
+(`saved_set/2`). `{:releases, id}` takes `apply_environment/4`: the set
 of the environment's newest `PipelineReleaseActivation`, or the live
 list while it has none. The saved set runs interpreted through
 `apply_prepared/4`, which sets `:pipeline_call_targets` from the same
@@ -8099,7 +8183,8 @@ node. It answers `:off` when the environment's row does not have
 `compile_releases` and `location` `local`, reads the newest activation
 (`:none` without one), marks it `compiling`, reads its
 pipelines at their revisions (`EnvironmentReleases.pipelines/2`), and
-computes the share key (`key/2`): a SHA-256 of the activation's `items`,
+computes the share key (`key/2`): a SHA-256 of the activation's `items`
+without those a migration holds there (`run_items/2`),
 the release's `pinned_schemas`, `pinned_definitions` and
 `pinned_examples`, the activation's `api_versions`, the count and newest
 `inserted_at` of the tenant's `api_definition_releases` at or before its
@@ -13635,6 +13720,30 @@ findings by the difference's key, which holds no value but a status, so a
 difference that many requests share is one finding with a count. A request whose
 pipeline has a step no recording can answer is never counted as the same.
 Nothing is stored.
+
+`Testing.MigrationComparison` runs the same comparison for a migration
+(`Pipelines.MigrationUnit`), and stores what it finds. `run/2` takes all the
+unit's sites that are compared and where the old platform answers: from each up
+to 100 of the newest requests that match the unit's conditions
+(`FlowBatch.requests_of_site/3`, of the last 30 days), and for every open
+finding up to three requests that had it before. Each site keeps the ids of the
+requests it was compared on. A `Testing.MigrationFinding` is one difference by
+its key (a key over 1,000 bytes by its SHA-256), of the unit and not of a site,
+with the ids of the requests that had it, those of a site not compared this time
+kept, and a status: `open`, `accepted` and
+`ignored` are a person's, `fixed` is set when a request that had it was compared
+again and no request has it any longer. Found again, a fixed one is open; an
+accepted or ignored one stays as decided. `counts/2` counts a site's request as
+different while one of its findings is open. No recorded value is stored:
+`examples/3` runs the newest request of each finding again and masks for whoever
+asks. One comparison of a unit is stored at a time, under a lock on its row.
+
+`Intakes.MigrationProposal` adds what an accepted finding means, in a person's
+words, as a scenario to the request the unit belongs to
+(`Intakes.ScenarioChanges`), which takes it to the spec when it is built. A unit
+that belongs straight to a spec gets a draft request for that spec first.
+Opening the finding again takes the scenario off the request, unless a build
+wrote it into the spec.
 
 `Testing.FlowComparison` runs either for the Workbench's tabs and the
 `compare_traffic_with_pipeline` tool, and turns the result into rows. A difference in a

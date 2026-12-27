@@ -9,7 +9,8 @@ defmodule Alternera.Pipelines.Releases do
   gets the revision `released_revision` names, read back from its version
   (`Revisions`). A pipeline never released is out of the live list; a
   disabled row is out of it whatever was released, so the off switch does
-  not wait for a release. `live_pipelines/1` is what the engine's list and a
+  not wait for a release. A pipeline a migration holds (`MigrationUnit`) is
+  out of it too. `live_pipelines/1` is what the engine's list and a
   compile are built from.
 
   A request in a named environment gets what that environment serves
@@ -28,6 +29,7 @@ defmodule Alternera.Pipelines.Releases do
   alias Alternera.Pipelines.Changes.ClearCacheAfterChange
   alias Alternera.Pipelines.CompilationSupervisor
   alias Alternera.Pipelines.CompiledModule
+  alias Alternera.Pipelines.MigrationUnit
   alias Alternera.Pipelines.OverLimitNotices
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.PipelineRelease
@@ -111,14 +113,18 @@ defmodule Alternera.Pipelines.Releases do
   whole list: a list without it could skip an auth pipeline, and serving the
   candidate in its place would be a release nobody made. The engine then
   keeps the list it last served (`Engine`).
+
+  With `environment_id`, what a named environment that runs Live's list gets:
+  the same, but for what a migration says of that environment.
   """
-  @spec live_pipelines(String.t()) :: {:ok, [Pipeline.t()]} | :error
-  def live_pipelines(tenant_id) do
-    case release_control(tenant_id) do
-      {:ok, true} -> released_pipelines(tenant_id)
-      {:ok, false} -> candidate_pipelines(tenant_id)
-      :error -> :error
-    end
+  @spec live_pipelines(String.t(), String.t() | nil) :: {:ok, [Pipeline.t()]} | :error
+  def live_pipelines(tenant_id, environment_id \\ nil) do
+    # A migration's pipeline answers no client while another platform does. Not
+    # knowing which those are fails the list, as an unreadable revision does.
+    with {:ok, control?} <- release_control(tenant_id),
+         {:ok, pipelines} <-
+           if(control?, do: released_pipelines(tenant_id), else: candidate_pipelines(tenant_id)),
+         do: MigrationUnit.without_held(pipelines, tenant_id, environment_id, true)
   end
 
   @doc "What a save adds to its message: that it is not live yet, or nothing."

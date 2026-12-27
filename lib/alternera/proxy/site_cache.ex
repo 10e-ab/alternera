@@ -158,6 +158,28 @@ defmodule Alternera.Proxy.SiteCache do
     end
   end
 
+  @doc """
+  The entry of `site`, whose `:hostnames` are loaded, for a request to `host`,
+  as `match/1` answers it where the site is served. For a request the app sends
+  itself, which needs no listener; `:no_match` when `host` is not the site's or
+  the site is switched off.
+  """
+  @spec entry_of(ReverseSite.t(), String.t() | nil) :: {:ok, entry()} | :no_match
+  def entry_of(%{enabled: false}, _host), do: :no_match
+
+  def entry_of(site, host) do
+    found =
+      site.hostnames
+      |> Enum.map(&{&1, &1})
+      |> HostPattern.Index.build()
+      |> HostPattern.Index.lookup(host)
+
+    case found do
+      [hostname | _] when is_binary(hostname) -> {:ok, build_entry(site, %{hostname: hostname})}
+      _none -> :no_match
+    end
+  end
+
   @doc "The `:reverse` context of the site `entry` for a request from `client_ip` (as `ReverseProxy.Ingress` builds it)."
   @spec context(entry(), String.t(), binary() | nil) :: map()
   def context(entry, client_ip, client_certificate_der \\ nil) do

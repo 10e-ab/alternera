@@ -28,6 +28,7 @@ defmodule Alternera.Testing do
     resource Alternera.Testing.Test
     resource Alternera.Testing.TestExecution
     resource Alternera.Testing.TestUpdateCandidate
+    resource Alternera.Testing.MigrationFinding
     resource Alternera.Testing.Scenario
     resource Alternera.Testing.ScenarioExecution
     resource Alternera.Testing.Environment

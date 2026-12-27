@@ -54,6 +54,7 @@ defmodule Alternera.Proxy.ReverseSite do
     UpstreamHostAllowed
   }
 
+  alias Alternera.Pipelines.Validations.SiteInMigration
   alias Alternera.Proxy.SiteCache.RefreshChange
   alias Alternera.Settings.Defaults
 
@@ -259,6 +260,7 @@ defmodule Alternera.Proxy.ReverseSite do
 
       validate {UsagePlanInTenant, attributes: [:default_usage_plan_id, :anonymous_usage_plan_id]}
       validate EnvironmentInTenant
+      validate SiteInMigration
 
       change {EnforceCertificateReference, []}
       change {ManageHostnames, []}
@@ -287,6 +289,8 @@ defmodule Alternera.Proxy.ReverseSite do
     destroy :destroy do
       primary? true
       require_atomic? false
+
+      validate SiteInMigration
 
       change {RefreshChange, []}
       change {BroadcastClientLimitsChanged, []}

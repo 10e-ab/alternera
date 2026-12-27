@@ -424,6 +424,68 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       # Drawn by the shared alerts view, whose summary carries the link.
       "../alerts_here.ex"
     ),
+    page.(
+      :migrations,
+      AlterneraWeb.MigrationsLive,
+      "/migrations",
+      :migrations,
+      "migrations_live.ex"
+    ),
+    page.(
+      :migration_page,
+      AlterneraWeb.MigrationsLive.Show,
+      "/migrations/:id",
+      :migration_page,
+      "migrations_live/show.ex"
+    ),
+    tab.(
+      :spec_migrations,
+      "specs_live/show.html.heex",
+      "migrations",
+      "/specs/:id",
+      :migrations,
+      "migrations_live/section.ex"
+    ),
+    tab.(
+      :request_migrations,
+      "request_live/show.html.heex",
+      "migrations",
+      "/requests/:id",
+      :migrations,
+      "migrations_live/section.ex"
+    ),
+    tab.(
+      :migration_open,
+      "migrations_live/show.ex",
+      "open",
+      "/migrations/:id",
+      :migration_page,
+      "migrations_live/show.ex"
+    ),
+    tab.(
+      :migration_accepted,
+      "migrations_live/show.ex",
+      "accepted",
+      "/migrations/:id",
+      :migration_page,
+      "migrations_live/show.ex"
+    ),
+    tab.(
+      :migration_ignored,
+      "migrations_live/show.ex",
+      "ignored",
+      "/migrations/:id",
+      :migration_page,
+      "migrations_live/show.ex"
+    ),
+    tab.(
+      :migration_fixed,
+      "migrations_live/show.ex",
+      "fixed",
+      "/migrations/:id",
+      :migration_page,
+      "migrations_live/show.ex"
+    ),
     page.(:specs, AlterneraWeb.SpecsLive, "/specs", :specs, "specs_live.ex"),
     page.(
       :spec_page,

@@ -15,6 +15,7 @@ defmodule Alternera.Testing.FlowBatch do
   kept.
   """
 
+  require Ash.Expr
   require Ash.Query
   require Logger
 
@@ -78,13 +79,31 @@ defmodule Alternera.Testing.FlowBatch do
         {:error, :no_host}
 
       origin ->
-        from = UUIDv7.from_datetime(DateTime.add(like.requested_at, -@days_back, :day))
-        # A flow is not compared before it has been still this long, and on a
-        # busy host the newest requests would all be such.
-        quiet = ExchangeFlow.quiet_seconds()
-        before = UUIDv7.from_datetime(DateTime.add(DateTime.utc_now(), -quiet, :second))
-        scan({like.tenant_id, spellings(origin), from}, pipeline, opts, before, [], 0)
+        since = DateTime.add(like.requested_at, -@days_back, :day)
+        scan({like.tenant_id, at_origin(origin), since}, pipeline, opts)
     end
+  end
+
+  @doc """
+  The ids of the newest requests that came in through the reverse site
+  `site_id` and match the conditions of `owner` (a map with `tenant_id` and
+  `conditions`), as `requests/3` answers them, of the last #{@days_back} days.
+  With `:only`, a function of an exchange, just those it is true for.
+  """
+  @spec requests_of_site(String.t(), map(), keyword()) ::
+          {:ok, %{ids: [String.t()], scanned: non_neg_integer(), more?: boolean()}}
+          | {:error, term()}
+  def requests_of_site(site_id, %{tenant_id: tenant_id} = owner, opts) do
+    since = DateTime.add(DateTime.utc_now(), -@days_back, :day)
+    scan({tenant_id, Ash.Expr.expr(reverse_site_id == ^site_id), since}, owner, opts)
+  end
+
+  defp scan({tenant_id, which, since}, owner, opts) do
+    # A flow is not compared before it has been still this long, and on a
+    # busy host the newest requests would all be such.
+    quiet = ExchangeFlow.quiet_seconds()
+    before = UUIDv7.from_datetime(DateTime.add(DateTime.utc_now(), -quiet, :second))
+    scan({tenant_id, which, UUIDv7.from_datetime(since)}, owner, opts, before, [], 0)
   end
 
   @doc "The scheme, host and port of a recorded URL, as it is written there."
@@ -115,7 +134,11 @@ defmodule Alternera.Testing.FlowBatch do
     limit = Keyword.fetch!(opts, :limit)
 
     with {:ok, page} <- page(where, before, opts) do
-      matching = for exchange <- page, matches?(exchange, pipeline), do: exchange.id
+      only = Keyword.get(opts, :only, fn _exchange -> true end)
+
+      matching =
+        for exchange <- page, only.(exchange), matches?(exchange, pipeline), do: exchange.id
+
       found = found ++ matching
       scanned = scanned + length(page)
 
@@ -138,22 +161,30 @@ defmodule Alternera.Testing.FlowBatch do
   defp matches?(exchange, pipeline),
     do: match?({[_], []}, FlowRun.split_matching(exchange, [pipeline]))
 
+  defp at_origin(origin) do
+    {bare, with_port} = spellings(origin)
+
+    Ash.Expr.expr(
+      fragment(
+        "(starts_with(lower(?), ?) OR starts_with(lower(?), ?))",
+        url,
+        ^bare,
+        url,
+        ^with_port
+      )
+    )
+  end
+
   # What a pipeline's own step sent to a reverse site is not a request of a
   # client's.
-  defp page({tenant_id, {bare, with_port}, from}, before, opts) do
+  defp page({tenant_id, which, from}, before, opts) do
     query =
       HttpExchange
       |> Ash.Query.filter(
         tenant_id == ^tenant_id and id >= ^from and id < ^before and direction == :reverse and
-          is_nil(parent_exchange_id) and
-          fragment(
-            "(starts_with(lower(?), ?) OR starts_with(lower(?), ?))",
-            url,
-            ^bare,
-            url,
-            ^with_port
-          )
+          is_nil(parent_exchange_id)
       )
+      |> Ash.Query.filter(^which)
       |> Ash.Query.sort(id: :desc)
       |> Ash.Query.limit(@page)
 

@@ -124,6 +124,7 @@ defmodule Alternera.Testing.Environment do
 
       # Saved goes only with its tenant (`Accounts.TenantDeletion`).
       validate &__MODULE__.validate_not_builtin/2
+      validate Alternera.Pipelines.Validations.EnvironmentInMigration
 
       # The database cascades the environment's variables away; the cached
       # copies in the substitutor would otherwise keep resolving.

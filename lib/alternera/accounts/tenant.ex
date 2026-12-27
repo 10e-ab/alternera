@@ -569,7 +569,7 @@ defmodule Alternera.Accounts.Tenant do
         allow_nil? false
         # `TenantFeatures.stored_ids/0`, written out: that module names this one.
         constraints match:
-                      ~r/\A(pipelines|tests|resources|systems|specs|requests|alerts|observatory|simulator)\z/
+                      ~r/\A(pipelines|tests|migrations|resources|systems|specs|requests|alerts|observatory|simulator)\z/
       end
 
       argument :on?, :boolean, allow_nil?: false
