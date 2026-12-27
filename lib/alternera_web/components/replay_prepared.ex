@@ -156,8 +156,9 @@ defmodule AlterneraWeb.Components.ReplayPrepared do
 
   @doc """
   The steps that prepare a request in pipeline `id`, `%{id:, name:, where:,
-  value:, note:}`: a Set step has a row for each value, any other the line
-  the flow view says of it (`FlowGraph`). `[]` for one that is not read.
+  value:, note:}`: a step that lists values and where each goes (Set) has a
+  row for each, any other the line the flow view says of it (`FlowGraph`).
+  `[]` for one that is not read.
   """
   @spec steps(String.t() | nil, term(), String.t()) :: [map()]
   def steps(nil, _user, _tenant_id), do: []
@@ -195,7 +196,8 @@ defmodule AlterneraWeb.Components.ReplayPrepared do
     own_rows(node) ++ inner
   end
 
-  defp own_rows(%{plugin: "set", settings: %{"values" => [_ | _] = values}} = node) do
+  # By the shape of the settings, as `step_where/1`, whatever the plugin.
+  defp own_rows(%{settings: %{"values" => [%{"to" => _} | _] = values}} = node) do
     for {value, index} <- Enum.with_index(values) do
       row(node, index, where(value["to"]), set_value(value))
     end
