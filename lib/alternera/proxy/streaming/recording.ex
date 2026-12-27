@@ -1172,6 +1172,12 @@ defmodule Alternera.Proxy.Streaming.Recording do
 
         :empty_receive ->
           :noop
+
+        :head_only ->
+          # Declined to the caller, as above: a view without its bodies would
+          # make an empty mock of the exchange.
+          {:ok, _view} = acc |> without_bodies() |> do_emit(head_only(ctx))
+          :noop
       end
     rescue
       e ->
@@ -1450,6 +1456,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
              :unauthenticated,
              :sign_in_blocked,
              :source_not_allowed,
+             :draft_not_accepted,
              :rate_limited,
              :quota_exceeded,
              :loop_detected
@@ -1512,6 +1519,16 @@ defmodule Alternera.Proxy.Streaming.Recording do
   # A message source's receive that brought nothing, at a schedule's
   # `record_source_calls: :messages`, is declined like that too
   # (`empty_receive?/2`); a failed one is recorded.
+  # A call that came in with an `Alternera-Draft` token is always recorded, so
+  # that a tenant sees every use of one: where anything above skips the row,
+  # it is written without the bodies.
+  defp recording_gate(acc, %{draft: %{token_id: token_id}} = ctx) when is_binary(token_id) do
+    case recording_gate(acc, Map.delete(ctx, :draft)) do
+      :admit -> :admit
+      _skipped -> :head_only
+    end
+  end
+
   defp recording_gate(acc, %{tenant_id: tenant_id} = ctx) do
     cond do
       not completed?(ctx) -> :admit
@@ -1519,6 +1536,22 @@ defmodule Alternera.Proxy.Streaming.Recording do
       empty_receive?(acc, ctx) -> :empty_receive
       true -> gate_verdict(tenant_id)
     end
+  end
+
+  defp without_bodies(acc) do
+    for tee <- [acc.request_body_tee, acc.response_body_tee], tee != nil, do: BodyTee.discard(tee)
+    %{acc | request_body_tee: nil, response_body_tee: nil}
+  end
+
+  # What else of the exchange holds a body: the copies its steps rewrote, what
+  # each step read and wrote (its execution), and what a spy compared.
+  defp head_only(ctx) do
+    meta = Map.get(ctx, :metadata) || %ExchangeMetadata{}
+    directives = Map.put(meta.directives, :record_execution, false)
+
+    ctx
+    |> Map.put(:metadata, %{meta | rewritten_bodies: %{}, directives: directives})
+    |> Map.delete(:spy_test_info)
   end
 
   # The most of an answer's body a source's empty-receive check sees: an
@@ -1770,7 +1803,9 @@ defmodule Alternera.Proxy.Streaming.Recording do
 
     client_ip = Map.get(ctx, :client_ip) || "127.0.0.1"
 
-    meta = Map.get(ctx, :metadata) || %ExchangeMetadata{}
+    meta =
+      (Map.get(ctx, :metadata) || %ExchangeMetadata{})
+      |> ExchangeMetadata.put(:draft, Map.get(ctx, :draft))
 
     recorded_url = acc.request_url || build_url(scheme, authority, clean_path)
 

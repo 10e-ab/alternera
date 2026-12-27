@@ -20,6 +20,7 @@ defmodule Alternera.Pipelines.OutboundCall do
   alias Alternera.Pipelines.TenantVars
   alias Alternera.Plugin.CallAdapter
   alias Alternera.Proxy.ClientIdentityToken
+  alias Alternera.Proxy.DraftCall
   alias Alternera.Proxy.ForwardCall
   alias Alternera.Settings
 
@@ -61,6 +62,7 @@ defmodule Alternera.Pipelines.OutboundCall do
       environment_id: TenantVars.environment(request) || Map.get(context, :environment_id),
       request_draft: request_draft(request),
       open_draft: open_draft(request),
+      draft_call: DraftCall.of(Map.get(request, :auth_info)),
       depth: Map.get(context, :call_depth, 0) + 1
     }
     |> with_record_exchange(request, context)
@@ -186,10 +188,13 @@ defmodule Alternera.Pipelines.OutboundCall do
   # never left says so (`sent: false`), with the refusal's status and pause.
   defp guarded(call, guards, context, cap) do
     started = System.monotonic_time(:microsecond)
-    # A gate keeps its state per environment (`environment_id`).
+    # A gate keeps its state per environment, a draft's in a space of its own.
+    environment_id = Map.get(context, :environment_id)
+
     guard_context = %{
       tenant_id: Map.get(context, :tenant_id),
-      environment_id: Map.get(context, :environment_id),
+      environment_id: environment_id,
+      gate_environment_id: Map.get(context, :gate_environment_id, environment_id),
       time_left_ms: call.timeout_ms
     }
 

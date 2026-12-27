@@ -17,6 +17,7 @@ defmodule Alternera.Pipelines.LinkedExchangeSnapshotTest do
   alias Alternera.Pipelines.ExchangeSnapshot
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Preview
+  alias Alternera.Proxy.ExchangeMetadata
   alias Alternera.Proxy.HttpExchange
   alias Alternera.Repo
 
@@ -207,5 +208,19 @@ defmodule Alternera.Pipelines.LinkedExchangeSnapshotTest do
       Ecto.UUID.dump!(exchange.tenant_id),
       Ecto.UUID.dump!(exchange.id)
     ])
+  end
+
+  test "the copy keeps which draft answered the exchange", %{tenant: tenant} do
+    fact = %{"ran" => "draft", "request_id" => "r", "reference" => "r", "base" => "saved"}
+    ran = exchange(tenant, %{metadata: %{"draft" => fact}})
+    copy = ran |> ExchangeSnapshot.build_for_pipeline() |> Jason.encode!() |> Jason.decode!()
+    kept = ExchangeSnapshot.as_exchange(copy, tenant.id)
+
+    assert %{ran: "draft", request_id: "r", base: "saved"} =
+             ExchangeMetadata.get(kept.metadata, :draft)
+
+    plain = tenant |> exchange() |> ExchangeSnapshot.build_for_pipeline()
+    plain = ExchangeSnapshot.as_exchange(plain, tenant.id)
+    assert ExchangeMetadata.get(plain.metadata, :draft) == nil
   end
 end

@@ -70,6 +70,7 @@ defmodule Alternera.Pipelines.PreviewUpstream do
   alias Alternera.Pipelines.ExchangeSnapshot
   alias Alternera.Pipelines.SavedStepOutputs
   alias Alternera.Pipelines.WireSecrets
+  alias Alternera.Proxy.DraftCall
   alias Alternera.Proxy.ForwardCall
   alias Alternera.Proxy.ReplayExecutor
   alias Alternera.Settings.Defaults
@@ -105,7 +106,8 @@ defmodule Alternera.Pipelines.PreviewUpstream do
 
   @doc "The header names the fingerprint leaves out."
   @spec ignored_headers() :: [String.t()]
-  def ignored_headers, do: [ForwardCall.depth_header() | @ignored_headers]
+  def ignored_headers,
+    do: [ForwardCall.depth_header(), DraftCall.header() | @ignored_headers]
 
   @doc "Whether playing `method` only reads (it plays without a confirmation)."
   @spec safe_method?(String.t()) :: boolean()

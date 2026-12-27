@@ -218,6 +218,8 @@ defmodule Alternera.ExportImport.TenantResources do
 
   @empty_group %{created: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0, errors: []}
 
+  # `accept_draft_calls` is not among them: importing a file must not open a
+  # site to calls that run drafts. A person switches it on in each place.
   @site_fields ~w(enabled upstream_scheme upstream_host upstream_port host_header_policy
                   forward_headers send_traceparent send_correlation_id send_request_start
                   send_server_timing

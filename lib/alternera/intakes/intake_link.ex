@@ -105,7 +105,7 @@ defmodule Alternera.Intakes.IntakeLink do
     policy action(:built_against) do
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
-      forbid_if Alternera.Intakes.Checks.ViaApiKey
+      forbid_if Alternera.Checks.ViaApiKey
 
       authorize_if expr(
                      exists(

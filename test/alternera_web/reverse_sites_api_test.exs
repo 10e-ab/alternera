@@ -432,6 +432,44 @@ defmodule AlterneraWeb.ReverseSitesApiTest do
     end
   end
 
+  describe "accept_draft_calls" do
+    test "is shown, and an API key turns it off but not on", %{
+      conn: conn,
+      tenant: tenant,
+      tenant_id: tenant_id
+    } do
+      site = create_site!(conn, tenant_id, %{})
+      id = site["data"]["id"]
+      assert site["data"]["attributes"]["accept_draft_calls"] == false
+
+      put = fn value ->
+        patch(conn, site_path(tenant_id, id), %{
+          "data" => %{
+            "type" => "reverse_site",
+            "id" => id,
+            "attributes" => %{"accept_draft_calls" => value}
+          }
+        })
+      end
+
+      assert json_response(put.(true), 403)
+      params = site_params(%{"accept_draft_calls" => true})
+      assert json_response(post(conn, sites_path(tenant_id), params), 403)
+
+      admin = Alternera.SpecsFixtures.member(tenant, "tenant_admin")
+
+      Alternera.Proxy.ReverseSite
+      |> Ash.get!(id, tenant: tenant_id, authorize?: false)
+      |> Ash.Changeset.for_update(:update, %{accept_draft_calls: true}, actor: admin)
+      |> Ash.update!(tenant: tenant_id)
+
+      shown = json_response(get(conn, site_path(tenant_id, id)), 200)
+      assert shown["data"]["attributes"]["accept_draft_calls"] == true
+      off = json_response(put.(false), 200)
+      assert off["data"]["attributes"]["accept_draft_calls"] == false
+    end
+  end
+
   describe "PATCH /:id/enable and /:id/disable" do
     test "disable then enable toggles the site switch", %{conn: conn, tenant_id: tenant_id} do
       site = create_site!(conn, tenant_id, %{"hostnames" => [unique_hostname()]})

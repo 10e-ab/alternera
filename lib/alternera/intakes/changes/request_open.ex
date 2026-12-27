@@ -1,7 +1,8 @@
 defmodule Alternera.Intakes.Changes.RequestOpen do
   @moduledoc """
   Refuses to take or save a draft (`Pipelines.RequestDraft`) of a request
-  that is built or declined. The request is read in the write's own
+  that is built or declined, or to make a draft token for one
+  (`Pipelines.DraftToken`, `cannot: "called"`). The request is read in the write's own
   transaction and locked (`lock/2`), as `RefuseBuiltWithDraft` locks it
   before it looks for drafts: of a draft taken and its request marked as
   built at the same moment, the second to come sees the first.
@@ -16,10 +17,12 @@ defmodule Alternera.Intakes.Changes.RequestOpen do
   alias Alternera.Intakes.Intake
 
   @impl true
-  def change(changeset, _opts, _context),
-    do: Ash.Changeset.before_action(changeset, &check/1, prepend?: true)
+  def change(changeset, opts, _context) do
+    cannot = Keyword.get(opts, :cannot, "changed")
+    Ash.Changeset.before_action(changeset, &check(&1, cannot), prepend?: true)
+  end
 
-  defp check(changeset) do
+  defp check(changeset, cannot) do
     id = Ash.Changeset.get_attribute(changeset, :intake_id)
 
     case lock(id, changeset.tenant) do
@@ -27,11 +30,11 @@ defmodule Alternera.Intakes.Changes.RequestOpen do
         if status in Flow.open() do
           changeset
         else
-          Logger.warning("Request draft of #{id} refused: the request is #{status}")
+          Logger.warning("A draft of request #{id} cannot be #{cannot}: the request is #{status}")
 
           Ash.Changeset.add_error(changeset,
             field: :intake_id,
-            message: "the request is #{Flow.label(status)}, so its drafts cannot be changed"
+            message: "the request is #{Flow.label(status)}, so its drafts cannot be #{cannot}"
           )
         end
 

@@ -122,7 +122,8 @@ defmodule Alternera.Plugins.CircuitBreaker do
     guard = %{
       kind: :circuit_breaker,
       tenant_id: Map.get(context, :tenant_id),
-      environment_id: Map.get(context, :environment_id),
+      # The environment whose state it is, or a draft's own space.
+      environment_id: Map.get(context, :gate_environment_id, Map.get(context, :environment_id)),
       name: opts.name || "#{Map.get(context, :pipeline_id)}/#{Map.get(context, :step)}",
       settings: opts.settings
     }

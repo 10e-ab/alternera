@@ -30,6 +30,7 @@ defmodule Alternera.Proxy.RequestEnvironment do
   require Logger
 
   alias Alternera.Licensing
+  alias Alternera.Proxy.DraftCall
   alias Alternera.Proxy.TtlCache
   alias Alternera.Settings.Defaults
 
@@ -100,20 +101,24 @@ defmodule Alternera.Proxy.RequestEnvironment do
   request refused before `put/2` is not recorded in the last one's. An
   environment the connection itself carries (a Request step's call, a
   token fetch, a replay's choice) stays.
+
+  The draft an `Alternera-Draft` header named (`Proxy.DraftCall`) goes the
+  same way, and stays for the same connections: it belongs to one request.
   """
   @spec forget(map() | nil) :: map() | nil
   def forget(%{inherited_environment: true} = auth_info), do: auth_info
   def forget(%{token_fetch: %{environment_id: _}} = auth_info), do: auth_info
   def forget(%{chosen_environment: %{id: _}} = auth_info), do: auth_info
 
-  def forget(%{environment_id: _} = auth_info) do
-    case Map.delete(auth_info, :environment_id) do
+  def forget(%{} = auth_info) do
+    case auth_info |> Map.delete(:environment_id) |> DraftCall.forget() do
+      ^auth_info -> auth_info
       empty when map_size(empty) == 0 -> nil
       rest -> rest
     end
   end
 
-  def forget(auth_info), do: auth_info
+  def forget(nil), do: nil
 
   @doc "The environment `put/2` set on `auth_info`, or nil."
   @spec of(map() | nil) :: String.t() | nil

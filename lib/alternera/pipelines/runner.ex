@@ -5364,9 +5364,12 @@ defmodule Alternera.Pipelines.Runner do
         # it only then.
         outputs_read: outputs_read(step),
         guards: Map.get(frame.ex, :guards, []),
-        # The exchange's environment, nil for the default one: a gate
-        # (Throttle, Circuit breaker) keeps its state per environment.
+        # The exchange's environment, nil for the default one.
         environment_id: Map.get(frame.ex, :store_environment),
+        # The one a gate (Throttle, Circuit breaker) keeps its state for:
+        # the exchange's, or a draft's own space (`Store.Scope.gates/2`).
+        gate_environment_id:
+          Scope.gates(Map.get(frame.ex, :store_scope), Map.get(frame.ex, :store_environment)),
         owner: flight_owner(frame),
         exchange_request: exchange_request(frame),
         plugin: Map.get(step, :module),
@@ -9965,7 +9968,9 @@ defmodule Alternera.Pipelines.Runner do
   defp inline_mark(summary, %{inline?: true}), do: Map.put(summary, :inline, true)
 
   # A draft a send ran (`Pipelines.Engine`): it has no revision to name.
-  defp inline_mark(summary, %{draft_run?: true}), do: Map.put(summary, :draft_run, true)
+  defp inline_mark(summary, %{draft_run?: true} = callee),
+    do: Map.merge(summary, %{draft_run: true, draft_save: Map.get(callee, :draft_save)})
+
   defp inline_mark(summary, _callee), do: summary
 
   # A Call step's outcome holds the called pipeline's outcomes (`calls`)

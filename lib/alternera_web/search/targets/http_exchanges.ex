@@ -278,6 +278,8 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
       :pipeline_reductions,
       # Mock or spy (the `test_kind` fact of `metadata`), for its column.
       :test_kind,
+      # Which draft ran (the `draft` fact), for its column.
+      :draft_ran,
       client: Ash.Query.select(Alternera.Accounts.Client, [:id, :username, :display_name])
     ]
   end
@@ -778,6 +780,7 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
       ExtraColumns.column("Test Matching", :test_matching_time_us, :duration_us, "w-32"),
       ExtraColumns.column("Test Matching Mode", :test_matching_mode, :text, "w-36"),
       ExtraColumns.column("Test Kind", :test_kind, :text, "w-24"),
+      ExtraColumns.column("Draft", :draft_ran, :text, "w-28"),
       ExtraColumns.column("Assertion Failed", :test_assertion_failed, :bool, "w-32"),
       ExtraColumns.column("Test ID", :executed_test_id, :mono, "w-80"),
       ExtraColumns.column("Test Execution", :test_execution_id, :mono, "w-80"),

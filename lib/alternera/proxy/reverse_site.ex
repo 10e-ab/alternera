@@ -129,6 +129,7 @@ defmodule Alternera.Proxy.ReverseSite do
       :key_exchange_client,
       :key_exchange_client_report_only,
       :environment_id,
+      :accept_draft_calls,
       :hostnames,
       :inserted_at,
       :updated_at
@@ -178,7 +179,8 @@ defmodule Alternera.Proxy.ReverseSite do
         :default_usage_plan_id,
         :anonymous_usage_plan_id,
         :rate_limit_fields,
-        :environment_id
+        :environment_id,
+        :accept_draft_calls
       ]
 
       argument :hostnames, {:array, :string} do
@@ -239,7 +241,8 @@ defmodule Alternera.Proxy.ReverseSite do
         :default_usage_plan_id,
         :anonymous_usage_plan_id,
         :rate_limit_fields,
-        :environment_id
+        :environment_id,
+        :accept_draft_calls
       ]
 
       argument :hostnames, {:array, :string} do
@@ -312,6 +315,17 @@ defmodule Alternera.Proxy.ReverseSite do
   end
 
   policies do
+    # Opening a site to draft calls is a person's to do, as making the tokens
+    # it takes is (`Pipelines.DraftToken`). Ahead of the bypasses, so that it
+    # holds for a super admin's key too; a key may still switch it off.
+    policy [
+      action_type([:create, :update]),
+      {Alternera.Policies.ChangingAnyAttribute, attributes: [:accept_draft_calls]}
+    ] do
+      forbid_if Alternera.Checks.ViaApiKey
+      authorize_if always()
+    end
+
     bypass {Alternera.Policies.SuperAdminCheck, []} do
       authorize_if always()
     end
@@ -505,6 +519,14 @@ defmodule Alternera.Proxy.ReverseSite do
       public? true
 
       description "Whether responses carry RateLimit-Policy and RateLimit fields, telling a client with a usage plan what it has left. They name no plan and no client."
+    end
+
+    attribute :accept_draft_calls, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description "Whether a call at this site may name a draft with the Alternera-Draft header, to run a request's drafts or what is saved instead of Live. It adds to the site's sign-in. Off, a call with the header is refused. Only a signed-in person can turn it on; an API key can turn it off."
     end
 
     attribute :api_key_header, :string do

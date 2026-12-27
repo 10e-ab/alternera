@@ -3527,8 +3527,8 @@ process (`PipelineHook.decide_without_steps/4`): `decide/4` with
 `Engine.no_steps_option/0`, under which `apply_pipelines/3` returns only
 for a request that ends on the host check (no pipeline of the tenant
 names its host, <<pipeline-evaluation>>) and throws before it would match
-a pipeline (a host with pipelines, a release preview, a trigger's given
-pipelines), which `BodyMatch.decide_without_steps/4` answers as `:steps`.
+a pipeline (a host with pipelines, an environment's own set, a draft, a
+trigger's given pipelines), which `BodyMatch.decide_without_steps/4` answers as `:steps`.
 A request to a host no pipeline names runs no step, so there is nothing a
 task would be stopped for, and it is most of a forward proxy's traffic:
 starting the task, copying the request into it and the decision back,
@@ -11365,8 +11365,8 @@ environments. A choice from Run, and any send where this node does not listen
 at the exchange's door (`ReplayExecutor.listening?/1`), is served in the app:
 `ReplayExecutor.replay/2` with `:request_draft`, `:open_draft` or `:in_app`
 hands the request to `Proxy.ForwardCall` with `in_app: true` instead of
-dialing a listener. Which draft runs is an argument and never a header or a
-token, so no client can ask for one. A `:reverse` request whose host is a
+dialing a listener. Which draft runs is an argument here; a client outside the
+app asks for one with a token (<<draft-calls>>). A `:reverse` request whose host is a
 site of the tenant's comes in with that site's context (`SiteCache.context/3`,
 which `ReverseProxy.Ingress` builds its own with), its sign-in and upstream
 included. While the reverse proxy is off, no site is served and the call
@@ -11374,6 +11374,23 @@ carries `no_site: true`: the pipelines run, and a request none of them
 answers or moves gets the answer-only site's 404 and is not dialed. With it
 on, a host that is no site of the tenant's is refused. An in-app call has no
 `report`, so a failure is the answer a client would have got.
+
+With no pipeline, as from the monitor, Run is there only for an exchange
+whose `metadata.draft` says it ran a request's draft that an open request
+still holds (`Drafts.for_request/2`, as the viewer) or the last saved
+version: that, which it starts on, and Live. The first two are served in the
+app with all of the request's drafts, in the environment the exchange ran in;
+Live goes in by the listener. A token's call is sent again as the token ran it
+(`:draft_call`, from `DraftCall.again/1`): `metadata.draft.base` is "saved" for
+it, and nil for a draft sent from the app, which goes as `:request_draft`. The
+draft is offered only while the request holds every draft that ran
+(`ExchangeExecutions.drafted/3`, called ones included), since the pipeline of
+one that is gone would run live. They are read again on the send, which is
+refused when one is gone, switched off or, unless a Call step ran it, private.
+An exchange whose head announces a body that is not stored, as one refused for
+its header, is not sent until a body is written or cleared. `draft_notice/1` says when the send runs something
+else than the exchange did, when the draft is gone, and when the exchange was
+refused for its header.
 
 `auth_info.request_draft` (a request's id) and `auth_info.open_draft` (the
 `Pipeline` with its unsaved edits, whole) make `Engine.served/1` answer
@@ -11384,7 +11401,9 @@ list. A disabled draft takes its pipeline out of the set, and a Call step that
 names it fails: its target is held as `:off` (`CallTargets.find/3`), so the
 live one is not found in its place. A draft that cannot be read refuses the request
 (503) and the live pipeline never runs in its place, and an `open_draft` of
-another tenant is refused the same way. A draft's execution is recorded with no
+another tenant is refused the same way. With the tenant's Pipelines feature off,
+or when the decision raises, either is refused as a token's call is
+(<<draft-calls>>). A draft's execution is recorded with no
 `pipeline_revision` and with `summary.draft_run`
 (`PipelineExecution.draft_run?/1`), which the executions show as *Draft*; a
 called draft's entry and row carry the mark too.
@@ -11398,8 +11417,31 @@ reasons, or when the save would refuse them.
 
 The stores and caches of such a send are a scope of the draft's own
 (`Store.Scope.draft/3`, <<interception-draft-stores>>). Throttle and Circuit
-breaker keep their state by name for the tenant's environment, drafts and live
-traffic together: both guard one backend.
+breaker are apart from live traffic too: the runner gives their steps
+`gate_environment_id` (`Store.Scope.gates/2`), which for a draft is the
+environment's id, or nothing, followed by `#draft-` and the draft's key. It
+holds no hour, so a draft's throttle counts on over the hour's end.
+
+[[draft-calls]]
+*A draft called from outside.* A client names a request's drafts, or what is
+saved, with a draft token in the `Alternera-Draft` header
+(`Proxy.DraftCall`, <<draft-header>>). The accepted token is
+`auth_info.draft_call`, and `Engine.served/1` answers
+`{:request_draft, request_id, :saves}` for it, the drafts laid over the
+pipelines as saved, or `{:saved_call, "saved", :saves}`, the saved ones alone.
+The environment still comes from the client or the site and supplies the
+variables, secrets and settings; it does not choose the pipelines. The
+drafts are read and prepared on each call, so one that was discarded is
+found missing: the call is refused with 503, as it is while the tenant's
+Pipelines feature is off (`apply_off/3`). A decision that raises, after which
+an ordinary request goes on with no pipeline applied, fails a draft call
+closed (`ProxyHook.decision_errored/1`), so that it never reaches the upstream
+with nothing of the draft run. The host check that skips a host no
+live pipeline names is not made. `OutboundCall` puts the draft on the calls
+the steps make through `DraftCall.carry/2`, which marks it `carried?`: those
+calls run the drafts, and their answers, which the steps read, get neither the
+marker nor the caching rule. The execution's summary holds `draft_save`, the
+draft's `save_number`, beside `draft_run`.
 
 In `:direct` mode a `:reverse` exchange goes to the origin of its site:
 `site_origin/3` looks the URL's host up in `SiteCache.match/1`, and a site of

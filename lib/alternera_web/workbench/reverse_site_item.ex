@@ -913,6 +913,13 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
         options={EnvironmentTag.select_options(@state.environments, @state.form["environment_id"])}
         prompt="None"
       />
+      <.check
+        id={@prefix <> "accept-draft-calls"}
+        name="accept_draft_calls"
+        label="Accept draft calls"
+        form={@state.form}
+        help={ReverseSiteForm.draft_calls_help()}
+      />
     </.section>
     """
   end

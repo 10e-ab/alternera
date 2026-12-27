@@ -60,6 +60,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
   alias Alternera.Proxy.CertificateErrorRecorder
   alias Alternera.Proxy.ConnectionTracker
   alias Alternera.Proxy.CorrelationHeader
+  alias Alternera.Proxy.DraftCall
   alias Alternera.Proxy.ExchangeMetadata
   alias Alternera.Proxy.Hops
   alias Alternera.Proxy.HttpExchangeRecorder
@@ -96,7 +97,6 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
         }
 
   @type parsed :: %{
-          required(:raw) => binary(),
           required(:headers) => [{binary(), binary()}],
           required(:host) => binary(),
           required(:port) => pos_integer(),
@@ -212,6 +212,8 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
       # Forward the 101 head + carryover inside a nested `with` so a failed
       # inbound send closes the upstream instead of leaking the FD.
       client_carryover = Map.get(state, :recv_buffer, <<>>)
+
+      head_bytes = with_answer_fields(state, head_bytes)
 
       with :ok <- send_to_inbound(state, head_bytes),
            :ok <- maybe_send_carryover(state, rest),
@@ -569,6 +571,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
           "[WebSocketUpgrade] upstream returned #{status}, not 101 — forwarding response, refusing upgrade"
         )
 
+        head_bytes = with_answer_fields(state, head_bytes)
         _ = send_to_inbound(state, head_bytes)
         _ = maybe_send_carryover(state, rest)
 
@@ -594,7 +597,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
             "without the body (the request has pipelines), refusing upgrade"
         )
 
-        head = declined_head(head_bytes)
+        head = with_answer_fields(state, declined_head(head_bytes))
         _ = send_to_inbound(state, head)
 
         safe_record_upgrade_exchange(
@@ -672,6 +675,17 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
     )
 
     err
+  end
+
+  # The upstream's head as it wrote it, but for a draft call's fields
+  # (`DraftCall.answer_fields/1`), which take the place of its own, and for a
+  # field that names what ran, which only the proxy may write.
+  defp with_answer_fields(state, head_bytes) do
+    fields = state |> Map.get(:auth_info) |> DraftCall.answer_fields()
+    [status_line | lines] = :binary.split(head_bytes, HeaderUtils.crlf(), [:global])
+    lines = Enum.reduce(DraftCall.replaced(fields), lines, &drop_header_lines(&2, &1))
+    added = Enum.map(fields, fn {name, value} -> "#{name}: #{value}" end)
+    Enum.join([status_line | added ++ lines], "\r\n")
   end
 
   defp declined_answer(parsed, status) do
@@ -1774,8 +1788,9 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
       "HTTP/1.1 #{code} #{reason}\r\n" <>
         "Content-Length: #{byte_size(body)}\r\n" <>
         "Content-Type: text/plain; charset=utf-8\r\n" <>
-        "Connection: close\r\n\r\n" <>
-        body
+        "Connection: close\r\n\r\n"
+
+    payload = with_answer_fields(state, payload) <> body
 
     _ =
       case state.inbound_transport do
@@ -2332,7 +2347,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
       |> Map.merge(RecordedClient.fields(Map.get(state, :auth_info)))
       |> put_request_environment(Map.get(state, :auth_info))
       |> put_reverse_exchange_fields(state)
-      |> put_pipeline_fields(parsed)
+      |> put_pipeline_fields(parsed, Map.get(state, :auth_info))
       |> put_spy_test_info(parsed, status, response_headers_list, response_time_us, body)
 
     response_struct = %Response{
@@ -2371,10 +2386,14 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
   # the recorder also writes the pipeline executions when the pipelines ask
   # for them. Without them a pipeline could change a handshake and leave no
   # trace.
-  defp put_pipeline_fields(prepared_request, parsed) do
+  defp put_pipeline_fields(prepared_request, parsed, auth_info) do
     case Map.get(parsed, :metadata) do
-      %ExchangeMetadata{} = meta -> Map.merge(prepared_request, Recording.exchange_fields(meta))
-      _none -> prepared_request
+      %ExchangeMetadata{} = meta ->
+        meta = ExchangeMetadata.put(meta, :draft, DraftCall.recorded(auth_info))
+        Map.merge(prepared_request, Recording.exchange_fields(meta))
+
+      _none ->
+        prepared_request
     end
   end
 

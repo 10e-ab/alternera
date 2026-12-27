@@ -356,6 +356,7 @@ hostname, local address and ALPN, and the connection is dispatched through
   trusted_issuer_ids: [uuid],
   pass_token_upstream: boolean,
   rate_limit_fields: boolean,
+  accept_draft_calls: boolean,
   client_certificate_der: binary | nil,
   client_ip: binary
 }
@@ -1454,10 +1455,10 @@ pipeline runs) or `{:client_limits, admitted, outcome}` for
 `decide_inline/5`, bounded by the same 50 ms. A request
 that passes at a site with `rate_limit_fields` carries its fields to its
 final response head, in place of the upstream's fields of the same names:
-in `parsed` on the HTTP/1.1 pool path (`add_client_limit_fields/3`, after
-the response steps), as the `:client_limit_fields` option of the
+in `parsed` on the HTTP/1.1 pool path (`add_answer_fields/3`, after
+the response steps), as the `:answer_fields` option of the
 HTTP/1.1-to-HTTP/2 bridge, and in the stream's pending meta in the
-holder codec (`put_client_limit_fields/3`, beside `Server-Timing`). An answer
+holder codec (`put_answer_fields/3`, beside `Server-Timing`). An answer
 the HTTP/1.1 door writes itself (a mock, a pipeline's answer, a response
 cache's hit, the no-upstream `404`) carries them too: `answer_head/3`
 writes them after the answer's own headers, replacing any of the same
@@ -1725,6 +1726,73 @@ destroy's transaction), because the key's versions leave the hash out.
 Matching by hash, not by the hint (the prefix and four characters), keeps
 another client's leftover traffic and its addresses off the page. What the current minute counted is not in the database until
 it is flushed, so the page lags up to two minutes.
+
+[[draft-header]]
+=== The Alternera-Draft header
+
+`Proxy.DraftCall` is the header at both doors, forward and reverse. Its value
+is a draft token (`Pipelines.DraftToken`, table `pipeline_draft_tokens`):
+`alternera_dt_` and 43 URL-safe characters. The row holds the token's SHA-256
+and its first 17 characters, never the token.
+
+*Taken out.* `DraftCall.take/1` removes the header where a door parses the
+head and keeps the hash alone; the raw head, the HTTP/2 header list, trailers
+and the head of a CONNECT lose it as well, so no pipeline, label, recording or
+upstream sees it. `DataRedactor` masks any value that starts with
+`alternera_dt_` in a recorded header or URL whatever the tenant's redaction
+settings are (`Alternera.DraftTokenText`). A tunnel that is not decrypted
+passes the header on unseen.
+
+*Checked.* After loop protection, sign-in, allowed networks and the usage
+plan, `DraftCall.check/2` judges the token, in this order: whether the door
+takes it (the forward door always, a site with `accept_draft_calls`), its
+shape, then the row, one statement on the index of `token_hash`, with no
+cache. The token must be the caller's tenant's, not ended, not expired, owned
+by an enabled admin or developer, and of a request that is open and holds a
+draft; one for what is saved needs release control on. Once the request's last
+draft is put into its pipeline or discarded the token is refused, though what is
+saved may now say the same: the sender asked for a draft. While other drafts are
+left they run over what is saved, the pipeline just saved with them.
+
+[cols="1,3"]
+|===
+| Answer | When
+
+| 403
+| Every refusal for what the token or the site is, with one text. The reason
+  is in the log and in the recording's `draft` fact. Recorded as
+  `proxy_refused` / `draft_not_accepted`.
+
+| 429
+| The address sent too many bad tokens. They are counted under a key of their
+  own (`AuthRateLimiter.draft_key/1`), which sign-in does not read. An ended
+  or expired token is not counted; another tenant's is, and its reason reads
+  as an unknown token's.
+
+| 503
+| The token, or the draft, could not be read.
+|===
+
+No upstream is dialled for any of them, and the call never runs Live instead.
+
+*Answered.* `DraftCall.answer_fields/1` gives the fields that the final head of
+a draft call carries, whoever wrote it: `Alternera-Ran` (`draft` and the last
+eight characters of the request's id, or `saved`) and `Cache-Control: private,
+no-store`. They take the place of the answer's own, and `replaced/1` names what
+else is dropped: `CDN-Cache-Control`, `Cloudflare-CDN-Cache-Control`,
+`Surrogate-Control` and `Expires`. They travel with the usage plan's fields.
+An upstream's own `Alternera-Ran` is dropped from every response.
+
+On a keep-alive connection the draft belongs to one request:
+`RequestEnvironment.forget/1` takes it off before the next.
+
+*Ended.* Building or declining the request writes the end on its tokens in the
+same transaction (`Intakes.Changes.EndDraftTokens`). The owner or a tenant
+admin ends one by hand, and a new token of the same person for the same thing
+ends the one before it. The request's page keeps the list while a token still
+works, also when no draft is left. An API key can neither make nor read tokens, so no
+assistant and no MCP tool can; nor can a key switch `accept_draft_calls` on at
+a site, only off (`Checks.ViaApiKey`). What a draft call runs is under <<draft-calls>>.
 
 === Write errors
 

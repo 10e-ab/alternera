@@ -193,7 +193,9 @@ written by `ExchangeMetadata.facts/1` with only the facts that were set:
 `secrets`, the parts a pipeline step left a secret reference in
 (<<interception>>); `body`, how its bodies went through the pipelines
 (held or streamed per side, from `BodyRewrite.record_on/3`, and `spooled`
-when a held body went to a file); `test_kind`, `mock` or `spy`;
+when a held body went to a file); `test_kind`, `mock` or `spy`; `draft`,
+which draft the call ran, over what (`base`), with which token, or why its `Alternera-Draft`
+header was refused (`Proxy.DraftCall.recorded/1`);
 `pipeline_time`, where the pipelines' time went (Timing, below). A plain
 exchange, and every row recorded before the column, holds `{}`; readers go
 through `ExchangeMetadata.get/2`, which reads the struct and the stored map
@@ -827,6 +829,12 @@ and the last as on a column: the target lists them in its sort fields and
 loads them on every row for its in-memory sort of a scan. An eighth,
 `test_kind`, reads the `test_kind` fact (`mock` or `spy`) for the Search
 table's Test Kind column. The advanced search filters on all eight.
+`draft_ran` reads the `draft` fact in one word, for the Draft column and
+filter: the request's reference, `saved` or `refused`. A call with a draft
+token is recorded even where a step, a pause or the rate would leave it out,
+then with its heads alone: no body, no rewritten copy, no pipeline execution
+and no spy result (`Recording.head_only/1`). `emit/2` answers `:noop` for it,
+as for a row left out, so no mock is made from the empty copy.
 `test_matching_time_us` is the test decision window: the sum of every
 `TestMatcher` lookup the codec made for the request, from the head match
 (both passes of `Testing.BodyMatch.decide/3` when the body may decide) to
@@ -1569,7 +1577,8 @@ ctx: the H1 forwarder's `emit_mock_recording/3`, and
 holder codec for a `mock_served?` stream, which a pipeline's answer on
 the request is too) or for a `refused_capacity`, `refused_policy`,
 `refused_address`, `no_upstream`, `unauthenticated`, `sign_in_blocked`,
-`source_not_allowed`, `rate_limited`, `quota_exceeded` or `loop_detected` refusal, decided before the dial; `replaced` for a completed exchange a
+`source_not_allowed`, `rate_limited`, `quota_exceeded`, `loop_detected` or
+`draft_not_accepted` refusal, decided before the dial; `replaced` for a completed exchange a
 pipeline answered (`answered_by` `"pipeline"`) after the dial; `called` for any other completed one;
 and NULL for a client abort, a proxy error or another refusal, where the
 termination already says it. A dial that failed before an HTTP/2 stream
@@ -1736,6 +1745,12 @@ that module first, never at an emit site:
 | `proxy_refused`
 | The caller had used its usage plan's quota for the day or month
   (<<usage-plans>>); answered 429 before any pipeline ran.
+
+| `draft_not_accepted`
+| `proxy_refused`
+| The request's `Alternera-Draft` header was refused (<<draft-header>>);
+  answered 403, 429 or 503 before any pipeline ran. The metadata's `draft`
+  fact says why.
 
 | `loop_detected`
 | `proxy_refused`

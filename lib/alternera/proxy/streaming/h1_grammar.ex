@@ -609,18 +609,19 @@ defmodule Alternera.Proxy.Streaming.H1Grammar do
   # drop a field; H1 -> H1 replays the raw chunked bytes to the other hop, so
   # there is nothing to drop into — the only faithful answer is to refuse.
   #
-  # `alternera-depth` is not the RFC's: it is the proxy's own
-  # (`ForwardCall.depth_header/0`), and refusing it here is what keeps it off
+  # The `alternera-` names are not the RFC's: they are the proxy's own
+  # (`ForwardCall.depth_header/0`, `DraftCall.header/0` and
+  # `DraftCall.ran_header/0`), and refusing it here is what keeps them off
   # the raw H1 -> H1 replay, on response bodies too, where it answers 502.
   # Spelled out because this list is read at compile time and `ForwardCall`
-  # calls this module; a test holds the two names together.
+  # calls this module; a test holds the names together.
   @forbidden_trailer_fields ~w(content-length transfer-encoding host trailer te
     authorization proxy-authorization content-encoding content-type content-range
-    alternera-depth)
+    alternera-depth alternera-draft alternera-ran)
 
   @doc """
   The field names forbidden in a trailer section: those of RFC 9110 §6.5.1 and
-  the proxy's own call depth header.
+  the proxy's own headers.
 
   Lowercased. See `forbidden_trailer_field?/1` for the membership test.
   """

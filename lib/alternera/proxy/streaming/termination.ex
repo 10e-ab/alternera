@@ -77,7 +77,8 @@ defmodule Alternera.Proxy.Streaming.Termination do
   # `rate_limited` and `quota_exceeded` are the 429 of a client over its
   # usage plan's rate or quota (`Proxy.ClientLimits`). `loop_detected` is
   # the 508 of a reverse request that has been round the proxy too often
-  # (`Proxy.Hops`). `refused_address` is the SSRF guard
+  # (`Proxy.Hops`). `draft_not_accepted` is a call whose `Alternera-Draft`
+  # header was refused (`Proxy.DraftCall`). `refused_address` is the SSRF guard
   # refusing the address a dial would reach (loopback, private, link-local,
   # metadata, reserved); it is its own reason, not `refused_policy`, because
   # the monitor tells the operator how to allow it. Correct
@@ -96,7 +97,8 @@ defmodule Alternera.Proxy.Streaming.Termination do
     :source_not_allowed,
     :rate_limited,
     :quota_exceeded,
-    :loop_detected
+    :loop_detected,
+    :draft_not_accepted
   ]
 
   # The proxy failed or gave up. Nothing was decided: `idle_timeout` is us
@@ -295,6 +297,7 @@ defmodule Alternera.Proxy.Streaming.Termination do
   def classify({:content_length_underflow, _, _}), do: {:proxy_refused, :request_framing}
   # A port out of range is refused before the allowlist is consulted, so
   # allowing the host would not help: a policy refusal, not an address one.
+  def classify({:draft_header, _}), do: {:proxy_refused, :draft_not_accepted}
   def classify({:ssrf_blocked, :invalid_port}), do: {:proxy_refused, :refused_policy}
   def classify({:ssrf_blocked, _}), do: {:proxy_refused, :refused_address}
   # The reverse door's self-loop guard (`SelfLoopGuard`): an

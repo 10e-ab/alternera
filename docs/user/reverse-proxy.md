@@ -81,8 +81,8 @@ need the `tenant_admin` role on the tenant you are switched to.
 is open there. The top line holds the name and, for a saved site, a
 **Served** switch that takes it on or off the air at once. Below it the
 sections, listed on the left for jumping to one: **Hostnames**,
-**Upstream**, **TLS**, **Headers**, **Environment**, **Sign-in** and
-**Delete**. The fields are the ones in the table below, under shorter
+**Upstream**, **TLS**, **Headers**, **Environment** (with **Accept draft
+calls**), **Sign-in** and **Delete**. The fields are the ones in the table below, under shorter
 labels (**Scheme**, **Host**, **Port**, **Host header**, **No upstream:
 pipelines answer every request**); a new site's
 **Serve it once created** is the table's **Enabled**. **Save** in the
@@ -606,6 +606,20 @@ Over the MCP tools the lifetime is `access_token_lifetime_s` on
 `update_tenant_reverse_proxy`, and the scopes `token_scopes` on
 `create_client` and `update_client`.
 
+### Accepting draft calls
+
+**Accept draft calls**, off by default, lets a call at the site run a
+request's draft instead of what is live. The caller names the draft with the
+`Alternera-Draft` header and a token from the request's [Pipeline drafts
+tab](work.md#calling-a-draft-from-outside). Only a tenant admin can switch
+it on, signed in and not with an API key, since the draft's steps call the
+real systems. A key can switch it off.
+
+The site's sign-in, allowed networks and usage plans apply to the call as to
+any other. While the switch is off, a call with the header gets `403` and
+nothing runs. An exported site does not carry the switch, so an import never
+turns it on.
+
 ### Limiting how often each client calls
 
 A [usage plan](usage-plans.md) gives the clients of a site a rate and a
@@ -931,6 +945,7 @@ JSON:API under `/tenants/:tenant_id/server-certificates`, with
 | `429 Too Many Requests`, recorded as **Proxy refused** · `sign_in_blocked` | The address sent [too many credentials that did not sign in](#asking-clients-to-sign-in) and is blocked; `Retry-After` says for how long. Fix the client's key or token and wait it out. When every client without a good key gets it at once, they reach the proxy through one address, such as a load balancer's, and one of them is sending a wrong key. |
 | `429 Too Many Requests`, recorded as **Proxy refused** · `rate_limited` or `quota_exceeded` | The client is over its [usage plan](usage-plans.md)'s rate or has used its quota; `Retry-After` says when it may call again. Raise the plan, give the client another, or wait. Anonymous clients behind one load balancer share one count. |
 | `508 Loop Detected`, recorded as **Proxy refused** · `loop_detected` | The request has been round the proxy 8 times: the site's upstream, or a service behind it, leads back to the proxy under its public name or address. Every request the proxy sends to an upstream carries `Alternera-Hops`, the number of times it has passed through. Point the upstream at the service itself. |
+| `403 Forbidden`, "The Alternera-Draft header was not accepted. Nothing was run.", recorded as **Proxy refused** · `draft_not_accepted` | The call named a draft and was refused; the exchange in the monitor says why. Either the site does not [accept draft calls](#accepting-draft-calls), or the token expired, was ended or was copied wrong. |
 | `403 Forbidden` with error type `forbidden` | The pipeline the request picked has [access settings](pipelines.md#who-may-run-a-pipeline) that do not name the client: anonymous, or a client in none of its groups. Sign the client in with a key of a client it allows, or add the client or one of its groups. |
 | `502` | The site's upstream could not be reached. The exchange is recorded, and its [termination](recording.md#terminated-exchanges) says why. |
 | `502` with "request blocked by SSRF protection" | The upstream, or the target a pipeline rewrote the request to, resolves to a loopback, private, reserved or link-local address. See [which upstreams a site may front](#which-upstreams-a-site-may-front). |

@@ -27,7 +27,8 @@ defmodule Alternera.Proxy.AuthRateLimiter do
   buckets of its own (`site_key/2`), so failures at one site, which a
   balancer in front may relay from one address for every client, block
   neither the other sites nor the forward door, the token endpoint or the
-  proxy's own loopback calls from that address.
+  proxy's own loopback calls from that address. Bad draft tokens count in
+  buckets of their own too (`draft_key/1`).
 
   A request from a blocked address at a reverse site may still sign in
   with a good credential (`Proxy.ReverseSignIn.check_blocked/4`); the
@@ -90,6 +91,14 @@ defmodule Alternera.Proxy.AuthRateLimiter do
   """
   @spec site_key(String.t(), tuple() | binary()) :: {:site, String.t(), tuple() | binary()}
   def site_key(site_id, client_ip) when is_binary(site_id), do: {:site, site_id, client_ip}
+
+  @doc """
+  The key bad draft tokens from `client_ip` count under (`Proxy.DraftCall`):
+  buckets of their own, which sign-in never reads, so a wrong
+  `Alternera-Draft` header blocks no ordinary call from the address.
+  """
+  @spec draft_key(tuple() | binary() | nil) :: {:draft, tuple() | binary() | nil}
+  def draft_key(client_ip), do: {:draft, client_ip}
 
   @doc """
   Check if an IP is currently blocked due to too many failed auth attempts:
@@ -441,10 +450,14 @@ defmodule Alternera.Proxy.AuthRateLimiter do
 
   # The keys a failure of `client_ip` counts under: an IPv4 address (an
   # IPv4-mapped one in its IPv4 form) itself; an IPv6 address itself and its
-  # /64; a `site_key/2` the address's keys within the site. Anything else
-  # is a key already. The address's own key comes first.
+  # /64; a `site_key/2` the address's keys within the site, a `draft_key/1`
+  # its keys for draft tokens. Anything else is a key already. The address's own key comes first.
   defp counting_keys({:site, site_id, client_ip}) do
     for key <- counting_keys(client_ip), do: "site:" <> site_id <> "|" <> key
+  end
+
+  defp counting_keys({:draft, client_ip}) do
+    for key <- counting_keys(client_ip), do: "draft:" <> key
   end
 
   defp counting_keys(client_ip) do

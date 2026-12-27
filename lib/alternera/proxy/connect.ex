@@ -21,6 +21,7 @@ defmodule Alternera.Proxy.Connect do
   alias Alternera.Proxy.CertificateErrorRecorder
   alias Alternera.Proxy.ConnectionRecorder
   alias Alternera.Proxy.ConnectionTracker
+  alias Alternera.Proxy.DraftCall
   alias Alternera.Proxy.Http2Handler
   alias Alternera.Proxy.HttpExchangeRecorder
   alias Alternera.Proxy.Interceptors.PipelineHook
@@ -162,6 +163,30 @@ defmodule Alternera.Proxy.Connect do
       {port, _} when port > 0 and port <= 65_535 -> port
       _ -> 443
     end
+  end
+
+  # A CONNECT opens a tunnel; a draft is named on the request inside it. One
+  # named on the CONNECT itself is refused (`Proxy.DraftCall`), because the
+  # requests in the tunnel would run Live.
+  defp route_connect_request(
+         socket,
+         %{presented_draft: _} = request_data,
+         host,
+         port,
+         request_start_time,
+         user_id,
+         auth_info
+       ) do
+    ProxyHelpers.send_to_socket(socket, draft_refusal_response())
+
+    record_refused_connect_exchange(request_data, host, port, {:draft_header, :connect}, %{
+      tenant_id: Map.get(auth_info, :tenant_id),
+      user_id: user_id,
+      auth_info: auth_info,
+      connect_start: request_start_time
+    })
+
+    ProxyHelpers.close_socket(socket)
   end
 
   defp route_connect_request(
@@ -470,6 +495,18 @@ defmodule Alternera.Proxy.Connect do
   @spec ssrf_refusal_response() :: String.t()
   def ssrf_refusal_response do
     "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nAccess denied\n"
+  end
+
+  @doc """
+  The 403 both front doors answer to a CONNECT that carries an
+  `Alternera-Draft` header, with the text every refused draft call gets.
+  """
+  @spec draft_refusal_response() :: String.t()
+  def draft_refusal_response do
+    {name, value} = DraftCall.no_store()
+
+    "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\n#{name}: #{value}\r\n" <>
+      "Connection: close\r\n\r\n" <> DraftCall.refused_text()
   end
 
   # The passthrough target is dialed: answer 200, forward the TLS handshake
@@ -1948,15 +1985,31 @@ defmodule Alternera.Proxy.Connect do
         # The inner request's headers still matter: serve-time re-compression
         # negotiates on ITS `Accept-Encoding`, so a mock with a remembered
         # coding answers this door the same way it answers the streaming one.
-        handle_mocked_ssl_request_with_id(
-          ssl_socket,
-          mock_mock_id,
-          host,
-          port,
-          client_ip,
-          auth_info,
-          %{headers: Map.get(request_data, :headers) || %{}, method: request_data.method}
-        )
+        headers = Map.get(request_data, :headers) || %{}
+
+        case DraftCall.take_map(headers) do
+          {nil, headers} ->
+            handle_mocked_ssl_request_with_id(
+              ssl_socket,
+              mock_mock_id,
+              host,
+              port,
+              client_ip,
+              auth_info,
+              %{headers: headers, method: request_data.method}
+            )
+
+          # The mock would answer, and no draft would run.
+          {_presented, _headers} ->
+            Logger.warning(
+              "[CONNECT] draft call refused: a test's mock answers every request of this tunnel " <>
+                "(mock=#{mock_mock_id} tenant=#{inspect(Map.get(auth_info, :tenant_id))}) -> 403"
+            )
+
+            _ = :ssl.send(ssl_socket, draft_refusal_response())
+            inbound_id = Map.get(auth_info, :inbound_connection_id)
+            ProxyHelpers.close_connection(ssl_socket, inbound_id, :normal)
+        end
 
       {:error, :closed} ->
         Logger.debug("SSL connection closed by client for mocked #{host}")
@@ -1971,7 +2024,7 @@ defmodule Alternera.Proxy.Connect do
 
       {:error, {:invalid_request, raw_data}} ->
         # Log a sample of the invalid data for debugging
-        sample = String.slice(raw_data || "", 0, 200)
+        sample = DraftCall.mask(String.slice(raw_data || "", 0, 200))
         Logger.warning("Invalid request format for mocked #{host}: #{inspect(sample)}")
 
         # Send a 400 Bad Request response before closing
@@ -2088,11 +2141,23 @@ defmodule Alternera.Proxy.Connect do
           map(),
           String.t(),
           :inet.port_number(),
-          {:ssrf_blocked, term()},
+          {:ssrf_blocked, term()} | {:draft_header, :connect},
           map()
         ) :: :ok
   def record_refused_connect_exchange(request_data, host, port, {:ssrf_blocked, _} = reason, ctx) do
     record_connect_exchange(request_data, host, port, reason, ctx, 403, "Access denied\n")
+  end
+
+  def record_refused_connect_exchange(request_data, host, port, {:draft_header, _} = reason, ctx) do
+    why = "the header was on the CONNECT; a draft is named on the request inside the tunnel"
+
+    Logger.warning(
+      "[CONNECT] draft call refused: #{why} (tenant=#{inspect(ctx.tenant_id)}) -> 403"
+    )
+
+    ctx = %{ctx | auth_info: DraftCall.put_refusal(ctx.auth_info, why)}
+    text = DraftCall.refused_text()
+    record_connect_exchange(request_data, host, port, reason, ctx, 403, text)
   end
 
   defp record_connect_exchange(request_data, host, port, reason, ctx, status, body) do
@@ -2591,12 +2656,15 @@ defmodule Alternera.Proxy.Connect do
     if http2_preface?(raw_binary) do
       Logger.error(
         "Received HTTP/2 preface data in HTTP/1.1 context - client protocol violation. " <>
-          "ALPN did not negotiate h2 but client sent HTTP/2 data: #{inspect(raw_binary)}"
+          "ALPN did not negotiate h2 but client sent HTTP/2 data: #{inspect(DraftCall.mask(raw_binary))}"
       )
 
       {:error, {:invalid_request, "HTTP/2 preface without ALPN negotiation"}}
     else
-      Logger.warning("HTTP parser failed, attempting raw parse: #{inspect(raw_binary)}")
+      Logger.warning(
+        "HTTP parser failed, attempting raw parse: " <> inspect(DraftCall.mask(raw_binary))
+      )
+
       parse_http_error_raw(raw_binary, client_ip)
     end
   end
@@ -2623,8 +2691,8 @@ defmodule Alternera.Proxy.Connect do
 
     # Log suspicious data
     if String.contains?(first_line, "{") or String.contains?(first_line, "[") do
-      Logger.error("JSON detected in request line: #{inspect(first_line)}")
-      Logger.error("Full raw_request: #{inspect(raw_request)}")
+      Logger.error("JSON detected in request line: #{inspect(DraftCall.mask(first_line))}")
+      Logger.error("Full raw_request: #{inspect(DraftCall.mask(raw_request))}")
       # If we detect JSON, this is likely not a request line at all
       # Try to find the actual request line earlier in the data
       {:error, {:invalid_request, raw_request}}

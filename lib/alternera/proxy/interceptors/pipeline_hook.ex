@@ -213,7 +213,8 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
   @doc """
   The request a decision that raised goes on with, as if no pipeline
   matched: what the engine hands back for such a request, with the
-  settings of the environment it runs in as its directives.
+  settings of the environment it runs in as its directives. A draft call
+  (`Proxy.DraftCall`) does not go on: it gets the stop of `decision_failed/3`.
   """
   def decision_errored(request), do: impl().decision_errored(request)
 

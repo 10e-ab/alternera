@@ -27,7 +27,7 @@ defmodule Alternera.Search.FieldsTableColumnsTest do
     Fields.HttpExchange =>
       {HttpExchange, ~w(http2_stream_id answered_by upstream on_error pipeline_request_us
           pipeline_response_us pipeline_outbound_us pipeline_reductions pipeline_evaluation_time_us
-          pipeline_evaluation_mode test_matching_time_us test_matching_mode test_kind
+          pipeline_evaluation_mode test_matching_time_us test_matching_mode test_kind draft_ran
           executed_test_id test_execution_id inbound_connection_id outbound_connection_id)},
     Fields.WebSocketSession =>
       {WebSocketSession,
@@ -216,6 +216,27 @@ defmodule Alternera.Search.FieldsTableColumnsTest do
       assert matching(tenant, "on_error", "not_eq", "answered") == ["legacy", "mocked", "plain"]
       assert matching(tenant, "test_kind", "eq", "mock") == ["mocked"]
       assert matching(tenant, "test_kind", "not_eq", "mock") == ["legacy", "pipelined", "plain"]
+    end
+
+    test "a draft is found by its reference and by the request's id", %{tenant: tenant} do
+      id = "0190a2b4-7f00-7000-8000-0123456789ab"
+
+      for {slug, draft} <- [
+            {"drafted", %{"ran" => "draft", "request_id" => id, "reference" => "456789ab"}},
+            {"saved", %{"ran" => "saved"}},
+            {"refused", %{"refused" => "the token is not known"}}
+          ] do
+        ListFixtures.create_http_exchange(tenant, %{
+          url: "https://example.com/#{slug}",
+          metadata: %{"draft" => draft}
+        })
+      end
+
+      assert matching(tenant, "draft_ran", "eq", "456789ab") == ["drafted"]
+      assert matching(tenant, "draft_ran", "eq", id) == ["drafted"]
+      assert matching(tenant, "draft_ran", "contains", "saved") == ["saved"]
+      assert matching(tenant, "draft_ran", "eq", "refused") == ["refused"]
+      refute "drafted" in matching(tenant, "draft_ran", "not_eq", id)
     end
 
     test "the row's NOT toggle negates a vocabulary the same way", %{tenant: tenant} do

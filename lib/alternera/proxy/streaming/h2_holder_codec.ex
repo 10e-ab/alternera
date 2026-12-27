@@ -61,6 +61,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   alias Alternera.Proxy.ConnectionRecorder
   alias Alternera.Proxy.ConnectionTracker
   alias Alternera.Proxy.CorrelationHeader
+  alias Alternera.Proxy.DraftCall
   alias Alternera.Proxy.ExchangeMetadata
   alias Alternera.Proxy.ForwardCall
   alias Alternera.Proxy.ForwardedTarget
@@ -1466,6 +1467,11 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
         stream_trace(state, decoded)
       )
 
+    # A draft token leaves the head before anything reads it, its hash alone
+    # kept (`Proxy.DraftCall`).
+    {presented, decoded} = DraftCall.take(decoded)
+    arrival = if presented, do: Map.put(arrival, :presented_draft, presented), else: arrival
+
     # The target is settled before anything reads the head: what follows
     # (pipelines, test matching, the recorded URL, the dial) takes it from
     # `:authority`, and must not disagree about which host that is.
@@ -1646,7 +1652,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # (`Proxy.ClientLimits`), as at the HTTP/1.1 door: over its rate or quota
   # it is answered 429 with `Retry-After` and the RateLimit fields before
   # any pipeline; one that passes carries the fields in its pending meta to
-  # its response head (`put_client_limit_fields/3`) when the site asks.
+  # its response head (`put_answer_fields/3`) when the site asks.
   #
   # The check is ETS work on this node, except in a cluster where another
   # member counts the client's rate (`ClientLimits.Rate`): that call may
@@ -1664,7 +1670,9 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
         state.reverse || :forward,
         auth_info,
         client_ip,
-        defer_remote: true
+        # A draft call waits for the answer here: its token is judged after
+        # the plan and before the decision, which reads what it names.
+        defer_remote: not is_map_key(arrival, :presented_draft)
       )
 
     # The plan goes on the stream's recording, a refused stream's too
@@ -1694,10 +1702,61 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
           end_stream?,
           arrival,
           result,
-          &dispatch_admitted_stream/5
+          &draft_checked_stream/5
         )
     end
   end
+
+  # The draft an `Alternera-Draft` header names (`Proxy.DraftCall`), after
+  # the client signed in and was counted, as at the HTTP/1.1 door. The read
+  # of the token runs in this loop: one indexed statement, for a draft call
+  # alone.
+  defp draft_checked_stream(
+         state,
+         sid,
+         decoded,
+         end_stream?,
+         %{presented_draft: presented} = arrival
+       ) do
+    auth_info = Map.get(arrival, :auth_info) || state.auth_info
+
+    door = %{
+      tenant_id: state.tenant_id,
+      client_ip: sign_in_address(state),
+      accepted?: DraftCall.accepted_at?(state.reverse)
+    }
+
+    case DraftCall.check(presented, door) do
+      {:ok, draft} ->
+        auth_info = DraftCall.put(auth_info, draft)
+
+        fields =
+          Map.get(arrival, :answer_fields, []) ++ DraftCall.answer_fields(auth_info)
+
+        arrival = Map.merge(arrival, %{auth_info: auth_info, answer_fields: fields})
+        dispatch_admitted_stream(state, sid, decoded, end_stream?, arrival)
+
+      {:refuse, refusal} ->
+        Logger.warning(
+          "[H2HolderCodec] refusing stream #{sid}: draft call refused: #{refusal.reason} " <>
+            "(tenant=#{inspect(state.tenant_id)} site=#{inspect(reverse_site_id(state))} " <>
+            "client=#{inspect(door.client_ip)}): #{refusal.status}"
+        )
+
+        arrival =
+          Map.put(arrival, :auth_info, DraftCall.put_refusal(auth_info, refusal.reason))
+
+        refuse_sign_in(state, sid, decoded, end_stream?, arrival, {
+          refusal.status,
+          refusal.text,
+          refusal.headers,
+          :draft_not_accepted
+        })
+    end
+  end
+
+  defp draft_checked_stream(state, sid, decoded, end_stream?, arrival),
+    do: dispatch_admitted_stream(state, sid, decoded, end_stream?, arrival)
 
   # A client limits answer for the stream: refused with 429, or admitted
   # through `continue` with the fields its response is to carry.
@@ -1712,26 +1771,40 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
         })
 
       admitted ->
-        continue.(state, sid, decoded, end_stream?, client_limit_fields(state, arrival, admitted))
+        continue.(state, sid, decoded, end_stream?, limit_fields(state, arrival, admitted))
     end
   end
 
-  defp client_limit_fields(state, arrival, {:ok, [_ | _] = fields})
+  defp limit_fields(state, arrival, {:ok, [_ | _] = fields})
        when is_map(state.reverse) and state.reverse.rate_limit_fields == true,
-       do: Map.put(arrival, :client_limit_fields, fields)
+       do: Map.put(arrival, :answer_fields, fields)
 
-  defp client_limit_fields(_state, arrival, _admitted), do: arrival
+  defp limit_fields(_state, arrival, _admitted), do: arrival
 
-  # The fields a passing stream carries, on its final response head; the
-  # upstream's own RateLimit fields give way to them.
-  defp put_client_limit_fields(state, sid, decoded) do
-    with [_ | _] = fields <- Map.get(pending_meta_for(state, sid), :client_limit_fields),
-         status when is_binary(status) <- find_pseudo(decoded, ":status"),
-         false <- String.starts_with?(status, "1") do
-      names = Enum.map(fields, &elem(&1, 0))
+  # The fields a passing stream carries, on its final response head, in place
+  # of the answer's own: the client's RateLimit fields, and a draft call's
+  # (`DraftCall.answer_fields/1`). An answer that names what ran without being
+  # a draft call's loses that field.
+  defp put_answer_fields(state, sid, decoded) do
+    fields = answer_fields(state, sid)
+
+    changes? = fields != [] or List.keymember?(decoded, DraftCall.ran_header(), 0)
+
+    if changes? and final_head?(decoded) do
+      names = DraftCall.replaced(fields)
       Enum.reject(decoded, &(elem(&1, 0) in names)) ++ fields
     else
-      _ -> decoded
+      decoded
+    end
+  end
+
+  defp answer_fields(state, sid),
+    do: Map.get(pending_meta_for(state, sid), :answer_fields) || []
+
+  defp final_head?(decoded) do
+    case find_pseudo(decoded, ":status") do
+      status when is_binary(status) -> not String.starts_with?(status, "1")
+      _trailers -> false
     end
   end
 
@@ -1891,14 +1964,26 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     end
   catch
     # Fails open, as the task path does (`run_pipeline_engine/4`): the error
-    # is logged and the stream goes on with no pipeline applied.
+    # is logged and the stream goes on with no pipeline applied. A draft call
+    # is refused, from what is known without the engine's request, which may
+    # be what raised.
     kind, reason ->
       Logger.warning(
         "[H2HolderCodec] Pipelines.Engine error: " <>
           Exception.format(kind, reason, __STACKTRACE__)
       )
 
-      {:ok, {:unchanged, empty_metadata()}}
+      auth_info = Map.get(arrival, :auth_info)
+
+      if DraftCall.runs_draft?(auth_info),
+        do:
+          {:ok,
+           decision_errored(%{
+             id: arrival.record_id,
+             tenant_id: state.tenant_id,
+             auth_info: auth_info
+           })},
+        else: {:ok, {:unchanged, empty_metadata()}}
   end
 
   # A client limits check deferred to the decision (`limited_stream/6`),
@@ -2308,7 +2393,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   defp settle_decision(state, sid, pending, {:client_limits, admitted, outcome}) do
     arrival =
       state
-      |> client_limit_fields(Map.delete(pending.arrival, :client_limit_check), admitted)
+      |> limit_fields(Map.delete(pending.arrival, :client_limit_check), admitted)
 
     settle_decision(state, sid, %{pending | arrival: arrival}, outcome)
   end
@@ -4066,7 +4151,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       trace_flags: Map.get(arrival, :trace_flags),
       tracestate: Map.get(arrival, :tracestate),
       auth_info: Map.get(arrival, :auth_info),
-      client_limit_fields: Map.get(arrival, :client_limit_fields),
+      answer_fields: Map.get(arrival, :answer_fields),
       alternera_hops: Map.get(arrival, :alternera_hops, 0),
       dropped_forwarding: Map.get(arrival, :dropped_forwarding)
     }
@@ -4823,7 +4908,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
             Exception.format(kind, reason, stacktrace)
         )
 
-        {:unchanged, empty_metadata()}
+        decision_errored(request)
 
       {:died, pid, reason} ->
         tracked =
@@ -5333,7 +5418,8 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   end
 
   # A decision that raised: the stream goes on as if no pipeline matched,
-  # under the settings of the environment it runs in.
+  # under the settings of the environment it runs in; a draft call is answered
+  # as a decision that failed.
   defp decision_errored(pipeline_request) do
     tracked = PipelineHook.decision_errored(pipeline_request)
     {:unchanged, ExchangeMetadata.from_engine(empty_metadata(), tracked, [])}
@@ -5607,6 +5693,8 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     # response it replaces.
     {state, wire_headers} =
       maybe_apply_spy_headers(state, sid, headers, spy_answer_body(entry.spy_info, body, state))
+
+    wire_headers = put_answer_fields(state, sid, wire_headers)
 
     case H2HpackCodecPair.encode(state.hpack, wire_headers) do
       {:ok, header_block, hpack} ->
@@ -6355,7 +6443,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     decoded_with_spy =
       state
       |> put_server_timing(sid, decoded_with_spy)
-      |> then(&put_client_limit_fields(state, sid, &1))
+      |> then(&put_answer_fields(state, sid, &1))
 
     # Contract (see "End-of-stream handling" above send_data_with_flow_control):
     # an end-of-stream HEADERS on a stream whose earlier response DATA is
@@ -6763,7 +6851,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
         spy_body(state, sid, entry, sent_bin || body_bin)
       )
 
-    decoded = put_client_limit_fields(state, sid, put_server_timing(state, sid, decoded))
+    decoded = put_answer_fields(state, sid, put_server_timing(state, sid, decoded))
 
     # The rewrite (and the spy evaluation above) updated the stream entry in
     # `state` — its rule meta now carries the outcome and the rewritten body
@@ -7649,7 +7737,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
     # A client on a plan hears where it stands on a local answer too, as on
     # an upstream's (`do_emit_response_headers/4`).
-    wire_headers = put_client_limit_fields(state, sid, wire_headers)
+    wire_headers = put_answer_fields(state, sid, wire_headers)
 
     case H2HpackCodecPair.encode(state.hpack, wire_headers) do
       {:ok, header_block, hpack} ->
@@ -8890,6 +8978,10 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   #   * anything else (deferred entry without END_STREAM — a peer protocol
   #     violation, RFC 9113 §8.1; `handle: nil`) — record only.
   defp forward_inbound_trailers(state, sid, entry, decoded) do
+    # A draft token names a draft in the head alone; one sent as a trailer
+    # reaches neither the upstream nor the recording.
+    {_presented, decoded} = DraftCall.take(decoded)
+
     # Behind a held start still uploading (`start_upload/6`'s `follow`):
     # the trailers go after it and its tail.
     entry =
@@ -11398,6 +11490,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
           client_id: auth_info_field(state, inbound_sid, :client_id),
           client: RecordedClient.fields(stream_auth_info(state, inbound_sid)),
           environment: RequestEnvironment.fetch(stream_auth_info(state, inbound_sid)),
+          draft: DraftCall.recorded(stream_auth_info(state, inbound_sid)),
           # Feature 038: the refusal's own reason when the caller had one,
           # else what the synthesized status says. The head is synthesized,
           # so the phase must be explicit.
@@ -11470,7 +11563,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
     # A client on a plan hears where it stands on this answer too; the
     # fields ride in the pending meta the drop takes away.
-    fields = Map.get(pending_meta_for(state, sid), :client_limit_fields) || []
+    fields = answer_fields(state, sid)
 
     state =
       state
@@ -11551,7 +11644,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
         {":status", Integer.to_string(status)},
         {"content-type", "text/plain"},
         {"content-length", Integer.to_string(byte_size(body))}
-      ] ++ extra_headers
+      ] ++ extra_headers ++ draft_fields(state, inbound_sid, extra_headers)
 
     case H2HpackCodecPair.encode(state.hpack, h2_headers) do
       {:ok, header_block, hpack} ->
@@ -11563,6 +11656,14 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
         |> debit_synthetic_send(byte_size(body))
         |> send_inbound(encode_frame(0x0, end_stream_flag(), inbound_sid, body))
     end
+  end
+
+  # A draft call's fields on an answer the proxy writes itself, unless the
+  # writer passed them on already.
+  defp draft_fields(state, sid, written) do
+    if List.keymember?(written, DraftCall.ran_header(), 0),
+      do: [],
+      else: state |> pending_meta_for(sid) |> Map.get(:auth_info) |> DraftCall.answer_fields()
   end
 
   # The forward door lets a client name its target in three ways, and the
@@ -14631,7 +14732,8 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       auth_method: auth_info_field(state, sid, :method),
       client_id: auth_info_field(state, sid, :client_id),
       client: RecordedClient.fields(stream_auth_info(state, sid)),
-      environment: RequestEnvironment.fetch(stream_auth_info(state, sid))
+      environment: RequestEnvironment.fetch(stream_auth_info(state, sid)),
+      draft: DraftCall.recorded(stream_auth_info(state, sid))
     }
 
     # Feature 026: reverse-ingress exchanges carry the traffic-direction

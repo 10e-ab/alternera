@@ -43,7 +43,9 @@ state of a tenant on this node, one per environment a name is used in.
 The environment is the context's `environment_id`, which the runner sets
 to the exchange's (nil for the default one) and `OutboundCall` passes on
 to a container's call, so each environment has its own turns and its own
-circuit under one name.
+circuit under one name. A run of a draft carries `gate_environment_id` as
+well, which is read first: the environment's id followed by `#draft-` and the
+draft's key, so a draft neither uses up nor opens what live traffic uses.
 
 The throttle keeps the start times of its last `calls` calls, so no
 window of `per_ms` holds more starts than `calls`, whatever window the

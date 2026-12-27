@@ -678,6 +678,10 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
           exchange_id={Map.get(exchange, :id)}
           compact={pipelines_cell_compact?(exchange)}
         />
+        <.draft_pill
+          draft={ExchangeMetadata.get(Map.get(exchange, :metadata), :draft)}
+          exchange_id={Map.get(exchange, :id)}
+        />
       </:col>
       <:col :let={exchange} label="Test" class="hidden xl:flex w-24">
         <.test_executed_badge
@@ -1443,6 +1447,23 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
                   class="text-sm text-gray-600 dark:text-gray-300"
                 >
                   <p :for={line <- metadata_lines(Map.get(@response, :metadata))}>{line}</p>
+                </div>
+              </.details_field>
+
+              <% draft = ExchangeMetadata.get(Map.get(@response, :metadata), :draft) %>
+              <.details_field :if={draft_words(draft)} label="Draft">
+                <div
+                  id={"#{@dom_id_prefix}exchange-draft-#{@response.id || @request.id}"}
+                  class="text-sm text-gray-600 dark:text-gray-300 break-words"
+                >
+                  <.link
+                    :if={draft[:request_id]}
+                    navigate={"/requests/#{draft[:request_id]}"}
+                    class="text-blue-600 dark:text-blue-400 hover:underline"
+                  >
+                    {draft_words(draft)}
+                  </.link>
+                  <span :if={!draft[:request_id]}>{draft_words(draft)}</span>
                 </div>
               </.details_field>
 
@@ -3455,6 +3476,54 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   @spec pipelines_cell_compact?(map()) :: boolean()
   def pipelines_cell_compact?(exchange),
     do: Map.get(exchange, :pipelines_applied, false) == true and outcome_pill_count(exchange) == 2
+
+  @doc """
+  The pill of a call that ran a request's draft or what is saved rather than
+  Live, or whose `Alternera-Draft` header was refused
+  (`Proxy.DraftCall.recorded/1`). Nothing for every other exchange. Written
+  out, as `upstream_badge/1` is, because it renders in stream rows.
+  """
+  attr :draft, :map, default: nil
+  attr :exchange_id, :string, default: nil
+
+  def draft_pill(assigns) do
+    ~H"""
+    <%= cond do %>
+      <% draft_words(@draft) == nil -> %>
+      <% draft_refusal(@draft) -> %>
+        <span
+          id={"draft-pill-#{@exchange_id}"}
+          class="alternera-pill alternera-pill-orange px-1 py-0 text-[10px] leading-tight whitespace-nowrap"
+          title={draft_words(@draft)}
+        >
+          Draft refused
+        </span>
+      <% true -> %>
+        <span
+          id={"draft-pill-#{@exchange_id}"}
+          class="alternera-pill alternera-pill-purple px-1 py-0 text-[10px] leading-tight whitespace-nowrap"
+          title={"#{draft_words(@draft)} ran, not what is live"}
+        >
+          {draft_words(@draft)}
+        </span>
+    <% end %>
+    """
+  end
+
+  @doc "What `draft` (`Proxy.DraftCall.recorded/1`) says ran, in words; nil when Live did."
+  @spec draft_words(map() | nil) :: String.t() | nil
+  def draft_words(nil), do: nil
+
+  def draft_words(draft) do
+    cond do
+      reason = draft_refusal(draft) -> "Alternera-Draft refused: #{reason}"
+      draft[:ran] == "saved" -> "Last saved version"
+      draft[:ran] == "draft" -> "Draft of #{draft[:reference]}"
+      true -> nil
+    end
+  end
+
+  defp draft_refusal(draft), do: draft[:refused]
 
   @doc "Whether `upstream_badge/1` draws a pill for this `upstream` value."
   @spec upstream_pill?(term()) :: boolean()
