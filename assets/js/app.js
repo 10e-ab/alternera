@@ -72,21 +72,8 @@ import { SortableSteps, SortableGroupBy, SortableColumns, SortableConditions, So
 import { ConnectionTimer, PendingTimer } from "./hooks/elapsed_timer";
 import { initKeyboardShortcuts, addTabShortcutHints } from "./hooks/keyboard_shortcuts";
 import { initLiveLinkUrls } from "./hooks/live_link_urls";
-import ModalStack, { QUIET_CLASS, QUIET_KEY, QUIET_MS } from "./hooks/modal_stack";
 import Workbench, { WorkbenchSplit } from "./hooks/workbench";
 import { reindentJson } from "./json_reindent";
-
-// A move within the modal stack that loaded a whole page (another live
-// session) keeps the next modal's enter transition off, as a live
-// navigation does (`ModalStack`); its mount turns them back on.
-try {
-  const quietAt = Number(window.sessionStorage.getItem(QUIET_KEY));
-  if (quietAt && Date.now() - quietAt < QUIET_MS) {
-    document.documentElement.classList.add(QUIET_CLASS);
-  }
-} catch (_e) {
-  // No storage: the modal fades in as usual.
-}
 
 // A ResizeObserver whose callback changes layout makes the browser skip the rest
 // of that frame's notifications and report them as an uncaught "ResizeObserver
@@ -1936,8 +1923,6 @@ const ModalFocus = {
       // focus_wrap's sentinels are tabbable but aria-hidden; landing on one
       // bounces focus straight back out of the dialog.
       if (candidate.closest('[aria-hidden="true"]')) continue;
-      // The modal stack's strip (ModalStack) is a way out, not the content.
-      if (candidate.closest("[data-stack-key]")) continue;
       // Rendered? getClientRects is used rather than offsetParent, which is
       // null for position:fixed subtrees even when they are on screen.
       if (candidate.getClientRects().length === 0) continue;
@@ -2333,7 +2318,6 @@ const liveSocket = new LiveSocket("/live", Socket, {
     PictureSetting,
     UnsavedGuard: UnsavedGuard,
     ModalFocus: ModalFocus,
-    ModalStack: ModalStack,
     Workbench: Workbench,
     WorkbenchSplit: WorkbenchSplit,
     ResetSelect: ResetSelect,

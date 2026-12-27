@@ -20,17 +20,6 @@ repositories"). Do them right after the visibility flip.
   ```
 
 ## Web UI
-- [ ] Give tests and traces the multi-tab modal stack Pipeline Executions
-  has. Executions has a home on the Pipelines page, so it, the pipeline
-  editors and the pipelines they call switch as live patches of one
-  LiveView (`data-stack-home`, `PipelinesLive.Index` hosting
-  `PipelineExecutionsModal`). Tests and traces still cross pages: a test
-  execution or a failure review opens the tests editor, a trace's members
-  open exchange details and pipeline editors, and every such move between
-  two LiveViews is a full navigation that rebuilds the page. Find each
-  one's home (the Tests page for test executions and the tests editor; the
-  monitor for a trace and what it opens) and mount the modals there, so
-  the links inside them stay patches.
 - [ ] Build one shared autocomplete component and move every suggestion field onto it.
   Today there are three kinds, each with its own gaps:
   - The `SuggestInput` hook (`assets/js/hooks/suggest_input.js`): the pipeline

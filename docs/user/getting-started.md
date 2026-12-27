@@ -261,8 +261,7 @@ and the page behind stays as it was. **Minimise** or **Escape** hides
 the tabs without closing them, and the **Workbench** button in the
 navigation bar brings them back. The tabs can be split into panes and
 kept under a name to come back to later;
-[The Workbench](workbench.md) describes all of it, with
-[dialogs opened from dialogs](workbench.md#dialogs-opened-from-dialogs).
+[The Workbench](workbench.md) describes all of it.
 
 ### Keyboard shortcuts
 

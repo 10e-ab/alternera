@@ -2,13 +2,12 @@
 // no storage. Tested on their own with
 // `node --test assets/js/hooks/modal_pin_state.test.mjs`.
 //
-// A modal on its own is centred. When a second one joins (a stack's second
-// modal, `ModalStack`; the Workbench's second tab, `Workbench`) the frame is
-// pinned at the top the first one had at that moment, and keeps it until the
-// stack ends: a bigger modal shown in its place grows down from there
-// instead of moving. The hook that owns the modal measures that top (the
-// panel's `offsetTop`, which a transform in its enter transition does not
-// move) and writes it to <html>; app.css does the rest.
+// A modal on its own is centred. When the Workbench gets a second tab
+// (`Workbench`) the frame is pinned at the top the first one had at that
+// moment, and keeps it until the Workbench is empty: a bigger tab shown in
+// its place grows down from there instead of moving. The hook measures that
+// top (the panel's `offsetTop`, which a transform in its enter transition
+// does not move) and writes it to <html>; app.css does the rest.
 
 // The `sm` breakpoint, where pinning starts: below it a modal is a bottom
 // sheet, and its top says nothing about where a pinned frame should sit.

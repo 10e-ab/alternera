@@ -3416,8 +3416,7 @@ moves the panel from it, clamped up to the panel's gutter
 (`--alternera-modal-gutter`: 2rem, or for a `size="full"` modal such as
 the Workbench the gap at its sides, so the four gaps match). The top of
 the window is therefore written as 0 (`TOP_GUTTER` in
-`modal_pin_state.js`). The page-owned modal stack does the same with
-`--alternera-modal-stack-top`.
+`modal_pin_state.js`).
 
 Only the drawn tabs render, so a tab drawn again is built anew and its
 scroll areas start at the top. The hook keeps each tab's areas instead: a

@@ -80,9 +80,8 @@ defmodule AlterneraWeb.AlterneraCoreComponents do
     values: [nil, "center", "top"],
     doc:
       "where the panel sits: \"center\" (nil) in the viewport (a phone: at the " <>
-        "bottom), or \"top\", a fixed distance from the top. A stacked modal " <>
-        "and the Workbench are centred while alone and pinned once a second " <>
-        "one joins (`pin`, and the `ModalStack` hook for a `stack_key`)"
+        "bottom), or \"top\", a fixed distance from the top. The Workbench is " <>
+        "centred while it has one tab and pinned once a second one joins (`pin`)"
 
   attr :pin, :boolean,
     default: false,
@@ -92,43 +91,6 @@ defmodule AlterneraWeb.AlterneraCoreComponents do
         "that owns the modal: `Workbench` for the Workbench, which measures " <>
         "where the panel was centred before it was pinned): the panel grows " <>
         "down from there, capped at the viewport. Centred until that is set"
-
-  attr :stack_key, :string,
-    default: nil,
-    doc:
-      "joins the browser tab's modal stack under this key, one per thing shown " <>
-        "(`pipeline:<id>`, `executions:<exchange id>`): a strip of the open " <>
-        "modals' titles above the title, shown once a link inside a stacked modal " <>
-        "opened another (the `ModalStack` hook, assets/js/hooks/modal_stack.js)"
-
-  attr :stack_title, :string,
-    default: nil,
-    doc: "the modal's short name in the stack's strip; the key when nil"
-
-  attr :stack_base, :string,
-    default: nil,
-    doc:
-      "where \"Close all\" goes when this modal starts the stack: the page it " <>
-        "opened over. When nil, the current URL without `stack_param`"
-
-  attr :stack_param, :string,
-    default: nil,
-    doc: "the query parameter that opens this modal, left out of the default `stack_base`"
-
-  attr :stack_home, :string,
-    default: nil,
-    doc:
-      "the URL this modal's entry moves to when a link inside it opens another " <>
-        "modal (the link's `return_to` is rewritten to it by the `ModalStack` hook), " <>
-        "so the modal reopens there, beside the one it opened"
-
-  attr :stack_patch, :list,
-    default: [],
-    doc:
-      "the route patterns (\"/tests/:id/edit\") served by the LiveView this " <>
-        "modal is on: the strip " <>
-        "patches to a stacked modal whose URL matches one instead of navigating, " <>
-        "so the page stays mounted"
 
   attr :close_button, :boolean,
     default: true,
@@ -146,7 +108,7 @@ defmodule AlterneraWeb.AlterneraCoreComponents do
 
   slot :tab_bar,
     doc:
-      "a row above the title in the stack strip's look, for a panel that holds " <>
+      "a row above the title, for a panel that holds " <>
         "tabs of its own (the Workbench, `AlterneraWeb.WorkbenchLive`)"
 
   slot :title_extra,
@@ -223,15 +185,13 @@ defmodule AlterneraWeb.AlterneraCoreComponents do
            bar cannot push the buttons under the browser chrome. --%>
       <div class="fixed inset-0 z-10 overflow-y-auto">
         <%!-- Centred (a phone: at the bottom), or at the top with anchor
-             "top". A pinned modal (`pin`, or a stack that has held two:
-             `data-stack-row`) keeps, from `sm` up, the top-left corner it
-             had when it was pinned, so a bigger modal shown in its place
-             grows down from there instead of moving: app.css, from what
-             its hook puts on <html>. --%>
+             "top". A pinned modal (`pin`) keeps, from `sm` up, the top-left
+             corner it had when it was pinned, so a bigger modal shown in
+             its place grows down from there instead of moving: app.css,
+             from what its hook puts on <html>. --%>
         <div
           id={"#{@id}-row"}
           data-modal-pinned={@pin && "true"}
-          data-stack-row={@stack_key && "true"}
           class={[
             "flex min-h-full justify-center p-4 text-center sm:p-0",
             if(@top?, do: "items-start", else: "items-end sm:items-center")
@@ -246,32 +206,12 @@ defmodule AlterneraWeb.AlterneraCoreComponents do
             <div
               id={"#{@id}-panel"}
               data-modal-panel
-              data-stack-panel={@stack_key && "true"}
               data-modal-size={@size}
               class={[
                 "relative flex max-h-[calc(100dvh-2rem)] transform flex-col overflow-hidden rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-left shadow-sm transition-all w-full sm:my-8 sm:max-h-[calc(100dvh-4rem)]",
                 @size_class
               ]}
             >
-              <%!-- The modal stack's strip. The hook owns its content and
-                   shows it only when more than this modal is on the stack. --%>
-              <div
-                :if={@stack_key}
-                id={"#{@id}-stack"}
-                phx-hook="ModalStack"
-                phx-update="ignore"
-                class="hidden shrink-0 border-b border-gray-200 bg-gray-50 px-4 py-2 dark:border-gray-700 dark:bg-gray-900/40 sm:px-6"
-                data-stack-key={@stack_key}
-                data-stack-title={@stack_title || @stack_key}
-                data-stack-base={@stack_base}
-                data-stack-param={@stack_param}
-                data-stack-home={@stack_home}
-                data-stack-modal={@id}
-                data-stack-size={@size}
-                data-stack-cancel={@on_cancel}
-                data-stack-patch={@stack_patch != [] && Enum.join(@stack_patch, " ")}
-              >
-              </div>
               <div
                 :if={@tab_bar != []}
                 id={"#{@id}-tab-bar"}
