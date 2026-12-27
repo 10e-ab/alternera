@@ -33,6 +33,7 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
   attr :current_user, :map, required: true
   attr :members, :list, required: true
   attr :people, :list, required: true
+  attr :steps_added, :integer, default: 0, doc: "how many the reader added: each empties the box"
   attr :finishing, :string, default: nil
   attr :reminded, :string, default: nil
   attr :state_pill, :any, required: true, doc: "{colour, words}"
@@ -105,7 +106,13 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
             can_edit={@can_edit}
             zone={TimezoneHelpers.user_timezone(@current_user)}
           />
-          <.steps id={@id} task={@task} target={@target} can_edit={@can_edit} />
+          <.steps
+            id={@id}
+            task={@task}
+            target={@target}
+            can_edit={@can_edit}
+            added={@steps_added}
+          />
           <.pipeline_changes
             id={@id}
             ranges={@details.pipelines}
@@ -155,6 +162,7 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
         <form
           id={"#{@id}-finish"}
           class="inline-flex items-center gap-2"
+          data-keep-typed
           phx-submit="finished"
           phx-target={@target}
         >
@@ -393,6 +401,7 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
         <% true -> %>
           <form
             id={"#{@id}-pipelines-form"}
+            data-keep-typed
             phx-submit="add_pipeline_change"
             phx-target={@target}
             class="mt-3 space-y-2"
@@ -457,6 +466,7 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
   attr :task, :map, required: true
   attr :target, :any, required: true
   attr :can_edit, :boolean, required: true
+  attr :added, :integer, required: true
 
   defp steps(assigns) do
     assigns = assign(assigns, :done, Enum.count(assigns.task.steps, & &1["done"]))
@@ -511,6 +521,7 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
         :if={@can_edit}
         id={"#{@id}-add-step"}
         class="flex gap-2 mt-3"
+        data-keep-typed
         phx-submit="add_step"
         phx-target={@target}
       >
@@ -518,6 +529,7 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
         <input
           id={"#{@id}-add-step-text"}
           name="step[text]"
+          data-typed-round={@added}
           class="alternera-input-sm grow"
           placeholder="Add a step, such as: Ask the ERP team for a test tenant"
           maxlength="500"

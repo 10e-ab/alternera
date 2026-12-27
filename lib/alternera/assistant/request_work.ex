@@ -27,7 +27,7 @@ defmodule Alternera.Assistant.RequestWork do
   very call (`person_allowed/3`, `Permissions.take/3`).
 
   A key that is no conversation's works on no request here: an external
-  client names one with `request_id`, or changes the pipeline as before.
+  client names one with `request`, or changes the pipeline as before.
   """
 
   require Logger
@@ -41,7 +41,9 @@ defmodule Alternera.Assistant.RequestWork do
   alias Alternera.Intakes.Flow
   alias Alternera.Intakes.Intake
   alias Alternera.Intakes.Plan
+  alias Alternera.Intakes.ScenarioChanges
   alias Alternera.Intakes.Submissions
+  alias Alternera.Intakes.TestAgreements
   alias Alternera.Intakes.Validations.NotByAssistant
   alias Alternera.Pipelines.Explore
   alias Alternera.Pipelines.Pipeline
@@ -63,7 +65,7 @@ defmodule Alternera.Assistant.RequestWork do
   @test_tools ~w(update_pipeline_test delete_pipeline_test accept_pipeline_test_result
                  ignore_pipeline_test_field)
   @answer_tools ~w(update_pipeline_test_answer ignore_pipeline_test_update_field)
-  @moves ~w(discard_request_draft submit_request change_request_status)
+  @moves ~w(discard_pipeline_draft submit_request change_request_status)
   # What changes which pipelines there are or serve traffic, past any draft.
   @live_tools ~w(create_pipeline_release activate_pipeline_release discard_pipeline_release
                  set_pipeline_release_control delete_pipeline create_pipeline_from_exchange
@@ -181,7 +183,7 @@ defmodule Alternera.Assistant.RequestWork do
         "These are the unsaved edits people have in the open editor, not the request drafts of " <>
           "#{inspect(request.title)}. Do not join them for the request: read its request draft " <>
           "with get_pipeline_text " <>
-          Jason.encode!(%{request_id: request.id, pipeline_id: "<the pipeline's id>"}) <>
+          Jason.encode!(%{request: request.id, pipeline_id: "<the pipeline's id>"}) <>
           " and save it with save_pipeline_text and the same two ids."
 
       # None, closed, or unread (logged).
@@ -225,7 +227,8 @@ defmodule Alternera.Assistant.RequestWork do
   @doc """
   Whether a call the user must see goes to a card whatever they allowed
   before: a discard of a request's draft, a request submitted or moved,
-  drafts started without a reviewed plan, and, while the conversation works
+  drafts started without a reviewed plan, a draft changed before its tests
+  are agreed on, and, while the conversation works
   on `request`, a change of the pipeline itself, a new pipeline, a pipeline
   deleted and anything about its releases.
   """
@@ -234,8 +237,13 @@ defmodule Alternera.Assistant.RequestWork do
       when tool in @moves,
       do: true
 
-  def always_asks?(_request, "start_request_draft", args),
+  def always_asks?(_request, "create_pipeline_draft", args),
     do: true?(get(args, :without_plan))
+
+  def always_asks?(work, "save_pipeline_text", args) do
+    without_agreed_tests?(args) or
+      (work != nil and (itself?(args) or new_pipeline?("save_pipeline_text", args)))
+  end
 
   def always_asks?(nil, _tool, _args), do: false
   def always_asks?(_request, tool, _args) when tool in @live_tools, do: true
@@ -246,7 +254,7 @@ defmodule Alternera.Assistant.RequestWork do
   # A save `refusal/3` lets through without `pipeline_itself` and that names
   # no request: a pipeline that is not there yet.
   defp new_pipeline?(tool, args) when tool in @text_tools,
-    do: get(args, :request_id) in [nil, ""]
+    do: get(args, :request) in [nil, ""]
 
   defp new_pipeline?("commit_editing_session", args),
     do: match?({:ok, {_tenant_id, :pipeline, _id}}, ParticipantToken.document(get(args, :token)))
@@ -262,7 +270,7 @@ defmodule Alternera.Assistant.RequestWork do
   @spec person_allowed(String.t(), String.t(), map()) ::
           :not_asked | :allowed | {:error, String.t()}
   def person_allowed(conversation_id, tool, args) do
-    with true <- tool in ["start_request_draft" | @moves ++ @live_tools ++ guarded_tools()],
+    with true <- tool in ["create_pipeline_draft" | @moves ++ @live_tools ++ guarded_tools()],
          {:ok, work} <- of_conversation(conversation_id),
          true <- always_asks?(work, tool, args) do
       if Permissions.take(conversation_id, tool, args) do
@@ -281,6 +289,10 @@ defmodule Alternera.Assistant.RequestWork do
       {:error, message} -> {:error, message}
     end
   end
+
+  @doc "Whether a call says that the person asked to change a draft before its tests are agreed on."
+  @spec without_agreed_tests?(map()) :: boolean()
+  def without_agreed_tests?(args), do: true?(get(args, :without_agreed_tests))
 
   @doc "Whether a call says that the person asked for the pipeline itself."
   @spec itself?(map()) :: boolean()
@@ -341,7 +353,7 @@ defmodule Alternera.Assistant.RequestWork do
     do:
       "Nothing was started: the plan comes first. " <>
         why <>
-        " Only when the user says in words to go on without that: start_request_draft with " <>
+        " Only when the user says in words to go on without that: create_pipeline_draft with " <>
         "without_plan: true."
 
   @doc """
@@ -351,7 +363,7 @@ defmodule Alternera.Assistant.RequestWork do
   """
   @spec unplanned(String.t(), map(), term(), String.t()) :: String.t() | nil
   def unplanned("save_pipeline_text", args, user, tenant_id) do
-    with id when is_binary(id) and id != "" <- get(args, :request_id),
+    with id when is_binary(id) and id != "" <- get(args, :request),
          false <- itself?(args),
          %{id: pipeline_id} <- pipeline(%{tenant_id: tenant_id}, args),
          {:ok, %Intake{} = intake} <- Submissions.get(tenant_id, user, id),
@@ -365,9 +377,85 @@ defmodule Alternera.Assistant.RequestWork do
 
   def unplanned(_tool, _args, _user, _tenant_id), do: nil
 
+  @doc """
+  Why the assistant does not change the text of `intake`'s drafts yet, with
+  the call that comes first, or nil once every scenario the request changes
+  has tests (or a note) a person agreed on as they are now
+  (`Intakes.TestAgreements`), and for a request that has none or is not
+  under that rule. Whether the tests pass is not asked.
+  `Mcp.RequestDrafts` refuses with it.
+  """
+  @spec tests_first(Intake.t()) :: String.t() | nil
+  def tests_first(intake) do
+    if TestAgreements.applies?(intake) do
+      case ScenarioChanges.judged(intake) do
+        {:ok, entries, _tests} ->
+          entries |> Enum.filter(&not_agreed?(&1.standing)) |> no_change_yet(intake)
+
+        # Logged by `judged/1`.
+        {:error, _error} ->
+          "Nothing was saved: whether the request's tests are agreed on could not be read. " <>
+            "Try again."
+      end
+    end
+  end
+
+  defp not_agreed?(standing),
+    do: standing in [:no_test, :question] or TestAgreements.to_agree?(standing)
+
+  defp no_change_yet([], _intake), do: nil
+
+  defp no_change_yet(entries, intake) do
+    by = Enum.group_by(entries, & &1.standing)
+
+    next =
+      cond do
+        by[:question] ->
+          "A scenario has an open question: stop, and ask the user to answer it. " <>
+            listed(by[:question])
+
+        by[:no_test] ->
+          "Write a test for each scenario that has none, with save_pipeline_text and the same " <>
+            "ids, tests and no text, then name it on its scenario: plan_request " <>
+            ~s|{"request": "#{intake.id}", "scenarios": [{"id": <scenario id>, "tests": | <>
+            "[<test id>]}]}. " <> listed(by[:no_test])
+
+        true ->
+          "Stop, tell the user what each test sends and checks, and ask them to agree on the " <>
+            "request's page that the tests are right. " <> listed(entries)
+      end
+
+    "Nothing was saved: the tests come before the change, and a person agrees on them. " <>
+      next <>
+      " Only when the user says in words to change the draft before that: send the same call " <>
+      "with without_agreed_tests: true."
+  end
+
+  defp listed(entries),
+    do: "It is about: " <> Enum.map_join(entries, "; ", &"#{inspect(&1.text)} (#{&1.id})") <> "."
+
+  @doc """
+  The refusal of a `save_pipeline_text` that would change a request's draft
+  before its tests are agreed on, so that no card is shown for it; nil for
+  any other call, and where the request cannot be read: the tool decides.
+  """
+  @spec untested(String.t(), map(), term(), String.t()) :: String.t() | nil
+  def untested("save_pipeline_text", args, user, tenant_id) do
+    with id when is_binary(id) and id != "" <- get(args, :request),
+         text when text not in [nil, ""] <- get(args, :text),
+         false <- itself?(args) or without_agreed_tests?(args),
+         {:ok, %Intake{} = intake} <- Submissions.get(tenant_id, user, id) do
+      tests_first(intake)
+    else
+      _other -> nil
+    end
+  end
+
+  def untested(_tool, _args, _user, _tenant_id), do: nil
+
   defp refuse(request, tool, args) when tool in @text_tools do
     # A new pipeline has no draft a request could hold.
-    if get(args, :request_id) in [nil, ""] do
+    if get(args, :request) in [nil, ""] do
       with %{} = pipeline <- pipeline(request, args),
            do: "Nothing was saved. " <> to_draft(request, pipeline) <> itself(tool)
     end
@@ -459,7 +547,7 @@ defmodule Alternera.Assistant.RequestWork do
       if(request.open?,
         do:
           "Next, call get_pipeline_text " <>
-            Jason.encode!(%{request_id: request.id, pipeline_id: pipeline.id}) <>
+            Jason.encode!(%{request: request.id, pipeline_id: pipeline.id}) <>
             ", change its text, and save it with save_pipeline_text " <>
             call(request, pipeline) <>
             ". To only read the unsaved edits, join with watch: true.",
@@ -498,13 +586,13 @@ defmodule Alternera.Assistant.RequestWork do
   # The arguments, written out so that they can be copied into the call.
   defp call(request, pipeline),
     do:
-      ~s({"request_id": "#{request.id}", "pipeline_id": "#{pipeline.id}", ) <>
+      ~s({"request": "#{request.id}", "pipeline_id": "#{pipeline.id}", ) <>
         ~s("text": <the whole text>, "tests": <the tests>, ) <>
         ~s("expected_updated_at": <the updated_at get_pipeline_text returned>})
 
   defp tests_call(request, pipeline, tests),
     do:
-      ~s({"request_id": "#{request.id}", "pipeline_id": "#{pipeline.id}", ) <>
+      ~s({"request": "#{request.id}", "pipeline_id": "#{pipeline.id}", ) <>
         ~s("tests": "- name: <what it proves>\\n  #{tests}"})
 
   defp saved?(id), do: is_binary(id) and id != "" and not String.starts_with?(id, "new:")
@@ -557,7 +645,7 @@ defmodule Alternera.Assistant.RequestWork do
     title = if names?, do: " #{inspect(request.title)}", else: ""
 
     head =
-      "This conversation works on the request#{title} (request_id = #{request.id}, " <>
+      "This conversation works on the request#{title} (request #{request.id}, " <>
         "status #{Flow.label(request.status)})."
 
     case Submissions.get(request.tenant_id, user, request.id) do
@@ -582,7 +670,7 @@ defmodule Alternera.Assistant.RequestWork do
     do:
       "Every pipeline change and test for it goes in the request's own draft of the pipeline " <>
         "(a request draft): read it with get_pipeline_text and save it with save_pipeline_text, " <>
-        "both with request_id and pipeline_id. Never save the pipeline itself or offer to, and " <>
+        "both with request and pipeline_id. Never save the pipeline itself or offer to, and " <>
         "never join the unsaved edits in the open editor."
 
   # The steps hold names people gave, so a turn with file tools reads them
@@ -641,15 +729,15 @@ defmodule Alternera.Assistant.RequestWork do
   defp to_start(intake, user) do
     case plan_first(intake, user) do
       nil ->
-        ": start_request_draft with request_id starts them, and so does save_pipeline_text " <>
-          "with request_id and pipeline_id."
+        ": create_pipeline_draft with request starts them, and so does save_pipeline_text " <>
+          "with request and pipeline_id."
 
       _why ->
         ", and none is started before the request is approved and a person has reviewed its " <>
           "plan. When the user asks for the change or its tests before that, prepare nothing " <>
           "yet: say which step comes first and ask whether to take it or to go on without a " <>
-          "reviewed plan. Only when they have said to go on without: start_request_draft with " <>
-          "without_plan: true, then save."
+          "reviewed plan. Only when they have said to go on without: create_pipeline_draft with " <>
+          "without_plan: true, then save the tests, and the change after them."
     end
   end
 

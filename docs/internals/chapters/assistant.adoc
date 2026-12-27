@@ -957,6 +957,20 @@ hash each travelled with (`Hooks.import_context_overrides/3`,
 `ContextOverrides.import/3`; a refusal writes none of them), so a part
 whose shipped text differs on the importing installation shows as stale.
 +
+[[assistant-renamed-tools]]
+*Renamed tools.* `Assistant.RenamedTools` maps a tool's old name to its
+name now (`start_request` to `create_request`, `start_request_draft` to
+`create_pipeline_draft`, `discard_request_draft` to
+`discard_pipeline_draft`). The old name is in no list. `McpNormalizeInput` replaces it in a `tools/call`, alone or in a
+batch, before the allowlist or anything else is asked of the name, for
+every key but a conversation's: there the call is refused as an unknown
+tool, because what a person allowed is kept by the tool's name.
+`ContextOverrides` reads an override or a switch stored under
+`tool:<old name>` as the new name's, so a tool a tenant turned off stays
+off. With a text under both names the new name's wins; restoring the part
+or turning the item on deletes the rows of both, and an import writes the
+new name.
++
 [[assistant-context-switches]]
 *Switches.* A tenant also turns items off: `Assistant.ContextSwitch`
 (table `assistant_context_switches`, one row per `item` per tenant,

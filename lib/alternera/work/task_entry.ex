@@ -17,7 +17,8 @@ defmodule Alternera.Work.TaskEntry do
     domain: Alternera.Work,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshJsonApi.Resource]
+    extensions: [AshJsonApi.Resource],
+    notifiers: [Alternera.Work.ChangedNotifier]
 
   @members [:tenant_admin, :developer, :log_viewer]
   @kinds [:comment, :added, :given, :due, :state, :reminded]

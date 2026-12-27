@@ -40,3 +40,9 @@ export function popoverPlace(caret, box, width) {
   const left = Math.round(Math.min(Math.max(8, caret.left - box.left - 12), room));
   return { top, left };
 }
+
+// Whether the server's text, `now`, is another than the one the editing
+// began from or last knew of: someone else saved it meanwhile.
+export function changedOutside(known, now) {
+  return normalizeProse(known) !== normalizeProse(now);
+}

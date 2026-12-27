@@ -92,7 +92,7 @@ defmodule Alternera.Assistant.Turn.ToolProfile do
     # A request's page: reading it, starting its build and its drafts, the
     # tests that prove its scenarios.
     requests: ~w(
-      get_request update_request change_request_status start_request_draft
+      get_request update_request change_request_status create_pipeline_draft
       list_pipeline_tests run_pipeline_tests plan_request list_tasks
     ),
     review: ~w(list_review_items get_review_item join_review_session propose_review_verdict),

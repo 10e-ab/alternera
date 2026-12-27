@@ -50,6 +50,22 @@ defmodule Alternera.Work.RequestFlow do
 
   def told(_request, _no_user), do: nil
 
+  @doc """
+  What comes next on the request `id`, read again: the step that is open and
+  how the assistant takes it, for the result of a call that wrote to it; nil
+  when no step is, or it cannot be read (logged where it was).
+  """
+  @spec next(String.t(), String.t(), term()) :: String.t() | nil
+  def next(tenant_id, id, user) do
+    with {:ok, %Intake{} = request} <- Submissions.get(tenant_id, user, id),
+         %{steps: steps} <- told(request, user),
+         %{step: step, how: how} <- Enum.find(steps, &(&1.state == "next")) do
+      "#{step}: #{how}"
+    else
+      _none -> nil
+    end
+  end
+
   defp reader(request, user) do
     can_build = can_build?(user, request.tenant_id)
     members = Submissions.members(request.tenant_id)

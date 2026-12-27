@@ -1926,10 +1926,7 @@ defmodule Alternera.Assistant.ConversationServer do
     case RequestWork.of_conversation(state.conversation.id) do
       {:ok, work} ->
         cond do
-          message =
-              RequestWork.refusal(work, name, args) ||
-                RequestWork.persons_step(name, args, state.user, state.conversation.tenant_id) ||
-                RequestWork.unplanned(name, args, state.user, state.conversation.tenant_id) ->
+          message = refused_by_request(work, name, args, state) ->
             Logger.warning(
               "Assistant conversation #{state.conversation.id}: #{name} refused: #{message}"
             )
@@ -1957,6 +1954,13 @@ defmodule Alternera.Assistant.ConversationServer do
   end
 
   defp ask_by_request(request, from, state), do: ask_grant_or_card(request, from, state)
+
+  defp refused_by_request(work, name, args, %{user: user, conversation: %{tenant_id: tenant_id}}) do
+    RequestWork.refusal(work, name, args) ||
+      RequestWork.persons_step(name, args, user, tenant_id) ||
+      RequestWork.unplanned(name, args, user, tenant_id) ||
+      RequestWork.untested(name, args, user, tenant_id)
+  end
 
   # As the call itself is read (`Plugs.McpNormalizeInput`), which also takes
   # the arguments as a JSON text: read as none here, they would be allowed
@@ -2099,7 +2103,7 @@ defmodule Alternera.Assistant.ConversationServer do
        when is_map(args),
        do: PipelineSaveCard.details(state.conversation.tenant_id, args)
 
-  defp card_details(state, @proxy_tool_prefix <> "discard_request_draft", %{"input" => args})
+  defp card_details(state, @proxy_tool_prefix <> "discard_pipeline_draft", %{"input" => args})
        when is_map(args),
        do: PipelineSaveCard.discard_details(state.conversation.tenant_id, args)
 
@@ -2206,7 +2210,7 @@ defmodule Alternera.Assistant.ConversationServer do
        when tool in [
               @proxy_tool_prefix <> "commit_editing_session",
               @proxy_tool_prefix <> "delete_pipeline",
-              @proxy_tool_prefix <> "discard_request_draft",
+              @proxy_tool_prefix <> "discard_pipeline_draft",
               @proxy_tool_prefix <> "save_pipeline_text"
             ],
        do: Enum.join(Enum.reject([title, target], &is_nil/1), " ")

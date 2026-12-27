@@ -30,7 +30,7 @@ defmodule Alternera.Mcp.RequestMovesTest do
     # Nobody has listed the tenant's types, and the key is 16 characters,
     # which `Ecto.UUID.cast/1` alone takes for a raw id.
     {:ok, %{id: id}} =
-      run(ctx, IntakeTools, :start_request, %{type: "new-api-consumer", title: "Orders"})
+      run(ctx, IntakeTools, :create_request, %{type: "new-api-consumer", title: "Orders"})
 
     {:ok, intake} = Submissions.get(tenant.id, admin, id)
 

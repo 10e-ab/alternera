@@ -12,7 +12,7 @@ defmodule Alternera.Assistant.PipelineSaveCard do
   before it on both sides so a line added says where. A new pipeline shows
   its whole text.
 
-  A save to a request's draft (`request_id`) says so and shows its lines
+  A save to a request's draft (`request`) says so and shows its lines
   against that draft, or against the pipeline a new draft starts from; one
   that says `pipeline_itself` says that it is not the request's draft.
 
@@ -49,7 +49,7 @@ defmodule Alternera.Assistant.PipelineSaveCard do
   show.
   """
   @spec details(String.t(), map()) :: {String.t(), String.t() | nil, map() | nil}
-  def details(tenant_id, %{"request_id" => request_id} = args)
+  def details(tenant_id, %{"request" => request_id} = args)
       when is_binary(request_id) and request_id != "" do
     request = request_title(tenant_id, request_id)
     tests = args["tests"]
@@ -65,7 +65,7 @@ defmodule Alternera.Assistant.PipelineSaveCard do
           {to_string(args["pipeline_id"] || args["pipeline"]), content(args["text"])}
       end
 
-    {"Save to the request draft of " <> name,
+    {early(args) <> "Save to the request draft of " <> name,
      Enum.join(["for the request " <> request | request_tests(tests)], "; "),
      change || content(tests)}
   end
@@ -103,7 +103,13 @@ defmodule Alternera.Assistant.PipelineSaveCard do
 
   defp request_tests(_tests), do: []
 
-  @doc "The card of a `discard_request_draft` call: which draft, of which request."
+  defp early(args) do
+    if RequestWork.without_agreed_tests?(args),
+      do: "Before the tests are agreed on: ",
+      else: ""
+  end
+
+  @doc "The card of a `discard_pipeline_draft` call: which draft, of which request."
   @spec discard_details(String.t(), map()) :: {String.t(), String.t() | nil, nil}
   def discard_details(tenant_id, args) do
     name =
@@ -114,7 +120,7 @@ defmodule Alternera.Assistant.PipelineSaveCard do
 
     {"Discard the request draft of " <> name,
      "with its tests, for the request " <>
-       request_title(tenant_id, args["request_id"]) <>
+       request_title(tenant_id, args["request"]) <>
        ". This cannot be undone.", nil}
   end
 

@@ -19,7 +19,8 @@ defmodule Alternera.Work.PipelineChange do
     otp_app: :alternera,
     domain: Alternera.Work,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    notifiers: [Alternera.Work.ChangedNotifier]
 
   @members [:tenant_admin, :developer, :log_viewer]
 

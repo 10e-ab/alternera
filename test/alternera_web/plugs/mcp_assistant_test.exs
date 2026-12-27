@@ -83,6 +83,15 @@ defmodule AlterneraWeb.Plugs.McpAssistantTest do
     do: not (Map.has_key?(response, "result") and not response["result"]["isError"])
 
   describe "tool narrowing" do
+    # What a person allowed is kept by the tool's name.
+    test "a renamed tool does not answer a conversation under its old name", ctx do
+      input = %{input: %{type: "no-such-type", title: "Orders"}}
+      call = &rpc(ctx.conn, "tools/call", %{name: &1, arguments: input})
+
+      assert inspect(call.("create_request")) =~ "Request type not found"
+      assert inspect(call.("start_request")) =~ "Tool not found: start_request"
+    end
+
     test "at config_only the traffic and secret tools are gone, configuration stays", ctx do
       set_level(ctx.tenant, :config_only)
       names = listed(ctx.conn)

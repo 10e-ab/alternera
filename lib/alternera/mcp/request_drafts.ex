@@ -3,10 +3,10 @@ defmodule Alternera.Mcp.RequestDrafts do
   A request's draft of a pipeline (`Pipelines.RequestDraft`, here always
   "request draft") through the pipeline text tools: `get_pipeline_text`,
   `check_pipeline_text`, `preview_pipeline` and `save_pipeline_text` with a
-  `request_id`, and `start_request_draft` and `discard_request_draft`.
+  `request`, and `create_pipeline_draft` and `discard_pipeline_draft`.
 
   `target/2` decides what a call is about and leaves it in the arguments
-  as `:request_draft`: the request a `request_id` names, else, for a read in
+  as `:request_draft`: the request a `request` names, else, for a read in
   an assistant conversation, the request that conversation works on
   (`Assistant.RequestWork`). A call that says `pipeline_itself` is about the
   pipeline. The request is read as the caller, so another tenant's, or one
@@ -22,7 +22,9 @@ defmodule Alternera.Mcp.RequestDrafts do
 
   With a text, the request's tests must pass on it, as a pipeline's must
   when the pipeline is saved. Tests sent without a text are saved though
-  they fail: a request's tests may come before the change they prove. The
+  they fail: a request's tests come before the change they prove. The
+  assistant changes no text before a person agreed on those tests, unless
+  they said to go on (`without_agreed_tests`, `RequestWork.tests_first/1`). The
   pipeline's own tests run on the draft too and are reported, but refuse
   nothing: the request may be there to change what they say. Every save then
   runs the tests as the request page does and stores the run, which is what
@@ -86,13 +88,13 @@ defmodule Alternera.Mcp.RequestDrafts do
     itself? = RequestWork.itself?(arguments)
 
     cond do
-      given?(arguments[:request_id]) and itself? ->
+      given?(arguments[:request]) and itself? ->
         {:error,
-         "Give request_id for the request draft, or pipeline_itself for the pipeline itself, " <>
+         "Give request for the request draft, or pipeline_itself for the pipeline itself, " <>
            "not both."}
 
-      given?(arguments[:request_id]) ->
-        named(arguments, arguments.request_id, context)
+      given?(arguments[:request]) ->
+        named(arguments, arguments.request, context)
 
       itself? or not given?(arguments[:pipeline_id]) ->
         {:ok, arguments}
@@ -140,9 +142,9 @@ defmodule Alternera.Mcp.RequestDrafts do
       do: :ok,
       else:
         {:error,
-         "Give pipeline_id (or pipeline, its name) beside request_id: a request has one draft " <>
+         "Give pipeline_id (or pipeline, its name) beside request: a request has one draft " <>
            "of each pipeline it changes. A new pipeline has no request draft: save it without " <>
-           "request_id."}
+           "request."}
   end
 
   # The tools stay while Pipelines is on, so Requests is asked here, and
@@ -220,8 +222,8 @@ defmodule Alternera.Mcp.RequestDrafts do
 
   defp whose(%{request: request}),
     do: %{
-      request_id: request.id,
-      request: request.title,
+      request: request.id,
+      request_title: request.title,
       status: request.status,
       open: open?(request)
     }
@@ -258,7 +260,7 @@ defmodule Alternera.Mcp.RequestDrafts do
   defp times(1), do: "once"
   defp times(n), do: "#{n} times"
 
-  defp ids(target), do: "request_id #{target.request.id} and pipeline_id #{target.live.id}"
+  defp ids(target), do: "request #{target.request.id} and pipeline_id #{target.live.id}"
 
   defp closed(request),
     do: " The request is #{Flow.label(request.status)}, so its drafts cannot be changed."
@@ -302,8 +304,8 @@ defmodule Alternera.Mcp.RequestDrafts do
            Drafts.for_pipeline(to_string(pipeline_id), Map.get(context, :actor), context.tenant) do
       for entry <- entries,
           do: %{
-            request_id: entry.request.id,
-            request: entry.request.title,
+            request: entry.request.id,
+            request_title: entry.request.title,
             status: entry.request.status,
             behind: entry.behind
           }
@@ -346,7 +348,7 @@ defmodule Alternera.Mcp.RequestDrafts do
 
   # ── starting and discarding ─────────────────────────────────────────────
 
-  @doc "`start_request_draft`: the request draft's text, started when there was none."
+  @doc "`create_pipeline_draft`: the request draft's text, started when there was none."
   @spec start(map(), map()) :: {:ok, map()} | {:error, String.t()}
   def start(arguments, context) do
     with {:ok, %{request_draft: target} = arguments} <- required(arguments, context),
@@ -361,12 +363,12 @@ defmodule Alternera.Mcp.RequestDrafts do
   end
 
   @doc """
-  `start_request_draft` without a pipeline: a draft of every pipeline the
+  `create_pipeline_draft` without a pipeline: a draft of every pipeline the
   request names on its flows or links, those it has already kept. Without
   their texts: each is read with `get_pipeline_text`.
   """
   @spec start_all(map(), map()) :: {:ok, map()} | {:error, String.t()}
-  def start_all(%{request_id: request_id} = arguments, context) do
+  def start_all(%{request: request_id} = arguments, context) do
     with :ok <- features_on(context.tenant),
          {:ok, request} <- request(request_id, context),
          :ok <- open(request),
@@ -392,18 +394,31 @@ defmodule Alternera.Mcp.RequestDrafts do
       {:ok,
        Map.merge(
          %{
-           request_id: request.id,
-           request: request.title,
+           request: request.id,
+           request_title: request.title,
            status: request.status,
            request_drafts: results,
-           note:
-             "Next, for each: get_pipeline_text with request_id #{request.id} and its " <>
-               "pipeline_id, change the text, and save_pipeline_text with the same two ids. " <>
-               "The pipelines themselves stay as they are."
+           note: start_note(request)
          },
          left(request)
        )}
     end
+  end
+
+  # As the request's steps have it: the tests, a person's word on them, then
+  # the change.
+  defp start_note(request) do
+    first =
+      if RequestWork.tests_first(request),
+        do:
+          "Next come the tests, not the change: write one per scenario in these drafts with " <>
+            "save_pipeline_text (request, pipeline_id, tests, no text), and stop for a person " <>
+            "to agree on them. Change the drafts' text after that. ",
+        else:
+          "Next, for each: get_pipeline_text with request #{request.id} and its " <>
+            "pipeline_id, change the text, and save_pipeline_text with the same two ids. "
+
+    first <> "The pipelines themselves stay as they are."
   end
 
   defp named_pipelines(request) do
@@ -411,7 +426,7 @@ defmodule Alternera.Mcp.RequestDrafts do
       [] ->
         {:error,
          "The request names and links no pipeline. Find it with list_pipelines and call " <>
-           "start_request_draft with request_id and pipeline_id: that links it."}
+           "create_pipeline_draft with request and pipeline_id: that links it."}
 
       candidates ->
         {:ok, candidates}
@@ -435,6 +450,8 @@ defmodule Alternera.Mcp.RequestDrafts do
                 no_test: "no test",
                 question: "an open question",
                 failing: "a failing test",
+                before_change:
+                  "an agreed test that fails until the draft is changed, as it should",
                 not_run: "a test that has not run",
                 to_agree: "a test a person must still look at and agree on"
               ],
@@ -473,7 +490,7 @@ defmodule Alternera.Mcp.RequestDrafts do
     Map.merge(left, %{
       without_a_test: Enum.map(untested, &%{id: &1.id, text: &1.text}),
       next:
-        "Write one test for each with save_pipeline_text (request_id, pipeline_id, tests), " <>
+        "Write one test for each with save_pipeline_text (request, pipeline_id, tests), " <>
           "then say which proves which with plan_request " <>
           ~s({"request": "#{request.id}", "scenarios": [{"id": <scenario id>, "tests": [<test id>]}]}.)
     })
@@ -481,24 +498,24 @@ defmodule Alternera.Mcp.RequestDrafts do
 
   # ── the request's tests, listed and run ─────────────────────────────────
 
-  @doc "`list_pipeline_tests`, with a `request_id` for the tests of its draft."
+  @doc "`list_pipeline_tests`, with a `request` for the tests of its draft."
   @spec list_tests(map(), map()) :: {:ok, map()} | {:error, term()}
-  def list_tests(%{request_id: id} = arguments, context) when is_binary(id) and id != "" do
+  def list_tests(%{request: id} = arguments, context) when is_binary(id) and id != "" do
     with {:ok, %{request_draft: target}} <- required(arguments, context),
          {:ok, entry} <- held(target),
          do: PipelineTestApi.list_request_draft(entry.draft, context)
   end
 
   def list_tests(arguments, context),
-    do: PipelineTestApi.list(Map.delete(arguments, :request_id), context)
+    do: PipelineTestApi.list(Map.delete(arguments, :request), context)
 
   @doc """
-  `run_pipeline_tests`, with the scope `{"request_id", "pipeline_id"}` for
+  `run_pipeline_tests`, with the scope `{"request", "pipeline_id"}` for
   the tests of a request draft on that draft.
   """
   @spec run_tests(map(), map()) :: {:ok, map()} | {:error, term()}
-  def run_tests(%{scope: %{"request_id" => request_id} = scope}, context) do
-    arguments = %{request_id: request_id, pipeline_id: scope["pipeline_id"]}
+  def run_tests(%{scope: %{"request" => request_id} = scope}, context) do
+    arguments = %{request: request_id, pipeline_id: scope["pipeline_id"]}
 
     with {:ok, %{request_draft: target}} <- required(arguments, context),
          {:ok, entry} <- held(target),
@@ -511,9 +528,14 @@ defmodule Alternera.Mcp.RequestDrafts do
     end
   end
 
+  # The name the traffic tools have for a recorded call: with a pipeline_id it
+  # would run the pipeline's own tests, and be read as the draft's.
+  def run_tests(%{scope: %{"request_id" => _id}}, _context),
+    do: {:error, "The scope of a request draft is {\"request\": id, \"pipeline_id\": id}."}
+
   def run_tests(arguments, context), do: PipelineTestApi.run(arguments, context)
 
-  @doc "`discard_request_draft`: the draft gone, with the request's tests of the pipeline."
+  @doc "`discard_pipeline_draft`: the draft gone, with the request's tests of the pipeline."
   @spec discard(map(), map()) :: {:ok, map()} | {:error, String.t()}
   def discard(arguments, context) do
     with {:ok, %{request_draft: target}} <- required(arguments, context),
@@ -527,7 +549,7 @@ defmodule Alternera.Mcp.RequestDrafts do
           {:ok,
            %{
              discarded: true,
-             request_id: target.request.id,
+             request: target.request.id,
              pipeline_id: target.live.id,
              tests_discarded: Enum.map(tests, & &1.name),
              note: "The request draft and its tests are gone. The pipeline is as it was."
@@ -549,7 +571,7 @@ defmodule Alternera.Mcp.RequestDrafts do
          {:ok, targeted} <- target(Map.delete(arguments, :pipeline_itself), context) do
       if targeted[:request_draft],
         do: {:ok, targeted},
-        else: {:error, "Give request_id (the request) and pipeline_id (or pipeline, its name)."}
+        else: {:error, "Give request (the request) and pipeline_id (or pipeline, its name)."}
     end
   end
 
@@ -562,7 +584,7 @@ defmodule Alternera.Mcp.RequestDrafts do
   defp held(%{entry: entry}), do: {:ok, entry}
 
   defp started(%{entry: %{}} = target, _context),
-    do: {:ok, target, %{started: false, linked: false}}
+    do: {:ok, target, %{started: false}}
 
   defp started(target, context) do
     actor = Map.get(context, :actor)
@@ -574,7 +596,7 @@ defmodule Alternera.Mcp.RequestDrafts do
       # The pipeline was saved between the read and the take: what the
       # caller checked was made from the version before.
       if draft.base_revision == target.live.revision,
-        do: {:ok, targeted.request_draft, %{started: true, linked: linked?}},
+        do: {:ok, targeted.request_draft, started_how(linked?)},
         else:
           {:error,
            "stale: the pipeline was saved while its request draft was started. The draft is " <>
@@ -582,6 +604,10 @@ defmodule Alternera.Mcp.RequestDrafts do
              "get_pipeline_text and redo the change."}
     end
   end
+
+  # Said only when this call did it: false would read as "not linked".
+  defp started_how(true), do: %{started: true, newly_linked: true}
+  defp started_how(false), do: %{started: true}
 
   defp linked(target, pipeline_id, actor) do
     candidates = Drafts.candidates(target.request, Submissions.resolve_links(target.request))
@@ -667,6 +693,19 @@ defmodule Alternera.Mcp.RequestDrafts do
     end
   end
 
+  # As the plan: the tests come before the change (`Intakes.Steps`), for the
+  # assistant alone.
+  defp tests_agreed(request, arguments, context) do
+    with true <- given?(arguments[:text]) and arguments[:without_agreed_tests] != true,
+         true <- conversation?(Map.get(context, :actor)),
+         why when is_binary(why) <- RequestWork.tests_first(request) do
+      Logger.warning("[Assistant] a draft of #{request.id} not changed: its tests come first")
+      {:error, why}
+    else
+      _may -> :ok
+    end
+  end
+
   defp nobody_in(nil, _force?, _context), do: :ok
 
   defp nobody_in(entry, force?, context),
@@ -688,6 +727,7 @@ defmodule Alternera.Mcp.RequestDrafts do
          :ok <- writer(target, context),
          :ok <- something(arguments),
          :ok <- planned(target.request, target.entry, %{}, context),
+         :ok <- tests_agreed(target.request, arguments, context),
          {:ok, expected} <- expected(target, arguments),
          :ok <- nobody_in(target.entry, arguments[:force] == true, context),
          {:ok, change} <- read_text(arguments, context),
@@ -700,8 +740,8 @@ defmodule Alternera.Mcp.RequestDrafts do
        %{
          saved: true,
          saved_in: "request draft",
-         request_id: target.request.id,
-         request: target.request.title,
+         request: target.request.id,
+         request_title: target.request.title,
          pipeline_id: target.live.id,
          name: draft_name(draft, target),
          updated_at: draft.updated_at,
@@ -712,13 +752,20 @@ defmodule Alternera.Mcp.RequestDrafts do
            "Saved in the request draft. The pipeline itself and the unsaved edits in the open " <>
              "editor are as they were. A person looks at the draft and its tests on the " <>
              "request's page and releases it from there; say so, and do not say that the " <>
-             "tests are agreed on."
+             "tests are agreed on." <> before_change(change, draft)
        }
        |> Map.merge(how)
        |> Map.merge(proof(draft, context))
        |> Map.merge(left(target.request))}
     end
   end
+
+  defp before_change(%{text?: false}, %{save_number: 0}),
+    do:
+      " This draft is not changed yet, so a test of the change is expected to fail now: say " <>
+        "which do. One that passes already is fine when its scenario says what must stay as it is."
+
+  defp before_change(_change, _draft), do: ""
 
   defp something(arguments) do
     if given?(arguments[:text]) or given?(arguments[:tests]),

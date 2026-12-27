@@ -532,7 +532,7 @@ defmodule Alternera.Mcp do
       description """
       A pipeline as YAML text, the form the editor's Text layout shows:
       every field and step in one piece, smaller than get_pipeline. Edit
-      it and pass it whole to save_pipeline_text. With request_id: that
+      it and pass it whole to save_pipeline_text. With request: that
       request's own draft of the pipeline (request draft).
       """
     end
@@ -541,22 +541,21 @@ defmodule Alternera.Mcp do
       description """
       Check a pipeline's YAML text without saving: what save_pipeline_text
       would refuse, each problem with its line. With pipeline_id, checked
-      as a change of that pipeline; with request_id too, of its request draft.
+      as a change of that pipeline; with request too, of its request draft.
       """
     end
 
     tool :save_pipeline_text, Alternera.Mcp.PipelinesTools, :save_pipeline_text do
       description """
-      Save a pipeline from its whole YAML text (the form get_pipeline_text
-      returns): with pipeline_id over that pipeline, else as a new one. A
+      Save a pipeline from its whole YAML text (as get_pipeline_text gives
+      it): with pipeline_id over that pipeline, else as a new one. A
       list the text leaves out is saved empty; a field left out keeps its
-      value. Refused with each problem's line when the text does not read
-      or does not pass the save check. expected_updated_at (from
-      get_pipeline_text) refuses the save if the pipeline changed since;
-      force as update_pipeline takes it. With request_id and pipeline_id it
-      saves the request draft (started if there is none), text, tests or
-      both, and the pipeline itself stays as it is: use that for every
-      change made for a request.
+      value. A text that does not pass the save check is refused with each
+      problem's line. expected_updated_at (from
+      get_pipeline_text) refuses the save if it changed since;
+      force as update_pipeline takes it. For a request, always give
+      request and pipeline_id: that saves its request draft, the
+      tests first, the text once they are agreed on.
       """
     end
 
@@ -701,7 +700,7 @@ defmodule Alternera.Mcp do
 
     tool :run_pipeline_tests, Alternera.Mcp.PipelinesTools, :run_pipeline_tests do
       description """
-      Run pipeline tests on the saved pipelines, in the proxy, sending nothing, and store the run (trigger api). scope: {\"test_id\": id}, {\"pipeline_id\": id}, {\"labels\": [[key, value], ...]} or {\"all\": true}; {\"request_id\", \"pipeline_id\"}: a request draft. Returns the run id, the counts and each result with its failing expectations, masked. The same as POST /tenants/:tenant_id/pipeline-tests/run.
+      Run pipeline tests on the saved pipelines, in the proxy, sending nothing, and store the run (trigger api). scope: {\"test_id\": id}, {\"pipeline_id\": id}, {\"labels\": [[key, value], ...]} or {\"all\": true}; {\"request\", \"pipeline_id\"}: a request draft. Returns the run id, the counts and each result with its failing expectations, masked. The same as POST /tenants/:tenant_id/pipeline-tests/run.
       """
     end
 
@@ -909,7 +908,7 @@ defmodule Alternera.Mcp do
       description """
                   Join the unsaved edits of a pipeline in the open editor, to read and
                   change them together with the people in it. Not a request's
-                  draft: that is save_pipeline_text with request_id. kind "test"
+                  draft: that is save_pipeline_text with request. kind "test"
                   does the same for a test (editing a test needs tenant_admin or
                   developer). Pass the pipeline's document_id (its id), or omit it to
                   start a new pipeline. watch: true only reads (any role);
@@ -998,7 +997,7 @@ defmodule Alternera.Mcp do
       each phase's outcomes and stop, bodies, exchange), masked for you.
       Use it to see what your changes do before you save. exchange_id
       defaults to the pipeline's linked exchange. Only pipelines; join
-      first. For a request draft: preview_pipeline with request_id.
+      first. For a request draft: preview_pipeline with request.
       """
     end
 
@@ -1509,7 +1508,7 @@ defmodule Alternera.Mcp do
     end
 
     tool :link_scenario_test, Alternera.Mcp.SpecTools, :link_scenario_test do
-      description "Say that a pipeline test proves a scenario."
+      description "Say that a pipeline test proves a spec's scenario. For a request's scenario: plan_request."
     end
 
     tool :unlink_scenario_test, Alternera.Mcp.SpecTools, :unlink_scenario_test do
@@ -1568,15 +1567,15 @@ defmodule Alternera.Mcp do
     end
 
     tool :get_request, Alternera.Mcp.IntakeTools, :get_request do
-      description "Read a request: answers, missing required fields, status, history and links, its request drafts, and flow: the page's steps with what each takes; or as Markdown."
+      description "Read a request before working on it: answers, what is missing, scenarios, links, request drafts, and flow: the page's steps, how to take each. Or as Markdown."
     end
 
-    tool :start_request, Alternera.Mcp.IntakeTools, :start_request do
-      description "Start a draft request of a type, with the answers known so far."
+    tool :create_request, Alternera.Mcp.IntakeTools, :create_request do
+      description "Create a new request, as a draft, with the answers known. To start building one: change_request_status."
     end
 
     tool :update_request, Alternera.Mcp.IntakeTools, :update_request do
-      description "Fill in or change a request, written at once (a coming change with starts_on): merge answers and see which required fields are missing. Never submits."
+      description "Write a request's answers, systems, flows or data (a coming change with starts_on); answers merge. Returns what is still missing. Never submits."
     end
 
     tool :delete_request, Alternera.Mcp.IntakeTools, :delete_request do
@@ -1584,7 +1583,7 @@ defmodule Alternera.Mcp do
     end
 
     tool :submit_request, Alternera.Mcp.IntakeTools, :submit_request do
-      description "Submit a draft request."
+      description "Submit a draft request for approval, once nothing required is missing."
     end
 
     tool :list_request_changes, Alternera.Mcp.IntakeTools, :list_request_changes do
@@ -1592,27 +1591,27 @@ defmodule Alternera.Mcp do
     end
 
     tool :change_request_status, Alternera.Mcp.IntakeTools, :change_request_status do
-      description "Move a request along its flow, with a note."
+      description "Move a request to another status, with a note: in_progress starts building it."
     end
 
-    tool :start_request_draft, Alternera.Mcp.IntakeTools, :start_request_draft do
-      description "Start a request's own draft of a pipeline, or of every pipeline it names. Change it with save_pipeline_text and request_id."
+    tool :create_pipeline_draft, Alternera.Mcp.IntakeTools, :create_pipeline_draft do
+      description "Create a request's own draft of a pipeline, or of every pipeline it names, to change instead of the pipeline. Then save_pipeline_text with request."
     end
 
-    tool :discard_request_draft, Alternera.Mcp.IntakeTools, :discard_request_draft do
-      description "Discard a request's draft of a pipeline, its tests too."
+    tool :discard_pipeline_draft, Alternera.Mcp.IntakeTools, :discard_pipeline_draft do
+      description "Throw away a request's draft of a pipeline, with its tests."
     end
 
     tool :assign_request, Alternera.Mcp.IntakeTools, :assign_request do
-      description "Assign the member who builds a request, or unassign."
+      description "Say who builds a request."
     end
 
     tool :link_request, Alternera.Mcp.IntakeTools, :link_request do
-      description "Link a pipeline, API definition, site, client or request that came of a request."
+      description "Link a pipeline, API definition, site, client or other request to a request."
     end
 
     tool :unlink_request, Alternera.Mcp.IntakeTools, :unlink_request do
-      description "Remove a link from a request."
+      description "Take a link off a request; what it linked stays."
     end
 
     tool :list_messages, Alternera.Mcp.ConversationTools, :list_messages do
@@ -1647,23 +1646,23 @@ defmodule Alternera.Mcp do
     end
 
     tool :list_tasks, Alternera.Mcp.WorkTools, :list_tasks do
-      description "The tasks of the tenant, a request, a system or a person, with who does each, its state and its time."
+      description "The tasks of the tenant, a request, a system or a person: who does each and its state."
     end
 
     tool :add_task, Alternera.Mcp.WorkTools, :add_task do
-      description "Add a task on a request, a system or nothing, given to someone, to the assistant or to nobody yet."
+      description "Add a task, on a request, a system or nothing, for anyone or nobody yet."
     end
 
     tool :update_task, Alternera.Mcp.WorkTools, :update_task do
-      description "Change a task's title, notes, due, who, priority, estimate, steps, waits-on or state, or comment on it."
+      description "Tick a task off (state done), change it or comment."
     end
 
     tool :start_task, Alternera.Mcp.WorkTools, :start_task do
-      description "Start a task given to the assistant: keeps this conversation on it so its time is counted."
+      description "Start a task given to the assistant; its time is counted from here."
     end
 
     tool :finish_task, Alternera.Mcp.WorkTools, :finish_task do
-      description "Finish a task given to the assistant with what was done, or as waiting for an answer."
+      description "Finish a task given to the assistant, or leave it waiting for an answer."
     end
 
     tool :list_pipeline_changes, Alternera.Mcp.WorkTools, :list_pipeline_changes do
@@ -1679,7 +1678,7 @@ defmodule Alternera.Mcp do
     end
 
     tool :plan_request, Alternera.Mcp.WorkTools, :plan_request do
-      description "The builder's plan of a request: its analysis, the plan, that it needs no tasks, sections checked, flows, estimate, and the scenarios it changes with the tests that prove them."
+      description "Write a request's analysis, its plan with the pipelines it changes, estimate, checked sections, and its scenarios with the tests that prove each."
     end
 
     tool :list_alerts, Alternera.Mcp.AlertTools, :list_alerts do

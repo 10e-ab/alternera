@@ -484,10 +484,16 @@ accepts the attribute.
 | `:proven_by_note` / `:note_waiting` | it names no test that exists: its note is, or is not, the one a person has seen
 | `:waiting` | nobody has agreed on its tests
 | `:changed` | agreed on, but the scenario's words, the set of its tests or a test's fingerprint differ from then
+| `:before_change` | agreed on, `Specs.Proof.state/2` says failing, and every failing test belongs to a draft with `save_number` 0
 | `:failing` | agreed on, and `Specs.Proof.state/2` says failing
 | `:proven` | agreed on, proven by `Proof.state/2`, and the latest result of each enabled test has the fingerprint the test has now
 | `:not_run` | agreed on, and none of the above
 |===
+
+The fingerprints hold nothing of a run or of the draft, so an agreement on a
+test that fails stands, and stands when the draft changes. `read_tests/2` marks
+the tests of an unchanged draft (`before_change?`); the entry carries the same
+mark when it fails for no other reason, also while its test waits for a word.
 
 `Testing.PipelineTestFingerprint.of/1` is a SHA-256 of the test's
 `enabled`, `input`, `expectations` without their editing ids,
@@ -534,7 +540,8 @@ rule.
 
 `Intakes.TestTurns` says it in words: `turns/3` gives one sentence per
 thing the scenarios wait for (a word on their tests, an open question, a
-test to write, a feature to place under, a failing test, one not run, a
+test to write, a feature to place under, a failing test, one that fails until
+its draft is changed, one not run, a
 scenario whose tests are all off), in the words of the reader
 (`reader/3`). The request's steps are made of them (<<intakes-steps>>).
 `RequestLive.TestWord` draws it: the words and marks per standing, what a
@@ -744,8 +751,9 @@ done), `mine?` (the reader's), `soft?` (it holds nothing up), a line of text and
 not soft, else their first open one, else the first one open.
 
 The build's steps are `start`, `analyze`, `plan`, `plan_tasks`, `review`,
-`draft`, `change`, those of the tests (`question`, `place`, `write`, `agree`,
-`pass`), then the soft ones: `estimate`, `tasks` and `behind`. `analyze`,
+`draft`, those that come before the change (`question`, `place`, `write`,
+`agree`), `change`, `pass`, then the soft ones: `estimate` and `behind`. The
+soft step `tasks` is at `:live` only, first, while a task is open. `analyze`,
 `plan`, `plan_tasks` and `review` are skipped once the request holds a draft,
 once a pipeline of it was saved after the latest move to `in_progress`
 (`Drafts.start/2` gives `:changed`, or `:more` with those left), or once every scenario is proven.
@@ -782,7 +790,7 @@ first one open whoever reads it, so the assistant passes none over.
 === Request drafts over MCP
 
 `Mcp.RequestDrafts` puts a request's draft behind the pipeline text tools.
-`target/2` decides what a call is about: the request that `request_id` names,
+`target/2` decides what a call is about: the request that `request` names,
 else, for a read in an assistant conversation, the request that conversation
 works on; `pipeline_itself` means the pipeline. `save/2` goes through
 `Drafts.take/3` and the draft's own `:update`, after everything it was given has
@@ -791,7 +799,11 @@ is refused to a conversation until the request is approved and
 `Plan.reviewed?/2` holds, unless `without_plan` is true, which always shows the
 user a card. The conversation's server asks the same rule
 (`RequestWork.plan_first/2`) before it shows a card for a save, and each turn's
-briefing says that no draft is started yet. A text sent with tests is saved only when they pass on it; a text
+briefing says that no draft is started yet. In the same way a conversation's
+text is refused while a scenario the request changes is at `:question`, `:no_test`,
+`:waiting`, `:changed` or `:note_waiting` (`RequestWork.tests_first/1`, asked by
+the conversation's server through `untested/4`), unless `without_agreed_tests` is
+true, which always shows a card too. A person's own client is not asked. A text sent with tests is saved only when they pass on it; a text
 or tests sent alone are saved though a test fails, since the tests are written before
 the change. Every save then runs the tests and stores the run, as the page does.
 
@@ -807,7 +819,7 @@ argument at once. The card also always shows, on a request, for a save or commit
 makes a new pipeline, for `delete_pipeline`, `create_pipeline_from_exchange` and the
 compiled pipelines, and for the tools that make, activate or discard a release or
 switch release control. A key that is no conversation's works on no request, so nothing
-changes for it unless it gives `request_id`.
+changes for it unless it gives `request`.
 
 === The screens
 
@@ -906,6 +918,40 @@ under each answer come from `RequestLive.Components.change_marks/1`. The
 guest's request page shows what changed since their yes
 (`GuestLive.Scope.since_yes/2`) and records a yes to the request as it
 stands.
+
+==== What others change while the page is open
+
+An open request page reads itself again when something of the request is
+written, on any node and by any door. The writes say so themselves: Ash
+notifiers on the request, its links, history and versions
+(`Intakes.ChangedNotifier`), its messages and documents
+(`Conversations.ChangedNotifier`) and its tasks with their entries, recorded
+time and pipeline changes (`Work.ChangedNotifier`) broadcast
+`{:request_changed, intake_id, %{parts:, record_id:, meta:}}` on
+`Intakes.LiveChanges.topic/1` after the commit. `parts` comes from comparing the
+request before and after the write (`LiveChanges.parts/2`), and `meta` is a
+`Changes.Meta`: who, through what, and the process that wrote. A bare
+`Repo.transaction/1` around Ash writes loses their notifications, so several
+writes in one go use `Changes.Transaction.run/2`. The page also follows
+the drafts (`RequestDraft.topic/1`), the tenant's saved and deleted pipelines
+(`pipelines:<tenant_id>`), their written tests
+(`Testing.PipelineTestNotifier.topic/1`) and test runs, and passes over those of
+pipelines the request neither links to, names nor holds a draft of.
+
+`RequestLive.Show` skips what its own process wrote, and otherwise reads the
+request once for all that arrives within 250 ms (`refresh_soon/1`). `refresh/1`
+keeps the section, an open dialog and an open task. A dialog's row is kept as
+it was opened (`edit_row`): a save finds that row where it is now, and is refused
+when someone changed or removed it. Forms marked `data-keep-typed` keep typed
+values through the patch (`assets/js/keep_typed.js`), and the Markdown editor
+says when the text under it was saved by someone else.
+
+`RequestLive.ChangedMarks` holds one mark per part, in the look of the pipeline
+editor's marks (`PipelinesLive.EditingPresence`). A mark counts down 15 seconds
+from when its section is on screen; until then the menu's entry says
+**changed**. Nobody is told of what they changed by hand, on any of their
+pages, nor of what a worker wrote; what their assistant did is marked. One
+polite live region (`#request-changed-said`) reads out who changed what.
 
 === Exports
 

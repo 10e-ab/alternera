@@ -33,8 +33,9 @@ defmodule Alternera.Assistant.ToolScopeTest do
   # Names that delete, purge or change tenant settings: such a tool, once
   # offered, must be on the explicit card list.
   # Plus every create or update of a pipeline, test or variable: those take
-  # effect on live traffic once saved.
-  @card_pattern ~r/^(delete|remove|purge|destroy|drop|wipe|clear|reset|activate|deactivate)_|^update_tenant_|^(create|update)_(pipeline|test|variable)/
+  # effect on live traffic once saved. A request's draft of a pipeline does
+  # not: `create_pipeline_draft` asks only for its `without_plan`.
+  @card_pattern ~r/^(delete|remove|purge|destroy|drop|wipe|clear|reset|activate|deactivate)_|^update_tenant_|^(create|update)_(pipeline(?!_draft$)|test|variable)/
 
   test "every card tool is in exactly one group, and the groups are AutoApprove's" do
     grouped = Enum.flat_map(ToolScope.card_groups(), &elem(&1, 1))
@@ -99,7 +100,7 @@ defmodule Alternera.Assistant.ToolScopeTest do
     assert :check_pipeline_text in ToolScope.pre_approved()
 
     # What the request's rule may ask about never runs unasked.
-    guarded = [:start_request_draft | Enum.map(RequestWork.guarded_tools(), &String.to_atom/1)]
+    guarded = [:create_pipeline_draft | Enum.map(RequestWork.guarded_tools(), &String.to_atom/1)]
     assert Enum.filter(guarded, &(&1 in ToolScope.pre_approved())) == []
     assert :propose_review_verdict in ToolScope.pre_approved()
     assert :get_review_item in ToolScope.traffic_tools()

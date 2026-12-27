@@ -30,7 +30,11 @@
 // (Save, Discard, Keep editing; Escape there keeps editing). "record-refused" with
 // this field puts the old text back. data-editing and data-editor are
 // kept out of patches (ignoreAttributes); a patch while the editing is
-// going on does not touch the text being written.
+// going on does not touch the text being written. When it brings another
+// text (someone else saved one meanwhile), data-outside is set: the foot
+// says so with Save mine, Discard mine and Keep editing, and the end of
+// the focus no longer saves, since that would write over the other text
+// unasked.
 //
 // A form field (RecordPage.prose_field/1 with `name`, a task's notes):
 // the textarea carries the name and is what the form posts. Its own
@@ -51,7 +55,7 @@
 // The server empties it after a send with push_event "prose-reset"
 // {id, value}; a new data-placeholder is taken over in place.
 import { loadEditor } from "./lua_editor";
-import { inlinePayload, normalizeProse, startsEditing, popoverPlace } from "./prose_edit_state";
+import { changedOutside, inlinePayload, normalizeProse, startsEditing, popoverPlace } from "./prose_edit_state";
 
 const POPOVER_WIDTH = 330;
 
@@ -59,7 +63,7 @@ export const ProseEdit = {
   mounted() {
     this.original = this.el.dataset.markdown || "";
     this.editing = false;
-    this.js().ignoreAttributes(this.el, ["data-editing", "data-editor", "data-unsaved"]);
+    this.js().ignoreAttributes(this.el, ["data-editing", "data-editor", "data-unsaved", "data-outside"]);
 
     this.container = this.el.querySelector("[data-prose-editor]");
     this.textarea = this.el.querySelector("[data-prose-fallback]");
@@ -135,6 +139,7 @@ export const ProseEdit = {
     this.container.addEventListener("focusout", (event) => {
       if (!this.editing) return;
       if (event.relatedTarget && this.container.contains(event.relatedTarget)) return;
+      if (this.el.hasAttribute("data-outside")) return this.leaveOutside();
       this.finish(true);
     });
 
@@ -200,8 +205,15 @@ export const ProseEdit = {
       }
       return;
     }
-    if (this.editing) return;
-    this.original = this.el.dataset.markdown || "";
+    const now = this.el.dataset.markdown || "";
+    if (this.editing) {
+      if (!changedOutside(this.original, now)) return;
+      this.original = now;
+      // The two came to the same text: nothing to ask about.
+      this.el.toggleAttribute("data-outside", normalizeProse(this.text()) !== normalizeProse(now));
+      return;
+    }
+    this.original = now;
     if (this.formField) this.textarea.value = this.original;
   },
 
@@ -255,6 +267,7 @@ export const ProseEdit = {
   start() {
     if (this.editing || this.gone) return;
     this.editing = true;
+    this.started = this.original;
     this.el.setAttribute("data-editing", "");
     const editor = this.markdownEditor();
     if (editor) {
@@ -280,10 +293,17 @@ export const ProseEdit = {
   // asks first, in the editor's foot, with Save in focus.
   leave() {
     if (!this.editing) return;
-    if (normalizeProse(this.text()) === this.original) return this.finish(false);
+    if (normalizeProse(this.text()) === this.started) return this.finish(false);
     this.el.setAttribute("data-unsaved", "");
     const save = this.container.querySelector("[data-prose-unsaved] [data-prose-done]");
     if (save) save.focus();
+  },
+
+  // The focus went elsewhere while the text was changed by someone else: an
+  // untouched text gives way to theirs, a changed one waits for an answer.
+  leaveOutside() {
+    if (normalizeProse(this.text()) === this.started) this.finish(false);
+    else this.el.setAttribute("data-unsaved", "");
   },
 
   keepEditing() {
@@ -298,6 +318,7 @@ export const ProseEdit = {
     const value = normalizeProse(this.text());
     this.editing = false;
     this.el.removeAttribute("data-unsaved");
+    this.el.removeAttribute("data-outside");
     this.closeLink(false);
     this.el.removeAttribute("data-editing");
     if (document.activeElement && this.container.contains(document.activeElement)) document.activeElement.blur();

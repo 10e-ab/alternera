@@ -33,7 +33,8 @@ defmodule Alternera.Intakes.IntakeVersion do
     otp_app: :alternera,
     domain: Alternera.Intakes,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    notifiers: [Alternera.Intakes.ChangedNotifier]
 
   @fields [
     :intake_id,

@@ -1118,7 +1118,7 @@ defmodule AlterneraWeb.RequestLive.Components do
 
   defp flow_details(assigns) do
     ~H"""
-    <div class="alternera-flow-details" id={@id}>
+    <div class="alternera-request-flow-details" id={@id}>
       <.alternera_detail_list layout="grid" cols={2} size="xs">
         <:item label="Starts when">{@flow["starts_when"] || "Not said"}</:item>
         <:item label="Starts at">
@@ -1327,7 +1327,7 @@ defmodule AlterneraWeb.RequestLive.Components do
       size="lg"
     >
       <:body>
-        <form id={"#{@id}-form"} phx-submit={@event} class="space-y-4">
+        <form id={"#{@id}-form"} data-keep-typed phx-submit={@event} class="space-y-4">
           <input :if={@editing?} type="hidden" name="index" value={@index} />
           <.callout :if={@error} id={"#{@id}-error"} kind={:error}>{@error}</.callout>
           <div>
@@ -1725,7 +1725,7 @@ defmodule AlterneraWeb.RequestLive.Components do
       size="md"
     >
       <:body>
-        <form id={"#{@id}-form"} phx-submit="add_system" class="space-y-4">
+        <form id={"#{@id}-form"} data-keep-typed phx-submit="add_system" class="space-y-4">
           <.callout :if={@error} id={"#{@id}-error"} kind={:error}>{@error}</.callout>
           <%= if @editing? do %>
             <input type="hidden" name="index" value={@system.id} />
@@ -1889,7 +1889,7 @@ defmodule AlterneraWeb.RequestLive.Components do
       size="lg"
     >
       <:body>
-        <form id={"#{@id}-form"} phx-submit="add_data" class="space-y-4">
+        <form id={"#{@id}-form"} data-keep-typed phx-submit="add_data" class="space-y-4">
           <input :if={@editing?} type="hidden" name="index" value={@index} />
           <.callout :if={@error} id={"#{@id}-error"} kind={:error}>{@error}</.callout>
           <div>

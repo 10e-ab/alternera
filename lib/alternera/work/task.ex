@@ -25,7 +25,8 @@ defmodule Alternera.Work.Task do
     domain: Alternera.Work,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshJsonApi.Resource]
+    extensions: [AshJsonApi.Resource],
+    notifiers: [Alternera.Work.ChangedNotifier]
 
   @states [:not_started, :working, :waiting, :done]
   @priorities [:low, :normal, :high]

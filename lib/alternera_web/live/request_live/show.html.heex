@@ -33,7 +33,8 @@
       missing: missing,
       submittable: submittable,
       all_fields: all_fields,
-      names: names
+      names: names,
+      changed: @changed_marks
     } %>
     <% waits = waits_for(@asks) %>
     <% href = &AlterneraWeb.SystemsLive.Components.href(@tenant_query, &1) %>
@@ -157,6 +158,8 @@
     <div class="alternera-page-meta" id="request-meta">
       <% {colour, words} = status_pill(@request.status, @request.build_number) %>
       <span class={"alternera-pill alternera-pill-#{colour}"} id="request-status">{words}</span>
+      <% top = Enum.find_value([:status, :title, :people, :handover], &@changed_marks[&1]) %>
+      <ChangedMarks.pill :if={top} id="request-changed-top" mark={top} />
       <%!-- The estimate, once given: said here to everyone, and a way to
            its lines in the history. --%>
       <% estimate_chip = EstimateCard.chip(@request, same_person) %>
@@ -204,6 +207,11 @@
 
     <NextStep.line flow={flow} request={@request} />
 
+    <%!-- What someone else just changed, read out once per burst. --%>
+    <p id="request-changed-said" class="sr-only" role="status" aria-live="polite">
+      {@changed_said}
+    </p>
+
     <%!-- The page's sections down the left, grouped as on Settings and
          Admin: what was asked, the builder's steps, the talk, the history. --%>
     <div class="lg:grid lg:grid-cols-[290px_minmax(0,1fr)] lg:gap-6">
@@ -216,24 +224,28 @@
         >
           <:tab
             id="request"
+            changed={ChangedMarks.elsewhere(@changed_marks, "request", @tab)}
             label="What is asked"
             group="The request"
             mark={tab_mark(@request, "request")}
           />
           <:tab
             id="systems"
+            changed={ChangedMarks.elsewhere(@changed_marks, "systems", @tab)}
             label="Landscape"
             group="The request"
             mark={tab_mark(@request, "systems")}
           />
           <:tab
             id="features"
+            changed={ChangedMarks.elsewhere(@changed_marks, "features", @tab)}
             label="Features"
             group="The request"
             count={Features.nav_count(@request)}
           />
           <:tab
             id="technical"
+            changed={ChangedMarks.elsewhere(@changed_marks, "technical", @tab)}
             label="Technical details"
             group="The request"
             mark={tab_mark(@request, "technical")}
@@ -241,6 +253,7 @@
           <:tab
             :if={builder}
             id="check"
+            changed={ChangedMarks.elsewhere(@changed_marks, "check", @tab)}
             label="Check request"
             group="Build"
             count={
@@ -248,10 +261,17 @@
                 "#{Builder.checked_count(@request, check_sections)} of #{length(check_sections)}"
             }
           />
-          <:tab :if={builder} id="plan" label="Plan" group="Build" />
+          <:tab
+            :if={builder}
+            id="plan"
+            changed={ChangedMarks.elsewhere(@changed_marks, "plan", @tab)}
+            label="Plan"
+            group="Build"
+          />
           <:tab
             :if={builder or @tasks != []}
             id="work"
+            changed={ChangedMarks.elsewhere(@changed_marks, "work", @tab)}
             label="Tasks"
             group="Build"
             count={
@@ -262,28 +282,59 @@
           <:tab
             :if={builder or DraftsSection.shown?(@drafts, @can_build)}
             id="draft"
+            changed={ChangedMarks.elsewhere(@changed_marks, "draft", @tab)}
             label="Pipeline drafts"
             group="Build"
             count={if @drafts != [], do: length(@drafts)}
           />
-          <:tab :if={@migrations} id="migrations" label="Migrations" group="Build" />
-          <:tab id="conversation" label="Conversation" group="Context" count={@counts.messages} />
-          <:tab id="documents" label="Documents" group="Context" count={@counts.documents} />
-          <:tab id="brief" label="What the assistant reads" group="Context" />
+          <:tab
+            :if={@migrations}
+            id="migrations"
+            changed={ChangedMarks.elsewhere(@changed_marks, "migrations", @tab)}
+            label="Migrations"
+            group="Build"
+          />
+          <:tab
+            id="conversation"
+            changed={ChangedMarks.elsewhere(@changed_marks, "conversation", @tab)}
+            label="Conversation"
+            group="Context"
+            count={@counts.messages}
+          />
+          <:tab
+            id="documents"
+            changed={ChangedMarks.elsewhere(@changed_marks, "documents", @tab)}
+            label="Documents"
+            group="Context"
+            count={@counts.documents}
+          />
+          <:tab
+            id="brief"
+            changed={ChangedMarks.elsewhere(@changed_marks, "brief", @tab)}
+            label="What the assistant reads"
+            group="Context"
+          />
           <:tab
             :if={not Flow.direct?(@request.status)}
             id="changes"
+            changed={ChangedMarks.elsewhere(@changed_marks, "changes", @tab)}
             label="Changes"
             group="History"
             count={length(@versions.saved) + length(@versions.coming)}
           />
           <:tab
             id="pipelines"
+            changed={ChangedMarks.elsewhere(@changed_marks, "pipelines", @tab)}
             label="Pipeline changes"
             group="History"
             count={@pipeline_work |> Enum.flat_map(& &1.ranges) |> length()}
           />
-          <:tab id="result" label="Result and history" group="History" />
+          <:tab
+            id="result"
+            changed={ChangedMarks.elsewhere(@changed_marks, "result", @tab)}
+            label="Result and history"
+            group="History"
+          />
         </.side_nav>
       </div>
       <div class="alternera-request-main">
@@ -310,6 +361,7 @@
             can_accept_estimate={@can_accept_estimate}
             asker={requester?(@request, @current_user)}
             news={news(@request, @versions, @tasks, all_fields)}
+            tab={@tab}
           />
           <div class="alternera-page-section">
             <.change_notices
@@ -322,158 +374,204 @@
               names={names}
             />
             <%!-- CHECK REQUEST (the builder) --%>
-            <section :if={@tab == "check"} id="request-check">
-              <div
-                :for={{key, title} <- Builder.check_cards(@request, check_sections)}
-                class="alternera-card alternera-check-card"
-                id={"check-#{key}"}
-              >
-                <% check = Builder.section_check(@request, key) %>
-                <%!-- The tab's intro, in its first card: text above the card
+            <ChangedMarks.changed_part
+              :if={@tab == "check"}
+              id="request-changed-checks"
+              marks={@changed_marks}
+              parts={[:checks]}
+            >
+              <section id="request-check">
+                <div
+                  :for={{key, title} <- Builder.check_cards(@request, check_sections)}
+                  class="alternera-card alternera-check-card"
+                  id={"check-#{key}"}
+                >
+                  <% check = Builder.section_check(@request, key) %>
+                  <%!-- The tab's intro, in its first card: text above the card
                      would start this column below the ones beside it. --%>
-                <p :if={key == "request"} class="alternera-card-lede" id="request-check-lede">
-                  Read what was asked, section by section. Say it looks right, or ask. What Alternera already knows is shown beside the requester's words.
+                  <p :if={key == "request"} class="alternera-card-lede" id="request-check-lede">
+                    Read what was asked, section by section. Say it looks right, or ask. What Alternera already knows is shown beside the requester's words.
+                    <.help_link topic={:building} />
+                  </p>
+                  <header>
+                    <b>{title}</b>
+                    <button
+                      type="button"
+                      class="alternera-link-btn"
+                      phx-click="tab"
+                      phx-value-tab={key}
+                    >Read it</button>
+                    <% {colour, words} = Builder.check_pill(check) %>
+                    <span
+                      class={"alternera-pill alternera-pill-#{colour}"}
+                      id={"check-#{key}-state"}
+                    >{words}</span>
+                  </header>
+                  <Builder.facts_list
+                    id={"check-#{key}-facts"}
+                    facts={Builder.facts(key, @request, check_context)}
+                  />
+                  <p :if={check && check["question"]} class="alternera-page-note mt-2">
+                    {check["by"]} asked: “{check["question"]}” · the answer comes in the Conversation
+                  </p>
+                  <div class="alternera-card-foot">
+                    <span :if={check}>{if check["state"] == "checked",
+                      do: "Checked",
+                      else: "Asked"} by {check[
+                      "by"
+                    ]}, {day(check["at"])}</span>
+                    <span class="grow"></span>
+                    <%= if @asking == key do %>
+                      <form
+                        data-keep-typed
+                        id={"check-#{key}-ask"}
+                        phx-submit="check_ask"
+                        class="flex items-center gap-2 grow"
+                      >
+                        <input type="hidden" name="section" value={key} />
+                        <input
+                          name="question"
+                          class="alternera-input-sm grow"
+                          placeholder={"Your question to #{person_name(@request.requester, "the requester")}"}
+                          aria-label="Your question"
+                          autofocus
+                        />
+                        <button
+                          type="submit"
+                          class="alternera-btn alternera-btn-primary alternera-btn-xs"
+                        >Send</button>
+                        <button type="button" class="alternera-link-btn" phx-click="close_ask">Cancel</button>
+                      </form>
+                    <% else %>
+                      <button
+                        :if={not match?(%{"state" => "checked"}, check)}
+                        type="button"
+                        id={"check-#{key}-ok"}
+                        class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                        phx-click="check_mark"
+                        phx-value-section={key}
+                      >
+                        Looks right
+                      </button>
+                      <button
+                        type="button"
+                        id={"check-#{key}-ask-open"}
+                        class="alternera-btn alternera-btn-outline alternera-btn-xs"
+                        phx-click="open_ask"
+                        phx-value-section={key}
+                      >
+                        Ask
+                      </button>
+                    <% end %>
+                  </div>
+                </div>
+                <%!-- The requester builds it themselves: nobody checks their own words. --%>
+                <p :if={check_sections == []} class="alternera-page-note" id="request-check-self">
+                  You asked for this yourself, so there is nothing to check off.
                   <.help_link topic={:building} />
                 </p>
-                <header>
-                  <b>{title}</b>
-                  <button
-                    type="button"
-                    class="alternera-link-btn"
-                    phx-click="tab"
-                    phx-value-tab={key}
-                  >Read it</button>
-                  <% {colour, words} = Builder.check_pill(check) %>
-                  <span
-                    class={"alternera-pill alternera-pill-#{colour}"}
-                    id={"check-#{key}-state"}
-                  >{words}</span>
-                </header>
-                <Builder.facts_list
-                  id={"check-#{key}-facts"}
-                  facts={Builder.facts(key, @request, check_context)}
-                />
-                <p :if={check && check["question"]} class="alternera-page-note mt-2">
-                  {check["by"]} asked: “{check["question"]}” · the answer comes in the Conversation
+                <% left_out = Builder.left_out_note(@request, check_sections, check_context) %>
+                <p :if={left_out} class="alternera-page-note" id="request-check-left-out">
+                  {left_out}
                 </p>
-                <div class="alternera-card-foot">
-                  <span :if={check}>{if check["state"] == "checked",
-                    do: "Checked",
-                    else: "Asked"} by {check[
-                    "by"
-                  ]}, {day(check["at"])}</span>
-                  <span class="grow"></span>
-                  <%= if @asking == key do %>
-                    <form
-                      id={"check-#{key}-ask"}
-                      phx-submit="check_ask"
-                      class="flex items-center gap-2 grow"
-                    >
-                      <input type="hidden" name="section" value={key} />
-                      <input
-                        name="question"
-                        class="alternera-input-sm grow"
-                        placeholder={"Your question to #{person_name(@request.requester, "the requester")}"}
-                        aria-label="Your question"
-                        autofocus
-                      />
-                      <button
-                        type="submit"
-                        class="alternera-btn alternera-btn-primary alternera-btn-xs"
-                      >Send</button>
-                      <button type="button" class="alternera-link-btn" phx-click="close_ask">Cancel</button>
-                    </form>
-                  <% else %>
-                    <button
-                      :if={not match?(%{"state" => "checked"}, check)}
-                      type="button"
-                      id={"check-#{key}-ok"}
-                      class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-                      phx-click="check_mark"
-                      phx-value-section={key}
-                    >
-                      Looks right
-                    </button>
-                    <button
-                      type="button"
-                      id={"check-#{key}-ask-open"}
-                      class="alternera-btn alternera-btn-outline alternera-btn-xs"
-                      phx-click="open_ask"
-                      phx-value-section={key}
-                    >
-                      Ask
-                    </button>
-                  <% end %>
-                </div>
-              </div>
-              <%!-- The requester builds it themselves: nobody checks their own words. --%>
-              <p :if={check_sections == []} class="alternera-page-note" id="request-check-self">
-                You asked for this yourself, so there is nothing to check off.
-                <.help_link topic={:building} />
-              </p>
-              <% left_out = Builder.left_out_note(@request, check_sections, check_context) %>
-              <p :if={left_out} class="alternera-page-note" id="request-check-left-out">
-                {left_out}
-              </p>
-            </section>
+              </section>
+            </ChangedMarks.changed_part>
 
-            <%!-- PLAN (the builder): the estimate, the analysis and the plan --%>
+            <%!-- PLAN (the builder): the plan with its tasks and its review, what
+                 was found before it, and the estimate --%>
             <section :if={@tab == "plan"} id="request-plan">
+              <ChangedMarks.changed_part
+                id="request-changed-plan"
+                marks={@changed_marks}
+                parts={[:plan]}
+              >
+                <section
+                  class="alternera-card alternera-prose-card px-5 py-4"
+                  id="request-plan-text"
+                >
+                  <.prose_section
+                    id="scope-decisions"
+                    heading="The plan"
+                    field="decisions"
+                    value={@request.decisions}
+                    editable={true}
+                    empty="What changes where, what stays, and what you agreed on."
+                  />
+                  <Builder.plan_review
+                    request={@request}
+                    tasks={@tasks}
+                    may={@can_build}
+                    main={@task_open or not match?(%{active: %{mine?: true}}, flow)}
+                  />
+                </section>
+              </ChangedMarks.changed_part>
+              <ChangedMarks.changed_part
+                id="request-changed-analysis"
+                class="mt-4"
+                marks={@changed_marks}
+                parts={[:analysis]}
+              >
+                <section
+                  class="alternera-card alternera-prose-card px-5 py-4"
+                  id="request-analysis"
+                >
+                  <Disclosure.fold_row
+                    id="request-analysis-fold"
+                    open={not Builder.fold_analysis?(@request, flow)}
+                    label="Analysis"
+                  >
+                    <.prose_field
+                      id="request-analysis-text"
+                      field="analysis"
+                      value={@request.analysis}
+                      label="Analysis"
+                      empty="How the pipelines work today, what the traffic shows, and what is unclear."
+                    />
+                  </Disclosure.fold_row>
+                </section>
+              </ChangedMarks.changed_part>
               <h2 class="alternera-page-h2 flex items-center gap-1.5" id="request-plan-estimate">
                 Estimate <.help_link topic={:request_plan} />
               </h2>
-              <EstimateCard.card
-                request={@request}
-                mode={EstimateCard.mode(@request, @estimate_editing)}
-                errors={@estimate_errors}
-                from={@estimate_from}
-                asked={estimate_asked}
-              />
-              <section
-                class="alternera-card alternera-prose-card px-5 py-4 mt-4"
-                id="request-analysis"
+              <ChangedMarks.changed_part
+                id="request-changed-estimate"
+                marks={@changed_marks}
+                parts={[:estimate]}
               >
-                <.prose_section
-                  id="request-analysis-text"
-                  heading="Analysis"
-                  field="analysis"
-                  value={@request.analysis}
-                  editable={true}
-                  empty="How the pipelines work today, what the traffic shows, and what is unclear."
+                <EstimateCard.card
+                  request={@request}
+                  mode={EstimateCard.mode(@request, @estimate_editing)}
+                  errors={@estimate_errors}
+                  from={@estimate_from}
+                  asked={estimate_asked}
                 />
-              </section>
-              <section
-                class="alternera-card alternera-prose-card px-5 py-4 mt-4"
-                id="request-plan-text"
-              >
-                <.prose_section
-                  id="scope-decisions"
-                  heading="The plan"
-                  field="decisions"
-                  value={@request.decisions}
-                  editable={true}
-                  empty="What changes where, what stays, and what you agreed on."
-                />
-                <Builder.plan_review request={@request} tasks={@tasks} may={@can_build} />
-              </section>
+              </ChangedMarks.changed_part>
             </section>
 
             <%!-- DRAFT (who may take one, and the builder; everyone once there is a draft) --%>
-            <AlterneraWeb.RequestLive.Drafts.drafts_section
+            <ChangedMarks.changed_part
               :if={@tab == "draft"}
-              request={@request}
-              drafts={@drafts}
-              changes={@draft_changes}
-              candidates={@draft_candidates}
-              release_control={@release_control}
-              can_build={@can_build}
-              tenant_query={@tenant_query}
-              current_user={@current_user}
-            />
+              id="request-changed-drafts"
+              marks={@changed_marks}
+              parts={[:drafts]}
+            >
+              <AlterneraWeb.RequestLive.Drafts.drafts_section
+                :if={@tab == "draft"}
+                request={@request}
+                drafts={@drafts}
+                changes={@draft_changes}
+                candidates={@draft_candidates}
+                release_control={@release_control}
+                can_build={@can_build}
+                tenant_query={@tenant_query}
+                current_user={@current_user}
+              />
+            </ChangedMarks.changed_part>
             <.live_component
               :if={@tab == "draft" and @can_build}
               module={AlterneraWeb.RequestLive.DraftTokens}
               id="request-draft-tokens"
+              rev={@rev}
               tenant_id={@tenant_id}
               request_id={@request.id}
               open={AlterneraWeb.RequestLive.Drafts.open?(@request)}
@@ -484,33 +582,47 @@
 
             <%!-- WORK (the builder) --%>
             <section :if={@tab == "work"} id="request-work">
-              <.live_component
-                module={AlterneraWeb.Live.Components.TasksPanel}
-                id="request-tasks"
-                scope={{:intake, @request.id}}
-                open_task={@open_task}
-                uri={@page_uri}
-                layout={:request}
-                boxed
-                intro_help={:request_work}
-                tenant_id={@tenant_id}
-                tenant_query={@tenant_query}
-                current_user={@current_user}
-                can_admin={@can_build}
-              />
+              <ChangedMarks.changed_part
+                id="request-changed-tasks"
+                marks={@changed_marks}
+                parts={[:tasks]}
+              >
+                <.live_component
+                  module={AlterneraWeb.Live.Components.TasksPanel}
+                  id="request-tasks"
+                  rev={@rev}
+                  scope={{:intake, @request.id}}
+                  open_task={@open_task}
+                  uri={@page_uri}
+                  layout={:request}
+                  boxed
+                  intro_help={:request_work}
+                  tenant_id={@tenant_id}
+                  tenant_query={@tenant_query}
+                  current_user={@current_user}
+                  can_admin={@can_build}
+                />
+              </ChangedMarks.changed_part>
             </section>
 
             <%!-- FEATURES: the scenarios the request changes in its spec --%>
-            <Features.features_section
+            <ChangedMarks.changed_part
               :if={@tab == "features"}
-              view={@scenario_view}
-              request={@request}
-              editable={editable}
-              open={@open_scenarios}
-              shown={@shown_features}
-              tenant_query={@tenant_query}
-              word={@word}
-            />
+              id="request-changed-features"
+              marks={@changed_marks}
+              parts={[:scenarios, :tests]}
+            >
+              <Features.features_section
+                :if={@tab == "features"}
+                view={@scenario_view}
+                request={@request}
+                editable={editable}
+                open={@open_scenarios}
+                shown={@shown_features}
+                tenant_query={@tenant_query}
+                word={@word}
+              />
+            </ChangedMarks.changed_part>
             <%!-- THE REQUEST --%>
             <section :if={@tab == "request"} id="request-prose" class="alternera-prose">
               <.prose_cards tab="request" {answer_assigns} />
@@ -634,22 +746,28 @@
                 asks={@asks}
                 editable={editable}
               />
-              <.system_cards
-                id="request-system-cards"
-                row_id="request-system"
-                role_id="request-role"
-                empty_id="request-no-systems"
-                systems={systems}
-                href={&href.("/systems/#{&1}")}
-                editable={editable}
+              <ChangedMarks.changed_part
+                id="request-changed-systems"
+                marks={@changed_marks}
+                parts={[:systems]}
               >
-                <:mark :let={system}>
-                  <SpecMarks.change_badge
-                    change={SpecMarks.marks(@spec_marks, :systems)[system.id]}
-                    id={"request-system-#{system.id}-spec-change"}
-                  />
-                </:mark>
-              </.system_cards>
+                <.system_cards
+                  id="request-system-cards"
+                  row_id="request-system"
+                  role_id="request-role"
+                  empty_id="request-no-systems"
+                  systems={systems}
+                  href={&href.("/systems/#{&1}")}
+                  editable={editable}
+                >
+                  <:mark :let={system}>
+                    <SpecMarks.change_badge
+                      change={SpecMarks.marks(@spec_marks, :systems)[system.id]}
+                      id={"request-system-#{system.id}-spec-change"}
+                    />
+                  </:mark>
+                </.system_cards>
+              </ChangedMarks.changed_part>
               <.page_add :if={editable} id="add-system" kind="system">Add a system</.page_add>
               <.add_system_modal
                 :if={editable}
@@ -674,18 +792,24 @@
                 asks={@asks}
                 editable={editable}
               />
-              <.flow_table
-                id="request-flows"
-                row_id="request-flow"
-                flows={@view.flows}
-                systems={systems}
-                pipelines={@pipelines}
-                marks={SpecMarks.marks(@spec_marks, :flows)}
-                editable={editable}
-                remove_event="remove_flow"
-                href={href}
-                drafts={DraftsSection.held(@drafts)}
-              />
+              <ChangedMarks.changed_part
+                id="request-changed-flows"
+                marks={@changed_marks}
+                parts={[:flows]}
+              >
+                <.flow_table
+                  id="request-flows"
+                  row_id="request-flow"
+                  flows={@view.flows}
+                  systems={systems}
+                  pipelines={@pipelines}
+                  marks={SpecMarks.marks(@spec_marks, :flows)}
+                  editable={editable}
+                  remove_event="remove_flow"
+                  href={href}
+                  drafts={DraftsSection.held(@drafts)}
+                />
+              </ChangedMarks.changed_part>
               <.page_add :if={editable} id="add-flow" kind="flow">Add a flow</.page_add>
               <.add_flow_modal
                 :if={editable}
@@ -695,7 +819,7 @@
                 error={@error}
                 systems={systems}
                 pipelines={@pipelines}
-                flow={edited_row(@view.flows, @edit_at)}
+                flow={@edit_row}
                 index={@edit_at}
               />
 
@@ -712,12 +836,18 @@
                 asks={@asks}
                 editable={editable}
               />
-              <.data_table
-                id="request-data"
-                rows={@view.data_rows}
-                marks={SpecMarks.marks(@spec_marks, :data_rows)}
-                editable={editable}
-              />
+              <ChangedMarks.changed_part
+                id="request-changed-data"
+                marks={@changed_marks}
+                parts={[:data_rows]}
+              >
+                <.data_table
+                  id="request-data"
+                  rows={@view.data_rows}
+                  marks={SpecMarks.marks(@spec_marks, :data_rows)}
+                  editable={editable}
+                />
+              </ChangedMarks.changed_part>
               <%!-- The answers' heading under it is small: the gap a section
                    heading has above it keeps the two apart. --%>
               <.page_add :if={editable} id="add-data" kind="data" last>Add a row</.page_add>
@@ -726,7 +856,7 @@
                 id="request-add-data"
                 show={@adding == "data"}
                 error={@error}
-                row={edited_row(@view.data_rows, @edit_at)}
+                row={@edit_row}
                 index={@edit_at}
               />
               <.answer_rows tab="systems" heading="More about them" {answer_assigns} />
@@ -744,33 +874,47 @@
 
             <%!-- CONVERSATION --%>
             <section :if={@tab == "conversation"} id="request-conversation">
-              <.live_component
-                module={AlterneraWeb.Live.Components.ConversationPanel}
-                id="request-messages"
-                subject={{:intake, @request.id}}
-                tenant_id={@tenant_id}
-                tenant_query={@tenant_query}
-                current_user={@current_user}
-                can_admin={@can_admin}
-                can_build={@can_build}
-                request={@request}
-                label="this request"
-              />
+              <ChangedMarks.changed_part
+                id="request-changed-messages"
+                marks={@changed_marks}
+                parts={[:messages]}
+              >
+                <.live_component
+                  module={AlterneraWeb.Live.Components.ConversationPanel}
+                  id="request-messages"
+                  rev={@rev}
+                  subject={{:intake, @request.id}}
+                  tenant_id={@tenant_id}
+                  tenant_query={@tenant_query}
+                  current_user={@current_user}
+                  can_admin={@can_admin}
+                  can_build={@can_build}
+                  request={@request}
+                  label="this request"
+                />
+              </ChangedMarks.changed_part>
             </section>
 
             <%!-- FILES --%>
             <section :if={@tab == "documents"} id="request-documents-tab">
-              <.live_component
-                module={AlterneraWeb.Live.Components.FilesPanel}
-                id="request-documents"
-                subject={{:intake, @request.id}}
-                tenant_id={@tenant_id}
-                tenant_query={@tenant_query}
-                current_user={@current_user}
-                can_admin={@can_admin}
-                request={@request}
-                system_names={Enum.map(systems, & &1.name)}
-              />
+              <ChangedMarks.changed_part
+                id="request-changed-documents"
+                marks={@changed_marks}
+                parts={[:documents]}
+              >
+                <.live_component
+                  module={AlterneraWeb.Live.Components.FilesPanel}
+                  id="request-documents"
+                  rev={@rev}
+                  subject={{:intake, @request.id}}
+                  tenant_id={@tenant_id}
+                  tenant_query={@tenant_query}
+                  current_user={@current_user}
+                  can_admin={@can_admin}
+                  request={@request}
+                  system_names={Enum.map(systems, & &1.name)}
+                />
+              </ChangedMarks.changed_part>
             </section>
 
             <%!-- CHANGES --%>
@@ -804,6 +948,7 @@
               :if={@tab == "migrations" and @migrations}
               module={AlterneraWeb.MigrationsLive.Section}
               id="request-migrations"
+              rev={@rev}
               belongs_to={{:request, @request.id}}
               tenant_id={@tenant_id}
               tenant_query={@tenant_query}
@@ -818,63 +963,69 @@
               >
                 Built as version {@request.build_number}. This page stays as the record of what was asked and what was built.
               </.callout>
-              <div class="alternera-card" style="overflow-x:auto" id="request-links">
-                <.card_head
-                  title="What was built"
-                  sub="Each thing, and how far the request had got when it was built against it."
-                />
-                <p :if={@links == []} class="alternera-page-note p-4">
-                  Nothing yet. The pipelines and APIs built from this request will be listed here.
-                </p>
-                <table :if={@links != []} class="alternera-table" id="request-built">
-                  <thead>
-                    <tr>
-                      <th>Built</th><th>Against</th><th>Still to do</th><th></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr
-                      :for={%{link: link, name: name, exists?: exists?} <- @links}
-                      id={"request-built-#{link.id}"}
-                    >
-                      <% against = link.built_version || @request.built_version %>
-                      <td>
-                        <.link
-                          :if={exists?}
-                          class="alternera-row-link"
-                          navigate={
-                            Alternera.Intakes.Links.href(link.kind, link.target_id, @tenant_id)
-                          }
-                        >{name}</.link>
-                        <span :if={not exists?}>{name} (removed)</span>
-                        · {String.downcase(Alternera.Intakes.Links.kind_label(link.kind))}
-                      </td>
-                      <td>{against_words(@request, @versions, against)}</td>
-                      <td>
-                        <.still_to_do
-                          request={@request}
-                          against={against}
-                          versions={@versions}
-                          fields={all_fields}
-                          names={names}
-                        />
-                      </td>
-                      <td class="text-right">
-                        <button
-                          :if={builder and is_integer(against) and against < @request.version}
-                          type="button"
-                          id={"request-built-#{link.id}-up"}
-                          class="alternera-btn alternera-btn-outline alternera-btn-xs"
-                          phx-click="built_against"
-                          phx-value-link={link.id}
-                        >
-                          It is up to date
-                        </button>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
+              <ChangedMarks.changed_part
+                id="request-changed-links"
+                marks={@changed_marks}
+                parts={[:links]}
+              >
+                <div class="alternera-card" style="overflow-x:auto" id="request-links">
+                  <.card_head
+                    title="What was built"
+                    sub="Each thing, and how far the request had got when it was built against it."
+                  />
+                  <p :if={@links == []} class="alternera-page-note p-4">
+                    Nothing yet. The pipelines and APIs built from this request will be listed here.
+                  </p>
+                  <table :if={@links != []} class="alternera-table" id="request-built">
+                    <thead>
+                      <tr>
+                        <th>Built</th><th>Against</th><th>Still to do</th><th></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr
+                        :for={%{link: link, name: name, exists?: exists?} <- @links}
+                        id={"request-built-#{link.id}"}
+                      >
+                        <% against = link.built_version || @request.built_version %>
+                        <td>
+                          <.link
+                            :if={exists?}
+                            class="alternera-row-link"
+                            navigate={
+                              Alternera.Intakes.Links.href(link.kind, link.target_id, @tenant_id)
+                            }
+                          >{name}</.link>
+                          <span :if={not exists?}>{name} (removed)</span>
+                          · {String.downcase(Alternera.Intakes.Links.kind_label(link.kind))}
+                        </td>
+                        <td>{against_words(@request, @versions, against)}</td>
+                        <td>
+                          <.still_to_do
+                            request={@request}
+                            against={against}
+                            versions={@versions}
+                            fields={all_fields}
+                            names={names}
+                          />
+                        </td>
+                        <td class="text-right">
+                          <button
+                            :if={builder and is_integer(against) and against < @request.version}
+                            type="button"
+                            id={"request-built-#{link.id}-up"}
+                            class="alternera-btn alternera-btn-outline alternera-btn-xs"
+                            phx-click="built_against"
+                            phx-value-link={link.id}
+                          >
+                            It is up to date
+                          </button>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </ChangedMarks.changed_part>
               <div class="alternera-card mt-4" style="overflow-x:auto" id="request-where-card">
                 <.card_head
                   title="Where it runs"

@@ -975,7 +975,7 @@ defmodule Alternera.Mcp.PipelinesTools do
         description "The pipeline as YAML text (the form get_pipeline_text returns), in place of the fields above: preview a text before save_pipeline_text. The MCP tool's own; the JSON:API route has no text"
       end
 
-      argument :request_id, :uuid do
+      argument :request, :uuid do
         description @request_argument
       end
 
@@ -1133,7 +1133,7 @@ defmodule Alternera.Mcp.PipelinesTools do
         description "A recorded exchange to start from: the test's request and answers"
       end
 
-      argument :request_id, :uuid do
+      argument :request, :uuid do
         description @request_argument
       end
 
@@ -1171,7 +1171,7 @@ defmodule Alternera.Mcp.PipelinesTools do
         description @tests_argument
       end
 
-      argument :request_id, :uuid do
+      argument :request, :uuid do
         description @request_argument
       end
 
@@ -1193,13 +1193,13 @@ defmodule Alternera.Mcp.PipelinesTools do
       same check check_pipeline_text runs. With tests, it runs them and the
       stored tests first, saves nothing unless all pass, then saves the
       tests written in tests (a test named like a stored one replaces the
-      fields it gives). With request_id it saves the request draft instead
+      fields it gives). With request it saves the request draft instead
       (`Mcp.RequestDrafts.save/2`), text, tests or both, and starts it when
       there is none; the pipeline stays as it is.
       """
 
       argument :text, :string do
-        description "The whole pipeline; only with request_id may it be left out, to save tests alone"
+        description "The whole pipeline; with request it may be left out"
       end
 
       argument :pipeline_id, :uuid
@@ -1216,8 +1216,12 @@ defmodule Alternera.Mcp.PipelinesTools do
 
       argument :force, :boolean
 
-      argument :request_id, :uuid do
+      argument :request, :uuid do
         description @request_argument
+      end
+
+      argument :without_agreed_tests, :boolean do
+        description "true only when the user said to change it before that"
       end
 
       argument :pipeline_itself, :boolean do
@@ -1759,7 +1763,7 @@ defmodule Alternera.Mcp.PipelinesTools do
       argument :label, :string,
         description: "Only tests with this label: \"key:value\" or \"key\""
 
-      argument :request_id, :uuid,
+      argument :request, :uuid,
         description: "With pipeline_id: the tests of that request's draft of it"
 
       run fn input, context -> RequestDrafts.list_tests(input.arguments, context) end
@@ -1846,7 +1850,7 @@ defmodule Alternera.Mcp.PipelinesTools do
 
     action :run_pipeline_tests, :map do
       description """
-      Run pipeline tests on the saved pipelines, in the proxy, sending nothing, and store the run (trigger api). scope: {\"test_id\": id}, {\"pipeline_id\": id}, {\"labels\": [[key, value], ...]} or {\"all\": true}; {\"request_id\", \"pipeline_id\"}: a request draft. Returns the run id, the counts and each result with its failing expectations, masked, in the order the tests ran. The answer waits for the run, so a scope of more than 100 enabled tests is refused, naming the count: run a pipeline or a label at a time. The same as POST /tenants/:tenant_id/pipeline-tests/run.
+      Run pipeline tests on the saved pipelines, in the proxy, sending nothing, and store the run (trigger api). scope: {\"test_id\": id}, {\"pipeline_id\": id}, {\"labels\": [[key, value], ...]} or {\"all\": true}; {\"request\", \"pipeline_id\"}: a request draft. Returns the run id, the counts and each result with its failing expectations, masked, in the order the tests ran. The answer waits for the run, so a scope of more than 100 enabled tests is refused, naming the count: run a pipeline or a label at a time. The same as POST /tenants/:tenant_id/pipeline-tests/run.
       """
 
       argument :scope, :map, allow_nil?: false, description: "Which tests to run"

@@ -1664,7 +1664,10 @@ and draws a picked revision by replacing the whole state with
 `history.home`, so the Workbench tab keeps its key, and leaving History
 draws that one again; a step picked is picked again in the revision
 drawn by its step id. History edits nothing: entering it stops edit mode
-(`FlowEditing.stand_down/1`) and `flow_edit` is ignored there. With
+(`FlowEditing.stand_down/1`) and `flow_edit` is ignored there. The
+Parallel and Text editor holds its session's document and no version, so an
+earlier version is drawn on the canvas while the editor stays hidden
+(`FlowParallel.shown?/1`). With
 something picked the details column holds two tabs (`history.panel`: the
 revision's panel or the pick's details). Two revisions compared draw the
 newer one with `FlowHistory.diff/3`: steps matched by step id across
@@ -2043,7 +2046,7 @@ over the pipeline read and keeps the `Intakes.Drafts` entry in the
 pipeline's `__metadata__`, and what differs asks for that mark.
 `FlowState.draft_key/1` is then the draft's session, on the canvas and in the
 Parallel and Text layouts' editor alike, and `Editor.Save.save_pipeline/3`,
-which would write the pipeline, refuses. Alerts, History, the triggers, the
+which would write the pipeline, refuses. Alerts, the triggers, the
 API section, a step's real run and Make it a pipeline are left out, because
 they act on the live pipeline. Executions lists the live pipeline's, and its
 mode is `{:preview, :draft}` unless another is picked
@@ -2051,7 +2054,16 @@ mode is `{:preview, :draft}` unless another is picked
 recorded): the revisions it reads for As recorded and Preview against are the
 live pipeline's, marked as the draft's page by `FlowRequestDraft.mark/3`
 (`beside_draft:`) so that the way back stays the draft, and
-`FlowRequestDraft.drawn?/1` tells the two apart. Send request goes through
+`FlowRequestDraft.drawn?/1` tells the two apart. History holds the draft as
+one more version, `:draft`, above the pipeline's and newer than all of
+them. It opens on the comparison of `base_revision` with the draft (what the
+pipeline changed since is not the draft's, and a line says how many times it
+was saved), with the unsaved changes the diagram draws. A version, the
+current one too, is read with `beside_draft:` and `read_only:`, since a read
+that is not would draw the draft's session. `FlowHistory.follow/2` reads the
+versions and the comparison again after a save of the draft or the pipeline,
+and `follow_draft/1` the comparison after a change in the session. Restore
+and the task links are not drawn and are refused. Send request goes through
 the draft (<<replay-in-app>>). A draft of a request
 that is no longer open is read only. `PipelinesLive.FlowVersions` is the
 switcher: Live, Saved (while release control is on and the saved revision is

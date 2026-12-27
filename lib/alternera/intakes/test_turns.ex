@@ -95,7 +95,8 @@ defmodule Alternera.Intakes.TestTurns do
   @doc """
   What the scenarios' tests wait for, `%{what, mine?, text, entries}` each:
   a word on them (`:agree`), an open question, a test to write, a feature
-  to place under, a failing test, one not run, one that is off. `:any` is
+  to place under, a failing test, one that fails until its draft is changed
+  (`:before_change`), one not run, one that is off. `:any` is
   there while a scenario needs a test at all.
   """
   @spec turns(struct(), map(), map()) :: [map()]
@@ -114,6 +115,7 @@ defmodule Alternera.Intakes.TestTurns do
         write_turn(by[:no_test], request, word),
         unplaced > 0 && place_turn(unplaced, request, word),
         failing_turn(by[:failing], request, word),
+        before_change_turn(by[:before_change], word),
         run_turn(not_run, request, word),
         off_turn(off, request, word)
       ],
@@ -226,6 +228,21 @@ defmodule Alternera.Intakes.TestTurns do
           "#{plural(count, "test")} still #{fail}: #{who_builds(request)} makes #{if count == 1, do: "it", else: "them"} pass."
 
     turn(:failing, word.builds?, text, entries)
+  end
+
+  # Agreed on, and the draft is as it was taken: what the change is for.
+  defp before_change_turn(nil, _word), do: nil
+
+  defp before_change_turn(entries, word) do
+    count = length(failing_tests(entries))
+    {fails, it} = if count == 1, do: {"fails", "it"}, else: {"fail", "they"}
+
+    turn(
+      :before_change,
+      word.builds?,
+      "#{plural(count, "test")} #{fails} until the draft is changed, as #{it} should.",
+      entries
+    )
   end
 
   defp run_turn([], _request, _word), do: nil

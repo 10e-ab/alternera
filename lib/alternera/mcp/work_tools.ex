@@ -32,7 +32,11 @@ defmodule Alternera.Mcp.WorkTools do
   require Logger
 
   alias Alternera.Accounts.ApiKey
+  alias Alternera.Changes.Transaction
   alias Alternera.ErrorMessage
+  alias Alternera.Intakes.Drafts
+  alias Alternera.Intakes.Intake
+  alias Alternera.Intakes.IntakeLink
   alias Alternera.Intakes.Owners
   alias Alternera.Intakes.Plan
   alias Alternera.Intakes.ScenarioChanges
@@ -380,6 +384,9 @@ defmodule Alternera.Mcp.WorkTools do
           "The plan, in Markdown: what changes where, what stays, what was agreed. Replaces the " <>
             "text: keep what stands there and add to it"
 
+      argument :pipelines, {:array, :string},
+        description: "With decisions: every pipeline the plan changes (id or name); links them"
+
       argument :expected_updated_at, :string,
         description: "With decisions or analysis over a text: get_request's updated_at"
 
@@ -388,8 +395,8 @@ defmodule Alternera.Mcp.WorkTools do
 
       argument :handover, :string,
         description:
-          "The hand-over message to the requester, in Markdown: put into the Build dialog's message field " <>
-            "for the builder to send. Replaces what it held. Never sent by this tool."
+          "The hand-over message to the requester, in Markdown, for the builder to send from the " <>
+            "Build dialog. Replaces what it held"
 
       argument :scenarios, {:array, :map},
         description:
@@ -409,7 +416,8 @@ defmodule Alternera.Mcp.WorkTools do
                :ok <- plan_read(request, args),
                {:ok, attrs} <- plan_attrs(request, actor, args),
                {:ok, attrs} <- put_yeses(attrs, request, actor, args[:yeses]),
-               {:ok, request} <- planned(request, actor, attrs, args[:scenarios]) do
+               {:ok, pipelines} <- pipelines(tenant_id, actor, args[:pipelines]),
+               {:ok, request} <- planned(request, actor, attrs, pipelines, args[:scenarios]) do
             # As the page and get_request: the plan is the builder's to read.
             builds? = RequestFlow.builder?(request, actor)
 
@@ -422,6 +430,7 @@ defmodule Alternera.Mcp.WorkTools do
                analysis: if(builds?, do: request.analysis),
                decisions: if(builds?, do: request.decisions),
                updated_at: request.updated_at,
+               pipelines: drafts_of(request, actor, args),
                next: plan_next(request, actor, args),
                yeses: request.yeses,
                scenario_changes: request.scenario_changes,
@@ -690,18 +699,56 @@ defmodule Alternera.Mcp.WorkTools do
 
   defp same_time?(_none, _updated_at), do: false
 
-  # What the request's steps say comes next, once the analysis, the plan or
-  # its tasks were written.
-  defp plan_next(request, actor, args) do
-    with true <- Enum.any?([:analysis, :decisions, :no_tasks], &(args[&1] not in [nil, false])),
-         {:ok, request} <- fetch_request(request.tenant_id, actor, request.id),
-         %{steps: steps} <- RequestFlow.told(request, actor),
-         %{step: step, how: how} <- Enum.find(steps, &(&1.state == "next")) do
-      "#{step}: #{how}"
+  defp pipelines(tenant_id, actor, wanted) do
+    wanted
+    |> List.wrap()
+    |> Enum.reduce_while({:ok, []}, fn id_or_name, {:ok, found} ->
+      case fetch_pipeline(tenant_id, actor, id_or_name) do
+        {:ok, pipeline} -> {:cont, {:ok, [pipeline | found]}}
+        {:error, error} -> {:halt, {:error, error}}
+      end
+    end)
+  end
+
+  # Linked, not only named on a flow or in an answer: once one is linked,
+  # those are what the drafts are made of (`Drafts.wanted/2`).
+  defp link_pipelines(request, actor, pipelines) do
+    links = Submissions.resolve_links(request)
+    held = for %{link: %{kind: :pipeline, target_id: id}} <- links, do: to_string(id)
+    via = if conversation?(actor), do: :assistant, else: :manual
+
+    pipelines
+    |> Enum.uniq_by(& &1.id)
+    |> Enum.reject(&(to_string(&1.id) in held))
+    |> Enum.reduce_while(:ok, fn pipeline, :ok ->
+      case Submissions.link(request, actor, :pipeline, to_string(pipeline.id), via: via) do
+        {:ok, _link} -> {:cont, :ok}
+        {:error, error} -> {:halt, {:error, error}}
+      end
+    end)
+  end
+
+  # The pipelines drafts would be made of, as the request's page names them.
+  # Read again, with what this call linked.
+  defp drafts_of(request, actor, args) do
+    with true <- args[:decisions] != nil or args[:pipelines] != nil,
+         {:ok, request} <- fetch_request(request.tenant_id, actor, request.id) do
+      for {id, name} <- Drafts.wanted(request, Submissions.resolve_links(request)),
+          do: %{id: id, name: name}
     else
-      # Nothing of the plan written, no step next, or unread (logged).
+      # Not asked for, or unread (logged where it was).
       _none -> nil
     end
+  end
+
+  # What the request's steps say comes next, once the analysis, the plan, its
+  # tasks or its scenarios (and their tests) were written.
+  defp plan_next(request, actor, args) do
+    if Enum.any?(
+         [:analysis, :decisions, :no_tasks, :scenarios],
+         &(args[&1] not in [nil, false])
+       ),
+       do: RequestFlow.next(request.tenant_id, request.id, actor)
   end
 
   defp plan_attrs(request, actor, args) do
@@ -764,13 +811,16 @@ defmodule Alternera.Mcp.WorkTools do
   end
 
   defp by_a_person(actor) do
-    if match?(%{conversation_id: id} when is_binary(id), ApiKey.from_actor(actor)) do
+    if conversation?(actor) do
       Logger.warning("[Assistant] refused: may not record an owner's yes")
       {:error, "the assistant may not record an owner's yes: ask a person to"}
     else
       :ok
     end
   end
+
+  defp conversation?(actor),
+    do: match?(%{conversation_id: id} when is_binary(id), ApiKey.from_actor(actor))
 
   # `%{system id => note}` from `[{system, note}]`.
   defp yes_notes(tenant_id, actor, given) do
@@ -807,16 +857,14 @@ defmodule Alternera.Mcp.WorkTools do
     stored |> Map.drop(stale) |> Map.merge(given)
   end
 
-  # The plan and the scenarios in one transaction: a scenario that is
-  # refused leaves the plan as it was.
-  defp planned(request, actor, attrs, scenarios) do
-    Alternera.Repo.transaction(fn ->
-      with {:ok, request} <- plan(request, actor, attrs),
-           {:ok, request} <- scenarios(request, actor, scenarios) do
-        request
-      else
-        {:error, error} -> Alternera.Repo.rollback(error)
-      end
+  # The links, the plan and the scenarios in one transaction: a scenario that
+  # is refused leaves the plan and its pipelines as they were.
+  defp planned(request, actor, attrs, pipelines, scenarios) do
+    Transaction.run([Intake, IntakeLink], fn ->
+      with :ok <- link_pipelines(request, actor, pipelines),
+           {:ok, request} <- plan(request, actor, attrs),
+           {:ok, request} <- scenarios(request, actor, scenarios),
+           do: request
     end)
   end
 

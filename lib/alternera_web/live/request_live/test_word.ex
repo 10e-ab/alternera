@@ -43,11 +43,21 @@ defmodule AlterneraWeb.RequestLive.TestWord do
 
   @doc "Every place that is not proven, in the order the proof card lists them."
   def not_proven,
-    do: [:changed, :waiting, :note_waiting, :failing, :not_run, :no_test, :question]
+    do: [
+      :changed,
+      :waiting,
+      :note_waiting,
+      :failing,
+      :not_run,
+      :no_test,
+      :question,
+      :before_change
+    ]
 
   def standing_icon(:waiting), do: "hero-user"
   def standing_icon(:note_waiting), do: "hero-document-text"
   def standing_icon(:changed), do: "hero-exclamation-triangle"
+  def standing_icon(:before_change), do: "hero-clock"
   def standing_icon(:proven_by_note), do: "hero-check"
   def standing_icon(proof), do: proof_icon(proof)
 
@@ -56,6 +66,9 @@ defmodule AlterneraWeb.RequestLive.TestWord do
 
   def standing_tone(standing, true) when standing not in [:proven, :proven_by_note, :question],
     do: "text-gray-500 dark:text-gray-400"
+
+  # A test that waits for the draft to be changed is as it should be.
+  def standing_tone(:before_change, _early), do: "text-gray-500 dark:text-gray-400"
 
   def standing_tone(standing, _early) do
     if TestAgreements.proven?(standing), do: proof_tone(:proven), else: proof_tone(:failing)
@@ -70,9 +83,13 @@ defmodule AlterneraWeb.RequestLive.TestWord do
 
   def standing_note(%{standing: :changed}), do: "Test changed since it was agreed"
   def standing_note(%{standing: :proven_by_note}), do: "Proven by a note"
+  def standing_note(%{standing: :before_change}), do: before_change()
   def standing_note(%{standing: :failing, agreement: %{}}), do: "Test agreed, failing"
   def standing_note(%{standing: :not_run, agreement: %{}}), do: "Test agreed, not run yet"
   def standing_note(%{standing: proof}), do: proof_note(proof)
+
+  @doc "What a test that fails before its draft is changed says of itself."
+  def before_change, do: "Fails until the draft is changed"
 
   # ── an opened scenario ─────────────────────────────────────────────
 
@@ -172,7 +189,7 @@ defmodule AlterneraWeb.RequestLive.TestWord do
         >
           Ask about it
         </button>
-        <span class="alternera-page-note">{hint(@note?, @entry.proof)}</span>
+        <span class="alternera-page-note">{hint(@note?, @entry)}</span>
         <p :if={@word.in_place} class="alternera-page-note w-full" data-in-place>
           It is {@word.in_place}'s word. You build this request, and no other tenant admin can say it, so you may in their place.
         </p>
@@ -206,12 +223,15 @@ defmodule AlterneraWeb.RequestLive.TestWord do
   defp waits_for(false, true), do: "these tests are right"
   defp waits_for(false, false), do: "this test is right"
 
-  defp hint(true, _proof), do: "No test proves this scenario: the note stands in for one."
+  defp hint(true, _entry), do: "No test proves this scenario: the note stands in for one."
 
-  defp hint(false, :failing),
+  defp hint(false, %{before_change?: true}),
+    do: "Does it check what the scenario says? It fails until the draft is changed, as it should."
+
+  defp hint(false, %{proof: :failing}),
     do: "Does it check what the scenario says? It may still fail until the pipeline is built."
 
-  defp hint(false, _proof), do: "Does it check what the scenario says?"
+  defp hint(false, _entry), do: "Does it check what the scenario says?"
 
   defp changed_words(%{changed: [], reworded?: true}),
     do: "The scenario was reworded after that."

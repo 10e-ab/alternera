@@ -511,6 +511,42 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     end
   end
 
+  test "while the plan waits for its review it stands first, with its tasks and one blue button",
+       ctx do
+    ctx.request |> Ecto.Changeset.change(status: :in_progress) |> Alternera.Repo.update!()
+    long = String.duplicate("What the traffic shows. ", 40)
+
+    {:ok, _} =
+      Submissions.plan(ctx.request, ctx.admin, %{analysis: long, decisions: "Send them."})
+
+    {:ok, _} =
+      Tasks.add(ctx.tenant.id, ctx.admin, %{
+        title: "Map the fields",
+        intake_id: ctx.request.id,
+        for_assistant: true
+      })
+
+    # Elsewhere the card leads to the plan; there, its button is the review.
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=work")
+    view |> element("#request-next-plan.alternera-btn-primary", "Open the plan") |> render_click()
+    refute has_element?(view, "#request-next-plan")
+    assert has_element?(view, "#request-plan-task-list li", "Map the fields")
+    assert has_element?(view, "#request-plan-task-list li", "The assistant")
+    assert has_element?(view, "#request-changed-plan ~ #request-changed-analysis")
+    assert has_element?(view, "#request-changed-analysis ~ #request-changed-estimate")
+    refute has_element?(view, "#request-analysis-fold[open]")
+    assert has_element?(view, "#request-plan-right.alternera-btn-secondary")
+
+    view
+    |> element("#request-next-plan-right.alternera-btn-primary", "The plan looks right")
+    |> render_click()
+
+    assert has_element?(view, "#request-plan-review", "Reviewed by")
+    refute has_element?(view, "#request-plan-task-list")
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=plan")
+    assert has_element?(view, "#request-analysis-fold[open]")
+  end
+
   test "a person reviews the plan and its tasks together, on the page, and only who builds it",
        ctx do
     request =
@@ -1121,10 +1157,13 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     assert request.status == :in_progress
 
     # The plan comes first here too. The task to bring what was built up to
-    # version 2 is listed, and stops nothing.
+    # version 2 is a step only before Go live, and stops nothing.
     assert has_element?(view, "#request-step-analyze[aria-current=step]")
-    assert has_element?(view, "#request-step-tasks-go", "Do the tasks")
+    refute has_element?(view, "#request-step-tasks")
     planned!(request, ctx.admin)
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=request")
+    assert has_element?(view, "#request-step-tasks-go", "Finish the tasks (1 left)")
+    assert has_element?(view, "#request-step-mark[aria-current=step]")
 
     {:ok, tasks} =
       Alternera.Work.Task
@@ -1139,7 +1178,7 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     assert has_element?(view, "#request-next-step #request-build-open", "Mark version 2 as built")
   end
 
-  test "open tasks are listed last and stop nothing; the assistant is asked for the missing tests",
+  test "open tasks are no step while the building goes on; the assistant is asked for the missing tests",
        ctx do
     {:ok, request} =
       ScenarioChanges.add(ctx.request, ctx.admin, %{
@@ -1162,7 +1201,7 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
 
     # Marking it as built comes last, once everything is proven.
     assert has_element?(view, "#request-step-write[aria-current=step]", "has no test yet.")
-    assert has_element?(view, "#request-steps > :last-child#request-step-tasks", "Do the tasks")
+    refute has_element?(view, "#request-step-tasks")
     refute has_element?(view, "#request-build-open")
 
     # The assistant is asked for the tests of what is not proven.

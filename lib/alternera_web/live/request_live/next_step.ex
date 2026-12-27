@@ -98,6 +98,7 @@ defmodule AlterneraWeb.RequestLive.NextStep do
   attr :estimate, :any, default: nil
   attr :can_accept_estimate, :boolean, default: false
   attr :asker, :boolean, default: false
+  attr :tab, :string, default: nil, doc: "the section that is open"
   attr :news, :any, default: nil, doc: "`Changes.news/4`: what changed since the build"
 
   @doc "The Next step card: the stage's steps, the open one with its line and button."
@@ -351,6 +352,29 @@ defmodule AlterneraWeb.RequestLive.NextStep do
         >
           {go.label}
         </button>
+        <%!-- With the plan open, its button is the review itself. --%>
+      <% {:review, seen} -> %>
+        <button
+          :if={@main and @tab == "plan"}
+          type="button"
+          id="request-next-plan-right"
+          class={[@look, "mt-2"]}
+          phx-click="plan_right"
+          phx-value-seen={seen}
+        >
+          The plan looks right
+        </button>
+        <button
+          :if={@main and @tab != "plan"}
+          type="button"
+          id="request-next-plan"
+          class={[@look, "mt-2"]}
+          phx-click="go_to_check"
+          phx-value-tab="plan"
+          phx-value-to="request-plan-text"
+        >
+          Open the plan
+        </button>
       <% {:yes, ask} -> %>
         <.owner_yes :if={@main or @step.mine?} ask={ask} look={@look} />
         <.waive
@@ -450,6 +474,7 @@ defmodule AlterneraWeb.RequestLive.NextStep do
       </button>
       <form
         id={"record-yes-#{@ask.system_id}"}
+        data-keep-typed
         phx-submit="record_yes"
         class="mt-2 flex flex-wrap items-center gap-1"
       >
@@ -488,7 +513,7 @@ defmodule AlterneraWeb.RequestLive.NextStep do
     >
       Approve without the yes…
     </button>
-    <form :if={@waiving} id="waive-yes" phx-submit="waive_yes" class="mt-2">
+    <form :if={@waiving} id="waive-yes" data-keep-typed phx-submit="waive_yes" class="mt-2">
       <label for="waive-reason" class="block text-sm mb-1">Why it goes on without the yes</label>
       <textarea
         id="waive-reason"

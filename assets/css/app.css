@@ -886,8 +886,9 @@
   .alternera-flow:is([data-layout="parallel"], [data-layout="text"]) .alternera-flow-resize {
     @apply hidden;
   }
+  /* The details stand under the tab's list, in the one column of both. */
   .alternera-flow:is([data-layout="parallel"], [data-layout="text"]) .alternera-flow-body {
-    --flow-details-width: 30rem;
+    --flow-details-width: 100%;
   }
   /* The test editor's canvas after Edit (`TestsLive.Editor.FlowMode`): the
    * form stands where the panel was, showing the column that holds the node
@@ -2297,6 +2298,27 @@
   border-radius: 0.375rem;
 }
 
+/* Who just changed a part of a request's page (RequestLive.ChangedMarks):
+   the pill comes in, stays about fifteen seconds and fades. */
+@keyframes request-changed {
+  0% { opacity: 0; }
+  3%,
+  94% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+.request-changed {
+  animation: request-changed 15s ease-in-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .request-changed,
+  .editing-agent-pulse,
+  .editing-mark-pulse {
+    animation: none;
+  }
+}
+
 /* An exchange's details in the flow's side panel (`FlowExchangeDetails`):
    one column whatever the window's width, the side the end asked for
    first. Outside the layers, so it wins over the details grid's
@@ -3093,8 +3115,11 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
   /* Esc or Cancel on a changed text: the foot asks Save, Discard or Keep
      editing in its place. */
   .alternera-md-unsaved { display: none; color: var(--alternera-page-text); font-size: 12.5px; }
-  .alternera-prose-field[data-unsaved] .alternera-md-unsaved { display: flex; }
-  .alternera-prose-field[data-unsaved] .alternera-md-foot:not(.alternera-md-unsaved) { display: none; }
+  .alternera-prose-field:is([data-unsaved], [data-outside]) .alternera-md-unsaved { display: flex; }
+  .alternera-prose-field .alternera-md-outside { display: none; }
+  .alternera-prose-field[data-outside] .alternera-md-outside { display: inline; }
+  .alternera-prose-field[data-outside] .alternera-md-kept { display: none; }
+  .alternera-prose-field:is([data-unsaved], [data-outside]) .alternera-md-foot:not(.alternera-md-unsaved) { display: none; }
   .alternera-md-linkpop { position: absolute; z-index: 30; width: 330px; padding: 10px; }
   .alternera-md-linkpop label { display: block; font-size: 12px; color: var(--alternera-page-muted); margin: 0 0 3px; }
   .alternera-md-linknote { font-size: 12px; color: var(--alternera-page-muted); margin: 0 0 8px; }
@@ -3192,11 +3217,11 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
   }
   .alternera-flow-toggle:hover strong { text-decoration: underline; }
   .alternera-flow-toggle:focus-visible { outline: 2px solid var(--color-blue-500); outline-offset: 2px; }
-  .alternera-flow-details {
+  .alternera-request-flow-details {
     margin-left: 18px; padding: 8px 12px;
     border-left: 2px solid var(--color-gray-200);
   }
-  [data-theme="dark"] .alternera-flow-details { border-left-color: var(--color-gray-700); }
+  [data-theme="dark"] .alternera-request-flow-details { border-left-color: var(--color-gray-700); }
   .alternera-flow-editor { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 14px; padding: 10px 12px; border-radius: 6px; border: 1px solid var(--alternera-page-line); }
   .alternera-flow-field { display: flex; flex-direction: column; gap: 2px; }
   .alternera-flow-field > span, .alternera-flow-field > label { font-size: 12px; color: var(--alternera-page-muted); }
@@ -3646,7 +3671,8 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
   /* On a record page a section's heading between cards and a prose card's
      title take the same label as the cards' heads and the rail's. */
   .alternera-page-grid .alternera-page-h2,
-  .alternera-prose-card h3 { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--alternera-page-muted); }
+  .alternera-prose-card h3,
+  .alternera-prose-card > .alternera-fold-row > .alternera-fold-row-line .font-medium { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--alternera-page-muted); }
   .alternera-page-grid .alternera-page-h2 { margin: 28px 0 10px; }
   /* A spec's feature: a real heading over its scenarios, not a card label. */
   .alternera-page-grid .alternera-page-h2.alternera-spec-feature { font-size: 18px; font-weight: 650; letter-spacing: 0; text-transform: none; color: inherit; }

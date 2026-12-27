@@ -74,6 +74,7 @@ import { initKeyboardShortcuts, addTabShortcutHints } from "./hooks/keyboard_sho
 import { initLiveLinkUrls } from "./hooks/live_link_urls";
 import Workbench, { WorkbenchSplit } from "./hooks/workbench";
 import { reindentJson } from "./json_reindent";
+import { keepTyped } from "./keep_typed";
 
 // A ResizeObserver whose callback changes layout makes the browser skip the rest
 // of that frame's notifications and report them as an uncaught "ResizeObserver
@@ -2292,6 +2293,10 @@ const csrfToken = document
   .querySelector("meta[name='csrf-token']")
   .getAttribute("content");
 const browserTabInfo = browserTab();
+// A form that tells the server nothing until it is sent (`data-keep-typed`)
+// keeps what is typed in it when the page is drawn again for another reason,
+// such as someone else's change to a request: a field takes the server's
+// value only where the server changed it.
 const liveSocket = new LiveSocket("/live", Socket, {
   params: {
     _csrf_token: csrfToken,
@@ -2300,6 +2305,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     ...(browserTabInfo.id && { tab_id: browserTabInfo.id }),
     ...(browserTabInfo.replaced && { replaced_tab_id: browserTabInfo.replaced }),
   },
+  dom: { onBeforeElUpdated: keepTyped },
   hooks: {
     ...colocatedHooks,
     ...pluginHooks,

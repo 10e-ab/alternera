@@ -463,14 +463,14 @@ defmodule Alternera.Assistant.ToolScope do
     :copy_request_type,
     :list_requests,
     :get_request,
-    :start_request,
+    :create_request,
     :update_request,
     :submit_request,
     :delete_request,
     :list_request_changes,
     :change_request_status,
-    :start_request_draft,
-    :discard_request_draft,
+    :create_pipeline_draft,
+    :discard_pipeline_draft,
     :assign_request,
     :link_request,
     :unlink_request,
@@ -667,7 +667,7 @@ defmodule Alternera.Assistant.ToolScope do
       :remove_spec_data,
       :delete_spec,
       :delete_request,
-      :discard_request_draft,
+      :discard_pipeline_draft,
       :delete_variable,
       :delete_resource_record,
       :delete_auth_profile,
@@ -856,7 +856,7 @@ defmodule Alternera.Assistant.ToolScope do
   # `pipeline_itself`, `without_plan`), so the conversation's server is asked
   # about every call and answers the others at once.
   @asks_by_argument [
-    :start_request_draft,
+    :create_pipeline_draft,
     :join_editing_session,
     :apply_editing_ops,
     :apply_editing_text

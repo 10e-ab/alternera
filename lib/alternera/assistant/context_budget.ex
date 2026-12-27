@@ -224,7 +224,7 @@ defmodule Alternera.Assistant.ContextBudget do
     # unlink_spec saying that a system takes its flows and data rows
     # along; about 2,870 bytes (212,807 and 251,212 measured).
     # 213,000 and 251,400 on 2026-12-24: a request names the spec it
-    # changes (start_request's spec argument, get_request saying it),
+    # changes (create_request's spec argument, get_request saying it),
     # update_request's flows and data rows carry their ids, and
     # get_spec_history says the request a change came from; about 140
     # bytes (212,947 and 251,352 measured).
@@ -246,8 +246,8 @@ defmodule Alternera.Assistant.ContextBudget do
     # differs, so the assistant can say whether the pipeline is ready to take
     # over, where it otherwise previewed and read exchanges one by one; about
     # 870 bytes (253,797 measured).
-    # 302 and 345 on 2026-12-27: start_request_draft and
-    # discard_request_draft, and request_id and pipeline_itself on the
+    # 302 and 345 on 2026-12-27: create_pipeline_draft and
+    # discard_pipeline_draft, and request and pipeline_itself on the
     # pipeline text and test tools, so what is changed for a request goes in
     # its own draft and not in the pipeline or in people's unsaved edits. About
     # 3,800 and 4,700 bytes (218,412 and 258,864 measured).

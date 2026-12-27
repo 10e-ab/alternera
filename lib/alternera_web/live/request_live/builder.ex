@@ -28,6 +28,7 @@ defmodule AlterneraWeb.RequestLive.Builder do
   alias Alternera.Intakes.Plan
   alias Alternera.Intakes.ScenarioChanges
   alias Alternera.Work.Tasks
+  alias AlterneraWeb.Live.Components.TasksPanel
   alias AlterneraWeb.RequestLive.Show
 
   @typedoc """
@@ -413,19 +414,48 @@ defmodule AlterneraWeb.RequestLive.Builder do
       "Prepare request #{request.id} (#{request.title}): analyze it, make the plan and create " <>
         "the tasks. Keep what is written there already. Then let me review them."
 
+  @long_analysis 600
+
+  @doc "Whether the analysis starts folded: it is long, and the plan is what the reader looks at now."
+  @spec fold_analysis?(map(), map()) :: boolean()
+  def fold_analysis?(request, flow),
+    do:
+      match?(%{active: %{id: "review"}}, flow) and
+        String.length(Plan.analysis(request) || "") > @long_analysis
+
   attr :request, :map, required: true
   attr :tasks, :list, required: true
   attr :may, :boolean, required: true, doc: "whether the reader builds, and so reviews it"
+  attr :main, :boolean, default: true, doc: "whether no other button is the one to press"
 
   @doc """
-  Under the plan: its tasks, and who reviewed the two, or the button that
-  says they look right.
+  Under the plan: its tasks, by name with who does them while the plan is to
+  be reviewed, and who reviewed the two, or the button that says they look
+  right.
   """
   def plan_review(assigns) do
     %{request: request, tasks: tasks} = assigns
     assigns = assign(assigns, state: Plan.state(request, tasks), seen: Plan.seen(request, tasks))
 
     ~H"""
+    <div
+      :if={
+        @tasks != [] and @may and not match?({:reviewed, _}, @state) and
+          @state != :none and @request.status in [:approved, :in_progress, :built]
+      }
+      id="request-plan-task-list"
+      class="mt-4"
+    >
+      <h3>Its tasks</h3>
+      <ul class="mt-2 space-y-1.5 text-sm text-gray-900 dark:text-gray-100">
+        <li :for={task <- @tasks} class="flex flex-wrap items-baseline gap-x-2">
+          <span class="min-w-0 break-words">
+            {task.title}{if task.state == :done, do: " (done)"}
+          </span>
+          <span class="text-gray-600 dark:text-gray-300">{TasksPanel.who_name(task)}</span>
+        </li>
+      </ul>
+    </div>
     <div
       :if={@state != :none and @request.status in [:approved, :in_progress, :built]}
       id="request-plan-review"
@@ -458,7 +488,10 @@ defmodule AlterneraWeb.RequestLive.Builder do
             :if={@may}
             type="button"
             id="request-plan-right"
-            class="alternera-btn alternera-btn-sm alternera-btn-primary"
+            class={[
+              "alternera-btn alternera-btn-sm",
+              if(@main, do: "alternera-btn-primary", else: "alternera-btn-secondary")
+            ]}
             phx-click="plan_right"
             phx-value-seen={@seen}
           >

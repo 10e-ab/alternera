@@ -46,6 +46,9 @@ defmodule AlterneraWeb.Components.SideNav do
     attr :mark, :atom,
       doc:
         "a dot before the label, as in `<.alternera_tabs>`: `:done` or `:missing`; nil shows none"
+
+    attr :changed, :string,
+      doc: "who changed something in it that has not been looked at; nil shows nothing"
   end
 
   slot :under,
@@ -63,7 +66,7 @@ defmodule AlterneraWeb.Components.SideNav do
       <select id={@id <> "-select"} name="tab" class="alternera-input w-full">
         <optgroup :for={{group, tabs} <- @groups} label={group}>
           <option :for={tab <- tabs} value={tab.id} selected={tab.id == @active}>
-            {tab.label}{if tab[:count], do: " (#{tab.count})"}
+            {tab.label}{if tab[:count], do: " (#{tab.count})"}{if tab[:changed], do: " · changed"}
           </option>
         </optgroup>
       </select>
@@ -108,6 +111,14 @@ defmodule AlterneraWeb.Components.SideNav do
                 <span class="truncate">
                   {tab.label}<span :if={tab[:mark] == :missing} class="sr-only">, something missing</span>
                 </span>
+              </span>
+              <span
+                :if={tab[:changed]}
+                id={@id <> "-" <> tab.id <> "-changed"}
+                class="alternera-pill alternera-pill-round alternera-pill-blue ml-auto shrink-0"
+                title={"#{tab.changed} changed this"}
+              >
+                changed
               </span>
               <span
                 :if={tab[:count]}

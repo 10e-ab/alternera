@@ -111,7 +111,7 @@ The full list, with every argument, is generated from the code on
 | Systems                   | `list_systems`, `get_system`, `get_system_traffic`, `list_unassigned_hosts`, `create_system`, `update_system`, `delete_system`, `add_system_endpoint`, `update_system_endpoint`, `delete_system_endpoint`, `dismiss_hosts`, `restore_hosts` | Reads any role; writes `developer` or above |
 | Specs                     | `list_specs`, `get_spec`, `save_spec`, `save_spec_scenario`, `remove_spec_scenario`, `ask_about_spec_scenario`, `get_spec_history`, `undo_spec_change`, `link_spec`, `unlink_spec`, `save_spec_flow`, `remove_spec_flow`, `save_spec_data`, `remove_spec_data`, `delete_spec`, `link_scenario_test`, `unlink_scenario_test` | Reads any role; writes `developer` or above. `link_spec` gives a system one of the six roles a request's systems have (`sends`, `receives`, `sends_receives`, `looked_up`, `between`, `other`). `save_spec_flow` and `save_spec_data` write the spec's landscape: a flow between systems the spec links to, with the pipeline that runs it, and a row of the data that moves; `get_spec` returns both. An entry of `get_spec_history` that a built request brought has `reason`, the request's id and title. `unlink_spec` of a pipeline whose tests prove scenarios, or of a system that flows or data rows use, first lists what would go and unlinks only with `confirm` |
 | People                    | `list_people`, `get_person`, `create_person`, `update_person`, `delete_person`, `set_person_part` | Reads any role; writes `tenant_admin`, but `set_person_part`, a person's part in a system, `developer` or above |
-| Requests                  | `list_request_types`, `get_request_type`, `save_request_type`, `archive_request_type`, `copy_request_type`, `list_requests`, `get_request`, `start_request`, `update_request`, `submit_request`, `delete_request`, `list_request_changes`, `change_request_status`, `assign_request`, `link_request`, `unlink_request`, `start_request_draft`, `discard_request_draft` | Reads any role; a member starts, drafts, submits and changes their own requests, and deletes their own draft; the rest `developer` or above. `start_request` takes `spec` (a spec's id or name) for a request that changes that spec: it starts with the spec's systems, flows and data rows, and `get_request` returns the spec. A flow and a data row carry an `id`; one sent back without it keeps the id of the row of the same name. `update_request` writes a change at once and keeps it in the request's history, the assistant's too (`starts_on` makes a coming change); `list_request_changes` lists the history, the builds and the coming changes. `get_request` returns `flow`, the steps of [Next step](work.md#build) with what each takes, and, to whoever builds the request, `plan`. See [Changing a pipeline for a request](#changing-a-pipeline-for-a-request) |
+| Requests                  | `list_request_types`, `get_request_type`, `save_request_type`, `archive_request_type`, `copy_request_type`, `list_requests`, `get_request`, `create_request`, `update_request`, `submit_request`, `delete_request`, `list_request_changes`, `change_request_status`, `assign_request`, `link_request`, `unlink_request`, `create_pipeline_draft`, `discard_pipeline_draft` | Reads any role; a member starts, drafts, submits and changes their own requests, and deletes their own draft; the rest `developer` or above. `create_request` was called `start_request`, `create_pipeline_draft` `start_request_draft` and `discard_pipeline_draft` `discard_request_draft`: a client that still calls one by that name reaches it. It takes `spec` (a spec's id or name) for a request that changes that spec: it starts with the spec's systems, flows and data rows, and `get_request` returns the spec. A flow and a data row carry an `id`; one sent back without it keeps the id of the row of the same name. `update_request` writes a change at once and keeps it in the request's history, the assistant's too (`starts_on` makes a coming change); `list_request_changes` lists the history, the builds and the coming changes. `get_request` returns `flow`, the steps of [Next step](work.md#build) with what each takes, and, to whoever builds the request, `plan`. See [Changing a pipeline for a request](#changing-a-pipeline-for-a-request) |
 | Conversation and documents | `list_messages`, `add_message`, `suggest_answers`, `list_documents`, `read_document`, `write_page` | Any role reads and adds; suggestions (with `starts_on` for a change from a day) wait for a person to apply them; the assistant in Alternera changes the request itself instead |
 | Alerts                    | `list_alerts`, `get_alert`, `raise_alert`, `update_alert`, `alert_rules`, `own_alert_rules`, `save_own_alert_rule`, `search_solved_before`, `get_solved_before`, `draft_solved_before` | Any role reads, raises and works on alerts and drafts Solved before entries; changing a rule or an own rule needs a tenant admin |
 | Tasks and building        | `list_tasks`, `add_task`, `update_task`, `start_task`, `finish_task`, `plan_request` | Any role keeps the task list; `start_task` and `finish_task` only from an assistant conversation, on a task given to the assistant; `plan_request` `developer` or above: it writes the `analysis`, the plan (`decisions`) and that no tasks are needed (`no_tasks`), and never marks the plan as reviewed |
@@ -716,25 +716,30 @@ migration guide.
 A [request](requests.md) can hold its own draft of a pipeline, a **request
 draft** (see [Pipeline drafts](work.md#pipeline-drafts)). It is not the same as
 the unsaved edits in an [open editor](#working-in-an-open-editor). With a
-`request_id`, the pipeline tools work on the request draft and leave the
+`request`, the pipeline tools work on the request draft and leave the
 pipeline as it is:
 
-- `start_request_draft` starts the draft of one pipeline, and links the pipeline
-  to the request when it is not linked. Without `pipeline_id` it starts one
+- `create_pipeline_draft` creates the draft of one pipeline, and links the pipeline
+  to the request when it is not linked. Without `pipeline_id` it creates one
   of every pipeline the request names. It is refused until a person has
   reviewed the [plan](work.md#plan), when the assistant calls it;
   `without_plan: true` is for a person who said to go on without one, and
-  the assistant asks them each time.
+  the assistant asks them each time. `plan_request` with `pipelines` links every
+  pipeline the plan changes before that.
 - `get_pipeline_text` reads it, with how many versions it is behind and any
   errors. `check_pipeline_text` and `preview_pipeline` try a change.
 - `save_pipeline_text` saves its text, tests for it, or both, and
   starts the draft when there is none. Pass `expected_updated_at` from the
   read: a draft that someone else saved in between is not overwritten. The
   tests belong to the request, as those written in the draft's editor do. The
-  answer has the results of the run and what is left to do.
-- `list_pipeline_tests` with `pipeline_id` and `request_id` lists its tests, and
+  answer has the results of the run and what is left to do. The assistant
+  saves the tests first: a text is refused until a person has
+  [agreed on them](work.md#agree-that-the-tests-are-right).
+  `without_agreed_tests: true` is for a person who said to go on before that, and
+  the assistant asks them each time. Your own client is not held to the order.
+- `list_pipeline_tests` with `pipeline_id` and `request` lists its tests, and
   `run_pipeline_tests` runs them on the draft.
-- `discard_request_draft` removes the draft and the request's tests of it.
+- `discard_pipeline_draft` removes the draft and the request's tests of it.
 
 They need `developer` or above and a request that is neither built nor
 declined. A value that is masked for you is shown as its mask, and a
@@ -745,7 +750,7 @@ An assistant conversation that works on a request changes the request draft by
 default. A call that would change the pipeline itself is refused, and the error names
 the call to make instead. `pipeline_itself: true` is for a person who asked for
 the pipeline itself. A client with an API key of its own names the request with
-`request_id`, or changes the pipeline as before.
+`request`, or changes the pipeline as before.
 
 ### Working in an open editor
 

@@ -62,7 +62,8 @@ defmodule Alternera.Intakes.Intake do
     domain: Alternera.Intakes,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshJsonApi.Resource]
+    extensions: [AshJsonApi.Resource],
+    notifiers: [Alternera.Intakes.ChangedNotifier]
 
   alias Alternera.Intakes.Changes
   alias Alternera.Intakes.Flow

@@ -292,6 +292,27 @@ defmodule Alternera.Mcp.WorkToolsTest do
 
     assert Exception.message(error) =~ "names no spec"
 
+    # A refusal links nothing either.
+    pipeline = PipelineFactory.insert_pipeline(%{tenant_id: ctx.tenant.id, name: "orders-out"})
+
+    assert {:error, _} =
+             run(
+               :plan_request,
+               %{
+                 request: ctx.request.id,
+                 decisions: "Change orders-out.",
+                 pipelines: [pipeline.id],
+                 scenarios: [
+                   %{"kind" => "reworded", "scenario" => Ecto.UUID.generate(), "text" => "x"}
+                 ]
+               },
+               ctx
+             )
+
+    {:ok, request} = Submissions.get(ctx.tenant.id, ctx.actor, ctx.request.id)
+    refute "orders-out" in Enum.map(request.links, & &1.target_name)
+    assert request.decisions == nil
+
     assert {:ok, %{scenario_changes: []}} =
              run(
                :plan_request,
