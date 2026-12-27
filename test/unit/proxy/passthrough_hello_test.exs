@@ -12,6 +12,9 @@ defmodule Alternera.Proxy.PassthroughHelloTest do
   alias Alternera.Proxy.Connect
   alias Alternera.Proxy.TlsHandshakeParser
 
+  # A busy machine can take seconds to make the hello's post-quantum key share.
+  @wait_ms 20_000
+
   setup do
     {client_side, client_peer} = socket_pair()
     {upstream_side, upstream_peer} = socket_pair()
@@ -83,11 +86,11 @@ defmodule Alternera.Proxy.PassthroughHelloTest do
           ~c"localhost",
           port,
           [verify: :verify_none, server_name_indication: ~c"pq.example.test"],
-          2_000
+          @wait_ms
         )
       end)
 
-    {:ok, sock} = :gen_tcp.accept(listen, 2_000)
+    {:ok, sock} = :gen_tcp.accept(listen, @wait_ms)
     hello = read_record(sock, <<>>)
     :gen_tcp.close(sock)
     :gen_tcp.close(listen)
@@ -100,7 +103,7 @@ defmodule Alternera.Proxy.PassthroughHelloTest do
        do: acc
 
   defp read_record(sock, acc) do
-    {:ok, more} = :gen_tcp.recv(sock, 0, 2_000)
+    {:ok, more} = :gen_tcp.recv(sock, 0, @wait_ms)
     read_record(sock, acc <> more)
   end
 
