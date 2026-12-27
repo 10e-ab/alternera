@@ -415,19 +415,23 @@ defmodule Alternera.Pipelines.RunnerPlanBodyTest do
       {:stream, %{filters: filters, outcomes: outcomes}} =
         Runner.plan_body(pipelines, :request_body, Runner.exchange(nil))
 
+      started = System.monotonic_time()
       {_first, filters} = Runner.stream_start(filters)
       {_out, filters} = Runner.stream_chunk(filters, "ab")
-      # Long beside the two 5 ms chunks, so a busy runner's slack on them
-      # cannot be mistaken for the wait being counted.
+      waiting = System.monotonic_time()
       Process.sleep(100)
+      waited = System.monotonic_time() - waiting
       {_out, filters} = Runner.stream_chunk(filters, "cd")
       {_last, summaries} = Runner.stream_finish(filters)
+      whole = System.monotonic_time() - started
 
       assert [%{summary: %{time_us: time_us}} = outcome] =
                outcomes |> Runner.stream_outcomes(summaries) |> flat()
 
       assert time_us >= 10_000
-      assert time_us < 100_000
+      # Against what the test measured, not a limit a busy machine passes:
+      # with the wait counted, it would be in the sum twice.
+      assert time_us <= System.convert_time_unit(whole - waited, :native, :microsecond)
       # The step's own time is its filter's, not the time it took to plan.
       assert outcome.time_us == time_us
     end
