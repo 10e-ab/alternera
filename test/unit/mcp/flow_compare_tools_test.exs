@@ -136,6 +136,15 @@ defmodule Alternera.Mcp.FlowCompareToolsTest do
     refute json =~ "555-0177"
   end
 
+  test "the caller's own masking applies: an administrator's key reads the values", ctx do
+    exchange = flow(ctx.tenant, 300, ~s({"state":"NEW","phone":"555-0177"}))
+    pipeline(ctx)
+    args = %{exchange_id: exchange.id, pipeline: "Customer (new)"}
+
+    assert {:ok, found} = compare(ctx, args, member_with_key(ctx.tenant, :tenant_admin))
+    assert Jason.encode!(found) =~ "555-0177"
+  end
+
   test "many requests are added up, each difference once with its requests", ctx do
     same = flow(ctx.tenant, 300, @same)
     one = flow(ctx.tenant, 200, ~s({"state":"OPEN","phone":"555-0100"}))

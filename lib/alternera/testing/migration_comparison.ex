@@ -258,7 +258,7 @@ defmodule Alternera.Testing.MigrationComparison do
 
   @doc """
   An example of each finding with its values, by the finding's id, as
-  `FlowComparison.findings/4`'s rows, masked for `actor`: the newest request
+  `FlowComparison.findings/4`'s rows, masked whoever `actor` is: the newest request
   that had it, run again. A finding with no example left (the request is no
   longer stored, or no longer has it) is not in the map.
   """

@@ -17,7 +17,7 @@ defmodule AlterneraWeb.Workbench.FlowCompareItem do
   The run is a task of the component (`start_async/3`), which a tab that is
   not drawn does not have: the state says `:running`, and drawing the tab
   again starts it. The state keeps the rows (`Testing.FlowComparison`,
-  masked for the viewer), not the exchanges.
+  masked for every viewer), not the exchanges.
 
   For those who may write pipelines.
   """
@@ -30,7 +30,6 @@ defmodule AlterneraWeb.Workbench.FlowCompareItem do
 
   alias Alternera.Accounts.Tenant
   alias Alternera.DataMasker
-  alias Alternera.MaskingAccess
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Preview
   alias Alternera.Pipelines.Private
@@ -82,7 +81,7 @@ defmodule AlterneraWeb.Workbench.FlowCompareItem do
       {:ok,
        Map.merge(groups, %{
          exchange_id: exchange_id,
-         request: request(exchange, user, tenant_id),
+         request: request(exchange, tenant_id),
          pipeline_id: pipeline_id,
          run: if(pipeline_id, do: :running),
          open: MapSet.new()
@@ -126,24 +125,23 @@ defmodule AlterneraWeb.Workbench.FlowCompareItem do
     end
   end
 
-  # The head line's facts: a URL without its query says what is compared.
-  defp request(exchange, user, tenant_id) do
-    scope = MaskingAccess.scope(user, tenant_id)
-
+  # The head line's facts, masked for every viewer as the rows are: the state
+  # keeps them.
+  defp request(exchange, tenant_id) do
     %{
       method: exchange.method |> to_string() |> String.upcase(),
-      url: DataMasker.shown_url(exchange.url, tenant_id, scope),
+      url: DataMasker.shown_url(exchange.url, tenant_id, tenant_id),
       path: URI.parse(exchange.url || "").path || "/",
-      correlation_id: correlation_id(exchange, tenant_id, scope),
+      correlation_id: correlation_id(exchange, tenant_id),
       requested_at: exchange.requested_at,
       time_us: exchange.response_time_us
     }
   end
 
   # Masked with the header it came from.
-  defp correlation_id(exchange, tenant_id, scope) do
+  defp correlation_id(exchange, tenant_id) do
     headers = exchange.request_headers || %{}
-    masked = DataMasker.shown_headers(headers, tenant_id, scope)
+    masked = DataMasker.shown_headers(headers, tenant_id, tenant_id)
     CorrelationHeader.mask(exchange.correlation_id, headers, masked)
   end
 

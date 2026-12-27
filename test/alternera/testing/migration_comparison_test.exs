@@ -8,7 +8,7 @@ defmodule Alternera.Testing.MigrationComparisonTest do
 
   import Alternera.PipelineFactory, only: [insert_pipeline: 1]
   import Alternera.ReverseProxyTestHelpers, only: [create_reverse_site!: 2]
-  import Alternera.TestHelpers, only: [create_tenant: 0]
+  import Alternera.TestHelpers, only: [create_client: 2, create_tenant: 0]
 
   alias Alternera.MaskingFixtures
   alias Alternera.Pipelines.MigrationUnit
@@ -190,6 +190,50 @@ defmodule Alternera.Testing.MigrationComparisonTest do
     # The values are not stored; an example is run for whoever asks.
     assert {:ok, examples} = MigrationComparison.examples(ctx.unit, [finding], ctx.actor)
     assert %{old: ~s("OLD"), new: ~s("NEW")} = examples[finding.id]
+  end
+
+  test "an example masks a call's parameter for an administrator too, and none is stored", ctx do
+    tenant = Ash.update!(ctx.tenant, %{mask_query_params: ["subscription"]}, authorize?: false)
+    Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+    address = "https://crm.example.com/customers?subscription="
+    client = create_client(tenant, %{pipelines_may_act_as: true})
+
+    call = %{
+      "id" => "customer",
+      "plugin" => "request",
+      "settings" => %{
+        "method" => "GET",
+        "url" => address <> "new-key",
+        "as_client_id" => client.id,
+        "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "customer"}}]
+      }
+    }
+
+    Pipeline
+    |> Ash.get!(ctx.pipeline.id, authorize?: false, tenant: tenant.id)
+    |> Ash.Changeset.for_update(:update, %{implementation: [call | answer("NEW")]},
+      authorize?: false
+    )
+    |> Ash.update!()
+
+    request(ctx, 100, %{state: "NEW"})
+
+    request(ctx, 99, %{}, %{
+      correlation_id: "order-100",
+      direction: :forward,
+      reverse_site_id: nil,
+      url: address <> "old-key"
+    })
+
+    {_site, [finding], _counts} = run!(ctx)
+    assert %{part: "Query", name: "subscription"} = finding
+    refute inspect(Map.from_struct(finding), limit: :infinity) =~ ~r/old-key|new-key/
+
+    admin = MaskingFixtures.member(tenant, "tenant_admin")
+    assert {:ok, examples} = MigrationComparison.examples(ctx.unit, [finding], admin)
+    mask = Alternera.DataMasker.mask_value()
+    assert %{old: ^mask, new: ^mask} = examples[finding.id]
   end
 
   test "a decision stays through the next comparison, and its requests count as same", ctx do

@@ -103,8 +103,11 @@ then listed as **Ignored**.
 
 A value that was redacted when it was recorded cannot be compared, and
 neither can a secret, which the run does not read. Values on the tenant's
-masking list are compared, but shown masked to those who see traffic
-masked.
+masking list are compared, but shown masked to everyone, administrators
+included. To see such a value, open the recorded request or backend call
+itself and press the eye beside it, if you may. A secret in a parameter or
+header that is not on the list is shown as it is, so add its name to the
+list.
 
 ## Comparing many requests
 

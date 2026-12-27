@@ -15,6 +15,7 @@ defmodule Alternera.Mcp.FlowCompareTools do
     fragments: [Alternera.Mcp.ApiRoutes]
 
   alias Alternera.Accounts.Tenant
+  alias Alternera.MaskingAccess
   alias Alternera.Mcp.ErrorLog
   alias Alternera.Pipelines.Explore
   alias Alternera.Pipelines.Pipeline
@@ -85,7 +86,7 @@ defmodule Alternera.Mcp.FlowCompareTools do
          {:ok, exchange} <- exchange(String.trim(exchange_id), actor, tenant.id),
          {:ok, pipelines} <- pipelines(actor, tenant.id),
          {:ok, pipeline} <- Explore.find_pipeline(pipelines, name) do
-      opts = [actor: actor, tenant: tenant]
+      opts = [actor: actor, tenant: tenant, scope: MaskingAccess.scope(actor, tenant.id)]
       base = %{pipeline: pipeline.name, pipeline_id: to_string(pipeline.id)}
 
       result =
