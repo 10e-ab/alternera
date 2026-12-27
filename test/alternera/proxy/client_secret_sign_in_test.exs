@@ -350,7 +350,55 @@ defmodule Alternera.Proxy.ClientSecretSignInTest do
       ctx.pair.key_hash
     ])
 
+    # The set still lacks it; a second ID beside it is refused all the same.
+    second = headers("orders-two") ++ [{"client_id", "another"}]
+    assert {:failed, _} = check(ctx, second, site)
     assert {:signed_in, _, []} = check(ctx, headers("orders-two"), site)
+  end
+
+  test "where sign-in is required, another credential settles an unknown pair", ctx do
+    site = %{
+      upstream_checks_client_secret: true,
+      sign_in_methods: [:api_key, :client_secret],
+      api_key_header: "x-api-key"
+    }
+
+    {:ok, _key, text} = ClientKeys.make(ctx.tenant.id, ctx.client.id, "new", ctx.admin)
+    unknown = headers("someone-else")
+    parent = self()
+
+    # Not looked up: neither a read nor a refusal of its own.
+    :telemetry.attach(
+      "pair-lookup-#{inspect(parent)}",
+      [:alternera, :repo, :query],
+      fn _event, _times, %{source: source}, _config ->
+        if self() == parent, do: send(parent, {:read, source})
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach("pair-lookup-#{inspect(parent)}") end)
+
+    signed = [{"x-api-key", text} | unknown]
+    assert {:signed_in, %{method: :api_key}, ["x-api-key"]} = check(ctx, signed, site)
+    flush_reads()
+    assert {:signed_in, %{method: :api_key}, ["x-api-key"]} = check(ctx, signed, site)
+    refute_received {:read, _}
+
+    assert {:failed, _} = check(ctx, unknown, site)
+    assert_received {:read, "client_api_keys"}
+
+    assert {:refuse, _} = check(ctx, [{"client-id", @id}], site)
+    assert {:failed, _} = check(ctx, [{"client-secret", @secret}], site)
+    assert {:failed, _} = check(ctx, [{"client-id", "x"}, {"client_secret", @secret}], site)
+  end
+
+  defp flush_reads do
+    receive do
+      {:read, _source} -> flush_reads()
+    after
+      0 -> :ok
+    end
   end
 
   test "a response cache bypasses a request whose pair is passed on" do

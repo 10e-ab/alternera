@@ -188,6 +188,8 @@ defmodule Alternera.Proxy.ReverseSignIn do
          do: [attempt(:client_address, reverse, headers, tenant_id) | results],
          else: results
 
+    results = judge_passed_on(policy, results, reverse, headers, tenant_id)
+
     case failure(results) do
       nil ->
         signed_in = for {:ok, identity, drop} <- results, do: {identity, drop}
@@ -202,6 +204,22 @@ defmodule Alternera.Proxy.ReverseSignIn do
         refusal
     end
   end
+
+  # Nothing goes upstream unsigned under `:required`, so there a client ID and
+  # secret left for the upstream is judged here, unless another credential
+  # signs the request in or refuses it.
+  defp judge_passed_on(:required, results, reverse, headers, tenant_id) do
+    if :passed_on in results and Enum.all?(results, &(&1 in [:absent, :passed_on])) do
+      case ApiKeySignIn.look_up_pair(reverse, headers, tenant_id) do
+        {:ok, identity} -> [{:ok, identity, pair_drop(reverse)}]
+        other -> [other]
+      end
+    else
+      results
+    end
+  end
+
+  defp judge_passed_on(_policy, results, _reverse, _headers, _tenant_id), do: results
 
   defp credential_header?(reverse, headers) do
     names = ["authorization", ApiKeySignIn.key_header(reverse) | pair_names(reverse)]
@@ -344,16 +362,8 @@ defmodule Alternera.Proxy.ReverseSignIn do
     end
   end
 
-  # Nothing goes upstream unsigned under `:required`, so there an unknown
-  # client ID and secret is a wrong one, and counted as one.
   defp passed_on(:anonymous, results),
     do: if(:passed_on in results, do: {:passed_on, passed_on_identity(), []}, else: :anonymous)
-
-  defp passed_on({:refuse, _detail} = refusal, results) do
-    if :passed_on in results,
-      do: {:failed, "unknown client ID and secret"},
-      else: refusal
-  end
 
   defp passed_on(result, _results), do: result
 

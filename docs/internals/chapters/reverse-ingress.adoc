@@ -1024,9 +1024,11 @@ and a request with only one of them, or with a pair no client of the tenant
 has, is `:passed_on`. Under `:optional` it goes on signed in as no one, also
 from a blocked address, nothing is counted, and its `auth_info` carries
 `credential_passed_on`, by which a response cache treats it as an authorized
-request. Under `:required` nothing unsigned goes upstream, so a pair missing
-from the cached set below is looked up as a key is (another node may have
-added it), and one that is unknown fails and is counted.
+request. Under `:required` nothing unsigned goes upstream. When no other
+credential signs the request in, the pair is looked up as a key is, since
+another node may have added it after the cached set below was read
+(`ApiKeySignIn.look_up_pair/3`): one that is unknown fails and is counted,
+and an ID with no secret is no credential.
 
 Such a site may carry much traffic of clients unknown here, so the tenant's
 pair hashes are cached as one set under `{:pairs, tenant_id}` in

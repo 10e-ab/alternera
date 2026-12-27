@@ -141,8 +141,8 @@ defmodule Alternera.Proxy.ApiKeySignIn do
         {:error, "client ID or secret sent more than once"}
 
       Map.get(reverse, :upstream_checks_client_secret, false) ->
-        ids = Enum.uniq(ids ++ twin_values(headers, id_header))
-        secrets = Enum.uniq(secrets ++ twin_values(headers, secret_header))
+        ids = spellings(headers, id_header)
+        secrets = spellings(headers, secret_header)
         known_or_passed_on(ids, secrets, reverse, headers, tenant_id)
 
       secrets == [] ->
@@ -177,8 +177,8 @@ defmodule Alternera.Proxy.ApiKeySignIn do
         end)
 
       case {known, pairs} do
-        {nil, pairs} ->
-          unknown(pairs, reverse, headers, tenant_id)
+        {nil, _pairs} ->
+          :passed_on
 
         {{id, secret}, [_only]} ->
           if in_the_sites_headers?(reverse, headers),
@@ -197,28 +197,14 @@ defmodule Alternera.Proxy.ApiKeySignIn do
     end
   end
 
-  # Under `:required` a pair the cached set lacks is looked up, as a key is: it
-  # may have been added on another node since, and nothing unsigned goes on.
-  # Under `:optional` it goes on, so such a pair signs in here only once this
-  # node's set is read again.
-  defp unknown([{id, secret}], %{sign_in: :required} = reverse, headers, tenant_id) do
-    hash = ClientApiKey.pair_hash(tenant_id || "", id, secret)
-
-    with true <- in_the_sites_headers?(reverse, headers),
-         {:error, _detail} <- resolve_hash(hash, :client_secret, reverse, tenant_id) do
-      :passed_on
-    else
-      false -> :passed_on
-      answer -> answer
-    end
-  end
-
-  defp unknown(_pairs, _reverse, _headers, _tenant_id), do: :passed_on
-
   defp in_the_sites_headers?(reverse, headers) do
     {id_header, secret_header} = pair_headers(reverse)
     values(headers, id_header) != [] and values(headers, secret_header) != []
   end
+
+  # Each value of `header` and its twins, once.
+  defp spellings(headers, header),
+    do: Enum.uniq(values(headers, header) ++ twin_values(headers, header))
 
   defp twin_values(headers, header) do
     for {name, value} <- headers,
@@ -226,6 +212,39 @@ defmodule Alternera.Proxy.ApiKeySignIn do
         value = String.trim(value),
         value != "",
         do: value
+  end
+
+  @doc """
+  Looks up what `attempt_pair/3` answered `:passed_on` for, for a request
+  that nothing else signs in at a `:required` site: nothing unsigned goes on
+  there, so the pair is judged here. The database is asked, as for a key,
+  since another node may have added the pair after this node's set was read.
+  An ID with no secret is no credential.
+  """
+  @spec look_up_pair(map(), [{String.t(), String.t()}], String.t() | nil) ::
+          :absent | {:ok, identity()} | {:error, String.t()} | {:unavailable, String.t()}
+  def look_up_pair(reverse, headers, tenant_id) do
+    {id_header, secret_header} = pair_headers(reverse)
+
+    case {values(headers, id_header), values(headers, secret_header)} do
+      {[id], [secret]} ->
+        # A twin with another value is a second pair, as in `attempt_pair/3`.
+        if spellings(headers, id_header) == [id] and
+             spellings(headers, secret_header) == [secret] do
+          hash = ClientApiKey.pair_hash(tenant_id || "", id, secret)
+          resolve_hash(hash, :client_secret, reverse, tenant_id)
+        else
+          {:error, "client ID or secret sent more than once"}
+        end
+
+      {_ids, []} ->
+        if twin_values(headers, secret_header) == [],
+          do: :absent,
+          else: {:error, "client secret in another header than the site's"}
+
+      {[], _secrets} ->
+        {:error, "client secret without a client ID"}
+    end
   end
 
   @doc "The headers a site's client ID and secret are read from, lower case."
