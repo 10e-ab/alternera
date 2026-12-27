@@ -98,7 +98,9 @@ defmodule AlterneraWeb.Endpoint do
     #
     # 8 MB for JSON and for multipart text fields, as for an uploaded file:
     # an import may send its whole file as `data` in either, and Plug's own
-    # default for what it keeps in memory is 1 MB since 1.21.
+    # default for what it keeps in memory is 1 MB since 1.21. This holds for
+    # every route, before sign-in, and is deliberate: it is the limit Plug
+    # had until then, not a higher one.
     parsers: [
       :urlencoded,
       {:multipart, length: 8_000_000, file_length: 8_000_000},
