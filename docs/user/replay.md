@@ -2,14 +2,15 @@
 title: Replaying an exchange
 section: Traffic control
 order: 14
-summary: Send a recorded request again, edited or as it was, through the proxy or straight to the upstream.
+summary: Send a recorded request again, as it was, edited or prepared by a pipeline, and save it to send later.
 verified: "0.9.0"
 ---
 
 Replay sends a recorded request again, as it was or edited, through the
 proxy (so pipelines, mocks and recording apply) or straight to the
 upstream. After this page you can replay an exchange or a pipeline's
-request, edit what goes out, and read what came back.
+request, edit what goes out or have a pipeline prepare it, save the
+request to send again later, and read what came back.
 
 ## Replaying an exchange
 
@@ -98,7 +99,8 @@ ran in, and no token is needed; pick **What is live** to compare. When a
 draft that ran was made live or discarded, or its request is closed, the
 dialog says that the draft is gone and what runs instead. A call that was refused for its Alternera-Draft header is replayed
 without the header, and the dialog says what it runs. Its body was not
-recorded: write it again under **Body**, or clear it, before you send.
+recorded: write it again under **Body**, or clear it, before you send. A
+pipeline that prepares the request does not write it for you.
 
 After a recorded send through the proxy the **Response** column says
 what the pipeline did. Either a **Pipeline** section shows its revision,
@@ -214,6 +216,79 @@ against them, each check in words:
   `{{VARS}}` in the profile resolve from that environment's
   [variables](variables-and-auth-profiles.md#variables) before the
   global ones.
+
+### Preparing the request with a pipeline
+
+This and [saving a request](#saving-a-request) are there once a tenant
+admin has turned on **Simulator** under the tenant's
+[Features](tenant-settings.md#features); it is off from the start.
+
+Some requests cannot be sent twice as they are: the upstream refuses an
+order number it has seen, or the recorded token has expired. Above the
+request, choose how it is sent:
+
+- **As recorded** (the default): the request in the form, the same every
+  time. It starts as the request the client sent, before any pipeline
+  changed it.
+- **Prepared by a pipeline**: a [private
+  pipeline](pipelines.md#private-pipelines) you pick runs on the request
+  just before each send, and what comes out is sent. What its steps
+  leave alone is sent as recorded.
+
+The pipeline is an ordinary one, built in the pipeline editor; **New
+pipeline** opens an empty one, to be switched to private there, and
+**Open in the pipeline editor** the one you picked. Everything
+before its Continue runs, and with no Continue its own Implementation
+steps too. After does not run. It runs as last saved, with the
+variables and stores of the environment the replay runs in; a direct
+send runs in none, so only the global ones apply. For a value
+that must be new every time, use a Script step with `uuid()` or a Store
+step that increments a number.
+
+Until there is a response, the right column shows **What will be sent**.
+A preview uses nothing up: a counter shows its next number, and a step
+that calls something outside is not run. **Refresh** runs it again after
+you saved the pipeline. If the pipeline fails, or answers by itself,
+nothing is sent and the column says why. The same goes for a body larger
+than the [body inspection
+cap](tenant-settings.md#body-inspection-cap), or the pipeline's own
+[body limit](pipelines.md#body-size) if that is larger, when a step reads
+or writes the body.
+
+If an admin turns off Pipelines, a request set to be prepared is not
+sent, and the screen says so. Choose **As recorded** to send it without
+the pipeline.
+
+A recording may hold `[REDACTED]` in place of a password or a token. The
+screen lists those fields and says which ones the pipeline fills in. A
+request that would still carry `[REDACTED]` in a header or the URL is
+not sent. In the body it stops a saved request and a pipeline's copy;
+any other recording is sent with it, so check the list first.
+
+A secret variable the pipeline writes shows as its reference, such as
+`{{secret.TOKEN}}`, here and in the recording; the upstream gets the
+value. **Re-authorize** runs after the pipeline, so its token wins; if
+the pipeline sent the request to a host the auth profile does not match,
+nothing is sent.
+
+While the tenant masks recorded values, only someone who [may see
+them](recording.md#who-sees-the-recorded-values) can prepare a request
+with a pipeline, since a step could copy a masked value to where it is
+shown.
+
+### Saving a request
+
+**Save request** keeps the request under a name, with its edits, how it
+is sent and its pipeline, so that you can send it again by hand. A query
+parameter you switched off is not kept. It is
+listed on the [**Saved requests**](app:/tests?tests_tab=saved_requests) tab
+of the Tests page, and opens in Replay from there. **Save changes**
+saves later edits.
+
+A saved request is a copy: it stays when the recording is cleaned away,
+and keeps the credentials the recording held, encrypted, until you
+delete it. They are masked on screen as in any replay. A body can be up
+to 1 MiB.
 
 ### Replacing a masked value
 

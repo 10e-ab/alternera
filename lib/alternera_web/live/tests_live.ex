@@ -15,6 +15,7 @@ defmodule AlterneraWeb.TestsLive do
   alias Alternera.Pipelines.Calculations.NeedsRecompile
   alias Alternera.Policies.SuperAdminCheck
   alias Alternera.StreamTypes
+  alias Alternera.TenantFeatures
   alias Alternera.Testing.ProbeExecutor
   alias Alternera.Testing.Test
   alias Alternera.Testing.TestDisplayMasking
@@ -31,6 +32,7 @@ defmodule AlterneraWeb.TestsLive do
   alias AlterneraWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias AlterneraWeb.Settings.Shared.TimezoneHelpers
   alias AlterneraWeb.Tests.ExecutionsTab
+  alias AlterneraWeb.Tests.SavedRequestsTab
   alias AlterneraWeb.Tests.ScenariosTab
   alias AlterneraWeb.Tests.TestsListTab
   alias AlterneraWeb.TestWriteAccess
@@ -43,20 +45,30 @@ defmodule AlterneraWeb.TestsLive do
     %{id: "mocks_spies", label: "Mocks & Spies", filter: [:mock, :spy]},
     %{id: "probes", label: "Probes", filter: :probe, feature: :probes_enabled},
     %{id: "scenarios", label: "Scenarios", filter: :scenario, feature: :scenarios_enabled},
-    %{id: "executions", label: "Executions", filter: :execution}
+    %{id: "executions", label: "Executions", filter: :execution},
+    %{id: "saved_requests", label: "Saved requests", filter: nil, feature: :saved_requests}
   ]
 
-  # Filter tabs based on feature flags
-  defp enabled_tabs do
+  # The tabs the page's user has in its tenant, by feature flags, the
+  # tenant's switches and, for the saved requests, the role that may replay.
+  defp enabled_tabs(assigns) do
     Enum.filter(@all_tabs, fn tab ->
       case Map.get(tab, :feature) do
         nil -> true
         :probes_enabled -> Features.probes_enabled?()
         :scenarios_enabled -> Features.scenarios_enabled?()
+        :saved_requests -> saved_requests?(assigns.can_create_test, assigns.tenant_id, nil)
         _ -> true
       end
     end)
   end
+
+  # Whether the Saved requests tab shows: Replay's own rule
+  # (`TestWriteAccess`) and the tenant's Simulator switch. `current_user` is
+  # what makes the template ask again after a switch: `FeatureGate` stamps
+  # the user when the tenant's features change.
+  defp saved_requests?(can_replay, tenant_id, _current_user),
+    do: can_replay and TenantFeatures.on?(tenant_id, :simulator)
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
 
@@ -197,7 +209,6 @@ defmodule AlterneraWeb.TestsLive do
       # Tab navigation state - nil until handle_params resolves the tests_tab
       # param, so the first handle_params always syncs the active streams
       |> assign(:active_tab, nil)
-      |> assign(:tabs, enabled_tabs())
       # Feature flags
       |> assign(:probes_enabled, Features.probes_enabled?())
       |> assign(:scenarios_enabled, Features.scenarios_enabled?())
@@ -253,8 +264,7 @@ defmodule AlterneraWeb.TestsLive do
         other -> other
       end
 
-    tabs = enabled_tabs()
-    valid_tabs = Enum.map(tabs, & &1.id)
+    valid_tabs = Enum.map(enabled_tabs(socket.assigns), & &1.id)
     active_tab = if tab in valid_tabs, do: tab, else: "mocks_spies"
 
     # Load filters from URL params (using tests_ prefix)
@@ -2550,6 +2560,13 @@ defmodule AlterneraWeb.TestsLive do
 
   # Pause/resume from the Executions tab - sync the shared `paused` URL param;
   # handle_params then applies the StreamBuffer pause state.
+  def handle_info({:saved_requests_changed, tenant_id}, socket) do
+    if socket.assigns.active_tab == "saved_requests",
+      do: send_update(SavedRequestsTab, id: "saved-requests-tab", changed: tenant_id)
+
+    {:noreply, socket}
+  end
+
   def handle_info({:test_executions_pause_changed, paused}, socket) do
     url_params =
       FrozenWindow.put_param(socket.assigns.url_params, if(paused, do: FrozenWindow.anchor_now()))

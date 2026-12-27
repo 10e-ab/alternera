@@ -13,7 +13,10 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
     * `"replay:new?pipeline=<pipeline id>"`: **New request** on the pipeline;
     * `"replay:example:<example id>"`: an API example's **Try** from the API
       view, and `"replay:example:<example id>?pipeline=<pipeline id>"` from
-      a pipeline's pages (`ReplayRequest.read_example/4`, read as the user).
+      a pipeline's pages (`ReplayRequest.read_example/4`, read as the user);
+    * `"replay:saved:<saved request id>"`: a saved request
+      (`Testing.SavedRequest`), titled by its name, with the tenant's
+      Simulator on.
 
   A key says all a reload needs, and nothing the browser could lie about: the
   pipeline's name and revision, whether a draft of it is open, a copy's
@@ -59,7 +62,10 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Private
   alias Alternera.Proxy.HttpExchange
+  alias Alternera.TenantFeatures
   alias AlterneraWeb.Components.ReplayModal
+  alias AlterneraWeb.Components.ReplayPrepared
+  alias AlterneraWeb.Components.ReplaySaved
   alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.PreviewSetup
   alias AlterneraWeb.PipelinesLive.ReplayHost
@@ -89,6 +95,7 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
     do: "replay:#{exchange_id}?pipeline=#{pipeline_id}"
 
   def key_for(%{exchange_id: exchange_id}), do: "replay:#{exchange_id}"
+  def key_for(%{saved: saved_id}), do: "replay:saved:#{saved_id}"
 
   # ---- Item ----------------------------------------------------------------
 
@@ -117,16 +124,19 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
       ["example:" <> example_id, pipeline_id] -> checked({:example, example_id}, pipeline_id)
       ["example:" <> example_id] -> checked({:example, example_id}, nil)
       ["copy:" <> exchange_id, pipeline_id] -> checked({:copy, exchange_id}, pipeline_id)
+      ["saved:" <> saved_id] -> checked({:saved, saved_id}, nil)
       [exchange_id, pipeline_id] -> checked({:exchange, exchange_id}, pipeline_id)
       [exchange_id] -> checked({:exchange, exchange_id}, nil)
     end
   end
 
-  # A new request has no exchange, a plain exchange or an example no
-  # pipeline needed; a copy has both.
+  # A new request has no exchange, a plain exchange, an example or a saved
+  # request no pipeline needed; a copy has both.
   defp checked({kind, exchange_id} = source, pipeline_id) do
     exchange? = kind == :request or uuid?(exchange_id)
-    pipeline? = uuid?(pipeline_id) or (kind in [:exchange, :example] and is_nil(pipeline_id))
+
+    pipeline? =
+      uuid?(pipeline_id) or (kind in [:exchange, :example, :saved] and is_nil(pipeline_id))
 
     if exchange? and pipeline?, do: {source, pipeline_id}, else: :error
   end
@@ -148,7 +158,10 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
          draft_key: draft_key(pipeline),
          draft?: draft?(draft_key(pipeline), tenant_id),
          session: nil,
-         inbox: []
+         inbox: [],
+         # Counted up when any pipeline is saved, for the ones a request can
+         # be prepared by.
+         pipelines_rev: 0
        })}
     end
   end
@@ -245,6 +258,20 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
     end
   end
 
+  # Named by its name alone: the content is the component's to read.
+  defp read_source({:saved, id}, _pipeline, user, tenant_id) do
+    if ReplayPrepared.simulator?(tenant_id) do
+      with {:ok, saved} <- ReplaySaved.get(id, user, tenant_id) do
+        label = saved_label(saved.name)
+        {:ok, %{title: label, heading: label, opening: [open_saved: id]}}
+      end
+    else
+      {:error, {:turned_off, TenantFeatures.get(:simulator).name}}
+    end
+  end
+
+  defp saved_label(name), do: "Replay · #{name}"
+
   # The URL is drawn without its query, which masking could hide.
   defp opened(record, opening, word) do
     url = display_url(record.url || "")
@@ -300,7 +327,7 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
   @impl AlterneraWeb.Workbench.Item
   def handle_info({ReplayModal, :kept, session}, %{state: state}, _ctx) do
     inbox = Enum.filter(state.inbox, &ReplayModal.awaited?(session, &1))
-    {:ok, %{state | session: session, inbox: inbox}, []}
+    {:ok, renamed(%{state | session: session, inbox: inbox}), []}
   end
 
   def handle_info({ReplayModal, :finished, name, ref, result}, %{state: state}, _ctx),
@@ -308,16 +335,30 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
 
   # The pipeline saved, by anyone: the name and revision the request column
   # names ("Runs saved revision 3.") are read again. A pipeline that can no
-  # longer be read keeps what the tab last showed; a send says the rest.
+  # longer be read keeps what the tab last showed; a send says the rest. It
+  # may be the one that prepares the request too, once it is made private.
   def handle_info(
         {:pipeline_changed, tenant_id, id, _meta},
         %{state: %{pipeline: %{id: pipeline_id}} = state},
         ctx
       ) do
-    if to_string(id) == pipeline_id,
-      do: read_again(state, tenant_id, ctx),
-      else: :unhandled
+    read =
+      if to_string(id) == pipeline_id,
+        do: read_again(state, tenant_id, ctx),
+        else: :unhandled
+
+    case read do
+      {:ok, state, []} -> with :unhandled <- reread_pipelines(state), do: {:ok, state, []}
+      :unhandled -> reread_pipelines(state)
+    end
   end
+
+  def handle_info(
+        {:pipeline_changed, tenant_id, _id, _meta},
+        %{tenant_id: tenant_id} = tab,
+        _ctx
+      ),
+      do: reread_pipelines(tab.state)
 
   # The request's draft the tab sends to, saved: it has no unsaved changes
   # any more, or others.
@@ -332,6 +373,19 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
   end
 
   def handle_info(_message, _tab, _ctx), do: :unhandled
+
+  # A saved request's tab follows its name.
+  defp renamed(%{opening: [open_saved: _id], session: %{saved: %{name: name}}} = state),
+    do: %{state | title: saved_label(name), heading: saved_label(name)}
+
+  defp renamed(state), do: state
+
+  # The private pipeline it may be prepared by, saved in another tab: the
+  # component reads the list, and makes the preview, again.
+  defp reread_pipelines(%{session: %{request_mode: :prepared}} = state),
+    do: {:ok, %{state | pipelines_rev: state.pipelines_rev + 1}, []}
+
+  defp reread_pipelines(_state), do: :unhandled
 
   defp read_again(%{pipeline: %{id: pipeline_id}} = state, tenant_id, ctx) do
     request_id = get_in(state.pipeline, [:request_draft, :id])
@@ -413,6 +467,7 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
         opening={@state.opening}
         session={@state.session}
         inbox={@state.inbox}
+        pipelines_rev={@state.pipelines_rev}
       />
     </div>
     """

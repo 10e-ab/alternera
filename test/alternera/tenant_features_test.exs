@@ -19,9 +19,13 @@ defmodule Alternera.TenantFeaturesTest do
     %{tenant: tenant, admin: admin}
   end
 
-  test "everything is on for a new tenant", %{tenant: tenant} do
-    assert tenant.features_off == []
-    for %{id: id} <- TenantFeatures.all(), do: refute(TenantFeatures.off?(tenant.id, id))
+  test "everything but the simulator is on for a new tenant", %{tenant: tenant} do
+    assert tenant.features_off == TenantFeatures.off_by_default()
+
+    for %{id: id} <- TenantFeatures.all(),
+        do: assert(TenantFeatures.off?(tenant.id, id) == (id == :simulator))
+
+    assert TenantFeatures.off?(nil, :simulator)
     refute TenantFeatures.off?(nil, :pipelines)
   end
 
@@ -29,15 +33,19 @@ defmodule Alternera.TenantFeaturesTest do
     TenantFeatures.subscribe()
     id = tenant.id
 
-    assert {:ok, %{features_off: ["specs"]}} = TenantFeatures.put(tenant, :specs, false, admin)
+    assert {:ok, %{features_off: ["simulator", "specs"]}} =
+             TenantFeatures.put(tenant, :specs, false, admin)
+
     assert TenantFeatures.off?(id, :specs)
     assert_receive {:tenant_features_changed, ^id, :specs, false}
 
     # The caller's copy is old: the other feature's switch is kept.
-    assert {:ok, %{features_off: ["alerts", "specs"]}} =
+    assert {:ok, %{features_off: ["alerts", "simulator", "specs"]}} =
              TenantFeatures.put(tenant, :alerts, false, admin)
 
-    assert {:ok, %{features_off: ["alerts"]}} = TenantFeatures.put(tenant, :specs, true, admin)
+    assert {:ok, %{features_off: ["alerts", "simulator"]}} =
+             TenantFeatures.put(tenant, :specs, true, admin)
+
     refute TenantFeatures.off?(id, :specs)
   end
 
@@ -114,7 +122,7 @@ defmodule Alternera.TenantFeaturesTest do
     send(cache, {:tenant_features_changed, ctx.tenant.id, :tests, false})
     :sys.get_state(cache)
 
-    assert [{_, %{features_off: ["tests"]}}] =
+    assert [{_, %{features_off: ["simulator", "tests"]}}] =
              :ets.lookup(table, {:settings, to_string(ctx.tenant.id)})
   end
 

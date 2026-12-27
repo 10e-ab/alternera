@@ -803,6 +803,11 @@ A credential that is presented and does not sign in refuses the request
 whatever else it presents, and two that sign in as different clients (two
 client keys) refuse it too. A method the site does not accept is not looked at.
 
+A call served in the app may carry its credential as a secret reference
+stamped with the call's token (<<replay-prepared>>). The check alone reads the
+resolved headers (`sign_in_headers/2` in `H1PoolForwarder`); the request goes
+on with the reference.
+
 [[client-ref]]
 The client key (`ReverseSignIn.client_ref/2`, which delegates to the SDK's
 `Plugin.Variables.client_ref/2` so that a template can read it as

@@ -6,14 +6,15 @@ defmodule Alternera.TenantFeatures do
   Two levels decide whether a feature is on. The installation decides what
   there is (`unavailable/1`: a licence, or a flag in `Alternera.Features`),
   and the tenant picks among that. Every feature is on until its tenant
-  turns it off.
+  turns it off, but the simulator, which is off until its tenant turns it on
+  (`off_by_default/0`).
 
   The tenant's choice is the attribute `Tenant.features_off`, the ids turned
-  off, written by `put/4` alone and read on the request path from
-  `Alternera.SettingsCache` (`off?/2`). The assistant is the exception: its
-  switch is the one it already had (`Assistant.TenantConfig`), which the
-  Features page and the Assistant settings page both write, so `off?/2`
-  never answers for it.
+  off. A new tenant's are `off_by_default/0`. `put/4` alone writes it, and the
+  request path reads it from `Alternera.SettingsCache` (`off?/2`).
+  The assistant is the exception: its switch is the one it already had
+  (`Assistant.TenantConfig`), which the Features page and the Assistant
+  settings page both write, so `off?/2` never answers for it.
 
   Off is off everywhere, and nothing is deleted:
 
@@ -26,6 +27,9 @@ defmodule Alternera.TenantFeatures do
     * traffic: with `:pipelines` off, `Pipelines.Engine.apply_pipelines/3`
       runs none (and refuses what an access check guards); with `:tests`
       off, `Testing.ProxyHook` finds none;
+    * Replay: with `:simulator` off, it neither prepares a request with a
+      pipeline (`Pipelines.PreparedRequest` refuses) nor saves one, and the
+      Tests page lists no saved requests;
     * the downloads of a browser: `AlterneraWeb.Plugs.FeatureDownloads`;
     * the background: triggers, scheduled pipeline tests, probes and
       scenarios, the read of environments' git branches, the alert watcher
@@ -50,6 +54,7 @@ defmodule Alternera.TenantFeatures do
           :pipelines
           | :tests
           | :resources
+          | :simulator
           | :systems
           | :specs
           | :requests
@@ -82,6 +87,12 @@ defmodule Alternera.TenantFeatures do
       name: "Resources",
       group: "Build",
       description: "Records that pipelines look up, such as currencies and units."
+    },
+    %{
+      id: :simulator,
+      name: "Simulator",
+      group: "Build",
+      description: "Prepare a recorded request with a pipeline, and save it to send again."
     },
     %{
       id: :systems,
@@ -125,6 +136,15 @@ defmodule Alternera.TenantFeatures do
   # The assistant's switch is `Assistant.TenantConfig`'s.
   @stored Enum.map(@ids -- [:assistant], &Atom.to_string/1)
 
+  @off_by_default ["simulator"]
+
+  @doc """
+  The ids a tenant has off until it turns them on, as stored: the default of
+  `Tenant.features_off`.
+  """
+  @spec off_by_default() :: [String.t()]
+  def off_by_default, do: @off_by_default
+
   @doc "Every feature, in the page's order."
   @spec all() :: [feature()]
   def all, do: @features
@@ -160,7 +180,7 @@ defmodule Alternera.TenantFeatures do
 
   @doc """
   Whether `tenant_id` turned feature `id` off. Read from the settings
-  cache, so it may be asked per request; no tenant has nothing off.
+  cache, so it may be asked per request; no tenant has `off_by_default/0` off.
   """
   @spec off?(String.t() | nil, id()) :: boolean()
   def off?(tenant_id, id), do: Atom.to_string(id) in off(tenant_id)
@@ -171,7 +191,8 @@ defmodule Alternera.TenantFeatures do
 
   @doc "The ids `tenant_id` turned off, as stored."
   @spec off(String.t() | nil) :: [String.t()]
-  def off(tenant_id), do: SettingsCache.get_setting(tenant_id, :features_off, []) || []
+  def off(tenant_id),
+    do: SettingsCache.get_setting(tenant_id, :features_off, @off_by_default) || @off_by_default
 
   @doc """
   Turns feature `id` of `tenant` on or off as `actor`, and announces it
@@ -270,5 +291,6 @@ defmodule Alternera.TenantFeatures do
   @spec home_path(id()) :: String.t()
   def home_path(:requests), do: "/work"
   def home_path(:assistant), do: "/"
+  def home_path(:simulator), do: "/tests"
   def home_path(id), do: "/#{id}"
 end

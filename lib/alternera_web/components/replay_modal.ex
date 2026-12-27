@@ -88,6 +88,29 @@ defmodule AlterneraWeb.Components.ReplayModal do
       request could not be filled in with. A send is refused, logged and shown while the URL
       is not one a request can go to (`ReplayRequest.unfinished_url?/1`).
 
+  ## With the Simulator on
+
+  Behind the tenant's Simulator feature (`TenantFeatures`, asked again on
+  every update and event, `gate/1`); off, none of this is drawn or done.
+
+    * An exchange opens on the client's own method, URL and headers
+      (`Proxy.OriginalRequest.head_of_exchange/1`), before a pipeline changed
+      them. The recorded body is the client's own already.
+    * **As recorded** or **Prepared by a pipeline** (`request_mode`): the
+      second runs a private pipeline on the request just before it is sent.
+      `Components.ReplayPrepared` says who may, and does the preview and the
+      send; nothing here holds what a secret was filled in in. With Pipelines
+      or the Simulator turned off since, an open dialog stays on it and sends
+      nothing until the user chooses As recorded.
+    * While there is no response the right column shows what will be sent
+      (`preview`, already masked), made again when the request changes
+      (`settle_preview/1`).
+    * **Save request** keeps the form as a `Testing.SavedRequest`
+      (`Components.ReplaySaved`), and `open_saved: id` opens one again. Its
+      saved URL is then the recorded one for the masking rule above, so a
+      viewer who may not see masked values saves only what a send would let
+      them carry there (`keepable/1`).
+
   Only HTTP exchanges are replayable (HTTP/1.x and HTTP/2, over http or
   https) — WebSocket upgrades and CONNECT tunnels are excluded at the
   actions-dropdown level.
@@ -128,7 +151,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
   use AlterneraWeb, :live_component
 
   import AlterneraWeb.Components.HttpExchangeComponents
-  import AlterneraWeb.NotificationHelpers, only: [notify_error: 2]
+  import AlterneraWeb.NotificationHelpers, only: [notify_error: 2, notify_success: 2]
   import AlterneraWeb.Components.AlterneraDetailsView
 
   require Logger
@@ -160,8 +183,11 @@ defmodule AlterneraWeb.Components.ReplayModal do
   alias Alternera.Proxy.DraftCall
   alias Alternera.Proxy.ExchangeMetadata
   alias Alternera.Proxy.HttpExchange
+  alias Alternera.Proxy.OriginalRequest
   alias Alternera.Proxy.ReplayExecutor
   alias Alternera.Proxy.RequestEnvironment
+  alias Alternera.Proxy.SiteCache
+  alias Alternera.Settings
   alias Alternera.Testing.AuthHostMatcher
   alias Alternera.Testing.AuthProfile
   alias Alternera.Testing.AuthTokenCache
@@ -169,6 +195,8 @@ defmodule AlterneraWeb.Components.ReplayModal do
   alias AlterneraWeb.Components.EditorFind
   alias AlterneraWeb.Components.MaskedValue
   alias AlterneraWeb.Components.PipelineExecutionComponents
+  alias AlterneraWeb.Components.ReplayPrepared
+  alias AlterneraWeb.Components.ReplaySaved
   alias AlterneraWeb.JsonFormatter
   alias AlterneraWeb.PipelinesLive.FlowComponents
   alias AlterneraWeb.PipelinesLive.FlowExecutions
@@ -233,7 +261,9 @@ defmodule AlterneraWeb.Components.ReplayModal do
     masking_permitted body_peeked response_headers_stored response_peeked auth_profile_match
     reauthorize reauthorize_touched trace_id run tasks example example_checks sent_request
     environments environment_choice run_choice request_drafts
-    drafts_ran draft_elsewhere?)a
+    drafts_ran draft_elsewhere?
+    request_mode prepare_pipeline_id prepare_gone preview preview_for preview_running
+    refreshes show_request opened_as saved save_form save_error)a
 
   # A Workbench tab's component. Drawn for the first time it opens on what
   # the tab asks for, and drawn again it goes on from what the tab kept; a
@@ -262,25 +292,59 @@ defmodule AlterneraWeb.Components.ReplayModal do
 
     socket =
       socket
-      |> assign(Map.drop(assigns, [:open_exchange, :open_copy, :open_request]))
+      |> assign(Map.drop(assigns, [:open_exchange, :open_copy, :open_request, :open_saved]))
       |> clear_pipeline_unless_named(assigns)
       |> init_defaults()
+      |> gate()
 
-    case opened(assigns) do
-      nil ->
-        {:ok, remask_if_permission_lost(socket, was_permitted?)}
+    socket =
+      case opened(assigns) do
+        nil ->
+          remask_if_permission_lost(socket, was_permitted?)
 
-      source ->
-        {:ok,
-         socket
-         |> assign(open: true, source: source, exchange_id: source_exchange_id(source))
-         |> load_environments()
-         |> assign(drafts_ran: [], draft_elsewhere?: false)
-         |> load_request_drafts()
-         |> load_source(source)
-         |> load_recorded_draft()}
-    end
+        source ->
+          socket
+          |> assign(open: true, source: source, exchange_id: source_exchange_id(source))
+          |> ask_may_save()
+          |> load_environments()
+          |> assign(drafts_ran: [], draft_elsewhere?: false)
+          |> load_request_drafts()
+          |> load_source(source)
+          |> load_recorded_draft()
+      end
+
+    {:ok, settle_preview(socket)}
   end
+
+  # What the tenant's features and the viewer's permissions allow now.
+  defp gate(socket) do
+    tenant_id = socket.assigns[:tenant_id]
+    prepare? = ReplayPrepared.offered?(tenant_id)
+
+    assign(socket,
+      simulator?: ReplayPrepared.simulator?(tenant_id),
+      prepare?: prepare?,
+      # What the host read; a preview and a send ask again.
+      prepare_permitted:
+        prepare? and
+          (socket.assigns.masking_permitted == true or
+             not ReplayPrepared.masks_anything?(tenant_id)),
+      save?: ReplaySaved.offered?(tenant_id)
+    )
+    |> ask_may_save()
+  end
+
+  # Once, and only for an open dialog: it reads the viewer's membership, and
+  # every page that can open Replay mounts this component closed.
+  defp ask_may_save(%{assigns: %{open: true, save?: true, may_save: nil}} = socket) do
+    %{assigns: assigns} = socket
+    assign(socket, may_save: ReplaySaved.allowed?(assigns[:current_user], assigns[:tenant_id]))
+  end
+
+  defp ask_may_save(socket), do: socket
+
+  defp viewer(socket),
+    do: %{current_user: socket.assigns[:current_user], tenant_id: socket.assigns[:tenant_id]}
 
   # What this update opens the dialog on, if anything.
   defp opened(%{open_exchange: exchange_id}) when not is_nil(exchange_id),
@@ -288,12 +352,15 @@ defmodule AlterneraWeb.Components.ReplayModal do
 
   defp opened(%{open_copy: %{} = copy}), do: {:copy, copy}
   defp opened(%{open_request: %{} = request}), do: {:request, request}
+  defp opened(%{open_saved: id}) when is_binary(id), do: {:saved, id}
   defp opened(_assigns), do: nil
 
   # The exchange a send repeats: the one the mark names.
   defp source_exchange_id({:exchange, exchange_id}), do: exchange_id
   defp source_exchange_id({:copy, %{exchange_id: exchange_id}}), do: exchange_id
   defp source_exchange_id({:request, _request}), do: nil
+  # Known once it is read.
+  defp source_exchange_id({:saved, _id}), do: nil
 
   # An open that names no pipeline is not about the last one.
   defp clear_pipeline_unless_named(socket, assigns) do
@@ -308,10 +375,18 @@ defmodule AlterneraWeb.Components.ReplayModal do
   # far are lost with it.
   defp remask_if_permission_lost(socket, was_permitted?) do
     lost? = was_permitted? and socket.assigns.masking_permitted != true
+    # A preview may show what a pipeline copied out of a masked value.
+    socket = if lost?, do: drop_preview(socket), else: socket
 
     if lost? and socket.assigns.open and socket.assigns.source != nil and
          anything_peeked?(socket.assigns) do
-      load_source(socket, socket.assigns.source)
+      %{saved: saved, prepare_pipeline_id: pipeline_id, request_mode: mode} = socket.assigns
+
+      socket = load_source(socket, socket.assigns.source)
+
+      if socket.assigns.load_error,
+        do: socket,
+        else: assign(socket, saved: saved, prepare_pipeline_id: pipeline_id, request_mode: mode)
     else
       socket
     end
@@ -425,6 +500,38 @@ defmodule AlterneraWeb.Components.ReplayModal do
     |> assign_new(:draft_elsewhere?, fn -> false end)
     |> assign_new(:trace_id, fn -> nil end)
     |> assign_new(:run, fn -> nil end)
+    |> assign_new(:request_mode, fn -> :as_recorded end)
+    |> assign_new(:prepare_pipeline_id, fn -> nil end)
+    |> assign_new(:prepare_gone, fn -> false end)
+    |> assign_new(:preview, fn -> nil end)
+    |> assign_new(:preview_for, fn -> nil end)
+    |> assign_new(:preview_running, fn -> false end)
+    |> assign_new(:show_request, fn -> false end)
+    |> assign_new(:opened_as, fn -> nil end)
+    |> assign_new(:saved, fn -> nil end)
+    |> assign_new(:save_form, fn -> nil end)
+    |> assign_new(:save_error, fn -> nil end)
+    |> assign_new(:may_save, fn -> nil end)
+    |> assign_new(:pipelines, fn -> [] end)
+    |> assign_new(:pipeline_steps, fn -> [] end)
+    |> assign_new(:pipelines_read, fn -> nil end)
+    # Counted up by the Workbench's tab when a pipeline is saved, and here by
+    # Refresh: the list and the preview are made again.
+    |> assign_new(:pipelines_rev, fn -> 0 end)
+    |> assign_new(:refreshes, fn -> 0 end)
+  end
+
+  defp no_simulator do
+    [
+      request_mode: :as_recorded,
+      prepare_pipeline_id: nil,
+      prepare_gone: false,
+      show_request: false,
+      opened_as: nil,
+      saved: nil,
+      save_form: nil,
+      save_error: nil
+    ]
   end
 
   defp load_source(socket, source) do
@@ -446,6 +553,8 @@ defmodule AlterneraWeb.Components.ReplayModal do
   defp forget_exchange(socket) do
     socket
     |> drop_run()
+    |> drop_preview()
+    |> assign(no_simulator())
     |> assign(
       exchange_record: nil,
       example: nil,
@@ -484,6 +593,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
            ]
          ) do
       {:ok, exchange} ->
+        exchange = if socket.assigns.simulator?, do: as_client_sent(exchange), else: exchange
         body = load_request_body(exchange, socket.assigns[:tenant_id])
 
         fill_form(socket, %{
@@ -546,6 +656,126 @@ defmodule AlterneraWeb.Components.ReplayModal do
     |> assign(exchange_record: nil)
   end
 
+  defp load_permitted(socket, {:saved, id}) do
+    %{current_user: user, tenant_id: tenant_id} = viewer(socket)
+
+    if socket.assigns.simulator? do
+      case ReplaySaved.read(id, user, tenant_id) do
+        {:ok, saved, content} ->
+          fill_saved(socket, saved, content)
+
+        {:error, reason} ->
+          Logger.warning("[ReplayModal] Not opened: #{reason}")
+
+          socket
+          |> forget_exchange()
+          |> assign(load_error: "The saved request could not be read, or is gone.")
+      end
+    else
+      Logger.warning("[ReplayModal] Saved request #{id} not opened: the simulator is off")
+
+      socket
+      |> forget_exchange()
+      |> assign(load_error: "The simulator is turned off for this tenant.")
+    end
+  end
+
+  # The request before a pipeline changed it, on the exchange: the URL is
+  # then the one its masked values were recorded for.
+  defp as_client_sent(exchange) do
+    head = OriginalRequest.head_of_exchange(exchange)
+    %{exchange | method: head.method, url: head.url, request_headers: head.headers}
+  end
+
+  # A saved request, in the shape of the exchange it stands for. Its body was
+  # saved decompressed, so a content-encoding compresses it on a send.
+  defp fill_saved(socket, saved, content) do
+    tenant_id = socket.assigns[:tenant_id]
+    headers = for %{name: name, value: value} <- content.headers, do: {name, value}
+    body = if content.body != "", do: content.body
+
+    socket =
+      socket
+      |> fill_form(%{
+        record: saved_record(saved, content.url, headers, body, tenant_id),
+        header_rows: saved_header_rows(content.headers, socket.assigns),
+        body: saved_body(body, headers, tenant_id),
+        body_problem: saved_body_problem(body),
+        uncheck: & &1
+      })
+      |> assign(
+        exchange_id: saved.source_exchange_id,
+        request_mode: saved.mode,
+        prepare_pipeline_id: saved.pipeline_id,
+        prepare_gone: saved.mode == :prepared and is_nil(saved.pipeline_id),
+        saved: %{id: saved.id, name: saved.name},
+        mode: to_string(saved.send_mode),
+        record_exchange: saved.record_exchange,
+        reauthorize_touched: true
+      )
+
+    # Only while a profile still matches the host.
+    assign(socket,
+      reauthorize: saved.reauthorize and socket.assigns.auth_profile_match != nil
+    )
+  end
+
+  defp saved_body(nil, _headers, _tenant_id), do: {nil, nil, 0, false}
+
+  defp saved_body(body, headers, tenant_id) do
+    encoding =
+      headers
+      |> HeaderUtils.get_header_case_insensitive("content-encoding")
+      |> Compression.normalize_encoding()
+
+    {body, body_lock_reason(body, tenant_id), byte_size(body), encoding != "identity"}
+  end
+
+  defp saved_body_problem(body) do
+    if is_binary(body) and String.valid?(body) and holds_token?(body), do: :redacted
+  end
+
+  defp saved_record(saved, url, headers, body, tenant_id) do
+    %{
+      id: "saved-#{saved.id}",
+      method: saved.method,
+      url: url,
+      request_headers: headers,
+      client_protocol: saved.client_protocol,
+      direction: saved.direction,
+      environment_id: saved.environment_id,
+      client_id: nil,
+      reverse_site_id: if(saved.direction == :reverse, do: site_id(url, tenant_id)),
+      request_body_size: byte_size(body || ""),
+      request_is_truncated: false,
+      request_body_decompressed: true,
+      request_content_type: HeaderUtils.get_header_case_insensitive(headers, "content-type")
+    }
+    |> Map.merge(stored_body(body))
+  end
+
+  # As an exchange stores one, for a locked body's pane.
+  defp stored_body(body) do
+    if String.valid?(body || ""),
+      do: %{
+        request_storage_type: :inline_text,
+        request_text_body: body,
+        request_binary_body: nil
+      },
+      else: %{
+        request_storage_type: :inline_binary,
+        request_text_body: nil,
+        request_binary_body: body
+      }
+  end
+
+  defp site_id(url, tenant_id) do
+    case SiteCache.match(URI.parse(url).host || "") do
+      {:ok, %{site_id: id, tenant_id: ^tenant_id}} -> id
+      _no_site_of_the_tenant -> nil
+    end
+  end
+
   # The form on what was opened: `form.record` is an exchange or what stands
   # for one, and `form.uncheck` takes the rows off a copy's redacted values.
   defp fill_form(socket, form) do
@@ -561,6 +791,8 @@ defmodule AlterneraWeb.Components.ReplayModal do
 
     socket
     |> drop_run()
+    |> drop_preview()
+    |> assign(no_simulator())
     |> assign(
       load_error: nil,
       exchange_record: record,
@@ -572,7 +804,11 @@ defmodule AlterneraWeb.Components.ReplayModal do
       url: display_url,
       url_authority: url_authority(display_url),
       params: params,
-      headers: record.request_headers |> build_header_rows(socket.assigns) |> uncheck.(),
+      headers:
+        uncheck.(
+          Map.get(form, :header_rows) ||
+            build_header_rows(record.request_headers, socket.assigns)
+        ),
       body: if(body_lock == nil, do: body || "", else: ""),
       body_original: body,
       body_lock: body_lock,
@@ -615,7 +851,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
   defp holds_token?(text), do: String.contains?(text, DataRedactor.redacted_value())
 
   # A copy's request body, as `load_request_body/2` gives it, and what stops
-  # it going out as it stands: `:cut`, `:redacted`, `:not_kept` or nil. The
+  # it going out as it stands: `:cut`, `:redacted`, `:not_kept`, `:not_recorded` or nil. The
   # copy holds text or nothing, so nothing here reads a file.
   defp load_copy_body(%{request_text_body: text} = copy, tenant_id)
        when is_binary(text) and text != "" do
@@ -759,24 +995,8 @@ defmodule AlterneraWeb.Components.ReplayModal do
       name = to_string(name)
 
       if replayable_header?(name) do
-        masked = masked_key?(name, assigns.masking_enabled, assigns.mask_headers)
-
-        value
-        |> List.wrap()
-        |> Enum.map(
-          &%{
-            key: name,
-            value: to_string(&1),
-            enabled: String.downcase(name) not in @control_headers,
-            masked: masked,
-            # Masked values are read-only by default (the recorded value rides
-            # home server-side, never to the browser). `override: true` swaps in
-            # `override_value` — lets the user paste a fresh secret (e.g. a live
-            # session cookie) without ever exposing the recorded one.
-            override: false,
-            override_value: ""
-          }
-        )
+        enabled? = not HeaderUtils.lower_in?(name, @control_headers)
+        for value <- List.wrap(value), do: header_row(name, to_string(value), enabled?, assigns)
       else
         []
       end
@@ -784,6 +1004,28 @@ defmodule AlterneraWeb.Components.ReplayModal do
   end
 
   defp build_header_rows(_, _), do: []
+
+  # In the order and with the checkboxes it was saved with.
+  defp saved_header_rows(headers, assigns) do
+    for %{name: name, value: value, enabled: enabled?} <- headers,
+        replayable_header?(name),
+        do: header_row(name, value, enabled?, assigns)
+  end
+
+  defp header_row(name, value, enabled?, assigns) do
+    %{
+      key: name,
+      value: value,
+      enabled: enabled?,
+      masked: masked_key?(name, assigns.masking_enabled, assigns.mask_headers),
+      # Masked values are read-only by default (the recorded value rides
+      # home server-side, never to the browser). `override: true` swaps in
+      # `override_value` — lets the user paste a fresh secret (e.g. a live
+      # session cookie) without ever exposing the recorded one.
+      override: false,
+      override_value: ""
+    }
+  end
 
   defp replayable_header?(name), do: String.downcase(name) not in @excluded_headers
 
@@ -930,8 +1172,8 @@ defmodule AlterneraWeb.Components.ReplayModal do
 
   @impl true
   def handle_event(event, params, socket) do
-    {:noreply, socket} = on_event(event, params, socket)
-    {:noreply, keep(socket)}
+    {:noreply, socket} = on_event(event, params, gate(socket))
+    {:noreply, socket |> settle_preview() |> keep()}
   end
 
   defp on_event("close_replay", _params, socket), do: {:noreply, close(socket)}
@@ -994,6 +1236,68 @@ defmodule AlterneraWeb.Components.ReplayModal do
     {:noreply, assign(socket, active_tab: tab)}
   end
 
+  # The control is not drawn, or drawn disabled, for who may not: this is for
+  # what reaches the server regardless.
+  defp on_event("set_request_mode", %{"mode" => "as_recorded"}, socket),
+    do: {:noreply, change_mode(socket, :as_recorded)}
+
+  defp on_event("set_request_mode", %{"mode" => "prepared"}, socket) do
+    %{current_user: user, tenant_id: tenant_id} = viewer(socket)
+
+    cond do
+      not socket.assigns.prepare? ->
+        Logger.warning("[ReplayModal] Ignoring Prepared by a pipeline: off in #{tenant_id}")
+        {:noreply, notify_error(socket, ReplayPrepared.turned_off(tenant_id))}
+
+      not ReplayPrepared.may_prepare?(user, tenant_id) ->
+        {:noreply, socket |> prepare_refused() |> notify_error(ReplayPrepared.not_permitted())}
+
+      true ->
+        {:noreply, change_mode(socket, :prepared)}
+    end
+  end
+
+  defp on_event("refresh_preview", _params, socket),
+    do: {:noreply, refresh_preview(socket)}
+
+  # Back from a response, or an error, to what will be sent.
+  defp on_event("show_request", _params, %{assigns: %{simulator?: true}} = socket),
+    do: {:noreply, socket |> assign(:show_request, true) |> refresh_preview()}
+
+  defp on_event("show_response", _params, socket),
+    do: {:noreply, assign(socket, :show_request, false)}
+
+  # Save request, or Rename on a saved one.
+  defp on_event("open_save_request", _params, socket) do
+    if may_save?(socket) do
+      name = if saved = socket.assigns.saved, do: saved.name, else: ""
+      {:noreply, assign(socket, save_form: save_form(name), save_error: nil)}
+    else
+      {:noreply, save_refused(socket)}
+    end
+  end
+
+  defp on_event("close_save_request", _params, socket),
+    do: {:noreply, assign(socket, save_form: nil, save_error: nil)}
+
+  defp on_event("save_request", %{"saved_request" => %{"name" => name}}, socket)
+       when is_binary(name) do
+    socket =
+      if socket.assigns.simulator?, do: assign(socket, :save_form, save_form(name)), else: socket
+
+    {:noreply, save_request(socket, name)}
+  end
+
+  # Save changes: under the name it has.
+  defp on_event("save_changes", _params, %{assigns: %{saved: %{name: name}}} = socket),
+    do: {:noreply, save_request(socket, name)}
+
+  defp on_event(event, _params, socket)
+       when event in ["show_request", "save_changes", "save_request"] do
+    Logger.warning("[ReplayModal] Ignoring #{event}: nothing it is for")
+    {:noreply, socket}
+  end
+
   defp on_event("form_changed", form_params, socket) do
     target = form_params["_target"] || []
 
@@ -1014,6 +1318,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
       )
       |> assign(reauthorize: form_params["reauthorize"] == "true")
       |> assign_environment(target, form_params)
+      |> assign_pipeline(target, form_params)
 
     # An explicit flip of the re-authorize toggle is remembered for the rest
     # of this modal session so compute_auth_match never overrides it.
@@ -1196,7 +1501,36 @@ defmodule AlterneraWeb.Components.ReplayModal do
     {:noreply, socket}
   end
 
+  # A prepared send says what it sent, as it may be shown; the rest is as
+  # any send's.
   @impl true
+  def handle_async(:send_replay, {:ok, {:prepared, shown, result}}, socket),
+    do: handle_async(:send_replay, {:ok, result}, assign(socket, :sent_request, shown))
+
+  def handle_async(:preview, {:ok, {:ok, preview}}, socket),
+    do: {:noreply, assign(socket, preview: preview, preview_running: false)}
+
+  def handle_async(:preview, {:ok, :not_permitted}, socket) do
+    preview = ReplayPrepared.refused(ReplayPrepared.not_permitted())
+    asked_for = socket.assigns.preview_for
+
+    {:noreply,
+     socket
+     |> prepare_refused()
+     |> assign(preview: preview, preview_for: asked_for, preview_running: false)}
+  end
+
+  # What it exited with can hold the request, and stays out of the log.
+  def handle_async(:preview, {:exit, _reason}, socket) do
+    Logger.error("[ReplayModal] The task of a preview crashed")
+
+    {:noreply,
+     assign(socket,
+       preview: ReplayPrepared.refused("The preview failed unexpectedly."),
+       preview_running: false
+     )}
+  end
+
   def handle_async(:send_replay, {:ok, {:ok, response}}, socket) do
     {:noreply,
      socket
@@ -1415,7 +1749,10 @@ defmodule AlterneraWeb.Components.ReplayModal do
 
     socket
     |> drop_run()
+    |> drop_preview()
     |> assign(
+      save_form: nil,
+      save_error: nil,
       open: false,
       response: nil,
       response_record: nil,
@@ -1613,6 +1950,20 @@ defmodule AlterneraWeb.Components.ReplayModal do
 
   defp assign_environment(socket, _target, _form_params), do: socket
 
+  # Only a private pipeline the picker offers, switched on.
+  defp assign_pipeline(socket, ["prepare_pipeline"], %{"prepare_pipeline" => id}) do
+    if Enum.any?(socket.assigns.pipelines, &(&1.id == id and &1.enabled)) do
+      assign(socket, prepare_pipeline_id: id, prepare_gone: false)
+    else
+      if id != "",
+        do: Logger.warning("[ReplayModal] Ignoring pipeline #{inspect(id)}: not one to pick")
+
+      assign(socket, prepare_pipeline_id: nil)
+    end
+  end
+
+  defp assign_pipeline(socket, _target, _form_params), do: socket
+
   # The environment a send through the forward door runs in: the one
   # picked, else the one the exchange ran in. Through the reverse door the
   # site decides, and without environments there is nothing to pick.
@@ -1677,6 +2028,21 @@ defmodule AlterneraWeb.Components.ReplayModal do
 
   defp site_environment(_assigns), do: nil
 
+  # What a pipeline prepares the request in: where it runs, which a new
+  # request to a reverse site leaves to the site of its URL.
+  defp prepare_environment(%{exchange_record: nil, mode: "proxy"} = assigns) do
+    with nil <- run_environment(assigns),
+         true <- reverse?(assigns),
+         id when id != nil <- site_id(outgoing_url(assigns), assigns[:tenant_id]) do
+      RequestEnvironment.resolve(nil, id)
+    else
+      false -> nil
+      environment_id -> environment_id
+    end
+  end
+
+  defp prepare_environment(assigns), do: run_environment(assigns)
+
   defp runs_what(assigns) do
     case choice(assigns) do
       {:draft, id} ->
@@ -1722,6 +2088,31 @@ defmodule AlterneraWeb.Components.ReplayModal do
           else: "Runs saved revision #{revision}."
     end
   end
+
+  defp send_replay(%{assigns: %{request_mode: :prepared}} = socket) do
+    %{current_user: user, tenant_id: tenant_id} = viewer(socket)
+
+    cond do
+      not socket.assigns.prepare? ->
+        refuse_send(socket, ReplayPrepared.turned_off(tenant_id))
+
+      not ReplayPrepared.may_prepare?(user, tenant_id) ->
+        socket |> prepare_refused() |> refuse_send(ReplayPrepared.not_permitted())
+
+      socket.assigns.prepare_pipeline_id == nil ->
+        refuse_send(socket, "Choose a pipeline first.")
+
+      true ->
+        # What is still redacted is judged on what the pipeline made of it.
+        case draft_to_run(socket.assigns) do
+          {:ok, draft} -> send_to_permitted(socket, draft)
+          {:refused, message} -> refuse_send(socket, message)
+        end
+    end
+  end
+
+  defp send_replay(%{assigns: %{source: {:saved, _id}, simulator?: false}} = socket),
+    do: refuse_send(socket, "The simulator is turned off for this tenant.")
 
   defp send_replay(socket) do
     with {:ok, draft} <- draft_to_run(socket.assigns),
@@ -1848,9 +2239,17 @@ defmodule AlterneraWeb.Components.ReplayModal do
   # A send that would carry what is no real value, or go nowhere real.
   defp unsendable(assigns) do
     case assigns.source do
-      {:request, _request} -> unfinished_url(assigns)
-      {:copy, _copy} -> redacted_row(assigns) || copy_body_refusal(assigns)
-      _exchange -> copy_body_refusal(assigns)
+      {:request, _request} ->
+        unfinished_url(assigns)
+
+      {:copy, _copy} ->
+        redacted_row(assigns) || copy_body_refusal(assigns)
+
+      {:saved, _id} ->
+        unfinished_url(assigns) || redacted_row(assigns) || copy_body_refusal(assigns)
+
+      _exchange ->
+        copy_body_refusal(assigns)
     end
   end
 
@@ -1959,6 +2358,27 @@ defmodule AlterneraWeb.Components.ReplayModal do
     # copy all of it to the task's process.
     environment_id = run_environment(socket.assigns)
 
+    prepare =
+      if socket.assigns.request_mode == :prepared do
+        profile = socket.assigns.auth_profile_match
+
+        socket.assigns
+        |> prepare_ask()
+        |> Map.merge(%{
+          attrs:
+            request
+            |> Map.merge(draft)
+            |> Map.put(:trace_id, trace_id)
+            |> put_environment(environment),
+          mode: mode,
+          trace_id: trace_id,
+          profile: if(reauthorize && profile, do: Map.take(profile, [:id, :name])),
+          body_decompressed: body_decompressed,
+          body_problem: prepared_body_problem(socket.assigns),
+          new_url?: elem(socket.assigns.source, 0) in [:request, :saved]
+        })
+      end
+
     socket =
       socket
       |> drop_run()
@@ -1966,8 +2386,10 @@ defmodule AlterneraWeb.Components.ReplayModal do
         trace_id: trace_id,
         sending: true,
         # What Save as example takes (`ExampleItem.open_from/4`).
-        sent_request: Map.take(request, [:method, :url, :headers, :body]),
+        # A prepared one is known when it was sent.
+        sent_request: if(!prepare, do: Map.take(request, [:method, :url, :headers, :body])),
         save_example_error: nil,
+        show_request: false,
         response: nil,
         response_record: nil,
         response_headers: %{},
@@ -1984,29 +2406,436 @@ defmodule AlterneraWeb.Components.ReplayModal do
           ran: ran_label(socket.assigns)
         }
       )
-      |> run_off(:send_replay, fn ->
-        # Token fetch (when re-authorizing) happens here, off the LiveView
-        # process, so the UI stays responsive. When not re-authorizing (or no
-        # profile matches), this is byte-identical to the pre-025 send (FR-021).
-        with {:ok, profile} <- fresh_auth_profile(reauthorize, had_match?, tenant_id, request.url),
-             {:ok, headers} <-
-               resolve_outgoing_headers(reauthorize, profile, tenant_id, request.headers,
-                 trace_id: trace_id,
-                 environment_id: environment_id
-               ),
-             {:ok, body} <- outgoing_wire_body(request.body, headers, body_decompressed) do
-          ReplayExecutor.replay(
-            request
-            |> Map.merge(draft)
-            |> Map.put(:headers, headers)
-            |> Map.put(:body, body)
-            |> Map.put(:trace_id, trace_id)
-            |> put_environment(environment)
-          )
-        end
-      end)
+      |> run_off(
+        :send_replay,
+        send_task(prepare, fn ->
+          # Token fetch (when re-authorizing) happens here, off the LiveView
+          # process, so the UI stays responsive. When not re-authorizing (or no
+          # profile matches), this is byte-identical to the pre-025 send (FR-021).
+          with {:ok, profile} <-
+                 fresh_auth_profile(reauthorize, had_match?, tenant_id, request.url),
+               {:ok, headers} <-
+                 resolve_outgoing_headers(reauthorize, profile, tenant_id, request.headers,
+                   trace_id: trace_id,
+                   environment_id: environment_id
+                 ),
+               {:ok, body} <- outgoing_wire_body(request.body, headers, body_decompressed) do
+            ReplayExecutor.replay(
+              request
+              |> Map.merge(draft)
+              |> Map.put(:headers, headers)
+              |> Map.put(:body, body)
+              |> Map.put(:trace_id, trace_id)
+              |> put_environment(environment)
+            )
+          end
+        end)
+      )
 
     socket
+  end
+
+  # A redacted value is looked for in what the pipeline made of the body. A
+  # body the recording lacks is no problem once one was typed in.
+  defp prepared_body_problem(%{body_problem: :redacted}), do: :redacted
+  defp prepared_body_problem(assigns), do: body_unsendable(assigns)
+
+  defp send_task(nil, as_recorded), do: as_recorded
+  defp send_task(asked, _as_recorded), do: fn -> ReplayPrepared.send_prepared(asked) end
+
+  # What a preview and a prepared send both ask (`ReplayPrepared`).
+  defp prepare_ask(assigns) do
+    %{
+      request: form_request(assigns),
+      pipeline_id: assigns.prepare_pipeline_id,
+      tenant_id: assigns[:tenant_id],
+      user: assigns[:current_user],
+      environment_id: prepare_environment(assigns)
+    }
+  end
+
+  defp form_request(assigns) do
+    %{
+      method: assigns.method,
+      url: outgoing_url(assigns),
+      headers: enabled_header_tuples(assigns.headers),
+      body: outgoing_body(assigns)
+    }
+  end
+
+  # -- what will be sent -----------------------------------------------------
+
+  defp change_mode(socket, mode) do
+    if socket.assigns.request_mode == mode,
+      do: socket,
+      else: socket |> drop_preview() |> assign(request_mode: mode, response_error: nil)
+  end
+
+  # Found not to be allowed any more: masked again, as a refused peek is.
+  defp prepare_refused(socket) do
+    %{current_user: user, tenant_id: tenant_id} = viewer(socket)
+
+    Logger.warning(
+      "[ReplayModal] Refused Prepared by a pipeline: user #{inspect(user && user.id)} may not " <>
+        "see unmasked data in tenant #{inspect(tenant_id)}"
+    )
+
+    socket
+    |> assign(masking_permitted: false, prepare_permitted: false)
+    |> remask_if_permission_lost(true)
+  end
+
+  defp drop_preview(socket) do
+    socket
+    |> cancel_off(:preview)
+    |> assign(preview: nil, preview_for: nil, preview_running: false)
+  end
+
+  # The preview shown stays until the next one comes.
+  defp refresh_preview(socket) do
+    socket
+    |> assign(:preview_for, nil)
+    |> update(:refreshes, &(&1 + 1))
+  end
+
+  # After every event and update: the preview is made again when what it
+  # shows was changed. As recorded it is made here, prepared in a task.
+  defp settle_preview(%{assigns: %{simulator?: true, open: true, load_error: nil}} = socket) do
+    socket = read_pipelines(socket)
+    request = form_request(socket.assigns)
+    asked_for = preview_key(request, socket.assigns)
+
+    # What the form opened on, to say whether it was edited.
+    socket =
+      if socket.assigns.opened_as,
+        do: socket,
+        else: assign(socket, :opened_as, :erlang.phash2(request))
+
+    if socket.assigns.preview_for == asked_for,
+      do: socket,
+      else: socket |> assign(:preview_for, asked_for) |> make_preview(request)
+  end
+
+  # Off, closed or nothing loaded: nothing of it is kept, but that an open
+  # request was to be prepared. `send_replay/1` refuses that one; as recorded
+  # it would go out unprepared with no word.
+  defp settle_preview(%{assigns: assigns} = socket) do
+    mode =
+      if assigns[:open] && assigns[:load_error] == nil && assigns[:request_mode] == :prepared,
+        do: :prepared,
+        else: :as_recorded
+
+    if assigns[:preview] == nil and assigns[:preview_for] == nil and assigns[:save_form] == nil and
+         (assigns[:request_mode] || :as_recorded) == mode,
+       do: socket,
+       else: socket |> drop_preview() |> assign(request_mode: mode, save_form: nil)
+  end
+
+  defp preview_key(request, assigns) do
+    prepared =
+      if assigns.request_mode == :prepared do
+        {assigns.prepare?, assigns.prepare_pipeline_id, prepare_environment(assigns),
+         assigns.pipelines_rev, assigns.refreshes}
+      end
+
+    :erlang.phash2({
+      request,
+      redacted_rows(assigns),
+      assigns.masking_enabled,
+      assigns.mask_headers,
+      assigns.mask_query_params,
+      prepared
+    })
+  end
+
+  # Pipelines turned off: none runs, and the send is refused the same way.
+  defp make_preview(
+         %{assigns: %{request_mode: :prepared, prepare?: false} = assigns} = socket,
+         request
+       ) do
+    fields = ReplayPrepared.redacted_fields(redacted_rows(assigns), request.body)
+
+    socket
+    |> cancel_off(:preview)
+    |> assign(
+      preview: ReplayPrepared.refused(ReplayPrepared.turned_off(assigns[:tenant_id]), fields),
+      preview_running: false
+    )
+  end
+
+  defp make_preview(%{assigns: %{request_mode: :prepared} = assigns} = socket, request) do
+    fields = ReplayPrepared.redacted_fields(redacted_rows(assigns), request.body)
+    socket = cancel_off(socket, :preview)
+
+    if assigns.prepare_pipeline_id do
+      asked = assigns |> prepare_ask() |> Map.merge(%{fields: fields, mask: mask(assigns)})
+
+      socket
+      |> assign(
+        preview: assigns.preview || ReplayPrepared.pending(fields),
+        preview_running: true
+      )
+      |> run_off(:preview, fn -> ReplayPrepared.preview(asked) end)
+    else
+      assign(socket,
+        preview: ReplayPrepared.refused("Choose a pipeline first.", fields),
+        preview_running: false
+      )
+    end
+  end
+
+  defp make_preview(%{assigns: assigns} = socket, request) do
+    fields = ReplayPrepared.redacted_fields(redacted_rows(assigns), request.body)
+
+    assign(socket,
+      preview: ReplayPrepared.recorded(request, fields, mask(assigns)),
+      preview_running: false
+    )
+  end
+
+  defp mask(assigns) do
+    %{
+      enabled: assigns.masking_enabled,
+      headers: assigns.mask_headers,
+      query_params: assigns.mask_query_params,
+      tenant_id: assigns[:tenant_id]
+    }
+  end
+
+  # Switched off too: a pipeline can write a header the form does not send.
+  defp redacted_rows(assigns) do
+    for {place, rows} <- [header: assigns.headers, query: assigns.params],
+        row <- rows,
+        String.trim(row.key) != "" and redacted?(row),
+        do: {place, String.trim(row.key)}
+  end
+
+  # The picker's list and the picked one's steps, read once for each.
+  defp read_pipelines(%{assigns: %{request_mode: :prepared, prepare?: true} = assigns} = socket) do
+    wanted = {assigns.prepare_pipeline_id, assigns.pipelines_rev, assigns.refreshes}
+
+    if assigns.pipelines_read == wanted do
+      socket
+    else
+      %{current_user: user, tenant_id: tenant_id} = viewer(socket)
+      pipelines = ReplayPrepared.pipelines(user, tenant_id)
+      picked = Enum.find(pipelines, &(&1.id == assigns.prepare_pipeline_id))
+
+      assign(socket,
+        pipelines: pipelines,
+        pipeline_steps: ReplayPrepared.steps(picked && picked.id, user, tenant_id),
+        pipelines_read: wanted
+      )
+    end
+  end
+
+  defp read_pipelines(socket), do: socket
+
+  # In place of the response until there is one, and when asked back.
+  defp shows_request?(%{simulator?: false}), do: false
+  defp shows_request?(%{sending: true}), do: false
+  defp shows_request?(%{show_request: true}), do: true
+  defp shows_request?(assigns), do: assigns.response == nil and assigns.response_error == nil
+
+  defp preview_note(%{request_mode: :prepared, prepare?: false}),
+    do: "Choose As recorded to send the request without the pipeline."
+
+  defp preview_note(%{request_mode: :prepared}),
+    do: "A preview uses nothing up: a counter shows its next number."
+
+  defp preview_note(assigns) do
+    edited? =
+      :erlang.phash2(form_request(assigns)) != assigns.opened_as or
+        Enum.any?(assigns.headers ++ assigns.params, &(not &1.enabled))
+
+    cond do
+      match?({:request, _request}, assigns.source) -> "Sent as filled in."
+      edited? -> "Sent as edited."
+      match?({:saved, _id}, assigns.source) -> "Sent exactly as saved."
+      assigns.body_truncated -> "Sent as recorded, with the part of the body that was kept."
+      true -> "Sent exactly as recorded."
+    end
+  end
+
+  # -- Save request ----------------------------------------------------------
+
+  defp save_form(name), do: to_form(%{"name" => name}, as: :saved_request)
+
+  defp may_save?(socket) do
+    %{current_user: user, tenant_id: tenant_id} = viewer(socket)
+    socket.assigns.save? and ReplaySaved.allowed?(user, tenant_id)
+  end
+
+  defp save_refused(socket) do
+    Logger.warning(
+      "[ReplayModal] Refused to save a request in tenant #{inspect(socket.assigns[:tenant_id])}"
+    )
+
+    message = "Requests cannot be saved in this tenant, or not by you."
+    socket |> assign(save_form: nil, save_error: nil) |> notify_error(message)
+  end
+
+  defp save_request(socket, name) do
+    %{current_user: user, tenant_id: tenant_id} = viewer(socket)
+    saved = socket.assigns.saved
+
+    with {:may, true} <- {:may, may_save?(socket)},
+         :ok <- keepable(socket.assigns),
+         attrs = saved_attrs(socket.assigns, name),
+         {:ok, record} <- ReplaySaved.save(saved && saved.id, attrs, user, tenant_id) do
+      socket
+      |> assign(
+        saved: %{id: record.id, name: record.name},
+        save_form: nil,
+        save_error: nil
+      )
+      |> notify_success(if(saved, do: "Saved request updated", else: "Request saved"))
+    else
+      {:may, false} ->
+        save_refused(socket)
+
+      # Lost since: what they peeked at is masked again.
+      {:refused, :peeked} ->
+        socket
+        |> prepare_refused()
+        |> assign(:save_error, "You are not allowed to see masked values any more.")
+
+      {:refused, message} ->
+        Logger.warning("[ReplayModal] Refused to save a request: #{message}")
+        assign(socket, :save_error, message)
+
+      # Logged where it failed.
+      {:error, message} ->
+        assign(socket, :save_error, message)
+    end
+  end
+
+  defp saved_attrs(assigns, name) do
+    prepared? = assigns.request_mode == :prepared
+
+    %{
+      name: name,
+      method: assigns.method,
+      mode: assigns.request_mode,
+      pipeline_id: if(prepared?, do: assigns.prepare_pipeline_id),
+      client_protocol: assigns.client_protocol,
+      direction: exchange_direction(assigns) || :forward,
+      send_mode: mode_atom(assigns.mode),
+      record_exchange: assigns.record_exchange,
+      reauthorize: assigns.reauthorize,
+      # What is picked, a direct send's too: it goes in it once it is sent
+      # through the proxy.
+      environment_id: chosen_environment(%{assigns | mode: "proxy"}),
+      source_exchange_id: assigns.exchange_id,
+      content: %{
+        url: outgoing_url(assigns),
+        headers:
+          for(
+            row <- assigns.headers,
+            String.trim(row.key) != "",
+            do: %{name: String.trim(row.key), value: effective_value(row), enabled: row.enabled}
+          ),
+        body: if(outgoing_body(assigns) in [nil, ""], do: nil, else: outgoing_body(assigns))
+      }
+    }
+  end
+
+  # Whether the form can be kept as it is: a saved request is sent again
+  # with its body compressed as its header says, and says nothing of a body
+  # that was cut.
+  defp keepable(%{request_mode: :prepared, prepare_pipeline_id: nil}),
+    do: {:refused, "Choose a pipeline first."}
+
+  defp keepable(assigns) do
+    with nil <- unkept_body(assigns, outgoing_body(assigns)), do: masked_values_kept(assigns)
+  end
+
+  defp unkept_body(assigns, body) do
+    cond do
+      body_unsendable(assigns) in [:cut, :not_kept, :not_recorded] ->
+        {:refused, copy_body_refusal(assigns)}
+
+      assigns.body_truncated and body == assigns.body_original ->
+        {:refused, "Only the first part of this body was recorded, so it is not saved."}
+
+      still_compressed?(assigns, body) ->
+        {:refused, "The recorded body could not be decompressed, so it is not saved."}
+
+      true ->
+        nil
+    end
+  end
+
+  defp still_compressed?(%{body_decompressed: true}, _body), do: false
+  defp still_compressed?(_assigns, body) when body in [nil, ""], do: false
+
+  defp still_compressed?(assigns, body) do
+    encoding =
+      assigns.headers
+      |> enabled_header_tuples()
+      |> HeaderUtils.get_header_case_insensitive("content-encoding")
+      |> Compression.normalize_encoding()
+
+    encoding != "identity" and body == assigns.body_original
+  end
+
+  # Once saved, the saved URL is where the values behind the mask may go, and
+  # they are masked by what the tenant masks when it is opened. So whoever may
+  # not see them saves neither for another host, nor when they would no
+  # longer be masked: either would give them the value. A row switched off
+  # is saved too, and counts.
+  defp masked_values_kept(assigns) do
+    tenant_id = assigns[:tenant_id]
+    recorded_url = assigns.exchange_record && assigns.exchange_record.url
+
+    cond do
+      MaskingAccess.unmasked?(assigns[:current_user], tenant_id) ->
+        :ok
+
+      anything_peeked?(assigns) ->
+        {:refused, :peeked}
+
+      not holds_recorded_masked_value?(assigns, recorded_url) ->
+        :ok
+
+      origin(outgoing_url(assigns)) != origin(recorded_url) ->
+        {:refused,
+         "Masked values are only saved for where they were recorded for, " <>
+           "#{origin_label(recorded_url)}. Remove or override them to save this request for " <>
+           "another host; a body with masked content cannot be saved for another host."}
+
+      unmasked_once_saved?(assigns, tenant_id) ->
+        {:refused,
+         "This tenant no longer masks a value this request holds masked, so it is not saved. " <>
+           "Open the request again."}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp holds_recorded_masked_value?(assigns, recorded_url) do
+    on = fn rows -> Enum.map(rows, &%{&1 | enabled: true}) end
+
+    sends_recorded_masked_value?(
+      %{assigns | headers: on.(assigns.headers), params: on.(assigns.params)},
+      recorded_url
+    )
+  end
+
+  defp unmasked_once_saved?(assigns, tenant_id) do
+    held? = fn row, names ->
+      Map.get(row, :masked, false) and not Map.get(row, :override, false) and
+        not masked_key?(row.key, true, names)
+    end
+
+    headers = Settings.get_mask_headers(tenant_id) || []
+    query_params = Settings.get_mask_query_params(tenant_id) || []
+
+    Enum.any?(assigns.headers, &held?.(&1, headers)) or
+      Enum.any?(assigns.params, &held?.(&1, query_params)) or
+      (assigns.body_lock == :masked and
+         DataMasker.mask_body(assigns.body_original, tenant_id) == assigns.body_original)
   end
 
   # What Run is on: what the viewer picked, else what the page is of. The
@@ -2534,7 +3363,9 @@ defmodule AlterneraWeb.Components.ReplayModal do
 
   # The URL's host as a Host header names it: with the port when it is not
   # the scheme's default. Nil when the URL has no host yet.
-  defp url_authority(url) do
+  # Public for `ReplayPrepared`, which lets a Host follow a pipeline's URL.
+  @doc false
+  def url_authority(url) do
     uri = URI.parse(url || "")
 
     cond do
@@ -2999,7 +3830,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
         id={"#{@id}-dialog"}
         title={if(match?({:request, _}, @source), do: "New Request", else: "Replay Request")}
         show={@open}
-        on_cancel="close_replay"
+        on_cancel={if(@save_form, do: "close_save_request", else: "close_replay")}
         on_cancel_target={@myself}
         size="full"
       >
@@ -3160,7 +3991,45 @@ defmodule AlterneraWeb.Components.ReplayModal do
             :if={@source && Alternera.Proxy.SiteCache.installation_enabled?()}
             direction={exchange_direction(assigns) || :forward}
           />
+          <span
+            :if={@simulator? && @saved}
+            id={"#{@id}-saved-name"}
+            class="min-w-0 truncate font-normal text-sm text-gray-700 dark:text-gray-200"
+            title={@saved.name}
+          >
+            {@saved.name}
+          </span>
+          <button
+            :if={@save? && @may_save && @saved}
+            id={"#{@id}-rename"}
+            type="button"
+            phx-click="open_save_request"
+            phx-target={@myself}
+            class="alternera-icon-btn"
+            aria-label="Rename the saved request"
+            title="Rename"
+          >
+            <.icon name="hero-pencil-square" class="w-4 h-4" />
+          </button>
         </h3>
+
+        <ReplaySaved.name_form
+          :if={@save_form}
+          id={"#{@id}-save-form"}
+          form={@save_form}
+          rename={@saved != nil}
+          target={@myself}
+        />
+        <.callout
+          :if={@save_error}
+          id={"#{@id}-save-error"}
+          kind={:warning}
+          size={:sm}
+          class="mb-3"
+        >
+          <:title>Not saved</:title>
+          {@save_error}
+        </.callout>
 
         <form
           id={"#{@id}-form"}
@@ -3222,7 +4091,28 @@ defmodule AlterneraWeb.Components.ReplayModal do
             >
               <.icon name="hero-stop" class="w-4 h-4 mr-1.5" /> Cancel
             </button>
+
+            <button
+              :if={@save? && @may_save}
+              id={"#{@id}-save"}
+              type="button"
+              phx-click={if(@saved, do: "save_changes", else: "open_save_request")}
+              phx-target={@myself}
+              disabled={@url == ""}
+              class="alternera-btn alternera-btn-secondary"
+            >
+              {if @saved, do: "Save changes", else: "Save request"}
+            </button>
           </div>
+
+          <ReplayPrepared.mode_control
+            :if={@prepare? || @request_mode == :prepared}
+            id={"#{@id}-mode"}
+            mode={@request_mode}
+            permitted={@prepare_permitted}
+            off={if(!@prepare?, do: ReplayPrepared.turned_off(@tenant_id))}
+            target={@myself}
+          />
 
           <%!-- Send-via mode + record toggle --%>
           <div class="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
@@ -3313,7 +4203,11 @@ defmodule AlterneraWeb.Components.ReplayModal do
             </label>
 
             <span :if={@mode == "direct"} class="text-xs text-gray-600 dark:text-gray-300">
-              Bypasses the proxy — no pipelines, mocks, or recording.
+              <%= if @prepare? && @request_mode == :prepared do %>
+                Bypasses the proxy — no pipelines but the one below, no mocks or recording.
+              <% else %>
+                Bypasses the proxy — no pipelines, mocks, or recording.
+              <% end %>
             </span>
           </div>
 
@@ -3426,6 +4320,22 @@ defmodule AlterneraWeb.Components.ReplayModal do
             </span>
           </div>
 
+          <ReplayPrepared.pipeline_box
+            :if={@prepare? && @request_mode == :prepared}
+            id={"#{@id}-prepare"}
+            pipelines={@pipelines}
+            pipeline_id={@prepare_pipeline_id}
+            steps={@pipeline_steps}
+            gone={@prepare_gone}
+          />
+
+          <ReplayPrepared.redacted_list
+            :if={@simulator? && @preview}
+            id={"#{@id}-redacted"}
+            fields={@preview.fields}
+            reauthorize={@reauthorize && @auth_profile_match != nil}
+          />
+
           <%!-- Tabs --%>
           <div class="mt-4 flex items-center gap-1 border-b border-gray-200 dark:border-gray-700 pb-2">
             <button
@@ -3479,7 +4389,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
               myself={@myself}
               dom_prefix={@dom_prefix}
               peek_permitted={@masking_permitted}
-              redacted_note={match?({:copy, _}, @source)}
+              redacted_note={match?({kind, _} when kind in [:copy, :saved], @source)}
             />
             <button
               type="button"
@@ -3504,7 +4414,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
               dom_prefix={@dom_prefix}
               allow_override={true}
               peek_permitted={@masking_permitted}
-              redacted_note={match?({:copy, _}, @source)}
+              redacted_note={match?({kind, _} when kind in [:copy, :saved], @source)}
             />
             <button
               type="button"
@@ -3653,25 +4563,60 @@ defmodule AlterneraWeb.Components.ReplayModal do
                  down to the pre is a `flex flex-col min-h-0` chain. The
                  `ReplayLayout` hook folds and sizes the sections. --%>
       <div class="pl-4 h-full min-h-0 flex flex-col">
-        <h3 class="font-semibold text-gray-900 dark:text-white border-b pb-2 mb-4">
-          Response
+        <h3 class={[
+          "font-semibold text-gray-900 dark:text-white border-b pb-2 mb-4",
+          @simulator? && "flex items-center gap-2"
+        ]}>
+          <%= if shows_request?(assigns) do %>
+            What will be sent
+            <.alternera_badge id={"#{@id}-preview-pill"} color="gray">Preview</.alternera_badge>
+          <% else %>
+            Response
+          <% end %>
+          <button
+            :if={@simulator? && !@sending && (@response || @response_error)}
+            id={"#{@id}-swap"}
+            type="button"
+            phx-click={if(shows_request?(assigns), do: "show_response", else: "show_request")}
+            phx-target={@myself}
+            class="ml-auto text-xs font-normal text-blue-600 dark:text-blue-400 hover:underline"
+          >
+            {if shows_request?(assigns), do: "Back to the response", else: "What will be sent"}
+          </button>
         </h3>
 
+        <ReplayPrepared.preview_panel
+          :if={shows_request?(assigns)}
+          id={"#{@id}-preview"}
+          mode={@request_mode}
+          note={preview_note(assigns)}
+          reauthorize={@reauthorize && @auth_profile_match != nil}
+          preview={@preview}
+          loading={@preview_running}
+          target={@myself}
+        />
+
         <.expected_panel
-          :if={@example && @example[:expected] && @example.expected.responses != []}
+          :if={
+            !shows_request?(assigns) && @example && @example[:expected] &&
+              @example.expected.responses != []
+          }
           id={"#{@id}-expected"}
           expected={@example.expected}
           checks={if(@response, do: @example_checks, else: [])}
         />
 
-        <div :if={@response_error} class="text-sm text-red-600 dark:text-red-400">
+        <div
+          :if={@response_error && !shows_request?(assigns)}
+          class="text-sm text-red-600 dark:text-red-400"
+        >
           {@response_error}
         </div>
 
         <.details_loading :if={@sending} message="Sending request..." />
 
         <div
-          :if={!@sending && !@response && !@response_error}
+          :if={!@simulator? && !@sending && !@response && !@response_error}
           class="flex flex-col items-center justify-center h-64 text-gray-600 dark:text-gray-300"
         >
           <%!-- Submits the request form from outside it (`form=`), as Send
@@ -3690,7 +4635,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
           <p class="text-sm">Send the request to see the response here</p>
         </div>
 
-        <div :if={@response} class="gap-4 flex-1 min-h-0 flex flex-col">
+        <div :if={@response && !shows_request?(assigns)} class="gap-4 flex-1 min-h-0 flex flex-col">
           <div class="flex flex-wrap items-center gap-3 text-sm shrink-0">
             <.status_badge status_code={@response.status} />
             <span class="text-gray-500 dark:text-gray-300">

@@ -108,6 +108,9 @@ defmodule Alternera.Proxy.ReplayExecutor do
     call ran, `DraftCall.again/1`) or `:in_app` - `:proxy` mode only; the request is served in this process's app (`Proxy.ForwardCall`),
     with the drafts in place of their pipelines, and needs no listener. Any
     door then takes `:environment`.
+  - `:secret_token` - with one of those three only; the token the request's
+    secret references are stamped with (`Pipelines.PreparedRequest`), so
+    they resolve where the proxy writes the request upstream
   - `:record_exchange` - `:proxy` mode only; persist the replay as a new
     exchange (default `true`)
 
@@ -194,6 +197,7 @@ defmodule Alternera.Proxy.ReplayExecutor do
         trace_id: Map.get(attrs, :trace_id),
         record_exchange: Map.get(attrs, :record_exchange, true),
         environment: Map.get(attrs, :environment),
+        secret_token: Map.get(attrs, :secret_token),
         depth: 0,
         in_app: true,
         door: door,

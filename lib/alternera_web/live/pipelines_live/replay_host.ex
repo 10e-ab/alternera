@@ -5,11 +5,12 @@ defmodule AlterneraWeb.PipelinesLive.ReplayHost do
   (`Components.ReplayModal`): what the flow page and the pipelines list pass
   it, and the component drawn only while it is open.
 
-  An ask opens the dialog on one of four things (`opening/1`): `:exchange_id`,
+  An ask opens the dialog on one of five things (`opening/1`): `:exchange_id`,
   a stored exchange; `:copy`, the pipeline's copy of its connected exchange;
   `:request`, a new request (`PipelinesLive.ReplayRequest`); `:example`, an
   API example's **Try** (`ReplayRequest.read_example/4`), from a pipeline
-  or from the API view (no `:pipeline`). With the Workbench off the example
+  or from the API view (no `:pipeline`); `:saved`, a saved request's id
+  (`Testing.SavedRequest`), about no pipeline. With the Workbench off the example
   is read when asked, and one that cannot be read opens nothing (logged,
   with a flash).
 
@@ -37,6 +38,7 @@ defmodule AlterneraWeb.PipelinesLive.ReplayHost do
           },
           optional(:request) => ReplayRequest.t(),
           optional(:example) => %{example_id: String.t()},
+          optional(:saved) => String.t(),
           optional(:pipeline) => %{
             id: String.t(),
             name: String.t(),
@@ -102,6 +104,7 @@ defmodule AlterneraWeb.PipelinesLive.ReplayHost do
   @spec opening(map()) :: keyword()
   def opening(%{copy: copy}), do: [open_copy: copy]
   def opening(%{request: request}), do: [open_request: request]
+  def opening(%{saved: id}), do: [open_saved: id]
   def opening(%{exchange_id: exchange_id}), do: [open_exchange: exchange_id]
 
   @doc """
@@ -120,8 +123,8 @@ defmodule AlterneraWeb.PipelinesLive.ReplayHost do
         masking_permitted: replay.masking_permitted,
         mask_headers: replay.mask_headers,
         mask_query_params: replay.mask_query_params,
-        pipeline: replay.pipeline,
-        draft?: replay.draft?
+        pipeline: Map.get(replay, :pipeline),
+        draft?: Map.get(replay, :draft?, false)
       ] ++ opening(replay)
     )
 
