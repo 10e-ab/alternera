@@ -1265,7 +1265,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
         })
         |> Ash.Changeset.for_update(:update_pool_settings, %{
           streaming_h1_pool_size: 1,
-          http1_pool_timeout_ms: 300
+          http1_pool_timeout_ms: 2_500
         })
         |> Ash.update(authorize?: false)
 
@@ -1295,14 +1295,15 @@ defmodule Alternera.Proxy.Streaming.Bridge.BridgingH2ToH1E2ETest do
       request.(holder_sock, "/holds-the-worker")
       assert_receive {:slow_plug_called, "/holds-the-worker"}, 5_000
 
-      # The second waits 300 ms for a worker on a connection that idles out
-      # after 100 ms without a message.
+      # The second waits 2.5 s for a worker on a connection that idles out
+      # after 1 s without a message: long enough for a busy CI runner to send
+      # the request in.
       {test_sock, _codec_pid, ps, _} =
         setup_codec_connection(upstream_port,
           tenant_id: tenant.id,
           client_ip: "127.0.0.1",
           upstream_scheme: :http,
-          idle_timeout_ms: 100
+          idle_timeout_ms: 1_000
         )
 
       request.(test_sock, "/waits")
