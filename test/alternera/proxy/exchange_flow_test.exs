@@ -7,21 +7,22 @@ defmodule Alternera.Proxy.ExchangeFlowTest do
 
   import Alternera.TestHelpers, only: [create_tenant: 0]
 
-  alias Alternera.Partition.UUIDv7
   alias Alternera.Proxy.ExchangeFlow
   alias Alternera.Proxy.HttpExchange
+  alias Alternera.UUIDv7TestHelper
 
   @value "order-4711"
 
   # Seeds a row; `:seq` is its migration number, `:ago` how many seconds ago
-  # it arrived (and so its place in time).
+  # it arrived (and so its place in time). The id has a random tail, so that two
+  # rows of one millisecond do not collide.
   defp seed(tenant, name, attrs) do
     {seq, attrs} = Map.pop(attrs, :seq)
     {ago, attrs} = Map.pop(attrs, :ago, 100)
     at = DateTime.add(DateTime.utc_now(), -ago, :second)
 
     base = %{
-      id: UUIDv7.from_datetime(at),
+      id: UUIDv7TestHelper.uuid7_from_datetime(at),
       tenant_id: tenant.id,
       method: "GET",
       url: "https://example.com/#{name}",
