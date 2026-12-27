@@ -11,12 +11,12 @@ defmodule Alternera.Testing.MigrationComparisonTest do
   import Alternera.TestHelpers, only: [create_tenant: 0]
 
   alias Alternera.MaskingFixtures
-  alias Alternera.Partition.UUIDv7
   alias Alternera.Pipelines.MigrationUnit
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Proxy.HttpExchange
   alias Alternera.Repo
   alias Alternera.Testing.MigrationComparison
+  alias Alternera.UUIDv7TestHelper
 
   setup do
     tenant = create_tenant()
@@ -98,7 +98,7 @@ defmodule Alternera.Testing.MigrationComparisonTest do
 
     HttpExchange
     |> Ash.Changeset.for_create(:create, Map.merge(base, attrs))
-    |> Ash.Changeset.force_change_attribute(:id, UUIDv7.from_datetime(at))
+    |> Ash.Changeset.force_change_attribute(:id, UUIDv7TestHelper.uuid7_from_datetime(at))
     |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
   end
 

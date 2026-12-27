@@ -13,9 +13,9 @@ defmodule Alternera.Testing.FlowRunTest do
   import Alternera.TestHelpers, only: [create_tenant: 0, create_client: 2]
 
   alias Alternera.DataRedactor
-  alias Alternera.Partition.UUIDv7
   alias Alternera.Proxy.HttpExchange
   alias Alternera.Testing.FlowRun
+  alias Alternera.UUIDv7TestHelper
 
   @correlation "order-88213"
 
@@ -73,7 +73,7 @@ defmodule Alternera.Testing.FlowRunTest do
 
     HttpExchange
     |> Ash.Changeset.for_create(:create, Map.merge(base, attrs))
-    |> Ash.Changeset.force_change_attribute(:id, UUIDv7.from_datetime(at))
+    |> Ash.Changeset.force_change_attribute(:id, UUIDv7TestHelper.uuid7_from_datetime(at))
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 

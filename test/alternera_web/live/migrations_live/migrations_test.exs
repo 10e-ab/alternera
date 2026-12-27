@@ -15,7 +15,6 @@ defmodule AlterneraWeb.MigrationsLive.MigrationsTest do
   alias Alternera.DraftTokenFixtures
   alias Alternera.Licensing
   alias Alternera.MaskingFixtures
-  alias Alternera.Partition.UUIDv7
   alias Alternera.Pipelines.EnvironmentSettings
   alias Alternera.Pipelines.MigrationUnit
   alias Alternera.Proxy.HttpExchange
@@ -23,6 +22,7 @@ defmodule AlterneraWeb.MigrationsLive.MigrationsTest do
   alias Alternera.TenantFeatures
   alias Alternera.Testing.Environment
   alias Alternera.Testing.MigrationComparison
+  alias Alternera.UUIDv7TestHelper
 
   setup %{conn: conn} do
     tenant = create_tenant()
@@ -100,7 +100,7 @@ defmodule AlterneraWeb.MigrationsLive.MigrationsTest do
         attrs
       )
     )
-    |> Ash.Changeset.force_change_attribute(:id, UUIDv7.from_datetime(at))
+    |> Ash.Changeset.force_change_attribute(:id, UUIDv7TestHelper.uuid7_from_datetime(at))
     |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
   end
 
