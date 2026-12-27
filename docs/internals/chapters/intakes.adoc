@@ -722,7 +722,12 @@ failed link is logged without failing the create.
 exception: `transition` of an `approved` request to `in_progress`. That and
 `submit` are the two moves the assistant makes, and the conversation's
 server shows a permission card before each, whatever the user allowed before
-(`Assistant.RequestWork.always_asks?/3`, <<assistant>>).
+(`Assistant.RequestWork.always_asks?/3`, <<assistant-permission-proof>>). The
+action does not rely on that card: it refuses both to a conversation's key
+unless its context has `person_allowed` with the request's id, which
+`Mcp.IntakeTools` sets when `McpNormalizeInput` found that the user allowed that
+very call. Any other status is refused without a card
+(`RequestWork.persons_step/4`).
 
 [#intakes-steps]
 === The steps
@@ -798,7 +803,10 @@ filled in. The tools ask it, and so does the conversation's server before it
 shows a card. `pipeline_itself: true` lets the call through, and then the card
 always shows: the tools of `ToolScope.asks_by_argument/0`, which otherwise run
 without one, go to the conversation's server too, and it allows a call without the
-argument at once. A key that is no conversation's works on no request, so nothing
+argument at once. The card also always shows, on a request, for a save or commit that
+makes a new pipeline, for `delete_pipeline`, `create_pipeline_from_exchange` and the
+compiled pipelines, and for the tools that make, activate or discard a release or
+switch release control. A key that is no conversation's works on no request, so nothing
 changes for it unless it gives `request_id`.
 
 === The screens

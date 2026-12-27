@@ -495,7 +495,9 @@ What it changes for a request goes into the request's drafts. It does not
 change the pipeline itself, or the unsaved edits in an open editor, unless you
 ask for that in a message, and then the question that asks for your permission
 says that the pipeline itself is saved. It asks each time before it discards a
-draft. It does not put a draft into its pipeline.
+draft, makes or deletes a pipeline, or makes or activates a release, also when
+you let it [run such steps without asking](assistant.md#running-them-without-asking).
+It does not put a draft into its pipeline.
 
 **Ask for the 2 tests first** asks the assistant to write the tests that
 are missing, from what each scenario says, to run them and to name them

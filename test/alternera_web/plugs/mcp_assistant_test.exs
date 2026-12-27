@@ -16,6 +16,8 @@ defmodule AlterneraWeb.Plugs.McpAssistantTest do
   alias Alternera.Assistant.Conversations
   alias Alternera.Assistant.ConversationServer
   alias Alternera.Assistant.Permissions
+  alias Alternera.Intakes.Submissions
+  alias Alternera.Intakes.Types
   alias Alternera.Licensing
   alias Alternera.Mcp.AssistantTools
 
@@ -173,6 +175,98 @@ defmodule AlterneraWeb.Plugs.McpAssistantTest do
       assert_receive {:assistant, _, {:permission_resolved, _, :allowed, row}}
       assert row.outcome == :allowed
       assert row.kind == :permission
+    end
+  end
+
+  describe "a call the user is asked about each time" do
+    setup ctx do
+      {:ok, server} = Conversations.open(ctx.conversation.id)
+      on_exit(fn -> if Process.alive?(server), do: GenServer.stop(server) end)
+      Phoenix.PubSub.subscribe(Alternera.PubSub, ConversationServer.topic(ctx.conversation.id))
+
+      {:ok, type} =
+        Types.create(ctx.tenant.id, ctx.admin, %{key: "change", name: "Change"}, [
+          %{"key" => "what", "label" => "What", "type" => "short_text"}
+        ])
+
+      {:ok, request} =
+        Submissions.start(ctx.tenant.id, ctx.admin, type.id, "Retry orders", %{}, [])
+
+      %{request: request}
+    end
+
+    defp tool(conn, name, input),
+      do: rpc(conn, "tools/call", %{name: name, arguments: %{input: input}})
+
+    defp said(response), do: hd(response["result"]["content"])["text"]
+
+    defp status(ctx),
+      do: elem(Submissions.get(ctx.tenant.id, ctx.admin, ctx.request.id), 1).status
+
+    # The agent's question about a call, answered in the sidebar.
+    defp answered(ctx, name, input, answer) do
+      call =
+        Task.async(fn ->
+          Permissions.ask(ctx.conversation.id, %{
+            tool_name: "mcp__alternera__" <> name,
+            input: %{"input" => input},
+            tool_use_id: nil,
+            user_id: ctx.admin.id
+          })
+        end)
+
+      assert_receive {:assistant, _, {:permission_requested, card}}, 5_000
+      :ok = Permissions.answer(ctx.conversation.id, card.req_id, answer, ctx.admin)
+      Task.await(call)
+    end
+
+    # The conversation was started on no request.
+    test "a submit and a start run only on the user's Allow, once each", ctx do
+      submit = %{"request" => ctx.request.id}
+      start = %{"request" => ctx.request.id, "to" => "in_progress"}
+
+      assert said(tool(ctx.conn, "submit_request", submit)) =~ "has not allowed this call"
+      assert {:ok, :denied} = answered(ctx, "submit_request", submit, :deny)
+      assert refused?(tool(ctx.conn, "submit_request", submit))
+      assert status(ctx) == :draft
+
+      # An Allow is for those arguments; the agent adds nothing to them.
+      assert {:ok, :allowed} = answered(ctx, "submit_request", submit, :allow_session)
+      assert refused?(tool(ctx.conn, "submit_request", Map.put(submit, "note", "And more")))
+      refute refused?(tool(ctx.conn, "submit_request", submit))
+      assert status(ctx) == :submitted
+
+      ctx.request
+      |> Ecto.Changeset.change(status: :approved)
+      |> Alternera.Repo.update!(force: true)
+
+      assert said(tool(ctx.conn, "change_request_status", start)) =~ "has not allowed this call"
+      assert status(ctx) == :approved
+      # The arguments as a JSON text are asked about as the object is.
+      assert {:ok, :allowed} =
+               answered(ctx, "change_request_status", Jason.encode!(start), :allow)
+
+      refute refused?(tool(ctx.conn, "change_request_status", start))
+      assert status(ctx) == :in_progress
+      assert refused?(tool(ctx.conn, "change_request_status", start))
+    end
+
+    test "nothing the agent sends stands for the user's Allow", ctx do
+      input = %{"request" => ctx.request.id, "person_allowed" => true}
+      conn = put_req_header(ctx.conn, "person_allowed", "true")
+      assert refused?(tool(conn, "submit_request", input))
+
+      call = %{name: "submit_request", arguments: %{input: %{request: ctx.request.id}}}
+      batch = [%{jsonrpc: "2.0", id: 1, method: "tools/call", params: call}]
+      assert post(ctx.conn, "/mcp", Jason.encode!(batch)).resp_body =~ "one call at a time"
+      assert status(ctx) == :draft
+    end
+
+    test "a person's own key submits as before", ctx do
+      key = create_api_key(ctx.admin, ctx.tenant, %{role: :tenant_admin})
+      conn = authed(ctx.plain_conn, key.__metadata__[:plaintext_api_key])
+      refute refused?(tool(conn, "submit_request", %{"request" => ctx.request.id}))
+      assert status(ctx) == :submitted
     end
   end
 

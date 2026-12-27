@@ -22,6 +22,10 @@ defmodule Alternera.Assistant.RequestWork do
   a person who asked for the pipeline itself, lets it through; the server
   then always shows the card (`always_asks?/3`).
 
+  That card is enforced where the call arrives, not left to the agent:
+  `Plugs.McpNormalizeInput` runs such a call only when the person allowed that
+  very call (`person_allowed/3`, `Permissions.take/3`).
+
   A key that is no conversation's works on no request here: an external
   client names one with `request_id`, or changes the pipeline as before.
   """
@@ -31,12 +35,14 @@ defmodule Alternera.Assistant.RequestWork do
   alias Alternera.Accounts.ApiKey
   alias Alternera.Assistant.Conversation
   alias Alternera.Assistant.Conversations
+  alias Alternera.Assistant.Permissions
   alias Alternera.Editing.ParticipantToken
   alias Alternera.Intakes.Drafts
   alias Alternera.Intakes.Flow
   alias Alternera.Intakes.Intake
   alias Alternera.Intakes.Plan
   alias Alternera.Intakes.Submissions
+  alias Alternera.Intakes.Validations.NotByAssistant
   alias Alternera.Pipelines.Explore
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Work.RequestFlow
@@ -57,6 +63,11 @@ defmodule Alternera.Assistant.RequestWork do
   @test_tools ~w(update_pipeline_test delete_pipeline_test accept_pipeline_test_result
                  ignore_pipeline_test_field)
   @answer_tools ~w(update_pipeline_test_answer ignore_pipeline_test_update_field)
+  @moves ~w(discard_request_draft submit_request change_request_status)
+  # What changes which pipelines there are or serve traffic, past any draft.
+  @live_tools ~w(create_pipeline_release activate_pipeline_release discard_pipeline_release
+                 set_pipeline_release_control delete_pipeline create_pipeline_from_exchange
+                 activate_compiled_pipelines deactivate_compiled_pipelines)
 
   @doc "What the tools say of their `pipeline_itself` argument."
   @spec itself_argument() :: String.t()
@@ -214,23 +225,90 @@ defmodule Alternera.Assistant.RequestWork do
   @doc """
   Whether a call the user must see goes to a card whatever they allowed
   before: a discard of a request's draft, a request submitted or moved,
-  drafts started without a reviewed plan, and a change of the pipeline
-  itself while the conversation works on `request`.
+  drafts started without a reviewed plan, and, while the conversation works
+  on `request`, a change of the pipeline itself, a new pipeline, a pipeline
+  deleted and anything about its releases.
   """
   @spec always_asks?(request() | nil, String.t(), map()) :: boolean()
   def always_asks?(_request, tool, _args)
-      when tool in ~w(discard_request_draft submit_request change_request_status),
+      when tool in @moves,
       do: true
 
   def always_asks?(_request, "start_request_draft", args),
-    do: get(args, :without_plan) in [true, "true"]
+    do: true?(get(args, :without_plan))
 
   def always_asks?(nil, _tool, _args), do: false
-  def always_asks?(_request, tool, args), do: tool in guarded_tools() and itself?(args)
+  def always_asks?(_request, tool, _args) when tool in @live_tools, do: true
+
+  def always_asks?(_request, tool, args),
+    do: tool in guarded_tools() and (itself?(args) or new_pipeline?(tool, args))
+
+  # A save `refusal/3` lets through without `pipeline_itself` and that names
+  # no request: a pipeline that is not there yet.
+  defp new_pipeline?(tool, args) when tool in @text_tools,
+    do: get(args, :request_id) in [nil, ""]
+
+  defp new_pipeline?("commit_editing_session", args),
+    do: match?({:ok, {_tenant_id, :pipeline, _id}}, ParticipantToken.document(get(args, :token)))
+
+  defp new_pipeline?(_tool, _args), do: false
+
+  @doc """
+  Whether the person allowed this call of `tool` by the conversation, asked
+  where the call arrives: `:not_asked` for a call that needs no such word,
+  `:allowed` once for each card they allowed (it is used up here), else the
+  refusal.
+  """
+  @spec person_allowed(String.t(), String.t(), map()) ::
+          :not_asked | :allowed | {:error, String.t()}
+  def person_allowed(conversation_id, tool, args) do
+    with true <- tool in ["start_request_draft" | @moves ++ @live_tools ++ guarded_tools()],
+         {:ok, work} <- of_conversation(conversation_id),
+         true <- always_asks?(work, tool, args) do
+      if Permissions.take(conversation_id, tool, args) do
+        :allowed
+      else
+        Logger.warning(
+          "[Assistant] conversation #{conversation_id}: #{tool} refused, the user was not asked"
+        )
+
+        {:error,
+         "Nothing was done: the user has not allowed this call. They are asked about it " <>
+           "each time, in the assistant sidebar."}
+      end
+    else
+      false -> :not_asked
+      {:error, message} -> {:error, message}
+    end
+  end
 
   @doc "Whether a call says that the person asked for the pipeline itself."
   @spec itself?(map()) :: boolean()
-  def itself?(args), do: get(args, :pipeline_itself) in [true, "true"]
+  def itself?(args), do: true?(get(args, :pipeline_itself))
+
+  # Every spelling the tools' boolean arguments take for true
+  # (`Ecto.Type.cast/2`): one missed here would run without the question.
+  defp true?(value), do: value in [true, "true", "1"]
+
+  @doc """
+  The refusal of a `change_request_status` that is a person's step, so that
+  nobody is asked to allow it; nil for any other call, and for a request
+  that cannot be read (logged): the tool says so.
+  """
+  @spec persons_step(String.t(), map(), term(), String.t()) :: String.t() | nil
+  def persons_step("change_request_status", args, user, tenant_id) do
+    with "in_progress" <- to_string(get(args, :to)),
+         id when is_binary(id) <- get(args, :request),
+         {:ok, %Intake{status: status}} when status != :approved <-
+           Submissions.get(tenant_id, user, id) do
+      "The request is #{Flow.label(status)}: only an approved one can be started."
+    else
+      other when is_binary(other) -> NotByAssistant.refusal()
+      _approved_or_unread -> nil
+    end
+  end
+
+  def persons_step(_tool, _args, _user, _tenant_id), do: nil
 
   @doc """
   Why the assistant starts no draft of `intake` yet, or nil once it is

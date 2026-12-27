@@ -848,6 +848,14 @@ traffic could try to talk it into any of them. This covers the proxy's
 own tools; the coding agent's file edits and commands follow its
 **Permission mode**.
 
+Some steps ask you each time, whatever you picked here or allowed for the
+session. In every conversation: submitting a [request](requests.md), starting
+to build one, starting its drafts without a reviewed plan and discarding a
+draft. In a conversation that works on a request, also changing the pipeline
+itself, making or deleting a pipeline, choosing which compiled pipelines run,
+and making, activating or discarding a pipeline release or switching release
+control.
+
 Whatever your role, the agent may not change the tenant's masking
 settings (the data-access level among them), import settings, change
 members, roles, user accounts or tenants, run the installation's own

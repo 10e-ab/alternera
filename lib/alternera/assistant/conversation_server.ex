@@ -318,6 +318,11 @@ defmodule Alternera.Assistant.ConversationServer do
   def answer_permission(server, req_id, decision, user_id),
     do: GenServer.call(server, {:answer_permission, req_id, decision, user_id})
 
+  @doc false
+  @spec take_allowed(pid(), String.t(), map()) :: boolean()
+  def take_allowed(server, tool, args),
+    do: GenServer.call(server, {:take_allowed, tool, args}, 15_000)
+
   @doc """
   Stores a checked form proposal (`UiForms.prepare/4`), writes its
   `:proposal` row and returns the proposal's id.
@@ -391,6 +396,9 @@ defmodule Alternera.Assistant.ConversationServer do
         joined: MapSet.new(),
         # The `{tool, target}` pairs the user allowed for this session.
         session_grants: MapSet.new(),
+        # The calls the user allowed that are asked about every time, until
+        # each is made (`Permissions.take/3`) or the turn ends.
+        allowed_calls: [],
         proposals: %{},
         # The specs handed over with the page (`specs_for/2`): `specs_now`
         # is the text for the turn being started, `specs_sent` the key of
@@ -775,11 +783,19 @@ defmodule Alternera.Assistant.ConversationServer do
     outcome = if decision == :deny, do: :denied, else: :allowed
     Logger.info("Assistant conversation #{state.conversation.id}: permission #{decision}")
     state = if decision == :allow_session, do: grant_session(state), else: state
+    state = if outcome == :allowed, do: keep_allowed(state), else: state
     {:reply, :ok, resolve_permission(state, outcome, "#{outcome} in the sidebar")}
   end
 
   def handle_call({:answer_permission, _req_id, _decision, _user_id}, _from, state),
     do: {:reply, {:error, :unknown_request}, state}
+
+  def handle_call({:take_allowed, tool, args}, _from, state) do
+    call = {tool, args}
+
+    {:reply, call in state.allowed_calls,
+     %{state | allowed_calls: List.delete(state.allowed_calls, call)}}
+  end
 
   def handle_call(:conversation, _from, state), do: {:reply, state.conversation, state}
 
@@ -1660,6 +1676,7 @@ defmodule Alternera.Assistant.ConversationServer do
     state =
       if state.pending, do: resolve_permission(state, :denied, "the turn ended"), else: state
 
+    state = %{state | allowed_calls: []}
     keep_streamed_text(state, turn)
     end_tasks(turn, state)
 
@@ -1911,6 +1928,7 @@ defmodule Alternera.Assistant.ConversationServer do
         cond do
           message =
               RequestWork.refusal(work, name, args) ||
+                RequestWork.persons_step(name, args, state.user, state.conversation.tenant_id) ||
                 RequestWork.unplanned(name, args, state.user, state.conversation.tenant_id) ->
             Logger.warning(
               "Assistant conversation #{state.conversation.id}: #{name} refused: #{message}"
@@ -1928,7 +1946,8 @@ defmodule Alternera.Assistant.ConversationServer do
 
           true ->
             details = card_details(state, request.tool_name, request.input)
-            {:noreply, open_card(state, request, details, from)}
+            state = open_card(state, request, details, from)
+            {:noreply, put_in(state.pending[:asked_call], {name, args})}
         end
 
       # Logged by `of_conversation/1`.
@@ -1939,8 +1958,24 @@ defmodule Alternera.Assistant.ConversationServer do
 
   defp ask_by_request(request, from, state), do: ask_grant_or_card(request, from, state)
 
+  # As the call itself is read (`Plugs.McpNormalizeInput`), which also takes
+  # the arguments as a JSON text: read as none here, they would be allowed
+  # without the question.
   defp call_arguments(%{"input" => %{} = args}), do: args
+
+  defp call_arguments(%{"input" => text}) when is_binary(text) do
+    case Jason.decode(text) do
+      {:ok, %{} = args} -> args
+      _not_an_object -> %{}
+    end
+  end
+
   defp call_arguments(_input), do: %{}
+
+  defp keep_allowed(%{pending: %{asked_call: call}} = state),
+    do: %{state | allowed_calls: [call | state.allowed_calls]}
+
+  defp keep_allowed(state), do: state
 
   defp ask_grant_or_card(request, from, state) do
     {title, target, change} = details = card_details(state, request.tool_name, request.input)
@@ -2383,7 +2418,7 @@ defmodule Alternera.Assistant.ConversationServer do
       # prompt or tools. So the agent's memory goes, as on Clear context,
       # and the transcript says so.
       state =
-        %{state | session_grants: MapSet.new()}
+        %{state | session_grants: MapSet.new(), allowed_calls: []}
         |> leave_joined()
         |> drop_context("tenant switch")
 

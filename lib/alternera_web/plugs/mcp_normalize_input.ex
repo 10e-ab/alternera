@@ -14,6 +14,12 @@ defmodule AlterneraWeb.Plugs.McpNormalizeInput do
   compile time. A plugin's tools (`Pipelines.PluginTools`) are kept only
   while the plugin is installed, read the same way.
 
+  A conversation's call that the person is asked about each time
+  (`Assistant.RequestWork.always_asks?/3`) runs only when they allowed that
+  very call, whatever the agent did about the question; the answer goes to
+  the tool in Ash's context as `person_allowed: true`. A conversation key's
+  JSON-RPC batch is refused, since these checks read one call.
+
   After the feature gates comes the assistant's narrowing
   (`Alternera.Assistant.ToolScope`): a conversation key loses the
   tools its tenant's `assistant_data_access` level does not allow, and any
@@ -39,6 +45,7 @@ defmodule AlterneraWeb.Plugs.McpNormalizeInput do
   alias Alternera.Accounts.ApiKey
   alias Alternera.Assistant.ContextOverrides
   alias Alternera.Assistant.Folders
+  alias Alternera.Assistant.RequestWork
   alias Alternera.Assistant.ToolScope
   alias Alternera.AssistantTraffic
   alias Alternera.Licensing
@@ -86,8 +93,16 @@ defmodule AlterneraWeb.Plugs.McpNormalizeInput do
     log_narrowed_call(params, opts[:tools], key)
     log_disabled_call(params, off, tenant_id)
     closed_call = closed_call(params, closed, tenant_id)
+    conversation? = ToolScope.conversation_key?(key)
 
     cond do
+      conversation? and is_list(params["_json"]) ->
+        Logger.warning(
+          "[McpNormalizeInput] Refused a batch of conversation #{key.conversation_id}"
+        )
+
+        tool_error(conn, params, "Send one call at a time: a batch is not taken.")
+
       own_model_call?(params, key) ->
         refuse_own_model_call(conn, params, key)
 
@@ -98,12 +113,48 @@ defmodule AlterneraWeb.Plugs.McpNormalizeInput do
         tool_error(conn, params, refusal)
 
       true ->
+        run_allowed(conn, params, key, session_id, opts)
+    end
+  end
+
+  # Last, since it uses up what the person allowed.
+  defp run_allowed(conn, params, key, session_id, opts) do
+    case person_allowed(params, key, opts[:tools]) do
+      {:error, message} ->
+        tool_error(conn, params, message)
+
+      allowed ->
         conn
+        |> put_allowed(allowed)
         |> single_text_block_for_permission_answers(params)
         |> with_tenant_tool_descriptions(params)
         |> Server.handle_post(params, session_id, opts)
     end
   end
+
+  defp put_allowed(conn, :allowed) do
+    context = Ash.PlugHelpers.get_context(conn) || %{}
+    Ash.PlugHelpers.set_context(conn, Map.put(context, :person_allowed, true))
+  end
+
+  defp put_allowed(conn, :not_asked), do: conn
+
+  # Asked only of a tool the key may call: any other is answered below.
+  defp person_allowed(
+         %{"method" => "tools/call", "params" => %{"name" => name} = call},
+         key,
+         tools
+       )
+       when is_binary(name) and is_list(tools) do
+    if ToolScope.conversation_key?(key) and Enum.any?(tools, &(to_string(&1) == name)),
+      do: RequestWork.person_allowed(key.conversation_id, name, call_input(call)),
+      else: :not_asked
+  end
+
+  defp person_allowed(_params, _key, _tools), do: :not_asked
+
+  defp call_input(%{"arguments" => %{"input" => %{} = input}}), do: input
+  defp call_input(_call), do: %{}
 
   # A tool of a feature the tenant turned off (`Alternera.TenantFeatures`)
   # is not listed, and a call to one says why rather than "tool not found".

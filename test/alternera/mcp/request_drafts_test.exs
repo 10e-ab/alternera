@@ -502,8 +502,18 @@ defmodule Alternera.Mcp.RequestDraftsTest do
       assert refused =~ "request_id"
     end
 
+    # Without the user's word on it, the action itself refuses.
+    move = %{request: request.id, to: :in_progress}
+    assert said(call.(IntakeTools, :change_request_status, move)) =~ "has not allowed"
+
     assert {:ok, moved} =
-             call.(IntakeTools, :change_request_status, %{request: request.id, to: :in_progress})
+             IntakeTools
+             |> Ash.ActionInput.for_action(:change_request_status, move,
+               actor: actor,
+               tenant: ctx.tenant.id,
+               context: %{person_allowed: true}
+             )
+             |> Ash.run_action()
 
     # The plan comes first, and a person reviews it.
     assert moved.next =~ "analysis"
@@ -659,6 +669,48 @@ defmodule Alternera.Mcp.RequestDraftsTest do
       assert card.title =~ "Changes the pipeline itself"
       :ok = Permissions.answer(id, card.req_id, :allow_session, ctx.admin)
       assert {:ok, :allowed} = Task.await(call)
+    end
+  end
+
+  test "on a request, what goes past its drafts is asked about whatever was allowed", ctx do
+    actor = on_request(ctx, ctx.request)
+    {:ok, work} = RequestWork.current(actor)
+    asks? = &RequestWork.always_asks?(work, &1, &2)
+
+    for tool <- ~w(create_pipeline_release activate_pipeline_release delete_pipeline
+                   set_pipeline_release_control create_pipeline_from_exchange),
+        do: assert(asks?.(tool, %{}) and not RequestWork.always_asks?(nil, tool, %{}))
+
+    # A pipeline that is not there yet, and every spelling of true.
+    assert asks?.("save_pipeline_text", %{"text" => "name: New"})
+    refute asks?.("save_pipeline_text", %{"request_id" => ctx.request.id})
+
+    for yes <- [true, "true", "1"] do
+      assert asks?.("apply_editing_ops", %{"pipeline_itself" => yes})
+      assert asks?.("start_request_draft", %{"without_plan" => yes})
+    end
+  end
+
+  test "nobody is asked about a status that is a person's to set", ctx do
+    request = request!(ctx, [ctx.sales], :submitted)
+    id = on_request(ctx, request).__metadata__.api_key.conversation_id
+    {:ok, server} = Conversations.open(id)
+    on_exit(fn -> if Process.alive?(server), do: GenServer.stop(server) end)
+
+    for {to, why} <- [
+          {"approved", "a person's"},
+          {"built", "a person's"},
+          {"in_progress", "only an approved one"}
+        ] do
+      assert {:ok, {:refused, message}} =
+               Permissions.ask(id, %{
+                 tool_name: "mcp__alternera__change_request_status",
+                 input: %{"input" => %{"request" => request.id, "to" => to}},
+                 tool_use_id: nil,
+                 user_id: ctx.admin.id
+               })
+
+      assert message =~ why
     end
   end
 

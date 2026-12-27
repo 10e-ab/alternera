@@ -1498,6 +1498,18 @@ other tool's is `{tool, target}`, so that allowing one command or file does
 not allow the tool. The grants live in the server process only and a tenant switch clears
 them.
 
+[#assistant-permission-proof]
+*Asked every time.* For a call that `RequestWork.always_asks?/3` names, neither
+the grants nor the settings below count, and the card alone is not trusted to
+have been shown. An Allow puts the tool and its arguments in the server's
+`allowed_calls`. When the call arrives, `McpNormalizeInput` asks
+`RequestWork.person_allowed/3`, which takes that entry (`Permissions.take/3`):
+one Allow is one call with the same arguments, in the same turn. Without an
+entry the call is a tool error and nothing runs, so an agent that goes to
+`/mcp` past its own permission prompt gets no further. With one,
+`person_allowed: true` goes into Ash's context for the tool. A JSON-RPC batch
+from a conversation key is refused, since the check reads one call.
+
 After the session grants, `ask_permission` asks `Assistant.AutoApprove.allowed?/3`
 whether the user's settings let the call run without a card. The card
 tools fall into five groups, `ToolScope.card_groups/0` (`:writes`,

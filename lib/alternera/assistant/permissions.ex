@@ -91,6 +91,26 @@ defmodule Alternera.Assistant.Permissions do
       when decision in [:allow, :allow_session, :deny],
       do: do_answer(conversation_id, req_id, decision, user)
 
+  @doc """
+  Uses up the user's Allow of a call `RequestWork.always_asks?/3` names: true
+  once for each card allowed, for that tool with those very arguments, in the
+  turn it was asked in.
+  """
+  @spec take(String.t(), String.t(), map()) :: boolean()
+  def take(conversation_id, tool, args) do
+    case Conversations.lookup(conversation_id) do
+      nil -> false
+      pid -> ConversationServer.take_allowed(pid, tool, args)
+    end
+  catch
+    :exit, reason ->
+      Logger.error(
+        "Assistant conversation #{conversation_id}: what the user allowed not read: #{inspect(reason)}"
+      )
+
+      false
+  end
+
   defp do_answer(conversation_id, req_id, decision, user) do
     result =
       case Conversations.lookup(conversation_id) do

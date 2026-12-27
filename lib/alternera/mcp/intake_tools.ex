@@ -417,7 +417,14 @@ defmodule Alternera.Mcp.IntakeTools do
         with_context(context, "submit_request", fn tenant_id, actor ->
           with {:ok, intake} <- fetch_intake(tenant_id, actor, input.arguments.request),
                {:ok, submitted} <-
-                 Submissions.submit(intake, actor, %{}, nil, input.arguments[:note]) do
+                 Submissions.submit(
+                   intake,
+                   actor,
+                   %{},
+                   nil,
+                   input.arguments[:note],
+                   allowed(intake, context)
+                 ) do
             {:ok, %{id: submitted.id, status: submitted.status}}
           else
             {:error, message} when is_binary(message) ->
@@ -457,7 +464,7 @@ defmodule Alternera.Mcp.IntakeTools do
           args = input.arguments
 
           with {:ok, intake} <- fetch_intake(tenant_id, actor, args.request),
-               {:ok, moved} <- move(intake, actor, args) do
+               {:ok, moved} <- move(intake, actor, args, context) do
             {:ok, moved_result(moved, actor)}
           else
             {:error, message} when is_binary(message) -> {:error, message}
@@ -644,7 +651,7 @@ defmodule Alternera.Mcp.IntakeTools do
 
   # `without_yes` is the page's Approve without the yes. The move refuses
   # the assistant too, but only after the reason would be kept.
-  defp move(intake, actor, %{without_yes: reason} = args) when is_binary(reason) do
+  defp move(intake, actor, %{without_yes: reason} = args, _context) when is_binary(reason) do
     cond do
       args.to != :approved ->
         {:error, "without_yes goes with a move to approved"}
@@ -661,7 +668,15 @@ defmodule Alternera.Mcp.IntakeTools do
     end
   end
 
-  defp move(intake, actor, args), do: Submissions.transition(intake, actor, args.to, args[:note])
+  defp move(intake, actor, args, context),
+    do: Submissions.transition(intake, actor, args.to, args[:note], allowed(intake, context))
+
+  # The person's word on this very call, which `Plugs.McpNormalizeInput` put
+  # in the server's own context, for `Validations.NotByAssistant`.
+  defp allowed(intake, %{source_context: %{person_allowed: true}}),
+    do: %{person_allowed: to_string(intake.id)}
+
+  defp allowed(_intake, _context), do: %{}
 
   # What comes next once a request is being built.
   defp moved_result(%{status: :in_progress} = moved, actor),

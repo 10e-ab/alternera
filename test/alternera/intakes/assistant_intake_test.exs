@@ -94,25 +94,38 @@ defmodule Alternera.Intakes.AssistantIntakeTest do
     assert IntakeLinks.link_created(actor, :pipeline, pipeline.id) == :none
   end
 
-  test "the assistant submits and starts building, and takes no other step", ctx do
+  test "the assistant submits and starts building once allowed, and takes no other step", ctx do
     actor = with_conversation_key(ctx.admin, ctx.tenant, Ecto.UUID.generate())
 
     assert {:ok, intake} =
              Submissions.save(intake!(ctx), actor, %{answers: %{"purpose" => "Send orders"}})
 
-    assert {:ok, submitted} = Submissions.submit(intake, actor, %{})
+    # What `Mcp.IntakeTools` passes on once the user allowed the call.
+    allowed = %{person_allowed: intake.id}
+    other = %{person_allowed: Ecto.UUID.generate()}
+
+    for context <- [%{}, other, %{person_allowed: true}] do
+      assert {:error, error} = Submissions.submit(intake, actor, %{}, nil, nil, context)
+      assert inspect(error) =~ "has not allowed this step"
+    end
+
+    assert {:ok, submitted} = Submissions.submit(intake, actor, %{}, nil, nil, allowed)
 
     for to <- [:approved, :declined] do
-      assert {:error, error} = Submissions.transition(submitted, actor, to, nil)
+      assert {:error, error} = Submissions.transition(submitted, actor, to, nil, allowed)
       assert inspect(error) =~ "a person's"
     end
 
     # Not past the approval either.
-    assert {:error, _} = Submissions.transition(submitted, actor, :in_progress, nil)
+    assert {:error, _} = Submissions.transition(submitted, actor, :in_progress, nil, allowed)
     assert {:ok, approved} = Submissions.transition(submitted, ctx.admin, :approved, nil)
-    assert {:ok, started} = Submissions.transition(approved, actor, :in_progress, nil)
+    assert {:error, _} = Submissions.transition(approved, actor, :in_progress, nil)
+
+    assert {:ok, started} =
+             Submissions.transition(approved, actor, :in_progress, nil, allowed)
+
     assert started.status == :in_progress
-    assert {:error, error} = Submissions.transition(started, actor, :built, nil)
+    assert {:error, error} = Submissions.transition(started, actor, :built, nil, allowed)
     assert inspect(error) =~ "a person's"
   end
 
