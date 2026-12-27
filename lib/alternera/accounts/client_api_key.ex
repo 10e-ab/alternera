@@ -11,6 +11,17 @@ defmodule Alternera.Accounts.ClientApiKey do
   create action's metadata (`:plaintext_key`), shown once; `key_hint` keeps
   its first characters so a list can tell keys apart.
 
+  A key may also be a client ID and secret the client already has from
+  another platform (`:add_existing`), so that its requests need not change
+  when an API moves here: `existing_client_id` holds the ID, and `key_hash`
+  is `pair_hash/3` over the tenant, the ID and the secret, so the same pair
+  may be used in two tenants. Such a pair is presented in two headers and
+  signs in at a site that accepts the `:client_secret` method; the secret is
+  never shown again, not even once. Its secret was made elsewhere, so it must
+  be at least 16 characters long: the hash is a fast one, and a
+  request from a blocked address may still try it. It cannot be replaced
+  here, only turned off, ended or removed, and only an admin adds one.
+
   A key opens only the reverse door. It signs in while it is active, before
   its `expires_at` (none: no expiry), while its client is active and may
   sign in at the site (`Client.all_reverse_sites`,
@@ -38,6 +49,8 @@ defmodule Alternera.Accounts.ClientApiKey do
 
   @key_prefix "alternera_ck_"
   @phase_out_days 7
+  @min_secret_length 16
+  @max_secret_length 500
   @hint_length byte_size(@key_prefix) + 4
 
   postgres do
@@ -71,6 +84,7 @@ defmodule Alternera.Accounts.ClientApiKey do
   code_interface do
     domain Alternera.Accounts
     define :create
+    define :add_existing
     define :update
     define :destroy
   end
@@ -94,6 +108,43 @@ defmodule Alternera.Accounts.ClientApiKey do
           metadata = Map.put(record.__metadata__ || %{}, :plaintext_key, key)
           {:ok, %{record | __metadata__: metadata}}
         end)
+      end
+    end
+
+    create :add_existing do
+      description "A client ID and secret the client already has from another platform; only a hash of the pair is stored."
+      accept [:client_id, :tenant_id, :name, :expires_at, :existing_client_id]
+
+      # Its length is checked below, not by a constraint, whose error would
+      # quote the secret.
+      argument :secret, :string do
+        allow_nil? false
+        sensitive? true
+      end
+
+      validate present(:existing_client_id)
+      validate Alternera.Accounts.Validations.ClientInTenant
+
+      change fn changeset, _context ->
+        id = Ash.Changeset.get_attribute(changeset, :existing_client_id)
+        tenant_id = changeset.tenant || Ash.Changeset.get_attribute(changeset, :tenant_id)
+        secret = Ash.Changeset.get_argument(changeset, :secret)
+
+        cond do
+          not (is_binary(id) and is_binary(secret) and is_binary(tenant_id)) ->
+            changeset
+
+          String.length(secret) not in @min_secret_length..@max_secret_length ->
+            Ash.Changeset.add_error(changeset,
+              field: :secret,
+              message: "must be #{@min_secret_length} to #{@max_secret_length} characters"
+            )
+
+          true ->
+            changeset
+            |> Ash.Changeset.force_change_attribute(:key_hash, pair_hash(tenant_id, id, secret))
+            |> Ash.Changeset.force_change_attribute(:key_hint, id)
+        end
       end
     end
 
@@ -153,7 +204,7 @@ defmodule Alternera.Accounts.ClientApiKey do
       authorize_if always()
     end
 
-    policy action_type(:create) do
+    policy action(:create) do
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
 
       authorize_if expr(
@@ -183,7 +234,7 @@ defmodule Alternera.Accounts.ClientApiKey do
       authorize_if Alternera.Checks.HandlesClientKeys
     end
 
-    policy action(:update) do
+    policy action([:update, :add_existing]) do
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
 
       authorize_if expr(
@@ -228,7 +279,16 @@ defmodule Alternera.Accounts.ClientApiKey do
     attribute :key_hint, :string do
       allow_nil? false
       public? true
-      description "The key's first characters, to tell keys apart in a list."
+
+      description "The key's first characters, to tell keys apart in a list; the client ID of an existing client ID and secret."
+    end
+
+    attribute :existing_client_id, :string do
+      allow_nil? true
+      public? true
+      constraints min_length: 1, max_length: 255
+
+      description "The client ID of a client ID and secret from another platform; empty for a key made here."
     end
 
     attribute :active, :boolean do
@@ -269,7 +329,9 @@ defmodule Alternera.Accounts.ClientApiKey do
   identities do
     # Global: a request is signed in by its key alone, before its tenant is
     # checked, so the lookup and the index are on the hash alone.
-    identity :unique_key_hash, [:key_hash], all_tenants?: true
+    identity :unique_key_hash, [:key_hash],
+      all_tenants?: true,
+      message: "is already in use"
   end
 
   @doc "How many days a replaced key keeps working."
@@ -290,6 +352,26 @@ defmodule Alternera.Accounts.ClientApiKey do
   @spec hash(String.t()) :: String.t()
   def hash(key) when is_binary(key),
     do: :crypto.hash(:sha256, key) |> Base.encode16(case: :lower)
+
+  @doc """
+  The stored form of the existing client ID `id` and `secret` in tenant
+  `tenant_id`: a SHA-256 over all three, each with its length, so no other
+  split of the same text hashes alike.
+  """
+  @spec pair_hash(String.t(), String.t(), String.t()) :: String.t()
+  def pair_hash(tenant_id, id, secret) do
+    ["client_secret", tenant_id, id, secret]
+    |> Enum.map_join(&"#{byte_size(&1)}:#{&1}")
+    |> hash()
+  end
+
+  @doc "The shortest secret `:add_existing` takes."
+  @spec min_secret_length() :: pos_integer()
+  def min_secret_length, do: @min_secret_length
+
+  @doc "Whether `key` is a client ID and secret from another platform."
+  @spec existing?(map()) :: boolean()
+  def existing?(key), do: is_binary(key.existing_client_id)
 
   defp mint, do: @key_prefix <> Base.url_encode64(:crypto.strong_rand_bytes(24), padding: false)
 end

@@ -156,6 +156,8 @@ defmodule Alternera.Assistant.ToolScope do
     :regenerate_client,
     :update_client,
     :create_client_api_key,
+    # Takes a secret, which the assistant should never be told.
+    :add_client_secret,
     :generate_proxy_client_cert,
     # Would widen what the assistant may read: its own tenant's
     # assistant_data_access and the mask and redaction lists, or a settings

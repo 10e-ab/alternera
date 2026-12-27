@@ -189,6 +189,17 @@ defmodule Alternera.Proxy.ReverseHeaders do
     for {name, _value} <- headers, twin_bytes?(name), fold_twin(name) == header, do: name
   end
 
+  @doc """
+  Whether `name` is another header than `header` (both lower case) that an
+  upstream handing headers on CGI-style may read as the same one: they
+  differ only in `-`, `_` and `.`, whichever of the two holds which.
+  """
+  @spec same_to_cgi?(String.t(), String.t()) :: boolean()
+  def same_to_cgi?(name, header) when is_binary(name) and is_binary(header) do
+    byte_size(name) == byte_size(header) and name != header and
+      fold_twin(name) == fold_twin(header)
+  end
+
   defp twin_bytes?(name) when is_binary(name), do: :binary.match(name, ["_", "."]) != :nomatch
   defp twin_bytes?(_name), do: false
 

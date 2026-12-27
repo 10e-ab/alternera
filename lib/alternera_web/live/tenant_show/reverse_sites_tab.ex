@@ -37,6 +37,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
 
   @sign_in_method_options [
     {"api_key", "API key"},
+    {"client_secret", "Existing client ID and secret"},
     {"jwt", "Token from a trusted issuer (JWT or introspection)"},
     {"tenant_token", "Token from this tenant's token endpoint"},
     {"client_certificate", "Client certificate"},

@@ -73,6 +73,7 @@ defmodule Alternera.Mcp.AdminTools do
       route :patch, "/users/:user_id/admin-status", :update_user_admin_status
       route :get, "/tenants/:tenant_id/clients/:client_id/api-keys", :list_client_api_keys
       route :post, "/tenants/:tenant_id/clients/:client_id/api-keys", :create_client_api_key
+      route :post, "/tenants/:tenant_id/clients/:client_id/client-secrets", :add_client_secret
       route :patch, "/tenants/:tenant_id/client-api-keys/:api_key_id", :update_client_api_key
       route :delete, "/tenants/:tenant_id/client-api-keys/:api_key_id", :delete_client_api_key
       route :get, "/tenants/:tenant_id/trusted-issuers", :list_trusted_issuers
@@ -887,7 +888,8 @@ defmodule Alternera.Mcp.AdminTools do
       description """
       List the API keys of a client: the keys it signs in with at
       reverse sites that ask clients to sign in. A key itself is never
-      listed, only its first characters (key_hint).
+      listed, only its first characters (key_hint). existing_client_id is
+      set for a client ID and secret from another platform.
       """
 
       argument :client_id, :uuid do
@@ -962,6 +964,64 @@ defmodule Alternera.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in create_client_api_key: #{Exception.message(error)}")
+            ToolFailure.rescued(error)
+        end
+      end
+    end
+
+    action :add_client_secret, :map do
+      description """
+      Add a client ID and secret a client already has from another
+      platform, so its requests need not change when an API moves here. It
+      signs in at sites that accept client_secret. The secret is never
+      returned. Change or delete it as a client API key.
+      """
+
+      argument :client_id, :uuid do
+        description "UUID of the client"
+        allow_nil? false
+      end
+
+      argument :name, :string do
+        description "What the pair is for, shown in lists (1-100 characters)"
+        allow_nil? false
+      end
+
+      argument :existing_client_id, :string do
+        description "The client ID the client sends (1-255 characters)"
+        allow_nil? false
+      end
+
+      argument :secret, :string do
+        description "The client secret the client sends (16-500 characters)"
+        allow_nil? false
+        sensitive? true
+      end
+
+      argument :expires_at, :utc_datetime do
+        description "When the pair stops signing in (ISO 8601); omitted = never"
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, tenant_id, opts} = extract_context(context)
+
+          attrs =
+            input.arguments
+            |> Map.take([:client_id, :name, :existing_client_id, :secret, :expires_at])
+            |> Map.put(:tenant_id, tenant_id)
+
+          case Ash.create(ClientApiKey, attrs, [action: :add_existing] ++ opts) do
+            {:ok, key} ->
+              {:ok, format_api_key(key)}
+
+            {:error, error} ->
+              ErrorLog.log("add client secret", error)
+              {:error, "Failed to add the client secret: #{Exception.message(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in add_client_secret: #{Exception.message(error)}")
             ToolFailure.rescued(error)
         end
       end
@@ -2365,6 +2425,7 @@ defmodule Alternera.Mcp.AdminTools do
     policy action([
              :list_client_api_keys,
              :create_client_api_key,
+             :add_client_secret,
              :update_client_api_key,
              :delete_client_api_key
            ]) do
@@ -2594,6 +2655,7 @@ defmodule Alternera.Mcp.AdminTools do
       client_id: key.client_id,
       name: key.name,
       key_hint: key.key_hint,
+      existing_client_id: key.existing_client_id,
       active: key.active,
       expires_at: key.expires_at,
       inserted_at: key.inserted_at,

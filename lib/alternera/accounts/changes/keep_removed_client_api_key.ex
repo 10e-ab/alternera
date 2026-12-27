@@ -21,21 +21,7 @@ defmodule Alternera.Accounts.Changes.KeepRemovedClientApiKey do
   @impl true
   def change(changeset, _opts, _context) do
     Ash.Changeset.after_action(changeset, fn _changeset, key ->
-      RemovedClientApiKey
-      |> Ash.Changeset.for_create(
-        :keep,
-        %{
-          id: key.id,
-          key_hash: key.key_hash,
-          key_hint: key.key_hint,
-          client_id: key.client_id,
-          removed_at: DateTime.utc_now() |> DateTime.truncate(:second)
-        },
-        actor: SystemActor.new(),
-        tenant: key.tenant_id
-      )
-      |> Ash.create()
-      |> case do
+      case keep(key) do
         {:ok, _kept} ->
           {:ok, key}
 
@@ -47,5 +33,25 @@ defmodule Alternera.Accounts.Changes.KeepRemovedClientApiKey do
           {:error, error}
       end
     end)
+  end
+
+  @doc "Keeps the hash of `key`, which is about to go or has gone."
+  @spec keep(struct()) :: {:ok, struct()} | {:error, term()}
+  def keep(key) do
+    RemovedClientApiKey
+    |> Ash.Changeset.for_create(
+      :keep,
+      %{
+        id: key.id,
+        key_hash: key.key_hash,
+        key_hint: key.key_hint,
+        client_id: key.client_id,
+        existing_pair: is_binary(key.existing_client_id),
+        removed_at: DateTime.utc_now() |> DateTime.truncate(:second)
+      },
+      actor: SystemActor.new(),
+      tenant: key.tenant_id
+    )
+    |> Ash.create()
   end
 end

@@ -1205,6 +1205,13 @@ defmodule Alternera.Mcp do
       """
     end
 
+    tool :add_client_secret, Alternera.Mcp.AdminTools, :add_client_secret do
+      description """
+      Add a client ID and secret a client already has from another platform,
+      for reverse sites that accept the client_secret method.
+      """
+    end
+
     tool :update_client_api_key, Alternera.Mcp.AdminTools, :update_client_api_key do
       description "Rename, turn off or on, or change the expiry of a client's API key."
     end

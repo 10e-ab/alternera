@@ -12,6 +12,12 @@ defmodule Alternera.Accounts.RemovedClientApiKey do
   here. Read and written only by the system; rows older than
   `refusals_retention_days` (90) are deleted by `Proxy.ClientUse.Flusher`.
   Not exported.
+
+  A client ID and secret from another platform (`existing_pair`) is kept for
+  as long as its tenant, also after its client is deleted
+  (`Changes.KeepDeletedClientPairs`), when it has no client: where the upstream still checks such pairs, one
+  removed here must stay refused rather than become a pair only the upstream
+  knows (`Proxy.ApiKeySignIn.attempt_pair/3`).
   """
 
   use Ash.Resource,
@@ -26,7 +32,7 @@ defmodule Alternera.Accounts.RemovedClientApiKey do
 
     references do
       reference :tenant, on_delete: :delete
-      reference :client, on_delete: :delete
+      reference :client, on_delete: :nilify
     end
 
     custom_indexes do
@@ -39,7 +45,7 @@ defmodule Alternera.Accounts.RemovedClientApiKey do
     defaults [:read, :destroy]
 
     create :keep do
-      accept [:id, :key_hash, :key_hint, :removed_at, :client_id]
+      accept [:id, :key_hash, :key_hint, :removed_at, :client_id, :existing_pair]
     end
   end
 
@@ -78,6 +84,13 @@ defmodule Alternera.Accounts.RemovedClientApiKey do
       public? true
     end
 
+    attribute :existing_pair, :boolean do
+      allow_nil? false
+      default false
+      public? true
+      description "Whether the key was a client ID and secret from another platform."
+    end
+
     attribute :removed_at, :utc_datetime do
       allow_nil? false
       public? true
@@ -92,7 +105,7 @@ defmodule Alternera.Accounts.RemovedClientApiKey do
     end
 
     belongs_to :client, Alternera.Accounts.Client do
-      allow_nil? false
+      description "None once the client is deleted."
       public? true
       attribute_writable? true
     end

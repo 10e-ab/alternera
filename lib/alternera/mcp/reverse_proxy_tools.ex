@@ -198,12 +198,25 @@ defmodule Alternera.Mcp.ReverseProxyTools do
         description "The request header the API key is read from, lower case (max 100 characters). Omit or null to read Authorization: Bearer <key>"
       end
 
+      argument :client_id_header, :string do
+        description "Header of the client ID, for client_secret (default client-id)"
+      end
+
+      argument :client_secret_header, :string do
+        description "Header of the secret, for client_secret (default client-secret)"
+      end
+
+      argument :upstream_checks_client_secret, :boolean do
+        description "The upstream checks the client_secret pair too: pass it on, and an unknown pair as anonymous. Default false"
+      end
+
       argument :sign_in_methods, {:array, :atom} do
-        description "How clients sign in under optional and required: any of api_key (a client's API key), jwt (a token from one of trusted_issuer_ids), tenant_token (an access token from the tenant's own token endpoint, minted for this site), client_certificate (a client's registered client certificate, asked for in the TLS handshake) and client_address (an IP address reserved to a client that signs in by address; only when the request presents no other credential, and only the connection's own address: behind a load balancer it is the balancer's). Default [api_key]"
+        description "How clients sign in under optional and required: any of api_key (a client's API key), client_secret (a client's ID and secret from another platform), jwt (a token from one of trusted_issuer_ids), tenant_token (an access token from the tenant's own token endpoint, minted for this site), client_certificate (a client's registered client certificate, asked for in the TLS handshake) and client_address (an IP address reserved to a client that signs in by address; only when the request presents no other credential, and only the connection's own address: behind a load balancer it is the balancer's). Default [api_key]"
 
         constraints items: [
                       one_of: [
                         :api_key,
+                        :client_secret,
                         :jwt,
                         :tenant_token,
                         :client_certificate,
@@ -260,6 +273,9 @@ defmodule Alternera.Mcp.ReverseProxyTools do
               :sign_in,
               :sign_in_methods,
               :api_key_header,
+              :client_id_header,
+              :client_secret_header,
+              :upstream_checks_client_secret,
               :trusted_issuer_ids,
               :pass_token_upstream,
               :default_usage_plan_id,
@@ -385,7 +401,7 @@ defmodule Alternera.Mcp.ReverseProxyTools do
       end
 
       argument :sign_in, :atom do
-        description "Whether clients sign in: open (no one does), optional (a client may; a request without a credential goes on anonymous) or required (a request without one that signs in is answered 401). Under both, a credential that does not sign in is answered 401. How: sign_in_methods"
+        description "As on create_reverse_site"
         constraints one_of: [:open, :optional, :required]
       end
 
@@ -393,12 +409,25 @@ defmodule Alternera.Mcp.ReverseProxyTools do
         description "The request header the API key is read from, lower case (max 100 characters). Send null or an empty string to read Authorization: Bearer <key>; leave it out to keep the current value"
       end
 
+      argument :client_id_header, :string do
+        description "As on create_reverse_site"
+      end
+
+      argument :client_secret_header, :string do
+        description "As on create_reverse_site"
+      end
+
+      argument :upstream_checks_client_secret, :boolean do
+        description "As on create_reverse_site"
+      end
+
       argument :sign_in_methods, {:array, :atom} do
-        description "How clients sign in under optional and required: any of api_key (a client's API key), jwt (a token from one of trusted_issuer_ids), tenant_token (an access token from the tenant's own token endpoint, minted for this site), client_certificate (a client's registered client certificate, asked for in the TLS handshake) and client_address (an IP address reserved to a client that signs in by address; only when the request presents no other credential, and only the connection's own address: behind a load balancer it is the balancer's). Default [api_key]"
+        description "The whole list, as on create_reverse_site"
 
         constraints items: [
                       one_of: [
                         :api_key,
+                        :client_secret,
                         :jwt,
                         :tenant_token,
                         :client_certificate,
@@ -455,6 +484,9 @@ defmodule Alternera.Mcp.ReverseProxyTools do
               :sign_in,
               :sign_in_methods,
               :api_key_header,
+              :client_id_header,
+              :client_secret_header,
+              :upstream_checks_client_secret,
               :trusted_issuer_ids,
               :pass_token_upstream,
               :default_usage_plan_id,
@@ -891,6 +923,9 @@ defmodule Alternera.Mcp.ReverseProxyTools do
       sign_in: site.sign_in,
       sign_in_methods: site.sign_in_methods,
       api_key_header: site.api_key_header,
+      client_id_header: site.client_id_header,
+      client_secret_header: site.client_secret_header,
+      upstream_checks_client_secret: site.upstream_checks_client_secret,
       trusted_issuer_ids: site.trusted_issuer_ids,
       pass_token_upstream: site.pass_token_upstream,
       default_usage_plan_id: site.default_usage_plan_id,

@@ -353,6 +353,9 @@ hostname, local address and ALPN, and the connection is dispatched through
   sign_in: :open | :optional | :required,
   sign_in_methods: [atom],
   api_key_header: binary | nil,
+  client_id_header: binary,
+  client_secret_header: binary,
+  upstream_checks_client_secret: boolean,
   trusted_issuer_ids: [uuid],
   pass_token_upstream: boolean,
   rate_limit_fields: boolean,
@@ -658,6 +661,7 @@ A connection is pinned to its site when the ingress admits it, and it is
 tagged with the site id and the entry's `security_policy` in
 `ConnectionTracker` at the same point (`tag_current_site/2`). The policy
 is a hash of the site's `sign_in`, `sign_in_methods`, `api_key_header`,
+`client_id_header`, `client_secret_header`, `upstream_checks_client_secret`,
 `trusted_issuer_ids`, `pass_token_upstream`, `client_certificate` and
 client CA bundle. After every reload the cache hands the tracker the
 `{site_id, security_policy}` pairs of the sites in the table, and
@@ -760,7 +764,8 @@ response step run, unless a step answered or moved the request.
 A site's `sign_in` (`:open`, the default, `:optional` or `:required`) says
 whether its clients sign in, and `sign_in_methods` (default `[:api_key]`)
 how: `:api_key` (`Accounts.ClientApiKey`, read from `api_key_header`,
-nil by default), `:jwt` (a token from one of the site's
+nil by default), `:client_secret` (a client ID and secret from another
+platform, <<reverse-client-secret>>), `:jwt` (a token from one of the site's
 `trusted_issuer_ids`, `Accounts.TrustedIssuer`), `:tenant_token` (an
 access token of the tenant's own token endpoint, <<tenant-tokens>>),
 `:client_certificate`
@@ -986,9 +991,56 @@ Each attempt is also counted for the client's page (<<client-use>>): a key
 that signs in notes its minute, one turned off or past its end counts as
 the refusal `:key_ended` and one at a site its client may not use as
 `:site_not_allowed`, both with the address; a key nobody has counts for
-the tenant by its first 17 characters (`ClientApiKey.hint/1`) and the
-address. A key of another tenant, a disabled tenant and an inactive client
+the tenant by its hash and the address. A key of another tenant, a disabled tenant and an inactive client
 are not counted.
+
+[[reverse-client-secret]]
+==== Client IDs and secrets from another platform
+
+A client that moves here may keep the pair it already sends. The pair is a
+row of `Accounts.ClientApiKey` like a key (`:add_existing`):
+`existing_client_id` and `key_hint` hold the ID, and `key_hash` is
+`ClientApiKey.pair_hash/3`, a SHA-256 over the tenant's id, the client ID and
+the secret, each with its length, so two tenants may hold the same pair. The
+secret must be 16 to 500 characters, since the hash is a fast one; its
+length is checked in the action's change, because an argument constraint's
+error would quote it.
+
+`ApiKeySignIn.attempt_pair/3` reads the pair from the site's
+`client_id_header` and `client_secret_header` (`client-id` and
+`client-secret` by default; two different headers, neither `authorization`,
+`Validations.ClientSecretHeaders`, nor `api_key_header` at a site that
+accepts both methods). Where the site removes them, a request with no secret
+presents no credential, and a secret without an ID fails, since the request
+would take it upstream. A header sent twice always fails, since an upstream
+might read the other copy. From there a pair is looked up, cached, checked
+and counted as a key is; the identity's `method` is `:client_secret`, which
+proves the user method `:api_key`. The token endpoint takes only a secret
+that starts with `alternera_ck_`, so never a pair.
+
+With `upstream_checks_client_secret` the upstream still checks the pair
+itself, as while an API moves here. Both headers then stay on the request,
+and a request with only one of them, or with a pair no client of the tenant
+has, is `:passed_on`. Under `:optional` it goes on signed in as no one, also
+from a blocked address, nothing is counted, and its `auth_info` carries
+`credential_passed_on`, by which a response cache treats it as an authorized
+request. Under `:required` nothing unsigned goes upstream, so a pair missing
+from the cached set below is looked up as a key is (another node may have
+added it), and one that is unknown fails and is counted.
+
+Such a site may carry much traffic of clients unknown here, so the tenant's
+pair hashes are cached as one set under `{:pairs, tenant_id}` in
+`:proxy_api_key_sign_in`, for the same `client_api_key_cache_ttl_ms`, and an
+unknown pair costs no read. The set holds pairs turned off, expired and
+removed too, those of deleted clients included (`RemovedClientApiKey` with
+`existing_pair`, written by `KeepRemovedClientApiKey` and
+`KeepDeletedClientPairs`, which the sweep of old hashes leaves alone): those
+are refused. So is a pair in the set when it, or half of it, is in a header
+that differs from the site's only in `-`, `_` and `.`
+(`ReverseHeaders.same_to_cgi?/2`), which a CGI-style upstream would read as
+the site's. When the set cannot be read, that is logged and the last one read
+stands; with none, the request is refused uncounted. Any change to a client
+drops every tenant's set on this node (`forget_user/1`).
 
 ==== JWTs from trusted issuers
 
@@ -1282,7 +1334,7 @@ seconds, refuses the token until the entry expires.
 ==== In the codecs
 
 A request that signs in carries the connection's `auth_info` (`method:
-:reverse_site`) merged with the identity: `method` (`:api_key`, `:jwt`,
+:reverse_site`) merged with the identity: `method` (`:api_key`, `:client_secret`, `:jwt`,
 `:tenant_token`, `:client_certificate` or `:client_address`),
 `client_id` (nil for an unmapped token subject),
 `display_name`, `tenant_id`, and for a key or a tenant token `api_key_id`
@@ -1306,7 +1358,8 @@ were in are removed from the head first, so no step, recording or upstream
 sees them, except `Authorization` at a site with `pass_token_upstream`
 when a JWT signed in: it goes on, for an upstream that checks the same
 token, and the steps and the recording see it as any `Authorization`
-header, under the tenant's redaction. An API key is always removed.
+header, under the tenant's redaction. A client ID and secret stay the same
+way at a site with `upstream_checks_client_secret`. An API key is always removed.
 
 * `H1PoolForwarder.forward_admitted_request/2` resets `auth_info` to the
   connection's (`connection_auth_info`) for every request, then checks. A
@@ -1314,6 +1367,8 @@ header, under the tenant's redaction. An API key is always removed.
   challenge per accepted method (`ReverseSignIn.www_authenticate/1`:
   `Bearer realm="api"` for a key in Authorization and for a JWT,
   `ApiKey realm="api", header="…"` for a site with its own key header,
+  `ClientSecret realm="api", id_header="…", secret_header="…"` for a client ID
+  and secret,
   `ClientCertificate realm="api"`), body `Unauthorized`, recorded as
   `{:proxy_refused, :unauthenticated}` in `awaiting_response_head` with the
   credentials stripped (`ReverseSignIn.strip_credentials/2`: a presented

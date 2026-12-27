@@ -302,6 +302,12 @@ site checks.
   header to read it from instead, such as `api-key`; the site then reads
   the key from that header only. Only a value that starts with
   `alternera_ck_` counts as a key.
+- **Existing client ID and secret**: a pair a client already has from
+  another platform, [added to the client](members-and-clients.md#existing-client-ids-and-secrets).
+  The site reads it from **Client ID header** and **Client secret header**
+  (`client-id` and `client-secret` unless you name others), so a client
+  sends the same request as before. A client ID alone counts as no
+  credential; a secret alone, or either header sent twice, is refused.
 - **Token from a trusted issuer (JWT or introspection)**: an access token
   from an identity provider the site trusts (see
   [Trusted issuers](#trusted-issuers)), sent as
@@ -322,10 +328,35 @@ site checks.
   under **Any**, or the only method a reverse site checks). Its rules
   are listed below.
 
+**The upstream still checks them too**, under the existing client ID and
+secret, is for the time an API is moving here and the old platform still
+answers part of it:
+
+- Both headers go on to the upstream as they came. Pipelines and
+  recordings see them too: add the secret's header to the tenant's
+  redacted headers to keep it out of recordings.
+- An ID and secret no client has here is left to the upstream: under
+  Optional the request goes on and the upstream judges it. A pair that is
+  turned off, deleted, expired or not for this site is still refused.
+  So is a pair of a deleted client, and a client's pair sent in a header
+  that some servers read as the same one, such as `client_id` for
+  `client-id`.
+- On an installation with several nodes, a pair just added signs in at the
+  other nodes within 30 seconds under Optional.
+- Under Optional an unknown pair does not count towards the per-address
+  block. Under Required it is refused, and does.
+- A pipeline's response cache treats a request with an ID or a secret as an
+  authorized one.
+
+A pipeline with a [Client Group](pipelines.md#conditions) condition can
+then refuse, for the API that has moved, every request that did not sign
+in. Turn the switch off when the old platform answers nothing more: the
+headers are then removed and an unknown pair gets `401`.
+
 **Client address** differs from the other methods in what it reads:
 
 - It counts only for a request that carries no `Authorization` header
-  and no key header: a key or token names its client.
+  and no key, client ID or client secret header: a key or token names its client.
 - A key or token that fails is refused rather than handed to whoever
   reserved the address.
 - A header this site cannot read (`Bearer wrong`) gets `401` like any
@@ -360,7 +391,7 @@ a [Client Group](pipelines.md#conditions) condition matches the client's
 groups, a pipeline's
 [access settings](pipelines.md#who-may-run-a-pipeline) refuse a client
 they do not name or that lacks a scope, and the exchange records **Auth
-Method** (`api_key`, `jwt`, `tenant_token`, `client_certificate` or
+Method** (`api_key`, `client_secret`, `jwt`, `tenant_token`, `client_certificate` or
 `client_address`) and the client.
 A step's templates read the client as variables, and a script as
 `req.client` (nil for an anonymous client):
@@ -369,7 +400,7 @@ A step's templates read the client as variables, and a script as
 |---|---|
 | `${client.id}` | The client's id; empty for a token subject mapped to none |
 | `${client.name}` | The client's name, or the token's subject |
-| `${client.method}` | How it signed in: `api_key`, `jwt`, `tenant_token`, `client_certificate`, `client_address`, or the forward door's method |
+| `${client.method}` | How it signed in: `api_key`, `client_secret`, `jwt`, `tenant_token`, `client_certificate`, `client_address`, or the forward door's method |
 | `${client.subject}` | The token's subject, for a client that signed in with a token |
 | `${client.issuer}` | The `iss` of that token |
 | `${client.groups}` | Its groups, joined with a comma |
@@ -435,8 +466,9 @@ has no networks to check.
 
 The list shows a site that signs clients in with a **Sign-in: optional**
 or **Sign-in: required** badge. Over the MCP tools the fields are `sign_in` (`open`,
-`optional`, `required`), `sign_in_methods` (`api_key`, `jwt`,
-`tenant_token`, `client_certificate`, `client_address`), `api_key_header`, `trusted_issuer_ids` and
+`optional`, `required`), `sign_in_methods` (`api_key`, `client_secret`, `jwt`,
+`tenant_token`, `client_certificate`, `client_address`), `api_key_header`, `client_id_header`,
+`client_secret_header`, `upstream_checks_client_secret`, `trusted_issuer_ids` and
 `pass_token_upstream` on `create_reverse_site` and `update_reverse_site`.
 
 A change to a key, a token subject, a trusted issuer or a client

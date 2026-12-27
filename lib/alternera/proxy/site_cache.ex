@@ -88,6 +88,9 @@ defmodule Alternera.Proxy.SiteCache do
           sign_in: :open | :optional | :required,
           accept_draft_calls: boolean(),
           api_key_header: String.t() | nil,
+          client_id_header: String.t(),
+          client_secret_header: String.t(),
+          upstream_checks_client_secret: boolean(),
           cert_id: String.t() | nil,
           hostname: String.t(),
           security_policy: non_neg_integer()
@@ -195,6 +198,9 @@ defmodule Alternera.Proxy.SiteCache do
       sign_in: Map.get(entry, :sign_in, :open),
       sign_in_methods: Map.get(entry, :sign_in_methods, [:api_key]),
       api_key_header: Map.get(entry, :api_key_header),
+      client_id_header: Map.get(entry, :client_id_header),
+      client_secret_header: Map.get(entry, :client_secret_header),
+      upstream_checks_client_secret: Map.get(entry, :upstream_checks_client_secret, false),
       trusted_issuer_ids: Map.get(entry, :trusted_issuer_ids, []),
       pass_token_upstream: Map.get(entry, :pass_token_upstream, false),
       rate_limit_fields: Map.get(entry, :rate_limit_fields, false),
@@ -580,6 +586,9 @@ defmodule Alternera.Proxy.SiteCache do
       sign_in: site.sign_in,
       sign_in_methods: site.sign_in_methods,
       api_key_header: site.api_key_header,
+      client_id_header: site.client_id_header,
+      client_secret_header: site.client_secret_header,
+      upstream_checks_client_secret: site.upstream_checks_client_secret,
       trusted_issuer_ids: site.trusted_issuer_ids,
       pass_token_upstream: site.pass_token_upstream,
       rate_limit_fields: site.rate_limit_fields,
@@ -611,6 +620,7 @@ defmodule Alternera.Proxy.SiteCache do
     policy =
       :erlang.phash2(
         {entry.sign_in, entry.sign_in_methods, entry.api_key_header, entry.trusted_issuer_ids,
+         entry.client_id_header, entry.client_secret_header, entry.upstream_checks_client_secret,
          entry.pass_token_upstream, entry.client_certificate, entry.client_cas,
          entry.accept_draft_calls}
       )

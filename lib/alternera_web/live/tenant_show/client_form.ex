@@ -779,6 +779,42 @@ defmodule AlterneraWeb.TenantShow.ClientForm do
     end
   end
 
+  @doc """
+  Adds a client ID and secret the client has from another platform, from
+  `params` (`"name"`, `"existing_id"`, `"secret"`, `"expires_on"`): `:ok` or
+  `{:error, message}`. The secret is never logged.
+  """
+  @spec add_client_secret(String.t(), String.t(), term(), map()) :: :ok | {:error, String.t()}
+  def add_client_secret(client_id, tenant_id, current_user, params) do
+    existing_id = String.trim(params["existing_id"] || "")
+
+    with {:ok, expires_at} <- parse_expiry(params["expires_on"]),
+         {:ok, _key} <-
+           ClientApiKey.add_existing(
+             %{
+               client_id: client_id,
+               tenant_id: tenant_id,
+               name: String.trim(params["name"] || ""),
+               existing_client_id: existing_id,
+               secret: params["secret"],
+               expires_at: expires_at
+             },
+             actor: current_user,
+             tenant: tenant_id
+           ) do
+      :ok
+    else
+      {:error, message} when is_binary(message) ->
+        Logger.warning("[ClientForm] client secret for client #{client_id} refused: #{message}")
+        {:error, message}
+
+      {:error, error} ->
+        message = format_errors(error)
+        Logger.error("Failed to add a client secret for client #{client_id}: #{message}")
+        {:error, message}
+    end
+  end
+
   # The form takes a date; the key stops signing in at the end of that day
   # (UTC). Blank: no expiry.
   @doc false
@@ -821,6 +857,11 @@ defmodule AlterneraWeb.TenantShow.ClientForm do
       key -> ClientApiKey.destroy(key, actor: current_user, tenant: tenant_id)
     end
   end
+
+  @doc "What tells `key` apart in a list: a key's first characters, or a pair's whole client ID."
+  @spec key_hint(map()) :: String.t()
+  def key_hint(key),
+    do: if(ClientApiKey.existing?(key), do: key.key_hint, else: key.key_hint <> "…")
 
   @doc "Whether the key has expired."
   @spec api_key_expired?(map()) :: boolean()

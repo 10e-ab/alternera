@@ -285,7 +285,15 @@ defmodule Alternera.Proxy.ClientUse do
   SELECT gone.key_hash, gone.key_hint, gone.removed_at, u.address,
          SUM(u.refused)::bigint, MAX(u.last_at)
   FROM client_unknown_keys u
-  JOIN client_api_keys_removed gone
+  JOIN (
+    -- An existing client ID and secret can be added and removed again: its
+    -- calls count once, against the latest removal.
+    SELECT DISTINCT ON (tenant_id, client_id, key_hash)
+           tenant_id, client_id, key_hash, key_hint, removed_at
+    FROM client_api_keys_removed
+    WHERE tenant_id = $1 AND client_id = $2
+    ORDER BY tenant_id, client_id, key_hash, removed_at DESC
+  ) gone
     ON gone.tenant_id = u.tenant_id AND gone.key_hash = u.key_hash
   WHERE u.tenant_id = $1 AND gone.client_id = $2 AND u.day >= $3
   GROUP BY gone.key_hash, gone.key_hint, gone.removed_at, u.address

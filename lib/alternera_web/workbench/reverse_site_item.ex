@@ -981,7 +981,7 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
         <input
           :for={
             key <-
-              ~w(api_key_header pass_token_upstream default_usage_plan_id anonymous_usage_plan_id rate_limit_fields)
+              ~w(api_key_header client_id_header client_secret_header upstream_checks_client_secret pass_token_upstream default_usage_plan_id anonymous_usage_plan_id rate_limit_fields)
           }
           type="hidden"
           name={"site_form[#{key}]"}
@@ -1026,6 +1026,59 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
           />
         <% else %>
           <input type="hidden" name="site_form[api_key_header]" value={@form["api_key_header"]} />
+        <% end %>
+
+        <%= if ReverseSitesTab.method_checked?(@form, "client_secret") do %>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <.alternera_input
+              id={@prefix <> "client-id-header"}
+              label="Client ID header"
+              type="text"
+              name="site_form[client_id_header]"
+              value={@form["client_id_header"]}
+              placeholder="client-id"
+              maxlength={100}
+              class="font-mono"
+              phx-debounce="300"
+            />
+            <.alternera_input
+              id={@prefix <> "client-secret-header"}
+              label="Client secret header"
+              type="text"
+              name="site_form[client_secret_header]"
+              value={@form["client_secret_header"]}
+              placeholder="client-secret"
+              maxlength={100}
+              class="font-mono"
+              phx-debounce="300"
+            />
+          </div>
+          <p class="text-xs text-gray-500 dark:text-gray-300">
+            The request headers clients already send, in lower case. Add each client's ID and secret on the client.
+          </p>
+          <.check
+            id={@prefix <> "upstream-checks-client-secret"}
+            name="upstream_checks_client_secret"
+            label="The upstream still checks them too"
+            form={@form}
+            help="For while an API moves here. Both headers go on to the upstream, and an ID and secret no client has here is left for the upstream to judge. Off: they are removed, and unknown ones are refused with 401."
+          />
+          <.callout
+            :if={@form["upstream_checks_client_secret"] == "true"}
+            id={@prefix <> "client-secret-recorded"}
+            kind={:info}
+            size={:sm}
+          >
+            Recordings keep the headers that go on. Add the secret's header to the tenant's
+            redacted headers to keep it out of them.
+          </.callout>
+        <% else %>
+          <input
+            :for={key <- ~w(client_id_header client_secret_header upstream_checks_client_secret)}
+            type="hidden"
+            name={"site_form[#{key}]"}
+            value={@form[key]}
+          />
         <% end %>
 
         <%= if ReverseSitesTab.method_checked?(@form, "jwt") do %>

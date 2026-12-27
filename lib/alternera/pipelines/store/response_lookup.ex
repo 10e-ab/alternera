@@ -103,9 +103,13 @@ defmodule Alternera.Pipelines.Store.ResponseLookup do
   # credential it signed in with (an API key always, a token unless the
   # site passes it on) and a certificate or address sign-in has none, so
   # the header alone would miss exactly the requests whose answer may be
-  # the client's own.
+  # the client's own. So would it miss a client ID and secret the site
+  # passes on for the upstream to check (`credential_passed_on`).
   defp authorized?(request, headers) do
-    match?(%{signed_in_at_site: true}, Map.get(request, :auth_info)) or
+    auth_info = Map.get(request, :auth_info)
+
+    match?(%{signed_in_at_site: true}, auth_info) or
+      match?(%{credential_passed_on: true}, auth_info) or
       HeaderUtils.get_header_case_insensitive(headers, "authorization") != nil
   end
 

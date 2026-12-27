@@ -488,6 +488,7 @@ defmodule AlterneraWeb.Router do
         :regenerate_client,
         :list_client_api_keys,
         :create_client_api_key,
+        :add_client_secret,
         :update_client_api_key,
         :delete_client_api_key,
         :list_client_jwt_subjects,

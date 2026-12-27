@@ -44,6 +44,31 @@ defmodule Alternera.Mcp.ClientClientAuthToolsTest do
     assert user.all_reverse_sites == false
   end
 
+  test "an existing client ID and secret is added and signs in, the secret never returned", %{
+    tenant: tenant,
+    actor: actor
+  } do
+    site_id = Ecto.UUID.generate()
+    user = create_client(tenant, %{auth_methods: [:api_key], reverse_site_ids: [site_id]})
+    secret = "s3cr3t-of-the-old-platform"
+    args = %{client_id: user.id, name: "orders", existing_client_id: "orders-app"}
+
+    assert {:error, error} =
+             run(:add_client_secret, Map.put(args, :secret, "too-short"), tenant, actor)
+
+    refute inspect(error) =~ "too-short"
+
+    assert {:ok, added} =
+             run(:add_client_secret, Map.put(args, :secret, secret), tenant, actor)
+
+    assert added.existing_client_id == "orders-app"
+    refute inspect(added) =~ secret
+
+    reverse = %{site_id: site_id, sign_in: :required, sign_in_methods: [:client_secret]}
+    headers = [{"client-id", "orders-app"}, {"client-secret", secret}]
+    assert {:signed_in, _, _} = ReverseSignIn.check(reverse, headers, tenant.id)
+  end
+
   test "an API key is minted, listed without the key, turned off and deleted", %{
     tenant: tenant,
     actor: actor

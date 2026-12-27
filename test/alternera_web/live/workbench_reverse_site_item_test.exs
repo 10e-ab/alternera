@@ -330,6 +330,36 @@ defmodule AlterneraWeb.WorkbenchReverseSiteItemTest do
       assert saved.api_key_header == "x-api-key"
     end
 
+    test "sets the headers of an existing client ID and secret", %{
+      conn: conn,
+      tenant: tenant,
+      site: site
+    } do
+      view = mount_workbench(conn, ReverseSiteItem.key(tenant.id, site.id))
+      view |> element("#p0-reverse-site-sign-in-optional") |> render_click()
+      refute has_element?(view, "#p0-reverse-site-client-id-header")
+
+      change(view, %{"sign_in_methods" => ["", "client_secret"]})
+      assert has_element?(view, "#p0-reverse-site-client-id-header[value=client-id]")
+      refute has_element?(view, "#p0-reverse-site-client-secret-recorded")
+
+      change(view, %{
+        "sign_in_methods" => ["", "client_secret"],
+        "client_id_header" => "client_id",
+        "client_secret_header" => "client_secret",
+        "upstream_checks_client_secret" => "true"
+      })
+
+      assert has_element?(view, "#p0-reverse-site-client-secret-recorded")
+      view |> element("#wb-reverse-site-save") |> render_click()
+
+      saved = reload(site, tenant)
+      assert saved.sign_in_methods == [:client_secret]
+      assert saved.client_id_header == "client_id"
+      assert saved.client_secret_header == "client_secret"
+      assert saved.upstream_checks_client_secret
+    end
+
     test "sign-in by token needs a trusted issuer", %{conn: conn, tenant: tenant, site: site} do
       view = mount_workbench(conn, ReverseSiteItem.key(tenant.id, site.id))
 

@@ -1014,7 +1014,7 @@ end
 # Parameters the request logger replaces with [FILTERED]. "token" covers the
 # one-time sign-in token posted to the token exchange and the password-reset
 # token; matching is by substring, so "_csrf_token" is filtered too.
-config :phoenix, :filter_parameters, ["password", "token"]
+config :phoenix, :filter_parameters, ["password", "token", "secret"]
 
 # Configure Content-Security-Policy headers to protect against XSS attacks
 # LiveView requires websockets (connect-src), inline scripts (unsafe-inline), and eval (unsafe-eval)

@@ -71,7 +71,8 @@ settings that the rest of the system reads.
   random bytes); only the lower-case hex SHA-256 is stored (`key_hash`,
   unique across tenants, so a key is found by its hash alone), with the
   first 17 characters as `key_hint`. The create action returns the key
-  once, in the metadata `:plaintext_key`.
+  once, in the metadata `:plaintext_key`. A row with `existing_client_id` is
+  a client ID and secret from another platform (<<reverse-client-secret>>).
   `active` and `expires_at` (none means never) can be changed later; a
   create, a change and a delete each reach
   `Authenticator.invalidate_client_cache/1` through

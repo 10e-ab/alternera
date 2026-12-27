@@ -331,7 +331,7 @@ defmodule AlterneraWeb.GuestLive.Client do
                     <b>{key.name}</b>
                     <span :if={before?(key, @keys)} class="text-gray-500 dark:text-gray-400"> · the one before</span>
                   </td>
-                  <td class="font-mono">{key.key_hint}…</td>
+                  <td class="font-mono">{key.key_hint}{if !ClientApiKey.existing?(key), do: "…"}</td>
                   <td>
                     {HomeLive.day(key.inserted_at)} by {who(Map.get(@made_by, key.id), @current_user)}
                   </td>
@@ -343,6 +343,7 @@ defmodule AlterneraWeb.GuestLive.Client do
                     <%= cond do %>
                       <% ClientKeys.works?(key) and is_nil(key.expires_at) -> %>
                         <button
+                          :if={!ClientApiKey.existing?(key)}
                           type="button"
                           class="alternera-btn alternera-btn-secondary alternera-btn-xs"
                           id={"guest-key-replace-#{key.id}"}

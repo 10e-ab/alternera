@@ -486,6 +486,25 @@ refused. A pipeline's
 read a trusted issuer's scopes. Over the MCP tools the field is
 `token_scopes`.
 
+#### Existing client IDs and secrets
+
+A client that moves here from another platform may keep the client ID and
+secret it already sends. Under **API key** in its editor, **Add a client ID
+and secret it already uses** takes a **Name**, the **Client ID**, the
+**Client secret** (16 to 500 characters) and an optional expiry date. Only
+a hash is stored: the secret is not shown again, not even once, and the
+list shows the client ID with the badge **Existing ID and secret**.
+
+The pair signs in at sites that accept
+[Existing client ID and secret](reverse-proxy.md#asking-clients-to-sign-in),
+and otherwise works as a key does: the client needs **API key** ticked and
+access to the site, and the pair can be turned off, deleted and followed
+under **What happened with the keys**. It is not a secret for the tenant's
+token endpoint. The same pair can be on one client of a tenant only. Only
+an Administrator or a Developer adds one, and it cannot be replaced: to move
+the client to a key made here, make the key, and delete the pair when the
+client no longer sends it. Over the MCP tools it is `add_client_secret`.
+
 #### Token subjects
 
 A client that already has an identity provider signs in with the access
@@ -613,7 +632,7 @@ Each door checks the methods it can and passes over the others:
 | Method                          | Evidence                                                                                   | Where |
 |---------------------------------|--------------------------------------------------------------------------------------------|-------|
 | **Password**                    | `Proxy-Authorization: Basic` with the username and minted password                         | Forward proxy port |
-| **API key**                     | One of the client's [API keys](#api-keys), or a token the tenant's token endpoint minted from one | Reverse sites, token endpoint |
+| **API key**                     | One of the client's [API keys](#api-keys) or [existing client IDs and secrets](#existing-client-ids-and-secrets), or a token the tenant's token endpoint minted from one | Reverse sites, token endpoint |
 | **Token from a trusted issuer** | A trusted issuer's token for one of the client's [token subjects](#token-subjects)     | Reverse sites |
 | **Client certificate**          | The TLS connection presents a registered access certificate                                | Forward proxy port, reverse sites |
 | **IP address**                  | The connection's source address is one of the client's reserved addresses                    | Forward proxy port, reverse sites that accept **Client address** |

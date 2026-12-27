@@ -31,6 +31,7 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
   import Alternera.SecureIngressTestHelpers, only: [without_ssrf_allowlist: 1]
   import Alternera.TestHelpers
 
+  alias Alternera.Accounts.ClientApiKey
   alias Alternera.JwtTestHelpers
   alias Alternera.Pipelines
   alias Alternera.Pipelines.ClientLimitsRingPeer
@@ -1377,6 +1378,46 @@ defmodule Alternera.Integration.ReverseProxyH2Test do
 
         refute bad_headers =~ ctx.key
       end)
+    end
+
+    test "an existing client ID and secret signs a stream in, and is removed", ctx do
+      RP.update_reverse_site!(ctx.site_a, %{sign_in_methods: [:client_secret]})
+      secret = "s3cr3t-of-the-old-platform"
+
+      ClientApiKey.add_existing!(
+        %{
+          client_id: ctx.user.id,
+          tenant_id: ctx.tenant.id,
+          name: "orders",
+          existing_client_id: "orders-app",
+          secret: secret
+        },
+        authorize?: false,
+        tenant: ctx.tenant.id
+      )
+
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      request = fn pair, sid, secret ->
+        send_request(sock, pair, sid, [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", ctx.host_a},
+          {":path", "/h2-pair"},
+          {"client-id", "orders-app"},
+          {"client-secret", secret}
+        ])
+      end
+
+      pair = request.(pair, 1, secret)
+      assert {"200", "bridged-h1-body-a", ps, pair} = read_response(sock, ps, pair, 1)
+      assert_receive {:upstream_h1_head, head}, 2_000
+      refute String.downcase(head) =~ "client-"
+
+      pair = request.(pair, 3, "wrong-" <> secret)
+      assert {"401", _body, _ps, _pair} = read_response(sock, ps, pair, 3)
+      :ssl.close(sock)
     end
 
     test "a stream from outside its user's allowed networks gets 403", ctx do

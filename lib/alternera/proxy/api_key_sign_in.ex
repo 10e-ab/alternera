@@ -37,6 +37,14 @@ defmodule Alternera.Proxy.ApiKeySignIn do
   address. The other refusals (a key of another tenant, a tenant turned
   off, a client turned off) are not counted for a client.
 
+  A client ID and secret from another platform (`attempt_pair/3`, the site's
+  `:client_secret` method) is a key of the client too, known by
+  `ClientApiKey.pair_hash/3` and checked, cached and counted as one. At a
+  site whose upstream still checks the pair (`upstream_checks_client_secret`)
+  a pair no client has is `:passed_on`, for the upstream to judge: it is not
+  a failure, and it costs no read of its own, since the tenant's pairs, the
+  removed ones included, are cached as one set, under `{:pairs, tenant_id}`.
+
   The tenant's token endpoint takes a key as a client secret through
   `resolve_client/2`, and a token it minted names its key, which
   `key_by_id/4` checks at sign-in, so revoking a key stops its tokens
@@ -48,8 +56,10 @@ defmodule Alternera.Proxy.ApiKeySignIn do
   require Ash.Query
 
   alias Alternera.Accounts.ClientApiKey
+  alias Alternera.Accounts.RemovedClientApiKey
   alias Alternera.HeaderUtils
   alias Alternera.Proxy.ClientUse
+  alias Alternera.Proxy.ReverseHeaders
   alias Alternera.Proxy.TtlCache
   alias Alternera.Settings.Defaults
 
@@ -57,7 +67,7 @@ defmodule Alternera.Proxy.ApiKeySignIn do
 
   @typedoc "What the request carries once signed in, merged into `auth_info`."
   @type identity :: %{
-          method: :api_key,
+          method: :api_key | :client_secret,
           client_id: String.t(),
           display_name: String.t(),
           tenant_id: String.t(),
@@ -89,12 +99,186 @@ defmodule Alternera.Proxy.ApiKeySignIn do
         :absent
 
       key ->
-        case resolve(key, reverse, tenant_id, Map.get(reverse, :key_lookup_gate)) do
+        case resolve_hash(ClientApiKey.hash(key), :api_key, reverse, tenant_id) do
           {:ok, identity} -> {:ok, identity, header}
           {:error, detail} -> {:error, detail}
           {:unavailable, detail} -> {:unavailable, detail}
         end
     end
+  end
+
+  @doc """
+  The client ID and secret a request presents in the site's
+  `client_id_header` and `client_secret_header`, answered as `attempt/3`
+  answers a key.
+
+  Where the site removes them, `:absent` is a request with no secret, and a
+  secret without an ID is refused, since the request would carry it upstream.
+  Where the upstream still checks them, `:absent` is a request with neither;
+  one that has either, or a pair no client has, is `:passed_on`: the upstream
+  may authorize it.
+
+  A header sent twice does not sign in, whoever checks: the upstream might
+  read the other copy, and a pair turned off here must not get past by it.
+  For the same reason a pair of the tenant is refused at such a site when it
+  is, or either half of it is, in a header an upstream may read as the
+  site's (`client_id` for `client-id`). A pair unknown here is not: a caller
+  may send such a header for a reason of its own.
+  """
+  @spec attempt_pair(map(), [{String.t(), String.t()}], String.t() | nil) ::
+          :absent
+          | :passed_on
+          | {:ok, identity()}
+          | {:error, String.t()}
+          | {:unavailable, String.t()}
+  def attempt_pair(reverse, headers, tenant_id) do
+    {id_header, secret_header} = pair_headers(reverse)
+    ids = values(headers, id_header)
+    secrets = values(headers, secret_header)
+
+    cond do
+      match?([_, _ | _], ids) or match?([_, _ | _], secrets) ->
+        {:error, "client ID or secret sent more than once"}
+
+      Map.get(reverse, :upstream_checks_client_secret, false) ->
+        ids = Enum.uniq(ids ++ twin_values(headers, id_header))
+        secrets = Enum.uniq(secrets ++ twin_values(headers, secret_header))
+        known_or_passed_on(ids, secrets, reverse, headers, tenant_id)
+
+      secrets == [] ->
+        :absent
+
+      ids == [] ->
+        {:error, "client secret without a client ID"}
+
+      true ->
+        hash = ClientApiKey.pair_hash(tenant_id || "", hd(ids), hd(secrets))
+        resolve_hash(hash, :client_secret, reverse, tenant_id)
+    end
+  end
+
+  # More spellings of a header than there are is not a client's request, and
+  # each pair of them costs a hash.
+  @max_spellings 4
+
+  defp known_or_passed_on([], [], _reverse, _headers, _tenant_id), do: :absent
+
+  defp known_or_passed_on(ids, secrets, _reverse, _headers, _tenant_id)
+       when length(ids) > @max_spellings or length(secrets) > @max_spellings,
+       do: {:error, "client ID or secret in too many headers"}
+
+  defp known_or_passed_on(ids, secrets, reverse, headers, tenant_id) do
+    with {:ok, hashes} <- known_pairs(tenant_id) do
+      pairs = for id <- ids, secret <- secrets, do: {id, secret}
+
+      known =
+        Enum.find(pairs, fn {id, secret} ->
+          MapSet.member?(hashes, ClientApiKey.pair_hash(tenant_id || "", id, secret))
+        end)
+
+      case {known, pairs} do
+        {nil, pairs} ->
+          unknown(pairs, reverse, headers, tenant_id)
+
+        {{id, secret}, [_only]} ->
+          if in_the_sites_headers?(reverse, headers),
+            do:
+              resolve_hash(
+                ClientApiKey.pair_hash(tenant_id || "", id, secret),
+                :client_secret,
+                reverse,
+                tenant_id
+              ),
+            else: {:error, "client ID and secret in other headers than the site's"}
+
+        {_known, _pairs} ->
+          {:error, "client ID or secret sent more than once"}
+      end
+    end
+  end
+
+  # Under `:required` a pair the cached set lacks is looked up, as a key is: it
+  # may have been added on another node since, and nothing unsigned goes on.
+  # Under `:optional` it goes on, so such a pair signs in here only once this
+  # node's set is read again.
+  defp unknown([{id, secret}], %{sign_in: :required} = reverse, headers, tenant_id) do
+    hash = ClientApiKey.pair_hash(tenant_id || "", id, secret)
+
+    with true <- in_the_sites_headers?(reverse, headers),
+         {:error, _detail} <- resolve_hash(hash, :client_secret, reverse, tenant_id) do
+      :passed_on
+    else
+      false -> :passed_on
+      answer -> answer
+    end
+  end
+
+  defp unknown(_pairs, _reverse, _headers, _tenant_id), do: :passed_on
+
+  defp in_the_sites_headers?(reverse, headers) do
+    {id_header, secret_header} = pair_headers(reverse)
+    values(headers, id_header) != [] and values(headers, secret_header) != []
+  end
+
+  defp twin_values(headers, header) do
+    for {name, value} <- headers,
+        ReverseHeaders.same_to_cgi?(name, header),
+        value = String.trim(value),
+        value != "",
+        do: value
+  end
+
+  @doc "The headers a site's client ID and secret are read from, lower case."
+  @spec pair_headers(map()) :: {String.t(), String.t()}
+  def pair_headers(reverse) do
+    {Map.get(reverse, :client_id_header) || "client-id",
+     Map.get(reverse, :client_secret_header) || "client-secret"}
+  end
+
+  defp values(headers, name) do
+    for {^name, value} <- headers, value = String.trim(value), value != "", do: value
+  end
+
+  # Every pair of the tenant, with those turned off, ended or removed: such a
+  # pair is refused, not passed on to an upstream that may still take it.
+  # When they cannot be read, the last set read stands; with none, the pair
+  # could not be checked and the request is refused.
+  defp known_pairs(tenant_id) do
+    key = {:pairs, tenant_id}
+
+    case TtlCache.fetch(@table, key, Defaults.client_api_key_cache_ttl_ms(), fn ->
+           load_pairs(tenant_id)
+         end) do
+      {:ok, hashes} ->
+        {:ok, hashes}
+
+      {:error, error} ->
+        Logger.error("Could not read tenant #{tenant_id}'s client secrets: #{error}")
+
+        with :none <- TtlCache.last(@table, key),
+             do: {:unavailable, "client secret lookup failed"}
+    end
+  end
+
+  defp load_pairs(tenant_id) do
+    opts = [actor: Alternera.SystemActor.new(), authorize?: false]
+
+    with {:ok, kept} <-
+           ClientApiKey
+           |> Ash.Query.filter(tenant_id == ^tenant_id and not is_nil(existing_client_id))
+           |> Ash.Query.select([:key_hash])
+           |> Ash.read(opts),
+         {:ok, removed} <-
+           RemovedClientApiKey
+           |> Ash.Query.filter(tenant_id == ^tenant_id and existing_pair == true)
+           |> Ash.Query.select([:key_hash])
+           |> Ash.read(opts) do
+      {:ok, MapSet.new(kept ++ removed, & &1.key_hash)}
+    else
+      {:error, error} -> {:error, inspect(error)}
+    end
+  rescue
+    error -> {:error, Exception.message(error)}
   end
 
   @doc "The header a site's API key is read from, lower case."
@@ -105,15 +289,19 @@ defmodule Alternera.Proxy.ApiKeySignIn do
   @spec presents_key?(map(), [{String.t(), String.t()}]) :: boolean()
   def presents_key?(reverse, headers), do: presented_key(headers, key_header(reverse)) != nil
 
-  @doc "Drops the cached keys of one client."
+  @doc "Drops the cached keys of one client, and every tenant's set of client secrets."
   @spec forget_user(String.t()) :: :ok
-  def forget_user(client_id),
-    do: TtlCache.match_delete(@table, {:_, %{client_id: client_id}, :_})
+  def forget_user(client_id) do
+    TtlCache.match_delete(@table, {:_, %{client_id: client_id}, :_})
+    TtlCache.match_delete(@table, {{:pairs, :_}, :_, :_})
+  end
 
   @doc "Drops the cached keys of every client of one tenant."
   @spec forget_tenant(String.t()) :: :ok
-  def forget_tenant(tenant_id),
-    do: TtlCache.match_delete(@table, {:_, %{tenant_id: tenant_id}, :_})
+  def forget_tenant(tenant_id) do
+    TtlCache.match_delete(@table, {:_, %{tenant_id: tenant_id}, :_})
+    TtlCache.delete(@table, {:pairs, tenant_id})
+  end
 
   @doc "Drops every cached key."
   @spec clear() :: :ok
@@ -170,12 +358,16 @@ defmodule Alternera.Proxy.ApiKeySignIn do
   @spec resolve_client(String.t(), String.t()) ::
           {:ok, client()} | {:error, String.t()} | {:unavailable, String.t()}
   def resolve_client(key, tenant_id) when is_binary(key) do
-    hash = ClientApiKey.hash(key)
-
-    with {:ok, entry} <- cached(hash),
+    # Only a key made here: the text an existing pair's hash is made of must
+    # not pass for one.
+    with true <- String.starts_with?(key, ClientApiKey.key_prefix()),
+         {:ok, entry} <- cached(ClientApiKey.hash(key)),
          :ok <- usable(entry, nil, tenant_id) do
       ClientUse.key_used(entry.key_id)
       {:ok, client(entry)}
+    else
+      false -> {:error, "not an API key"}
+      refused -> refused
     end
   end
 
@@ -206,9 +398,8 @@ defmodule Alternera.Proxy.ApiKeySignIn do
     ])
   end
 
-  defp resolve(key, reverse, tenant_id, gate) do
-    hash = ClientApiKey.hash(key)
-
+  defp resolve_hash(hash, method, reverse, tenant_id) do
+    gate = Map.get(reverse, :key_lookup_gate)
     address = Map.get(reverse, :client_ip)
 
     with {:ok, entry} <- counted(cached(hash, gate), {:hash, hash}, tenant_id, nil, address),
@@ -224,7 +415,7 @@ defmodule Alternera.Proxy.ApiKeySignIn do
 
       {:ok,
        %{
-         method: :api_key,
+         method: method,
          client_id: entry.client_id,
          display_name: entry.display_name,
          tenant_id: entry.tenant_id,

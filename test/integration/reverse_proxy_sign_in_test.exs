@@ -533,6 +533,122 @@ defmodule Alternera.Integration.ReverseProxySignInTest do
     :persistent_term.put(key, ms)
   end
 
+  # The method `:client_secret`: a client ID and secret from another platform.
+  describe "a site that takes an existing client ID and secret" do
+    setup ctx do
+      secret = "s3cr3t-of-the-old-platform"
+
+      ClientApiKey.add_existing!(
+        %{
+          client_id: ctx.user.id,
+          tenant_id: ctx.tenant.id,
+          name: "orders",
+          existing_client_id: "orders-app",
+          secret: secret
+        },
+        authorize?: false,
+        tenant: ctx.tenant.id
+      )
+
+      %{secret: secret}
+    end
+
+    defp pair_request(ctx, path, id, secret) do
+      h1_request(ctx.http_port, "GET", path, [
+        {"Host", ctx.host},
+        {"Client-Id", id},
+        {"Client-Secret", secret}
+      ])
+    end
+
+    test "signs in, and the upstream sees neither header", ctx do
+      update_reverse_site!(ctx.site, %{sign_in: :required, sign_in_methods: [:client_secret]})
+
+      assert {:ok, %{status: 200}} = pair_request(ctx, "/pair", "orders-app", ctx.secret)
+      assert [forwarded] = upstream_requests(ctx.upstream)
+      refute String.downcase(forwarded) =~ "client-"
+
+      assert {:ok, %{status: 401} = refused} =
+               pair_request(ctx, "/bad-pair", "orders-app", "wrong-" <> ctx.secret)
+
+      assert header_value(refused.headers, "www-authenticate") =~ "ClientSecret"
+      assert upstream_request_count(ctx.upstream) == 1
+      user_id = ctx.user.id
+
+      assert_eventually(fn ->
+        assert [[200, "client_secret", ^user_id, headers]] =
+                 exchange_rows(
+                   ctx.tenant.id,
+                   "/pair",
+                   "status_code, auth_method, client_id::text, request_headers::text"
+                 )
+
+        refute headers =~ ctx.secret
+
+        assert [[401, headers]] =
+                 exchange_rows(ctx.tenant.id, "/bad-pair", "status_code, request_headers::text")
+
+        refute headers =~ ctx.secret
+      end)
+    end
+
+    test "while the upstream still checks it, both headers go on as they came", ctx do
+      update_reverse_site!(ctx.site, %{
+        sign_in: :optional,
+        sign_in_methods: [:client_secret],
+        upstream_checks_client_secret: true
+      })
+
+      assert {:ok, %{status: 200}} = pair_request(ctx, "/known", "orders-app", ctx.secret)
+      assert {:ok, %{status: 200}} = pair_request(ctx, "/unknown", "other-app", "their-secret")
+
+      assert [known, unknown] = upstream_requests(ctx.upstream)
+      assert known =~ "Client-Id: orders-app\r\nClient-Secret: #{ctx.secret}\r\n"
+      assert unknown =~ "Client-Id: other-app\r\nClient-Secret: their-secret\r\n"
+      user_id = ctx.user.id
+
+      assert_eventually(fn ->
+        assert [[^user_id]] = exchange_rows(ctx.tenant.id, "/known", "client_id::text")
+        assert [[nil]] = exchange_rows(ctx.tenant.id, "/unknown", "client_id::text")
+      end)
+    end
+
+    test "a pipeline for everyone but a group refuses only the others", ctx do
+      update_reverse_site!(ctx.site, %{
+        sign_in: :optional,
+        sign_in_methods: [:client_secret],
+        upstream_checks_client_secret: true
+      })
+
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "client check",
+        host_pattern: ctx.host,
+        enabled: true,
+        priority: 5,
+        conditions: [%{"type" => "client_group", "value" => "partners", "negate" => true}],
+        on_receive: [
+          %{
+            "id" => "refuse",
+            "plugin" => "respond",
+            "settings" => %{
+              "status" => 401,
+              "body" => "Authentication denied.",
+              "content_type" => "text/plain"
+            }
+          }
+        ]
+      })
+
+      assert {:ok, %{status: 200}} = pair_request(ctx, "/known", "orders-app", ctx.secret)
+
+      assert {:ok, %{status: 401, body: "Authentication denied."}} =
+               pair_request(ctx, "/unknown", "other-app", "their-secret")
+
+      assert upstream_request_count(ctx.upstream) == 1
+    end
+  end
+
   defp mint_key!(user, tenant, attrs \\ %{}) do
     user |> create_key!(tenant, attrs) |> plaintext()
   end

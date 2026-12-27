@@ -467,7 +467,7 @@ defmodule Alternera.Proxy.ClientUse.Flusher do
       {"DELETE FROM client_use_minutes WHERE minute < $1", minutes_cutoff},
       {"DELETE FROM client_refusals WHERE day < $1", day_cutoff},
       {"DELETE FROM client_unknown_keys WHERE day < $1", day_cutoff},
-      {"DELETE FROM client_api_keys_removed WHERE removed_at < $1",
+      {"DELETE FROM client_api_keys_removed WHERE removed_at < $1 AND NOT existing_pair",
        DateTime.new!(day_cutoff, ~T[00:00:00], "Etc/UTC")}
     ]
     |> Enum.reduce(0, fn {sql, cutoff}, deleted ->

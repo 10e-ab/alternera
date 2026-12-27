@@ -24,7 +24,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
   alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.TenantShow.UsagePlansTab
 
-  @sign_in_methods ~w(api_key jwt tenant_token client_certificate client_address)
+  @sign_in_methods ~w(api_key client_secret jwt tenant_token client_certificate client_address)
 
   # ---- Form ------------------------------------------------------------------
 
@@ -57,6 +57,9 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
       "sign_in" => "open",
       "sign_in_methods" => ["api_key"],
       "api_key_header" => "",
+      "client_id_header" => "client-id",
+      "client_secret_header" => "client-secret",
+      "upstream_checks_client_secret" => "false",
       "trusted_issuer_ids" => [],
       "pass_token_upstream" => "false",
       "default_usage_plan_id" => "",
@@ -98,6 +101,9 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
       "sign_in" => to_string(site.sign_in),
       "sign_in_methods" => Enum.map(site.sign_in_methods || [:api_key], &to_string/1),
       "api_key_header" => site.api_key_header || "",
+      "client_id_header" => site.client_id_header,
+      "client_secret_header" => site.client_secret_header,
+      "upstream_checks_client_secret" => to_string(site.upstream_checks_client_secret),
       "trusted_issuer_ids" => site.trusted_issuer_ids || [],
       "pass_token_upstream" => to_string(site.pass_token_upstream == true)
     }
@@ -228,6 +234,9 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
     base = %{
       sign_in: sign_in,
       api_key_header: params["api_key_header"] |> to_string() |> String.trim() |> blank_to_nil(),
+      client_id_header: header_or(params["client_id_header"], "client-id"),
+      client_secret_header: header_or(params["client_secret_header"], "client-secret"),
+      upstream_checks_client_secret: params["upstream_checks_client_secret"] == "true",
       trusted_issuer_ids: issuer_ids,
       pass_token_upstream: params["pass_token_upstream"] == "true",
       default_usage_plan_id:
@@ -255,6 +264,9 @@ defmodule AlterneraWeb.TenantShow.ReverseSiteForm do
         {:ok, Map.put(base, :sign_in_methods, methods)}
     end
   end
+
+  defp header_or(value, default),
+    do: value |> to_string() |> String.trim() |> blank_to_nil() || default
 
   defp posted_methods(params) do
     params["sign_in_methods"]

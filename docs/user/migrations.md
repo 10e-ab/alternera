@@ -108,6 +108,21 @@ platform, and are recorded. A request is copied once.
 A request that could not be checked is listed with the reason, for example that
 the recording masks its credentials or that the client's sign-in has run out.
 
+## Clients keep their client ID and secret
+
+When the old platform checks a client ID and secret, the clients can go on
+sending them after the switch:
+
+1. Add each client's pair under
+   [Existing client IDs and secrets](members-and-clients.md#existing-client-ids-and-secrets),
+   and put the clients in a group.
+2. In the site's form, set **Sign-in** to Optional, tick **Existing client
+   ID and secret**, and turn on
+   [The upstream still checks them too](reverse-proxy.md#asking-clients-to-sign-in).
+   The old platform goes on receiving and checking the same headers.
+3. Before you switch, enable a pipeline on the migrated path that refuses
+   requests outside the group, with the answer the old platform gave.
+
 ## Telling the spec
 
 When the migration belongs to a request that changes a spec, or to a spec, an
