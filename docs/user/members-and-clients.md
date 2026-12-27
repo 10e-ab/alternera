@@ -323,12 +323,6 @@ deleted when its bin icon is confirmed. **Close** with unsaved changes
 asks "Discard your unsaved changes?" first. A password or API key shown
 once is gone when you switch to another tab.
 
-With the Workbench switched off, **New Client** and **Edit
-client** open dialogs instead, the row also carries **Manage IP
-addresses**, **Manage API keys and token subjects** and **Regenerate
-password**, and the version pins are selects in the row; the sections
-below name those where they differ.
-
 ### Creating a client
 
 **New Client** asks for the display name and at least one sign-in
@@ -459,9 +453,7 @@ keys: 2 · Sites: all" (or `none`, or the number of sites).
 #### API keys
 
 The editor lists the client's keys under **API key**, which also holds
-the form for a new one; with the Workbench off, **Manage API keys and
-token subjects** in the row opens **API Keys and Token Subjects for**
-the client. A new key takes a **Name**, what the key is for, and an
+the form for a new one. A new key takes a **Name**, what the key is for, and an
 optional expiry date; a key with an expiry stops signing in at the end of that day
 (UTC). The new key is shown once, under "Copy the key … now", with a
 copy button: only a hash of it is stored, so it cannot be shown again.
@@ -471,7 +463,9 @@ by 32 characters; the list shows its first characters, its state
 expires. **Turn off** (the pause icon) stops a key and
 **Turn on** brings it back; **Delete** removes it after asking. A
 change applies to the next request on the node that made it, and on the
-other nodes within 30 seconds.
+other nodes within 30 seconds. **What happened with the keys**, below the
+form, lists who made, replaced, changed, ended or removed a key and when,
+the newest 20 entries first.
 
 Over the MCP tools the fields are
 `all_reverse_sites` and `reverse_site_ids` on `create_client` and
@@ -511,8 +505,7 @@ Over the MCP tools:
 
 ### Regenerating a lost password
 
-**Regenerate**, beside **Password** in the editor (the key icon in the
-row with the Workbench off), asks first, then mints a new password,
+**Regenerate**, beside **Password** in the editor, asks first, then mints a new password,
 shown once as a new client's is, and retires the old one. It is the only
 remedy for a lost password, since the stored hash cannot be read back.
 
@@ -542,8 +535,7 @@ client's recorded exchanges are kept either way.
 ### Allowing a client by IP address
 
 With **IP address** on, the editor lists under it the
-source addresses that resolve to this client (with the Workbench off,
-**Manage IP addresses** in the row opens them), each with an optional
+source addresses that resolve to this client, each with an optional
 description, its own **Active** toggle and its own usage. Single IPv4
 or IPv6 addresses only, no ranges; at most 10 per client; and each address
 may belong to one client in the whole installation ("This IP
@@ -614,9 +606,7 @@ Over the MCP tools the field is `allowed_networks` on
 
 A client has one or more methods and a rule for how they combine.
 The editor's **Sign-in** section has a switch per method and **Any
-method** / **All methods**; the dialog (Workbench off) ticks them under
-**How this client signs in** and calls the rule **Method Matching**, with
-**Any ticked method (OR)** and **All ticked methods (AND)**. The methods cover both doors: the
+method** / **All methods**. The methods cover both doors: the
 forward proxy port and [reverse sites](#signing-in-at-reverse-sites).
 Each door checks the methods it can and passes over the others:
 
@@ -828,9 +818,7 @@ decides which pipelines its requests run (see
 
 The **Overrides** section of a [client's](app:/tenants/{tenant}?tenants_tab=clients)
 editor has a **Mock** and a **Spy** select, shown only for the types
-that have compiled versions, and **Save** applies them; with
-the Workbench off they are selects in the client's row that apply at
-once. Each offers:
+that have compiled versions, and **Save** applies them. Each offers:
 
 | Choice | Effect for this client |
 |---|---|

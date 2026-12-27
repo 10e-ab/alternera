@@ -73,7 +73,7 @@ defmodule AlterneraWeb.PipelinesLive.RowExpansionUrlTest do
       |> LazyHTML.attribute("href")
       |> hd()
 
-    # What a Cmd-click opens, or the page with the Workbench off.
+    # What a Cmd-click opens.
     assert "/pipelines/new/flow?" <> query = href
     assert %{"tenant_id" => tenant_id, "pipeline_layout" => "parallel"} = URI.decode_query(query)
     assert tenant_id == other.id

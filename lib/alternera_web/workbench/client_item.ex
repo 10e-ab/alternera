@@ -50,6 +50,7 @@ defmodule AlterneraWeb.Workbench.ClientItem do
 
   alias Alternera.Accounts.Client
   alias AlterneraWeb.Components.EnvironmentTag
+  alias AlterneraWeb.GuestLive.Client, as: GuestClient
   alias AlterneraWeb.TenantShow.{ClientForm, ClientUsage}
   alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.EditorActions
@@ -309,6 +310,7 @@ defmodule AlterneraWeb.Workbench.ClientItem do
   defp credentials(_tenant_id, nil, _current_user) do
     %{
       api_keys: [],
+      key_log: [],
       jwt_subjects: [],
       issuers: [],
       ip_addresses: [],
@@ -320,6 +322,7 @@ defmodule AlterneraWeb.Workbench.ClientItem do
   defp credentials(tenant_id, user, current_user) do
     %{
       api_keys: ClientForm.load_api_keys(user.id, tenant_id, current_user),
+      key_log: ClientForm.load_key_log(user.id, tenant_id, current_user),
       jwt_subjects: ClientForm.load_jwt_subjects(user.id, tenant_id, current_user),
       issuers: ClientForm.load_trusted_issuers(tenant_id, current_user),
       ip_addresses: ClientForm.load_ip_addresses(user.id, tenant_id, current_user),
@@ -494,7 +497,8 @@ defmodule AlterneraWeb.Workbench.ClientItem do
           | new_api_key: new_key,
             api_key_form: %{"name" => "", "expires_on" => ""},
             api_key_error: nil,
-            api_keys: ClientForm.load_api_keys(user.id, tenant_id, current_user)
+            api_keys: ClientForm.load_api_keys(user.id, tenant_id, current_user),
+            key_log: ClientForm.load_key_log(user.id, tenant_id, current_user)
         }
 
         push_state(socket, state, [{:notify, :success, "API key created"}])
@@ -510,7 +514,12 @@ defmodule AlterneraWeb.Workbench.ClientItem do
 
     case ClientForm.toggle_api_key(key_id, state.api_keys, tenant_id, current_user) do
       {:ok, _key} ->
-        state = %{state | api_keys: ClientForm.load_api_keys(user.id, tenant_id, current_user)}
+        state = %{
+          state
+          | api_keys: ClientForm.load_api_keys(user.id, tenant_id, current_user),
+            key_log: ClientForm.load_key_log(user.id, tenant_id, current_user)
+        }
+
         push_state(socket, state)
 
       {:error, error} ->
@@ -530,6 +539,7 @@ defmodule AlterneraWeb.Workbench.ClientItem do
         state = %{
           state
           | api_keys: ClientForm.load_api_keys(user.id, tenant_id, current_user),
+            key_log: ClientForm.load_key_log(user.id, tenant_id, current_user),
             new_api_key:
               if(match?(%{id: ^key_id}, state.new_api_key), do: nil, else: state.new_api_key)
         }
@@ -666,18 +676,11 @@ defmodule AlterneraWeb.Workbench.ClientItem do
   # ---- Usage ----
 
   # The page behind moves to the Monitor's connections of this client; the
-  # Workbench minimises so it shows. The tenant goes in the address only
-  # when it is not the client's own (the tenant admin pages).
+  # Workbench minimises so it shows. The address names the client's tenant,
+  # which need not be the reader's default one.
   def handle_event("open_live", _params, socket) do
-    %{state: %{user: user, tenant_id: tenant_id}, current_user: current_user} = socket.assigns
-
-    query =
-      %{"monitor_tab" => "connections", "client" => user.id}
-      |> then(fn query ->
-        if tenant_id == current_user.current_tenant_id,
-          do: query,
-          else: Map.put(query, "tenant_id", tenant_id)
-      end)
+    %{user: user, tenant_id: tenant_id} = socket.assigns.state
+    query = %{"monitor_tab" => "connections", "client" => user.id, "tenant_id" => tenant_id}
 
     {:noreply, Workbench.navigate(socket, "/monitor?" <> URI.encode_query(query), true)}
   end
@@ -976,7 +979,13 @@ defmodule AlterneraWeb.Workbench.ClientItem do
         </.section_jump>
 
         <div class="min-w-0 divide-y divide-gray-200 dark:divide-gray-700">
-          <.sign_in_section state={@state} methods={@methods} prefix={@dom_prefix} myself={@myself} />
+          <.sign_in_section
+            state={@state}
+            methods={@methods}
+            prefix={@dom_prefix}
+            myself={@myself}
+            current_user={@current_user}
+          />
           <.access_section state={@state} prefix={@dom_prefix} myself={@myself} />
           <.permissions_section state={@state} prefix={@dom_prefix} myself={@myself} />
           <.environment_section
@@ -1110,6 +1119,7 @@ defmodule AlterneraWeb.Workbench.ClientItem do
   attr :methods, :list, required: true
   attr :prefix, :string, required: true
   attr :myself, :any, required: true
+  attr :current_user, :any, required: true
 
   defp sign_in_section(assigns) do
     rows =
@@ -1177,7 +1187,13 @@ defmodule AlterneraWeb.Workbench.ClientItem do
           </span>
         </form>
         <div :if={panel?(@state, method)} class="ml-10 pb-3 space-y-2">
-          <.method_panel state={@state} method={method} prefix={@prefix} myself={@myself} />
+          <.method_panel
+            state={@state}
+            method={method}
+            prefix={@prefix}
+            myself={@myself}
+            current_user={@current_user}
+          />
         </div>
       </div>
     </section>
@@ -1229,6 +1245,7 @@ defmodule AlterneraWeb.Workbench.ClientItem do
   attr :method, :atom, required: true
   attr :prefix, :string, required: true
   attr :myself, :any, required: true
+  attr :current_user, :any, required: true
 
   defp method_panel(%{method: :password} = assigns) do
     ~H"""
@@ -1401,6 +1418,20 @@ defmodule AlterneraWeb.Workbench.ClientItem do
       >
         {@state.api_key_error}
       </p>
+      <div :if={@state.key_log != []} id={@prefix <> "key-log"} class="space-y-1 pt-1">
+        <h4 class="text-xs font-medium text-gray-700 dark:text-gray-300">
+          What happened with the keys
+        </h4>
+        <ul class="space-y-1">
+          <li
+            :for={entry <- @state.key_log}
+            class="text-xs text-gray-700 dark:text-gray-300 break-words"
+          >
+            <span class="text-gray-500 dark:text-gray-400">{ClientForm.format_datetime(entry.at)}</span>
+            {GuestClient.log_line(entry, @current_user)}
+          </li>
+        </ul>
+      </div>
     <% else %>
       <p class="text-xs text-gray-500 dark:text-gray-300">
         Keys can be made once the client is created.

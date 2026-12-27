@@ -7,7 +7,7 @@ defmodule AlterneraWeb.TestsEditorVariablePreviewTest do
   """
 
   use AlterneraWeb.ConnCase, async: true
-  import Phoenix.LiveViewTest
+  import AlterneraWeb.WorkbenchHelpers
   import Alternera.TestHelpers
 
   alias Alternera.Testing.{Environment, Test, Variable}
@@ -88,14 +88,14 @@ defmodule AlterneraWeb.TestsEditorVariablePreviewTest do
     conn: conn,
     mock: mock
   } do
-    {:ok, _view, html} = live(conn, "/tests/#{mock.id}/edit")
+    {:ok, _view, html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
     refute html =~ "Mismatch"
     assert html =~ "Condition matches source request"
   end
 
   test "the response body no longer promises substitution", %{conn: conn, mock: mock} do
-    {:ok, _view, html} = live(conn, "/tests/#{mock.id}/edit")
+    {:ok, _view, html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
     assert html =~ "served exactly as stored"
     refute html =~ "syntax for dynamic values from your environment"

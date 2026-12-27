@@ -15,6 +15,7 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionCallResponseTest do
 
   import ExUnit.CaptureLog
   import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
+  import AlterneraWeb.WorkbenchHelpers, only: [open_workbench: 2]
   import Phoenix.LiveViewTest
 
   import Alternera.TestHelpers
@@ -175,7 +176,7 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionCallResponseTest do
     # The expanded row is a stream row: LiveViewTest keeps a stream row as it
     # was first rendered and does not apply a later diff of a component
     # inside it (the browser does, by the component's id), so the opened
-    # panel is checked in the modal below; here, that the toggle is there,
+    # panel is checked in the Workbench tab below; here, that the toggle is there,
     # nothing is read before it is pressed, and pressing it reads the
     # exchange.
     test "each call has a toggle, and nothing is read until it is opened", ctx do
@@ -205,14 +206,14 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionCallResponseTest do
     end
   end
 
-  describe "the Pipeline Executions modal" do
+  describe "the Pipeline Executions tab of the Workbench" do
     test "the toggle opens the call's status, Content-Type and masked body", ctx do
       call = call_exchange(ctx.tenant)
       {front, execution} = record(ctx, call.id)
 
-      {:ok, view, _html} = live(ctx.conn, "/pipelines?pipeline_executions=#{front.id}")
+      view = open_workbench(ctx.conn, "pipeline-executions:#{front.id}")
 
-      panel = modal_call(view, execution)
+      panel = tab_panel(view, execution)
       assert has_element?(view, "#{panel}-toggle[aria-expanded='false']")
       assert has_element?(view, "#{panel}[data-state='unread'][hidden]")
 
@@ -240,8 +241,8 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionCallResponseTest do
       gone = Uniq.UUID.uuid7()
       {front, execution} = record(ctx, gone)
 
-      {:ok, view, _html} = live(ctx.conn, "/pipelines?pipeline_executions=#{front.id}")
-      panel = modal_call(view, execution)
+      view = open_workbench(ctx.conn, "pipeline-executions:#{front.id}")
+      panel = tab_panel(view, execution)
 
       unmute_log()
       log = capture_log(fn -> view |> element("#{panel}-toggle") |> render_click() end)
@@ -253,41 +254,15 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionCallResponseTest do
     end
   end
 
-  describe "the Workbench's Pipeline Executions tab" do
-    test "opens the call's response, its ids prefixed", ctx do
-      set_feature_flag(:workbench_enabled, true)
-      call = call_exchange(ctx.tenant)
-      {front, execution} = record(ctx, call.id)
-
-      {:ok, view, _html} = live_isolated(ctx.conn, AlterneraWeb.WorkbenchLive, session: %{})
-
-      render_hook(view, "init", %{
-        "url" => "http://localhost/monitor?monitor_tab=http",
-        "stored" => nil
-      })
-
-      render_hook(view, "open", %{"item" => "pipeline-executions:#{front.id}"})
-
-      panel = modal_call(view, execution, "p0-wb-")
-      assert panel =~ "#p0-wb-"
-
-      view |> element("#{panel}-toggle") |> render_click()
-
-      assert has_element?(view, "#{panel}[data-state='ok']")
-      assert view |> element("#{panel}-status") |> render() =~ "201"
-      refute view |> element("#{panel}-body") |> render() =~ @card
-    end
-  end
-
   # The modal's card puts the step under its section's group; the panel is
   # found by its call, the first of the step's only summary entry.
-  defp modal_call(view, execution, prefix \\ "") do
+  defp tab_panel(view, execution) do
     [id] =
       view
       |> render()
       |> LazyHTML.from_fragment()
       |> LazyHTML.query(
-        "##{prefix}pipeline-execution-card-#{execution.id} [data-call-response] > div[id$='-summary-0-0-response']"
+        "#p0-wb-pipeline-execution-card-#{execution.id} [data-call-response] > div[id$='-summary-0-0-response']"
       )
       |> LazyHTML.attribute("id")
 

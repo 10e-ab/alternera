@@ -35,6 +35,11 @@ defmodule Alternera.TenantFeatures do
       scenarios, the read of environments' git branches, the alert watcher
       and mails ask `off?/2` themselves.
 
+  Releases is a part of Pipelines, closed with it. While it is in use
+  (`Pipelines.Releases.in_use/1`: release control on, or an environment
+  serving a release) it cannot be turned off, so its switch never changes
+  what traffic meets.
+
   It is one switch over the feature, never a change to the pipelines or
   tests: a live release runs its own saved revisions, each with its own
   `enabled`, and turning the feature on again restores exactly what ran.
@@ -45,6 +50,7 @@ defmodule Alternera.TenantFeatures do
   alias Alternera.Accounts.Tenant
   alias Alternera.Features
   alias Alternera.Licensing
+  alias Alternera.Repo
   alias Alternera.Resources
   alias Alternera.SettingsCache
 
@@ -52,6 +58,7 @@ defmodule Alternera.TenantFeatures do
 
   @type id ::
           :pipelines
+          | :releases
           | :tests
           | :migrations
           | :resources
@@ -76,6 +83,12 @@ defmodule Alternera.TenantFeatures do
       name: "Pipelines",
       group: "Build",
       description: "Change, answer and route traffic with steps. Includes APIs and schedules."
+    },
+    %{
+      id: :releases,
+      name: "Releases",
+      group: "Build",
+      description: "Decide when saved pipelines go live, and move them between environments."
     },
     %{
       id: :tests,
@@ -204,7 +217,8 @@ defmodule Alternera.TenantFeatures do
   @doc """
   Turns feature `id` of `tenant` on or off as `actor`, and announces it
   (`subscribe/0`) when it changed. The assistant is refused: its switch is
-  `Assistant.TenantConfig`'s.
+  `Assistant.TenantConfig`'s. So is turning Releases off while it is in use
+  (`:releases_in_use`).
   """
   @spec put(Tenant.t(), id(), boolean(), term()) :: {:ok, Tenant.t()} | {:error, term()}
   def put(_tenant, :assistant, _on?, _actor), do: {:error, :assistant_settings}
@@ -213,7 +227,8 @@ defmodule Alternera.TenantFeatures do
     # The list comes from the row, under a lock, not from the page's copy
     # (`Changes.SwitchFeature`): another admin may have switched another
     # feature since it was read. The rest of the row, which the settings
-    # cache takes whole, is read again here.
+    # cache takes whole, is read again here. Whether Releases is in use is
+    # asked under that lock too.
     with {:ok, tenant} <- Ash.get(Tenant, tenant.id, actor: actor),
          {:ok, tenant} <-
            Ash.update(tenant, %{feature: Atom.to_string(id), on?: on?},
@@ -227,6 +242,99 @@ defmodule Alternera.TenantFeatures do
         Logger.error(
           "Feature #{id} of tenant #{tenant.id} could not be turned " <>
             "#{if on?, do: "on", else: "off"}: #{inspect(error)}"
+        )
+
+        {:error, refusal(error)}
+    end
+  end
+
+  # `Changes.SwitchFeature`'s refusal, by its value.
+  defp refusal(%Ash.Error.Invalid{errors: errors} = error) do
+    if Enum.any?(errors, &match?(%{value: :releases_in_use}, &1)),
+      do: :releases_in_use,
+      else: error
+  end
+
+  defp refusal(error), do: error
+
+  @doc """
+  `:ok` while the tenant's row has Releases on, `{:error, :releases_off}`
+  when it is off, for a transaction that puts a release to use: the row stays
+  locked (`FOR SHARE`) until that commits, so Releases is turned off
+  before it or after it, and sees it then (`Changes.SwitchFeature`).
+  """
+  @spec hold_releases_on(String.t()) :: :ok | {:error, term()}
+  def hold_releases_on(tenant_id) do
+    case Repo.query(
+           "SELECT 'releases' = ANY(features_off) FROM tenants WHERE id = $1 FOR SHARE",
+           [Ecto.UUID.dump!(tenant_id)]
+         ) do
+      {:ok, %{rows: [[false]]}} ->
+        :ok
+
+      {:ok, _off_or_gone} ->
+        Logger.warning("Tenant #{tenant_id} has Releases turned off: nothing was made live")
+        {:error, :releases_off}
+
+      {:error, error} ->
+        Logger.error("The features of tenant #{tenant_id} not read: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  @doc """
+  What of releases decides the tenant's traffic now: `{:ok, nil}` for
+  nothing, or `{:ok, %{control?: boolean(), environments: [name]}}`, release
+  control and the environments that serve a release. `{:error, error}`
+  (logged) when that cannot be read. While it is something, the tenant's
+  Releases feature cannot be turned off (`put/4`).
+  """
+  @spec releases_in_use(String.t()) ::
+          {:ok, %{control?: boolean(), environments: [String.t()]} | nil} | {:error, term()}
+  def releases_in_use(tenant_id) do
+    with {:ok, control?} <- control_now(tenant_id),
+         {:ok, environments} <- environments_on_releases(tenant_id) do
+      if control? or environments != [],
+        do: {:ok, %{control?: control?, environments: environments}},
+        else: {:ok, nil}
+    end
+  end
+
+  # The row, not the settings cache: a switch on another node may not have
+  # reached this one's.
+  defp control_now(tenant_id) do
+    case Ash.get(Tenant, tenant_id, authorize?: false) do
+      {:ok, %{release_control: control}} ->
+        {:ok, control}
+
+      {:error, error} ->
+        Logger.error("Release control of tenant #{tenant_id} not read: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  # A remote environment's releases run on its own installation, and are
+  # made live from here. Without the licence no environment serves one, and
+  # there is no Environments page to change it on.
+  defp environments_on_releases(tenant_id) do
+    if Licensing.feature_enabled?(:environments),
+      do: read_environments_on_releases(tenant_id),
+      else: {:ok, []}
+  end
+
+  defp read_environments_on_releases(tenant_id) do
+    case Repo.query(
+           "SELECT name FROM environments e WHERE tenant_id = $1 AND source = 'releases' AND " <>
+             "EXISTS (SELECT 1 FROM pipeline_release_activations a " <>
+             "WHERE a.tenant_id = $1 AND a.environment_id = e.id) ORDER BY position, name",
+           [Ecto.UUID.dump!(tenant_id)]
+         ) do
+      {:ok, %{rows: rows}} ->
+        {:ok, List.flatten(rows)}
+
+      {:error, error} ->
+        Logger.error(
+          "Environments of tenant #{tenant_id} serving releases not read: #{inspect(error)}"
         )
 
         {:error, error}
@@ -275,10 +383,25 @@ defmodule Alternera.TenantFeatures do
   @doc """
   The feature `tenant_id` turned off that closes the page at `path`, or nil
   for a page it may open. The path is decoded as the router decodes it, so
-  `/sp%65cs` is `/specs`.
+  `/sp%65cs` is `/specs`. The Releases tab is a page of its own here, told
+  by `query`.
   """
-  @spec page_off(String.t() | nil, String.t()) :: id() | nil
-  def page_off(tenant_id, path) when is_binary(path) do
+  @spec page_off(String.t() | nil, String.t(), String.t() | nil) :: id() | nil
+  def page_off(tenant_id, path, query \\ nil) when is_binary(path) do
+    segment_off(tenant_id, path) || releases_tab_off(tenant_id, path, query)
+  end
+
+  defp releases_tab_off(tenant_id, path, query) do
+    with true <- String.trim(path, "/") == "pipelines",
+         %{"pipelines_tab" => "releases"} <- URI.decode_query(query || ""),
+         true <- off?(tenant_id, :releases) do
+      :releases
+    else
+      _open -> nil
+    end
+  end
+
+  defp segment_off(tenant_id, path) do
     with segment when is_binary(segment) <-
            path |> String.split("/", trim: true) |> Enum.map(&URI.decode/1) |> segment(),
          [first | _] = features <- Map.get(@pages, segment),
@@ -302,10 +425,18 @@ defmodule Alternera.TenantFeatures do
   defp segment([segment | _rest]), do: segment
   defp segment([]), do: nil
 
+  @doc "`path` with `query` (`?…`, or empty) added to the query it may have."
+  @spec with_query(String.t(), String.t()) :: String.t()
+  def with_query(path, "?" <> more = query),
+    do: if(String.contains?(path, "?"), do: path <> "&" <> more, else: path <> query)
+
+  def with_query(path, ""), do: path
+
   @doc "The path of feature `id`'s first page."
   @spec home_path(id()) :: String.t()
   def home_path(:requests), do: "/work"
   def home_path(:assistant), do: "/"
   def home_path(:simulator), do: "/tests"
+  def home_path(:releases), do: "/pipelines?pipelines_tab=releases"
   def home_path(id), do: "/#{id}"
 end

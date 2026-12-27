@@ -289,12 +289,7 @@ defmodule Alternera.Conformance.Fixtures do
         :ok
 
       {:ok, status, resp} ->
-        if brief(resp) =~ ~r/licens/i do
-          {:error,
-           "reverse proxy is not licensed on the target (PATCH reverse-proxy -> #{status})"}
-        else
-          {:error, "could not enable reverse proxy on the tenant: #{status} #{brief(resp)}"}
-        end
+        {:error, "could not enable reverse proxy on the tenant: #{status} #{brief(resp)}"}
 
       {:error, _} = error ->
         error

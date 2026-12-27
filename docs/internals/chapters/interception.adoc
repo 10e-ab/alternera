@@ -7591,7 +7591,9 @@ replaced.
 ==== Releases
 
 `Pipelines.Releases` decides which saved state of a tenant's pipelines a
-request gets. With `tenants.release_control` false the stored rows are what
+request gets. A tenant can turn the whole feature off, and only while
+nothing of it decides traffic (<<tenant-features>>): with it off
+`Releases.turn_on/2` and `EnvironmentReleases.activate/4` refuse. With `tenants.release_control` false the stored rows are what
 runs. With it true a row is the candidate and `pipelines.released_revision`
 names what everyone gets. `Releases.live_pipelines/1` builds that list from
 the enabled rows: a row without a released revision is left out, a row at
@@ -9452,8 +9454,8 @@ YAML itself, only when asked, through `Plugin.Host.write_yaml/1`
 step editors the tenant's ids, names, namespaces, base paths, operation
 keys and released versions (`api_definitions`,
 `Alternera.Plugin.Editor`), and `PipelinesLive.Editor.api_definitions/1`
-adds to each entry the APIs tab's path (`href`) and, with the Workbench
-on, the definition's tab key (`open_key`), so a definition with no
+adds to each entry the APIs tab's path (`href`) and the definition's tab key
+(`open_key`), so a definition with no
 releases links to itself (`Plugin.Editor.DefinitionVersion`). Since it
 reads every document, the pipeline editor reads it once a step whose
 plugin names a definition or has a `json_schema:` setting

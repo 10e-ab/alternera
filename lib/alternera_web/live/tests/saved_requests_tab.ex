@@ -16,8 +16,7 @@ defmodule AlterneraWeb.Tests.SavedRequestsTab do
   The list follows what is saved in Replay (`SavedRequest.subscribe/1`): the
   page passes the message on as a `changed:` update.
 
-  A row opens in Replay: a Workbench tab, or with the Workbench off the
-  tab's own dialog.
+  A row opens in Replay, a Workbench tab.
   """
   use AlterneraWeb, :live_component
 
@@ -30,8 +29,6 @@ defmodule AlterneraWeb.Tests.SavedRequestsTab do
   alias Alternera.Intakes.Submissions
   alias Alternera.TenantFeatures
   alias Alternera.Testing.SavedRequest
-  alias AlterneraWeb.Components.ReplayModal
-  alias AlterneraWeb.PipelinesLive.ReplayHost
   alias AlterneraWeb.TestWriteAccess
   alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.ReplayItem
@@ -50,7 +47,6 @@ defmodule AlterneraWeb.Tests.SavedRequestsTab do
        load_error: nil,
        total: 0,
        shown: 0,
-       masking: nil,
        # No row expands: a click opens it in Replay.
        expanded_rows: MapSet.new()
      )
@@ -68,7 +64,7 @@ defmodule AlterneraWeb.Tests.SavedRequestsTab do
     socket = assign(socket, :on?, on?(socket))
     now = {socket.assigns.tenant_id, socket.assigns.on?}
 
-    {:ok, if(now == before, do: socket, else: socket |> assign_masking() |> load())}
+    {:ok, if(now == before, do: socket, else: load(socket))}
   end
 
   # The page's process subscribes: a component has none.
@@ -81,15 +77,6 @@ defmodule AlterneraWeb.Tests.SavedRequestsTab do
     end
 
     socket
-  end
-
-  # What the tab's own Replay dialog masks with; the Workbench reads its own.
-  defp assign_masking(socket) do
-    %{current_user: user, tenant_id: tenant_id, on?: on?} = socket.assigns
-
-    if on? and not Workbench.enabled?(),
-      do: assign(socket, :masking, ReplayHost.attrs(%{}, user, tenant_id)),
-      else: assign(socket, :masking, nil)
   end
 
   @impl true
@@ -109,7 +96,7 @@ defmodule AlterneraWeb.Tests.SavedRequestsTab do
   def handle_event("open_saved_request", %{"id" => id}, socket) do
     with :ok <- may_replay(socket, "open"),
          {:ok, saved} <- fetch(socket, id) do
-      {:noreply, open(socket, saved.id)}
+      {:noreply, Workbench.open_or_queue(socket, ReplayItem.key_for(%{saved: saved.id}))}
     else
       {:error, message} -> {:noreply, refuse(socket, message)}
     end
@@ -135,23 +122,6 @@ defmodule AlterneraWeb.Tests.SavedRequestsTab do
       {:error, error} ->
         Logger.error("Failed to delete saved request #{saved.id}: #{inspect(error)}")
         {:error, "The saved request could not be deleted."}
-    end
-  end
-
-  defp open(socket, id) do
-    if Workbench.enabled?() do
-      Workbench.open_or_queue(socket, ReplayItem.key_for(%{saved: id}))
-    else
-      %{current_user: user, tenant_id: tenant_id} = socket.assigns
-
-      send_update(ReplayModal,
-        id: "saved-requests-replay-modal",
-        open_saved: id,
-        current_user: user,
-        tenant_id: tenant_id
-      )
-
-      socket
     end
   end
 
@@ -355,20 +325,6 @@ defmodule AlterneraWeb.Tests.SavedRequestsTab do
             <:expanded></:expanded>
           </.alternera_expandable_table>
         </div>
-
-        <%!-- Replay's dialog, the tab's while the Workbench is off. --%>
-        <.live_component
-          :if={@masking}
-          module={ReplayModal}
-          id="saved-requests-replay-modal"
-          current_user={@current_user}
-          tenant_id={@tenant_id}
-          tenant_admin={@masking.tenant_admin}
-          masking_enabled={@masking.masking_enabled}
-          masking_permitted={@masking.masking_permitted}
-          mask_headers={@masking.mask_headers}
-          mask_query_params={@masking.mask_query_params}
-        />
       </div>
     </div>
     """

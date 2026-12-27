@@ -476,7 +476,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestsTest do
 
   test "a Workbench tab opening on the address's tab runs the tests",
        %{conn: conn, pipeline: pipeline, saved: saved} do
-    set_feature_flag(:workbench_enabled, true)
     {:ok, view, _html} = live_isolated(conn, AlterneraWeb.WorkbenchLive, session: %{})
 
     render_hook(view, "init", %{

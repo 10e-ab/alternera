@@ -11,6 +11,7 @@ defmodule AlterneraWeb.ServerCertificatesTabTest do
   """
 
   use AlterneraWeb.ConnCase, async: true
+  import AlterneraWeb.WorkbenchHelpers, only: [open_workbench: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -134,7 +135,7 @@ defmodule AlterneraWeb.ServerCertificatesTabTest do
       refute html =~ "BEGIN CERTIFICATE"
     end
 
-    test "an upload refreshes the sibling site form's certificate dropdown", %{
+    test "an uploaded certificate can be chosen in a new site's tab", %{
       conn: conn,
       admin: admin,
       tenant: tenant,
@@ -158,16 +159,11 @@ defmodule AlterneraWeb.ServerCertificatesTabTest do
       })
       |> render_submit()
 
-      # The site form is rendered by ReverseSitesTab, which only reloads
-      # certificates on a tenant change — the parent send_update is what makes
-      # the just-uploaded certificate selectable without a page reload.
-      view
-      |> element("#new-reverse-site")
-      |> render_click()
+      site = open_workbench(conn, "reverse-site:#{tenant.id}:new")
 
       assert has_element?(
-               view,
-               "form#reverse-site-form select[name='site_form[server_certificate_id]'] option",
+               site,
+               "form#p0-reverse-site-form select[name='site_form[server_certificate_id]'] option",
                "Fresh Cert"
              )
     end

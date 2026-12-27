@@ -14,7 +14,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestEditDraftsTest do
   use AlterneraWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
-  import Alternera.TestHelpers
   import AlterneraWeb.FlowTestEditHelpers
 
   alias Alternera.Editing.Sessions
@@ -262,7 +261,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestEditDraftsTest do
 
   describe "in the Workbench's flow tab" do
     setup ctx do
-      set_feature_flag(:workbench_enabled, true)
       {:ok, view, _html} = live_isolated(ctx.conn, AlterneraWeb.WorkbenchLive, session: %{})
 
       render_hook(view, "init", %{
@@ -353,7 +351,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestEditDraftsTest do
 
   describe "the Workbench's test editor" do
     test "a review closed over its pipeline reads the test again", ctx do
-      set_feature_flag(:workbench_enabled, true)
       {:ok, view, _html} = live_isolated(ctx.conn, AlterneraWeb.WorkbenchLive, session: %{})
       render_hook(view, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})
       render_hook(view, "open", %{"item" => "pipeline-test:#{ctx.saved.id}"})
@@ -397,7 +394,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestEditDraftsTest do
         })
         |> Ash.update(authorize?: false, tenant: ctx.tenant.id)
 
-      set_feature_flag(:workbench_enabled, true)
       {:ok, view, _html} = live_isolated(ctx.conn, AlterneraWeb.WorkbenchLive, session: %{})
 
       render_hook(view, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})

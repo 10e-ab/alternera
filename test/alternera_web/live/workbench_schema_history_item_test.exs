@@ -30,7 +30,6 @@ defmodule AlterneraWeb.WorkbenchSchemaHistoryItemTest do
   @v2 %{"type" => "object", "required" => ["id", "total"]}
 
   setup %{conn: conn} do
-    set_feature_flag(:workbench_enabled, true)
     raise_module_level(WorkbenchLive, :info)
 
     tenant = create_tenant()

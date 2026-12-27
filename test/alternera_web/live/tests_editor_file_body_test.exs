@@ -8,6 +8,7 @@ defmodule AlterneraWeb.TestsEditorFileBodyTest do
 
   use AlterneraWeb.ConnCase, async: true
 
+  import AlterneraWeb.WorkbenchHelpers
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -60,7 +61,7 @@ defmodule AlterneraWeb.TestsEditorFileBodyTest do
     mock = create_mock(tenant, %{response_text_body: body})
     assert mock.response_storage_type == :file
 
-    {:ok, _view, html} = live(conn, "/tests/#{mock.id}/edit")
+    {:ok, _view, html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
     assert html =~ "Stored as file"
     assert html =~ Path.basename(mock.response_body_file_path)
@@ -76,10 +77,10 @@ defmodule AlterneraWeb.TestsEditorFileBodyTest do
     mock = create_mock(tenant, %{response_text_body: ~s({"ok":true})})
     assert mock.response_storage_type == :inline_text
 
-    {:ok, _view, html} = live(conn, "/tests/#{mock.id}/edit")
+    {:ok, _view, html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
     refute html =~ "Stored as file"
-    assert html =~ "id=\"test_response_body\""
+    assert html =~ "id=\"p0-test_response_body\""
     assert html =~ "&quot;ok&quot;:true"
   end
 
@@ -87,7 +88,7 @@ defmodule AlterneraWeb.TestsEditorFileBodyTest do
     mock = create_mock(tenant, %{response_text_body: big_json_body()})
     File.rm!(mock.response_body_file_path)
 
-    {:ok, _view, html} = live(conn, "/tests/#{mock.id}/edit")
+    {:ok, _view, html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
     assert html =~ "Stored as file"
     assert html =~ "missing or unreadable"
@@ -99,12 +100,12 @@ defmodule AlterneraWeb.TestsEditorFileBodyTest do
     mock = create_mock(tenant, %{response_text_body: body})
     path = mock.response_body_file_path
 
-    {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+    {:ok, view, _html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
     # The "Replace body" textarea is always in the DOM and submits "" when
     # untouched — that must not wipe the stored file.
     view
-    |> form("#test-editor-form", test: %{"name" => "renamed", "response_text_body" => ""})
+    |> form("#p0-test-editor-form", test: %{"name" => "renamed", "response_text_body" => ""})
     |> render_submit()
 
     reloaded = Ash.get!(Test, mock.id, authorize?: false, tenant: tenant.id)
@@ -118,10 +119,10 @@ defmodule AlterneraWeb.TestsEditorFileBodyTest do
   test "typing a replacement body overwrites the file-backed one", %{conn: conn, tenant: tenant} do
     mock = create_mock(tenant, %{response_text_body: big_json_body()})
 
-    {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+    {:ok, view, _html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
     view
-    |> form("#test-editor-form", test: %{"response_text_body" => ~s({"replaced":true})})
+    |> form("#p0-test-editor-form", test: %{"response_text_body" => ~s({"replaced":true})})
     |> render_submit()
 
     reloaded = Ash.get!(Test, mock.id, authorize?: false, tenant: tenant.id)
@@ -137,7 +138,7 @@ defmodule AlterneraWeb.TestsEditorFileBodyTest do
       mock =
         create_mock(tenant, %{response_text_body: body, response_content_type: "application/json"})
 
-      {:ok, _view, html} = live(conn, "/tests/#{mock.id}/edit")
+      {:ok, _view, html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
       assert html =~ ~s(href="/tests/#{mock.id}/response-body")
 
       conn = get(conn, "/tests/#{mock.id}/response-body")
@@ -155,7 +156,7 @@ defmodule AlterneraWeb.TestsEditorFileBodyTest do
     test "an inline body has nothing to download", %{conn: conn, tenant: tenant} do
       mock = create_mock(tenant, %{response_text_body: ~s({"ok":true})})
 
-      {:ok, _view, html} = live(conn, "/tests/#{mock.id}/edit")
+      {:ok, _view, html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
       refute html =~ "/response-body"
 
       conn = get(conn, "/tests/#{mock.id}/response-body")
@@ -184,7 +185,7 @@ defmodule AlterneraWeb.TestsEditorFileBodyTest do
       assert is_nil(mock.response_binary_body)
       assert File.read!(mock.response_body_file_path) == body
 
-      {:ok, _view, html} = live(conn, "/tests/#{mock.id}/edit")
+      {:ok, _view, html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
       assert html =~ "Binary content"
       assert html =~ ~s(href="/tests/#{mock.id}/response-body")
 
@@ -249,17 +250,17 @@ defmodule AlterneraWeb.TestsEditorFileBodyTest do
       old_path = mock.response_body_file_path
       new_body = ~s({"uploaded":true,"rows":[) <> String.duplicate("1,", 40_000) <> "0]}"
 
-      {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
       upload =
-        file_input(view, "#test-editor-form", :response_body_file, [
+        file_input(view, "#p0-test-editor-form", :response_body_file, [
           %{name: "replacement.json", content: new_body, type: "application/json"}
         ])
 
       assert render_upload(upload, "replacement.json") =~ "replaces the body on save"
 
       view
-      |> form("#test-editor-form", test: %{"response_text_body" => ""})
+      |> form("#p0-test-editor-form", test: %{"response_text_body" => ""})
       |> render_submit()
 
       reloaded = Ash.get!(Test, mock.id, authorize?: false, tenant: tenant.id)
@@ -280,17 +281,17 @@ defmodule AlterneraWeb.TestsEditorFileBodyTest do
     test "an upload beats a typed replacement", %{conn: conn, tenant: tenant} do
       mock = create_mock(tenant, %{response_text_body: big_json_body()})
 
-      {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
       upload =
-        file_input(view, "#test-editor-form", :response_body_file, [
+        file_input(view, "#p0-test-editor-form", :response_body_file, [
           %{name: "small.bin", content: "from-upload", type: "application/octet-stream"}
         ])
 
       render_upload(upload, "small.bin")
 
       view
-      |> form("#test-editor-form", test: %{"response_text_body" => "typed"})
+      |> form("#p0-test-editor-form", test: %{"response_text_body" => "typed"})
       |> render_submit()
 
       reloaded = Ash.get!(Test, mock.id, authorize?: false, tenant: tenant.id)
@@ -308,18 +309,18 @@ defmodule AlterneraWeb.TestsEditorFileBodyTest do
       mock = create_mock(tenant, %{response_text_body: ~s({"ok":true})})
       assert mock.response_storage_type == :inline_text
 
-      {:ok, view, html} = live(conn, "/tests/#{mock.id}/edit")
+      {:ok, view, html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
       assert html =~ "Upload file as body"
 
       upload =
-        file_input(view, "#test-editor-form", :response_body_file, [
+        file_input(view, "#p0-test-editor-form", :response_body_file, [
           %{name: "body.xml", content: "<ok/>", type: "application/xml"}
         ])
 
       render_upload(upload, "body.xml")
 
       view
-      |> form("#test-editor-form", test: %{"response_text_body" => ~s({"ok":true})})
+      |> form("#p0-test-editor-form", test: %{"response_text_body" => ~s({"ok":true})})
       |> render_submit()
 
       reloaded = Ash.get!(Test, mock.id, authorize?: false, tenant: tenant.id)
@@ -337,17 +338,17 @@ defmodule AlterneraWeb.TestsEditorFileBodyTest do
           response_content_type: "application/vnd.api+json; charset=utf-8"
         })
 
-      {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
       upload =
-        file_input(view, "#test-editor-form", :response_body_file, [
+        file_input(view, "#p0-test-editor-form", :response_body_file, [
           %{name: "payload.json", content: ~s({"v":2}), type: "application/json"}
         ])
 
       render_upload(upload, "payload.json")
 
       view
-      |> form("#test-editor-form", test: %{"response_text_body" => ~s({"ok":true})})
+      |> form("#p0-test-editor-form", test: %{"response_text_body" => ~s({"ok":true})})
       |> render_submit()
 
       reloaded = Ash.get!(Test, mock.id, authorize?: false, tenant: tenant.id)
@@ -359,10 +360,10 @@ defmodule AlterneraWeb.TestsEditorFileBodyTest do
     test "a failed save keeps the uploaded body for the retry", %{conn: conn, tenant: tenant} do
       mock = create_mock(tenant, %{response_text_body: ~s({"ok":true})})
 
-      {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
       upload =
-        file_input(view, "#test-editor-form", :response_body_file, [
+        file_input(view, "#p0-test-editor-form", :response_body_file, [
           %{name: "body.json", content: ~s({"uploaded":true}), type: "application/json"}
         ])
 
@@ -372,7 +373,7 @@ defmodule AlterneraWeb.TestsEditorFileBodyTest do
       # consume callback (`Validations.StatusCode`).
       html =
         view
-        |> form("#test-editor-form", test: %{"status_code" => "101"})
+        |> form("#p0-test-editor-form", test: %{"status_code" => "101"})
         |> render_submit()
 
       assert html =~ "The test was not saved."
@@ -390,7 +391,7 @@ defmodule AlterneraWeb.TestsEditorFileBodyTest do
 
       # Retry with the cause fixed and NO new file picked.
       view
-      |> form("#test-editor-form", test: %{"status_code" => "200"})
+      |> form("#p0-test-editor-form", test: %{"status_code" => "200"})
       |> render_submit()
 
       reloaded = Ash.get!(Test, mock.id, authorize?: false, tenant: tenant.id)
@@ -404,17 +405,17 @@ defmodule AlterneraWeb.TestsEditorFileBodyTest do
     } do
       mock = create_mock(tenant, %{response_text_body: ~s({"ok":true})})
 
-      {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
       upload =
-        file_input(view, "#test-editor-form", :response_body_file, [
+        file_input(view, "#p0-test-editor-form", :response_body_file, [
           %{name: "body.json", content: ~s({"uploaded":true}), type: "application/json"}
         ])
 
       render_upload(upload, "body.json")
 
       view
-      |> form("#test-editor-form", test: %{"status_code" => "99999999999"})
+      |> form("#p0-test-editor-form", test: %{"status_code" => "99999999999"})
       |> render_submit()
 
       view
@@ -424,7 +425,7 @@ defmodule AlterneraWeb.TestsEditorFileBodyTest do
       refute render(view) =~ "body.json"
 
       view
-      |> form("#test-editor-form", test: %{"status_code" => "200"})
+      |> form("#p0-test-editor-form", test: %{"status_code" => "200"})
       |> render_submit()
 
       reloaded = Ash.get!(Test, mock.id, authorize?: false, tenant: tenant.id)
@@ -443,12 +444,12 @@ defmodule AlterneraWeb.TestsEditorFileBodyTest do
       body = big_json_body()
       mock = create_mock(tenant, %{response_text_body: body})
 
-      {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
       # Two files against max_entries: 1 — the client refuses the pick, but
       # the entries stay registered server-side and never upload.
       upload =
-        file_input(view, "#test-editor-form", :response_body_file, [
+        file_input(view, "#p0-test-editor-form", :response_body_file, [
           %{name: "one.json", content: "{}", type: "application/json"},
           %{name: "two.json", content: "{}", type: "application/json"}
         ])
@@ -459,7 +460,7 @@ defmodule AlterneraWeb.TestsEditorFileBodyTest do
       assert render(view) =~ "Only one file at a time"
 
       view
-      |> form("#test-editor-form", test: %{"name" => "renamed", "response_text_body" => ""})
+      |> form("#p0-test-editor-form", test: %{"name" => "renamed", "response_text_body" => ""})
       |> render_submit()
 
       reloaded = Ash.get!(Test, mock.id, authorize?: false, tenant: tenant.id)
@@ -472,10 +473,10 @@ defmodule AlterneraWeb.TestsEditorFileBodyTest do
       body = big_json_body()
       mock = create_mock(tenant, %{response_text_body: body})
 
-      {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
       upload =
-        file_input(view, "#test-editor-form", :response_body_file, [
+        file_input(view, "#p0-test-editor-form", :response_body_file, [
           %{name: "nope.json", content: "{}", type: "application/json"}
         ])
 
@@ -488,7 +489,7 @@ defmodule AlterneraWeb.TestsEditorFileBodyTest do
       refute render(view) =~ "nope.json"
 
       view
-      |> form("#test-editor-form", test: %{"response_text_body" => ""})
+      |> form("#p0-test-editor-form", test: %{"response_text_body" => ""})
       |> render_submit()
 
       reloaded = Ash.get!(Test, mock.id, authorize?: false, tenant: tenant.id)

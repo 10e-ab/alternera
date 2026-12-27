@@ -518,7 +518,7 @@ row has to be expanded to reach it. For a Developer or an Administrator
 It also offers them **Create Pipeline**, which opens a
 new pipeline's flow on a pipeline that matches requests like this one
 ([starting from a recorded exchange](pipelines.md#starting-from-a-recorded-exchange)),
-and, with the Workbench on, **Save as example**, which takes the request
+and **Save as example**, which takes the request
 as an example of an API definition's operation
 ([save as example](api-definitions.md#save-as-example)).
 

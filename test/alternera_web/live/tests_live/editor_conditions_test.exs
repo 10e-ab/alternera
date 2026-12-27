@@ -8,6 +8,7 @@ defmodule AlterneraWeb.TestsLive.EditorConditionsTest do
   """
 
   use AlterneraWeb.ConnCase, async: true
+  import AlterneraWeb.WorkbenchHelpers
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -75,37 +76,37 @@ defmodule AlterneraWeb.TestsLive.EditorConditionsTest do
 
   defp stored(tenant, test), do: Ash.get!(Test, test.id, authorize?: false, tenant: tenant.id)
 
-  defp save(view), do: view |> form("#test-editor-form", %{"test" => %{}}) |> render_submit()
+  defp save(view), do: view |> form("#p0-test-editor-form", %{"test" => %{}}) |> render_submit()
 
   defp added_key(view, type) do
     before = row_keys(render(view))
-    view |> element("#add-condition-picker") |> render_change(%{"condition_type" => type})
+    view |> element("#p0-add-condition-picker") |> render_change(%{"condition_type" => type})
     [key] = row_keys(render(view)) -- before
     key
   end
 
   defp row_keys(html) do
-    ~r/id="condition-([^"]+)"\s+data-condition-type=/
+    ~r/id="p0-condition-([^"]+)"\s+data-condition-type=/
     |> Regex.scan(html, capture: :all_but_first)
     |> List.flatten()
   end
 
   describe "the picker" do
     test "is the shared picker, offering url but not host", %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/tests/new?type=mock")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/new?type=mock")
 
-      assert has_element?(view, "select#add-condition-picker[phx-hook='ResetSelect']")
-      assert has_element?(view, "#add-condition-picker option[value='url']", "URL Pattern")
-      assert has_element?(view, "#add-condition-picker option[value='header']", "Header")
-      refute has_element?(view, "#add-condition-picker option[value='host']")
-      refute has_element?(view, "#add-condition-picker option[value='headers']")
+      assert has_element?(view, "select#p0-add-condition-picker[phx-hook='ResetSelect']")
+      assert has_element?(view, "#p0-add-condition-picker option[value='url']", "URL Pattern")
+      assert has_element?(view, "#p0-add-condition-picker option[value='header']", "Header")
+      refute has_element?(view, "#p0-add-condition-picker option[value='host']")
+      refute has_element?(view, "#p0-add-condition-picker option[value='headers']")
     end
 
     test "a type it does not offer adds nothing", %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/tests/new?type=mock")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/new?type=mock")
       before = row_keys(render(view))
 
-      view |> element("#add-condition-picker") |> render_change(%{"condition_type" => "host"})
+      view |> element("#p0-add-condition-picker") |> render_change(%{"condition_type" => "host"})
 
       assert row_keys(render(view)) == before
     end
@@ -123,22 +124,22 @@ defmodule AlterneraWeb.TestsLive.EditorConditionsTest do
           name: "GET https://api.example.com/api/test"
         })
 
-      {:ok, view, _html} = live(ctx.conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(ctx.conn, "/tests/#{mock.id}/edit")
 
       key = added_key(view, "url")
 
-      assert has_element?(view, "#condition-#{key}[data-condition-type='url']")
+      assert has_element?(view, "#p0-condition-#{key}[data-condition-type='url']")
 
       assert has_element?(
                view,
-               "#condition-#{key}-operator option[value='equals_without_query'][selected]"
+               "#p0-condition-#{key}-operator option[value='equals_without_query'][selected]"
              )
 
       for op <- ~w(equals starts_with contains wildcard regex) do
-        assert has_element?(view, "#condition-#{key}-operator option[value='#{op}']")
+        assert has_element?(view, "#p0-condition-#{key}-operator option[value='#{op}']")
       end
 
-      assert has_element?(view, "#condition-#{key}-pattern[value^='https://api.example.com']")
+      assert has_element?(view, "#p0-condition-#{key}-pattern[value^='https://api.example.com']")
     end
 
     test "a path condition offers both equals and reads the recorded query order", ctx do
@@ -166,18 +167,18 @@ defmodule AlterneraWeb.TestsLive.EditorConditionsTest do
           }
         })
 
-      {:ok, view, _html} = live(ctx.conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(ctx.conn, "/tests/#{mock.id}/edit")
 
-      refute has_element?(view, "#condition-0-operator option[value='equals'][selected]")
-      assert has_element?(view, "#condition-0-operator option[value='equals']")
+      refute has_element?(view, "#p0-condition-0-operator option[value='equals'][selected]")
+      assert has_element?(view, "#p0-condition-0-operator option[value='equals']")
 
       assert has_element?(
                view,
-               "#condition-0-operator option[value='equals_with_query'][selected]"
+               "#p0-condition-0-operator option[value='equals_with_query'][selected]"
              )
 
-      assert has_element?(view, "#condition-0 [title='Condition matches source request']")
-      assert has_element?(view, "#condition-1", "Mismatch")
+      assert has_element?(view, "#p0-condition-0 [title='Condition matches source request']")
+      assert has_element?(view, "#p0-condition-1", "Mismatch")
     end
 
     test "carry the enabled toggle and the linked exchange's match badge", ctx do
@@ -192,20 +193,20 @@ defmodule AlterneraWeb.TestsLive.EditorConditionsTest do
           }
         })
 
-      {:ok, view, html} = live(ctx.conn, "/tests/#{mock.id}/edit")
+      {:ok, view, html} = live_test_editor(ctx.conn, "/tests/#{mock.id}/edit")
 
-      assert has_element?(view, "#condition-0-enabled[checked]")
-      assert has_element?(view, "#condition-0 [title='Condition matches source request']")
-      assert has_element?(view, "#condition-item_1", "Mismatch")
+      assert has_element?(view, "#p0-condition-0-enabled[checked]")
+      assert has_element?(view, "#p0-condition-0 [title='Condition matches source request']")
+      assert has_element?(view, "#p0-condition-item_1", "Mismatch")
       assert html =~ "Linked exchange has:"
 
       assert has_element?(
                view,
-               "#condition-item_1-remove[aria-label='Remove condition 2: Method']"
+               "#p0-condition-item_1-remove[aria-label='Remove condition 2: Method']"
              )
 
-      view |> element("#condition-item_1-enabled") |> render_click()
-      refute has_element?(view, "#condition-item_1-enabled[checked]")
+      view |> element("#p0-condition-item_1-enabled") |> render_click()
+      refute has_element?(view, "#p0-condition-item_1-enabled[checked]")
     end
 
     test "a header the linked exchange lacks is named in the mismatch, not shown as nil", ctx do
@@ -219,18 +220,18 @@ defmodule AlterneraWeb.TestsLive.EditorConditionsTest do
           }
         })
 
-      {:ok, view, _html} = live(ctx.conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(ctx.conn, "/tests/#{mock.id}/edit")
 
-      assert has_element?(view, "#condition-0", "Mismatch")
-      assert has_element?(view, "#condition-0-mismatch", "Linked exchange has no")
-      assert has_element?(view, "#condition-0-mismatch .font-mono", "ALTERNERA-TEST-ID")
+      assert has_element?(view, "#p0-condition-0", "Mismatch")
+      assert has_element?(view, "#p0-condition-0-mismatch", "Linked exchange has no")
+      assert has_element?(view, "#p0-condition-0-mismatch .font-mono", "ALTERNERA-TEST-ID")
 
       assert has_element?(
                view,
-               "#condition-0 [title='Linked exchange has no ALTERNERA-TEST-ID header']"
+               "#p0-condition-0 [title='Linked exchange has no ALTERNERA-TEST-ID header']"
              )
 
-      refute view |> element("#condition-0") |> render() =~ "nil"
+      refute view |> element("#p0-condition-0") |> render() =~ "nil"
     end
 
     test "a disabled condition shows no match badge", ctx do
@@ -249,28 +250,28 @@ defmodule AlterneraWeb.TestsLive.EditorConditionsTest do
           }
         })
 
-      {:ok, view, _html} = live(ctx.conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(ctx.conn, "/tests/#{mock.id}/edit")
 
-      refute has_element?(view, "#condition-0-enabled[checked]")
-      refute has_element?(view, "#condition-0-mismatch")
-      refute has_element?(view, "#condition-0", "Mismatch")
-      refute has_element?(view, "#condition-0 [title='Condition matches source request']")
-      refute has_element?(view, "#condition-0 [title='Evaluating...']")
+      refute has_element?(view, "#p0-condition-0-enabled[checked]")
+      refute has_element?(view, "#p0-condition-0-mismatch")
+      refute has_element?(view, "#p0-condition-0", "Mismatch")
+      refute has_element?(view, "#p0-condition-0 [title='Condition matches source request']")
+      refute has_element?(view, "#p0-condition-0 [title='Evaluating...']")
     end
 
     test "a header condition keeps its name under \"field\" and fills its value", ctx do
       exchange = create_exchange(ctx.tenant)
       mock = create_test(ctx.tenant, %{created_from_request_id: exchange.id})
-      {:ok, view, _html} = live(ctx.conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(ctx.conn, "/tests/#{mock.id}/edit")
 
       key = added_key(view, "header")
-      assert has_element?(view, ~s(#condition-#{key}-field[data-suggestions*='"x-trace"']))
+      assert has_element?(view, ~s(#p0-condition-#{key}-field[data-suggestions*='"x-trace"']))
 
-      view |> element("#condition-#{key}-field") |> render_keyup(%{"value" => "x-trace"})
-      assert has_element?(view, "#condition-#{key}-value[value='abc']")
+      view |> element("#p0-condition-#{key}-field") |> render_keyup(%{"value" => "x-trace"})
+      assert has_element?(view, "#p0-condition-#{key}-value[value='abc']")
 
       view
-      |> element("#condition-#{key}-operator")
+      |> element("#p0-condition-#{key}-operator")
       |> render_change(%{"_target" => ["operator_#{key}"], "operator_#{key}" => "contains"})
 
       save(view)
@@ -287,10 +288,10 @@ defmodule AlterneraWeb.TestsLive.EditorConditionsTest do
           }
         })
 
-      {:ok, view, _html} = live(ctx.conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(ctx.conn, "/tests/#{mock.id}/edit")
 
-      assert has_element?(view, "#condition-0-operator option[value='exists'][selected]")
-      refute has_element?(view, "#condition-0-value")
+      assert has_element?(view, "#p0-condition-0-operator option[value='exists'][selected]")
+      refute has_element?(view, "#p0-condition-0-value")
     end
 
     # Host conditions are refused on write; one the host-pattern migration
@@ -307,11 +308,11 @@ defmodule AlterneraWeb.TestsLive.EditorConditionsTest do
         Ecto.UUID.dump!(mock.id)
       ])
 
-      {:ok, view, _html} = live(ctx.conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(ctx.conn, "/tests/#{mock.id}/edit")
 
-      assert has_element?(view, "#condition-0[data-condition-type='host']", "Host Pattern")
-      assert has_element?(view, "#condition-0-pattern[value='*.example.com']")
-      assert has_element?(view, "#condition-0-operator option[value='wildcard'][selected]")
+      assert has_element?(view, "#p0-condition-0[data-condition-type='host']", "Host Pattern")
+      assert has_element?(view, "#p0-condition-0-pattern[value='*.example.com']")
+      assert has_element?(view, "#p0-condition-0-operator option[value='wildcard'][selected]")
     end
 
     test "keys sort by their number, whatever their prefix", ctx do
@@ -325,7 +326,7 @@ defmodule AlterneraWeb.TestsLive.EditorConditionsTest do
           }
         })
 
-      {:ok, view, html} = live(ctx.conn, "/tests/#{mock.id}/edit")
+      {:ok, view, html} = live_test_editor(ctx.conn, "/tests/#{mock.id}/edit")
 
       assert row_keys(html) == ["0", "item_2", "cond_3", "item_10"]
 
@@ -336,49 +337,53 @@ defmodule AlterneraWeb.TestsLive.EditorConditionsTest do
 
   describe "the host field" do
     test "a new test opens on Specific hosts; Any host is a choice", %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/tests/new?type=mock")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/new?type=mock")
 
-      assert has_element?(view, "#test-host-specific[aria-checked='true']")
-      assert has_element?(view, "#test_host_pattern")
+      assert has_element?(view, "#p0-test-host-specific[aria-checked='true']")
+      assert has_element?(view, "#p0-test_host_pattern")
 
-      view |> element("#test-host-any") |> render_click()
+      view |> element("#p0-test-host-any") |> render_click()
 
-      assert has_element?(view, "#test-host-any[aria-checked='true']")
-      assert has_element?(view, "#test-host-any-note", "Checked on every request")
-      refute has_element?(view, "#test_host_pattern")
+      assert has_element?(view, "#p0-test-host-any[aria-checked='true']")
+      assert has_element?(view, "#p0-test-host-any-note", "Checked on every request")
+      refute has_element?(view, "#p0-test_host_pattern")
     end
 
     test "a saved test without a host opens on Any host", ctx do
       mock = create_test(ctx.tenant, %{})
-      {:ok, view, _html} = live(ctx.conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(ctx.conn, "/tests/#{mock.id}/edit")
 
-      assert has_element?(view, "#test-host-any[aria-checked='true']")
+      assert has_element?(view, "#p0-test-host-any[aria-checked='true']")
     end
 
     test "a specific host is saved, and Any host saves nil", ctx do
       mock = create_test(ctx.tenant, %{})
-      {:ok, view, _html} = live(ctx.conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(ctx.conn, "/tests/#{mock.id}/edit")
 
-      view |> element("#test-host-specific") |> render_click()
-      assert has_element?(view, "#test_host_pattern")
+      view |> element("#p0-test-host-specific") |> render_click()
+      assert has_element?(view, "#p0-test_host_pattern")
 
       view
-      |> form("#test-editor-form", %{"test" => %{"host_pattern" => "*.example.com"}})
+      |> form("#p0-test-editor-form", %{"test" => %{"host_pattern" => "*.example.com"}})
       |> render_change()
 
-      assert has_element?(view, "#test-host-suffix-note", "Matches every host below example.com")
+      assert has_element?(
+               view,
+               "#p0-test-host-suffix-note",
+               "Matches every host below example.com"
+             )
 
       view
-      |> form("#test-editor-form", %{"test" => %{"host_pattern" => "api.example.com"}})
+      |> form("#p0-test-editor-form", %{"test" => %{"host_pattern" => "api.example.com"}})
       |> render_submit()
 
       assert stored(ctx.tenant, mock).host_pattern == "api.example.com"
 
-      {:ok, view, _html} = live(ctx.conn, "/tests/#{mock.id}/edit")
-      assert has_element?(view, "#test-host-specific[aria-checked='true']")
-      assert has_element?(view, "#test_host_pattern[value='api.example.com']")
+      {:ok, view, _html} = live_test_editor(ctx.conn, "/tests/#{mock.id}/edit")
+      assert has_element?(view, "#p0-test-host-specific[aria-checked='true']")
+      assert has_element?(view, "#p0-test_host_pattern[value='api.example.com']")
 
-      view |> element("#test-host-any") |> render_click()
+      view |> element("#p0-test-host-any") |> render_click()
       save(view)
 
       assert stored(ctx.tenant, mock).host_pattern == nil
@@ -388,29 +393,29 @@ defmodule AlterneraWeb.TestsLive.EditorConditionsTest do
     # value is not listed a second time under it.
     test "a refused host is explained once, under the field", ctx do
       mock = create_test(ctx.tenant, %{})
-      {:ok, view, _html} = live(ctx.conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(ctx.conn, "/tests/#{mock.id}/edit")
 
-      view |> element("#test-host-specific") |> render_click()
+      view |> element("#p0-test-host-specific") |> render_click()
 
       view
-      |> form("#test-editor-form", %{"test" => %{"host_pattern" => "localhost:8082"}})
+      |> form("#p0-test-editor-form", %{"test" => %{"host_pattern" => "localhost:8082"}})
       |> render_change()
 
-      assert has_element?(view, "#test-host-invalid", "names a port")
-      refute has_element?(view, "#test-host-session-errors", "names a port")
+      assert has_element?(view, "#p0-test-host-invalid", "names a port")
+      refute has_element?(view, "#p0-test-host-session-errors", "names a port")
     end
 
     test "body-only conditions save when the host is exact", ctx do
       mock = create_test(ctx.tenant, %{})
-      {:ok, view, _html} = live(ctx.conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(ctx.conn, "/tests/#{mock.id}/edit")
 
       key = added_key(view, "request_body")
-      view |> element("#condition-#{key}-value") |> render_keyup(%{"value" => "needle"})
-      view |> element("#condition-0-enabled") |> render_click()
-      view |> element("#test-host-specific") |> render_click()
+      view |> element("#p0-condition-#{key}-value") |> render_keyup(%{"value" => "needle"})
+      view |> element("#p0-condition-0-enabled") |> render_click()
+      view |> element("#p0-test-host-specific") |> render_click()
 
       view
-      |> form("#test-editor-form", %{"test" => %{"host_pattern" => "api.example.com"}})
+      |> form("#p0-test-editor-form", %{"test" => %{"host_pattern" => "api.example.com"}})
       |> render_submit()
 
       saved = stored(ctx.tenant, mock)

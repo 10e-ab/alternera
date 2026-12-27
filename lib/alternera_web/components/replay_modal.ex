@@ -1,13 +1,9 @@
 defmodule AlterneraWeb.Components.ReplayModal do
   @moduledoc """
-  Postman-style modal for replaying a recorded HTTP exchange.
-
-  Opened via `send_update/3` with `:open_exchange` set to an exchange id:
-
-      send_update(AlterneraWeb.Components.ReplayModal,
-        id: "replay-modal",
-        open_exchange: exchange_id
-      )
+  The Replay form: a recorded HTTP exchange, or a request made from scratch,
+  edited and sent. It is the body of a Workbench tab (`Workbench.ReplayItem`,
+  see "In the Workbench"), which opens it with `opening`, for a stored
+  exchange `[open_exchange: exchange_id]`.
 
   Fixed-size, two-column layout: the editable request on the left, the replay
   response on the right. Body rendering reuses the shared
@@ -34,39 +30,29 @@ defmodule AlterneraWeb.Components.ReplayModal do
   the sender may not see, runs the tenant's pipelines, mocks and spies, and
   can create, change or delete tests with the `ALTERNERA-TEST-*`
   control headers, so it is an action on the tenant, not a read. The pages
-  offer **Replay** to that role only; the modal reads the role again when it
+  offer **Replay** to that role only; the form reads the role again when it
   opens and on every send (`replay_access/1`), since the event can be pushed
-  without the menu item and a role can change while the modal is open.
+  without the menu item and a role can change while the tab is open.
 
   When one of the tenant's auth profiles matches the target host, the replay
   can be re-authorized: a token is fetched with the profile's stored
   credentials and replaces the request's `Authorization`.
 
-  A host that needs to know when the dialog closes (a pipeline's page, which
-  draws it only while it is open) passes `notify_close: true`; Close and
-  Escape then also send
-  `{AlterneraWeb.Components.ReplayModal, :closed, id}` to the LiveView's
-  process.
-
   A reverse site's exchange goes back in by the reverse listener
   (`ReplayExecutor`'s `:direction`): the proxy option names the site, and
   there is no Record box, since the tenant's recording decides there.
 
-  A page about one pipeline opens the dialog with `pipeline: %{id:, name:,
+  A page about one pipeline opens the form with `pipeline: %{id:, name:,
   revision:}`, and `draft?: true` while the viewer has an open draft. The
   title row names the pipeline and the request column warns what the send
   will do. After a recorded send through the proxy a second task follows the
   replay's trace (`Pipelines.ReplayRun.find/5`, off this process), marks the
   exchange as a replay of the one opened, and `run_panel/1` says what the
   pipeline did: `:looking`, then `{:ran, _}`, `{:not_run, _}` or `:not_found`.
-  A cancel, a new send, a new open or a close drops that task. An open with
+  A cancel, a new send or a new open drops that task. An open with
   no `pipeline` clears it.
 
-  A host that passes `notify_run: true` gets
-  `{AlterneraWeb.Components.ReplayModal, :show_run, id, %{pipeline_id:,
-  exchange_id:}}` from **Show on the flow**, and the dialog closes.
-
-  A pipeline's page opens the dialog with no stored exchange in two ways:
+  A pipeline's page opens the form with no stored exchange in two ways:
 
     * `open_copy: %{pipeline_id:, exchange_id:, direction:}`, the pipeline's
       copy of its connected exchange (`linked_exchange_snapshot`, read through
@@ -100,7 +86,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
       second runs a private pipeline on the request just before it is sent.
       `Components.ReplayPrepared` says who may, and does the preview and the
       send; nothing here holds what a secret was filled in in. With Pipelines
-      or the Simulator turned off since, an open dialog stays on it and sends
+      or the Simulator turned off since, an open form stays on it and sends
       nothing until the user chooses As recorded.
     * While there is no response the right column shows what will be sent
       (`preview`, already masked), made again when the request changes
@@ -122,9 +108,8 @@ defmodule AlterneraWeb.Components.ReplayModal do
 
   ## In the Workbench
 
-  With the Workbench on this is a tab (`Workbench.ReplayItem`), not a dialog:
-  `embedded` holds the tab's key, and the body is drawn with no modal around
-  it, the frame giving the title, the tab and Close, and the two columns fill
+  `embedded` holds the tab's key. The frame gives the title, the tab and
+  Close, and the two columns fill
   the frame's body and scroll inside it (`data-replay-fill`, which gives the
   frame its height in `app.css`). `dom_prefix` goes before
   the ids that are not built from the component's own id, for a second tab of
@@ -137,12 +122,12 @@ defmodule AlterneraWeb.Components.ReplayModal do
       every change, as `{:workbench_item, key, {ReplayModal, :kept, session}}`.
       A component drawn again starts from it (`session`), and takes the
       masking its host read now, so one that lost the permission is masked
-      again as it would be in the dialog.
+      again.
     * The send and the look for its run do not belong to the component
       (`run_off/3`): a task linked to the Workbench's process reports to the
       tab, `{:workbench_item, key, {ReplayModal, :finished, name, ref,
       result}}`, and the tab holds what came until it is drawn (`inbox`). The
-      result then goes through `handle_async/3` as a dialog's does. `tasks`
+      result then goes through `handle_async/3`. `tasks`
       names the task running for each name, so a result nothing waits for any
       more (cancelled, or sent again) is dropped.
 
@@ -156,7 +141,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
 
   require Logger
 
-  import AlterneraWeb.AlterneraCoreComponents, only: [alternera_badge: 1, alternera_modal: 1]
+  import AlterneraWeb.AlterneraCoreComponents, only: [alternera_badge: 1]
   import AlterneraWeb.AlterneraButton, only: [alternera_button: 1]
   import Alternera.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
@@ -204,7 +189,6 @@ defmodule AlterneraWeb.Components.ReplayModal do
   alias AlterneraWeb.PipelinesLive.PreviewSetup
   alias AlterneraWeb.PipelinesLive.ReplayRequest
   alias AlterneraWeb.TestWriteAccess
-  alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.ExampleItem
 
   # Headers not surfaced for editing: framing headers are recomputed by the
@@ -254,7 +238,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
 
   # What a Workbench tab keeps of the component, which goes when another tab
   # is selected. The masking lists are not here: the host reads them again.
-  @session ~w(open source exchange_id copy_at request_direction exchange_record load_error
+  @session ~w(source exchange_id copy_at request_direction exchange_record load_error
     method client_protocol url url_authority params headers body body_original body_lock
     body_size body_decompressed body_truncated body_problem active_tab mode record_exchange
     replay_summary sending response response_record response_headers response_error
@@ -269,7 +253,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
   # the tab asks for, and drawn again it goes on from what the tab kept; a
   # result that came while it was not drawn is taken now.
   @impl true
-  def update(%{embedded: key} = assigns, socket) when is_binary(key) do
+  def update(assigns, socket) do
     {session, assigns} = Map.pop(assigns, :session)
     {inbox, assigns} = Map.pop(assigns, :inbox, [])
     {opening, assigns} = Map.pop(assigns, :opening, [])
@@ -285,15 +269,12 @@ defmodule AlterneraWeb.Components.ReplayModal do
     {:ok, inbox |> Enum.reduce(socket, &take_finished(&2, &1)) |> keep()}
   end
 
-  def update(assigns, socket), do: apply_update(assigns, socket)
-
   defp apply_update(assigns, socket) do
     was_permitted? = socket.assigns[:masking_permitted] == true
 
     socket =
       socket
       |> assign(Map.drop(assigns, [:open_exchange, :open_copy, :open_request, :open_saved]))
-      |> clear_pipeline_unless_named(assigns)
       |> init_defaults()
       |> gate()
 
@@ -304,7 +285,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
 
         source ->
           socket
-          |> assign(open: true, source: source, exchange_id: source_exchange_id(source))
+          |> assign(source: source, exchange_id: source_exchange_id(source))
           |> ask_may_save()
           |> load_environments()
           |> assign(drafts_ran: [], draft_elsewhere?: false)
@@ -334,9 +315,9 @@ defmodule AlterneraWeb.Components.ReplayModal do
     |> ask_may_save()
   end
 
-  # Once, and only for an open dialog: it reads the viewer's membership, and
-  # every page that can open Replay mounts this component closed.
-  defp ask_may_save(%{assigns: %{open: true, save?: true, may_save: nil}} = socket) do
+  # Once, and only once something is opened: it reads the viewer's membership.
+  defp ask_may_save(%{assigns: %{source: source, save?: true, may_save: nil}} = socket)
+       when source != nil do
     %{assigns: assigns} = socket
     assign(socket, may_save: ReplaySaved.allowed?(assigns[:current_user], assigns[:tenant_id]))
   end
@@ -346,7 +327,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
   defp viewer(socket),
     do: %{current_user: socket.assigns[:current_user], tenant_id: socket.assigns[:tenant_id]}
 
-  # What this update opens the dialog on, if anything.
+  # What this update opens the form on, if anything.
   defp opened(%{open_exchange: exchange_id}) when not is_nil(exchange_id),
     do: {:exchange, exchange_id}
 
@@ -362,13 +343,6 @@ defmodule AlterneraWeb.Components.ReplayModal do
   # Known once it is read.
   defp source_exchange_id({:saved, _id}), do: nil
 
-  # An open that names no pipeline is not about the last one.
-  defp clear_pipeline_unless_named(socket, assigns) do
-    if opened(assigns) != nil and not is_map_key(assigns, :pipeline),
-      do: assign(socket, pipeline: nil, draft?: false),
-      else: socket
-  end
-
   # The page found that the viewer lost the permission to look at masked
   # values while the modal was open. What they had peeked at sits in
   # editable fields, so the exchange is loaded again, masked; edits made so
@@ -378,7 +352,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
     # A preview may show what a pipeline copied out of a masked value.
     socket = if lost?, do: drop_preview(socket), else: socket
 
-    if lost? and socket.assigns.open and socket.assigns.source != nil and
+    if lost? and socket.assigns.source != nil and
          anything_peeked?(socket.assigns) do
       %{saved: saved, prepare_pipeline_id: pipeline_id, request_mode: mode} = socket.assigns
 
@@ -443,10 +417,8 @@ defmodule AlterneraWeb.Components.ReplayModal do
 
   defp init_defaults(socket) do
     socket
-    |> assign_new(:embedded, fn -> nil end)
     |> assign_new(:dom_prefix, fn -> "" end)
     |> assign_new(:tasks, fn -> %{} end)
-    |> assign_new(:open, fn -> false end)
     |> assign_new(:source, fn -> nil end)
     |> assign_new(:exchange_id, fn -> nil end)
     |> assign_new(:copy_at, fn -> nil end)
@@ -1176,8 +1148,6 @@ defmodule AlterneraWeb.Components.ReplayModal do
     {:noreply, socket |> settle_preview() |> keep()}
   end
 
-  defp on_event("close_replay", _params, socket), do: {:noreply, close(socket)}
-
   # Save as example: the request as sent and its response, inflated as it
   # is shown, open a new example's tab filled in from them.
   defp on_event("save_as_example", _params, socket) do
@@ -1605,8 +1575,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
   end
 
   # After a send: what a pipeline's page asked for, and only a replay that
-  # the proxy recorded leaves a run to find. A dialog closed meanwhile has
-  # dropped the trace.
+  # the proxy recorded leaves a run to find.
   defp find_run(socket) do
     case socket.assigns do
       %{
@@ -1647,9 +1616,9 @@ defmodule AlterneraWeb.Components.ReplayModal do
     |> assign(trace_id: nil, run: nil)
   end
 
-  # In a dialog the flow's page or the list goes to the run and the dialog
-  # closes; a Workbench tab opens the flow tab on it and stays, to send again.
-  defp show_run(%{assigns: %{embedded: key}} = socket, run) when is_binary(key) do
+  # Shows the run on the flow, in a tab of its own; this one stays, to send
+  # again.
+  defp show_run(socket, run) do
     flow =
       FlowComponents.workbench_key(run.pipeline_id, run.exchange_id,
         tab: :executions,
@@ -1660,22 +1629,12 @@ defmodule AlterneraWeb.Components.ReplayModal do
     socket
   end
 
-  defp show_run(socket, run) do
-    if socket.assigns[:notify_run],
-      do: send(self(), {__MODULE__, :show_run, socket.assigns.id, run})
-
-    close(socket)
-  end
-
-  # Work off this process. A dialog stays while it runs, so `start_async/3`
-  # does. A Workbench tab's component can go first, and an async task reports
-  # to the component that started it: the result would be lost. So there the
-  # task reports to the tab (see "In the Workbench").
+  # Work off this process. The component can go before the work is done, and
+  # an async task reports to the component that started it: the result would
+  # be lost. So the task reports to the tab (see "In the Workbench").
   defp run_off(socket, name, fun) do
-    case socket.assigns[:embedded] do
-      nil -> start_async(socket, name, fun)
-      key -> update(socket, :tasks, &Map.put(&1, name, start_task(key, name, fun)))
-    end
+    task = start_task(socket.assigns.embedded, name, fun)
+    update(socket, :tasks, &Map.put(&1, name, task))
   end
 
   # Linked, so it ends with the Workbench; what it raises is its result.
@@ -1701,11 +1660,8 @@ defmodule AlterneraWeb.Components.ReplayModal do
   # Killing the task closes the Mint connection it owns, as `cancel_async/2`
   # does. Unlinked first: the Workbench does not trap exits.
   defp cancel_off(socket, name) do
-    case {socket.assigns[:embedded], socket.assigns[:tasks]} do
-      {nil, _tasks} ->
-        cancel_async(socket, name)
-
-      {_key, %{^name => {_ref, pid}} = tasks} ->
+    case socket.assigns.tasks do
+      %{^name => {_ref, pid}} = tasks ->
         Process.unlink(pid)
         Process.exit(pid, :kill)
         assign(socket, :tasks, Map.delete(tasks, name))
@@ -1730,8 +1686,8 @@ defmodule AlterneraWeb.Components.ReplayModal do
     end
   end
 
-  # A Workbench tab keeps what changed; a dialog keeps it itself.
-  defp keep(%{assigns: %{embedded: key}} = socket) when is_binary(key) do
+  # The tab keeps what changed.
+  defp keep(%{assigns: %{embedded: key}} = socket) do
     session = Map.take(socket.assigns, @session)
 
     if session == socket.assigns[:kept] do
@@ -1740,28 +1696,6 @@ defmodule AlterneraWeb.Components.ReplayModal do
       send(self(), {:workbench_item, key, {__MODULE__, :kept, session}})
       assign(socket, :kept, session)
     end
-  end
-
-  defp keep(socket), do: socket
-
-  defp close(socket) do
-    if socket.assigns[:notify_close], do: send(self(), {__MODULE__, :closed, socket.assigns.id})
-
-    socket
-    |> drop_run()
-    |> drop_preview()
-    |> assign(
-      save_form: nil,
-      save_error: nil,
-      open: false,
-      response: nil,
-      response_record: nil,
-      response_headers: %{},
-      response_headers_stored: %{},
-      response_peeked: %{},
-      response_error: nil,
-      sending: false
-    )
   end
 
   # Read on open and on every send, never from an assign: the send event can
@@ -2500,7 +2434,8 @@ defmodule AlterneraWeb.Components.ReplayModal do
 
   # After every event and update: the preview is made again when what it
   # shows was changed. As recorded it is made here, prepared in a task.
-  defp settle_preview(%{assigns: %{simulator?: true, open: true, load_error: nil}} = socket) do
+  defp settle_preview(%{assigns: %{simulator?: true, source: source, load_error: nil}} = socket)
+       when source != nil do
     socket = read_pipelines(socket)
     request = form_request(socket.assigns)
     asked_for = preview_key(request, socket.assigns)
@@ -2516,14 +2451,15 @@ defmodule AlterneraWeb.Components.ReplayModal do
       else: socket |> assign(:preview_for, asked_for) |> make_preview(request)
   end
 
-  # Off, closed or nothing loaded: nothing of it is kept, but that an open
+  # Off, or nothing loaded: nothing of it is kept, but that an open
   # request was to be prepared. `send_replay/1` refuses that one; as recorded
   # it would go out unprepared with no word.
   defp settle_preview(%{assigns: assigns} = socket) do
     mode =
-      if assigns[:open] && assigns[:load_error] == nil && assigns[:request_mode] == :prepared,
-        do: :prepared,
-        else: :as_recorded
+      if assigns[:source] != nil && assigns[:load_error] == nil &&
+           assigns[:request_mode] == :prepared,
+         do: :prepared,
+         else: :as_recorded
 
     if assigns[:preview] == nil and assigns[:preview_for] == nil and assigns[:save_form] == nil and
          (assigns[:request_mode] || :as_recorded) == mode,
@@ -3761,7 +3697,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
 
   defp unsafe_method?(method), do: method not in @safe_methods
 
-  # When the exchange the dialog opened on was recorded (its UUIDv7 says).
+  # When the exchange the form opened on was recorded (its UUIDv7 says).
   defp source_time(%{id: id}, user) do
     case FlowExecutions.exchange_time(id) do
       %DateTime{} = at -> LastMatch.absolute_time(at, user)
@@ -3806,7 +3742,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
   end
 
   @impl true
-  def render(%{embedded: key} = assigns) when is_binary(key) do
+  def render(assigns) do
     ~H"""
     <div id={@id} data-replay-fill class="flex h-full min-h-0 flex-col">
       <div :if={@pipeline} class="mb-3 flex shrink-0 flex-wrap items-center gap-2">
@@ -3823,53 +3759,14 @@ defmodule AlterneraWeb.Components.ReplayModal do
     """
   end
 
-  def render(assigns) do
-    ~H"""
-    <div id={@id}>
-      <.alternera_modal
-        id={"#{@id}-dialog"}
-        title={if(match?({:request, _}, @source), do: "New Request", else: "Replay Request")}
-        show={@open}
-        on_cancel={if(@save_form, do: "close_save_request", else: "close_replay")}
-        on_cancel_target={@myself}
-        size="full"
-      >
-        <:title_extra :if={@pipeline}>
-          <.pipeline_source
-            pipeline={@pipeline}
-            exchange_record={@exchange_record}
-            copy_at={@copy_at}
-            current_user={assigns[:current_user]}
-            dom_prefix={@dom_prefix}
-          />
-        </:title_extra>
-        <:body>
-          {replay_body(assigns)}
-        </:body>
-
-        <:actions>
-          <button
-            type="button"
-            phx-click="close_replay"
-            phx-target={@myself}
-            class="alternera-btn alternera-btn-secondary"
-          >
-            Close
-          </button>
-        </:actions>
-      </.alternera_modal>
-    </div>
-    """
-  end
-
   attr :pipeline, :map, required: true
   attr :exchange_record, :map, required: true
   attr :copy_at, :any, required: true
   attr :current_user, :any, required: true
   attr :dom_prefix, :string, required: true
 
-  # Which pipeline this is about and what it started from: beside the
-  # dialog's title, above a Workbench tab's body.
+  # Which pipeline this is about and what it started from,
+  # above the form.
   defp pipeline_source(assigns) do
     ~H"""
     <.alternera_badge id={@dom_prefix <> "replay-pipeline-pill"} color="indigo">
@@ -3961,7 +3858,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
   defp check_word(:fail), do: "Not expected"
   defp check_word(:info), do: "Note"
 
-  # The two columns, in the dialog and in a Workbench tab alike.
+  # The two columns.
   defp replay_body(assigns) do
     ~H"""
     <div :if={@load_error} class="text-sm text-red-600 dark:text-red-400">
@@ -3975,13 +3872,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
       id={"#{@id}-columns"}
       phx-hook="ReplayLayout"
       data-replay-scope
-      class={[
-        "alternera-replay-columns",
-        if(@embedded,
-          do: "min-h-80 flex-1 pb-14",
-          else: "h-[min(72vh,calc(100dvh-13rem))]"
-        )
-      ]}
+      class="alternera-replay-columns min-h-80 flex-1 pb-14"
     >
       <%!-- Request column --%>
       <div class="pr-4 h-full overflow-y-auto" data-replay-request>
@@ -4648,7 +4539,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
               {replay_summary_label(@replay_summary)}
             </span>
             <.alternera_button
-              :if={@sent_request && Workbench.enabled?()}
+              :if={@sent_request}
               id={"#{@id}-save-as-example"}
               type="button"
               variant="outline"

@@ -344,7 +344,7 @@ defmodule AlterneraWeb.TenantShowLive do
     # computes the real modes.
     |> assign(
       :tab_modes,
-      %{assistant: :hidden, rate_limits: :hidden, environments: :hidden}
+      %{assistant: :hidden, rate_limits: :hidden, environments: :hidden, releases: :hidden}
     )
     |> assign(:editing_section, nil)
     |> assign(:form_data, %{})
@@ -811,25 +811,34 @@ defmodule AlterneraWeb.TenantShowLive do
     end
   end
 
-  # `:licensed` or `:hidden` for the Assistant entry and for Rate limits,
+  # `:licensed` or `:hidden` for the Assistant entry, for what the
+  # environments licence and the Releases feature show, and for Rate limits,
   # which also shows while a lapsed tenant still stores limits. Recomputed on
   # every navigation: the licence can change under an open page.
   defp tab_modes(tenant) do
     rate_limits? = match?(%Tenant{}, tenant) and SettingsTab.rate_limits_shown?(tenant)
 
+    environments =
+      if Alternera.Licensing.feature_enabled?(:environments), do: :licensed, else: :hidden
+
     %{
       assistant: if(Availability.licensed?(), do: :licensed, else: :hidden),
       rate_limits: if(rate_limits?, do: :licensed, else: :hidden),
-      environments:
-        if(Alternera.Licensing.feature_enabled?(:environments), do: :licensed, else: :hidden)
+      environments: environments,
+      # The Git repository carries releases between environments.
+      releases: if("releases" in features_off(tenant), do: :hidden, else: environments)
     }
   end
+
+  defp features_off(%{features_off: off}) when is_list(off), do: off
+  defp features_off(_tenant), do: []
 
   defp tab_hidden?(tab_modes, active_tab) do
     [
       {:assistant, @assistant_pages},
       {:rate_limits, ["rate_limits"]},
-      {:environments, ["environments", "git_repository"]}
+      {:environments, ["environments"]},
+      {:releases, ["git_repository"]}
     ]
     |> Enum.any?(fn {key, tabs} -> active_tab in tabs and Map.get(tab_modes, key) == :hidden end)
   end
@@ -995,8 +1004,10 @@ defmodule AlterneraWeb.TenantShowLive do
     handle_component_notification(socket, msg)
   end
 
-  # A tenant saved here can change which entries exist (a rate-limit reset).
-  def handle_info({:settings_tab_notify, {:tenant_updated, tenant}}, socket) do
+  # A tenant saved here can change which entries exist (a rate-limit reset,
+  # Releases switched).
+  def handle_info({tab, {:tenant_updated, tenant}}, socket)
+      when tab in [:settings_tab_notify, :features_tab_notify] do
     {:noreply, socket |> assign(:tenant, tenant) |> assign(:tab_modes, tab_modes(tenant))}
   end
 
@@ -1070,42 +1081,14 @@ defmodule AlterneraWeb.TenantShowLive do
   end
 
   def handle_info({:trusted_issuers_tab_notify, msg}, socket) do
-    # The site form of the sibling section lists the trusted issuers.
-    case msg do
-      {:success, _} ->
-        # The site form lists the trusted issuers; it reads them again when
-        # it next mounts, so only an open Sites page is told.
-        if socket.assigns.active_tab == "reverse_sites",
-          do: send_update(ReverseSitesTab, id: "reverse-sites-tab", reload_trusted_issuers: true)
-
-      _ ->
-        :ok
-    end
-
     handle_component_notification(socket, msg)
   end
 
   def handle_info({:usage_plans_tab_notify, msg}, socket) do
-    # The site and issuer forms of the sibling sections offer the plans; the
-    # client modals read them each time they open.
-    case msg do
-      {:success, _} ->
-        # Only the open page's sections are there to tell; the others read
-        # the plans when they next mount.
-        case socket.assigns.active_tab do
-          "reverse_sites" ->
-            send_update(ReverseSitesTab, id: "reverse-sites-tab", reload_usage_plans: true)
-
-          "tokens" ->
-            send_update(TrustedIssuersTab, id: "trusted-issuers-tab", reload_usage_plans: true)
-
-          _ ->
-            :ok
-        end
-
-      _ ->
-        :ok
-    end
+    # The issuer form of the sibling section offers the plans; the Workbench's
+    # client and site forms read them each time they open.
+    if match?({:success, _}, msg) and socket.assigns.active_tab == "tokens",
+      do: send_update(TrustedIssuersTab, id: "trusted-issuers-tab", reload_usage_plans: true)
 
     handle_component_notification(socket, msg)
   end

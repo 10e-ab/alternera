@@ -7,8 +7,7 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   with a lane per branch, and on request the pipelines that wrap it.
 
   The app's Flow links open the same view as a Workbench tab
-  (`Workbench.PipelineFlowItem`); this page is the address to share, and
-  what those links reach with the Workbench off.
+  (`Workbench.PipelineFlowItem`); this page is the address to share.
 
   Reading is open to every member of the pipeline's tenant, as in the
   editor; a member who may write pipelines gets Edit (`FlowEditing`),
@@ -89,7 +88,6 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.RequestDraft
   alias Alternera.Pipelines.Triggers
-  alias AlterneraWeb.Components.ReplayModal
   alias AlterneraWeb.PipelinesLive.ApiSection
   alias AlterneraWeb.PipelinesLive.Editor
   alias AlterneraWeb.PipelinesLive.FlowAlerts
@@ -111,8 +109,6 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   alias AlterneraWeb.PipelinesLive.OtherPipelines
   alias AlterneraWeb.PipelinesLive.ReplayHost
   alias AlterneraWeb.PipelineWriteAccess
-
-  @replay_dialog "pipeline-flow-replay-modal"
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
 
@@ -150,7 +146,6 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
         {:ok,
          socket
          |> assign(:current_scope, user)
-         |> assign(:replay, nil)
          |> assign(
            :current_uri,
            if(new_id?(id), do: "/pipelines/new/flow", else: "/pipelines/#{id}/flow")
@@ -222,7 +217,6 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
         {:ok,
          socket
          |> assign(:current_scope, user)
-         |> assign(:replay, nil)
          |> assign(
            :current_uri,
            if(FlowState.new?(flow),
@@ -812,7 +806,7 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   end
 
   defp open_replay(socket, ask) do
-    ReplayHost.ask(socket, @replay_dialog, ask, socket.assigns.flow.tenant_id)
+    ReplayHost.ask(socket, ask)
   end
 
   @impl true
@@ -980,30 +974,6 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
     end
   end
 
-  # The Replay dialog closed, or its Show on the flow.
-  def handle_info({ReplayModal, :closed, _id}, socket),
-    do: {:noreply, assign(socket, :replay, nil)}
-
-  def handle_info({ReplayModal, :show_run, _id, %{exchange_id: exchange_id} = run}, socket) do
-    %{flow: flow, current_user: user} = socket.assigns
-    ran = Map.get(run, :request_draft)
-
-    # What ran is not what this page draws: the live pipeline from a request's
-    # draft, or a request's draft from the live pipeline.
-    if ran == FlowRequestDraft.request_id(flow) do
-      {:noreply,
-       socket
-       |> update(:flow, &FlowExecutions.show_run(&1, exchange_id, user))
-       |> patch_url_params()
-       |> run_background()}
-    else
-      opts = [tab: :executions, request_draft: ran]
-
-      {:noreply,
-       push_navigate(socket, to: FlowComponents.flow_path(run.pipeline_id, exchange_id, opts))}
-    end
-  end
-
   # A step's configuration saved from the details (`FlowStepEditor`): into
   # the draft, which no topic announces, or to the pipeline.
   def handle_info(:flow_settle_edit, socket) do
@@ -1120,8 +1090,6 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
     end)
   end
 
-  defp replay_dialog, do: @replay_dialog
-
   @impl true
   def render(assigns) do
     ~H"""
@@ -1176,12 +1144,6 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
         >
           <.edit_actions id="pipeline-flow" state={@flow} />
         </div>
-        <ReplayHost.dialog
-          :if={@replay}
-          id={replay_dialog()}
-          replay={@replay}
-          current_user={@current_user}
-        />
       <% else %>
         <%!-- Before the socket connects there is no flow yet (`mount/3`):
              the heading and a loading line. --%>

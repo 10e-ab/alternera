@@ -191,7 +191,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionsRangeTest do
 
     test "Refresh works in a Workbench tab, on the tab's own component",
          %{conn: conn, tenant: tenant, pipeline: pipeline} do
-      set_feature_flag(:workbench_enabled, true)
       {:ok, view, _html} = live_isolated(conn, WorkbenchLive, session: %{})
       render_hook(view, "init", %{"url" => "http://localhost/monitor", "stored" => nil})
       render_hook(view, "open", %{"item" => "pipeline-flow:#{pipeline.id}"})
@@ -208,7 +207,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionsRangeTest do
 
     test "a Workbench tab opens on the page's range and offers its own back",
          %{conn: conn, pipeline: pipeline} do
-      set_feature_flag(:workbench_enabled, true)
       {:ok, view, _html} = live_isolated(conn, WorkbenchLive, session: %{})
 
       render_hook(view, "init", %{
@@ -226,7 +224,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionsRangeTest do
 
     test "a Workbench tab keeps the range in its state and patches nothing",
          %{conn: conn, pipeline: pipeline} do
-      set_feature_flag(:workbench_enabled, true)
       {:ok, view, _html} = live_isolated(conn, WorkbenchLive, session: %{})
       render_hook(view, "init", %{"url" => "http://localhost/monitor", "stored" => nil})
       render_hook(view, "open", %{"item" => "pipeline-flow:#{pipeline.id}"})

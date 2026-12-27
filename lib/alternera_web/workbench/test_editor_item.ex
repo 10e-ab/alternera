@@ -56,7 +56,7 @@ defmodule AlterneraWeb.Workbench.TestEditorItem do
   require Logger
 
   alias Alternera.Editing.Sessions
-  alias AlterneraWeb.Live.Shared.ModalEditorNav
+  alias AlterneraWeb.Live.Shared.EditorSession
   alias AlterneraWeb.Live.Shared.TestEditorHost
   alias AlterneraWeb.TestsLive.Editor
   alias AlterneraWeb.TestWriteAccess
@@ -282,7 +282,7 @@ defmodule AlterneraWeb.Workbench.TestEditorItem do
   # is left (the draft stays), and a question it was asking goes with it.
   @impl AlterneraWeb.Workbench.Item
   def deactivate(%{state: state}) do
-    if state.session, do: ModalEditorNav.leave(state.session)
+    if state.session, do: EditorSession.leave(state.session)
     %{state | session: nil, host: TestEditorHost.stay(state.host)}
   end
 
@@ -325,13 +325,13 @@ defmodule AlterneraWeb.Workbench.TestEditorItem do
 
     if ctx.shown? and editor_id == editor_id(state) do
       case state.session do
-        %{pid: previous} = old when previous != pid -> ModalEditorNav.leave(old)
+        %{pid: previous} = old when previous != pid -> EditorSession.leave(old)
         _same_or_none -> :ok
       end
 
       {%{state | session: session}, []}
     else
-      ModalEditorNav.leave(session)
+      EditorSession.leave(session)
       {state, []}
     end
   end
@@ -355,7 +355,7 @@ defmodule AlterneraWeb.Workbench.TestEditorItem do
   # place, and its editor joins the test's own editing session. The new
   # test's session ended with the create.
   defp effect({:created_open, test}, state, _tab, _ctx) do
-    if state.session && Process.alive?(state.session.pid), do: ModalEditorNav.leave(state.session)
+    if state.session && Process.alive?(state.session.pid), do: EditorSession.leave(state.session)
 
     state = %{state | test: test, new_document_id: nil, seed: nil, notice: nil, session: nil}
     message = TestEditorHost.saved_message(:created)

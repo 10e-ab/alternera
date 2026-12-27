@@ -266,7 +266,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestDraftTest do
 
       view |> element("#pipeline-flow-send-request") |> render_click()
       view |> element("#pipeline-flow-replay-picker-new") |> render_click()
-      assert has_element?(view, "[id$='replay-run'] option[selected]", "This draft")
+
+      item = "replay:new?pipeline=#{ctx.pipeline.id}&request_draft=#{ctx.request.id}"
+      assert_push_event(view, "workbench:open", %{item: ^item})
     end
 
     test "a request that holds none leads to the pipeline's own flow", ctx do
@@ -596,7 +598,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestDraftTest do
 
   describe "the Workbench" do
     setup do
-      set_feature_flag(:workbench_enabled, true)
       raise_module_level(WorkbenchLive, :info)
       :ok
     end

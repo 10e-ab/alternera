@@ -124,7 +124,7 @@ A resource package can add to the generated page, or replace it:
   [**Resources**](app:/resources).
 - **Workbench tabs**: tools that stay open in the Workbench beside
   whatever page you go to next, opened from a button under the package,
-  in a resource's toolbar, or from a view. They need the Workbench on.
+  in a resource's toolbar, or from a view.
 
 What each package adds is described on its own page of this guide, under
 Resource packages. Whatever a package draws, the records stay the tenant's

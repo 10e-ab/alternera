@@ -5,6 +5,7 @@ defmodule AlterneraWeb.TestsEditorBodyMatchingOnTest do
   """
 
   use AlterneraWeb.ConnCase, async: true
+  import AlterneraWeb.WorkbenchHelpers
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -58,10 +59,10 @@ defmodule AlterneraWeb.TestsEditorBodyMatchingOnTest do
     # other write of the setup.
     Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
 
-    {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+    {:ok, view, _html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
-    note = view |> element("#body-matching-cost-note") |> render()
+    note = view |> element("#p0-body-matching-cost-note") |> render()
     assert note =~ "131,072 bytes"
-    refute has_element?(view, "#body-matching-off-note")
+    refute has_element?(view, "#p0-body-matching-off-note")
   end
 end

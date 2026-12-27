@@ -117,7 +117,6 @@ defmodule AlterneraWeb.SavePipelineTestFromExchangeTest do
   # The exchange as a Workbench tab (`Workbench.ExchangeItem`), whose
   # details send the menu's events to the tab, not to a page.
   defp open_workbench_exchange(conn, exchange) do
-    set_feature_flag(:workbench_enabled, true)
     {:ok, view, _html} = live_isolated(conn, AlterneraWeb.WorkbenchLive, session: %{})
 
     render_hook(view, "init", %{

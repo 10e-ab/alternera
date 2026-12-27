@@ -3,7 +3,7 @@ defmodule AlterneraWeb.Components.ReplayModalAccessTest do
   Replaying an exchange takes the tenant admin or developer role: a replay
   sends recorded credentials, runs the tenant's pipelines, mocks and spies,
   and can create or delete tests with the `ALTERNERA-TEST-*` headers.
-  A `log_viewer` is refused when the modal opens and on any send they push
+  A `log_viewer` is refused when the screen opens and on any send they push
   anyway. A developer gets the form, with re-authorization on by default
   when a profile matches, and a recorded control header starts unchecked.
 
@@ -18,6 +18,7 @@ defmodule AlterneraWeb.Components.ReplayModalAccessTest do
 
   import ExUnit.CaptureLog
   import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
+  import AlterneraWeb.ReplayHost, only: [open_replay: 3, replay_assigns: 1]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -30,33 +31,6 @@ defmodule AlterneraWeb.Components.ReplayModalAccessTest do
   @not_sent "Destination not permitted"
   @denied "You don't have permission to replay a request"
   @async_timeout 5_000
-
-  defmodule HostLive do
-    @moduledoc false
-    use AlterneraWeb, :live_view
-
-    @impl true
-    def mount(
-          _params,
-          %{"tenant_id" => tenant_id, "user" => user, "exchange_id" => exchange_id},
-          socket
-        ) do
-      {:ok, assign(socket, tenant_id: tenant_id, user: user, exchange_id: exchange_id)}
-    end
-
-    @impl true
-    def render(assigns) do
-      ~H"""
-      <.live_component
-        module={AlterneraWeb.Components.ReplayModal}
-        id="replay-modal"
-        open_exchange={@exchange_id}
-        tenant_id={@tenant_id}
-        current_user={@user}
-      />
-      """
-    end
-  end
 
   setup do
     # The test env runs at `level: :none`.
@@ -105,18 +79,8 @@ defmodule AlterneraWeb.Components.ReplayModalAccessTest do
     {user, membership}
   end
 
-  defp mount(ctx, user) do
-    {:ok, view, _html} =
-      live_isolated(build_conn(), HostLive,
-        session: %{
-          "tenant_id" => ctx.tenant.id,
-          "user" => user,
-          "exchange_id" => ctx.exchange.id
-        }
-      )
-
-    view
-  end
+  defp mount(ctx, user),
+    do: open_replay(ctx.tenant, user, open_exchange: ctx.exchange.id)
 
   defp open_modal(ctx, user) do
     view = mount(ctx, user)
@@ -127,20 +91,11 @@ defmodule AlterneraWeb.Components.ReplayModalAccessTest do
     view
   end
 
-  defp modal(view) do
-    {cid_to_component, _id_to_cid, _uuids} = :sys.get_state(view.pid).components
-
-    Enum.find_value(cid_to_component, fn
-      {_cid, {_module, "replay-modal", assigns, _private, _prints}} -> assigns
-      _other -> nil
-    end)
-  end
-
   # Presses Send on the form as it is drawn and waits for the answer.
   defp send_replay(view) do
     view |> form("#replay-modal-form") |> render_submit()
-    render_async(view, @async_timeout)
-    modal(view)
+    assert_eventually(fn -> refute replay_assigns(view).sending end, timeout: @async_timeout)
+    replay_assigns(view)
   end
 
   # Whether a token was asked for: a failed fetch is remembered.
@@ -148,14 +103,14 @@ defmodule AlterneraWeb.Components.ReplayModalAccessTest do
     do: AuthTokenCache.status(ctx.tenant.id, ctx.profile.id, nil).last_result != nil
 
   describe "a log viewer" do
-    test "is refused when the modal opens, and it is logged", ctx do
+    test "is refused when the screen opens, and it is logged", ctx do
       {viewer, _membership} = member(ctx.tenant, "log_viewer")
 
       {view, log} = with_log(fn -> mount(ctx, viewer) end)
 
       refute has_element?(view, "#replay-modal-form")
-      assert modal(view).load_error == @denied
-      assert modal(view).exchange_record == nil
+      assert replay_assigns(view).load_error == @denied
+      assert replay_assigns(view).exchange_record == nil
       assert log =~ "ReplayModal replay refused for user \"#{viewer.id}\""
       assert log =~ ctx.tenant.id
     end
@@ -171,7 +126,7 @@ defmodule AlterneraWeb.Components.ReplayModalAccessTest do
           |> render_submit("send_replay", %{"mode" => "direct"})
         end)
 
-      refused = modal(view)
+      refused = replay_assigns(view)
       assert refused.replay_summary == nil
       assert refused.load_error == @denied
       refute token_asked_for?(ctx)
@@ -197,7 +152,7 @@ defmodule AlterneraWeb.Components.ReplayModalAccessTest do
       view = open_modal(ctx, developer)
 
       assert has_element?(view, "#replay-reauthorize[checked]")
-      assert modal(view).reauthorize
+      assert replay_assigns(view).reauthorize
 
       sent = send_replay(view)
 
@@ -227,7 +182,7 @@ defmodule AlterneraWeb.Components.ReplayModalAccessTest do
       refute token_asked_for?(ctx)
     end
 
-    test "who lost the role while the modal was open is refused, and the form goes", ctx do
+    test "who lost the role while the screen was open is refused, and the form goes", ctx do
       {developer, membership} = member(ctx.tenant, "developer")
       view = open_modal(ctx, developer)
       assert has_element?(view, "#replay-reauthorize[checked]")
@@ -243,7 +198,7 @@ defmodule AlterneraWeb.Components.ReplayModalAccessTest do
 
       log = capture_log(fn -> view |> form("#replay-modal-form") |> render_submit() end)
 
-      refused = modal(view)
+      refused = replay_assigns(view)
       assert refused.load_error == @denied
       assert refused.replay_summary == nil
       assert log =~ "refused for user \"#{developer.id}\""
@@ -283,7 +238,7 @@ defmodule AlterneraWeb.Components.ReplayModalAccessTest do
 
       view = mount(%{ctx | exchange: exchange}, developer)
 
-      enabled = Map.new(modal(view).headers, &{&1.key, &1.enabled})
+      enabled = Map.new(replay_assigns(view).headers, &{&1.key, &1.enabled})
 
       assert enabled == %{
                "ALTERNERA-TEST-ID" => true,

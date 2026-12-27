@@ -3,7 +3,8 @@ defmodule AlterneraWeb.FeatureUse do
   What a tenant has active of a feature (`Alternera.TenantFeatures`), and
   what stops when it is turned off: the prompt of the tenant's Features
   page. `read/2` answers nil when nothing is active, and the feature is then
-  turned off without one.
+  turned off without one. `blocked?` says it cannot be turned off until the
+  effects named are dealt with.
   """
 
   require Logger
@@ -19,6 +20,7 @@ defmodule AlterneraWeb.FeatureUse do
           count: pos_integer(),
           title: String.t(),
           effects: [String.t()],
+          blocked?: boolean(),
           link: %{label: String.t(), path: String.t()}
         }
 
@@ -61,6 +63,28 @@ defmodule AlterneraWeb.FeatureUse do
           link: %{label: "Show the pipelines", path: "/pipelines"}
         }
       end)
+    end
+  end
+
+  def read(tenant_id, :releases) do
+    with {:ok, %{control?: control?, environments: environments}} <-
+           TenantFeatures.releases_in_use(tenant_id) do
+      {:ok,
+       %{
+         count: length(environments),
+         blocked?: true,
+         title: "Releases decide what runs now",
+         effects:
+           [
+             control? && "Release control is on. Turn it off on the Releases tab first.",
+             environments != [] &&
+               "#{Enum.join(environments, ", ")} " <>
+                 "#{if length(environments) == 1, do: "runs", else: "run"} a release. " <>
+                 "Set what it runs to What is saved, under Environments, first."
+           ]
+           |> Enum.filter(& &1),
+         link: %{label: "Show the releases", path: TenantFeatures.home_path(:releases)}
+       }}
     end
   end
 
@@ -299,7 +323,7 @@ defmodule AlterneraWeb.FeatureUse do
   end
 
   defp used(0, _build), do: {:ok, nil}
-  defp used(_active, build), do: {:ok, build.()}
+  defp used(_active, build), do: {:ok, Map.put(build.(), :blocked?, false)}
 
   defp counted(count, one, many \\ nil)
   defp counted(1, one, _many), do: "1 #{one}"

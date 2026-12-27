@@ -137,8 +137,7 @@ whoever you are and whatever its state. **The request** holds what was asked:
   Each flow's row reads its path (where it starts, what it comes in
   through, Alternera, what it goes out through and where it ends) and the
   pipeline that runs it. The pipeline's name is an underlined link: it
-  opens the pipeline in the Workbench, or its page
-  when the Workbench is off; the same link is in a flow's details and in
+  opens the pipeline in the Workbench; the same link is in a flow's details and in
   the box the picture shows when you click a flow. A click on the flow's
   name opens its details under the row: each part of the path with the
   systems it names, linked to their pages, and the pipeline. In the flow's form the path's parts are picked

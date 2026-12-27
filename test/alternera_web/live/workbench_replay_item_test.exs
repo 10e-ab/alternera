@@ -3,7 +3,7 @@ defmodule AlterneraWeb.WorkbenchReplayItemTest do
   Replay as a Workbench tab (`Workbench.ReplayItem`): what each key opens and
   refuses, what survives another tab being selected (the edits, the response,
   a result that came meanwhile), a reload, two tabs of a kind in two panes,
-  Show on the flow, and the pages' ways in with the Workbench on.
+  Show on the flow, and the pages' ways in.
 
   As in `workbench_live_test.exs`, the hook's events are pushed with
   `render_hook/3`.
@@ -31,7 +31,6 @@ defmodule AlterneraWeb.WorkbenchReplayItemTest do
   @bearer "Bearer wb-replay-sekrit"
 
   setup %{conn: conn} do
-    set_feature_flag(:workbench_enabled, true)
     raise_module_level(WorkbenchLive, :info)
     raise_module_level(ReplayModal, :warning)
 
@@ -830,7 +829,6 @@ defmodule AlterneraWeb.WorkbenchReplayItemTest do
       view |> element("[id$='-replay-picker-new']") |> render_click()
 
       assert_push_event(view, "workbench:open", %{item: ^expected})
-      refute :sys.get_state(view.pid).socket.assigns.replay
     end
 
     test "the exchange tab's Replay", %{conn: conn} = ctx do

@@ -170,7 +170,6 @@ defmodule AlterneraWeb.ResourcesLive do
      |> assign(:package_page, nil)
      |> assign(:package_pages, package_pages())
      |> assign(:package_items, package_items())
-     |> assign(:workbench?, Alternera.Features.workbench_enabled?())
      |> assign(:not_found, nil)
      |> reset_panels()
      |> allow_upload(:csv, accept: ~w(.csv), max_entries: 1, max_file_size: 5_000_000)}
@@ -488,7 +487,11 @@ defmodule AlterneraWeb.ResourcesLive do
 
       {:error, :not_running} ->
         Logger.warning("Resources page: no Workbench on the page to open #{inspect(item_id)} in")
-        NotificationHelpers.notify_error(socket, "Turn the Workbench on to open this")
+
+        NotificationHelpers.notify_error(
+          socket,
+          "The Workbench is not open yet; reload the page and try again"
+        )
     end
   end
 
@@ -1477,7 +1480,6 @@ defmodule AlterneraWeb.ResourcesLive do
   attr :package_pages, :map, required: true
   attr :package_items, :map, required: true
   attr :tenant_id, :string, required: true
-  attr :workbench?, :boolean, required: true
 
   # The hosted resources, a table per package under the package's name and
   # its own pages, drawn as the Admin page's lists are: the whole row opens
@@ -1504,7 +1506,7 @@ defmodule AlterneraWeb.ResourcesLive do
           <div
             :if={
               Map.get(@package_pages, group.package_id, []) != [] or
-                (@workbench? and Map.get(@package_items, group.package_id, []) != [])
+                Map.get(@package_items, group.package_id, []) != []
             }
             id={"resource-package-pages-#{group.package_id}"}
             class="flex flex-wrap items-center gap-2"
@@ -1521,9 +1523,7 @@ defmodule AlterneraWeb.ResourcesLive do
             <%!-- The package's Workbench items open as tabs (the Workbench
                   hook takes `data-workbench-open`). --%>
             <button
-              :for={
-                item <- if(@workbench?, do: Map.get(@package_items, group.package_id, []), else: [])
-              }
+              :for={item <- Map.get(@package_items, group.package_id, [])}
               type="button"
               id={"resource-item-link-#{group.package_id}-#{item.id}"}
               data-workbench-open={ResourceUiItem.key(@tenant_id, group.package_id, item.id)}

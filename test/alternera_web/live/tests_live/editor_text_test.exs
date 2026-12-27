@@ -13,6 +13,7 @@ defmodule AlterneraWeb.TestsLive.EditorTextTest do
   # application's supervisor and registry are shared without one test
   # seeing another's.
   use AlterneraWeb.ConnCase, async: true
+  import AlterneraWeb.WorkbenchHelpers
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -55,17 +56,17 @@ defmodule AlterneraWeb.TestsLive.EditorTextTest do
     {:ok, conn: log_in_user(conn, ada), tenant: tenant, ada: ada, mock: mock, key: key}
   end
 
-  defp open(ctx), do: elem(live(ctx.conn, "/tests/#{ctx.mock.id}/edit"), 1)
+  defp open(ctx), do: elem(live_test_editor(ctx.conn, "/tests/#{ctx.mock.id}/edit"), 1)
 
   defp open_history(ctx) do
-    {:ok, view, _html} = live(ctx.conn, "/tests/#{ctx.mock.id}/edit?test_layout=text")
-    view |> element("#test-tab-history") |> render_click()
+    {:ok, view, _html} = live_test_editor(ctx.conn, "/tests/#{ctx.mock.id}/edit?test_layout=text")
+    view |> element("#p0-test-tab-history") |> render_click()
     view
   end
 
   defp open_text(ctx) do
     view = open(ctx)
-    view |> element("#test-layout-text") |> render_click()
+    view |> element("#p0-test-layout-text") |> render_click()
     view
   end
 
@@ -84,48 +85,48 @@ defmodule AlterneraWeb.TestsLive.EditorTextTest do
 
   # The text the hook gets as it opens (`test_text_open`).
   defp opened_text(view) do
-    view |> element("#test-text") |> render_hook("test_text_open", %{})
-    assert_push_event(view, "test_text:set", %{id: "test-text", text: text})
+    view |> element("#p0-test-text") |> render_hook("test_text_open", %{})
+    assert_push_event(view, "test_text:set", %{id: "p0-test-text", text: text})
     text
   end
 
   defp change_text(view, text),
-    do: view |> element("#test-text") |> render_hook("test_text_change", %{"text" => text})
+    do: view |> element("#p0-test-text") |> render_hook("test_text_change", %{"text" => text})
 
   test "Parallel is the default; Text draws the test as YAML in the columns' place", ctx do
     view = open(ctx)
 
-    assert has_element?(view, "#test-layout-parallel[aria-checked='true']")
-    assert has_element?(view, "#test-editor-fields")
-    refute has_element?(view, "#test-text")
+    assert has_element?(view, "#p0-test-layout-parallel[aria-checked='true']")
+    assert has_element?(view, "#p0-test-editor-fields")
+    refute has_element?(view, "#p0-test-text")
 
-    view |> element("#test-layout-text") |> render_click()
+    view |> element("#p0-test-layout-text") |> render_click()
 
-    assert has_element?(view, "#test-layout-text[aria-checked='true']")
-    refute has_element?(view, "#test-editor-fields")
+    assert has_element?(view, "#p0-test-layout-text[aria-checked='true']")
+    refute has_element?(view, "#p0-test-editor-fields")
 
     assert has_element?(
              view,
-             "#test-text[phx-hook='YamlText'][data-events='test_text'][data-language='test_yaml']"
+             "#p0-test-text[phx-hook='YamlText'][data-events='test_text'][data-language='test_yaml']"
            )
 
-    assert view |> element("#test-text-source") |> render() =~ "status_code: 200"
+    assert view |> element("#p0-test-text-source") |> render() =~ "status_code: 200"
 
-    view |> element("#test-layout-parallel") |> render_click()
-    assert has_element?(view, "#test-editor-fields")
+    view |> element("#p0-test-layout-parallel") |> render_click()
+    assert has_element?(view, "#p0-test-editor-fields")
   end
 
   test "text that does not read asks before the page is left, until it reads", ctx do
     view = open(ctx)
-    view |> element("#test-layout-text") |> render_click()
+    view |> element("#p0-test-layout-text") |> render_click()
     text = opened_text(view)
-    refute has_element?(view, "#test-text-unreadable")
+    refute has_element?(view, "#p0-test-text-unreadable")
 
     change_text(view, text <> "bogus: 1\n")
-    assert has_element?(view, "#test-text-unreadable[phx-hook=UnsavedGuard]")
+    assert has_element?(view, "#p0-test-text-unreadable[phx-hook=UnsavedGuard]")
 
     change_text(view, text)
-    refute has_element?(view, "#test-text-unreadable")
+    refute has_element?(view, "#p0-test-text-unreadable")
   end
 
   test "the switch keeps the layout in the address, and a tab opens in the address's", ctx do
@@ -133,7 +134,7 @@ defmodule AlterneraWeb.TestsLive.EditorTextTest do
 
     assert has_element?(
              view,
-             "#test-layout[phx-hook='LayoutAddress'][data-param='test_layout'][data-event='test_layout']"
+             "#p0-test-layout[phx-hook='LayoutAddress'][data-param='test_layout'][data-event='test_layout']"
            )
 
     ctx_with = fn url -> %{current_user: ctx.ada, tenant_id: ctx.tenant.id, page_url: url} end
@@ -152,7 +153,7 @@ defmodule AlterneraWeb.TestsLive.EditorTextTest do
     assert text =~ "host_pattern: text.example.com"
     assert text =~ "- name: content-type"
 
-    assert_push_event(view, "test_text:schema", %{id: "test-text", schema: schema})
+    assert_push_event(view, "test_text:schema", %{id: "p0-test-text", schema: schema})
     assert Enum.any?(schema.fields, &(&1.key == "response_script" and &1.description != nil))
     assert Enum.any?(schema.conditions, &(&1.type == "method"))
   end
@@ -163,13 +164,13 @@ defmodule AlterneraWeb.TestsLive.EditorTextTest do
 
     change_text(view, String.replace(text, "status_code: 200", "status_code: 201"))
 
-    assert_push_event(view, "test_text:diagnostics", %{id: "test-text", diagnostics: []})
+    assert_push_event(view, "test_text:diagnostics", %{id: "p0-test-text", diagnostics: []})
     assert draft(ctx).dirty
     assert draft(ctx).document["status_code"] == 201
     # One change, the status: the fields the text leaves out are as they were.
     assert [%{"type" => "set_field", "field" => "status_code"}] = draft(ctx).log
 
-    view |> form("#test-editor-form") |> render_submit()
+    view |> form("#p0-test-editor-form") |> render_submit()
 
     assert stored(ctx).status_code == 201
     assert stored(ctx).response_text_body == ~s({"ok":true})
@@ -204,7 +205,7 @@ defmodule AlterneraWeb.TestsLive.EditorTextTest do
     view = open_text(ctx)
     change_text(view, String.replace(opened_text(view), "priority: 50", "priority: 51"))
 
-    view |> form("#test-editor-form") |> render_submit()
+    view |> form("#p0-test-editor-form") |> render_submit()
 
     assert stored(ctx).priority == 51
     assert stored(ctx).answer_over_pipeline == false
@@ -232,17 +233,17 @@ defmodule AlterneraWeb.TestsLive.EditorTextTest do
 
     settle(ctx)
 
-    assert_push_event(view, "test_text:set", %{id: "test-text", text: text}, 1_000)
+    assert_push_event(view, "test_text:set", %{id: "p0-test-text", text: text}, 1_000)
     assert text =~ "status_code: 202"
   end
 
   test "a member who may not change tests reads the text and changes nothing", ctx do
     viewer = MaskingFixtures.member(ctx.tenant, "log_viewer", %{name: "Lee"})
     conn = log_in_user(build_conn(), viewer)
-    {:ok, view, _html} = live(conn, "/tests/#{ctx.mock.id}/edit")
-    view |> element("#test-layout-text") |> render_click()
+    {:ok, view, _html} = live_test_editor(conn, "/tests/#{ctx.mock.id}/edit")
+    view |> element("#p0-test-layout-text") |> render_click()
 
-    assert has_element?(view, "#test-text[data-read-only='true']")
+    assert has_element?(view, "#p0-test-text[data-read-only='true']")
     text = opened_text(view)
 
     change_text(view, String.replace(text, "status_code: 200", "status_code: 201"))
@@ -267,15 +268,15 @@ defmodule AlterneraWeb.TestsLive.EditorTextTest do
     test "the layouts stay on every tab; the others replace the fields and keep the form", ctx do
       view = open(ctx)
 
-      assert has_element?(view, "#test-tab-configuration[aria-checked='true']")
-      assert has_element?(view, "#test-layout")
+      assert has_element?(view, "#p0-test-tab-configuration[aria-checked='true']")
+      assert has_element?(view, "#p0-test-layout")
 
-      view |> element("#test-tab-executions") |> render_click()
+      view |> element("#p0-test-tab-executions") |> render_click()
 
-      assert has_element?(view, "#test-executions")
-      assert has_element?(view, "#test-editor-form")
-      refute has_element?(view, "#test-editor-fields")
-      assert has_element?(view, "#test-layout")
+      assert has_element?(view, "#p0-test-executions")
+      assert has_element?(view, "#p0-test-editor-form")
+      refute has_element?(view, "#p0-test-editor-fields")
+      assert has_element?(view, "#p0-test-layout")
     end
 
     test "Executions lists the test's runs, each with its result in words", ctx do
@@ -283,36 +284,36 @@ defmodule AlterneraWeb.TestsLive.EditorTextTest do
       failed = run(ctx, :failure)
 
       view = open(ctx)
-      view |> element("#test-tab-executions") |> render_click()
+      view |> element("#p0-test-tab-executions") |> render_click()
 
-      assert has_element?(view, "#test-execution-#{passed.id}", "Passed")
-      assert has_element?(view, "#test-execution-#{failed.id}", "Failed")
+      assert has_element?(view, "#p0-test-execution-#{passed.id}", "Passed")
+      assert has_element?(view, "#p0-test-execution-#{failed.id}", "Failed")
 
       later = run(ctx, :error)
-      refute has_element?(view, "#test-execution-#{later.id}")
+      refute has_element?(view, "#p0-test-execution-#{later.id}")
 
-      view |> element("#test-executions-reload") |> render_click()
-      assert has_element?(view, "#test-execution-#{later.id}", "Error")
+      view |> element("#p0-test-executions-reload") |> render_click()
+      assert has_element?(view, "#p0-test-execution-#{later.id}", "Error")
     end
 
     test "a test that never ran says so", ctx do
       view = open(ctx)
-      view |> element("#test-tab-executions") |> render_click()
-      assert has_element?(view, "#test-executions-empty")
+      view |> element("#p0-test-tab-executions") |> render_click()
+      assert has_element?(view, "#p0-test-executions-empty")
     end
 
     test "the list pages 20 rows, and the range narrows it", ctx do
       for _run <- 1..21, do: run(ctx, :success)
 
       view = open(ctx)
-      view |> element("#test-tab-executions") |> render_click()
+      view |> element("#p0-test-tab-executions") |> render_click()
 
-      rows = "#test-executions tbody tr"
+      rows = "#p0-test-executions tbody tr"
 
       assert view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query(rows) |> Enum.count() ==
                20
 
-      view |> element("#test-executions-pager button[phx-value-page='2']") |> render_click()
+      view |> element("#p0-test-executions-pager button[phx-value-page='2']") |> render_click()
 
       assert view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query(rows) |> Enum.count() ==
                1
@@ -320,7 +321,7 @@ defmodule AlterneraWeb.TestsLive.EditorTextTest do
       editor = with_target(view, "#test-editor-component-#{ctx.mock.id}")
 
       render_click(editor, "test_executions_range", %{"time_range" => "custom"})
-      assert has_element?(view, "#test-executions-date-from")
+      assert has_element?(view, "#p0-test-executions-date-from")
 
       editor
       |> render_click("test_executions_dates", %{
@@ -328,7 +329,7 @@ defmodule AlterneraWeb.TestsLive.EditorTextTest do
         "date_to" => "2020-01-02T00:00"
       })
 
-      assert has_element?(view, "#test-executions-empty")
+      assert has_element?(view, "#p0-test-executions-empty")
     end
 
     test "the tabs keep the tab in the address through the hook", ctx do
@@ -336,10 +337,10 @@ defmodule AlterneraWeb.TestsLive.EditorTextTest do
 
       assert has_element?(
                view,
-               "#test-mode[phx-hook='LayoutAddress'][data-param='test_tab'][data-event='test_tab']"
+               "#p0-test-mode[phx-hook='LayoutAddress'][data-param='test_tab'][data-event='test_tab']"
              )
 
-      assert has_element?(view, "#test-tab-history[data-layout='history']")
+      assert has_element?(view, "#p0-test-tab-history[data-layout='history']")
     end
 
     test "a change in the draft survives a trip through the other tabs", ctx do
@@ -347,26 +348,28 @@ defmodule AlterneraWeb.TestsLive.EditorTextTest do
       text = opened_text(view)
       change_text(view, String.replace(text, "status_code: 200", "status_code: 201"))
 
-      view |> element("#test-tab-executions") |> render_click()
-      view |> element("#test-tab-configuration") |> render_click()
+      view |> element("#p0-test-tab-executions") |> render_click()
+      view |> element("#p0-test-tab-configuration") |> render_click()
 
-      assert has_element?(view, "#test-layout-text[aria-checked='true']")
+      assert has_element?(view, "#p0-test-layout-text[aria-checked='true']")
       assert draft(ctx).document["status_code"] == 201
     end
 
     test "a member who only reads can open the tabs", ctx do
       viewer = MaskingFixtures.member(ctx.tenant, "log_viewer", %{name: "Lee"})
-      {:ok, view, _html} = live(log_in_user(build_conn(), viewer), "/tests/#{ctx.mock.id}/edit")
 
-      view |> element("#test-tab-executions") |> render_click()
-      assert has_element?(view, "#test-executions")
+      {:ok, view, _html} =
+        live_test_editor(log_in_user(build_conn(), viewer), "/tests/#{ctx.mock.id}/edit")
+
+      view |> element("#p0-test-tab-executions") |> render_click()
+      assert has_element?(view, "#p0-test-executions")
     end
 
     test "a new test has Configuration, the others disabled", ctx do
-      {:ok, view, _html} = live(ctx.conn, "/tests/new?type=mock")
+      {:ok, view, _html} = live_test_editor(ctx.conn, "/tests/new?type=mock")
 
-      refute has_element?(view, "#test-tab-configuration[disabled]")
-      assert has_element?(view, "#test-tab-executions[disabled]")
+      refute has_element?(view, "#p0-test-tab-configuration[disabled]")
+      assert has_element?(view, "#p0-test-tab-executions[disabled]")
     end
   end
 
@@ -391,70 +394,72 @@ defmodule AlterneraWeb.TestsLive.EditorTextTest do
 
       view = open_history(ctx)
 
-      view |> element("#test-history-compare-24") |> render_click()
-      view |> element("#test-history-pager button[phx-value-page='2']") |> render_click()
-      refute has_element?(view, "#test-history-pick-24")
-      assert has_element?(view, "#test-history-pick-1")
+      view |> element("#p0-test-history-compare-24") |> render_click()
+      view |> element("#p0-test-history-pager button[phx-value-page='2']") |> render_click()
+      refute has_element?(view, "#p0-test-history-pick-24")
+      assert has_element?(view, "#p0-test-history-pick-1")
 
-      view |> element("#test-history-compare-1") |> render_click()
-      assert has_element?(view, "#test-history-changed", "status_code")
-      assert has_element?(view, "#test-history-diff", "status_code: 320")
+      view |> element("#p0-test-history-compare-1") |> render_click()
+      assert has_element?(view, "#p0-test-history-changed", "status_code")
+      assert has_element?(view, "#p0-test-history-diff", "status_code: 320")
     end
 
     test "shows the newest whole, and an old version read only", %{view: view} do
-      assert has_element?(view, "#test-history-text-code", "status_code: 202")
-      assert has_element?(view, "#test-history-text-code", "host_pattern: text.example.com")
-      refute has_element?(view, "#test-history-restore")
+      assert has_element?(view, "#p0-test-history-text-code", "status_code: 202")
+      assert has_element?(view, "#p0-test-history-text-code", "host_pattern: text.example.com")
+      refute has_element?(view, "#p0-test-history-restore")
 
-      view |> element("#test-history-pick-1") |> render_click()
+      view |> element("#p0-test-history-pick-1") |> render_click()
 
-      assert has_element?(view, "#test-history-text-code", "status_code: 200")
-      assert has_element?(view, "#test-history-text-code", "host_pattern: text.example.com")
-      assert has_element?(view, "#test-history-restore")
+      assert has_element?(view, "#p0-test-history-text-code", "status_code: 200")
+      assert has_element?(view, "#p0-test-history-text-code", "host_pattern: text.example.com")
+      assert has_element?(view, "#p0-test-history-restore")
     end
 
     test "two ticked compare as whole tests, and a third replaces the first", %{view: view} do
-      view |> element("#test-history-compare-1") |> render_click()
-      view |> element("#test-history-compare-3") |> render_click()
+      view |> element("#p0-test-history-compare-1") |> render_click()
+      view |> element("#p0-test-history-compare-3") |> render_click()
 
-      assert has_element?(view, "#test-history-changed", "status_code")
-      assert has_element?(view, "#test-history-diff", "status_code: 200")
-      assert has_element?(view, "#test-history-diff", "status_code: 202")
+      assert has_element?(view, "#p0-test-history-changed", "status_code")
+      assert has_element?(view, "#p0-test-history-diff", "status_code: 200")
+      assert has_element?(view, "#p0-test-history-diff", "status_code: 202")
 
-      view |> element("#test-history-compare-2") |> render_click()
-      refute has_element?(view, "#test-history-diff", "status_code: 200")
-      assert has_element?(view, "#test-history-diff", "status_code: 201")
+      view |> element("#p0-test-history-compare-2") |> render_click()
+      refute has_element?(view, "#p0-test-history-diff", "status_code: 200")
+      assert has_element?(view, "#p0-test-history-diff", "status_code: 201")
     end
 
     test "a tick on a version that does not exist is dropped", %{view: view} do
-      view |> element("#test-history-compare-1") |> render_click()
+      view |> element("#p0-test-history-compare-1") |> render_click()
 
       for revision <- ["999", "junk"] do
-        view |> element("#test-history-compare-3") |> render_click(%{"revision" => revision})
+        view |> element("#p0-test-history-compare-3") |> render_click(%{"revision" => revision})
       end
 
-      refute has_element?(view, "#test-history-diff")
-      view |> element("#test-history-compare-3") |> render_click()
-      assert has_element?(view, "#test-history-diff", "status_code: 202")
+      refute has_element?(view, "#p0-test-history-diff")
+      view |> element("#p0-test-history-compare-3") |> render_click()
+      assert has_element?(view, "#p0-test-history-diff", "status_code: 202")
     end
 
     test "Restore saves the whole version as a new one", %{view: view} = ctx do
-      view |> element("#test-history-pick-1") |> render_click()
-      view |> element("#test-history-restore") |> render_click()
+      view |> element("#p0-test-history-pick-1") |> render_click()
+      view |> element("#p0-test-history-restore") |> render_click()
 
       assert stored(ctx).status_code == 200
       assert stored(ctx).host_pattern == "text.example.com"
-      assert has_element?(view, "#test-history-pick-4")
-      assert has_element?(view, "#test-history-text-code", "status_code: 200")
+      assert has_element?(view, "#p0-test-history-pick-4")
+      assert has_element?(view, "#p0-test-history-text-code", "status_code: 200")
     end
 
     test "a member who only reads sees versions and cannot restore", ctx do
       viewer = MaskingFixtures.member(ctx.tenant, "log_viewer", %{name: "Lee"})
-      {:ok, view, _html} = live(log_in_user(build_conn(), viewer), "/tests/#{ctx.mock.id}/edit")
 
-      view |> element("#test-tab-history") |> render_click()
-      view |> element("#test-history-pick-1") |> render_click()
-      refute has_element?(view, "#test-history-restore")
+      {:ok, view, _html} =
+        live_test_editor(log_in_user(build_conn(), viewer), "/tests/#{ctx.mock.id}/edit")
+
+      view |> element("#p0-test-tab-history") |> render_click()
+      view |> element("#p0-test-history-pick-1") |> render_click()
+      refute has_element?(view, "#p0-test-history-restore")
 
       view
       |> with_target("#test-editor-component-#{ctx.mock.id}")
@@ -474,9 +479,11 @@ defmodule AlterneraWeb.TestsLive.EditorTextTest do
     |> Ash.update!(actor: ctx.ada, tenant: ctx.tenant.id)
 
     viewer = MaskingFixtures.member(ctx.tenant, "log_viewer", %{name: "Lee"})
-    {:ok, view, _html} = live(log_in_user(build_conn(), viewer), "/tests/#{ctx.mock.id}/edit")
 
-    view |> element("#test-tab-history") |> render_click()
+    {:ok, view, _html} =
+      live_test_editor(log_in_user(build_conn(), viewer), "/tests/#{ctx.mock.id}/edit")
+
+    view |> element("#p0-test-tab-history") |> render_click()
     refute render(view) =~ "Bearer secret"
   end
 end

@@ -3,8 +3,8 @@ defmodule AlterneraWeb.WorkbenchReverseSiteItemTest do
   A reverse site's editor as a Workbench tab (`Workbench.ReverseSiteItem`):
   it edits and saves the site, creates one from `reverse-site:<tenant>:new`
   and takes the saved site's key, asks before closing over unsaved changes,
-  switches serving at once and deletes the site. With the Workbench on, the
-  Sites page's New and Edit open it instead of the modal.
+  switches serving at once and deletes the site. The Sites page's
+  New and Edit open it.
 
   As in `workbench_client_item_test.exs`, the hook's events are pushed
   with `render_hook/3`.
@@ -23,7 +23,6 @@ defmodule AlterneraWeb.WorkbenchReverseSiteItemTest do
   alias AlterneraWeb.WorkbenchLive
 
   setup %{conn: conn} do
-    set_feature_flag(:workbench_enabled, true)
     raise_module_level(WorkbenchLive, :info)
 
     tenant = create_tenant()
@@ -70,6 +69,31 @@ defmodule AlterneraWeb.WorkbenchReverseSiteItemTest do
 
   defp reload(site, tenant),
     do: Ash.get!(ReverseSite, site.id, tenant: tenant.id, authorize?: false, load: [:hostnames])
+
+  test "creates a site in the page's tenant when it is not the user's default", ctx do
+    other = create_tenant()
+    admin = create_user(%{current_tenant_id: ctx.tenant.id})
+    create_membership(admin, other, "tenant_admin")
+
+    {:ok, view, _html} =
+      ctx.conn |> log_in_user(admin) |> live_isolated(WorkbenchLive, session: %{})
+
+    page = "http://localhost/tenants/#{other.id}?tenant_id=#{other.id}"
+    render_hook(view, "init", %{"url" => page, "stored" => nil})
+    render_hook(view, "open", %{"item" => "reverse-site:#{other.id}:new"})
+
+    change(view, %{
+      "name" => "Elsewhere",
+      "hostnames" => hostname(),
+      "upstream_scheme" => "http",
+      "upstream_host" => "origin.example",
+      "upstream_port" => "8080"
+    })
+
+    view |> element("#wb-reverse-site-save") |> render_click()
+
+    assert [%{name: "Elsewhere"}] = Ash.read!(ReverseSite, tenant: other.id, authorize?: false)
+  end
 
   test "edits a site and saves it", %{conn: conn, tenant: tenant, site: site} do
     view = mount_workbench(conn, ReverseSiteItem.key(tenant.id, site.id))

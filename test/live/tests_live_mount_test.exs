@@ -9,6 +9,7 @@ defmodule AlterneraWeb.TestsLiveMountTest do
   """
 
   use AlterneraWeb.ConnCase, async: true
+  import AlterneraWeb.WorkbenchHelpers, only: [asked_tab: 1]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -86,46 +87,14 @@ defmodule AlterneraWeb.TestsLiveMountTest do
   end
 
   describe "edit test" do
-    test "navigating to edit page for existing test does not crash", %{
+    test "the edit page of an existing test does not crash", %{
       conn: conn,
       user: user,
       tenant: tenant
     } do
       test_record = create_test(tenant)
-      conn = log_in_user(conn, user)
-
-      {:ok, _view, html} = live(conn, "/tests/#{test_record.id}/edit")
-
-      # The editor should be shown with the test data
-      assert html =~ "Edit Test" or html =~ "test-editor-modal"
-    end
-
-    test "saving an edited test does not crash", %{
-      conn: conn,
-      user: user,
-      tenant: tenant
-    } do
-      test_record = create_test(tenant)
-      conn = log_in_user(conn, user)
-
-      {:ok, view, _html} = live(conn, "/tests/#{test_record.id}/edit")
-
-      # Submit save with updated data
-      render_hook(view, "save_test", %{
-        "test" => %{
-          "name" => test_record.name,
-          "type" => "mock",
-          "enabled" => "true",
-          "priority" => "100",
-          "status_code" => "200",
-          "conditions" => %{},
-          "response_headers" => %{},
-          "response_text_body" => "updated response"
-        }
-      })
-
-      # After save, should redirect back without crashing
-      assert_patch(view)
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tests/#{test_record.id}/edit")
+      assert asked_tab(view) == "test:#{test_record.id}"
     end
   end
 

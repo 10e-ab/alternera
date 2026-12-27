@@ -1213,8 +1213,7 @@ defmodule AlterneraWeb.RequestLive.Components do
   attr :drafts, :map, default: %{}, doc: "pipeline ids to the request whose draft is opened"
 
   # The pipeline that runs a built flow, by name, linked to it: a
-  # Workbench tab with the Workbench on (`data-workbench-open`,
-  # `Workbench.PipelineFlowItem`), its flow page without. From a request
+  # Workbench tab (`data-workbench-open`, `Workbench.PipelineFlowItem`). From a request
   # that holds a draft of it, the link opens that draft.
   defp pipeline_link(assigns) do
     draft = assigns.drafts[assigns.flow["pipeline_id"]]

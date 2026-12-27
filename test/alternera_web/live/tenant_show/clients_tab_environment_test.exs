@@ -1,8 +1,7 @@
 defmodule AlterneraWeb.TenantShow.ClientsTabEnvironmentTest do
   @moduledoc """
-  The Environment of a client (`Client.environment_id`): the select
-  of the create and edit modals, the Environment section of the Workbench's
-  client tab, and the Environment column of the list. Every
+  The Environment of a client (`Client.environment_id`): the
+  Environment section of the Workbench's client tab, and the Environment column of the list. Every
   environment needs the `:environments` licence but the tenant's built-in
   Saved one: without it they offer Saved alone, and a save leaves a stored
   environment the licence no longer covers alone.
@@ -13,6 +12,7 @@ defmodule AlterneraWeb.TenantShow.ClientsTabEnvironmentTest do
 
   use AlterneraWeb.ConnCase, async: true
 
+  import AlterneraWeb.WorkbenchHelpers, only: [open_client: 3, save_client: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -59,21 +59,6 @@ defmodule AlterneraWeb.TenantShow.ClientsTabEnvironmentTest do
   defp reload_user(user, tenant),
     do: Ash.get!(Client, user.id, tenant: tenant.id, authorize?: false)
 
-  defp open_edit_modal(view, user) do
-    assert_eventually(fn ->
-      assert has_element?(view, "#edit-client-#{user.id}")
-    end)
-
-    view |> element("#edit-client-#{user.id}") |> render_click()
-    assert has_element?(view, "form#edit-client-form")
-  end
-
-  defp submit_edit(view, params) do
-    view
-    |> form("form#edit-client-form", %{"edit_client_form" => params})
-    |> render_submit()
-  end
-
   describe "licensed" do
     setup do
       license_environments(true)
@@ -86,24 +71,19 @@ defmodule AlterneraWeb.TenantShow.ClientsTabEnvironmentTest do
       staging: staging,
       production: production
     } do
-      view = open_tab(conn, tenant)
-      view |> element("#new-client") |> render_click()
+      view = open_client(conn, tenant, :new)
 
-      assert has_element?(view, "#create_client_environment option[value='']", "None")
+      assert has_element?(view, "#p0-client-environment option[value='']", "None")
 
-      html = view |> element("#create_client_environment") |> render()
+      html = view |> element("#p0-client-environment") |> render()
       {staging_at, _} = :binary.match(html, staging.id)
       {production_at, _} = :binary.match(html, production.id)
       assert staging_at < production_at
 
-      view
-      |> form("form#create-client-form", %{
-        "create_client_form" => %{
-          "display_name" => "Staging client",
-          "environment_id" => staging.id
-        }
+      save_client(view, %{
+        "display_name" => "Staging client",
+        "environment_id" => staging.id
       })
-      |> render_submit()
 
       assert [user] = tenant_clients(tenant)
       assert user.environment_id == staging.id
@@ -115,25 +95,23 @@ defmodule AlterneraWeb.TenantShow.ClientsTabEnvironmentTest do
       staging: staging
     } do
       user = create_client(tenant, %{environment_id: staging.id})
-      view = open_tab(conn, tenant)
-      open_edit_modal(view, user)
+      view = open_client(conn, tenant, user)
 
       assert has_element?(
                view,
-               "#edit_client_environment option[value='#{staging.id}'][selected]"
+               "#p0-client-environment option[value='#{staging.id}'][selected]"
              )
 
-      submit_edit(view, %{"environment_id" => ""})
+      save_client(view, %{"environment_id" => ""})
 
       assert reload_user(user, tenant).environment_id == nil
     end
 
     test "an edit sets an environment", %{conn: conn, tenant: tenant, production: production} do
       user = create_client(tenant, %{})
-      view = open_tab(conn, tenant)
-      open_edit_modal(view, user)
+      view = open_client(conn, tenant, user)
 
-      submit_edit(view, %{"environment_id" => production.id})
+      save_client(view, %{"environment_id" => production.id})
 
       assert reload_user(user, tenant).environment_id == production.id
     end
@@ -184,21 +162,21 @@ defmodule AlterneraWeb.TenantShow.ClientsTabEnvironmentTest do
                )
       end)
 
-      open_edit_modal(view, user)
+      view = open_client(conn, tenant, user)
 
       assert has_element?(
                view,
-               "#edit_client_environment option[value='#{saved.id}']",
+               "#p0-client-environment option[value='#{saved.id}']",
                "Saved"
              )
 
       assert has_element?(
                view,
-               "#edit_client_environment option[value='#{staging.id}']",
+               "#p0-client-environment option[value='#{staging.id}']",
                "needs the environments licence"
              )
 
-      submit_edit(view, %{"display_name" => "Renamed"})
+      save_client(view, %{"display_name" => "Renamed"})
 
       assert %{display_name: "Renamed", environment_id: environment_id} =
                reload_user(user, tenant)
@@ -209,13 +187,14 @@ defmodule AlterneraWeb.TenantShow.ClientsTabEnvironmentTest do
     test "a client can be sent to Saved", %{conn: conn, tenant: tenant} do
       {:ok, saved} = Environment.saved(tenant.id)
       user = create_client(tenant, %{})
-      view = open_tab(conn, tenant)
-      open_edit_modal(view, user)
+      view = open_client(conn, tenant, user)
 
-      submit_edit(view, %{"environment_id" => saved.id})
+      save_client(view, %{"environment_id" => saved.id})
 
       assert %{environment_id: environment_id} = reload_user(user, tenant)
       assert environment_id == saved.id
+
+      view = open_tab(conn, tenant)
 
       assert_eventually(fn ->
         assert has_element?(view, "#client-environment-#{user.id}", "Saved")
@@ -225,7 +204,6 @@ defmodule AlterneraWeb.TenantShow.ClientsTabEnvironmentTest do
 
   describe "the Workbench's client tab" do
     setup %{tenant: tenant} do
-      set_feature_flag(:workbench_enabled, true)
       {:ok, client: create_client(tenant, %{display_name: "Billing service"})}
     end
 

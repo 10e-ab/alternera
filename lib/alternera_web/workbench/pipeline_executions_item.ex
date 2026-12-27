@@ -2,23 +2,21 @@ defmodule AlterneraWeb.Workbench.PipelineExecutionsItem do
   @moduledoc """
   An exchange's pipeline executions as a Workbench item
   (`AlterneraWeb.Workbench.Item`), keyed
-  `"pipeline-executions:<exchange id>"`: what the Pipeline Executions modal
-  (`AlterneraWeb.Components.PipelineExecutionsModal`) shows, in a tab.
+  `"pipeline-executions:<exchange id>"`: every pipeline execution recorded for
+  the exchange, with what the pipelines changed on it. Pages open it through
+  `AlterneraWeb.Components.PipelineExecutionsLink`.
 
-  The tab's state is the modal's map (`PipelineExecutionsModal.view/3`),
-  read once when the tab opens as the modal reads a `pipeline_executions`
-  from the URL (`ExchangeExecutions.load_from_param/3`): an exchange of
-  another tenant, one the user may not read, or one no pipeline ran on
-  opens nothing. The body is the modal's
-  (`PipelineExecutionComponents.pipeline_executions_modal_body/1`), its
-  DOM ids prefixed `wb-` so they do not repeat the page's.
+  The tab's state is `PipelineExecutionsLink.view/3`, read once when the tab
+  opens (`ExchangeExecutions.load_from_param/3`): an exchange of another
+  tenant, one the user may not read, or one no pipeline ran on opens nothing.
+  The body is `PipelineExecutionComponents.pipeline_executions_modal_body/1`,
+  its DOM ids prefixed `wb-` so they do not repeat the page's.
 
   Read-only. The links to the pipelines (each card's Pipeline, a Call
   step's called pipeline) and the footer's View pipeline open that
   pipeline's flow as a tab after this one (`Workbench.PipelineFlowItem`),
   previewing this exchange: the links through `data-workbench-open`, View
-  pipeline as an event here. The modal's `stack_home`, which moves its
-  stack entry to the Pipelines page, has nothing to do here.
+  pipeline as an event here.
   """
 
   use AlterneraWeb, :live_component
@@ -32,7 +30,7 @@ defmodule AlterneraWeb.Workbench.PipelineExecutionsItem do
 
   alias Alternera.Pipelines.ExchangeExecutions
   alias AlterneraWeb.Components.PipelineExecutionComponents
-  alias AlterneraWeb.Components.PipelineExecutionsModal
+  alias AlterneraWeb.Components.PipelineExecutionsLink
   alias AlterneraWeb.PipelinesLive.FlowComponents
   alias AlterneraWeb.Workbench
 
@@ -49,7 +47,7 @@ defmodule AlterneraWeb.Workbench.PipelineExecutionsItem do
   @impl AlterneraWeb.Workbench.Item
   def load(id, %{current_user: user, tenant_id: tenant_id}) do
     case ExchangeExecutions.load_from_param(id, user, tenant_id) do
-      {:ok, read} -> {:ok, PipelineExecutionsModal.view(read, user, tenant_id)}
+      {:ok, read} -> {:ok, PipelineExecutionsLink.view(read, user, tenant_id)}
       {:refused, reason} -> {:error, reason}
     end
   end

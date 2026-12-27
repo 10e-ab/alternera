@@ -1,18 +1,12 @@
 defmodule AlterneraWeb.WorkbenchViewerOpenersTest do
   @moduledoc """
   Where the Workbench's read-only viewers open from (step 2 of
-  `docs/design/WORKBENCH_DESIGN.md`), with the feature on: an exchange's details
+  `docs/design/WORKBENCH_DESIGN.md`): an exchange's details
   name the item on their links (`data-workbench-open`, which the hook
   catches), the Tests page's clicks and the `?execution_id=` and
-  `?pipeline_executions=` deep links open the item there instead of the
-  page's own modal and drop the parameter from the URL. The Workbench is not
+  `?pipeline_executions=` deep links open the item there and drop the parameter from the URL. The Workbench is not
   connected in a page test, so each request waits for it as the
   `workbench:open` event the hook holds.
-
-  With the feature off the pages are as they were (`tests_list_tab_test.exs`,
-  `pipelines_live/executions_modal_test.exs`, …); the trace modal's member
-  still has no Pipeline Executions Show, which the Workbench's trace puts
-  back (`workbench_viewer_items_test.exs`).
   """
 
   use AlterneraWeb.ConnCase, async: true
@@ -189,12 +183,7 @@ defmodule AlterneraWeb.WorkbenchViewerOpenersTest do
     end
   end
 
-  describe "the Tests page with the Workbench on" do
-    setup do
-      set_feature_flag(:workbench_enabled, true)
-      :ok
-    end
-
+  describe "the Tests page" do
     test "an execution clicked in the tests list opens there", %{conn: conn} = ctx do
       {:ok, view, _html} = live(conn, "/tests?tests_view=table")
 
@@ -243,12 +232,7 @@ defmodule AlterneraWeb.WorkbenchViewerOpenersTest do
     end
   end
 
-  describe "?pipeline_executions= with the Workbench on" do
-    setup do
-      set_feature_flag(:workbench_enabled, true)
-      :ok
-    end
-
+  describe "?pipeline_executions=" do
     for page <- ["/monitor?", "/search?", "/pipelines?pipelines_view=table&"] do
       test "opens there and leaves the URL on #{page}", %{conn: conn} = ctx do
         {:ok, view, _html} = live(conn, unquote(page) <> "pipeline_executions=#{ctx.exchange.id}")
@@ -258,25 +242,6 @@ defmodule AlterneraWeb.WorkbenchViewerOpenersTest do
         refute Map.has_key?(params(assert_patch(view)), "pipeline_executions")
         refute has_element?(view, "#p0-pipeline-executions-modal-content")
       end
-    end
-  end
-
-  describe "the monitor's trace modal with the Workbench off" do
-    test "a member's details keep the Pipeline Executions Show hidden", %{conn: conn} = ctx do
-      child =
-        create_http_exchange(ctx.tenant, %{
-          url: "https://wbopen.example.test/child",
-          parent_exchange_id: ctx.exchange.id,
-          trace_id: ctx.exchange.id,
-          applied_pipeline_ids: [ctx.pipeline.id]
-        })
-
-      {:ok, view, _html} = live(conn, ~p"/monitor?trace=#{ctx.exchange.id}")
-      view |> element("#trace-modal-toggle-#{child.id}") |> render_click()
-
-      assert has_element?(view, "#trace-modal-detail-#{child.id}")
-      assert has_element?(view, "#trace-modal-exchange-applied-pipelines-#{child.id}")
-      refute has_element?(view, "#p0-trace-modal-show-pipeline-executions-#{child.id}")
     end
   end
 end

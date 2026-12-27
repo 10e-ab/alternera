@@ -26,7 +26,6 @@ defmodule AlterneraWeb.WorkbenchPipelineTestEditorTest do
   alias AlterneraWeb.WorkbenchLive
 
   setup do
-    set_feature_flag(:workbench_enabled, true)
     raise_module_level(WorkbenchLive, :info)
 
     for module <- [PipelineTestEditorItem, AlterneraWeb.PipelinesLive.TestsPanel] do

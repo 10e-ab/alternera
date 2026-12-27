@@ -41,8 +41,7 @@ defmodule AlterneraWeb.Layouts do
 
   defp workbench?(%Plug.Conn{assigns: %{current_user: user}, private: private})
        when not is_nil(user) do
-    match?({_view, _opts, %{name: :authenticated_routes}}, private[:phoenix_live_view]) and
-      Alternera.Features.workbench_enabled?()
+    match?({_view, _opts, %{name: :authenticated_routes}}, private[:phoenix_live_view])
   end
 
   defp workbench?(_conn), do: false
@@ -531,7 +530,7 @@ defmodule AlterneraWeb.Layouts do
              live_session has none. Not on a phone, where the bar has no
              room for it. --%>
         <button
-          :if={@current_user && Alternera.Features.workbench_enabled?()}
+          :if={@current_user}
           type="button"
           id="workbench-switcher-toggle"
           data-workbench-switcher

@@ -22,38 +22,12 @@ defmodule AlterneraWeb.Components.ReplayModalAuthTest do
 
   use AlterneraWeb.ConnCase, async: true
 
+  import AlterneraWeb.ReplayHost, only: [open_replay: 3]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
   alias Alternera.Testing.AuthProfile
   alias AlterneraWeb.Components.ReplayModal
-
-  defmodule HostLive do
-    @moduledoc false
-    use AlterneraWeb, :live_view
-
-    @impl true
-    def mount(
-          _params,
-          %{"tenant_id" => tenant_id, "user" => user, "exchange_id" => exchange_id},
-          socket
-        ) do
-      {:ok, assign(socket, tenant_id: tenant_id, user: user, exchange_id: exchange_id)}
-    end
-
-    @impl true
-    def render(assigns) do
-      ~H"""
-      <.live_component
-        module={AlterneraWeb.Components.ReplayModal}
-        id="replay-modal"
-        open_exchange={@exchange_id}
-        tenant_id={@tenant_id}
-        current_user={@user}
-      />
-      """
-    end
-  end
 
   setup do
     tenant = create_tenant()
@@ -93,17 +67,14 @@ defmodule AlterneraWeb.Components.ReplayModalAuthTest do
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
-  defp mount_modal(tenant, user, exchange) do
-    live_isolated(build_conn(), HostLive,
-      session: %{"tenant_id" => tenant.id, "user" => user, "exchange_id" => exchange.id}
-    )
-  end
+  defp mount_modal(tenant, user, exchange),
+    do: open_replay(tenant, user, open_exchange: exchange.id)
 
   describe "editing the URL's host" do
     test "the Host header follows it", %{tenant: tenant, user: user} do
       exchange = create_exchange(tenant, %{url: "https://api.example.com/users/123"})
 
-      {:ok, view, _html} = mount_modal(tenant, user, exchange)
+      view = mount_modal(tenant, user, exchange)
 
       view
       |> form("#replay-modal-form")
@@ -123,7 +94,7 @@ defmodule AlterneraWeb.Components.ReplayModalAuthTest do
       profile = create_profile(tenant, %{host_pattern: "api.example.com"})
       exchange = create_exchange(tenant, %{url: "https://api.example.com/users/123"})
 
-      {:ok, view, _html} = mount_modal(tenant, user, exchange)
+      view = mount_modal(tenant, user, exchange)
 
       assert has_element?(view, "#replay-auth-indicator")
       assert has_element?(view, "#replay-reauthorize")
@@ -136,7 +107,7 @@ defmodule AlterneraWeb.Components.ReplayModalAuthTest do
 
       # The setup user is a tenant admin (create_user with current_tenant_id
       # auto-creates a tenant_admin membership) → link shown.
-      {:ok, admin_view, _html} = mount_modal(tenant, user, exchange)
+      admin_view = mount_modal(tenant, user, exchange)
       assert has_element?(admin_view, "#replay-auth-indicator")
       assert has_element?(admin_view, "#replay-auth-manage-link")
 
@@ -150,7 +121,7 @@ defmodule AlterneraWeb.Components.ReplayModalAuthTest do
       viewer = create_user(%{name: "Replay Developer"})
       create_membership(viewer, tenant, "developer")
 
-      {:ok, viewer_view, _html} = mount_modal(tenant, viewer, exchange)
+      viewer_view = mount_modal(tenant, viewer, exchange)
       assert has_element?(viewer_view, "#replay-auth-indicator")
       refute has_element?(viewer_view, "#replay-auth-manage-link")
     end
@@ -159,7 +130,7 @@ defmodule AlterneraWeb.Components.ReplayModalAuthTest do
       create_profile(tenant, %{host_pattern: "api.example.com"})
       exchange = create_exchange(tenant, %{url: "https://api.example.com/users/123"})
 
-      {:ok, view, _html} = mount_modal(tenant, user, exchange)
+      view = mount_modal(tenant, user, exchange)
 
       assert has_element?(view, "#replay-reauthorize[checked]")
     end
@@ -169,7 +140,7 @@ defmodule AlterneraWeb.Components.ReplayModalAuthTest do
       create_profile(tenant, %{host_pattern: "api.example.com"})
       exchange = create_exchange(tenant, %{url: "https://other.example.com/users/123"})
 
-      {:ok, view, _html} = mount_modal(tenant, user, exchange)
+      view = mount_modal(tenant, user, exchange)
 
       view
       |> form("#replay-modal-form")
@@ -201,7 +172,7 @@ defmodule AlterneraWeb.Components.ReplayModalAuthTest do
       create_profile(tenant, %{host_pattern: "other.example.com"})
       exchange = create_exchange(tenant, %{url: "https://api.example.com/users/123"})
 
-      {:ok, view, _html} = mount_modal(tenant, user, exchange)
+      view = mount_modal(tenant, user, exchange)
 
       refute has_element?(view, "#replay-auth-indicator")
 
@@ -218,13 +189,13 @@ defmodule AlterneraWeb.Components.ReplayModalAuthTest do
       viewer = create_user(%{name: "Replay Developer"})
       create_membership(viewer, tenant, "developer")
 
-      {:ok, viewer_view, _html} = mount_modal(tenant, viewer, exchange)
+      viewer_view = mount_modal(tenant, viewer, exchange)
       assert has_element?(viewer_view, "#replay-modal-form")
       refute has_element?(viewer_view, "#replay-auth-nomatch-link")
 
       create_profile(tenant, %{host_pattern: "api.example.com"})
 
-      {:ok, admin_view, _html} = mount_modal(tenant, user, exchange)
+      admin_view = mount_modal(tenant, user, exchange)
       assert has_element?(admin_view, "#replay-auth-indicator")
       refute has_element?(admin_view, "#replay-auth-nomatch-link")
     end
@@ -233,7 +204,7 @@ defmodule AlterneraWeb.Components.ReplayModalAuthTest do
       create_profile(tenant, %{host_pattern: "api.example.com", enabled: false})
       exchange = create_exchange(tenant, %{url: "https://api.example.com/users/123"})
 
-      {:ok, view, _html} = mount_modal(tenant, user, exchange)
+      view = mount_modal(tenant, user, exchange)
 
       refute has_element?(view, "#replay-auth-indicator")
     end
@@ -242,7 +213,7 @@ defmodule AlterneraWeb.Components.ReplayModalAuthTest do
       create_profile(tenant, %{host_pattern: "api.example.com"})
       exchange = create_exchange(tenant, %{url: "https://other.example.com/users/123"})
 
-      {:ok, view, _html} = mount_modal(tenant, user, exchange)
+      view = mount_modal(tenant, user, exchange)
 
       refute has_element?(view, "#replay-auth-indicator")
 

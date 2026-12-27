@@ -8,6 +8,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInMethodsTest do
   """
 
   use AlterneraWeb.ConnCase, async: true
+  import AlterneraWeb.WorkbenchHelpers, only: [open_workbench: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -63,15 +64,11 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInMethodsTest do
   end
 
   defp open_new_site_form(conn, tenant) do
-    view = open_tab(conn, tenant)
-    view |> element("#new-reverse-site") |> render_click()
-    view
+    open_workbench(conn, "reverse-site:#{tenant.id}:new")
   end
 
   defp open_edit_form(conn, tenant, site) do
-    view = open_tab(conn, tenant)
-    view |> element("#edit-site-#{site.id}") |> render_click()
-    view
+    open_workbench(conn, "reverse-site:#{tenant.id}:#{site.id}")
   end
 
   defp new_site_params(overrides) do
@@ -90,18 +87,20 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInMethodsTest do
   end
 
   defp pick_mode(view, mode),
-    do: view |> element("#reverse-site-sign-in-#{mode}") |> render_click()
+    do: view |> element("#p0-reverse-site-sign-in-#{mode}") |> render_click()
 
   defp change(view, params) do
     view
-    |> form("form#reverse-site-form", %{"site_form" => params})
+    |> form("form#p0-reverse-site-form", %{"site_form" => params})
     |> render_change()
   end
 
   defp submit(view, params) do
     view
-    |> form("form#reverse-site-form", %{"site_form" => params})
-    |> render_submit()
+    |> form("form#p0-reverse-site-form", %{"site_form" => params})
+    |> render_change()
+
+    view |> element("form#p0-reverse-site-form") |> render_submit()
   end
 
   defp stored_sites(tenant), do: Ash.read!(ReverseSite, tenant: tenant.id, authorize?: false)
@@ -112,16 +111,21 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInMethodsTest do
   describe "sign-in methods" do
     test "the methods show off Open, API key ticked by default", %{conn: conn, tenant: tenant} do
       view = open_new_site_form(conn, tenant)
-      refute has_element?(view, "#reverse-site-sign-in-methods")
+      refute has_element?(view, "#p0-reverse-site-sign-in-methods")
 
       pick_mode(view, :optional)
 
-      assert has_element?(view, "#reverse-site-sign-in-method-api_key[checked]")
-      assert has_element?(view, "#reverse-site-sign-in-method-jwt:not([checked])")
-      assert has_element?(view, "#reverse-site-sign-in-method-client_certificate:not([checked])")
-      assert has_element?(view, "input#reverse-site-api-key-header")
-      refute has_element?(view, "#reverse-site-trusted-issuers")
-      refute has_element?(view, "#reverse-site-client-certificate-note")
+      assert has_element?(view, "#p0-reverse-site-sign-in-method-api_key[checked]")
+      assert has_element?(view, "#p0-reverse-site-sign-in-method-jwt:not([checked])")
+
+      assert has_element?(
+               view,
+               "#p0-reverse-site-sign-in-method-client_certificate:not([checked])"
+             )
+
+      assert has_element?(view, "input#p0-reverse-site-api-key-header")
+      refute has_element?(view, "#p0-reverse-site-trusted-issuers")
+      refute has_element?(view, "#p0-reverse-site-client-certificate-note")
     end
 
     test "unticking API key hides the key header", %{conn: conn, tenant: tenant} do
@@ -130,8 +134,8 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInMethodsTest do
 
       change(view, %{"sign_in_methods" => ["", "client_certificate"]})
 
-      refute has_element?(view, "input#reverse-site-api-key-header")
-      assert has_element?(view, "#reverse-site-client-certificate-note", "plain HTTP")
+      refute has_element?(view, "input#p0-reverse-site-api-key-header")
+      assert has_element?(view, "#p0-reverse-site-client-certificate-note", "plain HTTP")
     end
 
     test "the token method lists the tenant's issuers and saves the ticked ones", %{
@@ -145,9 +149,9 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInMethodsTest do
 
       change(view, %{"sign_in_methods" => ["", "api_key", "jwt"]})
 
-      assert has_element?(view, "#reverse-site-trusted-issuers", "Company sign-in")
-      assert has_element?(view, "#reverse-site-trusted-issuers", chosen.issuer)
-      assert has_element?(view, "#reverse-site-trusted-issuer-#{other.id}")
+      assert has_element?(view, "#p0-reverse-site-trusted-issuers", "Company sign-in")
+      assert has_element?(view, "#p0-reverse-site-trusted-issuers", chosen.issuer)
+      assert has_element?(view, "#p0-reverse-site-trusted-issuer-#{other.id}")
 
       submit(
         view,
@@ -157,7 +161,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInMethodsTest do
         })
       )
 
-      refute has_element?(view, "form#reverse-site-form")
+      refute has_element?(view, "#p0-reverse-site-error")
 
       assert [%{sign_in: :required, sign_in_methods: [:api_key, :jwt], trusted_issuer_ids: ids}] =
                stored_sites(tenant)
@@ -165,7 +169,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInMethodsTest do
       assert ids == [chosen.id]
     end
 
-    test "with no issuers the token method points to the section below", %{
+    test "with no issuers the token method points to the page they are added on", %{
       conn: conn,
       tenant: tenant
     } do
@@ -173,7 +177,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInMethodsTest do
       pick_mode(view, :optional)
       change(view, %{"sign_in_methods" => ["", "jwt"]})
 
-      assert has_element?(view, "#reverse-site-no-trusted-issuers", "Trusted issuers section")
+      assert has_element?(view, "#p0-reverse-site-no-trusted-issuers", "trusts no issuer yet")
     end
 
     test "the token method without an issuer is refused", %{conn: conn, tenant: tenant} do
@@ -183,7 +187,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInMethodsTest do
 
       submit(view, new_site_params(%{"sign_in_methods" => ["", "jwt"]}))
 
-      assert has_element?(view, "#reverse-site-form-error", "trusted issuer")
+      assert has_element?(view, "#p0-reverse-site-error", "trusted issuer")
       assert stored_sites(tenant) == []
     end
 
@@ -193,7 +197,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInMethodsTest do
 
       submit(view, new_site_params(%{"sign_in_methods" => [""]}))
 
-      assert has_element?(view, "#reverse-site-form-error", "at least one way")
+      assert has_element?(view, "#p0-reverse-site-error", "at least one way")
       assert stored_sites(tenant) == []
     end
 
@@ -209,10 +213,10 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInMethodsTest do
 
       view = open_edit_form(conn, tenant, site)
 
-      assert has_element?(view, "#reverse-site-sign-in-method-jwt[checked]")
-      assert has_element?(view, "#reverse-site-sign-in-method-api_key:not([checked])")
-      assert has_element?(view, "#reverse-site-trusted-issuer-#{issuer.id}[checked]")
-      refute has_element?(view, "input#reverse-site-api-key-header")
+      assert has_element?(view, "#p0-reverse-site-sign-in-method-jwt[checked]")
+      assert has_element?(view, "#p0-reverse-site-sign-in-method-api_key:not([checked])")
+      assert has_element?(view, "#p0-reverse-site-trusted-issuer-#{issuer.id}[checked]")
+      refute has_element?(view, "input#p0-reverse-site-api-key-header")
 
       submit(view, %{"sign_in_methods" => ["", "client_certificate"]})
 
@@ -225,7 +229,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTabSignInMethodsTest do
       view = open_edit_form(conn, tenant, site)
       pick_mode(view, :open)
 
-      refute has_element?(view, "#reverse-site-sign-in-methods")
+      refute has_element?(view, "#p0-reverse-site-sign-in-methods")
       submit(view, %{})
 
       assert %{sign_in: :open, sign_in_methods: [:client_certificate]} = stored(tenant, site)

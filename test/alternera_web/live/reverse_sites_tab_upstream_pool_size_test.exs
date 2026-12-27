@@ -7,13 +7,14 @@ defmodule AlterneraWeb.ReverseSitesTabUpstreamPoolSizeTest do
   """
 
   use AlterneraWeb.ConnCase, async: true
+  import AlterneraWeb.WorkbenchHelpers, only: [open_workbench: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
   alias Alternera.Proxy.ReverseSite
   alias Alternera.Settings.Defaults
 
-  @input "#reverse-site-form input#reverse-site-upstream-pool-size"
+  @input "#p0-reverse-site-form input#p0-reverse-site-upstream-pool-size"
 
   setup %{conn: conn} do
     unique_id = System.unique_integer([:positive])
@@ -29,21 +30,12 @@ defmodule AlterneraWeb.ReverseSitesTabUpstreamPoolSizeTest do
     {:ok, conn: log_in_user(conn, admin), tenant: tenant}
   end
 
-  defp open_tab(conn, tenant) do
-    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=reverse_sites")
-    view
-  end
-
   defp open_new_site_form(conn, tenant) do
-    view = open_tab(conn, tenant)
-    view |> element("#new-reverse-site") |> render_click()
-    view
+    open_workbench(conn, "reverse-site:#{tenant.id}:new")
   end
 
   defp open_edit_form(conn, tenant, site) do
-    view = open_tab(conn, tenant)
-    view |> element("#edit-site-#{site.id}") |> render_click()
-    view
+    open_workbench(conn, "reverse-site:#{tenant.id}:#{site.id}")
   end
 
   defp create_site(tenant, attrs) do
@@ -81,8 +73,10 @@ defmodule AlterneraWeb.ReverseSitesTabUpstreamPoolSizeTest do
   # below also proves the input exists under this name.
   defp submit(view, params) do
     view
-    |> form("form#reverse-site-form", %{"site_form" => params})
-    |> render_submit()
+    |> form("form#p0-reverse-site-form", %{"site_form" => params})
+    |> render_change()
+
+    view |> element("form#p0-reverse-site-form") |> render_submit()
   end
 
   defp stored_sites(tenant), do: Ash.read!(ReverseSite, tenant: tenant.id, authorize?: false)
@@ -105,7 +99,11 @@ defmodule AlterneraWeb.ReverseSitesTabUpstreamPoolSizeTest do
            )
 
     refute has_element?(view, @input <> "[value]:not([value=''])")
-    assert has_element?(view, "#reverse-site-form label[for='reverse-site-upstream-pool-size']")
+
+    assert has_element?(
+             view,
+             "#p0-reverse-site-form label[for='p0-reverse-site-upstream-pool-size']"
+           )
   end
 
   test "a site created with a size stores it; an empty box stores none", %{
@@ -114,11 +112,11 @@ defmodule AlterneraWeb.ReverseSitesTabUpstreamPoolSizeTest do
   } do
     view = open_new_site_form(conn, tenant)
     submit(view, new_site_params(%{"upstream_pool_size" => "128"}))
-    refute has_element?(view, "form#reverse-site-form")
+    refute has_element?(view, "#p0-reverse-site-error")
 
     view = open_new_site_form(conn, tenant)
     submit(view, new_site_params(%{"upstream_pool_size" => ""}))
-    refute has_element?(view, "form#reverse-site-form")
+    refute has_element?(view, "#p0-reverse-site-error")
 
     assert tenant |> stored_sites() |> Enum.map(& &1.upstream_pool_size) |> Enum.sort() ==
              Enum.sort([128, nil])
@@ -146,7 +144,7 @@ defmodule AlterneraWeb.ReverseSitesTabUpstreamPoolSizeTest do
 
     assert has_element?(
              view,
-             "#reverse-site-form input#reverse-site-upstream-http2-connections" <>
+             "#p0-reverse-site-form input#p0-reverse-site-upstream-http2-connections" <>
                "[type='number'][name='site_form[upstream_http2_connections]'][min='1'][max='50']"
            )
 
@@ -157,7 +155,7 @@ defmodule AlterneraWeb.ReverseSitesTabUpstreamPoolSizeTest do
 
     assert has_element?(
              view,
-             "#reverse-site-form input#reverse-site-upstream-http2-connections[value='6']"
+             "#p0-reverse-site-form input#p0-reverse-site-upstream-http2-connections[value='6']"
            )
 
     submit(view, %{"upstream_http2_connections" => ""})
@@ -172,8 +170,8 @@ defmodule AlterneraWeb.ReverseSitesTabUpstreamPoolSizeTest do
 
     submit(view, new_site_params(%{"upstream_pool_size" => "2000"}))
 
-    assert has_element?(view, "#reverse-site-form-error", "upstream_pool_size")
-    assert has_element?(view, "form#reverse-site-form")
+    assert has_element?(view, "#p0-reverse-site-error", "upstream_pool_size")
+    assert has_element?(view, "form#p0-reverse-site-form")
     assert stored_sites(tenant) == []
   end
 end

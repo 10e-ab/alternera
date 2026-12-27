@@ -56,6 +56,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   alias Alternera.Pipelines.VariableManifest
   alias Alternera.Repo
   alias Alternera.SystemActor
+  alias Alternera.TenantFeatures
   alias Ecto.Adapters.SQL
 
   require Ash.Query
@@ -324,7 +325,9 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
         ) ::
           {:ok, PipelineRelease.t(), column()} | {:error, term()}
   def promote_pipeline(tenant, pipeline_id, from, actor) do
-    with {:ok, columns} <- overview_or_error(tenant.id),
+    # Asked before the release is made, or a refusal would leave it behind.
+    with :ok <- Releases.feature_on(tenant.id),
+         {:ok, columns} <- overview_or_error(tenant.id),
          {:ok, source} <- find_column(columns, from),
          {:ok, revision} <- runs(source, pipeline_id),
          {:ok, target} <- next_or_error(columns, from),
@@ -874,7 +877,8 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   @spec activate(String.t(), String.t(), String.t(), term()) ::
           {:ok, PipelineReleaseActivation.t()} | {:error, term()}
   def activate(tenant_id, release_id, environment_id, actor) do
-    with {:ok, location} <- takes_releases(tenant_id, environment_id),
+    with :ok <- Releases.feature_on(tenant_id),
+         {:ok, location} <- takes_releases(tenant_id, environment_id),
          {:ok, release} <- Releases.get(tenant_id, release_id, actor),
          :ok <- variables_ready(release, location),
          :ok <-
@@ -1012,6 +1016,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   defp record(tenant_id, environment_id, actor, release, set) do
     Repo.transaction(fn ->
       with :ok <- ApplyRelease.lock(tenant_id),
+           :ok <- TenantFeatures.hold_releases_on(tenant_id),
            {:ok, base} <- serving(tenant_id, environment_id),
            {:ok, items, versions, cutoff} <- set.(base),
            :ok <- Revisions.pin(tenant_id, items),
@@ -1019,6 +1024,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
              insert(tenant_id, environment_id, actor, release, {items, versions, cutoff}) do
         activation
       else
+        {:error, :releases_off} -> Repo.rollback(Releases.feature_off_error())
         {:error, error} -> Repo.rollback(error)
         :error -> Repo.rollback(:unread)
       end

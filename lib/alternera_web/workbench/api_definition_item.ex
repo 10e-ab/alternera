@@ -4900,7 +4900,7 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
     doc: "How many there are in all, when the check keeps only the newest"
 
   # Recorded exchanges the traffic check names, after a lead saying what
-  # they are, each opening its tab (or Search without the Workbench), by
+  # they are, each opening its tab, by
   # the time it was made. `data-place` names the exchange to the
   # assistant when the user clicks it.
   defp exchange_links(assigns) do

@@ -155,7 +155,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditingTest do
 
     test "in the Workbench the pen edits, also in a tab already open, an exchange's link reads",
          ctx do
-      set_feature_flag(:workbench_enabled, true)
       {:ok, view, _html} = live_isolated(ctx.conn, AlterneraWeb.WorkbenchLive, session: %{})
 
       render_hook(view, "init", %{
@@ -181,7 +180,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditingTest do
 
   describe "unsaved changes" do
     setup ctx do
-      set_feature_flag(:workbench_enabled, true)
       # A discarded draft's session is read after its page has left it: kept
       # past the test config's 100 ms idle stop for this test's sessions only.
       Alternera.ScopedEnv.put_test_override(:editing_idle_ms, 60_000)
@@ -260,7 +258,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditingTest do
   # through the draft too).
   describe "a save made elsewhere" do
     setup ctx do
-      set_feature_flag(:workbench_enabled, true)
       {:ok, view, _html} = live_isolated(ctx.conn, AlterneraWeb.WorkbenchLive, session: %{})
       render_hook(view, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})
 

@@ -16,9 +16,11 @@ defmodule Alternera.Pipelines.EnvironmentPromotionTest do
   alias Alternera.Pipelines.EnvironmentReleases
   alias Alternera.Pipelines.EnvironmentSettings
   alias Alternera.Pipelines.Pipeline
+  alias Alternera.Pipelines.PipelineRelease
   alias Alternera.Pipelines.ReleaseApi
   alias Alternera.Pipelines.Releases
   alias Alternera.SettingsCache
+  alias Alternera.TenantFeatures
   alias Alternera.Testing.Environment
 
   setup do
@@ -172,6 +174,37 @@ defmodule Alternera.Pipelines.EnvironmentPromotionTest do
 
     assert {:error, :no_next_environment} =
              EnvironmentReleases.promote_pipeline(ctx.tenant, ctx.pipeline.id, :default, ctx.user)
+  end
+
+  test "with Releases off a pipeline is not promoted, and no release is left", ctx do
+    save!(ctx, ctx.pipeline)
+    {:ok, tenant} = Releases.turn_off(ctx.tenant, ctx.user)
+    {:ok, tenant} = TenantFeatures.put(tenant, :releases, false, ctx.user)
+    before = release_ids(ctx)
+
+    assert {:error, %Ash.Error.Invalid{}} =
+             EnvironmentReleases.promote_pipeline(tenant, ctx.pipeline.id, ctx.dev.id, ctx.user)
+
+    assert release_ids(ctx) == before
+  end
+
+  test "without the licence an environment's release does not keep Releases on", ctx do
+    {:ok, release} = Releases.create(ctx.tenant.id, ctx.user, pipeline_ids: [ctx.pipeline.id])
+    {:ok, _} = EnvironmentReleases.activate(ctx.tenant.id, release.id, ctx.qa.id, ctx.user)
+    {:ok, tenant} = Releases.turn_off(ctx.tenant, ctx.user)
+
+    assert TenantFeatures.put(tenant, :releases, false, ctx.user) == {:error, :releases_in_use}
+
+    licence(false)
+    assert TenantFeatures.releases_in_use(tenant.id) == {:ok, nil}
+    assert {:ok, _} = TenantFeatures.put(tenant, :releases, false, ctx.user)
+  end
+
+  defp release_ids(ctx) do
+    PipelineRelease
+    |> Ash.read!(authorize?: false, tenant: ctx.tenant.id)
+    |> Enum.map(& &1.id)
+    |> Enum.sort()
   end
 
   describe "the API" do

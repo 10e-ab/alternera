@@ -1,9 +1,10 @@
 # Workbench
 
-Status (2026-10-26): steps 1 to 5 are built behind `WORKBENCH_ENABLED`:
-the trace, the test execution, Pipeline Executions, the test editor, the
-pipeline editor and the exchange viewer open as Workbench tabs.
-`ModalStack` still serves every page with the flag off (step 6).
+Status (2026-12-27): steps 1 to 5 are built, and the Workbench is always on
+(the `WORKBENCH_ENABLED` flag and the pages' own dialogs behind it are
+gone): the trace, the test execution, Pipeline Executions, the test editor,
+the pipeline editor and the exchange viewer open as Workbench tabs.
+`ModalStack` is left for the certificate dialogs only (step 6).
 
 ## Why
 
@@ -188,8 +189,8 @@ editor) navigates the page behind and leaves the Workbench open.
    pipeline preview's View Exchange and the Executions tab row's View
    Exchange (`data-workbench-open`). Replay opens as a tab of its own
    (`Workbench.ReplayItem`), from every page.
-6. Retire `ModalStack` and `ModalEditorNav.push_return` once nothing uses
-   them.
+6. Retire `ModalStack`: only the certificate dialogs still join a stack, and
+   they open nothing from inside. `ModalEditorNav` is gone.
 
 ## The spike must show
 
@@ -430,10 +431,9 @@ Named, saved Workbenches, one browser tab at a time, are in
   tab's tenant.
 - Peeked values in a trace or an exchange tab are forgotten when its tab
   is switched away.
-- The editors' Linked Exchange Show exists only with the Workbench on;
-  the Tests page's failure-review View Exchange still goes to Search.
+- The Tests page's failure-review View Exchange still goes to Search.
 - The editors' Close-warning buttons now use `alternera-btn` classes, on the
-  pages too (a small visual change with the flag off).
+  pages too.
 - A peeked masked value is switched in the page by its ref
   (`peek_value`), so one exchange shown in two panes (its own tab and a
   trace's member) shows the value in both until either is drawn again.

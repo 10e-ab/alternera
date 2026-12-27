@@ -128,12 +128,7 @@ defmodule AlterneraWeb.TenantShow.KeyExchangeTab do
   def handle_event("open_site", %{"id" => id}, socket) do
     tenant_id = socket.assigns.tenant.id
 
-    socket =
-      if Workbench.enabled?(),
-        do: Workbench.open_or_queue(socket, ReverseSiteItem.key(tenant_id, id), tenant: :key),
-        else: push_navigate(socket, to: "/tenants/#{tenant_id}?tenants_tab=reverse_sites")
-
-    {:noreply, socket}
+    {:noreply, Workbench.open_or_queue(socket, ReverseSiteItem.key(tenant_id, id), tenant: :key)}
   end
 
   @impl true

@@ -9,6 +9,7 @@ defmodule AlterneraWeb.TestsEditorMaskedFileBodyTest do
 
   use AlterneraWeb.ConnCase, async: true
 
+  import AlterneraWeb.WorkbenchHelpers
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -58,18 +59,19 @@ defmodule AlterneraWeb.TestsEditorMaskedFileBodyTest do
   end
 
   test "a developer is shown the preview masked, with nothing to reveal", ctx do
-    {:ok, view, html} = live(log_in_user(ctx.conn, ctx.editor), "/tests/#{ctx.mock.id}/edit")
+    {:ok, view, html} =
+      live_test_editor(log_in_user(ctx.conn, ctx.editor), "/tests/#{ctx.mock.id}/edit")
 
     refute html =~ @card
-    assert view |> element("#test_response_body_preview") |> render() =~ @mask
-    assert has_element?(view, "#test_response_body_preview_masking")
+    assert view |> element("#p0-test_response_body_preview") |> render() =~ @mask
+    assert has_element?(view, "#p0-test_response_body_preview_masking")
 
     assert has_element?(
              view,
-             "#test_response_body_preview_find[data-mode='text'][data-target-id='test_response_body_preview']"
+             "#p0-test_response_body_preview_find[data-mode='text'][data-target-id='p0-test_response_body_preview']"
            )
 
-    refute has_element?(view, "#test_response_body_preview_masking-reveal")
+    refute has_element?(view, "#p0-test_response_body_preview_masking-reveal")
 
     html =
       view
@@ -91,10 +93,10 @@ defmodule AlterneraWeb.TestsEditorMaskedFileBodyTest do
 
   test "a tenant admin reveals the preview and downloads the stored file", ctx do
     conn = log_in_user(ctx.conn, ctx.admin)
-    {:ok, view, html} = live(conn, "/tests/#{ctx.mock.id}/edit")
+    {:ok, view, html} = live_test_editor(conn, "/tests/#{ctx.mock.id}/edit")
 
     refute html =~ @card
-    html = view |> element("#test_response_body_preview_masking-reveal") |> render_click()
+    html = view |> element("#p0-test_response_body_preview_masking-reveal") |> render_click()
     assert html =~ @card
 
     conn = get(conn, "/tests/#{ctx.mock.id}/response-body")

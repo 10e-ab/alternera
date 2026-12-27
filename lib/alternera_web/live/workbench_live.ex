@@ -187,16 +187,15 @@ defmodule AlterneraWeb.WorkbenchLive do
   on_mount {__MODULE__, :user}
 
   @doc """
-  The Workbench's user check. A Workbench without a signed-in user (or with
-  the feature off) renders nothing and does nothing; it never redirects,
-  which would move the page it sits on. A user who must change their
+  The Workbench's user check. A Workbench without a signed-in user renders
+  nothing and does nothing; it never redirects, which would move the page it
+  sits on. A user who must change their
   password first gets none either.
   """
   def on_mount(:user, _params, _session, socket) do
     user = socket.assigns[:current_user]
 
-    active? =
-      Workbench.enabled?() and not is_nil(user) and Map.get(user, :must_change_password) != true
+    active? = not is_nil(user) and Map.get(user, :must_change_password) != true
 
     {:cont, assign(socket, :active?, active?)}
   end
@@ -243,11 +242,14 @@ defmodule AlterneraWeb.WorkbenchLive do
           Phoenix.PubSub.subscribe(Alternera.PubSub, ConversationServer.user_topic(user.id))
         end
 
-        tenant_id = default_tenant(user)
+        # The page's plain HTTP render shows no tab, so it reads no
+        # memberships of its own.
+        tenant_id = if connected?(socket), do: default_tenant(user)
         if connected?(socket), do: follow_pipelines(nil, tenant_id)
 
         socket
-        |> assign(:page_tenant_id, tenant_id)
+        |> assign(:default_user, user)
+        |> put_page_tenant(tenant_id)
         |> assign(:timezone, Map.get(user, :timezone) || "UTC")
         # Save as test on an execution a Workbench tab draws: the Workbench
         # is a LiveView of its own, which the live_session's hooks skip.
@@ -2159,7 +2161,7 @@ defmodule AlterneraWeb.WorkbenchLive do
     if param == socket.assigns.page_tenant_param do
       socket
     else
-      tenant_id = resolve_tenant(socket.assigns.current_user, param)
+      tenant_id = resolve_tenant(socket.assigns.default_user, param)
 
       socket
       |> assign(:page_tenant_param, param)
@@ -2198,7 +2200,7 @@ defmodule AlterneraWeb.WorkbenchLive do
       if connected?(socket) and socket.assigns.active?,
         do: follow_pipelines(socket.assigns.page_tenant_id, tenant_id)
 
-      socket = socket |> assign(:page_tenant_id, tenant_id) |> refresh_saved_list()
+      socket = socket |> put_page_tenant(tenant_id) |> refresh_saved_list()
 
       if Keyword.get(opts, :attach, true) and socket.assigns.initialised? and
            socket.assigns.active?,
@@ -2234,6 +2236,23 @@ defmodule AlterneraWeb.WorkbenchLive do
     end
 
     :ok
+  end
+
+  # The page's tenant, and the user acting in it, as `LiveUserAuth` gives the
+  # page its own: policies compare the actor's `current_tenant_id`, so with
+  # the stored default a save in the tenant of a `?tenant_id=` was refused.
+  # `default_user` keeps the stored one, for a page that names no tenant.
+  defp put_page_tenant(socket, tenant_id) do
+    user = socket.assigns.default_user
+
+    user =
+      if user.current_tenant_id == tenant_id,
+        do: user,
+        else: %{user | current_tenant_id: tenant_id, current_tenant: nil}
+
+    socket
+    |> assign(:page_tenant_id, tenant_id)
+    |> assign(:current_user, user)
   end
 
   defp resolve_tenant(user, param) when param in [nil, ""], do: default_tenant(user)

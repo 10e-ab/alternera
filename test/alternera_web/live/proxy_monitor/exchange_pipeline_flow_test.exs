@@ -2,12 +2,13 @@ defmodule AlterneraWeb.ProxyMonitor.ExchangePipelineFlowTest do
   @moduledoc """
   From an exchange, Show and the table's Pipelines badge open the flow of the
   innermost pipeline of the cascade that still exists, on Executions with this
-  exchange's execution picked. With none left they keep the Pipeline Executions
-  dialog; All steps beside Show keeps it reachable otherwise.
+  exchange's execution picked. With none left they open the exchange's pipeline
+  executions; All steps beside Show keeps those reachable otherwise. Each opens
+  as a Workbench tab.
 
   Show knows its pipeline: the expanded exchange has read them. A row has not,
   so the badge resolves it on the click and the row costs no query
-  (`PipelineExecutionsModal.open_flow/5`).
+  (`PipelineExecutionsLink.open_flow/4`).
   """
 
   use AlterneraWeb.ConnCase, async: true
@@ -172,7 +173,7 @@ defmodule AlterneraWeb.ProxyMonitor.ExchangePipelineFlowTest do
       assert attribute(view, show, "data-workbench-open") == flow_key(ctx.middle, ctx.exchange)
     end
 
-    test "with every pipeline deleted Show keeps the dialog and All steps is gone", ctx do
+    test "with every pipeline deleted Show opens the executions and All steps is gone", ctx do
       Enum.each([ctx.outer, ctx.middle, ctx.inner], &destroy!/1)
       view = expanded(ctx)
 
@@ -182,12 +183,13 @@ defmodule AlterneraWeb.ProxyMonitor.ExchangePipelineFlowTest do
       refute render(show) =~ "All steps"
 
       render_click(show)
-      assert has_element?(view, "#pipeline-executions-modal-content")
+      item = "pipeline-executions:#{ctx.exchange.id}"
+      assert_push_event(view, "workbench:open", %{item: ^item})
     end
   end
 
   describe "All steps" do
-    test "stands beside Show and opens the dialog", ctx do
+    test "stands beside Show and opens the executions", ctx do
       view = expanded(ctx)
       link = element(view, "#show-pipeline-executions-#{ctx.exchange.id}")
 
@@ -200,7 +202,8 @@ defmodule AlterneraWeb.ProxyMonitor.ExchangePipelineFlowTest do
              )
 
       render_click(link)
-      assert has_element?(view, "#pipeline-executions-modal-content")
+      item = "pipeline-executions:#{ctx.exchange.id}"
+      assert_push_event(view, "workbench:open", %{item: ^item})
     end
   end
 
@@ -209,8 +212,8 @@ defmodule AlterneraWeb.ProxyMonitor.ExchangePipelineFlowTest do
       view = monitor(ctx)
       view |> element("#http-tab #pipelines-badge-#{ctx.exchange.id}") |> render_click()
 
-      {path, _flash} = assert_redirect(view)
-      assert_flow(path, ctx.inner, ctx)
+      item = flow_key(ctx.inner, ctx.exchange)
+      assert_push_event(view, "workbench:open", %{item: ^item})
     end
 
     test "goes to the innermost pipeline's flow on Search", ctx do
@@ -221,8 +224,8 @@ defmodule AlterneraWeb.ProxyMonitor.ExchangePipelineFlowTest do
       assert_row_rendered(view, ctx.exchange.id)
       view |> element("#pipelines-badge-#{ctx.exchange.id}") |> render_click()
 
-      {path, _flash} = assert_redirect(view)
-      assert_flow(path, ctx.inner, ctx)
+      item = flow_key(ctx.inner, ctx.exchange)
+      assert_push_event(view, "workbench:open", %{item: ^item})
     end
 
     test "a deleted innermost pipeline gives way to the next one out", ctx do
@@ -230,29 +233,11 @@ defmodule AlterneraWeb.ProxyMonitor.ExchangePipelineFlowTest do
       view = monitor(ctx)
       view |> element("#http-tab #pipelines-badge-#{ctx.exchange.id}") |> render_click()
 
-      {path, _flash} = assert_redirect(view)
-      assert_flow(path, ctx.middle, ctx)
-    end
-
-    test "with every pipeline deleted it keeps the dialog", ctx do
-      Enum.each([ctx.outer, ctx.middle, ctx.inner], &destroy!/1)
-      view = monitor(ctx)
-      view |> element("#http-tab #pipelines-badge-#{ctx.exchange.id}") |> render_click()
-
-      assert has_element?(view, "#pipeline-executions-modal-content")
-    end
-
-    test "opens a Workbench tab with the Workbench on", ctx do
-      set_feature_flag(:workbench_enabled, true)
-      view = monitor(ctx)
-      view |> element("#http-tab #pipelines-badge-#{ctx.exchange.id}") |> render_click()
-
-      item = flow_key(ctx.inner, ctx.exchange)
+      item = flow_key(ctx.middle, ctx.exchange)
       assert_push_event(view, "workbench:open", %{item: ^item})
     end
 
-    test "opens the executions' tab with the Workbench on and every pipeline deleted", ctx do
-      set_feature_flag(:workbench_enabled, true)
+    test "with every pipeline deleted it opens the executions", ctx do
       Enum.each([ctx.outer, ctx.middle, ctx.inner], &destroy!/1)
       view = monitor(ctx)
       view |> element("#http-tab #pipelines-badge-#{ctx.exchange.id}") |> render_click()
@@ -346,7 +331,6 @@ defmodule AlterneraWeb.ProxyMonitor.ExchangePipelineFlowTest do
     end
 
     test "does so in a Workbench tab too", ctx do
-      set_feature_flag(:workbench_enabled, true)
       {:ok, view, _html} = live_isolated(ctx.conn, WorkbenchLive, session: %{})
       render_hook(view, "init", %{"url" => "http://localhost/monitor", "stored" => nil})
 

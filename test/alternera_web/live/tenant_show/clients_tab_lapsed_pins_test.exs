@@ -2,14 +2,16 @@ defmodule AlterneraWeb.TenantShow.ClientsTabLapsedPinsTest do
   @moduledoc """
   A per-client compiled-version pin keeps applying on the data plane after
   licensing stops covering `:compiled_clients`, and clearing one is never
-  gated — but the tab hid every version selector, so the page could not clear
-  it. A row that HOLDS a pin now keeps a reduced selector (tenant default, or
-  the pinned value as a non-selectable option); rows without pins show nothing.
+  gated. So the tab of a client that HOLDS a pin keeps its Overrides section
+  with a reduced selector (tenant default, or the pinned value as a
+  non-selectable option), and the Clients page says that such pins exist; a
+  client without pins shows no Overrides.
 
   Rows arrive from an async Task, so row assertions poll.
   """
 
   use AlterneraWeb.ConnCase, async: true
+  import AlterneraWeb.WorkbenchHelpers, only: [open_client: 3, save_client: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -40,7 +42,7 @@ defmodule AlterneraWeb.TenantShow.ClientsTabLapsedPinsTest do
   end
 
   describe "unlicensed" do
-    test "a pinned row keeps a selector that can only clear the pin", %{
+    test "a pinned client keeps a selector that can only clear the pin", %{
       conn: conn,
       tenant: tenant
     } do
@@ -52,65 +54,59 @@ defmodule AlterneraWeb.TenantShow.ClientsTabLapsedPinsTest do
       plain = create_client(tenant)
       put_features(%{compiled_clients: false})
 
-      {:ok, view, _html} = live(conn, tab_path(tenant))
-      await_row(view, pinned)
-      await_row(view, plain)
+      {:ok, page, _html} = live(conn, tab_path(tenant))
+      await_row(page, pinned)
+      await_row(page, plain)
+      assert has_element?(page, "#clients-lapsed-pins-notice")
 
-      assert has_element?(view, "#clients-lapsed-pins-notice")
-      assert has_element?(view, "#client-lapsed-pins-#{pinned.id}")
-      refute has_element?(view, "#client-lapsed-pins-#{plain.id}")
+      view = open_client(conn, tenant, pinned)
+      assert has_element?(view, "#p0-client-lapsed-pins")
 
-      mock = "#client-lapsed-pin-mock-#{pinned.id}"
+      mock = "#p0-client-pin-mock"
       assert has_element?(view, "#{mock} option[value='']")
       assert has_element?(view, "#{mock} option[value='3'][selected][disabled]", "v3 (pinned)")
       # Two options and no more: nothing else can be selected.
       refute has_element?(view, "#{mock} option:nth-child(3)")
-      assert has_element?(view, "#{mock} input[name='user-id'][value='#{pinned.id}']")
-      assert has_element?(view, "#{mock} input[name='type'][value='mock']")
 
       assert has_element?(
                view,
-               "#client-lapsed-pin-spy-#{pinned.id} option[value='0'][selected][disabled]",
+               "#p0-client-pin-spy option[value='0'][selected][disabled]",
                "Interpreted (pinned)"
              )
 
       # The pinned option is disabled, so the form must be told the new value.
-      view |> form(mock, %{"version" => ""}) |> render_change()
-
-      assert_eventually(fn ->
-        refute has_element?(view, mock)
-      end)
+      save_client(view, %{"mock_version" => ""})
+      refute has_element?(view, mock)
 
       reloaded = reload(pinned, tenant)
       assert reloaded.mock_version == nil
       assert reloaded.spy_version == 0
 
-      # The spy pin is still held, so the row and the notice stay.
-      assert has_element?(view, "#client-lapsed-pin-spy-#{pinned.id}")
-      assert has_element?(view, "#clients-lapsed-pins-notice")
+      # The spy pin is still held, so its selector and the page's notice stay.
+      assert has_element?(view, "#p0-client-pin-spy")
+      assert has_element?(page, "#clients-lapsed-pins-notice")
 
-      view
-      |> form("#client-lapsed-pin-spy-#{pinned.id}", %{"version" => ""})
-      |> render_change()
+      save_client(view, %{"spy_version" => ""})
+      refute has_element?(view, "#p0-client-overrides")
+      assert reload(pinned, tenant).spy_version == nil
 
       assert_eventually(fn ->
-        refute has_element?(view, "#client-lapsed-pins-#{pinned.id}")
-        refute has_element?(view, "#clients-lapsed-pins-notice")
+        refute has_element?(page, "#clients-lapsed-pins-notice")
       end)
-
-      assert reload(pinned, tenant).spy_version == nil
     end
 
-    test "rows without pins show no selector and no notice", %{conn: conn, tenant: tenant} do
+    test "a client without pins shows no selector, and the page no notice", %{
+      conn: conn,
+      tenant: tenant
+    } do
       plain = create_client(tenant)
       put_features(%{compiled_clients: false})
 
-      {:ok, view, _html} = live(conn, tab_path(tenant))
-      await_row(view, plain)
+      {:ok, page, _html} = live(conn, tab_path(tenant))
+      await_row(page, plain)
+      refute has_element?(page, "#clients-lapsed-pins-notice")
 
-      refute has_element?(view, "#clients-lapsed-pins-notice")
-      refute has_element?(view, "#client-lapsed-pins-#{plain.id}")
-      refute has_element?(view, "form[phx-change='update_user_version']")
+      refute conn |> open_client(tenant, plain) |> has_element?("#p0-client-overrides")
     end
 
     test "pinning stays refused, also as a direct event", %{conn: conn, tenant: tenant} do
@@ -118,21 +114,19 @@ defmodule AlterneraWeb.TenantShow.ClientsTabLapsedPinsTest do
       plain = create_client(tenant)
       put_features(%{compiled_clients: false})
 
-      {:ok, view, _html} = live(conn, tab_path(tenant))
-      await_row(view, pinned)
-
       for {user, type, version} <- [
             {plain, "mock", "2"},
             {pinned, "mock", "7"},
             {pinned, "spy", "0"}
           ] do
+        view = open_client(conn, tenant, user)
+
+        # Past the rendered form, which offers no such value.
         view
-        |> with_target("#clients-tab")
-        |> render_change("update_user_version", %{
-          "user-id" => user.id,
-          "type" => type,
-          "version" => version
-        })
+        |> element("form#p0-client-name-form")
+        |> render_change(%{"user" => %{"#{type}_version" => version}})
+
+        save_client(view, %{})
       end
 
       assert reload(plain, tenant).mock_version == nil
@@ -142,18 +136,18 @@ defmodule AlterneraWeb.TenantShow.ClientsTabLapsedPinsTest do
   end
 
   describe "licensed" do
-    test "a pinned row gets neither the reduced selector nor the notice", %{
+    test "a pinned client gets neither the reduced selector nor the notice", %{
       conn: conn,
       tenant: tenant
     } do
       pinned = tenant |> create_client() |> pin!(tenant, %{mock_version: 3})
       put_features(%{compiled_clients: true})
 
-      {:ok, view, _html} = live(conn, tab_path(tenant))
-      await_row(view, pinned)
+      {:ok, page, _html} = live(conn, tab_path(tenant))
+      await_row(page, pinned)
+      refute has_element?(page, "#clients-lapsed-pins-notice")
 
-      refute has_element?(view, "#clients-lapsed-pins-notice")
-      refute has_element?(view, "#client-lapsed-pins-#{pinned.id}")
+      refute conn |> open_client(tenant, pinned) |> has_element?("#p0-client-lapsed-pins")
     end
   end
 end

@@ -13,7 +13,8 @@ defmodule AlterneraWeb.TestsEditorCollabHelpers do
   use Boundary, top_level?: true, check: [in: false, out: false]
 
   import ExUnit.Callbacks, only: [on_exit: 1]
-  import Phoenix.ConnTest, only: [build_conn: 0, get: 2]
+  import Phoenix.ConnTest, only: [build_conn: 0]
+  import AlterneraWeb.WorkbenchHelpers
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -22,8 +23,6 @@ defmodule AlterneraWeb.TestsEditorCollabHelpers do
   alias Alternera.MaskingFixtures
   alias Alternera.SystemActor
   alias Alternera.Testing.Test
-
-  @endpoint AlterneraWeb.Endpoint
 
   @secret "cust-SEKRIT-value"
 
@@ -91,7 +90,7 @@ defmodule AlterneraWeb.TestsEditorCollabHelpers do
   overtaken by the test's next call.
   """
   def open(conn, ctx) do
-    {:ok, view, _html} = live(conn, "/tests/#{ctx.mock.id}/edit")
+    {:ok, view, _html} = live_test_editor(conn, "/tests/#{ctx.mock.id}/edit")
     render(view)
     view
   end
@@ -140,7 +139,7 @@ defmodule AlterneraWeb.TestsEditorCollabHelpers do
   """
   def type_name(view, name) do
     view
-    |> form("#test-editor-form", %{"test" => %{"name" => name}})
+    |> form("#p0-test-editor-form", %{"test" => %{"name" => name}})
     |> render_change(%{"_target" => ["test", "name"]})
   end
 
@@ -154,7 +153,9 @@ defmodule AlterneraWeb.TestsEditorCollabHelpers do
       |> LazyHTML.attribute("phx-value-key")
 
     [id] =
-      doc |> LazyHTML.query("#response-header-#{key}") |> LazyHTML.attribute("data-editing-node")
+      doc
+      |> LazyHTML.query("#p0-response-header-#{key}")
+      |> LazyHTML.attribute("data-editing-node")
 
     {key, id}
   end
@@ -162,7 +163,7 @@ defmodule AlterneraWeb.TestsEditorCollabHelpers do
   @doc "Sets a response header row's `field` as a blur does."
   def set_header(view, key, field, value) do
     view
-    |> element("#response-header-#{field}-#{key}")
+    |> element("#p0-response-header-#{field}-#{key}")
     |> render_blur(%{"value" => value})
   end
 

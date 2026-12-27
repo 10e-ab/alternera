@@ -245,13 +245,8 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
   end
 
   defp open_editor(socket, trigger_id) do
-    if Workbench.enabled?() do
-      key = TriggerItem.key(socket.assigns.tenant_id, trigger_id)
-      Workbench.open_or_queue(socket, key, tenant: :key)
-    else
-      Logger.warning("#{@log} Trigger editor not opened: the Workbench is switched off")
-      assign(socket, :error, "The trigger editor opens in the Workbench, which is switched off.")
-    end
+    key = TriggerItem.key(socket.assigns.tenant_id, trigger_id)
+    Workbench.open_or_queue(socket, key, tenant: :key)
   end
 
   defp set_enabled(socket, trigger, enable?) do
@@ -618,8 +613,8 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
             phx-click={%JS{}}
             class="block min-w-0 truncate"
           >
-            <%!-- `data-workbench-open`: with the Workbench on, the
-                 pipeline's flow opens there as a tab instead of leaving the page. --%>
+            <%!-- The pipeline's flow opens as a Workbench tab
+                 (`data-workbench-open`), and this page stays. --%>
             <.link
               id={"pipelines-trigger-pipeline-#{row.id}"}
               data-workbench-open={FlowComponents.workbench_key(to_string(row.trigger.pipeline_id))}

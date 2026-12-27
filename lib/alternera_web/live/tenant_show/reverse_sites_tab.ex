@@ -11,13 +11,12 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
   use AlterneraWeb, :live_component
   require Logger
 
-  import AlterneraWeb.Components.EnabledSwitch, only: [enabled_switch: 1]
   import AlterneraWeb.Components.EnvironmentTag, only: [environment_tag: 1]
 
   alias Alternera.Settings.Defaults
   alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.Live.Shared.Pagination
-  alias AlterneraWeb.TenantShow.{ClientUsage, ReverseSiteForm, SiteKeyExchange, UsagePlansTab}
+  alias AlterneraWeb.TenantShow.{ClientUsage, ReverseSiteForm, SiteKeyExchange}
   alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.ReverseSiteItem
 
@@ -35,7 +34,6 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
   ]
 
   @sign_in_options [{"open", "Open"}, {"optional", "Optional"}, {"required", "Required"}]
-  @sign_in_modes Enum.map(@sign_in_options, &elem(&1, 0))
 
   @sign_in_method_options [
     {"api_key", "API key"},
@@ -52,15 +50,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
       |> assign(:sites_by_id, %{})
       |> assign(:site_count, 0)
       |> assign(:cert_names, %{})
-      |> assign(:server_certificates, [])
-      |> assign(:trusted_issuers, [])
-      |> assign(:usage_plans, [])
-      |> assign(:environments, [])
       |> assign(:environment_names, [])
-      |> assign(:show_site_modal, false)
-      |> assign(:editing_site, nil)
-      |> assign(:site_form, ReverseSiteForm.default_form())
-      |> assign(:site_form_error, nil)
       |> assign(:list_error, nil)
       |> assign(:master_switch_error, nil)
       |> assign(:all_sites, [])
@@ -73,34 +63,22 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
 
   @impl true
   # Server certificates are managed in a sibling section of this same tab, so
-  # the site form's certificate dropdown has to be refreshed when one is
+  # the names in the certificate column have to be refreshed when one is
   # uploaded, generated or deleted (the tenant-scoped clause below only reloads
   # on a tenant change).
   def update(%{reload_certificates: true}, socket) do
     {:ok, reload_certificates(socket)}
   end
 
-  # Trusted issuers are managed in a sibling section too
-  # (`TrustedIssuersTab`): the site form's issuer list follows it.
-  def update(%{reload_trusted_issuers: true}, socket) do
-    {:ok, reload_trusted_issuers(socket)}
-  end
-
-  # And usage plans (`UsagePlansTab`): the plan selects follow them.
-  def update(%{reload_usage_plans: true}, socket) do
-    {:ok, reload_usage_plans(socket)}
-  end
-
   # A site saved, switched or deleted in the Workbench (`ReverseSiteItem`).
   def update(%{reload_sites: true}, socket) do
-    {:ok, socket |> reload_environments() |> reload_sites()}
+    {:ok, socket |> reload_environment_names() |> reload_sites()}
   end
 
   def update(%{tenant: tenant, current_user: current_user} = _assigns, socket) do
     socket =
       socket
       |> assign(:current_user, current_user)
-      |> assign(:workbench?, Workbench.enabled?())
 
     # The switch and the cap follow whatever tenant the parent holds, so a
     # save on the Configuration tab shows here without a remount; the lists
@@ -116,9 +94,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
         socket
         |> assign(:tenant_id, tenant.id)
         |> reload_certificates()
-        |> reload_trusted_issuers()
-        |> reload_usage_plans()
-        |> reload_environments()
+        |> reload_environment_names()
         |> reload_sites()
       else
         socket
@@ -195,37 +171,10 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
     end
   end
 
-  # With the Workbench on, a site is edited in a Workbench tab
-  # (`Workbench.ReverseSiteItem`) instead of the modal, which stays for a
-  # Workbench switched off. The key names this page's tenant, so the
-  # Workbench keeps its own (`tenant: :key`).
-  def handle_event("show_create_site_modal", _params, %{assigns: %{workbench?: true}} = socket) do
-    {:noreply, open_editor(socket, :new)}
-  end
-
-  def handle_event("edit_site", %{"id" => id}, %{assigns: %{workbench?: true}} = socket) do
-    case find_site(socket, id) do
-      nil ->
-        Logger.warning("Reverse site not found for edit: #{id}")
-        notify_parent({:error, "Reverse site not found"})
-        {:noreply, socket}
-
-      site ->
-        {:noreply, open_editor(socket, site.id)}
-    end
-  end
-
-  def handle_event("show_create_site_modal", _params, socket) do
-    socket =
-      socket
-      |> reload_environments()
-      |> assign(:show_site_modal, true)
-      |> assign(:editing_site, nil)
-      |> assign(:site_form, ReverseSiteForm.default_form())
-      |> assign(:site_form_error, nil)
-
-    {:noreply, socket}
-  end
+  # A site is edited in a Workbench tab (`Workbench.ReverseSiteItem`). The
+  # key names this page's tenant, so the Workbench keeps its own
+  # (`tenant: :key`).
+  def handle_event("new_site", _params, socket), do: {:noreply, open_editor(socket, :new)}
 
   def handle_event("edit_site", %{"id" => id}, socket) do
     case find_site(socket, id) do
@@ -235,54 +184,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
         {:noreply, socket}
 
       site ->
-        socket =
-          socket
-          |> reload_environments()
-          |> assign(:show_site_modal, true)
-          |> assign(:editing_site, site)
-          |> assign(:site_form, ReverseSiteForm.form_for(site))
-          |> assign(:site_form_error, nil)
-
-        {:noreply, socket}
-    end
-  end
-
-  def handle_event("hide_site_modal", _params, socket) do
-    {:noreply, assign(socket, :show_site_modal, false)}
-  end
-
-  def handle_event("update_site_form", %{"site_form" => params}, socket) do
-    {:noreply, assign(socket, :site_form, params)}
-  end
-
-  # The segmented Sign-in control is buttons, not inputs; the choice reaches
-  # the form through its hidden site_form[sign_in] field.
-  def handle_event("set_sign_in", %{"mode" => mode}, socket) when mode in @sign_in_modes do
-    {:noreply, assign(socket, :site_form, Map.put(socket.assigns.site_form, "sign_in", mode))}
-  end
-
-  def handle_event("set_sign_in", params, socket) do
-    Logger.warning("Ignored unknown reverse-site sign-in mode: #{inspect(params)}")
-    {:noreply, socket}
-  end
-
-  def handle_event("save_site", %{"site_form" => params}, socket) do
-    case ReverseSiteForm.attrs(params, socket.assigns) do
-      {:error, message} ->
-        Logger.warning(
-          "Reverse site form refused for tenant #{socket.assigns.tenant_id}: #{message}"
-        )
-
-        {:noreply,
-         socket
-         |> assign(:site_form, params)
-         |> assign(:site_form_error, message)}
-
-      {:ok, attrs} ->
-        case socket.assigns.editing_site do
-          nil -> create_site(attrs, socket)
-          site -> update_site(site, attrs, socket)
-        end
+        {:noreply, open_editor(socket, site.id)}
     end
   end
 
@@ -421,47 +323,6 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
     Workbench.open_or_queue(socket, key, tenant: :key)
   end
 
-  defp create_site(attrs, socket) do
-    tenant_id = socket.assigns.tenant_id
-
-    case ReverseSiteForm.create(attrs, tenant_id, socket.assigns.current_user) do
-      {:ok, _site} ->
-        socket =
-          socket
-          |> assign(:show_site_modal, false)
-          |> reload_sites()
-
-        notify_parent({:success, "Reverse site created"})
-        {:noreply, socket}
-
-      {:error, error} ->
-        Logger.error("Failed to create reverse site for tenant #{tenant_id}: #{inspect(error)}")
-        {:noreply, assign(socket, :site_form_error, format_ash_error(error))}
-    end
-  end
-
-  defp update_site(site, attrs, socket) do
-    case ReverseSiteForm.update(
-           site.id,
-           attrs,
-           socket.assigns.tenant_id,
-           socket.assigns.current_user
-         ) do
-      {:ok, _updated} ->
-        socket =
-          socket
-          |> assign(:show_site_modal, false)
-          |> reload_sites()
-
-        notify_parent({:success, "Reverse site updated"})
-        {:noreply, socket}
-
-      {:error, error} ->
-        Logger.error("Failed to update reverse site #{site.id}: #{inspect(error)}")
-        {:noreply, assign(socket, :site_form_error, format_ash_error(error))}
-    end
-  end
-
   defp reload_sites(socket) do
     sites = ReverseSiteForm.load_sites(socket.assigns.tenant_id, socket.assigns.current_user)
 
@@ -476,39 +337,15 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
     certificates =
       ReverseSiteForm.load_certificates(socket.assigns.tenant_id, socket.assigns.current_user)
 
-    socket
-    |> assign(:server_certificates, certificates)
-    |> assign(:cert_names, Map.new(certificates, &{&1.id, &1.name}))
+    assign(socket, :cert_names, Map.new(certificates, &{&1.id, &1.name}))
   end
 
-  defp reload_trusted_issuers(socket) do
-    assign(
-      socket,
-      :trusted_issuers,
-      ReverseSiteForm.load_trusted_issuers(socket.assigns.tenant_id, socket.assigns.current_user)
-    )
-  end
-
-  defp reload_usage_plans(socket) do
-    assign(
-      socket,
-      :usage_plans,
-      UsagePlansTab.load_plans(socket.assigns.tenant_id, socket.assigns.current_user)
-    )
-  end
-
-  # The environments the Environment select offers
-  # (`EnvironmentTag.stages/2`: Saved, and with the licence every one), and
-  # every one for the column, which names a stored one the licence no
-  # longer covers, marked (`EnvironmentTag.stored_label/2`). Read with the
-  # sites and again when the modal opens, so one made on the Environments
-  # page shows there.
-  defp reload_environments(socket) do
+  # The environment column names a stored one the licence no longer covers,
+  # marked (`EnvironmentTag.stored_label/2`). Read with the sites, so one made
+  # on the Environments page shows here.
+  defp reload_environment_names(socket) do
     %{tenant_id: tenant_id, current_user: user} = socket.assigns
-
-    socket
-    |> assign(:environments, EnvironmentTag.stages(tenant_id, user))
-    |> assign(:environment_names, EnvironmentTag.load(tenant_id, user))
+    assign(socket, :environment_names, EnvironmentTag.load(tenant_id, user))
   end
 
   defp format_ash_error(error), do: ReverseSiteForm.format_error(error)

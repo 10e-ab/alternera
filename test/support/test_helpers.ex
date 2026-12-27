@@ -450,13 +450,11 @@ defmodule Alternera.TestHelpers do
 
   @doc """
   Turns a `Alternera.Features` runtime flag (`:probes_enabled`,
-  `:scenarios_enabled`, `:observatory_enabled`, `:workbench_enabled`) on or
-  off for the calling test's process tree, on top of whatever feature
-  override it already has.
-  Probes, Scenarios and the Workbench are off in config/test.exs, the
-  Observatory is on.
+  `:scenarios_enabled`, `:observatory_enabled`) on or off for the calling
+  test's process tree, on top of whatever feature override it already has.
+  Probes and Scenarios are off in config/test.exs, the Observatory is on.
   """
-  @runtime_flags [:probes_enabled, :scenarios_enabled, :observatory_enabled, :workbench_enabled]
+  @runtime_flags [:probes_enabled, :scenarios_enabled, :observatory_enabled]
 
   def set_feature_flag(flag, enabled?) when flag in @runtime_flags and is_boolean(enabled?) do
     features = Map.new(Alternera.Licensing.configured_features())

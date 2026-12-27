@@ -7,7 +7,8 @@ defmodule AlterneraWeb.TenantShow.FeaturesTab do
   Turning one on is immediate. Turning one off is too while nothing of it is
   active (`AlterneraWeb.FeatureUse`); else a dialog says what stops and asks,
   and for Pipelines and Tests, which change what happens to traffic, it asks
-  for the tenant's name as well. The server checks the name again.
+  for the tenant's name as well. The server checks the name again. Releases
+  in use cannot be turned off: the dialog says what to do first.
 
   The assistant's switch is the one of the Assistant settings page
   (`Assistant.TenantConfig`), which takes effect only with `:multi_user`;
@@ -58,9 +59,10 @@ defmodule AlterneraWeb.TenantShow.FeaturesTab do
   def handle_event("cancel", _params, socket), do: {:noreply, close(socket)}
 
   def handle_event("confirm", _params, %{assigns: %{asking: %{} = asking}} = socket) do
-    if confirmed?(asking, socket.assigns.typed, socket.assigns.tenant),
-      do: {:noreply, socket |> switch(asking.feature.id, false) |> close()},
-      else: {:noreply, socket}
+    if not asking.active.blocked? and
+         confirmed?(asking, socket.assigns.typed, socket.assigns.tenant),
+       do: {:noreply, socket |> switch(asking.feature.id, false) |> close()},
+       else: {:noreply, socket}
   end
 
   def handle_event("confirm", _params, socket), do: {:noreply, socket}
@@ -112,6 +114,11 @@ defmodule AlterneraWeb.TenantShow.FeaturesTab do
         notify({:tenant_updated, tenant})
         notify({:success, said(id, on?)})
         socket |> assign(:tenant, tenant) |> load()
+
+      # Put to use since the dialog looked.
+      {:error, :releases_in_use} ->
+        notify({:error, "Releases is in use, so it was not turned off."})
+        socket
 
       # `TenantFeatures.put/4` logged it.
       {:error, error} ->
@@ -167,6 +174,11 @@ defmodule AlterneraWeb.TenantShow.FeaturesTab do
   end
 
   defp close(socket), do: socket |> assign(:asking, nil) |> assign(:typed, "")
+
+  defp dialog_title(%{active: %{blocked?: true}, feature: feature}),
+    do: "#{feature.name} cannot be turned off yet"
+
+  defp dialog_title(%{feature: feature}), do: "Turn off #{feature.name}?"
 
   @doc false
   def confirmed?(%{type_name?: false}, _typed, _tenant), do: true

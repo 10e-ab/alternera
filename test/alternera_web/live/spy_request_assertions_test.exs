@@ -2,6 +2,7 @@ defmodule AlterneraWeb.SpyRequestAssertionsTest do
   # A spy evaluates one flat assertion structure against the request AND the
   # response, so its editor has to offer the request-side types too.
   use AlterneraWeb.ConnCase, async: true
+  import AlterneraWeb.WorkbenchHelpers
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -72,7 +73,7 @@ defmodule AlterneraWeb.SpyRequestAssertionsTest do
     test "renders its own Request Assertions panel", %{conn: conn, tenant: tenant} do
       spy = create_test_record(tenant, :spy, spy_assertions("status_code", "equals"))
 
-      {:ok, _view, html} = live(conn, "/tests/#{spy.id}/edit")
+      {:ok, _view, html} = live_test_editor(conn, "/tests/#{spy.id}/edit")
 
       assert html =~ "Request Assertions"
       # Request types belong to that panel, not to the response builder.
@@ -86,7 +87,7 @@ defmodule AlterneraWeb.SpyRequestAssertionsTest do
     } do
       spy = create_test_record(tenant, :spy, with_request_assertion("is_empty"))
 
-      {:ok, _view, html} = live(conn, "/tests/#{spy.id}/edit")
+      {:ok, _view, html} = live_test_editor(conn, "/tests/#{spy.id}/edit")
 
       assert html =~ ~s(value="is_empty")
       assert html =~ ~s(value="not_empty")
@@ -96,15 +97,15 @@ defmodule AlterneraWeb.SpyRequestAssertionsTest do
     test "editing the request panel persists under \"request\"", %{conn: conn, tenant: tenant} do
       spy = create_test_record(tenant, :spy, with_request_assertion("is_empty"))
 
-      {:ok, view, _html} = live(conn, "/tests/#{spy.id}/edit")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/#{spy.id}/edit")
 
       # "probe" is the request panel's path (see request_assertion_path?/1).
       view
-      |> element("#assertion-operator-probe-0")
+      |> element("#p0-assertion-operator-probe-0")
       |> render_change(%{"assertion_operator_probe_0" => "not_empty"})
 
       form =
-        form(view, "#test-editor-form",
+        form(view, "#p0-test-editor-form",
           test: %{
             "name" => spy.name,
             "type" => "spy",
@@ -125,7 +126,7 @@ defmodule AlterneraWeb.SpyRequestAssertionsTest do
     test "a mock keeps its own request panel", %{conn: conn, tenant: tenant} do
       mock = create_test_record(tenant, :mock, %{})
 
-      {:ok, _view, html} = live(conn, "/tests/#{mock.id}/edit")
+      {:ok, _view, html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
       assert html =~ "Request Assertions"
       # The mock's middle column is the canned response, not an assertion builder.

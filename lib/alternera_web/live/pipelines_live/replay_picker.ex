@@ -123,10 +123,10 @@ defmodule AlterneraWeb.PipelinesLive.ReplayPicker do
   @type pick :: {:exchange, term()} | {:example, term()} | :new
 
   @doc """
-  The ask (`ReplayHost.ask/4`) of a pick in the offer `picker`, nil with none
+  The ask (`ReplayHost.ask/2`) of a pick in the offer `picker`, nil with none
   open: `:ignored` (logged) for a pick the offer does not hold, `{:refused,
   message}` (logged) for a member who may not replay. `opts`: `:who`, the
-  host in the log, and `:draft?`, whether a draft of the pipeline is open.
+  host in the log.
   """
   @spec ask(t() | nil, pick(), term(), String.t(), keyword()) ::
           {:ok, map()} | {:refused, String.t()} | :ignored
@@ -137,11 +137,7 @@ defmodule AlterneraWeb.PipelinesLive.ReplayPicker do
       {:ok, source, action} ->
         case TestWriteAccess.check(user, tenant_id) do
           :granted ->
-            {:ok,
-             Map.merge(source, %{
-               pipeline: picker.pipeline,
-               draft?: Keyword.get(opts, :draft?, false)
-             })}
+            {:ok, Map.put(source, :pipeline, picker.pipeline)}
 
           access ->
             TestWriteAccess.log_refusal(who, user, tenant_id, access)

@@ -9,6 +9,7 @@ defmodule AlterneraWeb.TenantShow.TokenEndpointUiTest do
 
   use AlterneraWeb.ConnCase, async: true
 
+  import AlterneraWeb.WorkbenchHelpers, only: [open_client: 3, open_workbench: 2, save_client: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -37,19 +38,14 @@ defmodule AlterneraWeb.TenantShow.TokenEndpointUiTest do
 
   describe "token scopes on a client" do
     test "create stores the scopes, split on spaces and commas", %{conn: conn, tenant: tenant} do
-      view = open(conn, tenant, "clients")
-      view |> element("#new-client") |> render_click()
+      view = open_client(conn, tenant, :new)
 
-      assert has_element?(view, "#create_client_token_scopes")
+      assert has_element?(view, "#p0-client-token-scopes")
 
-      view
-      |> form("form#create-client-form", %{
-        "create_client_form" => %{
-          "display_name" => "Orders client",
-          "token_scopes" => "orders:read, orders:write orders:read"
-        }
+      save_client(view, %{
+        "display_name" => "Orders client",
+        "token_scopes" => "orders:read, orders:write orders:read"
       })
-      |> render_submit()
 
       assert [user] = tenant_clients(tenant)
       assert user.token_scopes == ["orders:read", "orders:write"]
@@ -57,15 +53,10 @@ defmodule AlterneraWeb.TenantShow.TokenEndpointUiTest do
 
     test "edit prefills and replaces them", %{conn: conn, tenant: tenant} do
       user = create_client(tenant, %{token_scopes: ["a", "b"]})
-      view = open(conn, tenant, "clients")
+      view = open_client(conn, tenant, user)
+      assert has_element?(view, "#p0-client-token-scopes[value='a b']")
 
-      assert_eventually(fn -> assert has_element?(view, "#edit-client-#{user.id}") end)
-      view |> element("#edit-client-#{user.id}") |> render_click()
-      assert has_element?(view, "#edit_client_token_scopes[value='a b']")
-
-      view
-      |> form("form#edit-client-form", %{"edit_client_form" => %{"token_scopes" => "c"}})
-      |> render_submit()
+      save_client(view, %{"token_scopes" => "c"})
 
       assert Ash.get!(Client, user.id, tenant: tenant.id, authorize?: false).token_scopes ==
                ["c"]
@@ -74,24 +65,23 @@ defmodule AlterneraWeb.TenantShow.TokenEndpointUiTest do
 
   describe "the site's sign-in method" do
     test "ticking it shows a note and saves the method", %{conn: conn, tenant: tenant} do
-      view = open(conn, tenant, "reverse_sites")
-      view |> element("#new-reverse-site") |> render_click()
-      view |> element("#reverse-site-sign-in-required") |> render_click()
+      view = open_workbench(conn, "reverse-site:#{tenant.id}:new")
+      view |> element("#p0-reverse-site-sign-in-required") |> render_click()
 
-      assert has_element?(view, "#reverse-site-sign-in-method-tenant_token:not([checked])")
+      assert has_element?(view, "#p0-reverse-site-sign-in-method-tenant_token:not([checked])")
 
       params = %{"sign_in_methods" => ["", "tenant_token"]}
 
       view
-      |> form("form#reverse-site-form", %{"site_form" => params})
+      |> form("form#p0-reverse-site-form", %{"site_form" => params})
       |> render_change()
 
-      assert has_element?(view, "#reverse-site-tenant-token-note", "Token endpoint")
+      assert has_element?(view, "#p0-reverse-site-tenant-token-note", "token endpoint")
 
       tag = System.unique_integer([:positive])
 
       view
-      |> form("form#reverse-site-form", %{
+      |> form("form#p0-reverse-site-form", %{
         "site_form" =>
           Map.merge(params, %{
             "name" => "Token Site #{tag}",
@@ -101,7 +91,9 @@ defmodule AlterneraWeb.TenantShow.TokenEndpointUiTest do
             "upstream_port" => "8080"
           })
       })
-      |> render_submit()
+      |> render_change()
+
+      view |> element("form#p0-reverse-site-form") |> render_submit()
 
       assert [%{sign_in: :required, sign_in_methods: [:tenant_token]}] =
                Ash.read!(ReverseSite, tenant: tenant.id, authorize?: false)

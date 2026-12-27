@@ -14,6 +14,7 @@ defmodule AlterneraWeb.ProxyMonitor.MaskingRevealTest do
 
   use AlterneraWeb.ConnCase, async: true
 
+  import AlterneraWeb.WorkbenchHelpers, only: [open_workbench: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -23,6 +24,7 @@ defmodule AlterneraWeb.ProxyMonitor.MaskingRevealTest do
   alias Alternera.SettingsCache
   alias AlterneraWeb.Components.HttpExchangeComponents
   alias AlterneraWeb.Components.ReplayModal
+  alias AlterneraWeb.Workbench.ReplayItem
 
   @mask Alternera.Settings.default_mask_value()
   @bearer "Bearer http-sekrit"
@@ -986,7 +988,7 @@ defmodule AlterneraWeb.ProxyMonitor.MaskingRevealTest do
     end
   end
 
-  describe "replay modal" do
+  describe "the Replay tab" do
     setup ctx do
       body = ~s({"card": "#{@card}", "note": "lunch"})
 
@@ -1004,17 +1006,27 @@ defmodule AlterneraWeb.ProxyMonitor.MaskingRevealTest do
       {:ok, ex: ex}
     end
 
-    defp open_replay(view, ex) do
-      view
-      |> with_target("#http-tab")
-      |> render_click("replay_exchange", %{"request_id" => ex.id})
-
-      render(view)
+    # The exchange's Replay tab in the Workbench, as `user`.
+    defp open_replay(ctx, user, ex) do
+      key = ReplayItem.key_for(%{exchange_id: ex.id})
+      ctx.conn |> log_in_user(user) |> open_workbench(key)
     end
+
+    # The form the tab draws, and its assigns.
+    defp replay_form(view) do
+      {cid_to_component, _id_to_cid, _uuids} = :sys.get_state(view.pid).components
+
+      Enum.find_value(cid_to_component, fn
+        {_cid, {ReplayModal, _id, assigns, _private, _prints}} -> assigns
+        _other -> nil
+      end)
+    end
+
+    defp replay_target(view), do: with_target(view, "#" <> replay_form(view).id)
 
     defp peek_in_modal(view, ref) do
       view
-      |> element("#monitor-replay-modal [data-peek=show][phx-value-row='#{ref}']")
+      |> element("[data-workbench-item^='replay:'] [data-peek=show][phx-value-row='#{ref}']")
       |> render_click()
 
       render(view)
@@ -1022,37 +1034,33 @@ defmodule AlterneraWeb.ProxyMonitor.MaskingRevealTest do
 
     defp header_index(view, name) do
       view
-      |> assigns_of("monitor-replay-modal")
+      |> replay_form()
       |> Map.fetch!(:headers)
       |> Enum.find_index(&(&1.key == name))
     end
 
     test "carries no masked value and no button for a developer", ctx do
-      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.tester), "/monitor")
-      render_async(view, 5_000)
-
-      html = open_replay(view, ctx.ex)
+      view = open_replay(ctx, ctx.tester, ctx.ex)
+      html = render(view)
       assert html =~ "shown-header"
       refute html =~ @bearer
       refute html =~ @param
       refute html =~ @card
-      refute has_element?(view, "#monitor-replay-modal [data-peek]")
-      assert assigns_of(view, "monitor-replay-modal").body_lock == :masked
+      refute has_element?(view, "[data-workbench-item^='replay:'] [data-peek]")
+      assert replay_form(view).body_lock == :masked
 
       html =
         view
-        |> with_target("#monitor-replay-modal")
+        |> replay_target()
         |> render_click("reveal_masked_value", %{"row" => "body"})
 
       refute html =~ @card
-      assert assigns_of(view, "monitor-replay-modal").body_lock == :masked
+      assert replay_form(view).body_lock == :masked
     end
 
     test "an Administrator peeks at a header, which becomes editable", ctx do
-      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.admin), "/monitor")
-      render_async(view, 5_000)
-
-      html = open_replay(view, ctx.ex)
+      view = open_replay(ctx, ctx.admin, ctx.ex)
+      html = render(view)
       refute html =~ @bearer
       refute html =~ @param
       refute html =~ @card
@@ -1065,23 +1073,23 @@ defmodule AlterneraWeb.ProxyMonitor.MaskingRevealTest do
 
       assert has_element?(
                view,
-               "#monitor-replay-modal input[name='headers[#{index}][value]'][value='#{@bearer}']"
+               "[data-workbench-item^='replay:'] input[name='headers[#{index}][value]'][value='#{@bearer}']"
              )
 
       view
-      |> element("#monitor-replay-modal [data-peek=hide][phx-value-row='headers:#{index}']")
+      |> element(
+        "[data-workbench-item^='replay:'] [data-peek=hide][phx-value-row='headers:#{index}']"
+      )
       |> render_click()
 
       refute render(view) =~ @bearer
     end
 
     test "a peeked query param shows in the URL field, a peeked body is unlocked", ctx do
-      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.admin), "/monitor")
-      render_async(view, 5_000)
-      open_replay(view, ctx.ex)
+      view = open_replay(ctx, ctx.admin, ctx.ex)
 
       html = peek_in_modal(view, "params:0")
-      modal = assigns_of(view, "monitor-replay-modal")
+      modal = replay_form(view)
       assert Enum.at(modal.params, 0).key in ["token", "room"]
 
       if Enum.at(modal.params, 0).key == "token" do
@@ -1091,19 +1099,19 @@ defmodule AlterneraWeb.ProxyMonitor.MaskingRevealTest do
 
       html = peek_in_modal(view, "body")
       assert html =~ @card
-      assert assigns_of(view, "monitor-replay-modal").body_lock == nil
+      assert replay_form(view).body_lock == nil
 
       view
-      |> element("#monitor-replay-modal [data-peek=hide][phx-value-row='body']")
+      |> element("[data-workbench-item^='replay:'] [data-peek=hide][phx-value-row='body']")
       |> render_click()
 
       refute render(view) =~ @card
-      assert assigns_of(view, "monitor-replay-modal").body_lock == :masked
+      assert replay_form(view).body_lock == :masked
     end
   end
 
-  describe "replay modal, sending masked values" do
-    # The modal holds the recorded values of masked rows server-side and sends
+  describe "the Replay tab, sending masked values" do
+    # The form holds the recorded values of masked rows server-side and sends
     # them. A developer who may not see them may still replay them, to where
     # they were recorded for: the recorded scheme, host and port.
     setup ctx do
@@ -1121,11 +1129,9 @@ defmodule AlterneraWeb.ProxyMonitor.MaskingRevealTest do
       {:ok, ex: exchange(ctx.tenant, %{method: "GET"}), with_body: with_body}
     end
 
-    defp modal(view), do: assigns_of(view, "monitor-replay-modal")
-
     defp change_form(view, params) do
       view
-      |> with_target("#monitor-replay-modal")
+      |> replay_target()
       |> render_change("form_changed", Map.merge(%{"mode" => "direct"}, params))
     end
 
@@ -1134,13 +1140,17 @@ defmodule AlterneraWeb.ProxyMonitor.MaskingRevealTest do
     # Unchecks the rows named: an unchecked row is absent from the form.
     defp uncheck_headers(view, names) do
       rows =
-        for {row, index} <- Enum.with_index(modal(view).headers),
+        for {row, index} <- Enum.with_index(replay_form(view).headers),
             row.key not in names,
             into: %{},
             do:
               {Integer.to_string(index), %{"enabled" => "true", "key" => row.key, "value" => ""}}
 
-      change_form(view, %{"_target" => ["headers"], "headers" => rows, "url" => modal(view).url})
+      change_form(view, %{
+        "_target" => ["headers"],
+        "headers" => rows,
+        "url" => replay_form(view).url
+      })
     end
 
     # `{started?, html}`. A send that starts notes how it is routed in
@@ -1148,27 +1158,23 @@ defmodule AlterneraWeb.ProxyMonitor.MaskingRevealTest do
     # error at once: the hosts do not resolve) leaves the note alone; a
     # refused send clears it.
     defp send_replay(view) do
-      html = view |> with_target("#monitor-replay-modal") |> render_click("send_replay", %{})
-      {modal(view).replay_summary != nil, html}
+      html = view |> replay_target() |> render_click("send_replay", %{})
+      {replay_form(view).replay_summary != nil, html}
     end
 
     test "a developer is refused a replay to another host", ctx do
-      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.tester), "/monitor")
-      render_async(view, 5_000)
-      open_replay(view, ctx.ex)
+      view = open_replay(ctx, ctx.tester, ctx.ex)
       change_url(view, "https://elsewhere.example.test/pay?token=#{@mask}")
 
       assert {false, html} = send_replay(view)
-      assert modal(view).response_error =~ "masked"
+      assert replay_form(view).response_error =~ "masked"
       assert html =~ "reveal.example.test"
       refute html =~ @bearer
       refute html =~ @param
     end
 
     test "nor to the recorded host on another scheme or port", ctx do
-      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.tester), "/monitor")
-      render_async(view, 5_000)
-      open_replay(view, ctx.ex)
+      view = open_replay(ctx, ctx.tester, ctx.ex)
 
       for url <- [
             "http://reveal.example.test/pay?token=#{@mask}",
@@ -1180,9 +1186,7 @@ defmodule AlterneraWeb.ProxyMonitor.MaskingRevealTest do
     end
 
     test "a developer replays to the recorded host, on any path", ctx do
-      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.tester), "/monitor")
-      render_async(view, 5_000)
-      open_replay(view, ctx.ex)
+      view = open_replay(ctx, ctx.tester, ctx.ex)
 
       assert {true, _html} = send_replay(view)
 
@@ -1191,9 +1195,7 @@ defmodule AlterneraWeb.ProxyMonitor.MaskingRevealTest do
     end
 
     test "another host is allowed once no masked value would be sent", ctx do
-      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.tester), "/monitor")
-      render_async(view, 5_000)
-      open_replay(view, ctx.ex)
+      view = open_replay(ctx, ctx.tester, ctx.ex)
 
       # The masked query parameter is taken out of the URL; the masked header
       # is still checked.
@@ -1205,40 +1207,32 @@ defmodule AlterneraWeb.ProxyMonitor.MaskingRevealTest do
     end
 
     test "a body with masked content is not sent to another host", ctx do
-      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.tester), "/monitor")
-      render_async(view, 5_000)
-      open_replay(view, ctx.with_body)
+      view = open_replay(ctx, ctx.tester, ctx.with_body)
 
       change_url(view, "https://elsewhere.example.test/pay?room=shown-param")
       uncheck_headers(view, ["Authorization"])
 
-      assert modal(view).body_lock == :masked
+      assert replay_form(view).body_lock == :masked
       assert {false, _html} = send_replay(view)
     end
 
     test "a viewer who may see masked values replays anywhere", ctx do
-      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.admin), "/monitor")
-      render_async(view, 5_000)
-      open_replay(view, ctx.with_body)
+      view = open_replay(ctx, ctx.admin, ctx.with_body)
       change_url(view, "https://elsewhere.example.test/pay?token=#{@mask}")
 
       assert {true, _html} = send_replay(view)
     end
   end
 
-  describe "replay modal, the response" do
+  describe "the Replay tab, the response" do
     @resp_bearer "Bearer resp-sekrit"
 
     setup ctx do
       {:ok, ex: exchange(ctx.tenant, %{method: "POST"})}
     end
 
-    # The response as the modal holds it once a replay was sent.
-    defp with_response(view, ex) do
-      view
-      |> with_target("#http-tab")
-      |> render_click("replay_exchange", %{"request_id" => ex.id})
-
+    # The response as the form holds it once a replay was sent.
+    defp with_response(view) do
       body = ~s({"card": "#{@card}", "note": "lunch"})
 
       response = %{
@@ -1249,7 +1243,7 @@ defmodule AlterneraWeb.ProxyMonitor.MaskingRevealTest do
       }
 
       Phoenix.LiveView.send_update(view.pid, ReplayModal,
-        id: "monitor-replay-modal",
+        id: replay_form(view).id,
         response: response,
         response_record: ReplayModal.build_response_record(response),
         response_headers: %{"Authorization" => @mask, "X-Visible" => "shown-header"},
@@ -1264,41 +1258,46 @@ defmodule AlterneraWeb.ProxyMonitor.MaskingRevealTest do
     end
 
     defp modal_button(view, state, ref),
-      do: element(view, "#monitor-replay-modal [data-peek=#{state}][phx-value-row='#{ref}']")
+      do:
+        element(
+          view,
+          "[data-workbench-item^='replay:'] [data-peek=#{state}][phx-value-row='#{ref}']"
+        )
 
     test "stays masked, without a button, for a developer", ctx do
-      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.tester), "/monitor")
-      render_async(view, 5_000)
+      view = open_replay(ctx, ctx.tester, ctx.ex)
 
-      html = with_response(view, ctx.ex)
+      html = with_response(view)
       assert html =~ "shown-header"
       assert html =~ "lunch"
       refute html =~ @resp_bearer
       refute html =~ @card
-      refute has_element?(view, "#monitor-replay-modal [data-peek]")
+      refute has_element?(view, "[data-workbench-item^='replay:'] [data-peek]")
 
       for ref <- ["resp_header:Authorization", "resp_body"] do
         html =
           view
-          |> with_target("#monitor-replay-modal")
+          |> replay_target()
           |> render_click("reveal_masked_value", %{"row" => ref})
 
         refute html =~ @resp_bearer
         refute html =~ @card
       end
 
-      assert assigns_of(view, "monitor-replay-modal").response_peeked == %{}
+      assert replay_form(view).response_peeked == %{}
     end
 
     test "an Administrator peeks at a header and at the body, one by one", ctx do
-      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.admin), "/monitor")
-      render_async(view, 5_000)
+      view = open_replay(ctx, ctx.admin, ctx.ex)
 
-      html = with_response(view, ctx.ex)
+      html = with_response(view)
       refute html =~ @resp_bearer
       refute html =~ @card
 
-      refute has_element?(view, "#monitor-replay-modal [phx-value-row='resp_header:X-Visible']")
+      refute has_element?(
+               view,
+               "[data-workbench-item^='replay:'] [phx-value-row='resp_header:X-Visible']"
+             )
 
       view |> modal_button("show", "resp_header:Authorization") |> render_click()
       html = render(view)
@@ -1329,7 +1328,7 @@ defmodule AlterneraWeb.ProxyMonitor.MaskingRevealTest do
 
       refute masked =~ @card
       refute render(view) =~ @card
-      assert assigns_of(view, "monitor-replay-modal").response_peeked == %{}
+      assert replay_form(view).response_peeked == %{}
     end
   end
 

@@ -90,7 +90,6 @@ defmodule AlterneraWeb.TenantFeaturesWebTest do
     end
 
     test "a page with the Workbench beside it is served, on and off", ctx do
-      set_feature_flag(:workbench_enabled, true)
       assert html_response(get(ctx.conn, "/specs"), 200) =~ ~s(id="workbench)
 
       off(ctx.tenant, :specs)
@@ -115,6 +114,20 @@ defmodule AlterneraWeb.TenantFeaturesWebTest do
       {:ok, view, _html} = live(ctx.conn, "/turned-off/specs?tenant_id=#{ctx.tenant.id}")
       {:ok, _} = TenantFeatures.put(ctx.tenant, :specs, true, SystemActor.new())
       assert_redirect(view, "/specs?tenant_id=#{ctx.tenant.id}", 1_000)
+    end
+
+    test "Releases closes its tab of the Pipelines page alone", ctx do
+      off(ctx.tenant, :releases)
+
+      assert {:error, {_kind, %{to: "/turned-off/releases"}}} =
+               live(ctx.conn, "/pipelines?pipelines_tab=releases")
+
+      assert {:ok, _view, _html} = live(ctx.conn, "/pipelines")
+      {:ok, view, _html} = live(ctx.conn, "/turned-off/releases")
+      assert has_element?(view, "#feature-turned-off h1", "Releases is turned off for")
+
+      {:ok, _} = TenantFeatures.put(ctx.tenant, :releases, true, SystemActor.new())
+      assert_redirect(view, "/pipelines?pipelines_tab=releases", 1_000)
     end
 
     test "another tenant in the same browser is not affected", ctx do
@@ -259,6 +272,26 @@ defmodule AlterneraWeb.TenantFeaturesWebTest do
       assert get(api, "/api/json/tenants/#{ctx.tenant.id}/systems").status == 200
     end
 
+    test "a tenant's releases go with Releases, and with Pipelines", ctx do
+      path = "/api/json/tenants/#{ctx.tenant.id}/pipeline-releases"
+
+      api =
+        ctx.api
+        |> delete_req_header("content-type")
+        |> put_req_header("accept", "application/vnd.api+json")
+
+      assert get(api, path).status == 200
+
+      for id <- [:releases, :pipelines] do
+        off(ctx.tenant, id)
+        assert get(api, path).status == 404
+        {:ok, _} = TenantFeatures.put(ctx.tenant, id, true, SystemActor.new())
+      end
+
+      off(ctx.tenant, :releases)
+      assert get(api, "/api/json/tenants/#{ctx.tenant.id}/pipelines").status == 200
+    end
+
     test "every route under a tenant is a feature's or known to be none's" do
       segments =
         for domain <- AlterneraWeb.AshJsonApiRouter.domains(),
@@ -294,6 +327,18 @@ defmodule AlterneraWeb.TenantFeaturesWebTest do
                rpc(api, "tools/call", %{name: "list_specs", arguments: %{input: %{}}})
 
       assert text =~ "turned off for this tenant"
+    end
+
+    test "Releases takes its tools and leaves the pipelines'", ctx do
+      api = put_req_header(ctx.api, "accept", "application/json, text/event-stream")
+      names = fn -> rpc(api, "tools/list", %{})["result"]["tools"] |> Enum.map(& &1["name"]) end
+      tools = ["list_pipeline_releases", "export_pipeline_release"]
+
+      assert tools -- names.() == []
+      off(ctx.tenant, :releases)
+      listed = names.()
+      assert tools -- listed == tools
+      assert "list_pipelines" in listed
     end
 
     test "every tool's module is a feature's or known to be none's" do

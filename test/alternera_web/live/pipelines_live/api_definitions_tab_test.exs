@@ -131,8 +131,8 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTabTest do
     assert has_element?(view, "#pipelines-apis-new")
     assert has_element?(view, "#pipelines-apis-import")
     assert has_element?(view, "#pipelines-apis-generate")
-    # From traffic opens its result in the Workbench, off here.
-    refute has_element?(view, "#pipelines-apis-traffic")
+    # From traffic opens its result in the Workbench.
+    assert has_element?(view, "#pipelines-apis-traffic")
   end
 
   test "lists a definition with its hosts, operations and revision", ctx do
@@ -474,11 +474,11 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTabTest do
     refute has_element?(view, "#pipelines-api-operations-#{library.id}")
     refute has_element?(view, "#pipelines-api-examples-#{library.id}")
 
-    # Opened, it lists the schemas it owns and no operations. Without the
-    # Workbench a schema is a name, not a link.
+    # Opened, it lists the schemas it owns, each a link to its Workbench tab,
+    # and no operations.
     open_row(view, library)
     assert has_element?(view, "#pipelines-api-details-schemas-#{library.id}", "common/Money")
-    refute has_element?(view, "#pipelines-api-schema-open-#{schema.id}")
+    assert has_element?(view, "#pipelines-api-schema-open-#{schema.id}")
     refute has_element?(view, "#pipelines-api-details-operations-#{library.id}")
   end
 
@@ -620,9 +620,8 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTabTest do
       assert has_element?(view, get <> "-example-response-body-0-code", "ord_1")
       assert has_element?(view, get <> "-example-fit", "Valid")
       assert has_element?(view, get <> "-drift-facts", "No pipeline answers it.")
-      # Nothing to open or try without the Workbench.
-      refute has_element?(view, get <> "-example-open")
-      refute has_element?(view, get <> "-example-try")
+      assert has_element?(view, get <> "-example-open")
+      assert has_element?(view, get <> "-example-try")
 
       # The line folds it again.
       view |> element(get <> "-toggle") |> render_click()
@@ -752,7 +751,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTabTest do
 
     test "with the Workbench an example opens in its editor and in Try", ctx do
       %{definition: definition, open: open} = ctx
-      set_feature_flag(:workbench_enabled, true)
 
       {:ok, view, _html} = live(ctx.conn, @tab_path)
       open_row(view, definition)
@@ -1081,7 +1079,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTabTest do
   end
 
   test "From traffic with nothing recorded says so and creates nothing", ctx do
-    set_feature_flag(:workbench_enabled, true)
     {:ok, view, _html} = live(ctx.conn, @tab_path)
     open_dialog(view, "traffic")
     assert has_element?(view, "#pipelines-apis-traffic-note", "last 7 days")
@@ -1102,8 +1099,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTabTest do
   end
 
   test "From traffic creates the definition empty; the editor gets the inferred text", ctx do
-    set_feature_flag(:workbench_enabled, true)
-
     Alternera.ListFixtures.create_http_exchange(ctx.tenant, %{
       url: "https://#{@host}/orders/42",
       response_text_body: ~s({"id": 42}),
@@ -1256,11 +1251,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTabTest do
   end
 
   describe "a schema library" do
-    setup do
-      set_feature_flag(:workbench_enabled, true)
-      :ok
-    end
-
     test "is created with a name, a namespace and a description, and opens on its schemas",
          ctx do
       {:ok, view, _html} = live(ctx.conn, @tab_path)

@@ -199,11 +199,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowDraftEndedTest do
   end
 
   describe "on the Workbench's tab" do
-    setup do
-      set_feature_flag(:workbench_enabled, true)
-      :ok
-    end
-
     defp new_tab(conn, url \\ "http://localhost/pipelines") do
       {:ok, view, _html} = live_isolated(conn, WorkbenchLive, session: %{})
       render_hook(view, "init", %{"url" => url, "stored" => nil})

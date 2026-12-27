@@ -6,6 +6,7 @@ defmodule AlterneraWeb.TenantShow.UsagePlansTabTest do
   """
 
   use AlterneraWeb.ConnCase, async: true
+  import AlterneraWeb.WorkbenchHelpers, only: [open_workbench: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -172,10 +173,9 @@ defmodule AlterneraWeb.TenantShow.UsagePlansTabTest do
       view |> element("#new-trusted-issuer") |> render_click()
       assert has_element?(view, "#trusted-issuer-unmapped-usage-plan option[value='#{plan.id}']")
 
-      view |> element("#tenant-nav-reverse_sites") |> render_click()
-      view |> element("#new-reverse-site") |> render_click()
-      view |> element("#reverse-site-sign-in-required") |> render_click()
-      assert has_element?(view, "#reverse-site-default-usage-plan option[value='#{plan.id}']")
+      site = open_workbench(conn, "reverse-site:#{tenant.id}:new")
+      site |> element("#p0-reverse-site-sign-in-required") |> render_click()
+      assert has_element?(site, "#p0-reverse-site-default-usage-plan option[value='#{plan.id}']")
     end
   end
 end

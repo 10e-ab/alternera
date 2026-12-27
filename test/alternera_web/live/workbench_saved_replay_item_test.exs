@@ -18,7 +18,7 @@ defmodule AlterneraWeb.WorkbenchSavedReplayItemTest do
     ]
 
   import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
-  import Alternera.TestHelpers, only: [log_in_user: 2, set_feature_flag: 2]
+  import Alternera.TestHelpers, only: [log_in_user: 2]
   import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
 
@@ -29,7 +29,6 @@ defmodule AlterneraWeb.WorkbenchSavedReplayItemTest do
   alias AlterneraWeb.WorkbenchLive
 
   setup %{conn: conn} do
-    set_feature_flag(:workbench_enabled, true)
     raise_module_level(WorkbenchLive, :info)
     tenant = simulating_tenant()
     user = MaskingFixtures.member(tenant, "tenant_admin")

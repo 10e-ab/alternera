@@ -6,12 +6,13 @@ defmodule AlterneraWeb.ProxyMonitor.PipelineChangesMaskingTest do
   masked form (the answer is cached with the row), and a permitted viewer
   reveals one value at a time with the panes' peek, which the panel does
   not offer. Checked on the expanded row of the monitor and of the search
-  page, in the Pipeline Executions modal of both, and on the Pipelines
+  page, in the Workbench's Pipeline Executions tab, and on the Pipelines
   page's Executions tab.
   """
 
   use AlterneraWeb.ConnCase, async: true
 
+  import AlterneraWeb.WorkbenchHelpers, only: [open_workbench: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
   import Alternera.PipelineFactory
@@ -143,24 +144,10 @@ defmodule AlterneraWeb.ProxyMonitor.PipelineChangesMaskingTest do
       assert_peek_offered(view, ex)
       assert_masked_changes(view, "exchange-pipeline-changes-#{ex.id}")
     end
-
-    test "the Pipeline Executions modal's Changes are masked too", ctx do
-      ex = ctx.exchange
-      {:ok, view, _html} = live(ctx.conn, "/monitor?monitor_tab=http&time_range=60")
-      render_async(view, 5_000)
-      assert_row_rendered(view, ex.id)
-
-      view
-      |> element("#http-tab [data-row-id='#{ex.id}'] .main-row-content")
-      |> render_click()
-
-      view |> element("#show-pipeline-executions-#{ex.id}") |> render_click()
-      assert_masked_changes(view, "pipeline-changes")
-    end
   end
 
   describe "search page" do
-    test "the expanded row's and the modal's Changes are masked", ctx do
+    test "the expanded row's Changes are masked", ctx do
       ex = ctx.exchange
 
       {:ok, view, _html} =
@@ -170,10 +157,12 @@ defmodule AlterneraWeb.ProxyMonitor.PipelineChangesMaskingTest do
       render_click(view, "toggle_expand", %{"id" => ex.id})
 
       assert_masked_changes(view, "exchange-pipeline-changes-#{ex.id}")
-
-      view |> element("#show-pipeline-executions-#{ex.id}") |> render_click()
-      assert_masked_changes(view, "pipeline-changes")
     end
+  end
+
+  test "the Workbench's Pipeline Executions tab has its Changes masked too", ctx do
+    view = open_workbench(ctx.conn, "pipeline-executions:#{ctx.exchange.id}")
+    assert_masked_changes(view, "p0-wb-pipeline-changes")
   end
 
   describe "Executions tab" do

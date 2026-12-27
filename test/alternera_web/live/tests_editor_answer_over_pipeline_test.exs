@@ -6,6 +6,7 @@ defmodule AlterneraWeb.TestsEditorAnswerOverPipelineTest do
   """
 
   use AlterneraWeb.ConnCase, async: true
+  import AlterneraWeb.WorkbenchHelpers
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -13,7 +14,7 @@ defmodule AlterneraWeb.TestsEditorAnswerOverPipelineTest do
   alias Alternera.Testing.Test
   alias Alternera.Testing.TestDocument
 
-  @switch "input#test_answer_over_pipeline[type=checkbox][name='test[answer_over_pipeline]']"
+  @switch "input#p0-test_answer_over_pipeline[type=checkbox][name='test[answer_over_pipeline]']"
 
   setup %{conn: conn} do
     tenant = create_tenant(%{name: "Editor Tenant #{System.unique_integer([:positive])}"})
@@ -62,7 +63,7 @@ defmodule AlterneraWeb.TestsEditorAnswerOverPipelineTest do
 
   defp submit(view, params) do
     view
-    |> form("#test-editor-form", test: params)
+    |> form("#p0-test-editor-form", test: params)
     |> render_submit()
 
     assert Process.alive?(view.pid)
@@ -85,24 +86,24 @@ defmodule AlterneraWeb.TestsEditorAnswerOverPipelineTest do
     test "shows for a mock, off by default, with its label", %{conn: conn, tenant: tenant} do
       mock = create_test(tenant, %{})
 
-      {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
       assert has_element?(view, @switch)
       refute has_element?(view, @switch <> "[checked]")
 
       assert has_element?(
                view,
-               "label[for=test_answer_over_pipeline]",
+               "label[for=p0-test_answer_over_pipeline]",
                "Also answer requests a pipeline answers itself"
              )
 
-      assert has_element?(view, "#test_answer_over_pipeline-help")
+      assert has_element?(view, "#p0-test_answer_over_pipeline-help")
     end
 
     test "shows on for a mock stored with it on", %{conn: conn, tenant: tenant} do
       mock = create_test(tenant, %{answer_over_pipeline: true})
 
-      {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
       assert has_element?(view, @switch <> "[checked]")
     end
@@ -110,20 +111,20 @@ defmodule AlterneraWeb.TestsEditorAnswerOverPipelineTest do
     test "does not show for a spy", %{conn: conn, tenant: tenant} do
       spy = create_test(tenant, %{type: :spy})
 
-      {:ok, view, _html} = live(conn, "/tests/#{spy.id}/edit")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/#{spy.id}/edit")
 
-      assert has_element?(view, "#test-editor-form")
-      refute has_element?(view, "#test_answer_over_pipeline")
+      assert has_element?(view, "#p0-test-editor-form")
+      refute has_element?(view, "#p0-test_answer_over_pipeline")
     end
 
     test "does not show on a new spy", %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/tests/new?type=spy")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/new?type=spy")
 
-      refute has_element?(view, "#test_answer_over_pipeline")
+      refute has_element?(view, "#p0-test_answer_over_pipeline")
     end
 
     test "shows on a new mock, off", %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/tests/new?type=mock")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/new?type=mock")
 
       assert has_element?(view, @switch)
       refute has_element?(view, @switch <> "[checked]")
@@ -134,7 +135,7 @@ defmodule AlterneraWeb.TestsEditorAnswerOverPipelineTest do
     test "switched on, the mock stores true", %{conn: conn, tenant: tenant} do
       mock = create_test(tenant, %{})
 
-      {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
       submit(view, mock_params(mock, "true"))
 
       assert reload(mock, tenant).answer_over_pipeline == true
@@ -143,7 +144,7 @@ defmodule AlterneraWeb.TestsEditorAnswerOverPipelineTest do
     test "switched off, the mock stores false", %{conn: conn, tenant: tenant} do
       mock = create_test(tenant, %{answer_over_pipeline: true})
 
-      {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
       submit(view, mock_params(mock, "false"))
 
       assert reload(mock, tenant).answer_over_pipeline == false
@@ -152,7 +153,7 @@ defmodule AlterneraWeb.TestsEditorAnswerOverPipelineTest do
     test "a new mock saved without touching it stores false", %{conn: conn, tenant: tenant} do
       name = "new mock #{System.unique_integer([:positive])}"
 
-      {:ok, view, _html} = live(conn, "/tests/new?type=mock")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/new?type=mock")
 
       submit(view, %{
         "name" => name,
@@ -169,7 +170,7 @@ defmodule AlterneraWeb.TestsEditorAnswerOverPipelineTest do
     test "a new mock switched on stores true", %{conn: conn, tenant: tenant} do
       name = "new mock on #{System.unique_integer([:positive])}"
 
-      {:ok, view, _html} = live(conn, "/tests/new?type=mock")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/new?type=mock")
 
       submit(view, %{
         "name" => name,
@@ -187,7 +188,7 @@ defmodule AlterneraWeb.TestsEditorAnswerOverPipelineTest do
     test "saving a spy leaves it off", %{conn: conn, tenant: tenant} do
       spy = create_test(tenant, %{type: :spy})
 
-      {:ok, view, _html} = live(conn, "/tests/#{spy.id}/edit")
+      {:ok, view, _html} = live_test_editor(conn, "/tests/#{spy.id}/edit")
       submit(view, %{"name" => spy.name, "type" => "spy", "enabled" => "true"})
 
       assert reload(spy, tenant).answer_over_pipeline == false

@@ -3,12 +3,10 @@ defmodule AlterneraWeb.WorkbenchExchangeItemTest do
   The exchange viewer (`Workbench.ExchangeItem`, `"exchange:<id>"`): its
   label, heading and refusals, its details with masking and peek, its
   footer (Show trace, Show in Search, Replay as a tab), a reload,
-  and the places it opens from with the Workbench on: a test execution's
+  and the places it opens from: a test execution's
   View Exchange, a trace member's Open, the Pipeline Executions item's
   Show, the editors' Linked Exchange Show and the pipeline preview's View
-  Exchange, and the Tests page's Executions row. With the Workbench off
-  the editors offer no Show and the Executions row's View Exchange still
-  goes to Search.
+  Exchange, and the Tests page's Executions row.
 
   As in `workbench_live_test.exs`, the hook's events are pushed with
   `render_hook/3`.
@@ -35,7 +33,6 @@ defmodule AlterneraWeb.WorkbenchExchangeItemTest do
   @bearer "Bearer wb-exchange-sekrit"
 
   setup %{conn: conn} do
-    set_feature_flag(:workbench_enabled, true)
     raise_module_level(WorkbenchLive, :info)
 
     tenant =
@@ -256,7 +253,7 @@ defmodule AlterneraWeb.WorkbenchExchangeItemTest do
     end
   end
 
-  describe "where it opens from, with the Workbench on" do
+  describe "where it opens from," do
     test "a test execution's View Exchange opens it after the execution", %{conn: conn} = ctx do
       execution = create_execution(ctx.tenant, create_test(ctx.tenant), ctx.exchange)
 
@@ -322,37 +319,6 @@ defmodule AlterneraWeb.WorkbenchExchangeItemTest do
 
       assert attribute(view, "#p0-pipeline-preview-view-exchange", "data-workbench-open") ==
                key(ctx.exchange)
-    end
-  end
-
-  describe "with the Workbench off" do
-    setup do
-      set_feature_flag(:workbench_enabled, false)
-      :ok
-    end
-
-    test "the Executions row's View Exchange still goes to Search", %{conn: conn} = ctx do
-      execution = create_execution(ctx.tenant, create_test(ctx.tenant), ctx.exchange)
-
-      {:ok, view, _html} = live(conn, "/tests?tests_tab=executions")
-      await(fn -> render(view) =~ ~s(data-row-id="#{execution.id}") end)
-
-      view
-      |> element(~s([data-row-id="#{execution.id}"] div.main-row-content))
-      |> render_click()
-
-      link = "#execution-view-exchange-#{execution.id}"
-      assert attribute(view, link, "href") == "/search?exchange_id=#{ctx.exchange.id}"
-      assert attribute(view, link, "data-workbench-open") == key(ctx.exchange)
-    end
-
-    test "the test editor's Linked Exchange offers no Show", %{conn: conn} = ctx do
-      test_record = create_test(ctx.tenant, %{created_from_request_id: ctx.exchange.id})
-
-      {:ok, view, _html} = live(conn, "/tests/#{test_record.id}/edit")
-
-      await(fn -> has_element?(view, "#copy-exchange-id-#{ctx.exchange.id}") end)
-      refute has_element?(view, "#p0-test-linked-exchange-show")
     end
   end
 

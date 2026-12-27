@@ -25,7 +25,6 @@ defmodule AlterneraWeb.WorkbenchViewerItemsTest do
   alias AlterneraWeb.WorkbenchLive
 
   setup %{conn: conn} do
-    set_feature_flag(:workbench_enabled, true)
     # What does not open is logged at warning level.
     raise_module_level(WorkbenchLive, :info)
     tenant = create_tenant()

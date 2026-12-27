@@ -376,7 +376,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestEditTest do
   end
 
   test "the Workbench tab edits and selects too", %{conn: conn, pipeline: pipeline} = ctx do
-    set_feature_flag(:workbench_enabled, true)
     raise_module_level(WorkbenchLive, :info)
     item = "pipeline-flow:#{pipeline.id}?exchange=#{ctx.exchange.id}"
     user = MaskingFixtures.member(ctx.tenant, "tenant_admin")

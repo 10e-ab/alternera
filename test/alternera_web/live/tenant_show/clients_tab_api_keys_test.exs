@@ -1,15 +1,16 @@
 defmodule AlterneraWeb.TenantShow.ClientsTabApiKeysTest do
   @moduledoc """
-  Reverse-door client sign-in on the clients tab: the API keys modal of a
-  client, the "Reverse sites" field of the create and edit modals, and
-  saving a client with no forward sign-in method.
+  Reverse-door client sign-in on the client tab of the Workbench: a client's API
+  keys, the "Reverse sites" field, and saving a client with no forward
+  sign-in method.
 
-  The tab loads its rows via Task + send_update, so row assertions poll with
-  `assert_eventually/1`.
+  The Clients tab loads its rows via Task + send_update, so row assertions
+  poll with `assert_eventually/1`.
   """
 
   use AlterneraWeb.ConnCase, async: true
 
+  import AlterneraWeb.WorkbenchHelpers, only: [change_client: 2, open_client: 3, save_client: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
   import Alternera.ReverseProxyTestHelpers, only: [create_reverse_site!: 2]
@@ -58,48 +59,16 @@ defmodule AlterneraWeb.TenantShow.ClientsTabApiKeysTest do
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
-  defp open_keys_modal(view, user) do
-    assert_eventually(fn ->
-      assert has_element?(view, "#manage-api-keys-#{user.id}")
-    end)
-
-    view |> element("#manage-api-keys-#{user.id}") |> render_click()
-    assert has_element?(view, "#client-api-keys-#{user.id}")
-  end
-
-  defp open_create_modal(view) do
-    view |> element("#new-client") |> render_click()
-    assert has_element?(view, "form#create-client-form")
-  end
-
-  defp submit_create(view, params) do
-    view
-    |> form("form#create-client-form", %{"create_client_form" => params})
-    |> render_submit()
-  end
-
-  defp open_edit_modal(view, user) do
-    assert_eventually(fn ->
-      assert has_element?(view, "#edit-client-#{user.id}")
-    end)
-
-    view |> element("#edit-client-#{user.id}") |> render_click()
-    assert has_element?(view, "form#edit-client-form")
-  end
-
   describe "API keys" do
-    test "a new key is shown once, and not after the modal is reopened", %{
+    test "a new key is shown once, and not after the tab is reopened", %{
       conn: conn,
       tenant: tenant
     } do
-      user = create_client(tenant, %{})
-      view = open_tab(conn, tenant)
-      open_keys_modal(view, user)
-
-      assert has_element?(view, "#api-keys-empty")
+      user = create_client(tenant, %{auth_methods: [:password, :api_key]})
+      view = open_client(conn, tenant, user)
 
       view
-      |> form("form#create-api-key-form", %{
+      |> form("form#p0-client-create-api-key", %{
         "api_key" => %{"name" => "Billing service", "expires_on" => ""}
       })
       |> render_submit()
@@ -108,31 +77,29 @@ defmodule AlterneraWeb.TenantShow.ClientsTabApiKeysTest do
       assert key.name == "Billing service"
       assert key.expires_at == nil
 
-      assert has_element?(view, "#new-api-key-warning", "will not be shown again")
-      plaintext = view |> element("#new-api-key-value-code") |> render()
+      assert has_element?(view, "#p0-client-new-api-key-warning", "shown again")
+      plaintext = view |> element("#p0-client-new-api-key-value-code") |> render()
       assert plaintext =~ ClientApiKey.key_prefix()
       assert ClientApiKey.hash(key_text(plaintext)) == key.key_hash
 
-      assert has_element?(view, "#api-key-#{key.id}", key.key_hint)
-      assert has_element?(view, "#api-key-state-#{key.id}", "Active")
+      assert has_element?(view, "#p0-client-api-key-#{key.id}", key.key_hint)
+      assert has_element?(view, "#p0-client-api-key-state-#{key.id}", "Active")
 
-      view |> element("#api-keys-close") |> render_click()
-      open_keys_modal(view, user)
+      view = open_client(conn, tenant, user)
 
-      refute has_element?(view, "#new-api-key")
+      refute has_element?(view, "#p0-client-new-api-key")
       refute render(view) =~ key_text(plaintext)
-      assert has_element?(view, "#api-key-#{key.id}")
+      assert has_element?(view, "#p0-client-api-key-#{key.id}")
     end
 
     test "an expiry date is stored as the end of that day", %{conn: conn, tenant: tenant} do
-      user = create_client(tenant, %{})
-      view = open_tab(conn, tenant)
-      open_keys_modal(view, user)
+      user = create_client(tenant, %{auth_methods: [:password, :api_key]})
+      view = open_client(conn, tenant, user)
 
       date = Date.add(Date.utc_today(), 30)
 
       view
-      |> form("form#create-api-key-form", %{
+      |> form("form#p0-client-create-api-key", %{
         "api_key" => %{"name" => "Expiring", "expires_on" => Date.to_iso8601(date)}
       })
       |> render_submit()
@@ -142,12 +109,11 @@ defmodule AlterneraWeb.TenantShow.ClientsTabApiKeysTest do
     end
 
     test "a past expiry date is refused", %{conn: conn, tenant: tenant} do
-      user = create_client(tenant, %{})
-      view = open_tab(conn, tenant)
-      open_keys_modal(view, user)
+      user = create_client(tenant, %{auth_methods: [:password, :api_key]})
+      view = open_client(conn, tenant, user)
 
       view
-      |> form("form#create-api-key-form", %{
+      |> form("form#p0-client-create-api-key", %{
         "api_key" => %{
           "name" => "Old",
           "expires_on" => Date.to_iso8601(Date.add(Date.utc_today(), -1))
@@ -155,37 +121,52 @@ defmodule AlterneraWeb.TenantShow.ClientsTabApiKeysTest do
       })
       |> render_submit()
 
-      assert has_element?(view, "#api-key-error", "already passed")
+      assert has_element?(view, "#p0-client-api-key-error", "already passed")
       assert user_keys(user, tenant) == []
     end
 
     test "a key can be turned off and on again", %{conn: conn, tenant: tenant} do
       user = create_client(tenant, %{})
       key = create_key!(user, tenant, "Toggle me")
-      view = open_tab(conn, tenant)
-      open_keys_modal(view, user)
+      view = open_client(conn, tenant, user)
 
-      view |> element("#toggle-api-key-#{key.id}") |> render_click()
+      view |> element("#p0-client-toggle-api-key-#{key.id}") |> render_click()
       assert [%{active: false}] = user_keys(user, tenant)
-      assert has_element?(view, "#api-key-state-#{key.id}", "Off")
+      assert has_element?(view, "#p0-client-api-key-state-#{key.id}", "Off")
 
-      view |> element("#toggle-api-key-#{key.id}") |> render_click()
+      view |> element("#p0-client-toggle-api-key-#{key.id}") |> render_click()
       assert [%{active: true}] = user_keys(user, tenant)
-      assert has_element?(view, "#api-key-state-#{key.id}", "Active")
+      assert has_element?(view, "#p0-client-api-key-state-#{key.id}", "Active")
+    end
+
+    test "the tab says what happened with the keys", %{conn: conn, tenant: tenant} do
+      user = create_client(tenant, %{auth_methods: [:password, :api_key]})
+      view = open_client(conn, tenant, user)
+      refute has_element?(view, "#p0-client-key-log")
+
+      view
+      |> form("form#p0-client-create-api-key", %{
+        "api_key" => %{"name" => "Billing service", "expires_on" => ""}
+      })
+      |> render_submit()
+
+      assert has_element?(view, "#p0-client-key-log li", ~s(You made the key "Billing service"))
+
+      [key] = user_keys(user, tenant)
+      view |> element("#p0-client-delete-api-key-#{key.id}") |> render_click()
+      assert has_element?(view, "#p0-client-key-log li", ~s(You removed a key "Billing service"))
     end
 
     test "a key can be deleted", %{conn: conn, tenant: tenant} do
       user = create_client(tenant, %{})
       key = create_key!(user, tenant, "Delete me")
-      view = open_tab(conn, tenant)
-      open_keys_modal(view, user)
+      view = open_client(conn, tenant, user)
 
-      assert has_element?(view, "#delete-api-key-#{key.id}[data-confirm]")
-      view |> element("#delete-api-key-#{key.id}") |> render_click()
+      assert has_element?(view, "#p0-client-delete-api-key-#{key.id}[data-confirm]")
+      view |> element("#p0-client-delete-api-key-#{key.id}") |> render_click()
 
       assert user_keys(user, tenant) == []
-      refute has_element?(view, "#api-key-#{key.id}")
-      assert has_element?(view, "#api-keys-empty")
+      refute has_element?(view, "#p0-client-api-key-#{key.id}")
     end
   end
 
@@ -200,14 +181,13 @@ defmodule AlterneraWeb.TenantShow.ClientsTabApiKeysTest do
       _site_b =
         create_reverse_site!(tenant, name: "Beta", hostname: "beta.test", upstream_port: 4002)
 
-      view = open_tab(conn, tenant)
-      open_create_modal(view)
+      view = open_client(conn, tenant, :new)
 
-      assert has_element?(view, "#create_client_method_api_key")
-      assert has_element?(view, "#create_client_method_jwt")
-      assert has_element?(view, "#create_client_reverse_site_#{site_a.id}")
+      assert has_element?(view, "#p0-client-method_api_key")
+      assert has_element?(view, "#p0-client-method_jwt")
+      assert has_element?(view, "#p0-client-reverse-site-#{site_a.id}")
 
-      submit_create(view, %{
+      save_client(view, %{
         "display_name" => "Reverse client",
         "method_password" => "false",
         "method_api_key" => "true",
@@ -217,11 +197,13 @@ defmodule AlterneraWeb.TenantShow.ClientsTabApiKeysTest do
         "reverse_site_ids" => ["", site_a.id]
       })
 
-      refute has_element?(view, "#create-client-error")
+      refute has_element?(view, "#p0-client-error")
       assert [user] = tenant_clients(tenant)
       assert user.auth_methods == [:api_key]
       assert user.all_reverse_sites == false
       assert user.reverse_site_ids == [site_a.id]
+
+      view = open_tab(conn, tenant)
 
       assert_eventually(fn ->
         assert has_element?(view, "#client-auth-method-api_key-#{user.id}")
@@ -238,29 +220,18 @@ defmodule AlterneraWeb.TenantShow.ClientsTabApiKeysTest do
         create_reverse_site!(tenant, name: "Alpha", hostname: "alpha.test", upstream_port: 4001)
 
       user = create_client(tenant, %{reverse_site_ids: [site.id]})
-      view = open_tab(conn, tenant)
+      view = open_client(conn, tenant, user)
+      assert has_element?(view, "#p0-client-reverse-site-#{site.id}[checked]")
+      refute has_element?(view, "#p0-client-reverse-site-list.hidden")
 
-      open_edit_modal(view, user)
-      assert has_element?(view, "#edit_client_reverse_site_#{site.id}[checked]")
-      refute has_element?(view, "#edit_client_reverse_site_list.hidden")
+      change_client(view, %{"all_reverse_sites" => "true"})
+      assert has_element?(view, "#p0-client-reverse-site-list.hidden")
 
-      view
-      |> form("form#edit-client-form", %{
-        "edit_client_form" => %{"all_reverse_sites" => "true"}
-      })
-      |> render_change()
-
-      assert has_element?(view, "#edit_client_reverse_site_list.hidden")
-
-      view
-      |> form("form#edit-client-form", %{
-        "edit_client_form" => %{"all_reverse_sites" => "true"}
-      })
-      |> render_submit()
+      save_client(view, %{})
 
       reloaded = reload_user(user, tenant)
       assert reloaded.all_reverse_sites == true
-      # The hidden list still travelled with the submit.
+      # The hidden list is kept.
       assert reloaded.reverse_site_ids == [site.id]
     end
 
@@ -269,20 +240,9 @@ defmodule AlterneraWeb.TenantShow.ClientsTabApiKeysTest do
         create_reverse_site!(tenant, name: "Alpha", hostname: "alpha.test", upstream_port: 4001)
 
       user = create_client(tenant, %{reverse_site_ids: [site.id]})
-      view = open_tab(conn, tenant)
+      view = open_client(conn, tenant, user)
 
-      open_edit_modal(view, user)
-
-      view
-      |> element("form#edit-client-form")
-      |> render_submit(%{
-        "edit_client_form" => %{
-          "display_name" => user.display_name,
-          "method_password" => "true",
-          "all_reverse_sites" => "false",
-          "reverse_site_ids" => [""]
-        }
-      })
+      save_client(view, %{"reverse_site_ids" => [""]})
 
       assert reload_user(user, tenant).reverse_site_ids == []
     end
@@ -292,26 +252,16 @@ defmodule AlterneraWeb.TenantShow.ClientsTabApiKeysTest do
       tenant: tenant
     } do
       user = create_client(tenant, %{})
-      view = open_tab(conn, tenant)
+      view = open_client(conn, tenant, user)
 
-      open_edit_modal(view, user)
+      save_client(view, %{"method_password" => "false"})
 
-      view
-      |> form("form#edit-client-form", %{
-        "edit_client_form" => %{"method_password" => "false"}
-      })
-      |> render_submit()
-
-      assert has_element?(view, "#edit-client-error", "at least one")
+      assert has_element?(view, "#p0-client-error", "at least one")
       assert reload_user(user, tenant).auth_methods == [:password]
 
-      view
-      |> form("form#edit-client-form", %{
-        "edit_client_form" => %{"method_password" => "false", "method_api_key" => "true"}
-      })
-      |> render_submit()
+      save_client(view, %{"method_password" => "false", "method_api_key" => "true"})
 
-      refute has_element?(view, "#edit-client-error")
+      refute has_element?(view, "#p0-client-error")
       assert reload_user(user, tenant).auth_methods == [:api_key]
     end
   end

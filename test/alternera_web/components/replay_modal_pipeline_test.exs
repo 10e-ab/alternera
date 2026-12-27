@@ -8,6 +8,7 @@ defmodule AlterneraWeb.Components.ReplayModalPipelineTest do
 
   use AlterneraWeb.ConnCase, async: true
 
+  import AlterneraWeb.ReplayHost, only: [open_replay: 4, replay_assigns: 1]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -15,50 +16,7 @@ defmodule AlterneraWeb.Components.ReplayModalPipelineTest do
   alias Alternera.Pipelines.PipelineExecution
   alias Alternera.Proxy.HttpExchange
   alias AlterneraWeb.Components.ReplayModal
-
-  defmodule HostLive do
-    @moduledoc false
-    use AlterneraWeb, :live_view
-
-    @impl true
-    def mount(_params, %{"tenant_id" => tenant_id, "user" => user}, socket) do
-      {:ok, assign(socket, tenant_id: tenant_id, user: user)}
-    end
-
-    @impl true
-    def handle_event("open", %{"exchange" => exchange} = params, socket) do
-      send_update(
-        ReplayModal,
-        [id: "replay-modal", open_exchange: exchange] ++
-          case params["pipeline"] do
-            nil ->
-              []
-
-            %{"id" => id, "name" => name, "revision" => revision} ->
-              [
-                pipeline: %{id: id, name: name, revision: revision},
-                draft?: params["draft"] == "true"
-              ]
-          end
-      )
-
-      {:noreply, socket}
-    end
-
-    @impl true
-    def render(assigns) do
-      ~H"""
-      <.live_component
-        module={ReplayModal}
-        id="replay-modal"
-        tenant_id={@tenant_id}
-        current_user={@user}
-        notify_close={true}
-        notify_run={true}
-      />
-      """
-    end
-  end
+  alias AlterneraWeb.PipelinesLive.FlowComponents
 
   setup do
     tenant = create_tenant()
@@ -88,21 +46,11 @@ defmodule AlterneraWeb.Components.ReplayModalPipelineTest do
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
-  defp host(ctx) do
-    {:ok, view, _html} =
-      live_isolated(build_conn(), HostLive,
-        session: %{"tenant_id" => ctx.tenant.id, "user" => ctx.user}
-      )
-
-    view
-  end
-
-  defp open(view, exchange, pipeline \\ nil, draft? \\ false) do
-    params = %{"exchange" => exchange.id, "draft" => to_string(draft?)}
-    params = if pipeline, do: Map.put(params, "pipeline", pipeline), else: params
-    render_hook(view, "open", params)
-    render(view)
-    view
+  defp open(ctx, exchange, pipeline \\ nil, draft? \\ false) do
+    open_replay(ctx.tenant, ctx.user, [open_exchange: exchange.id],
+      pipeline: pipeline,
+      draft?: draft?
+    )
   end
 
   # An exchange that ran `request`'s drafts of `pipelines`.
@@ -143,19 +91,19 @@ defmodule AlterneraWeb.Components.ReplayModalPipelineTest do
     {request, [first, second], drafts}
   end
 
-  @pipeline %{"id" => "11111111-1111-7111-8111-111111111111", "name" => "erp", "revision" => 15}
+  @pipeline %{id: "11111111-1111-7111-8111-111111111111", name: "erp", revision: 15}
 
   describe "an exchange that ran a draft" do
     test "from the monitor says that the draft is gone and what runs instead", ctx do
       draft = %{"ran" => "draft", "request_id" => Ecto.UUID.generate(), "reference" => "456789ab"}
       ran = exchange(ctx.tenant, %{metadata: %{"draft" => draft}})
-      view = ctx |> host() |> open(ran)
+      view = open(ctx, ran)
       assert has_element?(view, "[id$=replay-draft-callout]", "is gone")
       assert has_element?(view, "[id$=replay-draft-callout]", "Draft of 456789ab")
       assert has_element?(view, "[id$=replay-draft-callout]", "runs what is live")
       refute has_element?(view, "[id$=replay-run]")
 
-      view = ctx |> host() |> open(exchange(ctx.tenant))
+      view = open(ctx, exchange(ctx.tenant))
       refute has_element?(view, "[id$=replay-draft-callout]")
       refute has_element?(view, "[id$=replay-run]")
     end
@@ -165,7 +113,7 @@ defmodule AlterneraWeb.Components.ReplayModalPipelineTest do
       request = DraftTokenFixtures.request!(ctx.tenant, ctx.user, [pipeline])
       draft = DraftTokenFixtures.draft!(request, ctx.user, pipeline, %{})
       fact = %{"ran" => "draft", "request_id" => request.id, "reference" => "456789ab"}
-      view = ctx |> host() |> open(exchange(ctx.tenant, %{metadata: %{"draft" => fact}}))
+      view = open(ctx, exchange(ctx.tenant, %{metadata: %{"draft" => fact}}))
 
       assert has_element?(view, "[id$=replay-run] option[value='draft:#{request.id}'][selected]")
       assert has_element?(view, "[id$=replay-runs-draft-callout]", "Retry a line")
@@ -195,14 +143,14 @@ defmodule AlterneraWeb.Components.ReplayModalPipelineTest do
       ])
 
       fact = %{"ran" => "draft", "request_id" => request.id, "reference" => "456789ab"}
-      view = ctx |> host() |> open(exchange(ctx.tenant, %{metadata: %{"draft" => fact}}))
+      view = open(ctx, exchange(ctx.tenant, %{metadata: %{"draft" => fact}}))
       assert has_element?(view, "[id$=replay-draft-callout]", "is gone")
       refute has_element?(view, "[id$=replay-run]")
     end
 
     test "or was refused says that nothing ran and what this send runs", ctx do
       fact = %{"refused" => "the token is not known"}
-      view = ctx |> host() |> open(exchange(ctx.tenant, %{metadata: %{"draft" => fact}}))
+      view = open(ctx, exchange(ctx.tenant, %{metadata: %{"draft" => fact}}))
       callout = "[id$=replay-draft-callout]"
       assert has_element?(view, callout, "This call was refused")
       assert has_element?(view, callout, "without its Alternera-Draft header")
@@ -213,7 +161,7 @@ defmodule AlterneraWeb.Components.ReplayModalPipelineTest do
     test "is not offered when one of the drafts that ran is gone", ctx do
       {request, pipelines, [gone, _held]} = two_drafts(ctx)
       ran = ran_drafts(ctx, request, pipelines)
-      view = ctx |> host() |> open(ran)
+      view = open(ctx, ran)
       assert has_element?(view, "option[value='draft:#{request.id}'][selected]")
 
       # Gone after the look: the send is refused, though one draft is left.
@@ -221,7 +169,7 @@ defmodule AlterneraWeb.Components.ReplayModalPipelineTest do
       view |> element("form[phx-submit]") |> render_submit()
       assert render(view) =~ "The draft is no longer there, so nothing was sent."
 
-      view = ctx |> host() |> open(ran)
+      view = open(ctx, ran)
       assert has_element?(view, "[id$=replay-draft-callout]", "is gone")
       refute has_element?(view, "[id$=replay-run]")
     end
@@ -235,7 +183,7 @@ defmodule AlterneraWeb.Components.ReplayModalPipelineTest do
             {%{private: true}, "makes the pipeline private"}
           ] do
         DraftTokenFixtures.save_draft!(draft, ctx.user, first, changes)
-        view = ctx |> host() |> open(ran)
+        view = open(ctx, ran)
         view |> element("form[phx-submit]") |> render_submit()
         assert render(view) =~ why
       end
@@ -249,9 +197,9 @@ defmodule AlterneraWeb.Components.ReplayModalPipelineTest do
       request = DraftTokenFixtures.request!(ctx.tenant, ctx.user, [pipeline])
       DraftTokenFixtures.draft!(request, ctx.user, pipeline, %{})
       ran = ran_drafts(ctx, request, [pipeline])
-      named = %{"id" => beside.id, "name" => beside.name, "revision" => 1}
+      named = %{id: beside.id, name: beside.name, revision: 1}
 
-      view = ctx |> host() |> open(ran, named)
+      view = open(ctx, ran, named)
       callout = "[id$=replay-draft-callout]"
       refute has_element?(view, callout, "is gone")
       assert has_element?(view, callout, "It is not a draft of this pipeline")
@@ -266,7 +214,7 @@ defmodule AlterneraWeb.Components.ReplayModalPipelineTest do
       request = DraftTokenFixtures.request!(other, admin, [pipeline])
       DraftTokenFixtures.draft!(request, admin, pipeline, %{})
 
-      view = ctx |> host() |> open(ran_drafts(ctx, request, []))
+      view = open(ctx, ran_drafts(ctx, request, []))
       assert has_element?(view, "[id$=replay-draft-callout]", "is gone")
       refute has_element?(view, "[id$=replay-run]")
     end
@@ -275,7 +223,7 @@ defmodule AlterneraWeb.Components.ReplayModalPipelineTest do
       fact = %{"refused" => "the token is not known"}
       headers = %{"host" => "192.0.2.10", "content-length" => "12"}
       attrs = %{metadata: %{"draft" => fact}, request_headers: headers}
-      view = ctx |> host() |> open(exchange(ctx.tenant, attrs))
+      view = open(ctx, exchange(ctx.tenant, attrs))
       assert has_element?(view, "[id$=replay-copy-body-callout]", "was not recorded")
       view |> element("form[phx-submit]") |> render_submit()
       assert render(view) =~ "body was not recorded: write one, or clear it"
@@ -290,14 +238,14 @@ defmodule AlterneraWeb.Components.ReplayModalPipelineTest do
       draft = DraftTokenFixtures.draft!(request, ctx.user, pipeline, %{})
       fact = %{"ran" => "draft", "request_id" => request.id, "reference" => "456789ab"}
       ran = exchange(ctx.tenant, %{metadata: %{"draft" => fact}})
-      named = %{"id" => pipeline.id, "name" => pipeline.name, "revision" => 1}
+      named = %{id: pipeline.id, name: pipeline.name, revision: 1}
 
-      view = ctx |> host() |> open(ran, named)
+      view = open(ctx, ran, named)
       assert has_element?(view, "option[value='draft:#{request.id}'][selected]")
       refute has_element?(view, "[id$=replay-draft-callout]")
 
       Ash.destroy!(draft, authorize?: false, tenant: ctx.tenant.id)
-      view = ctx |> host() |> open(ran, named)
+      view = open(ctx, ran, named)
       assert has_element?(view, "option[value=live][selected]")
       assert has_element?(view, "[id$=replay-draft-callout]", "what is live")
     end
@@ -305,31 +253,31 @@ defmodule AlterneraWeb.Components.ReplayModalPipelineTest do
 
   describe "the way through" do
     test "a forward exchange offers the proxy and the Record box", ctx do
-      view = ctx |> host() |> open(exchange(ctx.tenant))
+      view = open(ctx, exchange(ctx.tenant))
 
       assert has_element?(view, "option[value=proxy]", "Through proxy")
       assert has_element?(view, "input[name=record_exchange]")
     end
 
     test "a reverse exchange goes through the site, and its recording is not asked", ctx do
-      view = ctx |> host() |> open(exchange(ctx.tenant, %{direction: :reverse}))
+      view = open(ctx, exchange(ctx.tenant, %{direction: :reverse}))
 
       assert has_element?(view, "option[value=proxy]", "Through the reverse site")
       refute has_element?(view, "input[name=record_exchange]")
     end
 
     test "a change of the form keeps a reverse exchange recorded", ctx do
-      view = ctx |> host() |> open(exchange(ctx.tenant, %{direction: :reverse}))
+      view = open(ctx, exchange(ctx.tenant, %{direction: :reverse}))
 
       view |> form("#replay-modal-form", %{"method" => "POST"}) |> render_change()
 
-      assert modal(view).record_exchange == true
+      assert replay_assigns(view).record_exchange == true
     end
   end
 
   describe "opened with a pipeline" do
     test "the title row names it, and an unsafe method warns", ctx do
-      view = ctx |> host() |> open(exchange(ctx.tenant), @pipeline)
+      view = open(ctx, exchange(ctx.tenant), @pipeline)
 
       assert has_element?(view, "#replay-pipeline-pill", "erp")
       assert has_element?(view, "#replay-pipeline-source", "from execution of")
@@ -338,14 +286,14 @@ defmodule AlterneraWeb.Components.ReplayModalPipelineTest do
     end
 
     test "a safe method does not warn of the upstream, and says the revision", ctx do
-      view = ctx |> host() |> open(exchange(ctx.tenant, %{method: "GET"}), @pipeline)
+      view = open(ctx, exchange(ctx.tenant, %{method: "GET"}), @pipeline)
 
       refute has_element?(view, "#replay-pipeline-callout", "reaches the real upstream")
       assert has_element?(view, "#replay-pipeline-callout", "Runs saved revision 15")
     end
 
     test "a direct send runs no pipeline, and says so", ctx do
-      view = ctx |> host() |> open(exchange(ctx.tenant), @pipeline)
+      view = open(ctx, exchange(ctx.tenant), @pipeline)
 
       view |> form("#replay-modal-form", %{"mode" => "direct"}) |> render_change()
 
@@ -354,17 +302,17 @@ defmodule AlterneraWeb.Components.ReplayModalPipelineTest do
     end
 
     test "an open draft is said not to be live", ctx do
-      view = ctx |> host() |> open(exchange(ctx.tenant), @pipeline, true)
+      view = open(ctx, exchange(ctx.tenant), @pipeline, true)
 
       assert has_element?(view, "#replay-pipeline-callout", "Your draft is not live")
     end
 
     test "Run offers the unsaved changes only while there are any", ctx do
-      view = ctx |> host() |> open(exchange(ctx.tenant), @pipeline)
+      view = open(ctx, exchange(ctx.tenant), @pipeline)
       assert has_element?(view, "#replay-run option[value=live][selected]", "Live pipeline")
       refute has_element?(view, "#replay-run option[value=unsaved]")
 
-      open(view, exchange(ctx.tenant), @pipeline, true)
+      view = open(ctx, exchange(ctx.tenant), @pipeline, true)
 
       view
       |> form("#replay-modal-form", %{"run" => "unsaved"})
@@ -384,24 +332,13 @@ defmodule AlterneraWeb.Components.ReplayModalPipelineTest do
     end
 
     test "a direct send has no Run, as no pipeline runs", ctx do
-      view = ctx |> host() |> open(exchange(ctx.tenant), @pipeline)
+      view = open(ctx, exchange(ctx.tenant), @pipeline)
       view |> form("#replay-modal-form", %{"mode" => "direct"}) |> render_change()
       refute has_element?(view, "#replay-run")
     end
 
-    test "a later open with no pipeline clears it", ctx do
-      view = ctx |> host() |> open(exchange(ctx.tenant), @pipeline, true)
-
-      open(view, exchange(ctx.tenant))
-
-      refute has_element?(view, "#replay-pipeline-pill")
-      refute has_element?(view, "#replay-pipeline-callout")
-      assert modal(view).pipeline == nil
-      assert modal(view).draft? == false
-    end
-
     test "opened with no pipeline there is no pipeline's panel", ctx do
-      view = ctx |> host() |> open(exchange(ctx.tenant))
+      view = open(ctx, exchange(ctx.tenant))
 
       refute has_element?(view, "#replay-pipeline-pill")
       refute has_element?(view, "#replay-pipeline-callout")
@@ -486,7 +423,7 @@ defmodule AlterneraWeb.Components.ReplayModalPipelineTest do
       %Phoenix.LiveView.Socket{
         assigns:
           Map.merge(
-            %{__changed__: %{}, id: "replay-modal", notify_close: true, notify_run: true},
+            %{__changed__: %{}, id: "replay-modal", embedded: "replay:test", tenant_id: "t1"},
             assigns
           )
       }
@@ -518,39 +455,24 @@ defmodule AlterneraWeb.Components.ReplayModalPipelineTest do
   describe "Show on the flow" do
     defp ran_socket do
       socket(%{
-        open: true,
         trace_id: "t1",
         pipeline: %{id: "p1", name: "erp", revision: 15},
         run: {:ran, %{exchange_id: "x1", execution: %{}, others: []}}
       })
     end
 
-    test "tells the host and closes" do
-      assert {:noreply, %{assigns: %{open: false}}} =
-               ReplayModal.handle_event("show_run", %{}, ran_socket())
+    test "opens the flow on the run" do
+      assert {:noreply, _socket} = ReplayModal.handle_event("show_run", %{}, ran_socket())
 
-      assert_received {ReplayModal, :show_run, "replay-modal",
-                       %{pipeline_id: "p1", exchange_id: "x1"}}
-
-      assert_received {ReplayModal, :closed, "replay-modal"}
+      flow = FlowComponents.workbench_key("p1", "x1", tab: :executions, request_draft: nil)
+      assert_received {:workbench_open, ^flow, "t1"}
     end
 
     test "does nothing when the pipeline did not run" do
       socket = %{ran_socket() | assigns: %{ran_socket().assigns | run: :not_found}}
 
-      assert {:noreply, %{assigns: %{open: true}}} =
-               ReplayModal.handle_event("show_run", %{}, socket)
-
-      refute_received {ReplayModal, :show_run, _, _}
+      assert {:noreply, _socket} = ReplayModal.handle_event("show_run", %{}, socket)
+      refute_received {:workbench_open, _, _}
     end
-  end
-
-  defp modal(view) do
-    {cid_to_component, _id_to_cid, _uuids} = :sys.get_state(view.pid).components
-
-    Enum.find_value(cid_to_component, fn
-      {_cid, {_module, "replay-modal", assigns, _private, _prints}} -> assigns
-      _other -> nil
-    end)
   end
 end

@@ -91,9 +91,6 @@ with unsaved changes asks "Discard your unsaved changes?" first. The
 notes that point to server certificates, trusted issuers and usage plans
 link to the page that holds them.
 
-With the Workbench switched off, **New Site** and **Edit** open a dialog
-with the same fields, under the labels the table uses.
-
 ### Creating a site
 
 **New Site** takes:

@@ -208,10 +208,10 @@ anyway** / **Keep open**.
 
 The Resources page offers a package's items under the package on the
 index and a resource's in its toolbar, as buttons with
-`data-workbench-open`, only while the Workbench is on. `UI.open(ctx,
+`data-workbench-open`. `UI.open(ctx,
 {:workbench, …})` from the page calls `Workbench.open/3` with `tenant:
-:key`, and says "Turn the Workbench on to open this" when the page has
-none.
+:key`, and says "The Workbench is not open yet; reload the page and try
+again" when none runs on the page.
 
 [[resource-ui-kit]]
 === The test kit

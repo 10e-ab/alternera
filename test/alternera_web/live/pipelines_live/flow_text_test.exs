@@ -402,8 +402,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowTextTest do
     conn: conn,
     pipeline: pipeline
   } do
-    set_feature_flag(:workbench_enabled, true)
-
     {:ok, view, _html} = live_isolated(conn, AlterneraWeb.WorkbenchLive, session: %{})
 
     render_hook(view, "init", %{
@@ -458,7 +456,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowTextTest do
 
   describe "the tab the page's address carries" do
     defp flow_tab(conn, pipeline, url, id \\ nil) do
-      set_feature_flag(:workbench_enabled, true)
       {:ok, view, _html} = live_isolated(conn, AlterneraWeb.WorkbenchLive, session: %{})
       render_hook(view, "init", %{"url" => url, "stored" => nil})
 

@@ -42,7 +42,6 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   alias AlterneraWeb.Components.TestExecutionComponents
   alias AlterneraWeb.PipelinesLive.FlowComponents
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
-  alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.FlowCompareItem
   alias Phoenix.HTML.Safe
   alias Phoenix.LiveView.JS
@@ -238,7 +237,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
         <%!-- An example of the API definition operation the request is
                 for, opened as a Workbench tab (`SaveAsExample`). --%>
         <button
-          :if={@can_create_pipeline && Map.get(@exchange, :url) && Workbench.enabled?()}
+          :if={@can_create_pipeline && Map.get(@exchange, :url)}
           type="button"
           phx-click="save_as_example"
           phx-value-request_id={@exchange.id}
@@ -252,7 +251,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
         <%!-- What a pipeline would have done with this request, its backend
                 calls answered from the recording (`Workbench.FlowCompareItem`). --%>
         <button
-          :if={@can_create_pipeline && FlowCompareItem.offered?(@exchange) && Workbench.enabled?()}
+          :if={@can_create_pipeline && FlowCompareItem.offered?(@exchange)}
           type="button"
           data-workbench-open={"flow-compare:#{@exchange.id}"}
           class="alternera-menu-item"
@@ -478,7 +477,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   attr :call_links, :boolean,
     default: false,
     doc:
-      "Show the linked-calls links and the trace panel in expanded rows (`called_by_pipeline/1`, `exchange_calls_line/1`, `exchange_trace_panel/1`); the target must handle `show_parent_exchange` and `open_trace_modal`."
+      "Show the linked-calls links and the trace panel in expanded rows (`called_by_pipeline/1`, `exchange_calls_line/1`, `exchange_trace_panel/1`); the target must handle `show_parent_exchange`."
 
   attr :sort_field, :atom, default: :id
   attr :sort_direction, :atom, default: :desc
@@ -1752,9 +1751,8 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
             </span>
           </div>
           <%!-- Show: the innermost pipeline that still exists, on Executions
-                with this exchange's execution picked. `data-workbench-open`:
-                with the Workbench on, a tab instead of the page
-                (`AlterneraWeb.Workbench`). --%>
+                with this exchange's execution picked. A click opens a
+                Workbench tab (`data-workbench-open`). --%>
           <.link
             :if={(@page_actions or @pipeline_executions_show) && @flow_pipeline}
             id={"#{@dom_id_prefix}show-pipeline-flow-#{@exchange.id}"}
@@ -1877,8 +1875,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
                   size={:sm}
                 />
                 <%!-- A pipeline that still exists: its flow on Executions,
-                      previewing this exchange (a Workbench tab with the
-                      Workbench on). A deleted one has no such tab to land
+                      previewing this exchange, in a Workbench tab. A deleted one has no such tab to land
                       on: its flow at the revision the exchange recorded,
                       drawn from its versions. Neither: nothing to open. --%>
                 <.link
@@ -3065,7 +3062,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
         <%!-- Opens what the expanded row's Show does, the innermost pipeline's
              flow on this exchange's execution. A row holds no pipeline: which
              of them still exists takes a read, so the page resolves it on the
-             click (`PipelineExecutionsModal.open_flow/5`, which falls back to
+             click (`PipelineExecutionsLink.open_flow/4`, which falls back to
              the executions), and the row sends only the exchange's id, no key
              for the Workbench's hook to catch. Being the closest phx-click
              binding, it does not bubble into the row's toggle_expand
@@ -3694,8 +3691,8 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
         <%= if @test_execution && @test_execution.execution_result do %>
           <%!-- Test with execution result --%>
           <div class="flex flex-col gap-0.5 text-xs">
-            <%!-- `data-workbench-open`: with the Workbench on, the execution
-                  opens there as a tab instead (`AlterneraWeb.Workbench`). --%>
+            <%!-- A click opens the execution as a Workbench tab
+                  (`data-workbench-open`). --%>
             <.link
               navigate={execution_link}
               data-no-expand="true"
@@ -4044,8 +4041,8 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
             title="Copy test ID to clipboard"
             size={:sm}
           />
-          <%!-- `data-workbench-open`: with the Workbench on, the editor
-                opens there as a tab instead (`AlterneraWeb.Workbench`). --%>
+          <%!-- A click opens the editor as a Workbench tab
+                (`data-workbench-open`). --%>
           <.link
             id={"#{@dom_id_prefix}edit-test-#{@test.id}"}
             navigate={build_edit_link("/tests/#{@test.id}/edit", @return_to)}
@@ -4331,9 +4328,9 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   @doc """
   The trace an expanded exchange belongs to (feature 054): the trace id as
   32 hex with a copy button, how many exchanges it has and, when that is
-  more than the exchange itself, a "Show trace" button (`open_trace_modal`)
-  that opens the trace over the table (`trace_modal_body/1`), leaving the
-  table and its filters as they were.
+  more than the exchange itself, a "Show trace" button that opens the
+  trace as a Workbench tab (`Workbench.TraceItem`), leaving the table and its
+  filters as they were.
 
   Shown only when the trace says something the exchange's own id does not
   (`trace_panel?/1`): it stores a trace (a client's `traceparent`, its
@@ -4343,7 +4340,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   Cost: `count` is read when the row is expanded (the HTTP tab's
   `put_trace/2`), never per table row: nothing for a trace of one, one
   indexed count otherwise. The panel itself reads nothing; the members are
-  read once, when the modal is opened.
+  read once, when the tab is opened.
   """
   attr :exchange, :map, required: true
   attr :count, :integer, required: true
@@ -4383,9 +4380,6 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
           data-no-expand
           title="Show this trace's exchanges"
           data-workbench-open={"trace:#{@exchange_id}"}
-          phx-click="open_trace_modal"
-          phx-value-id={@exchange_id}
-          phx-target={@target}
           class="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
         >
           <%!-- A literal span rather than <.icon>: this renders inside a
@@ -4398,9 +4392,9 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   end
 
   @doc """
-  The body of the trace modal (feature 054), opened from an expanded
-  exchange's trace panel over the table. `modal` is what the HTTP tab's
-  `open_trace_modal` assigned, from one members read
+  The body of a trace's Workbench tab (feature 054, `Workbench.TraceItem`),
+  opened from an expanded exchange's trace panel. `modal` is what the tab
+  holds, from one members read
   (`ExchangeTrace.members/3`): `trace_hex`, `opened_from` (the exchange it
   was opened from), `count`, and either `status: :ok` with `nodes`
   (`ExchangeTrace.tree/1`), `shown` and `more?`, or `status: :error`.

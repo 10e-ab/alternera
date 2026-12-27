@@ -23,7 +23,7 @@ defmodule AlterneraWeb.SearchLive do
   alias Alternera.Settings
   alias AlterneraWeb.Components.BlockedAddressNote
   alias AlterneraWeb.Components.MaskedValue
-  alias AlterneraWeb.Components.PipelineExecutionsModal
+  alias AlterneraWeb.Components.PipelineExecutionsLink
   alias AlterneraWeb.Components.SaveAsExample
   alias AlterneraWeb.Components.SavePipelineTest
   alias AlterneraWeb.HtmlFormatter
@@ -1320,27 +1320,9 @@ defmodule AlterneraWeb.SearchLive do
     {:noreply, socket}
   end
 
-  # Handle replay - a Workbench tab, or with the Workbench off the page's
-  # Postman-style Replay modal, for an exchange
+  # Replay an exchange, in a Workbench tab
   def handle_event("replay_exchange", %{"request_id" => request_id}, socket) do
-    if Workbench.enabled?() do
-      {:noreply, Workbench.open_or_queue(socket, ReplayItem.key_for(%{exchange_id: request_id}))}
-    else
-      send_update(AlterneraWeb.Components.ReplayModal,
-        id: "search-replay-modal",
-        open_exchange: request_id,
-        current_user: socket.assigns[:current_user],
-        tenant_id: socket.assigns[:current_tenant_id],
-        # Pass masking config explicitly so the modal never falls back to
-        # "unmasked" defaults if the component hasn't retained these assigns.
-        masking_enabled: socket.assigns[:masking_enabled],
-        masking_permitted: socket.assigns[:masking_permitted],
-        mask_headers: socket.assigns[:mask_headers],
-        mask_query_params: socket.assigns[:mask_query_params]
-      )
-
-      {:noreply, socket}
-    end
+    {:noreply, Workbench.open_or_queue(socket, ReplayItem.key_for(%{exchange_id: request_id}))}
   end
 
   # "Show →" next to a connection id in an expanded exchange. Connection details
@@ -1374,30 +1356,24 @@ defmodule AlterneraWeb.SearchLive do
     {:noreply, push_navigate(socket, to: "/monitor?" <> URI.encode_query(params))}
   end
 
-  # Opens the pipeline-executions modal for an exchange (Applied Pipelines
-  # "All steps"). The modal reads the executions and puts the exchange in the URL
-  # (`PipelineExecutionsModal`).
+  # Opens an exchange's pipeline executions (Applied Pipelines "All steps")
+  # as a Workbench tab, which reads them.
   def handle_event("show_pipeline_executions", %{"exchange-id" => exchange_id}, socket) do
     if socket.assigns[:current_user] && socket.assigns[:current_tenant_id] do
-      send_update(PipelineExecutionsModal,
-        id: "search-pipeline-executions-modal",
-        open: exchange_id
-      )
-
-      {:noreply, socket}
+      key = PipelineExecutionsLink.workbench_key(exchange_id)
+      {:noreply, Workbench.open_or_queue(socket, key)}
     else
       {:noreply, notify_error(socket, "No tenant associated with current user")}
     end
   end
 
   # The Pipelines badge: the innermost pipeline's flow, read on the click,
-  # else the modal (`PipelineExecutionsModal.open_flow/5`).
+  # else the executions (`PipelineExecutionsLink.open_flow/4`).
   def handle_event("show_exchange_pipeline", %{"exchange-id" => exchange_id}, socket) do
     if socket.assigns[:current_user] && socket.assigns[:current_tenant_id] do
       {:noreply,
-       PipelineExecutionsModal.open_flow(
+       PipelineExecutionsLink.open_flow(
          socket,
-         "search-pipeline-executions-modal",
          exchange_id,
          socket.assigns.current_user,
          socket.assigns.current_tenant_id
@@ -3643,16 +3619,7 @@ defmodule AlterneraWeb.SearchLive do
 
     case TestWriteAccess.check(user, tenant_id) do
       :granted ->
-        if Workbench.enabled?() do
-          open_test_in_workbench(socket, test_type, request_id)
-        else
-          return_to = socket.assigns[:current_uri] || ~p"/search"
-
-          push_navigate(socket,
-            to:
-              ~p"/tests/new?type=#{test_type}&from_exchange=#{request_id}&return_to=#{return_to}"
-          )
-        end
+        open_test_in_workbench(socket, test_type, request_id)
 
       access ->
         TestWriteAccess.log_refusal("SearchLive #{event}", user, tenant_id, access)
@@ -3663,7 +3630,7 @@ defmodule AlterneraWeb.SearchLive do
     end
   end
 
-  # With the Workbench on, the editor opens there as a tab, on a test seeded
+  # The editor opens as a Workbench tab, on a test seeded
   # from the exchange (`Workbench.TestEditorItem`), and the page stays.
   defp open_test_in_workbench(socket, test_type, request_id) do
     case TestEditorItem.new_key(%{"type" => to_string(test_type), "from_exchange" => request_id}) do
@@ -3680,23 +3647,17 @@ defmodule AlterneraWeb.SearchLive do
   # exchange, and creates nothing — the same route the monitor's HTTP tab
   # takes. Writing a pipeline needs the tenant admin role, read again here:
   # the menu leaves the item out for everyone else, and that stops nobody
-  # from pushing the event. With the Workbench on, the flow opens there as
-  # a tab (`Workbench.PipelineFlowItem`), and the page stays.
+  # from pushing the event. The flow opens as a
+  # Workbench tab (`Workbench.PipelineFlowItem`), and the page stays.
   defp open_pipeline_editor(socket, request_id) do
     %{current_user: user, current_tenant_id: tenant_id} = socket.assigns
 
     case PipelineWriteAccess.check(user, tenant_id) do
       :granted ->
-        if Workbench.enabled?() do
-          Workbench.open_or_queue(
-            socket,
-            FlowComponents.new_workbench_key(%{"from_exchange" => request_id})
-          )
-        else
-          push_navigate(socket,
-            to: FlowComponents.new_flow_path(%{"from_exchange" => request_id})
-          )
-        end
+        Workbench.open_or_queue(
+          socket,
+          FlowComponents.new_workbench_key(%{"from_exchange" => request_id})
+        )
 
       access ->
         PipelineWriteAccess.log_refusal("SearchLive create_pipeline", user, tenant_id, access)

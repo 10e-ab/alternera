@@ -64,7 +64,7 @@ defmodule AlterneraWeb.Live.Shared.PipelineEditorHost do
     * `:none` — only the state changed;
     * `{:session, editor_id, pid, client_id}` — the editor `editor_id`
       joined this editing session; the host leaves it once that editor is
-      no longer shown (`ModalEditorNav`);
+      no longer shown;
     * `{:forward, key, message}` — a message of the editing session `key`
       for the editor shown (`send_update` with `editing_message:`);
     * `{:kept_open, pipeline}` — saved, the editor stays open on `pipeline`
@@ -436,8 +436,7 @@ defmodule AlterneraWeb.Live.Shared.PipelineEditorHost do
   component (`discard_target`), which holds the session; Keep editing
   (`stay_event`) and Close and keep the draft (`keep_event`, a saved
   pipeline only) go to the host (`target`); Save and close submits the
-  editor's form with `close=true`. `modal_stack` marks the closing answers
-  for the page modal's stack (`data-modal-stack-close`).
+  editor's form with `close=true`.
   """
   attr :id_prefix, :string, default: "pipeline-editor"
   attr :form_id, :string, default: "pipeline-editor-form", doc: "the editor's form's DOM id"
@@ -446,7 +445,6 @@ defmodule AlterneraWeb.Live.Shared.PipelineEditorHost do
   attr :stay_event, :string, default: "close_editor_stay"
   attr :keep_event, :string, default: "close_editor_keep"
   attr :target, :any, default: nil
-  attr :modal_stack, :boolean, default: false
 
   def close_warning(assigns) do
     ~H"""
@@ -474,7 +472,6 @@ defmodule AlterneraWeb.Live.Shared.PipelineEditorHost do
         <button
           type="button"
           id={"#{@id_prefix}-close-discard"}
-          data-modal-stack-close={@modal_stack}
           phx-click="editing_discard_close"
           phx-target={@discard_target}
           class="alternera-btn alternera-btn-danger-outline shrink-0"
@@ -485,7 +482,6 @@ defmodule AlterneraWeb.Live.Shared.PipelineEditorHost do
           :if={@saved}
           type="button"
           id={"#{@id_prefix}-close-keep"}
-          data-modal-stack-close={@modal_stack}
           phx-click={@keep_event}
           phx-target={@target}
           class="alternera-btn alternera-btn-outline shrink-0"
@@ -494,7 +490,6 @@ defmodule AlterneraWeb.Live.Shared.PipelineEditorHost do
         </button>
         <button
           id={"#{@id_prefix}-close-save"}
-          data-modal-stack-close={@modal_stack}
           type="submit"
           form={@form_id}
           name="close"

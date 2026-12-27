@@ -22,7 +22,6 @@ defmodule AlterneraWeb.Tests.SavedRequestsTabTest do
   setup %{conn: conn} do
     tenant = create_tenant()
     switch(tenant, true)
-    set_feature_flag(:workbench_enabled, true)
     developer = MaskingFixtures.member(tenant, "developer")
     %{conn: log_in_user(conn, developer), tenant: tenant, developer: developer}
   end
@@ -151,16 +150,6 @@ defmodule AlterneraWeb.Tests.SavedRequestsTabTest do
       view |> element(selector) |> render_click()
       assert_push_event(view, "workbench:open", %{item: ^item}, @notify_timeout)
     end
-  end
-
-  test "with the Workbench off a row opens the tab's own Replay dialog", ctx do
-    set_feature_flag(:workbench_enabled, false)
-    saved = save(ctx.tenant, %{})
-    view = open_tab(ctx.conn)
-    refute has_element?(view, "#saved-requests-replay-modal-form")
-
-    view |> element(row(saved) <> " .main-row-content") |> render_click()
-    assert has_element?(view, "#saved-requests-replay-modal-form")
   end
 
   test "a developer deletes one, told what goes with it", ctx do

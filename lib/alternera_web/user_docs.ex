@@ -25,7 +25,7 @@ defmodule AlterneraWeb.UserDocs do
       order: 1
       summary: Point a client at the proxy and see the first exchange.
       verified: "0.1.0"
-      licensed: reverse_proxy      # optional: the page describes a gated feature
+      licensed: environments       # optional: the page describes a gated feature
       ---
 
   `section` is one of `section_names/0`; `verified` is the release the page

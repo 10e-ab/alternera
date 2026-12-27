@@ -6,11 +6,14 @@ defmodule Alternera.TenantFeaturesTest do
   """
   use Alternera.DataCase, async: true
 
+  import Alternera.PipelineFactory, only: [insert_pipeline: 1]
   import Alternera.TestHelpers
 
   alias Alternera.Accounts.Tenant
+  alias Alternera.Pipelines.{EnvironmentReleases, Releases}
   alias Alternera.SettingsCache
   alias Alternera.TenantFeatures
+  alias Alternera.Testing.Environment
   alias Ecto.Adapters.SQL.Sandbox
 
   setup do
@@ -144,5 +147,105 @@ defmodule Alternera.TenantFeaturesTest do
 
     assert {:ok, %{pipelines_on_at: ^at}} =
              TenantFeatures.put(ctx.tenant, :pipelines, true, ctx.admin)
+  end
+
+  describe "Releases" do
+    test "is turned off while nothing of it decides traffic", ctx do
+      assert TenantFeatures.releases_in_use(ctx.tenant.id) == {:ok, nil}
+      assert {:ok, _} = TenantFeatures.put(ctx.tenant, :releases, false, ctx.admin)
+
+      # And then neither way into a release is open.
+      assert {:error, _} = Releases.turn_on(ctx.tenant, ctx.admin)
+      refute Ash.get!(Tenant, ctx.tenant.id, authorize?: false).release_control
+
+      assert {:error, _} =
+               EnvironmentReleases.activate(
+                 ctx.tenant.id,
+                 Ash.UUID.generate(),
+                 environment!(ctx.tenant, "QA").id,
+                 ctx.admin
+               )
+    end
+
+    test "stays on while release control is on", ctx do
+      {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.admin)
+
+      assert TenantFeatures.releases_in_use(tenant.id) ==
+               {:ok, %{control?: true, environments: []}}
+
+      assert TenantFeatures.put(tenant, :releases, false, ctx.admin) ==
+               {:error, :releases_in_use}
+
+      refute TenantFeatures.off?(tenant.id, :releases)
+
+      {:ok, tenant} = Releases.turn_off(tenant, ctx.admin)
+      assert {:ok, _} = TenantFeatures.put(tenant, :releases, false, ctx.admin)
+    end
+
+    # What another admin does between the check and the write: the caches
+    # still say what was true before, the row decides.
+    test "each side is refused by the row, not by what the caches say", ctx do
+      {:ok, _} = TenantFeatures.put(ctx.tenant, :releases, false, ctx.admin)
+
+      assert {:error, %Ash.Error.Invalid{}} =
+               Ash.update(ctx.tenant, %{release_control: true},
+                 action: :set_release_control,
+                 actor: ctx.admin
+               )
+
+      assert TenantFeatures.hold_releases_on(ctx.tenant.id) == {:error, :releases_off}
+
+      {:ok, tenant} = TenantFeatures.put(ctx.tenant, :releases, true, ctx.admin)
+      assert TenantFeatures.hold_releases_on(tenant.id) == :ok
+      {:ok, tenant} = Releases.turn_on(tenant, ctx.admin)
+
+      assert {:error, %Ash.Error.Invalid{}} =
+               Ash.update(tenant, %{feature: "releases", on?: false},
+                 action: :switch_feature,
+                 actor: ctx.admin
+               )
+    end
+
+    test "stays on while an environment runs a release", ctx do
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "Orders",
+        host_pattern: "orders.example.com",
+        enabled: true,
+        priority: 1,
+        conditions: []
+      })
+
+      qa = environment!(ctx.tenant, "QA")
+      # One that takes releases and has none serves what is saved.
+      assert TenantFeatures.releases_in_use(ctx.tenant.id) == {:ok, nil}
+
+      {:ok, release} = Releases.create(ctx.tenant.id, ctx.admin)
+      {:ok, _} = EnvironmentReleases.activate(ctx.tenant.id, release.id, qa.id, ctx.admin)
+
+      assert TenantFeatures.releases_in_use(ctx.tenant.id) ==
+               {:ok, %{control?: false, environments: ["QA"]}}
+
+      assert TenantFeatures.put(ctx.tenant, :releases, false, ctx.admin) ==
+               {:error, :releases_in_use}
+    end
+
+    test "closes the Pipelines page's Releases tab and nothing else of it", ctx do
+      {:ok, _} = TenantFeatures.put(ctx.tenant, :releases, false, ctx.admin)
+      id = ctx.tenant.id
+
+      assert TenantFeatures.page_off(id, "/pipelines", "pipelines_tab=releases") == :releases
+      assert TenantFeatures.page_off(id, "/pipelines", "pipelines_tab=apis") == nil
+      assert TenantFeatures.page_off(id, "/pipelines") == nil
+
+      {:ok, _} = TenantFeatures.put(ctx.tenant, :pipelines, false, ctx.admin)
+      assert TenantFeatures.page_off(id, "/pipelines", "pipelines_tab=releases") == :pipelines
+    end
+  end
+
+  defp environment!(tenant, name) do
+    Environment
+    |> Ash.Changeset.for_create(:create, %{name: name, source: :releases}, tenant: tenant.id)
+    |> Ash.create!(authorize?: false)
   end
 end

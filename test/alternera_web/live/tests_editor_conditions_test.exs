@@ -7,6 +7,7 @@ defmodule AlterneraWeb.TestsEditorConditionsTest do
   """
 
   use AlterneraWeb.ConnCase, async: true
+  import AlterneraWeb.WorkbenchHelpers
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -72,7 +73,7 @@ defmodule AlterneraWeb.TestsEditorConditionsTest do
   end
 
   test "the first click on a fresh condition's checkbox disables it", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/tests/new?type=mock")
+    {:ok, view, _html} = live_test_editor(conn, "/tests/new?type=mock")
 
     selector = "input[phx-click='toggle_condition'][phx-value-key='item_0']"
     assert has_element?(view, selector <> "[checked]")
@@ -100,7 +101,7 @@ defmodule AlterneraWeb.TestsEditorConditionsTest do
         }
       })
 
-    {:ok, _view, html} = live(conn, "/tests/#{mock.id}/edit")
+    {:ok, _view, html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
     refute html =~ "Mismatch"
     assert html =~ "Condition matches source request"
@@ -108,15 +109,18 @@ defmodule AlterneraWeb.TestsEditorConditionsTest do
 
   test "linking a missing or malformed exchange id says so", %{conn: conn, tenant: tenant} do
     mock = create_test(tenant, %{})
-    {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+    {:ok, view, _html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
-    view |> element("#test-exchange-id-input") |> render_change(%{"exchange_id" => "not-an-id"})
+    view
+    |> element("#p0-test-exchange-id-input")
+    |> render_change(%{"exchange_id" => "not-an-id"})
+
     view |> element("button[phx-click='update_exchange_link']") |> render_click()
     assert_push_event(view, "notification", %{type: "error", message: message})
     assert message =~ "not an exchange id"
 
     missing = Ecto.UUID.generate()
-    view |> element("#test-exchange-id-input") |> render_change(%{"exchange_id" => missing})
+    view |> element("#p0-test-exchange-id-input") |> render_change(%{"exchange_id" => missing})
     view |> element("button[phx-click='update_exchange_link']") |> render_click()
     assert_push_event(view, "notification", %{type: "error", message: message})
     assert message =~ "No exchange with id #{missing}"
@@ -125,19 +129,19 @@ defmodule AlterneraWeb.TestsEditorConditionsTest do
   test "Enter in the box links the id instead of saving the test", %{conn: conn, tenant: tenant} do
     exchange = create_exchange(tenant, %{})
     mock = create_test(tenant, %{})
-    {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
+    {:ok, view, _html} = live_test_editor(conn, "/tests/#{mock.id}/edit")
 
     # The input belongs to the box's own form, which is not inside the test
     # form, so the browser's implicit submit on Enter submits that.
-    assert has_element?(view, "#test-exchange-id-input[form='test-linked-exchange-form']")
-    assert has_element?(view, "form#test-linked-exchange-form")
-    refute has_element?(view, "#test-editor-form #test-linked-exchange-form")
+    assert has_element?(view, "#p0-test-exchange-id-input[form='p0-test-linked-exchange-form']")
+    assert has_element?(view, "form#p0-test-linked-exchange-form")
+    refute has_element?(view, "#p0-test-editor-form #p0-test-linked-exchange-form")
 
     view
-    |> element("#test-linked-exchange-form")
+    |> element("#p0-test-linked-exchange-form")
     |> render_submit(%{"exchange_id" => " #{exchange.id} "})
 
-    assert has_element?(view, "#copy-exchange-id-#{exchange.id}")
+    assert has_element?(view, "#p0-copy-exchange-id-#{exchange.id}")
     # Linked in the editor only: nothing was saved.
     assert Ash.get!(Test, mock.id, tenant: tenant.id, authorize?: false).created_from_request_id ==
              nil
@@ -161,11 +165,11 @@ defmodule AlterneraWeb.TestsEditorConditionsTest do
     end
 
     test "is prefilled with the linked exchange's client and previews as a match", ctx do
-      {:ok, view, _html} = live(ctx.conn, "/tests/#{ctx.mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(ctx.conn, "/tests/#{ctx.mock.id}/edit")
 
       html =
         view
-        |> element("#add-condition-picker")
+        |> element("#p0-add-condition-picker")
         |> render_change(%{"condition_type" => "client"})
 
       key = client_select_key(html)
@@ -177,11 +181,11 @@ defmodule AlterneraWeb.TestsEditorConditionsTest do
     end
 
     test "saves the picked client's id and previews another user as a mismatch", ctx do
-      {:ok, view, _html} = live(ctx.conn, "/tests/#{ctx.mock.id}/edit")
+      {:ok, view, _html} = live_test_editor(ctx.conn, "/tests/#{ctx.mock.id}/edit")
 
       key =
         view
-        |> element("#add-condition-picker")
+        |> element("#p0-add-condition-picker")
         |> render_change(%{"condition_type" => "client"})
         |> client_select_key()
 
@@ -192,7 +196,7 @@ defmodule AlterneraWeb.TestsEditorConditionsTest do
 
       assert html =~ "Mismatch"
 
-      view |> form("#test-editor-form", %{"test" => %{}}) |> render_submit()
+      view |> form("#p0-test-editor-form", %{"test" => %{}}) |> render_submit()
 
       stored = Ash.get!(Test, ctx.mock.id, authorize?: false, tenant: ctx.tenant.id)
 

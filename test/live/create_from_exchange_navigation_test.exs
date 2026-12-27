@@ -5,26 +5,28 @@ defmodule AlterneraWeb.CreateFromExchangeNavigationTest do
 
   The row menu used to create the test on the click and report it in a toast
   that faded after ten seconds, which left the operator with a test they had
-  never seen and could not have changed. It now navigates to the editor on a
-  test `TestFromExchange` seeded — the full form, every field visible — and the
-  save there is what creates it.
+  never seen and could not have changed. It opens the editor as a Workbench tab
+  on a test `TestFromExchange` seeded — the full form, every field visible — and
+  the save there is what creates it.
 
   What the seeded test contains is pinned by
   `create_from_exchange_parity_test.exs` and `test_from_exchange_test.exs`.
-  What is pinned here is the navigation itself: that both surfaces send the
-  operator to the same place with the same parameters, that the editor arrives
+  What is pinned here is the way there: that both surfaces ask for the same tab,
+  that the editor arrives
   pre-filled, and that walking away creates nothing.
   """
 
   use AlterneraWeb.ConnCase, async: true
 
+  import AlterneraWeb.WorkbenchHelpers, only: [asked_tab: 1, live_test_editor: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
+  alias Alternera.CreateFromExchangeDriver
   alias Alternera.Testing.Test
-  alias AlterneraWeb.ProxyMonitor.HttpTab
 
-  @editor_form "#test-editor-form"
+  @editor_form "#p0-test-editor-form"
+  @notice "#p0-wb-test-editor-notice"
 
   setup %{conn: conn} do
     tenant = create_tenant()
@@ -60,15 +62,6 @@ defmodule AlterneraWeb.CreateFromExchangeNavigationTest do
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
-  # The layout renders flashes as client-side toasts, so they never appear in the
-  # server-rendered markup. Read the assign instead.
-  defp flash_error(view) do
-    view.pid
-    |> :sys.get_state()
-    |> then(& &1.socket.assigns.flash)
-    |> Phoenix.Flash.get(:error)
-  end
-
   defp read_tests(tenant) do
     {:ok, tests} =
       Test
@@ -78,73 +71,35 @@ defmodule AlterneraWeb.CreateFromExchangeNavigationTest do
     tests
   end
 
-  defp monitor_socket(ctx) do
-    socket = %Phoenix.LiveView.Socket{}
-    socket = %{socket | assigns: Map.put(socket.assigns, :flash, %{})}
-
-    socket
-    |> Phoenix.Component.assign(:current_user, ctx.user)
-    |> Phoenix.Component.assign(:tenant_id, ctx.tenant.id)
-    |> Phoenix.Component.assign(:return_to, "/monitor?http_page=2")
-  end
-
   describe "the monitor's HTTP tab" do
     for {event, type} <- [
           {"create_mock", "mock"},
           {"create_assertion", "spy"},
           {"create_probe", "probe"}
         ] do
-      test "sends #{event} to the editor for a #{type}", ctx do
+      test "sends #{event} to the editor for a #{type}, and creates nothing", ctx do
         if unquote(type) == "probe", do: set_feature_flag(:probes_enabled, true)
         exchange = create_exchange(ctx.tenant)
 
-        assert {:noreply, socket} =
-                 HttpTab.handle_event(
-                   unquote(event),
-                   %{"request_id" => exchange.id},
-                   monitor_socket(ctx)
-                 )
+        assert CreateFromExchangeDriver.ask_in_monitor(ctx.conn, unquote(event), exchange) ==
+                 "test:new?from_exchange=#{exchange.id}&type=#{unquote(type)}"
 
-        assert {:live, :redirect, %{to: to}} = socket.redirected
-        assert to =~ "/tests/new"
-        assert to =~ "type=#{unquote(type)}"
-        assert to =~ "from_exchange=#{exchange.id}"
-        assert to =~ "return_to="
+        assert read_tests(ctx.tenant) == []
       end
     end
 
     test "refuses create_probe with the probes feature off", ctx do
       set_feature_flag(:probes_enabled, false)
       exchange = create_exchange(ctx.tenant)
+      {:ok, view, _html} = live(ctx.conn, "/monitor")
 
-      assert {:noreply, socket} =
-               HttpTab.handle_event(
-                 "create_probe",
-                 %{"request_id" => exchange.id},
-                 monitor_socket(ctx)
-               )
+      view
+      |> with_target("#http-tab")
+      |> render_click("create_probe", %{"request_id" => exchange.id})
 
-      refute socket.redirected
-      assert socket.assigns.flash["error"] =~ "Probes are not enabled"
+      assert_push_event(view, "notification", %{message: "Probes are not enabled"})
+      refute_push_event(view, "workbench:open", %{})
       assert read_tests(ctx.tenant) == []
-    end
-
-    test "creates nothing on the click", ctx do
-      exchange = create_exchange(ctx.tenant)
-
-      HttpTab.handle_event("create_mock", %{"request_id" => exchange.id}, monitor_socket(ctx))
-
-      assert read_tests(ctx.tenant) == []
-    end
-
-    test "carries the page the operator came from, so the editor can send them back", ctx do
-      exchange = create_exchange(ctx.tenant)
-
-      {:noreply, socket} =
-        HttpTab.handle_event("create_mock", %{"request_id" => exchange.id}, monitor_socket(ctx))
-
-      {:live, :redirect, %{to: to}} = socket.redirected
-      assert to =~ URI.encode_www_form("/monitor?http_page=2")
     end
   end
 
@@ -153,12 +108,8 @@ defmodule AlterneraWeb.CreateFromExchangeNavigationTest do
       exchange = create_exchange(tenant)
       {:ok, view, _html} = live(conn, ~p"/search")
 
-      assert {:error, {:live_redirect, %{to: to}}} =
-               render_click(view, "create_mock", %{"request_id" => exchange.id})
-
-      assert to =~ "/tests/new"
-      assert to =~ "type=mock"
-      assert to =~ "from_exchange=#{exchange.id}"
+      render_click(view, "create_mock", %{"request_id" => exchange.id})
+      assert asked_tab(view) == "test:new?from_exchange=#{exchange.id}&type=mock"
       assert read_tests(tenant) == []
     end
 
@@ -167,9 +118,8 @@ defmodule AlterneraWeb.CreateFromExchangeNavigationTest do
       exchange = create_exchange(tenant)
       {:ok, view, _html} = live(conn, ~p"/search")
 
-      html = render_click(view, "create_probe", %{"request_id" => exchange.id})
-
-      assert is_binary(html), "expected no redirect, got #{inspect(html)}"
+      render_click(view, "create_probe", %{"request_id" => exchange.id})
+      refute_push_event(view, "workbench:open", %{})
       assert read_tests(tenant) == []
     end
 
@@ -181,10 +131,8 @@ defmodule AlterneraWeb.CreateFromExchangeNavigationTest do
       exchange = create_exchange(tenant)
       {:ok, view, _html} = live(conn, ~p"/search")
 
-      assert {:error, {:live_redirect, %{to: to}}} =
-               render_click(view, "create_probe", %{"request_id" => exchange.id})
-
-      assert to =~ "type=probe"
+      render_click(view, "create_probe", %{"request_id" => exchange.id})
+      assert asked_tab(view) =~ "type=probe"
     end
   end
 
@@ -196,14 +144,14 @@ defmodule AlterneraWeb.CreateFromExchangeNavigationTest do
       exchange = create_exchange(tenant)
 
       {:ok, view, _html} =
-        live(conn, ~p"/tests/new?type=mock&from_exchange=#{exchange.id}&return_to=/monitor")
+        live_test_editor(conn, ~p"/tests/new?type=mock&from_exchange=#{exchange.id}")
 
-      html = render_async(view, 5_000)
+      html = render(view)
 
       assert has_element?(view, @editor_form)
       assert html =~ "GET https://api.example.com/users/123"
       # The editor's "created from" panel, which only a seeded test renders.
-      assert has_element?(view, "#copy-exchange-id-#{exchange.id}")
+      assert has_element?(view, "#p0-copy-exchange-id-#{exchange.id}")
 
       assert read_tests(tenant) == []
     end
@@ -212,9 +160,7 @@ defmodule AlterneraWeb.CreateFromExchangeNavigationTest do
       exchange = create_exchange(tenant)
 
       {:ok, view, _html} =
-        live(conn, ~p"/tests/new?type=mock&from_exchange=#{exchange.id}&return_to=/monitor")
-
-      render_async(view, 5_000)
+        live_test_editor(conn, ~p"/tests/new?type=mock&from_exchange=#{exchange.id}")
 
       view |> form(@editor_form, test: %{}) |> render_submit()
 
@@ -224,56 +170,11 @@ defmodule AlterneraWeb.CreateFromExchangeNavigationTest do
       assert mock.name == "GET https://api.example.com/users/123"
     end
 
-    test "the toast links to the test that was just created", %{conn: conn, tenant: tenant} do
-      # The save navigates back to wherever the operator came from, so a message
-      # naming the new test without a way to reach it leaves them hunting for it.
-      exchange = create_exchange(tenant)
-
-      {:ok, view, _html} =
-        live(conn, ~p"/tests/new?type=mock&from_exchange=#{exchange.id}&return_to=/monitor")
-
-      render_async(view, 5_000)
-
-      view |> form(@editor_form, test: %{}) |> render_submit()
-
-      assert [mock] = read_tests(tenant)
-
-      # An explicit ceiling: the 500 ms default was occasionally just missed
-      # when the suite runs as parallel partitions.
-      assert_push_event(
-        view,
-        "notification",
-        %{message: message, link: link, link_text: link_text},
-        2_000
-      )
-
-      assert message =~ "created"
-      assert link =~ "/tests/#{mock.id}/edit"
-      # Following it and cancelling lands back where they started.
-      assert link =~ "return_to=" <> URI.encode_www_form("/monitor")
-      assert link_text == "Edit mock"
-    end
-
-    test "the toast names the type it created", %{conn: conn, tenant: tenant} do
-      exchange = create_exchange(tenant)
-
-      {:ok, view, _html} =
-        live(conn, ~p"/tests/new?type=spy&from_exchange=#{exchange.id}&return_to=/monitor")
-
-      render_async(view, 5_000)
-
-      view |> form(@editor_form, test: %{}) |> render_submit()
-
-      assert_push_event(view, "notification", %{link_text: "Edit spy"})
-    end
-
     test "the operator's edits win over the seed", %{conn: conn, tenant: tenant} do
       exchange = create_exchange(tenant)
 
       {:ok, view, _html} =
-        live(conn, ~p"/tests/new?type=mock&from_exchange=#{exchange.id}&return_to=/monitor")
-
-      render_async(view, 5_000)
+        live_test_editor(conn, ~p"/tests/new?type=mock&from_exchange=#{exchange.id}")
 
       view
       |> form(@editor_form,
@@ -294,14 +195,12 @@ defmodule AlterneraWeb.CreateFromExchangeNavigationTest do
       exchange = create_exchange(tenant, %{status_code: nil})
 
       {:ok, view, _html} =
-        live(conn, ~p"/tests/new?type=mock&from_exchange=#{exchange.id}&return_to=/monitor")
+        live_test_editor(conn, ~p"/tests/new?type=mock&from_exchange=#{exchange.id}")
 
-      render_async(view, 5_000)
-
-      assert flash_error(view) =~ "no recorded response"
+      assert has_element?(view, @notice, "no recorded response")
       # A blank editor rather than a half-seeded one.
       assert has_element?(view, @editor_form)
-      refute has_element?(view, "#copy-exchange-id-#{exchange.id}")
+      refute has_element?(view, "#p0-copy-exchange-id-#{exchange.id}")
     end
 
     test "a mock from a WebSocket handshake (101) is refused and seeds nothing", %{
@@ -311,11 +210,11 @@ defmodule AlterneraWeb.CreateFromExchangeNavigationTest do
       exchange = create_exchange(tenant, %{status_code: 101, response_text_body: nil})
 
       {:ok, view, _html} =
-        live(conn, ~p"/tests/new?type=mock&from_exchange=#{exchange.id}&return_to=/monitor")
+        live_test_editor(conn, ~p"/tests/new?type=mock&from_exchange=#{exchange.id}")
 
-      assert flash_error(view) =~ "Exchange answered 101, not a final status (200..599)"
+      assert has_element?(view, @notice, "Exchange answered 101, not a final status (200..599)")
       assert has_element?(view, @editor_form)
-      refute has_element?(view, "#copy-exchange-id-#{exchange.id}")
+      refute has_element?(view, "#p0-copy-exchange-id-#{exchange.id}")
     end
 
     test "an exchange that does not exist says so rather than failing silently", %{
@@ -323,20 +222,18 @@ defmodule AlterneraWeb.CreateFromExchangeNavigationTest do
       tenant: tenant
     } do
       {:ok, view, _html} =
-        live(
+        live_test_editor(
           conn,
-          ~p"/tests/new?type=mock&from_exchange=#{Ash.UUID.generate()}&return_to=/monitor"
+          ~p"/tests/new?type=mock&from_exchange=#{Ash.UUID.generate()}"
         )
 
-      render_async(view, 5_000)
-
-      assert flash_error(view) =~ "Request not found"
+      assert has_element?(view, @notice, "Request not found")
       assert has_element?(view, @editor_form)
       assert read_tests(tenant) == []
     end
 
     test "a plain new test is unaffected by the seeding path", %{conn: conn, tenant: tenant} do
-      {:ok, view, _html} = live(conn, ~p"/tests/new?type=mock")
+      {:ok, view, _html} = live_test_editor(conn, ~p"/tests/new?type=mock")
 
       view
       |> form(@editor_form, test: %{"name" => "Hand-made", "status_code" => "200"})

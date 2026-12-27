@@ -38,7 +38,7 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
 
   defp focus(view, node, field) do
     view
-    |> element("#test-editor-form")
+    |> element("#p0-test-editor-form")
     |> render_hook("editing_focus", %{"node" => node, "field" => field})
   end
 
@@ -48,16 +48,16 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
     settle(ctx)
 
     # Each header shows the others, never the viewer's own chip.
-    assert has_element?(a, "#test-editing-presence [data-editing-participant]", "Bob")
-    refute has_element?(a, "#test-editing-presence [data-editing-participant]", "Ada")
-    assert has_element?(b, "#test-editing-presence [data-editing-participant]", "Ada")
-    refute has_element?(b, "#test-editing-presence [data-editing-participant]", "Bob")
+    assert has_element?(a, "#p0-test-editing-presence [data-editing-participant]", "Bob")
+    refute has_element?(a, "#p0-test-editing-presence [data-editing-participant]", "Ada")
+    assert has_element?(b, "#p0-test-editing-presence [data-editing-participant]", "Ada")
+    refute has_element?(b, "#p0-test-editing-presence [data-editing-participant]", "Bob")
 
-    assert has_element?(a, "#test-editing-presence[aria-label='In this test now']")
+    assert has_element?(a, "#p0-test-editing-presence[aria-label='In this test now']")
 
     type_name(a, "Renamed together")
     settle(ctx)
-    assert b |> element("#test_name") |> render() =~ "Renamed together"
+    assert b |> element("#p0-test_name") |> render() =~ "Renamed together"
     assert draft(ctx).document["name"] == "Renamed together"
   end
 
@@ -67,18 +67,18 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
 
     focus(a, "meta", "name")
     settle(ctx)
-    assert has_element?(b, "#test-editing-in-meta-name", "Ada")
-    refute has_element?(a, "#test-editing-in-meta-name")
-    refute has_element?(b, "#test-editor-fields[disabled]")
+    assert has_element?(b, "#p0-test-editing-in-meta-name", "Ada")
+    refute has_element?(a, "#p0-test-editing-in-meta-name")
+    refute has_element?(b, "#p0-test-editor-fields[disabled]")
 
     type_name(a, "Typed by Ada")
     settle(ctx)
-    assert has_element?(b, "#test-editing-in-meta-name [data-editing-typing='true']", "Ada")
+    assert has_element?(b, "#p0-test-editing-in-meta-name [data-editing-typing='true']", "Ada")
 
     # The last change wins.
     type_name(b, "Typed by Bob")
     settle(ctx)
-    assert a |> element("#test_name") |> render() =~ "Typed by Bob"
+    assert a |> element("#p0-test_name") |> render() =~ "Typed by Bob"
   end
 
   test "typing on a response header row shows on that row", ctx do
@@ -91,8 +91,8 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
     settle(ctx)
 
     {b_key, ^id} = header_row(b, "content-type")
-    assert has_element?(b, "#response-header-#{b_key} #test-editing-in-#{id}-header", "Ada")
-    assert has_element?(b, "#response-header-value-#{b_key}[value='text/plain']")
+    assert has_element?(b, "#p0-response-header-#{b_key} #p0-test-editing-in-#{id}-header", "Ada")
+    assert has_element?(b, "#p0-response-header-value-#{b_key}[value='text/plain']")
     assert row(ctx, id)["value"] == "text/plain"
   end
 
@@ -113,14 +113,14 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
       |> LazyHTML.from_fragment()
       |> LazyHTML.query(~s([data-editing-node="#{new_row["id"]}"]))
       |> LazyHTML.attribute("id")
-      |> then(fn ["response-header-" <> key] -> {key, new_row["id"]} end)
+      |> then(fn ["p0-response-header-" <> key] -> {key, new_row["id"]} end)
 
     set_header(a, new_key, "name", "x-added")
     set_header(b, b_key, "value", "text/csv")
     settle(ctx)
 
     # Bob's row kept its key (its inputs their DOM ids) under the insert.
-    assert has_element?(b, "#response-header-value-#{b_key}[value='text/csv']")
+    assert has_element?(b, "#p0-response-header-value-#{b_key}[value='text/csv']")
     assert has_element?(b, "input[phx-value-field='name'][value='x-added']")
     assert has_element?(a, "input[phx-value-field='value'][value='text/csv']")
 
@@ -136,13 +136,13 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
     [%{"_eid" => eid}] = draft(ctx).document["conditions"]
 
     focus(a, eid, "condition")
-    a |> element("#condition-0-enabled") |> render_click()
+    a |> element("#p0-condition-0-enabled") |> render_click()
     settle(ctx)
 
     assert [%{"enabled" => false}] = draft(ctx).document["conditions"]
-    assert has_element?(b, "#test-editing-in-#{eid}-condition", "Ada")
-    assert has_element?(b, "#condition-0-enabled")
-    refute has_element?(b, "#condition-0-enabled[checked]")
+    assert has_element?(b, "#p0-test-editing-in-#{eid}-condition", "Ada")
+    assert has_element?(b, "#p0-condition-0-enabled")
+    refute has_element?(b, "#p0-condition-0-enabled[checked]")
   end
 
   test "Activity and Changes in this draft list the edits by name", ctx do
@@ -156,15 +156,15 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
 
     for view <- [a, b] do
       html = render(view)
-      assert has_element?(view, "#test-editing-draft-changes li", "Name")
-      assert has_element?(view, "#test-editing-draft-changes li [data-change-by='Ada']")
-      assert has_element?(view, "#test-editing-draft-changes li", "Response header")
+      assert has_element?(view, "#p0-test-editing-draft-changes li", "Name")
+      assert has_element?(view, "#p0-test-editing-draft-changes li [data-change-by='Ada']")
+      assert has_element?(view, "#p0-test-editing-draft-changes li", "Response header")
       assert html =~ "content-type"
       # Activity is a tab of its own, after History.
-      refute has_element?(view, "#test-editing-activity")
+      refute has_element?(view, "#p0-test-editing-activity")
       show_activity(view)
-      assert has_element?(view, "#test-editing-activity li", "Ada set name")
-      assert has_element?(view, "#test-editing-activity li", "Bob changed a response header")
+      assert has_element?(view, "#p0-test-editing-activity li", "Ada set name")
+      assert has_element?(view, "#p0-test-editing-activity li", "Bob changed a response header")
     end
   end
 
@@ -174,71 +174,71 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
     b = open(ctx.bob, ctx)
     type_name(a, "To be discarded")
     settle(ctx)
-    assert b |> element("#test_name") |> render() =~ "To be discarded"
+    assert b |> element("#p0-test_name") |> render() =~ "To be discarded"
 
-    b |> element("#test-editing-discard") |> render_click()
-    b |> element("#test-editing-discard-confirm") |> render_click()
+    b |> element("#p0-test-editing-discard") |> render_click()
+    b |> element("#p0-test-editing-discard-confirm") |> render_click()
     settle(ctx)
 
     refute draft(ctx).dirty
-    assert a |> element("#test_name") |> render() =~ ctx.mock.name
-    refute has_element?(a, "#test-editing-draft-note")
+    assert a |> element("#p0-test_name") |> render() =~ ctx.mock.name
+    refute has_element?(a, "#p0-test-editing-draft-note")
     show_activity(a)
-    assert has_element?(a, "#test-editing-activity li", "Unsaved changes discarded by Bob")
+    assert has_element?(a, "#p0-test-editing-activity li", "Unsaved changes discarded by Bob")
   end
 
   test "a save by one: the other follows the stored test, editor open on both", ctx do
     a = open(ctx.ada, ctx)
     b = open(ctx.bob, ctx)
     type_name(a, "Saved by Ada")
-    a |> form("#test-editor-form") |> render_submit()
+    a |> form("#p0-test-editor-form") |> render_submit()
     settle(ctx)
 
     assert stored(ctx).name == "Saved by Ada"
-    assert has_element?(a, "#test-editor-form")
-    assert has_element?(b, "#test-editor-form")
-    refute has_element?(b, "#test-editing-draft-note")
-    assert b |> element("#test_name") |> render() =~ "Saved by Ada"
+    assert has_element?(a, "#p0-test-editor-form")
+    assert has_element?(b, "#p0-test-editor-form")
+    refute has_element?(b, "#p0-test-editing-draft-note")
+    assert b |> element("#p0-test_name") |> render() =~ "Saved by Ada"
     show_activity(b)
-    assert has_element?(b, "#test-editing-activity li", "Saved by Ada")
+    assert has_element?(b, "#p0-test-editing-activity li", "Saved by Ada")
   end
 
   defp show_activity(view) do
-    view |> element("#test-tab-activity") |> render_click()
-    assert has_element?(view, "#test-tab-activity[aria-checked='true']")
+    view |> element("#p0-test-tab-activity") |> render_click()
+    assert has_element?(view, "#p0-test-tab-activity[aria-checked='true']")
   end
 
   test "a log viewer watches the live copy: every input disabled, no Save, no Discard", ctx do
     a = open(ctx.ada, ctx)
     v = open(ctx.vic, ctx)
 
-    assert has_element?(v, "#test-editor-fields[disabled]")
+    assert has_element?(v, "#p0-test-editor-fields[disabled]")
     # The heading's Enabled switch is outside the fieldset.
-    assert has_element?(v, "#test_enabled[disabled]")
-    assert has_element?(v, "#test-editor-read-only-note")
-    refute has_element?(v, "#test-editor-save")
-    refute has_element?(v, "#test-editing-watching")
-    assert has_element?(a, "#test-editor-save")
+    assert has_element?(v, "#p0-test_enabled[disabled]")
+    assert has_element?(v, "#p0-test-editor-read-only-note")
+    refute has_element?(v, "#wb-test-editor-save")
+    refute has_element?(v, "#p0-test-editing-watching")
+    assert has_element?(a, "#wb-test-editor-save")
     # Vic watches: the others see it on his chip; his own header leaves him out.
-    assert has_element?(a, "#test-editing-presence [data-editing-mode='watch']", "Vic")
-    refute has_element?(v, "#test-editing-presence [data-editing-participant]", "Vic")
+    assert has_element?(a, "#p0-test-editing-presence [data-editing-mode='watch']", "Vic")
+    refute has_element?(v, "#p0-test-editing-presence [data-editing-participant]", "Vic")
 
     type_name(a, "Watched")
     settle(ctx)
-    assert v |> element("#test_name") |> render() =~ "Watched"
-    refute has_element?(v, "#test-editing-discard")
+    assert v |> element("#p0-test_name") |> render() =~ "Watched"
+    refute has_element?(v, "#p0-test-editing-discard")
 
     # An event pushed by hand changes nothing.
     v
     |> with_target("[id^='test-editor-component-']")
     |> render_click("add_response_header", %{})
 
-    assert has_element?(v, "#test-editor-form-error", "permission")
+    assert has_element?(v, "#p0-test-editor-form-error", "permission")
     assert length(draft(ctx).document["response_headers"]) == 2
 
     # Close closes at once: nothing of the watcher's is in the draft.
-    v |> element("#test-editor-cancel") |> render_click()
-    assert_patch(v)
+    v |> element("#workbench-close") |> render_click()
+    refute has_element?(v, "#p0-test-editor-form")
   end
 
   test "without the gate a second editor watches until the first leaves", ctx do
@@ -248,13 +248,13 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
     {b, log} = with_log(fn -> open(ctx.bob, ctx) end)
     assert log =~ "allows one editor"
 
-    assert has_element?(b, "#test-editing-watching", "Ada")
-    assert has_element?(b, "#test-editor-fields[disabled]")
-    assert has_element?(b, "#test_enabled[disabled]")
-    refute has_element?(b, "#test-editing-start-editing")
-    refute has_element?(b, "#test-editor-read-only-note")
-    refute has_element?(b, "#test-editor-save")
-    assert has_element?(a, "#test-editor-save")
+    assert has_element?(b, "#p0-test-editing-watching", "Ada")
+    assert has_element?(b, "#p0-test-editor-fields[disabled]")
+    assert has_element?(b, "#p0-test_enabled[disabled]")
+    refute has_element?(b, "#p0-test-editing-start-editing")
+    refute has_element?(b, "#p0-test-editor-read-only-note")
+    refute has_element?(b, "#wb-test-editor-save")
+    assert has_element?(a, "#wb-test-editor-save")
 
     log =
       capture_log(fn ->
@@ -265,18 +265,18 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
 
     assert log =~ "refused add_response_header: watching"
 
-    # Back on the list (a patch), Ada's page has left the session.
-    render_click(a, "close_editor")
-    assert_patch(a, "/tests")
+    # Its tab closed, Ada's Workbench has left the session.
+    a |> element("#workbench-close") |> render_click()
+    refute has_element?(a, "#p0-test-editor-form")
     settle(ctx)
     # The first editor's leaving reaches the watcher's view after the call
     # that caused it returns.
-    await_element(b, "#test-editing-start-editing")
+    await_element(b, "#p0-test-editing-start-editing")
 
-    b |> element("#test-editing-start-editing") |> render_click()
-    refute has_element?(b, "#test-editing-watching")
-    assert has_element?(b, "#test-editor-save")
-    refute has_element?(b, "#test-editor-fields[disabled]")
+    b |> element("#p0-test-editing-start-editing") |> render_click()
+    refute has_element?(b, "#p0-test-editing-watching")
+    assert has_element?(b, "#wb-test-editor-save")
+    refute has_element?(b, "#p0-test-editor-fields[disabled]")
 
     type_name(b, "Bob edits now")
     settle(ctx)
@@ -331,7 +331,7 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
         action: %{
           label: "Show",
           selector:
-            ~s(#test-editor-form [data-editing-node="meta"][data-editing-field="status_code"])
+            ~s(#p0-test-editor-form [data-editing-node="meta"][data-editing-field="status_code"])
         }
       })
 
@@ -356,25 +356,25 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
 
       type_name(b, "Named by Bob")
       settle(ctx)
-      await_element(a, "#test-editing-mark-meta-status_code[data-editing-mark='dev-agent']")
+      await_element(a, "#p0-test-editing-mark-meta-status_code[data-editing-mark='dev-agent']")
 
       # One pill, the agent's, where it changed something: no separate
       # presence chip beside it; a person's change is not marked.
       assert has_element?(
                a,
-               "#test-editing-mark-meta-status_code[data-editing-mark='dev-agent']",
+               "#p0-test-editing-mark-meta-status_code[data-editing-mark='dev-agent']",
                "changed"
              )
 
-      refute has_element?(a, "#test-editing-in-meta-status_code")
+      refute has_element?(a, "#p0-test-editing-in-meta-status_code")
       refute has_element?(a, "[data-editing-mark] ~ [data-editing-participant]")
-      refute has_element?(a, "#test-editing-mark-meta-name")
+      refute has_element?(a, "#p0-test-editing-mark-meta-name")
 
-      a |> element("#test-editing-mark-meta-status_code") |> render_click()
-      assert has_element?(a, "#test-editing-mark-panel-meta-status_code", "418")
+      a |> element("#p0-test-editing-mark-meta-status_code") |> render_click()
+      assert has_element?(a, "#p0-test-editing-mark-panel-meta-status_code", "418")
 
-      a |> element("#test-editing-mark-panel-meta-status_code-seen") |> render_click()
-      refute has_element?(a, "#test-editing-mark-meta-status_code")
+      a |> element("#p0-test-editing-mark-panel-meta-status_code-seen") |> render_click()
+      refute has_element?(a, "#p0-test-editing-mark-meta-status_code")
     end
 
     test "a person's change flashes but raises no toast", ctx do
@@ -402,7 +402,7 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
 
     defp ada_sets_body(a) do
       a
-      |> form("#test-editor-form", %{"test" => %{"response_text_body" => "from ada"}})
+      |> form("#p0-test-editor-form", %{"test" => %{"response_text_body" => "from ada"}})
       |> render_change(%{"_target" => ["test", "response_text_body"]})
     end
 
@@ -423,7 +423,7 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
 
       # Bob types in Description; the form posts his stale body too.
       b
-      |> form("#test-editor-form", %{
+      |> form("#p0-test-editor-form", %{
         "test" => %{"description" => "from bob", "response_text_body" => @old_body}
       })
       |> render_change(%{"_target" => ["test", "description"]})
@@ -444,7 +444,7 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
       focus(b, "meta", "name")
 
       b
-      |> form("#test-editor-form", %{"test" => %{"response_text_body" => @old_body}})
+      |> form("#p0-test-editor-form", %{"test" => %{"response_text_body" => @old_body}})
       |> render_submit()
 
       assert stored(ctx).response_text_body == "from ada"
@@ -453,7 +453,7 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
       focus(b, "meta", "response_text_body")
 
       b
-      |> form("#test-editor-form", %{"test" => %{"response_text_body" => "bob's own"}})
+      |> form("#p0-test-editor-form", %{"test" => %{"response_text_body" => "bob's own"}})
       |> render_submit()
 
       assert stored(ctx).response_text_body == "bob's own"
@@ -465,7 +465,7 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
     b = open(ctx.bob, ctx)
 
     a
-    |> element("#test-editor-form")
+    |> element("#p0-test-editor-form")
     |> render_hook("editing_cursor", %{
       "kind" => "pointer",
       "position" => %{"node" => "meta", "field" => "name", "rx" => 0.5, "ry" => 2}
@@ -500,17 +500,17 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
       refute render(t) =~ secret()
 
       {t_key, id} = header_row(t, "X-Customer-Ref")
-      assert has_element?(t, "#response-header-value-#{t_key}-masked")
+      assert has_element?(t, "#p0-response-header-value-#{t_key}-masked")
 
       # Tess edits another field and the row's enabled switch, never the value.
       type_name(t, "Renamed by Tess")
 
       t
-      |> element("#response-header-#{t_key} input[phx-click='toggle_response_header']")
+      |> element("#p0-response-header-#{t_key} input[phx-click='toggle_response_header']")
       |> render_click()
 
       t
-      |> element("#response-header-#{t_key} input[phx-click='toggle_response_header']")
+      |> element("#p0-response-header-#{t_key} input[phx-click='toggle_response_header']")
       |> render_click()
 
       settle(ctx)
@@ -518,15 +518,15 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
 
       # What Ada changes reaches Tess masked.
       {a_key, ^id} = header_row(a, "X-Customer-Ref")
-      a |> element("#response-header-value-#{a_key}-reveal") |> render_click()
+      a |> element("#p0-response-header-value-#{a_key}-reveal") |> render_click()
       set_header(a, a_key, "value", "cust-NEW-secret")
       settle(ctx)
       refute render(t) =~ "cust-NEW-secret"
 
       # The changes panel is masked for her too.
-      refute t |> element("#test-editing-draft-changes") |> render() =~ "cust-NEW-secret"
+      refute t |> element("#p0-test-editing-draft-changes") |> render() =~ "cust-NEW-secret"
 
-      t |> form("#test-editor-form") |> render_submit()
+      t |> form("#p0-test-editor-form") |> render_submit()
       saved = stored(ctx)
       assert saved.name == "Renamed by Tess"
       assert saved.response_headers["X-Customer-Ref"] == "cust-NEW-secret"

@@ -1,10 +1,9 @@
 defmodule AlterneraWeb.ProxyMonitor.HttpTabWorkbenchTest do
   @moduledoc """
-  The monitor with the Workbench on (a spike, `docs/design/WORKBENCH_DESIGN.md`):
+  The monitor and the Workbench (`docs/design/WORKBENCH_DESIGN.md`):
   the root layout renders the Workbench beside the page, the trace panel's
   "Show trace" is marked for it, and the `?trace=` deep link opens the
-  trace there instead of in the page's own modal. With the feature off the
-  page is as it was (`http_tab_trace_test.exs`).
+  trace there.
   """
 
   use AlterneraWeb.ConnCase, async: true
@@ -34,16 +33,11 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabWorkbenchTest do
     {:ok, conn: log_in_user(conn, user), root: root, child: child}
   end
 
-  test "the root layout renders the Workbench only with the feature on", %{conn: conn} do
-    set_feature_flag(:workbench_enabled, true)
+  test "the root layout renders the Workbench", %{conn: conn} do
     assert conn |> get(~p"/monitor") |> html_response(200) =~ ~s(id="workbench")
-
-    set_feature_flag(:workbench_enabled, false)
-    refute conn |> get(~p"/monitor") |> html_response(200) =~ ~s(id="workbench")
   end
 
   test "?trace= opens the trace in the Workbench, not the page's modal", %{conn: conn} = ctx do
-    set_feature_flag(:workbench_enabled, true)
     {:ok, view, _html} = live(conn, ~p"/monitor?trace=#{ctx.child.id}")
 
     # The Workbench is not connected in a page test, so the request waits

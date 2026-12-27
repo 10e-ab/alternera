@@ -670,7 +670,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
     end
 
     defp new_tab(conn, url \\ "http://localhost/pipelines") do
-      set_feature_flag(:workbench_enabled, true)
       {:ok, view, _html} = live_isolated(conn, WorkbenchLive, session: %{})
       render_hook(view, "init", %{"url" => url, "stored" => nil})
       render_hook(view, "open", %{"item" => "pipeline-flow:new"})

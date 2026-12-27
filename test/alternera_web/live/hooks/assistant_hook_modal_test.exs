@@ -3,7 +3,9 @@ defmodule AlterneraWeb.Live.Hooks.AssistantHookModalTest do
   The open viewer modal reaches the assistant's page context from the URL
   (spec 066, FR-020): `AssistantHook`'s `:handle_params` hook reads it
   through `AlterneraWeb.ViewerModals` as the URL changes, and
-  `page_context/1` names it at send time.
+  `page_context/1` names it at send time. A parameter that opens a Workbench
+  tab leaves the URL at once, so the page names no modal for it: the tab is
+  the Workbench's to report (`Workbench.on_screen/1`).
   """
 
   use AlterneraWeb.ConnCase, async: true
@@ -18,8 +20,6 @@ defmodule AlterneraWeb.Live.Hooks.AssistantHookModalTest do
     tenant = create_tenant()
     admin = create_user(%{is_super_admin: true, current_tenant_id: tenant.id})
 
-    # A trace of two, so the monitor's trace modal opens on it rather than
-    # refusing the parameter and taking it out of the URL.
     root = create_http_exchange(tenant, %{url: "https://trace.example.test/root"})
 
     child =
@@ -34,15 +34,6 @@ defmodule AlterneraWeb.Live.Hooks.AssistantHookModalTest do
 
   defp context(view), do: AssistantHook.page_context(:sys.get_state(view.pid).socket)
 
-  test "the monitor names the trace modal its URL opens", %{conn: conn, child: child} do
-    {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http&trace=#{child.id}")
-    render_async(view, 5_000)
-
-    assert has_element?(view, "#trace-modal")
-    assert %{page: :monitor, modal: :trace, modal_id: modal_id} = context(view)
-    assert modal_id == child.id
-  end
-
   test "the context carries the URL path without its query string", %{conn: conn, child: child} do
     {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http&trace=#{child.id}")
     render_async(view, 5_000)
@@ -50,10 +41,13 @@ defmodule AlterneraWeb.Live.Hooks.AssistantHookModalTest do
     assert %{path: "/monitor"} = context(view)
   end
 
-  test "a patch without the parameter forgets the modal", %{conn: conn, child: child} do
+  test "a parameter that opened a Workbench tab leaves no modal behind", %{
+    conn: conn,
+    child: child
+  } do
     {:ok, view, _html} = live(conn, "/monitor?monitor_tab=http&trace=#{child.id}")
     render_async(view, 5_000)
-    render_patch(view, "/monitor?monitor_tab=http")
+    _ = render(view)
 
     assert %{modal: nil, modal_id: nil} = context(view)
   end

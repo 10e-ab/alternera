@@ -15,6 +15,7 @@ defmodule AlterneraWeb.TestsEditorNewTestTest do
 
   use AlterneraWeb.ConnCase, async: true
 
+  import AlterneraWeb.WorkbenchHelpers
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -50,10 +51,10 @@ defmodule AlterneraWeb.TestsEditorNewTestTest do
 
   describe "a brand-new mock" do
     test "saves instead of crashing the editor", %{conn: conn, tenant: tenant} do
-      {:ok, view, _html} = live(conn, ~p"/tests/new?type=mock")
+      {:ok, view, _html} = live_test_editor(conn, ~p"/tests/new?type=mock")
 
       view
-      |> form("#test-editor-form",
+      |> form("#p0-test-editor-form",
         test: %{
           "name" => "Hand-made mock",
           "type" => "mock",
@@ -76,10 +77,10 @@ defmodule AlterneraWeb.TestsEditorNewTestTest do
 
   describe "a brand-new spy" do
     test "saves instead of crashing the editor", %{conn: conn, tenant: tenant} do
-      {:ok, view, _html} = live(conn, ~p"/tests/new?type=spy")
+      {:ok, view, _html} = live_test_editor(conn, ~p"/tests/new?type=spy")
 
       view
-      |> form("#test-editor-form",
+      |> form("#p0-test-editor-form",
         test: %{
           "name" => "Hand-made spy",
           "type" => "spy",
@@ -116,10 +117,10 @@ defmodule AlterneraWeb.TestsEditorNewTestTest do
       # probe-only fields. The resource refuses a probe with no `target_url`,
       # so dropping them did not merely lose the schedule — it made creating a
       # probe in the editor impossible.
-      {:ok, view, _html} = live(conn, ~p"/tests/new?type=probe")
+      {:ok, view, _html} = live_test_editor(conn, ~p"/tests/new?type=probe")
 
       view
-      |> form("#test-editor-form",
+      |> form("#p0-test-editor-form",
         test: %{
           "name" => "Ping probe",
           "type" => "probe",

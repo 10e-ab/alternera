@@ -717,8 +717,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Panels do
               </span>
             </span>
             <%!-- Its flow, previewing the exchange this editor previews: a
-                 Workbench tab after this one, the flow page with the
-                 Workbench off. --%>
+                 Workbench tab after this one. --%>
             <.link
               id={"#{@dom_prefix}pipeline-nesting-inner-#{entry.pipeline.id}-open"}
               navigate={FlowComponents.flow_path(to_string(entry.pipeline.id), @exchange_id)}
@@ -797,8 +796,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Panels do
               </span>
             </span>
             <%!-- Its flow, previewing the exchange this editor previews: a
-                 Workbench tab after this one, the flow page with the
-                 Workbench off. --%>
+                 Workbench tab after this one. --%>
             <.link
               id={"#{@dom_prefix}pipeline-nesting-wrapper-#{entry.pipeline.id}-open"}
               navigate={FlowComponents.flow_path(to_string(entry.pipeline.id), @exchange_id)}

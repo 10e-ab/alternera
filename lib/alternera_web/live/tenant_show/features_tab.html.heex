@@ -48,7 +48,7 @@
   <.alternera_modal
     id="feature-off-modal"
     show={@asking != nil}
-    title={@asking && "Turn off #{@asking.feature.name}?"}
+    title={@asking && dialog_title(@asking)}
     on_cancel="cancel"
     on_cancel_target={@myself}
     size="md"
@@ -69,13 +69,13 @@
           </ul>
           <.link
             id="feature-off-show"
-            navigate={@asking.active.link.path <> @tenant_query}
+            navigate={TenantFeatures.with_query(@asking.active.link.path, @tenant_query)}
             class="mt-2 inline-block text-blue-600 hover:underline dark:text-blue-400"
           >
             {@asking.active.link.label}
           </.link>
         </.callout>
-        <p class="text-sm text-gray-600 dark:text-gray-300">
+        <p :if={!@asking.active.blocked?} class="text-sm text-gray-600 dark:text-gray-300">
           Nothing is deleted. Turning it on again restores what is active now.
         </p>
         <.alternera_input
@@ -98,10 +98,10 @@
         phx-click="cancel"
         phx-target={@myself}
       >
-        Cancel
+        {if @asking && @asking.active.blocked?, do: "Close", else: "Cancel"}
       </.alternera_button>
       <.alternera_button
-        :if={@asking}
+        :if={@asking && !@asking.active.blocked?}
         id="feature-off-confirm"
         type="submit"
         form="feature-off-form"

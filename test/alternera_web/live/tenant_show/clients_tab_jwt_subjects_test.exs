@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.TenantShow.ClientsTabJwtSubjectsTest do
   @moduledoc """
-  The Token subjects block of a client's API keys modal
+  The Token subjects block of the client tab
   (`ClientJwtSubject`): the subjects a JWT from a trusted issuer signs
   in as this client with, listed by issuer name and subject, added with an
   issuer select and a subject, removed after a confirm.
@@ -11,6 +11,7 @@ defmodule AlterneraWeb.TenantShow.ClientsTabJwtSubjectsTest do
 
   use AlterneraWeb.ConnCase, async: true
 
+  import AlterneraWeb.WorkbenchHelpers, only: [open_client: 3]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -27,15 +28,6 @@ defmodule AlterneraWeb.TenantShow.ClientsTabJwtSubjectsTest do
   defp open_tab(conn, tenant) do
     {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=clients")
     view
-  end
-
-  defp open_keys_modal(view, user) do
-    assert_eventually(fn ->
-      assert has_element?(view, "#manage-api-keys-#{user.id}")
-    end)
-
-    view |> element("#manage-api-keys-#{user.id}") |> render_click()
-    assert has_element?(view, "#client-jwt-subjects-#{user.id}")
   end
 
   defp create_issuer(tenant, attrs \\ %{}) do
@@ -78,7 +70,7 @@ defmodule AlterneraWeb.TenantShow.ClientsTabJwtSubjectsTest do
 
   defp add(view, issuer_id, subject) do
     view
-    |> form("form#create-jwt-subject-form", %{
+    |> form("form#p0-client-create-jwt-subject", %{
       "jwt_subject" => %{"trusted_issuer_id" => issuer_id, "subject" => subject}
     })
     |> render_submit()
@@ -87,30 +79,27 @@ defmodule AlterneraWeb.TenantShow.ClientsTabJwtSubjectsTest do
   describe "token subjects" do
     test "a subject is added and listed by issuer name", %{conn: conn, tenant: tenant} do
       issuer = create_issuer(tenant, %{name: "Company sign-in"})
-      user = create_client(tenant, %{})
-      view = open_tab(conn, tenant)
-      open_keys_modal(view, user)
+      user = create_client(tenant, %{auth_methods: [:password, :jwt]})
+      view = open_client(conn, tenant, user)
 
-      assert has_element?(view, "#jwt-subjects-empty")
       add(view, issuer.id, "  billing-service ")
 
       assert [subject] = user_subjects(user, tenant)
       assert subject.subject == "billing-service"
       assert subject.trusted_issuer_id == issuer.id
 
-      assert has_element?(view, "#jwt-subject-#{subject.id}", "Company sign-in")
-      assert has_element?(view, "#jwt-subject-#{subject.id}", "billing-service")
+      assert has_element?(view, "#p0-client-jwt-subject-#{subject.id}", "Company sign-in")
+      assert has_element?(view, "#p0-client-jwt-subject-#{subject.id}", "billing-service")
     end
 
     test "a blank subject is refused", %{conn: conn, tenant: tenant} do
       issuer = create_issuer(tenant)
-      user = create_client(tenant, %{})
-      view = open_tab(conn, tenant)
-      open_keys_modal(view, user)
+      user = create_client(tenant, %{auth_methods: [:password, :jwt]})
+      view = open_client(conn, tenant, user)
 
       add(view, issuer.id, "   ")
 
-      assert has_element?(view, "#jwt-subject-error", "blank")
+      assert has_element?(view, "#p0-client-jwt-subject-error", "blank")
       assert user_subjects(user, tenant) == []
     end
 
@@ -118,37 +107,34 @@ defmodule AlterneraWeb.TenantShow.ClientsTabJwtSubjectsTest do
       issuer = create_issuer(tenant)
       other = create_client(tenant, %{})
       create_subject!(other, issuer, tenant, "shared")
-      user = create_client(tenant, %{})
-      view = open_tab(conn, tenant)
-      open_keys_modal(view, user)
+      user = create_client(tenant, %{auth_methods: [:password, :jwt]})
+      view = open_client(conn, tenant, user)
 
       add(view, issuer.id, "shared")
 
-      assert has_element?(view, "#jwt-subject-error")
+      assert has_element?(view, "#p0-client-jwt-subject-error")
       assert user_subjects(user, tenant) == []
     end
 
     test "with no trusted issuer the form is replaced by a hint", %{conn: conn, tenant: tenant} do
-      user = create_client(tenant, %{})
-      view = open_tab(conn, tenant)
-      open_keys_modal(view, user)
+      user = create_client(tenant, %{auth_methods: [:password, :jwt]})
+      view = open_client(conn, tenant, user)
 
-      assert has_element?(view, "#jwt-subjects-no-issuers", "Trusted issuers")
-      refute has_element?(view, "form#create-jwt-subject-form")
+      assert has_element?(view, "#p0-client-no-issuers", "Trusted issuers")
+      refute has_element?(view, "form#p0-client-create-jwt-subject")
     end
 
     test "a subject can be removed", %{conn: conn, tenant: tenant} do
       issuer = create_issuer(tenant)
       user = create_client(tenant, %{})
       subject = create_subject!(user, issuer, tenant, "remove-me")
-      view = open_tab(conn, tenant)
-      open_keys_modal(view, user)
+      view = open_client(conn, tenant, user)
 
-      assert has_element?(view, "#delete-jwt-subject-#{subject.id}[data-confirm]")
-      view |> element("#delete-jwt-subject-#{subject.id}") |> render_click()
+      assert has_element?(view, "#p0-client-delete-jwt-subject-#{subject.id}[data-confirm]")
+      view |> element("#p0-client-delete-jwt-subject-#{subject.id}") |> render_click()
 
       assert user_subjects(user, tenant) == []
-      refute has_element?(view, "#jwt-subject-#{subject.id}")
+      refute has_element?(view, "#p0-client-jwt-subject-#{subject.id}")
     end
 
     test "the row counts a client's token subjects", %{conn: conn, tenant: tenant} do

@@ -116,11 +116,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiDocsLiveTest do
   end
 
   describe "the Workbench Docs tab" do
-    setup do
-      set_feature_flag(:workbench_enabled, true)
-      :ok
-    end
-
     defp open_workbench(conn, key) do
       {:ok, view, _html} = live_isolated(conn, WorkbenchLive, session: %{})
       render_hook(view, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})

@@ -17,7 +17,7 @@ defmodule AlterneraWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
 
   use AlterneraWeb.ConnCase, async: true
 
-  import ExUnit.CaptureLog
+  import AlterneraWeb.WorkbenchHelpers, only: [asked_tab: 1]
   import Phoenix.LiveViewTest
 
   import Alternera.TestHelpers
@@ -304,7 +304,7 @@ defmodule AlterneraWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
       assert_pipelines_in_response_column(view, ex.id)
     end
 
-    test "the Pipelines badge leaves for the pipeline's flow without expanding the row", ctx do
+    test "the Pipelines badge opens the pipeline's flow without expanding the row", ctx do
       ex = transformed_exchange(ctx)
 
       {:ok, view, _html} = live(ctx.conn, "/monitor?monitor_tab=http&time_range=60")
@@ -313,8 +313,8 @@ defmodule AlterneraWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
 
       view |> element("#http-tab #pipelines-badge-#{ex.id}") |> render_click()
 
-      {path, _flash} = assert_redirect(view)
-      assert URI.parse(path).path == "/pipelines/#{ctx.pipeline.id}/flow"
+      assert asked_tab(view) =~ "pipeline-flow:#{ctx.pipeline.id}?exchange=#{ex.id}"
+      refute has_element?(view, "[data-row-id='#{ex.id}'][data-expanded]")
     end
 
     test "an exchange no pipeline applied to shows neither", ctx do
@@ -522,130 +522,6 @@ defmodule AlterneraWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
       render_click(view, "toggle_expand", %{"id" => ex.id})
       assert_pipelines_in_response_column(view, ex.id)
     end
-
-    test "the Pipelines badge leaves for the pipeline's flow", ctx do
-      ex = transformed_exchange(ctx)
-
-      {:ok, view, _html} = live(ctx.conn, "/search?url=rowchanges.example.test&time_range=1440")
-      render_async(view, 5_000)
-      assert_row_rendered(view, ex.id)
-
-      view |> element("#pipelines-badge-#{ex.id}") |> render_click()
-
-      {path, _flash} = assert_redirect(view)
-      assert URI.parse(path).path == "/pipelines/#{ctx.pipeline.id}/flow"
-    end
-  end
-
-  # Spec 066: the open executions modal is kept in the URL as
-  # `pipeline_executions`, the exchange whose executions it lists.
-  describe "the pipeline executions modal in the URL" do
-    test "All steps adds the parameter, and closing goes back", ctx do
-      ex = transformed_exchange(ctx)
-      {:ok, view, _html} = live(ctx.conn, "/monitor?monitor_tab=http&time_range=60")
-      render_async(view, 5_000)
-      assert_row_rendered(view, ex.id)
-      toggle_monitor_row(view, ex.id)
-
-      view |> element("#http-tab #show-pipeline-executions-#{ex.id}") |> render_click()
-
-      assert has_element?(view, "#pipeline-executions-modal-content")
-      assert_patch(view) =~ "pipeline_executions=#{ex.id}"
-
-      view |> element("#http-pipeline-executions-modal") |> render_keydown(%{"key" => "Escape"})
-
-      refute has_element?(view, "#pipeline-executions-modal-content")
-      assert_push_event(view, "history:back", %{})
-    end
-
-    test "the monitor opens it from the URL; Back closes it", ctx do
-      ex = transformed_exchange(ctx)
-
-      {:ok, view, _html} =
-        live(ctx.conn, "/monitor?monitor_tab=http&time_range=60&pipeline_executions=#{ex.id}")
-
-      render_async(view, 5_000)
-
-      assert has_element?(view, "#pipeline-executions-modal-content")
-
-      # It joins the modal stack, and its View pipeline opens the pipeline's
-      # flow, previewing this exchange.
-      assert has_element?(
-               view,
-               "#http-pipeline-executions-modal-stack[data-stack-key='executions:#{ex.id}']" <>
-                 "[data-stack-param='pipeline_executions']"
-             )
-
-      assert_moves_home(view, "http-pipeline-executions-modal", ctx.pipeline.id, ex.id)
-
-      render_patch(view, "/monitor?monitor_tab=http&time_range=60")
-      refute has_element?(view, "#pipeline-executions-modal-content")
-    end
-
-    test "Search opens it from the URL; closing takes the parameter out", ctx do
-      ex = transformed_exchange(ctx)
-
-      {:ok, view, _html} =
-        live(ctx.conn, "/search?search_type=http&pipeline_executions=#{ex.id}")
-
-      assert has_element?(view, "#pipeline-executions-modal-content")
-
-      # Its View pipeline opens the pipeline's flow, as on the monitor.
-      assert_moves_home(view, "search-pipeline-executions-modal", ctx.pipeline.id, ex.id)
-
-      view
-      |> element("#search-pipeline-executions-modal")
-      |> render_keydown(%{"key" => "Escape"})
-
-      refute has_element?(view, "#pipeline-executions-modal-content")
-      refute assert_patch(view) =~ "pipeline_executions="
-    end
-
-    test "a value that opens nothing is refused and taken out, at both doors", ctx do
-      without = exchange(ctx.tenant, %{})
-
-      for path <- ["/monitor?monitor_tab=http&time_range=60", "/search?search_type=http"],
-          {value, reason} <- [
-            {"not-an-id", "not an exchange id"},
-            {Uniq.UUID.uuid7(), "not readable"},
-            {without.id, "no pipeline ran"}
-          ] do
-        log =
-          capture_log(fn ->
-            {:ok, view, _html} = live(ctx.conn, path <> "&pipeline_executions=#{value}")
-            render_async(view, 5_000)
-
-            refute has_element?(view, "#pipeline-executions-modal-content"), "#{path} #{value}"
-            refute assert_patch(view) =~ "pipeline_executions="
-          end)
-
-        assert log =~ "pipeline_executions=#{inspect(value)}", "#{path} #{value}: #{log}"
-        assert log =~ reason, "#{path} #{value}: #{log}"
-      end
-    end
-  end
-
-  # Away from the Pipelines page the modal's stack entry has its home there;
-  # its View pipeline goes to the pipeline's flow, previewing the exchange,
-  # with no `return_to`.
-  defp assert_moves_home(view, modal_id, pipeline_id, exchange_id) do
-    home = "/pipelines?pipeline_executions=#{exchange_id}"
-
-    assert has_element?(view, "##{modal_id}-stack[data-stack-home='#{home}']")
-
-    href =
-      view
-      |> element("##{modal_id}-edit")
-      |> render()
-      |> LazyHTML.from_fragment()
-      |> LazyHTML.attribute("href")
-      |> List.first()
-
-    assert %URI{path: path, query: query} = URI.parse(href)
-    assert path == "/pipelines/#{pipeline_id}/flow"
-    assert %{"exchange" => ^exchange_id} = URI.decode_query(query)
-    refute Map.has_key?(URI.decode_query(query), "return_to")
-    refute has_element?(view, "##{modal_id}-edit[data-return-to-current]")
   end
 
   defp assert_row_rendered(view, id, tries \\ 200) do

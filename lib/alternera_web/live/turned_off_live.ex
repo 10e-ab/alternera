@@ -28,7 +28,7 @@ defmodule AlterneraWeb.TurnedOffLive do
         {:ok, push_navigate(socket, to: "/" <> query)}
 
       not TenantFeatures.off?(tenant_id, feature.id) ->
-        {:ok, push_navigate(socket, to: TenantFeatures.home_path(feature.id) <> query)}
+        {:ok, push_navigate(socket, to: home(feature.id, query))}
 
       true ->
         {:ok,
@@ -52,7 +52,7 @@ defmodule AlterneraWeb.TurnedOffLive do
 
     if TenantFeatures.off?(tenant_id, feature.id),
       do: {:noreply, socket},
-      else: {:noreply, push_navigate(socket, to: TenantFeatures.home_path(feature.id) <> query)}
+      else: {:noreply, push_navigate(socket, to: home(feature.id, query))}
   end
 
   @impl true
@@ -89,6 +89,8 @@ defmodule AlterneraWeb.TurnedOffLive do
     </Layouts.app>
     """
   end
+
+  defp home(id, query), do: id |> TenantFeatures.home_path() |> TenantFeatures.with_query(query)
 
   defp tenant_name(%{current_tenant: %{name: name}}) when is_binary(name), do: name
   defp tenant_name(_user), do: "this tenant"

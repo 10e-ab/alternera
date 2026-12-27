@@ -9,6 +9,7 @@ defmodule AlterneraWeb.Components.ReplayModalEnvironmentTest do
   # overridden for the whole node.
   use AlterneraWeb.ConnCase, async: false
 
+  import AlterneraWeb.ReplayHost, only: [open_replay: 3, open_replay: 4]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -19,40 +20,8 @@ defmodule AlterneraWeb.Components.ReplayModalEnvironmentTest do
   alias Alternera.Proxy.RequestEnvironment
   alias Alternera.ReverseProxyTestHelpers
   alias Alternera.Testing.Environment
-  alias AlterneraWeb.Components.ReplayModal
 
   @pipeline %{id: "11111111-1111-7111-8111-111111111111", name: "erp", revision: 15}
-
-  defmodule HostLive do
-    @moduledoc false
-    use AlterneraWeb, :live_view
-
-    @impl true
-    def mount(_params, %{"tenant_id" => tenant_id, "user" => user}, socket) do
-      {:ok, assign(socket, tenant_id: tenant_id, user: user)}
-    end
-
-    @impl true
-    def handle_event("open", %{"exchange" => exchange, "pipeline" => pipeline}, socket) do
-      pipeline = pipeline && %{id: pipeline["id"], name: pipeline["name"], revision: 15}
-      send_update(ReplayModal, id: "replay-modal", open_exchange: exchange, pipeline: pipeline)
-      {:noreply, socket}
-    end
-
-    @impl true
-    def render(assigns) do
-      ~H"""
-      <.live_component
-        module={ReplayModal}
-        id="replay-modal"
-        tenant_id={@tenant_id}
-        current_user={@user}
-        notify_close={true}
-        notify_run={true}
-      />
-      """
-    end
-  end
 
   setup do
     tenant = create_tenant()
@@ -94,12 +63,7 @@ defmodule AlterneraWeb.Components.ReplayModalEnvironmentTest do
         })
         |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
 
-      {:ok, view, _html} =
-        live_isolated(build_conn(), HostLive,
-          session: %{"tenant_id" => ctx.tenant.id, "user" => ctx.user}
-        )
-
-      render_hook(view, "open", %{"exchange" => exchange.id, "pipeline" => nil})
+      view = open_replay(ctx.tenant, ctx.user, open_exchange: exchange.id)
       assert has_element?(view, "[id$=replay-run] option[value='#{run}'][selected]")
       assert has_element?(view, "[id$=replay-environment] option[value='#{qa.id}'][selected]")
       assert has_element?(view, "[id$=replay-runs-draft-callout]", "last saved")
@@ -134,14 +98,7 @@ defmodule AlterneraWeb.Components.ReplayModalEnvironmentTest do
       )
       |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
 
-    {:ok, view, _html} =
-      live_isolated(build_conn(), HostLive,
-        session: %{"tenant_id" => ctx.tenant.id, "user" => ctx.user}
-      )
-
-    render_hook(view, "open", %{"exchange" => exchange.id, "pipeline" => pipeline})
-    render(view)
-    view
+    open_replay(ctx.tenant, ctx.user, [open_exchange: exchange.id], pipeline: pipeline)
   end
 
   defp choose(view, environment_id) do

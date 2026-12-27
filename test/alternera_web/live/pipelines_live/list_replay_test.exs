@@ -1,12 +1,13 @@
 defmodule AlterneraWeb.PipelinesLive.ListReplayTest do
   @moduledoc """
   Send a request from the pipelines list: the row's send icon opens a popover
-  of what can be sent, read on the click, and a pick opens the Replay dialog,
-  hosted on the list.
+  of what can be sent, read on the click, and a pick opens the request in
+  the Workbench's Replay tab.
   """
 
   use AlterneraWeb.ConnCase, async: true
 
+  import AlterneraWeb.WorkbenchHelpers, only: [asked_tab: 1, open_workbench: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -118,13 +119,18 @@ defmodule AlterneraWeb.PipelinesLive.ListReplayTest do
 
   defp assigns(view), do: :sys.get_state(view.pid).socket.assigns
 
-  defp modal(view) do
-    {cid_to_component, _id_to_cid, _uuids} = :sys.get_state(view.pid).components
+  # The Replay tab the list asked for: its Workbench, and the form's assigns.
+  defp asked_replay(conn, view) do
+    workbench = open_workbench(conn, asked_tab(view))
+    {cid_to_component, _id_to_cid, _uuids} = :sys.get_state(workbench.pid).components
 
-    Enum.find_value(cid_to_component, fn
-      {_cid, {_module, "pipelines-replay-modal", assigns, _private, _prints}} -> assigns
-      _other -> nil
-    end)
+    form =
+      Enum.find_value(cid_to_component, fn
+        {_cid, {ReplayModal, _id, assigns, _private, _prints}} -> assigns
+        _other -> nil
+      end)
+
+    {workbench, form}
   end
 
   test "the popover is read on the click, not per row", %{conn: conn, tenant: tenant} do
@@ -219,7 +225,7 @@ defmodule AlterneraWeb.PipelinesLive.ListReplayTest do
     assert has_element?(view, "#replay-picker-examples.hidden")
   end
 
-  test "New request is offered, also with nothing recorded, and opens the dialog",
+  test "New request is offered, also with nothing recorded, and opens the tab",
        %{conn: conn, tenant: tenant} do
     pipeline =
       pipeline(tenant, %{
@@ -230,14 +236,12 @@ defmodule AlterneraWeb.PipelinesLive.ListReplayTest do
 
     assert has_element?(view, "#replay-picker-empty")
     view |> element("#replay-picker-new") |> render_click()
-    render(view)
 
     refute has_element?(view, "#replay-picker")
-    dialog = modal(view)
-    assert dialog.open
-    assert dialog.exchange_id == nil
-    assert dialog.url == "https://list-replay.example.test/orders"
-    assert dialog.method == "GET"
+    {_workbench, form} = asked_replay(conn, view)
+    assert form.exchange_id == nil
+    assert form.url == "https://list-replay.example.test/orders"
+    assert form.method == "GET"
   end
 
   test "Examples lists the examples of the operations it implements; a pick tries one",
@@ -297,12 +301,10 @@ defmodule AlterneraWeb.PipelinesLive.ListReplayTest do
     refute has_element?(view, "#replay-picker-examples-empty")
 
     view |> element("#replay-picker-example-#{example.id}") |> render_click()
-    render(view)
 
-    dialog = modal(view)
-    assert dialog.open
-    assert dialog.url == "https://list-replay.example.test/orders/o-1"
-    assert dialog.example.key == "found"
+    {_workbench, form} = asked_replay(conn, view)
+    assert form.url == "https://list-replay.example.test/orders/o-1"
+    assert form.example.key == "found"
   end
 
   test "past twenty examples, a link to the definition's row in the API view",
@@ -425,11 +427,9 @@ defmodule AlterneraWeb.PipelinesLive.ListReplayTest do
     refute switch =~ "push"
 
     view |> element("#replay-picker-example-#{example.id}") |> render_click()
-    render(view)
 
-    dialog = modal(view)
-    assert dialog.open
-    assert dialog.example.key == "found"
+    {_workbench, form} = asked_replay(conn, view)
+    assert form.example.key == "found"
   end
 
   test "the Connected row reads the stored copy when the exchange is gone",
@@ -456,28 +456,24 @@ defmodule AlterneraWeb.PipelinesLive.ListReplayTest do
     refute render(view) =~ "token=secret"
 
     view |> element("#replay-picker-connected") |> render_click()
-    render(view)
 
-    dialog = modal(view)
-    assert dialog.open
-    assert dialog.exchange_id == gone.id
-    assert has_element?(view, "#replay-pipeline-source", "from the stored copy of")
+    {workbench, form} = asked_replay(conn, view)
+    assert form.exchange_id == gone.id
+    assert has_element?(workbench, "#p0-replay-pipeline-source", "from the stored copy of")
   end
 
-  test "a pick opens the dialog on the list", %{conn: conn, tenant: tenant} do
+  test "a pick opens the request through the pipeline", %{conn: conn, tenant: tenant} do
     pipeline = pipeline(tenant)
     shown = exchange(tenant)
     run = record(tenant, pipeline, shown)
 
     view = conn |> tree(pipeline) |> open_picker(pipeline)
     view |> element("#replay-picker-row-#{run.id}") |> render_click()
-    render(view)
 
-    assigns = modal(view)
-    assert assigns.open
-    assert assigns.exchange_id == shown.id
-    assert assigns.pipeline.id == to_string(pipeline.id)
-    assert assigns.pipeline.revision == pipeline.revision
+    {_workbench, form} = asked_replay(conn, view)
+    assert form.exchange_id == shown.id
+    assert form.pipeline.id == to_string(pipeline.id)
+    assert form.pipeline.revision == pipeline.revision
     assert assigns(view).replay_picker == nil
   end
 
@@ -489,8 +485,7 @@ defmodule AlterneraWeb.PipelinesLive.ListReplayTest do
     view = conn |> tree(pipeline) |> open_picker(pipeline)
     render_click(view, "replay_picker_pick", %{"exchange" => elsewhere.id})
 
-    assert assigns(view).replay == nil
-    assert modal(view) == nil
+    refute_push_event(view, "workbench:open", %{})
   end
 
   test "a pick with no popover open is refused", %{conn: conn, tenant: tenant} do
@@ -501,7 +496,7 @@ defmodule AlterneraWeb.PipelinesLive.ListReplayTest do
     view = tree(conn, pipeline)
     render_click(view, "replay_picker_pick", %{"exchange" => shown.id})
 
-    assert assigns(view).replay == nil
+    refute_push_event(view, "workbench:open", %{})
   end
 
   test "a private pipeline offers nothing", %{conn: conn, tenant: tenant} do
@@ -540,20 +535,5 @@ defmodule AlterneraWeb.PipelinesLive.ListReplayTest do
     view |> element("#pipeline-details-replay-#{pipeline.id}") |> render_click()
 
     assert has_element?(view, "#replay-picker-dialog #replay-picker-row-#{run.id}")
-  end
-
-  test "Show on the flow goes to the flow's Executions on the exchange",
-       %{conn: conn, tenant: tenant} do
-    pipeline = pipeline(tenant)
-    view = tree(conn, pipeline)
-    id = Ecto.UUID.generate()
-
-    send(
-      view.pid,
-      {ReplayModal, :show_run, "pipelines-replay-modal",
-       %{pipeline_id: to_string(pipeline.id), exchange_id: id}}
-    )
-
-    assert_redirect(view, "/pipelines/#{pipeline.id}/flow?exchange=#{id}&pipeline_tab=executions")
   end
 end

@@ -556,6 +556,8 @@ defmodule Alternera.Accounts.Tenant do
       accept [:release_control]
       require_atomic? false
       description "Switch whether a saved pipeline waits for a release"
+
+      change Alternera.Accounts.Changes.GuardReleaseControl
     end
 
     # Through `Alternera.TenantFeatures.put/4`, which announces the switch;
@@ -569,7 +571,7 @@ defmodule Alternera.Accounts.Tenant do
         allow_nil? false
         # `TenantFeatures.stored_ids/0`, written out: that module names this one.
         constraints match:
-                      ~r/\A(pipelines|tests|migrations|resources|systems|specs|requests|alerts|observatory|simulator)\z/
+                      ~r/\A(pipelines|releases|tests|migrations|resources|systems|specs|requests|alerts|observatory|simulator)\z/
       end
 
       argument :on?, :boolean, allow_nil?: false
@@ -1202,7 +1204,7 @@ defmodule Alternera.Accounts.Tenant do
       default false
       public? true
 
-      description "Serves this tenant's reverse-proxy sites. Turning it on needs the reverse_proxy feature; turning it off is always allowed."
+      description "Serves this tenant's reverse-proxy sites. Every installation has it; no licence is needed."
     end
 
     attribute :max_reverse_sites, :integer do

@@ -10,6 +10,7 @@ defmodule AlterneraWeb.TenantShowFeaturesTabTest do
   import Alternera.TestHelpers
   import Phoenix.LiveViewTest
 
+  alias Alternera.Pipelines.Releases
   alias Alternera.TenantFeatures
 
   setup %{conn: conn} do
@@ -19,6 +20,7 @@ defmodule AlterneraWeb.TenantShowFeaturesTabTest do
     %{
       conn: log_in_user(conn, user),
       tenant: tenant,
+      user: user,
       path: "/tenants/#{tenant.id}?tenants_tab=features"
     }
   end
@@ -81,6 +83,41 @@ defmodule AlterneraWeb.TenantShowFeaturesTabTest do
     view |> element("#feature-switch-alerts") |> render_click()
     view |> element("#feature-off-form") |> render_submit()
     assert TenantFeatures.off?(ctx.tenant.id, :alerts)
+  end
+
+  test "Releases, not in use: off at once, and its page goes from Pipelines", ctx do
+    {:ok, pipelines, _html} = live(ctx.conn, "/pipelines")
+    assert has_element?(pipelines, "#pipelines-tabs [phx-value-tab='releases']")
+
+    {:ok, view, _html} = live(ctx.conn, ctx.path)
+    assert has_element?(view, "[phx-value-tab='git_repository']")
+    view |> element("#feature-switch-releases") |> render_click()
+    assert has_element?(view, "#feature-switch-releases[aria-checked='false']")
+    assert TenantFeatures.off?(ctx.tenant.id, :releases)
+    refute has_element?(view, "[phx-value-tab='git_repository']")
+    assert has_element?(view, "[phx-value-tab='environments']")
+
+    {:ok, pipelines, _html} = live(ctx.conn, "/pipelines")
+    refute has_element?(pipelines, "#pipelines-tabs [phx-value-tab='releases']")
+    assert has_element?(pipelines, "#pipelines-tabs [phx-value-tab='apis']")
+  end
+
+  test "Releases, in use: says what to do first and cannot be confirmed", ctx do
+    {:ok, _} = Releases.turn_on(ctx.tenant, ctx.user)
+
+    {:ok, view, _html} = live(ctx.conn, ctx.path)
+    view |> element("#feature-switch-releases") |> render_click()
+
+    assert has_element?(view, "#feature-off-warning", "Release control is on")
+    assert has_element?(view, "#feature-off-show[href*='pipelines_tab=releases']")
+    refute has_element?(view, "#feature-off-confirm")
+
+    # Not by a pushed event either.
+    view |> element("#feature-off-form") |> render_submit()
+    refute TenantFeatures.off?(ctx.tenant.id, :releases)
+
+    view |> element("#feature-off-cancel", "Close") |> render_click()
+    assert has_element?(view, "#feature-switch-releases[aria-checked='true']")
   end
 
   test "a feature the installation lacks has a reason in place of a switch", ctx do

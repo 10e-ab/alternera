@@ -963,7 +963,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowTest do
 
   describe "the Workbench tab" do
     setup do
-      set_feature_flag(:workbench_enabled, true)
       raise_module_level(WorkbenchLive, :info)
       :ok
     end

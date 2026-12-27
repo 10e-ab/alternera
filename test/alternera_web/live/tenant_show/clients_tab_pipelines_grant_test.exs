@@ -1,16 +1,16 @@
 defmodule AlterneraWeb.TenantShow.ClientsTabPipelinesGrantTest do
   @moduledoc """
-  The "Pipelines may act as this client" checkbox of the create and edit
-  client modals, and the badge the list shows for a client that has it.
+  The "Pipelines may act as this client" switch of the client tab, and the badge the list shows for a client that has it.
 
   The flag is `Client.pipelines_may_act_as`: a pipeline's Request step may
   call the forward side as that client. Only a tenant admin may change it (the
   resource policy refuses anyone else), so the box is shown to tenant admins
-  only, and a save from a modal without it leaves the grant alone.
+  only, and a save from a form without it leaves the grant alone.
   """
 
   use AlterneraWeb.ConnCase, async: true
 
+  import AlterneraWeb.WorkbenchHelpers, only: [open_client: 3, save_client: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -18,34 +18,7 @@ defmodule AlterneraWeb.TenantShow.ClientsTabPipelinesGrantTest do
 
   alias Alternera.Accounts.Client
 
-  @hint "Lets a pipeline's Request step call the forward side as this client. " <>
-          "Forward-side pipelines matched on this client add the called service's credentials."
-
-  # The tenant page admits tenant admins only, so a developer is mounted in
-  # an isolated host, exactly as the page would pass it if one could reach it.
-  defmodule HostLive do
-    @moduledoc false
-    use AlterneraWeb, :live_view
-
-    alias AlterneraWeb.TenantShow.ClientsTab
-
-    @impl true
-    def mount(_params, %{"tenant" => tenant, "user" => user}, socket) do
-      {:ok, assign(socket, tenant: tenant, current_user: user)}
-    end
-
-    @impl true
-    def render(assigns) do
-      ~H"""
-      <.live_component
-        module={ClientsTab}
-        id="clients-tab"
-        tenant={@tenant}
-        current_user={@current_user}
-      />
-      """
-    end
-  end
+  @hint "A pipeline's Request step may call the forward side as this client."
 
   setup %{conn: conn} do
     tenant = create_tenant()
@@ -70,49 +43,32 @@ defmodule AlterneraWeb.TenantShow.ClientsTabPipelinesGrantTest do
     Ash.get!(Client, user.id, tenant: tenant.id, authorize?: false)
   end
 
-  defp open_create_modal(view) do
-    view |> element("#new-client") |> render_click()
-    assert has_element?(view, "form#create-client-form")
-  end
-
-  defp open_edit_modal(view, user) do
-    assert_eventually(fn ->
-      assert has_element?(view, "#edit-client-#{user.id}")
-    end)
-
-    view |> element("#edit-client-#{user.id}") |> render_click()
-    assert has_element?(view, "form#edit-client-form")
-  end
-
   test "create: the box is offered unticked, and ticking it stores the grant", %{
     conn: conn,
     tenant: tenant
   } do
-    view = open_tab(conn, tenant)
-    open_create_modal(view)
+    view = open_client(conn, tenant, :new)
 
-    assert has_element?(view, "#create_client_pipelines_may_act_as")
-    refute has_element?(view, "#create_client_pipelines_may_act_as[checked]")
+    assert has_element?(view, "#p0-client-pipelines-may-act-as")
+    refute has_element?(view, "#p0-client-pipelines-may-act-as[checked]")
 
     assert has_element?(
              view,
-             "label[for='create_client_pipelines_may_act_as']",
+             "label[for='p0-client-pipelines-may-act-as']",
              "Pipelines may act as this client"
            )
 
-    assert has_element?(view, "#create_client_pipelines_may_act_as_hint", @hint)
+    assert has_element?(view, "#p0-client-pipelines-may-act-as-hint", @hint)
 
-    view
-    |> form("form#create-client-form", %{
-      "create_client_form" => %{
-        "display_name" => "Billing caller",
-        "pipelines_may_act_as" => "true"
-      }
+    save_client(view, %{
+      "display_name" => "Billing caller",
+      "pipelines_may_act_as" => "true"
     })
-    |> render_submit()
 
     assert [user] = tenant_clients(tenant)
     assert user.pipelines_may_act_as == true
+
+    view = open_tab(conn, tenant)
 
     assert_eventually(fn ->
       assert has_element?(view, "#client-pipelines-grant-#{user.id}")
@@ -123,17 +79,14 @@ defmodule AlterneraWeb.TenantShow.ClientsTabPipelinesGrantTest do
     conn: conn,
     tenant: tenant
   } do
-    view = open_tab(conn, tenant)
-    open_create_modal(view)
+    view = open_client(conn, tenant, :new)
 
-    view
-    |> form("form#create-client-form", %{
-      "create_client_form" => %{"display_name" => "Plain"}
-    })
-    |> render_submit()
+    save_client(view, %{"display_name" => "Plain"})
 
     assert [user] = tenant_clients(tenant)
     assert user.pipelines_may_act_as == false
+
+    view = open_tab(conn, tenant)
 
     assert_eventually(fn -> assert has_element?(view, "#edit-client-#{user.id}") end)
     refute has_element?(view, "#client-pipelines-grant-#{user.id}")
@@ -141,31 +94,19 @@ defmodule AlterneraWeb.TenantShow.ClientsTabPipelinesGrantTest do
 
   test "edit: shows the stored value, and unticking clears it", %{conn: conn, tenant: tenant} do
     user = create_client(tenant, %{pipelines_may_act_as: true})
-    view = open_tab(conn, tenant)
+    view = open_client(conn, tenant, user)
+    assert has_element?(view, "#p0-client-pipelines-may-act-as[checked]")
 
-    open_edit_modal(view, user)
-    assert has_element?(view, "#edit_client_pipelines_may_act_as[checked]")
-
-    view
-    |> form("form#edit-client-form", %{
-      "edit_client_form" => %{"pipelines_may_act_as" => "false"}
-    })
-    |> render_submit()
+    save_client(view, %{"pipelines_may_act_as" => "false"})
 
     assert reload_user(user, tenant).pipelines_may_act_as == false
   end
 
   test "edit: ticking the box stores the grant", %{conn: conn, tenant: tenant} do
     user = create_client(tenant, %{})
-    view = open_tab(conn, tenant)
+    view = open_client(conn, tenant, user)
 
-    open_edit_modal(view, user)
-
-    view
-    |> form("form#edit-client-form", %{
-      "edit_client_form" => %{"pipelines_may_act_as" => "true"}
-    })
-    |> render_submit()
+    save_client(view, %{"pipelines_may_act_as" => "true"})
 
     assert reload_user(user, tenant).pipelines_may_act_as == true
   end
@@ -175,21 +116,15 @@ defmodule AlterneraWeb.TenantShow.ClientsTabPipelinesGrantTest do
     create_membership(developer, tenant, "developer")
     user = create_client(tenant, %{pipelines_may_act_as: true})
 
-    {:ok, view, _html} =
-      live_isolated(build_conn(), HostLive, session: %{"tenant" => tenant, "user" => developer})
+    conn = log_in_user(build_conn(), developer)
+    view = open_client(conn, tenant, :new)
+    refute has_element?(view, "#p0-client-pipelines-may-act-as")
 
-    open_create_modal(view)
-    refute has_element?(view, "#create_client_pipelines_may_act_as")
+    view = open_client(conn, tenant, user)
+    refute has_element?(view, "#p0-client-pipelines-may-act-as")
 
-    open_edit_modal(view, user)
-    refute has_element?(view, "#edit_client_pipelines_may_act_as")
-
-    # A save from that modal leaves the grant alone.
-    view
-    |> form("form#edit-client-form", %{
-      "edit_client_form" => %{"display_name" => "Renamed by a developer"}
-    })
-    |> render_submit()
+    # A save from that tab leaves the grant alone.
+    save_client(view, %{"display_name" => "Renamed by a developer"})
 
     reloaded = reload_user(user, tenant)
     assert reloaded.display_name == "Renamed by a developer"

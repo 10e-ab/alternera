@@ -20,7 +20,6 @@ defmodule AlterneraWeb.WorkbenchLiveTest do
   alias AlterneraWeb.WorkbenchLive
 
   setup %{conn: conn} do
-    set_feature_flag(:workbench_enabled, true)
     # What does not open is logged at warning and info level.
     raise_module_level(WorkbenchLive, :info)
     tenant = create_tenant()
@@ -100,14 +99,6 @@ defmodule AlterneraWeb.WorkbenchLiveTest do
       assert has_element?(view, "#workbench[phx-hook='Workbench']")
       refute has_element?(view, "#workbench-modal")
       refute has_element?(view, "#workbench-state[data-state=\'minimised\']")
-    end
-
-    test "renders nothing at all with the feature off", %{conn: conn} do
-      set_feature_flag(:workbench_enabled, false)
-      view = mount_workbench(conn)
-
-      assert has_element?(view, "#workbench-off")
-      refute has_element?(view, "#workbench")
     end
   end
 

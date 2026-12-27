@@ -168,7 +168,7 @@
 
   <%!-- Executions Table --%>
   <div data-palette-section="Executions">
-    <%!-- With the Workbench on a row click opens the execution there
+    <%!-- A row click opens the execution as a Workbench tab
          (`toggle_expand`), so no chevron promises it expands. --%>
     <.alternera_expandable_table
       id="test-executions-table"
@@ -179,7 +179,7 @@
       expanded_ids={@expanded_rows}
       expand_event="toggle_expand"
       expand_target={@myself}
-      chevron={!Workbench.enabled?()}
+      chevron={false}
     >
       <:col label="Time" class="w-56" type="datetime" field={:inserted_at}></:col>
       <:col :let={execution} label="Test">
@@ -658,8 +658,8 @@
             :if={execution.http_exchange_id || execution.test_id}
             class="pt-4 border-t border-gray-200 dark:border-gray-700 flex items-center gap-3"
           >
-            <%!-- `data-workbench-open`: with the Workbench on, the exchange
-                  opens there as a tab and this page stays. --%>
+            <%!-- The exchange opens as a Workbench tab
+                  (`data-workbench-open`) and this page stays. --%>
             <%= if execution.http_exchange_id do %>
               <.link
                 id={"execution-view-exchange-#{execution.id}"}
@@ -671,24 +671,12 @@
                 <.icon name="hero-arrow-top-right-on-square" class="w-4 h-4 mr-2" /> View Exchange
               </.link>
             <% end %>
-            <%!-- `data-workbench-open`: with the Workbench on, the editor
-                  opens there as a tab instead (`AlterneraWeb.Workbench`). --%>
+            <%!-- The editor opens as a Workbench tab
+                  (`data-workbench-open`). --%>
             <%= if execution.test_id do %>
-              <%!-- The editor is this page's: a patch, with this tab's params
-                    kept behind it and Close coming back to the tab. A stream
-                    row is rendered when it is inserted, so
-                    `data-return-to-current` (live_link_urls.js) takes
-                    `return_to` from the URL at click time. --%>
               <.link
                 id={"execution-edit-test-#{execution.id}"}
-                patch={
-                  ModalEditorNav.editor_path(
-                    "/tests/#{execution.test_id}/edit",
-                    "/tests",
-                    @url_params
-                  ) <> "&test_run=#{execution.id}"
-                }
-                data-return-to-current
+                patch={"/tests/#{execution.test_id}/edit?tests_tab=executions&test_run=#{execution.id}"}
                 data-no-expand
                 data-workbench-open={"test:#{execution.test_id}?run=#{execution.id}"}
                 class="alternera-btn alternera-btn-outline"

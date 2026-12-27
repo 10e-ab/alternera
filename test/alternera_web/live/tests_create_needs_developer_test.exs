@@ -12,6 +12,9 @@ defmodule AlterneraWeb.TestsCreateNeedsDeveloperTest do
 
   use AlterneraWeb.ConnCase, async: true
 
+  import AlterneraWeb.WorkbenchHelpers,
+    only: [asked_tab: 1, live_test_editor: 2, open_workbench: 2]
+
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
   import ExUnit.CaptureLog
@@ -128,19 +131,6 @@ defmodule AlterneraWeb.TestsCreateNeedsDeveloperTest do
       assert_patch_or_stay(view)
       assert tests(tenant) == []
     end
-
-    test "is refused when save_test is pushed by hand", %{conn: conn, tenant: tenant} do
-      {:ok, view, _html} = live(conn, "/tests")
-
-      log =
-        capture_log(fn ->
-          render_hook(view, "save_test", %{"test" => mock_params("Pushed by hand")})
-          assert_refused(view, @denied)
-        end)
-
-      assert_refusal_logged(log, "TestsLive save_test", tenant.id)
-      assert tests(tenant) == []
-    end
   end
 
   for role <- ["developer", "tenant_admin"] do
@@ -162,22 +152,16 @@ defmodule AlterneraWeb.TestsCreateNeedsDeveloperTest do
         {:ok, view, _html} = live(conn, "/tests")
 
         view |> element("#new-test-menu-mock") |> render_click()
-        {path, _flash} = assert_redirect(view, @notify_timeout)
-        assert path =~ "/tests/new?"
-        assert path =~ "type=mock"
-
-        {:ok, editor, _html} = live(conn, path)
-        assert has_element?(editor, "#test-editor-form")
+        editor = open_workbench(conn, asked_tab(view))
+        assert has_element?(editor, "#p0-test-editor-form")
 
         editor
-        |> form("#test-editor-form", test: mock_params("Made by a #{unquote(role)}"))
+        |> form("#p0-test-editor-form", test: mock_params("Made by a #{unquote(role)}"))
         |> render_submit()
 
-        # Save keeps the editor open (feature 055): a new test opens again
-        # at its own edit route.
-        saved_to = assert_patch(editor, @notify_timeout)
-        assert saved_to =~ ~r{/tests/[0-9a-f-]+/edit}
-        assert [%{type: :mock, name: name}] = tests(tenant)
+        assert [%{type: :mock, id: id, name: name}] = tests(tenant)
+        # Save keeps the editor open (feature 055), as the saved test's tab.
+        assert has_element?(editor, "[data-workbench-tab='test:#{id}']")
         assert name == "Made by a #{unquote(role)}"
       end
 
@@ -190,16 +174,16 @@ defmodule AlterneraWeb.TestsCreateNeedsDeveloperTest do
             response_content_type: "application/json"
           })
 
-        {:ok, editor, _html} = live(conn, "/tests/new?type=mock&from_exchange=#{exchange.id}")
-        assert has_element?(editor, "#test-editor-form")
+        {:ok, editor, _html} =
+          live_test_editor(conn, "/tests/new?type=mock&from_exchange=#{exchange.id}")
 
-        editor |> form("#test-editor-form", test: %{}) |> render_submit()
+        assert has_element?(editor, "#p0-test-editor-form")
 
-        # Save keeps the editor open (feature 055): a new test opens again
-        # at its own edit route.
-        saved_to = assert_patch(editor, @notify_timeout)
-        assert saved_to =~ ~r{/tests/[0-9a-f-]+/edit}
-        assert [%{type: :mock} = mock] = tests(tenant)
+        editor |> form("#p0-test-editor-form", test: %{}) |> render_submit()
+
+        assert [%{type: :mock, id: id} = mock] = tests(tenant)
+        # Save keeps the editor open (feature 055), as the saved test's tab.
+        assert has_element?(editor, "[data-workbench-tab='test:#{id}']")
         assert mock.created_from_request_id == exchange.id
       end
 
@@ -208,18 +192,18 @@ defmodule AlterneraWeb.TestsCreateNeedsDeveloperTest do
         tenant: tenant
       } do
         user = MaskingFixtures.member(tenant, unquote(role))
-        {:ok, editor, _html} = live(log_in_user(conn, user), "/tests/new?type=mock")
+        {:ok, editor, _html} = live_test_editor(log_in_user(conn, user), "/tests/new?type=mock")
 
         MaskingFixtures.set_role_unannounced(user, tenant, "log_viewer")
 
         log =
           capture_log(fn ->
             editor
-            |> form("#test-editor-form", test: mock_params("After the demotion"))
+            |> form("#p0-test-editor-form", test: mock_params("After the demotion"))
             |> render_submit()
           end)
 
-        assert has_element?(editor, "#test-editor-form-error", @denied)
+        assert has_element?(editor, "#p0-test-editor-form-error", @denied)
         assert_refusal_logged(log, "TestsLive.Editor save", tenant.id)
         assert tests(tenant) == []
       end

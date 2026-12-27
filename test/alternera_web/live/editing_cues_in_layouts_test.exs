@@ -76,7 +76,6 @@ defmodule AlterneraWeb.EditingCuesInLayoutsTest do
 
   describe "the canvas" do
     test "a Workbench tab shows who is in the draft in the frame's title row", ctx do
-      set_feature_flag(:workbench_enabled, true)
       {:ok, view, _html} = live_isolated(ctx.conn, AlterneraWeb.WorkbenchLive, session: %{})
 
       render_hook(view, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})
@@ -96,7 +95,6 @@ defmodule AlterneraWeb.EditingCuesInLayoutsTest do
     end
 
     test "the user in another window is in the title row too", ctx do
-      set_feature_flag(:workbench_enabled, true)
       {:ok, view, _html} = live_isolated(ctx.conn, AlterneraWeb.WorkbenchLive, session: %{})
 
       render_hook(view, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})
@@ -209,7 +207,6 @@ defmodule AlterneraWeb.EditingCuesInLayoutsTest do
 
   describe "the Text layout" do
     test "a Workbench tab shows who is in the editor's draft in the frame's title row", ctx do
-      set_feature_flag(:workbench_enabled, true)
       {:ok, view, _html} = live_isolated(ctx.conn, AlterneraWeb.WorkbenchLive, session: %{})
 
       render_hook(view, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})

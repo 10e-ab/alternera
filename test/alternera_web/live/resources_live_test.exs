@@ -1001,7 +1001,6 @@ defmodule AlterneraWeb.ResourcesLiveTest do
     end
 
     test "the index offers the package's Workbench items", %{conn: conn, tenant: tenant} do
-      set_feature_flag(:workbench_enabled, true)
       {:ok, view, _html} = live(conn, "/resources")
 
       assert has_element?(
@@ -1011,7 +1010,7 @@ defmodule AlterneraWeb.ResourcesLiveTest do
              )
     end
 
-    test "opening a Workbench item without a Workbench says so", %{conn: conn} do
+    test "opening a Workbench item before the Workbench is there says so", %{conn: conn} do
       {:ok, view, _html} = live(conn, @units <> "?view=bases")
 
       send(
@@ -1022,7 +1021,7 @@ defmodule AlterneraWeb.ResourcesLiveTest do
 
       assert_push_event(view, "notification", %{
         type: "error",
-        message: "Turn the Workbench on to open this"
+        message: "The Workbench is not open yet; reload the page and try again"
       })
     end
 

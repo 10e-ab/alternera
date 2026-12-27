@@ -23,8 +23,7 @@ config :alternera,
   features: %{
     probes_enabled: false,
     scenarios_enabled: false,
-    observatory_enabled: true,
-    workbench_enabled: false
+    observatory_enabled: true
   }
 
 # The assistant's coding agent is the test double in test/support/fake_agent

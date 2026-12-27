@@ -98,7 +98,6 @@ defmodule AlterneraWeb.WorkbenchExampleItemTest do
   """
 
   setup %{conn: conn} do
-    set_feature_flag(:workbench_enabled, true)
     raise_module_level(WorkbenchLive, :info)
     raise_module_level(ReplayModal, :warning)
 

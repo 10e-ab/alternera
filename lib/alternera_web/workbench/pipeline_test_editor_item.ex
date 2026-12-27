@@ -17,7 +17,7 @@ defmodule AlterneraWeb.Workbench.PipelineTestEditorItem do
       for the same pipeline (`storage_key/1`).
 
   The Tests panel of the pipeline editor opens both (a test's pencil, New
-  test), with the Workbench on and for a member who may write tests.
+  test), for a member who may write tests.
 
   ## The tab
 

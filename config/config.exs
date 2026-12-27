@@ -117,8 +117,7 @@ config :alternera,
   features: %{
     probes_enabled: false,
     scenarios_enabled: false,
-    observatory_enabled: false,
-    workbench_enabled: true
+    observatory_enabled: false
   },
   ash_domains: [
     Alternera.Accounts,

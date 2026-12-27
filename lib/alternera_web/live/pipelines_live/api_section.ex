@@ -33,9 +33,8 @@ defmodule AlterneraWeb.PipelinesLive.ApiSection do
   Its host reads it again with `refresh/1` when a definition or an example
   is saved elsewhere (`ApiDefinitions.topic/1`).
 
-  The definitions, examples and Try open in the Workbench, so they are
-  links only with the Workbench on; Add and Generate only for a user who
-  may write (`can_write`).
+  The definitions, examples and Try open in the Workbench; Add and Generate
+  are there only for a user who may write (`can_write`).
 
   The status runs a drift report per covering definition, so it is read
   when the component first gets the pipeline, again when the saved
@@ -102,7 +101,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiSection do
     socket =
       socket
       |> assign(assigns)
-      |> assign(:workbench?, Workbench.enabled?())
 
     pipeline = socket.assigns.pipeline
     read_for = {pipeline.id, Map.get(pipeline, :updated_at)}
@@ -208,7 +206,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiSection do
                 prefix={@prefix}
                 entry={entry}
                 tenant_id={@tenant_id}
-                workbench?={@workbench?}
               />
               <div
                 :for={operation <- entry.operations}
@@ -243,7 +240,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiSection do
                 examples={Map.get(@examples, {to_string(entry.id), operation.key}, [])}
                 pipeline_id={@pipeline.id}
                 tenant_id={@tenant_id}
-                workbench?={@workbench?}
               />
             <% :wraps -> %>
               <div id={@prefix <> "-api-wraps-#{entry.id}"}>
@@ -251,7 +247,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiSection do
                   prefix={@prefix}
                   entry={entry}
                   tenant_id={@tenant_id}
-                  workbench?={@workbench?}
                 />
                 <div
                   :for={operation <- entry.operations}
@@ -286,7 +281,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiSection do
                   examples={Map.get(@examples, {to_string(entry.id), operation.key}, [])}
                   pipeline_id={@pipeline.id}
                   tenant_id={@tenant_id}
-                  workbench?={@workbench?}
                 />
               </div>
             <% :addable -> %>
@@ -300,11 +294,10 @@ defmodule AlterneraWeb.PipelinesLive.ApiSection do
                     prefix={@prefix}
                     entry={entry}
                     tenant_id={@tenant_id}
-                    workbench?={@workbench?}
                   />
                 </span>
                 <button
-                  :if={@can_write and @workbench?}
+                  :if={@can_write}
                   type="button"
                   id={@prefix <> "-api-add-#{entry.id}"}
                   phx-click="add"
@@ -329,26 +322,21 @@ defmodule AlterneraWeb.PipelinesLive.ApiSection do
   attr :prefix, :string, required: true
   attr :entry, :map, required: true
   attr :tenant_id, :string, required: true
-  attr :workbench?, :boolean, required: true
 
-  # The definition's name: with the Workbench on, a button that opens its
-  # tab (the `Workbench` hook catches `data-workbench-open` on the page and
-  # in the Workbench alike); without it, the name alone.
+  # The definition's name: a button that opens its tab (the
+  # `Workbench` hook catches `data-workbench-open` on the page and in the
+  # Workbench alike).
   defp definition_name(assigns) do
     ~H"""
-    <%= if @workbench? do %>
-      <button
-        type="button"
-        id={@prefix <> "-api-open-#{@entry.id}"}
-        data-workbench-open={ApiDefinitionItem.key(@tenant_id, @entry.id)}
-        title={"Open the API definition #{@entry.name}"}
-        class="font-medium text-blue-600 hover:underline dark:text-blue-400"
-      >
-        {@entry.name}
-      </button>
-    <% else %>
-      <span class="font-medium text-gray-700 dark:text-gray-200">{@entry.name}</span>
-    <% end %>
+    <button
+      type="button"
+      id={@prefix <> "-api-open-#{@entry.id}"}
+      data-workbench-open={ApiDefinitionItem.key(@tenant_id, @entry.id)}
+      title={"Open the API definition #{@entry.name}"}
+      class="font-medium text-blue-600 hover:underline dark:text-blue-400"
+    >
+      {@entry.name}
+    </button>
     """
   end
 
@@ -389,10 +377,9 @@ defmodule AlterneraWeb.PipelinesLive.ApiSection do
   attr :examples, :list, required: true
   attr :pipeline_id, :any, required: true
   attr :tenant_id, :string, required: true
-  attr :workbench?, :boolean, required: true
 
   # An operation's examples: the key (opening the example's tab) and
-  # summary, and Try through this pipeline; links only with the Workbench.
+  # summary, and Try through this pipeline.
   defp example_list(assigns) do
     ~H"""
     <ul
@@ -400,23 +387,18 @@ defmodule AlterneraWeb.PipelinesLive.ApiSection do
       class="space-y-0.5 pl-4"
     >
       <li :for={example <- @examples} class="flex items-center gap-2">
-        <%= if @workbench? do %>
-          <button
-            type="button"
-            id={@prefix <> "-api-example-open-#{example.id}"}
-            data-workbench-open={ExampleItem.key(@tenant_id, example.id)}
-            class="font-mono text-blue-600 hover:underline dark:text-blue-400"
-          >
-            {example.key}
-          </button>
-        <% else %>
-          <span class="font-mono text-gray-700 dark:text-gray-200">{example.key}</span>
-        <% end %>
+        <button
+          type="button"
+          id={@prefix <> "-api-example-open-#{example.id}"}
+          data-workbench-open={ExampleItem.key(@tenant_id, example.id)}
+          class="font-mono text-blue-600 hover:underline dark:text-blue-400"
+        >
+          {example.key}
+        </button>
         <span class="min-w-0 flex-1 truncate text-gray-500 dark:text-gray-400">
           {(example.body || %{})["summary"]}
         </span>
         <button
-          :if={@workbench?}
           type="button"
           id={@prefix <> "-api-example-try-#{example.id}"}
           data-workbench-open={

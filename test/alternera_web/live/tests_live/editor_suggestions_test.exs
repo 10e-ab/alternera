@@ -9,6 +9,7 @@ defmodule AlterneraWeb.TestsLive.EditorSuggestionsTest do
   """
 
   use AlterneraWeb.ConnCase, async: true
+  import AlterneraWeb.WorkbenchHelpers
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -80,9 +81,9 @@ defmodule AlterneraWeb.TestsLive.EditorSuggestionsTest do
         created_from_request_id: ctx.exchange.id
       })
 
-    {:ok, view, _html} = live(ctx.conn, "/tests/#{mock.id}/edit")
+    {:ok, view, _html} = live_test_editor(ctx.conn, "/tests/#{mock.id}/edit")
 
-    assert suggests?(view, ~s(input[id^="response-header-name-"]), "x-request-id")
+    assert suggests?(view, ~s(input[id^="p0-response-header-name-"]), "x-request-id")
   end
 
   test "a probe's header and parameter names suggest the exchange's request's", ctx do
@@ -99,10 +100,15 @@ defmodule AlterneraWeb.TestsLive.EditorSuggestionsTest do
         created_from_request_id: ctx.exchange.id
       })
 
-    {:ok, view, _html} = live(ctx.conn, "/tests/#{probe.id}/edit")
+    {:ok, view, _html} = live_test_editor(ctx.conn, "/tests/#{probe.id}/edit")
 
-    assert suggests?(view, ~s(input[id^="header-name-"][phx-value-old-name="x-old"]), "x-trace")
-    assert suggests?(view, ~s(input[id^="query-param-name-"][phx-value-old-name="q"]), "page")
+    assert suggests?(
+             view,
+             ~s(input[id^="p0-header-name-"][phx-value-old-name="x-old"]),
+             "x-trace"
+           )
+
+    assert suggests?(view, ~s(input[id^="p0-query-param-name-"][phx-value-old-name="q"]), "page")
   end
 
   test "the probe's Target URL offers the environment's variables after {{", ctx do
@@ -130,15 +136,15 @@ defmodule AlterneraWeb.TestsLive.EditorSuggestionsTest do
         environment_id: env.id
       })
 
-    {:ok, view, _html} = live(ctx.conn, "/tests/#{probe.id}/edit")
+    {:ok, view, _html} = live_test_editor(ctx.conn, "/tests/#{probe.id}/edit")
 
     assert has_element?(
              view,
-             ~s(#test_target_url[phx-hook$=".SuggestInput"][data-suggest-mode="variable"])
+             ~s(#p0-test_target_url[phx-hook$=".SuggestInput"][data-suggest-mode="variable"])
            )
 
-    assert suggests?(view, "#test_target_url", "API_HOST")
-    assert has_element?(view, "#test_target_url-suggestions[phx-update='ignore']")
+    assert suggests?(view, "#p0-test_target_url", "API_HOST")
+    assert has_element?(view, "#p0-test_target_url-suggestions[phx-update='ignore']")
   end
 
   test "body assertions suggest the bodies' JSON paths", ctx do
@@ -173,7 +179,7 @@ defmodule AlterneraWeb.TestsLive.EditorSuggestionsTest do
         }
       })
 
-    {:ok, view, _html} = live(ctx.conn, "/tests/#{spy.id}/edit")
+    {:ok, view, _html} = live_test_editor(ctx.conn, "/tests/#{spy.id}/edit")
 
     # JSON path: written as Warpath reads it.
     assert suggests?(view, ~s(input[id$="-json-path"]), "$.user.email")

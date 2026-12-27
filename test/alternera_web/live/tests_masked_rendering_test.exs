@@ -13,6 +13,7 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
 
   use AlterneraWeb.ConnCase, async: true
 
+  import AlterneraWeb.WorkbenchHelpers, only: [live_test_editor: 2, open_workbench: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -164,6 +165,9 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
     |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
   end
 
+  defp open_execution(ctx, user, execution),
+    do: open_workbench(log_in_user(ctx.conn, user), "test-execution:#{execution.id}")
+
   describe "the tests list" do
     test "shows a developer the match conditions masked", ctx do
       {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.editor), "/tests?tests_view=table")
@@ -221,21 +225,13 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
   end
 
   describe "execution details" do
-    test "are masked for a developer in the execution modal", ctx do
+    test "are masked for a developer in the execution's tab", ctx do
       execution = failed_execution(ctx)
+      page = ctx |> open_execution(ctx.editor, execution) |> render()
 
-      {:ok, view, html} =
-        live(
-          log_in_user(ctx.conn, ctx.editor),
-          "/tests?tests_view=table&execution_id=#{execution.id}"
-        )
-
-      for page <- [html, render(view)] do
-        refute_stored_values(page)
-        refute page =~ "tok-SEKRIT-param"
-      end
-
-      page = render(view)
+      refute_stored_values(page)
+      refute page =~ "tok-SEKRIT-param"
+      assert page =~ "Assertion Results"
       assert page =~ "request_header"
       assert page =~ @mask
       # The unmasked parts of the recorded body are still there.
@@ -246,12 +242,9 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
       failed_execution(ctx)
 
       {:ok, view, _html} =
-        live(
-          log_in_user(ctx.conn, ctx.editor),
-          "/tests/#{ctx.spy.id}/edit?test_layout=form"
-        )
+        live_test_editor(log_in_user(ctx.conn, ctx.editor), "/tests/#{ctx.spy.id}/edit")
 
-      view |> element("#test-tab-executions") |> render_click()
+      view |> element("#p0-test-tab-executions") |> render_click()
       html = render(view)
 
       assert html =~ "Header &#39;#{@header}&#39; has value"
@@ -272,14 +265,10 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
     test "accept what was observed, not the mask the page was sent", ctx do
       execution = failed_execution(ctx)
 
-      {:ok, view, _html} =
-        live(
-          log_in_user(ctx.conn, ctx.editor),
-          "/tests?tests_view=table&execution_id=#{execution.id}"
-        )
+      view = open_execution(ctx, ctx.editor, execution)
 
       view
-      |> with_target("#tests-list-tab-mocks_spies")
+      |> with_target("[data-workbench-item]")
       |> render_click("update_assertion", %{"assertion-id" => @assertion_id, "actual" => @mask})
 
       refute_stored_values(render(view))
@@ -288,13 +277,14 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
       assert assertion["value"] == @observed_value
     end
 
-    test "are masked for a developer in the executions tab", ctx do
+    # A click opens the execution in the Workbench; a URL still expands its row.
+    test "are masked for a developer in a row of the executions tab", ctx do
       execution = failed_execution(ctx)
+      path = "/tests?tests_tab=executions&tests_exec_expanded=#{execution.id}"
+      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.editor), path)
+      assert_row_rendered(view, execution.id)
 
-      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.editor), "/tests?tests_tab=executions")
-
-      html = expand_row(view, execution.id)
-
+      html = render(view)
       assert html =~ "Assertion Results"
       assert html =~ @mask
       refute_stored_values(html)
@@ -304,9 +294,9 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
     test "show a tenant admin what was recorded", ctx do
       execution = failed_execution(ctx)
 
-      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.admin), "/tests?tests_tab=executions")
+      view = open_execution(ctx, ctx.admin, execution)
 
-      html = expand_row(view, execution.id)
+      html = render(view)
 
       assert html =~ @observed_value
       assert html =~ @expected_value
@@ -315,14 +305,14 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
     test "do not accept a value redacted before it was stored", ctx do
       execution = failed_execution(ctx, "[REDACTED]")
 
-      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.admin), "/tests?tests_tab=executions")
+      view = open_execution(ctx, ctx.admin, execution)
 
-      assert expand_row(view, execution.id) =~ "Assertion Results"
+      assert render(view) =~ "Assertion Results"
       refute has_element?(view, ~s(button[phx-click="update_assertion"]))
 
       # A page rendered before the button was hidden can still send the event.
       view
-      |> with_target("[data-phx-component]:has(#test-executions-table)")
+      |> with_target("[data-workbench-item]")
       |> render_click("update_assertion", %{
         "assertion-id" => @assertion_id,
         "execution-id" => execution.id,
@@ -341,27 +331,10 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
 
     # Both sides are masked for a developer, so nothing differs on the page and
     # only the record tells that the value was redacted.
-    test "say in the executions tab that the compared values were redacted", ctx do
+    test "say that the compared values were redacted", ctx do
       execution = failed_execution(ctx, "[REDACTED]")
 
-      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.editor), "/tests?tests_tab=executions")
-
-      html = expand_row(view, execution.id)
-
-      assert html =~ "The compared values were redacted before they were stored."
-      refute html =~ "Content is identical"
-      refute has_element?(view, ~s(button[phx-click="enable_normalize_json"]))
-      refute has_element?(view, ~s(button[phx-click="update_assertion"]))
-    end
-
-    test "say in the execution modal that the compared values were redacted", ctx do
-      execution = failed_execution(ctx, "[REDACTED]")
-
-      {:ok, view, _html} =
-        live(
-          log_in_user(ctx.conn, ctx.editor),
-          "/tests?tests_view=table&execution_id=#{execution.id}"
-        )
+      view = open_execution(ctx, ctx.editor, execution)
 
       html = render(view)
 
@@ -378,26 +351,9 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
     @masked_note "The compared values look the same once they are masked for you."
     @normalize ~s(button[phx-click="enable_normalize_json"])
 
-    test "is said to differ in what is masked, in the executions tab", ctx do
+    test "is said to differ in what is masked", ctx do
       execution = failed_execution(ctx)
-      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.editor), "/tests?tests_tab=executions")
-
-      html = expand_row(view, execution.id)
-
-      assert html =~ @masked_note
-      refute html =~ "Content is identical"
-      refute has_element?(view, @normalize)
-      refute_stored_values(html)
-    end
-
-    test "is said to differ in what is masked, in the execution modal", ctx do
-      execution = failed_execution(ctx)
-
-      {:ok, view, _html} =
-        live(
-          log_in_user(ctx.conn, ctx.editor),
-          "/tests?tests_view=table&execution_id=#{execution.id}"
-        )
+      view = open_execution(ctx, ctx.editor, execution)
 
       html = render(view)
 
@@ -409,19 +365,12 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
 
     test "is called identical for an admin when only whitespace differs", ctx do
       execution = failed_execution(ctx, ~s({"a": 1}), ~s({"a":1}))
-      conn = log_in_user(ctx.conn, ctx.admin)
+      view = open_execution(ctx, ctx.admin, execution)
 
-      {:ok, tab, _html} = live(conn, "/tests?tests_tab=executions")
-      expand_row(tab, execution.id)
-
-      {:ok, modal, _html} = live(conn, "/tests?tests_view=table&execution_id=#{execution.id}")
-
-      for view <- [tab, modal] do
-        html = render(view)
-        assert html =~ "Content is identical"
-        refute html =~ @masked_note
-        assert has_element?(view, @normalize)
-      end
+      html = render(view)
+      assert html =~ "Content is identical"
+      refute html =~ @masked_note
+      assert has_element?(view, @normalize)
     end
 
     test "is told from the stored result, or else from the mask token" do

@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.TenantShow.ClientsTabGroupsTest do
   @moduledoc """
-  The "Groups" field of the create and edit client modals, and the group
+  The "Groups" field of the client tab, and the group
   badges the list shows for a client that has groups.
 
   `Client.groups` is what a pipeline's `client_group` condition matches.
@@ -14,6 +14,7 @@ defmodule AlterneraWeb.TenantShow.ClientsTabGroupsTest do
 
   use AlterneraWeb.ConnCase, async: true
 
+  import AlterneraWeb.WorkbenchHelpers, only: [open_client: 3, save_client: 2]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -45,50 +46,25 @@ defmodule AlterneraWeb.TenantShow.ClientsTabGroupsTest do
     Ash.get!(Client, user.id, tenant: tenant.id, authorize?: false)
   end
 
-  defp open_create_modal(view) do
-    view |> element("#new-client") |> render_click()
-    assert has_element?(view, "form#create-client-form")
-  end
-
-  defp submit_create(view, params) do
-    view
-    |> form("form#create-client-form", %{"create_client_form" => params})
-    |> render_submit()
-  end
-
-  defp open_edit_modal(view, user) do
-    assert_eventually(fn ->
-      assert has_element?(view, "#edit-client-#{user.id}")
-    end)
-
-    view |> element("#edit-client-#{user.id}") |> render_click()
-    assert has_element?(view, "form#edit-client-form")
-  end
-
-  defp submit_edit(view, params) do
-    view
-    |> form("form#edit-client-form", %{"edit_client_form" => params})
-    |> render_submit()
-  end
-
   describe "the field" do
     test "create stores the parsed list, and the list shows a badge per group", %{
       conn: conn,
       tenant: tenant
     } do
-      view = open_tab(conn, tenant)
-      open_create_modal(view)
+      view = open_client(conn, tenant, :new)
 
-      assert has_element?(view, "#create_client_groups")
-      assert has_element?(view, "#create_client_groups_hint", "Client group")
+      assert has_element?(view, "#p0-client-groups")
+      assert has_element?(view, "#p0-client-access-form", "Client group condition")
 
-      submit_create(view, %{
+      save_client(view, %{
         "display_name" => "Billing",
         "groups" => " Billing, partners ,, billing, ops.eu "
       })
 
       assert [user] = tenant_clients(tenant)
       assert user.groups == ["billing", "partners", "ops.eu"]
+
+      view = open_tab(conn, tenant)
 
       assert_eventually(fn ->
         assert has_element?(view, "#client-groups-#{user.id}")
@@ -113,13 +89,13 @@ defmodule AlterneraWeb.TenantShow.ClientsTabGroupsTest do
 
     test "edit prefills the stored groups and replaces them", %{conn: conn, tenant: tenant} do
       user = create_client(tenant, %{groups: ["billing", "ops"]})
-      view = open_tab(conn, tenant)
+      view = open_client(conn, tenant, user)
+      assert has_element?(view, "#p0-client-groups[value='billing, ops']")
 
-      open_edit_modal(view, user)
-      assert has_element?(view, "#edit_client_groups[value='billing, ops']")
-
-      submit_edit(view, %{"groups" => "ops, Partners"})
+      save_client(view, %{"groups" => "ops, Partners"})
       assert reload_user(user, tenant).groups == ["ops", "partners"]
+
+      view = open_tab(conn, tenant)
 
       assert_eventually(fn ->
         assert has_element?(view, "#client-group-#{user.id}-partners")
@@ -130,10 +106,8 @@ defmodule AlterneraWeb.TenantShow.ClientsTabGroupsTest do
 
     test "edit with an empty field clears the groups", %{conn: conn, tenant: tenant} do
       user = create_client(tenant, %{groups: ["billing"]})
-      view = open_tab(conn, tenant)
-
-      open_edit_modal(view, user)
-      submit_edit(view, %{"groups" => " , "})
+      view = open_client(conn, tenant, user)
+      save_client(view, %{"groups" => " , "})
 
       assert reload_user(user, tenant).groups == []
     end
@@ -142,19 +116,18 @@ defmodule AlterneraWeb.TenantShow.ClientsTabGroupsTest do
       conn: conn,
       tenant: tenant
     } do
-      view = open_tab(conn, tenant)
-      open_create_modal(view)
+      view = open_client(conn, tenant, :new)
 
-      submit_create(view, %{"display_name" => "Bad", "groups" => "billing, no spaces"})
+      save_client(view, %{"display_name" => "Bad", "groups" => "billing, no spaces"})
 
       assert has_element?(
                view,
-               "#create-client-error",
+               "#p0-client-error",
                ~s("no spaces" is not a valid group name)
              )
 
-      # The modal keeps what was typed.
-      assert has_element?(view, "#create_client_groups[value='billing, no spaces']")
+      # The form keeps what was typed.
+      assert has_element?(view, "#p0-client-groups[value='billing, no spaces']")
       assert tenant_clients(tenant) == []
     end
 
@@ -163,14 +136,12 @@ defmodule AlterneraWeb.TenantShow.ClientsTabGroupsTest do
       tenant: tenant
     } do
       user = create_client(tenant, %{groups: ["billing"]})
-      view = open_tab(conn, tenant)
-
-      open_edit_modal(view, user)
-      submit_edit(view, %{"groups" => "-leading-dash"})
+      view = open_client(conn, tenant, user)
+      save_client(view, %{"groups" => "-leading-dash"})
 
       assert has_element?(
                view,
-               "#edit-client-error",
+               "#p0-client-error",
                ~s("-leading-dash" is not a valid group name)
              )
 

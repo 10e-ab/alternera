@@ -25,7 +25,6 @@ defmodule AlterneraWeb.WorkbenchSavedTest do
   alias AlterneraWeb.WorkbenchLive
 
   setup %{conn: conn} do
-    set_feature_flag(:workbench_enabled, true)
     raise_module_level(WorkbenchLive, :info)
     tenant = create_tenant()
     user = create_user(%{name: "Saved Workbench User", current_tenant_id: tenant.id})

@@ -23,7 +23,10 @@ defmodule AlterneraWeb.ViewerModals do
   parameter, the modal's name in the context, and what the id names
   (`:subject`). The page itself opens and closes the modal from the
   parameter (`AlterneraWeb.Live.Shared.ViewerModalParam`); this module
-  only says which parameters there are. One entry, the test version
+  only says which parameters there are. `trace`, `pipeline_executions` and
+  `execution_id` are links in only: the page asks for the thing's Workbench
+  tab and takes the parameter out of its URL again, so the assistant hears of
+  the tab from the Workbench, not of a modal. One entry, the test version
   history, is a route of its own (`/tests/:id/history`): its id is a path
   parameter (`path_param`), the route already opens it on a reload, and
   only the assistant reads the entry.
@@ -67,8 +70,6 @@ defmodule AlterneraWeb.ViewerModals do
       name: :pipeline_executions,
       subject: :exchange
     },
-    # The modal's home: there it and the pipeline editor are one LiveView
-    # (`PipelineExecutionsModal`).
     %{
       view: PipelinesLive.Index,
       action: :index,

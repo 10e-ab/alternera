@@ -265,7 +265,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.SessionBridge do
   @doc """
   The session this editor is in, for the page: a live component has no
   unmount, so the page leaves it once it shows another editor or none
-  (`Live.Shared.ModalEditorNav.release_session/2`).
+  (`Live.Shared.EditorSession.leave/1`).
   """
   def tell_session(%{assigns: %{editing: %{pid: pid, participant_id: participant_id}}} = socket) do
     Editor.notify_host(socket, {:pipeline_editor_session, socket.assigns.id, pid, participant_id})

@@ -99,7 +99,6 @@
           package_pages={@package_pages}
           package_items={@package_items}
           tenant_id={@tenant_id}
-          workbench?={@workbench?}
         />
       <% match?({:screen, _}, view(@entry)) -> %>
         <%!-- A resource's own screen in place of the grid (spec 069, T036). --%>
@@ -157,7 +156,7 @@
             <Alternera.Resource.UI.Components.actions ctx={@ui_ctx} on="resource" />
             <%!-- The resource's Workbench items, each opening as a tab. --%>
             <button
-              :for={item <- if(@workbench?, do: @entry.ui.workbench_items, else: [])}
+              :for={item <- @entry.ui.workbench_items}
               type="button"
               id={"resource-item-#{item.id}"}
               data-workbench-open={ResourceUiItem.key(@tenant_id, @entry.name, item.id)}

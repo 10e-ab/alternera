@@ -5271,8 +5271,7 @@ on this exchange** shows the request and response before and after the
 pipelines, as recorded and masked
 ([what the pipelines changed](recording.md#what-the-pipelines-changed)),
 read when the row opens; an exchange retention removed says so. **View
-Exchange** opens the exchange (a Workbench tab with the Workbench on,
-else [Search](search.md#simple-search)) and **View pipeline** opens the
+Exchange** opens the exchange as a [Workbench](workbench.md) tab and **View pipeline** opens the
 pipeline's flow on it, as its **Linked exchange**. A deleted pipeline
 shows as `Pipeline 1234abcd...`. The same details open from the
 monitor's HTTP tab and from Search.
@@ -5352,7 +5351,9 @@ off puts everything saved live, unreleased changes included. While it is on, a s
 yet and the list marks the pipeline **Not released**. A release can
 also go live in one [environment](variables-and-auth-profiles.md#environments)
 alone, whether release control is on or not; the rest of this section
-is about the requests that run in none. Members who may
+is about the requests that run in none. A tenant that makes no releases
+can take the tab away: **Releases** is one of the tenant's
+[features](tenant-settings.md#features). Members who may
 write pipelines (tenant admins and developers) make the changes on this
 tab; others see it read-only. The switch itself changes a setting of the
 tenant, which takes a tenant admin.

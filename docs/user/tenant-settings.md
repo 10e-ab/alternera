@@ -126,7 +126,7 @@ editable only by a super admin and read-only for everyone else.
 ### Features
 
 [**Features**](app:/tenants/{tenant}?tenants_tab=features) is where a
-tenant admin chooses what the tenant uses: Pipelines, Tests, Resources,
+tenant admin chooses what the tenant uses: Pipelines, Releases, Tests, Resources,
 the Simulator, Systems, Specs, Requests, Alerts, the Assistant and the
 Observatory. Every feature is on until someone turns it off, except the
 Simulator, which is off until someone turns it on. One the installation does not
@@ -146,6 +146,7 @@ also type the tenant's name.
 | Feature off | What happens |
 |---|---|
 | Pipelines | No pipeline runs, whether saved or in a live release. Requests go to their server unchanged. A site with no server behind it answers 404, unless a test answers. Schedules and queue triggers stop, and messages wait in their queues. Releases on an environment's git branch are read once it is on again. |
+| Releases | The **Releases** tab goes away from Pipelines, and with it the release columns, the release settings of an environment and the **Git repository** entry. Everything saved is live, as it already was. |
 | Tests | Mocks stop answering, so those requests reach the real server. Checks on traffic and scheduled runs stop. |
 | Resources | The pages, API and tools go away. Pipelines keep reading the records. |
 | Simulator | Off from the start. [Replay](replay.md) sends requests as recorded or edited: it offers no pipeline to prepare them and no **Save request**, and the Tests page has no **Saved requests** tab. |
@@ -155,6 +156,14 @@ also type the tenant's name.
 | Alerts | No rule is checked, nobody is told, and "Raise an alert" steps do nothing. |
 | Assistant | The same switch as on the [assistant's settings](assistant.md). |
 | Observatory | Only hidden here: its runs belong to the installation. |
+
+Releases can only be turned off when it decides nothing about traffic.
+While release control is on, or an environment runs a release, the page
+says what to change first and offers no way past it, so turning it off
+never changes what a request meets. Release control itself is still
+switched on the [**Releases**](app:/pipelines?pipelines_tab=releases) tab
+([releases](pipelines.md#releases)). With Pipelines off, Releases is off
+too.
 
 With Pipelines off, a request to a pipeline with an
 [access block](pipelines.md), or to an API that checks access, is refused
