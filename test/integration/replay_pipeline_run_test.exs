@@ -1,7 +1,7 @@
 defmodule AlterneraWeb.Integration.ReplayPipelineRunTest do
   @moduledoc """
-  The Replay dialog from a pipeline's page, end to end against both doors: a
-  reverse site's exchange is sent, the run is found, the dialog says so, and
+  The Replay form for a pipeline, end to end against both doors: a
+  reverse site's exchange is sent, the run is found, the form says so, and
   the replay's exchange is marked with the one it repeats.
   """
 
@@ -12,44 +12,18 @@ defmodule AlterneraWeb.Integration.ReplayPipelineRunTest do
   import Alternera.ReverseProxyTestHelpers
   import Alternera.SecureIngressTestHelpers, only: [start_forward_proxy!: 0]
   import Alternera.TestHelpers
+  import AlterneraWeb.ReplayHost, only: [open_replay: 3, open_replay: 4, replay_assigns: 1]
   import Phoenix.LiveViewTest
 
   alias Alternera.DraftTokenFixtures
   alias Alternera.Pipelines.ExchangeSnapshot
   alias Alternera.Proxy.HttpExchange
   alias Alternera.Repo
-  alias AlterneraWeb.Components.ReplayModal
 
   @moduletag :integration
   @moduletag :reverse_proxy
   @moduletag :use_traffic_repo
   @moduletag timeout: 60_000
-
-  defmodule HostLive do
-    @moduledoc false
-    use AlterneraWeb, :live_view
-
-    @impl true
-    def mount(_params, session, socket) do
-      {:ok, assign(socket, Map.new(session, fn {key, value} -> {String.to_atom(key), value} end))}
-    end
-
-    @impl true
-    def render(assigns) do
-      ~H"""
-      <.live_component
-        module={ReplayModal}
-        id="replay-modal"
-        tenant_id={@tenant_id}
-        current_user={@user}
-        pipeline={@pipeline}
-        open_exchange={assigns[:exchange_id]}
-        open_copy={assigns[:open_copy]}
-        open_request={assigns[:open_request]}
-      />
-      """
-    end
-  end
 
   setup do
     %{port: _forward_port} = start_forward_proxy!()
@@ -94,27 +68,19 @@ defmodule AlterneraWeb.Integration.ReplayPipelineRunTest do
       |> Ash.create!(authorize?: false, tenant: tenant.id)
 
     ctx = %{tenant: tenant, user: user, pipeline: pipeline}
-    view = host(ctx, %{"exchange_id" => source.id})
+    view = host(ctx, open_exchange: source.id)
 
     {:ok, Map.merge(ctx, %{view: view, source: source, host: host})}
   end
 
   defp host(ctx, opening) do
-    {:ok, view, _html} =
-      live_isolated(build_conn(), HostLive,
-        session:
-          Map.merge(opening, %{
-            "tenant_id" => ctx.tenant.id,
-            "user" => ctx.user,
-            "pipeline" => %{
-              id: to_string(ctx.pipeline.id),
-              name: ctx.pipeline.name,
-              revision: ctx.pipeline.revision
-            }
-          })
-      )
-
-    view
+    open_replay(ctx.tenant, ctx.user, opening,
+      pipeline: %{
+        id: to_string(ctx.pipeline.id),
+        name: ctx.pipeline.name,
+        revision: ctx.pipeline.revision
+      }
+    )
   end
 
   defp replay_of(tenant, id) do
@@ -134,7 +100,7 @@ defmodule AlterneraWeb.Integration.ReplayPipelineRunTest do
     view |> form("#replay-modal-form") |> render_submit()
 
     id = execution_exchange(tenant, 100)
-    trace_id = view |> trace_id() |> Ecto.UUID.dump!()
+    trace_id = replay_assigns(view).trace_id |> Ecto.UUID.dump!()
 
     tenant_id = Ecto.UUID.dump!(tenant.id)
     copy = tenant |> copy_of(source) |> Map.fetch!(:id) |> Ecto.UUID.dump!()
@@ -149,8 +115,7 @@ defmodule AlterneraWeb.Integration.ReplayPipelineRunTest do
       [copy, tenant_id, id]
     )
 
-    render_async(view, 10_000)
-    render_async(view, 10_000)
+    assert_eventually(fn -> assert has_element?(view, "#replay-run-ran") end, timeout: 10_000)
     copy
   end
 
@@ -166,15 +131,6 @@ defmodule AlterneraWeb.Integration.ReplayPipelineRunTest do
         Process.sleep(20)
         execution_exchange(tenant, tries - 1)
     end
-  end
-
-  defp trace_id(view) do
-    {cid_to_component, _id_to_cid, _uuids} = :sys.get_state(view.pid).components
-
-    Enum.find_value(cid_to_component, fn
-      {_cid, {_module, "replay-modal", assigns, _private, _prints}} -> assigns.trace_id
-      _other -> nil
-    end)
   end
 
   defp copy_of(tenant, source) do
@@ -219,13 +175,13 @@ defmodule AlterneraWeb.Integration.ReplayPipelineRunTest do
     )
 
     view =
-      host(ctx, %{
-        "open_copy" => %{
+      host(ctx,
+        open_copy: %{
           pipeline_id: to_string(ctx.pipeline.id),
           exchange_id: gone.id,
           direction: :reverse
         }
-      })
+      )
 
     replayed = send_replay(view, ctx.tenant, gone)
 
@@ -247,27 +203,17 @@ defmodule AlterneraWeb.Integration.ReplayPipelineRunTest do
       Ecto.UUID.dump!(ctx.source.id)
     ])
 
-    {:ok, view, _html} =
-      live_isolated(build_conn(), HostLive,
-        session: %{
-          "tenant_id" => ctx.tenant.id,
-          "user" => ctx.user,
-          "pipeline" => nil,
-          "exchange_id" => ctx.source.id
-        }
-      )
+    view = open_replay(ctx.tenant, ctx.user, open_exchange: ctx.source.id)
 
     form = element(view, "#replay-modal-form")
     render_submit(form)
-    html = render_async(view, 10_000)
-    assert html =~ "from the draft"
-    assert html =~ "ran the draft"
+    assert_eventually(fn -> assert render(view) =~ "from the draft" end, timeout: 10_000)
+    assert render(view) =~ "ran the draft"
 
     render_change(form, %{"_target" => ["run"], "run" => "live"})
     render_submit(form)
-    html = render_async(view, 10_000)
-    assert html =~ "answered"
-    refute html =~ "from the draft"
+    assert_eventually(fn -> assert render(view) =~ "answered" end, timeout: 10_000)
+    refute render(view) =~ "from the draft"
   end
 
   test "a new request finds its run, and carries no mark", ctx do
@@ -275,7 +221,7 @@ defmodule AlterneraWeb.Integration.ReplayPipelineRunTest do
     url = "http://#{ctx.host}/parts/new"
 
     view =
-      host(ctx, %{"open_request" => %{method: "GET", url: url, direction: :reverse}})
+      host(ctx, open_request: %{method: "GET", url: url, direction: :reverse})
 
     replayed = send_replay(view, ctx.tenant, %{method: "GET", url: url})
 
