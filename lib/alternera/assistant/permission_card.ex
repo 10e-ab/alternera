@@ -173,6 +173,15 @@ defmodule Alternera.Assistant.PermissionCard do
   a built-in tool with its target, as a command or a file stands for itself.
   """
   @spec grant(String.t(), String.t() | nil, {term(), term()}) :: term()
+  # Allowing saves to request drafts must not allow saves of pipelines, which
+  # serve traffic at once, nor the other way round.
+  def grant(@proxy_tool_prefix <> "save_pipeline_text" = tool, _target, {input, _change}) do
+    case arguments_of(input) do
+      %{"request_id" => id} when is_binary(id) and id != "" -> {tool, :request_draft}
+      _pipeline -> tool
+    end
+  end
+
   def grant(@proxy_tool_prefix <> name = tool, _target, {input, change}) do
     if card_group(name) in @per_call_groups,
       do: {tool, :crypto.hash(:sha256, :erlang.term_to_binary({arguments_of(input), change}))},

@@ -12,6 +12,10 @@ defmodule Alternera.Assistant.PipelineSaveCard do
   before it on both sides so a line added says where. A new pipeline shows
   its whole text.
 
+  A save to a request's draft (`request_id`) says so and shows its lines
+  against that draft, or against the pipeline a new draft starts from; one
+  that says `pipeline_itself` says that it is not the request's draft.
+
   A save with `tests` names them on the card's target line: the save runs
   them and the pipeline's stored tests first, and goes through only when
   every one passes (`Mcp.PipelineTestsText`), so the user confirms a
@@ -22,8 +26,13 @@ defmodule Alternera.Assistant.PipelineSaveCard do
 
   require Logger
 
+  alias Alternera.Assistant.RequestWork
   alias Alternera.ExportImport.PipelineText
+  alias Alternera.Intakes.Drafts
+  alias Alternera.Intakes.Intake
+  alias Alternera.Pipelines.Explore
   alias Alternera.Pipelines.Pipeline
+  alias Alternera.Pipelines.RequestDraft
   alias Alternera.SystemActor
 
   @max_hunks 12
@@ -40,22 +49,130 @@ defmodule Alternera.Assistant.PipelineSaveCard do
   show.
   """
   @spec details(String.t(), map()) :: {String.t(), String.t() | nil, map() | nil}
-  def details(tenant_id, %{"pipeline_id" => id} = args) when is_binary(id) and id != "" do
+  def details(tenant_id, %{"request_id" => request_id} = args)
+      when is_binary(request_id) and request_id != "" do
+    request = request_title(tenant_id, request_id)
+    tests = args["tests"]
+
+    {name, change} =
+      case named(tenant_id, args) do
+        {:ok, pipeline, names} ->
+          {base, started} = draft_of(tenant_id, request_id, pipeline)
+          old = base |> Map.from_struct() |> PipelineText.render(names)
+          {pipeline.name <> started, change(old, args["text"])}
+
+        :error ->
+          {to_string(args["pipeline_id"] || args["pipeline"]), content(args["text"])}
+      end
+
+    {"Save to the request draft of " <> name,
+     Enum.join(["for the request " <> request | request_tests(tests)], "; "),
+     change || content(tests)}
+  end
+
+  def details(tenant_id, args) do
+    if to_string(args["pipeline_id"] || args["pipeline"]) == "",
+      do: {"Create a pipeline", tests_line(args["tests"]), content(args["text"])},
+      else: saved_details(tenant_id, args)
+  end
+
+  defp saved_details(tenant_id, args) do
     text = args["text"]
 
-    case stored(tenant_id, id) do
+    case named(tenant_id, args) do
       {:ok, pipeline, names} ->
         old = pipeline |> Map.from_struct() |> PipelineText.render(names)
-        {"Save pipeline " <> pipeline.name, tests_line(args["tests"]), change(old, text)}
+
+        {itself(args) <> "Save pipeline " <> pipeline.name, tests_line(args["tests"]),
+         change(old, text)}
 
       :error ->
-        target = Enum.join(["pipeline_id: " <> id | List.wrap(tests_line(args["tests"]))], "; ")
-        {"Save pipeline text", target, content(text)}
+        wanted = to_string(args["pipeline_id"] || args["pipeline"])
+        target = Enum.join(["pipeline: " <> wanted | List.wrap(tests_line(args["tests"]))], "; ")
+        {itself(args) <> "Save pipeline text", target, content(text)}
     end
   end
 
-  def details(_tenant_id, args),
-    do: {"Create a pipeline", tests_line(args["tests"]), content(args["text"])}
+  # The tests a save writes, which the lines of the text say nothing of.
+  defp request_tests(tests) when is_binary(tests) and tests != "" do
+    case test_names(tests) do
+      [] -> ["writes its tests"]
+      names -> ["writes the tests: " <> Enum.join(names, ", ")]
+    end
+  end
+
+  defp request_tests(_tests), do: []
+
+  @doc "The card of a `discard_request_draft` call: which draft, of which request."
+  @spec discard_details(String.t(), map()) :: {String.t(), String.t() | nil, nil}
+  def discard_details(tenant_id, args) do
+    name =
+      case named(tenant_id, args) do
+        {:ok, pipeline, _names} -> pipeline.name
+        :error -> to_string(args["pipeline_id"])
+      end
+
+    {"Discard the request draft of " <> name,
+     "with its tests, for the request " <>
+       request_title(tenant_id, args["request_id"]) <>
+       ". This cannot be undone.", nil}
+  end
+
+  @doc """
+  What leads a card's title when the call says that the person asked for the
+  pipeline itself and not the request's draft; `""` for any other.
+  """
+  @spec itself(map()) :: String.t()
+  def itself(args) do
+    if RequestWork.itself?(args),
+      do: "Changes the pipeline itself, not the request draft: ",
+      else: ""
+  end
+
+  # Read as the system for the user's own card; the write reads as the user.
+  defp request_title(tenant_id, id) do
+    case Ash.get(Intake, id, tenant: tenant_id, actor: SystemActor.new()) do
+      {:ok, %{title: title}} ->
+        title
+
+      {:error, error} ->
+        Logger.warning(
+          "Assistant: request #{inspect(id)} not read for its card: #{inspect(error, limit: 5)}"
+        )
+
+        to_string(id)
+    end
+  end
+
+  # What the draft says now, else the pipeline a new draft starts from.
+  defp draft_of(tenant_id, request_id, pipeline) do
+    case Drafts.fetch(request_id, pipeline.id, SystemActor.new(), tenant_id) do
+      {:ok, %{draft: draft}} -> {RequestDraft.pipeline(draft, pipeline), ""}
+      # None yet, or unread (logged).
+      _none -> {pipeline, " (starts it)"}
+    end
+  end
+
+  # The tool takes the pipeline's name too.
+  defp named(tenant_id, args) do
+    wanted = to_string(args["pipeline_id"] || args["pipeline"])
+
+    with {:ok, names} <- names(tenant_id),
+         {:ok, %{id: id}} <-
+           Explore.find_pipeline(
+             Enum.map(names, fn {id, name} -> %{id: id, name: name} end),
+             wanted
+           ) do
+      stored(tenant_id, id)
+    else
+      {:error, reason} ->
+        Logger.warning(
+          "Assistant: pipeline #{inspect(wanted)} not found for a card: #{inspect(reason, limit: 5)}"
+        )
+
+        :error
+    end
+  end
 
   @doc """
   The card's line for a save's `tests`: their names, and that the save
@@ -63,18 +180,19 @@ defmodule Alternera.Assistant.PipelineSaveCard do
   """
   @spec tests_line(term()) :: String.t() | nil
   def tests_line(tests) when is_binary(tests) and tests != "" do
-    names =
-      for line <- String.split(tests, "\n"),
-          [_, name] <- [Regex.run(@test_name, line)],
-          do: String.trim(name, "\"")
-
-    case names do
+    case test_names(tests) do
       [] -> "Saved only if its tests and the stored ones pass"
       names -> "Saved only if these tests pass, with the stored ones: " <> Enum.join(names, ", ")
     end
   end
 
   def tests_line(_tests), do: nil
+
+  defp test_names(tests) do
+    for line <- String.split(tests, "\n"),
+        [_, name] <- [Regex.run(@test_name, line)],
+        do: String.trim(name, "\"")
+  end
 
   @doc """
   The lines that differ between `old` and `new`, as hunks of
@@ -136,11 +254,8 @@ defmodule Alternera.Assistant.PipelineSaveCard do
   defp stored(tenant_id, id) do
     with {:ok, %Pipeline{} = pipeline} <-
            Ash.get(Pipeline, id, tenant: tenant_id, actor: SystemActor.new()),
-         {:ok, pipelines} <-
-           Pipeline
-           |> Ash.Query.select([:id, :name])
-           |> Ash.read(tenant: tenant_id, actor: SystemActor.new()) do
-      {:ok, pipeline, Map.new(pipelines, &{to_string(&1.id), &1.name})}
+         {:ok, names} <- names(tenant_id) do
+      {:ok, pipeline, names}
     else
       {:error, error} ->
         Logger.warning(
@@ -149,5 +264,13 @@ defmodule Alternera.Assistant.PipelineSaveCard do
 
         :error
     end
+  end
+
+  defp names(tenant_id) do
+    with {:ok, pipelines} <-
+           Pipeline
+           |> Ash.Query.select([:id, :name])
+           |> Ash.read(tenant: tenant_id, actor: SystemActor.new()),
+         do: {:ok, Map.new(pipelines, &{to_string(&1.id), &1.name})}
   end
 end

@@ -463,13 +463,15 @@ defmodule Alternera.Mcp.PipelineTestsText do
   exchange's draft under `:base`: `{:ok, tests}`, or why not, the problem
   on its line of `text`. A token resolves against the values of `stored`
   (the pipeline's tests) and of the exchanges the tests name that the
-  caller sees masked, and against nothing else.
+  caller sees masked, and against nothing else. `also` are tests the caller
+  was shown beside `stored` (the pipeline's own, beside a request's).
   """
-  @spec resolve([test()], String.t() | nil, [PipelineTest.t()], map()) ::
+  @spec resolve([test()], String.t() | nil, [PipelineTest.t()], map(), [PipelineTest.t()]) ::
           {:ok, [test()]} | {:error, String.t()}
-  def resolve([], _text, _stored, _context), do: {:ok, []}
+  def resolve(tests, text, stored, context, also \\ [])
+  def resolve([], _text, _stored, _context, _also), do: {:ok, []}
 
-  def resolve(tests, text, stored, context) do
+  def resolve(tests, text, stored, context, also) do
     with :ok <- conventions(tests, stored, context.tenant),
          {:ok, tests} <- with_exchanges(tests, context) do
       scope =
@@ -479,7 +481,7 @@ defmodule Alternera.Mcp.PipelineTestsText do
         |> DataMasker.tokenized(context.tenant)
 
       known =
-        Enum.flat_map(stored, &PipelineTests.hidden_values(&1, scope)) ++
+        Enum.flat_map(stored ++ also, &PipelineTests.hidden_values(&1, scope)) ++
           Enum.flat_map(tests, &Map.get(&1, :hidden, []))
 
       dictionary = MaskToken.dictionary(context.tenant, known)
@@ -651,11 +653,13 @@ defmodule Alternera.Mcp.PipelineTestsText do
   Runs `drafts` (`drafts/3`) of the pipeline `owner` (stored form), with
   `stored`, the pipeline's stored tests, those the drafts do not replace,
   on the tenant's pipelines with `owner` in place of its stored version.
-  `{:ok, %{passed, results}}`: `passed` when every test passed.
+  `{:ok, %{passed, results}}`: `passed` when every test passed. `base` is
+  the pipelines to run among when they are not the saved ones (a request's
+  drafts in place).
   """
-  @spec run([{map(), PipelineTest.t() | nil}], map(), [PipelineTest.t()], map()) ::
+  @spec run([{map(), PipelineTest.t() | nil}], map(), [PipelineTest.t()], map(), [map()] | nil) ::
           {:ok, %{passed: boolean(), results: [map()]}} | {:error, term()}
-  def run(drafts, owner, stored, context) do
+  def run(drafts, owner, stored, context, base \\ nil) do
     owner_id = to_string(owner.id)
     replaced = for {_draft, %PipelineTest{id: id}} <- drafts, do: id
 
@@ -666,11 +670,7 @@ defmodule Alternera.Mcp.PipelineTestsText do
             test.id not in replaced,
             do: test
 
-      pipelines =
-        context.tenant
-        |> PipelineTests.tenant_pipelines()
-        |> Enum.reject(&(to_string(&1.id) == owner_id))
-        |> Kernel.++([owner])
+      pipelines = with_unsaved(context.tenant, [owner], [], base)
 
       with {:ok, mine} <- PipelineTestApi.run_unsaved(written, pipelines, context),
            {:ok, theirs} <- PipelineTestApi.run_unsaved(others, pipelines, context) do
@@ -695,10 +695,10 @@ defmodule Alternera.Mcp.PipelineTestsText do
   `{:ok, nil}` when nothing calls `owner`; else `{:ok, %{passed, callers,
   results}}`, `callers` the names, each result with its `pipeline`.
   """
-  @spec run_callers(map(), map()) :: {:ok, map() | nil} | {:error, term()}
-  def run_callers(owner, context) do
+  @spec run_callers(map(), map(), [map()] | nil) :: {:ok, map() | nil} | {:error, term()}
+  def run_callers(owner, context, base \\ nil) do
     owner_id = to_string(owner.id)
-    pipelines = with_unsaved(context.tenant, [owner])
+    pipelines = with_unsaved(context.tenant, [owner], [], base)
 
     case pipelines |> Explore.call_graph() |> Explore.all_callers(owner_id) do
       [] ->
@@ -716,14 +716,14 @@ defmodule Alternera.Mcp.PipelineTestsText do
   The tenant's pipelines as the tests run them
   (`PipelineTests.tenant_pipelines/1`), with each of `unsaved` (stored
   form, an unsaved text over it) in place of its stored version, a new
-  one added, and the pipelines whose ids are `removed` left out.
+  one added, and the pipelines whose ids are `removed` left out. `base`
+  takes the place of the tenant's saved pipelines when given.
   """
-  @spec with_unsaved(String.t(), [map()], [String.t()]) :: [map()]
-  def with_unsaved(tenant_id, unsaved, removed \\ []) do
+  @spec with_unsaved(String.t(), [map()], [String.t()], [map()] | nil) :: [map()]
+  def with_unsaved(tenant_id, unsaved, removed \\ [], base \\ nil) do
     ids = MapSet.new(unsaved, &to_string(&1.id)) |> MapSet.union(MapSet.new(removed))
 
-    tenant_id
-    |> PipelineTests.tenant_pipelines()
+    (base || PipelineTests.tenant_pipelines(tenant_id))
     |> Enum.reject(&MapSet.member?(ids, to_string(&1.id)))
     |> Kernel.++(unsaved)
   end
@@ -779,10 +779,17 @@ defmodule Alternera.Mcp.PipelineTestsText do
   Saves `drafts` as tests of the saved pipeline `pipeline_id`; the answers
   that named `run_id` (the id a new pipeline ran under) name the saved
   one. Each result is `%{name, saved: true, id}` or `%{name, saved: false,
-  error}`.
+  error}`. A new test belongs to the request draft `request_draft_id` when
+  one is given.
   """
-  @spec save([{map(), PipelineTest.t() | nil}], String.t(), String.t() | nil, map()) :: [map()]
-  def save(drafts, pipeline_id, run_id, context) do
+  @spec save(
+          [{map(), PipelineTest.t() | nil}],
+          String.t(),
+          String.t() | nil,
+          map(),
+          String.t() | nil
+        ) :: [map()]
+  def save(drafts, pipeline_id, run_id, context, request_draft_id \\ nil) do
     for {draft, original} <- drafts do
       draft =
         Map.update(
@@ -792,7 +799,14 @@ defmodule Alternera.Mcp.PipelineTestsText do
           &Enum.map(&1, fn stub -> moved(stub, run_id, pipeline_id) end)
         )
 
-      case PipelineTestDraft.save(draft, pipeline_id, original, context.actor, context.tenant) do
+      case PipelineTestDraft.save(
+             draft,
+             pipeline_id,
+             original,
+             context.actor,
+             context.tenant,
+             request_draft_id
+           ) do
         {:ok, test} -> %{name: test.name, saved: true, id: test.id}
         {:error, message} -> %{name: draft["name"], saved: false, error: message}
       end

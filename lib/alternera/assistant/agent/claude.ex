@@ -252,12 +252,15 @@ defmodule Alternera.Assistant.Agent.Claude do
 
   @doc """
   The `--settings` JSON: an `ask` rule for every proxy tool that needs a card
-  (`ToolScope.needs_card/0`), which keeps the card in every permission mode.
+  (`ToolScope.needs_card/0`) or may need one (`ToolScope.asks_by_argument/0`),
+  which keeps the card in every permission mode.
   """
   @spec settings() :: String.t()
   def settings do
+    tools = ToolScope.needs_card() ++ ToolScope.asks_by_argument()
+
     Jason.encode!(%{
-      "permissions" => %{"ask" => Enum.map(ToolScope.needs_card(), &"mcp__#{@server}__#{&1}")}
+      "permissions" => %{"ask" => Enum.map(tools, &"mcp__#{@server}__#{&1}")}
     })
   end
 

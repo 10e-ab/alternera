@@ -21,11 +21,12 @@ defmodule AlterneraWeb.RequestLive.Builder do
 
   use Phoenix.Component
 
+  import AlterneraWeb.Components.Icon, only: [icon: 1]
   import AlterneraWeb.RequestLive.Components
 
-  alias Alternera.Intakes.Estimate
+  alias Alternera.Intakes.Checks
+  alias Alternera.Intakes.Plan
   alias Alternera.Intakes.ScenarioChanges
-  alias Alternera.Intakes.Submissions
   alias Alternera.Work.Tasks
   alias AlterneraWeb.RequestLive.Show
 
@@ -48,14 +49,7 @@ defmodule AlterneraWeb.RequestLive.Builder do
           optional(:requester_builds) => boolean()
         }
 
-  @sections [
-    {"request", "The request"},
-    {"systems", "Landscape"},
-    {"features", "Features"},
-    {"technical", "Technical details"},
-    # The key stays "files": saved checks are stored under it.
-    {"files", "Documents and examples"}
-  ]
+  @sections Checks.sections()
 
   # Why a section has no card on Check request, in the order the line says them.
   @left_out_order ["leaves empty", "leaves as the spec has it", "does not change"]
@@ -81,110 +75,19 @@ defmodule AlterneraWeb.RequestLive.Builder do
   """
   def sections, do: @sections
 
-  @doc """
-  The sections Check request asks the builder about, `{key, title}`: those the
-  request says something in.
-
-  None when the requester builds it themselves (`same_person?/2`): nobody
-  checks their own words. Otherwise:
-
-    * `"request"`: always;
-    * `"systems"` (Landscape): for a request that names a spec, when its
-      landscape differs from the spec's (a system, flow or data row it
-      adds, changes or removes there: `SpecMarks.read/1`, the comparison
-      behind Landscape's own summary line), and also when that
-      comparison could not be read; without a spec, when it has any
-      system, flow or data row;
-    * `"features"`: when it changes any scenario;
-    * `"technical"`: when any field of Technical details has an answer;
-    * `"files"`: when it has any document.
-  """
+  @doc "`Intakes.Checks.asked_sections/2`."
   @spec asked_sections(map(), context()) :: [{String.t(), String.t()}]
-  def asked_sections(request, context) do
-    if same_person?(request, context),
-      do: [],
-      else: Enum.filter(@sections, fn {key, _title} -> asked?(key, request, context) end)
-  end
+  defdelegate asked_sections(request, context), to: Checks
 
-  @doc """
-  Whether the one who asked for the request also builds it. Then nobody
-  checks anybody's words: Check request has no sections, and what was
-  built needs no confirmation.
-
-  It is read from the request, so everyone who opens it sees the same:
-  its builder is its requester; or, while it has no builder, the
-  requester is the only one who moved it on (approved it, started it,
-  built it); or, while nobody moved it on yet, the requester is someone
-  who builds (`context.requester_builds`, `requester_builds?/4`). A draft
-  is nobody's to build yet.
-  """
+  @doc "`Intakes.Checks.same_person?/2`."
   @spec same_person?(map(), context()) :: boolean()
-  def same_person?(%{requester_id: requester} = request, context) when is_binary(requester) do
-    case request.assignee_id do
-      nil -> unassigned_same?(request, requester, context)
-      assignee -> assignee == requester
-    end
-  end
+  defdelegate same_person?(request, context), to: Checks
 
-  def same_person?(_request, _context), do: false
-
-  @doc """
-  Whether the request's requester is someone who builds: the reader's own
-  answer (`can_build`) when the reader asked for it, else the requester's
-  role among the tenant's `members` (`Submissions.members/1`): a tenant
-  admin or a developer.
-  """
+  @doc "`Intakes.Checks.requester_builds?/4`."
   @spec requester_builds?(map(), map() | nil, boolean(), [map()]) :: boolean()
-  def requester_builds?(%{requester_id: id}, %{id: id}, can_build, _members) when is_binary(id),
-    do: can_build
+  defdelegate requester_builds?(request, user, can_build, members), to: Checks
 
-  def requester_builds?(%{requester_id: id}, _user, _can_build, members),
-    do: Enum.any?(members, &(&1.id == id and &1.role in [:tenant_admin, :developer]))
-
-  defp unassigned_same?(%{status: :draft}, _requester, _context), do: false
-
-  defp unassigned_same?(request, requester, context) do
-    movers =
-      for %{kind: :status, to_status: to, actor_id: actor} <- List.wrap(Map.get(request, :events)),
-          to in [:approved, :in_progress, :built],
-          is_binary(actor),
-          do: actor
-
-    case movers do
-      [] ->
-        Map.get(context, :requester_builds, false)
-
-      movers ->
-        Enum.all?(movers, &(&1 == requester))
-    end
-  end
-
-  defp asked?("request", _request, _context), do: true
-
-  defp asked?("systems", request, context) do
-    case Map.get(context, :spec_marks) do
-      %{spec: %{}, changes: %{} = changes} ->
-        Enum.any?([:systems, :flows, :data_rows], &(Map.get(changes, &1, []) != []))
-
-      %{spec: %{}} ->
-        true
-
-      _no_spec ->
-        Enum.any?([request.systems, request.flows, request.data_rows], &(List.wrap(&1) != []))
-    end
-  end
-
-  defp asked?("features", request, _context), do: List.wrap(request.scenario_changes) != []
-
-  defp asked?("technical", request, _context),
-    do: Enum.any?(tab_fields(request, "technical"), &(not empty_answer?(request, &1)))
-
-  defp asked?("files", _request, context), do: documents(context) > 0
-
-  defp empty_answer?(request, field),
-    do: Map.get(request.answers || %{}, field["key"]) in [nil, "", []]
-
-  defp documents(context), do: context |> Map.get(:counts, %{}) |> Map.get(:documents, 0)
+  defp empty_answer?(request, field), do: Checks.empty_answer?(request, field)
 
   @doc """
   The cards of the Check request tab: the sections asked about, and any other
@@ -274,8 +177,8 @@ defmodule AlterneraWeb.RequestLive.Builder do
   def builder?(%{status: :draft}, _user, _can_build), do: false
   def builder?(request, user, can_build), do: can_build or request.assignee_id == user.id
 
-  @doc "A section's check: `%{\"state\" => …}` or nil."
-  def section_check(request, key), do: Map.get(request.section_checks || %{}, key)
+  @doc "`Intakes.Checks.section_check/2`."
+  defdelegate section_check(request, key), to: Checks
 
   @doc "The pill of a section's check, `{colour, words}`."
   def check_pill(nil), do: {"gray", "Not checked"}
@@ -283,11 +186,10 @@ defmodule AlterneraWeb.RequestLive.Builder do
   def check_pill(%{"state" => "asked"}), do: {"amber", "Asked"}
   def check_pill(_check), do: {"gray", "Not checked"}
 
-  @doc "How many of the sections `asked` (`asked_sections/2`) are checked."
-  def checked_count(request, asked), do: Enum.count(asked, &checked?(request, elem(&1, 0)))
+  @doc "`Intakes.Checks.checked_count/2`."
+  defdelegate checked_count(request, asked), to: Checks
 
-  defp checked?(request, key), do: match?(%{"state" => "checked"}, section_check(request, key))
-  defp waiting?(request, key), do: match?(%{"state" => "asked"}, section_check(request, key))
+  defp waiting?(request, key), do: Checks.waiting?(request, key)
 
   # ---- Facts ----------------------------------------------------------------
 
@@ -446,85 +348,14 @@ defmodule AlterneraWeb.RequestLive.Builder do
 
   # ---- Before you approve -----------------------------------------------------
 
-  @doc """
-  The checklist, `[{id, ok?, text}]`; `asked` is `asked_sections/2`. A
-  question waiting on any section counts, asked about or not. With no
-  section asked about (the requester builds it themselves) it has neither
-  the sections line nor the questions line. The estimate is optional and
-  has a line only when the requester asked for one before the build
-  (`estimate_wanted`, and someone else builds it): that it is accepted as
-  it stands.
-  """
-  def checklist(request, asks, asked) do
-    check_lines(request, asked) ++
-      [{"flows", request.flows != [], "Flows written down"}] ++
-      estimate_lines(request, asked) ++
-      for ask <- asks do
-        {"yes-#{ask.system_id}", ask.yes != nil, "#{ask.decider} has said yes for #{ask.system}"}
-      end
-  end
+  @doc "`Intakes.Checks.checklist/3`."
+  defdelegate checklist(request, asks, asked), to: Checks
 
-  defp estimate_lines(%{estimate_wanted: true} = request, [_ | _]) do
-    name = person_name(Map.get(request, :requester), "the requester")
-    [{"estimate", Submissions.estimate_accepted(request) != nil, "Estimate accepted by #{name}"}]
-  end
+  @doc "`Intakes.Checks.check_target/3`."
+  defdelegate check_target(id, request, asked), to: Checks
 
-  defp estimate_lines(_request, _asked), do: []
-
-  defp check_lines(_request, []), do: []
-
-  defp check_lines(request, asked) do
-    checked = checked_count(request, asked)
-    of = length(asked)
-
-    [
-      {"sections", checked == of,
-       cond do
-         checked < of -> "#{checked} of #{of} sections checked"
-         of == 1 -> "The section is checked"
-         true -> "All sections checked"
-       end},
-      {"questions", waiting_section(request) == nil, "No question waiting for an answer"}
-    ]
-  end
-
-  defp waiting_section(request), do: Enum.find(@sections, &waiting?(request, elem(&1, 0)))
-
-  @doc """
-  Where a checklist line that does not hold yet is settled, `{tab, dom_id}`
-  (`tab` nil: the line's own card, on any tab): the first section asked
-  about (`asked`) and not checked, the first one with a question waiting,
-  the flows on Landscape, an estimate asked for and not given yet on
-  Plan, or a system's missing yes.
-  """
-  def check_target("sections", request, asked) do
-    case Enum.find(asked, &(not checked?(request, elem(&1, 0)))) do
-      {key, _} -> {"check", "check-#{key}"}
-      nil -> nil
-    end
-  end
-
-  def check_target("questions", request, _asked) do
-    case waiting_section(request) do
-      {key, _} -> {"check", "check-#{key}"}
-      nil -> nil
-    end
-  end
-
-  def check_target("flows", _request, _asked), do: {"systems", "request-flows"}
-
-  # An estimate the requester asked for: given on Plan; once given, it
-  # waits for the requester, and the builder has nowhere to go.
-  def check_target("estimate", request, _asked) do
-    if Estimate.given?(request.estimate), do: nil, else: {"plan", "estimate-until"}
-  end
-
-  def check_target("yes-" <> system_id, _request, _asked), do: {nil, "owner-#{system_id}"}
-  def check_target(_id, _request, _asked), do: nil
-
-  @doc "Whether every line of the checklist holds: Approve waits for it."
-  def ready?(request, asks, asked),
-    do: Enum.all?(checklist(request, asks, asked), fn {_id, ok, _text} -> ok end)
+  @doc "`Intakes.Checks.ready?/3`."
+  defdelegate ready?(request, asks, asked), to: Checks
 
   @doc """
   An estimate field's text as it was written (`"1 week"`), from the
@@ -573,6 +404,76 @@ defmodule AlterneraWeb.RequestLive.Builder do
     do not post it or mark the request as built. Then tell me in a line what you left out or could not find.
     """
     |> String.trim()
+  end
+
+  @doc "The message that asks the assistant for what comes before the drafts."
+  @spec plan_prompt(map()) :: String.t()
+  def plan_prompt(request),
+    do:
+      "Prepare request #{request.id} (#{request.title}): analyze it, make the plan and create " <>
+        "the tasks. Keep what is written there already. Then let me review them."
+
+  attr :request, :map, required: true
+  attr :tasks, :list, required: true
+  attr :may, :boolean, required: true, doc: "whether the reader builds, and so reviews it"
+
+  @doc """
+  Under the plan: its tasks, and who reviewed the two, or the button that
+  says they look right.
+  """
+  def plan_review(assigns) do
+    %{request: request, tasks: tasks} = assigns
+    assigns = assign(assigns, state: Plan.state(request, tasks), seen: Plan.seen(request, tasks))
+
+    ~H"""
+    <div
+      :if={@state != :none and @request.status in [:approved, :in_progress, :built]}
+      id="request-plan-review"
+      class="mt-3 flex flex-wrap items-center gap-3 text-sm text-gray-600 dark:text-gray-300"
+    >
+      <button
+        :if={@tasks != []}
+        type="button"
+        id="request-plan-tasks"
+        class="alternera-link-btn"
+        phx-click="tab"
+        phx-value-tab="work"
+      >
+        {length(@tasks)} {if length(@tasks) == 1, do: "task", else: "tasks"}
+      </button>
+      <%= case @state do %>
+        <% {:reviewed, check} -> %>
+          <span class="flex items-center gap-1.5">
+            <.icon name="hero-check" class="h-4 w-4 text-sky-600 dark:text-sky-400" />
+            Reviewed by {check["by"]}, {reviewed_on(check)}
+          </span>
+        <% state -> %>
+          <span :if={match?({:changed, _}, state)}>
+            {if Plan.earlier_build?(@request, elem(state, 1)),
+              do: "#{elem(state, 1)["by"]} reviewed it for an earlier version.",
+              else: "Changed after #{elem(state, 1)["by"]} reviewed it."}
+          </span>
+          <span :if={state == :written and not @may}>Not reviewed yet.</span>
+          <button
+            :if={@may}
+            type="button"
+            id="request-plan-right"
+            class="alternera-btn alternera-btn-sm alternera-btn-primary"
+            phx-click="plan_right"
+            phx-value-seen={@seen}
+          >
+            The plan looks right
+          </button>
+      <% end %>
+    </div>
+    """
+  end
+
+  defp reviewed_on(%{"at" => at}) do
+    case DateTime.from_iso8601(at || "") do
+      {:ok, at, _offset} -> day(at)
+      _unread -> at
+    end
   end
 
   @doc """

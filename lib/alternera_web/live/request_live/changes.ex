@@ -992,14 +992,8 @@ defmodule AlterneraWeb.RequestLive.Changes do
     """
   end
 
-  @doc "The objects built against an older version than the request's."
-  @spec behind(map(), [map()]) :: [map()]
-  def behind(request, links) do
-    Enum.filter(links, fn %{link: link} ->
-      against = link.built_version || request.built_version
-      is_integer(against) and against < request.version
-    end)
-  end
+  @doc "`Intakes.Steps.behind/2`."
+  defdelegate behind(request, links), to: Alternera.Intakes.Steps
 
   attr :request, :map, required: true
   attr :versions, :map, required: true

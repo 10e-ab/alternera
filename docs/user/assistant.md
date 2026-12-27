@@ -9,7 +9,7 @@ verified: "0.9.0"
 The assistant is a sidebar on every page where you chat with an AI agent.
 The agent works through the proxy's tools, the same ones an API key
 reaches over MCP, with your role in the tenant: it can list and explain
-pipelines, tests and settings, change a pipeline in its shared draft,
+pipelines, tests and settings, change a pipeline in the open editor or in a request's draft,
 and, when the tenant allows it, read the recorded traffic. It asks you
 before it changes anything that matters. This page covers the backends
 it runs on, who sees it, how a conversation works, what the agent may
@@ -944,31 +944,37 @@ This holds for the pipeline you have open too:
 - When the editor you have open on it has no unsaved changes and nobody
   else is in it, the save goes through and the editor moves on to the
   saved pipeline.
-- When the draft has unsaved changes, or other people are in it, the
-  agent does not save over it: it says who has it open and asks whether
-  to join the draft, keeping those changes, or to save over it.
+- When there are unsaved edits, or other people are in the editor, the
+  agent does not save over them: it says who has it open and asks whether
+  to join them, keeping those edits, or to save over them.
 
-The agent works in a shared draft in these cases:
+When you work on a [request](requests.md), its changes go into the request's
+own draft of the pipeline instead, and neither the pipeline nor an open
+editor changes. See
+[Building with the assistant](work.md#building-with-the-assistant).
 
-- The pipeline, test or API definition you have in front of you has a
-  draft with unsaved changes (yours, or someone else's): the agent joins
-  it, so it reads what you see and not the saved version.
-- You ask for it in a message ("in my draft", "edit it together", "let
+The agent works in the unsaved edits of an open editor in these cases, unless
+the conversation works on a request:
+
+- The pipeline, test or API definition you have in front of you has
+  unsaved edits (yours, or someone else's): the agent joins
+  them, so it reads what you see and not the saved version.
+- You ask for it in a message ("in my editor", "edit it together", "let
   me look before it is saved"), or you agreed to join when it asked.
 - A new pipeline you have open in the editor and have not saved yet
-  exists only as a draft, so the agent works there.
+  exists only there, so the agent works there.
 
-Otherwise it does not work in a draft. In one, it joins the way a
+Otherwise it does not work in an open editor. In one, it joins the way a
 second editor does and makes the whole change in one step, from the
 pipeline's text.
 
-In a draft, it checks the change with one preview of the draft, and
+There, it checks the change with one preview of the edits, and
 fixes and previews again only when a step it changed did not apply or
 failed. It does not save on its own: when the change works it shows you
 the changed step (a script in full), says what the preview showed and
 asks whether to save, and saves only once you say so (the sidebar then
-asks you to allow the save as well). You can also save the draft
-yourself in the editor. When the draft of a new pipeline is saved, the
+asks you to allow the save as well). You can also save the edits
+yourself in the editor. When a new pipeline is saved, the
 editor moves on to the stored pipeline.
 
 People who have the pipeline open in the editor see its changes arrive,
@@ -976,8 +982,8 @@ under the name "Assistant for" followed by yours, in every layout:
 Parallel marks the card or field, Horizontal and Vertical the step on
 the canvas (open the step for a line diff of what changed and **Seen**), and
 Text tints the line with a flag beside it (click a "changed" flag when
-you have seen it). Nothing it changes in a draft reaches traffic until
-the draft is saved. Before it saves, the agent can run the draft against
+you have seen it). Nothing it changes there reaches traffic until
+the edits are saved. Before it saves, the agent can run them against
 a recorded exchange as the editor's preview does; at **Configuration
 only** it sees only whether the pipeline matched and what each step
 did, not the exchange's values.

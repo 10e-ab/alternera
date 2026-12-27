@@ -272,6 +272,8 @@ defmodule Alternera.Mcp.AssistantTools do
   defp answer({:ok, :denied}, _tool_input, _conversation_id),
     do: deny("Denied in the assistant sidebar")
 
+  defp answer({:ok, {:refused, message}}, _tool_input, _conversation_id), do: deny(message)
+
   defp answer({:ok, :timed_out}, _tool_input, _conversation_id),
     do: deny("No answer in the assistant sidebar within #{Permissions.timeout_minutes()} minutes")
 

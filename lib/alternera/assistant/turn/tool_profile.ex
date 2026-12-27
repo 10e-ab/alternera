@@ -89,6 +89,12 @@ defmodule Alternera.Assistant.Turn.ToolProfile do
       link_spec link_scenario_test get_spec_history list_pipeline_tests
       save_spec_flow save_spec_data
     ),
+    # A request's page: reading it, starting its build and its drafts, the
+    # tests that prove its scenarios.
+    requests: ~w(
+      get_request update_request change_request_status start_request_draft
+      list_pipeline_tests run_pipeline_tests plan_request list_tasks
+    ),
     review: ~w(list_review_items get_review_item join_review_session propose_review_verdict),
     # A definition holds the schemas under its namespace: one area.
     apis: ~w(
@@ -211,6 +217,7 @@ defmodule Alternera.Assistant.Turn.ToolProfile do
 
   def area(%PageContext{page: :pipelines}), do: :pipelines
   def area(%PageContext{path: "/specs" <> _}), do: :specs
+  def area(%PageContext{intake_id: id}) when is_binary(id), do: :requests
   def area(%PageContext{page: :tenant_admin, tab: tab}), do: Map.get(@tenant_tabs, to_string(tab))
   def area(_context), do: nil
 

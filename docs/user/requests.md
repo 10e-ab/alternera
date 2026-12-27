@@ -212,11 +212,9 @@ reads:
   had got when each thing was built, and everything that happened to it.
 
 A tab with a required answer still empty has a hollow orange ring; a
-tab with nothing missing has no mark. The **Still missing** panel on the right
-counts the answers and lists the required ones still empty, each with a link to
-its tab. Once every required answer is in, the panel is called **Answers**
-while an optional one is empty, and it goes when all are answered and
-**Next step** says what to do. The **People** panel names the requester, the builder and the
+tab with nothing missing has no mark. **Next step** on the right
+lists the required answers still empty, each with a link to its tab. An
+optional answer left empty holds nothing up. The **People** panel names the requester, the builder and the
 person who [decides](people.md) about each system.
 
 Some answers pick a record instead of taking text: a **System**,
@@ -224,8 +222,8 @@ Some answers pick a record instead of taking text: a **System**,
 the tenant's. A question can be shown only when an earlier answer has a
 given value; a question not shown is not required.
 
-**Submit** is offered while the request is a draft, and says how many
-required answers are missing; it can be pressed only when none are. A
+**Submit** is on **Next step** while the request is a draft, once every
+required answer is in. A
 refused submit marks the answers to fix and changes nothing.
 
 ## Features
@@ -429,24 +427,25 @@ a change says **Not built yet**, the line under the title says **Changed
 since version 1 was built**, and the builder gets a task to bring what
 was built up to date; building it again makes version 2.
 
-**Next step.** The first card on the right of a request's page says
-where it stands and what to do next, with a button for whoever builds
-it. Once every required answer is in, it says **Submit the request** and
-what happens then: you approve it and start building, or who checks it.
-Whether the request has a draft of a pipeline makes no difference.
-An approved request says **Start building**. When you have started, it says
-**Create a draft of** the pipeline to change: **Create draft** copies the
-pipeline and opens the copy (see
-[Pipeline drafts](work.md#pipeline-drafts)). While it is built, the
-card lists what changed since the last build (**What changed** opens the
-Changes tab), the changes coming, the task that brings what was built up
-to date, and **Start version 2**. Once version 2 is started it counts
-the things built that still need the changes (**Show what is left**),
-and when none do the builder's **Mark version 2 as built** is all that is
-left (see [Build](work.md#build)). A submitted request
-has **Before you approve** there instead. Once the request is built by
-someone other than its requester, the card asks the requester to
-[confirm that it works as asked](work.md#confirming-what-was-built).
+**The way to done.** Under the title a line shows the request's stages:
+**Describe**, **Approve**, **Build**, **Go live** and **Confirm**, with the one
+it is at. **Confirm** is left out when you build what you asked for yourself. A
+change after a build takes the request back to **Build**, for the next version.
+
+**Next step.** The first card on the right lists the steps of that stage, in
+order, with those that are done ticked. One step is open: what to do, and the
+button for it. When it is someone else's turn, the card says whose.
+
+- **Describe**: answer the questions, then submit the request.
+- **Approve**: see [Before you approve](work.md#before-you-approve).
+- **Build**: from **Start building** to tests that pass, see
+  [Build](work.md#build). After an earlier build the card also lists what
+  changed since (**What changed** opens the Changes tab) and the changes
+  coming, and the first step is **Start version 2**.
+- **Go live**: put the drafts into their pipelines, then **Mark version 1 as
+  built**.
+- **Confirm**: the requester [confirms that it works as
+  asked](work.md#confirming-what-was-built).
 
 **The estimate.** Once the builder has given an
 [estimate](work.md#plan), a chip beside the status says
@@ -565,8 +564,10 @@ keeps a reference to it (one request per conversation: the first), and
 what the assistant creates in that conversation (a pipeline, an API
 definition, a site, a client) is linked to the request's result, marked
 "By the assistant". The assistant drafts and changes requests, and each
-change it makes is on the **Changes** tab, marked as its; it cannot
-submit one, change its status or assign it.
+change it makes is on the **Changes** tab, marked as its. It can submit a
+request and start building an approved one, and asks you each time. It cannot
+approve a request, decline it, mark it as built, assign it or confirm it. How it builds
+one is under [Building with the assistant](work.md#building-with-the-assistant).
 
 ## What the assistant reads
 

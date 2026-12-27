@@ -1,8 +1,13 @@
 defmodule Alternera.Intakes.Validations.NotByAssistant do
   @moduledoc """
-  Refuses the action to an assistant conversation's key: the assistant
-  fills in a draft but never submits an intake, moves its status or
-  assigns it (spec 071). The user does that on the intake's page.
+  Refuses the action to an assistant conversation's key: approving a
+  request, marking it as built, declining, assigning and confirming it,
+  accepting its estimate and agreeing on its tests are a person's, on the
+  request's page.
+
+  Two steps it may take when the user asks, and the user is asked before
+  each, whatever they allowed (`Assistant.RequestWork.always_asks?/3`): to
+  submit a request, and to start building an approved one.
 
   `Alternera.Assistant.Validations.NotByAssistant` does the same for the
   assistant's own records; this copy keeps `Alternera.Intakes` free of a
@@ -17,6 +22,17 @@ defmodule Alternera.Intakes.Validations.NotByAssistant do
 
   @impl true
   def validate(changeset, _opts, context) do
+    if when_asked?(changeset), do: :ok, else: refuse(changeset, context)
+  end
+
+  defp when_asked?(%{action: %{name: :submit}}), do: true
+
+  defp when_asked?(%{action: %{name: :transition}, data: %{status: :approved}} = changeset),
+    do: Ash.Changeset.get_argument(changeset, :to) == :in_progress
+
+  defp when_asked?(_changeset), do: false
+
+  defp refuse(changeset, context) do
     case ApiKey.from_actor(context.actor) do
       %{conversation_id: conversation_id} when is_binary(conversation_id) ->
         Logger.warning(
@@ -24,7 +40,9 @@ defmodule Alternera.Intakes.Validations.NotByAssistant do
         )
 
         {:error,
-         message: "the assistant fills in an intake but never submits it or changes its status"}
+         message:
+           "this step is a person's, on the request's page: the assistant submits a request " <>
+             "and starts building an approved one, and leaves the other steps to the user"}
 
       _ ->
         :ok

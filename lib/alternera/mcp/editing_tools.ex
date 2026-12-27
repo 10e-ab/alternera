@@ -45,6 +45,7 @@ defmodule Alternera.Mcp.EditingTools do
 
   use Ash.Resource, domain: Alternera.Mcp, authorizers: [Ash.Policy.Authorizer]
 
+  alias Alternera.Assistant.RequestWork
   alias Alternera.Editing.Diff
   alias Alternera.Editing.Document
   alias Alternera.Editing.Kind
@@ -62,6 +63,8 @@ defmodule Alternera.Mcp.EditingTools do
 
   @body_fields ~w(request_text_body request_binary_body response_text_body response_binary_body)
   @body_cut 64 * 1024
+
+  @itself_argument RequestWork.itself_argument()
 
   actions do
     action :list_editing_sessions, :map do
@@ -81,7 +84,12 @@ defmodule Alternera.Mcp.EditingTools do
             |> Sessions.list()
             |> Enum.filter(&(&1.kind in kinds))
 
-          {:ok, jsonify(%{sessions: sessions, count: length(sessions)})}
+          {:ok,
+           jsonify(%{
+             sessions: sessions,
+             count: length(sessions),
+             note: RequestWork.sessions_note(Map.get(context, :actor))
+           })}
         else
           {:error, message} -> {:error, message}
         end
@@ -109,10 +117,13 @@ defmodule Alternera.Mcp.EditingTools do
         default false
       end
 
+      argument :pipeline_itself, :boolean, description: @itself_argument
+
       run fn input, context ->
         with {:ok, tenant_id} <- tenant(context),
              {:ok, kind} <- check_kind(input.arguments[:kind]),
-             :ok <- feature_on(tenant_id, kind) do
+             :ok <- feature_on(tenant_id, kind),
+             :ok <- RequestWork.check(:join_editing_session, input.arguments, context) do
           join(tenant_id, kind, context.actor, input.arguments)
         else
           {:error, message} -> {:error, message}
@@ -165,10 +176,13 @@ defmodule Alternera.Mcp.EditingTools do
         allow_nil?: false,
         description: "The rev you last saw; `others` is what happened after it"
 
+      argument :pipeline_itself, :boolean, description: @itself_argument
+
       run fn input, context ->
         with_session(context, input.arguments.token, "apply editing ops", fn pid,
                                                                              participant_id ->
-          with :ok <- Document.check_inline_steps(input.arguments.ops),
+          with :ok <- RequestWork.check(:apply_editing_ops, input.arguments, context),
+               :ok <- Document.check_inline_steps(input.arguments.ops),
                {:ok, result} <-
                  Session.apply_many(
                    pid,
@@ -178,6 +192,7 @@ defmodule Alternera.Mcp.EditingTools do
                  ) do
             {:ok, jsonify(result)}
           else
+            {:error, message} when is_binary(message) -> {:error, message}
             {:error, reason} -> session_error("apply editing ops", reason)
           end
         end)
@@ -195,8 +210,11 @@ defmodule Alternera.Mcp.EditingTools do
         constraints: [trim?: false],
         description: "The whole YAML text, as join_editing_session (text: true) gives it"
 
+      argument :pipeline_itself, :boolean, description: @itself_argument
+
       run fn input, context ->
-        apply_text(context, input.arguments)
+        with :ok <- RequestWork.check(:apply_editing_text, input.arguments, context),
+             do: apply_text(context, input.arguments)
       end
     end
 
@@ -229,10 +247,13 @@ defmodule Alternera.Mcp.EditingTools do
         default true
       end
 
+      argument :pipeline_itself, :boolean, description: @itself_argument
+
       run fn input, context ->
         with_session(context, input.arguments.token, "commit editing session", fn pid,
                                                                                   participant_id ->
-          commit_with_renames(pid, participant_id, input.arguments, context)
+          with :ok <- RequestWork.check(:commit_editing_session, input.arguments, context),
+               do: commit_with_renames(pid, participant_id, input.arguments, context)
         end)
       end
     end

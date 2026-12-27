@@ -76,6 +76,7 @@ defmodule AlterneraWeb.RequestLive.Show do
   alias Alternera.Intakes.Markdown
   alias Alternera.Intakes.Owners
   alias Alternera.Intakes.Particulars
+  alias Alternera.Intakes.Plan
   alias Alternera.Intakes.ScenarioChanges
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.TestAgreements
@@ -110,7 +111,7 @@ defmodule AlterneraWeb.RequestLive.Show do
   # A request opens on Landscape (the tab `systems`), for everyone and in every state:
   # the picture of what it connects is the quickest way into it.
   @default_tab "systems"
-  @builder_events ~w(check_mark check_ask save_estimate open_estimate close_estimate record_yes
+  @builder_events ~w(check_mark check_ask plan_right no_tasks save_estimate open_estimate close_estimate record_yes
                      ask_yes waive_yes approve start_building handover open_build)
   @write_events ~w(inline_save save_answers pick_role add_system remove_system add_flow
                    remove_flow add_data remove_data submit reschedule withdraw_coming undo_version undo_step restore_version
@@ -396,10 +397,11 @@ defmodule AlterneraWeb.RequestLive.Show do
   def handle_event("close_reschedule", _params, socket),
     do: {:noreply, assign(socket, :rescheduling, nil)}
 
-  def handle_event("inline_save", %{"field" => "decisions", "value" => value}, socket) do
+  def handle_event("inline_save", %{"field" => field, "value" => value}, socket)
+      when field in ["analysis", "decisions"] do
     if builder_here?(socket),
-      do: plan(socket, %{decisions: blank(value)}, "decisions"),
-      else: {:noreply, refused(socket, "field", "decisions")}
+      do: plan(socket, %{String.to_existing_atom(field) => blank(value)}, field),
+      else: {:noreply, refused(socket, "field", field)}
   end
 
   # The message is kept on the request as it is written, where the
@@ -964,6 +966,30 @@ defmodule AlterneraWeb.RequestLive.Show do
     plan(socket, %{section_checks: checks}, "the check of #{key}")
   end
 
+  # The review holds for the text the reader had in front of them.
+  defp builder_event("plan_right", params, socket) do
+    request = socket.assigns.request
+
+    case Plan.reviewed_attrs(request, tasks_now(socket), params["seen"], stamp(socket, %{})) do
+      {:ok, attrs} ->
+        plan(socket, attrs, "the review of the plan")
+
+      :changed ->
+        Logger.warning("Requests: the plan of #{request.id} changed before its review")
+
+        {:noreply,
+         socket |> reload() |> put_flash(:error, "The plan was changed meanwhile. Read it again.")}
+    end
+  end
+
+  defp builder_event("no_tasks", _params, socket),
+    do:
+      plan(
+        socket,
+        Plan.no_tasks_attrs(socket.assigns.request, stamp(socket, %{})),
+        "that no tasks are needed"
+      )
+
   # A question on a section goes into the request's conversation, where the
   # requester answers it; the section stays Asked until it is checked.
   defp builder_event("check_ask", %{"section" => key, "question" => question}, socket) do
@@ -1218,6 +1244,20 @@ defmodule AlterneraWeb.RequestLive.Show do
   end
 
   defp move_refusal(error), do: ErrorMessage.human(error)
+
+  # The tasks as they are now: one may have been added in another window.
+  defp tasks_now(socket) do
+    %{request: request, current_user: user, tasks: shown} = socket.assigns
+
+    case Tasks.list(request.tenant_id, user, %{intake_id: request.id}) do
+      {:ok, tasks} ->
+        tasks
+
+      {:error, error} ->
+        Logger.error("Requests: failed to list the tasks of #{request.id}: #{inspect(error)}")
+        shown
+    end
+  end
 
   defp plan(socket, attrs, what) do
     request = socket.assigns.request
@@ -1714,6 +1754,7 @@ defmodule AlterneraWeb.RequestLive.Show do
       {:ok, drafts} ->
         socket
         |> assign(:drafts, drafts)
+        |> assign(:release_control, Releases.control?(request.tenant_id))
         |> assign_draft_start(request)
         |> assign_draft_changes()
 
@@ -1730,8 +1771,7 @@ defmodule AlterneraWeb.RequestLive.Show do
     do:
       assign(socket,
         draft_changes: Map.new(assigns.drafts, &{&1.draft.id, Drafts.changes(&1.draft)}),
-        draft_candidates: Drafts.candidates(assigns.request, assigns.links),
-        release_control: Releases.control?(assigns.tenant_id)
+        draft_candidates: Drafts.candidates(assigns.request, assigns.links)
       )
 
   defp assign_draft_changes(socket), do: socket

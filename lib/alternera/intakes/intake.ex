@@ -179,6 +179,7 @@ defmodule Alternera.Intakes.Intake do
         :submitted_at,
         :section_checks,
         :estimate,
+        :analysis,
         :decisions,
         :handover_draft,
         :yeses,
@@ -217,6 +218,7 @@ defmodule Alternera.Intakes.Intake do
         :submitted_at,
         :section_checks,
         :estimate,
+        :analysis,
         :decisions,
         :handover_draft,
         :yeses,
@@ -354,6 +356,7 @@ defmodule Alternera.Intakes.Intake do
       accept [
         :section_checks,
         :estimate,
+        :analysis,
         :decisions,
         :yeses,
         :yes_waived,
@@ -613,7 +616,7 @@ defmodule Alternera.Intakes.Intake do
       default %{}
       public? true
 
-      description ~s[The builder's check of each section the request says something in: section key (request, systems, features, technical, files) to %{"state" => "checked" | "asked", "by", "at"}.]
+      description ~s[The builder's check of each section the request says something in: section key (request, systems, features, technical, files) to %{"state" => "checked" | "asked", "by", "at"}; and "plan", a person's review of the plan and its tasks, with "what", what they read, and "tasks" => %{"state" => "none", "by", "at"}, that no tasks are needed (Intakes.Plan).]
     end
 
     attribute :estimate, :map do
@@ -632,12 +635,20 @@ defmodule Alternera.Intakes.Intake do
       description "The hand-over message to the requester as it is being written, in Markdown, by the builder or the assistant (plan_request's handover); sent and emptied by Hand over."
     end
 
+    attribute :analysis, :string do
+      allow_nil? true
+      public? true
+      constraints max_length: 20_000
+
+      description "What was found before the plan, in Markdown: how the pipelines work today, what recorded traffic shows, and what is unclear. The builder's or the assistant's (plan_request)."
+    end
+
     attribute :decisions, :string do
       allow_nil? true
       public? true
       constraints max_length: 20_000
 
-      description "What was agreed with the requester and the owners, as prose."
+      description "The plan, as prose: what changes where, what stays, and what was agreed (`Intakes.Plan`)."
     end
 
     attribute :estimate_wanted, :boolean do

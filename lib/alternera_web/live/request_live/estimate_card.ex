@@ -31,7 +31,7 @@ defmodule AlterneraWeb.RequestLive.EstimateCard do
   import AlterneraWeb.RequestLive.Components, only: [person_name: 2, day: 1]
 
   alias Alternera.Intakes.Estimate
-  alias Alternera.Intakes.Submissions
+  alias Alternera.Intakes.Steps
   alias AlterneraWeb.RequestLive.Builder
 
   # The statuses in which the builder gives or changes the estimate.
@@ -57,26 +57,9 @@ defmodule AlterneraWeb.RequestLive.EstimateCard do
     end
   end
 
-  @doc """
-  Where an estimate the requester asked for stands, while the request is
-  submitted, approved or in progress: `:missing` (none given yet),
-  `:given` (to accept), `:changed` (accepted, and changed since) or
-  `{:accepted, word}`. Nil when none was asked for, when the same person
-  asks and builds (`same_person`), and outside those statuses.
-  """
+  @doc "`Intakes.Steps.estimate_asked/2`."
   @spec asked(map(), boolean()) :: :missing | :given | :changed | {:accepted, map()} | nil
-  def asked(%{estimate_wanted: true, status: status} = request, false) when status in @open do
-    accepted = Submissions.estimate_accepted(request)
-
-    cond do
-      accepted -> {:accepted, accepted}
-      not Estimate.given?(request.estimate) -> :missing
-      is_map(request.estimate_accepted) -> :changed
-      true -> :given
-    end
-  end
-
-  def asked(_request, _same_person), do: nil
+  def asked(request, same_person), do: Steps.estimate_asked(request, same_person)
 
   @doc "The request's estimate entries in its history, oldest first."
   @spec events(map()) :: [map()]

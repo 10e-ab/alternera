@@ -271,10 +271,8 @@ defmodule AlterneraWeb.RequestLive.Drafts do
     """
   end
 
-  @doc "The step that creates a draft, in words."
-  @spec create_words([{String.t(), String.t()}]) :: String.t()
-  def create_words([{_id, name}]), do: "Create a draft of #{name}"
-  def create_words(_several), do: "Create a draft of the pipeline to change"
+  @doc "`Intakes.Steps.create_words/1`."
+  defdelegate create_words(pipelines), to: Alternera.Intakes.Steps
 
   @doc """
   Whether the section is shown in any status, to whoever is not the

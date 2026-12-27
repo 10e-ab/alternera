@@ -89,7 +89,9 @@ defmodule AlterneraWeb.RequestLive.FeaturesTest do
     {:ok, _link} = Submissions.link(request(ctx), ctx.admin, :pipeline, ctx.pipeline.id)
     {:ok, submitted} = Submissions.submit(request(ctx), ctx.admin, %{})
     {:ok, approved} = Submissions.transition(submitted, ctx.admin, :approved)
-    {:ok, _} = Submissions.transition(approved, ctx.admin, :in_progress)
+    {:ok, started} = Submissions.transition(approved, ctx.admin, :in_progress)
+    planned!(started, ctx.admin)
+    save_pipeline!(ctx.pipeline, ctx.pipeline.name <> "-2")
     request(ctx)
   end
 
@@ -134,7 +136,9 @@ defmodule AlterneraWeb.RequestLive.FeaturesTest do
     # one in its place, the one left alone, the added one last.
     assert has_element?(view, "#request-feature-0[data-feature=Create]")
     assert has_element?(view, "#request-feature-0-where", "feature in Sales quotations")
-    assert has_element?(view, "#request-feature-0-count", "1 added · 1 reworded · 0 of 2 proven")
+    assert has_element?(view, "#request-feature-0-count", "1 added · 1 reworded")
+    # Before the request is submitted, that nothing is proven is no news.
+    refute has_element?(view, "#request-feature-0-count", "proven")
 
     assert has_element?(view, "#request-scenario-kind-#{reworded["id"]}", "Reworded")
     assert has_element?(view, "#request-scenario-was-#{reworded["id"]}", "sent to the ERP")
@@ -168,9 +172,8 @@ defmodule AlterneraWeb.RequestLive.FeaturesTest do
     assert has_element?(view, "#request-scenario-why-#{added["id"]}", "restarted every night")
     assert has_element?(view, "#request-scenario-detail-#{added["id"]}", "No test is named yet.")
 
-    # The rail counts the proof of the change on every tab.
-    assert has_element?(view, "#request-proof-counts", "0 of 3 proven")
-    assert has_element?(view, "#request-proof-reasons li[data-reason=no_test]", "3")
+    # Before the submit nothing is proven yet, and the rail does not say so.
+    refute has_element?(view, "#request-proof")
   end
 
   test "a scenario is added, reworded, removed and dropped through the dialog", ctx do
@@ -286,7 +289,7 @@ defmodule AlterneraWeb.RequestLive.FeaturesTest do
     assert has_element?(
              view,
              "#request-scenario-option-#{ctx.proving.id}",
-             "quotations-to-erp · not run yet"
+             "quotations-to-erp-2 · not run yet"
            )
 
     values = %{
@@ -335,7 +338,7 @@ defmodule AlterneraWeb.RequestLive.FeaturesTest do
     assert has_element?(view, "#request-scenario-#{added["id"]}[data-proof=proven]")
     assert has_element?(view, "#request-proof-counts", "1 of 1 proven")
     refute has_element?(view, "#request-not-proven")
-    assert has_element?(view, "#request-turn-mark", "Everything is proven.")
+    assert has_element?(view, "#request-step-mark #request-build-open")
     refute has_element?(view, "#request-ask-tests")
   end
 
@@ -348,16 +351,18 @@ defmodule AlterneraWeb.RequestLive.FeaturesTest do
     assert has_element?(view, "#request-features-unplaced #request-scenario-#{added["id"]}")
     assert has_element?(view, "#request-features-unplaced-note", "before the request is built")
 
-    assert has_element?(view, "#request-turn-write", "1 scenario has no test yet.")
-    assert has_element?(view, "#request-turn-place", "1 scenario is not under a feature yet.")
+    place = "#request-step-place[aria-current=step]"
+    assert has_element?(view, place, "1 scenario is not under a feature yet.")
+    assert has_element?(view, "#request-step-write:not([data-done])")
     refute has_element?(view, "#request-build-open")
-    assert has_element?(view, "#request-agree-ask-tests", "Ask for the test first")
 
     # Placed and proven, it can be built.
     view |> element("#request-scenario-edit-#{added["id"]}") |> render_click()
     save(view, %{"text" => "A copy goes to the seller", "feature" => "Create"})
     refute has_element?(view, "#request-features-unplaced")
-    refute has_element?(view, "#request-turn-place")
+    refute has_element?(view, "#request-step-place")
+    assert has_element?(view, "#request-step-write-text", "1 scenario has no test yet.")
+    assert has_element?(view, "#request-agree-ask-tests", "Ask for the test first")
     refute has_element?(view, "#request-build-open")
     proven!(request(ctx), ctx.admin)
     view = features(ctx)
@@ -438,6 +443,7 @@ defmodule AlterneraWeb.RequestLive.FeaturesTest do
 
     assert has_element?(view, "#request-scenario-kind-#{added["id"]}", "Added")
     assert has_element?(view, "#request-proof-counts", "0 of 1 proven")
+    assert has_element?(view, "#request-proof-reasons li[data-reason=no_test]", "1")
     refute has_element?(view, "#request-add-scenario")
     refute has_element?(view, "#request-feature-0-add")
     refute has_element?(view, "#request-scenario-actions-#{added["id"]}")

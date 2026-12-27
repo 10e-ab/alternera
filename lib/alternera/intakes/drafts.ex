@@ -42,6 +42,7 @@ defmodule Alternera.Intakes.Drafts do
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.RequestDraft
   alias Alternera.Pipelines.Revisions
+  alias Alternera.Testing.PipelineTest
 
   @typedoc """
   A draft as the screens show it: the draft, its pipeline's name and
@@ -139,32 +140,52 @@ defmodule Alternera.Intakes.Drafts do
 
   @doc """
   Whether a request being built still has to begin with a draft:
-  `{:start, pipelines}`, `{id, name}` by name, its `candidates/2`, or only
-  the one its answers name when that is one; `:changed` once any of them
-  was saved since the building started (the change is under way without a
-  draft, or a draft was put into it already); `:none` without a pipeline.
+  `{:start, pipelines}`, `{id, name}` by name, its `wanted/2`; `{:more,
+  pipelines}`, those left, once some of them were saved since the building
+  started (the change is under way without a draft, or a draft was put into it
+  already); `:changed` once all of them were, or one of those only its flows
+  name, which need not all change; `:none` without a pipeline.
   """
-  @spec start(Intake.t(), [map()]) :: {:start, [{String.t(), String.t()}]} | :changed | :none
+  @spec start(Intake.t(), [map()]) ::
+          {:start | :more, [{String.t(), String.t()}]} | :changed | :none
   def start(%Intake{} = request, links) do
-    candidates = candidates(request, links)
-
-    pipelines =
-      case Enum.filter(candidates, fn {id, _name} -> id in answered(request) end) do
-        [one] -> [one]
-        _none_or_several -> candidates
-      end
+    {how, pipelines} = about(request, links)
+    saved = saved_since(request, pipelines)
+    left = Enum.reject(pipelines, fn {id, _name} -> id in saved end)
 
     cond do
       pipelines == [] -> :none
-      saved_since?(request, pipelines) -> :changed
-      true -> {:start, pipelines}
+      saved == [] -> {:start, pipelines}
+      left == [] or how == :flows -> :changed
+      true -> {:more, left}
+    end
+  end
+
+  @doc """
+  The `candidates/2` the request is about: those its answers name and those
+  linked to it, else every one on its flows, which may name the pipelines
+  around the change too.
+  """
+  @spec wanted(Intake.t(), [map()]) :: [{String.t(), String.t()}]
+  def wanted(%Intake{} = request, links), do: request |> about(links) |> elem(1)
+
+  defp about(request, links) do
+    linked =
+      for %{link: %{kind: :pipeline, target_id: id}} <- links, do: to_string(id)
+
+    said = answered(request) ++ linked
+    candidates = candidates(request, links)
+
+    case Enum.filter(candidates, fn {id, _name} -> id in said end) do
+      [] -> {:flows, candidates}
+      pipelines -> {:said, pipelines}
     end
   end
 
   # An approved request has not started: nothing was saved for it yet.
-  defp saved_since?(%{status: :approved}, _pipelines), do: false
+  defp saved_since(%{status: :approved}, _pipelines), do: []
 
-  defp saved_since?(request, pipelines) do
+  defp saved_since(request, pipelines) do
     started =
       for(
         %{kind: :status, to_status: :in_progress, inserted_at: at} <- List.wrap(request.events),
@@ -172,10 +193,11 @@ defmodule Alternera.Intakes.Drafts do
       )
       |> Enum.max(DateTime, fn -> nil end)
 
-    started != nil and
-      request.tenant_id
-      |> Revisions.saved_at(Enum.map(pipelines, &elem(&1, 0)))
-      |> Enum.any?(fn {_revision, at} -> DateTime.after?(at, started) end)
+    for {{id, _revision}, at} <-
+          Revisions.saved_at(request.tenant_id, Enum.map(pipelines, &elem(&1, 0))),
+        started != nil and DateTime.after?(at, started),
+        uniq: true,
+        do: id
   end
 
   @doc "A refusal of `take/3` or `put_into_pipeline/2` as the page says it; nil for any other error."
@@ -336,6 +358,41 @@ defmodule Alternera.Intakes.Drafts do
     else
       :error -> {:error, :not_found}
       {:error, _logged} = failed -> failed
+    end
+  end
+
+  @doc """
+  Whose test `test_id` is: its pipeline, and the request's draft it belongs
+  to (nil for one of the pipeline's own). `{:ok, nil}` when there is none;
+  a failed read is logged.
+  """
+  @spec of_test(String.t(), String.t()) ::
+          {:ok, %{pipeline_id: String.t(), request_draft_id: String.t() | nil} | nil}
+          | {:error, term()}
+  def of_test(test_id, tenant_id) do
+    with {:ok, id} <- Ecto.UUID.cast(test_id),
+         {:ok, %PipelineTest{} = test} <-
+           Ash.get(PipelineTest, id,
+             action: :any,
+             tenant: tenant_id,
+             authorize?: false,
+             not_found_error?: false
+           ) do
+      {:ok,
+       %{
+         pipeline_id: to_string(test.pipeline_id),
+         request_draft_id: test.request_draft_id && to_string(test.request_draft_id)
+       }}
+    else
+      :error ->
+        {:ok, nil}
+
+      {:ok, nil} ->
+        {:ok, nil}
+
+      {:error, error} ->
+        Logger.error("Requests: whose test #{test_id} is was not read: #{inspect(error)}")
+        {:error, error}
     end
   end
 

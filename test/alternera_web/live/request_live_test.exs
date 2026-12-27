@@ -149,7 +149,9 @@ defmodule AlterneraWeb.RequestLiveTest do
     request = reload(ctx, request!(ctx))
     {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=request")
 
-    assert has_element?(view, "#submit-request[disabled]")
+    # The step before it says what is missing; the button comes with its step.
+    assert has_element?(view, "#request-step-answer[aria-current=step]")
+    refute has_element?(view, "#submit-request")
     assert has_element?(view, "#request-missing li", "Business purpose")
     assert has_element?(view, "#request-tabs .alternera-tab-mark[data-mark=missing]")
 
@@ -720,7 +722,9 @@ defmodule AlterneraWeb.RequestLiveTest do
     assert has_element?(view, "#request-types")
 
     {:ok, view, _html} = live(conn, "/requests/#{request.id}")
-    assert has_element?(view, "#request-approve")
+    # The steps before the approval are theirs to do.
+    assert has_element?(view, "#request-step-flows[data-mine=true]")
+    assert has_element?(view, "#request-step-approve")
     assert has_element?(view, "#request-edit")
     assert has_element?(view, "#delete-request")
 
@@ -966,9 +970,9 @@ defmodule AlterneraWeb.RequestLiveTest do
     assert has_element?(view, "#request-where", "Nothing yet.")
     refute has_element?(view, "#request-where-tests")
 
-    # With no scenario changes the build step says so, and offers the build.
-    assert has_element?(view, "#request-build-headline", "No scenario changes yet")
-    assert has_element?(view, "#request-build-open", "Mark version 1 as built")
+    # The build has steps left, so it is not offered as built yet.
+    assert has_element?(view, "#request-next-step-headline", "Analyze")
+    refute has_element?(view, "#request-build-open")
     refute has_element?(view, "#request-proof")
   end
 

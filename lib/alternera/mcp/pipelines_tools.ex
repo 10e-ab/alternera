@@ -27,11 +27,13 @@ defmodule Alternera.Mcp.PipelinesTools do
 
   alias Alternera.Assistant.Folders
   alias Alternera.Assistant.IntakeLinks
+  alias Alternera.Assistant.RequestWork
   alias Alternera.Mcp.DraftGuard
   alias Alternera.Mcp.ErrorLog
   alias Alternera.Mcp.PipelineGuide
   alias Alternera.Mcp.PipelineTextTools
   alias Alternera.Mcp.RecipeTools
+  alias Alternera.Mcp.RequestDrafts
   alias Alternera.Partition.UUIDv7
   alias Alternera.Pipelines.ApiActions
   alias Alternera.Pipelines.Callers
@@ -53,6 +55,11 @@ defmodule Alternera.Mcp.PipelinesTools do
   """
 
   @pipeline_name_argument "The pipeline's name (or id), in place of pipeline_id"
+
+  # The request's own draft of the pipeline (`Mcp.RequestDrafts`).
+  @request_argument "A request's id: its request draft of the pipeline, not the pipeline itself"
+
+  @itself_argument RequestWork.itself_argument()
 
   @private_argument "true for a pipeline that runs only when another pipeline calls it (a Call step or Lua pipeline.call): it matches no request, whatever its host and conditions. Give it labels host (the host of its callers) and path [private]; do not imitate this with a fake or .invalid host or a condition that can never match"
 
@@ -629,11 +636,18 @@ defmodule Alternera.Mcp.PipelinesTools do
       end
 
       argument :force, :boolean do
-        description "true to save although people or agents have the pipeline's draft open. Their unsaved drafts are not discarded but go stale: each editor shows the pipeline changed and must take this version or overwrite it. Omit to be refused with `editing_session_open`, naming them, and join their draft with join_editing_session instead"
+        description "true to save although others have unsaved edits of it open. Those go stale: each editor must take this version or overwrite it. Omit to be refused with `editing_session_open`, naming them, and work in those unsaved edits with join_editing_session instead"
       end
+
+      argument :pipeline_itself, :boolean, description: @itself_argument
 
       run fn input, context ->
         try do
+          # A conversation on a request changes its request draft instead.
+          with {:error, message} <-
+                 RequestWork.check(:update_pipeline, input.arguments, context),
+               do: throw({:refused, message})
+
           actor = Map.get(context, :actor)
           tenant_id = context.tenant
 
@@ -657,7 +671,7 @@ defmodule Alternera.Mcp.PipelinesTools do
                 # Build update attributes from provided arguments - pass through as-is
                 attrs =
                   input.arguments
-                  |> Map.drop([:pipeline_id, :expected_updated_at, :force])
+                  |> Map.drop([:pipeline_id, :expected_updated_at, :force, :pipeline_itself])
                   |> Map.reject(fn {_k, v} -> is_nil(v) end)
                   |> then(&if expected, do: Map.put(&1, :expected_updated_at, expected), else: &1)
                   # A step the stored pipeline does not hold is added: it
@@ -693,6 +707,8 @@ defmodule Alternera.Mcp.PipelinesTools do
           error ->
             Logger.error("Error in update_pipeline: #{Exception.message(error)}")
             ToolFailure.rescued(error)
+        catch
+          {:refused, message} -> {:error, message}
         end
       end
     end
@@ -959,9 +975,18 @@ defmodule Alternera.Mcp.PipelinesTools do
         description "The pipeline as YAML text (the form get_pipeline_text returns), in place of the fields above: preview a text before save_pipeline_text. The MCP tool's own; the JSON:API route has no text"
       end
 
+      argument :request_id, :uuid do
+        description @request_argument
+      end
+
+      argument :pipeline_itself, :boolean do
+        description @itself_argument
+      end
+
       run fn input, context ->
-        with {:ok, arguments} <- PipelineTextTools.preview_arguments(input.arguments, context),
-             do: ApiActions.preview(arguments, context)
+        with {:ok, arguments} <- RequestDrafts.target(input.arguments, context),
+             {:ok, arguments} <- PipelineTextTools.preview_arguments(arguments, context),
+             do: RequestDrafts.preview(arguments, context)
       end
     end
 
@@ -1108,8 +1133,17 @@ defmodule Alternera.Mcp.PipelinesTools do
         description "A recorded exchange to start from: the test's request and answers"
       end
 
+      argument :request_id, :uuid do
+        description @request_argument
+      end
+
+      argument :pipeline_itself, :boolean do
+        description @itself_argument
+      end
+
       run fn input, context ->
         with {:ok, arguments} <- PipelineTextTools.named(input.arguments, context),
+             {:ok, arguments} <- RequestDrafts.target(arguments, context),
              do: PipelineTextTools.get(arguments, context)
       end
     end
@@ -1137,8 +1171,17 @@ defmodule Alternera.Mcp.PipelinesTools do
         description @tests_argument
       end
 
+      argument :request_id, :uuid do
+        description @request_argument
+      end
+
+      argument :pipeline_itself, :boolean do
+        description @itself_argument
+      end
+
       run fn input, context ->
         with {:ok, arguments} <- PipelineTextTools.named(input.arguments, context),
+             {:ok, arguments} <- RequestDrafts.target(arguments, context),
              do: PipelineTextTools.check(arguments, context)
       end
     end
@@ -1150,11 +1193,13 @@ defmodule Alternera.Mcp.PipelinesTools do
       same check check_pipeline_text runs. With tests, it runs them and the
       stored tests first, saves nothing unless all pass, then saves the
       tests written in tests (a test named like a stored one replaces the
-      fields it gives).
+      fields it gives). With request_id it saves the request draft instead
+      (`Mcp.RequestDrafts.save/2`), text, tests or both, and starts it when
+      there is none; the pipeline stays as it is.
       """
 
       argument :text, :string do
-        allow_nil? false
+        description "The whole pipeline; only with request_id may it be left out, to save tests alone"
       end
 
       argument :pipeline_id, :uuid
@@ -1171,8 +1216,18 @@ defmodule Alternera.Mcp.PipelinesTools do
 
       argument :force, :boolean
 
+      argument :request_id, :uuid do
+        description @request_argument
+      end
+
+      argument :pipeline_itself, :boolean do
+        description @itself_argument
+      end
+
       run fn input, context ->
         with {:ok, arguments} <- PipelineTextTools.named(input.arguments, context),
+             :ok <- RequestWork.check(:save_pipeline_text, arguments, context),
+             {:ok, arguments} <- RequestDrafts.target(arguments, context),
              do: PipelineTextTools.save(arguments, context)
       end
     end
@@ -1704,7 +1759,10 @@ defmodule Alternera.Mcp.PipelinesTools do
       argument :label, :string,
         description: "Only tests with this label: \"key:value\" or \"key\""
 
-      run fn input, context -> PipelineTestApi.list(input.arguments, context) end
+      argument :request_id, :uuid,
+        description: "With pipeline_id: the tests of that request's draft of it"
+
+      run fn input, context -> RequestDrafts.list_tests(input.arguments, context) end
     end
 
     action :get_pipeline_test, :map do
@@ -1727,7 +1785,12 @@ defmodule Alternera.Mcp.PipelinesTools do
         description:
           "The owning pipeline (one a step called: a call test); default: the innermost that applied"
 
-      run fn input, context -> PipelineTestApi.create_from_exchange(input.arguments, context) end
+      argument :pipeline_itself, :boolean, description: @itself_argument
+
+      run fn input, context ->
+        with :ok <- RequestWork.check(:create_pipeline_test, input.arguments, context),
+             do: PipelineTestApi.create_from_exchange(input.arguments, context)
+      end
     end
 
     action :update_pipeline_test, :map do
@@ -1750,7 +1813,12 @@ defmodule Alternera.Mcp.PipelinesTools do
         description: "{compare: structure|full, headers: {upstream|pipeline/step: [name]}}"
 
       argument :expected_updated_at, :utc_datetime_usec, description: "The updated_at you read"
-      run fn input, context -> PipelineTestApi.update(input.arguments, context) end
+      argument :pipeline_itself, :boolean, description: @itself_argument
+
+      run fn input, context ->
+        with :ok <- RequestDrafts.test_write(:update_pipeline_test, input.arguments, context),
+             do: PipelineTestApi.update(input.arguments, context)
+      end
     end
 
     action :delete_pipeline_test, :map do
@@ -1759,7 +1827,12 @@ defmodule Alternera.Mcp.PipelinesTools do
       """
 
       argument :id, :uuid, allow_nil?: false, description: "The pipeline test"
-      run fn input, context -> PipelineTestApi.delete(input.arguments, context) end
+      argument :pipeline_itself, :boolean, description: @itself_argument
+
+      run fn input, context ->
+        with :ok <- RequestDrafts.test_write(:delete_pipeline_test, input.arguments, context),
+             do: PipelineTestApi.delete(input.arguments, context)
+      end
     end
 
     action :pipeline_test_history, :map do
@@ -1773,16 +1846,16 @@ defmodule Alternera.Mcp.PipelinesTools do
 
     action :run_pipeline_tests, :map do
       description """
-      Run pipeline tests on the saved pipelines, in the proxy, sending nothing, and store the run (trigger api). scope: {\"test_id\": id}, {\"pipeline_id\": id}, {\"labels\": [[key, value], ...]} or {\"all\": true}. Returns the run id, the counts and each result with its failing expectations, masked, in the order the tests ran. The answer waits for the run, so a scope of more than 100 enabled tests is refused, naming the count: run a pipeline or a label at a time. The same as POST /tenants/:tenant_id/pipeline-tests/run.
+      Run pipeline tests on the saved pipelines, in the proxy, sending nothing, and store the run (trigger api). scope: {\"test_id\": id}, {\"pipeline_id\": id}, {\"labels\": [[key, value], ...]} or {\"all\": true}; {\"request_id\", \"pipeline_id\"}: a request draft. Returns the run id, the counts and each result with its failing expectations, masked, in the order the tests ran. The answer waits for the run, so a scope of more than 100 enabled tests is refused, naming the count: run a pipeline or a label at a time. The same as POST /tenants/:tenant_id/pipeline-tests/run.
       """
 
       argument :scope, :map, allow_nil?: false, description: "Which tests to run"
-      run fn input, context -> PipelineTestApi.run(input.arguments, context) end
+      run fn input, context -> RequestDrafts.run_tests(input.arguments, context) end
     end
 
     action :run_pipeline_tests_on_draft, :map do
       description """
-      Run a pipeline's enabled tests against a draft of it, given as preview_pipeline takes one (the fields given replace the stored ones). Nothing is stored. Returns each result with its failing expectations, masked. The same as POST /tenants/:tenant_id/pipeline-tests/run-draft.
+      Run a pipeline's enabled tests against a change, given as preview_pipeline takes one (the fields given replace the stored ones). Nothing is stored. Returns each result with its failing expectations, masked. The same as POST /tenants/:tenant_id/pipeline-tests/run-draft.
       """
 
       argument :pipeline_id, :uuid, allow_nil?: false, description: "The pipeline whose tests run"
@@ -1808,7 +1881,13 @@ defmodule Alternera.Mcp.PipelinesTools do
 
       argument :id, :uuid, allow_nil?: false, description: "The pipeline test"
       argument :expected_updated_at, :utc_datetime_usec, description: "The updated_at you read"
-      run fn input, context -> PipelineTestApi.accept(input.arguments, context) end
+      argument :pipeline_itself, :boolean, description: @itself_argument
+
+      run fn input, context ->
+        with :ok <-
+               RequestDrafts.test_write(:accept_pipeline_test_result, input.arguments, context),
+             do: PipelineTestApi.accept(input.arguments, context)
+      end
     end
 
     action :pipeline_test_ignorable, :map do
@@ -1829,7 +1908,13 @@ defmodule Alternera.Mcp.PipelinesTools do
       argument :field, :map, allow_nil?: false, description: "The field"
       argument :scope, :string, description: "\"test\" or \"tenant\""
       argument :expected_updated_at, :utc_datetime_usec, description: "The updated_at you read"
-      run fn input, context -> PipelineTestApi.ignore(input.arguments, context) end
+      argument :pipeline_itself, :boolean, description: @itself_argument
+
+      run fn input, context ->
+        with :ok <-
+               RequestDrafts.test_write(:ignore_pipeline_test_field, input.arguments, context),
+             do: PipelineTestApi.ignore(input.arguments, context)
+      end
     end
 
     action :pipeline_test_updates, :map do
@@ -1856,7 +1941,12 @@ defmodule Alternera.Mcp.PipelinesTools do
       """
 
       argument :candidate_id, :uuid, allow_nil?: false, description: "The staleness update"
-      run fn input, context -> PipelineTestApi.update_answer(input.arguments, context) end
+      argument :pipeline_itself, :boolean, description: @itself_argument
+
+      run fn input, context ->
+        with :ok <- RequestWork.check(:update_pipeline_test_answer, input.arguments, context),
+             do: PipelineTestApi.update_answer(input.arguments, context)
+      end
     end
 
     action :ignore_pipeline_test_update_field, :map do
@@ -1867,7 +1957,13 @@ defmodule Alternera.Mcp.PipelinesTools do
       argument :candidate_id, :uuid, allow_nil?: false, description: "The staleness update"
       argument :field, :map, allow_nil?: false, description: "The field"
       argument :scope, :string, description: "\"test\" or \"tenant\""
-      run fn input, context -> PipelineTestApi.ignore_update(input.arguments, context) end
+      argument :pipeline_itself, :boolean, description: @itself_argument
+
+      run fn input, context ->
+        with :ok <-
+               RequestWork.check(:ignore_pipeline_test_update_field, input.arguments, context),
+             do: PipelineTestApi.ignore_update(input.arguments, context)
+      end
     end
 
     action :dismiss_pipeline_test_update, :map do

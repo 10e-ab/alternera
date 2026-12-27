@@ -29,6 +29,7 @@ defmodule Alternera.Mcp.ApiDefinitionTools do
   require Logger
 
   alias Alternera.Assistant.IntakeLinks
+  alias Alternera.Assistant.RequestWork
   alias Alternera.ErrorMessage
   alias Alternera.Mcp.DraftGuard
   alias Alternera.Mcp.DriftFixes
@@ -591,7 +592,7 @@ defmodule Alternera.Mcp.ApiDefinitionTools do
       description """
       Save drift fixes by id: the document and the pipelines in one
       transaction; a fix no longer offered is skipped. Refused when a
-      test fails or a draft is open, unless allowed.
+      test fails or a pipeline has unsaved edits open, unless allowed.
       """
 
       argument :name, :string, allow_nil?: false, description: "The definition's name"
@@ -606,13 +607,18 @@ defmodule Alternera.Mcp.ApiDefinitionTools do
 
       argument :force, :boolean,
         default: false,
-        description: "Save although a draft is open"
+        description: "Save although a pipeline has unsaved edits open"
+
+      argument :pipeline_itself, :boolean, description: RequestWork.itself_argument()
 
       run fn input, context ->
         with_context(context, "apply_api_definition_drift_fixes", fn tenant_id, opts ->
-          with_definition(tenant_id, input.arguments.name, opts, fn definition ->
-            apply_fixes(definition, input.arguments, opts)
-          end)
+          with :ok <-
+                 RequestWork.check(:apply_api_definition_drift_fixes, input.arguments, context) do
+            with_definition(tenant_id, input.arguments.name, opts, fn definition ->
+              apply_fixes(definition, input.arguments, opts)
+            end)
+          end
         end)
       end
     end

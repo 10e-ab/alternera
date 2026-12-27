@@ -111,10 +111,10 @@ The full list, with every argument, is generated from the code on
 | Systems                   | `list_systems`, `get_system`, `get_system_traffic`, `list_unassigned_hosts`, `create_system`, `update_system`, `delete_system`, `add_system_endpoint`, `update_system_endpoint`, `delete_system_endpoint`, `dismiss_hosts`, `restore_hosts` | Reads any role; writes `developer` or above |
 | Specs                     | `list_specs`, `get_spec`, `save_spec`, `save_spec_scenario`, `remove_spec_scenario`, `ask_about_spec_scenario`, `get_spec_history`, `undo_spec_change`, `link_spec`, `unlink_spec`, `save_spec_flow`, `remove_spec_flow`, `save_spec_data`, `remove_spec_data`, `delete_spec`, `link_scenario_test`, `unlink_scenario_test` | Reads any role; writes `developer` or above. `link_spec` gives a system one of the six roles a request's systems have (`sends`, `receives`, `sends_receives`, `looked_up`, `between`, `other`). `save_spec_flow` and `save_spec_data` write the spec's landscape: a flow between systems the spec links to, with the pipeline that runs it, and a row of the data that moves; `get_spec` returns both. An entry of `get_spec_history` that a built request brought has `reason`, the request's id and title. `unlink_spec` of a pipeline whose tests prove scenarios, or of a system that flows or data rows use, first lists what would go and unlinks only with `confirm` |
 | People                    | `list_people`, `get_person`, `create_person`, `update_person`, `delete_person`, `set_person_part` | Reads any role; writes `tenant_admin`, but `set_person_part`, a person's part in a system, `developer` or above |
-| Requests                  | `list_request_types`, `get_request_type`, `save_request_type`, `archive_request_type`, `copy_request_type`, `list_requests`, `get_request`, `start_request`, `update_request`, `submit_request`, `delete_request`, `list_request_changes`, `change_request_status`, `assign_request`, `link_request`, `unlink_request` | Reads any role; a member starts, drafts, submits and changes their own requests, and deletes their own draft; the rest `developer` or above. `start_request` takes `spec` (a spec's id or name) for a request that changes that spec: it starts with the spec's systems, flows and data rows, and `get_request` returns the spec. A flow and a data row carry an `id`; one sent back without it keeps the id of the row of the same name. `update_request` writes a change at once and keeps it in the request's history, the assistant's too (`starts_on` makes a coming change); `list_request_changes` lists the history, the builds and the coming changes |
+| Requests                  | `list_request_types`, `get_request_type`, `save_request_type`, `archive_request_type`, `copy_request_type`, `list_requests`, `get_request`, `start_request`, `update_request`, `submit_request`, `delete_request`, `list_request_changes`, `change_request_status`, `assign_request`, `link_request`, `unlink_request`, `start_request_draft`, `discard_request_draft` | Reads any role; a member starts, drafts, submits and changes their own requests, and deletes their own draft; the rest `developer` or above. `start_request` takes `spec` (a spec's id or name) for a request that changes that spec: it starts with the spec's systems, flows and data rows, and `get_request` returns the spec. A flow and a data row carry an `id`; one sent back without it keeps the id of the row of the same name. `update_request` writes a change at once and keeps it in the request's history, the assistant's too (`starts_on` makes a coming change); `list_request_changes` lists the history, the builds and the coming changes. `get_request` returns `flow`, the steps of [Next step](work.md#build) with what each takes, and, to whoever builds the request, `plan`. See [Changing a pipeline for a request](#changing-a-pipeline-for-a-request) |
 | Conversation and documents | `list_messages`, `add_message`, `suggest_answers`, `list_documents`, `read_document`, `write_page` | Any role reads and adds; suggestions (with `starts_on` for a change from a day) wait for a person to apply them; the assistant in Alternera changes the request itself instead |
 | Alerts                    | `list_alerts`, `get_alert`, `raise_alert`, `update_alert`, `alert_rules`, `own_alert_rules`, `save_own_alert_rule`, `search_solved_before`, `get_solved_before`, `draft_solved_before` | Any role reads, raises and works on alerts and drafts Solved before entries; changing a rule or an own rule needs a tenant admin |
-| Tasks and building        | `list_tasks`, `add_task`, `update_task`, `start_task`, `finish_task`, `plan_request` | Any role keeps the task list; `start_task` and `finish_task` only from an assistant conversation, on a task given to the assistant; `plan_request` `developer` or above |
+| Tasks and building        | `list_tasks`, `add_task`, `update_task`, `start_task`, `finish_task`, `plan_request` | Any role keeps the task list; `start_task` and `finish_task` only from an assistant conversation, on a task given to the assistant; `plan_request` `developer` or above: it writes the `analysis`, the plan (`decisions`) and that no tasks are needed (`no_tasks`), and never marks the plan as reviewed |
 | Usage plans and client usage | `list_usage_plans`, `get_client_usage`, `create_usage_plan`, `update_usage_plan`, `delete_usage_plan`, `reset_client_usage` | Reads any role; writes and `reset_client_usage` `tenant_admin` |
 | Trusted issuers and client sign-in | `list_trusted_issuers`, `create_trusted_issuer`, `update_trusted_issuer`, `delete_trusted_issuer`, `list_client_jwt_subjects`, `create_client_jwt_subject`, `delete_client_jwt_subject`, `get_token_signing_keys`, `rotate_token_signing_key` | `tenant_admin`, the reads too |
 | Clients' API keys     | `list_client_api_keys`, `create_client_api_key`, `update_client_api_key`, `delete_client_api_key` | `developer` or above, the list too |
@@ -711,22 +711,58 @@ tool outside your role is. A guide topic or a recipe turned off there is
 no longer served by `get_pipeline_guide` either, and neither is a
 migration guide.
 
-### Working in a shared draft
+### Changing a pipeline for a request
 
-A pipeline or test open in its editor has one shared draft. An
-assistant can join it and work in it alongside the people there, who
+A [request](requests.md) can hold its own draft of a pipeline, a **request
+draft** (see [Pipeline drafts](work.md#pipeline-drafts)). It is not the same as
+the unsaved edits in an [open editor](#working-in-an-open-editor). With a
+`request_id`, the pipeline tools work on the request draft and leave the
+pipeline as it is:
+
+- `start_request_draft` starts the draft of one pipeline, and links the pipeline
+  to the request when it is not linked. Without `pipeline_id` it starts one
+  of every pipeline the request names. It is refused until a person has
+  reviewed the [plan](work.md#plan), when the assistant calls it;
+  `without_plan: true` is for a person who said to go on without one, and
+  the assistant asks them each time.
+- `get_pipeline_text` reads it, with how many versions it is behind and any
+  errors. `check_pipeline_text` and `preview_pipeline` try a change.
+- `save_pipeline_text` saves its text, tests for it, or both, and
+  starts the draft when there is none. Pass `expected_updated_at` from the
+  read: a draft that someone else saved in between is not overwritten. The
+  tests belong to the request, as those written in the draft's editor do. The
+  answer has the results of the run and what is left to do.
+- `list_pipeline_tests` with `pipeline_id` and `request_id` lists its tests, and
+  `run_pipeline_tests` runs them on the draft.
+- `discard_request_draft` removes the draft and the request's tests of it.
+
+They need `developer` or above and a request that is neither built nor
+declined. A value that is masked for you is shown as its mask, and a
+text that would save a mask in its place is refused. No tool puts a draft into its pipeline or says that a
+test is right: both are done on the request's page.
+
+An assistant conversation that works on a request changes the request draft by
+default. A call that would change the pipeline itself is refused, and the error names
+the call to make instead. `pipeline_itself: true` is for a person who asked for
+the pipeline itself. A client with an API key of its own names the request with
+`request_id`, or changes the pipeline as before.
+
+### Working in an open editor
+
+A pipeline or test open in its editor has one set of unsaved edits. An
+assistant can join them and work alongside the people there, who
 see its changes as they happen, under the name of its API key:
 
-1. `list_editing_sessions` lists the drafts people are in, including a
+1. `list_editing_sessions` lists what people have open, including a
    new pipeline or test not saved yet.
 2. `join_editing_session` with the document's id (`kind: "test"` for a
    test; no id for a new one; `watch: true` to only read) returns a
-   token and the draft: the document as it stands, its revision, what it
+   token and the edits: the document as it stands, its revision, what it
    changes compared with the saved one and who changed it, the recent
-   activity and who is there. Joining a draft the assistant is already in
+   activity and who is there. Joining an editor the assistant is already in
    gives back its place and token, so it shows once however often it
    joins; another assistant conversation shows on its own. Editing a pipeline or a
-   test needs `developer` or above; watching any role. A test's draft holds
+   test needs `developer` or above; watching any role. An open test holds
    the values the test recorded, so a key that reads the tenant's data
    masked (the assistant below the **Traffic, unmasked** data access included)
    does not join one while the tenant masks anything: it reads and
@@ -736,27 +772,27 @@ see its changes as they happen, under the name of its API key:
    applied, gone (removed in the meantime) or refused with a reason. It
    also returns what the others did since the revision you name.
    For a pipeline, `join_editing_session` with `text: true` returns the
-   draft as YAML text instead (the text of the editor's Text layout),
+   edits as YAML text instead (the text of the editor's Text layout),
    and `apply_editing_text` takes the whole text back: it is checked as
    a save would check it, and nothing changes when it fails; otherwise
-   what differs lands as the assistant's changes, which the people in
-   the draft see as usual. One call does the whole change. When it
-   changed a saved pipeline's draft, the answer carries `tests`: the
-   pipeline's enabled tests run against the draft as it now stands, from
+   what differs lands as the assistant's changes, which the people
+   there see as usual. One call does the whole change. When it
+   changed a saved pipeline's edits, the answer carries `tests`: the
+   pipeline's enabled tests run against the edits as they now stand, from
    their own mocks, sending and storing nothing (how many passed, and
    each failing test with what failed). Past 50 enabled tests they are
    skipped with a reason. `get_editing_changes` with `tests: true` runs them on demand:
-   after `apply_editing_ops`, or after someone else changed the draft.
+   after `apply_editing_ops`, or after someone else changed something.
 4. `get_editing_changes` returns what changed since a revision; call it
    before each decision. A call every five minutes keeps the assistant in
-   the draft; after that it leaves.
-5. `preview_editing_draft` runs the draft as it stands against a
+   the editor; after that it leaves.
+5. `preview_editing_draft` runs the edits as they stand against a
    recorded exchange (the pipeline's linked one unless you name
    another), as `preview_pipeline` does for a saved pipeline, so you see
    what your changes do before saving. `preview_editing_draft_outcomes`
    answers only whether it matched and what each step did, with no value
    from the exchange.
-6. `commit_editing_session` saves the draft as a new version, under the
+6. `commit_editing_session` saves the edits as the pipeline's new version, under the
    API key's user; `leave_editing_session` leaves.
 
 Nothing is locked: when the assistant and a person change the same
@@ -765,11 +801,11 @@ the whole loop, are in the `join_editing_session` description. Without
 the `collaborative_editing` gate one person edits a document at a time,
 but an assistant joins as well: the limit counts people.
 
-While people are in a draft, `update_pipeline` (or `update_test`) is
+While people have it open, `update_pipeline` (or `update_test`) is
 refused with an error starting `editing_session_open` that names them:
-join the draft instead, or pass `force: true` to write over it (the
-people in the editor are told it was saved elsewhere). A draft the API
-key's own user is alone in, with no unsaved changes, does not refuse:
+join them instead, or pass `force: true` to write over their edits (the
+people in the editor are told it was saved elsewhere). An editor the API
+key's own user is alone in, with no unsaved edits, does not refuse:
 their editor takes the saved version.
 
 ### Working through the test review with the people in it

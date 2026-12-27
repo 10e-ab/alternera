@@ -299,6 +299,7 @@
             missing={missing}
             tenant_query={@tenant_query}
             word={@word}
+            drafts={@drafts}
             view={@scenario_view}
             spec={@spec_marks.spec}
             can_build={@can_build}
@@ -416,7 +417,7 @@
               </p>
             </section>
 
-            <%!-- PLAN (the builder): the estimate and what was agreed --%>
+            <%!-- PLAN (the builder): the estimate, the analysis and the plan --%>
             <section :if={@tab == "plan"} id="request-plan">
               <h2 class="alternera-page-h2 flex items-center gap-1.5" id="request-plan-estimate">
                 Estimate <.help_link topic={:request_plan} />
@@ -430,16 +431,30 @@
               />
               <section
                 class="alternera-card alternera-prose-card px-5 py-4 mt-4"
-                id="scope-decisions-section"
+                id="request-analysis"
+              >
+                <.prose_section
+                  id="request-analysis-text"
+                  heading="Analysis"
+                  field="analysis"
+                  value={@request.analysis}
+                  editable={true}
+                  empty="How the pipelines work today, what the traffic shows, and what is unclear."
+                />
+              </section>
+              <section
+                class="alternera-card alternera-prose-card px-5 py-4 mt-4"
+                id="request-plan-text"
               >
                 <.prose_section
                   id="scope-decisions"
-                  heading="What was agreed"
+                  heading="The plan"
                   field="decisions"
                   value={@request.decisions}
                   editable={true}
-                  empty="Nothing written yet. Write down what you agreed with the requester and the owners."
+                  empty="What changes where, what stays, and what you agreed on."
                 />
+                <Builder.plan_review request={@request} tasks={@tasks} may={@can_build} />
               </section>
             </section>
 

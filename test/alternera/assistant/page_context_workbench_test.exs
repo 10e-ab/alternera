@@ -108,7 +108,7 @@ defmodule Alternera.Assistant.PageContextWorkbenchTest do
       prompt = prompt(context(workbench_tab: "pipeline-flow:new:#{@pipeline}"))
 
       assert prompt =~
-               "not saved yet: its draft is the editing session of kind pipeline " <>
+               "not saved yet: it is unsaved edits in the open editor, the editing session of kind pipeline " <>
                  "with document_id new:#{@pipeline}."
 
       refute prompt =~ "get_pipeline_text (pipeline_id = new:"

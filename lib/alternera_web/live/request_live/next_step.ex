@@ -2,20 +2,8 @@ defmodule AlterneraWeb.RequestLive.NextStep do
   @moduledoc """
   Where a request is on its way, on its page: the numbered line of stages
   under the title (`line/1`) and the **Next step** card (`card/1`), both
-  drawn from `flow/2`.
-
-  The stages are Describe, Approve, Build, Go live and Confirm; Confirm is
-  left out when the requester builds the request themselves. The status
-  gives the stage, except that a request in progress is at Go live once
-  nothing in Build is left. A change after a build puts a built request
-  back at Build, for the next version.
-
-  The card lists the steps of the stage, ticked as they are done, and
-  opens one: the reader's own first open step, else the first open one
-  with who it waits for. Only that step has a primary button. A step that
-  does not apply is not listed. A `soft` step (the tasks, what a rebuild
-  still has to bring up to date) stops nothing, so it opens only when the
-  reader has no other.
+  drawn from `Intakes.Steps.flow/2`, which the assistant is given in the
+  same words.
 
   Every event sent is handled by `RequestLive.Show`, which checks who may.
   """
@@ -27,7 +15,9 @@ defmodule AlterneraWeb.RequestLive.NextStep do
   import AlterneraWeb.RequestLive.Components,
     only: [day: 1, person_name: 2, tab_of: 1, tab_words: 1]
 
-  alias Alternera.Intakes.Submissions
+  alias Alternera.Intakes.Steps
+  alias AlterneraWeb.Components.AskAssistant
+  alias AlterneraWeb.Components.Disclosure
   alias AlterneraWeb.PipelinesLive.FlowComponents
   alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.RequestLive.Builder
@@ -37,472 +27,15 @@ defmodule AlterneraWeb.RequestLive.NextStep do
   alias AlterneraWeb.RequestLive.Features
   alias AlterneraWeb.RequestLive.TestWord
 
-  @names %{
-    describe: "Describe",
-    approve: "Approve",
-    build: "Build",
-    live: "Go live",
-    confirm: "Confirm"
-  }
+  @names Steps.names()
 
-  @anyone "A tenant admin or a developer"
-
-  @type step :: %{
-          id: String.t(),
-          label: String.t(),
-          done?: boolean(),
-          mine?: boolean(),
-          soft?: boolean(),
-          text: String.t() | nil,
-          act: term()
-        }
-
-  @type flow :: %{
-          stages: [atom()],
-          at: atom() | :done | :declined,
-          steps: [step()],
-          active: step() | nil,
-          version: pos_integer() | nil
-        }
-
-  @doc """
-  The request's stages, the one it is `at` (`:done` once nothing is left,
-  `:declined`), that stage's steps for the reader, the one that is open
-  (`active`), and the `version` being built when it is not the first.
-
-  `facts`: `missing`, `can_build`, `user`, `submittable`, `same_person`,
-  `sections` (`Builder.asked_sections/2`), `asks`, `approvable`,
-  `estimate` (`EstimateCard.asked/2`), `can_accept_estimate`, `drafts`,
-  `start` (`Intakes.Drafts.start/2`), `release_control`, `view` (the
-  scenario changes), `word` (`TestWord.reader/3`), `tasks`, `links`,
-  `versions`, `can_confirm`.
-  """
-  @spec flow(map(), map()) :: flow()
-  def flow(request, facts) do
-    me = facts.user.id
-    asker? = request.requester_id == me
-
-    facts =
-      Map.merge(facts, %{
-        asker?: asker?,
-        builds?: facts.can_build and request.assignee_id in [nil, me],
-        builder: builder_name(request, me),
-        asker: person_name(request.requester, "the requester"),
-        rebuild?: rebuild?(request, facts)
-      })
-
-    {at, steps} = at(request, facts)
-
-    %{
-      stages:
-        [:describe, :approve, :build, :live] ++ if(facts.same_person, do: [], else: [:confirm]),
-      at: at,
-      steps: steps,
-      active: active(steps),
-      version:
-        if(request.build_number > 0 and at in [:build, :live], do: request.build_number + 1)
-    }
-  end
-
-  defp active(steps) do
-    open = Enum.reject(steps, & &1.done?)
-
-    Enum.find(open, &(&1.mine? and not &1.soft?)) || Enum.find(open, & &1.mine?) ||
-      Enum.find(open, &(not &1.soft?)) || List.first(open)
-  end
-
-  # Who builds it, for a sentence about somebody else.
-  defp builder_name(%{assignee_id: id}, me) when id in [nil, me], do: @anyone
-  defp builder_name(request, _me), do: person_name(request.assignee, "The builder")
-
-  defp rebuild?(%{status: :built} = request, facts) do
-    request.build_number > 0 and
-      (request.version > (request.built_version || request.version) or
-         Changes.behind(request, facts.links) != [])
-  end
-
-  defp rebuild?(_request, _facts), do: false
-
-  # ---- The stage and its steps ---------------------------------------------
-
-  defp at(%{status: :draft} = request, facts), do: {:describe, describe(request, facts)}
-  defp at(%{status: :submitted} = request, facts), do: {:approve, approve(request, facts)}
-  defp at(%{status: :approved} = request, facts), do: {:build, build(request, facts)}
-  defp at(%{status: :declined}, _facts), do: {:declined, []}
-
-  defp at(%{status: :in_progress} = request, facts) do
-    build = build(request, facts)
-
-    if Enum.all?(build, &(&1.done? or &1.soft?)),
-      do: {:live, live(request, facts) ++ Enum.reject(build, & &1.done?)},
-      else: {:build, build}
-  end
-
-  defp at(%{status: :built} = request, %{rebuild?: true} = facts),
-    do: {:build, confirm(request, facts, true) ++ build(request, facts)}
-
-  defp at(%{status: :built} = request, facts) do
-    steps = confirm(request, facts, false)
-    if Enum.all?(steps, & &1.done?), do: {:done, steps}, else: {:confirm, steps}
-  end
-
-  defp describe(request, facts) do
-    writes? = facts.submittable
-    done? = facts.missing == []
-
-    [
-      step("answer", "Answer the questions", done?,
-        mine?: writes?,
-        text: if(not writes?, do: "#{capital(facts.asker)} answers them."),
-        act: :missing
-      ),
-      step("submit", "Submit the request", false,
-        mine?: writes? and done?,
-        text: submit_text(request, facts),
-        act: if(done?, do: button("submit-request", "Submit", "submit"))
-      )
-    ]
-  end
-
-  defp submit_text(_request, %{submittable: false} = facts),
-    do: "#{capital(facts.asker)} submits it."
-
-  defp submit_text(_request, %{builds?: true}), do: "Then you approve it and start building."
-  defp submit_text(_request, facts), do: "#{facts.builder} then checks it."
-
-  defp approve(request, facts) do
-    lines = Builder.checklist(request, facts.asks, facts.sections)
-    line = fn id -> Enum.find(lines, &(elem(&1, 0) == id)) end
-    go = fn id -> Builder.check_target(id, request, facts.sections) end
-    mine? = facts.can_build or request.assignee_id == facts.user.id
-
-    checks = for id <- ~w(sections questions), found = line.(id), do: found
-    open_check = Enum.find(checks, &(not elem(&1, 1)))
-
-    check =
-      if checks != [],
-        do: [
-          step("check", "Check the request", open_check == nil,
-            mine?: mine?,
-            text:
-              cond do
-                open_check == nil -> nil
-                not mine? -> "#{facts.builder} reads it, and asks you if something is unclear."
-                elem(open_check, 0) == "questions" -> "A question waits for an answer."
-                true -> elem(open_check, 2) <> "."
-              end,
-            act: open_check && go_to("request-next-check", "Check it", go.(elem(open_check, 0)))
-          )
-        ],
-        else: []
-
-    flows? = elem(line.("flows"), 1)
-
-    flows = [
-      step("flows", "Write down the flows", flows?,
-        mine?: mine?,
-        text:
-          if(mine?, do: "Which system sends what to which.", else: "#{facts.builder} does this."),
-        act: go_to("request-next-flows", "Open Landscape", go.("flows"))
-      )
-    ]
-
-    yeses =
-      for ask <- facts.asks do
-        step("yes-#{ask.system_id}", "#{ask.decider}'s yes for #{ask.system}", ask.yes != nil,
-          mine?: mine?,
-          text:
-            if(ask.required,
-              do: "#{ask.system} takes no approval without it.",
-              else: "They decide about #{ask.system}."
-            ),
-          act: {:yes, ask}
-        )
-      end
-
-    before = check ++ flows ++ estimate(request, facts, false) ++ yeses
-    ready? = Enum.all?(before, & &1.done?)
-    refused = match?({:error, _}, facts.approvable) && elem(facts.approvable, 1)
-
-    before ++
-      [
-        step("approve", "Approve the request", false,
-          mine?: ready? and facts.can_build,
-          text:
-            cond do
-              ready? and is_binary(refused) -> refused
-              facts.can_build -> "It's complete. Building starts after this."
-              true -> "#{facts.builder} approves it."
-            end,
-          act:
-            if(ready? and facts.can_build,
-              do: button("request-approve", "Approve", "approve", disabled: is_binary(refused))
-            )
-        )
-      ]
-  end
-
-  # An estimate the requester asked for. It holds up the approval; once
-  # that is given it stops nothing.
-  defp estimate(_request, %{estimate: nil}, _soft?), do: []
-
-  defp estimate(request, facts, soft?) do
-    accepted? = match?({:accepted, _}, facts.estimate)
-    give? = facts.estimate == :missing
-    builder? = facts.can_build or request.assignee_id == facts.user.id
-    accepts? = facts.can_accept_estimate and (facts.asker? or not builder?)
-
-    [
-      step("estimate", if(give?, do: "Give an estimate", else: "Accept the estimate"), accepted?,
-        mine?: if(give?, do: builder?, else: accepts?),
-        soft?: soft? and not (accepts? and not give?),
-        act: :estimate
-      )
-    ]
-  end
-
-  defp build(request, facts) do
-    started? = request.status == :in_progress
-    next = request.build_number + 1
-
-    start =
-      step(
-        "start",
-        if(next > 1, do: "Start version #{next}", else: "Start building"),
-        started?,
-        mine?: facts.builds?,
-        text:
-          cond do
-            not facts.builds? -> "#{facts.builder} starts it."
-            next > 1 -> "It brings what was built up to date."
-            true -> "It's approved. Say that the work begins."
-          end,
-        act:
-          facts.can_build &&
-            button(
-              "request-start-building",
-              if(next > 1, do: "Start version #{next}", else: "Start building"),
-              "start_building"
-            )
-      )
-
-    [start] ++
-      draft_steps(request, facts, started?) ++
-      test_steps(request, facts, started?) ++
-      estimate(request, facts, true) ++
-      left(request, facts, started?)
-  end
-
-  # The pipeline's draft: created, then changed. One saved since the work
-  # started without a draft, or put in already, is changed.
-  defp draft_steps(request, facts, started?) do
-    mine? = started? and facts.builds?
-    untouched = Enum.find(facts.drafts, &(&1.draft.save_number == 0))
-    waits = "#{facts.builder} does this."
-
-    case {facts.drafts, facts.start} do
-      {[], :changed} ->
-        [step("change", "Change the pipeline", true)]
-
-      {[], {:start, pipelines}} ->
-        proven? = started? and TestWord.all_proven?(facts.view)
-
-        [
-          step("draft", DraftsSection.create_words(pipelines), proven?,
-            mine?: mine?,
-            text:
-              if(mine?,
-                do: "You change and test a copy. The pipeline stays as it is.",
-                else: waits
-              ),
-            act: {:create, pipelines}
-          ),
-          step("change", "Change the draft", proven?)
-        ]
-
-      {[], _none} ->
-        []
-
-      {drafts, _start} ->
-        [
-          step("draft", "Create a draft", true),
-          step("change", "Change the draft", untouched == nil,
-            mine?: mine?,
-            text: if(mine?, do: untouched && untouched.pipeline.name, else: waits),
-            act: {:open, request.id, untouched || hd(drafts)}
-          )
-        ]
-    end
-  end
-
-  # What the scenarios' tests wait for, under the rule on tests.
-  defp test_steps(request, facts, started?) do
-    if TestWord.tells?(request, facts.view) do
-      turns = Map.new(TestWord.turns(request, facts.view, facts.word), &{&1.what, &1})
-      write = turns[:write]
-      agree = turns[:agree]
-      pass = turns[:failing] || turns[:run] || turns[:off]
-      # Before the start only a person's word is asked for.
-      mine = &(&1 != nil and &1.mine? and started?)
-
-      asked =
-        for {what, label} <- [question: "Answer the open questions"], turn = turns[what] do
-          step("question", label, false, mine?: turn.mine?, text: turn.text, act: {:turn, turn})
-        end
-
-      placed =
-        if turn = turns[:place],
-          do: [
-            step("place", "Place the scenarios under features", false,
-              mine?: mine.(turn),
-              text: turn.text,
-              act: {:turn, turn}
-            )
-          ],
-          else: []
-
-      tests =
-        if turns[:any],
-          do: [
-            step("write", "Write the tests", write == nil,
-              mine?: mine.(write),
-              text: write && write.text,
-              act: write && {:turn, write}
-            ),
-            step("agree", "Agree that the tests are right", agree == nil and write == nil,
-              mine?: agree != nil and agree.mine?,
-              text: agree && agree.text,
-              act: agree && {:turn, agree}
-            ),
-            step("pass", "Make the tests pass", TestWord.all_proven?(facts.view),
-              mine?: mine.(pass),
-              text: pass && pass.text,
-              act: pass && {:turn, pass}
-            )
-          ],
-          else: []
-
-      asked ++ placed ++ tests
-    else
-      []
-    end
-  end
-
-  # What is left that stops nothing: open tasks, and on a rebuild what was
-  # built against an older version.
-  defp left(_request, _facts, false), do: []
-
-  defp left(request, facts, true) do
-    open = Enum.reject(facts.tasks, &(&1.state == :done))
-    behind = if request.build_number > 0, do: Changes.behind(request, facts.links), else: []
-
-    tasks =
-      if facts.tasks != [],
-        do: [
-          step("tasks", "Do the tasks", open == [],
-            mine?: facts.builds?,
-            soft?: true,
-            text: "#{length(open)} of #{length(facts.tasks)} left.",
-            act: go_to("request-next-tasks", "Show the tasks", {"work", ""})
-          )
-        ],
-        else: []
-
-    links =
-      if behind != [],
-        do: [
-          step("behind", "Bring the rest up to date", false,
-            mine?: facts.builds?,
-            soft?: true,
-            text:
-              "#{length(behind)} of #{length(facts.links)} things built still need the changes.",
-            act: go_to("request-next-behind", "Show what is left", {"result", ""})
-          )
-        ],
-        else: []
-
-    tasks ++ links
-  end
-
-  defp live(request, facts) do
-    next = request.build_number + 1
-
-    put_in =
-      if facts.drafts != [] or facts.start == :changed,
-        do: [
-          step(
-            "live",
-            if(facts.drafts == [] or facts.release_control,
-              do: "Save the draft into the pipeline",
-              else: "Make the draft live"
-            ),
-            facts.drafts == [],
-            mine?: facts.builds?,
-            text:
-              cond do
-                not facts.builds? -> "#{facts.builder} does this."
-                facts.release_control -> "Traffic gets it with the next release."
-                true -> "Traffic runs the change at once."
-              end,
-            act: {:put_in, facts.drafts}
-          )
-        ],
-        else: []
-
-    put_in ++
-      [
-        step("mark", "Mark version #{next} as built", false,
-          mine?: facts.builds? and facts.drafts == [],
-          text: if(not facts.builds?, do: "#{facts.builder} does this."),
-          act: if(facts.drafts == [], do: :mark)
-        )
-      ]
-  end
-
-  defp confirm(_request, %{same_person: true}, _rebuild?), do: []
-
-  defp confirm(request, facts, rebuild?) do
-    confirmed = Submissions.confirmed(request)
-
-    [
-      step("confirm", "Confirm that version #{request.build_number} works", confirmed != nil,
-        mine?: facts.can_confirm and facts.asker?,
-        soft?: rebuild?,
-        text:
-          if(facts.asker?,
-            do: "Does it work as asked?",
-            else: "#{capital(facts.asker)} does this."
-          ),
-        act: facts.can_confirm && button("request-confirm", "Works as asked", "confirm")
-      )
-    ]
-  end
-
-  defp step(id, label, done?, opts \\ []) do
-    %{
-      id: id,
-      label: label,
-      done?: done?,
-      mine?: opts[:mine?] || false,
-      soft?: opts[:soft?] || false,
-      text: opts[:text],
-      act: opts[:act] || nil
-    }
-  end
-
-  defp button(id, label, event, opts \\ []),
-    do: {:button, %{id: id, label: label, event: event, disabled: opts[:disabled] || false}}
-
-  defp go_to(_id, _label, nil), do: nil
-  defp go_to(id, label, {tab, to}), do: {:go, %{id: id, label: label, tab: tab, to: to}}
-
-  # A name starts a sentence as it is spelled.
-  defp capital("the " <> rest), do: "The " <> rest
-  defp capital(name), do: name
+  @doc "`Intakes.Steps.flow/2`."
+  @spec flow(map(), map()) :: Steps.flow()
+  defdelegate flow(request, facts), to: Steps
 
   # ---- The line under the title ---------------------------------------------
 
-  attr :flow, :map, required: true, doc: "`flow/2`"
+  attr :flow, :map, required: true, doc: "`Intakes.Steps.flow/2`"
   attr :request, :map, required: true
 
   @doc "The numbered line of the stages, or that the request was declined."
@@ -550,11 +83,12 @@ defmodule AlterneraWeb.RequestLive.NextStep do
 
   # ---- The card -------------------------------------------------------------
 
-  attr :flow, :map, required: true, doc: "`flow/2`"
+  attr :flow, :map, required: true, doc: "`Intakes.Steps.flow/2`"
   attr :request, :map, required: true
   attr :missing, :list, required: true
   attr :tenant_query, :map, required: true
   attr :word, :map, required: true
+  attr :drafts, :list, default: [], doc: "the drafts the request holds, `%{draft, pipeline}`"
   attr :view, :map, default: nil
   attr :spec, :map, default: nil
   attr :can_build, :boolean, required: true
@@ -590,9 +124,17 @@ defmodule AlterneraWeb.RequestLive.NextStep do
       >
         Version {@request.build_number} is built. Nothing is left to do.
       </p>
-      <ol :if={@flow.steps != []} class="space-y-2" id="request-steps">
+      <% {past, steps} = fold(@flow.steps) %>
+      <Disclosure.fold_row :if={past != []} id="request-steps-done" label={past_words(past)}>
+        <ol class="space-y-1 text-sm text-gray-600 dark:text-gray-300">
+          <li :for={step <- past} id={"request-step-#{step.id}"} data-done>
+            {step.label}{if step.skipped?, do: " (skipped)"}
+          </li>
+        </ol>
+      </Disclosure.fold_row>
+      <ol :if={steps != []} class={["space-y-2", past != [] && "mt-3"]} id="request-steps">
         <li
-          :for={step <- @flow.steps}
+          :for={step <- steps}
           id={"request-step-#{step.id}"}
           data-done={step.done?}
           data-mine={to_string(step.mine?)}
@@ -606,7 +148,7 @@ defmodule AlterneraWeb.RequestLive.NextStep do
           ]}>
             <.icon
               :if={step.done?}
-              name="hero-check"
+              name={if step.skipped?, do: "hero-minus", else: "hero-check"}
               class="h-4 w-4 text-sky-600 dark:text-sky-400"
             />
             <.icon
@@ -621,7 +163,7 @@ defmodule AlterneraWeb.RequestLive.NextStep do
             />
           </span>
           <div class="min-w-0 grow">
-            <span :if={step.done?} class="sr-only">Done:</span>
+            <span :if={step.done? and not step.skipped?} class="sr-only">Done:</span>
             <%= cond do %>
               <% active?(@flow, step) -> %>
                 <p
@@ -643,10 +185,19 @@ defmodule AlterneraWeb.RequestLive.NextStep do
                   {step.label}
                 </button>
               <% true -> %>
-                <span class="break-words text-gray-600 dark:text-gray-300">{step.label}</span>
-                <%!-- Asking takes days, so it is offered before its turn. --%>
+                <span class="break-words text-gray-600 dark:text-gray-300">
+                  {step.label}{if step.skipped?, do: " (skipped)"}
+                </span>
+                <p
+                  :if={step == waits_for(@flow)}
+                  class="mt-0.5 break-words text-gray-600 dark:text-gray-300"
+                  id={"request-step-#{step.id}-text"}
+                >
+                  {step.text}
+                </p>
+                <%!-- Waiting for somebody takes days, so these are offered before their turn. --%>
                 <.body
-                  :if={not step.done? and step.mine? and match?({:yes, _}, step.act)}
+                  :if={not step.done? and step.mine? and waits?(step.act)}
                   {assigns}
                   step={step}
                   main={false}
@@ -659,12 +210,49 @@ defmodule AlterneraWeb.RequestLive.NextStep do
     """
   end
 
+  # The step that holds the request up, when it is somebody else's and the
+  # reader has another one open: its line says who does it.
+  defp waits_for(flow) do
+    case Enum.find(flow.steps, &(not &1.done? and not &1.soft?)) do
+      %{mine?: false, text: text} = step when is_binary(text) ->
+        if active?(flow, step), do: nil, else: step
+
+      _none_or_mine ->
+        nil
+    end
+  end
+
+  defp waits?({:yes, _ask}), do: true
+  defp waits?(act), do: act == :estimate
+
+  # From three on, the steps behind the reader take one line.
+  defp fold(steps) do
+    case Enum.split_while(steps, & &1.done?) do
+      {past, [_ | _] = rest} when length(past) >= 3 -> {past, rest}
+      _few -> {[], steps}
+    end
+  end
+
+  defp past_words(past) do
+    case Enum.count(past, & &1.skipped?) do
+      0 -> "#{length(past)} done"
+      skipped when skipped == length(past) -> "#{skipped} skipped"
+      skipped -> "#{length(past) - skipped} done, #{skipped} skipped"
+    end
+  end
+
   defp active?(flow, step), do: flow.active != nil and flow.active.id == step.id
 
   defp stage_words(flow) do
     index = Enum.find_index(flow.stages, &(&1 == flow.at)) + 1
     "#{index}. #{@names[flow.at]}"
   end
+
+  defp prepare(:analyze),
+    do: {"request-next-analyze", "Write the analysis", "plan", "request-analysis"}
+
+  defp prepare(:plan), do: {"request-next-plan", "Write the plan", "plan", "request-plan-text"}
+  defp prepare(:plan_tasks), do: {"request-next-plan-tasks", "Add tasks", "work", "request-work"}
 
   # The open step: its line, and its button (`main`: the reader's to press).
   defp body(assigns) do
@@ -711,6 +299,36 @@ defmodule AlterneraWeb.RequestLive.NextStep do
         >
           Answer the next one
         </button>
+      <% act when act in [:analyze, :plan, :plan_tasks] -> %>
+        <% {id, label, tab, to} = prepare(act) %>
+        <div :if={@main} class="mt-2 flex flex-wrap gap-2">
+          <button
+            type="button"
+            id={id}
+            class={@look}
+            phx-click="go_to_check"
+            phx-value-tab={tab}
+            phx-value-to={to}
+          >
+            {label}
+          </button>
+          <button
+            :if={act == :plan_tasks}
+            type="button"
+            id="request-next-no-tasks"
+            class="alternera-btn alternera-btn-sm alternera-btn-secondary"
+            phx-click="no_tasks"
+          >
+            No tasks needed
+          </button>
+          <AskAssistant.button
+            id="request-next-plan-ask"
+            label="Ask the assistant"
+            variant="secondary"
+            size="small"
+            text={Builder.plan_prompt(@request)}
+          />
+        </div>
       <% {:button, button} -> %>
         <button
           type="button"
@@ -794,7 +412,7 @@ defmodule AlterneraWeb.RequestLive.NextStep do
           request={@request}
           view={@view}
           word={@word}
-          drafts={@flow.steps |> drafts_open()}
+          drafts={@drafts}
           tenant_query={@tenant_query}
           main={@main}
         />
@@ -810,11 +428,6 @@ defmodule AlterneraWeb.RequestLive.NextStep do
       <% _none -> %>
     <% end %>
     """
-  end
-
-  # The draft the steps hold, for a link from a failing test.
-  defp drafts_open(steps) do
-    for %{act: {:open, _request, entry}} <- steps, do: entry
   end
 
   defp answer_place(%{"type" => "long_text", "key" => key}), do: "request-prose-#{key}"

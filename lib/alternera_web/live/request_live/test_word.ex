@@ -16,16 +16,14 @@ defmodule AlterneraWeb.RequestLive.TestWord do
 
   use AlterneraWeb, :html
 
-  import AlterneraWeb.RequestLive.Components, only: [day: 1, person_name: 2]
+  import AlterneraWeb.RequestLive.Components, only: [day: 1]
 
   import AlterneraWeb.SpecsLive.Components,
     only: [plural: 2, proof_icon: 1, proof_note: 1, proof_tone: 1]
 
   alias Alternera.Intakes.AgreedInPlace
-  alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.TestAgreements
-  alias Alternera.MaskingAccess
-  alias Alternera.Testing.PipelineTestVerdict
+  alias Alternera.Intakes.TestTurns
   alias AlterneraWeb.Components.AskAssistant
   alias AlterneraWeb.Components.AssertionBuilder
   alias AlterneraWeb.PipelinesLive.FlowComponents
@@ -35,77 +33,11 @@ defmodule AlterneraWeb.RequestLive.TestWord do
 
   @shown_checks 5
 
-  @doc """
-  What the page needs of its reader: whether the rule holds here
-  (`applies?`), whether they `may` say that a test is right, `whose` word
-  it is (a name, for everyone else), whether it is this reader's own
-  (`mine?`) and the one's who builds the request (`own?`), the
-  requester's name when it would be in their place (`in_place`,
-  `Intakes.AgreedInPlace`), their id (`me`), whether they build the request
-  (`builds?`), and whether recorded values are `masked` for them.
-  """
-  @spec reader(struct(), map(), boolean()) :: map()
-  def reader(request, user, can_build) do
-    if TestAgreements.applies?(request) do
-      may = TestAgreements.may_agree(request, user)
-      who = TestAgreements.who(request)
+  @doc "`Intakes.TestTurns.reader/3`."
+  defdelegate reader(request, user, can_build), to: TestTurns
 
-      %{
-        applies?: true,
-        may: may in [:ok, :in_place],
-        in_place: may == :in_place && person_name(request.requester, "the requester"),
-        whose: whose(request),
-        mine?: may == :in_place or (may == :ok and theirs?(who, user.id)),
-        own?: match?({:builders, _ids}, who),
-        me: user.id,
-        builds?:
-          if(request.assignee_id, do: request.assignee_id == user.id, else: can_build == true),
-        masked: MaskingAccess.scope(user, request.tenant_id) != :unmasked
-      }
-    else
-      nobody()
-    end
-  end
-
-  @doc "`reader/3` where the rule does not hold, or before the page has read the request."
-  @spec nobody() :: map()
-  def nobody,
-    do: %{
-      applies?: false,
-      may: false,
-      in_place: false,
-      whose: nil,
-      mine?: false,
-      own?: false,
-      me: nil,
-      builds?: false,
-      masked: true
-    }
-
-  defp theirs?(:unknown, _me), do: false
-  defp theirs?({:requester, id}, me), do: id == me
-  defp theirs?({:builders, ids}, me), do: ids == [] or me in ids
-
-  defp whose(request) do
-    case TestAgreements.who(request) do
-      {:requester, _id} ->
-        person_name(request.requester, "the requester")
-
-      {:builders, [id | _]} ->
-        Enum.find_value(
-          Submissions.members(request.tenant_id),
-          "the builder",
-          &(&1.id == id && &1.name)
-        )
-
-      {:builders, []} ->
-        "the builder"
-
-      # Not read: logged there, and nobody is offered the button.
-      :unknown ->
-        "the right person"
-    end
-  end
+  @doc "`Intakes.TestTurns.nobody/0`."
+  defdelegate nobody(), to: TestTurns
 
   # ── where a scenario stands ────────────────────────────────────────
 
@@ -294,41 +226,11 @@ defmodule AlterneraWeb.RequestLive.TestWord do
 
   # ── the Next step card ─────────────────────────────────────────────
 
-  @doc "Whether the card says whose turn it is: the rule holds, and the request is not built yet."
-  @spec tells?(struct(), map() | nil) :: boolean()
-  def tells?(request, view),
-    do:
-      view != nil and request.status in [:approved, :in_progress] and
-        TestAgreements.applies?(request)
+  @doc "`Intakes.TestTurns.tells?/2`."
+  defdelegate tells?(request, view), to: TestTurns
 
-  @doc """
-  What the scenarios' tests wait for, `%{what, mine?, text, entries}` each:
-  a word on them (`:agree`), an open question, a test to write, a feature
-  to place under, a failing test, one not run, one that is off. `:any` is
-  there while a scenario needs a test at all.
-  """
-  @spec turns(struct(), map(), map()) :: [map()]
-  def turns(request, view, word) do
-    entries = entries(view)
-    by = Enum.group_by(entries, & &1.standing)
-    # Only a spec has features to place under (`Changes.LandInSpec`).
-    unplaced = if view.spec, do: view.totals.unplaced, else: 0
-    {off, not_run} = Enum.split_with(by[:not_run] || [], &(enabled(&1.tests) == []))
-
-    Enum.filter(
-      [
-        entries != [] && turn(:any, false, nil),
-        agree_turn(Enum.filter(entries, &TestAgreements.to_agree?(&1.standing)), word),
-        question_turn(by[:question], request, word),
-        write_turn(by[:no_test], request, word),
-        unplaced > 0 && place_turn(unplaced, request, word),
-        failing_turn(by[:failing], request, word),
-        run_turn(not_run, request, word),
-        off_turn(off, request, word)
-      ],
-      & &1
-    )
-  end
+  @doc "`Intakes.TestTurns.turns/3`."
+  defdelegate turns(request, view, word), to: TestTurns
 
   attr :turn, :map, required: true, doc: "one of `turns/3`"
   attr :request, :map, required: true
@@ -435,165 +337,12 @@ defmodule AlterneraWeb.RequestLive.TestWord do
   defp look(true), do: "alternera-btn-primary"
   defp look(_other), do: "alternera-btn-secondary"
 
-  defp turn(what, mine?, text, entries \\ []),
-    do: %{what: what, mine?: mine?, text: text, entries: entries}
-
-  defp agree_turn([], _word), do: nil
-
-  defp agree_turn(waiting, word) do
-    {things, count} = things(waiting)
-    notes? = Enum.all?(waiting, &(&1.tests == []))
-    right = if count == 1, do: "it is right", else: "they are right"
-
-    text =
-      cond do
-        word.in_place ->
-          "#{things} #{wait(count)} for #{word.in_place}. You may answer in their place."
-
-        word.mine? and notes? ->
-          "#{things} #{wait(count)} for you to read."
-
-        word.mine? ->
-          "#{things} #{wait(count)} for you. Say whether #{right}."
-
-        word.may ->
-          "#{things} #{wait(count)} for #{word.whose}. As a tenant admin you may answer for them."
-
-        notes? ->
-          "#{capital(word.whose)} reads #{things}."
-
-        true ->
-          "#{capital(word.whose)} reads #{things} and says whether #{right}."
-      end
-
-    turn(:agree, word.mine?, text)
-  end
-
-  # "2 tests and 1 note", and how many that is.
-  defp things(entries) do
-    {notes, tested} = Enum.split_with(entries, &(&1.tests == []))
-    tests = tested |> Enum.flat_map(& &1.tests) |> Enum.uniq_by(& &1.id) |> length()
-
-    words =
-      for {count, word} <- [{tests, "test"}, {length(notes), "note"}],
-          count > 0,
-          do: plural(count, word)
-
-    {Enum.join(words, " and "), tests + length(notes)}
-  end
-
-  defp wait(1), do: "waits"
-  defp wait(_count), do: "wait"
-
-  defp question_turn(nil, _request, _word), do: nil
-
-  defp question_turn(entries, request, word) do
-    mine? = request.requester_id == word.me
-    has = "#{plural(length(entries), "scenario")} #{has(entries)} an open question"
-
-    text =
-      if mine?,
-        do: "#{has}. Answer it in the conversation.",
-        else: "#{has}: #{person_name(request.requester, "the requester")} answers it."
-
-    turn(:question, mine?, text, entries)
-  end
-
-  defp write_turn(nil, _request, _word), do: nil
-
-  defp write_turn(entries, request, word) do
-    has = "#{plural(length(entries), "scenario")} #{has(entries)} no test yet"
-    it = if match?([_one], entries), do: "it", else: "them"
-
-    text =
-      if word.builds?,
-        do: "#{has}. Write #{it}, or ask the assistant to.",
-        else: "#{has}: #{who_builds(request)} writes #{it}."
-
-    turn(:write, word.builds?, text, entries)
-  end
-
-  defp place_turn(count, request, word) do
-    it = if count == 1, do: "it", else: "them"
-
-    is =
-      "#{plural(count, "scenario")} #{if count == 1, do: "is", else: "are"} not under a feature yet"
-
-    text =
-      if word.builds?,
-        do: "#{is}. Place #{it} under Features.",
-        else: "#{is}: #{builder(request)} places #{it}."
-
-    turn(:place, word.builds?, text)
-  end
-
-  defp failing_turn(nil, _request, _word), do: nil
-
-  defp failing_turn(entries, request, word) do
-    count = length(failing_tests(entries))
-    {fail, pass} = if count == 1, do: {"fails", "it passes"}, else: {"fail", "they pass"}
-
-    text =
-      if word.builds?,
-        do: "#{plural(count, "test")} #{fail}. Change the pipeline until #{pass}.",
-        else:
-          "#{plural(count, "test")} still #{fail}: #{who_builds(request)} makes #{if count == 1, do: "it", else: "them"} pass."
-
-    turn(:failing, word.builds?, text, entries)
-  end
-
-  defp run_turn([], _request, _word), do: nil
-
-  defp run_turn(entries, request, word) do
-    count = length(tests_to_run(entries))
-    {has, it} = if count == 1, do: {"has", "it"}, else: {"have", "them"}
-
-    not_run =
-      "#{plural(count, "test")} #{has} not run as #{if count == 1, do: "it is", else: "they are"} now"
-
-    text =
-      if word.builds?,
-        do: "#{not_run}. Run #{it}.",
-        else: "#{not_run}: #{who_builds(request)} runs #{it}."
-
-    turn(:run, word.builds?, text, entries)
-  end
-
-  # Every test of the scenario is off: none of them can prove it.
-  defp off_turn([], _request, _word), do: nil
-
-  defp off_turn(entries, request, word) do
-    {has, one} = if match?([_one], entries), do: {"has", "one"}, else: {"have", "one for each"}
-    off = "#{plural(length(entries), "scenario")} #{has} only tests that are turned off"
-
-    text =
-      if word.builds?,
-        do: "#{off}. Turn on #{one}.",
-        else: "#{off}: #{who_builds(request)} turns on #{one}."
-
-    turn(:off, word.builds?, text, entries)
-  end
-
-  defp enabled(tests), do: Enum.filter(tests, & &1.enabled)
-
-  defp failing_tests(entries),
-    do: tests(entries, &PipelineTestVerdict.failing?(&1.outcome))
-
-  defp tests_to_run(entries), do: tests(entries, &(not &1.ran? or &1.outcome != :passed))
-
-  defp tests(entries, wanted?) do
-    entries
-    |> Enum.flat_map(&enabled(&1.tests))
-    |> Enum.uniq_by(& &1.id)
-    |> Enum.filter(wanted?)
-  end
-
   # The pipelines of the failing tests, for the one who changes them: the
   # request's draft where it holds one.
   defp places(%{what: :failing, mine?: true, entries: entries}, drafts) do
     held = MapSet.new(drafts, &to_string(&1.pipeline.id))
 
-    for test <- entries |> failing_tests() |> Enum.uniq_by(& &1.pipeline_id),
+    for test <- entries |> TestTurns.failing_tests() |> Enum.uniq_by(& &1.pipeline_id),
         test.pipeline do
       id = to_string(test.pipeline_id)
       %{id: id, name: test.pipeline, draft?: MapSet.member?(held, id)}
@@ -610,20 +359,6 @@ defmodule AlterneraWeb.RequestLive.TestWord do
     )
   end
 
-  defp has([_one]), do: "has"
-  defp has(_entries), do: "have"
-
-  defp builder(request), do: person_name(request.assignee, "the builder")
-
-  defp who_builds(%{assignee: nil}), do: "the builder"
-  defp who_builds(request), do: "#{builder(request)}, who builds this,"
-
-  # A name starts a sentence as it is spelled: it may be an address.
-  defp capital("the " <> rest), do: "The " <> rest
-  defp capital("you " <> rest), do: "You " <> rest
-  defp capital("a " <> rest), do: "A " <> rest
-  defp capital(name), do: name
-
   # One changed since it was agreed on is not among them: it is read first.
   defp all_label(1, 1), do: "It is right"
   defp all_label(1, _waits), do: "The new one is right"
@@ -631,21 +366,14 @@ defmodule AlterneraWeb.RequestLive.TestWord do
   defp all_label(all, all), do: "All #{all} are right"
   defp all_label(first, _waits), do: "The #{first} new ones are right"
 
-  @doc "The entries of the view that wait for a person's word."
-  @spec waiting(map() | nil) :: [map()]
-  def waiting(view), do: view |> entries() |> Enum.filter(&TestAgreements.to_agree?(&1.standing))
+  @doc "`Intakes.TestTurns.waiting/1`."
+  defdelegate waiting(view), to: TestTurns
 
-  @doc "Whether a scenario a build looks at is not proven; one in the spec already does not count."
-  @spec pending_unproven?(map() | nil) :: boolean()
-  def pending_unproven?(view),
-    do: view |> entries() |> Enum.any?(&(not TestAgreements.proven?(&1.standing)))
+  @doc "`Intakes.TestTurns.pending_unproven?/1`."
+  defdelegate pending_unproven?(view), to: TestTurns
 
-  @doc "Whether the request changes scenarios and every one of them is proven."
-  @spec all_proven?(map() | nil) :: boolean()
-  def all_proven?(view), do: entries(view) != [] and not pending_unproven?(view)
+  @doc "`Intakes.TestTurns.all_proven?/1`."
+  defdelegate all_proven?(view), to: TestTurns
 
-  defp entries(nil), do: []
-
-  defp entries(view),
-    do: for(feature <- view.features, %{seen: _} = e <- feature.scenarios, do: e)
+  defp entries(view), do: TestTurns.entries(view)
 end

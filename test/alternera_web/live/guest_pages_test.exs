@@ -142,8 +142,6 @@ defmodule AlterneraWeb.GuestPagesTest do
         good_to_know: "Closed on **Sundays**, see [the wiki](https://wiki.example)."
       })
 
-    {:ok, _} = Submissions.plan(ctx.orders, ctx.admin, %{decisions: "- Nightly\n- `orders` only"})
-
     {:ok, view, _html} = live(ctx.conn, "/guest/systems/erp")
     assert has_element?(view, "#guest-good-to-know.alternera-md strong", "Sundays")
 
@@ -153,10 +151,17 @@ defmodule AlterneraWeb.GuestPagesTest do
            )
 
     refute has_element?(view, "[phx-hook=ProseEdit]")
+  end
+
+  test "the builder's plan is not shown to a guest", ctx do
+    {:ok, _} =
+      Submissions.plan(ctx.orders, ctx.admin, %{analysis: "Found it", decisions: "Secret plan"})
 
     {:ok, view, _html} = live(ctx.conn, "/guest/requests/#{ctx.orders.id}")
-    view |> element("#guest-request-tabs button[phx-value-tab=decide]") |> render_click()
-    assert has_element?(view, "#guest-request-decisions li code", "orders")
+    html = view |> element("#guest-request-tabs button[phx-value-tab=decide]") |> render_click()
+    assert has_element?(view, "#guest-request-decide")
+    refute html =~ "Secret plan"
+    refute html =~ "Found it"
   end
 
   test "the guest writes to the conversation in Markdown; it is shown rendered", ctx do

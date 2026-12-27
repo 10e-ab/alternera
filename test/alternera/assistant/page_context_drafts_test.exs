@@ -30,17 +30,17 @@ defmodule Alternera.Assistant.PageContextDraftsTest do
     assert prompt =~ "then save_pipeline_text with the same tests"
 
     assert prompt =~ "Do this on a pipeline's own page too"
-    assert prompt =~ "never a draft per pipeline"
+    assert prompt =~ "A refactor across several pipelines too."
   end
 
   test "the prompt joins a draft with unsaved changes, else only when asked, and asks on a refused save" do
     prompt = PageContext.api_system_prompt()
 
-    assert prompt =~ "has a draft with unsaved changes, join it and work there"
-    assert prompt =~ "join a draft only when the user asks in a message"
+    assert prompt =~ "has unsaved edits in the open editor, join them and work there"
+    assert prompt =~ "join them only when the user asks in a message"
     assert prompt =~ "agreed to join after being asked"
     assert prompt =~ "do not retry the save"
-    assert prompt =~ "join the draft (keeping those changes) or save over it"
+    assert prompt =~ "join the unsaved edits (keeping them) or save over them"
     assert prompt =~ "Pass force only if the user asks for it in a message"
   end
 
@@ -78,13 +78,13 @@ defmodule Alternera.Assistant.PageContextDraftsTest do
     prompt = PageContext.system_prompt(PageContext.new(page: :pipelines))
 
     assert prompt =~ "Do not save on your own"
-    assert prompt =~ "A new: id is only a draft"
+    assert prompt =~ "A new: id is only unsaved edits"
   end
 
   test "the prompt has the agent check a change with one preview and show it before saving" do
     prompt = PageContext.system_prompt(PageContext.new(page: :pipelines))
 
-    assert prompt =~ "preview the draft once with preview_editing_draft"
+    assert prompt =~ "preview the edits once with preview_editing_draft"
     assert prompt =~ "when it works, stop previewing"
     assert prompt =~ "show the user what you changed"
     assert prompt =~ "ask whether to save it"

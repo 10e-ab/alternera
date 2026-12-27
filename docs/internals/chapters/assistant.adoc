@@ -198,21 +198,22 @@ by `scripts/assistant_spike.sh`:
   enabled records too: an
   enabled mock or spy answers real clients, a variable is read by live
   pipelines and auth profiles). What stays pre-approved: the reads the
-  level allows, edits inside a pipeline's draft (live only once saved),
+  level allows, edits inside an open editor (live only once saved),
   compiling, the editing session's join, focus and leave, and the review
   session's join, focus, leave and `propose_review_verdict` (a person takes
   a proposal in their own review, <<web-application>>); each shows
   as a card after it ran. The permission tool must not itself need permission.
   Built-in tools and the user's other MCP servers still ask, unless the
   conversation's mode says otherwise (above). The system
-  prompt (`PageContext`) also tells the agent not to save a draft on its
+  prompt (`PageContext`) also tells the agent not to save an open editor's edits on its
   own: it asks in the conversation, and calls `commit_editing_session`
   only after the user says to save, so the card confirms a save the user
   asked for. The card stays the guard; the prompt is only manners. It
-  joins a draft only when the message line says what is in focus has a
-  draft with unsaved changes, when the user asks for one in a message, or
+  joins an open editor only when the message line says what is in focus has
+  unsaved edits, when the user asks for one in a message, or
   agreed to join after being asked, or for a new pipeline not saved yet
-  (an id that starts with `new:`), which exists only as a draft. Otherwise,
+  (an id that starts with `new:`), which exists only there. In a conversation that works on a request, changes go to that
+  request's own draft instead, by a rule in code (<<intakes-request-drafts-mcp>>). Otherwise,
   the pipeline on the user's page included, a change goes through the
   pipeline's text (`get_pipeline_text`, `check_pipeline_text`,
   `save_pipeline_text`), each save with its card. The prompt asks it to write first a pipeline test
@@ -246,12 +247,12 @@ by `scripts/assistant_spike.sh`:
   stored one: step ids and test names), "Pipeline names here: <message>,
   for example <example>." (`Conventions.hint/2`), the tests template
   starts with a comment line for the test-name rule, and a refusal names
-  the line it is about. `Mcp.DraftGuard` lets a save through a draft only
+  the line it is about. `Mcp.DraftGuard` lets a save through an open editor only
   the user's own participants are in with no unsaved changes, and the open
   editor takes the saved pipeline. When a save is refused with
   `editing_session_open` the agent does not retry but says who has it
   open and asks whether to join or save over it, and passes `force` only
-  if the user asks for it in a message. In a draft it asks for the text
+  if the user asks for it in a message. In an open editor it asks for the text
   (`join_editing_session` with `text: true`) and sends it back whole with
   `apply_editing_text`, one call where operations take a model several.
   A `save_pipeline_text` card (`Assistant.PipelineSaveCard`) names the
@@ -1448,7 +1449,7 @@ action's `tool_input`. The action calls `Permissions.ask/2`, which makes a
 `GenServer.call` to the conversation's server and waits. The server writes a
 `:permission` row (`outcome: :pending`), broadcasts the card (tool, a
 title saying what it would do — "Delete pipeline" from a proxy tool's
-name, with the pipeline's name when it can be read, "Run a command" for `Bash`, "Save the draft of pipeline <name>" for
+name, with the pipeline's name when it can be read, "Run a command" for `Bash`, "Save the unsaved edits of pipeline <name>" for
 `commit_editing_session`, whose token is decoded rather than shown —,
 target — the file, command (for `Bash` always its `command`), URL or every
 one of the proxy tool's arguments without a draft token, each cut to 120

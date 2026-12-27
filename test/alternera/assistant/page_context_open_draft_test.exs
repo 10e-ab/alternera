@@ -70,7 +70,7 @@ defmodule Alternera.Assistant.PageContextOpenDraftTest do
       })
 
     message = line(ctx)
-    assert message =~ "shared draft with unsaved changes (in it: Ada)"
+    assert message =~ "unsaved edits in the open editor (in it: Ada)"
 
     assert message =~
              "join_editing_session (kind api_definition, document_id #{ctx.definition.id}, text: true)"

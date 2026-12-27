@@ -25,7 +25,8 @@ tasks are their own domain, `Alternera.Work`.
   `%{"from", "to"}`; the same values add nothing. So the page and
   `plan_request` record alike. A change of the estimate touches neither
   `version` nor `decision_version`.
-* `decisions`: prose, at most 20,000 characters.
+* `analysis` and `decisions`: prose, at most 20,000 characters each: what
+  was found, and the plan (`Intakes.Plan`, <<intakes-steps>>).
 * `yeses`: a map from system id to `%{"by", "at", "note"}`, a yes the
   builder recorded.
 * `yes_waived`: `%{"reason", "by", "at"}` when the builder approved
@@ -70,13 +71,13 @@ estimate is accepted again. `EstimateCard.asked/2` reads where that
 stands (`:missing`, `:given`, `:changed`, `{:accepted, word}`; nil when
 none was asked for, outside those three statuses, and when
 `Builder.same_person?/2` holds), and three places show it:
-`EstimateCard.next/1`, first in the Next step card (the builder is sent
+`EstimateCard.next/1`, a step of the Next step card (the builder is sent
 to Plan by Open the plan, a reader who may accept and either asked for the request or does not
 build gets Accept estimate, everyone else reads who waits for whom); the
 chip, gray "Estimate asked for" while none is given and ending in
 "· accepted" once accepted; and the Plan card's lede and line. The
 checklist then has the line `estimate` ("Estimate accepted by …"),
-which, like its other lines, only keeps Approve disabled on the page;
+which, like its other lines, only keeps Approve off the page's card;
 no action refuses without it.
 
 The facts beside each section of the Check request tab are computed when the
@@ -212,24 +213,16 @@ request the panel sends `{:task_open, open?}`, and the page drops its
 right-hand column while a task is open (`task_open`, reset by a patch
 to another section or request).
 
-The request page shows **Check request**, **Plan**, **Draft** and
-**Tasks** to `Builder.builder?/3`: a tenant admin, a developer or the
+The request page shows **Check request**, **Plan**, **Tasks**,
+**Pipeline drafts** and **Migrations** to `Builder.builder?/3`: a tenant admin, a developer or the
 request's builder, on any request past draft. A tenant admin and a
-developer see **Draft** before that too (`RequestLive.Drafts.shown?/2`).
-Draft and Tasks are shown to
+developer see **Pipeline drafts** before that too (`RequestLive.Drafts.shown?/2`).
+Pipeline drafts and Tasks are shown to
 every reader while the request has a draft of a pipeline or a task;
 when the last one goes, a reader who may not see the section without one
-is sent to Landscape. Before the submit, the Next step card's step is
-Submit, for whoever may, once no required answer is missing
-(`RequestLive.Changes.submit_step/2`), with or without a draft. In progress,
-`RequestLive.Drafts.next/2` puts the draft first for a tenant admin or a
-developer who is the request's builder or finds it without one: create one
-of `Drafts.to_start/2`, while the request holds none, or open the one whose
-`save_number` is 0. `to_start/2` gives the candidates, only the one the
-answers name when that is one, and none once a revision of any of them was
-saved after the latest move to `in_progress`. Neither is asked for when every
-scenario is proven. `take_draft` with `open` opens the new draft in the
-Workbench, or on the flow page without one. Draft (`RequestLive.Drafts`, over `Intakes.Drafts`) lists
+is sent to Landscape. `take_draft` with `open` (the Next step card's Create
+draft) opens the new draft in the
+Workbench, or on the flow page without one. Pipeline drafts (`RequestLive.Drafts`, over `Intakes.Drafts`) lists
 the drafts, takes and discards them, and puts one into its pipeline or,
 when it is behind, brings it up to date first; the page subscribes to `RequestDraft.topic/1` and reads its
 drafts again on a message that names the request, and to
@@ -256,8 +249,9 @@ document. The menu's count, the cards, `Builder.checklist/3` and
 (`Intake.section_checks`, keyed by section) of a section not asked about is not
 counted; one in state `asked` still fails the checklist's questions
 line and keeps its card (`Builder.check_cards/2`), where Looks right
-settles it. Plan holds the estimate's card and What was agreed
-(`decisions`, written through `:plan`). The flows have no builder's table: they are changed on
+settles it. Plan holds the estimate's card, Analysis and The plan
+(`analysis` and `decisions`, written through `:plan`), and under the plan its
+review (`Builder.plan_review/1`). The flows have no builder's table: they are changed on
 Landscape, which `can_edit?/3` opens to the builder, through
 `Versions.write/4` after the first submit. A builder lands on Check request while the request is
 submitted, and on Tasks once it is approved or in progress. **Mark
@@ -279,10 +273,10 @@ or `%{"by", "name", "at", "version"}`, written by `:confirm`
 requester and a tenant admin by an enabled membership, and no API key.
 `Submissions.confirmed/1` gives the stored word only while its
 `"version"` is the request's `built_version`, so a later build is not
-confirmed and the old word is never cleared. The page shows it under
-the Next step card's step, only when `Builder.same_person?/2` does not
-hold: Works as asked for whoever `Submissions.may_confirm?/2` admits,
-"Waiting for … to confirm" for the others, then who confirmed and when.
+confirmed and the old word is never cleared. The page has it as
+the step of the stage Confirm, only when `Builder.same_person?/2` does not
+hold: Works as asked for whoever `Submissions.may_confirm?/2` admits, and
+for the others whose step it is.
 It is not a status and no action reads it. An export leaves `confirmed`
 out (it names a user).
 

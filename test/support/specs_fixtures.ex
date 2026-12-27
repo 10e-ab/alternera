@@ -8,6 +8,7 @@ defmodule Alternera.SpecsFixtures do
   # own that is not checked (see `Alternera.PipelineFactory`).
   use Boundary, top_level?: true, check: [in: false, out: false]
 
+  alias Alternera.Intakes.Plan
   alias Alternera.Intakes.ScenarioChanges
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.TestAgreements
@@ -17,6 +18,7 @@ defmodule Alternera.SpecsFixtures do
   alias Alternera.Testing.PipelineTestFingerprint
   alias Alternera.Testing.PipelineTestResult
   alias Alternera.Testing.PipelineTestRun
+  alias Alternera.Work.Tasks
 
   @doc "A fresh user who is a member of `tenant` in `role`."
   def member(tenant, role) do
@@ -74,6 +76,27 @@ defmodule Alternera.SpecsFixtures do
       authorize?: false,
       tenant: test.tenant_id
     )
+  end
+
+  @doc "The request with an analysis, a plan and no tasks but those it has, reviewed."
+  def planned!(request, actor) do
+    stamp = %{"by" => "Ada Asker", "at" => "2026-12-01T10:00:00Z"}
+    {:ok, tasks} = Tasks.list(request.tenant_id, actor, %{intake_id: request.id})
+
+    {:ok, request} =
+      Submissions.plan(request, actor, %{analysis: "Typed by hand.", decisions: "Send them."})
+
+    {:ok, request} = Submissions.plan(request, actor, Plan.no_tasks_attrs(request, stamp))
+    {:ok, attrs} = Plan.reviewed_attrs(request, tasks, Plan.seen(request, tasks), stamp)
+    {:ok, request} = Submissions.plan(request, actor, attrs)
+    request
+  end
+
+  @doc "`pipeline` saved, as a builder's change of it."
+  def save_pipeline!(pipeline, name) do
+    pipeline
+    |> Ash.Changeset.for_update(:update, %{name: name})
+    |> Ash.update!(authorize?: false, tenant: pipeline.tenant_id)
   end
 
   @doc """

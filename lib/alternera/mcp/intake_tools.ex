@@ -37,6 +37,7 @@ defmodule Alternera.Mcp.IntakeTools do
   alias Alternera.Conversations.Requests
   alias Alternera.ErrorMessage
   alias Alternera.Intakes.Answers
+  alias Alternera.Intakes.Drafts
   alias Alternera.Intakes.Flow
   alias Alternera.Intakes.Form
   alias Alternera.Intakes.IntakeLink
@@ -50,8 +51,10 @@ defmodule Alternera.Mcp.IntakeTools do
   alias Alternera.Intakes.Versions
   alias Alternera.Landscape.Systems
   alias Alternera.Mcp.ErrorLog
+  alias Alternera.Mcp.RequestDrafts
   alias Alternera.Mcp.SpecRefs
   alias Alternera.Mcp.ToolFailure
+  alias Alternera.Work.RequestFlow
 
   @list_limit 100
 
@@ -73,6 +76,8 @@ defmodule Alternera.Mcp.IntakeTools do
       route :post, "/requests/:request/submit", :submit_request
       route :get, "/requests/:request/changes", :list_request_changes
       route :post, "/requests/:request/status", :change_request_status
+      route :post, "/requests/:request_id/drafts", :start_request_draft
+      route :delete, "/requests/:request_id/drafts/:pipeline_id", :discard_request_draft
       route :post, "/requests/:request/assign", :assign_request
       route :post, "/requests/:request/links", :link_request
       route :delete, "/requests/:request/links", :unlink_request, query_params: [:kind, :target]
@@ -267,7 +272,7 @@ defmodule Alternera.Mcp.IntakeTools do
             {:ok, intake} ->
               if input.arguments.format in ["brief", "markdown"],
                 do: {:ok, %{markdown: markdown(intake, tenant_id)}},
-                else: {:ok, format_intake(intake, tenant_id)}
+                else: {:ok, format_intake(intake, tenant_id, actor)}
 
             {:error, message} when is_binary(message) ->
               {:error, message}
@@ -453,11 +458,51 @@ defmodule Alternera.Mcp.IntakeTools do
 
           with {:ok, intake} <- fetch_intake(tenant_id, actor, args.request),
                {:ok, moved} <- move(intake, actor, args) do
-            {:ok, %{id: moved.id, status: moved.status}}
+            {:ok, moved_result(moved, actor)}
           else
             {:error, message} when is_binary(message) -> {:error, message}
             {:error, error} -> failed("change the request's status", error)
           end
+        end)
+      end
+    end
+
+    action :start_request_draft, :map do
+      description "Start a request's own draft of a pipeline (linking the pipeline when it is not), or without a pipeline of every one the request names. One it has already is given back as it is."
+
+      argument :request_id, :uuid, allow_nil?: false, description: "Request id"
+
+      argument :pipeline_id, :string,
+        description: "The pipeline (id or name); omit for every pipeline the request names"
+
+      argument :without_plan, :boolean,
+        description: "true only when the user said to go on without a reviewed plan"
+
+      run fn input, context ->
+        with_context(context, "start_request_draft", fn _tenant_id, _actor ->
+          case input.arguments do
+            %{pipeline_id: id} = arguments when id not in [nil, ""] ->
+              RequestDrafts.start(arguments, context)
+
+            arguments ->
+              RequestDrafts.start_all(arguments, context)
+          end
+        end)
+      end
+    end
+
+    action :discard_request_draft, :map do
+      description "Discard a request's draft of a pipeline with the request's tests of it; the pipeline stays."
+
+      argument :request_id, :uuid, allow_nil?: false, description: "Request id"
+
+      argument :pipeline_id, :string,
+        allow_nil?: false,
+        description: "The pipeline (id or name)"
+
+      run fn input, context ->
+        with_context(context, "discard_request_draft", fn _tenant_id, _actor ->
+          RequestDrafts.discard(input.arguments, context)
         end)
       end
     end
@@ -568,6 +613,8 @@ defmodule Alternera.Mcp.IntakeTools do
              :archive_request_type,
              :copy_request_type,
              :change_request_status,
+             :start_request_draft,
+             :discard_request_draft,
              :assign_request,
              :link_request,
              :unlink_request
@@ -615,6 +662,25 @@ defmodule Alternera.Mcp.IntakeTools do
   end
 
   defp move(intake, actor, args), do: Submissions.transition(intake, actor, args.to, args[:note])
+
+  # What comes next once a request is being built.
+  defp moved_result(%{status: :in_progress} = moved, actor),
+    do: %{
+      id: moved.id,
+      status: moved.status,
+      next:
+        if(match?({:reviewed, _}, RequestFlow.plan_state(moved, actor)),
+          do:
+            ~s(Call start_request_draft {"request_id": "#{moved.id}"}: it starts the request's ) <>
+              "draft of every pipeline it names. Then change each draft.",
+          else:
+            "Go on now, in this turn, with the steps before the drafts: the analysis, the plan " <>
+              "and the tasks, as flow in get_request says. Read what stands there first " <>
+              "(get_request, plan). Then stop for the user to review them on the page."
+        )
+    }
+
+  defp moved_result(moved, _actor), do: %{id: moved.id, status: moved.status}
 
   defp find_type(_tenant_id, _actor, nil), do: {:ok, nil}
   defp find_type(_tenant_id, _actor, ""), do: {:ok, nil}
@@ -985,7 +1051,43 @@ defmodule Alternera.Mcp.IntakeTools do
     }
   end
 
-  defp format_intake(intake, tenant_id) do
+  # The request's own drafts of pipelines (`Pipelines.RequestDraft`).
+  defp request_drafts(intake, actor) do
+    case Drafts.for_request(intake, actor) do
+      {:ok, entries} ->
+        for entry <- entries,
+            do: %{
+              pipeline_id: entry.pipeline.id,
+              pipeline: entry.pipeline.name,
+              behind: entry.behind,
+              updated_at: entry.draft.updated_at
+            }
+
+      # Logged by `for_request/2`.
+      {:error, _error} ->
+        nil
+    end
+  end
+
+  # The plan is the builder's, as on the page: nil for anybody else.
+  defp plan(intake, actor) do
+    if RequestFlow.builder?(intake, actor) do
+      %{
+        analysis: intake.analysis,
+        decisions: intake.decisions,
+        review:
+          case RequestFlow.plan_state(intake, actor) do
+            :none -> "nothing written"
+            :written -> "not reviewed"
+            {:changed, _check} -> "changed after its review: to review again"
+            {:reviewed, %{"by" => by, "at" => at}} -> "reviewed by #{by}, #{at}"
+            {:reviewed, _check} -> "reviewed"
+          end
+      }
+    end
+  end
+
+  defp format_intake(intake, tenant_id, actor) do
     fields = intake.intake_type_version.fields
     answers = intake.answers
     members = member_names(tenant_id)
@@ -1022,6 +1124,10 @@ defmodule Alternera.Mcp.IntakeTools do
       flows: intake.flows,
       scenario_changes: intake.scenario_changes || [],
       scenario_tests: scenario_tests(intake),
+      request_drafts: request_drafts(intake, actor),
+      flow: RequestFlow.told(intake, actor),
+      updated_at: intake.updated_at,
+      plan: plan(intake, actor),
       data_rows: intake.data_rows,
       drafted_by_assistant: intake.drafted_fields,
       answers:

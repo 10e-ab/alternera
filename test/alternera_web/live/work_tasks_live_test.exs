@@ -14,9 +14,11 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
   require Ash.Query
 
   import Phoenix.LiveViewTest
+  import Alternera.SpecsFixtures, only: [planned!: 2]
   import Alternera.TestHelpers
 
   alias Alternera.Conversations.Threads
+  alias Alternera.Intakes.Plan
   alias Alternera.Intakes.ScenarioChanges
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Types
@@ -409,22 +411,23 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
        ctx do
     {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=check")
     assert has_element?(view, "#request-check")
-    assert has_element?(view, "#request-approve[disabled]")
+    assert has_element?(view, "#request-step-check[aria-current=step]", "0 of 2 sections checked")
+    assert has_element?(view, "#request-step-approve:not([data-done])")
+    refute has_element?(view, "#request-approve")
     assert has_element?(view, "#owner-#{ctx.erp.id}")
 
     # An estimate is optional: no line for it, and nothing about it in the
     # Next step card.
-    refute has_element?(view, "#check-estimate")
-    refute has_element?(view, "#request-next-step")
+    refute has_element?(view, "#request-step-estimate")
     refute has_element?(view, "#request-estimate-chip")
 
     # A line not done yet goes to where it is done: the first section not
     # checked on Check request, the flows on Landscape.
-    view |> element("#check-flows-go") |> render_click()
+    view |> element("#request-step-flows-go") |> render_click()
     assert assert_patch(view) =~ "tab=systems"
     assert_push_event(view, "request:scroll_to", %{id: "request-flows"})
     assert has_element?(view, "#request-flows")
-    view |> element("#check-sections-go") |> render_click()
+    view |> element("#request-next-check") |> render_click()
     assert assert_patch(view) =~ "tab=check"
     assert_push_event(view, "request:scroll_to", %{id: "check-request"})
 
@@ -434,7 +437,7 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     end
 
     assert view |> element("#check-request-state") |> render() =~ "Looks right"
-    assert has_element?(view, "#check-sections[data-ok]", "All sections checked")
+    assert has_element?(view, "#request-step-check[data-done]")
 
     view |> element("#check-systems-ask-open") |> render_click()
 
@@ -446,22 +449,20 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     |> render_submit()
 
     assert view |> element("#check-systems-state") |> render() =~ "Asked"
-    refute has_element?(view, "#check-questions[data-ok]")
+    assert has_element?(view, "#request-step-check-text", "1 of 2 sections checked")
     view |> element("#check-systems-ok") |> render_click()
-    assert has_element?(view, "#check-questions[data-ok]")
+    assert has_element?(view, "#request-step-check[data-done]")
 
     {:ok, _} = Submissions.plan(ctx.request, ctx.admin, %{flows: [%{"name" => "Order to ERP"}]})
     {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=check")
-    assert has_element?(view, "#check-flows[data-ok]")
-    assert has_element?(view, "#request-approve[disabled]")
+    assert has_element?(view, "#request-step-flows[data-done]")
+    refute has_element?(view, "#request-approve")
 
     view
     |> form("#record-yes-#{ctx.erp.id}", %{"system" => ctx.erp.id, "note" => "On the phone"})
     |> render_submit()
 
-    refute has_element?(view, "#request-approve[disabled]")
-
-    view |> element("#request-approve") |> render_click()
+    view |> element("#request-approve:not([disabled])") |> render_click()
     {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, ctx.request.id)
     assert request.status == :approved
     assert has_element?(view, "#request-start-building")
@@ -481,18 +482,22 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     refute has_element?(view, "#scope-decisions-section")
   end
 
-  test "Plan is the builder's: what was agreed is kept there, and nobody else opens it", ctx do
+  test "Plan is the builder's: the analysis and the plan are kept there, and nobody else opens it",
+       ctx do
     {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=plan")
     assert has_element?(view, "#request-tabs button[aria-current=page]", "Plan")
     assert has_element?(view, "#request-plan #request-estimate")
-    assert has_element?(view, "#request-plan #scope-decisions-heading", "What was agreed")
-    assert has_element?(view, "#scope-decisions", "Nothing written yet")
+    assert has_element?(view, "#request-plan #scope-decisions-heading", "The plan")
+    assert has_element?(view, "#scope-decisions", "What changes where")
 
     render_hook(view, "inline_save", %{"field" => "decisions", "value" => "Orders go nightly."})
 
     {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, ctx.request.id)
     assert request.decisions == "Orders go nightly."
     assert has_element?(view, "#scope-decisions", "Orders go nightly.")
+
+    render_hook(view, "inline_save", %{"field" => "analysis", "value" => "Typed by hand."})
+    assert has_element?(view, "#request-analysis", "Typed by hand.")
 
     # The requester, who does not build it, lands on Landscape as for Check request.
     conn = log_in_user(build_conn(), ctx.asker)
@@ -506,6 +511,51 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     end
   end
 
+  test "a person reviews the plan and its tasks together, on the page, and only who builds it",
+       ctx do
+    request =
+      ctx.request |> Ecto.Changeset.change(status: :approved) |> Alternera.Repo.update!()
+
+    {:ok, _} =
+      Submissions.plan(request, ctx.admin, %{analysis: "By hand.", decisions: "Send them."})
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=plan")
+
+    # A person's word on it, refused when the text is not the one they read.
+    render_click(view, "plan_right", %{"seen" => "older"})
+    assert has_element?(view, "#request-plan-right")
+    view |> element("#request-plan-right", "The plan looks right") |> render_click()
+    assert has_element?(view, "#request-plan-review", "Reviewed by")
+    refute has_element?(view, "#request-plan-right")
+
+    # A task added since: read again. That none are needed is said on the card.
+    {:ok, _} =
+      Tasks.add(ctx.tenant.id, ctx.admin, %{title: "Map the fields", intake_id: ctx.request.id})
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=plan")
+    assert has_element?(view, "#request-plan-tasks", "1 task")
+    assert has_element?(view, "#request-plan-right")
+    render_click(view, "no_tasks", %{})
+    {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, ctx.request.id)
+    assert %{"tasks" => %{"state" => "none"}} = request.section_checks
+
+    # The events write nothing for who does not build it.
+    {:ok, theirs, _html} =
+      live(log_in_user(build_conn(), ctx.asker), "/requests/#{ctx.request.id}")
+
+    {:ok, tasks} = Tasks.list(ctx.tenant.id, ctx.admin, %{intake_id: ctx.request.id})
+
+    for {event, params} <- [
+          {"plan_right", %{"seen" => Plan.seen(request, tasks)}},
+          {"inline_save", %{"field" => "analysis", "value" => "Theirs"}}
+        ],
+        do: render_click(theirs, event, params)
+
+    {:ok, after_them} = Submissions.get(ctx.tenant.id, ctx.admin, ctx.request.id)
+    assert after_them.analysis == "By hand."
+    refute Plan.reviewed?(after_them, tasks)
+  end
+
   test "the builder gives the estimate on Plan; everyone sees it as a chip, and each change is kept",
        ctx do
     {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=plan")
@@ -514,7 +564,7 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     assert has_element?(view, "#request-estimate #estimate-lede", "Optional.")
     assert has_element?(view, "#estimate-give", "Save estimate")
     refute has_element?(view, "#request-estimate-chip")
-    refute has_element?(view, "#request-next-step")
+    refute has_element?(view, "#request-step-estimate")
     refute has_element?(view, "#estimate-change")
 
     view
@@ -605,7 +655,7 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
            )
 
     refute has_element?(theirs, "#request-estimate")
-    refute has_element?(theirs, "#request-next-step")
+    refute has_element?(theirs, "#request-step-estimate")
     refute has_element?(theirs, "#estimate-change")
   end
 
@@ -636,10 +686,9 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     refute has_element?(view, "#request-check [id^=check-]")
     refute has_element?(view, "#request-check-left-out")
     refute has_element?(view, "#scope-decisions-section")
-    refute has_element?(view, "#check-sections")
-    refute has_element?(view, "#check-questions")
-    refute has_element?(view, "#check-estimate")
-    assert has_element?(view, "#check-flows")
+    refute has_element?(view, "#request-step-check")
+    refute has_element?(view, "#request-step-estimate")
+    assert has_element?(view, "#request-step-flows[aria-current=step]")
     refute view |> element("#request-tabs button[phx-value-tab=check]") |> render() =~ " of "
 
     # Given to someone else to build, it is checked as any other.
@@ -647,7 +696,7 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     {:ok, _} = Submissions.assign(mine, ctx.admin, builder.id)
     {:ok, view, _html} = live(ctx.conn, "/requests/#{mine.id}?tab=check")
     assert has_element?(view, "#check-request")
-    assert has_element?(view, "#check-sections")
+    assert has_element?(view, "#request-step-check[aria-current=step]")
   end
 
   test "the requester asks for an estimate before the build; the builder gives it and they accept it",
@@ -665,23 +714,18 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     assert request.estimate_wanted
     assert has_element?(theirs, "#request-estimate-wanted[checked]")
     assert has_element?(theirs, "#request-estimate-chip", "Estimate asked for")
-    assert has_element?(theirs, "#request-next-step #estimate-waiting-builder", "the builder")
+    assert has_element?(theirs, "#request-step-estimate[data-mine=false]", "Give an estimate")
     refute has_element?(theirs, "#estimate-open-plan")
 
     # The builder is sent to the plan, and approval waits for the requester.
     {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}")
-    assert has_element?(view, "#request-next-step #estimate-title", "Give an estimate")
+    assert has_element?(view, "#request-step-estimate[data-mine=true]", "Give an estimate")
     assert has_element?(view, "#request-estimate-step", "Ada Asker asked for one")
-    assert has_element?(view, "#check-estimate:not([data-ok])", "Estimate accepted by Ada Asker")
-    assert has_element?(view, "#request-approve[disabled]")
+    refute has_element?(view, "#request-approve")
 
-    view |> element("#check-estimate-go") |> render_click()
-    assert assert_patch(view) =~ "tab=plan"
-    assert_push_event(view, "request:scroll_to", %{id: "estimate-until"})
-
-    {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}")
     view |> element("#estimate-open-plan") |> render_click()
     assert assert_patch(view) =~ "tab=plan"
+    assert_push_event(view, "request:scroll_to", %{id: "estimate-until"})
 
     assert has_element?(
              view,
@@ -695,21 +739,26 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     })
     |> render_submit()
 
-    assert has_element?(view, "#request-next-step #estimate-waiting", "Waiting for Ada Asker")
-    assert has_element?(view, "#request-estimate #plan-estimate-waiting")
+    waits = "#request-step-estimate[data-mine=false]:not([data-done])"
+    assert has_element?(view, waits, "Accept the estimate")
+    assert has_element?(view, "#plan-estimate-waiting", "Waiting for Ada Asker")
     refute has_element?(view, "#estimate-accept")
-    refute has_element?(view, "#check-estimate-go")
-    refute has_element?(view, "#check-estimate[data-ok]")
 
     # The requester accepts it.
     {:ok, theirs, _html} = live(asker_conn, "/requests/#{request.id}")
-    assert has_element?(theirs, "#request-next-step #estimate-title", "Accept the estimate")
+
+    assert has_element?(
+             theirs,
+             "#request-step-estimate[aria-current=step]",
+             "Accept the estimate"
+           )
+
     assert has_element?(theirs, "#estimate-to-accept", "5 working days")
     assert has_element?(theirs, "#estimate-to-accept", "4 hours")
     refute has_element?(theirs, "#estimate-changed-since")
     theirs |> element("#estimate-accept") |> render_click()
 
-    assert has_element?(theirs, "#estimate-accepted", "Ada Asker accepted the estimate on")
+    assert has_element?(theirs, "#request-step-estimate[data-done]")
     refute has_element?(theirs, "#estimate-accept")
     assert has_element?(theirs, "#request-estimate-chip", "· accepted")
 
@@ -718,9 +767,8 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     assert Enum.any?(request.events, &(&1.kind == :estimate_accepted))
 
     {:ok, view, _html} = live(ctx.conn, "/requests/#{request.id}?tab=plan")
-    assert has_element?(view, "#request-next-step #estimate-accepted", "Ada Asker accepted")
-    assert has_element?(view, "#request-estimate #plan-estimate-accepted")
-    assert has_element?(view, "#check-estimate[data-ok]")
+    assert has_element?(view, "#request-step-estimate[data-done]")
+    assert has_element?(view, "#plan-estimate-accepted", "Ada Asker accepted the estimate on")
 
     # A change of the estimate asks the requester again.
     view |> element("#estimate-change") |> render_click()
@@ -729,14 +777,14 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     |> form("#estimate-form", %{"estimate" => %{"until" => "8 working days"}})
     |> render_submit()
 
-    assert has_element?(view, "#request-next-step #estimate-waiting", "again")
-    refute has_element?(view, "#check-estimate[data-ok]")
+    assert has_element?(view, waits)
+    assert has_element?(view, "#plan-estimate-waiting", "again")
     refute has_element?(view, "#request-estimate-chip", "· accepted")
 
     {:ok, theirs, _html} = live(asker_conn, "/requests/#{request.id}")
     assert has_element?(theirs, "#estimate-changed-since", "It changed since you accepted it.")
     theirs |> element("#estimate-accept") |> render_click()
-    assert has_element?(theirs, "#estimate-accepted")
+    assert has_element?(theirs, "#request-step-estimate[data-done]")
 
     # A developer who neither asked nor builds it only reads who waits.
     developer = member!(ctx.tenant, "developer", "Dev Other")
@@ -773,14 +821,16 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
 
     # The requester builds too, but did not build this one: they accept.
     {:ok, view, _html} = live(log_in_user(build_conn(), dee), "/requests/#{theirs.id}")
-    assert has_element?(view, "#request-next-step #estimate-title", "Accept the estimate")
+    assert has_element?(view, "#request-step-estimate[data-mine=true]", "Accept the estimate")
     view |> element("#estimate-accept") |> render_click()
-    assert has_element?(view, "#estimate-accepted", "Dee Dev accepted the estimate on")
+    assert has_element?(view, "#request-step-estimate[data-done]")
+    {:ok, theirs} = Submissions.get(ctx.tenant.id, ctx.admin, theirs.id)
+    assert %{"name" => "Dee Dev"} = Submissions.estimate_accepted(theirs)
 
     # The one who builds it waits, and has no button.
     {:ok, theirs} = Submissions.plan(theirs, ctx.admin, %{estimate: %{"until" => "6 days"}})
     {:ok, builders, _html} = live(ctx.conn, "/requests/#{theirs.id}")
-    assert has_element?(builders, "#request-next-step #estimate-waiting", "Dee Dev")
+    assert has_element?(builders, "#request-step-estimate[data-mine=false]")
     refute has_element?(builders, "#estimate-accept")
   end
 
@@ -810,9 +860,8 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
 
     {:ok, view, _html} = live(ctx.conn, "/requests/#{mine.id}?tab=request")
     refute has_element?(view, "#request-estimate-wanted")
-    refute has_element?(view, "#request-estimate-step")
+    refute has_element?(view, "#request-step-estimate")
     refute has_element?(view, "#request-estimate-chip")
-    refute has_element?(view, "#check-estimate")
 
     {:ok, view, _html} = live(ctx.conn, "/requests/#{mine.id}?tab=plan")
     assert has_element?(view, "#estimate-lede", "Optional.")
@@ -833,7 +882,13 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     # A developer who did not ask waits for the requester.
     developer = member!(ctx.tenant, "developer", "Dev Other")
     {:ok, others, _html} = live(log_in_user(build_conn(), developer), "/requests/#{request.id}")
-    assert has_element?(others, "#request-confirm-waiting", "to confirm that it works as asked")
+
+    assert has_element?(
+             others,
+             "#request-step-confirm[data-mine=false]",
+             "The requester does this."
+           )
+
     refute has_element?(others, "#request-confirm")
     render_hook(others, "confirm", %{})
     assert {:ok, %{confirmed: nil}} = Submissions.get(ctx.tenant.id, ctx.admin, request.id)
@@ -842,7 +897,7 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     assert has_element?(theirs, "#request-next-step #request-confirm", "Works as asked")
     theirs |> element("#request-confirm") |> render_click()
 
-    assert has_element?(theirs, "#request-confirmed", "Confirmed by Ada Asker")
+    assert has_element?(theirs, "#request-next-done", "Version 1 is built.")
     refute has_element?(theirs, "#request-confirm")
 
     {:ok, confirmed} = Submissions.get(ctx.tenant.id, ctx.admin, request.id)
@@ -851,7 +906,7 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     assert Enum.any?(confirmed.events, &(&1.kind == :confirmed))
 
     {:ok, others, _html} = live(log_in_user(build_conn(), developer), "/requests/#{request.id}")
-    assert has_element?(others, "#request-confirmed", "Confirmed by Ada Asker")
+    assert has_element?(others, "#request-next-done", "Nothing is left to do.")
   end
 
   test "Check request asks only about the sections the request says something in", ctx do
@@ -864,7 +919,7 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     refute has_element?(view, "#check-technical")
     refute has_element?(view, "#check-files")
     assert has_element?(view, "#request-tabs button[phx-value-tab=check]", "0 of 2")
-    assert has_element?(view, "#check-sections", "0 of 2 sections checked")
+    assert has_element?(view, "#request-step-check-text", "0 of 2 sections checked")
 
     assert view |> element("#request-check-left-out") |> render() =~
              "Not asked about: Technical details and Documents and examples, which this request leaves empty; Features, which it does not change."
@@ -901,7 +956,7 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
 
     view |> element("#check-features-ok") |> render_click()
     assert view |> element("#check-features-state") |> render() =~ "Looks right"
-    assert has_element?(view, "#check-sections", "2 of 5 sections checked")
+    assert has_element?(view, "#request-step-check-text", "2 of 5 sections checked")
 
     # Its Read it opens the Features tab.
     view |> element("#check-features button[phx-value-tab=features]") |> render_click()
@@ -925,17 +980,16 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=check")
 
     assert has_element?(view, "#request-tabs button[phx-value-tab=check]", "2 of 2")
-    assert has_element?(view, "#check-sections[data-ok]", "All sections checked")
     refute has_element?(view, "#check-technical")
 
     # The question on Documents still waits, and keeps its card to be settled on.
-    refute has_element?(view, "#check-questions[data-ok]")
+    assert has_element?(view, "#request-step-check-text", "A question waits for an answer.")
     assert has_element?(view, "#check-files-state", "Asked")
-    view |> element("#check-questions-go") |> render_click()
+    view |> element("#request-next-check") |> render_click()
     assert_push_event(view, "request:scroll_to", %{id: "check-files"})
 
     view |> element("#check-files-ok") |> render_click()
-    assert has_element?(view, "#check-questions[data-ok]")
+    assert has_element?(view, "#request-step-check[data-done]")
     refute has_element?(view, "#check-files")
     assert has_element?(view, "#request-tabs button[phx-value-tab=check]", "2 of 2")
   end
@@ -995,7 +1049,8 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
       Submissions.plan(ctx.request, ctx.admin, %{yeses: %{ctx.erp.id => %{"by" => "Admin"}}})
 
     {:ok, request} = Submissions.transition(request, ctx.admin, :approved)
-    {:ok, _} = Submissions.transition(request, ctx.admin, :in_progress)
+    {:ok, request} = Submissions.transition(request, ctx.admin, :in_progress)
+    planned!(request, ctx.admin)
 
     # The assistant's draft (plan_request's handover) is in the message
     # field of the build dialog, rendered from its Markdown; the builder's
@@ -1045,13 +1100,12 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     {:ok, request} = Submissions.transition(request, ctx.admin, :approved)
 
     {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=request")
-    assert has_element?(view, "#request-next-step-go", "Start building")
+    assert has_element?(view, "#request-start-building", "Start building")
 
     {:ok, request} = Submissions.transition(request, ctx.admin, :built, "It runs")
     {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=request")
     # Nothing left to build: the card holds only the requester's confirmation.
-    refute has_element?(view, "#request-next-step-text")
-    refute has_element?(view, "#request-next-step-go")
+    refute has_element?(view, "#request-start-building")
     assert has_element?(view, "#request-next-step #request-confirm")
 
     # A change after the build: what changed, and Start version 2.
@@ -1062,14 +1116,15 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     assert has_element?(view, "#request-next-step-changed", "Changed since version 1 was built")
     assert has_element?(view, "#request-what-changed")
 
-    view |> element("#request-next-step-go", "Start version 2") |> render_click()
+    view |> element("#request-start-building", "Start version 2") |> render_click()
     {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, ctx.request.id)
     assert request.status == :in_progress
 
-    # The task to bring what was built up to version 2 is still open, so
-    # the rebuild is not done yet; once it is, Mark version 2 as built
-    # is what is left.
-    assert has_element?(view, "#request-next-step-go", "Show the tasks")
+    # The plan comes first here too. The task to bring what was built up to
+    # version 2 is listed, and stops nothing.
+    assert has_element?(view, "#request-step-analyze[aria-current=step]")
+    assert has_element?(view, "#request-step-tasks-go", "Do the tasks")
+    planned!(request, ctx.admin)
 
     {:ok, tasks} =
       Alternera.Work.Task
@@ -1080,12 +1135,11 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     for task <- tasks, do: {:ok, _} = Tasks.set_state(task, ctx.admin, :done)
 
     {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=request")
-    refute has_element?(view, "#request-next-step-go")
-    refute has_element?(view, "#request-next-step-text")
+    refute has_element?(view, "#request-step-tasks")
     assert has_element?(view, "#request-next-step #request-build-open", "Mark version 2 as built")
   end
 
-  test "while tasks are open the turns are under what is left; the assistant is asked for the missing tests",
+  test "open tasks are listed last and stop nothing; the assistant is asked for the missing tests",
        ctx do
     {:ok, request} =
       ScenarioChanges.add(ctx.request, ctx.admin, %{
@@ -1097,19 +1151,18 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
       Submissions.plan(request, ctx.admin, %{yeses: %{ctx.erp.id => %{"by" => "Admin"}}})
 
     {:ok, request} = Submissions.transition(request, ctx.admin, :approved)
-    {:ok, _} = Submissions.transition(request, ctx.admin, :in_progress)
+    {:ok, request} = Submissions.transition(request, ctx.admin, :in_progress)
 
     {:ok, _} =
       Tasks.add(ctx.tenant.id, ctx.admin, %{title: "Map the fields", intake_id: ctx.request.id})
 
+    planned!(request, ctx.admin)
+
     {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=request")
 
-    # What is left of the work, with its button, and what the request waits for
-    # under it. Marking it as built comes last, once everything is proven.
-    assert has_element?(view, "#request-next-step-text", "1 of 1 tasks still to do.")
-    assert has_element?(view, "#request-next-step-go.alternera-btn-secondary", "Show the tasks")
-    assert has_element?(view, "#request-turn-write", "1 scenario has no test yet.")
-    assert has_element?(view, "#request-turn-mark", "After that you mark version 1 as built.")
+    # Marking it as built comes last, once everything is proven.
+    assert has_element?(view, "#request-step-write[aria-current=step]", "has no test yet.")
+    assert has_element?(view, "#request-steps > :last-child#request-step-tasks", "Do the tasks")
     refute has_element?(view, "#request-build-open")
 
     # The assistant is asked for the tests of what is not proven.

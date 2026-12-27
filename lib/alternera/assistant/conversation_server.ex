@@ -144,6 +144,7 @@ defmodule Alternera.Assistant.ConversationServer do
   alias Alternera.Assistant.Permissions
   alias Alternera.Assistant.PipelineSaveCard
   alias Alternera.Assistant.Recording
+  alias Alternera.Assistant.RequestWork
   alias Alternera.Assistant.SpecContext
   alias Alternera.Assistant.TenantConfig
   alias Alternera.Assistant.ToolScope
@@ -743,7 +744,7 @@ defmodule Alternera.Assistant.ConversationServer do
 
       {:reply, {:ok, :denied}, state}
     else
-      ask_grant_or_card(request, from, state)
+      ask_by_request(request, from, state)
     end
   end
 
@@ -941,6 +942,8 @@ defmodule Alternera.Assistant.ConversationServer do
          {:ok, state} <- ensure_key(state),
          {:ok, state} <- ensure_title(state, title_text(text, attachments)),
          {:ok, conversation} <- touch(state.conversation) do
+      # Which request the turn's changes belong to, for the tools' side.
+      :ok = RequestWork.put_page(conversation.id, page_context && page_context.intake_id)
       state = specs_for(%{state | conversation: conversation}, page_context)
       turn_id = Ecto.UUID.generate()
 
@@ -1231,6 +1234,7 @@ defmodule Alternera.Assistant.ConversationServer do
       recipes: recipe_hint(text, tenant_id),
       migration_guides: migration_hint(text, tenant_id),
       specs: state.specs_now,
+      request: request_briefing(state, true),
       notes: TenantConfig.get(tenant_id).notes
     ]
 
@@ -1322,6 +1326,16 @@ defmodule Alternera.Assistant.ConversationServer do
   defp put_effort(config, nil), do: config
   defp put_effort(config, effort), do: Map.put(config, :effort, effort)
 
+  # What the turn is told of the request it works on: its drafts, and that
+  # changes go there (`RequestWork.briefing/3`).
+  defp request_briefing(state, names?) do
+    case RequestWork.of_conversation(state.conversation.id) do
+      {:ok, request} -> RequestWork.briefing(request, state.user, names?: names?)
+      # Logged; every write is refused while it cannot be read.
+      {:error, _message} -> nil
+    end
+  end
+
   defp spawn_cli_turn(state, turn_id, {text, attachments}, page_context, session_id, resume?) do
     user = state.user
     tenant_id = state.conversation.tenant_id
@@ -1347,6 +1361,8 @@ defmodule Alternera.Assistant.ConversationServer do
       migration_guides: migration_hint(text, context_tenant_id),
       # A spec is the tenant's text too: not in a turn with a folder.
       specs: if(working_dir, do: nil, else: state.specs_now),
+      # Nor what people called a request or a pipeline.
+      request: request_briefing(state, working_dir == nil),
       notes: if(working_dir, do: nil, else: TenantConfig.get(tenant_id).notes)
     ]
 
@@ -1884,6 +1900,48 @@ defmodule Alternera.Assistant.ConversationServer do
     %{state | pending: pending}
   end
 
+  # In a conversation on a request, a change that would go past its draft is
+  # refused before anyone is asked to allow it, and one that says the person
+  # asked for the pipeline itself is always asked about (`RequestWork`).
+  defp ask_by_request(%{tool_name: @proxy_tool_prefix <> name} = request, from, state) do
+    args = call_arguments(request.input)
+
+    case RequestWork.of_conversation(state.conversation.id) do
+      {:ok, work} ->
+        cond do
+          message =
+              RequestWork.refusal(work, name, args) ||
+                RequestWork.unplanned(name, args, state.user, state.conversation.tenant_id) ->
+            Logger.warning(
+              "Assistant conversation #{state.conversation.id}: #{name} refused: #{message}"
+            )
+
+            {:reply, {:ok, {:refused, message}}, state}
+
+          not RequestWork.always_asks?(work, name, args) ->
+            if Enum.any?(ToolScope.asks_by_argument(), &(Atom.to_string(&1) == name)),
+              do: {:reply, {:ok, :allowed}, state},
+              else: ask_grant_or_card(request, from, state)
+
+          state.pending != nil ->
+            {:reply, {:error, :pending}, state}
+
+          true ->
+            details = card_details(state, request.tool_name, request.input)
+            {:noreply, open_card(state, request, details, from)}
+        end
+
+      # Logged by `of_conversation/1`.
+      {:error, message} ->
+        {:reply, {:ok, {:refused, message}}, state}
+    end
+  end
+
+  defp ask_by_request(request, from, state), do: ask_grant_or_card(request, from, state)
+
+  defp call_arguments(%{"input" => %{} = args}), do: args
+  defp call_arguments(_input), do: %{}
+
   defp ask_grant_or_card(request, from, state) do
     {title, target, change} = details = card_details(state, request.tool_name, request.input)
     grant = PermissionCard.grant(request.tool_name, target, {request.input, change})
@@ -1991,12 +2049,13 @@ defmodule Alternera.Assistant.ConversationServer do
     title =
       with {:ok, {tenant_id, kind, document_id}} <- ParticipantToken.document(args["token"]),
            true <- tenant_id == state.conversation.tenant_id do
-        "Save the draft of " <> draft_label(state, tenant_id, kind, document_id)
+        PipelineSaveCard.itself(args) <>
+          "Save the unsaved edits of " <> draft_label(state, tenant_id, kind, document_id)
       else
-        _ -> "Save a draft"
+        _ -> "Save unsaved edits"
       end
 
-    target = if args["close"] == true, do: "and leave the draft", else: nil
+    target = if args["close"] == true, do: "and leave the open editor", else: nil
     {title, target, draft_changes(state, args["token"])}
   end
 
@@ -2004,6 +2063,10 @@ defmodule Alternera.Assistant.ConversationServer do
   defp card_details(state, @proxy_tool_prefix <> "save_pipeline_text", %{"input" => args})
        when is_map(args),
        do: PipelineSaveCard.details(state.conversation.tenant_id, args)
+
+  defp card_details(state, @proxy_tool_prefix <> "discard_request_draft", %{"input" => args})
+       when is_map(args),
+       do: PipelineSaveCard.discard_details(state.conversation.tenant_id, args)
 
   # Playing a step sends a real request, and the call names only ids: the
   # card shows the step as the pipeline has it saved, which is what is sent.
@@ -2022,7 +2085,10 @@ defmodule Alternera.Assistant.ConversationServer do
   # and is left out.
   defp card_details(state, "mcp__" <> _ = tool, %{"input" => args}) when is_map(args) do
     {target, change} = args |> Map.delete("token") |> PermissionCard.arguments()
-    title = proxy_title(tool) <> pipeline_named(state, tool, args)
+
+    title =
+      PipelineSaveCard.itself(args) <> proxy_title(tool) <> pipeline_named(state, tool, args)
+
     {title, target, change}
   end
 
@@ -2105,6 +2171,7 @@ defmodule Alternera.Assistant.ConversationServer do
        when tool in [
               @proxy_tool_prefix <> "commit_editing_session",
               @proxy_tool_prefix <> "delete_pipeline",
+              @proxy_tool_prefix <> "discard_request_draft",
               @proxy_tool_prefix <> "save_pipeline_text"
             ],
        do: Enum.join(Enum.reject([title, target], &is_nil/1), " ")

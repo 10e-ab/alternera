@@ -8,7 +8,7 @@ verified: "0.9.0"
 
 Once a request is submitted, its builder (or a tenant admin or a
 developer) works on it from the same page. Its steps are the **Build** group of the page's
-sections: **Check request**, **Plan**, **Pipeline drafts** and **Tasks**, and the request ends with
+sections: **Check request**, **Plan**, **Tasks**, **Pipeline drafts** and **Migrations**, and the request ends with
 **Mark version 1 as built** in the column on the right. The requester sees
 none of them; they see the status, the conversation and, at the end, the
 message they were sent. There are two exceptions: once a request has a
@@ -85,7 +85,7 @@ anything there.
 
 When you asked for the request yourself and also build it, there is
 nothing to check off: **Check request** has no sections and no count, and
-**Before you approve** has no line for them. That is so when the
+**Next step** has no step for them. That is so when the
 request's builder is its requester. While it has no builder, it goes by
 who moved it on: when only its requester approved, started or built it,
 they are the one who builds it, and until anyone has, a requester who is
@@ -99,8 +99,28 @@ submit each change is a new version of the request.
 
 ## Plan
 
-**Plan** is the build plan: the estimate and what was agreed. Only
-whoever builds the request sees the tab.
+**Plan** is what comes before the drafts: the estimate, the analysis and
+the plan. Only whoever builds the request sees the tab.
+
+**Analysis** says what you found: how the pipelines work today, what the
+recorded traffic shows, and what is unclear. **The plan** says what changes
+in which pipeline and what stays, what you agreed with the requester and
+the owners, and a test for each scenario. Both are edited in place in
+Markdown (see [Writing in Markdown](requests.md#writing-in-markdown)). The
+plan's [tasks](#tasks) are under **Tasks**; a small request needs none, and
+**No tasks needed** on **Next step** says so.
+
+**The plan looks right** under the plan is a person's word on the plan and
+its tasks together, and the page then says who reviewed it and when. When
+the plan is changed after that, a task is added, removed or
+reworded, or the next version is started, it is reviewed again. Ticking a task off, giving it to someone, its dates and
+its time change nothing, nor does the task that Alternera adds itself when
+the request changes after a build.
+
+Nothing stops you from starting without a plan. Create a draft under
+[Pipeline drafts](#pipeline-drafts), and the steps you passed show as
+skipped. The [assistant](#building-with-the-assistant) waits for the
+review, unless you tell it to go on without one.
 
 The **Estimate** is optional: nothing asks for it and nothing waits for
 it, not even **Approve**. It has three lengths: **In production in**
@@ -130,14 +150,10 @@ estimate before this is built** on [the request](requests.md#asking-for-an-estim
 the card says so instead of **Optional**, the **Next step** card asks
 you to **Give an estimate** with **Open the plan**, and a gray chip
 beside the status says **Estimate asked for** until you have. Once you
-gave it, the requester accepts it there, and both cards say who you
+gave it, the requester accepts it there. The estimate's card says who you
 wait for and, after it, who accepted it and when; the chip then ends
 with **· accepted**. An estimate you change after that is accepted
 again. None of this applies to a request you asked for yourself.
-
-**What was agreed** keeps what you agreed with the requester and the
-owners, edited in place in Markdown (see [Writing in
-Markdown](requests.md#writing-in-markdown)).
 
 ## Pipeline drafts
 
@@ -148,9 +164,9 @@ changes only the draft. Nothing in it is live, and no caller reaches it;
 you can send a request through it yourself, with **Send request** on the
 draft, or [from your own API client](#calling-a-draft-from-outside).
 
-**Change** and a pipeline's name copies the pipeline as it is saved now,
+**Create a draft** copies the pipeline as it is saved now,
 whether or not that version is released. With several pipelines to choose
-from, the button is **Change a pipeline** and lists them. A request holds one draft per
+from, the button lists them. A request holds one draft per
 pipeline, and only of a pipeline that it names on one of its flows under
 **Landscape** or in an answer (**Flow to change**), or that is linked to it. One the assistant made for the
 request is linked, and the assistant or the MCP tool `link_request` links
@@ -158,10 +174,10 @@ one you already have. Drafts are started, changed and discarded by a tenant
 admin or a developer, also before the request is submitted.
 
 While you build the request, **Next step** has the same button: **Create a
-draft of** the pipeline, with **Create draft**, which also opens the draft.
-With several pipelines to choose from the button lists them; if the answers
-name one, it is that one. When the draft is there and nothing is saved in it,
-the card says **Change and test the draft of** the pipeline, with **Open the
+draft of** every pipeline the request is about, with **Create draft**, which
+also opens the draft. Those are the pipelines its answers name and those
+linked to it, or, without any, those on its flows. When a draft is there and
+nothing is saved in it, the card says **Change the draft**, with **Open the
 draft**. It asks for no draft once the pipeline was saved after the building
 started, or once every scenario is proven.
 
@@ -300,18 +316,21 @@ built or declined.
 
 ## Before you approve
 
-On a submitted request the right-hand column lists what approval waits
-for: every section **Check request** asks about checked, no question waiting
-for an answer (neither line when you asked for it yourself), flows
-written down, the estimate accepted by the requester when they asked
-for one before the build, and the yes of everyone who decides about a
-system the request names (their part on the system is **Decides**, see
-[People](people.md)). **Approve** stays greyed out until every line
-holds. A line that does not hold yet is a link to where it is done: the
-first section not checked or with a question waiting on **Check request**, the
-flows on **Landscape**, an estimate asked for and not given yet on
-**Plan**, and a missing yes to its **Ask** and
-**Record their yes** below the list.
+On a submitted request **Next step** lists what approval waits for:
+
+1. **Check the request**: every section **Check request** asks about is
+   checked, and no question waits for an answer. It is not there when you
+   asked for the request yourself.
+2. **Write down the flows**, on **Landscape**.
+3. **Accept the estimate**, when the requester asked for one before the
+   build.
+4. The yes of everyone who decides about a system the request names (their
+   part on the system is **Decides**, see [People](people.md)).
+5. **Approve the request**.
+
+The step that is open has a button to where it is done. **Approve** comes
+when the others are done. A yes and the estimate can take days, so their
+buttons are there before their turn.
 
 For each missing yes, **Ask** puts the question in that person's
 conversation, and **Record their yes** keeps a yes they gave elsewhere,
@@ -430,17 +449,53 @@ one there, by naming tests of the pipelines linked to the request, or in
 a note when no test can.
 
 From the moment the request is approved, **Next step**, first in the
-column on the right, says whose turn it is and what they do, in the words
-of the one who reads it: "2 tests wait for you. Say whether they are
-right.", or "Eva reads 2 tests and says whether they are right." Your own
-turn comes first, and a scenario it names opens under Features. It says
-which scenarios have no test yet, have an open question or are not under
-a feature, that a pipeline to change has no draft yet (**Create draft**),
-which tests fail or have not run, that the change is still a
-draft of its pipeline, and last who marks the version as built. The
-card also says what is left of the work: the tasks to do (**Show the
-tasks**) or, on a rebuild, the things built that need the changes
-(**Show what is left**).
+column on the right, lists the steps of the build in order:
+
+1. **Start building**
+2. **Analyze**
+3. **Make a plan**
+4. **Create the tasks**
+5. **Review the plan**
+6. **Create a draft of** the pipelines to change
+7. **Change the draft**
+8. **Write the tests**
+9. **Agree that the tests are right**
+10. **Make the tests pass**
+
+A step that does not apply is not listed: a request without scenarios has
+no test steps. Steps that are done have a tick, and three or more of them
+at the top fold into one line, such as **4 done**. One step is open, with
+what to do and its button: your own first one, else the first one that waits
+for someone else, with who that is ("Eva reads 2 tests and says whether they
+are right."). A scenario it names opens under Features.
+
+**Do the tasks**, and on a rebuild **Bring the rest up to date**, are last in
+the list and hold nothing up. When the rest is done the stage is **Go live**:
+the drafts are put into their pipelines, and you mark the version as built.
+A request that changes no pipeline can also be marked as built at any time from
+its **Actions** menu.
+
+### Building with the assistant
+
+Ask the [assistant](assistant.md) on the request's page to start building. It
+follows the same steps, and stops at those that are a person's:
+
+- It asks you before it submits a request and before it starts building an
+  approved one. Every other change of status is yours.
+- It writes the analysis, the plan and the tasks in one go, and stops for you
+  to review them. When something has to be cleared up first, it asks in the
+  request's **Conversation** and stops before the plan.
+- After your review it starts the request's drafts, changes them, writes the
+  tests in them and names the tests on the scenarios. Then it stops, because
+  only a person says that a test is right.
+- When the tests are agreed on, it changes the drafts until they pass, and
+  ticks its tasks off.
+
+What it changes for a request goes into the request's drafts. It does not
+change the pipeline itself, or the unsaved edits in an open editor, unless you
+ask for that in a message, and then the question that asks for your permission
+says that the pipeline itself is saved. It asks each time before it discards a
+draft. It does not put a draft into its pipeline.
 
 **Ask for the 2 tests first** asks the assistant to write the tests that
 are missing, from what each scenario says, to run them and to name them
@@ -526,8 +581,7 @@ When someone else built the request than the one who asked for it, the
 **Next step** card of a built request asks the requester **Does it work
 as asked?** **Works as asked** records their word, with the day, for the
 version that was built; a tenant admin may give it for them. Everyone
-else reads **Waiting for … to confirm**, and afterwards **Confirmed by
-…**. It is not a status and holds nothing up, and it is listed in the
+else reads that the requester does this. It is not a status and holds nothing up, and it is listed in the
 request's **History**. A later build is confirmed anew: the word given
 for version 1 does not count for version 2. A request whose requester
 built it themselves is not confirmed at all.

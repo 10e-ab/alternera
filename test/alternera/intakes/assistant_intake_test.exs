@@ -3,7 +3,8 @@ defmodule Alternera.Intakes.AssistantIntakeTest do
   The assistant and intakes (spec 071): a conversation started or used on
   an intake's page holds that intake, what the conversation's key creates
   is linked to the intake's Result, the page context names the intake, and
-  the assistant never submits an intake or changes its status.
+  the assistant submits a request and starts building an approved one, and
+  every other step is a person's.
   """
 
   use Alternera.DataCase, async: true
@@ -93,21 +94,33 @@ defmodule Alternera.Intakes.AssistantIntakeTest do
     assert IntakeLinks.link_created(actor, :pipeline, pipeline.id) == :none
   end
 
-  test "the assistant may fill in a draft but not submit it", ctx do
+  test "the assistant submits and starts building, and takes no other step", ctx do
     actor = with_conversation_key(ctx.admin, ctx.tenant, Ecto.UUID.generate())
 
     assert {:ok, intake} =
              Submissions.save(intake!(ctx), actor, %{answers: %{"purpose" => "Send orders"}})
 
-    assert {:error, error} = Submissions.submit(intake, actor, %{})
-    assert inspect(error) =~ "never submits"
+    assert {:ok, submitted} = Submissions.submit(intake, actor, %{})
+
+    for to <- [:approved, :declined] do
+      assert {:error, error} = Submissions.transition(submitted, actor, to, nil)
+      assert inspect(error) =~ "a person's"
+    end
+
+    # Not past the approval either.
+    assert {:error, _} = Submissions.transition(submitted, actor, :in_progress, nil)
+    assert {:ok, approved} = Submissions.transition(submitted, ctx.admin, :approved, nil)
+    assert {:ok, started} = Submissions.transition(approved, actor, :in_progress, nil)
+    assert started.status == :in_progress
+    assert {:error, error} = Submissions.transition(started, actor, :built, nil)
+    assert inspect(error) =~ "a person's"
   end
 
   test "the page context names the intake and how to read it", ctx do
     context = PageContext.new(tenant_id: ctx.tenant.id, intake_id: ctx.intake.id)
     message = PageContext.api_message(context, "Fill this in")
-    assert message =~ "intake #{ctx.intake.id}"
+    assert message =~ "request #{ctx.intake.id}"
     assert message =~ "get_request"
-    assert message =~ "never submit"
+    assert message =~ "Never submit"
   end
 end

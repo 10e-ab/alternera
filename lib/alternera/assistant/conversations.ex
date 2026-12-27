@@ -31,6 +31,28 @@ defmodule Alternera.Assistant.Conversations do
   end
 
   @doc """
+  Notes the request whose page the running turn was sent from, nil for any
+  other page. Only the conversation's own server may: the note is its
+  registry entry's value.
+  """
+  @spec put_page(String.t(), String.t() | nil) :: :ok
+  def put_page(conversation_id, intake_id) do
+    # `:error` for a process the conversation is not registered to (a
+    # server a test starts by itself): it has no page then.
+    _ = Registry.update_value(@registry, conversation_id, fn _page -> intake_id end)
+    :ok
+  end
+
+  @doc "The request `put_page/2` noted, nil for none or when no server runs."
+  @spec page(String.t()) :: String.t() | nil
+  def page(conversation_id) do
+    case Registry.lookup(@registry, conversation_id) do
+      [{_pid, intake_id}] -> intake_id
+      [] -> nil
+    end
+  end
+
+  @doc """
   Starts a conversation for `user` working in `tenant_id`, on the backend
   `Assistant.Access.for_user/2` picks (kept for the conversation's life).
   Refused unless the tenant lets the user use the assistant and a backend

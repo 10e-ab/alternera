@@ -532,7 +532,8 @@ defmodule Alternera.Mcp do
       description """
       A pipeline as YAML text, the form the editor's Text layout shows:
       every field and step in one piece, smaller than get_pipeline. Edit
-      it and pass it whole to save_pipeline_text.
+      it and pass it whole to save_pipeline_text. With request_id: that
+      request's own draft of the pipeline (request draft).
       """
     end
 
@@ -540,7 +541,7 @@ defmodule Alternera.Mcp do
       description """
       Check a pipeline's YAML text without saving: what save_pipeline_text
       would refuse, each problem with its line. With pipeline_id, checked
-      as a change of that pipeline.
+      as a change of that pipeline; with request_id too, of its request draft.
       """
     end
 
@@ -552,7 +553,10 @@ defmodule Alternera.Mcp do
       value. Refused with each problem's line when the text does not read
       or does not pass the save check. expected_updated_at (from
       get_pipeline_text) refuses the save if the pipeline changed since;
-      force as update_pipeline takes it.
+      force as update_pipeline takes it. With request_id and pipeline_id it
+      saves the request draft (started if there is none), text, tests or
+      both, and the pipeline itself stays as it is: use that for every
+      change made for a request.
       """
     end
 
@@ -575,10 +579,10 @@ defmodule Alternera.Mcp do
       step ids when sent back with them. A step's "enabled": false disables
       it (kept, not run); true or no key enables it. validate_pipeline with
       pipeline_id checks an update without saving it. While people or
-      agents have the pipeline's draft open the update is refused (the
+      agents have unsaved edits of the pipeline open the update is refused (the
       error starts with editing_session_open and names them): join with
-      join_editing_session to work in the draft, or pass force: true to
-      save anyway, which marks the open drafts as diverged. Returns the
+      join_editing_session to work in their unsaved edits, or pass force: true to
+      save anyway, which marks the open edits as diverged. Returns the
       pipeline with warnings: what the save warned about (a Call omitting a
       required parameter, a declared parameter no step reads, a caller
       passing what this pipeline does not declare).
@@ -697,7 +701,7 @@ defmodule Alternera.Mcp do
 
     tool :run_pipeline_tests, Alternera.Mcp.PipelinesTools, :run_pipeline_tests do
       description """
-      Run pipeline tests on the saved pipelines, in the proxy, sending nothing, and store the run (trigger api). scope: {\"test_id\": id}, {\"pipeline_id\": id}, {\"labels\": [[key, value], ...]} or {\"all\": true}. Returns the run id, the counts and each result with its failing expectations, masked. The same as POST /tenants/:tenant_id/pipeline-tests/run.
+      Run pipeline tests on the saved pipelines, in the proxy, sending nothing, and store the run (trigger api). scope: {\"test_id\": id}, {\"pipeline_id\": id}, {\"labels\": [[key, value], ...]} or {\"all\": true}; {\"request_id\", \"pipeline_id\"}: a request draft. Returns the run id, the counts and each result with its failing expectations, masked. The same as POST /tenants/:tenant_id/pipeline-tests/run.
       """
     end
 
@@ -705,7 +709,7 @@ defmodule Alternera.Mcp do
          Alternera.Mcp.PipelinesTools,
          :run_pipeline_tests_on_draft do
       description """
-      Run a pipeline's enabled tests against a draft of it, given as preview_pipeline takes one (the fields given replace the stored ones). Nothing is stored. Returns each result with its failing expectations, masked. The same as POST /tenants/:tenant_id/pipeline-tests/run-draft.
+      Run a pipeline's enabled tests against a change, given as preview_pipeline takes one (the fields given replace the stored ones). Nothing is stored. Returns each result with its failing expectations, masked. The same as POST /tenants/:tenant_id/pipeline-tests/run-draft.
       """
     end
 
@@ -892,10 +896,10 @@ defmodule Alternera.Mcp do
     # Editing a pipeline together with others (lease participants in a session)
     tool :list_editing_sessions, Alternera.Mcp.EditingTools, :list_editing_sessions do
       description """
-      List the pipeline and test drafts that people or agents are editing
-      now (kind "pipeline" or "test" to see one kind): kind, document_id
+      List the pipelines and tests open in the editor, with the unsaved
+      edits people or agents share there (not a request's draft) (kind "pipeline" or "test" to see one kind): kind, document_id
       ("new:..." for one not saved yet), name, rev, diverged (the saved
-      document changed under the draft) and who is
+      document changed under the edits) and who is
       in it (name, participant_kind user or agent, mode edit or watch, focus).
       Join one with join_editing_session.
       """
@@ -903,13 +907,14 @@ defmodule Alternera.Mcp do
 
     tool :join_editing_session, Alternera.Mcp.EditingTools, :join_editing_session do
       description """
-                  Join a pipeline's shared draft, the one open in the browser editor,
-                  to read and change it together with the people in it; kind "test"
+                  Join the unsaved edits of a pipeline in the open editor, to read and
+                  change them together with the people in it. Not a request's
+                  draft: that is save_pipeline_text with request_id. kind "test"
                   does the same for a test (editing a test needs tenant_admin or
                   developer). Pass the pipeline's document_id (its id), or omit it to
-                  start a draft of a new pipeline. watch: true only reads (any role);
+                  start a new pipeline. watch: true only reads (any role);
                   editing a pipeline needs tenant_admin or developer. Returns a token for the other editing tools and the
-                  draft: document, rev, errors, changes (what the draft changes against
+                  document, rev, errors, changes (what the edits change against
                   the saved pipeline, with who), activity, participants, diverged.
                   Nothing is locked: if you and someone else change the same field the
                   later change wins. Your place expires after 5 minutes without a call;
@@ -921,7 +926,7 @@ defmodule Alternera.Mcp do
 
     tool :get_editing_changes, Alternera.Mcp.EditingTools, :get_editing_changes do
       description """
-      What the others did in a joined draft after since_rev: ops (each with
+      What the others did in the joined open editor after since_rev: ops (each with
       by, at, rev), the new rev, errors, changes, activity, participants and
       diverged. Call it in a loop with the rev you last saw, before you
       apply operations that depend on what is there. If since_rev is older
@@ -932,7 +937,7 @@ defmodule Alternera.Mcp do
 
     tool :apply_editing_ops, Alternera.Mcp.EditingTools, :apply_editing_ops do
       description """
-      Apply operations (at most 100, in order) to a joined draft; the people
+      Apply operations (at most 100, in order) to the unsaved edits of a joined editor; the people
       in it see them at once, named by your API key. Pass base_rev, the rev
       you last saw. Returns one result per operation (applied, gone,
       watching, denied or {invalid: message}), the new rev, and others: the
@@ -944,12 +949,12 @@ defmodule Alternera.Mcp do
 
     tool :apply_editing_text, Alternera.Mcp.EditingTools, :apply_editing_text do
       description """
-      Change a joined pipeline draft to what its YAML text says, in one
-      call: join with text: true to get the draft's text, change it, and
+      Change a joined pipeline's unsaved edits to what a YAML text says, in one
+      call: join with text: true to get their text, change it, and
       pass the whole text back. It is read and checked as a save would
       check it; when it does not read or fails the check, nothing changes
       and each problem comes back with its line. Otherwise what differs is
-      applied as your operations, which the people in the draft see.
+      applied as your operations, which the people there see.
       Returns changes (how many operations landed), rev, failed (an
       operation refused, with why) and warnings. Nothing is saved until
       commit_editing_session.
@@ -958,9 +963,9 @@ defmodule Alternera.Mcp do
 
     tool :commit_editing_session, Alternera.Mcp.EditingTools, :commit_editing_session do
       description """
-      Save the draft as the pipeline (or test), as any editor does (the
+      Save the unsaved edits as the pipeline itself (or test), as any editor does (the
       version is yours, subject to your key's role). If it was changed
-      outside the draft meanwhile, committed is false and base_moved says
+      outside the editor meanwhile, committed is false and base_moved says
       by whom, when, and what they changed (diff). close: true also leaves.
       A pipeline that fails validation is refused with the reasons.
       """
@@ -968,7 +973,7 @@ defmodule Alternera.Mcp do
 
     tool :focus_editing_session, Alternera.Mcp.EditingTools, :focus_editing_session do
       description """
-      Tell the people in a joined draft what you are about to work on,
+      Tell the people in a joined editor what you are about to work on,
       before a change that takes you a while (rewriting a script,
       translating a body): node and field say where (as in the operations),
       note says what, in a few words. Their editor puts your chip there and
@@ -980,20 +985,20 @@ defmodule Alternera.Mcp do
 
     tool :leave_editing_session, Alternera.Mcp.EditingTools, :leave_editing_session do
       description """
-      Leave a joined draft. The draft and what others did stay; unsaved
-      changes are kept for whoever continues.
+      Leave a joined editor. What others did stays; unsaved
+      edits are kept for whoever continues.
       """
     end
 
     tool :preview_editing_draft, Alternera.Mcp.EditingTools, :preview_editing_draft do
       description """
-      Run a joined pipeline draft, as it stands now, against a recorded
+      Run a joined pipeline's unsaved edits, as they stand now, against a recorded
       exchange without sending anything: what preview_pipeline answers for
       a stored pipeline (match, request and response before and after,
       each phase's outcomes and stop, bodies, exchange), masked for you.
       Use it to see what your changes do before you save. exchange_id
-      defaults to the pipeline's linked exchange (the draft's, for a new
-      pipeline). Only pipeline drafts; join first.
+      defaults to the pipeline's linked exchange. Only pipelines; join
+      first. For a request draft: preview_pipeline with request_id.
       """
     end
 
@@ -1563,7 +1568,7 @@ defmodule Alternera.Mcp do
     end
 
     tool :get_request, Alternera.Mcp.IntakeTools, :get_request do
-      description "Read a request: answers, missing required fields, status, history and links; or as Markdown."
+      description "Read a request: answers, missing required fields, status, history and links, its request drafts, and flow: the page's steps with what each takes; or as Markdown."
     end
 
     tool :start_request, Alternera.Mcp.IntakeTools, :start_request do
@@ -1588,6 +1593,14 @@ defmodule Alternera.Mcp do
 
     tool :change_request_status, Alternera.Mcp.IntakeTools, :change_request_status do
       description "Move a request along its flow, with a note."
+    end
+
+    tool :start_request_draft, Alternera.Mcp.IntakeTools, :start_request_draft do
+      description "Start a request's own draft of a pipeline, or of every pipeline it names. Change it with save_pipeline_text and request_id."
+    end
+
+    tool :discard_request_draft, Alternera.Mcp.IntakeTools, :discard_request_draft do
+      description "Discard a request's draft of a pipeline, its tests too."
     end
 
     tool :assign_request, Alternera.Mcp.IntakeTools, :assign_request do
@@ -1666,7 +1679,7 @@ defmodule Alternera.Mcp do
     end
 
     tool :plan_request, Alternera.Mcp.WorkTools, :plan_request do
-      description "The builder's plan of a request: sections checked, flows, estimate, what was agreed, and the scenarios it changes in its spec with the tests that prove them."
+      description "The builder's plan of a request: its analysis, the plan, that it needs no tasks, sections checked, flows, estimate, and the scenarios it changes with the tests that prove them."
     end
 
     tool :list_alerts, Alternera.Mcp.AlertTools, :list_alerts do

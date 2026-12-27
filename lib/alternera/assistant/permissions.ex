@@ -50,10 +50,13 @@ defmodule Alternera.Assistant.Permissions do
   Shows a card in the conversation's sidebar and waits for the answer:
   `{:ok, :allowed | :denied | :timed_out}`, `{:error, :pending}` when
   another card is open, `{:error, :not_running}` when the conversation has
-  no server (it crashed or stopped mid-turn).
+  no server (it crashed or stopped mid-turn). `{:ok, {:refused, text}}`: no
+  card was shown, for a change that goes in a request's draft
+  (`Assistant.RequestWork`); the text says which call does it.
   """
   @spec ask(String.t(), request()) ::
-          {:ok, :allowed | {:answered, map()} | :denied | :timed_out} | {:error, term()}
+          {:ok, :allowed | {:answered, map()} | :denied | :timed_out | {:refused, String.t()}}
+          | {:error, term()}
   def ask(conversation_id, request) do
     case Conversations.lookup(conversation_id) do
       nil ->
