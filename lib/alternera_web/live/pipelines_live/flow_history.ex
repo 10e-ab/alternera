@@ -18,6 +18,15 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
     * Restore saves a version's revision as the pipeline
       (`Revisions.restore/5`).
 
+  In a request's draft (`FlowRequestDraft`) the draft is one more version,
+  `:draft`, on top of the pipeline's own and newer than any of them. History
+  opens on it, compared with the revision it was taken from (`base`): what
+  the pipeline changed since is no change of the draft's. A version picked
+  or compared is drawn beside the draft, read only, and nothing here writes
+  to the pipeline (`can_restore?` is false, `restore/3` and the task links
+  refuse). A save of the draft or of the pipeline is followed
+  (`follow/2`, `follow_draft/1`).
+
   The versions come 20 a page (`history_page`, in the flow page's address
   as `pipelines_history_page`). What was ticked is held by revision, so
   ticks stay across pages and two on different pages compare; the version
@@ -40,6 +49,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
   alias AlterneraWeb.DiffHelper
   alias AlterneraWeb.PipelinesLive.FlowExecutions
   alias AlterneraWeb.PipelinesLive.FlowGraph
+  alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.FlowState
   alias AlterneraWeb.PipelineWriteAccess
 
@@ -62,18 +72,23 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
           fields: [String.t()]
         }
 
+  @typedoc "What History draws: a revision, or the request's draft shown."
+  @type shown :: pos_integer() | :draft
+
   @type t :: %{
-          home: pos_integer() | nil,
+          home: shown() | nil,
+          base: pos_integer() | nil,
           panel: :selection | :revision,
           can_restore?: boolean(),
           versions: [version()],
           has_next?: boolean(),
           off_page: version() | nil,
-          picked: pos_integer() | nil,
-          compare: [pos_integer()],
+          picked: shown() | nil,
+          compare: [shown()],
           diff: map() | nil,
           text?: boolean(),
           text: [map()] | nil,
+          saved: {pos_integer(), map()} | nil,
           tasks: %{pos_integer() => [Alternera.Work.PipelineChange.t()]},
           task_choices: [Alternera.Work.Task.t()] | nil
         }
@@ -112,7 +127,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
   def change_page(state, page), do: %{state | history_page: page}
 
   @doc "The version of revision `drawn`: on the page, or read by itself (`off_page`)."
-  @spec drawn_version(t(), pos_integer() | nil) :: version() | nil
+  @spec drawn_version(t(), shown() | nil) :: version() | nil
   def drawn_version(history, drawn) do
     Enum.find(history.versions, &(&1.revision == drawn)) ||
       if(match?(%{revision: ^drawn}, history.off_page), do: history.off_page)
@@ -121,7 +136,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
   @doc """
   Opens History: the versions read, nothing picked; the flow as it is
   drawn. Whether `user` may restore is read once here: a flow drawn at an
-  earlier revision is read only, and writes nothing else.
+  earlier revision is read only, and writes nothing else. A request's draft
+  opens compared with the revision it was taken from.
   """
   @spec enter(FlowState.t(), term()) :: FlowState.t()
   def enter(%{history: %{}} = state, _user), do: %{state | details_tab: :history, selected: nil}
@@ -131,9 +147,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
 
     history = %{
       home: home(state),
+      base: base(state),
       panel: :selection,
       can_restore?:
-        PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, state.tenant_id)),
+        not FlowRequestDraft.draft?(state) and
+          PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, state.tenant_id)),
       versions: versions,
       has_next?: has_next?,
       off_page: nil,
@@ -142,18 +160,27 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
       diff: nil,
       text?: false,
       text: nil,
+      saved: nil,
       tasks: PipelineChanges.for_pipeline(state.tenant_id, to_string(state.pipeline.id), user),
       task_choices: nil
     }
 
-    with_drawn(%{
+    %{
       state
       | details_tab: :history,
         selected: nil,
         history: history,
         history_page: page
-    })
+    }
+    |> with_drawn()
+    |> compare_draft(user)
   end
+
+  # The draft drawn, compared with the revision it was taken from.
+  defp compare_draft(%{history: %{base: base} = history} = state, user) when is_integer(base),
+    do: compare(%{state | history: %{history | compare: [base, :draft]}}, user)
+
+  defp compare_draft(state, _user), do: state
 
   @doc """
   Leaves History for `tab`: the flow drawn at the revision it was opened
@@ -173,9 +200,23 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
 
   def leave(state, _user), do: state
 
-  @doc "Draws the pipeline at `revision`; the comparison is dropped."
-  @spec pick(FlowState.t(), pos_integer(), term()) :: FlowState.t()
-  def pick(%{history: %{} = history} = state, revision, user) do
+  @doc """
+  Draws the pipeline at `revision`; the comparison is dropped. `:draft`
+  shows the request's draft as History opened on it.
+  """
+  @spec pick(FlowState.t(), shown(), term()) :: FlowState.t()
+  def pick(%{history: %{}} = state, :draft, user) do
+    compared = compare_draft(state, user)
+
+    # Its revision could not be read (logged): the draft by itself.
+    if match?(%{diff: %{}}, compared.history),
+      do: compared,
+      else: draw_picked(state, :draft, user)
+  end
+
+  def pick(state, revision, user), do: draw_picked(state, revision, user)
+
+  defp draw_picked(%{history: %{} = history} = state, revision, user) do
     case draw(state, revision, user, preview: :none) do
       {:ok, fresh} ->
         %{
@@ -203,7 +244,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
   drawn, marked with what changed since the older; a third tick drops the
   earliest ticked.
   """
-  @spec toggle_compare(FlowState.t(), pos_integer(), term()) :: FlowState.t()
+  @spec toggle_compare(FlowState.t(), shown(), term()) :: FlowState.t()
   def toggle_compare(%{history: %{compare: compare} = history} = state, revision, user) do
     compare =
       cond do
@@ -222,11 +263,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
   end
 
   defp compare(%{history: history} = state, user) do
-    [older, newer] = Enum.sort(history.compare)
+    [older, newer] = in_order(history.compare)
 
     with {:ok, old_pipeline} <- fetch(state, older),
          {:ok, fresh} <- draw(state, newer, user, preview: :none) do
-      diff = diff(old_pipeline, fresh.drawn_from, fresh.flow)
+      diff = compared(old_pipeline, fresh)
 
       %{
         fresh
@@ -246,6 +287,82 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
       _failed -> %{state | history: %{history | diff: nil}}
     end
   end
+
+  # Oldest first; the draft is newer than every revision.
+  defp in_order(compare), do: Enum.sort_by(compare, &if(&1 == :draft, do: :infinity, else: &1))
+
+  # `diff/3` of `old` and what `state` draws. For a draft with nothing
+  # marked, `same?` says whether the texts are the same too: a step without
+  # an id is marked nowhere.
+  defp compared(old, state) do
+    diff = diff(old, state.drawn_from, state.flow)
+
+    if FlowRequestDraft.drawn?(state) and unmarked?(diff),
+      do: Map.put(diff, :same?, text_diff(old, drawn_pipeline(state)) == []),
+      else: diff
+  end
+
+  @doc "Whether a comparison found no step, setting or match that differs."
+  @spec unmarked?(map()) :: boolean()
+  def unmarked?(diff),
+    do: diff.nodes == %{} and diff.removed == [] and diff.meta == [] and not diff.match?
+
+  @doc """
+  A request's draft in History after it or its pipeline was saved, the flow
+  read again: the versions, and the comparison with the draft. One with the
+  revision the draft was taken from follows the draft to another (it was
+  brought up to date). The pipeline's own History keeps what it shows.
+  """
+  @spec follow(FlowState.t(), term()) :: FlowState.t()
+  def follow(%{details_tab: :history, history: %{} = history} = state, _user) do
+    if FlowRequestDraft.draft?(state) do
+      {versions, has_next?, page} = versions(state, state.history_page)
+      base = base(state)
+
+      compare =
+        if Enum.sort(history.compare) == Enum.sort([history.base, :draft]),
+          do: [base, :draft],
+          else: history.compare
+
+      history = %{
+        history
+        | versions: versions,
+          has_next?: has_next?,
+          base: base,
+          compare: compare
+      }
+
+      %{state | history: history, history_page: page} |> with_drawn() |> follow_draft()
+    else
+      state
+    end
+  end
+
+  def follow(state, _user), do: state
+
+  @doc """
+  The comparison made again from the draft as it is drawn now, after its
+  editing session changed. The version it is compared with does not change,
+  so it is read once and kept (`saved`).
+  """
+  @spec follow_draft(FlowState.t()) :: FlowState.t()
+  def follow_draft(
+        %{details_tab: :history, history: %{compare: [_one, _other] = compare} = history} = state
+      ) do
+    [older, newer] = in_order(compare)
+
+    with true <- newer == :draft and FlowRequestDraft.drawn?(state),
+         {:ok, old} <- fetch(state, older) do
+      diff = old |> compared(state) |> Map.put(:from, older)
+      with_text(%{state | history: %{history | diff: diff, text: nil, saved: {older, old}}})
+    else
+      false -> state
+      # Logged by `Revisions.fetch/3`.
+      :error -> clear(state)
+    end
+  end
+
+  def follow_draft(state), do: state
 
   @doc """
   Shows the comparison as a text diff, or the diagram again. The Text
@@ -267,7 +384,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
   def as_text(state), do: state
 
   defp with_text(%{history: %{text?: true, text: nil, compare: compare} = history} = state) do
-    [older, newer] = Enum.sort(compare)
+    [older, newer] = in_order(compare)
 
     case {fetch(state, older), fetch(state, newer)} do
       {{:ok, old}, {:ok, new}} ->
@@ -310,9 +427,17 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
   @doc """
   Restores `revision` as the pipeline, as `user`: `{:ok, state}` with the
   versions read again and the restored pipeline drawn, or `{:error,
-  state}` (the failure logged).
+  state}` (the failure logged). Never from a request's draft.
   """
   @spec restore(FlowState.t(), pos_integer(), term()) :: {:ok | :error, FlowState.t()}
+  def restore(%{pipeline: %{__metadata__: %{request_draft: %{}}}} = state, revision, _user) do
+    Logger.warning(
+      "Pipeline flow: revision #{revision} of #{state.pipeline.id} not restored from a request's draft"
+    )
+
+    {:error, state}
+  end
+
   def restore(%{history: %{} = history} = state, revision, user) do
     case Revisions.restore(state.tenant_id, to_string(state.pipeline.id), revision, user, self()) do
       {:ok, restored} ->
@@ -330,6 +455,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
   again; a failure is logged and said in the edit notice.
   """
   @spec link_task(FlowState.t(), pos_integer(), String.t(), term()) :: FlowState.t()
+  def link_task(%{pipeline: %{__metadata__: %{request_draft: %{}}}} = state, _rev, _task, _user),
+    do: no_links(state)
+
   def link_task(%{history: %{}} = state, revision, task_id, user) do
     attrs = %{task_id: task_id, pipeline_id: to_string(state.pipeline.id), revision: revision}
 
@@ -343,6 +471,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
 
   @doc "Takes link `id` away, as `user`, and reads the links again."
   @spec unlink_task(FlowState.t(), String.t(), term()) :: FlowState.t()
+  def unlink_task(%{pipeline: %{__metadata__: %{request_draft: %{}}}} = state, _id, _user),
+    do: no_links(state)
+
   def unlink_task(%{history: %{}} = state, id, user) do
     case PipelineChanges.unlink(state.tenant_id, id, user) do
       :ok -> reload_tasks(state, user)
@@ -367,6 +498,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
     do: %{state | history: %{history | task_choices: nil}}
 
   def cancel_task(state), do: state
+
+  defp no_links(state) do
+    Logger.warning(
+      "Pipeline flow: a task link of #{state.pipeline.id} not changed from a request's draft"
+    )
+
+    %{state | edit_notice: {:error, "Tasks are linked in the pipeline's own History."}}
+  end
 
   defp reload_tasks(%{history: history} = state, user) do
     tasks = PipelineChanges.for_pipeline(state.tenant_id, to_string(state.pipeline.id), user)
@@ -580,11 +719,25 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
   defp draw(state, revision, user, opts) do
     id = to_string(state.pipeline.id)
     opts = Keyword.put(opts, :exchange, state.opened_exchange_id)
+    request_id = FlowRequestDraft.request_id(state)
 
     result =
-      if revision in [nil, current(state)],
-        do: FlowState.read(id, user, state.tenant_id, opts),
-        else: FlowState.read_revision(id, revision, user, state.tenant_id, opts)
+      cond do
+        revision == :draft ->
+          FlowState.read(id, user, state.tenant_id, [request_draft: request_id] ++ opts)
+
+        # A version beside the draft, the current one too: read only, or it
+        # would draw the draft's editing session.
+        request_id ->
+          opts = [beside_draft: request_id, read_only: true] ++ opts
+          FlowState.read_revision(id, revision, user, state.tenant_id, opts)
+
+        revision in [nil, current(state)] ->
+          FlowState.read(id, user, state.tenant_id, opts)
+
+        true ->
+          FlowState.read_revision(id, revision, user, state.tenant_id, opts)
+      end
 
     case result do
       {:ok, fresh} ->
@@ -616,25 +769,57 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
 
     # The revision drawn is the state's pipeline (saved, or read from its
     # version): no read.
-    if revision == drawn_revision(state) do
-      {:ok, state.pipeline}
-    else
-      case Revisions.fetch(state.tenant_id, id, revision) do
-        {:ok, pipeline, _saved_at} -> {:ok, pipeline}
-        {:error, _logged} -> :error
-      end
+    cond do
+      revision == drawn_revision(state) ->
+        {:ok, drawn_pipeline(state)}
+
+      match?(%{saved: {^revision, _pipeline}}, state.history) ->
+        {:ok, elem(state.history.saved, 1)}
+
+      true ->
+        case Revisions.fetch(state.tenant_id, id, revision) do
+          {:ok, pipeline, _saved_at} -> {:ok, pipeline}
+          {:error, _logged} -> :error
+        end
     end
   end
 
-  # The revision the flow draws now, and the pipeline's current one.
-  defp drawn_revision(%{revision: %{number: number}}), do: number
-  defp drawn_revision(%{pipeline: pipeline}), do: Map.get(pipeline, :revision)
+  # A request's draft with the unsaved changes the diagram draws, so that
+  # its text says what the marks do.
+  defp drawn_pipeline(%{pipeline: pipeline} = state) do
+    if FlowRequestDraft.drawn?(state) and state.draft != nil,
+      do: struct(pipeline, state.drawn_from),
+      else: pipeline
+  end
 
-  defp current(%{revision: %{current: current}}), do: current
-  defp current(%{pipeline: pipeline}), do: Map.get(pipeline, :revision)
+  @doc "What the flow draws now: a revision, or `:draft` for a request's draft."
+  @spec drawn_revision(FlowState.t()) :: shown() | nil
+  def drawn_revision(%{revision: %{number: number}}), do: number
+
+  def drawn_revision(%{pipeline: pipeline} = state),
+    do: if(FlowRequestDraft.draft?(state), do: :draft, else: Map.get(pipeline, :revision))
+
+  @doc "The revision the pipeline is saved at now."
+  @spec current(FlowState.t()) :: pos_integer() | nil
+  def current(%{revision: %{current: current}}), do: current
+  def current(%{pipeline: pipeline}), do: Map.get(pipeline, :revision)
 
   # The revision the flow was opened at: nil for the pipeline as it is.
-  defp home(state), do: if(FlowState.historical?(state), do: state.revision.number)
+  defp home(state) do
+    cond do
+      FlowRequestDraft.draft?(state) -> :draft
+      FlowState.historical?(state) -> state.revision.number
+      true -> nil
+    end
+  end
+
+  # The revision the request's draft was taken from, nil for a pipeline.
+  defp base(state) do
+    case FlowRequestDraft.row(state) do
+      %{base_revision: base} -> base
+      nil -> nil
+    end
+  end
 
   @doc """
   Whether the flow was opened at an earlier revision: judged by the one it
@@ -642,13 +827,16 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
   flow leaves History (`leave/2`).
   """
   @spec opened_earlier?(FlowState.t()) :: boolean()
-  def opened_earlier?(%{history: %{home: home}} = state), do: home not in [nil, current(state)]
+  def opened_earlier?(%{history: %{home: home}} = state),
+    do: home not in [nil, :draft, current(state)]
+
   # Executions draws another revision only for a flow opened as it is.
   def opened_earlier?(%{executions: %{home: %{}}}), do: false
   def opened_earlier?(state), do: FlowState.historical?(state)
 
   @doc "The revision the flow was opened at, while History draws others (nil: as it is)."
   @spec home_revision(FlowState.t()) :: {:ok, pos_integer() | nil} | :none
+  def home_revision(%{history: %{home: :draft}}), do: {:ok, nil}
   def home_revision(%{history: %{home: home}}), do: {:ok, home}
   # Executions draws other revisions of a flow opened as it is
   # (`FlowExecutionMode`).
@@ -774,7 +962,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
 
     off_page =
       cond do
-        is_nil(drawn) or Enum.any?(history.versions, &(&1.revision == drawn)) -> nil
+        drawn in [nil, :draft] or Enum.any?(history.versions, &(&1.revision == drawn)) -> nil
         match?(%{revision: ^drawn}, history.off_page) -> history.off_page
         true -> read_version(state, drawn)
       end

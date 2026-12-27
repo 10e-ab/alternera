@@ -624,9 +624,15 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionMode do
 
   @doc """
   The revision callout the host draws: none while Executions draws a
-  revision of its own (the bar says which), else the flow's.
+  revision of its own (the bar says which), nor in a request's draft's
+  History (its panel says which, and the callout's link leads out of the
+  draft), else the flow's.
   """
   @spec callout_revision(FlowState.t()) :: FlowState.revision() | nil
   def callout_revision(%{executions: %{home: %{revision: marker}}}), do: marker
+
+  def callout_revision(%{details_tab: :history} = state),
+    do: if(FlowRequestDraft.draft?(state), do: nil, else: state.revision)
+
   def callout_revision(state), do: state.revision
 end

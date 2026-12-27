@@ -1595,14 +1595,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
 
   def show_details_tab(state, "preview", user), do: show_details_tab(state, "configuration", user)
 
-  # A request's draft has Configuration and Tests alone: the rest is the
-  # live pipeline's.
+  # Alerts are the live pipeline's: a request's draft has none.
   def show_details_tab(
         %{pipeline: %{__metadata__: %{request_draft: %{}}}} = state,
-        tab,
+        "alerts",
         user
-      )
-      when tab in ~w(alerts history),
+      ),
       do: show_details_tab(state, "configuration", user)
 
   # Tests (`FlowTests`): the pipeline's tests, read again; the
@@ -1648,7 +1646,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
     end
   end
 
-  # History (`FlowHistoryPanel`): the pipeline's versions, with Restore;
+  # History (`FlowHistoryPanel`): the pipeline's versions, with Restore (a
+  # request's draft compared with them, without);
   # not for a new pipeline, nor at an earlier revision. A step's details
   # close, for the list.
   # History edits nothing: edit mode stops on the way in (the draft and its
@@ -3117,7 +3116,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   The flow drawn again from `user`'s draft as it is now (or from the
   saved pipeline when they no longer have it open), keeping the rest and
   the step picked: what an `{:editing_observed, key}` asks for. No read
-  of the database; a save is followed by `refresh/2`, on the tenant's
+  of the database, but for the first of a version it is compared with; a save is followed by `refresh/2`, on the tenant's
   topic or when a Workbench tab is shown.
   """
   @spec follow_draft(t(), term()) :: t()
@@ -3127,6 +3126,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
       else:
         state
         |> draw_draft(user)
+        |> FlowHistory.follow_draft()
         |> observe_new_session(state.draft)
         |> FlowExecutionMode.draft_followed(user)
   end
@@ -3179,7 +3179,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   @spec follow_saved(t(), term(), Meta.t(), term()) :: t()
   def follow_saved(state, id, meta, user) do
     observe_draft(state)
-    fresh = refresh(state, user)
+    fresh = state |> refresh(user) |> FlowHistory.follow(user)
 
     if saved_elsewhere?(state, fresh, id, meta),
       do: %{fresh | edit_notice: {:info, saved_notice(meta, user)}},
@@ -3209,7 +3209,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
         shown_draft_gone(state, meta, user)
 
       shown? ->
-        {:ok, state |> refresh(user) |> follow_openness(state, user)}
+        {:ok, state |> refresh(user) |> follow_openness(state, user) |> FlowHistory.follow(user)}
 
       to_string(pipeline_id) != to_string(state.pipeline.id) ->
         {:ok, state}

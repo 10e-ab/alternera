@@ -138,10 +138,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
 
   # A link from Executions opens the other flow's Executions, on the same
   # exchange: a called pipeline's run there, its caller's, its wrapper's.
-  # From any other tab it opens the other flow's Configuration: Tests and
-  # History are the linking pipeline's own.
+  # From any other tab, whichever there are, it opens the other flow's
+  # Configuration: Tests, Alerts and History are the linking pipeline's own.
   defp flow_options(:executions), do: [tab: :executions]
-  defp flow_options(view) when view in [:configuration, :tests, :history], do: []
+  defp flow_options(tab) when is_atom(tab), do: []
 
   defp flow_options(opts) when is_list(opts), do: opts
 
@@ -258,7 +258,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
       assign(assigns,
         frames: wrapper_frames(assigns.state),
         pair_lines: canvas_pair_lines(assigns.state),
-        # A request's draft has Configuration and Tests alone.
+        # A request's draft has no Alerts of its own.
         request_draft?: FlowRequestDraft.draft?(assigns.state),
         tabbed?: tabbed?(assigns.state),
         test_editing?: FlowTestEditing.open?(assigns.state),
@@ -266,18 +266,20 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
         test_sidebar?:
           FlowTestEditing.shown(assigns.state) != nil and
             FlowTestEditing.layout(assigns.state) == :canvas,
-        parallel?: FlowParallel.parallel?(assigns.state),
+        # The editor is kept, hidden, while History draws a version.
+        editor?: FlowParallel.parallel?(assigns.state),
+        parallel?: FlowParallel.shown?(assigns.state),
         # Parallel: the editor holds the steps, the details have no pick.
         # Tests shows the test in the column (`FlowTestSidebar`), never a
         # step's own details, even with no test to show.
         selection?:
-          selection_shown?(assigns.state) and not FlowParallel.parallel?(assigns.state) and
+          selection_shown?(assigns.state) and not FlowParallel.shown?(assigns.state) and
             assigns.state.details_tab not in [:tests, :alerts],
         revision_panel?: revision_panel?(assigns.state),
         ctx: %{
           id: assigns.id,
           collab:
-            if(not FlowParallel.parallel?(assigns.state),
+            if(not FlowParallel.shown?(assigns.state),
               do: FlowState.collab(assigns.state, assigns.target, assigns.id <> "-editing")
             ),
           called: assigns.state.called,
@@ -345,10 +347,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
       data-editing={@state.editing? && "true"}
       data-flow-selected={@state.selected && @state.selected.path}
       data-orientation="horizontal"
-      data-layout={if(@test_layout == :canvas, do: @state.layout, else: @test_layout)}
-      data-layouts-off={
-        no_test_shown?(@state) && "Open or create a test to see it side by side or as text"
-      }
+      data-layout={if(@test_layout == :canvas, do: marked_layout(@state), else: @test_layout)}
+      data-layouts-off={layouts_off(@state)}
       data-private={FlowState.private?(@state) && "true"}
       data-flow-view={@state.pipeline.id}
       data-sync-url={FlowParallel.available?(@state) && @test_layout == :canvas && @sync_url}
@@ -486,7 +486,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
                pipeline. History draws earlier revisions itself, and stays
                on while it does. --%>
             <button
-              :if={FlowState.history?() and not @request_draft?}
+              :if={FlowState.history?()}
               type="button"
               role="radio"
               id={"#{@id}-mode-history"}
@@ -496,9 +496,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
               phx-target={@target}
               disabled={FlowState.new?(@state)}
               title={
-                if FlowState.new?(@state),
-                  do: "A new pipeline has no history until it is created",
-                  else: "Every save of the pipeline, to compare, restore or open as it was"
+                cond do
+                  FlowState.new?(@state) -> "A new pipeline has no history until it is created"
+                  @request_draft? -> "What the draft changes, and every save of the pipeline"
+                  true -> "Every save of the pipeline, to compare, restore or open as it was"
+                end
               }
               class="alternera-segment px-3"
             >
@@ -590,7 +592,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
                 type="button"
                 role="radio"
                 aria-checked={to_string(marked_layout(@state) == :parallel)}
-                disabled={no_test_shown?(@state)}
+                disabled={layouts_off(@state) != nil}
                 id={"#{@id}-layout-parallel"}
                 data-flow-layout="parallel"
                 phx-click="flow_layout"
@@ -608,7 +610,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
                 type="button"
                 role="radio"
                 aria-checked={to_string(marked_layout(@state) == :text)}
-                disabled={no_test_shown?(@state)}
+                disabled={layouts_off(@state) != nil}
                 id={"#{@id}-layout-text"}
                 data-flow-layout="text"
                 phx-click="flow_layout"
@@ -829,8 +831,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
           class="flex flex-wrap items-center gap-2 border-b border-gray-200 border-l-4 border-l-amber-500 bg-white px-3 py-1.5 text-xs text-gray-700 dark:border-gray-700 dark:bg-gray-900/60 dark:text-gray-200"
         >
           <span class="flex-1">
-            This pipeline has a draft with unsaved changes, not drawn here: the flow and its
-            tests show the saved pipeline.
+            {if @request_draft?,
+              do:
+                "This draft has unsaved changes, not drawn here: the flow and its tests show the draft as it was saved.",
+              else:
+                "This pipeline has a draft with unsaved changes, not drawn here: the flow and its tests show the saved pipeline."}
           </span>
           <button
             :if={
@@ -1160,7 +1165,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
         <div :if={@parallel? and history_text?(@state)} class="alternera-flow-parallel">
           <FlowHistoryPanel.text_diff id={@id} flow={@state} />
         </div>
-        <div :if={@parallel?} class={["min-w-0 flex-1", history_text?(@state) && "hidden"]}>
+        <div
+          :if={@editor?}
+          class={["min-w-0 flex-1", (history_text?(@state) or not @parallel?) && "hidden"]}
+        >
           <.live_component
             module={AlterneraWeb.PipelinesLive.FlowParallelEditor}
             id={"#{@id}-parallel"}
@@ -4613,7 +4621,18 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
 
   # The layout the Parallel and Text buttons mark: in Tests, the test's own.
   defp marked_layout(%{details_tab: :tests} = state), do: FlowTestEditing.layout(state)
-  defp marked_layout(state), do: state.layout
+
+  defp marked_layout(state),
+    do: if(FlowParallel.version_drawn?(state), do: :canvas, else: state.layout)
+
+  # Why Parallel and Text cannot be picked, as their tooltip; nil when they can.
+  defp layouts_off(state) do
+    cond do
+      no_test_shown?(state) -> "Open or create a test to see it side by side or as text"
+      FlowParallel.version_drawn?(state) -> "A saved version is drawn on the diagram"
+      true -> nil
+    end
+  end
 
   defp tabbed?(state),
     do:

@@ -288,7 +288,8 @@ defmodule AlterneraWeb.PipelinesLive.EditingPresence do
     """
   end
 
-  defp robot(assigns) do
+  @doc "The robot an agent's mark carries."
+  def robot(assigns) do
     ~H"""
     <svg
       width="12"

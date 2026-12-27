@@ -4695,9 +4695,10 @@ You change a request's draft as you change a pipeline, in every layout,
 alone or with others. **Save** writes the draft and says "Saved to the
 draft of …. Nothing is live." The line under the toolbar names the
 request, the version the draft was taken from, how far behind it is and
-who saved it last. A draft has **Configuration**, **Executions** and
-**Tests**; **Alerts** and **History** are the pipeline's. Also left out
-are its triggers, its API section, running a step for real, and changing
+who saved it last. A draft has **Configuration**, **Executions**,
+**Tests** and **History**, which shows
+[what the draft changes](work.md#pipeline-drafts); **Alerts** are the
+pipeline's. Also left out are its triggers, its API section, running a step for real, and changing
 another pipeline from here, since those act on live pipelines at once.
 
 There are two ways to try a draft on a request. **Executions** lists the
@@ -4881,6 +4882,13 @@ admin or a developer fixes it here: **Link to a task** picks one (the tasks of t
 requests that run the pipeline first; **Cancel** closes the picker), and **×** beside a task takes the
 link away. A link made by hand says who made it. See
 [Pipeline changes](work.md#pipeline-changes) for the task's side.
+
+In a request's draft, **Draft** is the top row and History opens on what
+the draft changes since the revision it was made from. See
+[Pipeline drafts](work.md#pipeline-drafts).
+
+In Parallel and Text, an earlier version is drawn on the diagram; the
+layout comes back with the current one.
 
 A clicked step opens a second tab beside the revision's panel and stays
 picked across revisions by step id. History edits nothing: opening it
