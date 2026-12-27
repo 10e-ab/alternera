@@ -585,14 +585,16 @@ itself. PCRE refuses a pattern past its compiled-size limit.
 ## Eighth pass (2026-12-27)
 
 Issue #13 listed 65 findings beyond the baseline on 2026-12-27, and
-`FlowCompareTools`, merged the same day, added one. All 66 were traced to
-their origin and are false positives, now in the baseline. The 12 baselined
+`FlowCompareTools` and `Proxy.DraftCall`, merged the same day, added one
+each. All 67 were traced to their origin and are false positives, now in
+the baseline. The 12 baselined
 entries the scan no longer reports were dropped, 8 of them because their
 package moved to its own repository.
 
-- **SQL, literal queries (17)** — `Alerts.Book` (`admins/1`),
+- **SQL, literal queries (18)** — `Alerts.Book` (`admins/1`),
   `Alerts.Preview` (`minutes/2`), `Alerts.Watcher` (4), `Intakes.Mail`,
-  `Proxy.ClientUse` (module attributes), `ClientUse.Flusher.sweep/3`,
+  `Proxy.ClientUse` (module attributes), `Proxy.DraftCall.first_used/1`,
+  `ClientUse.Flusher.sweep/3`,
   `Work.Tasks`, `FeatureUse`, `AlertRulesLive` and
   `HandlesClientKeys.Create` run a text written in the module. The two in
   `Landscape.KeyExchangeInventory` build theirs from tuples in its own

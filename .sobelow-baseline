@@ -150,6 +150,7 @@ SQL.Query: SQL injection|lib/alternera/proxy/client_use.ex|sql
 SQL.Query: SQL injection|lib/alternera/proxy/client_use/flusher.ex|sql
 SQL.Query: SQL injection|lib/alternera/proxy/client_use/flusher.ex|sql
 SQL.Query: SQL injection|lib/alternera/proxy/connection_key_exchange.ex|table
+SQL.Query: SQL injection|lib/alternera/proxy/draft_call.ex|update
 SQL.Query: SQL injection|lib/alternera/proxy/host_traffic_summary.ex|sql
 SQL.Query: SQL injection|lib/alternera/proxy/request_environment.ex|query
 SQL.Query: SQL injection|lib/alternera/resources/orphans.ex|quote_ident
