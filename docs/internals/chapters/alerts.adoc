@@ -183,6 +183,14 @@ counting fault never reaches the exchange. A simulation's exchange
 the queries over `http_exchanges` below leave rows with a
 `simulation_run_id` out, and a Raise an alert step does nothing in a run.
 
+An exchange that runs a draft (`DraftCall.runs_draft?/1`: a draft token's
+call, a request's draft or unsaved changes sent from the app, or a call one
+of their steps makes) is not counted: both doors put `draft_run?` on the
+recording context, and `Recording` skips `count/5` for it. So a failing draft
+raises no alert, and a draft's call does not end one, `quiet` included. A
+message a draft puts on a queue is no part of its run: the exchange a trigger
+starts for it is live and counted.
+
 `Alerts.Live`, one per node, puts each tenant's live map (`refresh/1`:
 the index, the own rules by system, host, `:all` or `:other`, and the
 published APIs by reverse site) for every tenant at start, on `{:landscape_changed, tenant}` from
@@ -281,7 +289,9 @@ system, host or all traffic; one sum for an API, by the reverse site and
 `applied_pipeline_ids`, or for a call a Request step made, its parent
 exchange's), `made_by` checked against the same pipelines, and tested with `CallCounts.matches_call?/2` on a
 request built from the recorded head, as the live count tests it. A
-recorded head has the tenant's redactions applied, so a condition on a
+draft's calls are left out by the `draft` fact of their metadata, which a
+send of unsaved changes does not have. A recorded head has the tenant's
+redactions applied, so a condition on a
 redacted value matches fewer recorded calls than live ones. Both replay the minutes with the rule's window
 and `over_after`, and return the raises per day and the first few.
 
@@ -306,7 +316,9 @@ alert's `data` with `Book.seen/2`; the alert's page shows them under In
 short. It always answers `{:ok, []}`: an unknown system, an
 alert about nothing or a failed write is logged and the request goes
 on. A dry run, a preview
-and a pipeline test skip it.
+and a pipeline test skip it. In a draft's run (`OutboundCall.draft_run?/1`,
+read from the exchange, so in every pipeline of it) it neither raises nor
+ends an alert and leaves the reason in its summary.
 
 === Pages
 

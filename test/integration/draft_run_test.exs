@@ -20,6 +20,9 @@ defmodule Alternera.Integration.DraftRunTest do
   import Alternera.SpecsFixtures, only: [member: 2]
   import Alternera.TestHelpers, only: [assert_eventually: 1, create_client: 2]
 
+  alias Alternera.Alerts.Book
+  alias Alternera.Alerts.Live
+  alias Alternera.CallCounts
   alias Alternera.H2TestClient
   alias Alternera.Intakes.Drafts
   alias Alternera.Intakes.Submissions
@@ -103,6 +106,14 @@ defmodule Alternera.Integration.DraftRunTest do
   defp again(ctx, path) do
     fact = ExchangeMetadata.get(row(ctx, path)["metadata"], :draft)
     %{draft_call: DraftCall.again(fact)}
+  end
+
+  # Signed in, as an Async step needs a client.
+  defp get_live(ctx, path) do
+    raw_h1_request(
+      ctx.http_port,
+      "GET #{path} HTTP/1.1\r\nHost: #{ctx.host}\r\n#{ctx.key}\r\n\r\n"
+    )
   end
 
   defp live(ctx, path), do: raw_h1_request(ctx.http_port, head(ctx, path, nil))
@@ -710,6 +721,152 @@ defmodule Alternera.Integration.DraftRunTest do
       end)
 
       assert :miss = Store.get(ctx.tenant.id, {:named, "calls"}, "count")
+    end
+  end
+
+  describe "alerts" do
+    setup ctx do
+      on_exit(fn -> CallCounts.put_live(ctx.tenant.id, nil) end)
+      :ok = Live.refresh(ctx.tenant.id)
+
+      # A pipeline around it and one it calls, both live, raise too.
+      insert_around(ctx)
+
+      called =
+        pipeline!(ctx.tenant, "called.test", [
+          raises("called"),
+          %{"id" => "back", "plugin" => "return", "settings" => %{"value" => "x"}}
+        ])
+
+      %{called: called}
+    end
+
+    defp insert_around(ctx) do
+      pipeline!(ctx.tenant, ctx.host, [%{"id" => "next", "type" => "continue"}], %{
+        priority: 10,
+        before: [raises("around")],
+        after: [raises("around, after")]
+      })
+    end
+
+    defp raises(title, action \\ "raise") do
+      %{
+        "id" => "alert-" <> String.replace(title, ~r/\W+/, "-"),
+        "plugin" => "raise_alert",
+        "settings" => %{"title" => title, "action" => action}
+      }
+    end
+
+    defp calls(plugin, pipeline) do
+      %{"id" => plugin, "plugin" => plugin, "settings" => %{"pipeline_id" => pipeline.id}}
+    end
+
+    defp async(pipeline) do
+      %{"id" => "async", "type" => "async", "settings" => %{"pipeline_id" => pipeline.id}}
+    end
+
+    defp store_live(ctx, changes) do
+      ctx.pipeline
+      |> Ash.Changeset.for_update(:update, changes, authorize?: false)
+      |> Ash.update!(tenant: ctx.tenant.id)
+
+      Engine.clear_cache(ctx.tenant.id)
+    end
+
+    defp alerts(ctx) do
+      {:ok, alerts} = Book.list(ctx.tenant.id, ctx.admin)
+      alerts |> Enum.map(&{&1.title, &1.state}) |> Enum.sort()
+    end
+
+    defp counted(ctx) do
+      {counts, _histograms} = CallCounts.rows(ctx.tenant.id, CallCounts.minute_now() - 2)
+
+      for {{_subject, nil, _minute}, counters} <- counts,
+          reduce: 0,
+          do: (n -> n + elem(counters, 0))
+    end
+
+    # The reason each Raise an alert step of `path`'s own exchange gave.
+    defp reasons(ctx, path) do
+      sql =
+        "SELECT summary FROM pipeline_executions WHERE tenant_id = $1 AND original_url LIKE $2"
+
+      params = [Ecto.UUID.dump!(ctx.tenant.id), "%" <> path]
+
+      for [summary] <- Alternera.Repo.query!(sql, params).rows,
+          %{"plugin" => "raise_alert"} = step <- summary["steps"] || [],
+          do: step["summary"]["reason"]
+    end
+
+    test "a token's call neither raises nor ends one, in the pipelines around and called", ctx do
+      steps = [raises("own"), calls("call", ctx.called), async(ctx.called)]
+      store_live(ctx, %{before: steps})
+      save(ctx, %{before: steps, implementation: [respond("draft")]})
+
+      assert {:ok, %{body: "draft"}} = get(ctx, "/draft-alert")
+      assert {_, "200", "draft", _} = h2_get(h2(ctx), 1, ctx, "/draft-h2", draft_header(ctx))
+
+      # Sent from the app it has no client, which the Async step needs.
+      save(ctx, %{before: Enum.take(steps, 2), implementation: [respond("draft")]})
+      assert {:ok, %{body: "draft"}} = replay(ctx, "/sent", %{request_draft: ctx.request.id})
+
+      assert_eventually(fn ->
+        # The draft's own and the two around it, each saying why.
+        assert [reason] = ctx |> reasons("/draft-alert") |> Enum.uniq()
+        assert reason =~ "a draft ran"
+        assert length(reasons(ctx, "/draft-alert")) >= 2
+        # The Async step's two runs are over too.
+        assert length(rows(ctx, "/async")) == 2
+      end)
+
+      assert alerts(ctx) == []
+      assert counted(ctx) == 0
+
+      # The same steps, live.
+      assert {:ok, %{body: "live"}} = get_live(ctx, "/live-alert")
+
+      assert_eventually(fn ->
+        assert [{"around", :open}, {"around, after", :open}, {"called", :open}, {"own", :open}] =
+                 alerts(ctx)
+
+        assert counted(ctx) > 0
+      end)
+
+      # A draft whose step ends it leaves the live pipeline's alert open.
+      save(ctx, %{before: [raises("own", "end")], implementation: [respond("draft")]})
+      assert {:ok, %{body: "draft"}} = get(ctx, "/draft-end")
+      assert {"own", :open} in alerts(ctx)
+    end
+
+    test "unsaved changes sent from the app raise none", ctx do
+      open = %{ctx.pipeline | implementation: [raises("open"), respond("open")]}
+      assert {:ok, %{body: "open"}} = replay(ctx, "/open", %{open_draft: open})
+      assert alerts(ctx) == []
+      assert counted(ctx) == 0
+    end
+
+    test "the calls a draft makes are not counted, nor its failures", ctx do
+      ask = %{
+        "id" => "ask",
+        "plugin" => "request",
+        "settings" => %{
+          "url" => "http://127.0.0.1:#{ctx.upstream.port}/inner",
+          "method" => "GET",
+          "as_client_id" => create_client(ctx.tenant, %{pipelines_may_act_as: true}).id
+        }
+      }
+
+      failing = %{respond("down") | "settings" => %{"status" => 502, "body" => "down"}}
+      save(ctx, %{before: [ask], implementation: [failing]})
+      assert {:ok, %{status: 502}} = get(ctx, "/failing")
+      assert upstream_request_count(ctx.upstream) == 1
+      assert row(ctx, "/failing")["status_code"] == 502
+      assert row(ctx, "/inner")["status_code"] == 200
+      assert counted(ctx) == 0
+
+      store_live(ctx, %{before: [ask], implementation: [failing]})
+      assert {:ok, %{status: 502}} = get_live(ctx, "/failing-live")
+      assert_eventually(fn -> assert counted(ctx) == 2 end)
     end
   end
 

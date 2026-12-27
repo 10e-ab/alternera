@@ -13,6 +13,8 @@ defmodule Alternera.Alerts.PreviewTest do
   alias Alternera.Repo
   alias Alternera.TestHelpers
 
+  import Alternera.ListFixtures, only: [create_http_exchange: 2]
+
   setup do
     tenant = TestHelpers.create_tenant()
     admin = TestHelpers.create_user(%{current_tenant_id: tenant.id})
@@ -67,5 +69,38 @@ defmodule Alternera.Alerts.PreviewTest do
       Map.merge(slow.numbers, %{"against" => "fixed", "fixed_ms" => 5, "measure" => "p95"})
 
     assert %{total: 1} = Preview.watched(ctx.tenant.id, slow, numbers, [], [ctx.erp], now)
+  end
+
+  test "an own rule leaves out the calls that ran a draft, as the live count does", ctx do
+    now = DateTime.utc_now()
+
+    failed = fn metadata ->
+      create_http_exchange(ctx.tenant, %{
+        url: "https://nobody.example/x",
+        status_code: 503,
+        metadata: metadata
+      })
+    end
+
+    rule = %{
+      id: nil,
+      scope: :host,
+      ref: "nobody.example",
+      system_id: nil,
+      conditions: [],
+      compare: :more,
+      amount: 0,
+      unit: :calls,
+      answer: :"5xx",
+      window: 5,
+      over_after: 5
+    }
+
+    failed.(%{"draft" => %{"ran" => "draft"}})
+    assert %{total: 0} = Preview.own(ctx.tenant.id, rule, [], DateTime.add(now, 60))
+
+    # A draft header that was refused ran nothing: the call is a live one.
+    failed.(%{"draft" => %{"ran" => nil, "refused" => "malformed"}})
+    assert %{total: 1} = Preview.own(ctx.tenant.id, rule, [], DateTime.add(now, 60))
   end
 end

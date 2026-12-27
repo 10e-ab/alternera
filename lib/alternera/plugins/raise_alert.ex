@@ -26,7 +26,9 @@ defmodule Alternera.Plugins.RaiseAlert do
 
   It writes nothing and never fails the exchange: an alert that cannot be
   raised is logged and the step passes. A dry run, a preview and a
-  pipeline test raise nothing (`previews: :skip`).
+  pipeline test raise nothing (`previews: :skip`), and a draft's run (a
+  token's call, a send from the app) neither raises nor ends one, in the
+  pipelines it calls or is wrapped by too: the step's summary says so.
   """
 
   use Alternera.Plugin,
@@ -45,12 +47,14 @@ defmodule Alternera.Plugins.RaiseAlert do
   alias Alternera.Alerts.{About, Book}
   alias Alternera.CallCounts
   alias Alternera.Landscape.Systems
+  alias Alternera.Pipelines.OutboundCall
   alias Alternera.Plugin.Inputs
   alias Alternera.Proxy.Simulated
   alias Alternera.SystemActor
   alias Alternera.TenantFeatures
 
   @target %{in: :upstream, name: "url"}
+  @draft "nothing raised or ended: a draft ran"
 
   @impl true
   def settings_opts(%{values: values}) do
@@ -101,13 +105,18 @@ defmodule Alternera.Plugins.RaiseAlert do
   def signature(_settings, derived),
     do: %{derived | reads: derived.reads ++ [%{location: @target, at: []}]}
 
-  # A tenant that does not use Alerts gets none, and the step passes.
+  # A tenant that does not use Alerts gets none, and the step passes. A
+  # draft's run is somebody trying it: nobody is told, and the live
+  # pipeline's open alert stays open.
   @impl true
   def call(inputs, opts, context) do
-    # Nor does a simulated exchange: nothing is wrong with the system.
-    if TenantFeatures.off?(context[:tenant_id], :alerts) or simulated?(context),
-      do: {:ok, []},
-      else: act_on(inputs, opts, context)
+    cond do
+      TenantFeatures.off?(context[:tenant_id], :alerts) -> {:ok, []}
+      # Nor does a simulated exchange: nothing is wrong with the system.
+      simulated?(context) -> {:ok, []}
+      OutboundCall.draft_run?(context) -> {:ok, [], %{reason: @draft}}
+      true -> act_on(inputs, opts, context)
+    end
   end
 
   defp simulated?(%{exchange_request: %{auth_info: auth_info}}),

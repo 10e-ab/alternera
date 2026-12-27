@@ -55,4 +55,6 @@ part in any system the alert is about are told, and whoever looks after
 the pipeline, as for every alert. The step writes nothing and never fails
 the request: when a system in **Also about** does not exist, the step
 passes without it and the error log says why. A dry run, a preview and a pipeline
-test raise nothing.
+test raise nothing. A request's draft or unsaved changes, sent from the app or
+called with a draft token, neither raise nor end an alert, in the pipelines
+they call too: the step's run says "nothing raised or ended: a draft ran".

@@ -11630,6 +11630,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
           environment: RequestEnvironment.fetch(stream_auth_info(state, inbound_sid)),
           draft: DraftCall.recorded(stream_auth_info(state, inbound_sid)),
           simulation: Simulated.of(stream_auth_info(state, inbound_sid)),
+          draft_run?: DraftCall.runs_draft?(stream_auth_info(state, inbound_sid)),
           # Feature 038: the refusal's own reason when the caller had one,
           # else what the synthesized status says. The head is synthesized,
           # so the phase must be explicit.
@@ -14887,7 +14888,8 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       client: RecordedClient.fields(stream_auth_info(state, sid)),
       environment: RequestEnvironment.fetch(stream_auth_info(state, sid)),
       draft: DraftCall.recorded(stream_auth_info(state, sid)),
-      simulation: Simulated.of(stream_auth_info(state, sid))
+      simulation: Simulated.of(stream_auth_info(state, sid)),
+      draft_run?: DraftCall.runs_draft?(stream_auth_info(state, sid))
     }
 
     # Feature 026: reverse-ingress exchanges carry the traffic-direction
