@@ -50,11 +50,8 @@ defmodule Alternera.Testing.SavedRequest do
   def content(%__MODULE__{id: id, encrypted_content: encrypted}) do
     with {:ok, json} <- Vault.safe_decrypt(encrypted),
          {:ok, %{"url" => url, "headers" => headers, "body" => body}} <- Jason.decode(json),
+         {:ok, headers} <- decode_headers(headers),
          {:ok, body} <- decode_body(body) do
-      headers =
-        for %{"name" => name, "value" => value, "enabled" => enabled} <- headers,
-            do: %{name: name, value: value, enabled: enabled}
-
       {:ok, %{url: url, headers: headers, body: body}}
     else
       other ->
@@ -64,6 +61,17 @@ defmodule Alternera.Testing.SavedRequest do
         {:error, reason || :unreadable}
     end
   end
+
+  # All of them or none: one left out would go unsaid on a send.
+  defp decode_headers(rows) when is_list(rows) do
+    headers =
+      for %{"name" => name, "value" => value, "enabled" => enabled} <- rows,
+          do: %{name: name, value: value, enabled: enabled}
+
+    if length(headers) == length(rows), do: {:ok, headers}, else: {:error, :unreadable_headers}
+  end
+
+  defp decode_headers(_other), do: {:error, :unreadable_headers}
 
   defp decode_body(nil), do: {:ok, nil}
 

@@ -10,11 +10,11 @@ defmodule Alternera.TenantFeatures do
   (`off_by_default/0`).
 
   The tenant's choice is the attribute `Tenant.features_off`, the ids turned
-  off, a new tenant's being `off_by_default/0`, written by `put/4` alone and read on the request path from
-  `Alternera.SettingsCache` (`off?/2`). The assistant is the exception: its
-  switch is the one it already had (`Assistant.TenantConfig`), which the
-  Features page and the Assistant settings page both write, so `off?/2`
-  never answers for it.
+  off. A new tenant's are `off_by_default/0`. `put/4` alone writes it, and the
+  request path reads it from `Alternera.SettingsCache` (`off?/2`).
+  The assistant is the exception: its switch is the one it already had
+  (`Assistant.TenantConfig`), which the Features page and the Assistant
+  settings page both write, so `off?/2` never answers for it.
 
   Off is off everywhere, and nothing is deleted:
 

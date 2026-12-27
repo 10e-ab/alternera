@@ -2,7 +2,9 @@ defmodule Alternera.Testing.SavedRequestTest do
   @moduledoc "A request saved in Replay (`Testing.SavedRequest`): what is kept, how, and for whom."
   use Alternera.DataCase, async: true
 
+  import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
   import Alternera.TestHelpers
+  import ExUnit.CaptureLog
 
   alias Alternera.PipelineFactory
   alias Alternera.Testing.Environment
@@ -62,6 +64,18 @@ defmodule Alternera.Testing.SavedRequestTest do
   test "a body that is no binary is refused", ctx do
     assert {:error, error} = save(ctx, %{content: %{@content | body: %{"a" => 1}}})
     assert Exception.message(error) =~ "needs a url, headers and a body"
+  end
+
+  test "a stored header that cannot be read is an error, not left out", ctx do
+    raise_module_level(SavedRequest, :error)
+    assert {:ok, saved} = save(ctx, %{content: %{@content | headers: [%{name: "Accept"}]}})
+
+    log =
+      capture_log(fn ->
+        assert SavedRequest.content(saved) == {:error, :unreadable_headers}
+      end)
+
+    assert log =~ "its content could not be read (:unreadable_headers)"
   end
 
   test "a pipeline and an environment are the tenant's own", ctx do
