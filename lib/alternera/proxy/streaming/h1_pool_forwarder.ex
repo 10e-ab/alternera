@@ -805,7 +805,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     client_ip = Map.get(reverse, :client_ip) || state.client_ip
     limiter_key = sign_in_limiter_key(reverse, client_ip)
 
-    case sign_in_result(reverse, parsed, state.tenant_id, limiter_key) do
+    case sign_in_result(reverse, sign_in_headers(state, parsed), state.tenant_id, limiter_key) do
       :blocked ->
         serve_sign_in_blocked(state, parsed, limiter_key)
 
@@ -829,11 +829,33 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp sign_in_result(reverse, parsed, tenant_id, limiter_key) do
+  defp sign_in_result(reverse, headers, tenant_id, limiter_key) do
     if ReverseSignIn.signs_in?(reverse) and AuthRateLimiter.blocked?(limiter_key),
-      do: ReverseSignIn.check_blocked(reverse, parsed.headers, tenant_id, limiter_key),
-      else: ReverseSignIn.check(reverse, parsed.headers, tenant_id)
+      do: ReverseSignIn.check_blocked(reverse, headers, tenant_id, limiter_key),
+      else: ReverseSignIn.check(reverse, headers, tenant_id)
   end
+
+  # What the sign-in check reads. A call served in process may carry its
+  # credential as a reference stamped with the call's token (a request
+  # Replay prepared with a pipeline, `Pipelines.PreparedRequest`): the check
+  # alone gets the value, and the request goes on with the reference. The
+  # environment is worked out here since `put/2` runs after sign-in.
+  defp sign_in_headers(%{forward_call: %{secret_token: token}} = state, parsed)
+       when is_binary(token) do
+    auth_info = RequestEnvironment.put(state.auth_info, reverse_site_id(state))
+    owner = PipelineHook.secret_owner(state.tenant_id, auth_info)
+
+    case PipelineHook.resolve_headers(parsed.headers, owner, token) do
+      {:ok, headers} ->
+        headers
+
+      {:error, reason} ->
+        Logger.warning("Sign-in of an in-app call: a secret did not resolve: #{reason}")
+        parsed.headers
+    end
+  end
+
+  defp sign_in_headers(_state, parsed), do: parsed.headers
 
   defp sign_in_limiter_key(%{site_id: site_id}, client_ip) when is_binary(site_id),
     do: AuthRateLimiter.site_key(site_id, client_ip)

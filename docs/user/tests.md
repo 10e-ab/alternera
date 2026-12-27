@@ -1020,6 +1020,34 @@ number of partition periods, 0 meaning forever
 ([Retention](tenant-settings.md#retention)), and are readable over
 JSON:API at `/api/json/tenants/:tenant_id/test-executions`.
 
+## Saved requests
+
+The [**Saved requests**](app:/tests?tests_tab=saved_requests) tab lists the
+requests kept with **Save request** in [Replay](replay.md), to send again
+later. It appears once a tenant admin turns on **Simulator** under the
+tenant's Features page, for the roles that may replay a request: tenant
+admin and developer. Turning **Simulator** off hides the tab and deletes
+nothing.
+
+| Column       | Meaning                                                                 |
+|--------------|-------------------------------------------------------------------------|
+| **Name**     | The name it was saved under                                             |
+| **Method**   | The request's method                                                    |
+| **Sent as**  | **As recorded**, or **Prepared by** and the pipeline that prepares it; **Prepared by a pipeline, none chosen** once that pipeline is deleted |
+| **Way**      | **Through the proxy** or **Direct to upstream**                         |
+| **Saved by** | Who saved it                                                            |
+| **Updated**  | When it was last saved, in your timezone                                |
+
+The list leaves the URL out, because a URL can hold credentials.
+It follows what is saved in Replay by itself. **Search** finds a request
+by its name or its pipeline's. A click on a row, or **Open in Replay** in its
+menu, opens the request in Replay. **Delete** in the same menu deletes it
+for good.
+
+A saved request keeps the recording's credentials, encrypted, until it is
+deleted, also after the recording itself is cleaned away. On screen they
+are masked as in Replay.
+
 ## History
 
 Every save of a test is kept as a version; only the fields that changed

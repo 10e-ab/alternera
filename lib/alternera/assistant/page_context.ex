@@ -691,7 +691,8 @@ defmodule Alternera.Assistant.PageContext do
   end
 
   # Replay's ids (`Workbench.ReplayItem`): `<exchange id>`, `copy:<exchange
-  # id>` or `new`, then `?pipeline=<pipeline id>` when it sends through one.
+  # id>`, `saved:<saved request id>` or `new`, then `?pipeline=<pipeline id>`
+  # when it sends through one. A saved request is named by its id alone.
   defp replay_tab(id) do
     {base, pipeline} =
       case String.split(id, "?pipeline=", parts: 2) do
@@ -702,6 +703,9 @@ defmodule Alternera.Assistant.PageContext do
     case base do
       "new" ->
         {"replay", "Replay of a new request" <> pipeline, nil}
+
+      "saved:" <> saved ->
+        {"replay", "Replay of saved request #{saved}", nil}
 
       "copy:" <> exchange ->
         {"replay", "Replay of a copy of exchange #{exchange}" <> pipeline, {:exchange, exchange}}

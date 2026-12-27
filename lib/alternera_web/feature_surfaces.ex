@@ -153,7 +153,8 @@ defmodule AlterneraWeb.FeatureSurfaces do
   @doc "The MCP tools `tenant_id` has none of the features of, by name."
   @spec tools_off(String.t() | nil) :: MapSet.t(atom())
   def tools_off(tenant_id) do
-    if TenantFeatures.off(tenant_id) == [] do
+    # The simulator has no tools, and is off for most tenants.
+    if TenantFeatures.off(tenant_id) -- ["simulator"] == [] do
       MapSet.new()
     else
       for tool <- AshAi.Info.tools(Alternera.Mcp),

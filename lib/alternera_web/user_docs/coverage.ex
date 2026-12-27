@@ -806,6 +806,14 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       :tests_executions,
       "tests/executions_tab.html.heex"
     ),
+    tab.(
+      :tests_saved_requests,
+      @tests_bar,
+      "saved_requests",
+      "/tests?tab=saved_requests",
+      :tests_saved_requests,
+      "tests/saved_requests_tab.ex"
+    ),
 
     # ── personal settings pages (the Settings page's side navigation) ──
     tab.(

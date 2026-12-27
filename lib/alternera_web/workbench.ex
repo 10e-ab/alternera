@@ -26,7 +26,8 @@ defmodule AlterneraWeb.Workbench do
   not saved yet, `"pipeline-test:new?pipeline=<pipeline id>"`, which opens
   as `"pipeline-test:new:<uuid>"` (`Workbench.PipelineTestEditorItem`),
   and Replay, `"replay:<exchange id>"`, `"replay:<exchange id>?pipeline=<id>"`,
-  `"replay:copy:<exchange id>?pipeline=<id>"` and `"replay:new?pipeline=<id>"`
+  `"replay:copy:<exchange id>?pipeline=<id>"`, `"replay:new?pipeline=<id>"`
+  and a saved request, `"replay:saved:<saved request id>"`
   (`Workbench.ReplayItem`),
   and a comparison of two sets of pipelines, `"release-compare:<from>..<to>"`,
   each side `live`, `saved` or a release's id (`Workbench.ReleaseCompareItem`),

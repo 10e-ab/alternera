@@ -11502,6 +11502,59 @@ here; `:rewrite` names the upstream in `Host`, `:preserve` keeps the row sent or
 fills in the public name. An answer-only site is refused. A host that is no site
 of this tenant's, a disabled site's included, is dialled as typed.
 
+[[replay-prepared]]
+*Prepared by a pipeline.* The form sends its request as it stands, or has a
+private pipeline prepare it first (`Pipelines.PreparedRequest.prepare/3`), once
+per send. The pipeline is read as the user, at its last saved version, and runs
+apart from any traffic: its host, conditions and access block are not asked.
+`request_side/1` turns it into a pipeline whose Before is its own Before
+followed by the steps the Implementation runs around no Continue or Upstream
+(`Flow.split/1`'s `own`), whose Implementation is one Continue and whose After
+is empty. The steps of a pipeline with no pivot are thus request steps like the
+others, and no run ends in `no_response`. The head phase is
+`Runner.cascade_step/2` and `Runner.finish_cascade/2`, so On error runs; the
+body phase is `Pipelines.BodyPhase.run/6`, which `TestRun` shares, held to the
+tenant's body cap but not to its body transformations switch. A body over what
+is held for a step that takes it (`BodyPhase.over_hold?/4`) is
+`:body_too_large` before any step runs, whatever the pipeline's `over_limit`:
+the stored body must not go out in place of the prepared one. What steps hold
+until their Close is given back as not sent when the run ends
+(`Runner.abandon_response_fills/1`), since After never runs. A result that
+stopped is `{:error, refusal}`, `:failed` or `:answered`, and nothing is sent.
+Headers come back in the stored order: a name whose folded value is unchanged
+keeps its rows, a changed one is written once in its first row's place, and a
+new one goes last.
+
+The preview is the same call with `dry_run: true`, so a Store step reads its
+store and writes nothing. A secret is stamped with the run's token
+(`WireSecrets.new_token/0`), and `prepare/3` answers the request twice:
+`request` with the stamped references and `shown` with the references as the
+settings write them. Only `shown` is displayed or kept. A request that holds a
+stamp is served in the app with `:secret_token`, which its exchange takes as its
+own, so the value appears at the upstream write and the recording holds the
+reference; in `:direct` mode, which records nothing, `PreparedRequest.resolve/3`
+fills it in right before the send. A stamped body goes uncompressed, since a
+reference inside compressed bytes could not be found.
+
+While the tenant masks anything, only a user who may see the recorded values
+(`MaskingAccess.unmasked?/2`) may use a pipeline here, asked again on every
+preview and send: a step could copy a masked value to a header or a host where
+it is shown.
+
+With the tenant's Pipelines or Simulator feature off, an open dialog on such a
+request keeps the choice and its pipeline, runs nothing and refuses the send,
+until the user chooses *As recorded*.
+
+[[saved-requests]]
+*Saved requests.* *Save request* writes a `Testing.SavedRequest`: a name unique
+in the tenant, the method, the send settings, the pipeline, and one
+Vault-encrypted value holding the URL, the header rows (switched-off ones and
+repeats included) and the decompressed body, at most 1 MiB. It is a copy, with
+the credentials the recording held, and outlives the recording. It has no paper
+trail, so deleting the row deletes them. The `list` action leaves the encrypted
+value out. Deleting its pipeline sets `pipeline_id` to null and leaves `mode`
+as `prepared`, so the request is not sent as recorded by accident.
+
 The dialog can open with no stored exchange. `open_copy` reads the pipeline's
 copy (`PreviewSetup.linked_copy/4`, `ExchangeSnapshot.as_exchange/2`), which
 holds text bodies only, no client protocol and no direction: the host passes

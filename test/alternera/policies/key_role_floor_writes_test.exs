@@ -24,10 +24,12 @@ defmodule Alternera.Policies.KeyRoleFloorWritesTest do
   alias Alternera.Pipelines.Schema
   alias Alternera.Pipelines.StoreConfig
   alias Alternera.Testing.AuthProfile
+  alias Alternera.Testing.SavedRequest
 
   @developer_writes [
     ApiDefinition,
     ApiExample,
+    SavedRequest,
     Convention,
     Recipe,
     Schema,

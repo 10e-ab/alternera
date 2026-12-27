@@ -1072,11 +1072,11 @@ warning raised for one.
 A tenant admin (or a super admin) chooses what the tenant uses on the
 tenant page's Features entry (`TenantShow.FeaturesTab`).
 `Alternera.TenantFeatures` is the registry: Pipelines, Tests, Resources,
-Systems, Specs, Requests, Alerts, Assistant and Observatory, the pages of
+Simulator, Systems, Specs, Requests, Alerts, Assistant and Observatory, the pages of
 each, and why one is not available on the installation (its feature flag or
 the licence), which shows a reason in place of the switch. The ids of the
-features turned off are in `Tenant.features_off`, empty for a new tenant,
-written by `:switch_feature` under a row lock (`Changes.SwitchFeature`), so
+features turned off are in `Tenant.features_off`, which holds the Simulator
+alone for a new tenant (`TenantFeatures.off_by_default/0`), written by `:switch_feature` under a row lock (`Changes.SwitchFeature`), so
 two switches at the same moment both hold; the assistant keeps the switch it has,
 `Assistant.TenantConfig.enabled`. `TenantFeatures.off?/2` reads
 `SettingsCache`, no query, so the request path asks it per request. A

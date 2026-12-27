@@ -278,7 +278,8 @@ defmodule Alternera.Accounts.Tenant do
 
     # Rendered verbatim into the migration: codegen cannot convert an array
     # default on its own and would silently drop the column default to NULL.
-    migration_defaults allowed_inbound_protocols: "nil",
+    migration_defaults features_off: ~s(["simulator"]),
+                       allowed_inbound_protocols: "nil",
                        allowed_outbound_protocols: "nil",
                        default_test_organize_by: ~s(["host", "path", "method"]),
                        default_pipeline_organize_by: ~s([]),
@@ -568,7 +569,7 @@ defmodule Alternera.Accounts.Tenant do
         allow_nil? false
         # `TenantFeatures.stored_ids/0`, written out: that module names this one.
         constraints match:
-                      ~r/\A(pipelines|tests|resources|systems|specs|requests|alerts|observatory)\z/
+                      ~r/\A(pipelines|tests|resources|systems|specs|requests|alerts|observatory|simulator)\z/
       end
 
       argument :on?, :boolean, allow_nil?: false
@@ -1325,9 +1326,10 @@ defmodule Alternera.Accounts.Tenant do
     end
 
     attribute :features_off, {:array, :string} do
-      description "The features the tenant turned off (Alternera.TenantFeatures); every other one is on."
+      description "The features the tenant has off (Alternera.TenantFeatures); every other one is on."
       allow_nil? false
-      default []
+      # `TenantFeatures.off_by_default/0`, written out: that module names this one.
+      default ["simulator"]
       public? true
     end
 

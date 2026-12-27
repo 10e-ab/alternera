@@ -60,6 +60,7 @@ defmodule Alternera.Pipelines.TestRun do
 
   alias Alternera.HeaderUtils
   alias Alternera.Pipelines.ApiActions
+  alias Alternera.Pipelines.BodyPhase
   alias Alternera.Pipelines.CallHarness
   alias Alternera.Pipelines.CallTargets
   alias Alternera.Pipelines.Constructs.Async
@@ -75,10 +76,7 @@ defmodule Alternera.Pipelines.TestRun do
   alias Alternera.Pipelines.WireSecrets
   alias Alternera.Plugin.Body
   alias Alternera.Proxy.RecordedBody
-  alias Alternera.Proxy.Streaming.BodyRewrite
-  alias Alternera.Proxy.Streaming.BodyRewrite.Unheld
   alias Alternera.Proxy.Streaming.LocalAnswer
-  alias Alternera.Settings
 
   @default_timeout_ms 30_000
 
@@ -263,7 +261,7 @@ defmodule Alternera.Pipelines.TestRun do
 
       response_started = now_us()
 
-      run = through(test, request, applied, body_options(tenant_id, opts))
+      run = through(test, request, applied, BodyPhase.options(tenant_id, opts))
       collect_started = now_us()
 
       run =
@@ -782,12 +780,12 @@ defmodule Alternera.Pipelines.TestRun do
     end
   end
 
-  # The request body phase as the codecs run it (`body_phase/6`), keeping
+  # The request body phase as the codecs run it (`BodyPhase.run/6`), keeping
   # the request body for the response side when a step reads it.
   # Each phase also gives its steps' outcomes, per applied pipeline
   # (`[[outcome]]`, [] when the phase did not run), for `pipeline_steps`.
   defp request_body(applied, body, type, shared, body_opts) do
-    case body_phase(applied, :request_body, body, type, shared, body_opts) do
+    case BodyPhase.run(applied, :request_body, body, type, shared, body_opts) do
       {nil, shared} ->
         {body, type, shared, nil, []}
 
@@ -837,7 +835,7 @@ defmodule Alternera.Pipelines.TestRun do
   defp response_body(applied, %{head: head}, body, shared, body_opts) do
     type = header(head.headers, "content-type")
 
-    case body_phase(applied, :response_body, body, type, shared, body_opts) do
+    case BodyPhase.run(applied, :response_body, body, type, shared, body_opts) do
       {nil, _shared} ->
         {Map.put(head, :body, body), []}
 
@@ -870,67 +868,6 @@ defmodule Alternera.Pipelines.TestRun do
     end)
     |> Map.new()
     |> Map.put("content-length", Integer.to_string(byte_size(body)))
-  end
-
-  # One body phase as the codecs run it: not at all when no step runs in
-  # it; without the body when traffic would not hold it (no body, body
-  # transformations off, over the cap: `BodyRewrite.unheld/5`, a refusing
-  # pipeline's `refused/5`); else on the body. nil when nothing ran.
-  defp body_phase(applied, phase, body, type, shared, opts) do
-    side = if phase == :request_body, do: :request, else: :response
-    hold = BodyRewrite.hold_cap(applied, side, opts.cap)
-
-    cond do
-      not Runner.needs_phase?(applied, phase) ->
-        {nil, shared}
-
-      body == "" ->
-        unheld(applied, side, Unheld.no_body(side), type, shared)
-
-      not opts.enabled? ->
-        unheld(applied, side, Unheld.transformations_off(), type, shared)
-
-      byte_size(body) <= BodyRewrite.cap_bytes(hold) ->
-        result =
-          Runner.run_body(applied, phase, body, type, shared, BodyRewrite.run_opts(hold, side))
-
-        {result, result.exchange}
-
-      hold.over_limit == :refuse ->
-        {:unchanged, outcomes, new_shared} =
-          BodyRewrite.refused(applied, side, hold, type, shared)
-
-        {%{body: body, content_type: type, exchange: new_shared, outcomes: outcomes}, new_shared}
-
-      true ->
-        unheld(applied, side, Unheld.over_hold(hold, side), type, shared)
-    end
-  end
-
-  defp unheld(applied, side, unheld, type, shared) do
-    case BodyRewrite.unheld(applied, side, unheld, type, shared) do
-      {:skip, _reason} ->
-        {nil, shared}
-
-      {:unchanged, outcomes, new_shared} ->
-        {%{body: "", content_type: type, exchange: new_shared, outcomes: outcomes}, new_shared}
-    end
-  end
-
-  defp body_options(tenant_id, opts) do
-    %{
-      enabled?:
-        Keyword.get_lazy(opts, :body_transformations_enabled, fn ->
-          Settings.body_transformations_enabled?(tenant_id)
-        end),
-      cap:
-        Keyword.get_lazy(opts, :body_cap, fn ->
-          case Settings.get_body_inspect_max_bytes(tenant_id) do
-            n when is_integer(n) and n > 0 -> n
-            _none -> nil
-          end
-        end)
-    }
   end
 
   # -- after the run ---------------------------------------------------------

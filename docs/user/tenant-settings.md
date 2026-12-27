@@ -127,8 +127,9 @@ editable only by a super admin and read-only for everyone else.
 
 [**Features**](app:/tenants/{tenant}?tenants_tab=features) is where a
 tenant admin chooses what the tenant uses: Pipelines, Tests, Resources,
-Systems, Specs, Requests, Alerts, the Assistant and the Observatory. Every
-feature is on until someone turns it off. One the installation does not
+the Simulator, Systems, Specs, Requests, Alerts, the Assistant and the
+Observatory. Every feature is on until someone turns it off, except the
+Simulator, which is off until someone turns it on. One the installation does not
 have shows why
 ("Not licensed", "Off for this installation") in place of a switch.
 
@@ -147,6 +148,7 @@ also type the tenant's name.
 | Pipelines | No pipeline runs, whether saved or in a live release. Requests go to their server unchanged. A site with no server behind it answers 404, unless a test answers. Schedules and queue triggers stop, and messages wait in their queues. Releases on an environment's git branch are read once it is on again. |
 | Tests | Mocks stop answering, so those requests reach the real server. Checks on traffic and scheduled runs stop. |
 | Resources | The pages, API and tools go away. Pipelines keep reading the records. |
+| Simulator | Off from the start. [Replay](replay.md) sends requests as recorded or edited: it offers no pipeline to prepare them and no **Save request**, and the Tests page has no **Saved requests** tab. |
 | Systems | The Systems and People pages go away, and mail to a system's address is not taken in. Mail about what is written on a system stops. |
 | Specs | The pages go away. Tests linked to scenarios keep running. |
 | Requests | Requests, tasks and guest pages go away, and their mail stops. A release that waits for a yes keeps waiting. |

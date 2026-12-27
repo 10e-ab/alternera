@@ -926,7 +926,7 @@ defmodule Alternera.SettingsCache do
       # established connections.
       disabled: tenant.disabled == true,
       # `Alternera.TenantFeatures.off?/2`, asked per request.
-      features_off: tenant.features_off || [],
+      features_off: tenant.features_off,
       ignored_hosts: tenant.ignored_hosts || [],
       recording_mode: tenant.recording_mode || :record_all,
       recorded_hosts: tenant.recorded_hosts || [],

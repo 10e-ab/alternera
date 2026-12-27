@@ -65,6 +65,11 @@
       <:tab :if={@probes_enabled} id="probes" label="Probes" />
       <:tab :if={@scenarios_enabled} id="scenarios" label="Scenarios" />
       <:tab id="executions" label="Executions" />
+      <:tab
+        :if={saved_requests?(@can_create_test, @tenant_id, @current_user)}
+        id="saved_requests"
+        label="Saved requests"
+      />
     </.alternera_tabs>
   </div>
 
@@ -192,6 +197,14 @@
         url_params={@url_params}
         initial_paused={@executions_paused}
         paused_at={@executions_paused_at}
+      />
+    <% @active_tab == "saved_requests" -> %>
+      <.live_component
+        module={SavedRequestsTab}
+        id="saved-requests-tab"
+        tenant_id={@tenant_id}
+        current_user={@current_user}
+        timezone={@timezone}
       />
     <% true -> %>
       <% test_type =

@@ -120,6 +120,7 @@ defmodule AlterneraWeb.UserDocs.Help do
     # tests tabs
     mocks_spies: {"tests", "the-tests-list"},
     tests_executions: {"tests", "executions"},
+    tests_saved_requests: {"tests", "saved-requests"},
     # personal settings pages
     settings_preferences: {"your-account", "preferences"},
     settings_assistant_personal: {"your-account", "assistant"},
