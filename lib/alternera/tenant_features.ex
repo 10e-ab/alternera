@@ -259,7 +259,7 @@ defmodule Alternera.TenantFeatures do
 
   @doc """
   `:ok` while the tenant's row has Releases on, `{:error, :releases_off}`
-  when it is off, for a transaction that puts a release to use: the row stays
+  when it is off or the tenant is gone, for a transaction that puts a release to use: the row stays
   locked (`FOR SHARE`) until that commits, so Releases is turned off
   before it or after it, and sees it then (`Changes.SwitchFeature`).
   """
@@ -272,8 +272,12 @@ defmodule Alternera.TenantFeatures do
       {:ok, %{rows: [[false]]}} ->
         :ok
 
-      {:ok, _off_or_gone} ->
+      {:ok, %{rows: [[true]]}} ->
         Logger.warning("Tenant #{tenant_id} has Releases turned off: nothing was made live")
+        {:error, :releases_off}
+
+      {:ok, %{rows: []}} ->
+        Logger.warning("Tenant #{tenant_id} is gone: nothing was made live")
         {:error, :releases_off}
 
       {:error, error} ->

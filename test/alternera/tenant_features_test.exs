@@ -6,6 +6,8 @@ defmodule Alternera.TenantFeaturesTest do
   """
   use Alternera.DataCase, async: true
 
+  import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
+  import ExUnit.CaptureLog
   import Alternera.PipelineFactory, only: [insert_pipeline: 1]
   import Alternera.TestHelpers
 
@@ -204,6 +206,18 @@ defmodule Alternera.TenantFeaturesTest do
                  action: :switch_feature,
                  actor: ctx.admin
                )
+    end
+
+    test "a tenant that is gone is refused, and the log says so" do
+      raise_module_level(TenantFeatures, :warning)
+      id = Ecto.UUID.generate()
+
+      log =
+        capture_log(fn ->
+          assert TenantFeatures.hold_releases_on(id) == {:error, :releases_off}
+        end)
+
+      assert log =~ "Tenant #{id} is gone"
     end
 
     test "stays on while an environment runs a release", ctx do
