@@ -303,17 +303,6 @@ defmodule AlterneraWeb.GuestLive.Request do
                   {if ask.yes, do: "You said yes on #{yes_day(ask.yes)}.", else: ""}
                 </p>
               <% end %>
-              <h3>What the team decided so far</h3>
-              <div
-                :if={@request.decisions not in [nil, ""]}
-                id="guest-request-decisions"
-                class="alternera-prose-text alternera-md"
-              >
-                {AlterneraWeb.Markdown.prose(@request.decisions)}
-              </div>
-              <p :if={@request.decisions in [nil, ""]} class="alternera-page-sub">
-                Nothing written yet.
-              </p>
               <h3 :if={@request.flows != []}>What would be built</h3>
               <ul :if={@request.flows != []}>
                 <li :for={{flow, index} <- Enum.with_index(@request.flows)} id={"guest-flow-#{index}"}>

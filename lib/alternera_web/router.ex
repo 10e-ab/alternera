@@ -576,6 +576,8 @@ defmodule AlterneraWeb.Router do
         :delete_request,
         :list_request_changes,
         :change_request_status,
+        :start_request_draft,
+        :discard_request_draft,
         :assign_request,
         :link_request,
         :unlink_request,

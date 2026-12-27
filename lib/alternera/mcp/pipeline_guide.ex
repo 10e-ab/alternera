@@ -739,16 +739,16 @@ defmodule Alternera.Mcp.PipelineGuide do
   @spec editing() :: String.t()
   def editing do
     """
-    Working together on a pipeline. A pipeline open in the editor has one
-    shared draft; people in the browser and agents over MCP edit it at the
-    same time and see each other's changes. Nothing is locked: when two
-    clients change the same field, the later change wins. The draft is
-    kept until someone saves or discards it; saving makes one new version.
+    A pipeline open in the editor has one set of unsaved edits; people in the browser and agents over MCP make
+    them at the same time and see each other's changes. Nothing is locked:
+    when two clients change the same field, the later change wins. The edits
+    are kept until someone saves or discards them; saving changes the
+    pipeline itself, as one new version.
 
-    1. list_editing_sessions shows the drafts people are in.
+    1. list_editing_sessions shows what people have open.
     2. join_editing_session (pipeline_id, or none for a new pipeline;
        watch: true to only read; text: true for YAML text in place of
-       the document) returns a token and the draft: document, rev, errors,
+       the document) returns a token and the edits: document, rev, errors,
        changes (against the saved pipeline, with who), activity, participants.
        Change the text and pass it whole to apply_editing_text; the
        operations below are for what the text cannot say.
@@ -762,29 +762,29 @@ defmodule Alternera.Mcp.PipelineGuide do
        other participants did after base_rev. Apply them to your copy, or join
        again when the result carries a snapshot instead.
        apply_editing_text also returns "tests", the pipeline's tests on
-       the draft (after ops: get_editing_changes tests: true). Fix or
+       the unsaved edits (after ops: get_editing_changes tests: true). Fix or
        report any you broke.
     5. get_editing_changes (token, since_rev) returns what changed after
        since_rev: call it before each decision; every call keeps you in
-       the draft for five minutes.
+       the editor for five minutes.
     6. Before saving, preview_editing_draft (token, exchange_id optional:
-       the linked exchange by default) runs the draft as it stands against
+       the linked exchange by default) runs the edits as they stand against
        a recorded exchange and shows what it does, as preview_pipeline
        does for a saved pipeline; preview_editing_draft_outcomes shows only
        the match and each step's outcome, without recorded values.
-    7. commit_editing_session saves the draft (refused as base_moved when
-       the saved pipeline changed outside the draft: get the changes,
+    7. commit_editing_session saves the edits as the pipeline (refused as
+       base_moved when it was saved outside the editor meanwhile: get the changes,
        decide, and commit again or tell the people). Then
        leave_editing_session.
 
     update_pipeline is refused with editing_session_open while people are
-    in a pipeline's draft: join it instead, or pass force: true to write
-    over them (they are told the pipeline changed).
+    in a pipeline's editor: join them instead, or pass force: true to write
+    over their edits (they are told the pipeline changed).
 
     #### Operations
     Each operation is a JSON object with a "type". Steps and containers
     are addressed by their "id"; branches, catches and conditions by the
-    "_eid" the draft gives them. A list is "before", "implementation",
+    "_eid" the document gives them. A list is "before", "implementation",
     "after", "on_error", "<choice id>/branches/<branch _eid>",
     "<choice id>/otherwise", "<try id>/steps",
     "<try id>/catches/<catch _eid>", "<cache id>/steps" or "<throttle or

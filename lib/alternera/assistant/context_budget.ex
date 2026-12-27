@@ -246,8 +246,13 @@ defmodule Alternera.Assistant.ContextBudget do
     # differs, so the assistant can say whether the pipeline is ready to take
     # over, where it otherwise previewed and read exchanges one by one; about
     # 870 bytes (253,797 measured).
-    config_only: %{tools: 214_400, count: 300},
-    masked: %{tools: 253_950, count: 343},
+    # 302 and 345 on 2026-12-27: start_request_draft and
+    # discard_request_draft, and request_id and pipeline_itself on the
+    # pipeline text and test tools, so what is changed for a request goes in
+    # its own draft and not in the pipeline or in people's unsaved edits. About
+    # 3,800 and 4,700 bytes (218,412 and 258,864 measured).
+    config_only: %{tools: 218_600, count: 302},
+    masked: %{tools: 259_050, count: 345},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and
@@ -256,11 +261,13 @@ defmodule Alternera.Assistant.ContextBudget do
     # 22 and 23,000 on 2026-11-10: grep_pipelines and
     # find_pipeline_references in the core, which answer what a list and a
     # read of each pipeline did (`docs/PIPELINE_QUERY_RESEARCH.md`).
-    compact: %{tools: 23_000, count: 22},
+    # 24,200 on 2026-12-27: the same arguments, on the text tools.
+    compact: %{tools: 24_200, count: 22},
     # The core plus the tools of the page's area (`ToolProfile.area/1`).
     # 34,300 on 2026-11-18: the two reverse site upstream arguments above,
     # in the Reverse sites tab's area.
-    compact_page: %{tools: 34_300},
+    # 35,700 on 2026-12-27, with the core.
+    compact_page: %{tools: 35_700},
     # It names the small pieces below, so a model reads those and not
     # the whole guide and catalogue. Measured with the user's name "Ada"
     # (`reference_name/0`), as the budget test fills it in: a longer name
@@ -273,12 +280,16 @@ defmodule Alternera.Assistant.ContextBudget do
     # the pages' words (what happens today for one thing that flows
     # between systems, topics for the tools' heading) and that the why
     # may be in get_spec_history; about 160 bytes (5,860 measured).
-    system_prompt: 5_900,
+    # 6,200 on 2026-12-27: a request draft and people's unsaved edits told
+    # apart; how a request is built rides on its own turns only.
+    system_prompt: 6_200,
     # The same with the tenant's notes at their cap
     # (`Assistant.TenantSettings`, #{2_048} bytes) and the line that
     # introduces them.
-    system_prompt_with_notes: 5_900 + 2_100,
-    largest_tool: 8_800,
+    system_prompt_with_notes: 6_200 + 2_100,
+    # Raised from 8,800 on 2026-12-27: join_editing_session says that what it
+    # joins is no request's draft, and which call is (8,974 measured).
+    largest_tool: 9_000,
     # get_pipeline_guide without a topic: the core, which step for which
     # change, and an index. Raised from 14,800 on 2026-11-14 for the
     # anypoint_mq plugin's id in its plugin list (14,808 bytes measured),

@@ -78,6 +78,36 @@ defmodule Alternera.Testing.PipelineTestApi do
     end
   end
 
+  @doc """
+  `list/2` for the tests request draft `draft` holds
+  (`Pipelines.RequestDraft`), each with its latest outcome on that draft.
+  """
+  @spec list_request_draft(map(), map()) :: result()
+  def list_request_draft(draft, context) do
+    with {:ok, tests} <- request_draft_tests(draft, context) do
+      latest =
+        PipelineTests.latest_results([to_string(draft.pipeline_id)], context.tenant, draft.id)
+
+      {:ok, %{pipeline_tests: Enum.map(tests, &summary(&1, latest, %{})), count: length(tests)}}
+    end
+  end
+
+  @doc "The tests request draft `draft` holds, their stubs loaded, in the order they were made."
+  @spec request_draft_tests(map(), map()) :: {:ok, [PipelineTest.t()]} | {:error, term()}
+  def request_draft_tests(%{id: id}, context) do
+    with {:ok, tenant_id} <- tenant(context) do
+      PipelineTest
+      |> Ash.Query.for_read(:any)
+      |> Ash.Query.filter(request_draft_id == ^id)
+      |> Ash.Query.sort(inserted_at: :asc)
+      |> Ash.read(actor: context.actor, tenant: tenant_id)
+      |> case do
+        {:ok, tests} -> {:ok, Enum.map(tests, &load_stubs(&1, tenant_id))}
+        {:error, error} -> failed("list the tests of request draft #{id}", error)
+      end
+    end
+  end
+
   defp read_tests(args, context, tenant_id) do
     PipelineTest
     |> filter_pipeline(Map.get(args, :pipeline_id))
@@ -395,8 +425,12 @@ defmodule Alternera.Testing.PipelineTestApi do
   @spec run(map(), map()) :: result()
   def run(%{scope: scope}, context) do
     with {:ok, tenant_id} <- tenant(context),
-         :ok <- writer(context, tenant_id, "run pipeline tests"),
-         {:ok, scope} <- run_scope(scope, context, tenant_id) do
+         {:ok, scope} <- run_scope(scope, context, tenant_id),
+         do: run_stored(scope, context, tenant_id)
+  end
+
+  defp run_stored(scope, context, tenant_id) do
+    with :ok <- writer(context, tenant_id, "run pipeline tests") do
       case PipelineTests.run_scope(scope, tenant_id,
              trigger: :api,
              actor: user_of(context.actor),
@@ -423,6 +457,37 @@ defmodule Alternera.Testing.PipelineTestApi do
           failed("run pipeline tests", error)
       end
     end
+  end
+
+  @doc """
+  Runs the tests request draft `draft` holds and its pipeline's own on that
+  request's drafts and stores the run, as the request page's button does.
+  `{:ok, nil}` when there is none to run; else the run's id and counts and
+  each result with the test's name and whose it is (`test`).
+  """
+  @spec run_request_draft(map(), map()) :: {:ok, map() | nil} | {:error, term()}
+  def run_request_draft(draft, context) do
+    with {:ok, tenant_id} <- tenant(context),
+         {:ok, held} <- request_draft_tests(draft, context),
+         {:ok, own} <- read_tests(%{pipeline_id: draft.pipeline_id}, context, tenant_id) do
+      if Enum.any?(held ++ own, & &1.enabled) do
+        names =
+          Map.new(held, &{&1.id, {&1.name, "request draft"}})
+          |> Map.merge(Map.new(own, &{&1.id, {&1.name, "pipeline's own"}}))
+
+        with {:ok, run} <- run_stored({:request_draft, draft}, context, tenant_id),
+             do: {:ok, %{run | results: Enum.map(run.results, &named_result(&1, names))}}
+      else
+        {:ok, nil}
+      end
+    end
+  end
+
+  defp named_result(result, names) do
+    {name, whose} = Map.get(names, result.test_id, {nil, nil})
+
+    %{test_id: result.test_id, name: name, test: whose, outcome: result.outcome}
+    |> then(&if(result.outcome == :passed, do: &1, else: Map.put(&1, :failures, result.failures)))
   end
 
   defp run_scope(%{"test_id" => id}, context, tenant_id) do

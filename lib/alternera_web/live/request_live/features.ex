@@ -328,7 +328,7 @@ defmodule AlterneraWeb.RequestLive.Features do
 
   # A feature's count at the right of its heading: "4 added · 1 reworded ·
   # 3 of 5 proven".
-  defp feature_count(scenarios) do
+  defp feature_count(scenarios, early) do
     changed = Enum.reject(scenarios, &(&1.kind == :unchanged))
     proofs = for %{standing: standing} <- changed, standing != nil, do: standing
 
@@ -339,7 +339,7 @@ defmodule AlterneraWeb.RequestLive.Features do
           do: "#{count} #{word}"
 
     proven =
-      if proofs != [],
+      if proofs != [] and (not early or Enum.any?(proofs, &TestAgreements.proven?/1)),
         do: ["#{Enum.count(proofs, &TestAgreements.proven?/1)} of #{length(proofs)} proven"],
         else: []
 
@@ -393,6 +393,7 @@ defmodule AlterneraWeb.RequestLive.Features do
 
     assigns =
       assign(assigns,
+        early: early?(assigns.request),
         spec: spec,
         unplaced: Enum.filter(features, fn {feature, _index} -> feature.name == nil end),
         changed:
@@ -452,7 +453,7 @@ defmodule AlterneraWeb.RequestLive.Features do
           <span>Not placed under a feature yet</span>
           <span class="grow"></span>
           <span class="alternera-page-note text-sm font-normal">
-            {feature_count(feature.scenarios)}
+            {feature_count(feature.scenarios, @early)}
           </span>
         </h2>
         <.callout :if={@spec} kind={:warning} id="request-features-unplaced-note" class="mb-3">
@@ -467,6 +468,7 @@ defmodule AlterneraWeb.RequestLive.Features do
             editable={@editable}
             tenant_query={@tenant_query}
             word={@word}
+            early={@early}
           />
         </div>
       </section>
@@ -479,7 +481,7 @@ defmodule AlterneraWeb.RequestLive.Features do
         class="scroll-mt-24"
       >
         <.feature_heading feature={feature} index={index} spec={@spec}>
-          {feature_count(feature.scenarios)}
+          {feature_count(feature.scenarios, @early)}
         </.feature_heading>
         <div class="alternera-card divide-y divide-gray-200 dark:divide-gray-700">
           <.scenario_row
@@ -490,6 +492,7 @@ defmodule AlterneraWeb.RequestLive.Features do
             editable={@editable}
             tenant_query={@tenant_query}
             word={@word}
+            early={@early}
           />
           <div :if={@editable} class="px-4 py-3">
             <.add_button index={index} feature={feature.name} />
@@ -542,6 +545,7 @@ defmodule AlterneraWeb.RequestLive.Features do
               editable={@editable}
               tenant_query={@tenant_query}
               word={@word}
+              early={@early}
             />
           </div>
           <div :if={@editable and (shown or feature.scenarios == [])} class="px-4 py-3">
@@ -603,6 +607,7 @@ defmodule AlterneraWeb.RequestLive.Features do
   attr :editable, :boolean, required: true
   attr :tenant_query, :map, required: true
   attr :word, :map, required: true
+  attr :early, :boolean, required: true, doc: "the building has not started: no test is late"
 
   defp scenario_row(assigns) do
     entry = assigns.entry
@@ -641,7 +646,7 @@ defmodule AlterneraWeb.RequestLive.Features do
           <.icon
             :if={@entry.standing}
             name={standing_icon(@entry.standing)}
-            class={["w-4 h-4 mt-0.5 shrink-0", standing_tone(@entry.standing)]}
+            class={["w-4 h-4 mt-0.5 shrink-0", standing_tone(@entry.standing, @early and @changed)]}
           />
           <span :if={!@entry.proof} class="w-4 shrink-0"></span>
           <span class={[
@@ -665,7 +670,7 @@ defmodule AlterneraWeb.RequestLive.Features do
               :if={@entry.standing not in [nil, :proven]}
               class={[
                 "ml-1.5 text-xs font-medium whitespace-nowrap",
-                standing_tone(@entry.standing)
+                standing_tone(@entry.standing, @early and @changed)
               ]}
               data-state={@entry.standing}
             >
@@ -1182,8 +1187,15 @@ defmodule AlterneraWeb.RequestLive.Features do
 
   # ── the rail ───────────────────────────────────────────────────────
 
+  @doc "Whether the request's building has not started: its tests are written while it is built."
+  @spec early?(map()) :: boolean()
+  def early?(request), do: request.status in [:draft, :submitted, :approved]
+
   @doc "The rail's Proof of this change card: how many of the changed scenarios are proven, and why the rest are not."
   attr :totals, :map, required: true
+  attr :early, :boolean, default: false, doc: "`early?/1`: only what is proven is said"
+
+  def proof_card(%{early: true, totals: %{proven: 0}} = assigns), do: ~H""
 
   def proof_card(assigns) do
     total = provable(assigns.totals)
@@ -1202,9 +1214,13 @@ defmodule AlterneraWeb.RequestLive.Features do
         id="request-proof-bar"
       >
         <span :if={@totals.proven > 0} class="bg-sky-500" style={"flex: #{@totals.proven} 1 0%"}></span>
-        <span :if={@not_proven > 0} class="bg-orange-500" style={"flex: #{@not_proven} 1 0%"}></span>
+        <span
+          :if={@not_proven > 0}
+          class={if @early, do: "bg-gray-300 dark:bg-gray-600", else: "bg-orange-500"}
+          style={"flex: #{@not_proven} 1 0%"}
+        ></span>
       </div>
-      <div :if={@not_proven > 0} class="mt-3">
+      <div :if={@not_proven > 0 and not @early} class="mt-3">
         <p class={["text-sm font-medium", proof_tone(:failing)]} id="request-not-proven">
           {@not_proven} not proven
         </p>
@@ -1258,10 +1274,10 @@ defmodule AlterneraWeb.RequestLive.Features do
       )
 
     ~H"""
-    <div :if={@ready} class="mt-3" id="request-build">
+    <div :if={@ready} class="mt-2" id="request-build">
       <p
         :if={not @rule}
-        class="text-base font-semibold text-gray-900 dark:text-white"
+        class="text-sm text-gray-700 dark:text-gray-200"
         id="request-build-headline"
       >
         {headline(@totals)}
@@ -1277,7 +1293,7 @@ defmodule AlterneraWeb.RequestLive.Features do
         type="button"
         id="request-build-open"
         class={[
-          "alternera-btn w-full justify-center",
+          "alternera-btn alternera-btn-sm",
           not @rule && "mt-3",
           if(@main, do: "alternera-btn-primary", else: "alternera-btn-secondary")
         ]}

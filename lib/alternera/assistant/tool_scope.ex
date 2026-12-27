@@ -469,6 +469,8 @@ defmodule Alternera.Assistant.ToolScope do
     :delete_request,
     :list_request_changes,
     :change_request_status,
+    :start_request_draft,
+    :discard_request_draft,
     :assign_request,
     :link_request,
     :unlink_request,
@@ -638,6 +640,10 @@ defmodule Alternera.Assistant.ToolScope do
       :dismiss_pipeline_test_update,
       :set_pipeline_test_schedule,
       :update_pipeline_test_schedule,
+      # A person's decision about their request (submit it, start building):
+      # the assistant asks before it moves one.
+      :submit_request,
+      :change_request_status,
       # A spec says what a pipeline must keep doing: a person sees a
       # change to what it says before it is kept, and a test taken off a
       # scenario (or a pipeline off a spec, its tests with it) takes proof
@@ -661,6 +667,7 @@ defmodule Alternera.Assistant.ToolScope do
       :remove_spec_data,
       :delete_spec,
       :delete_request,
+      :discard_request_draft,
       :delete_variable,
       :delete_resource_record,
       :delete_auth_profile,
@@ -845,9 +852,23 @@ defmodule Alternera.Assistant.ToolScope do
 
   def card_group(tool), do: if(tool in plugin(:card), do: :writes)
 
-  @doc "The offered and traffic tools that run without a card."
+  # Allowed without a card but for one argument (`RequestWork.always_asks?/3`:
+  # `pipeline_itself`, `without_plan`), so the conversation's server is asked
+  # about every call and answers the others at once.
+  @asks_by_argument [
+    :start_request_draft,
+    :join_editing_session,
+    :apply_editing_ops,
+    :apply_editing_text
+  ]
+
+  @doc "The tools that need a card only for what a call's arguments say."
+  @spec asks_by_argument() :: [atom()]
+  def asks_by_argument, do: @asks_by_argument
+
+  @doc "The offered and traffic tools that run without a card, whatever a call says."
   @spec pre_approved() :: [atom()]
-  def pre_approved, do: (offered() ++ traffic_tools()) -- needs_card()
+  def pre_approved, do: (offered() ++ traffic_tools()) -- (needs_card() ++ asks_by_argument())
 
   @doc "Configuration tools offered to the assistant at every level."
   @spec offered() :: [atom()]

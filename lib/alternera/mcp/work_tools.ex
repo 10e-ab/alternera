@@ -34,6 +34,7 @@ defmodule Alternera.Mcp.WorkTools do
   alias Alternera.Accounts.ApiKey
   alias Alternera.ErrorMessage
   alias Alternera.Intakes.Owners
+  alias Alternera.Intakes.Plan
   alias Alternera.Intakes.ScenarioChanges
   alias Alternera.Intakes.Submissions
   alias Alternera.Landscape.People
@@ -41,6 +42,7 @@ defmodule Alternera.Mcp.WorkTools do
   alias Alternera.Mcp.ErrorLog
   alias Alternera.Mcp.ToolFailure
   alias Alternera.Work.PipelineChanges
+  alias Alternera.Work.RequestFlow
   alias Alternera.Work.Tasks
 
   @members [:tenant_admin, :developer, :log_viewer]
@@ -367,7 +369,19 @@ defmodule Alternera.Mcp.WorkTools do
 
       argument :estimate, :map, description: "{agent, people} in minutes, until in words"
 
-      argument :decisions, :string, description: "What was agreed, in prose"
+      argument :analysis, :string,
+        description:
+          "What was found before the plan, in Markdown: how it works today, what is unclear"
+
+      argument :no_tasks, :boolean, description: "true: the request is small and needs no tasks"
+
+      argument :decisions, :string,
+        description:
+          "The plan, in Markdown: what changes where, what stays, what was agreed. Replaces the " <>
+            "text: keep what stands there and add to it"
+
+      argument :expected_updated_at, :string,
+        description: "With decisions or analysis over a text: get_request's updated_at"
 
       argument :yeses, {:array, :map},
         description: "Owners' yeses given elsewhere, {system, note}; not by the assistant"
@@ -392,16 +406,23 @@ defmodule Alternera.Mcp.WorkTools do
           args = input.arguments
 
           with {:ok, request} <- fetch_request(tenant_id, actor, args.request),
+               :ok <- plan_read(request, args),
                {:ok, attrs} <- plan_attrs(request, actor, args),
                {:ok, attrs} <- put_yeses(attrs, request, actor, args[:yeses]),
                {:ok, request} <- planned(request, actor, attrs, args[:scenarios]) do
+            # As the page and get_request: the plan is the builder's to read.
+            builds? = RequestFlow.builder?(request, actor)
+
             {:ok,
              %{
                id: request.id,
                section_checks: request.section_checks,
                flows: request.flows,
                estimate: request.estimate,
-               decisions: request.decisions,
+               analysis: if(builds?, do: request.analysis),
+               decisions: if(builds?, do: request.decisions),
+               updated_at: request.updated_at,
+               next: plan_next(request, actor, args),
                yeses: request.yeses,
                scenario_changes: request.scenario_changes,
                handover: request.handover_draft
@@ -638,6 +659,51 @@ defmodule Alternera.Mcp.WorkTools do
 
   defp state(task, _actor, _args), do: {:ok, task}
 
+  # A plan over a text somebody wrote: the caller must have read that text.
+  defp plan_read(request, args) do
+    current = DateTime.to_iso8601(request.updated_at)
+
+    cond do
+      (args[:decisions] == nil or Plan.text(request) == nil) and
+          (args[:analysis] == nil or Plan.analysis(request) == nil) ->
+        :ok
+
+      same_time?(args[:expected_updated_at], request.updated_at) ->
+        :ok
+
+      true ->
+        Logger.warning("plan_request: the plan of #{request.id} would be replaced unread")
+
+        {:error,
+         "Nothing was saved: the request already has a text there (plan or analysis), which " <>
+           "yours would replace. Read it with get_request, keep what it says, add yours, and send it with " <>
+           "expected_updated_at (now #{current})."}
+    end
+  end
+
+  defp same_time?(given, updated_at) when is_binary(given) do
+    case DateTime.from_iso8601(given) do
+      {:ok, given, _offset} -> DateTime.compare(given, updated_at) == :eq
+      {:error, _unread} -> false
+    end
+  end
+
+  defp same_time?(_none, _updated_at), do: false
+
+  # What the request's steps say comes next, once the analysis, the plan or
+  # its tasks were written.
+  defp plan_next(request, actor, args) do
+    with true <- Enum.any?([:analysis, :decisions, :no_tasks], &(args[&1] not in [nil, false])),
+         {:ok, request} <- fetch_request(request.tenant_id, actor, request.id),
+         %{steps: steps} <- RequestFlow.told(request, actor),
+         %{step: step, how: how} <- Enum.find(steps, &(&1.state == "next")) do
+      "#{step}: #{how}"
+    else
+      # Nothing of the plan written, no step next, or unread (logged).
+      _none -> nil
+    end
+  end
+
   defp plan_attrs(request, actor, args) do
     checked = args[:checked] || []
 
@@ -660,6 +726,11 @@ defmodule Alternera.Mcp.WorkTools do
 
     checks = Enum.reduce(checked, request.section_checks || %{}, &Map.put(&2, &1, stamp))
 
+    checks =
+      if args[:no_tasks],
+        do: Plan.no_tasks_attrs(%{request | section_checks: checks}, stamp).section_checks,
+        else: checks
+
     flows =
       for flow <- args[:flows] || [],
           do:
@@ -669,13 +740,14 @@ defmodule Alternera.Mcp.WorkTools do
             )
 
     %{}
-    |> put(:section_checks, if(checked == [], do: nil, else: checks))
+    |> put(:section_checks, if(checked == [] and !args[:no_tasks], do: nil, else: checks))
     |> put(:flows, if(flows == [], do: nil, else: request.flows ++ flows))
     |> put(
       :estimate,
       args[:estimate] && estimate(request.estimate || %{}, stringify(args[:estimate]))
     )
     |> put(:decisions, args[:decisions])
+    |> put(:analysis, args[:analysis])
     |> put(:handover_draft, args[:handover])
   end
 

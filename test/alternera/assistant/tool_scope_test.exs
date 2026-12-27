@@ -2,6 +2,7 @@ defmodule Alternera.Assistant.ToolScopeTest do
   use ExUnit.Case, async: true
 
   alias Alternera.Assistant.AutoApprove
+  alias Alternera.Assistant.RequestWork
   alias Alternera.Assistant.ToolScope
 
   @tools Alternera.Mcp |> AshAi.Info.tools() |> Enum.map(&{&1.name, &1.resource})
@@ -60,7 +61,8 @@ defmodule Alternera.Assistant.ToolScopeTest do
         assert tool in ToolScope.needs_card(), "#{tool} should ask first: add it to @needs_card"
         refute tool in ToolScope.pre_approved()
       else
-        assert tool in ToolScope.pre_approved() or tool in ToolScope.needs_card()
+        assert tool in ToolScope.pre_approved() or tool in ToolScope.needs_card() or
+                 tool in ToolScope.asks_by_argument()
       end
     end
 
@@ -94,7 +96,11 @@ defmodule Alternera.Assistant.ToolScopeTest do
 
     assert :delete_pipeline in ToolScope.needs_card()
     assert :update_tenant_basic in ToolScope.needs_card()
-    assert :apply_editing_ops in ToolScope.pre_approved()
+    assert :check_pipeline_text in ToolScope.pre_approved()
+
+    # What the request's rule may ask about never runs unasked.
+    guarded = [:start_request_draft | Enum.map(RequestWork.guarded_tools(), &String.to_atom/1)]
+    assert Enum.filter(guarded, &(&1 in ToolScope.pre_approved())) == []
     assert :propose_review_verdict in ToolScope.pre_approved()
     assert :get_review_item in ToolScope.traffic_tools()
   end

@@ -184,7 +184,9 @@ defmodule Alternera.Assistant.TurnTest do
         %{"permissions" => %{"ask" => ask}} = Jason.decode!(settings)
 
         assert Enum.sort(ask) ==
-                 Enum.sort(Enum.map(ToolScope.needs_card(), &"mcp__alternera__#{&1}"))
+                 (ToolScope.needs_card() ++ ToolScope.asks_by_argument())
+                 |> Enum.map(&"mcp__alternera__#{&1}")
+                 |> Enum.sort()
       end
     end
 

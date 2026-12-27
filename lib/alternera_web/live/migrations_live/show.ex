@@ -27,6 +27,7 @@ defmodule AlterneraWeb.MigrationsLive.Show do
 
   import AlterneraWeb.Components.EnabledSwitch, only: [switch_button: 1]
   import AlterneraWeb.Components.RecordPage, only: [page_crumbs: 1]
+  import AlterneraWeb.Components.StageLine
   import AlterneraWeb.MigrationsLive.Components
 
   alias Alternera.ErrorMessage
@@ -818,54 +819,15 @@ defmodule AlterneraWeb.MigrationsLive.Show do
         _site -> 0
       end
 
-    assigns =
-      assign(assigns,
-        at: at,
-        last: length(names) - 1,
-        steps: Enum.with_index(names, &%{name: &1, index: &2})
-      )
+    assigns = assign(assigns, at: at, names: names)
 
     ~H"""
-    <ol class="flex" aria-label={"Progress in #{@place.name}"}>
-      <li
-        :for={%{name: name, index: index} <- @steps}
-        aria-current={index == @at && "step"}
-        class={[
-          "relative flex-1 pt-8 text-center text-xs",
-          if(index == @at,
-            do: "font-semibold text-gray-900 dark:text-white",
-            else: "text-gray-600 dark:text-gray-300"
-          )
-        ]}
-      >
-        <span
-          :if={index > 0}
-          aria-hidden="true"
-          class={[
-            "absolute right-1/2 top-3 h-0.5 w-full",
-            if(index <= @at, do: "bg-sky-600", else: "bg-gray-300 dark:bg-gray-600")
-          ]}
-        />
-        <span class={[
-          "absolute left-1/2 top-0 z-[1] -ml-[13px] flex h-[26px] w-[26px] items-center justify-center rounded-full border-2 font-semibold",
-          cond do
-            index < @at ->
-              "border-sky-600 bg-sky-100 text-sky-800 dark:bg-sky-900 dark:text-sky-100"
-
-            index == @at ->
-              "border-blue-600 bg-blue-600 text-white"
-
-            true ->
-              "border-gray-300 bg-white text-gray-600 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-300"
-          end
-        ]}>
-          <.icon :if={index < @at or @at == @last} name="hero-check" class="h-3.5 w-3.5" />
-          <span :if={index < @at} class="sr-only">Behind you:</span>
-          {if index >= @at and @at != @last, do: index + 1}
-        </span>
-        {name}
-      </li>
-    </ol>
+    <.stage_line
+      label={"Progress in #{@place.name}"}
+      names={@names}
+      at={@at}
+      ticked={@at == length(@names) - 1}
+    />
     """
   end
 

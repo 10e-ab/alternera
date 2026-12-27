@@ -2804,6 +2804,12 @@ html:has([data-modal-panel]) {
   .alternera-page-meta strong { color: var(--alternera-page-text); font-weight: 500; }
   .alternera-page-grid { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 28px; align-items: start; }
   .alternera-page-grid-wide { grid-template-columns: minmax(0, 1fr); }
+  /* A request's Next step card, first in the right-hand column. It comes
+     first in the page too, so that it is above the section on a narrow page. */
+  .alternera-page-grid > .alternera-next-step { grid-column: 2; grid-row: 1; padding: 16px; }
+  .alternera-page-grid:has(> .alternera-next-step) { grid-template-rows: auto 1fr; row-gap: 16px; }
+  .alternera-page-grid > .alternera-next-step ~ .alternera-page-section { grid-column: 1; grid-row: 1 / span 2; min-width: 0; }
+  .alternera-page-grid > .alternera-next-step ~ .alternera-rail { grid-column: 2; grid-row: 2; }
   /* The request's main column measures itself: with the assistant panel
      open beside the side nav it is narrower than the window says, and the
      right-hand column goes under the section instead of crushing it. */
@@ -2813,11 +2819,19 @@ html:has([data-modal-panel]) {
   .alternera-rail-wrapped { display: none; }
   @container alternera-request-main (max-width: 48rem) {
     .alternera-page-grid { grid-template-columns: minmax(0, 1fr); }
+    .alternera-page-grid:has(> .alternera-next-step) { grid-template-rows: none; }
+    .alternera-page-grid > .alternera-next-step,
+    .alternera-page-grid > .alternera-next-step ~ .alternera-page-section,
+    .alternera-page-grid > .alternera-next-step ~ .alternera-rail { grid-column: 1; grid-row: auto; }
     .alternera-page-grid > .alternera-rail[data-narrow-hidden] { display: none; }
     .alternera-rail-wrapped { display: block; border-top: 1px solid var(--alternera-page-line); padding-top: 20px; margin: 12px 0 14px; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--alternera-page-muted); }
   }
   @media (max-width: 1023px) {
     .alternera-page-grid { grid-template-columns: minmax(0, 1fr); }
+    .alternera-page-grid:has(> .alternera-next-step) { grid-template-rows: none; }
+    .alternera-page-grid > .alternera-next-step,
+    .alternera-page-grid > .alternera-next-step ~ .alternera-page-section,
+    .alternera-page-grid > .alternera-next-step ~ .alternera-rail { grid-column: 1; grid-row: auto; }
     .alternera-page-grid > .alternera-rail[data-narrow-hidden] { display: none; }
     .alternera-rail-wrapped { display: block; border-top: 1px solid var(--alternera-page-line); padding-top: 20px; margin: 12px 0 14px; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--alternera-page-muted); }
   }
@@ -3519,7 +3533,7 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
 
   /* Right rail */
   .alternera-rail > .alternera-card { padding: 16px; margin-bottom: 16px; }
-  .alternera-rail h4 { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--alternera-page-muted); margin: 0 0 12px; }
+  .alternera-rail h4, .alternera-next-step h4 { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--alternera-page-muted); margin: 0 0 12px; }
   .alternera-rail-props { display: grid; grid-template-columns: 96px 1fr; gap: 6px 10px; font-size: 13px; align-items: center; }
   .alternera-rail-props dt { color: var(--alternera-page-muted); }
   .alternera-rail-props dd { margin: 0; }

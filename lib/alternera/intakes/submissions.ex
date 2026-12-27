@@ -309,7 +309,14 @@ defmodule Alternera.Intakes.Submissions do
   """
   @spec submit(Intake.t(), term(), map(), DateTime.t() | nil, String.t() | nil) ::
           {:ok, Intake.t()} | {:error, term()}
-  def submit(%Intake{} = intake, actor, attrs, expected_updated_at \\ nil, note \\ nil) do
+  def submit(
+        %Intake{} = intake,
+        actor,
+        attrs,
+        expected_updated_at \\ nil,
+        note \\ nil,
+        context \\ %{}
+      ) do
     with {:ok, version} <- version(intake),
          answers = Answers.cast(version.fields, Map.get(attrs, :answers, intake.answers)),
          {:ok, _} <- precheck(version.fields, answers) do
@@ -318,7 +325,12 @@ defmodule Alternera.Intakes.Submissions do
         |> write_attrs(Map.put(attrs, :answers, answers), expected_updated_at)
         |> Map.put(:note, note)
 
-      Ash.update(intake, params, action: :submit, actor: actor, tenant: intake.tenant_id)
+      Ash.update(intake, params,
+        action: :submit,
+        actor: actor,
+        tenant: intake.tenant_id,
+        context: context
+      )
     end
   end
 
@@ -415,11 +427,12 @@ defmodule Alternera.Intakes.Submissions do
   @doc "Moves an intake to `to` with an optional note (a tenant admin or a developer)."
   @spec transition(Intake.t(), term(), atom(), String.t() | nil) ::
           {:ok, Intake.t()} | {:error, term()}
-  def transition(%Intake{} = intake, actor, to, note \\ nil) do
+  def transition(%Intake{} = intake, actor, to, note \\ nil, context \\ %{}) do
     Ash.update(intake, %{to: to, note: note},
       action: :transition,
       actor: actor,
-      tenant: intake.tenant_id
+      tenant: intake.tenant_id,
+      context: context
     )
   end
 

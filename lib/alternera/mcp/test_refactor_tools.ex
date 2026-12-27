@@ -207,7 +207,7 @@ defmodule Alternera.Mcp.TestRefactorTools do
       end
 
       argument :force, :boolean do
-        description "true: save although a test's draft is open"
+        description "true: save although a test has unsaved edits open"
         default false
       end
 

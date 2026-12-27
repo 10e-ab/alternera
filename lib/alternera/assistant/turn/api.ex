@@ -781,6 +781,9 @@ defmodule Alternera.Assistant.Turn.Api do
           {:ok, :denied} ->
             tool_result(use, "Denied in the assistant sidebar", true)
 
+          {:ok, {:refused, message}} ->
+            tool_result(use, message, true)
+
           {:ok, :timed_out} ->
             tool_result(
               use,

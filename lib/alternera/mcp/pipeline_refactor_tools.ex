@@ -41,6 +41,7 @@ defmodule Alternera.Mcp.PipelineRefactorTools do
     authorizers: [Ash.Policy.Authorizer],
     fragments: [Alternera.Mcp.ApiRoutes]
 
+  alias Alternera.Assistant.RequestWork
   alias Alternera.Mcp.PipelineChangeSet
   alias Alternera.Mcp.PipelineExtract
   alias Alternera.Mcp.PipelineLintFix
@@ -239,7 +240,13 @@ defmodule Alternera.Mcp.PipelineRefactorTools do
         constraints min: 1, max: 5
       end
 
-      run fn input, context -> PipelineTestsFromTraffic.create(input.arguments, context) end
+      argument :pipeline_itself, :boolean, description: RequestWork.itself_argument()
+
+      run fn input, context ->
+        with :ok <-
+               RequestWork.check(:create_pipeline_tests_from_traffic, input.arguments, context),
+             do: PipelineTestsFromTraffic.create(input.arguments, context)
+      end
     end
 
     action :save_pipeline_changes, :map do
@@ -283,11 +290,16 @@ defmodule Alternera.Mcp.PipelineRefactorTools do
       end
 
       argument :force, :boolean do
-        description "true: save although a pipeline's draft is open"
+        description "true: save although a pipeline has unsaved edits open"
         default false
       end
 
-      run fn input, context -> save(input.arguments, context) end
+      argument :pipeline_itself, :boolean, description: RequestWork.itself_argument()
+
+      run fn input, context ->
+        with :ok <- RequestWork.check(:save_pipeline_changes, input.arguments, context),
+             do: save(input.arguments, context)
+      end
     end
   end
 

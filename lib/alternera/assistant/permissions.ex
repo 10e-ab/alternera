@@ -50,10 +50,13 @@ defmodule Alternera.Assistant.Permissions do
   Shows a card in the conversation's sidebar and waits for the answer:
   `{:ok, :allowed | :denied | :timed_out}`, `{:error, :pending}` when
   another card is open, `{:error, :not_running}` when the conversation has
-  no server (it crashed or stopped mid-turn).
+  no server (it crashed or stopped mid-turn). `{:ok, {:refused, text}}`: no
+  card was shown, for a change that goes in a request's draft
+  (`Assistant.RequestWork`); the text says which call does it.
   """
   @spec ask(String.t(), request()) ::
-          {:ok, :allowed | {:answered, map()} | :denied | :timed_out} | {:error, term()}
+          {:ok, :allowed | {:answered, map()} | :denied | :timed_out | {:refused, String.t()}}
+          | {:error, term()}
   def ask(conversation_id, request) do
     case Conversations.lookup(conversation_id) do
       nil ->
@@ -87,6 +90,26 @@ defmodule Alternera.Assistant.Permissions do
   def answer(conversation_id, req_id, decision, user)
       when decision in [:allow, :allow_session, :deny],
       do: do_answer(conversation_id, req_id, decision, user)
+
+  @doc """
+  Uses up the user's Allow of a call `RequestWork.always_asks?/3` names: true
+  once for each card allowed, for that tool with those very arguments, in the
+  turn it was asked in.
+  """
+  @spec take(String.t(), String.t(), map()) :: boolean()
+  def take(conversation_id, tool, args) do
+    case Conversations.lookup(conversation_id) do
+      nil -> false
+      pid -> ConversationServer.take_allowed(pid, tool, args)
+    end
+  catch
+    :exit, reason ->
+      Logger.error(
+        "Assistant conversation #{conversation_id}: what the user allowed not read: #{inspect(reason)}"
+      )
+
+      false
+  end
 
   defp do_answer(conversation_id, req_id, decision, user) do
     result =

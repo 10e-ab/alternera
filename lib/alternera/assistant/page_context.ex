@@ -444,6 +444,8 @@ defmodule Alternera.Assistant.PageContext do
   `opts[:recipes]` (`[{slug, title}]`), the recipes that may fit, and with
   `opts[:migration_guides]` (`[{slug, platform}]`), the migration guides
   whose platform the message names (`Assistant.MigrationGuides.hint/2`),
+  and with `opts[:request]` (text, `Assistant.RequestWork.briefing/3`) the
+  request the conversation works on, its drafts and its steps,
   and with `opts[:specs]` (text, `Assistant.SpecContext`) the specs of
   what the user is on, after a blank line and still inside the brackets,
   or `text` alone when there is nothing to say. The history keeps the message as
@@ -456,7 +458,7 @@ defmodule Alternera.Assistant.PageContext do
       |> Enum.reject(&(&1 == ""))
       |> Enum.join(" ")
 
-    case Enum.reject([line, opts[:specs]], &(&1 in [nil, ""])) do
+    case Enum.reject([line, opts[:request], opts[:specs]], &(&1 in [nil, ""])) do
       [] -> text
       parts -> "[" <> Enum.join(parts, "\n\n") <> "]\n\n" <> text
     end
@@ -526,7 +528,7 @@ defmodule Alternera.Assistant.PageContext do
     exchange_id: "selected exchange",
     session_id: "selected WebSocket session",
     review_item: "open test review item",
-    intake_id: "intake"
+    intake_id: "request"
   ]
 
   defp where(%__MODULE__{} = context, opts) do
@@ -566,7 +568,7 @@ defmodule Alternera.Assistant.PageContext do
   # or one line would point at two pipelines.
   defp where_hints(context, opts) do
     if is_binary(context.workbench_tab),
-      do: workbench_hint(context, opts[:data_access]),
+      do: workbench_hint(context, opts),
       else: page_hints(context, opts)
   end
 
@@ -585,10 +587,11 @@ defmodule Alternera.Assistant.PageContext do
     # assistant creates in it is linked to the intake.
     intake =
       context.intake_id &&
-        " Read that intake with get_request (intake_id = that value). Fill in its draft with " <>
-          "update_request when the user asks, leaving what you cannot answer empty; never " <>
-          "submit it or change its status. What you create in this conversation is linked " <>
-          "to the intake's Result."
+        " Read that request with get_request (request = that value): its answers and scenarios " <>
+          "hold the facts, so look there before you ask for one. Fill in its answers with " <>
+          "update_request when the user asks, leaving what you cannot answer empty. Never " <>
+          "submit it or change its status unless the user asks in words, as \"Start building\" " <>
+          "does. What you create in this conversation is linked to the request's Result."
 
     (pipeline || "") <>
       spec_hint(context) <>
@@ -731,7 +734,9 @@ defmodule Alternera.Assistant.PageContext do
   # How to read what the tab in focus shows, as `modal_hint/2` does for a
   # modal. A pipeline or test editor's unsaved changes are in its editing
   # session, under the same document id.
-  defp workbench_hint(%{workbench_tab: key} = context, data_access) do
+  defp workbench_hint(%{workbench_tab: key} = context, opts) do
+    data_access = opts[:data_access]
+
     case workbench_tab(key) do
       {_type, _line, {kind, id}} when kind in [:pipeline, :test, :api_definition] ->
         # The running session, when there is one (the open tab joined it):
@@ -740,7 +745,7 @@ defmodule Alternera.Assistant.PageContext do
         session = session_snapshot(context.tenant_id, kind, id)
 
         tab_hint(key, data_access, context.tenant_id, session) <>
-          draft_hint(context.tenant_id, kind, id, session)
+          draft_hint(context.tenant_id, kind, id, session, opts[:request])
 
       _other ->
         tab_hint(key, data_access, context.tenant_id, nil)
@@ -750,8 +755,8 @@ defmodule Alternera.Assistant.PageContext do
   defp tab_hint(key, data_access, tenant_id, session) do
     case workbench_tab(key) do
       {_type, _line, {:pipeline, "new:" <> _ = id}} ->
-        " The pipeline in focus is not saved yet: its draft is the editing session of kind " <>
-          "pipeline with document_id #{id}."
+        " The pipeline in focus is not saved yet: it is unsaved edits in the open editor, the " <>
+          "editing session of kind pipeline with document_id #{id}."
 
       {_type, _line, {:pipeline, id}} ->
         " When the user says this pipeline, they mean pipeline #{id}, the one in focus: read it " <>
@@ -759,7 +764,7 @@ defmodule Alternera.Assistant.PageContext do
           "document_id #{id}."
 
       {_type, _line, {:test, id}} ->
-        " The test in focus has its draft, if any, in the editing session of kind test with " <>
+        " The test in focus has its unsaved edits, if any, in the editing session of kind test with " <>
           "document_id #{id}."
 
       {_type, _line, {:api_definition, id}} ->
@@ -808,21 +813,26 @@ defmodule Alternera.Assistant.PageContext do
   # then it, not the saved document, is what the user looks at, and the
   # agent joins it (the system prompt's draft rule). Read from the running
   # session, or else from the draft's row; nothing when there is none.
-  defp draft_hint(tenant_id, kind, id, session) when is_binary(tenant_id) do
+  defp draft_hint(tenant_id, kind, id, session, request) when is_binary(tenant_id) do
     case open_draft(tenant_id, kind, id, session) do
+      # On a request the changes go to its own draft: joining is refused.
+      {:dirty, _names} when is_binary(request) and kind in [:pipeline, :test] ->
+        " It has unsaved edits in the open editor, which are not the request's: leave them, " <>
+          "and work in the request draft."
+
       {:dirty, names} ->
-        " It has a shared draft with unsaved changes" <>
+        " It has unsaved edits in the open editor" <>
           if(names == [], do: "", else: " (in it: #{Enum.join(names, ", ")})") <>
-          ": what the user sees is that draft, not the saved one. Join it with " <>
+          ": what the user sees is those edits, not the saved one. Join them with " <>
           "join_editing_session (kind #{kind}, document_id #{id}" <>
-          if(kind == :test, do: "", else: ", text: true") <> ") and work in it."
+          if(kind == :test, do: "", else: ", text: true") <> ") and work in them."
 
       _clean_or_none ->
         ""
     end
   end
 
-  defp draft_hint(_tenant_id, _kind, _id, _session), do: ""
+  defp draft_hint(_tenant_id, _kind, _id, _session, _request), do: ""
 
   defp open_draft(_tenant_id, _kind, _id, %{} = snapshot) do
     names =
@@ -1002,25 +1012,30 @@ defmodule Alternera.Assistant.PageContext do
         "must then be true) as tests on check_pipeline_text, change the text until tests_passed, " <>
         "then save_pipeline_text with the same tests to keep it; the sidebar asks the user to " <>
         "confirm each save. Do this on a pipeline's own page too: the user's open editor takes " <>
-        "the saved pipeline. A refactor across several pipelines too, never a draft per pipeline.",
-      "If the message says what is in focus has a draft with unsaved changes, join it and work " <>
-        "there. Else join a draft only when the user asks in a message, or agreed to join " <>
-        "after being asked. A new: id is only a draft: join it to change it.",
-      "If a save answers editing_session_open (unsaved changes or other people in the draft), " <>
+        "the saved pipeline. A refactor across several pipelines too.",
+      "A request draft is a request's own copy of a pipeline; unsaved edits are what people " <>
+        "have open together in the editor. When the message says the conversation works on a " <>
+        "request, change pipelines and tests only in its request drafts, by the steps the " <>
+        "message lists: never join the unsaved edits or save the pipeline itself.",
+      "In a conversation on no request: if the message says what is in focus has unsaved edits " <>
+        "in the open editor, join them and work there. Else join them only when the user asks in " <>
+        "a message, or agreed to join after being asked. A new: id is only unsaved edits: join " <>
+        "them to change it.",
+      "If a save answers editing_session_open (unsaved edits or other people in the editor), " <>
         "do not retry the save: say who has it open and ask whether to join the " <>
-        "draft (keeping those changes) or save over it. If the pipeline is part of a refactor " <>
+        "unsaved edits (keeping them) or save over them. If the pipeline is part of a refactor " <>
         "across several, ask what to do with it instead of offering to join. Pass force only if " <>
         "the user asks for it in a message.",
-      "To change a pipeline in its draft, join it with join_editing_session " <>
+      "To change a pipeline in its unsaved edits, join them with join_editing_session " <>
         "(document_id = the pipeline id) with text: true, change the text and apply it whole " <>
         "with apply_editing_text in one call (apply_editing_ops only when the " <>
         "text cannot say it). Then check that it works: " <>
-        "preview the draft once with preview_editing_draft (or preview_editing_draft_outcomes when you " <>
+        "preview the edits once with preview_editing_draft (or preview_editing_draft_outcomes when you " <>
         "may not read traffic) and read each step's outcome. If a step you changed did not apply or " <>
         "failed, fix it and preview again; when it works, stop previewing. " <>
         "Fix or report any test your change breaks. " <>
-        "People may be in the same draft. Do not save on your own: show the user what you changed " <>
-        "(the changed step, a script in full), say what the preview showed and that the draft waits " <>
+        "People may be in the same editor. Do not save on your own: show the user what you changed " <>
+        "(the changed step, a script in full), say what the preview showed and that the edits wait " <>
         "for review in the editor, and ask whether to save it. Call commit_editing_session only after " <>
         "the user says to save in a message; the sidebar then asks them to confirm once more.",
       "A spec says what happens today for one thing that flows between systems: features, " <>

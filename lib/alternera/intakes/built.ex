@@ -24,6 +24,7 @@ defmodule Alternera.Intakes.Built do
   require Ash.Query
   require Logger
 
+  alias Alternera.Intakes.Drafts
   alias Alternera.Intakes.Intake
   alias Alternera.Intakes.Links
   alias Alternera.Pipelines.EnvironmentReleases
@@ -116,7 +117,7 @@ defmodule Alternera.Intakes.Built do
   The tests a scenario change may be proven with, as `built/3` gives them
   in `choices`, without reading where anything runs: the enabled tests of
   the pipelines linked to the request (`links`, resolved) or named on its
-  flows, and of its drafts.
+  flows or in its answers, and of its drafts.
   """
   @spec choices(Intake.t(), [map()]) :: [test()]
   def choices(%Intake{tenant_id: tenant_id} = request, links) do
@@ -150,12 +151,11 @@ defmodule Alternera.Intakes.Built do
     end
   end
 
-  # Those linked and those the request's flows name: it may take a draft of
+  # Those linked and those the request's flows and answers name: it may take a draft of
   # either (`Intakes.Drafts.candidates/2`), whose tests become the pipeline's.
   defp pipeline_ids(request, links) do
     linked = for %{link: %{kind: :pipeline, target_id: id}, exists?: true} <- links, do: id
-    named = for %{"pipeline_id" => id} <- List.wrap(request.flows), is_binary(id), do: id
-    Enum.uniq(linked ++ named)
+    Enum.uniq(linked ++ Drafts.named(request))
   end
 
   @doc """

@@ -31,7 +31,7 @@ defmodule Alternera.Mcp.DraftGuard do
   """
   @spec check(
           String.t() | nil,
-          :pipeline | :test | :api_definition,
+          :pipeline | :test | :api_definition | :request_draft,
           String.t(),
           boolean(),
           term()
@@ -75,18 +75,31 @@ defmodule Alternera.Mcp.DraftGuard do
         "#{person.name || "someone"} (#{person.participant_kind}, #{person.mode})"
       end)
 
-    Logger.warning("update_#{kind} #{id} refused: its draft is open (#{names})")
+    Logger.warning("update_#{kind} #{id} refused: it is open with #{names}")
+    words(kind, names)
+  end
+
+  # No tool joins a request draft's editor: the people in it save or leave.
+  defp words(:request_draft, names) do
+    {:error,
+     "editing_session_open: #{names} have this request draft open in the editor. Nothing was " <>
+       "saved. Ask the user to save or close it there and call again; pass force: true only if " <>
+       "they say in a message to save over it."}
+  end
+
+  defp words(kind, names) do
     noun = Kind.module(kind).noun()
 
     # An API definition's tools take no force: its draft is the way in.
     force =
       if kind == :api_definition,
         do: "",
-        else: ", or pass force: true to save anyway; their drafts then show the #{noun} changed"
+        else:
+          ", or pass force: true to save anyway; their unsaved edits then show the #{noun} changed"
 
     {:error,
-     "editing_session_open: #{names} have this #{noun}'s draft open. Work in the draft " <>
-       "with join_editing_session (kind #{kind}, or list_editing_sessions)" <> force}
+     "editing_session_open: #{names} have this #{noun} open in the editor. Work in their " <>
+       "unsaved edits with join_editing_session (kind #{kind}, or list_editing_sessions)" <> force}
   end
 
   @doc "`expected_updated_at` as given to an update tool: nil when omitted."

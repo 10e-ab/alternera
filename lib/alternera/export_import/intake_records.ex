@@ -296,6 +296,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
       # Whether the requester asked for an estimate before the build; who
       # accepted it (`estimate_accepted`) names a user and is not exported.
       "estimate_wanted" => intake.estimate_wanted == true,
+      "analysis" => intake.analysis,
       "decisions" => intake.decisions,
       # The hand-over message not sent yet: sent, it is in the conversation.
       "handover_draft" => intake.handover_draft,
@@ -1693,6 +1694,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
          section_checks: doc["section_checks"] || %{},
          estimate: doc["estimate"] || %{},
          estimate_wanted: doc["estimate_wanted"] == true,
+         analysis: doc["analysis"],
          decisions: doc["decisions"],
          handover_draft: prose(doc["handover_draft"]),
          yeses: request_yeses(doc["yeses"], tenant_id),

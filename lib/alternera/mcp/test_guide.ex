@@ -27,10 +27,10 @@ defmodule Alternera.Mcp.TestGuide do
   def editing do
     """
     #### Tests (kind "test")
-    A test's draft works the same way; pass kind "test" to every editing
+    A test open in the editor works the same way; pass kind "test" to every editing
     tool and the test's id as document_id. update_test is refused with
-    editing_session_open while people are in a test's draft (force: true
-    writes over them). The document holds the test's fields, "conditions"
+    editing_session_open while people have the test open (force: true
+    writes over their unsaved edits). The document holds the test's fields, "conditions"
     (a list, each with an "_eid"), "response_headers" (rows with "id",
     "name", "value", "enabled"; only enabled rows with a name are saved),
     "request_headers" and "query_params" (name => value) and "labels".

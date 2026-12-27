@@ -776,7 +776,7 @@ defmodule Alternera.Assistant.ConversationServerTest do
     assert_receive {:assistant, _, {:permission_requested, card}}, 10_000
     assert card.tool == "mcp__alternera__commit_editing_session"
     # The card names the draft rather than showing its token.
-    assert card.title == "Save the draft of pipeline Orders"
+    assert card.title == "Save the unsaved edits of pipeline Orders"
     refute (card.target || "") =~ "token"
     # And what the save changes, not the draft's name alone.
     assert %{content: changes} = card.change
@@ -916,6 +916,56 @@ defmodule Alternera.Assistant.ConversationServerTest do
     assert_receive {:assistant, _, {:permission_requested, card}}, 5_000
     :ok = Permissions.answer(ctx.conversation.id, card.req_id, :deny, ctx.admin)
     assert {:ok, :denied} = Task.await(capped)
+  end
+
+  test "submitting, starting or discarding asks every time, whatever was allowed before", ctx do
+    open(ctx, "simple_text")
+
+    {:ok, _user} =
+      Ash.update(ctx.admin, %{assistant_auto_approve: [:writes, :deletes]},
+        action: :update_assistant_preferences,
+        actor: ctx.admin
+      )
+
+    for tool <- ~w(submit_request change_request_status discard_request_draft), _time <- 1..2 do
+      call =
+        Task.async(fn ->
+          Permissions.ask(ctx.conversation.id, %{
+            tool_name: "mcp__alternera__" <> tool,
+            input: %{"input" => %{"request" => Ecto.UUID.generate(), "to" => "in_progress"}},
+            tool_use_id: nil,
+            user_id: ctx.admin.id
+          })
+        end)
+
+      # The second time comes after an Allow in this session.
+      assert_receive {:assistant, _, {:permission_requested, card}}, 5_000
+      :ok = Permissions.answer(ctx.conversation.id, card.req_id, :allow_session, ctx.admin)
+      assert {:ok, :allowed} = Task.await(call)
+    end
+  end
+
+  test "starting without a reviewed plan asks every time; starting as usual never does", ctx do
+    open(ctx, "simple_text")
+
+    ask = fn args ->
+      Permissions.ask(ctx.conversation.id, %{
+        tool_name: "mcp__alternera__start_request_draft",
+        input: %{"input" => Map.put(args, "request_id", Ecto.UUID.generate())},
+        tool_use_id: nil,
+        user_id: ctx.admin.id
+      })
+    end
+
+    assert {:ok, :allowed} = ask.(%{})
+    refute_received {:assistant, _, {:permission_requested, _}}
+
+    for _time <- 1..2 do
+      call = Task.async(fn -> ask.(%{"without_plan" => true}) end)
+      assert_receive {:assistant, _, {:permission_requested, card}}, 5_000
+      :ok = Permissions.answer(ctx.conversation.id, card.req_id, :allow_session, ctx.admin)
+      assert {:ok, :allowed} = Task.await(call)
+    end
   end
 
   test "a pipeline's text save names the pipeline and shows the lines it changes", ctx do

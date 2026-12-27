@@ -34,6 +34,11 @@ defmodule Alternera.Mcp.PipelineTextTools do
   `exchange`, a masked value as its token (`Alternera.MaskToken`), so
   the agent writes what must be true against what the upstream really
   answers, not against an answer it made up.
+  With a request draft among the arguments (`Mcp.RequestDrafts.target/2`)
+  the same reads and checks are about a request's draft of the pipeline: its
+  text, its tests, run on that request's drafts. The save is
+  `RequestDrafts.save/2`'s.
+
   For a JSON or XML body of the request or the upstream answer, it also
   returns `script_starters`: the Script step's starter in Full body mode,
   the body rebuilt as it is, to start a body change from.
@@ -53,12 +58,14 @@ defmodule Alternera.Mcp.PipelineTextTools do
                   "change) names whole pipelines with passing tests to copy."
 
   alias Alternera.Assistant.ContextOverrides
+  alias Alternera.Assistant.RequestWork
   alias Alternera.Assistant.SpecContext
   alias Alternera.Editing.Document
   alias Alternera.ExportImport.PipelineText
   alias Alternera.Mcp.ErrorLog
   alias Alternera.Mcp.PipelinesTools
   alias Alternera.Mcp.PipelineTestsText
+  alias Alternera.Mcp.RequestDrafts
   alias Alternera.Pipelines.Changes.ValidateSections
   alias Alternera.Pipelines.Conventions
   alias Alternera.Pipelines.Explore
@@ -110,9 +117,9 @@ defmodule Alternera.Mcp.PipelineTextTools do
   @spec get(map(), map()) :: {:ok, map()} | {:error, String.t()}
   def get(%{exchange_id: exchange_id} = arguments, context) when is_binary(exchange_id) do
     with {:ok, exchange} <- exchange(exchange_id, context),
-         {:ok, pipeline} <- from_exchange(arguments[:pipeline_id], exchange, context),
+         {:ok, pipeline} <- from_exchange(arguments, exchange, context),
          {:ok, drawn} <- exchange_test(exchange_id, context) do
-      stored_tests = if pipeline.id, do: stored_tests_text(pipeline.id, context)
+      stored_tests = if pipeline.id, do: stored_tests_text(pipeline, arguments, context)
 
       {:ok,
        %{
@@ -132,16 +139,17 @@ defmodule Alternera.Mcp.PipelineTextTools do
        }
        |> with_script_starters(drawn.draft, context.tenant)
        |> with_rules(context.tenant, if(pipeline.id, do: :stored, else: :new))
-       |> with_specs(pipeline.id, context)}
+       |> with_specs(pipeline.id, context)
+       |> whose(arguments, context)}
     end
   end
 
   def get(arguments, context) do
     with {:ok, id} <- pipeline_id(arguments),
-         {:ok, pipeline} <- stored(id, context) do
-      tests = stored_tests_text(pipeline.id, context)
+         {:ok, pipeline} <- source(id, arguments, context) do
+      tests = stored_tests_text(pipeline, arguments, context)
 
-      case linked_exchange_test(tests, pipeline, context) do
+      case linked_exchange_test(tests, pipeline, arguments, context) do
         {:ok, drawn} ->
           {:ok, drawn}
 
@@ -150,10 +158,30 @@ defmodule Alternera.Mcp.PipelineTextTools do
            pipeline
            |> stored_text(tests, context)
            |> with_rules(context.tenant, :stored)
-           |> with_specs(pipeline.id, context)}
+           |> with_specs(pipeline.id, context)
+           |> whose(arguments, context)}
       end
     end
   end
+
+  # The pipeline as the request draft among the arguments says it, else as
+  # it is saved.
+  defp source(_id, %{request_draft: %{pipeline: pipeline}}, _context), do: {:ok, pipeline}
+  defp source(id, _arguments, context), do: stored(id, context)
+
+  defp whose(result, %{request_draft: target}, context),
+    do: RequestDrafts.shown(result, target, context)
+
+  defp whose(result, _arguments, context),
+    do:
+      RequestDrafts.put_elsewhere(
+        result,
+        result.pipeline_id,
+        context,
+        "request_drafts lists the open requests that hold a draft of this pipeline: a change " <>
+          "for one of them goes in its request draft (read and save with its request_id), not " <>
+          "in the pipeline."
+      )
 
   defp stored_text(pipeline, tests, context) do
     ids_to_names = context |> pipelines() |> Map.new(&{to_string(&1.id), &1.name})
@@ -176,9 +204,16 @@ defmodule Alternera.Mcp.PipelineTextTools do
   # made-up body, where the linked exchange had it inside `order`, and its
   # test passed on a pipeline that did not do what was asked. An exchange
   # that cannot be read leaves the template.
-  defp linked_exchange_test(tests, %{source_exchange_id: exchange_id} = pipeline, context)
+  defp linked_exchange_test(
+         tests,
+         %{source_exchange_id: exchange_id} = pipeline,
+         arguments,
+         context
+       )
        when tests in [nil, ""] and is_binary(exchange_id) do
-    case get(%{exchange_id: exchange_id, pipeline_id: pipeline.id}, context) do
+    from = %{exchange_id: exchange_id, pipeline_id: pipeline.id}
+
+    case get(Map.merge(from, Map.take(arguments, [:request_draft])), context) do
       {:ok, drawn} ->
         {:ok, drawn}
 
@@ -192,7 +227,7 @@ defmodule Alternera.Mcp.PipelineTextTools do
     end
   end
 
-  defp linked_exchange_test(_tests, _pipeline, _context), do: nil
+  defp linked_exchange_test(_tests, _pipeline, _arguments, _context), do: nil
 
   # The Script step's starter (`Pipelines.StepEditing.starter/4`, the
   # editor's "Generate from step input") for each recorded body it can
@@ -441,7 +476,9 @@ defmodule Alternera.Mcp.PipelineTextTools do
     end
   end
 
-  defp render(pipeline, context) do
+  @doc "`pipeline` (a stored one, or a draft laid over it) as its text."
+  @spec render(map(), map()) :: String.t()
+  def render(pipeline, context) do
     ids_to_names = context |> pipelines() |> Map.new(&{to_string(&1.id), &1.name})
     pipeline |> Map.from_struct() |> PipelineText.render(ids_to_names)
   end
@@ -457,10 +494,12 @@ defmodule Alternera.Mcp.PipelineTextTools do
     end
   end
 
-  defp from_exchange(nil, exchange, context),
-    do: PipelineFromExchange.seed(exchange, context.tenant)
-
-  defp from_exchange(pipeline_id, _exchange, context), do: stored(pipeline_id, context)
+  defp from_exchange(arguments, exchange, context) do
+    case arguments[:pipeline_id] do
+      nil -> PipelineFromExchange.seed(exchange, context.tenant)
+      id -> source(id, arguments, context)
+    end
+  end
 
   defp exchange_test(exchange_id, context) do
     case PipelineTestApi.exchange_test(exchange_id, context) do
@@ -494,8 +533,8 @@ defmodule Alternera.Mcp.PipelineTextTools do
     """
   end
 
-  defp stored_tests_text(pipeline_id, context) do
-    case PipelineTestApi.pipeline_tests(to_string(pipeline_id), context) do
+  defp stored_tests_text(%{id: pipeline_id}, arguments, context) do
+    case tests_of(pipeline_id, arguments, context) do
       {:ok, tests} ->
         PipelineTestsText.render(tests, context)
 
@@ -504,6 +543,12 @@ defmodule Alternera.Mcp.PipelineTextTools do
         nil
     end
   end
+
+  # The request's own tests on a request draft, else the pipeline's.
+  defp tests_of(_id, %{request_draft: target}, context), do: RequestDrafts.tests(target, context)
+
+  defp tests_of(id, _arguments, context),
+    do: PipelineTestApi.pipeline_tests(to_string(id), context)
 
   @doc """
   `check_pipeline_text`: the text read and checked as a save over
@@ -515,6 +560,7 @@ defmodule Alternera.Mcp.PipelineTextTools do
          :ok <- not_a_copy(fields, arguments, context, :check),
          {:ok, tested} <- tested(fields, arguments, context, "run"),
          {:ok, removes} <- removes(fields, arguments, context),
+         {:ok, own} <- own_tested(fields, arguments, context),
          {:ok, callers} <- callers_tested(fields, arguments, context) do
       warnings =
         warnings ++ name_warnings(tested) ++ removal_warning(removes) ++ caller_warning(callers)
@@ -522,6 +568,7 @@ defmodule Alternera.Mcp.PipelineTextTools do
       {:ok,
        %{valid: true, warnings: warnings}
        |> Map.merge(verdict(tested))
+       |> Map.merge(own)
        |> Map.merge(caller_verdict(callers))
        |> then(&if(removes == [], do: &1, else: Map.put(&1, :removes, removes)))}
     end
@@ -535,10 +582,40 @@ defmodule Alternera.Mcp.PipelineTextTools do
         {:ok, []}
 
       id ->
-        with {:ok, stored} <- stored(id, context),
+        with {:ok, stored} <- source(id, arguments, context),
              do: {:ok, PipelineText.removals(stored, fields)}
     end
   end
+
+  # On a request draft, the pipeline's own tests beside the request's: they
+  # refuse nothing there, since the request may be there to change what
+  # they say.
+  defp own_tested(fields, %{request_draft: target} = arguments, context) do
+    with {:ok, owner, pipeline} <- run_owner(fields, arguments, context),
+         {:ok, tests} <- PipelineTestApi.pipeline_tests(to_string(pipeline.id), context),
+         {:ok, run} <-
+           PipelineTestsText.run(
+             [],
+             owner,
+             tests,
+             context,
+             RequestDrafts.pipelines(target, context)
+           ) do
+      if tests == [],
+        do: {:ok, %{}},
+        else: {:ok, %{pipeline_tests_passed: run.passed, pipeline_tests: run.results}}
+    else
+      {:error, %Ash.Error.Forbidden{} = error} ->
+        Logger.info("check_pipeline_text: the caller may not run tests: #{inspect(error)}")
+        {:ok, %{}}
+
+      {:error, error} ->
+        ErrorLog.log("run the pipeline's tests on a request draft", error)
+        {:error, "The pipeline's tests could not run: #{error_message(error)}"}
+    end
+  end
+
+  defp own_tested(_fields, _arguments, _context), do: {:ok, %{}}
 
   defp removal_warning([]), do: []
 
@@ -558,7 +635,7 @@ defmodule Alternera.Mcp.PipelineTextTools do
       {:ok, nil}
     else
       with {:ok, owner, _stored} <- run_owner(fields, arguments, context) do
-        case PipelineTestsText.run_callers(owner, context) do
+        case PipelineTestsText.run_callers(owner, context, base(arguments, context)) do
           {:ok, run} ->
             {:ok, run}
 
@@ -594,12 +671,44 @@ defmodule Alternera.Mcp.PipelineTextTools do
 
   defp caller_warning(_callers), do: []
 
+  # The pipelines the text runs among: the tenant's, with a request's drafts
+  # in place on a request draft; nil for the tenant's as they are saved.
+  defp base(%{request_draft: target}, context), do: RequestDrafts.pipelines(target, context)
+  defp base(_arguments, _context), do: nil
+
   @doc """
   `save_pipeline_text`: the text read, checked and saved, as a new
-  pipeline or over `pipeline_id`.
+  pipeline, over `pipeline_id`, or in a request's draft of it.
   """
   @spec save(map(), map()) :: {:ok, map()} | {:error, String.t()}
-  def save(%{tests: tests} = arguments, context) when is_binary(tests) do
+  def save(%{request_draft: _target} = arguments, context),
+    do: RequestDrafts.save(arguments, context)
+
+  def save(%{text: blank}, _context) when blank in [nil, ""],
+    do: {:error, "text is required: only a save to a request draft (request_id) goes without it."}
+
+  def save(arguments, context) when not is_map_key(arguments, :text),
+    do: save(Map.put(arguments, :text, nil), context)
+
+  def save(arguments, context) do
+    with {:ok, saved} <- save_itself(arguments, context) do
+      {:ok,
+       if(arguments[:pipeline_id],
+         do:
+           RequestDrafts.put_elsewhere(
+             saved,
+             saved.pipeline_id,
+             context,
+             "This saved the pipeline itself. request_drafts lists the open requests that hold " <>
+               "a draft of it, which is now behind: a change for one of them goes in its " <>
+               "request draft (save with its request_id)."
+           ),
+         else: saved
+       )}
+    end
+  end
+
+  defp save_itself(%{tests: tests} = arguments, context) when is_binary(tests) do
     with {:ok, fields, _warnings} <- read_and_check(arguments, context),
          :ok <- not_a_copy(fields, arguments, context),
          {:ok, tested} <- tested(fields, arguments, context, "saved"),
@@ -614,7 +723,7 @@ defmodule Alternera.Mcp.PipelineTextTools do
     end
   end
 
-  def save(arguments, context) do
+  defp save_itself(arguments, context) do
     with {:ok, fields, _warnings} <- read_and_check(arguments, context),
          :ok <- not_a_copy(fields, arguments, context),
          needs_test = untested_new(fields, arguments, context),
@@ -687,9 +796,22 @@ defmodule Alternera.Mcp.PipelineTextTools do
 
     with true <- arguments[:pipeline_id] in [nil, ""] and is_binary(name),
          %{id: id} <- Enum.find(pipelines(context), &(&1.name == name)) do
-      {:error, copy_refusal(action, name, id)}
+      {:error, copy_refusal(action, name, id) <> for_request(id, context)}
     else
       _new -> :ok
+    end
+  end
+
+  # In a conversation on a request the change goes to its draft, so that
+  # the call above is not refused in its turn.
+  defp for_request(id, context) do
+    case RequestWork.current(Map.get(context, :actor)) do
+      {:ok, %{open?: true, id: request_id}} ->
+        " To change it for the request, call again with request_id #{request_id} and " <>
+          "pipeline_id #{id}: that is its request draft."
+
+      _none ->
+        ""
     end
   end
 
@@ -710,15 +832,16 @@ defmodule Alternera.Mcp.PipelineTextTools do
     given = arguments[:tests]
 
     with {:ok, owner, stored_pipeline} <- run_owner(fields, arguments, context),
-         {:ok, stored} <- stored_tests(stored_pipeline, context),
+         {:ok, stored} <- stored_tests(stored_pipeline, arguments, context),
          {:ok, written} <- written_tests(given),
-         {:ok, written} <- PipelineTestsText.resolve(written, given, stored, context) do
+         {:ok, also} <- also_shown(arguments, context),
+         {:ok, written} <- PipelineTestsText.resolve(written, given, stored, context, also) do
       if written == [] and stored == [] do
         {:ok, nil}
       else
         drafts = PipelineTestsText.drafts(written, owner, stored)
 
-        case PipelineTestsText.run(drafts, owner, stored, context) do
+        case PipelineTestsText.run(drafts, owner, stored, context, base(arguments, context)) do
           {:ok, run} ->
             {:ok,
              Map.merge(run, %{
@@ -743,6 +866,47 @@ defmodule Alternera.Mcp.PipelineTextTools do
     end
   end
 
+  # On a request draft the pipeline's own tests are shown too, so a masked
+  # value copied from one of them has its token there.
+  defp also_shown(%{request_draft: target}, context) do
+    case PipelineTestApi.pipeline_tests(to_string(target.live.id), context) do
+      {:ok, tests} ->
+        {:ok, tests}
+
+      {:error, error} ->
+        ErrorLog.log("read the tests of pipeline #{target.live.id}", error)
+        {:error, "The pipeline's tests could not be read: #{error_message(error)}"}
+    end
+  end
+
+  defp also_shown(_arguments, _context), do: {:ok, []}
+
+  @doc """
+  The tests `arguments` write, over the stored ones, run on `pipeline`, a
+  request draft with a text laid over it (`laid_over/2`), as `tested/4`
+  runs a text's.
+  """
+  @spec tested(map(), map(), map()) :: {:ok, map() | nil} | {:error, String.t()}
+  def tested(pipeline, arguments, context),
+    do: tested(%{}, put_in(arguments.request_draft.pipeline, pipeline), context, "saved")
+
+  @doc "The tests `arguments` write as drafts to save on a request draft, not run."
+  @spec written(map(), map(), map()) :: {:ok, map()} | {:error, String.t()}
+  def written(pipeline, arguments, context) do
+    given = arguments[:tests]
+
+    with {:ok, stored} <- stored_tests(pipeline, arguments, context),
+         {:ok, written} <- written_tests(given),
+         {:ok, also} <- also_shown(arguments, context),
+         {:ok, written} <- PipelineTestsText.resolve(written, given, stored, context, also) do
+      {:ok,
+       %{
+         drafts: PipelineTestsText.drafts(written, unsaved(pipeline, %{}), stored),
+         name_warnings: PipelineTestsText.name_warnings(written, stored, context.tenant)
+       }}
+    end
+  end
+
   defp written_tests(nil), do: {:ok, []}
   defp written_tests(text), do: PipelineTestsText.read(text)
 
@@ -764,15 +928,15 @@ defmodule Alternera.Mcp.PipelineTextTools do
         {:ok, PipelineTestsText.new_pipeline(given, context.tenant), nil}
 
       id ->
-        with {:ok, pipeline} <- stored(id, context),
+        with {:ok, pipeline} <- source(id, arguments, context),
              do: {:ok, unsaved(pipeline, StepDefaults.stamp_new(fields, pipeline)), pipeline}
     end
   end
 
-  defp stored_tests(nil, _context), do: {:ok, []}
+  defp stored_tests(nil, _arguments, _context), do: {:ok, []}
 
-  defp stored_tests(pipeline, context) do
-    case PipelineTestApi.pipeline_tests(to_string(pipeline.id), context) do
+  defp stored_tests(pipeline, arguments, context) do
+    case tests_of(pipeline.id, arguments, context) do
       {:ok, tests} ->
         {:ok, tests}
 
@@ -782,19 +946,22 @@ defmodule Alternera.Mcp.PipelineTextTools do
     end
   end
 
-  # The tenant's warning rules on the names of the tests written.
-  defp name_warnings(%{name_warnings: warnings}), do: warnings
-  defp name_warnings(_tested), do: []
+  @doc "The tenant's warning rules on the names of the tests written (`tested/3`)."
+  @spec name_warnings(map() | nil) :: [String.t()]
+  def name_warnings(%{name_warnings: warnings}), do: warnings
+  def name_warnings(_tested), do: []
 
   defp verdict(nil), do: %{}
 
   defp verdict(%{passed: passed, results: results}),
     do: %{tests_passed: passed, tests: results}
 
-  defp all_passed(nil), do: :ok
-  defp all_passed(%{passed: true}), do: :ok
+  @doc "`:ok` when every test of a run (`tested/3`) passed, else which did not, and why."
+  @spec all_passed(map() | nil) :: :ok | {:error, String.t()}
+  def all_passed(nil), do: :ok
+  def all_passed(%{passed: true}), do: :ok
 
-  defp all_passed(%{results: results}) do
+  def all_passed(%{results: results}) do
     failing =
       results
       |> Enum.reject(&(&1.outcome == :passed))
@@ -880,13 +1047,18 @@ defmodule Alternera.Mcp.PipelineTextTools do
   """
   @spec unsaved(map(), map()) :: map()
   def unsaved(stored, fields) do
-    given =
-      for {key, value} <- fields,
-          not is_nil(value),
-          into: %{},
-          do: {String.to_existing_atom(key), value}
+    stored |> PipelineTests.stored_form() |> Map.merge(given(fields))
+  end
 
-    stored |> PipelineTests.stored_form() |> Map.merge(given)
+  @doc "`pipeline` with the fields a text gives over it, a field left out kept."
+  @spec laid_over(Pipeline.t(), map()) :: Pipeline.t()
+  def laid_over(%Pipeline{} = pipeline, fields), do: struct(pipeline, given(fields))
+
+  defp given(fields) do
+    for {key, value} <- fields,
+        not is_nil(value),
+        into: %{},
+        do: {String.to_existing_atom(key), value}
   end
 
   @doc """
@@ -980,7 +1152,9 @@ defmodule Alternera.Mcp.PipelineTextTools do
            fields
            |> Map.put("pipeline_id", id)
            |> Map.put("expected_updated_at", arguments[:expected_updated_at])
-           |> Map.put("force", arguments[:force])}
+           |> Map.put("force", arguments[:force])
+           # `save_pipeline_text` has asked where the change goes.
+           |> Map.put("pipeline_itself", true)}
       end
 
     PipelinesTools
@@ -1019,9 +1193,11 @@ defmodule Alternera.Mcp.PipelineTextTools do
   defp stored_or_new(nil, _context), do: {:ok, nil}
   defp stored_or_new(id, context), do: stored(id, context)
 
-  defp stored(nil, _context), do: {:error, "pipeline_id is required"}
+  @doc "The pipeline `id`, read as the caller."
+  @spec stored(String.t() | nil, map()) :: {:ok, Pipeline.t()} | {:error, String.t()}
+  def stored(nil, _context), do: {:error, "pipeline_id is required"}
 
-  defp stored(id, context) do
+  def stored(id, context) do
     case Ash.get(Pipeline, id, actor: Map.get(context, :actor), tenant: context.tenant) do
       {:ok, pipeline} ->
         {:ok, pipeline}

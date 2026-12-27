@@ -1358,7 +1358,7 @@ is brought up to date as it is read, one version at a time:
   `work_tasks/`, each with where it comes from (a request, or a system by
   key), who does it (a user by email, a person by name, or the
   assistant) and the minutes people recorded; and each request carries
-  the builder's section checks, estimate, what was agreed, a hand-over message
+  the builder's section checks, estimate, analysis and plan, a hand-over message
   written but not sent yet, and the owners' yeses by system key. The
   assistant's time is not carried: it is read from its conversation,
   which an export does not hold. A file of an older
