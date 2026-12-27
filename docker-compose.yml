@@ -53,6 +53,8 @@ services:
         USER_GID: ${USER_GID:-1000}
         DOCKER_GID: ${DOCKER_GID:-989}
     container_name: alternera_app
+    # The entrypoint starts the application as permanent, so this also covers
+    # an application that stops while its VM would otherwise live on.
     restart: unless-stopped
     # Graceful shutdown window. Docker sends SIGTERM, waits up to this long for
     # the app to exit cleanly, then SIGKILLs. Budget breakdown:

@@ -7,7 +7,12 @@ defmodule Alternera.MixProject do
       version: "0.9.0",
       elixir: "~> 1.19",
       elixirc_paths: elixirc_paths(Mix.env()),
-      start_permanent: Mix.env() == :prod,
+      # A permanent application takes the VM down with it when it stops, so
+      # whatever supervises the VM (Docker's restart policy) starts it again.
+      # scripts/docker-entrypoint.sh asks for that in dev: a dev server whose
+      # application has exited is otherwise a live VM serving nothing.
+      start_permanent:
+        Mix.env() == :prod or System.get_env("ALTERNERA_START_PERMANENT") == "true",
       aliases: aliases(),
       deps: deps() ++ plugin_deps(),
       lockfile: lockfile(),

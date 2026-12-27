@@ -968,7 +968,17 @@ endif::[]
   `mix compile` that fails afterwards returns before the row is created,
   so the trigger leaves nothing on screen, three Oban attempts and then a
   log line. A release without git or Mix takes the same direct path,
-  with the SHA and branch read from the runner manifest.
+  with the SHA and branch read from the runner manifest. Between the pull
+  and the halt the sources are newer than the running code, so a dev
+  server with the code reloader on recompiles inside the VM on its next
+  web request, and that unloads modules while supervised processes call
+  them; one that crashes past its supervisor's restart limit (a trigger
+  coordinator reading its resources, for one) stops the application. A
+  box that updates itself sets `CODE_RELOADER=false`. Should the application stop
+  anyway, `scripts/docker-entrypoint.sh` has started it as permanent
+  (`ALTERNERA_START_PERMANENT=true`, read by `start_permanent` in
+  `mix.exs`), so the VM exits with it and the container's restart policy
+  brings it up on the pulled code.
 * `TestWorker` waits for the target to report healthy, then calls
   `GET /api/test/metrics/report` with the suite's key to confirm the
   test-mode API is mounted, for the local target as for any other. The

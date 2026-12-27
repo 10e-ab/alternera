@@ -31,6 +31,13 @@ mix alternera.wasm_host --check >/dev/null 2>&1 \
 mix ecto.migrate
 mix run priv/repo/seeds.exs
 
+# Start the application as permanent (mix.exs reads this): if it ever stops,
+# the VM exits and the compose file's `restart: unless-stopped` starts the
+# container again. Without it `mix phx.server` keeps the VM alive after the
+# application has shut down, the container reads "Up" and nothing listens.
+# Exported only here, so the mix tasks above start as they always did.
+export ALTERNERA_START_PERMANENT=true
+
 if [ -n "$ERLANG_COOKIE" ]; then
   # Write cookie to file (not cmdline args) to avoid /proc/<pid>/cmdline exposure.
   # The cookie remains visible via `env` inside the container to anyone who can exec in.

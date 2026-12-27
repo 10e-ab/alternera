@@ -167,6 +167,11 @@ config :alternera, AlterneraWeb.Endpoint,
   # the other dev-only plugs in AlterneraWeb.Endpoint. The demo
   # environment (alternera-launch/demo-env) sets it: it mounts this
   # checkout, and a recompile under the running demo shuts the app down.
+  # A box whose Observatory updates itself (a scheduled run that pulls,
+  # compiles and restarts) sets it for the same reason: a request that
+  # arrives between the pull and the restart otherwise recompiles inside
+  # the running VM, which unloads modules while supervised processes call
+  # them.
   code_reloader: System.get_env("CODE_RELOADER") != "false",
   debug_errors: true,
   # secret_key_base is set in config/runtime.exs: SECRET_KEY_BASE if set,
