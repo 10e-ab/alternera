@@ -588,6 +588,35 @@ defmodule Alternera.Plugins.RequestRunTest do
       assert %{retry?: false, max_attempts: 3} = Request.replay_failure(opts, answered(409))
     end
 
+    test "a retry condition is tried on the recorded answer" do
+      reason = %{"path" => "$.reason", "values" => ["taken"]}
+      retry = %{"max_attempts" => 2, "on" => ["409"], "when" => reason}
+
+      assert %{retry?: true} = Request.replay_failure(opts(%{"retry" => retry}), answered(409))
+
+      other = put_in(retry, ["when", "values"], ["locked"])
+      assert %{retry?: false} = Request.replay_failure(opts(%{"retry" => other}), answered(409))
+    end
+
+    test "a recorded body is decoded, whatever coding its headers name" do
+      retry = %{
+        "on" => ["409"],
+        "when" => %{"path" => "$.reason", "values" => ["taken"]}
+      }
+
+      recorded = fn coding ->
+        answered(409)
+        |> put_in([:response_headers, "content-encoding"], coding)
+        |> Map.put(:response_body_decompressed, true)
+      end
+
+      opts = opts(%{"retry" => retry})
+      assert %{retry?: true, extra: extra} = Request.replay_failure(opts, recorded.("gzip"))
+      assert extra.response["headers"]["content-encoding"] == "gzip"
+      # Live, the step cannot decode this one.
+      assert %{retry?: false} = Request.replay_failure(opts, recorded.("br"))
+    end
+
     test "says when the step would renew its token: a 401 to a step that authorizes" do
       assert %{renews?: true} =
                Request.replay_failure(opts(%{"authorize" => true}), answered(401))

@@ -210,7 +210,8 @@ with `http_status`: `error.status` holds the status and `error.response`
 the answer's status, headers and body, so an **On error**, a catch and a
 script's `err.response.body` see what they would see on live traffic.
 
-When the step has a `retry` whose `on` covers the status, the run makes
+When the step has a `retry` whose `on` covers the status, and whose
+`when`, if it has one, finds its value in the answer's body, the run makes
 the next attempt and takes the step's next answer, up to `max_attempts`,
 without waiting out `delay_ms`. So a step's answers are numbered per
 attempt, from 0: a step with two attempts that should succeed on the

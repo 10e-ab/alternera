@@ -213,9 +213,12 @@ defmodule AlterneraWeb.UserDocs.Generated.Plugins do
       fields_table(fields) <> rules_section("Each entry's fields", Map.get(item, :rules, []))
   end
 
+  # An object inside it is named by its path (`retry.when`).
   defp variants_section(%{key: key, type: :map, fields: fields} = field) do
     "#{Markdown.code(key)} is an object:\n\n" <>
-      fields_table(fields) <> rules_section("Its fields", Map.get(field, :rules, []))
+      fields_table(fields) <>
+      rules_section("Its fields", Map.get(field, :rules, [])) <>
+      Enum.map_join(fields, "", &variants_section(%{&1 | key: "#{key}.#{&1.key}"}))
   end
 
   defp variants_section(_field), do: ""

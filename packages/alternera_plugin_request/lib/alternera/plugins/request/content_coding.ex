@@ -54,6 +54,18 @@ defmodule Alternera.Plugins.Request.ContentCoding do
     end
   end
 
+  @doc """
+  `headers` as `decode/2` leaves them once it decoded the body: for a body
+  that is stored decoded beside the headers it came with. A coding the step
+  does not decode stays, so such a body is still refused.
+  """
+  @spec decoded_headers([{String.t(), String.t()}]) :: [{String.t(), String.t()}]
+  def decoded_headers(headers) do
+    if coding(headers) in ["gzip", "x-gzip", "deflate"],
+      do: drop_coding(headers),
+      else: headers
+  end
+
   defp coding(headers) do
     case for({name, value} <- headers, String.downcase(name) == "content-encoding", do: value) do
       [] ->
