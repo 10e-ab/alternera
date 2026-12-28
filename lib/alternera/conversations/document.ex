@@ -21,7 +21,8 @@ defmodule Alternera.Conversations.Document do
     domain: Alternera.Conversations,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshJsonApi.Resource]
+    extensions: [AshJsonApi.Resource],
+    notifiers: [Alternera.Conversations.ChangedNotifier]
 
   alias Alternera.Conversations.Changes
   alias Alternera.Conversations.Validations

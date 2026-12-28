@@ -310,7 +310,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
   def handle("flow_history_panel", %{"tab" => panel}, state, _user),
     do: FlowHistory.show_panel(state, panel)
 
-  def handle("flow_history_restore", %{"revision" => revision}, state, user) do
+  def handle("flow_history_restore", %{"revision" => revision}, state, user)
+      when revision != "draft" do
     with_revision(revision, state, fn number ->
       case FlowHistory.restore(state, number, user) do
         {:ok, restored} ->
@@ -331,7 +332,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
     do: FlowHistory.cancel_task(state)
 
   def handle("flow_history_link", %{"revision" => revision, "task_id" => task_id}, state, user)
-      when task_id != "",
+      when task_id != "" and revision != "draft",
       do: with_revision(revision, state, &FlowHistory.link_task(state, &1, task_id, user))
 
   def handle("flow_history_link", _params, state, _user), do: state
@@ -1017,6 +1018,16 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
 
   # A field of the saved pipeline (atom keys) or of the draft (string keys).
   defp field(map, key), do: Map.get(map, String.to_existing_atom(key)) || Map.get(map, key)
+
+  # The request's draft is a version in its own History (`FlowHistory`).
+  defp with_revision("draft" = shown, state, fun) do
+    if FlowRequestDraft.draft?(state) do
+      fun.(:draft)
+    else
+      Logger.warning("Pipeline flow: ignored a History event for #{shown}: no request's draft")
+      state
+    end
+  end
 
   defp with_revision(revision, state, fun) do
     case Integer.parse(to_string(revision)) do

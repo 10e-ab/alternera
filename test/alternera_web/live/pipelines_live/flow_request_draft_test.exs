@@ -243,13 +243,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestDraftTest do
 
   describe "the draft's flow" do
     test "leaves out what is the live pipeline's alone", ctx do
-      {:ok, view, _html} = live(ctx.conn, draft_path(ctx, "&pipeline_tab=history"))
+      {:ok, view, _html} = live(ctx.conn, draft_path(ctx, "&pipeline_tab=alerts"))
 
       assert flow(view).details_tab == :configuration
-
-      for tab <- ~w(alerts history),
-          do: refute(has_element?(view, "#pipeline-flow-mode-#{tab}"))
-
+      refute has_element?(view, "#pipeline-flow-mode-alerts")
       assert has_element?(view, "#pipeline-flow-mode-tests")
     end
 
@@ -740,6 +737,155 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestDraftTest do
       # Its unsaved changes are no other flow's preview.
       assert [%{state: %{parallel: %{called_drafts: called}}}] = tabs(view)
       assert called == %{}
+    end
+  end
+
+  describe "History in the draft" do
+    @list "#pipeline-flow-history-list"
+    @panel "#pipeline-flow-history"
+
+    defp history(ctx, query \\ "") do
+      {:ok, view, _html} = live(ctx.conn, draft_path(ctx, "&pipeline_tab=history" <> query))
+      view
+    end
+
+    # The pipeline itself, saved by someone else.
+    defp save_pipeline(ctx, attrs) do
+      ctx
+      |> pipeline()
+      |> Ash.Changeset.for_update(:update, attrs, tenant: ctx.tenant.id, actor: ctx.admin)
+      |> Ash.update!()
+    end
+
+    test "opens on what the draft changes, above the pipeline's versions", ctx do
+      write_draft(ctx, "2")
+      view = history(ctx)
+
+      assert has_element?(view, "#pipeline-flow-mode-history[aria-checked='true']")
+      assert has_element?(view, "#{@list} li:first-child[data-revision='draft']", "Draft")
+      assert has_element?(view, "#{@list} [data-revision='draft'][aria-current='true']")
+      assert has_element?(view, "#{@list} [data-revision='1']", "current")
+
+      assert has_element?(view, "#{@panel} h2", "Revision 1 → draft")
+      assert has_element?(view, "#pipeline-flow-history-steps", "tag")
+      assert has_element?(view, "#pipeline-flow-history-steps", "changed")
+      refute has_element?(view, "#pipeline-flow-history-behind")
+
+      view |> element("#pipeline-flow-history-text") |> render_click()
+      assert has_element?(view, "#pipeline-flow-history-text-diff", "x-part")
+    end
+
+    test "says so when the draft changes nothing", ctx do
+      assert has_element?(
+               history(ctx),
+               "#pipeline-flow-history-unchanged",
+               "the draft is the same as revision 1"
+             )
+    end
+
+    test "what the pipeline changed since is not the draft's", ctx do
+      write_draft(ctx, "2")
+      save_pipeline(ctx, %{after: [tag("1"), %{tag("9") | "id" => "later"}]})
+      view = history(ctx)
+
+      assert has_element?(view, "#{@panel} h2", "Revision 1 → draft")
+      assert has_element?(view, "#pipeline-flow-history-behind", "saved once")
+      assert has_element?(view, "#pipeline-flow-history-up-to-date")
+      refute has_element?(view, "#pipeline-flow-history-removed")
+
+      # Compared with the pipeline as it is now, asked for.
+      view |> element("#pipeline-flow-history-compare-1") |> render_click()
+      view |> element("#pipeline-flow-history-compare-2") |> render_click()
+      assert has_element?(view, "#{@panel} h2", "Revision 2 → draft")
+      assert has_element?(view, "#pipeline-flow-history-removed", "later")
+      assert has_element?(view, "#pipeline-flow-history-behind", "as if the draft had taken it")
+    end
+
+    test "draws a version read only, and changes neither pipeline nor draft", ctx do
+      write_draft(ctx, "2")
+      save_pipeline(ctx, %{priority: 60})
+      before = {pipeline(ctx).revision, definition(ctx)}
+      view = history(ctx)
+
+      for revision <- [1, 2] do
+        view |> element("#pipeline-flow-history-pick-#{revision}") |> render_click()
+        assert has_element?(view, "#{@panel} h2", "Revision #{revision}")
+        refute has_element?(view, "#pipeline-flow-history-restore")
+        refute has_element?(view, "#pipeline-flow-revision")
+        refute has_element?(view, "#pipeline-flow-history-task-choose")
+        assert flow(view).pipeline.priority == if(revision == 1, do: 50, else: 60)
+        assert flow(view).draft == nil
+        refute FlowRequestDraft.drawn?(flow(view))
+      end
+
+      for {event, params} <- [
+            {"flow_history_restore", %{"revision" => "1"}},
+            {"flow_history_link", %{"revision" => "1", "task_id" => Ecto.UUID.generate()}},
+            {"flow_history_unlink", %{"id" => Ecto.UUID.generate()}}
+          ] do
+        render_click(view, event, params)
+        assert {:error, _why} = flow(view).edit_notice
+      end
+
+      # The pipeline as it is now is drawn: no edit reaches it or the draft.
+      for {event, params} <- [
+            {"flow_edit", %{}},
+            {"flow_add_label", %{"label" => %{"key" => "team", "value" => "orders"}}},
+            {"flow_remove", %{"path" => "after/0"}},
+            {"flow_save", %{}}
+          ],
+          do: render_click(view, event, params)
+
+      assert {pipeline(ctx).revision, definition(ctx)} == before
+
+      # Back on the draft, and out of History: the draft is drawn.
+      view |> element("#pipeline-flow-history-pick-draft") |> render_click()
+      assert has_element?(view, "#{@panel} h2", "Revision 1 → draft")
+
+      view |> element("#pipeline-flow-history-pick-1") |> render_click()
+      view |> element("#pipeline-flow-mode [phx-value-tab='configuration']") |> render_click()
+      assert FlowRequestDraft.drawn?(flow(view))
+      assert flow(view).pipeline.priority == 50
+      assert has_element?(view, "#pipeline-flow-request-draft")
+    end
+
+    test "follows a save of the draft and of the pipeline", ctx do
+      view = history(ctx)
+      assert has_element?(view, "#pipeline-flow-history-unchanged")
+
+      write_draft(ctx, "2")
+      render(view)
+      assert has_element?(view, "#pipeline-flow-history-steps", "tag")
+
+      save_pipeline(ctx, %{priority: 60})
+      render(view)
+      assert has_element?(view, "#{@list} [data-revision='2']", "current")
+      assert has_element?(view, "#pipeline-flow-history-behind", "saved once")
+      assert has_element?(view, "#{@panel} h2", "Revision 1 → draft")
+      refute has_element?(view, "#pipeline-flow-history-meta")
+
+      # Brought up to date, it is compared with the revision it now stands on.
+      {:ok, preview} = Drafts.up_to_date(stored(ctx, RequestDraft, ctx.draft.id), %{})
+      {:ok, _draft} = Drafts.bring_up_to_date(preview, ctx.admin)
+      render(view)
+      assert has_element?(view, "#{@panel} h2", "Revision 2 → draft")
+      refute has_element?(view, "#pipeline-flow-history-behind")
+      assert has_element?(view, "#pipeline-flow-history-steps", "tag")
+    end
+
+    test "in Parallel the editor holds the draft, marked", ctx do
+      write_draft(ctx, "2")
+      view = history(ctx, "&pipeline_layout=parallel")
+
+      assert has_element?(view, ~s|[data-pipeline-step][data-step-id="tag"][data-diff="changed"]|)
+
+      # A version is on the canvas, as in the pipeline's own History.
+      view |> element("#pipeline-flow-history-pick-1") |> render_click()
+      assert has_element?(view, ".hidden #pipeline-flow-parallel #pipeline-editor-form")
+
+      view |> element("#pipeline-flow-history-pick-draft") |> render_click()
+      refute has_element?(view, ".hidden #pipeline-flow-parallel")
+      assert has_element?(view, ~s|[data-pipeline-step][data-step-id="tag"][data-diff="changed"]|)
     end
   end
 end

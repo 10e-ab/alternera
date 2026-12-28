@@ -13,10 +13,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestDraft do
       draft row and never the pipeline;
     * Tests adds the tests the request's draft holds, and runs on the
       request's drafts (`FlowTests`);
-    * what is the live pipeline's alone is not offered: Alerts, Executions
-      and History, its triggers and API section, the replay, and anything
-      that writes to a pipeline outside the editing session (a step's kept
-      output, Make it a pipeline, another pipeline's step).
+    * History compares it with the pipeline's versions (`FlowHistory`), and
+      restores or links none of them;
+    * what is the live pipeline's alone is not offered: Alerts, its triggers
+      and API section, and anything that writes to a pipeline outside the
+      editing session (a step's kept output, Make it a pipeline, another
+      pipeline's step).
 
   A draft of a request no longer open (declined) is shown read only.
   """
@@ -46,6 +48,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestDraft do
   @doc "Whether the flow draws the request's draft itself, not a revision of the live pipeline."
   @spec drawn?(term()) :: boolean()
   def drawn?(%{executions: %{home: %{}}}), do: false
+  # History draws one of the pipeline's versions.
+  def drawn?(%{revision: %{}}), do: false
   def drawn?(state), do: draft?(state)
 
   @doc "What `FlowState.read/4` and `read_revision/5` take to read `state` again as it is drawn."

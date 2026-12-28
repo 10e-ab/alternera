@@ -719,7 +719,8 @@ defmodule Alternera.Mcp.PipelineGuide do
     tls, timeout, unavailable, forward_pipeline_failed, not_found (grant
     removed), depth_exceeded, invalid_request, auth_failed. Attempts share
     the step's timeout_ms; attempt_timeout_ms cuts a held one off for a
-    retry. The call is an exchange of its own; search_http_proxy_logs
+    retry. Every attempt and redirect is recorded as an exchange of its
+    own, so each try can be seen afterwards; search_http_proxy_logs
     takes parent_exchange_id to list a call's, and trace_id for every
     exchange of the chain (the client's and its calls at any depth share
     one). A whole-body source held on disk is sent from the file; a

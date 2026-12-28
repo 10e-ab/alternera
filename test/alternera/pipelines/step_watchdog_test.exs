@@ -34,7 +34,8 @@ defmodule Alternera.Pipelines.StepWatchdogTest do
       }
 
     @impl true
-    def call(_inputs, %{"ms" => ms, "tag" => tag}, context) do
+    def call(_inputs, %{"ms" => ms, "tag" => tag} = settings, context) do
+      if pid = settings["tell"], do: send(pid, {:in_step, self()})
       Process.sleep(ms)
       headers = if context.phase == :request, do: :request_headers, else: :response_headers
       {:ok, [{%{in: headers, name: tag}, "1"}]}
@@ -174,21 +175,30 @@ defmodule Alternera.Pipelines.StepWatchdogTest do
   test "a timer that fires for a process already gone leaves no verdict" do
     # Killed from outside before it could disarm (as `PhaseTask` kills a
     # task at the decision bound): the watchdog finds the row but no
-    # process, and writes no verdict for the dead pid.
-    parent = self()
+    # process, and writes no verdict for the dead pid. The step says when it
+    # runs, so it is armed by then, and its time is far off: the timer's
+    # message is sent here, so nothing depends on how fast the machine is.
+    slow =
+      sleeper(60_000, "slow", %{
+        timeout_ms: 30_000,
+        opts: %{"ms" => 60_000, "tag" => "slow", "tell" => self()}
+      })
 
     {pid, monitor} =
       spawn_monitor(fn ->
         StepWatchdog.enable()
-        send(parent, {:running, self()})
-        Runner.run_request(pipeline([sleeper(1_000, "slow", %{timeout_ms: 50})]), @request)
+        Runner.run_request(pipeline([slow], %{deadline_ms: 30_000}), @request)
       end)
 
-    assert_receive {:running, ^pid}
+    assert_receive {:in_step, ^pid}, 5_000
     Process.exit(pid, :kill)
-    assert_receive {:DOWN, ^monitor, :process, ^pid, :killed}
+    assert_receive {:DOWN, ^monitor, :process, ^pid, :killed}, 5_000
 
-    Process.sleep(150)
+    assert [ref] = :ets.select(StepWatchdog.table(), [{{:"$1", pid, :_}, [], [:"$1"]}])
+    send(StepWatchdog, {:overdue, ref})
+    # Answered after the message sent before it.
+    :sys.get_state(StepWatchdog)
+
     assert StepWatchdog.verdict(pid) == nil
     assert :ets.select_count(StepWatchdog.table(), [{{:_, pid, :_}, [], [true]}]) == 0
   end

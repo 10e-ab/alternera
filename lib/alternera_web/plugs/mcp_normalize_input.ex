@@ -32,6 +32,9 @@ defmodule AlterneraWeb.Plugs.McpNormalizeInput do
   tools the tenant turned off (`Assistant.ContextSwitch`): those leave the
   allowlist, so they are neither listed nor callable.
 
+  A tool that was renamed still answers a client's own key under its old name
+  (`Assistant.RenamedTools`).
+
   `DELETE /mcp` ends a session: its entry in `Alternera.Mcp.SessionStore`
   is removed when it is the calling key's user's, and the answer is 200, or
   400 without an `Mcp-Session-Id`.
@@ -45,6 +48,7 @@ defmodule AlterneraWeb.Plugs.McpNormalizeInput do
   alias Alternera.Accounts.ApiKey
   alias Alternera.Assistant.ContextOverrides
   alias Alternera.Assistant.Folders
+  alias Alternera.Assistant.RenamedTools
   alias Alternera.Assistant.RequestWork
   alias Alternera.Assistant.ToolScope
   alias Alternera.AssistantTraffic
@@ -72,8 +76,8 @@ defmodule AlterneraWeb.Plugs.McpNormalizeInput do
 
   post "/" do
     session_id = get_mcp_session_id(conn)
-    params = normalize_params(conn.params)
     key = ApiKey.from_actor(Ash.PlugHelpers.get_actor(conn))
+    params = conn.params |> normalize_params() |> current_name(key)
 
     tenant_id = Ash.PlugHelpers.get_tenant(conn)
     off = disabled_tools(tenant_id)
@@ -116,6 +120,27 @@ defmodule AlterneraWeb.Plugs.McpNormalizeInput do
         run_allowed(conn, params, key, session_id, opts)
     end
   end
+
+  # A renamed tool called by its old name (`Assistant.RenamedTools`), before
+  # anything is asked of the name. Not for a conversation: what a person
+  # allowed there is kept by the name the call had.
+  defp current_name(%{"method" => "tools/call", "params" => %{"name" => name}} = params, key)
+       when is_binary(name) do
+    case RenamedTools.current(name) do
+      ^name ->
+        params
+
+      now ->
+        if ToolScope.conversation_key?(key),
+          do: params,
+          else: put_in(params, ["params", "name"], now)
+    end
+  end
+
+  defp current_name(%{"_json" => calls} = params, key) when is_list(calls),
+    do: %{params | "_json" => Enum.map(calls, &current_name(&1, key))}
+
+  defp current_name(params, _key), do: params
 
   # Last, since it uses up what the person allowed.
   defp run_allowed(conn, params, key, session_id, opts) do

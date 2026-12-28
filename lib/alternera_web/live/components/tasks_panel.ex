@@ -63,6 +63,7 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
        adding: false,
        finishing: nil,
        error: nil,
+       steps_added: 0,
        filters: nil,
        layout: :list,
        members: [],
@@ -278,6 +279,7 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
           )
         end
 
+      changed(socket)
       socket = assign(socket, pipeline_choices: nil)
 
       if Enum.all?(results, &match?({:ok, _}, &1)),
@@ -321,7 +323,10 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
 
   def handle_event("add_step", %{"step" => %{"text" => text}}, socket) do
     lines = socket.assigns.open.task.steps ++ [%{"text" => text, "done" => false}]
-    edit_open(socket, %{steps: lines}, "The step was not added")
+    {:noreply, socket} = edit_open(socket, %{steps: lines}, "The step was not added")
+
+    {:noreply,
+     if(socket.assigns.error, do: socket, else: update(socket, :steps_added, &(&1 + 1)))}
   end
 
   def handle_event("drop_step", %{"index" => index}, socket) do
@@ -639,10 +644,12 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
 
   defp comes_from_href(_tenant_query, _task), do: nil
 
-  defp who_name(%{for_assistant: true}), do: "The assistant"
-  defp who_name(%{assignee_user: %{} = user}), do: Submissions.user_name(user)
-  defp who_name(%{assignee_person: %{name: name}}), do: name
-  defp who_name(_task), do: "Nobody yet"
+  @doc "Who does the task, in words."
+  @spec who_name(map()) :: String.t()
+  def who_name(%{for_assistant: true}), do: "The assistant"
+  def who_name(%{assignee_user: %{} = user}), do: Submissions.user_name(user)
+  def who_name(%{assignee_person: %{name: name}}), do: name
+  def who_name(_task), do: "Nobody yet"
 
   # Whose picture a task shows: the person's, or a member's name on its
   # colour; none for the assistant or nobody.
@@ -739,6 +746,7 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
         tasks={@tasks}
         agent={@agent}
         target={@myself}
+        steps_added={@steps_added}
         can_edit={can_edit?(@open.task, @current_user, @can_admin)}
         can_delete={@can_admin or @open.task.created_by_id == @current_user.id}
         current_user={@current_user}
@@ -887,6 +895,7 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
                           <form
                             id={"finish-#{task.id}"}
                             class="inline-flex items-center gap-2"
+                            data-keep-typed
                             phx-submit="finished"
                             phx-target={@myself}
                           >
@@ -982,6 +991,7 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
           :if={@adding}
           id={"#{@id}-add-form"}
           class="alternera-card p-4 mt-3 alternera-task-form"
+          data-keep-typed
           phx-submit="add"
           phx-target={@myself}
         >

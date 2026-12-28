@@ -442,10 +442,19 @@ button for it. When it is someone else's turn, the card says whose.
   [Build](work.md#build). After an earlier build the card also lists what
   changed since (**What changed** opens the Changes tab) and the changes
   coming, and the first step is **Start version 2**.
-- **Go live**: put the drafts into their pipelines, then **Mark version 1 as
+- **Go live**: finish the tasks still open, put the drafts into their pipelines, then **Mark version 1 as
   built**.
 - **Confirm**: the requester [confirms that it works as
   asked](work.md#confirming-what-was-built).
+
+**What others change shows at once.** While the page is open it follows the
+request: what the [assistant](assistant.md), another person or an MCP client
+changes comes in without a reload. The part that changed says who did it, as in
+**The assistant changed**, for about fifteen seconds. When the change is in another
+section, its entry in the menu says **changed** until you open it. Your own
+changes are not marked. A text or a dialog you have open is left as it is;
+when someone else saved the same text meanwhile, the editor says so and asks
+before yours takes its place.
 
 **The estimate.** Once the builder has given an
 [estimate](work.md#plan), a chip beside the status says

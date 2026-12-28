@@ -214,8 +214,14 @@ defmodule AlterneraWeb.RequestLive.TestWordTest do
     {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, made.request.id)
     {:ok, draft} = Drafts.take(request, ctx.pipeline.id, ctx.admin)
     view = page(ctx.admin, made)
+
+    # The tests come before the change: their word is asked for first.
+    assert has_element?(view, "#{current.("agree")} #request-agree-all.alternera-btn-primary")
+    refute has_element?(view, "#request-next-draft-open")
+    view |> element("#request-agree-all") |> render_click()
     assert has_element?(view, "#{current.("change")} #request-next-draft-open", "Open the draft")
 
+    # The change does not end their word: it is on what the test says.
     draft
     |> Ash.Changeset.for_update(
       :update,
@@ -224,10 +230,6 @@ defmodule AlterneraWeb.RequestLive.TestWordTest do
       tenant: ctx.tenant.id
     )
     |> Ash.update!()
-
-    view = page(ctx.admin, made)
-    assert has_element?(view, "#{current.("agree")} #request-agree-all.alternera-btn-primary")
-    view |> element("#request-agree-all") |> render_click()
 
     # A failing test leads to the draft, not to the pipeline that traffic runs.
     result!(ctx.proving, :failed)

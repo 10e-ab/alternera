@@ -19,7 +19,8 @@ defmodule Alternera.Intakes.IntakeLink do
     domain: Alternera.Intakes,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshJsonApi.Resource]
+    extensions: [AshJsonApi.Resource],
+    notifiers: [Alternera.Intakes.ChangedNotifier]
 
   @kinds [:pipeline, :api_definition, :reverse_site, :client, :intake]
 

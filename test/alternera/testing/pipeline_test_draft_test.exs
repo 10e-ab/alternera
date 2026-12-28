@@ -15,6 +15,7 @@ defmodule Alternera.Testing.PipelineTestDraftTest do
   alias Alternera.Testing.PipelineTest
   alias Alternera.Testing.PipelineTestDraft
   alias Alternera.Testing.PipelineTestFromExchange
+  alias Alternera.Testing.PipelineTestNotifier
   alias Alternera.Testing.PipelineTests
 
   setup do
@@ -199,8 +200,15 @@ defmodule Alternera.Testing.PipelineTestDraftTest do
     # Saved, too.
     edited = Map.put(edited, "expectations", saved.expectations)
 
+    # Written in one transaction, and announced to the open pages after it.
+    topic = PipelineTestNotifier.topic(ctx.tenant.id)
+    :ok = Phoenix.PubSub.subscribe(Alternera.PubSub, topic)
+
     assert {:ok, updated} =
              PipelineTestDraft.save(edited, ctx.pipeline.id, saved, ctx.admin, ctx.tenant.id)
+
+    id = saved.id
+    assert_receive {:pipeline_test_changed, _tenant, ^id, %{meta: %{via: :user}}}
 
     updated_upstream = Enum.find(updated.stubs, &(&1.id == upstream.id))
     refute updated_upstream.response_is_truncated

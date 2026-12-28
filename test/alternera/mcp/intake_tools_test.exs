@@ -45,7 +45,7 @@ defmodule Alternera.Mcp.IntakeToolsTest do
 
     assert {:ok, %{id: id, status: :draft, missing_required: missing}} =
              run(
-               :start_request,
+               :create_request,
                %{
                  type: "request",
                  title: "Orders to ERP",
@@ -86,7 +86,7 @@ defmodule Alternera.Mcp.IntakeToolsTest do
     pipeline = PipelineFactory.insert_pipeline(%{tenant_id: ctx.tenant.id, name: "Orders"})
 
     {:ok, %{id: id}} =
-      run(:start_request, %{type: "request", title: "Orders"}, ctx.tenant, ctx.admin)
+      run(:create_request, %{type: "request", title: "Orders"}, ctx.tenant, ctx.admin)
 
     assert {:ok, _} =
              run(
@@ -178,7 +178,7 @@ defmodule Alternera.Mcp.IntakeToolsTest do
   test "an unknown reference is refused by name", ctx do
     assert {:error, message} =
              run(
-               :start_request,
+               :create_request,
                %{type: "request", title: "X", answers: %{"providing_system" => "nowhere"}},
                ctx.tenant,
                ctx.admin
@@ -191,7 +191,7 @@ defmodule Alternera.Mcp.IntakeToolsTest do
     viewer = TestHelpers.member_with_key(ctx.tenant, :log_viewer)
 
     {:ok, %{id: id}} =
-      run(:start_request, %{type: "request", title: "Admin's"}, ctx.tenant, ctx.admin)
+      run(:create_request, %{type: "request", title: "Admin's"}, ctx.tenant, ctx.admin)
 
     assert {:ok, %{title: "Admin's"}} = run(:get_request, %{request: id}, ctx.tenant, viewer)
 
@@ -218,7 +218,7 @@ defmodule Alternera.Mcp.IntakeToolsTest do
 
     {:ok, %{id: id}} =
       run(
-        :start_request,
+        :create_request,
         %{
           type: "request",
           title: "Admin's",
@@ -258,7 +258,7 @@ defmodule Alternera.Mcp.IntakeToolsTest do
   test "a tenant admin moves, assigns and links; the Markdown names it all", ctx do
     {:ok, %{id: id}} =
       run(
-        :start_request,
+        :create_request,
         %{
           type: "request",
           title: "Orders",
@@ -356,7 +356,7 @@ defmodule Alternera.Mcp.IntakeToolsTest do
 
     assert {:error, error} =
              run(
-               :start_request,
+               :create_request,
                %{type: "request", title: "X", spec: "No such spec"},
                ctx.tenant,
                ctx.admin
@@ -366,7 +366,7 @@ defmodule Alternera.Mcp.IntakeToolsTest do
 
     assert {:ok, %{id: id, spec: %{id: spec_id, name: "Sales quotations"}}} =
              run(
-               :start_request,
+               :create_request,
                %{
                  type: "request",
                  title: "Quotations, reworked",

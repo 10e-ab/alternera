@@ -2019,6 +2019,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       environment: RequestEnvironment.fetch(state.auth_info),
       draft: DraftCall.recorded(state.auth_info),
       simulation: Simulated.of(state.auth_info),
+      draft_run?: DraftCall.runs_draft?(state.auth_info),
       record_exchange: recording(state),
       redact_credentials: redact_credentials?(state),
       assistant_traffic: assistant_traffic?(state)
@@ -3854,6 +3855,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       environment: RequestEnvironment.fetch(state.auth_info),
       draft: DraftCall.recorded(state.auth_info),
       simulation: Simulated.of(state.auth_info),
+      draft_run?: DraftCall.runs_draft?(state.auth_info),
       # T103: a mock match carries the matched test's id (stamped on
       # `parsed` by the serve path). Thread it so the recording records
       # `test_executed: true` + `executed_test_id` — mocks have no
@@ -9180,6 +9182,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       environment: RequestEnvironment.fetch(state.auth_info),
       draft: DraftCall.recorded(state.auth_info),
       simulation: Simulated.of(state.auth_info),
+      draft_run?: DraftCall.runs_draft?(state.auth_info),
       record_exchange: recording(state),
       redact_credentials: redact_credentials?(state),
       assistant_traffic: assistant_traffic?(state)
@@ -12923,6 +12926,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       environment: RequestEnvironment.fetch(state.auth_info),
       draft: DraftCall.recorded(state.auth_info),
       simulation: Simulated.of(state.auth_info),
+      draft_run?: DraftCall.runs_draft?(state.auth_info),
       record_exchange: recording(state),
       redact_credentials: redact_credentials?(state),
       assistant_traffic: assistant_traffic?(state),
@@ -13095,6 +13099,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       environment: RequestEnvironment.fetch(state.auth_info),
       draft: DraftCall.recorded(state.auth_info),
       simulation: Simulated.of(state.auth_info),
+      draft_run?: DraftCall.runs_draft?(state.auth_info),
       record_exchange: recording(state),
       redact_credentials: redact_credentials?(state),
       assistant_traffic: assistant_traffic?(state)

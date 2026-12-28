@@ -70,14 +70,14 @@ defmodule Alternera.Mcp.IntakeTools do
       route :post, "/request-types/:type/copy", :copy_request_type
       route :get, "/requests/search", :list_requests
       route :get, "/requests/:request/details", :get_request
-      route :post, "/requests", :start_request
+      route :post, "/requests", :create_request
       route :patch, "/requests/:request", :update_request
       route :delete, "/requests/:request", :delete_request
       route :post, "/requests/:request/submit", :submit_request
       route :get, "/requests/:request/changes", :list_request_changes
       route :post, "/requests/:request/status", :change_request_status
-      route :post, "/requests/:request_id/drafts", :start_request_draft
-      route :delete, "/requests/:request_id/drafts/:pipeline_id", :discard_request_draft
+      route :post, "/requests/:request/drafts", :create_pipeline_draft
+      route :delete, "/requests/:request/drafts/:pipeline_id", :discard_pipeline_draft
       route :post, "/requests/:request/assign", :assign_request
       route :post, "/requests/:request/links", :link_request
       route :delete, "/requests/:request/links", :unlink_request, query_params: [:kind, :target]
@@ -284,8 +284,8 @@ defmodule Alternera.Mcp.IntakeTools do
       end
     end
 
-    action :start_request, :map do
-      description "Start a request (a draft) of a type, with any answers known."
+    action :create_request, :map do
+      description "Create a new request, as a draft, of a type, with any answers known. To start building one that exists: change_request_status."
 
       argument :type, :string, allow_nil?: false, description: "Type id or key"
       argument :title, :string, allow_nil?: false
@@ -295,7 +295,7 @@ defmodule Alternera.Mcp.IntakeTools do
         description: "Spec id or name the request changes: it starts from that spec's landscape"
 
       run fn input, context ->
-        with_context(context, "start_request", fn tenant_id, actor ->
+        with_context(context, "create_request", fn tenant_id, actor ->
           args = input.arguments
 
           with {:ok, type} <- fetch_type(tenant_id, actor, args.type),
@@ -310,7 +310,7 @@ defmodule Alternera.Mcp.IntakeTools do
             {:ok, saved(intake, version.fields, unknown)}
           else
             {:error, message} when is_binary(message) -> {:error, message}
-            {:error, error} -> failed("start the request", error)
+            {:error, error} -> failed("create the request", error)
           end
         end)
       end
@@ -408,7 +408,7 @@ defmodule Alternera.Mcp.IntakeTools do
     end
 
     action :submit_request, :map do
-      description "Submit a draft."
+      description "Submit a draft request for approval, once no required field is missing."
 
       argument :request, :string, allow_nil?: false, description: "Request id"
       argument :note, :string, description: "A note with the submit"
@@ -425,7 +425,12 @@ defmodule Alternera.Mcp.IntakeTools do
                    input.arguments[:note],
                    allowed(intake, context)
                  ) do
-            {:ok, %{id: submitted.id, status: submitted.status}}
+            {:ok,
+             %{
+               id: submitted.id,
+               status: submitted.status,
+               next: RequestFlow.next(tenant_id, submitted.id, actor)
+             }}
           else
             {:error, message} when is_binary(message) ->
               {:error, message}
@@ -445,7 +450,7 @@ defmodule Alternera.Mcp.IntakeTools do
     end
 
     action :change_request_status, :map do
-      description "Move a request along the flow, with a note. Built is refused until every scenario it adds or rewords is proven (get_request's scenario_tests)."
+      description "Move a request to another status, with a note: in_progress starts building it. Built is refused until every scenario it adds or rewords is proven (get_request's scenario_tests)."
 
       argument :request, :string, allow_nil?: false, description: "Request id"
 
@@ -474,10 +479,10 @@ defmodule Alternera.Mcp.IntakeTools do
       end
     end
 
-    action :start_request_draft, :map do
-      description "Start a request's own draft of a pipeline (linking the pipeline when it is not), or without a pipeline of every one the request names. One it has already is given back as it is."
+    action :create_pipeline_draft, :map do
+      description "Create a request's own draft of a pipeline (linking the pipeline when it is not), or without a pipeline of every one the request names. One it has already is given back as it is."
 
-      argument :request_id, :uuid, allow_nil?: false, description: "Request id"
+      argument :request, :uuid, allow_nil?: false, description: "Request id"
 
       argument :pipeline_id, :string,
         description: "The pipeline (id or name); omit for every pipeline the request names"
@@ -486,7 +491,7 @@ defmodule Alternera.Mcp.IntakeTools do
         description: "true only when the user said to go on without a reviewed plan"
 
       run fn input, context ->
-        with_context(context, "start_request_draft", fn _tenant_id, _actor ->
+        with_context(context, "create_pipeline_draft", fn _tenant_id, _actor ->
           case input.arguments do
             %{pipeline_id: id} = arguments when id not in [nil, ""] ->
               RequestDrafts.start(arguments, context)
@@ -498,17 +503,17 @@ defmodule Alternera.Mcp.IntakeTools do
       end
     end
 
-    action :discard_request_draft, :map do
+    action :discard_pipeline_draft, :map do
       description "Discard a request's draft of a pipeline with the request's tests of it; the pipeline stays."
 
-      argument :request_id, :uuid, allow_nil?: false, description: "Request id"
+      argument :request, :uuid, allow_nil?: false, description: "Request id"
 
       argument :pipeline_id, :string,
         allow_nil?: false,
         description: "The pipeline (id or name)"
 
       run fn input, context ->
-        with_context(context, "discard_request_draft", fn _tenant_id, _actor ->
+        with_context(context, "discard_pipeline_draft", fn _tenant_id, _actor ->
           RequestDrafts.discard(input.arguments, context)
         end)
       end
@@ -537,7 +542,7 @@ defmodule Alternera.Mcp.IntakeTools do
     end
 
     action :link_request, :map do
-      description "Link what came of a request to it."
+      description "Link a pipeline or another object to a request. The pipelines a plan changes: plan_request."
 
       argument :request, :string, allow_nil?: false, description: "Request id"
 
@@ -607,7 +612,7 @@ defmodule Alternera.Mcp.IntakeTools do
              :get_request_type,
              :list_requests,
              :get_request,
-             :start_request,
+             :create_request,
              :update_request,
              :submit_request,
              :delete_request
@@ -620,8 +625,8 @@ defmodule Alternera.Mcp.IntakeTools do
              :archive_request_type,
              :copy_request_type,
              :change_request_status,
-             :start_request_draft,
-             :discard_request_draft,
+             :create_pipeline_draft,
+             :discard_pipeline_draft,
              :assign_request,
              :link_request,
              :unlink_request
@@ -686,8 +691,8 @@ defmodule Alternera.Mcp.IntakeTools do
       next:
         if(match?({:reviewed, _}, RequestFlow.plan_state(moved, actor)),
           do:
-            ~s(Call start_request_draft {"request_id": "#{moved.id}"}: it starts the request's ) <>
-              "draft of every pipeline it names. Then change each draft.",
+            ~s(Call create_pipeline_draft {"request": "#{moved.id}"}: it starts the request's ) <>
+              "draft of every pipeline it names. Then write the tests in them, before any change.",
           else:
             "Go on now, in this turn, with the steps before the drafts: the analysis, the plan " <>
               "and the tasks, as flow in get_request says. Read what stands there first " <>
@@ -999,6 +1004,7 @@ defmodule Alternera.Mcp.IntakeTools do
       answers: intake.answers,
       missing_required: missing(fields, intake.answers)
     }
+    |> put_next()
     |> then(fn result ->
       case SpecChange.spec(intake) do
         nil -> result
@@ -1009,6 +1015,15 @@ defmodule Alternera.Mcp.IntakeTools do
       if unknown == [], do: result, else: Map.put(result, :unknown_fields, unknown)
     end)
   end
+
+  # A draft is filled in, then submitted on the person's word.
+  defp put_next(%{status: :draft, missing_required: []} = result),
+    do: Map.put(result, :next, "Nothing required is missing: ask whether to submit_request it.")
+
+  defp put_next(%{status: :draft} = result),
+    do: Map.put(result, :next, "Ask for what is missing and write it with update_request.")
+
+  defp put_next(result), do: result
 
   defp missing(fields, answers) do
     labels = Map.new(fields, &{&1["key"], &1["label"]})

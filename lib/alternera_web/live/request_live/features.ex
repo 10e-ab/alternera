@@ -23,7 +23,7 @@ defmodule AlterneraWeb.RequestLive.Features do
   import AlterneraWeb.RequestLive.Components, only: [person_name: 2]
 
   import AlterneraWeb.SpecsLive.Components,
-    only: [outcome: 1, plural: 2, proof_tone: 1, proof_words: 2]
+    only: [outcome: 1, plural: 2, proof_words: 2]
 
   import AlterneraWeb.RequestLive.TestWord
 
@@ -267,6 +267,8 @@ defmodule AlterneraWeb.RequestLive.Features do
             {:note_waiting, "has a note nobody has seen", "have notes nobody has seen"},
             {:not_run, "has a test that has not run", "have tests that have not run"},
             {:failing, "is failing", "are failing"},
+            {:before_change, "fails until the draft is changed",
+             "fail until the draft is changed"},
             {:question, "has a question", "have a question"}
           ],
           count = Map.get(totals.standings, state, 0),
@@ -837,7 +839,8 @@ defmodule AlterneraWeb.RequestLive.Features do
                 </td>
                 <td>{test.pipeline || "A pipeline that is gone"}</td>
                 <td>
-                  <% {words, color} = outcome(test) %>
+                  <% {words, color} =
+                    if test[:before_change?], do: {before_change(), "gray"}, else: outcome(test) %>
                   <.alternera_badge color={color}>{words}</.alternera_badge>
                 </td>
               </tr>
@@ -1199,7 +1202,15 @@ defmodule AlterneraWeb.RequestLive.Features do
 
   def proof_card(assigns) do
     total = provable(assigns.totals)
-    assigns = assign(assigns, total: total, not_proven: total - assigns.totals.proven)
+    not_proven = total - assigns.totals.proven
+
+    assigns =
+      assign(assigns,
+        total: total,
+        not_proven: not_proven,
+        # Agreed on and waiting for the change: nothing is wrong.
+        expected: not_proven == Map.get(assigns.totals.standings, :before_change, 0)
+      )
 
     ~H"""
     <.rail_card :if={@total > 0} title="Proof of this change" id="request-proof">
@@ -1216,12 +1227,18 @@ defmodule AlterneraWeb.RequestLive.Features do
         <span :if={@totals.proven > 0} class="bg-sky-500" style={"flex: #{@totals.proven} 1 0%"}></span>
         <span
           :if={@not_proven > 0}
-          class={if @early, do: "bg-gray-300 dark:bg-gray-600", else: "bg-orange-500"}
+          class={if @early or @expected, do: "bg-gray-300 dark:bg-gray-600", else: "bg-orange-500"}
           style={"flex: #{@not_proven} 1 0%"}
         ></span>
       </div>
       <div :if={@not_proven > 0 and not @early} class="mt-3">
-        <p class={["text-sm font-medium", proof_tone(:failing)]} id="request-not-proven">
+        <p
+          class={[
+            "text-sm font-medium",
+            standing_tone(if(@expected, do: :before_change, else: :failing))
+          ]}
+          id="request-not-proven"
+        >
           {@not_proven} not proven
         </p>
         <ul class="mt-1 space-y-1 text-sm" id="request-proof-reasons">

@@ -224,6 +224,10 @@ a release warns about that beforehand
 The proxy counts every call as it ends, recorded or not, with its answer
 and how long it took: on the system its host belongs to, or on the host
 itself when no system has it (up to 1,000 such hosts per tenant an hour).
+A call that runs a [request's draft](work.md) or unsaved changes, and the
+calls its steps make, are not counted, so trying a draft raises no alert
+and ends none.
+
 Alternera checks the rules every 15 seconds against those counts. One
 alert per rule and thing is open at a time; while the condition lasts it
 stays open and is raised again at most every 15 minutes. The counts are

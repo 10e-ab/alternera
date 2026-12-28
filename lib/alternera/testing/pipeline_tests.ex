@@ -22,6 +22,7 @@ defmodule Alternera.Testing.PipelineTests do
   require Logger
   require Ash.Query
 
+  alias Alternera.Changes.Transaction
   alias Alternera.DataMasker
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Preview
@@ -251,15 +252,12 @@ defmodule Alternera.Testing.PipelineTests do
 
   # The stubs, the input and the expectations change together or not at all.
   defp write_refresh(test, params, expectations, opts) do
-    Alternera.Repo.transaction(fn ->
+    Transaction.run([PipelineTest, PipelineTestStub], fn ->
       with {:ok, test} <- Ash.load(test, :stubs, opts),
            :ok <- replace_stubs(test, params.stubs, opts),
            {:ok, updated} <- PipelineTest.update(test, input_attrs(params), opts),
-           {:ok, updated} <- PipelineTest.accept_result(updated, expectations, opts) do
-        updated
-      else
-        {:error, error} -> Alternera.Repo.rollback(error)
-      end
+           {:ok, updated} <- PipelineTest.accept_result(updated, expectations, opts),
+           do: updated
     end)
   end
 

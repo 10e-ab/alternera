@@ -1264,6 +1264,10 @@ defmodule Alternera.Proxy.Streaming.Recording do
   defp refused_reason({:proxy_refused, reason}), do: reason
   defp refused_reason(_termination), do: nil
 
+  # A draft's calls, and the ones its steps make, are somebody trying it: they
+  # raise no alert and end none.
+  defp count_call(_acc, %{draft_run?: true}), do: :ok
+
   defp count_call(%Accumulator{} = acc, %{tenant_id: tenant_id} = ctx) do
     if CallCounts.live(tenant_id) do
       target =

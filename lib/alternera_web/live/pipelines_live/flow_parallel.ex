@@ -95,6 +95,22 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallel do
   def parallel?(%{layout: layout}) when layout in [:parallel, :text], do: true
   def parallel?(_state), do: false
 
+  @doc """
+  Whether the editor is what shows. Not while History draws an earlier
+  version (or, in a request's draft, any of the pipeline's): the editor holds
+  its session's document and no version, so the canvas shows it, whatever the
+  layout, and the editor stays hidden with its state.
+  """
+  @spec shown?(map()) :: boolean()
+  def shown?(state), do: parallel?(state) and not version_drawn?(state)
+
+  @doc "Whether History draws a version the editor does not hold (`shown?/1`)."
+  @spec version_drawn?(map()) :: boolean()
+  def version_drawn?(%{details_tab: :history} = state),
+    do: FlowState.historical?(state) or FlowState.view_only?(state)
+
+  def version_drawn?(_state), do: false
+
   @doc "Whether the flow draws the editor's text (`Editor.TextMode`)."
   @spec text?(map()) :: boolean()
   def text?(%{layout: :text}), do: true

@@ -17,7 +17,9 @@ defmodule Alternera.Mcp.RequestDraftsTest do
   alias Alternera.Editing.Sessions
   alias Alternera.Intakes.Drafts
   alias Alternera.Intakes.Plan
+  alias Alternera.Intakes.ScenarioChanges
   alias Alternera.Intakes.Submissions
+  alias Alternera.Intakes.TestAgreements
   alias Alternera.Intakes.Types
   alias Alternera.Mcp.EditingTools
   alias Alternera.Mcp.IntakeTools
@@ -99,7 +101,7 @@ defmodule Alternera.Mcp.RequestDraftsTest do
 
   defp said({:error, error}), do: Exception.message(error)
 
-  defp ids(request, pipeline), do: %{request_id: request.id, pipeline_id: pipeline.id}
+  defp ids(request, pipeline), do: %{request: request.id, pipeline_id: pipeline.id}
 
   defp drafts(ctx, request \\ nil) do
     {:ok, drafts} = Drafts.for_request(request || ctx.request, ctx.admin)
@@ -127,7 +129,7 @@ defmodule Alternera.Mcp.RequestDraftsTest do
       actor = TestHelpers.member_with_key(ctx.tenant, :developer)
       call = &run(&1, &2, &3, ctx, actor)
 
-      assert {:ok, _} = call.(IntakeTools, :start_request_draft, %{request_id: ctx.request.id})
+      assert {:ok, _} = call.(IntakeTools, :create_pipeline_draft, %{request: ctx.request.id})
       assert length(drafts(ctx)) == 2
 
       ids = ids(ctx.request, ctx.sales)
@@ -159,7 +161,7 @@ defmodule Alternera.Mcp.RequestDraftsTest do
                  scope: Map.new(ids, fn {key, value} -> {to_string(key), value} end)
                })
 
-      assert {:ok, _} = call.(IntakeTools, :discard_request_draft, ids)
+      assert {:ok, _} = call.(IntakeTools, :discard_pipeline_draft, ids)
       assert [%{pipeline: %{id: left}}] = drafts(ctx)
       assert left == ctx.package.id
       assert all_tests(ctx) == []
@@ -187,9 +189,9 @@ defmodule Alternera.Mcp.RequestDraftsTest do
       tests = Map.put(ids, :tests, test_yaml("answers", "line.example"))
 
       writes = [
-        {IntakeTools, :start_request_draft, ids(ctx.request, ctx.package)},
+        {IntakeTools, :create_pipeline_draft, ids(ctx.request, ctx.package)},
         {PipelinesTools, :save_pipeline_text, tests},
-        {IntakeTools, :discard_request_draft, ids}
+        {IntakeTools, :discard_pipeline_draft, ids}
       ]
 
       viewer = TestHelpers.member_with_key(ctx.tenant, :log_viewer)
@@ -278,8 +280,8 @@ defmodule Alternera.Mcp.RequestDraftsTest do
 
       {:ok, _} = change.(%{title: "Retry the post"})
       assert %{"review" => %{state: "next"}} = steps(ctx, actor)
-      start = %{request_id: ctx.request.id}
-      assert said(run(IntakeTools, :start_request_draft, start, ctx, actor)) =~ "not reviewed"
+      start = %{request: ctx.request.id}
+      assert said(run(IntakeTools, :create_pipeline_draft, start, ctx, actor)) =~ "not reviewed"
     end
 
     test "a review counts for the build it was made for", ctx do
@@ -296,15 +298,15 @@ defmodule Alternera.Mcp.RequestDraftsTest do
         ctx.request |> Ecto.Changeset.change(status: :submitted) |> Alternera.Repo.update!()
 
       actor = on_request(ctx, submitted)
-      start = %{request_id: submitted.id}
-      assert said(run(IntakeTools, :start_request_draft, start, ctx, actor)) =~ "approved, then"
+      start = %{request: submitted.id}
+      assert said(run(IntakeTools, :create_pipeline_draft, start, ctx, actor)) =~ "approved, then"
       assert drafts(ctx) == []
 
       # A person may, and a client of its own.
       assert {:ok, _} =
                run(
                  IntakeTools,
-                 :start_request_draft,
+                 :create_pipeline_draft,
                  start,
                  ctx,
                  TestHelpers.member_with_key(ctx.tenant, :developer)
@@ -328,7 +330,7 @@ defmodule Alternera.Mcp.RequestDraftsTest do
       assert title =~ "Save pipeline " <> ctx.sales.name
       assert %{edits: [_ | _]} = change
 
-      args = Map.merge(args, %{"request_id" => ctx.request.id, "tests" => "- name: Retries"})
+      args = Map.merge(args, %{"request" => ctx.request.id, "tests" => "- name: Retries"})
       {title, target, change} = PipelineSaveCard.details(ctx.tenant.id, args)
       assert title =~ "request draft"
       assert target =~ "writes the tests: Retries"
@@ -337,10 +339,10 @@ defmodule Alternera.Mcp.RequestDraftsTest do
 
     test "a draft is started and discarded by the pipeline's name too", ctx do
       builder = TestHelpers.member_with_key(ctx.tenant, :developer)
-      args = %{request_id: ctx.request.id, pipeline_id: ctx.sales.name}
-      assert {:ok, _} = run(IntakeTools, :start_request_draft, args, ctx, builder)
+      args = %{request: ctx.request.id, pipeline_id: ctx.sales.name}
+      assert {:ok, _} = run(IntakeTools, :create_pipeline_draft, args, ctx, builder)
       assert [_one] = drafts(ctx)
-      assert {:ok, _} = run(IntakeTools, :discard_request_draft, args, ctx, builder)
+      assert {:ok, _} = run(IntakeTools, :discard_pipeline_draft, args, ctx, builder)
       assert drafts(ctx) == []
     end
 
@@ -377,8 +379,8 @@ defmodule Alternera.Mcp.RequestDraftsTest do
 
     test "the assistant starts drafts without a reviewed plan when told to", ctx do
       actor = on_request(ctx, ctx.request)
-      args = %{request_id: ctx.request.id, without_plan: true}
-      assert {:ok, _} = run(IntakeTools, :start_request_draft, args, ctx, actor)
+      args = %{request: ctx.request.id, without_plan: true}
+      assert {:ok, _} = run(IntakeTools, :create_pipeline_draft, args, ctx, actor)
       assert length(drafts(ctx)) == 2
     end
 
@@ -390,7 +392,7 @@ defmodule Alternera.Mcp.RequestDraftsTest do
       assert %{"draft" => create} = steps(ctx, actor)
       assert create.step == "Create a draft of quotation line and quotation package line"
       assert create.state == "next"
-      assert create.how =~ "start_request_draft"
+      assert create.how =~ "create_pipeline_draft"
 
       {:ok, _} = Drafts.take(ctx.request, ctx.sales.id, ctx.admin)
       assert %{"draft" => create} = steps(ctx, actor)
@@ -453,7 +455,7 @@ defmodule Alternera.Mcp.RequestDraftsTest do
     assert said(call.(PipelinesTools, :save_pipeline_text, Map.put(ids, :text, "name: x"))) =~
              "without_plan: true"
 
-    {:ok, _} = call.(IntakeTools, :start_request_draft, Map.put(ids, :without_plan, true))
+    {:ok, _} = call.(IntakeTools, :create_pipeline_draft, Map.put(ids, :without_plan, true))
     {:ok, read} = call.(PipelinesTools, :get_pipeline_text, ids)
 
     tests =
@@ -470,7 +472,7 @@ defmodule Alternera.Mcp.RequestDraftsTest do
                })
              )
 
-    assert saved.request_id == request.id
+    assert saved.request == request.id
     assert [%{draft: %{definition: %{"description" => "Retries"}} = draft}] = drafts(ctx, request)
     assert length(all_tests(ctx)) == 4
     assert Enum.all?(all_tests(ctx), &(&1.request_draft_id == draft.id))
@@ -499,7 +501,7 @@ defmodule Alternera.Mcp.RequestDraftsTest do
         )
 
       assert refused =~ pipeline.id
-      assert refused =~ "request_id"
+      assert refused =~ "request"
     end
 
     # Without the user's word on it, the action itself refuses.
@@ -517,8 +519,8 @@ defmodule Alternera.Mcp.RequestDraftsTest do
 
     # The plan comes first, and a person reviews it.
     assert moved.next =~ "analysis"
-    start = %{request_id: request.id}
-    assert said(call.(IntakeTools, :start_request_draft, start)) =~ "plan comes first"
+    start = %{request: request.id}
+    assert said(call.(IntakeTools, :create_pipeline_draft, start)) =~ "plan comes first"
 
     for pipeline <- [ctx.sales, ctx.package] do
       tests = test_yaml("early", pipeline.host_pattern)
@@ -534,7 +536,7 @@ defmodule Alternera.Mcp.RequestDraftsTest do
 
     none = %{request: request.id, no_tasks: true}
     assert {:ok, %{next: "Review the plan" <> _}} = call.(WorkTools, :plan_request, none)
-    assert said(call.(IntakeTools, :start_request_draft, start)) =~ "not reviewed"
+    assert said(call.(IntakeTools, :create_pipeline_draft, start)) =~ "not reviewed"
     assert %{"review" => %{state: "next", who: "a person"}} = steps(ctx, actor, request)
 
     # A plan somebody wrote is not replaced unread, nor marked by the tool.
@@ -563,7 +565,13 @@ defmodule Alternera.Mcp.RequestDraftsTest do
     assert seen.plan == nil
 
     review!(ctx, request)
-    assert {:ok, _} = call.(IntakeTools, :start_request_draft, start)
+    assert {:ok, started} = call.(IntakeTools, :create_pipeline_draft, start)
+
+    # One thing comes next, and nothing says "linked: false" of a linked one.
+    assert started.note =~ "Next come the tests, not the change"
+    assert started.left.next =~ "Write one test for each"
+    assert [%{started: true} = first, _second] = started.request_drafts
+    refute Map.has_key?(first, :linked) or Map.has_key?(first, :newly_linked)
 
     rows = fetch(ctx, request).scenario_changes
 
@@ -571,18 +579,26 @@ defmodule Alternera.Mcp.RequestDraftsTest do
       ids = ids(request, pipeline)
       {:ok, read} = call.(PipelinesTools, :get_pipeline_text, ids)
 
+      change =
+        Map.merge(ids, %{
+          text: retried(read.text),
+          expected_updated_at: to_string(read.updated_at)
+        })
+
+      # The tests come before the change, alone or sent with it.
+      tests = test_yaml(row["text"], pipeline.host_pattern)
+
+      for early <- [change, Map.put(change, :tests, tests)] do
+        refused = said(call.(PipelinesTools, :save_pipeline_text, early))
+        assert refused =~ "the tests come before the change"
+        assert refused =~ "without_agreed_tests: true"
+      end
+
       assert {:ok, saved} =
-               call.(
-                 PipelinesTools,
-                 :save_pipeline_text,
-                 Map.merge(ids, %{
-                   text: retried(read.text),
-                   tests: test_yaml(row["text"], pipeline.host_pattern),
-                   expected_updated_at: to_string(read.updated_at)
-                 })
-               )
+               call.(PipelinesTools, :save_pipeline_text, Map.put(ids, :tests, tests))
 
       assert saved.left.said =~ "no test"
+      assert saved.note =~ "not changed yet"
       test = Enum.find(all_tests(ctx), &(&1.name == row["text"]))
 
       {:ok, _} =
@@ -595,13 +611,132 @@ defmodule Alternera.Mcp.RequestDraftsTest do
     steps = steps(ctx, actor, request)
     assert steps["start"].state == "done"
     assert steps["draft"].state == "done"
-    assert steps["change"].state == "done"
+    assert steps["change"].state == "open"
     assert steps["write"].state == "done"
     assert %{state: "next", who: "a person", how: how} = steps["agree"]
     assert how =~ "Stop here"
+    assert steps["agree"].number < steps["change"].number
+
+    ids = ids(request, ctx.sales)
+    {:ok, read} = call.(PipelinesTools, :get_pipeline_text, ids)
+    read_at = %{text: retried(read.text), expected_updated_at: to_string(read.updated_at)}
+    save = &call.(PipelinesTools, :save_pipeline_text, Map.merge(ids, &1))
+    assert said(save.(read_at)) =~ "ask them to agree"
+
+    # Agreed on by a person, the change is saved, and their word holds.
+    agree!(ctx, request)
+
+    assert %{"agree" => %{state: "done"}, "change" => %{state: "next"}} =
+             steps(ctx, actor, request)
+
+    assert {:ok, _} = save.(read_at)
+    assert %{"agree" => %{state: "done"}} = steps(ctx, actor, request)
 
     for pipeline <- [ctx.sales, ctx.package],
         do: assert(live(ctx, pipeline).updated_at == pipeline.updated_at)
+  end
+
+  test "an agreed test that fails before the change is expected to, and fails after it", ctx do
+    request = request!(ctx, [ctx.sales], :in_progress, ["Line retried"])
+    {:ok, _} = Drafts.take(request, ctx.sales.id, ctx.admin)
+    actor = on_request(ctx, request)
+    call = &run(&1, &2, &3, ctx, actor)
+    ids = ids(request, ctx.sales)
+
+    tests = String.replace(test_yaml("retried", "line.example"), "value: 200", "value: 201")
+    {:ok, _} = call.(PipelinesTools, :save_pipeline_text, Map.put(ids, :tests, tests))
+    [test] = all_tests(ctx)
+    [row] = fetch(ctx, request).scenario_changes
+    link = %{request: request.id, scenarios: [%{"id" => row["id"], "tests" => [test.id]}]}
+    {:ok, _} = call.(WorkTools, :plan_request, link)
+
+    standing = fn ->
+      {:ok, [entry], _tests} = ScenarioChanges.judged(fetch(ctx, request))
+      {entry.standing, entry.before_change?}
+    end
+
+    assert standing.() == {:waiting, true}
+    agree!(ctx, request)
+    assert standing.() == {:before_change, true}
+
+    {:ok, read} = call.(PipelinesTools, :get_pipeline_text, ids)
+    change = %{text: retried(read.text), expected_updated_at: to_string(read.updated_at)}
+
+    assert {:ok, saved} =
+             call.(PipelinesTools, :save_pipeline_text, Map.merge(ids, change))
+
+    assert standing.() == {:failing, false}
+    assert saved.left.said =~ "a failing test"
+  end
+
+  test "a draft is changed before its tests only on the person's word, asked each time", ctx do
+    request = request!(ctx, [ctx.sales], :in_progress, ["Line retried"])
+    {:ok, _} = Drafts.take(request, ctx.sales.id, ctx.admin)
+    actor = on_request(ctx, request)
+    id = actor.__metadata__.api_key.conversation_id
+    {:ok, server} = Conversations.open(id)
+    on_exit(fn -> if Process.alive?(server), do: GenServer.stop(server) end)
+    Phoenix.PubSub.subscribe(Alternera.PubSub, ConversationServer.topic(id))
+    ids = ids(request, ctx.sales)
+    {:ok, read} = run(PipelinesTools, :get_pipeline_text, ids, ctx, actor)
+
+    args =
+      Map.merge(ids, %{
+        text: retried(read.text),
+        expected_updated_at: to_string(read.updated_at)
+      })
+
+    ask = fn args ->
+      Permissions.ask(id, %{
+        tool_name: "mcp__alternera__save_pipeline_text",
+        input: %{"input" => Map.new(args, fn {key, value} -> {to_string(key), value} end)},
+        tool_use_id: nil,
+        user_id: ctx.admin.id
+      })
+    end
+
+    assert {:ok, {:refused, message}} = ask.(args)
+    assert message =~ "the tests come before the change"
+    refute_received {:assistant, _, {:permission_requested, _}}
+
+    args = Map.put(args, :without_agreed_tests, true)
+
+    for _time <- 1..2 do
+      call = Task.async(fn -> ask.(args) end)
+      assert_receive {:assistant, _, {:permission_requested, card}}, 5_000
+      assert card.title =~ "Before the tests are agreed on"
+      :ok = Permissions.answer(id, card.req_id, :allow_session, ctx.admin)
+      assert {:ok, :allowed} = Task.await(call)
+    end
+
+    assert {:ok, _} = run(PipelinesTools, :save_pipeline_text, args, ctx, actor)
+
+    # A client of the person's own is not held back.
+    own = TestHelpers.member_with_key(ctx.tenant, :developer)
+    {:ok, read} = run(PipelinesTools, :get_pipeline_text, ids, ctx, own)
+    again = %{text: read.text, expected_updated_at: to_string(read.updated_at)}
+    assert {:ok, _} = run(PipelinesTools, :save_pipeline_text, Map.merge(ids, again), ctx, own)
+  end
+
+  test "a plan links the pipelines it changes, so that the page names them all", ctx do
+    request = request!(ctx, [ctx.sales], :in_progress)
+    actor = on_request(ctx, request)
+    plan = %{request: request.id, decisions: "Both", pipelines: ["quotation package line"]}
+    assert {:ok, planned} = run(WorkTools, :plan_request, plan, ctx, actor)
+
+    assert Enum.map(planned.pipelines, & &1.name) == [
+             "quotation line",
+             "quotation package line"
+           ]
+
+    assert %{"draft" => %{step: "Create a draft of quotation line and quotation package line"}} =
+             steps(ctx, actor, request)
+
+    again = %{request: request.id, pipelines: [ctx.package.id, ctx.sales.id]}
+    assert {:ok, %{pipelines: [_, _]}} = run(WorkTools, :plan_request, again, ctx, actor)
+
+    unknown = %{request: request.id, pipelines: ["nobody"]}
+    assert said(run(WorkTools, :plan_request, unknown, ctx, actor)) =~ "No pipeline nobody"
   end
 
   test "nobody is asked to allow a save that the missing plan refuses", ctx do
@@ -616,7 +751,7 @@ defmodule Alternera.Mcp.RequestDraftsTest do
         tool_name: "mcp__alternera__save_pipeline_text",
         input: %{
           "input" => %{
-            "request_id" => ctx.request.id,
+            "request" => ctx.request.id,
             "pipeline" => ctx.sales.name,
             "tests" => "- name: Retries"
           }
@@ -683,11 +818,11 @@ defmodule Alternera.Mcp.RequestDraftsTest do
 
     # A pipeline that is not there yet, and every spelling of true.
     assert asks?.("save_pipeline_text", %{"text" => "name: New"})
-    refute asks?.("save_pipeline_text", %{"request_id" => ctx.request.id})
+    refute asks?.("save_pipeline_text", %{"request" => ctx.request.id})
 
     for yes <- [true, "true", "1"] do
       assert asks?.("apply_editing_ops", %{"pipeline_itself" => yes})
-      assert asks?.("start_request_draft", %{"without_plan" => yes})
+      assert asks?.("create_pipeline_draft", %{"without_plan" => yes})
     end
   end
 
@@ -712,6 +847,12 @@ defmodule Alternera.Mcp.RequestDraftsTest do
 
       assert message =~ why
     end
+  end
+
+  defp agree!(ctx, request) do
+    request = fetch(ctx, request)
+    {:ok, entries, _tests} = ScenarioChanges.judged(request)
+    {:ok, _} = TestAgreements.agree(request, ctx.admin, Map.new(entries, &{&1.id, &1.seen}))
   end
 
   defp review!(ctx, request) do

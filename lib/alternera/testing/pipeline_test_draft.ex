@@ -49,6 +49,7 @@ defmodule Alternera.Testing.PipelineTestDraft do
 
   require Logger
 
+  alias Alternera.Changes.Transaction
   alias Alternera.Pipelines.Declarations
   alias Alternera.Pipelines.Node
   alias Alternera.Pipelines.PreviewInputs
@@ -731,7 +732,7 @@ defmodule Alternera.Testing.PipelineTestDraft do
 
   # The fields and the stubs change together or not at all.
   defp update(original, attrs, stubs, opts) do
-    Alternera.Repo.transaction(fn ->
+    Transaction.run([PipelineTest, PipelineTestStub], fn ->
       with {:ok, test} <- Ash.load(original, :stubs, opts),
            {:ok, updated} <-
              PipelineTest.update(
@@ -742,11 +743,8 @@ defmodule Alternera.Testing.PipelineTestDraft do
                opts
              ),
            :ok <- sync_stubs(updated, test.stubs, stubs, opts),
-           {:ok, loaded} <- Ash.load(updated, :stubs, Keyword.put(opts, :reuse_values?, false)) do
-        loaded
-      else
-        {:error, error} -> Alternera.Repo.rollback(error)
-      end
+           {:ok, loaded} <- Ash.load(updated, :stubs, Keyword.put(opts, :reuse_values?, false)),
+           do: loaded
     end)
   end
 

@@ -43,6 +43,7 @@ defmodule Alternera.Work.Tasks do
   require Logger
 
   alias Alternera.Accounts.ApiKey
+  alias Alternera.Changes.Transaction
   alias Alternera.Conversations.Message
   alias Alternera.Conversations.Threads
   alias Alternera.Intakes.Submissions
@@ -554,13 +555,10 @@ defmodule Alternera.Work.Tasks do
   """
   @spec finish(Task.t(), term(), non_neg_integer() | nil) :: {:ok, Task.t()} | {:error, term()}
   def finish(%Task{} = task, actor, minutes) do
-    Alternera.Repo.transaction(fn ->
+    Transaction.run([Task, TimeEntry], fn ->
       with {:ok, _entry} <- record_time(task, actor, minutes),
-           {:ok, task} <- set_state(task, actor, :done) do
-        task
-      else
-        {:error, error} -> Alternera.Repo.rollback(error)
-      end
+           {:ok, task} <- set_state(task, actor, :done),
+           do: task
     end)
   end
 

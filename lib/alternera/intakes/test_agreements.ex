@@ -20,6 +20,11 @@ defmodule Alternera.Intakes.TestAgreements do
   such place. A move to built is refused until each is `:proven` or
   `:proven_by_note` (`Changes.RefuseUnproven`).
 
+  The tests are written and agreed on before the draft is changed, so one
+  that fails while its draft is still as it was taken is no fault: agreed on,
+  its scenario is at `:before_change` rather than `:failing`. A word is about
+  what a test says, never about how it came out.
+
   ## The word
 
   `agree/3` stores it in the request's `scenario_agreements`, by the
@@ -53,10 +58,12 @@ defmodule Alternera.Intakes.TestAgreements do
   alias Alternera.Intakes.Intake
   alias Alternera.Intakes.IntakeEvent
   alias Alternera.Intakes.Submissions
+  alias Alternera.Pipelines.RequestDraft
   alias Alternera.Specs.ScenarioRows
   alias Alternera.Testing.PipelineTest
   alias Alternera.Testing.PipelineTestFingerprint
   alias Alternera.Testing.PipelineTests
+  alias Alternera.Testing.PipelineTestVerdict
 
   @standings [
     :proven,
@@ -66,6 +73,7 @@ defmodule Alternera.Intakes.TestAgreements do
     :note_waiting,
     :waiting,
     :changed,
+    :before_change,
     :failing,
     :not_run
   ]
@@ -81,6 +89,7 @@ defmodule Alternera.Intakes.TestAgreements do
           | :note_waiting
           | :waiting
           | :changed
+          | :before_change
           | :failing
           | :not_run
 
@@ -104,10 +113,13 @@ defmodule Alternera.Intakes.TestAgreements do
   @doc """
   The tests with these ids as the rule reads them, by id: the test (with
   its stubs) and whether its latest result, on its draft or its pipeline,
-  is of the test as it is now.
+  is of the test as it is now, and whether it is a draft's nobody has changed
+  yet (`before_change?`).
   """
   @spec read_tests(String.t(), [String.t()]) ::
-          {:ok, %{String.t() => %{test: PipelineTest.t(), ran?: boolean()}}} | {:error, term()}
+          {:ok,
+           %{String.t() => %{test: PipelineTest.t(), ran?: boolean(), before_change?: boolean()}}}
+          | {:error, term()}
   def read_tests(_tenant_id, []), do: {:ok, %{}}
 
   def read_tests(tenant_id, ids) do
@@ -130,16 +142,47 @@ defmodule Alternera.Intakes.TestAgreements do
               |> Map.merge(acc)
           end
 
+        unchanged = unchanged_drafts(tests, tenant_id)
+
         {:ok,
          Map.new(tests, fn test ->
            id = to_string(test.id)
            ran = get_in(latest, [id, :fingerprint])
-           {id, %{test: test, ran?: PipelineTestFingerprint.same?(test, ran)}}
+
+           {id,
+            %{
+              test: test,
+              ran?: PipelineTestFingerprint.same?(test, ran),
+              before_change?: test.request_draft_id in unchanged
+            }}
          end)}
 
       {:error, error} ->
         Logger.error("Intakes: the tests #{inspect(ids)} were not read: #{inspect(error)}")
         {:error, error}
+    end
+  end
+
+  # The drafts of these tests that are as they were taken. Unread, a failing
+  # test is said to fail, as for a draft that was changed.
+  defp unchanged_drafts(tests, tenant_id) do
+    case for(%{request_draft_id: id} when id != nil <- tests, uniq: true, do: id) do
+      [] ->
+        []
+
+      ids ->
+        RequestDraft
+        |> Ash.Query.filter(id in ^ids and save_number == 0)
+        |> Ash.Query.select([:id])
+        |> Ash.read(tenant: tenant_id, authorize?: false)
+        |> case do
+          {:ok, drafts} ->
+            Enum.map(drafts, & &1.id)
+
+          {:error, error} ->
+            Logger.error("Intakes: the drafts #{inspect(ids)} were not read: #{inspect(error)}")
+            []
+        end
     end
   end
 
@@ -150,8 +193,9 @@ defmodule Alternera.Intakes.TestAgreements do
   the scenario itself was (`reworded?`), `seen`, which the page sends
   back with a word about it, and on each test what it `does` (`method`,
   `url` and `expectations`, not masked; nil for one that is gone) and
-  whether its latest result is of the test as it is now (`ran?`). `tests`
-  is `read_tests/2`'s.
+  whether its latest result is of the test as it is now (`ran?`), and on the
+  entry and each test whether it fails only because its draft is not changed
+  yet (`before_change?`). `tests` is `read_tests/2`'s.
   """
   @spec judge(map(), Intake.t(), map()) :: map()
   def judge(entry, %Intake{} = request, tests) do
@@ -160,12 +204,27 @@ defmodule Alternera.Intakes.TestAgreements do
     agreement = Map.get(request.scenario_agreements || %{}, entry.id)
     agreed = agreement["what"]
 
+    judged =
+      for test <- entry.tests do
+        read = tests[test.id]
+
+        Map.merge(test, %{
+          does: does(read),
+          ran?: read != nil and read.ran?,
+          before_change?: read != nil and read.before_change? and fails?(test)
+        })
+      end
+
+    entry =
+      Map.put(
+        entry,
+        :before_change?,
+        entry.proof == :failing and
+          judged |> Enum.filter(&fails?/1) |> Enum.all?(& &1.before_change?)
+      )
+
     Map.merge(entry, %{
-      tests:
-        for test <- entry.tests do
-          read = tests[test.id]
-          Map.merge(test, %{does: does(read), ran?: read != nil and read.ran?})
-        end,
+      tests: judged,
       standing: standing(entry, held, what, agreed),
       agreement: agreement,
       changed: changed(held, agreed),
@@ -173,6 +232,8 @@ defmodule Alternera.Intakes.TestAgreements do
       seen: PipelineTestFingerprint.digest(what)
     })
   end
+
+  defp fails?(test), do: test.enabled and PipelineTestVerdict.failing?(test.outcome)
 
   # What a person reads before they say that the test is right.
   defp does(nil), do: nil
@@ -197,6 +258,7 @@ defmodule Alternera.Intakes.TestAgreements do
       # A note agreed on says nothing of tests that came later.
       agreed == nil or agreed["tests"] == nil -> :waiting
       agreed["said"] != what["said"] or not same_tests?(held, agreed["tests"]) -> :changed
+      entry.before_change? -> :before_change
       entry.proof == :failing -> :failing
       entry.proof == :proven and Enum.all?(held, &ran?/1) -> :proven
       true -> :not_run

@@ -8,6 +8,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryPanel do
     * `panel/1`, in the details column while no step is picked: the
       revision drawn, what its save changed and Restore; or, comparing,
       what changed between the two, Text and Clear.
+      In a request's draft the draft is the top version, and the panel says
+      what it changes, whether the pipeline was saved since it was made, and
+      offers neither Restore nor a task link (`FlowHistory`).
     * `text_diff/1`, in place of the diagram: the two revisions as the
       export writes them, in a line diff.
   """
@@ -18,7 +21,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryPanel do
 
   alias AlterneraWeb.Components.VersionDiff
   alias AlterneraWeb.Components.VersionList
+  alias AlterneraWeb.DraftUpToDate
+  alias AlterneraWeb.PipelinesLive.FlowEditing
   alias AlterneraWeb.PipelinesLive.FlowHistory
+  alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.FlowState
   alias AlterneraWeb.PipelinesLive.LastMatch
 
@@ -33,14 +39,15 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryPanel do
     assigns =
       assign(assigns,
         history: history,
-        current: current(assigns.flow),
-        drawn: drawn(assigns.flow)
+        versions: draft_version(assigns.flow) ++ history.versions,
+        current: FlowHistory.current(assigns.flow),
+        drawn: FlowHistory.drawn_revision(assigns.flow)
       )
 
     ~H"""
     <VersionList.list
       id={@id}
-      versions={@history.versions}
+      versions={@versions}
       drawn={@drawn}
       current={@current}
       compare={@history.compare}
@@ -73,6 +80,27 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryPanel do
     """
   end
 
+  # The request's draft as the top version, on every page.
+  defp draft_version(flow) do
+    case FlowRequestDraft.row(flow) do
+      nil ->
+        []
+
+      draft ->
+        [
+          %{
+            id: "draft",
+            revision: :draft,
+            title: "Draft",
+            action: nil,
+            at: draft.saved_at || draft.updated_at,
+            fields: [],
+            detail: "from rev #{draft.base_revision}"
+          }
+        ]
+    end
+  end
+
   attr :id, :string, required: true, doc: "the flow's DOM id"
   attr :flow, :map, required: true
   attr :target, :any, default: nil
@@ -80,14 +108,15 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryPanel do
 
   def panel(assigns) do
     history = assigns.flow.history
-    drawn = drawn(assigns.flow)
+    drawn = FlowHistory.drawn_revision(assigns.flow)
 
     assigns =
       assign(assigns,
         history: history,
         diff: history.diff,
         drawn: drawn,
-        current: current(assigns.flow),
+        current: FlowHistory.current(assigns.flow),
+        entry: FlowRequestDraft.of(assigns.flow),
         version: FlowHistory.drawn_version(history, drawn)
       )
 
@@ -101,14 +130,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryPanel do
       <div class="flex items-start gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-700">
         <div class="min-w-0 flex-1">
           <h2 class="text-base font-semibold text-gray-900 dark:text-white">
-            <%= if @diff do %>
-              Revision {@diff.from} → {@drawn}
-            <% else %>
-              Revision {@drawn}
-            <% end %>
+            {revision_label(@flow)}
           </h2>
           <p class="text-xs text-gray-500 dark:text-gray-400">
             <%= cond do %>
+              <% @drawn == :draft && @diff -> %>
+                What the draft changes since revision {@diff.from}.
+              <% @drawn == :draft -> %>
+                The request's draft.
               <% @diff && @flow.layout == :text -> %>
                 What changed from revision {@diff.from} to {@drawn}, line by line.
               <% @diff -> %>
@@ -123,6 +152,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryPanel do
         <.help_link topic={:pipeline_flow} />
       </div>
       <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3 text-sm">
+        <.pipeline_moved
+          :if={@drawn == :draft and @entry.behind > 0}
+          id={@id}
+          entry={@entry}
+          from={@diff && @diff.from}
+          offer?={FlowEditing.can_edit?(@flow) and FlowRequestDraft.behind?(@flow)}
+        />
         <%= if @diff do %>
           <div class="flex flex-wrap items-center gap-2">
             <%!-- The Text layout's comparison is always the text. --%>
@@ -168,6 +204,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryPanel do
           </div>
           <.diff_summary id={@id} diff={@diff} target={@target} />
           <.made_for
+            :if={@drawn != :draft}
             id={@id}
             links={range_links(@history.tasks, @diff.from, @drawn)}
             title="Made for"
@@ -187,6 +224,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryPanel do
             </p>
           </section>
           <.made_for
+            :if={@drawn != :draft}
             id={@id}
             links={Map.get(@history.tasks, @drawn, [])}
             title="Made for"
@@ -215,6 +253,34 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryPanel do
         <% end %>
       </div>
     </aside>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :entry, :map, required: true
+  attr :from, :any, required: true, doc: "the revision the draft is compared with"
+  attr :offer?, :boolean, required: true
+
+  # The pipeline was saved since the draft was made: those changes are not
+  # the draft's.
+  defp pipeline_moved(assigns) do
+    ~H"""
+    <div id={"#{@id}-history-behind"} class="space-y-2 text-xs text-gray-700 dark:text-gray-200">
+      <p>
+        The pipeline was saved {if @entry.behind == 1, do: "once", else: "#{@entry.behind} times"} since the draft was made.
+        <%= if is_integer(@from) and @from > @entry.draft.base_revision do %>
+          What those saves added shows here as if the draft had taken it away.
+        <% else %>
+          Those changes are not shown here.
+        <% end %>
+      </p>
+      <DraftUpToDate.button
+        :if={@offer?}
+        id={"#{@id}-history-up-to-date"}
+        for={"#{@id}-update"}
+        size="xs"
+      />
+    </div>
     """
   end
 
@@ -351,10 +417,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryPanel do
     <section id={"#{@id}-history-diff"} class="space-y-2">
       <h3 class="alternera-flow-details-heading">What changed</h3>
       <p
-        :if={@diff.nodes == %{} and @diff.removed == [] and @diff.meta == [] and not @diff.match?}
+        :if={FlowHistory.unmarked?(@diff)}
+        id={"#{@id}-history-unchanged"}
         class="text-xs text-gray-500 dark:text-gray-400"
       >
-        No change to the steps, the match or the settings.
+        {if @diff[:same?],
+          do: "Nothing: the draft is the same as revision #{@diff.from}.",
+          else: "No change to the steps, the match or the settings."}
       </p>
       <div :if={@counts != %{}} class="flex flex-wrap gap-1.5">
         <.diff_badge :for={{mark, count} <- Enum.sort(@counts)} mark={mark} count={count} />
@@ -423,16 +492,15 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryPanel do
 
   def text_diff(assigns) do
     history = assigns.flow.history
-    [older, newer] = Enum.sort(history.compare)
-    assigns = assign(assigns, lines: history.text || [], older: older, newer: newer)
+    assigns = assign(assigns, lines: history.text || [], label: revision_label(assigns.flow))
 
     ~H"""
     <div id={"#{@id}-history-text-diff"} class="alternera-flow-history-text">
       <p class="mb-2 text-xs text-gray-500 dark:text-gray-400">
-        Revision {@older} → {@newer}, as the export writes them (without the tests).
+        {@label}, as the export writes them (without the tests).
       </p>
       <p :if={@lines == []} class="text-xs text-gray-500 dark:text-gray-400">
-        The two revisions read the same.
+        The two read the same.
       </p>
       <VersionDiff.diff_lines :if={@lines != []} lines={@lines} />
     </div>
@@ -463,19 +531,22 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryPanel do
 
   @doc "The revision panel's tab, while a pick shares the column: what it shows."
   @spec revision_label(map()) :: String.t()
-  def revision_label(%{history: %{diff: %{from: from}}} = flow),
-    do: "Revision #{from} → #{drawn(flow)}"
+  def revision_label(%{history: %{diff: %{from: from}}} = flow) do
+    case FlowHistory.drawn_revision(flow) do
+      :draft -> "Revision #{from} → draft"
+      revision -> "Revision #{from} → #{revision}"
+    end
+  end
 
-  def revision_label(flow), do: "Revision #{drawn(flow)}"
+  def revision_label(flow) do
+    case FlowHistory.drawn_revision(flow) do
+      :draft -> "Draft"
+      revision -> "Revision #{revision}"
+    end
+  end
 
   defp format_at(nil, _user), do: ""
   defp format_at(at, user), do: LastMatch.absolute_time(at, user)
-
-  defp drawn(%{revision: %{number: number}}), do: number
-  defp drawn(%{pipeline: pipeline}), do: Map.get(pipeline, :revision)
-
-  defp current(%{revision: %{current: current}}), do: current
-  defp current(flow), do: drawn(flow)
 
   @doc false
   def history?(flow),

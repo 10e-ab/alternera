@@ -15,15 +15,21 @@ defmodule Alternera.Intakes.Steps do
   opens one: the reader's own first open step, else the first open one
   with who it waits for. Only that step has a primary button. A step that
   does not apply is not listed, and one that the work went past undone is
-  `skipped?`, which counts as done. A `soft` step (the tasks, what a rebuild
-  still has to bring up to date) stops nothing, so it opens only when the
-  reader has no other.
+  `skipped?`, which counts as done. A `soft` step (tasks still open before Go
+  live, what a rebuild still has to bring up to date) stops nothing, so it
+  opens only when the reader has no other.
+
+  The tests come before the change: they are written in the draft as it was
+  taken, a person agrees that they say the right thing, and only then is the
+  draft changed until they pass. Work that went the other way shows what of
+  it is done.
 
   `Work.RequestFlow` reads the facts for a caller that has only the
   request; the page has them already.
   """
 
   alias Alternera.Intakes.Checks
+  alias Alternera.Intakes.Drafts
   alias Alternera.Intakes.Estimate
   alias Alternera.Intakes.Plan
   alias Alternera.Intakes.Submissions
@@ -131,7 +137,8 @@ defmodule Alternera.Intakes.Steps do
     build = build(request, facts)
 
     if Enum.all?(build, &(&1.done? or &1.soft?)),
-      do: {:live, live(request, facts) ++ Enum.reject(build, & &1.done?)},
+      do:
+        {:live, tasks(request, facts) ++ live(request, facts) ++ Enum.reject(build, & &1.done?)},
       else: {:build, build}
   end
 
@@ -283,9 +290,14 @@ defmodule Alternera.Intakes.Steps do
             )
       )
 
+    {create, change} = draft_steps(request, facts, started?)
+    {write, pass} = test_steps(request, facts, started?)
+
     [start | plan_steps(request, facts, started?)] ++
-      draft_steps(request, facts, started?) ++
-      test_steps(request, facts, started?) ++
+      create ++
+      write ++
+      change ++
+      pass ++
       estimate(request, facts, true) ++
       left(request, facts, started?)
   end
@@ -337,14 +349,7 @@ defmodule Alternera.Intakes.Steps do
               do: read_again(request, elem(state, 1)),
               else: "Read the plan and its tasks, and say that they look right."
             ),
-        act:
-          {:go,
-           %{
-             id: "request-next-plan",
-             label: "Open the plan",
-             tab: "plan",
-             to: "request-plan-text"
-           }}
+        act: {:review, Plan.seen(request, facts.tasks)}
       )
     ]
   end
@@ -355,7 +360,8 @@ defmodule Alternera.Intakes.Steps do
       else: "The plan or its tasks changed after the review. Read them again."
   end
 
-  # The drafts: one of every pipeline the request is about, then changed. One
+  # The drafts: one of every pipeline the request is about, and the change of
+  # them, which comes after the tests (`{create, change}`). One
   # saved since the work started without a draft, or put in already, is
   # changed. Once every scenario is proven no other draft is asked for.
   defp draft_steps(request, facts, started?) do
@@ -365,10 +371,10 @@ defmodule Alternera.Intakes.Steps do
 
     case {facts.drafts, facts.start} do
       {[], :changed} ->
-        [step("change", "Change the pipeline", true)]
+        {[], [step("change", "Change the pipeline", true)]}
 
       {[], :none} ->
-        []
+        {[], []}
 
       {drafts, start} ->
         missing =
@@ -380,10 +386,8 @@ defmodule Alternera.Intakes.Steps do
               []
           end
 
-        [
-          create_step(missing, facts, mine?, proven?),
-          change_step(request, drafts, missing, facts, mine?, proven?)
-        ]
+        {[create_step(missing, facts, mine?, proven?)],
+         [change_step(request, drafts, missing, facts, mine?, proven?)]}
     end
   end
 
@@ -418,93 +422,114 @@ defmodule Alternera.Intakes.Steps do
     )
   end
 
-  # What the scenarios' tests wait for, under the rule on tests.
+  # What the scenarios' tests wait for, under the rule on tests: what comes
+  # before the change, and that they pass after it.
   defp test_steps(request, facts, started?) do
     if TestTurns.tells?(request, facts.view) do
       turns = Map.new(TestTurns.turns(request, facts.view, facts.word), &{&1.what, &1})
-      write = turns[:write]
-      agree = turns[:agree]
-      pass = turns[:failing] || turns[:run] || turns[:off]
       # Before the start only a person's word is asked for.
       mine = &(&1 != nil and &1.mine? and started?)
 
-      asked =
-        for {what, label} <- [question: "Answer the open questions"], turn = turns[what] do
-          step("question", label, false, mine?: turn.mine?, text: turn.text, act: {:turn, turn})
-        end
-
-      placed =
-        if turn = turns[:place],
-          do: [
-            step("place", "Place the scenarios under features", false,
-              mine?: mine.(turn),
-              text: turn.text,
-              act: {:turn, turn}
-            )
-          ],
-          else: []
-
-      tests =
-        if turns[:any],
-          do: [
-            step("write", "Write the tests", write == nil,
-              mine?: mine.(write),
-              text: write && write.text,
-              act: write && {:turn, write}
-            ),
-            step("agree", "Agree that the tests are right", agree == nil and write == nil,
-              mine?: agree != nil and agree.mine?,
-              text: agree && agree.text,
-              act: agree && {:turn, agree}
-            ),
-            step("pass", "Make the tests pass", TestTurns.all_proven?(facts.view),
-              mine?: mine.(pass),
-              text: pass && pass.text,
-              act: pass && {:turn, pass}
-            )
-          ],
-          else: []
-
-      asked ++ placed ++ tests
+      {asked(turns) ++ placed(turns, mine) ++ written(turns, mine),
+       passing(turns, facts.view, mine)}
     else
-      []
+      {[], []}
     end
   end
 
-  # What is left that stops nothing: open tasks, and on a rebuild what was
-  # built against an older version.
+  defp asked(%{question: turn}),
+    do: [
+      step("question", "Answer the open questions", false,
+        mine?: turn.mine?,
+        text: turn.text,
+        act: {:turn, turn}
+      )
+    ]
+
+  defp asked(_turns), do: []
+
+  defp placed(%{place: turn}, mine),
+    do: [
+      step("place", "Place the scenarios under features", false,
+        mine?: mine.(turn),
+        text: turn.text,
+        act: {:turn, turn}
+      )
+    ]
+
+  defp placed(_turns, _mine), do: []
+
+  defp written(%{any: _any} = turns, mine) do
+    write = turns[:write]
+    agree = turns[:agree]
+
+    [
+      step("write", "Write the tests", write == nil,
+        mine?: mine.(write),
+        text: write && write.text,
+        act: write && {:turn, write}
+      ),
+      step("agree", "Agree that the tests are right", agree == nil and write == nil,
+        mine?: agree != nil and agree.mine?,
+        text: agree && agree.text,
+        act: agree && {:turn, agree}
+      )
+    ]
+  end
+
+  defp written(_turns, _mine), do: []
+
+  defp passing(%{any: _any} = turns, view, mine) do
+    pass = turns[:failing] || turns[:run] || turns[:off] || turns[:before_change]
+
+    [
+      step("pass", "Make the tests pass", TestTurns.all_proven?(view),
+        mine?: mine.(pass),
+        text: pass && pass.text,
+        act: pass && {:turn, pass}
+      )
+    ]
+  end
+
+  defp passing(_turns, _view, _mine), do: []
+
+  # What is left that stops nothing on a rebuild: what was built against an
+  # older version.
   defp left(_request, _facts, false), do: []
 
   defp left(request, facts, true) do
-    open = Enum.reject(facts.tasks, &(&1.state == :done))
     behind = if request.build_number > 0, do: behind(request, facts.links), else: []
 
-    tasks =
-      if facts.tasks != [],
-        do: [
-          step("tasks", "Do the tasks", open == [],
+    if behind != [],
+      do: [
+        step("behind", "Bring the rest up to date", false,
+          mine?: facts.builds?,
+          soft?: true,
+          text:
+            "#{length(behind)} of #{length(facts.links)} things built still need the changes.",
+          act: go_to("request-next-behind", "Show what is left", {"result", ""})
+        )
+      ],
+      else: []
+  end
+
+  # The tasks are the work itself, ticked off along the way: only those still
+  # open when it is about to go live are a step.
+  defp tasks(_request, facts) do
+    case Enum.count(facts.tasks, &(&1.state != :done)) do
+      0 ->
+        []
+
+      open ->
+        [
+          step("tasks", "Finish the tasks (#{open} left)", false,
             mine?: facts.builds?,
             soft?: true,
-            text: "#{length(open)} of #{length(facts.tasks)} left.",
+            text: "#{open} of #{length(facts.tasks)} left. They hold nothing up.",
             act: go_to("request-next-tasks", "Show the tasks", {"work", ""})
           )
-        ],
-        else: []
-
-    links =
-      if behind != [],
-        do: [
-          step("behind", "Bring the rest up to date", false,
-            mine?: facts.builds?,
-            soft?: true,
-            text:
-              "#{length(behind)} of #{length(facts.links)} things built still need the changes.",
-            act: go_to("request-next-behind", "Show what is left", {"result", ""})
-          )
-        ],
-        else: []
-
-    tasks ++ links
+        ]
+    end
   end
 
   defp live(request, facts) do
@@ -730,27 +755,31 @@ defmodule Alternera.Intakes.Steps do
         "since, complete it now, without " <>
         "asking first. " <>
         plan_words(request) <>
+        about(request) <>
         " Then stop: tell the user the plan and its tasks, and ask them to read it on the " <>
         "request's page, under Plan, and press The plan looks right. You cannot mark it. Only if " <>
-        "they say in words to go on without that, pass without_plan: true to start_request_draft."
+        "they say in words to go on without that, pass without_plan: true to create_pipeline_draft."
 
   defp how(%{id: "draft"}, request, _drafts),
     do:
-      ~s|start_request_draft {"request_id": "#{request.id}"} starts all of them. The plan | <>
-        "changes another pipeline too: call it for that one as well, with its pipeline_id."
+      ~s|create_pipeline_draft {"request": "#{request.id}"} starts all of them. When the plan | <>
+        "changes another pipeline too, call it for that one as well, with its pipeline_id. " <>
+        "Then write the tests in the drafts, before you change them."
 
   defp how(%{id: "change"}, request, drafts) do
     untouched = Enum.filter(drafts, &(&1.draft.save_number == 0))
 
     "For each draft still to change: get_pipeline_text, change the text, save_pipeline_text " <>
-      "with the same ids and expected_updated_at: " <> each(request, untouched)
+      "with the same ids and expected_updated_at: " <> each(request, untouched) <> ticks(request)
   end
 
   defp how(%{id: "write"}, request, drafts),
     do:
-      "Read the scenarios (scenario_changes of get_request) and write one test for each with " <>
-        "save_pipeline_text (tests, no text), in " <>
+      "Before any draft is changed: read the scenarios (scenario_changes of get_request) and " <>
+        "write one test for each with save_pipeline_text (tests, no text), in " <>
         each(request, drafts) <>
+        " The save runs them: say which fail, as they should until the draft is changed. One " <>
+        "that passes already is fine when its scenario says what must stay as it is." <>
         ~s| Then link each: plan_request {"request": "#{request.id}", "scenarios": | <>
         ~s|[{"id": <scenario id>, "tests": [<test id>]}]}.|
 
@@ -761,12 +790,14 @@ defmodule Alternera.Intakes.Steps do
   defp how(%{id: "pass"}, request, drafts),
     do:
       "Change the request draft, never an agreed test, until its tests pass; run them with " <>
-        "run_pipeline_tests and scope " <> each(request, drafts)
+        "run_pipeline_tests and scope " <> each(request, drafts) <> ticks(request)
 
   defp how(%{id: "agree"}, _request, _drafts),
     do:
       "Stop here. List the tests in plain words, what each sends and checks, and ask the user " <>
-        "to agree on them on the request's page. You cannot agree for them; do not say it is done."
+        "to agree on them on the request's page: that each says the right thing, not that it " <>
+        "passes. You cannot agree for them; do not say it is done, and do not change a draft " <>
+        "before they have."
 
   defp how(%{id: "tasks"}, request, _drafts),
     do:
@@ -786,13 +817,32 @@ defmodule Alternera.Intakes.Steps do
         "as it is, and one test per scenario. " <>
         ~s|Save it with plan_request {"request": "#{request.id}", "decisions": <the plan, Markdown>, | <>
         ~s|"expected_updated_at": <get_request's updated_at>}, with every word a person wrote kept | <>
-        "at the top."
+        "at the top. " <>
+        ~s|Give "pipelines": [<name or id>] with every pipeline the plan changes: it links them | <>
+        "to the request, so that its page names them all before the review."
+
+  # The pipelines the drafts would be of, for the reader of the plan to check.
+  defp about(request) do
+    case Drafts.wanted(request, Submissions.resolve_links(request)) do
+      [] ->
+        " No pipeline is linked to the request yet: give the plan's pipelines."
+
+      pipelines ->
+        " Drafts will be made of #{Enum.map_join(pipelines, ", ", &elem(&1, 1))}: when the plan " <>
+          "changes another pipeline too, link it with plan_request's pipelines."
+    end
+  end
+
+  defp ticks(request),
+    do:
+      ~s| Tick off each task you have done (list_tasks {"request": "#{request.id}"}) with | <>
+        "update_task and state done."
 
   defp each(_request, []), do: "the request drafts."
 
   defp each(request, drafts),
     do:
       Enum.map_join(drafts, ", ", fn entry ->
-        ~s|{"request_id": "#{request.id}", "pipeline_id": "#{entry.pipeline.id}"}|
+        ~s|{"request": "#{request.id}", "pipeline_id": "#{entry.pipeline.id}"}|
       end) <> "."
 end

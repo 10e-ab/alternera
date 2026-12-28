@@ -63,6 +63,7 @@ defmodule Alternera.ExportImport.WorkRecords do
   alias Alternera.Accounts.User
   alias Alternera.Accounts.UserTenantMembership
   alias Alternera.Alerts.Alert
+  alias Alternera.Changes.Transaction
   alias Alternera.Conversations.Message
   alias Alternera.ErrorMessage
   alias Alternera.Intakes.Intake
@@ -642,15 +643,12 @@ defmodule Alternera.ExportImport.WorkRecords do
       |> Map.merge(relations(doc, from[:intake_id], nil, targets))
       |> Map.reject(fn {_k, v} -> is_nil(v) end)
 
-    Alternera.Repo.transaction(fn ->
+    Transaction.run([Task, Message], fn ->
       with {:ok, task} <- Ash.create(Task, attrs, opts),
            :ok <- time_entries(task, doc["time"], users, opts, MapSet.new()),
            :ok <- activity(task, doc["activity"], users, opts, %{}),
-           :ok <- comments(task, doc["comments"], users, tenant_id, %{}) do
-        task
-      else
-        {:error, error} -> Alternera.Repo.rollback(error)
-      end
+           :ok <- comments(task, doc["comments"], users, tenant_id, %{}),
+           do: task
     end)
   end
 
@@ -660,7 +658,7 @@ defmodule Alternera.ExportImport.WorkRecords do
     opts = [actor: Alternera.SystemActor.new(), tenant: tenant_id]
     import_opts = Keyword.put(opts, :action, :import)
 
-    Alternera.Repo.transaction(fn ->
+    Transaction.run([Task, Message], fn ->
       with {:ok, task} <-
              Ash.update(
                stored,
@@ -670,11 +668,8 @@ defmodule Alternera.ExportImport.WorkRecords do
            :ok <- time_entries(task, doc["time"], users, import_opts, time_keys(stored)),
            :ok <- activity(task, doc["activity"], users, import_opts, entry_keys(stored)),
            :ok <-
-             comments(task, doc["comments"], users, tenant_id, comment_keys(stored, targets)) do
-        task
-      else
-        {:error, error} -> Alternera.Repo.rollback(error)
-      end
+             comments(task, doc["comments"], users, tenant_id, comment_keys(stored, targets)),
+           do: task
     end)
   end
 

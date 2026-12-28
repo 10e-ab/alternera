@@ -20,7 +20,8 @@ defmodule Alternera.Intakes.IntakeEvent do
     domain: Alternera.Intakes,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshJsonApi.Resource]
+    extensions: [AshJsonApi.Resource],
+    notifiers: [Alternera.Intakes.ChangedNotifier]
 
   @kinds [
     :created,

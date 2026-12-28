@@ -153,7 +153,12 @@ defmodule AlterneraWeb.RequestLive.EstimateCard do
 
     ~H"""
     <div class="alternera-card alternera-check-card" id="request-estimate">
-      <form :if={@mode in [:give, :edit]} id="estimate-form" phx-submit="save_estimate">
+      <form
+        :if={@mode in [:give, :edit]}
+        id="estimate-form"
+        data-keep-typed
+        phx-submit="save_estimate"
+      >
         <p class="alternera-card-lede" id="estimate-lede">
           <%= cond do %>
             <% @mode == :give and @asked -> %>

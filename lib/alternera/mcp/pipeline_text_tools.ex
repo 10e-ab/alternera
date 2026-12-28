@@ -179,7 +179,7 @@ defmodule Alternera.Mcp.PipelineTextTools do
         result.pipeline_id,
         context,
         "request_drafts lists the open requests that hold a draft of this pipeline: a change " <>
-          "for one of them goes in its request draft (read and save with its request_id), not " <>
+          "for one of them goes in its request draft (read and save with its id as request), not " <>
           "in the pipeline."
       )
 
@@ -685,7 +685,7 @@ defmodule Alternera.Mcp.PipelineTextTools do
     do: RequestDrafts.save(arguments, context)
 
   def save(%{text: blank}, _context) when blank in [nil, ""],
-    do: {:error, "text is required: only a save to a request draft (request_id) goes without it."}
+    do: {:error, "text is required: only a save to a request draft (request) goes without it."}
 
   def save(arguments, context) when not is_map_key(arguments, :text),
     do: save(Map.put(arguments, :text, nil), context)
@@ -701,7 +701,7 @@ defmodule Alternera.Mcp.PipelineTextTools do
              context,
              "This saved the pipeline itself. request_drafts lists the open requests that hold " <>
                "a draft of it, which is now behind: a change for one of them goes in its " <>
-               "request draft (save with its request_id)."
+               "request draft (save with its id as request)."
            ),
          else: saved
        )}
@@ -807,7 +807,7 @@ defmodule Alternera.Mcp.PipelineTextTools do
   defp for_request(id, context) do
     case RequestWork.current(Map.get(context, :actor)) do
       {:ok, %{open?: true, id: request_id}} ->
-        " To change it for the request, call again with request_id #{request_id} and " <>
+        " To change it for the request, call again with request #{request_id} and " <>
           "pipeline_id #{id}: that is its request draft."
 
       _none ->

@@ -218,6 +218,24 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryTest do
     refute has_element?(view, "[data-pipeline-step][data-diff]")
   end
 
+  # The editor holds its session's document, never a version.
+  test "in Parallel an earlier version is drawn on the canvas, the current one in the editor",
+       %{conn: conn, pipeline: pipeline} do
+    {:ok, view, _html} =
+      live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_tab=history&pipeline_layout=parallel")
+
+    refute has_element?(view, ".hidden #pipeline-flow-parallel")
+
+    view |> element("#pipeline-flow-history-pick-1") |> render_click()
+    assert has_element?(view, "#pipeline-flow[data-layout='canvas'][data-layouts-off]")
+    assert has_element?(view, ".hidden #pipeline-flow-parallel")
+    assert has_element?(view, "[data-flow-viewport]:not(.hidden)", "drop")
+
+    view |> element("#pipeline-flow-history-pick-2") |> render_click()
+    assert has_element?(view, "#pipeline-flow[data-layout='parallel']:not([data-layouts-off])")
+    refute has_element?(view, ".hidden #pipeline-flow-parallel")
+  end
+
   test "a picked step and the revision share the details column, a tab each",
        %{conn: conn, pipeline: pipeline} do
     view = history(conn, pipeline)

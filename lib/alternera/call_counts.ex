@@ -3,7 +3,8 @@ defmodule Alternera.CallCounts do
   Every call, counted live as it finishes, for alerts (`Alerts.Watcher`).
   The proxy calls `count/5` from `Proxy.Streaming.Recording.emit/2`, which
   every exchange ends in, before the recording decision: a call the
-  tenant does not record still counts.
+  tenant does not record still counts. A draft's run and the calls its steps
+  make are not counted (`Proxy.DraftCall.runs_draft?/1`).
 
   A call is counted on its subject: the system its host belongs to (the
   system's id), or, for a host no system names, `{:host, host}`. Watching

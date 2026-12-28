@@ -69,6 +69,14 @@ defmodule Alternera.Pipelines.OutboundCall do
     |> with_record_exchange(request, context)
   end
 
+  @doc """
+  Whether the exchange a step runs in runs a draft (`DraftCall.runs_draft?/1`),
+  in every pipeline of it: the draft, a saved one it calls and one around it.
+  """
+  @spec draft_run?(map()) :: boolean()
+  def draft_run?(context),
+    do: context |> exchange_request() |> Map.get(:auth_info) |> DraftCall.runs_draft?()
+
   defp request_draft(%{auth_info: %{request_draft: id}}) when is_binary(id), do: id
   defp request_draft(_request), do: nil
 

@@ -177,7 +177,7 @@ defmodule Alternera.Assistant.PermissionCard do
   # serve traffic at once, nor the other way round.
   def grant(@proxy_tool_prefix <> "save_pipeline_text" = tool, _target, {input, _change}) do
     case arguments_of(input) do
-      %{"request_id" => id} when is_binary(id) and id != "" -> {tool, :request_draft}
+      %{"request" => id} when is_binary(id) and id != "" -> {tool, :request_draft}
       _pipeline -> tool
     end
   end

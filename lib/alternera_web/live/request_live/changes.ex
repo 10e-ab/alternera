@@ -359,6 +359,7 @@ defmodule AlterneraWeb.RequestLive.Changes do
         <form
           :if={@editable and @rescheduling == coming.id}
           id={"change-coming-#{coming.id}-form"}
+          data-keep-typed
           phx-submit="reschedule"
           class="alternera-change-body flex flex-wrap items-center gap-2"
         >

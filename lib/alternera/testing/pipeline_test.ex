@@ -44,6 +44,7 @@ defmodule Alternera.Testing.PipelineTest do
     domain: Alternera.Testing,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
+    notifiers: [Alternera.Testing.PipelineTestNotifier],
     extensions: [AshPaperTrail.Resource, AshJsonApi.Resource],
     # On purpose: `:any` reads the requests' tests too.
     primary_read_warning?: false

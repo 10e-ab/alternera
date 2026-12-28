@@ -444,7 +444,10 @@ defmodule AlterneraWeb.Components.RecordPage do
         role="group"
         aria-label="Unsaved changes"
       >
-        <span>You have changes that are not saved.</span>
+        <span class="alternera-md-kept">You have changes that are not saved.</span>
+        <span class="alternera-md-outside" role="status">
+          Someone else changed this text while you were writing. Save puts yours in its place.
+        </span>
         <span class="ml-auto flex gap-1.5">
           <button
             type="button"

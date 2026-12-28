@@ -110,6 +110,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
 
   alias Alternera.Accounts.User
   alias Alternera.Accounts.UserTenantMembership
+  alias Alternera.Changes.Transaction
   alias Alternera.ErrorMessage
   alias Alternera.ExportImport.FlowDocs
   alias Alternera.ExportImport.RequestSpecs
@@ -122,7 +123,6 @@ defmodule Alternera.ExportImport.IntakeRecords do
   alias Alternera.Intakes.IntakeTypeVersion
   alias Alternera.Intakes.Links
   alias Alternera.Pipelines.Pipeline
-  alias Alternera.Repo
   alias Alternera.Specs.ScenarioRows
   alias Alternera.Testing.PipelineTest
 
@@ -2248,12 +2248,5 @@ defmodule Alternera.ExportImport.IntakeRecords do
 
   defp system(tenant_id), do: [actor: Alternera.SystemActor.new(), tenant: tenant_id]
 
-  defp transaction(fun) do
-    Repo.transaction(fn ->
-      case fun.() do
-        {:error, error} -> Repo.rollback(error)
-        result -> result
-      end
-    end)
-  end
+  defp transaction(fun), do: Transaction.run(Intake, fun)
 end

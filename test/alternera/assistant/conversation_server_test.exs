@@ -927,7 +927,7 @@ defmodule Alternera.Assistant.ConversationServerTest do
         actor: ctx.admin
       )
 
-    for tool <- ~w(submit_request change_request_status discard_request_draft), _time <- 1..2 do
+    for tool <- ~w(submit_request change_request_status discard_pipeline_draft), _time <- 1..2 do
       call =
         Task.async(fn ->
           Permissions.ask(ctx.conversation.id, %{
@@ -950,8 +950,8 @@ defmodule Alternera.Assistant.ConversationServerTest do
 
     ask = fn args ->
       Permissions.ask(ctx.conversation.id, %{
-        tool_name: "mcp__alternera__start_request_draft",
-        input: %{"input" => Map.put(args, "request_id", Ecto.UUID.generate())},
+        tool_name: "mcp__alternera__create_pipeline_draft",
+        input: %{"input" => Map.put(args, "request", Ecto.UUID.generate())},
         tool_use_id: nil,
         user_id: ctx.admin.id
       })

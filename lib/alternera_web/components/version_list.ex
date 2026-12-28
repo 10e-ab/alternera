@@ -5,7 +5,10 @@ defmodule AlterneraWeb.Components.VersionList do
   (`PipelinesLive.FlowHistoryPanel`) and the test editor's
   (`TestsLive.Editor.History`). Each holds its own state and handles the
   two events, which carry `revision`; a version without one (saved before
-  revisions were kept) can be neither drawn nor ticked.
+  revisions were kept) can be neither drawn nor ticked. A version may carry
+  its own `title` and `detail` in place of its number, date and fields: the
+  request's draft on top of the pipeline's versions, whose `revision` is
+  `:draft`.
   """
 
   use AlterneraWeb, :html
@@ -57,7 +60,7 @@ defmodule AlterneraWeb.Components.VersionList do
             phx-click={@compare_event}
             phx-value-revision={version.revision}
             phx-target={@target}
-            aria-label={"Compare #{@label} #{version.revision}"}
+            aria-label={"Compare #{title(version, @label)}"}
             class="alternera-check mt-0.5"
           />
           <button
@@ -72,9 +75,9 @@ defmodule AlterneraWeb.Components.VersionList do
           >
             <span class="flex items-center gap-1.5">
               <span class="text-sm font-semibold tabular-nums text-gray-900 dark:text-white">
-                {if version.revision, do: "#{@label} #{version.revision}", else: "—"}
+                {title(version, @label)}
               </span>
-              <.alternera_badge color={action_colour(version.action)}>
+              <.alternera_badge :if={version.action} color={action_colour(version.action)}>
                 {version.action}
               </.alternera_badge>
               <.alternera_badge :if={version.revision == @current} color="sky">
@@ -82,7 +85,8 @@ defmodule AlterneraWeb.Components.VersionList do
               </.alternera_badge>
             </span>
             <span class="block text-xs tabular-nums text-gray-500 dark:text-gray-400">
-              {format_at(version.at, @current_user)} · {fields_text(version.fields)}
+              {format_at(version.at, @current_user)} · {version[:detail] ||
+                fields_text(version.fields)}
             </span>
             {render_slot(@note, version)}
           </button>
@@ -92,6 +96,10 @@ defmodule AlterneraWeb.Components.VersionList do
     </aside>
     """
   end
+
+  defp title(%{title: title}, _label), do: title
+  defp title(%{revision: nil}, _label), do: "—"
+  defp title(%{revision: revision}, label), do: "#{label} #{revision}"
 
   defp action_colour(:create), do: "green"
   defp action_colour(:destroy), do: "red"

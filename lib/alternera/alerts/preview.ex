@@ -180,6 +180,7 @@ defmodule Alternera.Alerts.Preview do
            e.reverse_site_id, (extract(epoch FROM date_trunc('minute', e.requested_at)) / 60)::bigint
     FROM http_exchanges e
     WHERE e.tenant_id = $1 AND e.id >= $2 AND e.id < $3 AND e.simulation_run_id IS NULL#{narrow}
+      AND (e.metadata -> 'draft' ->> 'ran') IS NULL
     ORDER BY e.id DESC
     LIMIT #{@batch}
     """

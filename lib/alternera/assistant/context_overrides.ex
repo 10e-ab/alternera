@@ -64,6 +64,7 @@ defmodule Alternera.Assistant.ContextOverrides do
   alias Alternera.Assistant.PageContext
   alias Alternera.Assistant.PluginNote
   alias Alternera.Assistant.PluginNotes
+  alias Alternera.Assistant.RenamedTools
   alias Alternera.SettingsCache
   alias Alternera.SystemActor
 
@@ -203,11 +204,13 @@ defmodule Alternera.Assistant.ContextOverrides do
           {{:ok, rows}, {:ok, switches}, {:ok, guides}, {:ok, notes}} ->
             cached = %{
               overrides:
-                Map.new(rows, fn row ->
-                  {row.part,
+                rows
+                |> former_first(& &1.part)
+                |> Map.new(fn row ->
+                  {RenamedTools.current_key(row.part),
                    %{text: row.text, shipped_hash: row.shipped_hash, updated_at: row.updated_at}}
                 end),
-              disabled: MapSet.new(switches, & &1.item),
+              disabled: MapSet.new(switches, &RenamedTools.current_key(&1.item)),
               guides: guides,
               notes: Map.new(notes, &{&1.plugin_id, &1.text})
             }
@@ -227,6 +230,10 @@ defmodule Alternera.Assistant.ContextOverrides do
         end
     end
   end
+
+  # Rows under a tool's old name before those under its own, which win.
+  defp former_first(rows, key),
+    do: Enum.sort_by(rows, &(RenamedTools.current_key(key.(&1)) == key.(&1)))
 
   @doc "The tenant's override of `part`, or nil."
   @spec get(String.t() | nil, String.t()) :: override() | nil
@@ -325,10 +332,15 @@ defmodule Alternera.Assistant.ContextOverrides do
   @spec keep(String.t(), String.t(), String.t(), term()) ::
           {:ok, ContextOverride.t()} | {:error, term()}
   def keep(tenant_id, part, shipped, actor) do
-    case row(tenant_id, part, actor) do
-      {:ok, nil} -> {:error, :not_overridden}
-      {:ok, row} -> ContextOverride.keep(row, %{shipped_hash: hash(shipped)}, actor: actor)
-      {:error, error} -> {:error, error}
+    case rows(tenant_id, part, actor) do
+      {:ok, []} ->
+        {:error, :not_overridden}
+
+      {:ok, rows} ->
+        ContextOverride.keep(List.last(rows), %{shipped_hash: hash(shipped)}, actor: actor)
+
+      {:error, error} ->
+        {:error, error}
     end
   end
 
@@ -338,11 +350,8 @@ defmodule Alternera.Assistant.ContextOverrides do
   """
   @spec restore(String.t(), String.t(), term()) :: :ok | {:error, term()}
   def restore(tenant_id, part, actor) do
-    case row(tenant_id, part, actor) do
-      {:ok, nil} -> :ok
-      {:ok, row} -> ContextOverride.restore(row, actor: actor)
-      {:error, error} -> {:error, error}
-    end
+    with {:ok, rows} <- rows(tenant_id, part, actor),
+         do: each_row(rows, &ContextOverride.restore(&1, actor: actor))
   end
 
   @doc """
@@ -378,17 +387,23 @@ defmodule Alternera.Assistant.ContextOverrides do
   """
   @spec enable(String.t(), String.t(), term()) :: :ok | {:error, term()}
   def enable(tenant_id, item, actor) do
-    case find_switch(tenant_id, item, actor) do
-      {:ok, nil} -> :ok
-      {:ok, row} -> destroy_switch(row, tenant_id, item, actor)
-      {:error, error} -> {:error, error}
-    end
+    with {:ok, rows} <- find_switches(tenant_id, RenamedTools.keys(item), actor),
+         do: each_row(rows, &destroy_switch(&1, tenant_id, &1.item, actor))
   end
 
-  defp find_switch(tenant_id, item, actor) do
+  defp find_switches(tenant_id, items, actor) do
     ContextSwitch
-    |> Ash.Query.filter(item == ^item)
-    |> Ash.read_one(actor: actor, tenant: tenant_id)
+    |> Ash.Query.filter(item in ^items)
+    |> Ash.read(actor: actor, tenant: tenant_id)
+  end
+
+  defp each_row(rows, fun) do
+    Enum.reduce_while(rows, :ok, fn row, :ok ->
+      case fun.(row) do
+        :ok -> {:cont, :ok}
+        {:error, error} -> {:halt, {:error, error}}
+      end
+    end)
   end
 
   # A row deleted under this request fails the destroy's policy filter (it
@@ -400,7 +415,7 @@ defmodule Alternera.Assistant.ContextOverrides do
         :ok
 
       {:error, error} ->
-        if match?({:ok, nil}, find_switch(tenant_id, item, actor)) do
+        if match?({:ok, []}, find_switches(tenant_id, [item], actor)) do
           Logger.warning(
             "#{item} of tenant #{tenant_id} was turned back on by another request first; " <>
               "this one's delete failed with #{inspect(error)}"
@@ -443,10 +458,17 @@ defmodule Alternera.Assistant.ContextOverrides do
           {:ok, non_neg_integer()} | {:error, String.t(), term()}
   def import(tenant_id, overrides, actor) do
     Alternera.Repo.transaction(fn ->
-      Enum.reduce(overrides, 0, fn
+      overrides
+      |> former_first(&imported_part/1)
+      |> Enum.reduce(0, fn
         %{"part" => part, "text" => text, "shipped_hash" => hash}, count ->
           case ContextOverride.put(
-                 %{tenant_id: tenant_id, part: part, text: text, shipped_hash: hash},
+                 %{
+                   tenant_id: tenant_id,
+                   part: RenamedTools.current_key(part),
+                   text: text,
+                   shipped_hash: hash
+                 },
                  actor: actor,
                  tenant: tenant_id
                ) do
@@ -511,7 +533,7 @@ defmodule Alternera.Assistant.ContextOverrides do
         {:error, part_name(bad), Item.refusal()}
 
       [] ->
-        do_import_switches(tenant_id, MapSet.new(off), actor)
+        do_import_switches(tenant_id, MapSet.new(off, &RenamedTools.current_key/1), actor)
     end
   end
 
@@ -564,6 +586,9 @@ defmodule Alternera.Assistant.ContextOverrides do
     end
   end
 
+  defp imported_part(%{"part" => part}), do: part
+  defp imported_part(_other), do: nil
+
   # A part key from a file may be anything; it is named, never raised on.
   defp part_name(part) when is_binary(part), do: part
   defp part_name(part), do: inspect(part)
@@ -573,10 +598,17 @@ defmodule Alternera.Assistant.ContextOverrides do
   def refresh(nil), do: :ok
   def refresh(tenant_id), do: SettingsCache.drop_context_overrides(tenant_id)
 
-  defp row(tenant_id, part, actor) do
+  # The rows of `part`, one under a tool's old name first.
+  defp rows(tenant_id, part, actor) do
+    parts = RenamedTools.keys(part)
+
     ContextOverride
-    |> Ash.Query.filter(part == ^part)
-    |> Ash.read_one(actor: actor, tenant: tenant_id)
+    |> Ash.Query.filter(part in ^parts)
+    |> Ash.read(actor: actor, tenant: tenant_id)
+    |> case do
+      {:ok, rows} -> {:ok, former_first(rows, & &1.part)}
+      {:error, error} -> {:error, error}
+    end
   end
 
   defp read_switches(tenant_id) do

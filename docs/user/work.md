@@ -99,8 +99,9 @@ submit each change is a new version of the request.
 
 ## Plan
 
-**Plan** is what comes before the drafts: the estimate, the analysis and
-the plan. Only whoever builds the request sees the tab.
+**Plan** is what comes before the drafts: the plan with its tasks, the
+analysis it is made from, and the estimate, in that order. Only whoever
+builds the request sees the tab.
 
 **Analysis** says what you found: how the pipelines work today, what the
 recorded traffic shows, and what is unclear. **The plan** says what changes
@@ -110,8 +111,11 @@ Markdown (see [Writing in Markdown](requests.md#writing-in-markdown)). The
 plan's [tasks](#tasks) are under **Tasks**; a small request needs none, and
 **No tasks needed** on **Next step** says so.
 
-**The plan looks right** under the plan is a person's word on the plan and
-its tasks together, and the page then says who reviewed it and when. When
+**The plan looks right** is a person's word on the plan and
+its tasks together, and the page then says who reviewed it and when. Until
+then the tasks stand under the plan with who does each, and a long analysis is
+folded: its heading opens it. The button is under the plan and, while the plan is
+open, on **Next step**. When
 the plan is changed after that, a task is added, removed or
 reworded, or the next version is started, it is reviewed again. Ticking a task off, giving it to someone, its dates and
 its time change nothing, nor does the task that Alternera adds itself when
@@ -178,7 +182,7 @@ draft of** every pipeline the request is about, with **Create draft**, which
 also opens the draft. Those are the pipelines its answers name and those
 linked to it, or, without any, those on its flows. When a draft is there and
 nothing is saved in it, the card says **Change the draft**, with **Open the
-draft**. It asks for no draft once the pipeline was saved after the building
+draft**, once the request's tests are agreed on. It asks for no draft once the pipeline was saved after the building
 started, or once every scenario is proven.
 
 Each draft says which version of the pipeline it was copied from and
@@ -190,6 +194,15 @@ does not have those changes. **Open the draft** opens it in the
 switcher beside the pipeline's name goes between the draft and what is
 live. Tests written in a draft belong to the request: they
 are not among the pipeline's own tests.
+
+**History** in the open draft shows what the draft changes: each step
+added, changed, moved or removed, the settings, and the same as **Text**.
+It compares the draft with the version it was copied from. When the
+pipeline was saved since, a line says so, with **Bring up to date**, and
+those later changes are not mixed with the draft's. Below **Draft** are the
+pipeline's saved versions: click one to look at it, or tick one and the
+draft to compare them. A version is restored from the pipeline's own
+[History](pipelines.md#history-in-the-flow), not from a draft.
 
 **Make it live** saves the draft as the pipeline's new version, and
 traffic runs its changes at once. With [release control](pipelines.md#releases)
@@ -309,7 +322,9 @@ In the [monitor](app:/monitor?monitor_tab=http) such a call is marked
 recorded: where a pipeline or a pause would leave the call out, its head is
 kept without the bodies. What a draft stores, caches, throttles and counts
 in a circuit breaker is kept apart from live traffic. The client's usage
-plan is shared, so draft calls count against it.
+plan is shared, so draft calls count against it. No alert is raised or ended:
+a **Raise an alert** step does nothing in a draft's run, and the alert rules
+do not count its calls.
 
 **End** stops a token at once, also when the request holds no draft any more. All of a request's tokens end when it is
 built or declined.
@@ -457,10 +472,18 @@ column on the right, lists the steps of the build in order:
 4. **Create the tasks**
 5. **Review the plan**
 6. **Create a draft of** the pipelines to change
-7. **Change the draft**
-8. **Write the tests**
-9. **Agree that the tests are right**
+7. **Write the tests**
+8. **Agree that the tests are right**
+9. **Change the draft**
 10. **Make the tests pass**
+
+The tests come before the change, so they say what the request asks for and
+not what was built. They are written in the draft while it is still a copy
+of the pipeline, and most of them fail then: such a scenario says **Fails until
+the draft is changed**, in grey, which is as it should be. A test of
+something that must stay as it is, such as a call that is not repeated,
+passes from the start. Nothing holds you to the order: you can change a draft
+first, and the steps then show what is done and what is not.
 
 A step that does not apply is not listed: a request without scenarios has
 no test steps. Steps that are done have a tick, and three or more of them
@@ -469,9 +492,11 @@ what to do and its button: your own first one, else the first one that waits
 for someone else, with who that is ("Eva reads 2 tests and says whether they
 are right."). A scenario it names opens under Features.
 
-**Do the tasks**, and on a rebuild **Bring the rest up to date**, are last in
-the list and hold nothing up. When the rest is done the stage is **Go live**:
-the drafts are put into their pipelines, and you mark the version as built.
+The tasks are the work itself, so they are no step of their own: tick them
+off as you go. When the rest is done the stage is **Go live**: the drafts are
+put into their pipelines, and you mark the version as built. Tasks that are
+still open then are listed first, as **Finish the tasks (2 left)**. They, and on a
+rebuild **Bring the rest up to date**, hold nothing up.
 A request that changes no pipeline can also be marked as built at any time from
 its **Actions** menu.
 
@@ -482,14 +507,16 @@ follows the same steps, and stops at those that are a person's:
 
 - It asks you before it submits a request and before it starts building an
   approved one. Every other change of status is yours.
-- It writes the analysis, the plan and the tasks in one go, and stops for you
-  to review them. When something has to be cleared up first, it asks in the
+- It writes the analysis, the plan and the tasks in one go, links every
+  pipeline the plan changes, so that **Next step** names them all, and stops
+  for you to review them. When something has to be cleared up first, it asks in the
   request's **Conversation** and stops before the plan.
-- After your review it starts the request's drafts, changes them, writes the
-  tests in them and names the tests on the scenarios. Then it stops, because
-  only a person says that a test is right.
+- After your review it starts the request's drafts, writes the
+  tests in them, names the tests on the scenarios, and says which fail as
+  expected. Then it stops, because only a person says that a test is right.
 - When the tests are agreed on, it changes the drafts until they pass, and
-  ticks its tasks off.
+  ticks its tasks off along the way. It can't change a draft before that,
+  unless you tell it to go on, and then it asks you each time.
 
 What it changes for a request goes into the request's drafts. It does not
 change the pipeline itself, or the unsaved edits in an open editor, unless you
@@ -509,8 +536,10 @@ pipeline does what it checks.
 ### Agree that the tests are right
 
 A test that passes proves little if it checks the wrong thing. So a
-person says that each scenario's test is right, best before the pipeline
-is built. **Next step** says when some wait for you: **Read them** opens
+person says that each scenario's test is right: that it checks what the
+scenario says, not that it passes. That is best done before the draft is
+changed, and it holds when the draft changes, for as long as the test and the
+scenario stay the same. **Next step** says when some wait for you: **Read them** opens
 each one under Features, with what its test sends and checks. Press
 **This test is right**, or **I have seen the note** when the scenario
 has a note in place of a test. **Ask about it** takes you to the

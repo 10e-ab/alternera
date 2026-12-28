@@ -4,10 +4,13 @@ defmodule Alternera.Pipelines.Changes.AnnounceRequestDraft do
   of a pipeline was taken, saved or discarded, once the write committed, on
   `RequestDraft.topic/1`:
 
-    * `{:request_draft_changed, tenant_id, id, %{pipeline_id, intake_id}}`
-    * `{:request_draft_deleted, tenant_id, id, %{pipeline_id, intake_id}}`,
+    * `{:request_draft_changed, tenant_id, id, %{pipeline_id, intake_id, by}}`
+    * `{:request_draft_deleted, tenant_id, id, %{pipeline_id, intake_id, by}}`,
       with `into_pipeline?: true` when it went because it was put into its
       pipeline (`put_into_pipeline/1`)
+
+  `by` is a `Changes.Meta` (who, through what, and the process that wrote
+  it); it is left out where the draft follows something else (`changed/1`).
 
   Never on a pipeline's own topic: nothing about the pipeline changed.
 
@@ -18,21 +21,27 @@ defmodule Alternera.Pipelines.Changes.AnnounceRequestDraft do
 
   require Logger
 
+  alias Alternera.Changes.Meta
   alias Alternera.Pipelines.RequestDraft
 
   @impl true
-  def change(changeset, _opts, _context) do
+  def change(changeset, _opts, context) do
     Ash.Changeset.after_transaction(changeset, fn
       %{context: %{announce: :after_commit}}, {:ok, _draft} = result ->
         result
 
       changeset, {:ok, draft} ->
-        broadcast(changeset.action_type, draft)
+        broadcast(changeset.action_type, draft, %{by: by(changeset, draft, context)})
         {:ok, draft}
 
       _changeset, error ->
         error
     end)
+  end
+
+  defp by(changeset, draft, context) do
+    meta = Meta.from_changeset(changeset, draft, actor: context.actor)
+    %{meta | origin: meta.origin || self()}
   end
 
   @doc "Announces a draft whose request changed as one that was saved."

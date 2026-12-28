@@ -73,6 +73,7 @@ defmodule AlterneraWeb.RequestLive.Show do
   alias Alternera.Intakes.Estimate
   alias Alternera.Intakes.Flow
   alias Alternera.Intakes.Links
+  alias Alternera.Intakes.LiveChanges
   alias Alternera.Intakes.Markdown
   alias Alternera.Intakes.Owners
   alias Alternera.Intakes.Particulars
@@ -85,15 +86,18 @@ defmodule AlterneraWeb.RequestLive.Show do
   alias Alternera.Landscape.Systems
   alias Alternera.Pipelines.Releases
   alias Alternera.Pipelines.RequestDraft
+  alias Alternera.Testing.PipelineTestNotifier
   alias Alternera.Testing.PipelineTests
   alias Alternera.Work.PipelineChanges
   alias Alternera.Work.Tasks
+  alias AlterneraWeb.Components.Disclosure
   alias AlterneraWeb.Components.Picture
   alias AlterneraWeb.LandscapeRows
   alias AlterneraWeb.MigrationsLive.Components, as: MigrationsComponents
   alias AlterneraWeb.PipelinesLive.FlowComponents
   alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.RequestLive.Builder
+  alias AlterneraWeb.RequestLive.ChangedMarks
   alias AlterneraWeb.RequestLive.Drafts, as: DraftsSection
   alias AlterneraWeb.RequestLive.EditDialog
   alias AlterneraWeb.RequestLive.EstimateCard
@@ -134,13 +138,18 @@ defmodule AlterneraWeb.RequestLive.Show do
     tenant_query =
       if socket.assigns[:tenant_from_url] && tenant_id, do: %{"tenant_id" => tenant_id}, else: %{}
 
-    # A draft taken, saved or discarded elsewhere shows here at once.
-    if connected?(socket) && tenant_id,
-      do: Phoenix.PubSub.subscribe(Alternera.PubSub, RequestDraft.topic(tenant_id))
-
-    # What the tests of a pipeline that took a draft came to.
-    if connected?(socket) && tenant_id,
-      do: Phoenix.PubSub.subscribe(Alternera.PubSub, "pipeline_tests:#{tenant_id}")
+    # What changes elsewhere shows here at once: drafts taken, saved or
+    # discarded, pipelines saved, their tests written and run. The request's
+    # own changes have its topic (`follow/2`).
+    if connected?(socket) && tenant_id do
+      for topic <- [
+            RequestDraft.topic(tenant_id),
+            "pipelines:#{tenant_id}",
+            PipelineTestNotifier.topic(tenant_id),
+            "pipeline_tests:#{tenant_id}"
+          ],
+          do: Phoenix.PubSub.subscribe(Alternera.PubSub, topic)
+    end
 
     {:ok,
      socket
@@ -202,7 +211,8 @@ defmodule AlterneraWeb.RequestLive.Show do
      |> assign(:changes_view, "side")
      |> assign(:rescheduling, nil)
      |> assign(:adding, nil)
-     |> assign(:edit_at, nil)
+     |> assign(edit_at: nil, edit_row: nil)
+     |> assign(rev: 0, refresh_due: nil, changed_marks: %{}, changed_said: "")
      |> assign(:estimate_errors, %{})
      |> assign(:estimate_editing, false)
      |> assign(:can_confirm, false)
@@ -218,7 +228,7 @@ defmodule AlterneraWeb.RequestLive.Show do
     socket =
       if same_request?,
         do: socket,
-        else: socket |> load(id)
+        else: socket |> follow(id) |> assign(changed_marks: %{}, changed_said: "") |> load(id)
 
     tab = shown_tab(socket, params["tab"])
 
@@ -232,6 +242,7 @@ defmodule AlterneraWeb.RequestLive.Show do
       |> assign_built()
       |> assign_features()
       |> assign_draft_changes()
+      |> count_down()
 
     # Arrived from Draft the request: ask the assistant, once.
     socket =
@@ -258,6 +269,93 @@ defmodule AlterneraWeb.RequestLive.Show do
   end
 
   defp default_tab(_socket), do: @default_tab
+
+  # ---- What changes elsewhere ---------------------------------------------
+
+  # Several changes in a row (an assistant's turn) are read once.
+  @refresh_after_ms 250
+
+  @doc """
+  After an assistant turn that wrote (`AssistantHook`). Each write has been
+  followed as it was made, so the page only reads itself again, in place: a
+  text being written and an open dialog stay.
+  """
+  def assistant_refresh(%{assigns: %{request: %{}}} = socket), do: refresh_soon(socket)
+  def assistant_refresh(socket), do: socket
+
+  # The topic of the request on the page, in place of the one before.
+  defp follow(socket, id) do
+    if connected?(socket) do
+      with %{id: before} <- socket.assigns.request, do: LiveChanges.unsubscribe(before)
+
+      with {:error, error} <- LiveChanges.subscribe(id),
+           do: Logger.error("Requests: the changes of #{id} are not followed: #{inspect(error)}")
+    end
+
+    socket
+  end
+
+  defp refresh_soon(%{assigns: %{refresh_due: nil}} = socket),
+    do: assign(socket, :refresh_due, Process.send_after(self(), :refresh, @refresh_after_ms))
+
+  defp refresh_soon(socket), do: socket
+
+  # The page as it is now, with what the reader has open kept: the tab, a
+  # dialog and what is typed in it, an open task. Unlike `load/2`, a failed
+  # read leaves the page as it was.
+  defp refresh(%{assigns: %{request: %{id: id}, tenant_id: tenant_id}} = socket) do
+    case Submissions.get(tenant_id, socket.assigns.current_user, id) do
+      {:ok, %{} = request} ->
+        choices = socket.assigns.test_choices
+        socket = socket |> show(request) |> update(:rev, &(&1 + 1)) |> leave_empty()
+
+        if socket.assigns.scenario_modal,
+          do: assign(socket, :test_choices, choices),
+          else: socket
+
+      {:ok, nil} ->
+        not_found(socket, "That request is not there any more.")
+
+      {:error, error} ->
+        Logger.error("Requests: #{id} changed and could not be read again: #{inspect(error)}")
+        socket
+    end
+  end
+
+  # nil: a draft that follows something else, which nobody is named for.
+  defp mark_changed(socket, _parts, nil), do: socket
+
+  defp mark_changed(socket, parts, meta) do
+    %{changed_marks: marks, request: request, current_user: user} = socket.assigns
+    fields = fields(request)
+    {marks, new} = ChangedMarks.put(marks, parts, meta, user, fields)
+
+    if new == [] do
+      socket
+    else
+      socket
+      |> assign(changed_marks: marks, changed_said: ChangedMarks.sentence(marks, new, fields))
+      |> count_down()
+    end
+  end
+
+  # Each mark on screen goes after a while; the others wait for their section.
+  defp count_down(socket) do
+    {marks, begun} = ChangedMarks.shown(socket.assigns.changed_marks, socket.assigns.tab)
+
+    for {part, ref} <- begun,
+        do: Process.send_after(self(), {:changed_mark_over, part, ref}, ChangedMarks.shown_ms())
+
+    assign(socket, :changed_marks, marks)
+  end
+
+  defp about_pipeline?(%{assigns: assigns}, id) do
+    id = to_string(id)
+
+    Enum.any?(assigns.links, &(&1.link.kind == :pipeline and to_string(&1.link.target_id) == id)) or
+      Enum.any?(assigns.drafts, &(to_string(&1.draft.pipeline_id) == id)) or
+      id in Drafts.named(assigns.request)
+  end
 
   defp builder_here?(%{
          assigns: %{request: %{} = request, current_user: user, can_build: can_build}
@@ -329,20 +427,72 @@ defmodule AlterneraWeb.RequestLive.Show do
   def handle_info({:tasks_changed, _scope}, socket),
     do: {:noreply, socket |> reload() |> leave_empty()}
 
+  # Something of this request changed (`Intakes.LiveChanges`): on another
+  # page, through the assistant or an MCP client, or in a worker. What this
+  # page wrote itself it has read again already.
+  def handle_info({:request_changed, id, change}, %{assigns: %{request: %{id: id}}} = socket) do
+    if change.meta.origin == self(),
+      do: {:noreply, socket},
+      else: {:noreply, socket |> mark_changed(change.parts, change.meta) |> refresh_soon()}
+  end
+
   # A draft of this request was taken, saved or discarded, here or on
   # another page; the topic carries the whole tenant's.
   def handle_info(
-        {tag, _tenant_id, _draft_id, %{intake_id: id}},
-        %{assigns: %{request: %{id: id} = request}} = socket
+        {tag, _tenant_id, _draft_id, %{intake_id: id} = about},
+        %{assigns: %{request: %{id: id}}} = socket
       )
       when tag in [:request_draft_changed, :request_draft_deleted],
-      do: {:noreply, socket |> load_drafts(request) |> leave_empty()}
+      do:
+        {:noreply,
+         socket
+         |> load_drafts(socket.assigns.request)
+         |> leave_empty()
+         |> mark_changed([:drafts], about[:by])
+         |> refresh_soon()}
+
+  # A pipeline of the tenant was saved or deleted, or a test of one written:
+  # this request shows it when it links to, names or holds a draft of it.
+  def handle_info(
+        {:pipeline_changed, _tenant_id, id, _meta},
+        %{assigns: %{request: %{}}} = socket
+      ),
+      do: {:noreply, if(about_pipeline?(socket, id), do: refresh_soon(socket), else: socket)}
+
+  def handle_info(
+        {:pipelines_deleted, _tenant_id, ids, _meta},
+        %{assigns: %{request: %{}}} = socket
+      ),
+      do:
+        {:noreply,
+         if(Enum.any?(ids, &about_pipeline?(socket, &1)), do: refresh_soon(socket), else: socket)}
+
+  # A test of another request's draft is not this one's.
+  def handle_info(
+        {:pipeline_test_changed, _tenant_id, _id, about},
+        %{assigns: %{request: %{}, drafts: drafts}} = socket
+      ) do
+    ours? =
+      if about.request_draft_id,
+        do: Enum.any?(drafts, &(&1.draft.id == about.request_draft_id)),
+        else: about_pipeline?(socket, about.pipeline_id)
+
+    if ours?,
+      do: {:noreply, socket |> mark_changed([:tests], about.meta) |> refresh_soon()},
+      else: {:noreply, socket}
+  end
 
   # The pipeline's tests ran after a draft went into it (or anywhere else):
   # a scenario may be proven now. Only that is read again: a run may be of any
   # pipeline of the tenant, and a dialog may be open.
   def handle_info({:pipeline_test_run, _run_id, _counts}, %{assigns: %{request: %{}}} = socket),
     do: {:noreply, refresh_proof(socket)}
+
+  def handle_info(:refresh, %{assigns: %{request: %{}}} = socket),
+    do: {:noreply, socket |> assign(:refresh_due, nil) |> refresh()}
+
+  def handle_info({:changed_mark_over, part, ref}, socket),
+    do: {:noreply, update(socket, :changed_marks, &ChangedMarks.over(&1, part, ref))}
 
   # A task's page in the Tasks section takes the right-hand column's width.
   def handle_info({:task_open, open?}, socket), do: {:noreply, assign(socket, :task_open, open?)}
@@ -470,12 +620,16 @@ defmodule AlterneraWeb.RequestLive.Show do
   def handle_event("open_waive", _params, socket), do: {:noreply, assign(socket, :waiving, true)}
 
   def handle_event("open_add", %{"kind" => kind}, socket) when kind in @add_kinds,
-    do: {:noreply, assign(socket, adding: kind, edit_at: nil, error: nil)}
+    do: {:noreply, assign(socket, adding: kind, edit_at: nil, edit_row: nil, error: nil)}
 
   # The same modal, with the row at `at` in it (a flow's or data row's
-  # index, a system's id), to edit it.
-  def handle_event("open_edit", %{"kind" => kind, "at" => at}, socket) when kind in @add_kinds,
-    do: {:noreply, assign(socket, adding: kind, edit_at: at, error: nil)}
+  # index, a system's id), to edit it. The row is kept as it was opened: the
+  # rows may change under the open modal.
+  def handle_event("open_edit", %{"kind" => kind, "at" => at}, socket) when kind in @add_kinds do
+    rows = %{"flow" => :flows, "data" => :data_rows}
+    row = rows[kind] && edited_row(Map.fetch!(socket.assigns.view, rows[kind]), at)
+    {:noreply, assign(socket, adding: kind, edit_at: at, edit_row: row, error: nil)}
+  end
 
   # A click on a box or flow of the request's picture selects it, as on
   # the Systems map; a second click on it, its close button or Escape lets
@@ -498,7 +652,7 @@ defmodule AlterneraWeb.RequestLive.Show do
     do: {:noreply, assign(socket, :picture_selected, nil)}
 
   def handle_event("close_add", _params, socket),
-    do: {:noreply, assign(socket, adding: nil, edit_at: nil, error: nil)}
+    do: {:noreply, assign(socket, adding: nil, edit_at: nil, edit_row: nil, error: nil)}
 
   # The requester's word that what was built works as asked (`:confirm`:
   # the requester or a tenant admin, once built).
@@ -598,7 +752,7 @@ defmodule AlterneraWeb.RequestLive.Show do
 
     if write_allowed?(event, request, user, can_build) do
       if event in @add_events,
-        do: event |> write_event(params, clear_flash(socket, :error)) |> close_added(),
+        do: event |> add_event(params, clear_flash(socket, :error)) |> close_added(),
         else: write_event(event, params, socket)
     else
       Logger.error("Requests: #{event} on #{request.id} refused for user #{user.id}")
@@ -618,12 +772,39 @@ defmodule AlterneraWeb.RequestLive.Show do
     end
   end
 
+  # An edited row is found again where it is now. One that someone else
+  # changed or removed while the modal was open is not written over: the
+  # modal stays, with what was typed, and says so.
+  defp add_event(event, params, %{assigns: %{edit_row: %{} = row}} = socket) do
+    rows =
+      if event == "add_flow", do: socket.assigns.view.flows, else: socket.assigns.view.data_rows
+
+    case Enum.find_index(rows, &(&1 == row)) do
+      nil ->
+        Logger.warning(
+          "Requests: #{event} of a row of #{socket.assigns.request.id} changed meanwhile"
+        )
+
+        {:noreply,
+         assign(
+           socket,
+           :error,
+           "Someone else changed or removed this row while you had it open. Nothing was saved: close this and open the row again."
+         )}
+
+      index ->
+        write_event(event, Map.put(params, "index", to_string(index)), socket)
+    end
+  end
+
+  defp add_event(event, params, socket), do: write_event(event, params, socket)
+
   # An add closes its modal once it is saved; a refusal (`:error`) or a
   # failed save (an error flash) keeps it open with what was typed.
   defp close_added({:noreply, socket}) do
     if socket.assigns.error || Phoenix.Flash.get(socket.assigns.flash, :error),
       do: {:noreply, socket},
-      else: {:noreply, assign(socket, adding: nil, edit_at: nil)}
+      else: {:noreply, assign(socket, adding: nil, edit_at: nil, edit_row: nil)}
   end
 
   defp write_allowed?("submit", request, user, can_build),
@@ -1567,29 +1748,36 @@ defmodule AlterneraWeb.RequestLive.Show do
         not_found(socket, "That request is not there.")
 
       {:ok, request} ->
-        socket
-        |> assign(:request, request)
-        |> assign(:page_title, request.title)
-        |> load_versions(request)
-        |> assign(:links, Submissions.resolve_links(request))
-        |> assign(scenario_view: nil, test_choices: nil)
-        |> assign(:spec_marks, SpecMarks.read(request))
-        |> assign(:can_confirm, Submissions.may_confirm?(request, user))
-        |> assign(:can_accept_estimate, Submissions.may_accept_estimate?(request, user))
-        |> assign(:word, TestWord.reader(request, user, socket.assigns.can_build))
-        |> load_conversation(request)
-        |> load_registry()
-        |> load_work(request)
-        |> load_drafts(request)
-        |> load_options(request)
-        |> load_members()
-        |> assign_built()
-        |> assign_features()
+        show(socket, request)
 
       {:error, error} ->
         Logger.error("Requests: failed to read #{id}: #{inspect(error)}")
         not_found(socket, "The request could not be read: " <> ErrorMessage.human(error))
     end
+  end
+
+  # The request, and all the page shows of it, read again.
+  defp show(socket, request) do
+    %{current_user: user} = socket.assigns
+
+    socket
+    |> assign(:request, request)
+    |> assign(:page_title, request.title)
+    |> load_versions(request)
+    |> assign(:links, Submissions.resolve_links(request))
+    |> assign(scenario_view: nil, test_choices: nil)
+    |> assign(:spec_marks, SpecMarks.read(request))
+    |> assign(:can_confirm, Submissions.may_confirm?(request, user))
+    |> assign(:can_accept_estimate, Submissions.may_accept_estimate?(request, user))
+    |> assign(:word, TestWord.reader(request, user, socket.assigns.can_build))
+    |> load_conversation(request)
+    |> load_registry()
+    |> load_work(request)
+    |> load_drafts(request)
+    |> load_options(request)
+    |> load_members()
+    |> assign_built()
+    |> assign_features()
   end
 
   # Read once for the page.
@@ -1948,6 +2136,7 @@ defmodule AlterneraWeb.RequestLive.Show do
   attr :sources, :any, required: true
   attr :editable, :boolean, required: true
   attr :all_fields, :list, required: true
+  attr :changed, :map, required: true
   attr :names, :map, required: true
   attr :rest, :global
 
@@ -1955,9 +2144,11 @@ defmodule AlterneraWeb.RequestLive.Show do
     assigns = assign(assigns, fields: prose_fields(assigns.view, assigns.tab))
 
     ~H"""
-    <div
+    <ChangedMarks.changed_part
       :for={field <- @fields}
       id={"request-prose-#{field["key"]}"}
+      marks={@changed}
+      parts={[{:answer, field["key"]}]}
       class="alternera-card alternera-prose-card px-5 py-4 mb-3.5"
     >
       <.prose_section
@@ -1978,7 +2169,7 @@ defmodule AlterneraWeb.RequestLive.Show do
         asks={@asks}
         editable={@editable}
       />
-    </div>
+    </ChangedMarks.changed_part>
     """
   end
 
@@ -1998,6 +2189,8 @@ defmodule AlterneraWeb.RequestLive.Show do
   attr :submittable, :boolean, required: true
   attr :all_fields, :list, required: true
   attr :names, :map, required: true
+
+  attr :changed, :map, required: true
 
   defp answer_rows(assigns) do
     assigns = assign(assigns, :fields, detail_fields(assigns.view, assigns.tab))
@@ -2023,6 +2216,11 @@ defmodule AlterneraWeb.RequestLive.Show do
             <span :if={field in @missing} class="alternera-needed">· {if @submittable,
               do: "needed before you can submit",
               else: "not answered yet"}</span>
+            <ChangedMarks.pill
+              :if={@changed[{:answer, field["key"]}]}
+              id={"request-changed-#{field["key"]}"}
+              mark={@changed[{:answer, field["key"]}]}
+            />
             <span :if={field["required"] and field not in @missing}>· required</span>
             <small :if={field["help"]} class="block alternera-page-note">{field["help"]}</small>
           </div>
