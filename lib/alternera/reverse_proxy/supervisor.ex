@@ -28,7 +28,10 @@ defmodule Alternera.ReverseProxy.Supervisor do
   def child_spec_if_enabled do
     config = Application.get_env(:alternera, :reverse_proxy, [])
 
-    if Keyword.get(config, :enabled, false) == true, do: [__MODULE__], else: []
+    # A load node listens at no door (`Alternera.NodeRole`).
+    if Keyword.get(config, :enabled, false) == true and not Alternera.NodeRole.load?(),
+      do: [__MODULE__],
+      else: []
   end
 
   @impl true

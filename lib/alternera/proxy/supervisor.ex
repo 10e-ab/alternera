@@ -155,7 +155,8 @@ defmodule Alternera.Proxy.Supervisor do
   defp proxy_server_child do
     # Start proxy server unless explicitly disabled
     # In test environment, set DISABLE_PROXY_SERVER=true
-    if System.get_env("DISABLE_PROXY_SERVER") != "true" do
+    # A load node listens at no door (`Alternera.NodeRole`).
+    if System.get_env("DISABLE_PROXY_SERVER") != "true" and not Alternera.NodeRole.load?() do
       # Precedence: :proxy (env var overrides) -> :proxy_defaults (config.exs)
       proxy_config = Application.get_env(:alternera, :proxy, [])
       proxy_defaults = Application.get_env(:alternera, :proxy_defaults, [])

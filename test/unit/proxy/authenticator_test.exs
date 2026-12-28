@@ -604,6 +604,32 @@ defmodule Alternera.Proxy.AuthenticatorTest do
                Authenticator.authenticate(headers, "127.0.0.1")
     end
 
+    test "from another machine only a run's remote token signs in" do
+      token = InternalAuth.issue("tenant-from-token")
+      headers = %{"proxy-authorization" => "Internal " <> token}
+
+      refute match?(
+               {:ok, nil, %{method: "internal"}},
+               Authenticator.authenticate(headers, "10.0.0.9")
+             )
+
+      # Refused there, it is still good on a loopback connection.
+      assert {:ok, nil, %{method: "internal"}} = Authenticator.authenticate(headers, "127.0.0.1")
+
+      remote = InternalAuth.issue("tenant-from-token", remote: true, reusable: true)
+      headers = %{"proxy-authorization" => "Internal " <> remote}
+
+      assert {:ok, nil, %{method: "internal", tenant_id: "tenant-from-token"}} =
+               Authenticator.authenticate(headers, "10.0.0.9")
+
+      :ok = InternalAuth.revoke(remote)
+
+      refute match?(
+               {:ok, nil, %{method: "internal"}},
+               Authenticator.authenticate(headers, "10.0.0.9")
+             )
+    end
+
     test "carries the token's trace into auth_info" do
       trace_id = Uniq.UUID.uuid7()
       token = InternalAuth.issue("tenant-from-token", trace_id: trace_id)

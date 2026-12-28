@@ -547,6 +547,9 @@ defmodule Alternera.Monitoring.HealthCheck do
       System.get_env("DISABLE_PROXY_SERVER") == "true" ->
         Map.merge(base, %{status: "UP", note: "proxy server disabled"})
 
+      Alternera.NodeRole.load?() ->
+        Map.merge(base, %{status: "UP", note: "load node: no listener"})
+
       Process.whereis(HttpProxyServer) == nil ->
         Logger.error("[health] proxy listener process not running")
         Map.merge(base, %{status: "DOWN", error: "listener process not running"})

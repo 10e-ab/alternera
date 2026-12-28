@@ -23,6 +23,10 @@ defmodule Alternera.Pipelines.Store.Ring do
   back) at once instead of each waiting out a timeout, and the sweeper
   keeps the rows a `:local` fallback wrote for its keys.
 
+  A load node (`Alternera.NodeRole`) monitors the scope and does not join:
+  it computes the same owners as the members and owns no key itself, so no
+  key moves when it comes or goes.
+
   It also listens on `Store.Limits.invalidate_topic/0`, so a change to a
   store's settings on another node drops this node's cached copy.
   """
@@ -134,7 +138,10 @@ defmodule Alternera.Pipelines.Store.Ring do
       ExHashRing.Ring.start_link(name: @hash_ring, nodes: [Atom.to_string(node())])
 
     {ref, _groups} = :pg.monitor_scope(@scope)
-    :ok = :pg.join(@scope, @group, self())
+    # A load node owns no key: it watches the members, so that its sender's
+    # pipelines reach a synchronized store's owner, and no key moves when it
+    # comes or goes (`Alternera.NodeRole`).
+    if not Alternera.NodeRole.load?(), do: :ok = :pg.join(@scope, @group, self())
     Phoenix.PubSub.subscribe(Alternera.PubSub, Limits.invalidate_topic())
 
     state = %{pg_ref: ref, nodes: []}

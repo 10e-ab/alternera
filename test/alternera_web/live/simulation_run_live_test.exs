@@ -276,6 +276,47 @@ defmodule AlterneraWeb.SimulationRunLiveTest do
     refute has_element?(view, "#run-sent-table th", "recorded to now")
   end
 
+  defp sent_from(lost_at_s \\ nil) do
+    [
+      %{"node" => "load1@10.0.0.5", "load_node" => true, "sent" => 1200, "lost_at_s" => nil},
+      %{"node" => "load2@10.0.0.6", "load_node" => true, "sent" => 800, "lost_at_s" => lost_at_s}
+    ]
+  end
+
+  test "a run the proxy node sent, and one from before load nodes, name no nodes", ctx do
+    {:ok, view, _html} = open(ctx, stored_run(ctx))
+    refute has_element?(view, "#simulation-run-sent-from")
+
+    own = [
+      %{"node" => to_string(node()), "load_node" => false, "sent" => 200, "lost_at_s" => nil}
+    ]
+
+    run = stored_run(ctx, %{totals: Map.put(totals(), "sent_from", own)})
+    {:ok, view, _html} = open(ctx, run)
+    refute has_element?(view, "#simulation-run-sent-from")
+    refute has_element?(view, "#run-started", "load node")
+  end
+
+  test "a run that load nodes sent says what each sent", ctx do
+    run = stored_run(ctx, %{totals: Map.put(totals(), "sent_from", sent_from())})
+    {:ok, view, _html} = open(ctx, run)
+
+    assert has_element?(view, "#simulation-run-sent-from")
+    assert text(view, "#simulation-run-sent-from-0") == "load1@10.0.0.5 1,200 Done"
+    assert text(view, "#simulation-run-sent-from-1") == "load2@10.0.0.6 800 Done"
+    refute has_element?(view, "#simulation-run-sent-from-1-lost")
+    assert has_element?(view, "#run-started", "from 2 load nodes")
+  end
+
+  test "a load node that was lost says at which second", ctx do
+    run = stored_run(ctx, %{totals: Map.put(totals(), "sent_from", sent_from(7))})
+    {:ok, view, _html} = open(ctx, run)
+
+    assert text(view, "#simulation-run-sent-from-0") == "load1@10.0.0.5 1,200 Done"
+    assert has_element?(view, "#simulation-run-sent-from-1-lost", "Lost at second 7")
+    refute has_element?(view, "#simulation-run-sent-from-0-lost")
+  end
+
   test "a row opens to what its requests led to, and closes", ctx do
     {:ok, view, _html} = open(ctx, stored_run(ctx))
 

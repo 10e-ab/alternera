@@ -162,7 +162,9 @@ defmodule Alternera.Proxy.Authenticator do
     # the proxy) wins over IP/basic auth: it names the exact tenant whose
     # exchange is being replayed, which loopback IP attribution can't. Only
     # honored on a loopback connection — the token must never let a remote
-    # client assume a tenant. A present-but-invalid token falls through to
+    # client assume a tenant. The one exception is the token of a simulation
+    # run that load nodes send for, issued as `remote: true`
+    # (`InternalAuth.consume/2`). A present-but-invalid token falls through to
     # normal auth (which will reject the `Internal` scheme).
     case maybe_internal_token_auth(headers, client_ip) do
       {:ok, _client_id, _info} = ok ->
@@ -505,14 +507,14 @@ defmodule Alternera.Proxy.Authenticator do
   end
 
   # Returns {:ok, client_id, auth_info} for a valid internal token on a
-  # loopback connection, or :not_internal otherwise (no token, not loopback,
-  # or the token is unknown/spent/expired — `InternalAuth.consume/1` is
-  # single-use, so this also enforces one-request-per-token).
+  # loopback connection (or a `remote: true` one on any), or :not_internal
+  # otherwise (no token, not loopback, or the token is unknown/spent/expired
+  # — `InternalAuth.consume/2` is single-use, so this also enforces
+  # one-request-per-token).
   defp maybe_internal_token_auth(headers, client_ip) do
-    with true <- loopback?(client_ip),
-         token when is_binary(token) <- internal_token(headers),
+    with token when is_binary(token) <- internal_token(headers),
          {:ok, %{tenant_id: tenant_id, record_exchange: record_exchange} = payload} <-
-           InternalAuth.consume(token) do
+           InternalAuth.consume(token, loopback?(client_ip)) do
       {:ok, nil,
        %{
          method: "internal",

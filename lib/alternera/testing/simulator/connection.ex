@@ -79,7 +79,8 @@ defmodule Alternera.Testing.Simulator.Connection do
              trace_id: trace_id,
              row: row.id,
              source: row[:source],
-             secret_token: secret_token
+             secret_token: secret_token,
+             door: state.context.door.node
            }) do
       sleep_until(at)
 
@@ -180,15 +181,31 @@ defmodule Alternera.Testing.Simulator.Connection do
     with {:ok, profile} <- AuthHostMatcher.match_url(tenant_id, request.url),
          {:ok, trace_id} <- led_to_trace(row, context),
          {:ok, headers} <-
-           AuthTokenCache.authorize(request.headers, tenant_id, profile, context.environment_id,
-             trace_id: trace_id,
-             scope: run_id
-           ) do
+           at_door(context, AuthTokenCache, :authorize, [
+             request.headers,
+             tenant_id,
+             profile,
+             context.environment_id,
+             [trace_id: trace_id, scope: run_id]
+           ]) do
       {:ok, %{request | headers: headers}}
     else
       :nomatch -> {:ok, request}
       {:error, detail} -> {:error, "No token: #{detail}"}
     end
+  end
+
+  # A token is fetched through the forward door, and kept for the run, on
+  # the node that has one: a load node asks the run's node for it.
+  defp at_door(%{door: %{node: door}}, module, function, args) when door == node(),
+    do: apply(module, function, args)
+
+  defp at_door(%{door: %{node: door}}, module, function, args) do
+    :erpc.call(door, module, function, args, Limits.request_timeout_ms())
+  catch
+    kind, reason ->
+      Logger.warning("[Simulator] #{door} did not answer: #{inspect({kind, reason})}")
+      {:error, "the proxy node #{door} did not answer"}
   end
 
   # The body is kept decompressed; one that holds a secret's reference goes
@@ -266,7 +283,7 @@ defmodule Alternera.Testing.Simulator.Connection do
       close(state.conn)
       state = %{state | conn: nil, target: target}
 
-      with {:ok, conn} <- connect(target, timeout, state.context.token),
+      with {:ok, conn} <- connect(target, timeout, state.context),
            {:ok, conn} <- Mint.HTTP.set_mode(conn, :passive) do
         {:ok, %{state | conn: conn}}
       else
@@ -277,24 +294,28 @@ defmodule Alternera.Testing.Simulator.Connection do
     end
   end
 
-  defp connect({:forward, scheme, host, port}, timeout, token) do
+  defp connect({:forward, scheme, host, port}, timeout, %{token: token, door: door}) do
     login = [{"proxy-authorization", "Internal " <> token}]
     scheme = scheme(scheme)
-    Mint.HTTP.connect(scheme, host, port, InternalHttpClient.connect_opts(scheme, login, timeout))
+
+    Mint.HTTP.connect(
+      scheme,
+      host,
+      port,
+      InternalHttpClient.connect_opts(scheme, login, timeout, door.forward_port, door.host)
+    )
   end
 
-  # The certificate names the site's public host, and the listener is this
-  # node's own.
+  # The certificate names the site's public host, and the listener is the
+  # run's node's own (`Simulator.Door`).
   # sobelow_skip ["Config.TLSVerify"]
-  defp connect({:reverse, scheme, host, _port}, timeout, _token) do
-    config = Application.get_env(:alternera, :reverse_proxy, [])
-
+  defp connect({:reverse, scheme, host, _port}, timeout, %{door: door}) do
     {scheme, port, tls} =
       if scheme == "https",
-        do: {:https, Keyword.fetch!(config, :tls_port), [verify: :verify_none]},
-        else: {:http, Keyword.fetch!(config, :http_port), []}
+        do: {:https, door.reverse_tls_port, [verify: :verify_none]},
+        else: {:http, door.reverse_http_port, []}
 
-    Mint.HTTP.connect(scheme, "127.0.0.1", port,
+    Mint.HTTP.connect(scheme, door.host, port,
       protocols: [:http1],
       mode: :passive,
       hostname: host,

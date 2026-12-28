@@ -28,12 +28,14 @@ defmodule Alternera.Testing.Simulator.Registry do
 
   require Logger
 
+  alias Alternera.NodeRole
   alias Alternera.Proxy.IntrospectionCache
   alias Alternera.Proxy.JwksCache
   alias Alternera.Testing.AuthTokenCache
   alias Alternera.Testing.Simulator.Answers
   alias Alternera.Testing.Simulator.Counts
   alias Alternera.Testing.Simulator.Hosts
+  alias Alternera.Testing.Simulator.Portable
 
   @runs :simulator_runs
   @traces :simulator_traces
@@ -44,6 +46,8 @@ defmodule Alternera.Testing.Simulator.Registry do
   @cluster_timeout_ms 5_000
   @scope Alternera.Testing.Simulator.Nodes
   @group :registries
+  # The load nodes (`Alternera.NodeRole`): they send, and no call arrives there.
+  @load_group :load_nodes
 
   @type head :: %{
           simulation_id: String.t(),
@@ -69,13 +73,29 @@ defmodule Alternera.Testing.Simulator.Registry do
   @doc "The `:pg` scope the registries join. It starts before this process."
   def pg_child_spec, do: %{id: @scope, start: {:pg, :start_link, [@scope]}}
 
-  @doc "The nodes that run a registry, this one first."
+  @doc """
+  The nodes a run's requests and calls can arrive at: the proxy nodes, this
+  one first when it is one. A load node is not among them.
+  """
   @spec nodes() :: [node()]
-  def nodes, do: [node() | other_nodes()]
+  def nodes, do: if(NodeRole.load?(), do: other_nodes(), else: [node() | other_nodes()])
+
+  @doc "The load nodes of the cluster, by name."
+  @spec load_nodes() :: [node()]
+  def load_nodes, do: members(@load_group)
+
+  @doc "Every node that takes part in a run: where it arrives and where it is sent from."
+  @spec all_nodes() :: [node()]
+  def all_nodes, do: Enum.uniq(nodes() ++ load_nodes())
 
   # Not `Node.list/0`: a shell connected to the cluster serves no traffic.
-  defp other_nodes do
-    @scope |> :pg.get_members(@group) |> Enum.map(&node/1) |> Enum.uniq() |> List.delete(node())
+  defp other_nodes, do: List.delete(members(@group), node())
+
+  defp members(group) do
+    @scope |> :pg.get_members(group) |> Enum.map(&node/1) |> Enum.uniq() |> Enum.sort()
+  rescue
+    # Before the scope is up there is no cluster to speak of.
+    ArgumentError -> []
   end
 
   # -- the run ---------------------------------------------------------------
@@ -136,43 +156,71 @@ defmodule Alternera.Testing.Simulator.Registry do
 
   @doc """
   Makes `trace_id` known on every node as one of the run's, sent by `row`.
-  The secret token stays on this node. `led_to?` marks a trace no sent request
-  is in, only a call made for one (its token's fetch). `source` is the kept
-  row of the recorded request the sent one stands for (`Simulator.Answers`).
+  `door` is the node the request is sent to, this one unless a load node
+  sends it: the first arrival there is the sent request itself, and the
+  secret token goes to that node alone. `led_to?` marks a trace no sent
+  request is in, only a call made for one (its token's fetch). `source` is
+  the kept row of the recorded request the sent one stands for
+  (`Simulator.Answers`).
   """
   @spec expect(String.t(), %{
           required(:trace_id) => String.t(),
           required(:row) => String.t(),
           optional(:secret_token) => String.t() | nil,
           optional(:source) => String.t() | nil,
-          optional(:led_to?) => boolean()
+          optional(:led_to?) => boolean(),
+          optional(:door) => node()
         }) :: :ok | {:error, String.t()}
   def expect(run_id, %{trace_id: trace_id, row: row} = sent) do
     {:ok, key} = Ecto.UUID.dump(trace_id)
-    now = System.monotonic_time(:millisecond)
     arrived = if sent[:led_to?], do: 1, else: 0
     source = sent[:source]
-    :ets.insert(@traces, {key, run_id, row, sent[:secret_token], now, arrived, source})
+    door = sent[:door] || node()
+    first = [key, run_id, row, sent[:secret_token], arrived, source]
 
-    case other_nodes() do
-      [] ->
-        :ok
+    with :ok <- expect_at_door(door, first) do
+      case List.delete(nodes(), door) do
+        [] ->
+          :ok
 
-      nodes ->
-        nodes
-        |> :erpc.multicall(
-          __MODULE__,
-          :expect_here,
-          [key, run_id, row, source],
-          @cluster_timeout_ms
-        )
-        |> all_ok()
+        nodes ->
+          nodes
+          |> :erpc.multicall(
+            __MODULE__,
+            :expect_here,
+            [key, run_id, row, source],
+            @cluster_timeout_ms
+          )
+          |> all_ok()
+      end
     end
+  end
+
+  defp expect_at_door(door, first) when door == node(),
+    do: apply(__MODULE__, :expect_first, first)
+
+  defp expect_at_door(door, first) do
+    :erpc.call(door, __MODULE__, :expect_first, first, @cluster_timeout_ms)
+  catch
+    kind, reason ->
+      Logger.warning(
+        "[Simulator.Registry] #{door} did not take a trace: #{inspect({kind, reason})}"
+      )
+
+      {:error, "the proxy node #{door} did not take the request's trace id"}
+  end
+
+  @doc false
+  # The door's side of `expect/2`: the node the sent request arrives at.
+  def expect_first(key, run_id, row, secret_token, arrived, source) do
+    now = System.monotonic_time(:millisecond)
+    :ets.insert(@traces, {key, run_id, row, secret_token, now, arrived, source})
+    :ok
   end
 
   @doc false
   # Another node's side of `expect/2`: never the first arrival, which is the
-  # sending node's.
+  # door's.
   def expect_here(key, run_id, row, source \\ nil) do
     :ets.insert(@traces, {key, run_id, row, nil, System.monotonic_time(:millisecond), 1, source})
     :ok
@@ -277,7 +325,7 @@ defmodule Alternera.Testing.Simulator.Registry do
 
   defp everywhere(message) do
     {replies, missing} =
-      GenServer.multi_call(nodes(), __MODULE__, message, @cluster_timeout_ms)
+      GenServer.multi_call(all_nodes(), __MODULE__, message, @cluster_timeout_ms)
 
     if missing == [] and Enum.all?(replies, &match?({_node, :ok}, &1)),
       do: :ok,
@@ -311,13 +359,15 @@ defmodule Alternera.Testing.Simulator.Registry do
     :ok = Hosts.subscribe()
     watch_recorder()
     {_ref, _members} = :pg.monitor(@scope, @group)
-    :ok = :pg.join(@scope, @group, self())
+    :ok = :pg.join(@scope, if(NodeRole.load?(), do: @load_group, else: @group), self())
     Process.send_after(self(), :sweep, @sweep_ms)
     {:ok, %{owners: %{}}}
   end
 
   @impl true
   def handle_call({:open, run_id, %{head: head, parts: parts}, owner}, _from, state) do
+    # The rules were compiled on the run's node (`Simulator.Portable`).
+    parts = if node(owner) == node(), do: parts, else: Portable.revive(parts)
     :ets.insert(@runs, {{:hosts, head.tenant_id}, Hosts.load(head.tenant_id)})
     :ets.insert(@runs, for({name, value} <- parts, do: {{run_id, name}, value}))
     :ets.insert(@runs, {{run_id, :head}, head})

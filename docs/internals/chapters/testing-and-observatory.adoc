@@ -1181,7 +1181,12 @@ recording when `rest_answer` is `recorded`.
   each share, adds up the counts each second, and ends it.
 
 | `Sender`, `Connection`
-| Send one share of the requests, each at its planned time.
+| Send one share of the requests, each at its planned time, from the run's
+  node or from a load node.
+
+| `Door`, `Portable`
+| Where a sender's requests go in, and what makes a plan that crossed to
+  another node usable there.
 
 | `Recording`, `Kept`
 | Copy a recorded window into the simulation's own table and read it in
@@ -1217,13 +1222,15 @@ and what is left when the time is out counts as not sent. A run sends at most
 1,000 requests a second (`max_per_second`), and a request waits 30 seconds
 for its answer (`request_timeout_ms`), all three under
 `config :alternera, :simulator`. The run is split into shares, every
-`count`-th request each; today there is one share, on the run's own node.
+`count`-th request each: one share, sent from the run's own node, or one for
+each <<simulator-load-nodes,load node>>. The connection limit is a sender's,
+so a run with load nodes has 500 for each.
 
 A request goes in by the door its saved request came in by, as HTTP/1.1
-whatever the client once used: the reverse listener on loopback, for a host
-that is a site of the tenant (`SiteCache`), or the forward door, signed in
-with an `InternalAuth` token issued as `reusable: true`, which the run's end
-revokes. An `https` URL goes through a `CONNECT` tunnel, which needs an
+whatever the client once used: the reverse listener of the run's node, for a
+host that is a site of the tenant (`SiteCache`), or its forward door, signed
+in with an `InternalAuth` token issued as `reusable: true`, which the run's
+end revokes. A sender on the run's node connects on loopback. An `https` URL goes through a `CONNECT` tunnel, which needs an
 active CA in the tenant: a tunnel the proxy cannot see into is refused to an
 internal client, never relayed. "Prepared by" is Replay's own
 (`Pipelines.PreparedRequest`, compiled once), run in a trace of the run's:
@@ -1304,10 +1311,90 @@ requests wait, merges them with the steady rows by due time, and never
 sends one it was not handed: a loader that is behind makes requests late,
 counted as `loaded_late`.
 
+[[simulator-load-nodes]]
+==== Load nodes
+
+A load node is the same release started with `ALTERNERA_NODE_ROLE=load`
+(`Alternera.NodeRole`, `config :alternera, :node_role`). It joins the cluster
+as any node does and sends runs' requests over the network, so the sending
+does not share a processor with the proxy under test. It starts what a
+proxy node starts, since a sender prepares requests with pipelines, reads
+the recorded window from the database and matches reverse sites, except:
+
+* no listener at either door (`Proxy.Supervisor`,
+  `ReverseProxy.Supervisor.child_spec_if_enabled/0`); the health checks
+  report the listener as not there by design
+* `Pipelines.Store.Ring` monitors the members and does not join, so a
+  synchronized store's key is still its owner's when a load node's pipeline
+  reads it, and no key moves when a load node comes or goes
+* `config/runtime.exs` turns off the pipeline triggers
+  (`pipeline_triggers_enabled`) and Oban's queues and plugins, and
+  `Alerts.Watcher` does not start
+* `Simulator.start/2` and `Recording.copy/4` refuse, and `Simulator.Registry` joins the `:pg`
+  group `:load_nodes` instead of `:registries`: `Registry.nodes/0`, the
+  nodes a request can arrive at, never names a load node, and a load node
+  that joins does not end the runs that are going
+
+`Run` reads `Registry.load_nodes/0` once, before it opens the run on the
+nodes, so every node that gets a share knows the run. With none it starts one
+sender on its own node. Otherwise it starts one on each load node
+(`Sender.start/2`, a child of that node's `Simulator.SenderSupervisor`),
+share `{index, count}` of as many shares as load nodes, and sends nothing
+itself. Each gets the plan, the run's token, the run's door
+(`Door.here/0`: the node, the forward port it bound and the reverse ports)
+and one start moment on the wall clock, one second ahead plus 200 ms for
+each load node; a sender turns it into its own monotonic clock, so the
+shares' clocks differ by the nodes' clock difference. A sender on another
+node compiles the plan's regular expressions again (`Portable.revive/1`): a
+compiled `Regex` holds a reference into the node that compiled it and
+raises when another node matches with it. `Registry` does the same with a
+run's rules it gets from another node.
+
+A load node connects to the address in the run's node's name (the part
+after `@`, `Door.address/1`) at the ports the door names. A sender whose
+node cannot look that host up, or finds its own loopback under it though
+the two nodes are named after different hosts (`Door.resolve/2`), does not
+start, with the
+host in the error log, and its share counts as not sent. The run's token is
+issued with `remote: true` when load nodes send: `Authenticator` passes
+whether the connection is a loopback one to `InternalAuth.consume/2`, which
+gives a connection from another machine a `remote` token only and spends no
+other token on it. That token is reusable and crosses the network in the
+clear, since the forward door is plain HTTP: whoever reads the traffic
+between a load node and the door can sign in as the run's tenant until the
+run ends and revokes it. Load nodes are for a trusted network.
+`Registry.expect/2` takes the door's node: the row with
+the secret token and the first arrival is written there
+(`expect_first/6`), and every other proxy node gets the trace as before. A
+token for Re-authorize is fetched and kept on the run's node
+(`AuthTokenCache.authorize/5` over `:erpc`), which has the door the fetch
+goes through. The pipeline that prepares a request runs on the load node,
+so a counter in a local store counts for each load node apart.
+
+Each sender's loader reads the whole window and takes its share of the
+copies (`rem(number + copy, shares) == index`); only share 0 counts what no
+share sends (`left_out`). Recorded answers go to the proxy nodes and stay on
+the load node that loaded them, for its pipelines' calls.
+
+The run monitors its senders, and a sender monitors the run and stops with
+`{:shutdown, :run_over}` when it is gone, which ends its linked connections
+and loader. `Simulator.SenderSupervisor` is an earlier child than the runs'
+supervisor, so on a node that stops the runs end first, as `:interrupted`. A
+token that is refused on a connection from another machine is not logged:
+the header is anybody's to send. A sender on a
+load node that ends, with its node or alone, is a lost share: what it had
+left of the rows with a steady rate is counted as not sent with the problem
+"The load node … was lost.", the node and the second are in the result
+(`totals["sent_from"]`: `node`, `load_node`, `sent`, `lost_at_s`), and the
+run goes on while another share does; without one it ends `:failing`. What
+a lost share had left of a recorded window is not counted. A sender that
+does not start is lost at second 0. The requests go to the doors of the
+run's node alone, whatever other proxy nodes the cluster has.
+
 ==== Recognising a request
 
 Each sent request gets a fresh random trace id in `traceparent`.
-`Registry.expect/2` puts the id on every node before the request leaves; one
+`Registry.expect/2` puts the id on every proxy node before the request leaves; one
 whose id did not reach them all is not sent. At both doors
 `Proxy.Simulated.arrive/2` looks the trace id up, for a request of the same
 tenant only, and the answer travels as `auth_info.simulation`. The first
@@ -1400,10 +1487,13 @@ A run ends when its time is out and the last answers are in, when somebody
 stops it or deletes the simulation (seen at the next write of the result,
 within five seconds), or by itself: when more than `stop_at_failed_percent` of the last
 ten seconds' requests failed (at least 20 of them), when the simulator is
-turned off, or when a node joins the cluster, which would take the run's
-calls for ordinary traffic. The nodes are those in the `:pg` group of
-`Registry`, so a connected shell does not count. Ending begins by closing the
-run on every node and killing the sender with its connections; only then is
+turned off, when its last share is lost (see <<simulator-load-nodes>>), or
+when a proxy node joins the cluster, which would take the run's
+calls for ordinary traffic. The nodes are those in the `:pg` group
+`:registries` of `Registry`, so a connected shell or a load node does not
+count. Ending begins by closing the
+run on every node, load nodes included, and killing the senders with their
+connections; only then is
 the result written. A WebSocket a simulated request opened is told by its
 node's registry (`SimulationHook.watch_end/2`) and closed. A run whose node was killed is marked `:interrupted` by
 `Workers.OrphanSweepWorker`.

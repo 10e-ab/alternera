@@ -575,6 +575,13 @@ defmodule AlterneraWeb.SimulationLiveTest do
     end
   end
 
+  test "with no load node it says that this proxy node sends", ctx do
+    view = open(ctx)
+    assert has_element?(view, "#simulation-sent-from", "Sent from this proxy node.")
+    assert has_element?(view, "#simulation-sent-from-help", "Start load nodes")
+    refute has_element?(view, "#simulation-sent-from-node-0")
+  end
+
   describe "warnings" do
     test "a request no rule covers, and a host that is not allowed", ctx do
       saved = secretive(ctx, %{name: "Create order", method: "POST"})

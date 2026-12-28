@@ -391,7 +391,10 @@ Reading the children in start order:
   leaving a web-only node where everything above still starts but nothing
   binds 8888. The test suite runs this way, and `GET /up` knows the shape,
   answering 200 with a "proxy server disabled" note rather than the 503 it
-  returns when the listener should be there and is not.
+  returns when the listener should be there and is not. A load node
+  (`ALTERNERA_NODE_ROLE=load`, `Alternera.NodeRole`) has no listener either,
+  and `/up` says "load node: no listener"; what else such a node leaves out
+  is in <<simulator-load-nodes>>.
 
 One table does not follow the application-ownership pattern from the
 previous section. `ConnectionTracker`'s table is created in

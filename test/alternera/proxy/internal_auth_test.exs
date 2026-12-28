@@ -70,6 +70,19 @@ defmodule Alternera.Proxy.InternalAuthTest do
       assert :error = InternalAuth.consume(token)
     end
 
+    test "a connection from another machine gets no token but a remote one" do
+      token = InternalAuth.issue("tenant-abc")
+      assert :error = InternalAuth.consume(token, false)
+      # It was not spent on the wrong connection.
+      assert {:ok, _} = InternalAuth.consume(token, true)
+
+      remote = InternalAuth.issue("tenant-abc", remote: true, reusable: true)
+      assert {:ok, %{remote: true, tenant_id: "tenant-abc"}} = InternalAuth.consume(remote, false)
+      assert {:ok, _} = InternalAuth.consume(remote)
+      :ok = InternalAuth.revoke(remote)
+      assert :error = InternalAuth.consume(remote, false)
+    end
+
     test "distinct issues produce distinct tokens" do
       t1 = InternalAuth.issue("tenant-abc")
       t2 = InternalAuth.issue("tenant-abc")

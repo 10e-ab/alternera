@@ -96,7 +96,10 @@ defmodule AlterneraWeb.SimulationLive do
     tenant_query =
       if socket.assigns[:tenant_from_url] && tenant_id, do: %{"tenant_id" => tenant_id}, else: %{}
 
-    if connected?(socket), do: Hosts.subscribe()
+    if connected?(socket) do
+      Hosts.subscribe()
+      Process.send_after(self(), :load_nodes, @refresh_ms)
+    end
 
     {:ok,
      socket
@@ -111,8 +114,13 @@ defmodule AlterneraWeb.SimulationLive do
      |> assign(typed: %{from: "", to: ""}, choosing?: false, window_problems: nil)
      |> assign(outline: nil, outline_of: nil, outline_waits?: false, watching: nil)
      |> assign(outline_running: nil, outline_state: nil)
+     |> assign(:load_nodes, load_nodes())
      |> assign(:runs, %{rows: [], page: 0, more?: false, error: nil})}
   end
+
+  # The cluster's load nodes. A test sets another, to name some.
+  defp load_nodes,
+    do: Application.get_env(:alternera, :simulation_load_nodes, &Simulator.load_nodes/0).()
 
   # -- loading ---------------------------------------------------------------
 
@@ -938,6 +946,16 @@ defmodule AlterneraWeb.SimulationLive do
   @impl true
   def handle_info(:refresh_runs, socket), do: {:noreply, load_runs(socket)}
 
+  # Load nodes come and go under an open page.
+  def handle_info(:load_nodes, socket) do
+    Process.send_after(self(), :load_nodes, @refresh_ms)
+    nodes = load_nodes()
+
+    if nodes == socket.assigns.load_nodes,
+      do: {:noreply, socket},
+      else: {:noreply, assign(socket, :load_nodes, nodes)}
+  end
+
   def handle_info({:simulator_hosts_changed, tenant_id}, socket) do
     if tenant_id == socket.assigns.tenant_id,
       do: {:noreply, assign(socket, :hosts, Hosts.load(tenant_id))},
@@ -1074,6 +1092,7 @@ defmodule AlterneraWeb.SimulationLive do
             errors={shown_errors}
             environments={@environments}
             plays?={ready? and Form.plays?(@form)}
+            load_nodes={@load_nodes}
           />
           <.window
             simulation={@simulation}

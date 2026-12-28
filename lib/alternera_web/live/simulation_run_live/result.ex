@@ -114,6 +114,40 @@ defmodule AlterneraWeb.SimulationRunLive.Result do
   def point_s(%{series: [%{"seconds" => seconds} | _rest]}), do: seconds
   def point_s(_run), do: 1
 
+  @doc """
+  The nodes the run's requests left from, one row each, or `[]` when the
+  proxy node sent them itself (or the run is older than load nodes).
+
+  A row's `state` is `:sending`, `:done` or `{:lost, second}`: the second of
+  the run a load node was lost at, where its share stopped.
+  """
+  @spec sent_from(map()) :: [map()]
+  def sent_from(run) do
+    nodes =
+      for %{"node" => node} = entry when is_binary(node) <- sent_from_entries(run), do: entry
+
+    if Enum.any?(nodes, &(&1["load_node"] == true)) do
+      for {entry, index} <- Enum.with_index(nodes) do
+        %{
+          dom_id: "simulation-run-sent-from-#{index}",
+          node: entry["node"],
+          load_node?: entry["load_node"] == true,
+          sent: if(is_integer(entry["sent"]), do: entry["sent"], else: 0),
+          state: sent_from_state(entry["lost_at_s"], run.status)
+        }
+      end
+    else
+      []
+    end
+  end
+
+  defp sent_from_entries(%{totals: %{"sent_from" => entries}}) when is_list(entries), do: entries
+  defp sent_from_entries(_run), do: []
+
+  defp sent_from_state(second, _status) when is_integer(second), do: {:lost, second}
+  defp sent_from_state(_not_lost, :running), do: :sending
+  defp sent_from_state(_not_lost, _over), do: :done
+
   @doc "The four figures at the top; `ends` says when it ends or ended."
   @spec tiles(map(), String.t()) :: [map()]
   def tiles(run, ends) do

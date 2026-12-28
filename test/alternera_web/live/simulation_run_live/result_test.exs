@@ -109,6 +109,43 @@ defmodule AlterneraWeb.SimulationRunLive.ResultTest do
     end
   end
 
+  describe "where it was sent from" do
+    defp from(node, fields \\ %{}),
+      do:
+        Map.merge(%{"node" => node, "load_node" => true, "sent" => 5, "lost_at_s" => nil}, fields)
+
+    test "is not said of a run the proxy node sent, or of one from before load nodes" do
+      assert Result.sent_from(run()) == []
+      assert Result.sent_from(run(%{totals: %{"sent_from" => []}})) == []
+
+      own = from("alternera@10.0.0.1", %{"load_node" => false})
+      assert Result.sent_from(run(%{totals: %{"sent_from" => [own]}})) == []
+    end
+
+    test "a row for each node, sending while the run goes and done after it" do
+      totals = %{"sent_from" => [from("load1@10.0.0.5"), from("load2@10.0.0.6", %{"sent" => 9})]}
+
+      assert [
+               %{dom_id: "simulation-run-sent-from-0", node: "load1@10.0.0.5", sent: 5},
+               %{dom_id: "simulation-run-sent-from-1", node: "load2@10.0.0.6", sent: 9}
+             ] = rows = Result.sent_from(run(%{totals: totals}))
+
+      assert Enum.map(rows, & &1.state) == [:sending, :sending]
+
+      over = Result.sent_from(run(%{totals: totals, status: :finished}))
+      assert Enum.map(over, & &1.state) == [:done, :done]
+    end
+
+    test "a lost node says the second it was lost at, while the run goes too" do
+      totals = %{
+        "sent_from" => [from("load1@10.0.0.5", %{"lost_at_s" => 42}), from("load2@10.0.0.6")]
+      }
+
+      assert [%{state: {:lost, 42}}, %{state: :sending}] =
+               Result.sent_from(run(%{totals: totals}))
+    end
+  end
+
   describe "why it ended" do
     test "by itself, with the most common failure" do
       run =

@@ -168,6 +168,11 @@ two first starts on one volume keep the first one's cookie. Where the file
 cannot be written, or exists but cannot be read by the release's user, the
 node warns on stderr and boots with the built-in cookie, which on loopback
 only the host's own accounts and containers can use.
+A node started with `ALTERNERA_NODE_ROLE=load` is a member of the same
+cluster that serves no traffic and owns no key of a synchronized store: it
+sends the requests of simulation runs
+(<<simulator-load-nodes>>). It answers the same DNS query, so it must not
+be behind the load balancer that fronts the proxy nodes.
 Under Fly the file sets the node's name and the query itself. `deploy/ha-example/` clusters this
 way, over a Docker network alias. The license snapshot needs each node restarted.
 

@@ -4,8 +4,15 @@ defmodule Alternera.Testing.Simulator.Sender do
 
   Every row of the run has a clock of its own: its request number `n` is due
   `n` divided by its rate after the start. A share is every `count`-th of
-  them, so shares on different nodes would send the whole between them; a run
-  has one share today.
+  them, so the shares send the whole between them. A run has one share, sent
+  from its own node, or one for each load node of the cluster
+  (`Alternera.NodeRole`), each sent from there to the doors of the run's
+  node (`Simulator.Door`).
+
+  A sender runs under its node's `Simulator.Supervisor.senders/0` and
+  watches the run's process: it ends when the run does, or when the run's
+  node is lost. Every sender of a run starts its clock at the same moment,
+  `start_ms` on the wall clock, which the run's node picks a little ahead.
 
   A run with a recorded window also sends the window's requests, which its
   loader (`Simulator.Loader`) hands over with the times they are due, a
@@ -24,15 +31,18 @@ defmodule Alternera.Testing.Simulator.Sender do
   them.
   """
 
-  use GenServer
+  use GenServer, restart: :temporary
 
   require Logger
 
   alias Alternera.Testing.Simulator.Connection
   alias Alternera.Testing.Simulator.Counts
+  alias Alternera.Testing.Simulator.Door
   alias Alternera.Testing.Simulator.Limits
   alias Alternera.Testing.Simulator.Loader
+  alias Alternera.Testing.Simulator.Portable
   alias Alternera.Testing.Simulator.Registry, as: Runs
+  alias Alternera.Testing.Simulator.Supervisor, as: Processes
 
   # A connection gets its request this long before it is due, to run the
   # pipeline that prepares it and to make its trace id known.
@@ -40,25 +50,56 @@ defmodule Alternera.Testing.Simulator.Sender do
   # With fewer loaded requests than this waiting, the loader is asked for more.
   @low_water 500
 
-  def child_spec(arg), do: %{id: __MODULE__, start: {__MODULE__, :start_link, [arg]}}
+  @type arg :: %{
+          required(:plan) => map(),
+          required(:share) => {non_neg_integer(), pos_integer()},
+          required(:token) => String.t(),
+          required(:owner) => pid(),
+          required(:door) => Door.t(),
+          optional(:start_ms) => integer() | nil
+        }
 
   @doc """
-  Starts sending. The caller gets `{:sent_all, sender}` when the last request
-  is out, and `{:drained, sender}` when the last answer is in.
+  Starts a sender on `node`, under that node's supervisor. `owner`, the run's
+  process, gets `{:sent_all, sender}` when the last request is out and
+  `{:drained, sender}` when the last answer is in, and watches the sender
+  itself.
   """
-  @spec start_link(%{
-          plan: map(),
-          share: {non_neg_integer(), pos_integer()},
-          token: String.t(),
-          owner: pid()
-        }) :: GenServer.on_start()
+  @spec start(node(), arg()) :: DynamicSupervisor.on_start_child()
+  def start(node, arg) do
+    DynamicSupervisor.start_child({Processes.senders(), node}, {__MODULE__, arg})
+  catch
+    :exit, reason -> {:error, reason}
+  end
+
+  @spec start_link(arg()) :: GenServer.on_start()
   def start_link(arg), do: GenServer.start_link(__MODULE__, arg)
 
   @impl true
-  def init(%{plan: plan, share: {index, _count} = share, token: token, owner: owner}) do
+  def init(%{door: door} = arg) do
+    door = Door.seen_from(door, node())
+
+    # Before anything is sent: a door whose host this node cannot look up
+    # would only show as requests that fail to connect.
+    case Door.resolve(door) do
+      :ok ->
+        going(arg, door)
+
+      {:error, reason} ->
+        Logger.error(
+          "[Simulator] #{node()} cannot find the host #{door.host} of #{door.node}: #{inspect(reason)}"
+        )
+
+        {:stop, {:door_not_found, door.host, reason}}
+    end
+  end
+
+  defp going(%{plan: plan, share: {index, _} = share, token: token, owner: owner} = arg, door) do
     Process.flag(:trap_exit, true)
-    # Ahead of the clock's zero by the lead, so the first requests are on time.
-    start = now() + @lead_us
+    Process.monitor(owner)
+    # The plan's patterns were compiled on the run's node.
+    plan = if node(owner) == node(), do: plan, else: Portable.revive(plan)
+    start = clock_zero(arg[:start_ms])
 
     state = %{
       run_id: plan.run_id,
@@ -82,12 +123,21 @@ defmodule Alternera.Testing.Simulator.Sender do
         run_id: plan.run_id,
         tenant_id: plan.tenant_id,
         environment_id: plan.environment_id,
-        token: token
+        token: token,
+        door: door
       }
     }
 
     {:ok, ask(state), {:continue, :send}}
   end
+
+  # The moment every sender of the run starts at, on this node's clock. Alone,
+  # a sender starts ahead of now by the lead, so the first requests are on
+  # time.
+  defp clock_zero(nil), do: now() + @lead_us
+
+  defp clock_zero(start_ms),
+    do: now() + (start_ms - System.system_time(:millisecond)) * 1000
 
   # Linked: the loader ends with the sender, and the sender fails with it.
   defp loader(%{recorded: nil}, _share, _start), do: nil
@@ -138,6 +188,12 @@ defmodule Alternera.Testing.Simulator.Sender do
     {:noreply,
      %{state | busy: busy, idle: [{pid, target} | state.idle]} |> send_due() |> drained()}
   end
+
+  # The run's process is gone, or its node is: nothing more goes out. Not a
+  # `:normal` stop, which would leave the linked connections and the loader
+  # running.
+  def handle_info({:DOWN, _ref, :process, owner, _reason}, %{owner: owner} = state),
+    do: {:stop, {:shutdown, :run_over}, state}
 
   def handle_info({:EXIT, loader, reason}, %{loader: loader} = state) when is_pid(loader),
     do: {:stop, {:loader, reason}, state}
