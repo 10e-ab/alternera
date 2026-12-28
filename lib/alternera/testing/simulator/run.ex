@@ -31,6 +31,7 @@ defmodule Alternera.Testing.Simulator.Run do
   alias Alternera.TenantFeatures
   alias Alternera.Testing.SimulationRun
   alias Alternera.Testing.Simulator
+  alias Alternera.Testing.Simulator.Answers
   alias Alternera.Testing.Simulator.Counts
   alias Alternera.Testing.Simulator.Limits
   alias Alternera.Testing.Simulator.Registry, as: Runs
@@ -263,6 +264,9 @@ defmodule Alternera.Testing.Simulator.Run do
     end
 
     InternalAuth.revoke(state.token)
+
+    # The recorded answers go with the run: what arrives late is refused.
+    :erpc.multicall(Runs.nodes(), Answers, :drop, [state.plan.run_id], @collect_timeout_ms)
   end
 
   defp finish(state, status, reason) do

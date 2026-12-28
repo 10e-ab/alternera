@@ -272,6 +272,143 @@ defmodule AlterneraWeb.SimulationLive.FormTest do
     end
   end
 
+  describe "a recorded window" do
+    defp played(attrs \\ %{}) do
+      stored(
+        Map.merge(
+          %{
+            send_rows: [
+              %{
+                "id" => "w",
+                "kind" => "recorded",
+                "host_pattern" => "*.shop.example",
+                "conditions" => [%{"type" => "method", "value" => "POST"}],
+                "volume" => 2.5,
+                "pipeline_id" => nil
+              },
+              %{
+                "id" => "s",
+                "saved_request_id" => uuid(),
+                "rate" => 1,
+                "per" => "second",
+                "volume" => 1,
+                "pipeline_id" => nil
+              }
+            ],
+            answer_rules: [
+              %{"id" => "a", "host_pattern" => "*", "answer" => "recorded", "time_factor" => 0.5}
+            ],
+            rest_answer: "recorded",
+            rest_time_factor: 2.0,
+            rest_volume: 0.0,
+            playback_speed: 4.0,
+            repeat: 3,
+            sequence_header: "X-Call",
+            correlation_headers: ["X-Order", "X-Flow"]
+          },
+          attrs
+        )
+      )
+    end
+
+    test "is stored as it was read, its rows after the saved requests" do
+      simulation = played()
+      form = Form.of(simulation)
+
+      assert [%{key: "w1", host: "*.shop.example", volume: "2.5"}] = form.recorded
+      assert [%{key: "s1"}] = form.sends
+      assert [%{answer: "recorded", factor: "0.5"}] = form.rules
+
+      assert %{rest: "recorded", rest_factor: "2", rest_volume: "0", speed: "4", repeat: "3"} =
+               form
+
+      assert form.correlation_headers == "X-Order, X-Flow"
+
+      assert {:ok, attrs} = Form.attrs(form, :unread)
+
+      assert [%{"id" => "s"}, %{"id" => "w", "kind" => "recorded", "volume" => 2.5}] =
+               attrs.send_rows
+
+      assert [%{"answer" => "recorded", "time_factor" => 0.5}] = attrs.answer_rules
+      assert Rows.check(:send_rows, attrs.send_rows) == :ok
+      assert Rows.check(:answer_rules, attrs.answer_rules) == :ok
+
+      assert %{
+               rest_answer: "recorded",
+               rest_time_factor: 2.0,
+               rest_volume: +0.0,
+               playback_speed: 4.0,
+               repeat: 3,
+               sequence_header: "X-Call",
+               correlation_headers: ["X-Order", "X-Flow"]
+             } = attrs
+
+      assert Form.same?(form, Form.of(simulation))
+      refute Form.same?(form, %{form | speed: "2"})
+      refute Form.same?(form, Form.move_rule(elem(Form.add_recorded(form), 0), "w1", :down))
+    end
+
+    test "says what is wrong with what is typed" do
+      form = Form.of(played())
+
+      typed =
+        Form.put(
+          form,
+          %{
+            "simulation" => %{
+              "speed" => "0",
+              "repeat" => "1.5",
+              "sequence_header" => "not a header",
+              "correlation_headers" => "X-Order, two words"
+            },
+            "rest" => %{"volume" => "-1", "factor" => "101"},
+            "recorded" => %{"w1" => %{"volume" => "many", "host" => "not a host!"}},
+            "rule" => %{"a1" => %{}, "r1" => %{"factor" => "x"}}
+          },
+          @known
+        )
+
+      errors = Form.errors(typed)
+
+      for field <- [:speed, :repeat, :rest_volume, :sequence_header, :correlation_headers],
+          do: assert(is_binary(errors[field]), "#{field} has no error")
+
+      for field <- [{"rest", :factor}, {"w1", :volume}, {"w1", :host}, {"r1", :factor}],
+          do: assert(is_binary(errors[field]), "#{inspect(field)} has no error")
+
+      assert Form.working(typed) == :error
+      assert Form.attrs(typed, :unread) == {:error, errors}
+
+      # A factor is asked for only where the recording answers.
+      mock = Form.put(typed, %{"rest" => %{"answer" => "none"}}, @known)
+      refute is_map_key(Form.errors(mock), {"rest", :factor})
+    end
+
+    test "is played for its own length, at the speed, as many times as Repeat says" do
+      form = Form.of(played())
+      assert Form.played(form, 3600) == {900, 2700}
+      assert Form.played(%{form | speed: "0.01", repeat: "1000"}, 3600) == {360_000, 86_400}
+      assert Form.played(%{form | speed: "fast"}, 3600) == nil
+
+      assert Form.plays?(form)
+      refute Form.plays?(Form.remove_rule(form, "w1"))
+      assert Form.plays?(%{Form.remove_rule(form, "w1") | rest_volume: "0.5"})
+    end
+
+    test "gives the rows and rules as an outline is made of them" do
+      form = Form.of(played())
+
+      assert {:ok,
+              %{
+                send_rows: [%{"id" => "w", "kind" => "recorded"}],
+                answer_rules: [%{"id" => "a"}],
+                rest_answer: "recorded",
+                rest_volume: +0.0,
+                rest_mock_ids: []
+              }} = Form.working(form)
+    end
+  end
+
   describe "what a real system rule reaches" do
     defp host(pattern, max \\ nil) do
       {:ok, parsed} = HostPattern.parse(pattern)

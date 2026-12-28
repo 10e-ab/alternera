@@ -320,6 +320,184 @@ defmodule AlterneraWeb.SimulationRunLive.ResultTest do
     end
   end
 
+  describe "a run that played a recorded window" do
+    setup do
+      window = %{
+        "from" => "2026-11-30T09:00:00Z",
+        "to" => "2026-11-30T10:00:00Z",
+        "requests" => 5220,
+        "calls" => 9000,
+        "playback_speed" => 4.0,
+        "repeat" => 3,
+        "rest_volume" => 1.0,
+        "rest_answer" => "recorded",
+        "rest_time_factor" => 1.0
+      }
+
+      sent = [
+        %{
+          "id" => "shop",
+          "kind" => "recorded",
+          "host_pattern" => "*.shop.example",
+          "conditions" => [%{"type" => "method", "value" => "POST"}],
+          "volume" => 2
+        },
+        %{"id" => "off", "kind" => "recorded", "host_pattern" => nil, "volume" => 0}
+      ]
+
+      answers = [
+        %{
+          "id" => "erp",
+          "answer" => "recorded",
+          "host_pattern" => "erp.example",
+          "time_factor" => 2
+        },
+        %{
+          "id" => "fast",
+          "answer" => "recorded",
+          "host_pattern" => "fast.example",
+          "time_factor" => 0
+        }
+      ]
+
+      totals = %{
+        "elapsed_s" => 1000,
+        "planned" => 2700,
+        "sent" => 2000,
+        "left_out" => 12,
+        "loaded_late" => 3,
+        "window_unread" => true,
+        "rows" => [
+          %{
+            "id" => "shop",
+            "planned" => 1800,
+            "sent" => 1500,
+            "left_out" => 12,
+            "p50_ms" => 60.0,
+            "p95_ms" => 200.0,
+            "recorded_p50_ms" => 40.0,
+            "recorded_p95_ms" => 300.0,
+            "late_p95_ms" => 2.0,
+            "led_to" => [
+              %{
+                "answered_by" => "erp",
+                "method" => "GET",
+                "host" => "erp.example",
+                "calls" => 1500,
+                "p50_ms" => 20.0,
+                "recorded_p50_ms" => 30.0
+              }
+            ]
+          },
+          %{
+            "id" => "rest",
+            "planned" => 900,
+            "sent" => 500,
+            "p50_ms" => 10.0,
+            "p95_ms" => 20.0,
+            "recorded_p50_ms" => 10.0,
+            "recorded_p95_ms" => 20.0
+          }
+        ],
+        "answers" => [
+          %{
+            "answered_by" => "erp",
+            "calls" => 1500,
+            "failed" => 4,
+            "recorded" => 1496,
+            "missed" => 4,
+            "maybe_mismatched" => 7,
+            "refused" => %{"simulation_no_recording" => 4}
+          },
+          %{"answered_by" => "rest", "calls" => 30, "recorded" => 30, "missed" => 0}
+        ]
+      }
+
+      setup = %{
+        "duration_seconds" => 2700,
+        "window" => window,
+        "sent" => sent,
+        "answers" => answers
+      }
+
+      %{run: run(%{totals: totals, setup: setup})}
+    end
+
+    test "says which pass it is in and how fast it plays", %{run: run} do
+      assert Result.playback(run) == "Pass 2 of 3. Playback ×4"
+
+      assert Result.playback(put_in(run.setup["window"]["playback_speed"], 1.0)) ==
+               "Pass 2 of 3. Playback as recorded"
+
+      over = %{run | totals: %{"elapsed_s" => 2700}, status: :finished}
+      assert Result.playback(over) =~ "Pass 3 of 3"
+      assert Result.playback(run()) == nil
+      assert Result.window(run()) == nil
+    end
+
+    test "the rate is what was read of the window, and the pace says what came late", %{run: run} do
+      # 2,700 requests were planned in the 1,000 seconds so far.
+      assert Result.planned_per_second(run) == 2.7
+      assert %{detail: "The recording gave 2.7 a second"} = tile(run, "rate")
+      assert %{detail: detail} = tile(run, "pace")
+      assert detail =~ "3 requests were handed over late by the loader"
+
+      assert %{unread?: true} = Result.loader(run)
+      assert Result.loader(run()) == %{unread?: false, late: nil}
+    end
+
+    test "names its rows by what they match, with the recorded times beside", %{run: run} do
+      assert [shop, off, rest] = Result.sent(run)
+
+      assert %{
+               name: "Recorded requests to *.shop.example, with conditions",
+               planned: 1800,
+               p50_ms: 60.0,
+               recorded_p50_ms: 40.0,
+               recorded_p95_ms: 300.0,
+               slower?: true
+             } = shop
+
+      assert shop.notes == ["12 left out: they cannot be sent as they are"]
+      assert [%{by: "Recorded answers", recorded_p50_ms: 30.0, slower?: false}] = shop.led_to
+
+      assert %{name: "Recorded requests to Any host", planned: 0, notes: ["Volume ×0, not sent"]} =
+               off
+
+      assert %{id: "rest", name: "Everything else", planned: 900, sent: 500, slower?: false} =
+               rest
+
+      assert [%{id: "shop"}] = Result.filter_sent(Result.sent(run), "", false, true)
+      assert length(Result.filter_sent(Result.sent(run), "", false)) == 3
+
+      # Nothing of the window fell to Everything else, and its Volume was 0.
+      none = put_in(run.setup["window"]["rest_volume"], 0)
+      none = %{none | totals: %{"rows" => []}}
+      assert [%{id: "shop"}, %{id: "off"}] = Result.sent(none)
+    end
+
+    test "says how the recording answered", %{run: run} do
+      assert [erp, fast, rest] = Result.answers(run)
+
+      assert %{rule: "erp.example", by: "Recorded answers", calls: 1500} = erp
+
+      assert erp.notes == [
+               "×2 the recorded time",
+               "4 calls had no recorded answer",
+               "7 answered by their position, which may differ from the recording",
+               "4 refused: the recording has no answer for them"
+             ]
+
+      assert %{by: "Recorded answers", notes: ["Answers at once"]} = fast
+
+      assert %{rule: "Everything else", by: "Recorded answers"} = rest
+      assert rest.notes == ["As recorded", "Every call had a recorded answer"]
+
+      mocks = put_in(run.setup["window"]["rest_answer"], "mock")
+      assert %{by: "Mock", notes: []} = List.last(Result.answers(mocks))
+    end
+  end
+
   test "a row is found by its name, its host and the hosts it led to" do
     row = %{
       name: "Create order",

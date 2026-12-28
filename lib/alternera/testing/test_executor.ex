@@ -335,6 +335,11 @@ defmodule Alternera.Testing.TestExecutor do
 
     result =
       case test.type do
+        # A simulation run's recorded answer (`Simulator.recorded_mock/1`):
+        # no test, so no assertions, no script and no execution to record.
+        :mock when is_map_key(test, :recorded_answer) ->
+          recorded_answer(test)
+
         :mock ->
           execute_mock(test, request, tenant_id, match_context)
 
@@ -369,7 +374,7 @@ defmodule Alternera.Testing.TestExecutor do
     }
 
     # Already in microseconds from System.monotonic_time(:microsecond)
-    unless already_recorded?(result) do
+    unless already_recorded?(result) or is_map_key(test, :recorded_answer) do
       record_execution(
         test,
         request,
@@ -383,6 +388,25 @@ defmodule Alternera.Testing.TestExecutor do
     end
 
     {result, timing_details}
+  end
+
+  defp recorded_answer(test) do
+    response =
+      drop_body_for_status(%{
+        status_code: test.status_code,
+        headers: test.response_headers,
+        body: test.response_body,
+        metadata: %{
+          test_id: nil,
+          test_name: test.name,
+          test_type: :mock,
+          mocked_at: DateTime.utc_now(),
+          response_delay_ms: test.response_delay_ms
+        }
+      })
+
+    slept_us = sleep_for_response_delay(test.response_delay_ms)
+    {:ok, put_metadata(response, :response_delay_us, slept_us)}
   end
 
   # Record execution asynchronously, but skip if the execution will be created

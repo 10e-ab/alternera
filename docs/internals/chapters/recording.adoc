@@ -1762,10 +1762,12 @@ that module first, never at an emit site:
   protection in the reverse ingress chapter); answered 508 before sign-in
   or any pipeline ran.
 
-| `simulation_no_answer`, `simulation_host`, `simulation_write`, `simulation_rate`, `simulation_over`
+| `simulation_no_answer`, `simulation_no_recording`, `simulation_host`, `simulation_write`, `simulation_rate`, `simulation_over`
 | `proxy_refused`
 | A request of a simulation's run that may not be dialled: nothing in the
-  simulation answers it, the tenant allows no simulation to call the host,
+  simulation answers it, its rule answers from the recording and the
+  recording has no answer for it, the tenant allows no simulation to call
+  the host,
   the rule does not let writes through, the host's highest rate stayed
   reached for 30 seconds, or the run is over (<<simulator>>); answered 502.
 

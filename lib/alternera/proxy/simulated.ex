@@ -12,7 +12,10 @@ defmodule Alternera.Proxy.Simulated do
 
   `answer` is what the run's rules decided for the request (`decide/2`):
 
-    * `:mock` the run's own mocks answer, before any pipeline runs
+    * `:mock` the run answers itself, before any pipeline runs: with the
+      mocks its rule chose, or, when the rule answers from the recording,
+      with the recorded answer of the call (`recorded`, looked up once in
+      `decide/2`; `:miss` when the recording has no call in its place)
     * `:real` the pipelines run and the request may be dialled, if `dial/4`
       allows the host it ends up at
     * `:none` no rule answers it: a pipeline may still answer, but nothing is
@@ -33,6 +36,9 @@ defmodule Alternera.Proxy.Simulated do
     :rule,
     :environment_id,
     :secret_token,
+    :source,
+    :trace,
+    :recorded,
     answer: :none,
     sent?: false,
     over?: false
@@ -44,6 +50,9 @@ defmodule Alternera.Proxy.Simulated do
           rule: String.t() | nil,
           environment_id: String.t() | nil,
           secret_token: String.t() | nil,
+          source: String.t() | nil,
+          trace: term(),
+          recorded: {:ok, map()} | :miss | nil,
           answer: :mock | :real | :none,
           sent?: boolean(),
           over?: boolean()

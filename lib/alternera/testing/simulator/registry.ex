@@ -31,6 +31,7 @@ defmodule Alternera.Testing.Simulator.Registry do
   alias Alternera.Proxy.IntrospectionCache
   alias Alternera.Proxy.JwksCache
   alias Alternera.Testing.AuthTokenCache
+  alias Alternera.Testing.Simulator.Answers
   alias Alternera.Testing.Simulator.Counts
   alias Alternera.Testing.Simulator.Hosts
 
@@ -56,6 +57,8 @@ defmodule Alternera.Testing.Simulator.Registry do
   @type arrival :: %{
           run_id: String.t(),
           row: String.t(),
+          source: String.t() | nil,
+          trace: binary(),
           secret_token: String.t() | nil,
           first?: boolean(),
           head: head()
@@ -134,19 +137,22 @@ defmodule Alternera.Testing.Simulator.Registry do
   @doc """
   Makes `trace_id` known on every node as one of the run's, sent by `row`.
   The secret token stays on this node. `led_to?` marks a trace no sent request
-  is in, only a call made for one (its token's fetch).
+  is in, only a call made for one (its token's fetch). `source` is the kept
+  row of the recorded request the sent one stands for (`Simulator.Answers`).
   """
   @spec expect(String.t(), %{
           required(:trace_id) => String.t(),
           required(:row) => String.t(),
           optional(:secret_token) => String.t() | nil,
+          optional(:source) => String.t() | nil,
           optional(:led_to?) => boolean()
         }) :: :ok | {:error, String.t()}
   def expect(run_id, %{trace_id: trace_id, row: row} = sent) do
     {:ok, key} = Ecto.UUID.dump(trace_id)
     now = System.monotonic_time(:millisecond)
     arrived = if sent[:led_to?], do: 1, else: 0
-    :ets.insert(@traces, {key, run_id, row, sent[:secret_token], now, arrived})
+    source = sent[:source]
+    :ets.insert(@traces, {key, run_id, row, sent[:secret_token], now, arrived, source})
 
     case other_nodes() do
       [] ->
@@ -154,7 +160,12 @@ defmodule Alternera.Testing.Simulator.Registry do
 
       nodes ->
         nodes
-        |> :erpc.multicall(__MODULE__, :expect_here, [key, run_id, row], @cluster_timeout_ms)
+        |> :erpc.multicall(
+          __MODULE__,
+          :expect_here,
+          [key, run_id, row, source],
+          @cluster_timeout_ms
+        )
         |> all_ok()
     end
   end
@@ -162,8 +173,8 @@ defmodule Alternera.Testing.Simulator.Registry do
   @doc false
   # Another node's side of `expect/2`: never the first arrival, which is the
   # sending node's.
-  def expect_here(key, run_id, row) do
-    :ets.insert(@traces, {key, run_id, row, nil, System.monotonic_time(:millisecond), 1})
+  def expect_here(key, run_id, row, source \\ nil) do
+    :ets.insert(@traces, {key, run_id, row, nil, System.monotonic_time(:millisecond), 1, source})
     :ok
   end
 
@@ -171,10 +182,19 @@ defmodule Alternera.Testing.Simulator.Registry do
   @spec arrive(String.t()) :: arrival() | nil
   def arrive(trace_id) do
     with {:ok, key} <- Ecto.UUID.dump(trace_id),
-         [{^key, run_id, row, token, _at, _seen}] <- :ets.lookup(@traces, key),
+         [{^key, run_id, row, token, _at, _seen, source}] <- :ets.lookup(@traces, key),
          %{} = head <- part(run_id, :head) do
       first? = :ets.update_counter(@traces, key, {6, 1}) == 1
-      %{run_id: run_id, row: row, secret_token: if(first?, do: token), first?: first?, head: head}
+
+      %{
+        run_id: run_id,
+        row: row,
+        source: source,
+        trace: key,
+        secret_token: if(first?, do: token),
+        first?: first?,
+        head: head
+      }
     else
       _unknown -> nil
     end
@@ -287,6 +307,7 @@ defmodule Alternera.Testing.Simulator.Registry do
     :ets.new(@places, [:named_table, :set, :public, write_concurrency: true])
     :ets.new(@sessions, [:named_table, :bag, :public, write_concurrency: true])
     Counts.create_table()
+    Answers.create_table()
     :ok = Hosts.subscribe()
     watch_recorder()
     {_ref, _members} = :pg.monitor(@scope, @group)
@@ -341,8 +362,11 @@ defmodule Alternera.Testing.Simulator.Registry do
 
   def handle_info(:sweep, state) do
     oldest = System.monotonic_time(:millisecond) - @keep_ms
-    :ets.select_delete(@traces, [{{:_, :_, :_, :_, :"$1", :_}, [{:<, :"$1", oldest}], [true]}])
+
+    :ets.select_delete(@traces, [{{:_, :_, :_, :_, :"$1", :_, :_}, [{:<, :"$1", oldest}], [true]}])
+
     :ets.select_delete(@places, [{{:_, :"$1"}, [{:<, :"$1", oldest}], [true]}])
+    Answers.sweep(:_, System.monotonic_time(:millisecond))
 
     for {{run_id, :head}, %{over_at: at}} when is_integer(at) and at < oldest <-
           :ets.match_object(@runs, {{:_, :head}, :_}) do
@@ -352,6 +376,7 @@ defmodule Alternera.Testing.Simulator.Registry do
       JwksCache.forget_run(run_id)
       IntrospectionCache.forget_run(run_id)
       Counts.drop(run_id)
+      Answers.drop(run_id)
     end
 
     Process.send_after(self(), :sweep, @sweep_ms)

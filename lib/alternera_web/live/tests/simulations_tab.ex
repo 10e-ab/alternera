@@ -26,6 +26,8 @@ defmodule AlterneraWeb.Tests.SimulationsTab do
   alias Alternera.Testing.Simulation
   alias Alternera.Testing.Simulation.Rows
   alias Alternera.Testing.SimulationRun
+  alias Alternera.Testing.Simulator.Recording
+  alias AlterneraWeb.SimulationLive.Window
   alias AlterneraWeb.Tests.SimulationParts
   alias Phoenix.LiveView.JS
 
@@ -42,7 +44,15 @@ defmodule AlterneraWeb.Tests.SimulationsTab do
     :answer_rules,
     :rest_mock_ids,
     :allowed_steps,
-    :stop_at_failed_percent
+    :stop_at_failed_percent,
+    :playback_speed,
+    :repeat,
+    :rest_volume,
+    :rest_pipeline_id,
+    :rest_answer,
+    :rest_time_factor,
+    :sequence_header,
+    :correlation_headers
   ]
 
   @impl true
@@ -310,7 +320,8 @@ defmodule AlterneraWeb.Tests.SimulationsTab do
         simulation.send_rows
         |> Enum.map(&Rows.per_second/1)
         |> Enum.sum()
-        |> sends(),
+        |> sends(Recording.ready?(simulation)),
+      window: window(simulation, timezone),
       runs_for: SimulationParts.duration(simulation.duration_seconds),
       run: run && %{id: run.id, status: run.status, stop_reason: run.stop_reason},
       last: last(run, simulation, timezone),
@@ -329,8 +340,20 @@ defmodule AlterneraWeb.Tests.SimulationsTab do
   defp environment(%{environment: %{name: name}}), do: name
   defp environment(_unreadable), do: "–"
 
-  defp sends(per_second) when per_second == 0, do: "Nothing"
-  defp sends(per_second), do: SimulationParts.rate(per_second)
+  defp sends(per_second, true) when per_second == 0, do: "Recorded traffic"
+  defp sends(per_second, _no_window) when per_second == 0, do: "Nothing"
+  defp sends(per_second, _window?), do: SimulationParts.rate(per_second)
+
+  # The recorded window a simulation has, in a few words; nil without one.
+  defp window(%{recorded_from: nil}, _timezone), do: nil
+
+  defp window(simulation, timezone) do
+    cond do
+      Recording.ready?(simulation) -> "Recorded window: #{Window.dates(simulation, timezone)}"
+      Recording.copying?(simulation) -> "Recorded window: being copied"
+      true -> "Recorded window: not copied"
+    end
+  end
 
   defp last(nil, simulation, timezone) do
     created = "Created #{day(simulation.inserted_at, timezone, "today", "yesterday")}"
@@ -504,6 +527,14 @@ defmodule AlterneraWeb.Tests.SimulationsTab do
             </:col>
             <:col :let={row} label="Sends" class="w-36">
               <span id={"simulation-sends-#{row.id}"}>{row.sends}</span>
+              <div
+                :if={row.window}
+                id={"simulation-window-#{row.id}"}
+                class="truncate text-xs text-gray-500 dark:text-gray-300"
+                title={row.window}
+              >
+                {row.window}
+              </div>
             </:col>
             <:col :let={row} label="Runs for" class="hidden md:block w-32">
               <span id={"simulation-runs-for-#{row.id}"}>{row.runs_for}</span>

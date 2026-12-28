@@ -20,6 +20,12 @@ defmodule AlterneraWeb.SimulationLive do
   posts it back (`"recover"`): the fields alone would not do, as an added row
   has none in a page that does not know it.
 
+  A recorded window is not part of the form: `Simulator.Recording` copies
+  and removes it at once, and tells the page how the copy goes
+  (`follow_window/2`). What the rows and rules mean for the window
+  (`Simulator.Outline`) is asked again when they change, not when the page
+  is drawn.
+
   Everyone who may replay may use it (`Tests.SimulationParts.check/3`), asked
   again by every event.
   """
@@ -30,6 +36,7 @@ defmodule AlterneraWeb.SimulationLive do
 
   import AlterneraWeb.Components.RecordPage, only: [page_crumbs: 1]
   import AlterneraWeb.SimulationLive.Components
+  import AlterneraWeb.SimulationLive.Window
 
   alias Alternera.ErrorMessage
   alias Alternera.Testing.SavedRequest
@@ -37,11 +44,15 @@ defmodule AlterneraWeb.SimulationLive do
   alias Alternera.Testing.SimulationRun
   alias Alternera.Testing.Simulator
   alias Alternera.Testing.Simulator.Hosts
+  alias Alternera.Testing.Simulator.Outline
   alias Alternera.Testing.Simulator.OutsideSteps
+  alias Alternera.Testing.Simulator.Recording
   alias Alternera.Testing.Test
   alias AlterneraWeb.Components.ClientCondition
   alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.Components.ReplayPrepared
+  alias AlterneraWeb.ProxyMonitor.FilterHelpers
+  alias AlterneraWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias AlterneraWeb.Settings.Shared.TimezoneHelpers
   alias AlterneraWeb.SimulationLive.Form
   alias AlterneraWeb.Tests.SimulationParts
@@ -53,6 +64,26 @@ defmodule AlterneraWeb.SimulationLive do
 
   @draft_salt "simulation draft"
   @draft_max_age_s 86_400
+
+  # What the form stores of a simulation: the rest is the window's, which the
+  # copy writes.
+  @stored [
+    :name,
+    :environment_id,
+    :duration_seconds,
+    :send_rows,
+    :answer_rules,
+    :rest_mock_ids,
+    :allowed_steps,
+    :stop_at_failed_percent,
+    :playback_speed,
+    :repeat,
+    :rest_volume,
+    :rest_pipeline_id,
+    :rest_time_factor,
+    :sequence_header,
+    :correlation_headers
+  ]
 
   # What the condition editor's selects write.
   @condition_fields ~w(field negate value)
@@ -77,6 +108,9 @@ defmodule AlterneraWeb.SimulationLive do
      |> assign(simulation: nil, form: nil, open_rule: nil, dialog: nil)
      |> assign(tried?: false, problems: nil, refresh: nil)
      |> assign(opened: nil, stale?: false, steps_of: nil)
+     |> assign(typed: %{from: "", to: ""}, choosing?: false, window_problems: nil)
+     |> assign(outline: nil, outline_of: nil, outline_waits?: false, watching: nil)
+     |> assign(outline_running: nil, outline_state: nil)
      |> assign(:runs, %{rows: [], page: 0, more?: false, error: nil})}
   end
 
@@ -159,9 +193,46 @@ defmodule AlterneraWeb.SimulationLive do
       mocks: mocks,
       hosts: Hosts.load(tenant_id),
       clients: ClientCondition.options(tenant_id, user),
-      unread: Enum.filter([requests_unread, mocks_unread], & &1)
+      unread: Enum.filter([requests_unread, mocks_unread], & &1),
+      typed: typed(simulation, socket.assigns.timezone),
+      choosing?: false,
+      window_problems: nil
     )
+    |> watch()
     |> put_form(form)
+  end
+
+  # Hears how the copy of the simulation's window goes, once it is saved.
+  defp watch(%{assigns: %{simulation: %{id: id}, watching: watching}} = socket)
+       when id != watching do
+    if connected?(socket) do
+      with {:error, reason} <- Recording.subscribe(id) do
+        Logger.error("The page of simulation #{id} does not follow its copy: #{inspect(reason)}")
+      end
+
+      assign(socket, :watching, id)
+    else
+      socket
+    end
+  end
+
+  defp watch(socket), do: socket
+
+  # The window's ends as its two fields hold them: the window it has, or the
+  # last hour.
+  defp typed(%{recorded_from: %DateTime{} = from, recorded_to: %DateTime{} = to}, timezone),
+    do: typed(from, to, timezone)
+
+  defp typed(_no_window, timezone) do
+    now = DateTime.utc_now()
+    typed(DateTime.add(now, -3600, :second), now, timezone)
+  end
+
+  defp typed(from, to, timezone) do
+    %{
+      from: FilterHelpers.format_datetime_local(from, timezone),
+      to: FilterHelpers.format_datetime_local(to, timezone)
+    }
   end
 
   # What tells one save of it from another. A deleted environment is taken
@@ -280,7 +351,100 @@ defmodule AlterneraWeb.SimulationLive do
       errors: Form.errors(form),
       changed?: not Form.same?(form, socket.assigns.baseline)
     )
+    |> put_outline(form)
   end
+
+  # What the rows and rules mean for the window, asked when they changed.
+  #
+  # The outline is three grouping queries over the window's copy, which can
+  # hold millions of rows, so a task makes it (`start_async/3`) and the page
+  # shows the outline it has until the task answers. `outline_of` is what the
+  # page wants the outline of, `outline_running` what the task was given. One
+  # task goes at a time: what changes while it goes waits for it to end, and
+  # the newest is asked then (`handle_async/3`), so typing does not pile
+  # queries up on the database, and an answer that is no longer the wanted
+  # one is never shown.
+  defp put_outline(%{assigns: %{simulation: %Simulation{} = simulation}} = socket, form) do
+    with true <- Recording.ready?(simulation),
+         {:ok, working} <- Form.working(form) do
+      of = {simulation.id, simulation.recorded_from, simulation.recorded_to, working}
+
+      cond do
+        of == socket.assigns.outline_of ->
+          assign(socket, :outline_waits?, false)
+
+        same_window?(of, socket.assigns.outline_of) ->
+          socket |> assign(outline_of: of, outline_waits?: false) |> build_outline()
+
+        # Another window's outline says nothing of this one.
+        true ->
+          socket |> assign(outline: nil, outline_of: of, outline_waits?: false) |> build_outline()
+      end
+    else
+      # A task that still goes is left to end: nobody wants its answer.
+      false ->
+        assign(socket, outline: nil, outline_of: nil, outline_state: nil, outline_waits?: false)
+
+      :error ->
+        assign(socket, :outline_waits?, socket.assigns.outline != nil)
+    end
+  end
+
+  defp put_outline(socket, _form), do: socket
+
+  defp same_window?({id, from, to, _working}, {id, from, to, _before}), do: true
+  defp same_window?(_of, _before), do: false
+
+  # Starts the task for what is wanted, unless one goes: that one's end does.
+  defp build_outline(%{assigns: %{outline_running: nil, outline_of: of}} = socket) do
+    {id, _from, _to, working} = of
+    # Plain data alone: the task holds neither the socket nor its assigns.
+    asked = Map.put(working, :id, id)
+    make = outline_maker()
+
+    socket
+    |> assign(outline_running: of, outline_state: :building)
+    |> start_async(:outline, fn -> make.(asked) end)
+  end
+
+  defp build_outline(socket), do: assign(socket, :outline_state, :building)
+
+  # What makes an outline. A test sets another, to hold one back or fail it.
+  defp outline_maker,
+    do: Application.get_env(:alternera, :simulation_outline_maker, &Outline.build/1)
+
+  @impl true
+  def handle_async(:outline, result, socket) do
+    %{outline_running: ran, outline_of: wanted} = socket.assigns
+    socket = assign(socket, :outline_running, nil)
+
+    case result do
+      {:exit, reason} ->
+        Logger.error(
+          "The outline of simulation #{elem(ran, 0)} was not made: " <>
+            Exception.format_exit(reason)
+        )
+
+      {:ok, _outline} ->
+        :ok
+    end
+
+    {:noreply, outline_made(socket, result, ran, wanted)}
+  end
+
+  # The window was removed while the task went.
+  defp outline_made(socket, _result, _ran, nil), do: socket
+
+  defp outline_made(socket, {:ok, outline}, wanted, wanted),
+    do: assign(socket, outline: outline, outline_state: nil)
+
+  # The outline the page has stays, and says that it is an older one.
+  defp outline_made(socket, {:exit, _logged}, wanted, wanted),
+    do: assign(socket, :outline_state, :failed)
+
+  # The rows or rules changed while it went: the newest is asked now, and
+  # this answer, of what they were, is not shown.
+  defp outline_made(socket, _result, _ran, _wanted), do: build_outline(socket)
 
   defp opts(socket), do: [actor: socket.assigns.current_user, tenant: socket.assigns.tenant_id]
 
@@ -297,7 +461,8 @@ defmodule AlterneraWeb.SimulationLive do
     end
   end
 
-  defp event("change", params, socket), do: put_form(socket, posted(socket, params))
+  defp event("change", params, socket),
+    do: socket |> put_typed(params) |> put_form(posted(socket, params))
 
   defp event("save", params, socket) do
     form = posted(socket, params)
@@ -361,9 +526,10 @@ defmodule AlterneraWeb.SimulationLive do
 
     with {:ok, draft} <- read_draft(socket, params["draft"]),
          true <- draft.simulation_id == (simulation && simulation.id),
-         form =
-           Form.put(draft.form, params, known(put_steps(socket, draft.form))),
-         true <- draft.changed? or not Form.same?(form, draft.form),
+         # A draft signed before the form had a field has the field as new.
+         kept = Map.merge(Form.new(), draft.form),
+         form = Form.put(kept, params, known(put_steps(socket, kept))),
+         true <- draft.changed? or not Form.same?(form, kept),
          false <- Form.same?(form, fresh) do
       {requests, unread} = requests(socket, form.sends)
 
@@ -417,6 +583,56 @@ defmodule AlterneraWeb.SimulationLive do
   defp event("add_rule", _params, socket) do
     {form, key} = Form.add_rule(socket.assigns.form)
     socket |> assign(:open_rule, key) |> put_form(form)
+  end
+
+  defp event("add_recorded", _params, socket) do
+    {form, key} = Form.add_recorded(socket.assigns.form)
+    socket |> assign(:open_rule, key) |> put_form(form)
+  end
+
+  defp event("choose_window", _params, socket), do: assign(socket, :choosing?, true)
+
+  defp event("cancel_window", _params, socket),
+    do: assign(socket, choosing?: false, window_problems: nil)
+
+  defp event("copy_window", _params, %{assigns: %{simulation: %Simulation{} = shown}} = socket) do
+    %{typed: typed, timezone: timezone, current_user: user} = socket.assigns
+
+    with {:ok, from} <- moment(typed.from, timezone, "starts"),
+         {:ok, to} <- moment(typed.to, timezone, "ends"),
+         {:ok, simulation} <- fetch(socket, shown.id),
+         {:ok, simulation} <- Recording.copy(simulation, from, to, user) do
+      socket |> assign(choosing?: false, window_problems: nil) |> follow_window(simulation)
+    else
+      {:error, messages} ->
+        messages = List.wrap(messages)
+
+        Logger.warning(
+          "The window of simulation #{shown.id} was not copied: #{Enum.join(messages, " ")}"
+        )
+
+        assign(socket, :window_problems, messages)
+    end
+  end
+
+  defp event("remove_window", _params, %{assigns: %{simulation: %Simulation{} = shown}} = socket) do
+    with {:ok, simulation} <- fetch(socket, shown.id),
+         {:ok, simulation} <- Recording.clear(simulation, socket.assigns.current_user) do
+      socket
+      |> assign(choosing?: false, window_problems: nil)
+      |> assign(:typed, typed(simulation, socket.assigns.timezone))
+      |> follow_window(simulation)
+      |> put_flash(:info, "The window was removed.")
+    else
+      {:error, messages} ->
+        messages = List.wrap(messages)
+
+        Logger.warning(
+          "The window of simulation #{shown.id} was not removed: #{Enum.join(messages, " ")}"
+        )
+
+        assign(socket, :problems, {"Not removed", messages})
+    end
   end
 
   defp event("remove_rule", %{"key" => key}, socket),
@@ -564,6 +780,45 @@ defmodule AlterneraWeb.SimulationLive do
 
   defp same?(socket, simulation), do: version(simulation) == socket.assigns.opened
 
+  defp put_typed(socket, %{"window" => %{} = window}) do
+    typed = socket.assigns.typed
+
+    assign(socket, :typed, %{
+      from: if(is_binary(window["from"]), do: window["from"], else: typed.from),
+      to: if(is_binary(window["to"]), do: window["to"], else: typed.to)
+    })
+  end
+
+  defp put_typed(socket, _params), do: socket
+
+  defp moment(text, timezone, ends) do
+    case DatetimeHelpers.parse_datetime(text, timezone) do
+      %DateTime{} = at -> {:ok, at}
+      nil -> {:error, "Give the date and time the window #{ends}."}
+    end
+  end
+
+  # The simulation as the copy of its window left it. The copy writes the
+  # window alone, so a page whose simulation is otherwise as it was opened
+  # stays one that can be saved; one saved by someone else meanwhile does not.
+  defp follow_window(socket, simulation) do
+    %{simulation: shown, form: form, baseline: baseline} = socket.assigns
+    ours? = same?(socket, shown) and Map.take(simulation, @stored) == Map.take(shown, @stored)
+    socket = assign(socket, :simulation, simulation)
+
+    if ours? do
+      # The first copy says that the recording answers what no rule matches.
+      rest = Form.of(simulation).rest
+      follows? = simulation.rest_answer != shown.rest_answer
+      form = if follows? and form.rest == baseline.rest, do: %{form | rest: rest}, else: form
+      baseline = if follows?, do: %{baseline | rest: rest}, else: baseline
+
+      socket |> assign(opened: version(simulation), baseline: baseline) |> put_form(form)
+    else
+      put_form(socket, form)
+    end
+  end
+
   defp posted(socket, params), do: Form.put(socket.assigns.form, params, known(socket))
 
   # What a form can be posted with.
@@ -689,6 +944,27 @@ defmodule AlterneraWeb.SimulationLive do
       else: {:noreply, socket}
   end
 
+  # How far the copy has come is told, not saved.
+  def handle_info(
+        {:simulation_recording, id, %{"status" => "copying", "copied" => _count} = recording},
+        %{assigns: %{simulation: %Simulation{id: id} = simulation}} = socket
+      ) do
+    if Recording.copying?(simulation),
+      do: {:noreply, assign(socket, :simulation, %{simulation | recording: recording})},
+      else: {:noreply, socket}
+  end
+
+  def handle_info(
+        {:simulation_recording, id, _recording},
+        %{assigns: %{simulation: %Simulation{id: id}}} = socket
+      ) do
+    case fetch(socket, id) do
+      {:ok, %Simulation{} = simulation} -> {:noreply, follow_window(socket, simulation)}
+      # Said by `fetch/2`. The page stays as it is.
+      {:error, _logged} -> {:noreply, socket}
+    end
+  end
+
   def handle_info(_message, socket), do: {:noreply, socket}
 
   # -- drawing ---------------------------------------------------------------
@@ -710,6 +986,11 @@ defmodule AlterneraWeb.SimulationLive do
     >
       <div :if={@form} id="simulation-page" class="space-y-5">
         <% shown_errors = if @tried?, do: @errors, else: Form.typing_errors(@errors) %>
+        <% window? = @simulation != nil and @simulation.recorded_from != nil %>
+        <% ready? = @simulation != nil and Recording.ready?(@simulation) %>
+        <% played =
+          if ready? and Form.plays?(@form),
+            do: Form.played(@form, Recording.window_us(@simulation) / 1_000_000) %>
         <div>
           <.page_crumbs items={[
             {"Simulations", SimulationParts.list_path(@tenant_query)},
@@ -788,9 +1069,42 @@ defmodule AlterneraWeb.SimulationLive do
           class="space-y-5"
         >
           <input type="hidden" id="simulation-draft" name="draft" value={draft(assigns)} />
-          <.settings form={@form} errors={shown_errors} environments={@environments} />
+          <.settings
+            form={@form}
+            errors={shown_errors}
+            environments={@environments}
+            plays?={ready? and Form.plays?(@form)}
+          />
+          <.window
+            simulation={@simulation}
+            form={@form}
+            errors={shown_errors}
+            typed={@typed}
+            choosing?={@choosing?}
+            problems={@window_problems}
+            timezone={@timezone}
+          />
           <.warnings form={@form} requests={@requests} hosts={@hosts} />
-          <.sent form={@form} errors={shown_errors} requests={@requests} prepare={@prepare} />
+          <.sent
+            form={@form}
+            errors={shown_errors}
+            requests={@requests}
+            prepare={@prepare}
+            seconds={played && elem(played, 1)}
+          >
+            <:recorded :if={window? or @form.recorded != []}>
+              <.recorded_rows
+                form={@form}
+                errors={shown_errors}
+                prepare={@prepare}
+                clients={@clients}
+                open={@open_rule}
+                outline={@outline}
+                ready?={ready?}
+                seconds={played && elem(played, 1)}
+              />
+            </:recorded>
+          </.sent>
           <.answers
             form={@form}
             errors={shown_errors}
@@ -799,7 +1113,17 @@ defmodule AlterneraWeb.SimulationLive do
             prepare={@prepare}
             clients={@clients}
             open={@open_rule}
+            window?={window?}
           />
+          <.outline
+            :if={@outline || @outline_state == :building}
+            outline={@outline}
+            form={@form}
+            clients={@clients}
+            waits?={@outline_waits?}
+            state={@outline_state}
+          />
+          <.problems :if={ready?} recording={@simulation.recording} outline={@outline} />
           <.outside_steps steps={@steps} ticked={@form.steps} tenant_query={@tenant_query} />
         </form>
 

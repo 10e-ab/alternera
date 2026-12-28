@@ -1499,6 +1499,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
              :quota_exceeded,
              :loop_detected,
              :simulation_no_answer,
+             :simulation_no_recording,
              :simulation_host,
              :simulation_write,
              :simulation_rate,

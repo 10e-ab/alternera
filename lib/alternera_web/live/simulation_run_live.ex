@@ -55,7 +55,7 @@ defmodule AlterneraWeb.SimulationRunLive do
      |> assign(:tenant_query, tenant_query)
      |> assign(:timezone, TimezoneHelpers.user_timezone(user))
      |> assign(run: nil, heard_at: nil, stopping: false, refused: nil, unread?: false)
-     |> assign(text: "", only_failed: false, open: MapSet.new())}
+     |> assign(text: "", only_failed: false, only_slower: false, open: MapSet.new())}
   end
 
   @impl true
@@ -232,7 +232,13 @@ defmodule AlterneraWeb.SimulationRunLive do
 
   defp event("filter", params, socket) do
     text = if is_binary(params["text"]), do: String.slice(params["text"], 0, 200), else: ""
-    {:noreply, assign(socket, text: text, only_failed: params["only_failed"] == "true")}
+
+    {:noreply,
+     assign(socket,
+       text: text,
+       only_failed: params["only_failed"] == "true",
+       only_slower: params["only_slower"] == "true"
+     )}
   end
 
   defp event("toggle", %{"row" => id}, socket) do
@@ -288,6 +294,10 @@ defmodule AlterneraWeb.SimulationRunLive do
               <.run_pill id="run-status" status={@run.status} stop_reason={@run.stop_reason} />
               <span id="run-started">{started(@run)}</span>
             </div>
+            <% playback = Result.playback(@run) %>
+            <p :if={playback} id="run-playback" class="text-sm text-gray-600 dark:text-gray-300">
+              {playback}
+            </p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <.alternera_button
@@ -345,6 +355,16 @@ defmodule AlterneraWeb.SimulationRunLive do
           Response times from then are longer than the systems’ own.
         </.callout>
 
+        <.callout
+          :if={Result.loader(@run).unread?}
+          kind={:warning}
+          id="run-window-unread"
+          role="status"
+        >
+          <:title>The run ended before the recorded window was read to its end</:title>
+          The requests that were not read were not sent, and are not counted as planned.
+        </.callout>
+
         <dl
           id="run-figures"
           class="alternera-card grid gap-x-6 gap-y-4 p-4 [grid-template-columns:repeat(auto-fit,minmax(210px,1fr))]"
@@ -387,17 +407,35 @@ defmodule AlterneraWeb.SimulationRunLive do
               class="alternera-check"
             /> Only with failures
           </label>
+          <label
+            :if={Result.window(@run)}
+            class="flex cursor-pointer items-center gap-2 text-sm text-gray-700 dark:text-gray-200"
+          >
+            <input
+              type="checkbox"
+              id="run-filter-slower"
+              name="only_slower"
+              value="true"
+              checked={@only_slower}
+              class="alternera-check"
+            /> Only slower than recorded
+          </label>
         </form>
 
         <Tables.sent
-          rows={Result.filter_sent(@sent, @text, @only_failed)}
+          rows={Result.filter_sent(@sent, @text, @only_failed, @only_slower)}
           open={@open}
           monitor={monitor_path(assigns)}
+          window?={Result.window(@run) != nil}
         />
-        <Tables.answers rows={Result.filter_answers(@answers, @text, @only_failed)} />
+        <Tables.answers rows={Result.filter_answers(@answers, @text, @only_failed, @only_slower)} />
 
         <p class="text-xs text-gray-600 dark:text-gray-300">
-          Median: half of the requests were faster. Slowest 5%: 95 of 100 requests were faster than this.
+          Median: half of the requests were faster. Slowest 5%: 95 of 100 requests were faster than this. {if Result.window(
+                                                                                                                @run
+                                                                                                              ),
+                                                                                                              do:
+                                                                                                                "Recorded to now: the time the same requests took when they were recorded, then the time in this run."}
         </p>
       </div>
     </Layouts.app>

@@ -788,9 +788,15 @@ defmodule Alternera.Testing.TestMatcher do
       ) do
     prepare = Keyword.get(opts, :prepare) || (& &1)
 
-    case simulated |> Simulator.mocks() |> find_simulated(request, prepare) do
-      {:ok, test, matched} ->
-        {{:ok, test, %{match_type: :conditions, matched_conditions: matched}}, :interpreted}
+    # A rule that answers from the recording has the call's answer already
+    # (`Proxy.Simulated`): it is served as a mock with no conditions to ask.
+    with nil <- Simulator.recorded_mock(simulated),
+         {:ok, test, matched} <-
+           simulated |> Simulator.mocks() |> find_simulated(request, prepare) do
+      {{:ok, test, %{match_type: :conditions, matched_conditions: matched}}, :interpreted}
+    else
+      %{} = recorded ->
+        {{:ok, recorded, %{match_type: :conditions, matched_conditions: []}}, :interpreted}
 
       :no_match ->
         {{:error, :no_match}, :interpreted}

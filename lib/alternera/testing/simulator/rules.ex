@@ -6,7 +6,10 @@ defmodule Alternera.Testing.Simulator.Rules do
   (`Alternera.Matching`) hold for the request decides, on the request as it
   arrived: the host the client named and the head it sent, before a pipeline
   changes either. A request no rule matches falls under the rest, answered by
-  the mocks chosen for it, or by nothing.
+  the mocks chosen for it, by the recording, or by nothing.
+
+  A rule answers with mocks, lets the request through to the real system, or
+  answers with what was recorded for the call (`Simulator.Answers`).
   """
 
   require Logger
@@ -20,7 +23,8 @@ defmodule Alternera.Testing.Simulator.Rules do
           id: String.t(),
           host: term(),
           conditions: [map()],
-          answer: :mock | :real,
+          answer: :mock | :real | :recorded,
+          time_factor: float(),
           allow_writes: boolean()
         }
 
@@ -38,11 +42,17 @@ defmodule Alternera.Testing.Simulator.Rules do
         id: row["id"],
         host: host,
         conditions: Matching.conditions(row["conditions"]),
-        answer: if(row["answer"] == "real", do: :real, else: :mock),
+        answer: answer(row["answer"]),
+        # How much of the recorded time a recorded answer takes.
+        time_factor: (row["time_factor"] || 1) * 1.0,
         allow_writes: row["allow_writes"] == true
       }
     end)
   end
+
+  defp answer("real"), do: :real
+  defp answer("recorded"), do: :recorded
+  defp answer(_mock), do: :mock
 
   @doc """
   The rule `request` falls under, or `:rest`. `variables` are what a

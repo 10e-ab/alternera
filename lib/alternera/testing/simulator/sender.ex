@@ -7,6 +7,12 @@ defmodule Alternera.Testing.Simulator.Sender do
   them, so shares on different nodes would send the whole between them; a run
   has one share today.
 
+  A run with a recorded window also sends the window's requests, which its
+  loader (`Simulator.Loader`) hands over with the times they are due, a
+  stretch ahead of the clock. The sender asks for more when it has few left,
+  and never sends one the loader has not handed over: when the loader cannot
+  keep up, the requests go late, and the run says so.
+
   A due request goes out on a free connection (`Simulator.Connection`), or a
   new one up to `Simulator.Limits.max_connections/0`, whatever the answers to
   earlier requests do. With every connection waiting the next request goes
@@ -25,11 +31,14 @@ defmodule Alternera.Testing.Simulator.Sender do
   alias Alternera.Testing.Simulator.Connection
   alias Alternera.Testing.Simulator.Counts
   alias Alternera.Testing.Simulator.Limits
+  alias Alternera.Testing.Simulator.Loader
   alias Alternera.Testing.Simulator.Registry, as: Runs
 
   # A connection gets its request this long before it is due, to run the
   # pipeline that prepares it and to make its trace id known.
   @lead_us 100_000
+  # With fewer loaded requests than this waiting, the loader is asked for more.
+  @low_water 500
 
   def child_spec(arg), do: %{id: __MODULE__, start: {__MODULE__, :start_link, [arg]}}
 
@@ -55,6 +64,12 @@ defmodule Alternera.Testing.Simulator.Sender do
       run_id: plan.run_id,
       rows: Map.new(plan.rows, &{&1.id, &1}),
       due: Map.new(plan.rows, &{&1.id, index}),
+      loader: loader(plan, share, start),
+      # The loaded requests, in the order they are due.
+      queue: :queue.new(),
+      queued: 0,
+      asked?: false,
+      loaded_all?: false,
       share: share,
       start: start,
       stop_at: start + plan.duration_s * 1_000_000,
@@ -71,8 +86,26 @@ defmodule Alternera.Testing.Simulator.Sender do
       }
     }
 
-    {:ok, state, {:continue, :send}}
+    {:ok, ask(state), {:continue, :send}}
   end
+
+  # Linked: the loader ends with the sender, and the sender fails with it.
+  defp loader(%{recorded: nil}, _share, _start), do: nil
+
+  defp loader(plan, share, start) do
+    {:ok, pid} = Loader.start_link(%{plan: plan, share: share, sender: self(), start_us: start})
+    pid
+  end
+
+  defp ask(%{loader: nil} = state), do: %{state | loaded_all?: true}
+
+  defp ask(%{asked?: false, loaded_all?: false, queued: queued} = state)
+       when queued < @low_water do
+    Loader.more(state.loader)
+    %{state | asked?: true}
+  end
+
+  defp ask(state), do: state
 
   @impl true
   def handle_continue(:send, state), do: {:noreply, send_due(state)}
@@ -80,12 +113,34 @@ defmodule Alternera.Testing.Simulator.Sender do
   @impl true
   def handle_info(:due, state), do: {:noreply, send_due(%{state | timer: nil})}
 
+  def handle_info({:loaded, loader, items, done?}, %{loader: loader} = state) do
+    behind = Enum.count(items, &(state.start + &1.at < now()))
+
+    if behind > 0,
+      do: count_run(state.run_id, :loader, :behind, [{:requests, behind}])
+
+    queue = Enum.reduce(items, state.queue, &:queue.in/2)
+
+    state = %{
+      state
+      | queue: queue,
+        queued: state.queued + length(items),
+        asked?: false,
+        loaded_all?: done?
+    }
+
+    {:noreply, state |> ask() |> send_due()}
+  end
+
   def handle_info({:idle, pid, target}, state) do
     busy = Map.delete(state.busy, pid)
 
     {:noreply,
      %{state | busy: busy, idle: [{pid, target} | state.idle]} |> send_due() |> drained()}
   end
+
+  def handle_info({:EXIT, loader, reason}, %{loader: loader} = state) when is_pid(loader),
+    do: {:stop, {:loader, reason}, state}
 
   def handle_info({:EXIT, pid, reason}, state) do
     case Map.pop(state.busy, pid) do
@@ -105,32 +160,31 @@ defmodule Alternera.Testing.Simulator.Sender do
   defp send_due(%{sending?: false} = state), do: state
 
   defp send_due(state) do
-    {row_id, at} = next(state)
     now = now()
 
-    cond do
-      now >= state.stop_at ->
+    case next(state) do
+      _any when now >= state.stop_at ->
         sent_all(state)
 
-      # Nothing more is due, but the run lasts its time: what its requests
-      # led to still answers by its rules.
-      at >= state.stop_at ->
+      # Nothing is due yet: the loader's next requests wake the sender, and
+      # the run lasts its time, since what its requests led to still answers
+      # by its rules.
+      nil ->
         wait(state, state.stop_at - now)
 
-      at - @lead_us > now ->
+      {_what, at} when at >= state.stop_at ->
+        wait(state, state.stop_at - now)
+
+      {_what, at} when at - @lead_us > now ->
         wait(state, at - @lead_us - now)
 
-      true ->
-        case connection(state, state.rows[row_id]) do
-          {:ok, pid, state} ->
-            Connection.send_request(pid, state.rows[row_id], at)
-            {_index, count} = state.share
+      {what, at} ->
+        row = row(state, what)
 
-            send_due(%{
-              state
-              | busy: Map.put(state.busy, pid, row_id),
-                due: Map.update!(state.due, row_id, &(&1 + count))
-            })
+        case connection(state, row) do
+          {:ok, pid, state} ->
+            Connection.send_request(pid, row, at)
+            send_due(%{taken(state, what) | busy: Map.put(state.busy, pid, row.id)})
 
           # The next connection to be free takes it (`{:idle, …}`), unless
           # the time is out first.
@@ -140,10 +194,44 @@ defmodule Alternera.Testing.Simulator.Sender do
     end
   end
 
+  # What is due first: a row's next request at its steady rate, or the next
+  # loaded one.
   defp next(state) do
-    state.due
-    |> Enum.map(fn {row_id, number} -> {row_id, planned(state, row_id, number)} end)
-    |> Enum.min_by(&elem(&1, 1))
+    steady =
+      for {row_id, number} <- state.due, do: {{:steady, row_id}, planned(state, row_id, number)}
+
+    loaded =
+      case :queue.peek(state.queue) do
+        {:value, item} -> [{{:loaded, item}, state.start + item.at}]
+        :empty -> []
+      end
+
+    case steady ++ loaded do
+      [] -> nil
+      due -> Enum.min_by(due, &elem(&1, 1))
+    end
+  end
+
+  defp row(state, {:steady, row_id}), do: state.rows[row_id]
+
+  defp row(_state, {:loaded, item}) do
+    %{
+      id: item.row_id,
+      direction: item.direction,
+      reauthorize?: false,
+      compiled: item.compiled,
+      request: item.request,
+      source: item.source
+    }
+  end
+
+  defp taken(state, {:steady, row_id}) do
+    {_index, count} = state.share
+    %{state | due: Map.update!(state.due, row_id, &(&1 + count))}
+  end
+
+  defp taken(state, {:loaded, _item}) do
+    ask(%{state | queue: :queue.drop(state.queue), queued: state.queued - 1})
   end
 
   defp planned(state, row_id, number),
@@ -167,6 +255,13 @@ defmodule Alternera.Testing.Simulator.Sender do
       if left > 0,
         do: count(state.run_id, row_id, [{:not_sent, left}, {{:problem, "Behind."}, left}])
     end
+
+    for {row_id, left} <- state.queue |> :queue.to_list() |> Enum.frequencies_by(& &1.row_id) do
+      count(state.run_id, row_id, [{:not_sent, left}, {{:problem, "Behind."}, left}])
+    end
+
+    # What the loader had not handed over by the end was never read.
+    unless state.loaded_all?, do: count_run(state.run_id, :loader, :behind, [{:unread, 1}])
 
     if state.timer, do: Process.cancel_timer(state.timer)
     send(state.owner, {:sent_all, self()})
@@ -203,8 +298,10 @@ defmodule Alternera.Testing.Simulator.Sender do
     {:ok, pid, state}
   end
 
-  defp count(run_id, row_id, fields) do
+  defp count(run_id, row_id, fields), do: count_run(run_id, :sent, row_id, fields)
+
+  defp count_run(run_id, kind, key, fields) do
     with %{} = head <- Runs.part(run_id, :head),
-         do: Counts.add(run_id, Runs.second(head), :sent, row_id, fields)
+         do: Counts.add(run_id, Runs.second(head), kind, key, fields)
   end
 end

@@ -43,5 +43,6 @@ defmodule Alternera.Testing do
     resource Alternera.Testing.Simulation
     resource Alternera.Testing.SimulationRun
     resource Alternera.Testing.SimulatorHost
+    resource Alternera.Testing.SimulationExchange
   end
 end

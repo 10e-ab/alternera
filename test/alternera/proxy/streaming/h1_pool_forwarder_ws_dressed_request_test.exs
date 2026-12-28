@@ -35,8 +35,10 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderWsDressedRequestTest do
     {:ok, port} = :inet.port(listener)
     parent = self()
 
+    # The accept waits longer than any test waits for the head: on a busy
+    # machine the dial can take seconds, and a timeout here fails the test.
     spawn_link_in_tree(fn ->
-      {:ok, sock} = :gen_tcp.accept(listener, 5_000)
+      {:ok, sock} = :gen_tcp.accept(listener, 30_000)
       :gen_tcp.close(listener)
       send(parent, {:upstream_head, read_head(sock, <<>>)})
 
@@ -74,7 +76,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderWsDressedRequestTest do
     ref = make_ref()
 
     spawn_link_in_tree(fn ->
-      {:ok, sock} = :gen_tcp.accept(listener, 5_000)
+      {:ok, sock} = :gen_tcp.accept(listener, 30_000)
       :gen_tcp.close(listener)
       :ok = :gen_tcp.controlling_process(sock, parent)
       send(parent, {ref, sock})
@@ -243,7 +245,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderWsDressedRequestTest do
 
     response = exchange(tenant, "app.test:8443")
 
-    assert_receive {:upstream_head, head}, 5_000
+    assert_receive {:upstream_head, head}, 15_000
     assert head =~ "GET /data HTTP/1.1"
     # The upstream served it as a plain request: not relayed past the
     # pipeline's response steps.

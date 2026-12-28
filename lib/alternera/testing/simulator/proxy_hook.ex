@@ -13,6 +13,7 @@ defmodule Alternera.Testing.Simulator.ProxyHook do
   alias Alternera.Pipelines.WireSecrets
   alias Alternera.Proxy.ClientLimits.Rate
   alias Alternera.Proxy.Simulated
+  alias Alternera.Testing.Simulator.Answers
   alias Alternera.Testing.Simulator.Counts
   alias Alternera.Testing.Simulator.Hosts
   alias Alternera.Testing.Simulator.Registry, as: Runs
@@ -34,6 +35,8 @@ defmodule Alternera.Testing.Simulator.ProxyHook do
           row: arrival.row,
           environment_id: head.environment_id,
           secret_token: arrival.secret_token,
+          source: arrival.source,
+          trace: arrival.trace,
           sent?: arrival.first?,
           over?: head.over_at != nil
         }
@@ -50,22 +53,62 @@ defmodule Alternera.Testing.Simulator.ProxyHook do
     rules = Runs.part(simulated.run_id, :rules, [])
     variables = Runs.part(simulated.run_id, :variables, %{})
 
-    case Rules.find(rules, WireSecrets.unstamp_request(request), variables) do
-      :rest ->
-        answer =
-          if Runs.part(simulated.run_id, {:mocks, Rules.rest()}, []) == [], do: :none, else: :mock
+    request = WireSecrets.unstamp_request(request)
 
-        %{simulated | answer: answer, rule: if(answer == :mock, do: Rules.rest())}
+    case Rules.find(rules, request, variables) do
+      :rest ->
+        rest(simulated, request)
+
+      %{answer: :recorded} = rule ->
+        recorded(%{simulated | rule: rule.id}, request, rule.time_factor)
 
       rule ->
         %{simulated | answer: rule.answer, rule: rule.id}
     end
   end
 
+  defp rest(simulated, request) do
+    case Runs.part(simulated.run_id, :rest_answer) do
+      {:recorded, time_factor} ->
+        recorded(%{simulated | rule: Rules.rest()}, request, time_factor)
+
+      _mocks ->
+        answer =
+          if Runs.part(simulated.run_id, {:mocks, Rules.rest()}, []) == [], do: :none, else: :mock
+
+        %{simulated | answer: answer, rule: if(answer == :mock, do: Rules.rest())}
+    end
+  end
+
+  # Looked up here, once for the request: the lookup counts the call's place
+  # among those like it (`Simulator.Answers`).
+  defp recorded(simulated, request, time_factor) do
+    sequence = Runs.part(simulated.run_id, :sequence_header)
+
+    found =
+      Answers.find(
+        simulated.run_id,
+        simulated.source,
+        simulated.trace,
+        simulated.sent?,
+        request,
+        sequence
+      )
+
+    recorded =
+      case found do
+        {:ok, %{problem: nil} = answer} -> {:ok, Map.put(answer, :time_factor, time_factor)}
+        _miss_or_unusable -> :miss
+      end
+
+    %{simulated | answer: :mock, recorded: recorded}
+  end
+
   @impl true
   def dial(%Simulated{} = simulated, method, host, _port, ref) do
     with {:run, %{over_at: nil, tenant_id: tenant_id}} <-
            {:run, Runs.part(simulated.run_id, :head)},
+         {:recorded, nil} <- {:recorded, if(simulated.recorded == :miss, do: :miss)},
          :real <- simulated.answer,
          {:run, %{} = rule} <- {:run, rule(simulated)},
          {:write, false} <- {:write, Rules.write?(method) and not rule.allow_writes},
@@ -80,6 +123,11 @@ defmodule Alternera.Testing.Simulator.ProxyHook do
       nil ->
         {:refuse,
          {:simulation_host, "#{host} is not a system the simulator may call in this tenant."}}
+
+      {:recorded, :miss} ->
+        {:refuse,
+         {:simulation_no_recording,
+          "The recording has no answer for this call: #{method} to #{host}."}}
 
       # Over, or so long over that the registry has dropped it, rules and all.
       {:run, _over_or_gone} ->
@@ -141,6 +189,7 @@ defmodule Alternera.Testing.Simulator.ProxyHook do
     fields =
       [{:calls, 1}, {{:us, Counts.bucket(facts.duration_us)}, 1}] ++
         if(failed?, do: [{:failed, 1}], else: []) ++
+        from_recording(simulated) ++
         became(facts)
 
     key =
@@ -148,6 +197,20 @@ defmodule Alternera.Testing.Simulator.ProxyHook do
 
     count(simulated.run_id, :call, bounded(simulated.run_id, key), fields)
   end
+
+  # A call answered from the recording, with how long it took then, and
+  # whether its place among the calls like it is certain.
+  defp from_recording(%{recorded: {:ok, answer}}) do
+    [{:recorded, 1}] ++
+      if(answer.maybe_mismatched, do: [{:maybe_mismatched, 1}], else: []) ++
+      case answer.time_us do
+        us when is_integer(us) and us > 0 -> [{{:recorded_us, Counts.bucket(us)}, 1}]
+        _none -> []
+      end
+  end
+
+  defp from_recording(%{recorded: :miss}), do: [{:missed, 1}]
+  defp from_recording(_simulated), do: []
 
   # The status of a refused call is the proxy's own, not an answer.
   defp became(%{refused: nil, status: nil}), do: []

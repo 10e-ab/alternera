@@ -286,6 +286,46 @@ defmodule AlterneraWeb.Tests.SimulationsTabTest do
     end
   end
 
+  test "says of a simulation with a recorded window which one, in a few words", ctx do
+    plain = simulation(ctx, %{name: "Plain"})
+
+    window = fn name, recording ->
+      Simulation.record_window!(
+        simulation(ctx, %{name: name, playback_speed: 2.0, repeat: 3}),
+        %{
+          recorded_from: ~U[2020-12-22 09:00:00.000000Z],
+          recorded_to: ~U[2020-12-22 10:00:00.000000Z],
+          recording: recording
+        },
+        actor: SystemActor.new(),
+        tenant: ctx.tenant.id
+      )
+    end
+
+    ready = window.("Ready", %{"status" => "ready", "requests" => 5, "calls" => 0})
+    copying = window.("Copying", %{"status" => "copying"})
+    failed = window.("Failed", %{"status" => "failed", "error" => "It failed."})
+    view = open_tab(ctx)
+
+    refute has_element?(view, "#simulation-window-#{plain.id}")
+    assert has_element?(view, "#simulation-sends-#{plain.id}", "Nothing")
+    assert has_element?(view, "#simulation-sends-#{ready.id}", "Recorded traffic")
+
+    assert has_element?(
+             view,
+             "#simulation-window-#{ready.id}",
+             "Recorded window: 22 Dec 2020, 09:00 to 10:00"
+           )
+
+    assert has_element?(view, "#simulation-window-#{copying.id}", "being copied")
+    assert has_element?(view, "#simulation-window-#{failed.id}", "not copied")
+
+    # A copy takes how the window is played, not the window.
+    view |> element("#simulation-copy-#{ready.id}") |> render_click()
+    copy = Enum.find(stored(ctx.tenant), &(&1.name == "Ready (copy)"))
+    assert %{playback_speed: 2.0, repeat: 3, recorded_from: nil, recording: %{}} = copy
+  end
+
   test "copies one under a free name, and opens the copy", ctx do
     saved = saved_request(ctx, "https://api.example.com/orders")
 
