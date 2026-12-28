@@ -515,6 +515,38 @@ defmodule AlterneraWeb.RequestLive.DraftsTest do
       assert has_element?(open(ctx, ctx.request), "#{row}-behind", "2 versions behind")
     end
 
+    test "a save made with a conversation's key is the assistant's, not the key's name", ctx do
+      draft = take!(ctx)
+
+      # The key the assistant acts with rides on the actor's metadata; its
+      # name is "assistant:" and the conversation's id.
+      conversation_id = Ash.UUID.generate()
+
+      assistant =
+        Ash.Resource.put_metadata(ctx.admin, :api_key, %{
+          name: "assistant:#{conversation_id}",
+          conversation_id: conversation_id,
+          role: :tenant_admin,
+          tenant_id: ctx.tenant.id
+        })
+
+      saved =
+        draft
+        |> Ash.Changeset.for_update(
+          :update,
+          %{definition: Map.merge(draft.definition, %{"after" => [tag("2")]})},
+          actor: assistant,
+          tenant: ctx.tenant.id
+        )
+        |> Ash.update!()
+
+      assert saved.saved_by_name == "the assistant"
+
+      about = ctx |> open(ctx.request) |> element("#request-draft-#{draft.id}-about") |> render()
+      assert about =~ "last saved by the assistant, "
+      refute about =~ conversation_id
+    end
+
     test "in words" do
       at = ~U[2026-12-25 10:00:00Z]
 
