@@ -197,6 +197,21 @@ defmodule Alternera.Testing.Simulator.Kept do
     Repo.one(from(e in @table, where: e.id == ^dump(id), select: e.request_body))
   end
 
+  @doc "The recorded answer of the kept row `id`: its status, headers and body, or nil."
+  @spec response(String.t()) :: map() | nil
+  def response(id) do
+    Repo.one(
+      from(e in @table,
+        where: e.id == ^dump(id),
+        select: %{
+          status: e.status_code,
+          headers: e.response_headers,
+          body: e.response_body
+        }
+      )
+    )
+  end
+
   @doc "The answers of the flows of the clients' requests `root_ids`: theirs and their calls'."
   @spec answers(String.t(), [String.t()]) :: [map()]
   def answers(_simulation_id, []), do: []

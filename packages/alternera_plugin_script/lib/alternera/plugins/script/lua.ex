@@ -569,6 +569,10 @@ defmodule Alternera.Plugins.Script.Lua do
     {:ok, st} = :luerl.set_table_keys(["res"], res, st)
     {vars, st} = to_lua(json_object(env.vars), st, markers)
     {:ok, st} = :luerl.set_table_keys(["vars"], vars, st)
+    # `recorded`: in a simulation's run, the request and the answer that were
+    # recorded for the request the pipeline runs on (`vars.recorded`).
+    {:ok, recorded, st} = :luerl.get_table_keys(["vars", "recorded"], st)
+    {:ok, st} = :luerl.set_table_keys(["recorded"], recorded, st)
     {steps, st} = steps_table(Map.get(env, :steps) || %{}, st, markers)
     {:ok, st} = :luerl.set_table_keys(["steps"], steps, st)
     # `input`: the inputs of the call the pipeline runs in

@@ -361,6 +361,9 @@ defmodule Alternera.Testing.Simulator.Loader do
               compiled: row.compiled,
               direction: request.direction,
               source: request.id,
+              # Its place among the copies, for the requests that depend on
+              # each other (`Simulator.Links`).
+              copy: "#{pass}.#{copy}",
               request: %{
                 method: request.method,
                 url: request.url,

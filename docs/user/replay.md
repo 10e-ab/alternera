@@ -252,7 +252,8 @@ The pipeline is an ordinary one, built in the pipeline editor; **New
 pipeline** opens an empty one, to be switched to private there, and
 **Open in the pipeline editor** the one you picked. Everything
 before its Continue runs, and with no Continue its own Implementation
-steps too. After does not run. It runs as last saved, with the
+steps too. After does not run here; it does in a
+[simulation's run](simulations.md#requests-that-depend-on-each-other). It runs as last saved, with the
 variables and stores of the environment the replay runs in; a direct
 send runs in none, so only the global ones apply. For a value
 that must be new every time, use a Script step with `uuid()` or a Store

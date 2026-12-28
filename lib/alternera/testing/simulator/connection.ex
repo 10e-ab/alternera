@@ -26,7 +26,9 @@ defmodule Alternera.Testing.Simulator.Connection do
   alias Alternera.Testing.AuthHostMatcher
   alias Alternera.Testing.AuthTokenCache
   alias Alternera.Testing.Simulator.Counts
+  alias Alternera.Testing.Simulator.Kept
   alias Alternera.Testing.Simulator.Limits
+  alias Alternera.Testing.Simulator.Links
   alias Alternera.Testing.Simulator.Registry, as: Runs
 
   # The transport writes these, and the run its own trace.
@@ -36,6 +38,11 @@ defmodule Alternera.Testing.Simulator.Connection do
   # A socket idle for longer is opened anew rather than met as the proxy
   # closes it, which would lose the request.
   @reuse_ms 5_000
+  # The most of an answer a pipeline's After is given to read. A larger one
+  # is not read, and remembers nothing.
+  @max_answer_bytes 1_048_576
+  # A recorded answer's body is given to a script as JSON up to this size.
+  @max_recorded_json_bytes 262_144
 
   @type target :: {:forward | :reverse, String.t() | nil, String.t() | nil, integer() | nil}
 
@@ -68,7 +75,10 @@ defmodule Alternera.Testing.Simulator.Connection do
   def handle_info(_message, state), do: {:noreply, state}
 
   defp run(row, at, state) do
-    with {:ok, request, secret_token} <- prepared(row, state.context),
+    link = link(row, at, state.context)
+    declare(link, row, state.context)
+
+    with {:ok, request, secret_token} <- prepared(row, state.context, link),
          {:ok, uri} <- uri(request.url),
          :ok <- own_site(row.direction, uri, request.headers, state.context.tenant_id),
          {:ok, request} <- authorized(row, request, state.context),
@@ -85,7 +95,7 @@ defmodule Alternera.Testing.Simulator.Connection do
       sleep_until(at)
 
       transmit(
-        row,
+        {row, link, request},
         at,
         uri,
         headers(request, secret_token, trace_id),
@@ -93,25 +103,197 @@ defmodule Alternera.Testing.Simulator.Connection do
         state
       )
     else
+      # The request it depends on failed: one failure, not two.
+      {:error, :skipped} ->
+        finish(link, state.context, false)
+        count(state, row, [{:skipped, 1}])
+        state
+
       {:error, problem} ->
+        finish(link, state.context, false)
         count(state, row, [{:not_sent, 1}, {:failed, 1}, {{:problem, problem}, 1}])
         state
     end
   end
 
+  # -- requests that depend on each other (`Simulator.Links`) ------------------
+
+  # A request a pipeline prepares has a place in the run: its copy, its kept
+  # row and when it is due. One of a recorded window whose pipeline runs on
+  # the answer is expected by the run's node (`Sender`) until `finish/3`.
+  defp link(%{compiled: nil}, _at, _context), do: nil
+
+  defp link(%{compiled: compiled} = row, at, context) do
+    source = row[:source]
+    after? = compiled.answered != nil
+
+    %{
+      copy: row[:copy] || "0.0",
+      due: at - context.start,
+      source: source,
+      after?: after?,
+      expected?: after? and is_binary(source)
+    }
+  end
+
+  defp place(link, context, mode),
+    do: Links.place(context.run_id, link.copy, link.source, link.due, mode)
+
+  # The first time a kept row is sent, its pipeline's After runs on the
+  # recorded answer, as a dry run in which `remember` only says what it would
+  # remember: a later request then waits for this one and for no other, and
+  # is skipped when this one fails without an answer.
+  defp declare(%{expected?: true} = link, row, context) do
+    if at_owner(context, :claim, [context.run_id, link.source]) == true do
+      with %{"res" => res} = recorded <- recorded(row),
+           {:error, refusal} <-
+             PreparedRequest.answered(
+               row.request,
+               %{
+                 status: res["status"],
+                 headers: header_list(res["headers"]),
+                 body: res["body"] || ""
+               },
+               row.compiled,
+               tenant_id: context.tenant_id,
+               environment_id: context.environment_id,
+               dry_run: true,
+               vars: %{"simulation" => place(link, context, "declare"), "recorded" => recorded}
+             ) do
+        # The recorded answer may be one the steps do not take, such as a
+        # failure: what they said before they stopped stands.
+        Logger.debug(
+          "[Simulator] run #{context.run_id}: on a recorded answer: #{inspect(refusal[:message])}"
+        )
+      end
+
+      at_owner(context, :declared, [context.run_id, link.source])
+    end
+
+    :ok
+  end
+
+  defp declare(_link, _row, _context), do: :ok
+
+  defp header_list(headers) when is_map(headers) do
+    for {name, value} <- headers, value <- List.wrap(value), is_binary(value), do: {name, value}
+  end
+
+  defp header_list(_none), do: []
+
+  defp finish(%{expected?: true} = link, context, ok?) do
+    at_owner(context, :finish, [context.run_id, link.copy, link.source, ok?])
+    :ok
+  end
+
+  defp finish(_link, _context, _ok?), do: :ok
+
+  # The values are kept on the run's node.
+  defp at_owner(%{owner: owner}, function, args) when owner == node(),
+    do: apply(Links, function, args)
+
+  defp at_owner(%{owner: owner, run_id: run_id}, function, args) do
+    :erpc.call(owner, Links, function, args, Limits.request_timeout_ms())
+  catch
+    kind, reason ->
+      Logger.warning(
+        "[Simulator] run #{run_id}: #{owner} did not answer for a link: #{inspect({kind, reason})}"
+      )
+
+      :error
+  end
+
+  # The pipeline's After on the answer, where it remembers what the requests
+  # that follow recall. `:ok` when it ran to its end, `:unread` for no answer
+  # or one too large to read.
+  defp answered(row, request, {:ok, status, headers, body}, link, context)
+       when is_binary(body) do
+    with {:ok, body} <- plain(body, headers),
+         {:ok, trace_id} <- led_to_trace(row, context),
+         :ok <-
+           PreparedRequest.answered(
+             request,
+             %{status: status, headers: headers, body: body},
+             row.compiled,
+             tenant_id: context.tenant_id,
+             environment_id: context.environment_id,
+             trace_id: trace_id,
+             simulated: simulated(row, context),
+             vars: %{"simulation" => place(link, context, "run"), "recorded" => recorded(row)}
+           ) do
+      :ok
+    else
+      {:error, %{message: message}} -> {:error, "On the answer: #{message}"}
+      {:error, message} when is_binary(message) -> {:error, "On the answer: #{message}"}
+      {:error, _reason} -> {:error, "The answer could not be read."}
+    end
+  end
+
+  defp answered(_row, _request, _result, _link, _context), do: :unread
+
+  defp plain(body, headers) do
+    encoding =
+      headers
+      |> HeaderUtils.get_header_case_insensitive("content-encoding")
+      |> Compression.normalize_encoding()
+
+    if encoding == "identity",
+      do: {:ok, body},
+      else: Compression.decompress_capped(body, encoding, @max_answer_bytes)
+  end
+
+  # What was recorded for the request: its answer, for a script to read the
+  # recorded value a new one stands for.
+  defp recorded(%{source: source}) when is_binary(source) do
+    case Kept.response(source) do
+      %{} = response ->
+        body = if is_binary(response.body) and String.valid?(response.body), do: response.body
+
+        %{
+          "res" => %{
+            "status" => response.status,
+            "headers" => response.headers || %{},
+            "body" => body,
+            "json" => json(body)
+          }
+        }
+
+      nil ->
+        nil
+    end
+  end
+
+  defp recorded(_row), do: nil
+
+  defp json(body) when is_binary(body) and byte_size(body) <= @max_recorded_json_bytes do
+    case Jason.decode(body) do
+      {:ok, json} -> json
+      {:error, _not_json} -> nil
+    end
+  end
+
+  defp json(_body), do: nil
+
+  defp simulated(row, context) do
+    %Simulated{run_id: context.run_id, row: row.id, environment_id: context.environment_id}
+  end
+
   # -- the request -----------------------------------------------------------
 
-  defp prepared(%{compiled: nil, request: request}, _context), do: {:ok, request, nil}
+  # A request waits for the one that makes a value it recalls at most this
+  # many times, once for each such value, before it goes without.
+  @waits 3
+
+  defp prepared(row, context, link), do: prepared(row, context, link, @waits)
+
+  defp prepared(%{compiled: nil, request: request}, _context, _link, _waits),
+    do: {:ok, request, nil}
 
   # The pipeline runs before the request exists, in a trace of its own: its
   # calls are calls of the run, and its steps are held to what the simulation
   # lets through.
-  defp prepared(%{compiled: compiled, request: request} = row, context) do
-    simulated = %Simulated{
-      run_id: context.run_id,
-      row: row.id,
-      environment_id: context.environment_id
-    }
+  defp prepared(%{compiled: compiled, request: request} = row, context, link, waits) do
+    mode = if waits > 0, do: "run", else: "nowait"
 
     with {:ok, trace_id} <- led_to_trace(row, context),
          {:ok, prepared} <-
@@ -119,12 +301,30 @@ defmodule Alternera.Testing.Simulator.Connection do
              tenant_id: context.tenant_id,
              environment_id: context.environment_id,
              trace_id: trace_id,
-             simulated: simulated
+             simulated: simulated(row, context),
+             vars: %{"simulation" => place(link, context, mode)}
            ) do
       {:ok, prepared.request, prepared.secret_token}
     else
-      {:error, %{message: message}} -> {:error, message}
-      {:error, message} -> {:error, message}
+      # A script's `recall` of a value whose request failed.
+      {:error, %{error_type: "simulation_skipped"}} ->
+        {:error, :skipped}
+
+      # A script's `recall` of a value whose request is on its way: the
+      # pipeline runs again, from its start, when that request is over.
+      {:error, %{error_type: "simulation_wait"}} when waits > 0 ->
+        max_ms = max(Limits.request_timeout_ms() - 5_000, 0)
+
+        case at_owner(context, :wait, [context.run_id, link.source, link.copy, max_ms]) do
+          :ok -> prepared(row, context, link, waits - 1)
+          _timeout_or_no_answer -> prepared(row, context, link, 0)
+        end
+
+      {:error, %{message: message}} ->
+        {:error, message}
+
+      {:error, message} ->
+        {:error, message}
     end
   end
 
@@ -246,8 +446,9 @@ defmodule Alternera.Testing.Simulator.Connection do
     if ahead > 1000, do: Process.sleep(div(ahead, 1000))
   end
 
-  defp transmit(row, at, uri, headers, request, state) do
+  defp transmit({row, link, prepared}, at, uri, headers, request, state) do
     timeout = Limits.request_timeout_ms()
+    reads? = match?(%{after?: true}, link)
 
     case connected(row.direction, uri, timeout, state) do
       {:ok, state} ->
@@ -255,17 +456,38 @@ defmodule Alternera.Testing.Simulator.Connection do
         late = Counts.bucket(max(started - at, 0))
         count(state, row, [{:sent, 1}, {{:late, late}, 1}])
 
-        {result, conn} = exchange(state.conn, request, path(uri), headers, timeout)
+        {result, conn} = exchange(state.conn, request, path(uri), headers, {timeout, reads?})
         took = System.monotonic_time(:microsecond) - started
         count(state, row, [{{:us, Counts.bucket(took)}, 1} | outcome(result)])
+
+        if reads?, do: after_answer(row, link, prepared, result, state)
+
         %{state | conn: conn, used_at: System.monotonic_time(:millisecond)}
 
       {:error, problem, state} ->
+        finish(link, state.context, false)
         count(state, row, [{:not_sent, 1}, {:failed, 1}, {{:problem, problem}, 1}])
         state
     end
   end
 
+  # A failing After is a problem of the row: the requests that recall what
+  # this one makes are skipped, and the run page says why.
+  defp after_answer(row, link, prepared, result, state) do
+    case answered(row, prepared, result, link, state.context) do
+      :ok ->
+        finish(link, state.context, true)
+
+      :unread ->
+        finish(link, state.context, false)
+
+      {:error, problem} ->
+        count(state, row, [{{:problem, problem}, 1}])
+        finish(link, state.context, false)
+    end
+  end
+
+  defp outcome({:ok, status, _headers, _body}), do: outcome({:ok, status})
   defp outcome({:ok, status}) when status >= 400, do: [{:failed, 1}, {{:status, status}, 1}]
   defp outcome({:ok, status}), do: [{:answered, 1}, {{:status, status}, 1}]
   defp outcome({:error, problem}), do: [{:failed, 1}, {{:problem, problem}, 1}]
@@ -326,10 +548,12 @@ defmodule Alternera.Testing.Simulator.Connection do
   defp scheme("https"), do: :https
   defp scheme("http"), do: :http
 
-  defp exchange(conn, request, path, headers, timeout) do
+  # `reads?`: the answer's head and body are kept, for the pipeline's After.
+  defp exchange(conn, request, path, headers, {timeout, reads?}) do
     case Mint.HTTP.request(conn, request.method, path, headers, request.body) do
       {:ok, conn, ref} ->
-        receive_answer(conn, ref, System.monotonic_time(:millisecond) + timeout, nil)
+        answer = if reads?, do: %{status: nil, headers: [], body: []}, else: %{status: nil}
+        receive_answer(conn, ref, System.monotonic_time(:millisecond) + timeout, answer)
 
       {:error, conn, reason} ->
         close(conn)
@@ -337,23 +561,23 @@ defmodule Alternera.Testing.Simulator.Connection do
     end
   end
 
-  defp receive_answer(conn, ref, deadline, status) do
+  defp receive_answer(conn, ref, deadline, answer) do
     left = max(deadline - System.monotonic_time(:millisecond), 0)
 
     case Mint.HTTP.recv(conn, 0, left) do
       {:ok, conn, responses} ->
-        status = Enum.find_value(responses, status, &status(&1, ref))
+        answer = Enum.reduce(responses, answer, &part(&1, ref, &2))
 
         cond do
           {:done, ref} in responses ->
-            {{:ok, status}, conn}
+            {done(answer), conn}
 
           error = List.keyfind(responses, :error, 0) ->
             close(conn)
             {{:error, problem(elem(error, 2))}, nil}
 
           true ->
-            receive_answer(conn, ref, deadline, status)
+            receive_answer(conn, ref, deadline, answer)
         end
 
       {:error, conn, reason, _responses} ->
@@ -363,8 +587,26 @@ defmodule Alternera.Testing.Simulator.Connection do
   end
 
   # An interim response's status is followed by the answer's own.
-  defp status({:status, ref, status}, ref) when status >= 200, do: status
-  defp status(_response, _ref), do: nil
+  defp part({:status, ref, status}, ref, answer) when status >= 200,
+    do: %{answer | status: status}
+
+  defp part({:headers, ref, headers}, ref, %{headers: kept} = answer),
+    do: %{answer | headers: kept ++ headers}
+
+  # A body over the limit is let go of: nothing reads it.
+  defp part({:data, ref, data}, ref, %{body: body} = answer) when is_list(body) do
+    if IO.iodata_length(body) + byte_size(data) > @max_answer_bytes,
+      do: %{answer | body: :too_large},
+      else: %{answer | body: [body, data]}
+  end
+
+  defp part(_response, _ref, answer), do: answer
+
+  defp done(%{status: status, headers: headers, body: body}) when is_list(body),
+    do: {:ok, status, headers, IO.iodata_to_binary(body)}
+
+  defp done(%{status: status, headers: headers, body: body}), do: {:ok, status, headers, body}
+  defp done(%{status: status}), do: {:ok, status}
 
   # A fixed set of words: a reason may quote the request.
   defp problem(%Mint.TransportError{reason: :timeout}), do: "No answer in time."

@@ -12,6 +12,11 @@ defmodule Alternera.Pipelines.PreparedRequest do
   yet. The pipeline's host, conditions and access block are not asked, since
   no client sent the request.
 
+  A simulation's run also runs After, on the answer that came back
+  (`answered/4`): there a script remembers a value of the answer for the
+  requests that follow (`Simulator.Links`). It is a run of its own, with the
+  request as it was sent; the variables the request side set are not there.
+
   A pipeline that fails, or answers by itself (a Respond, an On error that
   answers), prepares nothing: `{:error, refusal}` with why, and the caller
   sends nothing. So does one with a step that takes the body when the body is
@@ -81,8 +86,16 @@ defmodule Alternera.Pipelines.PreparedRequest do
           steps: [map()]
         }
 
-  @typedoc "A pipeline ready to prepare requests (`compile/2`)."
-  @type compiled :: %{pipeline: struct(), prepared: map(), options: map() | keyword()}
+  @typedoc """
+  A pipeline ready to prepare requests (`compile/2`). `answered` is its After
+  ready to run on an answer (`answered/4`), nil for a pipeline with none.
+  """
+  @type compiled :: %{
+          pipeline: struct(),
+          prepared: map(),
+          answered: map() | nil,
+          options: map() | keyword()
+        }
 
   @typedoc """
   Why nothing may be sent: `reason`, a `message` to show, and the outcomes
@@ -118,10 +131,16 @@ defmodule Alternera.Pipelines.PreparedRequest do
       # The tenant's switch for rewriting bodies in passing traffic is not
       # asked: this is no traffic, and a step left out would send the stored
       # body in place of the prepared one.
+      dry_run? = Keyword.get(opts, :dry_run, false)
+
       {:ok,
        %{
          pipeline: pipeline,
-         prepared: prepared_pipeline(pipeline, tenant_id, Keyword.get(opts, :dry_run, false)),
+         prepared: prepared_pipeline(request_side(pipeline), pipeline, tenant_id, dry_run?),
+         answered:
+           if(Flow.get(pipeline, :after) != [],
+             do: prepared_pipeline(response_side(pipeline), pipeline, tenant_id, dry_run?)
+           ),
          options: BodyPhase.options(tenant_id, body_transformations_enabled: true)
        }}
     end
@@ -239,9 +258,17 @@ defmodule Alternera.Pipelines.PreparedRequest do
     })
   end
 
-  defp prepared_pipeline(pipeline, tenant_id, dry_run?) do
+  # The stored pipeline with nothing before the request goes out, and its
+  # After.
+  defp response_side(pipeline) do
     pipeline
-    |> request_side()
+    |> Map.from_struct()
+    |> Map.drop([:access_groups, :access_clients, :access_scopes])
+    |> Map.merge(%{before: [], implementation: Flow.default_implementation(:reverse)})
+  end
+
+  defp prepared_pipeline(side, pipeline, tenant_id, dry_run?) do
+    side
     |> CallTargets.with_tenant_id(tenant_id)
     |> Runner.prepare_pipeline(%{
       tenant_id: tenant_id,
@@ -261,6 +288,8 @@ defmodule Alternera.Pipelines.PreparedRequest do
   A simulation's run passes itself as `:simulated` (`Proxy.Simulated`) and a
   trace of its own as `:trace_id`: the pipeline's calls then fall under the
   run's rules, and its steps that reach outside fail unless the run lets them.
+  `:vars` are variables the steps find set (a run's `simulation` and
+  `recorded`).
   """
   @spec run(request(), compiled(), keyword()) :: {:ok, prepared()} | {:error, refusal()}
   def run(request, %{pipeline: pipeline, prepared: prepared, options: options}, opts) do
@@ -285,6 +314,7 @@ defmodule Alternera.Pipelines.PreparedRequest do
       request
       |> runner_request(tenant_id, token, opts[:environment_id])
       |> put_run(opts[:simulated], opts[:trace_id])
+      |> put_vars(opts[:vars])
       |> Map.put(:pipeline_dry_run, dry_run?)
       |> put_call_targets(tenant_id, opts[:environment_id])
       |> with_path_params(pipeline)
@@ -356,7 +386,9 @@ defmodule Alternera.Pipelines.PreparedRequest do
   defp bare_skip?(_outcome), do: false
 
   defp stopped(%{status: :error, error: error}, pipeline, steps) do
-    refuse(:failed, "#{pipeline.name} failed: #{error_text(error)}", steps)
+    with {:error, refusal} <-
+           refuse(:failed, "#{pipeline.name} failed: #{error_text(error)}", steps),
+         do: {:error, Map.put(refusal, :error_type, error_type(error))}
   end
 
   defp stopped(%{status: :respond}, pipeline, steps) do
@@ -371,6 +403,63 @@ defmodule Alternera.Pipelines.PreparedRequest do
     do: WireSecrets.unstamp("#{message} (#{type})")
 
   defp error_text(other), do: inspect(other)
+
+  defp error_type(%{type: type}), do: to_string(type)
+  defp error_type(_other), do: nil
+
+  # -- the answer --------------------------------------------------------------
+
+  @doc """
+  Runs the pipeline's After on the answer `request` got: `request` as it was
+  sent (`run/3`'s), `answer` with its `status`, `headers` (a list) and `body`,
+  decompressed. `opts` as `run/3` takes them.
+
+  `:ok` when the steps ran, also when one of them answered by itself: nobody
+  reads what they leave. `{:error, refusal}` when one failed.
+  """
+  @spec answered(request(), map(), compiled(), keyword()) :: :ok | {:error, refusal()}
+  def answered(_request, _answer, %{answered: nil}, _opts), do: :ok
+
+  def answered(request, answer, %{answered: prepared, pipeline: pipeline} = compiled, opts) do
+    tenant_id = Keyword.fetch!(opts, :tenant_id)
+
+    input =
+      request
+      |> runner_request(tenant_id, WireSecrets.new_token(), opts[:environment_id])
+      |> put_run(opts[:simulated], opts[:trace_id])
+      |> put_vars(opts[:vars])
+      |> Map.put(:pipeline_dry_run, Keyword.get(opts, :dry_run, false))
+      |> put_call_targets(tenant_id, opts[:environment_id])
+      |> with_path_params(pipeline)
+
+    {message, applied, _continue?} = Runner.cascade_step(prepared, input)
+    {message, applied} = Runner.finish_cascade(message, [applied])
+
+    head = %{status: answer.status, headers: header_map(answer.headers), body: <<>>}
+    result = Runner.run_response(applied, head, Runner.exchange(message))
+
+    case Runner.stop(result.exchange) do
+      nil -> answered_body(applied, result, answer, compiled)
+      stop -> answer_stopped(stop, pipeline)
+    end
+  end
+
+  defp answered_body(applied, result, answer, %{options: options, pipeline: pipeline}) do
+    type = header(result.message.headers, "content-type")
+
+    case BodyPhase.run(applied, :response_body, answer.body || "", type, result.exchange, options) do
+      {nil, exchange} ->
+        Runner.abandon_response_fills(exchange)
+        :ok
+
+      {body, exchange} ->
+        Runner.abandon_response_fills(exchange)
+        answer_stopped(Runner.stop(body.exchange), pipeline)
+    end
+  end
+
+  defp answer_stopped(%{status: :error} = stop, pipeline), do: stopped(stop, pipeline, [])
+  defp answer_stopped(_none_or_an_answer, _pipeline), do: :ok
 
   # -- the request in and out ------------------------------------------------
 
@@ -407,6 +496,9 @@ defmodule Alternera.Pipelines.PreparedRequest do
       trace_id: trace_id
     })
   end
+
+  defp put_vars(request, vars) when vars in [nil, %{}], do: request
+  defp put_vars(request, vars), do: Map.put(request, :pipeline_vars, vars)
 
   defp decode_query(query) do
     URI.decode_query(query)

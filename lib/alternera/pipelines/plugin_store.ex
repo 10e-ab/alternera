@@ -9,11 +9,27 @@ defmodule Alternera.Pipelines.PluginStore do
   alias Alternera.Pipelines.Store.CacheKey
   alias Alternera.Pipelines.Store.Limits
   alias Alternera.Pipelines.Store.Readable
+  alias Alternera.Proxy.Simulated
+
+  # A simulation's run keeps what its requests hand on to later ones under a
+  # name no store has (`Simulated.link_store/0`): a script's `remember` and
+  # `recall` read and write it, and nothing else of a store works on it.
+  @links Simulated.link_store()
 
   @doc "See `Alternera.Plugin.Provisional.Store.get/3`."
   # The entry as a step sees it (`Store.Readable.plain/2`): a cached
   # response's body kept in a file is not handed out, it shows as nil with
   # its size, and a cache container's replayed edits are plain data.
+  def get(tenant, @links, key) do
+    case Simulated.link_get(link_tenant(tenant), key) do
+      {:ok, value} -> link_entry(%{"state" => "ok", "value" => value})
+      :failed -> link_entry(%{"state" => "failed"})
+      :wait -> link_entry(%{"state" => "wait"})
+      :none -> :miss
+      :error -> {:error, :store_unavailable}
+    end
+  end
+
   def get(tenant, name, key) do
     with {:ok, ref} <- ref(name),
          {:ok, entry} <- Store.lookup(tenant, ref, key) do
@@ -22,6 +38,14 @@ defmodule Alternera.Pipelines.PluginStore do
   end
 
   @doc "See `Alternera.Plugin.Provisional.Store.put/5`."
+  def put(tenant, @links, key, value, opts) do
+    case Simulated.link_put(link_tenant(tenant), key, value, opts[:dry_run?] == true) do
+      :ok -> :ok
+      {:error, reason} -> {:error, reason}
+      :error -> {:error, :store_unavailable}
+    end
+  end
+
   def put(tenant, name, key, value, opts) do
     with {:ok, ref} <- ref(name), :ok <- writable(key) do
       if opts[:dry_run?],
@@ -143,6 +167,13 @@ defmodule Alternera.Pipelines.PluginStore do
       tenant_vars: Map.get(view, :tenant_vars)
     }
   end
+
+  defp link_entry(value),
+    do: {:ok, %{value: value, kind: :plain, age_s: 0, bytes: :erlang.external_size(value)}}
+
+  # A store's key may name an environment or a run's scope; a simulation's
+  # run is the tenant's.
+  defp link_tenant(tenant), do: Store.Scope.config_tenant(tenant)
 
   defp ref(name) do
     if Store.valid_name?(name), do: {:ok, {:named, name}}, else: {:error, :store_invalid_name}

@@ -187,6 +187,32 @@ defmodule Alternera.Proxy.Simulated do
   def rate_refusal(host),
     do: {:simulation_rate, "The highest rate set for #{host} was reached for too long."}
 
+  @doc """
+  The name of the store a script's `remember` and `recall` reach a run's
+  linked values through (`Pipelines.PluginStore`). No tenant's store has it:
+  `$` is not in a store's name.
+  """
+  @spec link_store() :: String.t()
+  def link_store, do: "$simulation"
+
+  @doc """
+  What a later request of a run recalls under `key`: `{:ok, value}`,
+  `:failed` when the request that makes it failed, `:wait` while that request
+  is on its way, `:none` when none makes it, `:error` for a key that names
+  no run of the tenant.
+  """
+  @spec link_get(String.t(), String.t()) :: {:ok, term()} | :failed | :wait | :none | :error
+  def link_get(tenant_id, key), do: SimulationHook.link_get(tenant_id, key)
+
+  @doc """
+  Keeps `value` under `key` for the later requests of the run the key names.
+  A dry run keeps nothing. `{:error, reason}` for a value over the run's
+  limits, with a store's reason.
+  """
+  @spec link_put(String.t(), String.t(), term(), boolean()) :: :ok | :error | {:error, atom()}
+  def link_put(tenant_id, key, value, dry_run?),
+    do: SimulationHook.link_put(tenant_id, key, value, dry_run?)
+
   @doc "The run's id for the recording, or nil."
   @spec run_id(t() | nil) :: String.t() | nil
   def run_id(%__MODULE__{run_id: run_id}), do: run_id

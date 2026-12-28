@@ -339,6 +339,9 @@ defmodule AlterneraWeb.SimulationLive.WindowTest do
     |> element("#{row}-editor-add-condition")
     |> render_change(%{"condition_type" => "method"})
 
+    # The outline is made by a task: without the wait the count is the old one.
+    settle(view)
+
     assert has_element?(view, "#{row}-conditions", "Method")
     assert has_element?(view, "#{row}-recorded", "0")
     assert has_element?(view, "#simulation-recorded-total", "Nothing of the window is sent")
