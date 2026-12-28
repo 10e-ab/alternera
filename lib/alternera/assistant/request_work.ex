@@ -22,6 +22,10 @@ defmodule Alternera.Assistant.RequestWork do
   a person who asked for the pipeline itself, lets it through; the server
   then always shows the card (`always_asks?/3`).
 
+  An own alert rule about a pipeline the request changes is changed in the
+  request draft too (`Alerts.DraftRules`), and there `pipeline_itself` lets
+  nothing through: a person makes a rule live.
+
   That card is enforced where the call arrives, not left to the agent:
   `Plugs.McpNormalizeInput` runs such a call only when the person allowed that
   very call (`person_allowed/3`, `Permissions.take/3`).
@@ -33,6 +37,7 @@ defmodule Alternera.Assistant.RequestWork do
   require Logger
 
   alias Alternera.Accounts.ApiKey
+  alias Alternera.Alerts.Settings
   alias Alternera.Assistant.Conversation
   alias Alternera.Assistant.Conversations
   alias Alternera.Assistant.Permissions
@@ -47,6 +52,7 @@ defmodule Alternera.Assistant.RequestWork do
   alias Alternera.Intakes.Validations.NotByAssistant
   alias Alternera.Pipelines.Explore
   alias Alternera.Pipelines.Pipeline
+  alias Alternera.SystemActor
   alias Alternera.Work.RequestFlow
 
   @typedoc "The request a conversation works on."
@@ -65,6 +71,7 @@ defmodule Alternera.Assistant.RequestWork do
   @test_tools ~w(update_pipeline_test delete_pipeline_test accept_pipeline_test_result
                  ignore_pipeline_test_field)
   @answer_tools ~w(update_pipeline_test_answer ignore_pipeline_test_update_field)
+  @rule_tools ~w(save_own_alert_rule own_alert_rules)
   @moves ~w(discard_pipeline_draft submit_request change_request_status)
   # What changes which pipelines there are or serve traffic, past any draft.
   @live_tools ~w(create_pipeline_release activate_pipeline_release discard_pipeline_release
@@ -203,7 +210,8 @@ defmodule Alternera.Assistant.RequestWork do
   def refusal(nil, _tool, _args), do: nil
 
   def refusal(request, tool, args) do
-    if itself?(args), do: nil, else: refuse(request, to_string(tool), args)
+    tool = to_string(tool)
+    if itself?(args) and tool not in @rule_tools, do: nil, else: refuse(request, tool, args)
   end
 
   @doc """
@@ -525,7 +533,69 @@ defmodule Alternera.Assistant.RequestWork do
   defp refuse(request, tool, _args) when tool in @answer_tools,
     do: own_test(request, tool, %{id: "<the pipeline's id>", name: nil})
 
+  # A rule named by a request, or only listed, is the draft's or stays.
+  defp refuse(request, tool, args) when tool in @rule_tools do
+    with true <- get(args, :request) in [nil, ""],
+         true <- tool == "save_own_alert_rule" or get(args, :delete) not in [nil, ""],
+         [_ | _] = ids <- rule_pipelines(request, args),
+         %{} = pipeline <- changed_by(request, ids) do
+      "Nothing was changed. " <>
+        works_on(request) <>
+        " An alert rule about #{named(pipeline)} changes in its request draft and goes live " <>
+        "with it. " <>
+        if(request.open?,
+          do:
+            "Call #{tool} again with the same arguments and " <>
+              Jason.encode!(%{request: request.id, pipeline_id: pipeline.id}) <> ".",
+          else: closed(request)
+        )
+    else
+      _none -> nil
+    end
+  end
+
   defp refuse(_request, _tool, _args), do: nil
+
+  # The pipelines the rule is about, as it is saved and as the call makes it.
+  defp rule_pipelines(request, args) do
+    id = Enum.find([get(args, :id), get(args, :delete)], &(&1 not in [nil, ""]))
+
+    saved =
+      with id when id != nil <- id,
+           {:ok, %{} = rule} <- Settings.own_rule(request.tenant_id, SystemActor.new(), id) do
+        [rule.made_by, if(rule.scope == :pipeline, do: rule.ref)]
+      else
+        # None, or unread (logged): the tool says so.
+        _none -> []
+      end
+
+    [get(args, :made_by), if(get(args, :scope) == "pipeline", do: get(args, :ref)) | saved]
+    |> Enum.filter(&match?({:ok, _uuid}, Ecto.UUID.cast(&1)))
+    |> Enum.uniq()
+  end
+
+  # The first of the pipelines `ids` that the request drafts or is about.
+  defp changed_by(request, ids) do
+    opts = [tenant: request.tenant_id, authorize?: false]
+
+    with {:ok, intake} <-
+           Ash.get(Intake, request.id, [load: [:intake_type_version, :links]] ++ opts),
+         {:ok, drafts} <- Drafts.for_request(intake, SystemActor.new()) do
+      held = Enum.map(drafts, &{&1.pipeline.id, &1.pipeline.name})
+
+      Enum.find_value(held ++ Drafts.wanted(intake, Submissions.resolve_links(intake)), fn
+        {id, name} -> if id in ids, do: %{id: id, name: name}
+      end)
+    else
+      {:error, error} ->
+        Logger.error(
+          "[Assistant] what request #{request.id} changes was not read: #{inspect(error)}"
+        )
+
+        # Not known to be another pipeline's: the draft refuses one it is not.
+        %{id: hd(ids), name: nil}
+    end
+  end
 
   defp own_test(request, tool, pipeline) do
     "Nothing was changed. " <>

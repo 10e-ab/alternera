@@ -19,7 +19,10 @@ defmodule Alternera.Intakes.DraftIntoPipeline do
     4. The draft's tests lose their draft (`PipelineTests.take_over/2`),
        before the draft is destroyed, which would delete them. They keep
        their ids, so a scenario names the same test.
-    5. The draft is destroyed, its editing draft with it.
+    5. The alert rules the draft changed go live with the pipeline where it
+       follows saves, which is refused unless the actor is a tenant admin,
+       and otherwise wait for the release (`Alerts.DraftRules.put_in/4`).
+    6. The draft is destroyed, its editing draft with it.
 
   A name the draft renamed that other pipelines use (an input, a context
   name, a store: `Editing.RenamePlan`) is not renamed in them, as the
@@ -41,6 +44,9 @@ defmodule Alternera.Intakes.DraftIntoPipeline do
 
   require Logger
 
+  alias Alternera.Alerts.DraftRule
+  alias Alternera.Alerts.DraftRules
+  alias Alternera.Alerts.OwnRule
   alias Alternera.Editing.Document
   alias Alternera.Editing.Draft
   alias Alternera.Editing.DraftMerge
@@ -55,30 +61,40 @@ defmodule Alternera.Intakes.DraftIntoPipeline do
   alias Alternera.Testing.PipelineTests
 
   @typedoc "The pipeline as saved, whether it took a revision, and how many tests it took over."
-  @type result :: %{pipeline: Pipeline.t(), changed?: boolean(), tests: non_neg_integer()}
+  @type result :: %{
+          pipeline: Pipeline.t(),
+          changed?: boolean(),
+          tests: non_neg_integer(),
+          alert_rules: %{live: non_neg_integer(), waiting: non_neg_integer()}
+        }
 
   @type refusal ::
           DraftLock.refusal()
           | :others_unread
           | {:others_use, [String.t()]}
           | {:behind, pos_integer()}
+          | {:goes_live, String.t()}
 
   @doc """
   Puts `draft`, as the caller read it, into its pipeline as `actor`. `told:`
-  names the pipelines the actor was told still use a name the draft renamed.
+  names the pipelines the actor was told still use a name the draft renamed,
+  `rules:` the alert rule changes they were told of (`DraftRules.stamp/1`).
   """
   @spec run(RequestDraft.t(), term(), keyword()) ::
           {:ok, result()} | {:error, refusal() | term()}
   def run(%RequestDraft{} = draft, actor, opts \\ []) do
     result =
       with :ok <- others_told(draft, Keyword.get(opts, :told, [])) do
-        Ash.transact([Pipeline, RequestDraft, PipelineTest, Draft], fn -> write(draft, actor) end)
+        Ash.transact([Pipeline, RequestDraft, PipelineTest, Draft, OwnRule, DraftRule], fn ->
+          write(draft, actor, opts[:rules])
+        end)
       end
 
     case result do
       {:ok, %{changeset: changeset, result: result, draft: draft}} ->
         if result.changed?, do: Pipelines.announce_committed(changeset, result.pipeline, actor)
         AnnounceRequestDraft.put_into_pipeline(draft)
+        DraftRules.committed(draft.tenant_id)
         {:ok, result}
 
       {:error, error} ->
@@ -121,15 +137,22 @@ defmodule Alternera.Intakes.DraftIntoPipeline do
 
   defp gone?(_error), do: false
 
-  defp write(read, actor) do
+  defp write(read, actor, rules) do
     with {:ok, draft, pipeline} <- DraftLock.take(read),
          :ok <- up_to_date(draft, pipeline),
          changeset = changeset(draft, pipeline, actor),
          {:ok, saved} <- Ash.update(changeset),
          :ok <- follow_renames(draft, pipeline),
          {:ok, tests} <- PipelineTests.take_over(draft, actor),
+         {:ok, alert_rules} <- alert_rules(draft, saved, rules, actor),
          :ok <- destroy(draft, actor) do
-      result = %{pipeline: saved, changed?: saved.revision != pipeline.revision, tests: tests}
+      result = %{
+        pipeline: saved,
+        changed?: saved.revision != pipeline.revision,
+        tests: tests,
+        alert_rules: alert_rules
+      }
+
       # Bare: `Ash.transact/3` wraps it in `:ok` itself, and rolls back on an
       # error tuple.
       %{changeset: changeset, result: result, draft: draft}
@@ -155,6 +178,13 @@ defmodule Alternera.Intakes.DraftIntoPipeline do
       tenant: pipeline.tenant_id,
       context: Kinds.Pipeline.in_transaction_context()
     )
+  end
+
+  defp alert_rules(draft, saved, read, actor) do
+    case DraftRules.put_in(draft, saved.revision, read, actor) do
+      {:error, {:goes_live, _text} = reason} -> DraftLock.refuse(reason)
+      done -> done
+    end
   end
 
   # The draft was taken from the revision that was just replaced, so the two

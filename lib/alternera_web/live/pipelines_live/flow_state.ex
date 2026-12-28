@@ -1147,6 +1147,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
           }
           |> keep_view_only(state)
           |> redo_dry_run(user)
+          |> FlowAlerts.keep(state, user)
 
         if state.selected, do: select_again(fresh, state.selected.path, user), else: fresh
 
@@ -1594,14 +1595,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
     do: show_details_tab(%{state | selected: nil}, tab, user)
 
   def show_details_tab(state, "preview", user), do: show_details_tab(state, "configuration", user)
-
-  # Alerts are the live pipeline's: a request's draft has none.
-  def show_details_tab(
-        %{pipeline: %{__metadata__: %{request_draft: %{}}}} = state,
-        "alerts",
-        user
-      ),
-      do: show_details_tab(state, "configuration", user)
 
   # Tests (`FlowTests`): the pipeline's tests, read again; the
   # host starts their run (`FlowTests.take_run/1`). A step's details close,

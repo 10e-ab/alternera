@@ -16,7 +16,12 @@ defmodule Alternera.Mcp.AlertTools do
     * `own_alert_rules`, `save_own_alert_rule`: the tenant's own rules on
       calls to or from a system, an unnamed host, an API, a client, a
       pipeline or all traffic; a tenant admin adds, changes and deletes
-      them.
+      them. With `request` and `pipeline_id` they are the rules as that
+      request's draft of the pipeline makes them (`Alerts.DraftRules`): a
+      developer changes them there too, the live rules stay as they are, and
+      a tenant admin makes them live with the draft, never the assistant. In
+      a conversation on a request, a rule about a pipeline the request
+      changes is refused without them (`Assistant.RequestWork.refusal/3`).
 
   A thing an alert is about is written `system:<key or id>`,
   `host:<host>`, `pipeline:<id>`, `api:<id>` or `client:<id>`; a bare
@@ -39,11 +44,17 @@ defmodule Alternera.Mcp.AlertTools do
   require Logger
 
   alias Alternera.Accounts.ApiKey
-  alias Alternera.Alerts.{About, Book, Entry, Rules, Settings, SolvedBefore}
+  alias Alternera.Alerts.{About, Book, DraftRules, Entry, Rules, Settings, SolvedBefore}
+  alias Alternera.Assistant.RequestWork
   alias Alternera.ErrorMessage
   alias Alternera.Landscape.Systems
   alias Alternera.Mcp.ErrorLog
+  alias Alternera.Mcp.PipelineTextTools
+  alias Alternera.Mcp.RequestDrafts
   alias Alternera.Mcp.ToolFailure
+
+  @in_request "Use this request's draft: goes live with it"
+  @of_pipeline "With request: its pipeline"
 
   @members [:tenant_admin, :developer, :log_viewer]
 
@@ -71,9 +82,7 @@ defmodule Alternera.Mcp.AlertTools do
 
       argument :state, :string, description: "open or over; both when left out"
 
-      argument :about, :string,
-        description:
-          "Only alerts about this thing: system:<key>, host:<host>, pipeline:<id>, api:<id>, client:<id>, or a system's key"
+      argument :about, :string, description: "Only about this thing, written as for raise_alert"
 
       argument :days, :integer, description: "Opened in the last n days (default 30)"
 
@@ -216,13 +225,12 @@ defmodule Alternera.Mcp.AlertTools do
       description "Alternera's watched rules with the tenant's numbers, who is told, how urgent, quiet hours and the systems that differ. A tenant admin changes one: give rule and any of enabled, settings, reset, tell, urgency, quiet_from, quiet_to; give system as well to set how that system differs (system_watched, system_settings, system_note) or system_same to make it like the rest."
 
       argument :rule, :string,
-        description: "The rule to change: failing, slow, quiet, certificate, unreachable or queue"
+        description: "failing, slow, quiet, certificate, unreachable or queue"
 
-      argument :enabled, :boolean, description: "Switch it on or off"
+      argument :enabled, :boolean
 
       argument :settings, :map,
-        description:
-          "Numbers and choices by field key, as `fields` lists them (share, window, min_calls…)"
+        description: "Numbers and choices by field key, as `fields` lists them"
 
       argument :reset, :boolean, description: "True: back to Alternera's numbers"
 
@@ -232,15 +240,14 @@ defmodule Alternera.Mcp.AlertTools do
 
       argument :urgency, :string, description: "low, normal or high"
 
-      argument :quiet_from, :string,
-        description: "Start of the quiet hours, HH:MM UTC (empty for none)"
+      argument :quiet_from, :string, description: "Quiet hours start, HH:MM UTC (empty for none)"
 
-      argument :quiet_to, :string, description: "End of the quiet hours, HH:MM UTC"
+      argument :quiet_to, :string, description: "Quiet hours end, HH:MM UTC"
       argument :system, :string, description: "A system's key or id, to set how it differs"
-      argument :system_watched, :boolean, description: "False: the rule does not watch the system"
+      argument :system_watched, :boolean, description: "False: not watched there"
       argument :system_settings, :map, description: "The system's own numbers, by field key"
       argument :system_note, :string, description: "Why the system differs"
-      argument :system_same, :boolean, description: "True: the system is like the rest again"
+      argument :system_same, :boolean, description: "True: like the rest again"
 
       run fn input, context ->
         with_context(context, "alert_rules", fn tenant_id, actor ->
@@ -258,15 +265,21 @@ defmodule Alternera.Mcp.AlertTools do
     end
 
     action :own_alert_rules, :map do
-      description "The tenant's own alert rules: conditions on the calls to a system (or every system), counted live. Give delete with a rule's id to delete it (a tenant admin)."
+      description "The tenant's own alert rules: conditions on the calls to a system (or every system), counted live. Give delete with a rule's id to delete it (a tenant admin). With request and pipeline_id: the pipeline's rules as that request's draft makes them."
 
-      argument :delete, :string, description: "The id of an own rule to delete"
+      argument :delete, :string, description: "A rule's id"
+      argument :request, :string, description: @in_request
+      argument :pipeline_id, :string, description: @of_pipeline
 
       run fn input, context ->
         with_context(context, "own_alert_rules", fn tenant_id, actor ->
-          with :ok <- delete_own(tenant_id, actor, input.arguments[:delete]),
-               {:ok, rules} <- Settings.own_rules(tenant_id, actor) do
-            {:ok, %{rules: Enum.map(rules, &own_view/1)}}
+          delete = input.arguments[:delete]
+
+          with :ok <- RequestWork.check(:own_alert_rules, input.arguments, context),
+               {:ok, draft} <- rules_draft(input.arguments, context),
+               :ok <- delete_own(draft, tenant_id, actor, delete),
+               {:ok, rules} <- own_listed(draft, tenant_id, actor) do
+            {:ok, Map.merge(%{rules: rules}, in_draft(draft))}
           else
             {:error, message} when is_binary(message) -> {:error, message}
             {:error, error} -> failed("read or delete own rules", error)
@@ -276,14 +289,12 @@ defmodule Alternera.Mcp.AlertTools do
     end
 
     action :save_own_alert_rule, :map do
-      description "Add an own alert rule, or change one (give id), a tenant admin: which calls (scope, conditions, all of which hold; condition types path, url, method, header, query, protocol, port, client_ip, client), and when it is raised: compare more/fewer than amount calls or percent of them with that answer over window minutes. text may hold {count}, {calls}, {minutes}, {system}."
+      description "Add an own alert rule, or change one (give id), a tenant admin: which calls (scope and conditions, all of which hold), and when it is raised: compare more/fewer than amount calls or percent of them with that answer over window minutes. With request and pipeline_id it is changed in that request's draft of the pipeline, by a developer too, and goes live with the draft."
 
-      argument :id, :string, description: "The rule to change; none to add one"
-      argument :name, :string, description: "What it is called"
+      argument :id, :string, description: "The rule to change"
+      argument :name, :string
 
-      argument :scope, :string,
-        description:
-          "What the calls go to or come from: all, system, host, api, client or pipeline"
+      argument :scope, :string, description: "all, system, host, api, client or pipeline"
 
       argument :system, :string, description: "A system's key or id, for scope system"
 
@@ -291,37 +302,42 @@ defmodule Alternera.Mcp.AlertTools do
         description: "The host, or the API's, client's or pipeline's id, for those scopes"
 
       argument :made_by, :string,
-        description:
-          "Only the calls this pipeline (id) made; \"\" for any. Not with scope pipeline"
+        description: "Only calls this pipeline (id) made; \"\" for any. Not with scope pipeline"
 
       argument :environment, :string,
-        description:
-          "The environment whose traffic it watches (id); \"\" or none for Live. It works there at once, with no release"
+        description: "The environment (id) it watches; \"\" or none for Live"
 
       argument :conditions, {:array, :map},
         description:
-          ~s(Match conditions, e.g. [{"type": "path", "operator": "starts_with", "pattern": "/v1/charges"}, {"type": "method", "value": "POST"}]; [] for every call)
+          ~s(All must hold, e.g. [{"type": "path", "operator": "starts_with", "pattern": "/v1/charges"}, {"type": "method", "value": "POST"}]; types also url, header, query, protocol, port, client_ip, client)
 
       argument :compare, :string, description: "more or fewer"
       argument :amount, :integer, description: "The number of calls, or the percent"
       argument :unit, :string, description: "calls or percent"
       argument :answer, :string, description: "status, 4xx, 5xx, refused, slower or any"
-      argument :status, :integer, description: "The status, for answer status"
-      argument :slower_ms, :integer, description: "Milliseconds, for answer slower"
+      argument :status, :integer, description: "For answer status"
+      argument :slower_ms, :integer, description: "For answer slower"
       argument :window, :integer, description: "Minutes counted, 1 to 60"
       argument :over_after, :integer, description: "Minutes without it before the alert is over"
-      argument :text, :string, description: "What the alert says"
-      argument :enabled, :boolean, description: "On or off"
-      argument :tell, :map, description: "Who is told, as for alert_rules"
+
+      argument :text, :string,
+        description: "What the alert says; may hold {count}, {calls}, {minutes}, {system}"
+
+      argument :enabled, :boolean
+      argument :tell, :map, description: "As for alert_rules"
       argument :urgency, :string, description: "low, normal or high"
+      argument :request, :string, description: @in_request
+      argument :pipeline_id, :string, description: @of_pipeline
 
       run fn input, context ->
         with_context(context, "save_own_alert_rule", fn tenant_id, actor ->
           args = input.arguments
 
-          with {:ok, attrs} <- own_input(tenant_id, actor, args),
-               {:ok, rule} <- save_own(tenant_id, actor, args[:id], attrs) do
-            {:ok, %{rule: own_view(rule)}}
+          with :ok <- RequestWork.check(:save_own_alert_rule, args, context),
+               {:ok, draft} <- rules_draft(args, context),
+               {:ok, attrs} <- own_input(tenant_id, actor, args),
+               {:ok, rule} <- save_own(draft, tenant_id, actor, args[:id], attrs) do
+            {:ok, Map.merge(%{rule: rule}, in_draft(draft))}
           else
             {:error, message} when is_binary(message) -> {:error, message}
             {:error, error} -> failed("save the own rule", error)
@@ -718,7 +734,64 @@ defmodule Alternera.Mcp.AlertTools do
     }
   end
 
-  defp delete_own(_tenant_id, _actor, nil), do: :ok
+  # The request's draft of the pipeline the rules are to be read and changed
+  # in; nil for the live rules.
+  defp rules_draft(arguments, context) do
+    # `pipeline_id` may be a name.
+    about = %{request: arguments[:request], pipeline: arguments[:pipeline_id]}
+
+    with {:ok, about} <- PipelineTextTools.named(about, context),
+         {:ok, about} <- RequestDrafts.target(about, context) do
+      case about do
+        %{request_draft: %{entry: %{draft: draft}}} ->
+          {:ok, draft}
+
+        %{request_draft: %{request: request, live: pipeline}} ->
+          {:error,
+           "The request #{inspect(request.title)} has no request draft of #{pipeline.name} yet. " <>
+             "Start it first: create_pipeline_draft " <>
+             Jason.encode!(%{request: request.id, pipeline_id: pipeline.id})}
+
+        _live ->
+          {:ok, nil}
+      end
+    end
+  end
+
+  defp in_draft(nil), do: %{}
+
+  defp in_draft(_draft),
+    do: %{
+      in: "request draft",
+      note:
+        "These are the rules as the request draft makes them. The live rules stay as they are " <>
+          "until a tenant admin makes the draft live; the assistant cannot."
+    }
+
+  defp own_listed(nil, tenant_id, actor) do
+    with {:ok, rules} <- Settings.own_rules(tenant_id, actor),
+         do: {:ok, Enum.map(rules, &own_view/1)}
+  end
+
+  defp own_listed(draft, _tenant_id, actor) do
+    with {:ok, entries} <- DraftRules.of_draft(draft, actor),
+         do: {:ok, Enum.map(entries, &draft_view/1)}
+  end
+
+  defp draft_view(%{row: nil, rule: rule}), do: Map.put(own_view(rule), :in_draft, "unchanged")
+
+  defp draft_view(%{row: row, rule: rule} = entry) do
+    said = %{add: "new", change: "changed", remove: "removed"}
+    view = Map.put(own_view(rule), :in_draft, said[row.kind])
+    view = if row.kind == :change, do: Map.put(view, :changes, Map.keys(row.fields)), else: view
+
+    # For a person to settle on the draft's Alerts tab.
+    if entry.conflicts == [], do: view, else: Map.put(view, :conflicts, entry.conflicts)
+  end
+
+  defp delete_own(_draft, _tenant_id, _actor, nil), do: :ok
+  defp delete_own(nil, tenant_id, actor, id), do: delete_own(tenant_id, actor, id)
+  defp delete_own(draft, _tenant_id, actor, id), do: DraftRules.remove(draft, id, actor)
 
   defp delete_own(tenant_id, actor, id) do
     case Settings.own_rule(tenant_id, actor, id) do
@@ -788,6 +861,14 @@ defmodule Alternera.Mcp.AlertTools do
   defp own_system(tenant_id, actor, attrs, ref) do
     with {:ok, system} <- maybe_system(tenant_id, actor, ref),
          do: {:ok, Map.put(attrs, :system_id, system.id)}
+  end
+
+  defp save_own(nil, tenant_id, actor, id, attrs) do
+    with {:ok, rule} <- save_own(tenant_id, actor, id, attrs), do: {:ok, own_view(rule)}
+  end
+
+  defp save_own(draft, _tenant_id, actor, id, attrs) do
+    with {:ok, entry} <- DraftRules.save(draft, id, attrs, actor), do: {:ok, draft_view(entry)}
   end
 
   defp save_own(tenant_id, actor, nil, attrs),

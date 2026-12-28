@@ -412,9 +412,14 @@ defmodule AlterneraWeb.RequestLive.NextStep do
           class={[@look, "mt-2"]}
           phx-click="put_draft_into_pipeline"
           phx-value-id={entry.draft.id}
-          phx-value-read={DateTime.to_iso8601(entry.draft.updated_at)}
+          phx-value-read={FlowRequestDraft.read_mark(entry.draft, entry.alert_rules)}
           data-confirm={
-            FlowRequestDraft.into_confirm(entry.pipeline.name, entry.draft, @release_control)
+            FlowRequestDraft.into_confirm(
+              entry.pipeline.name,
+              entry.draft,
+              @release_control,
+              entry.alert_rules
+            )
           }
         >
           {FlowRequestDraft.into_label(@release_control)}

@@ -74,6 +74,12 @@ type `OwnRule.condition_types/0` leaves out: `host` (the system decides
 it), the body types and `client_group`/`client_scope`, which are not at
 hand where a call is counted.
 
+`Alerts.DraftRule` (table `alert_draft_rules`) is a change of an own rule in
+a request's draft of a pipeline: `kind` (`:add`, `:change`, `:remove`),
+`rule_id` (for an added one, the id it will have), `base`, the rule's fields as
+they were, `fields`, those the draft sets, and `revision`, nil until the
+draft is put into its pipeline (<<alerts-draft-rules>>).
+
 `Alerts.CallMinute` (table `alert_call_minutes`) is the counted history:
 one row per tenant, place (`system_id`, or `host` for an unnamed host,
 both nil for an own rule's row on an API, client or pipeline), own rule
@@ -397,7 +403,11 @@ the marks and the step ids each rule watches (`AlertsHere.flow_summary/3`,
 read when the view is shown), the rule lit, and the last call step
 clicked (`pick`, `{gen, step id}`), which the component takes into an
 open form; in the view `FlowState.select/3` goes to `FlowAlerts.pick/2`
-instead of selecting the step.
+instead of selecting the step. In a request's draft the component gets the
+draft (`request_draft`) and shows and changes its rules (`DraftRules`), with
+no open alerts; on the pipeline it also lists the changes that wait for a
+release (`DraftRules.waiting/3`). `AlertRuleChanges` words a change for
+these, the draft's History, the request's page and the Releases tab.
 
 `AlterneraWeb.AlertRulesLive` serves `/alerts/rules`, "Configure
 alerts": the watched rules, each opening to a form whose sentence holds
@@ -484,8 +494,8 @@ ones.
 
 === Rules and releases
 
-A rule is not part of a release: it works at once in the environment it
-watches. `Alerts.ReleaseCheck` only checks what a release does to the
+A rule is not part of a release: saved under Rules, it works at once in the
+environment it watches. `Alerts.ReleaseCheck` only checks what a release does to the
 rules there. `check/5` takes the pipelines an environment serves now and
 those a release would serve (`Releases.served/2` sides) and the tenant's
 own rules, and looks at the rules that are on, watch that environment and
@@ -538,6 +548,49 @@ would match no call. `Workbench.ReleaseCompareItem` draws an "Alert
 rules" section from `compare/3`, and each changed or removed step that
 rules watch says how many (`watchers/2`).
 
+[#alerts-draft-rules]
+=== Rules changed in a request's draft
+
+`Alerts.DraftRules` holds the own rules as a request's draft of a pipeline
+will make them. A draft may change those about its pipeline alone
+(`about?/2`: scope `:pipeline` with its id, or `made_by` its id), before and
+after the change. The live rule is not written; `of_draft/2` lays each row's
+`fields` over the rule as it is now, so another field changed live meanwhile
+stays. "Now" is the live rule with the rows that wait for the pipeline's next
+release on it, in the order they were put in (`in_order/2`). `conflicts/2`
+gives the fields both changed, `:gone` for a rule removed meanwhile, or
+`:moved` for one no longer about the pipeline; `resolve/3` settles them for
+one side. The fields of `@together` (which calls, how many, which answers)
+conflict and are settled as one. A save locks the
+request and refuses a closed one through the draft's `:rules_changed` update,
+which does not count as a save of its steps. A row dies with a discarded
+draft.
+
+`Pipelines` does not depend on Alerts. What goes live with a pipeline
+implements `Pipelines.GoesLive` and is named in `config :alternera,
+:goes_live`, which is `[Alternera.Alerts.DraftRules]`:
+
+* `put_in/3`, called by `Intakes.DraftIntoPipeline` in its transaction,
+  gives the draft's rows the revision the pipeline was saved as and makes
+  live those whose environment runs that revision already: all of them where
+  it follows saves. It refuses rows other than those the person was asked
+  about (`stamp/1`, part of the button's `read_mark/2`).
+* `check/4` is asked before a release starts (`Releases.activate/3`,
+  `EnvironmentReleases.activate/4`), so that a refusal says why.
+* `settle/3` runs in the release's own transaction once what is served has
+  moved. A row is due when the environment its rule watches (nil for Live)
+  serves its revision or a later one, and did not before this release. One
+  that was due already, because release control was off in between or its
+  environment followed saves, waits for `settle_now/3` (**Make them live** on
+  the pipeline's Alerts view), so it stops no other release. It locks the waiting rows, writes the
+  rules and deletes the rows; a refusal undoes the activation.
+* `committed/1` announces the rules after the commit.
+
+Both refuse with `{:goes_live, text}` when a due row has a conflict, or
+unless `may_make_live?/2` holds: a user who is a tenant admin, with the key's
+role counted, and no assistant conversation's key. The git poll has no user, so it leaves
+such a release. A rollback calls neither, and leaves the rules as they are.
+
 === MCP and export
 
 `Mcp.AlertTools` offers `list_alerts` (narrowed by a thing, `about`),
@@ -552,6 +605,13 @@ who is told, urgency, quiet hours and the systems that differ),
 gives), `get_solved_before` and `draft_solved_before` (a new drafted
 entry showing on the alert's key, or additions to one), in the assistant's scope
 (`ToolScope`) and the router's tool list.
+
+With `request` and `pipeline_id` the two own-rule tools work on the draft
+`Mcp.RequestDrafts.target/2` finds, through `DraftRules`; without a draft
+they name `create_pipeline_draft`. In a conversation on a request,
+`Assistant.RequestWork.refusal/3` refuses a save or a delete without
+`request` of a rule about a pipeline the request drafts or is about, as saved
+or as the call would make it. `pipeline_itself` lets none through.
 
 === Mail to the people told
 

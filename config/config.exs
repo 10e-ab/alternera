@@ -1073,6 +1073,10 @@ config :alternera, Oban,
 # is not made live.
 config :alternera, :release_guards, [Alternera.Intakes.ReleaseGate]
 
+# What goes live together with a pipeline (`Pipelines.GoesLive`): the alert
+# rules changed in a request's draft.
+config :alternera, :goes_live, [Alternera.Alerts.DraftRules]
+
 # The plugins this installation builds with (docs/WRITING_PLUGINS.md): a
 # plain data file, `%{deps: [...], plugins: [...], resource_domains: [...]}`,
 # which mix.exs reads for `deps` and `mix alternera.plugin` writes. Imported

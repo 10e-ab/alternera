@@ -15,7 +15,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestDraft do
       request's drafts (`FlowTests`);
     * History compares it with the pipeline's versions (`FlowHistory`), and
       restores or links none of them;
-    * what is the live pipeline's alone is not offered: Alerts, its triggers
+    * Alerts changes the rules in the draft (`AlertsHere`,
+      `Alerts.DraftRules`), and they go live with it;
+    * what is the live pipeline's alone is not offered: its triggers
       and API section, and anything that writes to a pipeline outside the
       editing session (a step's kept output, Make it a pipeline, another
       pipeline's step).
@@ -25,12 +27,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestDraft do
 
   require Logger
 
+  alias Alternera.Alerts.DraftRules
   alias Alternera.Editing.Sessions
   alias Alternera.ErrorMessage
   alias Alternera.Intakes.Drafts
   alias Alternera.Intakes.Flow
   alias Alternera.Pipelines.RequestDraft
   alias Alternera.Testing.PipelineTests
+  alias AlterneraWeb.AlertRuleChanges
 
   @typedoc "`Intakes.Drafts`'s entry: the draft, its request, its pipeline as saved."
   @type entry :: Drafts.entry()
@@ -124,6 +128,15 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestDraft do
     end
   end
 
+  @doc "The alert rules the draft changes, in short; none for the pipeline itself."
+  @spec alert_rules(term()) :: [DraftRules.summary()]
+  def alert_rules(state) do
+    case of(state) do
+      %{alert_rules: rules} -> rules
+      nil -> []
+    end
+  end
+
   @doc "The editing session's key of a pipeline: the draft's for a request's draft."
   @spec key(map()) :: Sessions.key()
   def key(%{tenant_id: tenant_id, id: id} = pipeline) do
@@ -187,8 +200,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestDraft do
   def into_label(true), do: "Save into the pipeline"
 
   @doc "What that button asks first: what happens to traffic, to the tests and to the draft."
-  @spec into_confirm(String.t(), RequestDraft.t(), boolean()) :: String.t()
-  def into_confirm(name, draft, release_control) do
+  @spec into_confirm(String.t(), RequestDraft.t(), boolean(), [DraftRules.summary()]) ::
+          String.t()
+  def into_confirm(name, draft, release_control, alert_rules \\ []) do
     question =
       if release_control,
         do: "Save the draft into #{name}?",
@@ -211,7 +225,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestDraft do
           "Traffic runs the draft's changes at once."
       end
 
-    "#{question} #{traffic} The tests written in the draft move to the pipeline, and the draft is gone."
+    tests = "The tests written in the draft move to the pipeline, and the draft is gone."
+
+    [question, traffic, AlertRuleChanges.goes_live(alert_rules, release_control), tests]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join(" ")
   end
 
   @doc "Whether the draft shown can be put into its pipeline: nothing unsaved, not behind."
@@ -229,15 +247,19 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestDraft do
   Puts the draft shown into its pipeline (`Drafts.put_into_pipeline/2`) and
   runs the pipeline's tests on it. The hosts leave the draft when they are
   told it is gone; a refusal is the state's notice. `read` is the draft's
-  `updated_at` as the button showed it: one saved while the question was up is
-  not what was said yes to.
+  `read_mark/2` as the button showed it: one saved, or given another alert
+  rule, while the question was up is not what was said yes to.
   """
   @spec put_into_pipeline(map(), String.t() | nil, term()) :: map()
   def put_into_pipeline(state, read, user) do
     with %RequestDraft{} = draft <- row(state),
-         :ok <- as_shown(draft, read),
+         rules = alert_rules(state),
+         :ok <- as_shown(draft, rules, read),
          {:ok, %{pipeline: pipeline}} <-
-           Drafts.put_into_pipeline(draft, user, told: told(state, draft)) do
+           Drafts.put_into_pipeline(draft, user,
+             told: told(state, draft),
+             rules: DraftRules.stamp(rules)
+           ) do
       PipelineTests.after_save(pipeline.id, pipeline.tenant_id, actor: user)
       state
     else
@@ -256,10 +278,16 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestDraft do
     end
   end
 
-  @doc "`:ok` when `read` is the `updated_at` of `draft`, as the button that was pressed showed it."
-  @spec as_shown(RequestDraft.t(), String.t() | nil) :: :ok | {:error, :draft_changed}
-  def as_shown(%{updated_at: at}, read),
-    do: if(DateTime.to_iso8601(at) == read, do: :ok, else: {:error, :draft_changed})
+  @doc "The draft and its alert rule changes as a page read them, for the button that puts it in."
+  @spec read_mark(RequestDraft.t(), [DraftRules.summary()]) :: String.t()
+  def read_mark(%{updated_at: at}, alert_rules),
+    do: DateTime.to_iso8601(at) <> " " <> DraftRules.stamp(alert_rules)
+
+  @doc "`:ok` when `read` is the `read_mark/2` of `draft`, as the button that was pressed showed it."
+  @spec as_shown(RequestDraft.t(), [DraftRules.summary()], String.t() | nil) ::
+          :ok | {:error, :draft_changed}
+  def as_shown(draft, alert_rules, read),
+    do: if(read_mark(draft, alert_rules) == read, do: :ok, else: {:error, :draft_changed})
 
   @doc """
   What a page keeps of a refusal `{:others_use, names}`, for the next press

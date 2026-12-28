@@ -230,7 +230,9 @@ defmodule Alternera.Alerts.Settings do
     |> logged("Deleting own rule #{rule.id}")
   end
 
-  defp own_attrs(attrs) do
+  @doc "An own rule's attributes as a form or a call gives them, blanks as nil and unknown keys left out."
+  @spec own_attrs(map()) :: {:ok, map()} | {:error, String.t()}
+  def own_attrs(attrs) do
     attrs = Map.new(attrs, fn {k, v} -> {to_key(k), v} end)
 
     with {:ok, tell} <- tell(Map.get(attrs, :tell), nil) do

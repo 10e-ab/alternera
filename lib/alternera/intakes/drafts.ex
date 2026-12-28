@@ -29,6 +29,7 @@ defmodule Alternera.Intakes.Drafts do
   require Ash.Query
   require Logger
 
+  alias Alternera.Alerts.DraftRules
   alias Alternera.Editing.Document
   alias Alternera.Editing.DraftDiff
   alias Alternera.Editing.Kinds
@@ -46,14 +47,15 @@ defmodule Alternera.Intakes.Drafts do
 
   @typedoc """
   A draft as the screens show it: the draft, its pipeline's name and
-  revision, the request's title and status, and how many revisions
-  `behind` the pipeline it is.
+  revision, the request's title and status, how many revisions `behind` the
+  pipeline it is, and the alert rules it changes (`Alerts.DraftRules`).
   """
   @type entry :: %{
           draft: RequestDraft.t(),
           pipeline: %{id: String.t(), name: String.t(), revision: pos_integer()},
           request: %{id: String.t(), title: String.t(), status: atom()},
-          behind: non_neg_integer()
+          behind: non_neg_integer(),
+          alert_rules: [DraftRules.summary()]
         }
 
   @type refusal :: :closed | :not_linked | :already_taken | :gone
@@ -269,6 +271,9 @@ defmodule Alternera.Intakes.Drafts do
     "The pipeline was saved #{times} since the draft was copied from it. " <>
       "Bring the draft up to date first, or those changes would be lost."
   end
+
+  # The alert rules it changes (`Alerts.DraftRules`), which say why.
+  def refusal({:goes_live, text}), do: "The draft cannot go live: #{text}."
 
   def refusal(%Ash.Error.Forbidden{}), do: "You may not save this pipeline."
   def refusal(_error), do: nil
@@ -487,8 +492,14 @@ defmodule Alternera.Intakes.Drafts do
     |> Ash.read(actor: actor, tenant: tenant_id)
     |> case do
       {:ok, drafts} ->
-        # A relationship the actor may not read loads as nil.
-        {:ok, for(%{pipeline: %{}, intake: %{}} = draft <- drafts, do: entry(draft))}
+        with {:ok, rules} <- DraftRules.by_draft(Enum.map(drafts, & &1.id), tenant_id, actor) do
+          # A relationship the actor may not read loads as nil.
+          {:ok,
+           for(
+             %{pipeline: %{}, intake: %{}} = draft <- drafts,
+             do: entry(draft, Map.get(rules, draft.id, []))
+           )}
+        end
 
       {:error, error} ->
         Logger.error("Requests: drafts were not read in #{tenant_id}: #{inspect(error)}")
@@ -496,7 +507,7 @@ defmodule Alternera.Intakes.Drafts do
     end
   end
 
-  defp entry(draft) do
+  defp entry(draft, alert_rules) do
     %{
       draft: draft,
       pipeline: %{
@@ -509,7 +520,8 @@ defmodule Alternera.Intakes.Drafts do
         title: draft.intake.title,
         status: draft.intake.status
       },
-      behind: RequestDraft.behind(draft, draft.pipeline)
+      behind: RequestDraft.behind(draft, draft.pipeline),
+      alert_rules: alert_rules
     }
   end
 

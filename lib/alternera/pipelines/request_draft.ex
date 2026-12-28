@@ -97,6 +97,16 @@ defmodule Alternera.Pipelines.RequestDraft do
       change Changes.AnnounceRequestDraft
     end
 
+    # An alert rule changed in the draft (`Alerts.DraftRules`), in rows of
+    # its own: nothing is written here, but the request must be open, the
+    # actor one who may save the draft, and who has it open is told.
+    update :rules_changed do
+      accept []
+      require_atomic? false
+      change Alternera.Intakes.Changes.RequestOpen
+      change Changes.AnnounceRequestDraft
+    end
+
     destroy :destroy do
       primary? true
       require_atomic? false

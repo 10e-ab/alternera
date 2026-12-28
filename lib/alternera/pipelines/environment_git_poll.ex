@@ -844,6 +844,7 @@ defmodule Alternera.Pipelines.EnvironmentGitPoll do
   defp refusal({:missing_variables, items}),
     do: "it " <> VariableManifest.missing_text(items) <> "."
 
+  defp refusal({:goes_live, text}), do: text
   defp refusal(_reason), do: "the activation was refused."
 
   defp unread(tenant_id, environment, message) do

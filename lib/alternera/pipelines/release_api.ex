@@ -256,6 +256,9 @@ defmodule Alternera.Pipelines.ReleaseApi do
         message: "the release cannot write its triggers: #{Transfer.clash_text(clashes)}"
       )
 
+  defp refusal({:goes_live, text}),
+    do: InvalidArgument.exception(field: :id, message: text)
+
   defp refusal(:not_releases),
     do:
       InvalidArgument.exception(

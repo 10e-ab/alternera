@@ -47,6 +47,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   alias Alternera.Pipelines.EnvironmentCompiles
   alias Alternera.Pipelines.EnvironmentGit
   alias Alternera.Pipelines.EnvironmentSettings
+  alias Alternera.Pipelines.GoesLive
   alias Alternera.Pipelines.MigrationUnit
   alias Alternera.Pipelines.PipelineRelease
   alias Alternera.Pipelines.PipelineReleaseActivation
@@ -871,8 +872,9 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   reference is missing (`Releases.variable_check/1`), unless the
   environment is remote: its variables are on its own installation, which
   checks them when it makes the release live, and with a guard's reason
-  (`ActivationGuards`), such as `{:waits_for_yes, waits}`. `{:ok,
-  activation}`.
+  (`ActivationGuards`), such as `{:waits_for_yes, waits}`, or with
+  `{:goes_live, text}` while what goes live with it may not (`GoesLive`).
+  `{:ok, activation}`.
   """
   @spec activate(String.t(), String.t(), String.t(), term()) ::
           {:ok, PipelineReleaseActivation.t()} | {:error, term()}
@@ -885,8 +887,21 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
            ActivationGuards.check(
              tenant_id,
              Map.keys(release.selection || %{})
-           ) do
-      record(tenant_id, environment_id, actor, release, fn base ->
+           ),
+         :ok <- GoesLive.check(tenant_id, release.selection || %{}, environment_id, actor) do
+      settle = fn before ->
+        GoesLive.settle(
+          tenant_id,
+          %{
+            environment_id: environment_id,
+            selection: release.selection || %{},
+            before: before
+          },
+          actor
+        )
+      end
+
+      record(tenant_id, environment_id, actor, release, settle, fn base ->
         with {:ok, items} <- over(base, release.selection || %{}, tenant_id),
              {:ok, versions} <- recorded_versions(release),
              :ok <- DraftLinks.check(tenant_id, release.selection || %{}, versions) do
@@ -909,7 +924,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   def roll_back(tenant_id, release_id, environment_id, actor) do
     with {:ok, _location} <- takes_releases(tenant_id, environment_id),
          {:ok, release} <- Releases.get(tenant_id, release_id, actor) do
-      record(tenant_id, environment_id, actor, release, fn _base ->
+      record(tenant_id, environment_id, actor, release, fn _before -> :ok end, fn _base ->
         case earlier(tenant_id, release_id, environment_id) do
           {:ok, nil} ->
             {:error, :never_active_here}
@@ -1013,7 +1028,9 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   # one after the other: `set` gets what the environment serves now and
   # answers the set it will serve, its API versions and their cutoff
   # (`Versions.cutoff/2`).
-  defp record(tenant_id, environment_id, actor, release, set) do
+  # `settle` runs once the environment serves the set, given what it served
+  # before (`GoesLive`).
+  defp record(tenant_id, environment_id, actor, release, settle, set) do
     Repo.transaction(fn ->
       with :ok <- ApplyRelease.lock(tenant_id),
            :ok <- TenantFeatures.hold_releases_on(tenant_id),
@@ -1021,7 +1038,8 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
            {:ok, items, versions, cutoff} <- set.(base),
            :ok <- Revisions.pin(tenant_id, items),
            {:ok, activation} <-
-             insert(tenant_id, environment_id, actor, release, {items, versions, cutoff}) do
+             insert(tenant_id, environment_id, actor, release, {items, versions, cutoff}),
+           :ok <- settle.(base) do
         activation
       else
         {:error, :releases_off} -> Repo.rollback(Releases.feature_off_error())
@@ -1038,6 +1056,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
         EnvironmentCompiles.after_activation(tenant_id, environment_id)
         # To the next environment's git branch, when it has one (`EnvironmentGit`).
         EnvironmentGit.after_activation(tenant_id, environment_id, activation.id)
+        GoesLive.committed(tenant_id)
         {:ok, activation}
 
       {:error, error} ->

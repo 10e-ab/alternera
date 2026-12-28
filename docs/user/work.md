@@ -212,6 +212,12 @@ in the draft move to the pipeline and run on it, and the draft is gone. A
 scenario proven by one of them is proven again once that run passes. The
 same button is on the draft itself, in the flow view.
 
+A draft can also change the pipeline's [alert
+rules](alerts.md#rules-in-a-requests-draft), on its **Alerts** view. The
+request's page says how many it changes. They go live with the pipeline, and
+only a tenant admin can make them live: a draft that changes rules is
+refused to a developer where it would make them live at once.
+
 If the draft renames a parameter that other pipelines use, the page names
 those pipelines and nothing is saved. Change them first, or press the
 button again to go on. Nothing happens either, and the page says why, when
@@ -324,7 +330,7 @@ kept without the bodies. What a draft stores, caches, throttles and counts
 in a circuit breaker is kept apart from live traffic. The client's usage
 plan is shared, so draft calls count against it. No alert is raised or ended:
 a **Raise an alert** step does nothing in a draft's run, and the alert rules
-do not count its calls.
+do not count its calls, whether live or changed in the draft.
 
 **End** stops a token at once, also when the request holds no draft any more. All of a request's tokens end when it is
 built or declined.

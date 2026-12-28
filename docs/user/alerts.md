@@ -319,6 +319,35 @@ A rule made here is the same rule **Rules** lists, not a
 copy. Rules are not part of a pipeline's revision: they count from the
 moment they are saved.
 
+### Rules in a request's draft
+
+A [request's draft](work.md#pipeline-drafts) of a pipeline has an **Alerts**
+view too. There you change, add and remove the rules as they should be once
+the draft is live. The live rules stay as they are and go on counting, and
+the draft itself never raises an alert.
+
+- Only the rules about this pipeline can be changed there: on all of its
+  calls, or on calls it makes. A rule about a system, a host or all traffic
+  watches other pipelines too, and is changed under **Rules**.
+- A rule the draft changes is marked **new**, **changed** or **removed**,
+  with what changed and **Undo**. The draft's **History** lists the same
+  changes beside the changed steps.
+- When somebody changes the live rule meanwhile, both changes are kept if
+  they are about different things. If they are about the same thing, the rule
+  says **Changed in both places**, and you choose which one holds before the
+  draft can go live.
+- A developer or a tenant admin prepares the changes. **Only a tenant admin
+  makes them live**: a developer who tries is told why it stops, and nothing
+  is saved. The assistant can prepare them, never make them live.
+
+The changes go live with the pipeline, in the environment each rule watches:
+when the draft is made live or, with [release
+control](pipelines.md#releases) on, when a release that holds the
+pipeline's new version is activated. Until then they are listed on the pipeline's
+own **Alerts** view under **Waits to go live**, where a tenant admin can also
+drop one. Discarding the draft discards its changes. A rollback of the pipeline does not take the
+rules back.
+
 ## Alerts on a system
 
 A [system's page](systems.md) has an **Alerts** tab: one card with three
@@ -354,3 +383,8 @@ from the assistant or a client, and
 `search_solved_before`, `get_solved_before` and `draft_solved_before`
 read and draft entries: see [MCP](mcp.md). A draft from the API waits for
 a person's check like the assistant's.
+
+With `request` and `pipeline_id`, `own_alert_rules` and
+`save_own_alert_rule` read and change the rules in that [request's
+draft](#rules-in-a-requests-draft), and nothing is live. When the assistant works on a request,
+a rule about a pipeline the request changes can only be changed there.
