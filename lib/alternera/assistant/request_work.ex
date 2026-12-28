@@ -74,7 +74,7 @@ defmodule Alternera.Assistant.RequestWork do
   @doc "What the tools say of their `pipeline_itself` argument."
   @spec itself_argument() :: String.t()
   def itself_argument,
-    do: "true only when the user asked for the pipeline itself, not the request draft"
+    do: "true only if the user asked for the pipeline itself, not the request draft"
 
   @doc "The tools that take `pipeline_itself`: those `refusal/3` may refuse."
   @spec guarded_tools() :: [String.t()]
