@@ -76,7 +76,25 @@ defmodule Alternera.Testing.Simulator.Sender do
   def start_link(arg), do: GenServer.start_link(__MODULE__, arg)
 
   @impl true
-  def init(%{plan: plan, share: {index, _count} = share, token: token, owner: owner} = arg) do
+  def init(%{door: door} = arg) do
+    door = Door.seen_from(door, node())
+
+    # Before anything is sent: a door whose host this node cannot look up
+    # would only show as requests that fail to connect.
+    case Door.resolve(door) do
+      :ok ->
+        going(arg, door)
+
+      {:error, reason} ->
+        Logger.error(
+          "[Simulator] #{node()} cannot find the host #{door.host} of #{door.node}: #{inspect(reason)}"
+        )
+
+        {:stop, {:door_not_found, door.host, reason}}
+    end
+  end
+
+  defp going(%{plan: plan, share: {index, _} = share, token: token, owner: owner} = arg, door) do
     Process.flag(:trap_exit, true)
     Process.monitor(owner)
     # The plan's patterns were compiled on the run's node.
@@ -106,7 +124,7 @@ defmodule Alternera.Testing.Simulator.Sender do
         tenant_id: plan.tenant_id,
         environment_id: plan.environment_id,
         token: token,
-        door: Door.seen_from(arg.door, node())
+        door: door
       }
     }
 

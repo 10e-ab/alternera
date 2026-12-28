@@ -42,6 +42,19 @@ defmodule Alternera.Testing.Simulator.Door do
   def seen_from(%{node: node} = door, sender_node) when node == sender_node, do: door
   def seen_from(door, _sender_node), do: %{door | host: address(door.node)}
 
+  @doc "Whether this node can look up the door's host: `:ok`, or the reason it cannot."
+  @spec resolve(t()) :: :ok | {:error, :inet.posix()}
+  def resolve(%{host: host}) do
+    name = String.to_charlist(host)
+
+    with {:error, _reason} <- :inet.getaddr(name, :inet),
+         {:error, reason} <- :inet.getaddr(name, :inet6) do
+      {:error, reason}
+    else
+      {:ok, _address} -> :ok
+    end
+  end
+
   @doc "The address in a node's name, or loopback for a node without one."
   @spec address(node()) :: String.t()
   def address(node) do
