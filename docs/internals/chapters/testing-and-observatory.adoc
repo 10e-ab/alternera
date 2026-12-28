@@ -1355,7 +1355,11 @@ after `@`, `Door.address/1`) at the ports the door names. The run's token is
 issued with `remote: true` when load nodes send: `Authenticator` passes
 whether the connection is a loopback one to `InternalAuth.consume/2`, which
 gives a connection from another machine a `remote` token only and spends no
-other token on it. `Registry.expect/2` takes the door's node: the row with
+other token on it. That token is reusable and crosses the network in the
+clear, since the forward door is plain HTTP: whoever reads the traffic
+between a load node and the door can sign in as the run's tenant until the
+run ends and revokes it. Load nodes are for a trusted network.
+`Registry.expect/2` takes the door's node: the row with
 the secret token and the first arrival is written there
 (`expect_first/6`), and every other proxy node gets the trace as before. A
 token for Re-authorize is fetched and kept on the run's node

@@ -240,6 +240,10 @@ evenly between them, and the instance sends nothing itself. A load node that
 is started later joins the next run.
 
 - Each load node sends through up to 500 connections of its own.
+- A load node reaches the instance over the network, unencrypted, and signs
+  in with a login made for the run that is valid until the run ends. Anyone
+  who can read that traffic can use the login for as long. Keep load nodes
+  and the instance on a private network you trust.
 - The run's page lists the load nodes under **Sent from**, with what each
   has sent.
 - A load node that is lost during a run is marked **Lost at second** with
