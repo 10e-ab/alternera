@@ -54,6 +54,8 @@ defmodule Alternera.Testing.Simulator.LinksTest do
 
       assert :ok in results
       assert List.last(results) == {:error, :store_full}
+      # A refused value takes no room: a small one still fits.
+      assert Links.remember(run, "0.0", "create", "order", 100, 777) == :ok
     end
   end
 

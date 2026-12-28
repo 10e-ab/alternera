@@ -1369,7 +1369,8 @@ debug level, since a recorded answer may be one the steps do not take.
   an `:erpc.cast` from a load node): a `:pending` entry per kept row and
   copy, with its due time. `Connection` ends it (`Links.finish/4`), and a
   request that was not sent, got no answer, got one over the limit or whose
-  After failed leaves a `:failed` entry.
+  After failed leaves a `:failed` entry. `Sender` ends it as failed for a
+  connection that dies with the request in hand.
 * `remember/6` keeps `{:ok, value}`, or `:failed` for nil, under the copy,
   the name and the recorded value. A value over 65,536 bytes of the external
   term format is `store_value_too_large`, and a run's values over

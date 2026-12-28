@@ -166,14 +166,24 @@ defmodule Alternera.Plugins.Script.StoreApi do
   defp link_key(name, recorded, call, st) do
     case :luerl.get_table_keys(["vars", "simulation"], st) do
       {:ok, place, _st} when is_binary(place) and place != "" ->
-        if is_binary(recorded) or is_number(recorded) do
-          Enum.join([place, name, link_text(recorded)], "|")
-        else
-          raise_error(
-            :store_invalid_value,
-            "#{call}: the recorded value of #{name} must be text or a number, got #{inspect(recorded)}",
-            st
-          )
+        cond do
+          # The key's separator: a name with one would be read as another name.
+          name == "" or String.contains?(name, "|") ->
+            raise_error(
+              :store_invalid_value,
+              "#{call}: the name must not be empty or contain |, got #{inspect(name)}",
+              st
+            )
+
+          is_binary(recorded) or is_number(recorded) ->
+            Enum.join([place, name, link_text(recorded)], "|")
+
+          true ->
+            raise_error(
+              :store_invalid_value,
+              "#{call}: the recorded value of #{name} must be text or a number, got #{inspect(recorded)}",
+              st
+            )
         end
 
       _outside_a_run ->

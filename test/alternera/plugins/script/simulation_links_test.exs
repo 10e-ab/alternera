@@ -72,7 +72,13 @@ defmodule Alternera.Plugins.Script.SimulationLinksTest do
   test "in a run a recorded value that is neither text nor a number is the script's mistake" do
     vars = %{"simulation" => "a-run|0.0||0|run|unsigned"}
 
-    for source <- [~s|return remember("order", nil, 777)|, ~s|return recall("order", {})|] do
+    for source <- [
+          ~s|return remember("order", nil, 777)|,
+          ~s|return recall("order", {})|,
+          # The key's separator in a name.
+          ~s|return recall("or\|der", 100)|,
+          ~s|return remember("", 100, 777)|
+        ] do
       assert run(source, vars).error.type == "store_invalid_value"
     end
   end

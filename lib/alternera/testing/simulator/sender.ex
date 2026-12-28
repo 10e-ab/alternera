@@ -210,9 +210,11 @@ defmodule Alternera.Testing.Simulator.Sender do
         {:noreply, %{state | idle: List.keydelete(state.idle, pid, 0)}}
 
       # Its request may be out: it has no answer, so it failed.
-      {row_id, busy} ->
+      {{row_id, expected}, busy} ->
         Logger.error("[Simulator] a connection of run #{state.run_id} ended: #{inspect(reason)}")
         count(state.run_id, row_id, [{:failed, 1}, {{:problem, "The sender failed."}, 1}])
+        # The requests that recall what it makes must not wait for it.
+        unexpect(state, expected)
         {:noreply, %{state | busy: busy} |> send_due() |> drained()}
     end
   end
@@ -246,7 +248,11 @@ defmodule Alternera.Testing.Simulator.Sender do
         case connection(state, row) do
           {:ok, pid, state} ->
             Connection.send_request(pid, row, at)
-            send_due(%{taken(state, what) | busy: Map.put(state.busy, pid, row.id)})
+
+            send_due(%{
+              taken(state, what)
+              | busy: Map.put(state.busy, pid, {row.id, expected(row)})
+            })
 
           # The next connection to be free takes it (`{:idle, …}`), unless
           # the time is out first.
@@ -305,6 +311,25 @@ defmodule Alternera.Testing.Simulator.Sender do
       owner == node() -> Links.expect(state.run_id, coming)
       true -> :erpc.cast(owner, Links, :expect, [state.run_id, coming])
     end
+  end
+
+  # What `expect/2` said of a request, for the connection that dies with it.
+  defp expected(%{compiled: %{answered: %{}}, source: source, copy: copy}) when is_binary(source),
+    do: {source, copy}
+
+  defp expected(_row), do: nil
+
+  defp unexpect(_state, nil), do: :ok
+
+  defp unexpect(state, {source, copy}) do
+    owner = node(state.owner)
+    args = [state.run_id, copy, source, false]
+
+    if owner == node(),
+      do: Links.finish(state.run_id, copy, source, false),
+      else: :erpc.cast(owner, Links, :finish, args)
+
+    :ok
   end
 
   defp taken(state, {:steady, row_id}) do

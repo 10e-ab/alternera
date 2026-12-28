@@ -189,6 +189,8 @@ defmodule Alternera.Testing.Simulator.Links do
 
       :ets.update_counter(@table, {run_id, :bytes}, bytes, {{run_id, :bytes}, 0}) >
           @max_run_bytes ->
+        # A refused value takes no room.
+        :ets.update_counter(@table, {run_id, :bytes}, -bytes)
         {:error, :store_full}
 
       true ->
