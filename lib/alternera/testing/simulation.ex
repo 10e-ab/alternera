@@ -33,8 +33,20 @@ defmodule Alternera.Testing.Simulation do
     :answer_rules,
     :rest_mock_ids,
     :allowed_steps,
-    :stop_at_failed_percent
+    :stop_at_failed_percent,
+    :playback_speed,
+    :repeat,
+    :rest_volume,
+    :rest_pipeline_id,
+    :rest_answer,
+    :rest_time_factor,
+    :sequence_header,
+    :correlation_headers
   ]
+
+  # The window is set by the copy (`Simulator.Recording`), never typed in
+  # alone: its fields say what the kept rows are.
+  @window [:recorded_from, :recorded_to, :recording, :rest_answer]
 
   @doc "The longest a run may send, in seconds."
   @spec max_duration_s() :: pos_integer()
@@ -56,6 +68,7 @@ defmodule Alternera.Testing.Simulation do
     define :list, action: :list
     define :create
     define :update
+    define :record_window
     define :destroy
   end
 
@@ -77,6 +90,12 @@ defmodule Alternera.Testing.Simulation do
       primary? true
       require_atomic? false
       accept @fields
+    end
+
+    update :record_window do
+      description "Sets the recorded window and how far its copy has come. The system's alone."
+      require_atomic? false
+      accept @window
     end
 
     destroy :destroy do
@@ -103,6 +122,10 @@ defmodule Alternera.Testing.Simulation do
     policy action_type(:create) do
       forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :developer]}
       authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :developer]}
+    end
+
+    policy action(:record_window) do
+      forbid_if always()
     end
 
     policy action_type([:update, :destroy]) do
@@ -186,6 +209,88 @@ defmodule Alternera.Testing.Simulation do
       constraints min: 1, max: 100
 
       description "A run stops by itself when more than this percentage of the last ten seconds' requests failed."
+    end
+
+    attribute :recorded_from, :utc_datetime_usec do
+      public? true
+
+      description "The start of the recorded window the simulation plays. Empty: it sends saved requests only."
+    end
+
+    attribute :recorded_to, :utc_datetime_usec do
+      public? true
+      description "The end of the recorded window."
+    end
+
+    attribute :recording, :map do
+      allow_nil? false
+      public? true
+      default %{}
+
+      description "How far the copy of the window has come and what it holds: status (copying, ready or failed), the counts of requests and calls, and what cannot be sent."
+    end
+
+    attribute :playback_speed, :float do
+      allow_nil? false
+      public? true
+      default 1.0
+      constraints min: 0.01, max: 1000.0
+      description "How many times faster than recorded the window is played."
+    end
+
+    attribute :repeat, :integer do
+      allow_nil? false
+      public? true
+      default 1
+      constraints min: 1, max: 1000
+      description "How many times the window is played, one pass after the other."
+    end
+
+    attribute :rest_volume, :float do
+      allow_nil? false
+      public? true
+      default 1.0
+      constraints min: 0.0, max: 10_000.0
+
+      description "The Volume of the recorded requests no send row matches. 0 sends none of them."
+    end
+
+    attribute :rest_pipeline_id, :uuid do
+      public? true
+      description "The private pipeline that prepares the recorded requests no send row matches."
+    end
+
+    attribute :rest_answer, :string do
+      allow_nil? false
+      public? true
+      default "mock"
+      constraints match: ~r/\A(mock|recorded)\z/
+
+      description "What answers a call no rule matches: the mocks in rest_mock_ids, or the recorded answers."
+    end
+
+    attribute :rest_time_factor, :float do
+      allow_nil? false
+      public? true
+      default 1.0
+      constraints min: 0.0, max: 100.0
+
+      description "For recorded answers to calls no rule matches: the recorded response time is multiplied by this."
+    end
+
+    attribute :sequence_header, :string do
+      public? true
+      constraints max_length: 100, match: ~r/\A[A-Za-z0-9!#$%&'*+.^_`|~-]+\z/
+
+      description "The request header another system numbers its calls in (1, 2, 2.1), which says which recorded call a call is."
+    end
+
+    attribute :correlation_headers, {:array, :string} do
+      allow_nil? false
+      public? true
+      default []
+
+      description "The request headers whose value ties a request to the calls made for it, for systems that pass no trace id on."
     end
 
     timestamps()

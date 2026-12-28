@@ -7,6 +7,11 @@ defmodule AlterneraWeb.SimulationLive.Form do
   stored. A sent request and a rule go by a `key` of the page (`"s1"`,
   `"r2"`), which names their inputs and events; their stored `id`, which
   names them in a run's result, is kept beside it.
+
+  The send rows are kept as two lists: `sends`, the saved requests at a
+  steady rate, and `recorded`, the rows that name requests of the recorded
+  window (`"w3"`), whose order decides. They are stored as one, the saved
+  ones first.
   """
 
   alias Alternera.HostPattern
@@ -22,6 +27,12 @@ defmodule AlterneraWeb.SimulationLive.Form do
   @max_volume 10_000
   @max_name 200
   @max_typed 40
+  @max_speed 1000
+  @min_speed 0.01
+  @max_repeat 1000
+  @max_factor 100
+  @max_header 100
+  @header ~r/\A[A-Za-z0-9!#$%&'*+.^_`|~-]+\z/
 
   @type t :: map()
 
@@ -37,8 +48,16 @@ defmodule AlterneraWeb.SimulationLive.Form do
       stop: "50",
       sends: [],
       rules: [],
+      recorded: [],
       rest: "none",
       rest_mock_ids: [],
+      rest_factor: "1",
+      rest_volume: "1",
+      rest_pipeline_id: "",
+      speed: "1",
+      repeat: "1",
+      sequence_header: "",
+      correlation_headers: "",
       steps: [],
       seq: 0
     }
@@ -47,7 +66,9 @@ defmodule AlterneraWeb.SimulationLive.Form do
   @doc "A saved simulation. `saved_id` is the built-in Saved environment's, the same as none."
   @spec of(struct(), String.t() | nil) :: t()
   def of(%Simulation{} = simulation, saved_id \\ nil) do
-    sends = numbered(simulation.send_rows, "s", &send_of/2)
+    {recorded, saved} = Enum.split_with(simulation.send_rows, &Rows.recorded?/1)
+    sends = numbered(saved, "s", &send_of/2)
+    recorded = numbered(recorded, "w", &recorded_of/2)
     rules = numbered(simulation.answer_rules, "r", &rule_of/2)
 
     %{
@@ -58,12 +79,24 @@ defmodule AlterneraWeb.SimulationLive.Form do
       stop: to_string(simulation.stop_at_failed_percent),
       sends: sends,
       rules: rules,
-      rest: if(simulation.rest_mock_ids == [], do: "none", else: "mock"),
+      recorded: recorded,
+      rest: rest_of(simulation),
       rest_mock_ids: simulation.rest_mock_ids,
+      rest_factor: text(simulation.rest_time_factor),
+      rest_volume: text(simulation.rest_volume),
+      rest_pipeline_id: simulation.rest_pipeline_id || "",
+      speed: text(simulation.playback_speed),
+      repeat: text(simulation.repeat),
+      sequence_header: simulation.sequence_header || "",
+      correlation_headers: Enum.join(simulation.correlation_headers, ", "),
       steps: simulation.allowed_steps,
-      seq: max(length(sends), length(rules))
+      seq: Enum.max([length(sends), length(recorded), length(rules)])
     }
   end
+
+  defp rest_of(%{rest_answer: "recorded"}), do: "recorded"
+  defp rest_of(%{rest_mock_ids: []}), do: "none"
+  defp rest_of(_mocks), do: "mock"
 
   defp numbered(rows, letter, fun) do
     rows |> Enum.with_index(1) |> Enum.map(fn {row, n} -> fun.(row, "#{letter}#{n}") end)
@@ -81,7 +114,14 @@ defmodule AlterneraWeb.SimulationLive.Form do
     }
   end
 
-  defp rule_of(row, key) do
+  defp recorded_of(row, key) do
+    row
+    |> matched_of(key)
+    |> Map.merge(%{volume: text(row["volume"]), pipeline_id: row["pipeline_id"] || ""})
+  end
+
+  # The host and conditions of a row that matches requests.
+  defp matched_of(row, key) do
     any? = row["host_pattern"] == nil or HostPatternField.any_host_pattern?(row["host_pattern"])
 
     %{
@@ -89,12 +129,20 @@ defmodule AlterneraWeb.SimulationLive.Form do
       id: row["id"],
       any_host: any?,
       host: if(any?, do: "", else: row["host_pattern"]),
-      conditions: conditions_of(row["conditions"]),
+      conditions: conditions_of(row["conditions"])
+    }
+  end
+
+  defp rule_of(row, key) do
+    row
+    |> matched_of(key)
+    |> Map.merge(%{
       answer: row["answer"],
+      factor: text(row["time_factor"] || 1),
       mock_ids: row["mock_ids"] || [],
       pipeline_id: row["pipeline_id"] || "",
       allow_writes: row["allow_writes"] == true
-    }
+    })
   end
 
   # The condition editor's map. Those switched off elsewhere decide nothing.
@@ -122,9 +170,18 @@ defmodule AlterneraWeb.SimulationLive.Form do
          environment_id: blank_to_nil(form.environment_id),
          duration_seconds: seconds(form),
          stop_at_failed_percent: stop,
-         send_rows: Enum.map(form.sends, &send_attrs/1),
+         send_rows:
+           Enum.map(form.sends, &send_attrs/1) ++ Enum.map(form.recorded, &recorded_attrs/1),
          answer_rules: Enum.map(form.rules, &rule_attrs/1),
          rest_mock_ids: if(form.rest == "mock", do: form.rest_mock_ids, else: []),
+         rest_answer: if(form.rest == "recorded", do: "recorded", else: "mock"),
+         rest_time_factor: factor(form.rest, form.rest_factor) * 1.0,
+         rest_volume: volume(%{volume: form.rest_volume}) * 1.0,
+         rest_pipeline_id: blank_to_nil(form.rest_pipeline_id),
+         playback_speed: speed(form) * 1.0,
+         repeat: repeat(form),
+         sequence_header: blank_to_nil(String.trim(form.sequence_header)),
+         correlation_headers: header_names(form.correlation_headers),
          allowed_steps:
            if(steps == :unread, do: form.steps, else: Enum.filter(form.steps, &(&1 in steps)))
        }}
@@ -147,15 +204,30 @@ defmodule AlterneraWeb.SimulationLive.Form do
     }
   end
 
-  defp rule_attrs(rule) do
-    {:ok, host} = if rule.any_host, do: {:ok, :any}, else: HostPattern.parse(rule.host)
+  defp recorded_attrs(row) do
+    {:ok, volume} = number(row.volume)
 
-    common = %{
-      "id" => rule.id,
+    row
+    |> matched_attrs()
+    |> Map.merge(%{
+      "kind" => "recorded",
+      "volume" => volume,
+      "pipeline_id" => blank_to_nil(row.pipeline_id)
+    })
+  end
+
+  defp matched_attrs(row) do
+    {:ok, host} = if row.any_host, do: {:ok, :any}, else: HostPattern.parse(row.host)
+
+    %{
+      "id" => row.id,
       "host_pattern" => HostPattern.to_string(host),
-      "conditions" => conditions(rule),
-      "answer" => rule.answer
+      "conditions" => conditions(row)
     }
+  end
+
+  defp rule_attrs(rule) do
+    common = rule |> matched_attrs() |> Map.put("answer", rule.answer)
 
     Map.merge(
       common,
@@ -168,8 +240,40 @@ defmodule AlterneraWeb.SimulationLive.Form do
             "pipeline_id" => blank_to_nil(rule.pipeline_id),
             "allow_writes" => rule.allow_writes
           }
+
+        "recorded" ->
+          %{"time_factor" => factor("recorded", rule.factor)}
       end
     )
+  end
+
+  @doc """
+  The rows, rules and what is said of everything else as they would be
+  stored, for `Simulator.Outline`; `:error` while one of them cannot be.
+  """
+  @spec working(t()) :: {:ok, map()} | :error
+  def working(form) do
+    wrong? =
+      form
+      |> errors()
+      |> Enum.any?(fn
+        {{_key, field}, _error} -> field in [:host, :conditions, :volume, :factor]
+        {field, _error} -> field == :rest_volume
+      end)
+
+    if wrong? do
+      :error
+    else
+      {:ok,
+       %{
+         send_rows: Enum.map(form.recorded, &recorded_attrs/1),
+         answer_rules: Enum.map(form.rules, &rule_attrs/1),
+         rest_volume: volume(%{volume: form.rest_volume}) * 1.0,
+         rest_pipeline_id: blank_to_nil(form.rest_pipeline_id),
+         rest_answer: if(form.rest == "recorded", do: "recorded", else: "mock"),
+         rest_mock_ids: if(form.rest == "mock", do: form.rest_mock_ids, else: [])
+       }}
+    end
   end
 
   defp blank_to_nil(""), do: nil
@@ -186,18 +290,28 @@ defmodule AlterneraWeb.SimulationLive.Form do
         steps: Enum.sort(form.steps),
         rest_mock_ids: if(form.rest == "mock", do: form.rest_mock_ids, else: []),
         # Neither row's key is stored: a form saved and read again has others.
+        rest_factor: if(form.rest == "recorded", do: form.rest_factor, else: "1"),
+        sequence_header: String.trim(form.sequence_header),
+        correlation_headers: header_names(form.correlation_headers),
         sends: Enum.map(form.sends, &%{&1 | key: nil}),
+        recorded: Enum.map(form.recorded, &comparable_match/1),
         rules: Enum.map(form.rules, &comparable_rule/1)
     }
   end
 
-  defp comparable_rule(rule) do
-    rule = %{rule | key: nil, conditions: conditions(rule)}
-    rule = if rule.any_host, do: %{rule | host: ""}, else: rule
+  defp comparable_match(row) do
+    row = %{row | key: nil, conditions: conditions(row)}
+    if row.any_host, do: %{row | host: ""}, else: row
+  end
 
-    if rule.answer == "mock",
-      do: %{rule | pipeline_id: "", allow_writes: false},
-      else: %{rule | mock_ids: []}
+  defp comparable_rule(rule) do
+    rule = comparable_match(rule)
+
+    case rule.answer do
+      "mock" -> %{rule | pipeline_id: "", allow_writes: false, factor: "1"}
+      "real" -> %{rule | mock_ids: [], factor: "1"}
+      "recorded" -> %{rule | mock_ids: [], pipeline_id: "", allow_writes: false}
+    end
   end
 
   # -- what is typed ---------------------------------------------------------
@@ -215,7 +329,9 @@ defmodule AlterneraWeb.SimulationLive.Form do
   def put(form, params, known) do
     fields = group(params, "simulation")
     sends = group(params, "send")
+    recorded = group(params, "recorded")
     rules = group(params, "rule")
+    rest = group(params, "rest")
 
     %{
       form
@@ -224,9 +340,18 @@ defmodule AlterneraWeb.SimulationLive.Form do
         stop: typed(fields["stop"], form.stop),
         environment_id:
           one_of(fields["environment_id"], ["" | known.environments], form.environment_id),
+        speed: typed(fields["speed"], form.speed),
+        repeat: typed(fields["repeat"], form.repeat),
+        sequence_header: typed(fields["sequence_header"], form.sequence_header),
+        correlation_headers: typed(fields["correlation_headers"], form.correlation_headers),
         sends: Enum.map(form.sends, &put_send(&1, group(sends, &1.key), known)),
+        recorded: Enum.map(form.recorded, &put_recorded(&1, group(recorded, &1.key), known)),
         rules: Enum.map(form.rules, &put_rule_fields(&1, group(rules, &1.key), known)),
-        rest: one_of(group(params, "rest")["answer"], ~w(mock none), form.rest),
+        rest: one_of(rest["answer"], ~w(recorded mock none), form.rest),
+        rest_factor: typed(rest["factor"], form.rest_factor),
+        rest_volume: typed(rest["volume"], form.rest_volume),
+        rest_pipeline_id:
+          one_of(rest["pipeline_id"], ["" | known.pipelines], form.rest_pipeline_id),
         steps: put_steps(params["steps"], form.steps, known.steps)
     }
   end
@@ -241,10 +366,20 @@ defmodule AlterneraWeb.SimulationLive.Form do
     }
   end
 
+  defp put_recorded(row, fields, known) do
+    %{
+      row
+      | host: if(row.any_host, do: row.host, else: typed(fields["host"], row.host)),
+        volume: typed(fields["volume"], row.volume),
+        pipeline_id: one_of(fields["pipeline_id"], ["" | known.pipelines], row.pipeline_id)
+    }
+  end
+
   defp put_rule_fields(rule, fields, known) do
     %{
       rule
-      | answer: one_of(fields["answer"], ~w(mock real), rule.answer),
+      | answer: one_of(fields["answer"], ~w(mock real recorded), rule.answer),
+        factor: typed(fields["factor"], rule.factor),
         host: if(rule.any_host, do: rule.host, else: typed(fields["host"], rule.host)),
         pipeline_id: one_of(fields["pipeline_id"], ["" | known.pipelines], rule.pipeline_id),
         allow_writes:
@@ -304,6 +439,7 @@ defmodule AlterneraWeb.SimulationLive.Form do
       host: "",
       conditions: %{},
       answer: "mock",
+      factor: "1",
       mock_ids: [],
       pipeline_id: "",
       allow_writes: false
@@ -312,34 +448,64 @@ defmodule AlterneraWeb.SimulationLive.Form do
     {%{form | rules: form.rules ++ [rule], seq: seq}, rule.key}
   end
 
-  @spec remove_rule(t(), String.t()) :: t()
-  def remove_rule(form, key), do: %{form | rules: Enum.reject(form.rules, &(&1.key == key))}
+  @doc "The form with a row of recorded requests added last, and the row's key."
+  @spec add_recorded(t()) :: {t(), String.t()}
+  def add_recorded(form) do
+    seq = form.seq + 1
 
-  @doc "The form with a rule one place up or down. At the end of the list it stays."
+    row = %{
+      key: "w#{seq}",
+      id: Uniq.UUID.uuid7(),
+      any_host: false,
+      host: "",
+      conditions: %{},
+      volume: "1",
+      pipeline_id: ""
+    }
+
+    {%{form | recorded: form.recorded ++ [row], seq: seq}, row.key}
+  end
+
+  @doc "The form without the answer rule, or the row of recorded requests, `key`."
+  @spec remove_rule(t(), String.t()) :: t()
+  def remove_rule(form, key) do
+    %{
+      form
+      | rules: Enum.reject(form.rules, &(&1.key == key)),
+        recorded: Enum.reject(form.recorded, &(&1.key == key))
+    }
+  end
+
+  @doc """
+  The form with a rule, or a row of recorded requests, one place up or down
+  in its own list. At the end of the list it stays.
+  """
   @spec move_rule(t(), String.t(), :up | :down) :: t()
   def move_rule(form, key, way) do
-    from = Enum.find_index(form.rules, &(&1.key == key))
-    to = from && if(way == :up, do: from - 1, else: from + 1)
+    %{form | rules: moved(form.rules, key, way), recorded: moved(form.recorded, key, way)}
+  end
 
-    if to && to in 0..(length(form.rules) - 1)//1,
-      do: %{form | rules: Enum.slide(form.rules, from, to)},
-      else: form
+  defp moved(rows, key, way) do
+    from = Enum.find_index(rows, &(&1.key == key))
+    to = from && if(way == :up, do: from - 1, else: from + 1)
+    if to && to in 0..(length(rows) - 1)//1, do: Enum.slide(rows, from, to), else: rows
   end
 
   @spec rule(t(), String.t() | nil) :: map() | nil
   def rule(form, key), do: Enum.find(form.rules, &(&1.key == key))
 
-  @doc "The form with `fun` applied to the rule `key`, if it is there."
+  @doc """
+  The form with `fun` applied to the rule, or the row of recorded requests,
+  `key`, if it is there.
+  """
   @spec update_rule(t(), String.t() | nil, (map() -> map())) :: t()
   def update_rule(form, key, fun) do
-    %{
-      form
-      | rules:
-          Enum.map(form.rules, fn
-            %{key: ^key} = rule -> fun.(rule)
-            rule -> rule
-          end)
-    }
+    update = fn
+      %{key: ^key} = row -> fun.(row)
+      row -> row
+    end
+
+    %{form | rules: Enum.map(form.rules, update), recorded: Enum.map(form.recorded, update)}
   end
 
   @doc "The mocks of a rule, or of `\"rest\"`, Everything else."
@@ -398,8 +564,17 @@ defmodule AlterneraWeb.SimulationLive.Form do
       {{"rest", :mocks},
        if(form.rest == "mock" and form.rest_mock_ids == [],
          do: "Choose at least one mock, or Nothing."
-       )}
-      | Enum.flat_map(form.sends, &send_errors/1) ++ Enum.flat_map(form.rules, &rule_errors/1)
+       )},
+      {{"rest", :factor}, factor_error(form.rest, form.rest_factor)},
+      {:rest_volume,
+       unless(volume(%{volume: form.rest_volume}), do: "Type a number from 0 to 10,000.")},
+      {:speed, unless(speed(form), do: "Type a number from 0.01 to 1,000.")},
+      {:repeat, unless(repeat(form), do: "Type a whole number from 1 to 1,000.")},
+      {:sequence_header, sequence_header_error(form.sequence_header)},
+      {:correlation_headers, correlation_headers_error(form.correlation_headers)}
+      | Enum.flat_map(form.sends, &send_errors/1) ++
+          Enum.flat_map(form.recorded, &recorded_errors/1) ++
+          Enum.flat_map(form.rules, &rule_errors/1)
     ]
     |> Enum.reject(fn {_field, error} -> is_nil(error) end)
     |> Map.new()
@@ -409,8 +584,8 @@ defmodule AlterneraWeb.SimulationLive.Form do
   @spec typing_errors(map()) :: map()
   def typing_errors(errors) do
     Map.filter(errors, fn
-      {{_key, field}, _error} -> field in [:rate, :volume]
-      {field, _error} -> field in [:minutes, :stop]
+      {{_key, field}, _error} -> field in [:rate, :volume, :factor]
+      {field, _error} -> field in [:minutes, :stop, :speed, :repeat, :rest_volume]
     end)
   end
 
@@ -436,14 +611,68 @@ defmodule AlterneraWeb.SimulationLive.Form do
     ]
   end
 
-  defp rule_errors(rule) do
+  defp recorded_errors(row) do
     [
-      {{rule.key, :host}, unless(rule.any_host, do: host_error(rule.host))},
-      {{rule.key, :conditions}, conditions_error(rule)},
-      {{rule.key, :mocks},
-       if(rule.answer == "mock" and rule.mock_ids == [], do: "Choose at least one mock.")}
+      {{row.key, :volume}, unless(volume(row), do: "Type a number from 0 to 10,000.")}
+      | match_errors(row)
     ]
   end
+
+  defp match_errors(row) do
+    [
+      {{row.key, :host}, unless(row.any_host, do: host_error(row.host))},
+      {{row.key, :conditions}, conditions_error(row)}
+    ]
+  end
+
+  defp rule_errors(rule) do
+    [
+      {{rule.key, :mocks},
+       if(rule.answer == "mock" and rule.mock_ids == [], do: "Choose at least one mock.")},
+      {{rule.key, :factor}, factor_error(rule.answer, rule.factor)}
+      | match_errors(rule)
+    ]
+  end
+
+  defp factor_error("recorded", text) do
+    case number(text) do
+      {:ok, factor} when factor <= @max_factor -> nil
+      _other -> "Type a number from 0 to 100."
+    end
+  end
+
+  defp factor_error(_answer, _text), do: nil
+
+  # What the recorded time is multiplied by; 1 where it is not used.
+  defp factor("recorded", text) do
+    {:ok, factor} = number(text)
+    factor
+  end
+
+  defp factor(_answer, _text), do: 1
+
+  defp sequence_header_error(text) do
+    case String.trim(text) do
+      "" -> nil
+      name -> header_error(name)
+    end
+  end
+
+  defp correlation_headers_error(text),
+    do: text |> header_names() |> Enum.find_value(&header_error/1)
+
+  defp header_error(name) do
+    cond do
+      String.length(name) > @max_header -> "A header name has at most #{@max_header} characters."
+      name =~ @header -> nil
+      true -> "#{String.slice(name, 0, 40)} is not a header name."
+    end
+  end
+
+  @doc "The header names of a list typed with commas between them."
+  @spec header_names(String.t()) :: [String.t()]
+  def header_names(text),
+    do: text |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
 
   # The first of its conditions that no request could meet.
   defp conditions_error(rule) do
@@ -517,6 +746,47 @@ defmodule AlterneraWeb.SimulationLive.Form do
       _other -> nil
     end
   end
+
+  defp speed(form) do
+    case number(form.speed) do
+      {:ok, speed} when speed >= @min_speed and speed <= @max_speed -> speed
+      _other -> nil
+    end
+  end
+
+  defp repeat(form) do
+    case whole(form.repeat) do
+      {:ok, repeat} when repeat in 1..@max_repeat -> repeat
+      _other -> nil
+    end
+  end
+
+  @doc """
+  Whether a run would play the recorded window: something of it has a Volume
+  above 0 (`Simulator.Plan`).
+  """
+  @spec plays?(t()) :: boolean()
+  def plays?(form) do
+    Enum.any?([%{volume: form.rest_volume} | form.recorded], &((volume(&1) || 0) > 0))
+  end
+
+  @doc """
+  How long one pass of a window of `window_s` seconds takes at the playback
+  speed, and all the passes as a run plays them, a day at most: `{pass_s,
+  run_s}`, or nil while the speed or Repeat is not a number.
+  """
+  @spec played(t(), number()) :: {pos_integer(), pos_integer()} | nil
+  def played(form, window_s) do
+    with speed when speed != nil <- speed(form),
+         repeat when repeat != nil <- repeat(form) do
+      {max(ceil(window_s / speed), 1),
+       ceil(window_s / speed * repeat) |> max(1) |> min(Simulation.max_duration_s())}
+    end
+  end
+
+  @doc "How many times the window is played; nil while it is not a number."
+  @spec passes(t()) :: pos_integer() | nil
+  def passes(form), do: repeat(form)
 
   @doc "How long a run sends, in seconds, or nil while it is not a length."
   @spec seconds(t()) :: pos_integer() | nil

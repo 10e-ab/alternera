@@ -1136,9 +1136,11 @@ because the remaining legs are independent evidence. `:cancelled` is not
 [[simulator]]
 === The traffic simulator
 
-A simulation (`Testing.Simulation`) sends several saved requests through the
-proxy, each at its own steady rate, and says what answers the calls they lead
-to: mocks, or the real systems the tenant allows. It is no part of the
+A simulation (`Testing.Simulation`) sends requests through the proxy, saved
+requests each at its own steady rate, or the requests of a recorded time
+window at the times they were recorded, and says what answers the calls they
+lead to: mocks, the answers recorded in the window, or the real systems the
+tenant allows. It is no part of the
 Observatory: it belongs to a tenant, runs in the application, and is there
 only with the tenant's feature switch `:simulator`, which is off by default.
 Its screens are the Simulations tab on the Tests page
@@ -1151,9 +1153,14 @@ page (`SimulationRunLive`) and the allowed hosts in the tenant settings
 `Simulation.Rows` whenever they are saved. A send row names a saved request,
 a rate per second, minute or hour, a Volume the rate is multiplied by (0
 sends nothing) and, optionally, the private pipeline that prepares each
-request. An answer rule has a host pattern and conditions on the request's
-head, and answers with mocks or with the real system. A request no rule
-matches falls under the rest (`rest_mock_ids`).
+request. A send row of the kind `recorded` names requests of the window
+instead, by a host pattern and conditions, with a Volume and a pipeline; a
+recorded request no such row matches is sent at `rest_volume`, prepared by
+`rest_pipeline_id`. An answer rule has a host pattern and conditions on the
+request's head, and answers with mocks, with the real system, or with the
+recorded answer (`recorded`, its response time multiplied by `time_factor`).
+A request no rule matches falls under the rest: `rest_mock_ids`, or the
+recording when `rest_answer` is `recorded`.
 
 [cols="1,2"]
 |===
@@ -1175,6 +1182,17 @@ matches falls under the rest (`rest_mock_ids`).
 
 | `Sender`, `Connection`
 | Send one share of the requests, each at its planned time.
+
+| `Recording`, `Kept`
+| Copy a recorded window into the simulation's own table and read it in
+  bulk.
+
+| `Loader`, `Answers`
+| Read the kept copy a stretch ahead of the clock for the sender, and hold
+  the recorded answers of that stretch for the doors.
+
+| `Outline`
+| Says for the setup page what the rows and rules mean for the window.
 
 | `Registry`
 | The runs and their trace ids in ETS, on every node.
@@ -1214,6 +1232,78 @@ outside are held to `allowed_steps`. A saved request with
 Re-authorize gets its token from `AuthTokenCache` in a scope of the run's
 own, so a token a mock issued never reaches ordinary traffic.
 
+[[simulator-window]]
+==== A recorded window
+
+`Recording.copy/4` sets a window on a simulation (`recorded_from`,
+`recorded_to`; it must have ended and is at most 24 hours long) and copies
+it in a task under `Simulator.Tasks`: the recordings themselves are dropped
+by retention, so a simulation keeps what it plays. The task reads the
+tenant's `http_exchanges` of the window by id, 500 at a time, leaves out
+`CONNECT` and every exchange a simulation run made, and writes one row of
+`Testing.SimulationExchange` (table `simulation_exchanges`) for each: the
+request as the client sent it (`Proxy.OriginalRequest`), the answer, the
+offset from the window's start in microseconds, and the reason it cannot be
+used, if any. A request whose body was recorded in part is `cut`, one whose
+body cannot be read is `lost`, one with values removed by stored redaction
+is `redacted` (the fields are listed in `redacted`), an upgrade is
+`websocket`; an answer is `none`, `cut` or `lost`. A body over 4 MiB
+(`max_kept_body_bytes`) counts as cut, and is not read when the exchange's
+recorded size already says so. The rows of a page are inserted in batches
+of at most 32 MiB of bodies, so a page of large bodies is never in memory
+whole. A copy holds at most 2,000,000
+exchanges (`max_kept_exchanges`); a larger window fails, and nothing of it
+is kept. The simulation's `recording` map holds the status (`copying`,
+`ready`, `failed`), the counts and the copying node; progress is broadcast
+(`Recording.subscribe/1`), not written. A copy whose node stopped is marked
+failed by the sweep that marks interrupted runs. The rows go with their
+simulation (`on_delete: :delete`). `Recording.clear/2` removes the window
+and its rows, and sets a `rest_answer` of `recorded` back to `mock`: without
+a window there is nothing to answer from.
+
+`Kept.link/1` then puts the flows together in one statement. The rows that
+share `trace_id` are a flow; a row's `trace_id` is the exchange's, or a UUID
+made from the value of the first of the simulation's `correlation_headers`
+the request carries. The earliest row of a flow is the client's request
+(`client`) when no pipeline made it; a flow whose earliest row is a
+pipeline's own call began before the window and is never sent. Requests a
+client made in one trace are one flow too: the first is sent, and the
+others count as calls it led to. Every row
+gets its request's id as `root_id` and an `ordinal`, its place among the
+flow's calls to the same method, host and path.
+
+A simulation with a ready copy plays it when `rest_volume` or the Volume of
+a recorded row is above 0. The run then lasts the window's length divided by
+`playback_speed`, times `repeat`, at most 24 hours, whatever
+`duration_seconds` says, and a start is refused when the window's average
+rate, at the highest Volume of any row, is above `max_per_second`. A
+simulation that does not play a window is refused a start when a rule or
+`rest_answer` answers from the recording: a recorded answer is found by the
+window's request a call belongs to, and there is none.
+
+Each sender has a `Loader`, linked to it. It reads the clients' requests in
+the order of their time (`Kept.clients/3`, by `(offset_us, id)` after a
+cursor) and goes no further than the lookahead: the requests due within the
+next 60 seconds of the run (`lookahead_ms`), 1,000 a delivery
+(`lookahead_requests`), at most 256 MiB of request bodies
+(`lookahead_bytes`). A page carries bodies up to 64 KiB; a larger one is
+read when its request is handed over. A request recorded `offset` into the window is due
+`(pass × window + offset) / playback_speed` after the start. The first send
+row whose host and conditions match decides its Volume and pipeline, else
+the rest. A Volume sends the request that many times, spread evenly until
+the next recorded request; a fraction is added up over the row's requests,
+so 2.5 sends two copies of every request and a third of every other one. A
+request that cannot be sent is left out and counted with its reason; a
+redacted one goes when its row has a pipeline, which is there to write the
+values. Before a delivery reaches the sender, the answers of its flows are
+in `Answers` on every node; if a node does not take them, the delivery is
+counted as not sent. Each entry carries the monotonic time it is dropped
+at; a monotonic clock is a node's own, so another node moves that time to
+its own clock when it takes the entries (`Answers.put_from/2`). The sender asks for more when fewer than 500 loaded
+requests wait, merges them with the steady rows by due time, and never
+sends one it was not handed: a loader that is behind makes requests late,
+counted as `loaded_late`.
+
 ==== Recognising a request
 
 Each sent request gets a fresh random trace id in `traceparent`.
@@ -1222,7 +1312,9 @@ whose id did not reach them all is not sent. At both doors
 `Proxy.Simulated.arrive/2` looks the trace id up, for a request of the same
 tenant only, and the answer travels as `auth_info.simulation`. The first
 arrival is the sent request, the later ones the calls it led to; a system
-that passes `traceparent` on is recognised without any other header. The id
+that passes `traceparent` on is recognised without any other header. A
+request sent from a recorded window carries the id of its kept row with the
+trace (`source`), which is what its calls' recorded answers are found by. The id
 says nothing by itself and is never derived from anything.
 
 An id is kept for ten minutes, and a run for as long after its end. Until
@@ -1249,6 +1341,26 @@ upstream key exchange), is refused when the simulation is saved
   and the run has concurrency slots of its own (`MockConcurrency`). A mock
   with no conditions matches nothing, here as elsewhere, so a run does not
   start with one.
+* *Recorded answers*: no pipeline runs. `ProxyHook.decide/2` looks the
+  answer up once, in `Answers` (ETS, on the node the call arrived at), and
+  carries it on `Simulated.recorded`; `TestMatcher` hands it on as a mock
+  with no test behind it (`Simulator.recorded_mock/1`), and `TestExecutor`
+  serves it after the recorded response time multiplied by the rule's
+  `time_factor`, without the origin's `Content-Encoding`, `Content-Length`
+  and `Transfer-Encoding` and without a header whose value was redacted. It
+  records no test execution. The sent request gets the answer the client
+  got. A call it led to gets the recorded call with the same number in the
+  simulation's `sequence_header`, when the request carries one the
+  recording knows, else the call in the same place among the flow's calls
+  to the same method, host and path, counted per sent request on the
+  arriving node. A pipeline makes its calls one after the other, so their
+  places are the recording's; two calls another system made to one address
+  may arrive in either order, and such an answer is counted as
+  `maybe_mismatched`. A call with no recorded call in its place, or whose
+  recorded answer is missing or cut, is refused as
+  `simulation_no_recording` and counted as `missed`. A flow's answers are
+  dropped 60 seconds after its last copy was due (the request timeout plus
+  30 seconds), and all of a run's when it ends.
 * *Real system*: the pipelines run, then the rule's "Prepared by"
   (`Pipelines.SimulatedCall`, `Runner.prepare_call/3`), then the dial is
   asked for.
@@ -1309,7 +1421,10 @@ for each send row, the rest as "Other problems". A WebSocket counts as one call,
 handshake. It is broadcast every second
 (`Simulator.subscribe/1`) and written every fifth. When a recording buffer
 holds a connection back (`RecordingWatermark`), the result says when and for
-how long.
+how long. For a recorded window a row's planned count grows as the loader
+reads it, and the result has the recorded response times of the requests
+sent and the calls answered from the recording beside the run's own, and
+the counts `left_out`, `loaded_late`, `missed` and `maybe_mismatched`.
 
 ==== Simulated traffic among the rest
 

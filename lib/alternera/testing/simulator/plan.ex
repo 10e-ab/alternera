@@ -18,8 +18,11 @@ defmodule Alternera.Testing.Simulator.Plan do
   alias Alternera.Proxy.ReplayExecutor
   alias Alternera.Testing.Environment
   alias Alternera.Testing.SavedRequest
+  alias Alternera.Testing.Simulation
   alias Alternera.Testing.Simulation.Rows
   alias Alternera.Testing.Simulator.Limits
+  alias Alternera.Testing.Simulator.Loader
+  alias Alternera.Testing.Simulator.Recording
   alias Alternera.Testing.Simulator.Rules
   alias Alternera.Testing.Test
   alias Alternera.Testing.VariableSubstitutor
@@ -42,6 +45,7 @@ defmodule Alternera.Testing.Simulator.Plan do
           duration_s: pos_integer(),
           stop_at_failed_percent: pos_integer(),
           rows: [row()],
+          recorded: map() | nil,
           parts: map(),
           setup: map()
         }
@@ -52,16 +56,29 @@ defmodule Alternera.Testing.Simulator.Plan do
     tenant_id = simulation.tenant_id
     ctx = %{tenant_id: tenant_id, actor: actor}
     sent = Enum.filter(simulation.send_rows, &(Rows.per_second(&1) > 0))
-    used = pipeline_ids(sent ++ simulation.answer_rules)
+    played? = played?(simulation)
+    from_window = if played?, do: Enum.filter(simulation.send_rows, &Rows.recorded?/1), else: []
+
+    used =
+      pipeline_ids(
+        sent ++
+          from_window ++
+          simulation.answer_rules ++
+          if(played?, do: [%{"pipeline_id" => simulation.rest_pipeline_id}], else: [])
+      )
 
     {environment, e0} = environment(simulation, ctx)
-    {requests, e1} = requests(sent, simulation.send_rows, ctx)
+    {requests, e1} = requests(sent, simulation.send_rows, played?, ctx)
     {compiled, e2} = pipelines(used, ctx)
     {mocks, e3} = mocks(simulation, ctx)
     {rows, e4} = rows(sent, requests, compiled, ctx)
-    {variables, e5} = variables(simulation.answer_rules, environment, ctx)
+    {variables, e5} = variables(simulation.answer_rules ++ from_window, environment, ctx)
+    recorded = if played?, do: recorded(simulation, from_window, compiled, variables)
+    duration_s = duration_s(simulation, recorded)
 
-    case e0 ++ e1 ++ e2 ++ e3 ++ e4 ++ e5 ++ rate_errors(sent) do
+    e6 = recorded_answer_errors(simulation, played?)
+
+    case e0 ++ e1 ++ e2 ++ e3 ++ e4 ++ e5 ++ e6 ++ rate_errors(sent, recorded, duration_s) do
       [] ->
         {:ok,
          %{
@@ -70,11 +87,15 @@ defmodule Alternera.Testing.Simulator.Plan do
            tenant_id: tenant_id,
            environment_id: environment.id,
            started_by_id: actor_id(actor),
-           duration_s: simulation.duration_seconds,
+           duration_s: duration_s,
            stop_at_failed_percent: simulation.stop_at_failed_percent,
            rows: rows,
+           recorded: recorded,
            parts: simulation |> parts(compiled, mocks) |> Map.put(:variables, variables),
-           setup: setup(simulation, environment, requests, compiled, mocks)
+           setup:
+             simulation
+             |> setup(environment, requests, compiled, mocks)
+             |> Map.merge(window_setup(simulation, recorded, duration_s))
          }}
 
       errors ->
@@ -134,12 +155,92 @@ defmodule Alternera.Testing.Simulator.Plan do
 
   # -- what is sent ----------------------------------------------------------
 
+  # -- the recorded window ---------------------------------------------------
+
+  # The window is played when its copy is ready and something of it would be
+  # sent. A simulation with a window that sends nothing of it runs as one
+  # without: for its own length, with its saved requests.
+  defp played?(simulation) do
+    Recording.ready?(simulation) and
+      (simulation.rest_volume > 0 or
+         Enum.any?(simulation.send_rows, &(Rows.recorded?(&1) and &1["volume"] > 0)))
+  end
+
+  # A recorded answer belongs to a request of the window: with nothing of
+  # the window sent there is none, and every call it was to answer would fail.
+  defp recorded_answer_errors(_simulation, true), do: []
+
+  defp recorded_answer_errors(simulation, false) do
+    rules? = Enum.any?(simulation.answer_rules, &(&1["answer"] == "recorded"))
+
+    cond do
+      not rules? and simulation.rest_answer != "recorded" ->
+        []
+
+      Recording.ready?(simulation) ->
+        [
+          "Recorded answers need requests of the recorded window: give a row of recorded requests, or Everything else, a Volume above 0."
+        ]
+
+      true ->
+        [
+          "Recorded answers need a recorded window: copy one, or choose another answer for #{if rules?, do: "the rules that answer from the recording", else: "Everything else"}."
+        ]
+    end
+  end
+
+  # What the run's loader needs (`Simulator.Loader`).
+  defp recorded(simulation, from_window, compiled, variables) do
+    %{
+      rows: Loader.compile(from_window, compiled),
+      rest: %{
+        id: Loader.rest(),
+        volume: simulation.rest_volume * 1.0,
+        compiled: compiled[simulation.rest_pipeline_id]
+      },
+      variables: variables,
+      window_us: Recording.window_us(simulation),
+      speed: simulation.playback_speed * 1.0,
+      repeat: simulation.repeat,
+      requests: get_in(simulation.recording, ["requests"]) || 0
+    }
+  end
+
+  # A window lasts its own length, at the playback speed, once for each
+  # repeat. Longer than a day it is cut, and the run says so.
+  defp duration_s(simulation, nil), do: simulation.duration_seconds
+
+  defp duration_s(_simulation, recorded) do
+    seconds = ceil(recorded.window_us / 1_000_000 / recorded.speed * recorded.repeat)
+    seconds |> max(1) |> min(Simulation.max_duration_s())
+  end
+
+  defp window_setup(_simulation, nil, _duration_s), do: %{}
+
+  defp window_setup(simulation, recorded, duration_s) do
+    %{
+      "duration_seconds" => duration_s,
+      "window" => %{
+        "from" => DateTime.to_iso8601(simulation.recorded_from),
+        "to" => DateTime.to_iso8601(simulation.recorded_to),
+        "requests" => recorded.requests,
+        "calls" => get_in(simulation.recording, ["calls"]) || 0,
+        "playback_speed" => simulation.playback_speed,
+        "repeat" => simulation.repeat,
+        "rest_volume" => simulation.rest_volume,
+        "rest_answer" => simulation.rest_answer,
+        "rest_time_factor" => simulation.rest_time_factor
+      }
+    }
+  end
+
   # A row at Volume 0 is read too, for its name in the setup. It may be gone.
-  defp requests([], _rows, _ctx),
+  defp requests([], _rows, false, _ctx),
     do: {%{}, ["Nothing would be sent: add a request with a Volume above 0."]}
 
-  defp requests(sent, rows, ctx) do
-    found = read(SavedRequest, rows |> Enum.map(& &1["saved_request_id"]) |> Enum.uniq(), ctx)
+  defp requests(sent, rows, _played?, ctx) do
+    ids = rows |> Enum.map(& &1["saved_request_id"]) |> Enum.reject(&is_nil/1) |> Enum.uniq()
+    found = read(SavedRequest, ids, ctx)
 
     missing =
       if Enum.all?(sent, &is_map_key(found, &1["saved_request_id"])),
@@ -190,8 +291,13 @@ defmodule Alternera.Testing.Simulator.Plan do
         {:error, "#{saved.name} cannot be sent from here: this node does not listen at its door."}
   end
 
-  defp rate_errors(sent) do
-    total = sent |> Enum.map(&Rows.per_second/1) |> Enum.sum()
+  # The window's part is its average: the most any of its rows sends of a
+  # request, times its requests, over the run's length. A burst within it may
+  # go above; the connections bound that (`Limits.max_connections/0`).
+  defp rate_errors(sent, recorded, duration_s) do
+    total =
+      (sent |> Enum.map(&Rows.per_second/1) |> Enum.sum()) + window_rate(recorded, duration_s)
+
     max = Limits.max_per_second()
 
     if total > max,
@@ -200,6 +306,13 @@ defmodule Alternera.Testing.Simulator.Plan do
           "One run may send #{max} a second."
       ],
       else: []
+  end
+
+  defp window_rate(nil, _duration_s), do: 0.0
+
+  defp window_rate(recorded, duration_s) do
+    volume = [recorded.rest | recorded.rows] |> Enum.map(& &1.volume) |> Enum.max()
+    recorded.requests * volume * recorded.repeat / duration_s
   end
 
   # -- the pipelines ---------------------------------------------------------
@@ -264,12 +377,23 @@ defmodule Alternera.Testing.Simulator.Plan do
 
     %{
       :rules => rules,
+      :rest_answer =>
+        if(simulation.rest_answer == "recorded",
+          do: {:recorded, simulation.rest_time_factor * 1.0},
+          else: :mocks
+        ),
+      :sequence_header => sequence_header(simulation.sequence_header),
       :allowed_steps => MapSet.new(simulation.allowed_steps),
       {:mocks, Rules.rest()} => in_order(simulation.rest_mock_ids, mocks)
     }
     |> Map.merge(chosen)
     |> Map.merge(prepared)
   end
+
+  defp sequence_header(name) when is_binary(name) and name != "",
+    do: Alternera.HeaderUtils.entering_name(name)
+
+  defp sequence_header(_none), do: nil
 
   # As ordinary traffic tries them: by priority, then the oldest.
   defp in_order(ids, mocks) do
@@ -294,7 +418,7 @@ defmodule Alternera.Testing.Simulator.Plan do
       "allowed_steps" => simulation.allowed_steps,
       "sent" =>
         for row <- simulation.send_rows do
-          saved = requests[row["saved_request_id"]]
+          saved = row["saved_request_id"] && requests[row["saved_request_id"]]
 
           Map.merge(row, %{
             "name" => saved && saved.name,

@@ -7,6 +7,11 @@ defmodule AlterneraWeb.SimulationRunLive.Result do
   by id, so a send row that sent nothing has its row too. A run stored before
   the totals held a row's calls (`sent_to`, `led_to`) or the sums by rule
   (`answers`) shows none.
+
+  A run that played a recorded window has it in its setup (`"window"`). Its
+  rows of recorded requests, and the requests no row matched (`"rest"`), are
+  planned as the window is read, and its times stand beside the recorded
+  ones.
   """
 
   import AlterneraWeb.Tests.SimulationParts,
@@ -42,10 +47,67 @@ defmodule AlterneraWeb.SimulationRunLive.Result do
   @spec elapsed_s(map()) :: non_neg_integer()
   def elapsed_s(run), do: min(run.totals["elapsed_s"] || 0, duration_s(run))
 
-  @doc "The requests a second the setup asks for."
+  @doc "The recorded window the run played, as its setup says it, or nil."
+  @spec window(map()) :: map() | nil
+  def window(run), do: run.setup["window"]
+
+  @doc """
+  The requests a second the setup asks for. Of a recorded window it is what
+  was read of it so far, over the time that took: the window has no rate of
+  its own.
+  """
   @spec planned_per_second(map()) :: float()
-  def planned_per_second(run),
-    do: run.setup |> list("sent") |> Enum.map(&Rows.per_second/1) |> Enum.sum()
+  def planned_per_second(run) do
+    steady = run.setup |> list("sent") |> Enum.map(&Rows.per_second/1) |> Enum.sum()
+    steady + from_window_per_second(run)
+  end
+
+  defp from_window_per_second(run) do
+    over = if run.status == :finished, do: duration_s(run), else: elapsed_s(run)
+
+    if window(run) && over > 0 do
+      ids = ["rest" | for(row <- list(run.setup, "sent"), Rows.recorded?(row), do: row["id"])]
+
+      planned =
+        for row <- list(run.totals, "rows"), row["id"] in ids, do: row["planned"] || 0
+
+      Enum.sum(planned) / over
+    else
+      0.0
+    end
+  end
+
+  @doc "Which pass of its window the run is in, and how fast it plays it; nil without a window."
+  @spec playback(map()) :: String.t() | nil
+  def playback(run) do
+    with %{} = window <- window(run) do
+      repeat = max(window["repeat"] || 1, 1)
+      pass_s = max(duration_s(run) / repeat, 1)
+      pass = min(trunc(elapsed_s(run) / pass_s) + 1, repeat)
+
+      speed =
+        case window["playback_speed"] || 1 do
+          speed when speed == 1 -> "Playback as recorded"
+          speed -> "Playback ×#{plain(speed)}"
+        end
+
+      "Pass #{pass} of #{repeat}. #{speed}"
+    end
+  end
+
+  @doc "How the window was read: whether the run ended before its end, and what came late."
+  @spec loader(map()) :: %{unread?: boolean(), late: String.t() | nil}
+  def loader(run) do
+    %{
+      unread?: run.totals["window_unread"] == true,
+      late:
+        case run.totals["loaded_late"] || 0 do
+          0 -> nil
+          1 -> "1 request was handed over late by the loader"
+          n -> "#{number(n)} requests were handed over late by the loader"
+        end
+    }
+  end
 
   @doc "How many seconds each point of the run's series covers."
   @spec point_s(map()) :: pos_integer()
@@ -70,7 +132,11 @@ defmodule AlterneraWeb.SimulationRunLive.Result do
         id: "rate",
         label: if(running?, do: "Rate now", else: "Average rate"),
         value: rate_words(if(running?, do: rate_now(run), else: average_rate(run))),
-        detail: "Planned #{rate_words(planned_per_second(run))}"
+        detail:
+          if(window(run),
+            do: "The recording gave #{rate_words(planned_per_second(run))}",
+            else: "Planned #{rate_words(planned_per_second(run))}"
+          )
       },
       Map.merge(%{id: "pace", label: "Pace"}, pace(run))
     ]
@@ -161,7 +227,8 @@ defmodule AlterneraWeb.SimulationRunLive.Result do
             do: "95 of 100 left within #{ms(late)} of their time",
             else: "Nothing has left"
           ),
-          left_out > 0 && "#{number(left_out)} never left"
+          left_out > 0 && "#{number(left_out)} never left",
+          loader(run).late
         ]
         |> Enum.filter(& &1)
         |> Enum.join(", ")
@@ -255,14 +322,16 @@ defmodule AlterneraWeb.SimulationRunLive.Result do
     totals = run.totals |> list("rows") |> Map.new(&{&1["id"], &1})
     kinds = kinds(run)
 
-    for {setup_row, index} <- run.setup |> list("sent") |> Enum.with_index() do
+    rows = list(run.setup, "sent") ++ rest_sent(run, totals)
+
+    for {setup_row, index} <- Enum.with_index(rows) do
       row = Map.get(totals, setup_row["id"], %{})
       targets = row |> list("sent_to") |> busiest_first()
 
       %{
         id: setup_row["id"],
         dom_id: "sent-#{index}",
-        name: setup_row["name"] || "A saved request",
+        name: sent_name(setup_row),
         target: target(targets, setup_row["method"]),
         narrow: narrow(targets),
         opens: targets |> narrow() |> opens(),
@@ -272,10 +341,44 @@ defmodule AlterneraWeb.SimulationRunLive.Result do
         failed: row["failed"] || 0,
         p50_ms: row["p50_ms"],
         p95_ms: row["p95_ms"],
+        recorded_p50_ms: row["recorded_p50_ms"],
+        recorded_p95_ms: row["recorded_p95_ms"],
+        slower?: slower?(row),
         hosts: hosts(targets),
         led_to: row |> list("led_to") |> busiest_first() |> Enum.map(&call(&1, kinds))
       }
     end
+  end
+
+  # The recorded requests no send row matched: a row of the result alone.
+  defp rest_sent(run, totals) do
+    case window(run) do
+      %{} = window ->
+        volume = window["rest_volume"] || 0
+
+        if volume > 0 or is_map_key(totals, "rest"),
+          do: [%{"id" => "rest", "kind" => "recorded", "volume" => volume}],
+          else: []
+
+      nil ->
+        []
+    end
+  end
+
+  defp sent_name(%{"id" => "rest", "kind" => "recorded"}), do: "Everything else"
+
+  defp sent_name(%{"kind" => "recorded"} = row) do
+    {_id, title, conditions} = rule_title(row)
+    "Recorded requests to #{title}#{if conditions, do: ", with conditions"}"
+  end
+
+  defp sent_name(row), do: row["name"] || "A saved request"
+
+  # Whether half of them, or the slowest of them, took longer than recorded.
+  defp slower?(counts) do
+    Enum.any?([{"p50_ms", "recorded_p50_ms"}, {"p95_ms", "recorded_p95_ms"}], fn {now, then} ->
+      is_number(counts[now]) and is_number(counts[then]) and counts[now] > counts[then]
+    end)
   end
 
   defp busiest_first(calls), do: Enum.sort_by(calls, & &1["calls"], :desc)
@@ -324,6 +427,9 @@ defmodule AlterneraWeb.SimulationRunLive.Result do
       failed: call["failed"] || 0,
       p50_ms: call["p50_ms"],
       p95_ms: call["p95_ms"],
+      recorded_p50_ms: call["recorded_p50_ms"],
+      recorded_p95_ms: call["recorded_p95_ms"],
+      slower?: slower?(call),
       notes: call |> call_failures() |> words(),
       hosts: hosts([call])
     }
@@ -332,9 +438,15 @@ defmodule AlterneraWeb.SimulationRunLive.Result do
   defp sent_notes(%{"volume" => volume}, _row) when volume == 0, do: ["Volume ×0, not sent"]
 
   defp sent_notes(_setup_row, row) do
+    left_out =
+      case row["left_out"] || 0 do
+        0 -> []
+        n -> ["#{number(n)} left out: they cannot be sent as they are"]
+      end
+
     case behind(row) do
-      0 -> words(sent_failures(row))
-      n -> words(sent_failures(row)) ++ ["#{number(n)} not sent: the run was behind"]
+      0 -> words(sent_failures(row)) ++ left_out
+      n -> words(sent_failures(row)) ++ ["#{number(n)} not sent: the run was behind" | left_out]
     end
   end
 
@@ -385,6 +497,7 @@ defmodule AlterneraWeb.SimulationRunLive.Result do
   def refusal("simulation_rate"), do: "the highest rate was reached for too long"
   def refusal("simulation_over"), do: "the run was over"
   def refusal("simulation_no_answer"), do: "nothing answers them"
+  def refusal("simulation_no_recording"), do: "the recording has no answer for them"
   def refusal(reason), do: String.replace(reason, "_", " ")
 
   # -- what answered ---------------------------------------------------------
@@ -393,9 +506,19 @@ defmodule AlterneraWeb.SimulationRunLive.Result do
   defp kinds(run) do
     run.setup
     |> list("answers")
-    |> Map.new(&{&1["id"], if(&1["answer"] == "real", do: "Real system", else: "Mock")})
-    |> Map.merge(%{"rest" => "Mock", "pipeline" => "A pipeline", "nothing" => "Nothing"})
+    |> Map.new(&{&1["id"], kind(&1["answer"])})
+    |> Map.merge(%{
+      "rest" => if(rest_recorded?(run), do: kind("recorded"), else: kind("mock")),
+      "pipeline" => "A pipeline",
+      "nothing" => "Nothing"
+    })
   end
+
+  defp kind("real"), do: "Real system"
+  defp kind("recorded"), do: "Recorded answers"
+  defp kind(_mock), do: "Mock"
+
+  defp rest_recorded?(run), do: match?(%{"rest_answer" => "recorded"}, window(run))
 
   @doc """
   A row for each rule of the setup, in its order, then for what no rule
@@ -408,7 +531,8 @@ defmodule AlterneraWeb.SimulationRunLive.Result do
     kinds = kinds(run)
     held = run.totals |> list("held_hosts") |> Enum.group_by(& &1["answered_by"])
     by_id = Map.new(rules, &{&1["id"], &1})
-    rest? = list(run.setup, "rest_mocks") != []
+    rest? = list(run.setup, "rest_mocks") != [] or rest_recorded?(run)
+    factors = factors(run, rules)
 
     hosts =
       run.totals
@@ -438,11 +562,50 @@ defmodule AlterneraWeb.SimulationRunLive.Result do
         failed: call["failed"] || 0,
         p50_ms: call["p50_ms"],
         p95_ms: call["p95_ms"],
-        notes: held_notes(by_id[id], Map.get(held, id, [])) ++ words(call_failures(call)),
+        slower?: slower?(call),
+        notes:
+          recorded_notes(factors[id], call) ++
+            held_notes(by_id[id], Map.get(held, id, [])) ++ words(call_failures(call)),
         hosts: [title | Map.get(hosts, id, [])]
       }
     end
   end
+
+  # What the recorded time is multiplied by, for what the recording answers.
+  defp factors(run, rules) do
+    rest = if rest_recorded?(run), do: window(run)["rest_time_factor"] || 1
+
+    rules
+    |> Map.new(&{&1["id"], if(&1["answer"] == "recorded", do: &1["time_factor"] || 1)})
+    |> Map.put("rest", rest)
+  end
+
+  # Of what the recording answered: how long an answer takes, and whether
+  # every call found one.
+  defp recorded_notes(nil, _call), do: []
+
+  defp recorded_notes(factor, call) do
+    calls = call["calls"] || 0
+    missed = call["missed"] || 0
+    mismatched = call["maybe_mismatched"] || 0
+
+    [
+      time_words(factor),
+      cond do
+        calls == 0 -> nil
+        missed == 0 -> "Every call had a recorded answer"
+        missed == 1 -> "1 call had no recorded answer"
+        true -> "#{number(missed)} calls had no recorded answer"
+      end,
+      mismatched > 0 &&
+        "#{number(mismatched)} answered by their position, which may differ from the recording"
+    ]
+    |> Enum.filter(& &1)
+  end
+
+  defp time_words(factor) when factor == 1, do: "As recorded"
+  defp time_words(factor) when factor == 0, do: "Answers at once"
+  defp time_words(factor), do: "×#{plain(factor)} the recorded time"
 
   defp rule_title(rule) do
     conditions = if rule["conditions"] not in [nil, [], %{}], do: "With conditions"
@@ -473,19 +636,27 @@ defmodule AlterneraWeb.SimulationRunLive.Result do
 
   # -- the filter ------------------------------------------------------------
 
-  @doc "The rows of `sent/2` whose name or a host contains `text`, or only those with a failure in them."
-  @spec filter_sent([map()], String.t(), boolean()) :: [map()]
-  def filter_sent(rows, text, only_failed?) do
+  @doc """
+  The rows of `sent/1` whose name or a host contains `text`, or only those
+  with a failure in them, or only those that took longer than recorded.
+  """
+  @spec filter_sent([map()], String.t(), boolean(), boolean()) :: [map()]
+  def filter_sent(rows, text, only_failed?, only_slower? \\ false) do
     Enum.filter(rows, fn row ->
       contains?([row.name | row.hosts] ++ Enum.flat_map(row.led_to, & &1.hosts), text) and
-        (not only_failed? or row.failed > 0 or Enum.any?(row.led_to, &(&1.failed > 0)))
+        (not only_failed? or row.failed > 0 or Enum.any?(row.led_to, &(&1.failed > 0))) and
+        (not only_slower? or row.slower? or Enum.any?(row.led_to, & &1.slower?))
     end)
   end
 
-  @doc "As `filter_sent/3`, of `answers/1`."
-  @spec filter_answers([map()], String.t(), boolean()) :: [map()]
-  def filter_answers(rows, text, only_failed?) do
-    Enum.filter(rows, &(contains?(&1.hosts, text) and (not only_failed? or &1.failed > 0)))
+  @doc "As `filter_sent/4`, of `answers/1`."
+  @spec filter_answers([map()], String.t(), boolean(), boolean()) :: [map()]
+  def filter_answers(rows, text, only_failed?, only_slower? \\ false) do
+    Enum.filter(
+      rows,
+      &(contains?(&1.hosts, text) and (not only_failed? or &1.failed > 0) and
+          (not only_slower? or &1.slower?))
+    )
   end
 
   defp contains?(texts, text) do

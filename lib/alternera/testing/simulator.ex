@@ -22,6 +22,7 @@ defmodule Alternera.Testing.Simulator do
   alias Alternera.Testing.Simulation
   alias Alternera.Testing.SimulationRun
   alias Alternera.Testing.Simulator.Plan
+  alias Alternera.Testing.Simulator.Recording
   alias Alternera.Testing.Simulator.Registry, as: Runs
   alias Alternera.Testing.Simulator.Run
   alias Alternera.Testing.Simulator.Supervisor, as: Processes
@@ -100,6 +101,37 @@ defmodule Alternera.Testing.Simulator do
 
   def mocks(_simulated), do: []
 
+  # Never the origin's framing: the body is kept decoded, and the door
+  # frames what it sends.
+  @unframed ~w(content-encoding content-length transfer-encoding connection keep-alive)
+
+  @doc """
+  The recorded answer of a request of a run as a mock (`Testing.TestMatcher`,
+  `Testing.TestExecutor`), or nil when its rule does not answer from the
+  recording or the recording has no answer for it. It waits the recorded
+  time, scaled by the rule's time factor.
+  """
+  @spec recorded_mock(map()) :: map() | nil
+  def recorded_mock(%{answer: :mock, recorded: {:ok, answer}}) do
+    headers =
+      Map.reject(answer.headers, fn {name, value} ->
+        Alternera.HeaderUtils.lower_in?(name, @unframed) or
+          Alternera.DataRedactor.redacted?(value)
+      end)
+
+    %{
+      type: :mock,
+      recorded_answer: true,
+      name: "Recorded answer",
+      status_code: answer.status || 200,
+      response_headers: headers,
+      response_body: answer.body || "",
+      response_delay_ms: round((answer.time_us || 0) * answer.time_factor / 1000)
+    }
+  end
+
+  def recorded_mock(_simulated), do: nil
+
   @doc """
   Marks the runs whose process is gone without having written how they ended:
   their node was killed. Called every minute (`Workers.OrphanSweepWorker`).
@@ -116,6 +148,8 @@ defmodule Alternera.Testing.Simulator do
       {:ok, runs} -> Enum.each(runs, &interrupted(&1, actor))
       {:error, error} -> Logger.error("[Simulator] the runs were not checked: #{inspect(error)}")
     end
+
+    Recording.sweep_interrupted()
   end
 
   defp interrupted(run, actor) do

@@ -3,7 +3,8 @@ defmodule AlterneraWeb.SimulationLive.Components do
   The parts of a simulation's page (`AlterneraWeb.SimulationLive`): its
   settings, what they would lead to, what is sent, what answers, the steps
   that reach outside, its runs, and the two dialogs that pick a saved request
-  and mocks.
+  and mocks. What belongs to a recorded window is `SimulationLive.Window`'s,
+  which draws with the small parts at the end of this module.
   """
 
   use AlterneraWeb, :html
@@ -27,6 +28,7 @@ defmodule AlterneraWeb.SimulationLive.Components do
   attr :form, :map, required: true
   attr :errors, :map, required: true
   attr :environments, :list, required: true, doc: "`{id, name}`, Saved first with the id \"\""
+  attr :plays?, :boolean, default: false, doc: "whether a run would play a recorded window"
 
   def settings(assigns) do
     ~H"""
@@ -61,7 +63,11 @@ defmodule AlterneraWeb.SimulationLive.Components do
             /> minutes
           </div>
           <.field_error id="simulation-minutes-error" text={@errors[:minutes]} />
-          <.hint id="simulation-minutes-help">24 hours at most</.hint>
+          <.hint id="simulation-minutes-help">
+            {if @plays?,
+              do: "Not used: a run lasts as long as its recorded window is played",
+              else: "24 hours at most"}
+          </.hint>
         </div>
         <div>
           <.caption for="simulation-environment">Environment</.caption>
@@ -178,8 +184,14 @@ defmodule AlterneraWeb.SimulationLive.Components do
     required: true,
     doc: "`offered?`, `may?`, the private `pipelines`, and `read?`: whether they were"
 
+  attr :seconds, :integer,
+    default: nil,
+    doc: "how long a run sends when it plays a recorded window; nil: the form's own length"
+
+  slot :recorded, doc: "the rows of a recorded window, drawn above the saved requests"
+
   def sent(assigns) do
-    seconds = Form.seconds(assigns.form)
+    seconds = assigns.seconds || Form.seconds(assigns.form)
     per_second = Form.total_per_second(assigns.form)
 
     assigns =
@@ -194,8 +206,27 @@ defmodule AlterneraWeb.SimulationLive.Components do
     <div id="simulation-sent">
       <.alternera_section
         title="What is sent"
-        description="Each saved request goes out at its own steady rate, times its Volume. Requests are sent at their planned times and never wait for earlier answers."
+        description={
+          if @recorded == [],
+            do:
+              "Each saved request goes out at its own steady rate, times its Volume. Requests are sent at their planned times and never wait for earlier answers.",
+            else:
+              "The first row that matches a recorded request decides. A row's pipeline changes each of its requests just before it is sent, such as a new order number or today's date. Only requests that clients made are sent; the calls they led to happen again when the request runs."
+        }
       >
+        {render_slot(@recorded)}
+        <div :if={@recorded != []} class="mb-3 mt-6 space-y-1">
+          <h3
+            id="simulation-saved-heading"
+            class="text-sm font-semibold text-gray-900 dark:text-white"
+          >
+            Saved requests at a steady rate
+          </h3>
+          <p class="text-xs text-gray-600 dark:text-gray-300">
+            Each saved request goes out at its own steady rate, times its Volume, beside what the
+            recorded window sends.
+          </p>
+        </div>
         <p
           :if={@prepare? and !@prepare.may?}
           id="simulation-not-permitted"
@@ -204,7 +235,9 @@ defmodule AlterneraWeb.SimulationLive.Components do
           {ReplayPrepared.not_permitted()}
         </p>
         <p :if={@form.sends == []} id="simulation-sent-empty" class="text-sm">
-          Nothing is sent yet. Add a request you have saved in Replay.
+          {if @recorded == [],
+            do: "Nothing is sent yet. Add a request you have saved in Replay.",
+            else: "No saved request is sent."}
         </p>
         <div :if={@form.sends != []} class="overflow-x-auto">
           <table id="simulation-sent-table" class="alternera-table w-full min-w-[56rem]">
@@ -372,6 +405,7 @@ defmodule AlterneraWeb.SimulationLive.Components do
   attr :prepare, :map, required: true
   attr :clients, :list, required: true
   attr :open, :string, default: nil, doc: "the key of the rule being edited"
+  attr :window?, :boolean, default: false, doc: "whether the simulation has a recorded window"
 
   def answers(assigns) do
     assigns =
@@ -408,6 +442,7 @@ defmodule AlterneraWeb.SimulationLive.Components do
                   prepare={@prepare}
                   prepare?={@prepare?}
                   clients={@clients}
+                  window?={@window?}
                 />
                 <.rule_editor :if={@open == rule.key} rule={rule} number={number} clients={@clients} />
               <% end %>
@@ -420,11 +455,29 @@ defmodule AlterneraWeb.SimulationLive.Components do
                     aria-label="Answered by, everything else"
                     class="alternera-input-sm w-full"
                   >
+                    <option
+                      :if={@window? or @form.rest == "recorded"}
+                      value="recorded"
+                      selected={@form.rest == "recorded"}
+                    >
+                      Recorded answers
+                    </option>
                     <option value="mock" selected={@form.rest == "mock"}>Mock</option>
                     <option value="none" selected={@form.rest == "none"}>Nothing</option>
                   </select>
                 </td>
                 <td>
+                  <.recorded_time
+                    :if={@form.rest == "recorded"}
+                    id="simulation-rest-factor"
+                    name="rest[factor]"
+                    value={@form.rest_factor}
+                    error={@errors[{"rest", :factor}]}
+                    label="everything else"
+                    window?={@window?}
+                  >
+                    A call with no recorded answer fails and is counted.
+                  </.recorded_time>
                   <.chosen_mocks
                     :if={@form.rest == "mock"}
                     key="rest"
@@ -463,85 +516,28 @@ defmodule AlterneraWeb.SimulationLive.Components do
   attr :prepare, :map, required: true
   attr :prepare?, :boolean, required: true
   attr :clients, :list, required: true
+  attr :window?, :boolean, required: true
 
   defp rule_row(assigns) do
     assigns =
       assign(assigns,
         id: "simulation-rule-#{assigns.rule.key}",
-        host: host(assigns.rule),
         label: "rule #{assigns.number}, #{host(assigns.rule)}"
       )
 
     ~H"""
     <tr id={@id} class="align-top">
       <td>
-        <div class="flex items-start gap-2">
-          <div class="flex flex-none flex-col">
-            <button
-              type="button"
-              id={"#{@id}-up"}
-              phx-click="move_rule"
-              phx-value-key={@rule.key}
-              phx-value-way="up"
-              disabled={@number == 1}
-              aria-label={"Move #{@label}, up"}
-              class="alternera-icon-btn p-0.5"
-            >
-              <.icon name="hero-chevron-up" class="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              id={"#{@id}-down"}
-              phx-click="move_rule"
-              phx-value-key={@rule.key}
-              phx-value-way="down"
-              disabled={@last?}
-              aria-label={"Move #{@label}, down"}
-              class="alternera-icon-btn p-0.5"
-            >
-              <.icon name="hero-chevron-down" class="h-4 w-4" />
-            </button>
-          </div>
-          <div class="min-w-0">
-            <div
-              id={"#{@id}-host"}
-              class="break-all font-mono text-xs font-semibold leading-5 text-gray-900 dark:text-white"
-            >
-              {@host}
-            </div>
-            <div id={"#{@id}-conditions"} class="break-words text-xs text-gray-600 dark:text-gray-300">
-              {conditions_text(Form.conditions(@rule), @clients)}
-            </div>
-            <.field_error id={"#{@id}-host-error"} text={@errors[{@rule.key, :host}]} />
-            <.field_error
-              id={"#{@id}-conditions-error"}
-              text={@errors[{@rule.key, :conditions}]}
-            />
-            <div class="mt-1 flex gap-3">
-              <button
-                type="button"
-                id={"#{@id}-edit"}
-                phx-click="edit_rule"
-                phx-value-key={@rule.key}
-                aria-expanded={to_string(@open?)}
-                aria-label={"#{if @open?, do: "Done with", else: "Edit"} #{@label}"}
-                class="alternera-link-btn"
-              >
-                {if @open?, do: "Done", else: "Edit"}
-              </button>
-              <button
-                type="button"
-                id={"#{@id}-remove"}
-                phx-click="remove_rule"
-                phx-value-key={@rule.key}
-                aria-label={"Remove #{@label}"}
-                class="alternera-link-btn"
-              >
-                Remove
-              </button>
-            </div>
-          </div>
-        </div>
+        <.match_cell
+          id={@id}
+          row={@rule}
+          label={@label}
+          first?={@number == 1}
+          last?={@last?}
+          open?={@open?}
+          errors={@errors}
+          clients={@clients}
+        />
       </td>
       <td>
         <select
@@ -552,9 +548,25 @@ defmodule AlterneraWeb.SimulationLive.Components do
         >
           <option value="mock" selected={@rule.answer == "mock"}>Mock</option>
           <option value="real" selected={@rule.answer == "real"}>Real system</option>
+          <option
+            :if={@window? or @rule.answer == "recorded"}
+            value="recorded"
+            selected={@rule.answer == "recorded"}
+          >
+            Recorded answers
+          </option>
         </select>
       </td>
       <td>
+        <.recorded_time
+          :if={@rule.answer == "recorded"}
+          id={"#{@id}-factor"}
+          name={"rule[#{@rule.key}][factor]"}
+          value={@rule.factor}
+          error={@errors[{@rule.key, :factor}]}
+          label={@label}
+          window?={@window?}
+        />
         <.chosen_mocks
           :if={@rule.answer == "mock"}
           key={@rule.key}
@@ -599,30 +611,170 @@ defmodule AlterneraWeb.SimulationLive.Components do
     """
   end
 
-  attr :rule, :map, required: true
-  attr :number, :integer, required: true
+  attr :id, :string, required: true
+  attr :name, :string, required: true
+  attr :value, :string, required: true
+  attr :error, :string, default: nil
+  attr :label, :string, required: true
+  attr :window?, :boolean, required: true
+  slot :inner_block
+
+  # How long a recorded answer takes: the recorded time, times a factor.
+  defp recorded_time(assigns) do
+    assigns =
+      assign(
+        assigns,
+        :means,
+        case Form.number(assigns.value) do
+          {:ok, 1} -> "As recorded"
+          {:ok, factor} when factor == 0 -> "Answers at once"
+          _other -> nil
+        end
+      )
+
+    ~H"""
+    <div class="space-y-1">
+      <div class="flex flex-wrap items-center gap-2 text-sm">
+        <span aria-hidden="true">×</span>
+        <.number_input
+          id={@id}
+          name={@name}
+          value={@value}
+          error={@error}
+          aria-label={"Response time as a multiple of the recorded time, #{@label}"}
+        />
+        <span>the recorded time</span>
+        <span :if={@means} id={"#{@id}-means"} class="text-xs text-gray-600 dark:text-gray-300">
+          {@means}
+        </span>
+      </div>
+      <.field_error id={"#{@id}-error"} text={@error} />
+      <.hint :if={@inner_block != []}>{render_slot(@inner_block)}</.hint>
+      <.callout :if={!@window?} kind={:warning} size={:sm} id={"#{@id}-no-window"}>
+        The simulation has no recorded window, so nothing answers these calls: each fails and is
+        counted.
+      </.callout>
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :row, :map, required: true, doc: "an answer rule or a row of recorded requests"
+  attr :label, :string, required: true
+  attr :first?, :boolean, required: true
+  attr :last?, :boolean, required: true
+  attr :open?, :boolean, required: true
+  attr :errors, :map, required: true
   attr :clients, :list, required: true
 
-  # A row of its own: a condition's fields need the table's whole width.
-  defp rule_editor(assigns) do
-    assigns = assign(assigns, :id, "simulation-rule-#{assigns.rule.key}-editor")
+  @doc "What a rule or a row of recorded requests matches, with its arrows, Edit and Remove."
+  def match_cell(assigns) do
+    assigns = assign(assigns, rule: assigns.row, host: host(assigns.row))
+
+    ~H"""
+    <div class="flex items-start gap-2">
+      <div class="flex flex-none flex-col">
+        <button
+          type="button"
+          id={"#{@id}-up"}
+          phx-click="move_rule"
+          phx-value-key={@rule.key}
+          phx-value-way="up"
+          disabled={@first?}
+          aria-label={"Move #{@label}, up"}
+          class="alternera-icon-btn p-0.5"
+        >
+          <.icon name="hero-chevron-up" class="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          id={"#{@id}-down"}
+          phx-click="move_rule"
+          phx-value-key={@rule.key}
+          phx-value-way="down"
+          disabled={@last?}
+          aria-label={"Move #{@label}, down"}
+          class="alternera-icon-btn p-0.5"
+        >
+          <.icon name="hero-chevron-down" class="h-4 w-4" />
+        </button>
+      </div>
+      <div class="min-w-0">
+        <div
+          id={"#{@id}-host"}
+          class="break-all font-mono text-xs font-semibold leading-5 text-gray-900 dark:text-white"
+        >
+          {@host}
+        </div>
+        <div id={"#{@id}-conditions"} class="break-words text-xs text-gray-600 dark:text-gray-300">
+          {conditions_text(Form.conditions(@rule), @clients)}
+        </div>
+        <.field_error id={"#{@id}-host-error"} text={@errors[{@rule.key, :host}]} />
+        <.field_error
+          id={"#{@id}-conditions-error"}
+          text={@errors[{@rule.key, :conditions}]}
+        />
+        <div class="mt-1 flex gap-3">
+          <button
+            type="button"
+            id={"#{@id}-edit"}
+            phx-click="edit_rule"
+            phx-value-key={@rule.key}
+            aria-expanded={to_string(@open?)}
+            aria-label={"#{if @open?, do: "Done with", else: "Edit"} #{@label}"}
+            class="alternera-link-btn"
+          >
+            {if @open?, do: "Done", else: "Edit"}
+          </button>
+          <button
+            type="button"
+            id={"#{@id}-remove"}
+            phx-click="remove_rule"
+            phx-value-key={@rule.key}
+            aria-label={"Remove #{@label}"}
+            class="alternera-link-btn"
+          >
+            Remove
+          </button>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  attr :rule, :map, required: true, doc: "an answer rule or a row of recorded requests"
+  attr :number, :integer, required: true
+  attr :clients, :list, required: true
+  attr :group, :string, default: "rule", doc: "what its fields are posted under"
+  attr :colspan, :integer, default: 3
+  attr :label, :string, default: "Calls to"
+  attr :what, :string, default: "rule"
+
+  attr :any_note, :string, default: "Matches every call no rule above it matched."
+
+  @doc """
+  The editor of what a rule or a row of recorded requests matches. A row of
+  its own: a condition's fields need the table's whole width.
+  """
+  def rule_editor(assigns) do
+    assigns = assign(assigns, :id, "simulation-#{assigns.group}-#{assigns.rule.key}-editor")
 
     ~H"""
     <tr id={@id}>
-      <td colspan="3">
+      <td colspan={@colspan}>
         <div class="max-w-3xl space-y-3 py-2">
           <HostPatternField.field
             id_prefix={"#{@id}-host"}
             input_id={"#{@id}-host-input"}
-            name={"rule[#{@rule.key}][host]"}
+            name={"#{@group}[#{@rule.key}][host]"}
             value={@rule.host}
             any_host={@rule.any_host}
             any_value=""
             target={nil}
-            label="Calls to"
-            group_label={"Which hosts rule #{@number} matches"}
+            label={@label}
+            group_label={"Which hosts #{@what} #{@number} matches"}
             required={false}
-            any_note="Matches every call no rule above it matched."
+            any_note={@any_note}
             debounce="300"
           />
           <ConditionEditor.rows
@@ -638,10 +790,10 @@ defmodule AlterneraWeb.SimulationLive.Components do
             types={Form.condition_types()}
             target={nil}
             hook="ResetPicker"
-            aria_label={"Add a condition to rule #{@number}"}
+            aria_label={"Add a condition to #{@what} #{@number}"}
           />
           <.hint>
-            Conditions on the body are not offered: the rule is chosen before the body is read.
+            Conditions on the body are not offered: the {@what} is chosen before the body is read.
           </.hint>
         </div>
       </td>
@@ -649,7 +801,9 @@ defmodule AlterneraWeb.SimulationLive.Components do
     """
   end
 
-  defp host(rule), do: HostPatternField.display(if(rule.any_host, do: nil, else: rule.host))
+  @doc "The host a rule or a row of recorded requests matches, as it is shown."
+  @spec host(map()) :: String.t()
+  def host(rule), do: HostPatternField.display(if(rule.any_host, do: nil, else: rule.host))
 
   attr :id, :string, required: true
   attr :reach, :any, required: true
@@ -1099,8 +1253,12 @@ defmodule AlterneraWeb.SimulationLive.Components do
 
   # -- shared ----------------------------------------------------------------
 
-  # A pipeline chosen before Pipelines was turned off can still be taken out.
-  defp prepare?(prepare, rows), do: prepare.offered? or Enum.any?(rows, &(&1.pipeline_id != ""))
+  @doc """
+  Whether the pipeline that prepares is shown for `rows`. One chosen before
+  Pipelines was turned off can still be taken out.
+  """
+  @spec prepare?(map(), [map()]) :: boolean()
+  def prepare?(prepare, rows), do: prepare.offered? or Enum.any?(rows, &(&1.pipeline_id != ""))
 
   attr :id, :string, required: true
   attr :name, :string, required: true
@@ -1109,7 +1267,8 @@ defmodule AlterneraWeb.SimulationLive.Components do
   attr :label, :string, required: true
   attr :class, :string, default: "w-full"
 
-  defp prepared_by(assigns) do
+  @doc "The select of the private pipeline that prepares a request or a call."
+  def prepared_by(assigns) do
     %{prepare: prepare, value: value} = assigns
 
     assigns =
@@ -1148,7 +1307,8 @@ defmodule AlterneraWeb.SimulationLive.Components do
   attr :described_by, :string, default: nil
   attr :rest, :global
 
-  defp number_input(assigns) do
+  @doc "A number as it is typed (`Form.number/1`)."
+  def number_input(assigns) do
     ~H"""
     <input
       type="text"
@@ -1169,7 +1329,8 @@ defmodule AlterneraWeb.SimulationLive.Components do
   attr :for, :string, required: true
   slot :inner_block, required: true
 
-  defp caption(assigns) do
+  @doc "A field's caption, above it."
+  def caption(assigns) do
     ~H"""
     <label for={@for} class="mb-1 block text-sm font-semibold text-gray-900 dark:text-white">
       {render_slot(@inner_block)}
@@ -1181,7 +1342,8 @@ defmodule AlterneraWeb.SimulationLive.Components do
   attr :class, :string, default: nil
   slot :inner_block, required: true
 
-  defp hint(assigns) do
+  @doc "A line of small print under a field."
+  def hint(assigns) do
     ~H"""
     <p id={@id} class={["mt-1 text-xs text-gray-600 dark:text-gray-300", @class]}>
       {render_slot(@inner_block)}
@@ -1192,7 +1354,8 @@ defmodule AlterneraWeb.SimulationLive.Components do
   attr :id, :string, required: true
   attr :text, :string, default: nil
 
-  defp field_error(assigns) do
+  @doc "What is wrong with a field, under it; nothing for nil."
+  def field_error(assigns) do
     ~H"""
     <p :if={@text} id={@id} class="mt-1 text-xs text-red-600 dark:text-red-400">{@text}</p>
     """

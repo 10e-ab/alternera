@@ -27,6 +27,7 @@ defmodule Alternera.Testing.Simulator.Results do
             calls: %{},
             hosts: %{},
             recorder: %{},
+            loader: %{},
             points: %{},
             recent: %{},
             width: 1
@@ -51,6 +52,18 @@ defmodule Alternera.Testing.Simulator.Results do
     bounded = {:problem, problem(Map.get(results.sent, row, %{}), text)}
     bump(results, :sent, row, bounded, amount)
   end
+
+  # What a row was to send of the recorded window, known as it is read.
+  defp add_one({{_second, :sent, row, :planned}, amount}, results) do
+    %{
+      results
+      | planned: Map.update(results.planned, row, amount, &(&1 + amount)),
+        sent: Map.put_new(results.sent, row, %{})
+    }
+  end
+
+  defp add_one({{_second, :loader, _key, field}, amount}, results),
+    do: %{results | loader: Map.update(results.loader, field, amount, &(&1 + amount))}
 
   defp add_one({{second, :sent, row, field}, amount}, results) do
     results
@@ -153,6 +166,12 @@ defmodule Alternera.Testing.Simulator.Results do
       "sent" => sum(sent, :sent),
       "failed" => sum(sent, :failed),
       "not_sent" => sum(sent, :not_sent),
+      # Of the recorded window: requests that cannot be sent as they are,
+      # requests the loader handed over after they were due, and whether the
+      # run ended before the window was read to its end.
+      "left_out" => sum(sent, :left_out),
+      "loaded_late" => Map.get(results.loader, :requests, 0),
+      "window_unread" => Map.get(results.loader, :unread, 0) > 0,
       "rows" =>
         for {id, counts} <- results.sent do
           counts
@@ -163,6 +182,10 @@ defmodule Alternera.Testing.Simulator.Results do
             "sent" => Map.get(counts, :sent, 0),
             "failed" => Map.get(counts, :failed, 0),
             "not_sent" => Map.get(counts, :not_sent, 0),
+            "left_out" => Map.get(counts, :left_out, 0),
+            # How long the row's requests took when they were recorded.
+            "recorded_p50_ms" => percentile(counts, :recorded_us, 0.5),
+            "recorded_p95_ms" => percentile(counts, :recorded_us, 0.95),
             "statuses" => tagged(counts, :status),
             "problems" => tagged(counts, :problem),
             "late_p95_ms" => percentile(counts, :late, 0.95),
@@ -222,6 +245,13 @@ defmodule Alternera.Testing.Simulator.Results do
     |> Map.merge(%{
       "calls" => Map.get(counts, :calls, 0),
       "failed" => Map.get(counts, :failed, 0),
+      # Answered from the recording, the recording had no answer, and
+      # answered by its place among calls that may have come in another order.
+      "recorded" => Map.get(counts, :recorded, 0),
+      "missed" => Map.get(counts, :missed, 0),
+      "maybe_mismatched" => Map.get(counts, :maybe_mismatched, 0),
+      "recorded_p50_ms" => percentile(counts, :recorded_us, 0.5),
+      "recorded_p95_ms" => percentile(counts, :recorded_us, 0.95),
       "statuses" => tagged(counts, :status),
       "refused" => tagged(counts, :refused)
     })

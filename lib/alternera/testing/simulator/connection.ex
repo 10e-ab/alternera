@@ -78,6 +78,7 @@ defmodule Alternera.Testing.Simulator.Connection do
            Runs.expect(state.context.run_id, %{
              trace_id: trace_id,
              row: row.id,
+             source: row[:source],
              secret_token: secret_token
            }) do
       sleep_until(at)
@@ -130,7 +131,13 @@ defmodule Alternera.Testing.Simulator.Connection do
   defp led_to_trace(row, %{run_id: run_id}) do
     trace_id = Ecto.UUID.generate()
 
-    with :ok <- Runs.expect(run_id, %{trace_id: trace_id, row: row.id, led_to?: true}),
+    with :ok <-
+           Runs.expect(run_id, %{
+             trace_id: trace_id,
+             row: row.id,
+             source: row[:source],
+             led_to?: true
+           }),
          do: {:ok, trace_id}
   end
 

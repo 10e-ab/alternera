@@ -120,6 +120,7 @@ defmodule AlterneraWeb.SimulationRunLiveTest do
 
   defp stored_run(ctx, attrs \\ %{}, started_at \\ @started) do
     opts = [actor: SystemActor.new(), tenant: ctx.tenant.id]
+    {setup, attrs} = Map.pop(attrs, :setup, setup_of(ctx.simulation))
 
     run =
       SimulationRun.create!(
@@ -127,7 +128,7 @@ defmodule AlterneraWeb.SimulationRunLiveTest do
           tenant_id: ctx.tenant.id,
           simulation_id: ctx.simulation.id,
           started_by_id: ctx.developer.id,
-          setup: setup_of(ctx.simulation),
+          setup: setup,
           node: to_string(node()),
           started_at: started_at
         },
@@ -189,6 +190,90 @@ defmodule AlterneraWeb.SimulationRunLiveTest do
     assert text(view, "#answer-1") =~ "No rule A pipeline 200"
     refute html =~ "not-to-be-shown"
     refute html =~ "/orders?"
+  end
+
+  test "a run that played a recorded window says so, with the recorded times", ctx do
+    window = %{
+      "from" => "2026-11-30T09:00:00Z",
+      "to" => "2026-11-30T10:00:00Z",
+      "requests" => 200,
+      "calls" => 40,
+      "playback_speed" => 2.0,
+      "repeat" => 2,
+      "rest_volume" => 1.0,
+      "rest_answer" => "recorded",
+      "rest_time_factor" => 0.5
+    }
+
+    recorded = %{"id" => "shop", "kind" => "recorded", "host_pattern" => "shop.example.com"}
+
+    setup =
+      ctx.simulation
+      |> setup_of()
+      |> Map.merge(%{"window" => window, "duration_seconds" => 3600})
+      |> Map.update!("sent", &(&1 ++ [recorded]))
+
+    rows = [
+      %{
+        "id" => "shop",
+        "planned" => 150,
+        "sent" => 150,
+        "failed" => 0,
+        "left_out" => 5,
+        "p50_ms" => 80.0,
+        "p95_ms" => 900.0,
+        "recorded_p50_ms" => 40.0,
+        "recorded_p95_ms" => 700.0,
+        "sent_to" => [%{"method" => "POST", "host" => "shop.example.com", "calls" => 150}]
+      },
+      %{"id" => "rest", "planned" => 50, "sent" => 50, "failed" => 0, "p50_ms" => 12.0}
+    ]
+
+    totals =
+      Map.merge(totals(), %{
+        "elapsed_s" => 1900,
+        "loaded_late" => 2,
+        "window_unread" => true,
+        "rows" => rows,
+        "answers" => [
+          %{"answered_by" => "rest", "calls" => 40, "recorded" => 38, "missed" => 2}
+        ]
+      })
+
+    run = stored_run(ctx, %{setup: setup, totals: totals})
+    {:ok, view, _html} = open(ctx, run)
+
+    assert text(view, "#run-playback") == "Pass 2 of 2. Playback ×2"
+    assert has_element?(view, "#run-window-unread")
+    assert text(view, "#figure-pace") =~ "2 requests were handed over late by the loader"
+
+    assert has_element?(view, "#run-sent-table th", "Median, recorded to now")
+    assert has_element?(view, "#run-sent-table th", "Slowest 5%, recorded to now")
+    shop = text(view, "#sent-3")
+    assert shop =~ "Recorded requests to shop.example.com"
+    assert shop =~ "5 left out"
+    assert shop =~ "40 ms → recorded, now 80 ms"
+    assert shop =~ "700 ms → recorded, now 900 ms"
+    assert text(view, "#sent-4") =~ "Everything else"
+
+    answers = text(view, "#run-answers-table")
+    assert answers =~ "Everything else Recorded answers"
+    assert answers =~ "×0.5 the recorded time"
+    assert answers =~ "2 calls had no recorded answer"
+
+    view |> form("#run-filter", %{"only_slower" => "true"}) |> render_change()
+    assert has_element?(view, "#sent-3")
+    refute has_element?(view, "#sent-4")
+    refute has_element?(view, "#sent-0")
+    assert has_element?(view, "#run-answers-none")
+  end
+
+  test "a run without a window has neither the recorded times nor their filter", ctx do
+    {:ok, view, _html} = open(ctx, stored_run(ctx))
+    refute has_element?(view, "#run-playback")
+    refute has_element?(view, "#run-window-unread")
+    refute has_element?(view, "#run-filter-slower")
+    refute has_element?(view, "#run-sent-table th", "recorded to now")
   end
 
   test "a row opens to what its requests led to, and closes", ctx do

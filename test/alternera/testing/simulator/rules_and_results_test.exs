@@ -45,7 +45,7 @@ defmodule Alternera.Testing.Simulator.RulesAndResultsTest do
 
       for {rule, words} <- [
             {%{"id" => "m", "answer" => "mock"}, "needs a mock"},
-            {%{real | "answer" => "recorded"}, "mock or real"},
+            {%{real | "answer" => "tape"}, "mock, real or recorded"},
             {%{real | "id" => "rest"}, "needs an id"},
             {Map.put(real, "conditions", [%{"type" => "request_body", "value" => "x"}]), "body"}
           ] do

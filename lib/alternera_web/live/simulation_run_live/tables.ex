@@ -8,6 +8,7 @@ defmodule AlterneraWeb.SimulationRunLive.Tables do
   attr :rows, :list, required: true, doc: "`Result.filter_sent/3`"
   attr :open, :any, required: true, doc: "the ids of the rows that are open"
   attr :monitor, :any, required: true, doc: "a row's filters to the monitor's address"
+  attr :window?, :boolean, default: false, doc: "whether the run played a recorded window"
 
   def sent(assigns) do
     ~H"""
@@ -26,8 +27,12 @@ defmodule AlterneraWeb.SimulationRunLive.Tables do
             <th scope="col" class="text-right">Planned</th>
             <th scope="col" class="text-right">Sent</th>
             <th scope="col" class="text-right">Failed</th>
-            <th scope="col" class="text-right">Median</th>
-            <th scope="col" class="text-right">Slowest 5%</th>
+            <th scope="col" class="text-right">
+              {if @window?, do: "Median, recorded to now", else: "Median"}
+            </th>
+            <th scope="col" class="text-right">
+              {if @window?, do: "Slowest 5%, recorded to now", else: "Slowest 5%"}
+            </th>
             <th scope="col"><span class="sr-only">Open</span></th>
           </tr>
         </thead>
@@ -62,8 +67,8 @@ defmodule AlterneraWeb.SimulationRunLive.Tables do
               <.count value={row.planned} />
               <.count value={row.sent} />
               <.count value={row.failed} />
-              <.time value={row.p50_ms} />
-              <.time value={row.p95_ms} />
+              <.time value={row.p50_ms} recorded={@window? && {row.recorded_p50_ms}} />
+              <.time value={row.p95_ms} recorded={@window? && {row.recorded_p95_ms}} />
               <td class="text-right">
                 <.link
                   :if={row.sent > 0}
@@ -91,8 +96,8 @@ defmodule AlterneraWeb.SimulationRunLive.Tables do
               <td></td>
               <.count value={call.calls} />
               <.count value={call.failed} />
-              <.time value={call.p50_ms} />
-              <.time value={call.p95_ms} />
+              <.time value={call.p50_ms} recorded={@window? && {call.recorded_p50_ms}} />
+              <.time value={call.p95_ms} recorded={@window? && {call.recorded_p95_ms}} />
               <td></td>
             </tr>
           <% end %>
@@ -159,6 +164,7 @@ defmodule AlterneraWeb.SimulationRunLive.Tables do
 
   defp colour("Mock"), do: "sky"
   defp colour("Real system"), do: "orange"
+  defp colour("Recorded answers"), do: "indigo"
   defp colour(_pipeline_or_nothing), do: "gray"
 
   attr :text, :string, required: true
@@ -188,10 +194,20 @@ defmodule AlterneraWeb.SimulationRunLive.Tables do
   end
 
   attr :value, :any, required: true
+  attr :recorded, :any, default: false, doc: "`{ms}` as it was recorded, beside the time now"
 
   defp time(assigns) do
     ~H"""
-    <td class="whitespace-nowrap text-right tabular-nums">{ms(@value)}</td>
+    <td class="whitespace-nowrap text-right tabular-nums">
+      <%= case @recorded do %>
+        <% {recorded} when not is_nil(recorded) -> %>
+          <span class="text-gray-600 dark:text-gray-300">{ms(recorded)}</span>
+          <span aria-hidden="true">→</span><span class="sr-only">recorded, now</span> {ms(@value)}
+          <%!-- A row with no recorded time, such as a saved request's, has its own alone. --%>
+        <% _none -> %>
+          {ms(@value)}
+      <% end %>
+    </td>
     """
   end
 end

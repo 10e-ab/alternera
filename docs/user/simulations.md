@@ -2,15 +2,17 @@
 title: Simulations
 section: Testing
 order: 26
-summary: Send saved requests at a steady rate, answer the calls they lead to with mocks or allowed systems, and see how it went.
+summary: Send saved requests at a steady rate or play recorded traffic again, answer the calls they lead to with mocks, recorded answers or allowed systems, and see how it went.
 verified: "0.9.0"
 ---
 
 A simulation sends requests you have
-[saved in Replay](tests.md#saved-requests) at a steady rate, and says what
-answers them and every call they lead to: mocks, or real systems that a tenant
-admin has allowed. Use it to see how a pipeline or a site holds up under a
-load you choose, without the load reaching a system you did not choose.
+[saved in Replay](tests.md#saved-requests) at a steady rate, or plays a
+[window of recorded traffic](#a-recorded-window) again, and says what
+answers them and every call they lead to: mocks, the recorded answers, or real
+systems that a tenant admin has allowed. Use it to see how a pipeline or a site
+holds up under a load you choose, without the load reaching a system you did
+not choose.
 
 The [**Simulations**](app:/tests?tests_tab=simulations) tab lists them. It is
 there once a tenant admin turns on **Simulator** under the tenant's
@@ -19,8 +21,10 @@ request: tenant admin and developer. Turning **Simulator** off hides the
 simulations, stops the ones that run and deletes nothing.
 
 The list shows each simulation's environment, how much it sends, how long it
-runs and how its last run went. **Search** finds one by its name. **Copy** in a
-row's menu saves a copy, such as "Peak hour (copy)", and opens it.
+runs and how its last run went, and the recorded window of one that has one.
+**Search** finds one by its name. **Copy** in a row's menu saves a copy, such as
+"Peak hour (copy)", and opens it. A copy takes the rows, the rules and how a
+window is played, not the window: copy the window again on the copy's page.
 
 ## Setting up a simulation
 
@@ -31,11 +35,65 @@ shows, or offers to load, what is saved now.
 
 | Setting                  | What it does                                                        |
 |--------------------------|---------------------------------------------------------------------|
-| **Runs for**             | How long the run sends, in minutes: 24 hours at most                 |
+| **Runs for**             | How long the run sends, in minutes: 24 hours at most. Not used by a run that plays a recorded window |
 | **Environment**          | Whose variables and pinned versions the run uses. **Saved** unless you choose another. Live is never offered |
 | **Stops by itself when** | The run ends when more than this share of the last ten seconds' requests failed, counted from 20 requests |
 
+### A recorded window
+
+A simulation can play traffic that was recorded: the requests clients made in
+a window of time, as far apart as they came. Save the simulation, give **From**
+and **To** under **Recorded window** and choose **Copy the window**. The window
+must have ended and is 24 hours at most. The page follows the copy and says
+when it is ready: how many requests from clients the window holds, and how many
+calls they led to.
+
+The simulation keeps a copy of its own, so it can be run after the recordings
+themselves are deleted. Requests that a simulation's run made are never
+copied. **Choose another window** replaces the copy, and **Remove the window**
+deletes it. Neither can be done while the simulation runs.
+
+| Setting            | What it does                                                           |
+|--------------------|------------------------------------------------------------------------|
+| **Playback speed** | How many times faster than recorded the window is played. 2 plays an hour in 30 minutes, 0.5 in two hours |
+| **Repeat**         | How many times the window is played, one pass after the other          |
+
+A run that plays the window lasts as long as that takes, a day at most, and
+**Runs for** is not used. A simulation whose window sends nothing, because
+every Volume under it is 0, runs as one without a window.
+
+Some recorded requests cannot be sent as they are, and the page counts them
+under the lists:
+
+- A request with **redacted values** is sent only by a row with a pipeline,
+  which is to write a test value where the redacted one was. The page lists the
+  redacted fields.
+- A request whose **body was recorded only in part**, or not at all, is left
+  out.
+- A request that **opened a WebSocket** is left out.
+
 ### What is sent
+
+With a recorded window, the first table says which of its requests are sent.
+Only requests that clients made are sent. The calls they led to happen again
+when the request runs.
+
+A row matches recorded requests by host and conditions, as an answer rule
+does, and the first row that matches a request decides; move a row with its
+arrows. **Everything else** takes the requests no row matches.
+
+- **Volume** says how many times each of the row's requests is sent. At 2
+  every request goes twice, and at 3.5 every request goes three times and
+  every other one a fourth time. At 0.5 every other request goes once, and at
+  0 none goes. The copies are spread evenly over the time until the next
+  recorded request.
+- **Prepared by** runs a private pipeline on each request just before it is
+  sent, to give it a new order number or today's date for example.
+- **Recorded** and **To send** say how many requests of the window the row
+  takes, and how many one pass sends at its Volume.
+
+Under **Saved requests at a steady rate**, a simulation can send saved
+requests as well, with or without a window.
 
 Each row sends one saved request at its own rate, such as 120 a minute.
 **Volume** multiplies the rate: 10 sends ten times as much, 0.5 half as much
@@ -68,9 +126,51 @@ body is read.
   GET, HEAD, OPTIONS and TRACE) fails until you tick **Let requests that change
   something through**.
 
-**Everything else** says what happens to a call no rule matches: the mocks you
-choose there, or nothing. A call nothing answers fails and is counted. It is
-never passed on.
+- **Recorded answers**, for a simulation with a recorded window, answers a
+  call with the answer it got when it was recorded. The response time is the
+  recorded one times the number you give: 1 answers as recorded, 2 twice as
+  slowly and 0 at once.
+
+**Everything else** says what happens to a call no rule matches: the recorded
+answers, the mocks you choose there, or nothing. The first window copied into a
+simulation that has no mocks there sets it to **Recorded answers**. A call
+nothing answers fails and is counted. It is never passed on.
+
+Recorded answers belong to the requests of the window. A simulation that
+answers from the recording does not start unless a row of recorded requests,
+or **Everything else**, has a Volume above 0, and removing the window sets
+**Everything else** back from **Recorded answers** to its mocks.
+
+A call finds its recorded answer within the request it belongs to. The request
+a run sends gets the answer the client got. A call it leads to gets the answer
+of the recorded call with the same number in the **sequence header**, when one
+is set and the recording has that number. Otherwise it gets the answer of the
+recorded call in the same place among the calls to the same method, host and
+path, in the order they arrive. A call with no recorded answer fails and is
+counted.
+
+**Matching calls**, under **Recorded window**, has two settings for systems
+that the trace alone does not follow. They take effect when the window is
+copied again.
+
+| Setting                 | What it does                                                      |
+|-------------------------|-------------------------------------------------------------------|
+| **Sequence header**     | The request header in which another system numbers its calls, such as 1, 2 and 2.1 |
+| **Correlation headers** | Request headers whose value ties a request to the calls made for it, with commas between them |
+
+### What the rules mean for each call
+
+For a simulation with a recorded window, this list shows every request the
+window holds by method and host, the row that sends it, and under it the calls
+it led to, each with the rule that matches it and what answers it. Each
+request that is sent also shows what answers the request itself, with the rule
+that says so. It follows
+the rows and rules as you change them, before you save. A badge says how many
+calls a rule would answer from the recording have no recorded answer.
+
+The list holds the most frequent calls, and says so when there are more. It
+knows the method, the address and the port of a call. A condition on anything
+else, such as a header, is not applied in it, and the list says that too.
 
 The page warns when a request you send has no rule for its own host, and when a
 **Real system** rule names a host that is not allowed.
@@ -93,12 +193,23 @@ the requests that wait for an answer are cut off.
   could not send as fast as planned.
 - The chart shows what was sent over time, with the failures at the bottom of
   each bar.
-- **What was sent** has a row for each saved request. Open it for the calls its
+- **What was sent** has a row for each saved request, each row of recorded
+  requests and **Everything else**. Open it for the calls its
   requests led to. **Requests** opens the monitor on the run's requests with the
   row's method and host, so those of another row can be among them. A request has failed when it got no answer or a status of 400
   or more.
 - **What answered** has a row for each rule, and says when a host's highest rate
   held calls back.
+
+A run that played a recorded window also says which pass it is in and the
+playback speed. Its two time columns show the time the same requests took when
+they were recorded, then the time in this run, and **Only slower than
+recorded** keeps the rows that took longer. A row says how many of its requests
+were left out because they cannot be sent as they are. A rule that answers from
+the recording says how many calls had no recorded answer, and how many were
+answered by their place among calls that may have arrived in another order.
+**Pace** says how many requests the run got from its copy of the window after
+they were due.
 
 The slowest 5% is the time that 95 of 100 requests were faster than. The times
 are rounded up, by a fifth at most.
