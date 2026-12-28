@@ -335,6 +335,34 @@ defmodule Alternera.Testing.PipelineTestsTest do
       assert result.observed.upstream_request.headers["Authorization"] == "Bearer t2"
     end
 
+    @retry_locked %{
+      "max_attempts" => 2,
+      "on" => ["4xx", "5xx"],
+      "when" => %{"path" => "$.error.code", "values" => ["LOCKED"]}
+    }
+
+    test "a retry on an error code is replayed from the answer's body",
+         %{tenant: tenant, admin: admin} do
+      test =
+        saved_with_attempts(tenant, admin, @retry_locked, [
+          {409, ~s({"error":{"code":"LOCKED"}})},
+          {200, ~s({"access_token":"t2"})}
+        ])
+
+      result = PipelineTests.run(test, tenant.id)
+      assert result.outcome == :passed, inspect(result.detail)
+      assert result.observed.upstream_request.headers["Authorization"] == "Bearer t2"
+    end
+
+    test "an answer with another error code takes no second answer",
+         %{tenant: tenant, admin: admin} do
+      test =
+        saved_with_attempts(tenant, admin, @retry_locked, [{409, ~s({"error":{"code":"DENIED"}})}])
+
+      assert call_stubs(test) == [{0, 409}]
+      assert PipelineTests.run(test, tenant.id).observed.upstream_request == nil
+    end
+
     # Live, a step stops retrying when its time left is shorter than the
     # retry's delay; a run takes a stub per attempt, so the answer it ended
     # on stands in for the attempts it had left.

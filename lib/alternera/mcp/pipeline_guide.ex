@@ -687,7 +687,9 @@ defmodule Alternera.Mcp.PipelineGuide do
                "authorize": false,
                "retry": {"max_attempts": 1..5, "delay_ms": 0..10000,
                          "backoff": "none|linear|exponential",
-                         "on": ["5xx", "4xx", "connection", "timeout", "unavailable", "tls"],
+                         "on": ["5xx", "409", "500-504", "connection", "timeout", "unavailable", "tls"],
+                         "when": {"path": "$.error.code", "operator": "equals|contains|regex",
+                                  "values": ["LOCKED"]} (optional),
                          "attempt_timeout_ms": 1..600000 (optional)}}
     Calls an HTTP(S) service through the forward side as the client
     and writes what it returned where its "targets" rows say (the To
@@ -719,11 +721,11 @@ defmodule Alternera.Mcp.PipelineGuide do
     tls, timeout, unavailable, forward_pipeline_failed, not_found (grant
     removed), depth_exceeded, invalid_request, auth_failed. Attempts share
     the step's timeout_ms; attempt_timeout_ms cuts a held one off for a
-    retry. Every attempt and redirect is recorded as an exchange of its
-    own, so each try can be seen afterwards; search_http_proxy_logs
-    takes parent_exchange_id to list a call's, and trace_id for every
-    exchange of the chain (the client's and its calls at any depth share
-    one). A whole-body source held on disk is sent from the file; a
+    retry. "Once more, only on error code LOCKED" is max_attempts 2, on
+    ["4xx", "5xx"] and when; list one status (409) only when it is known.
+    Every attempt and redirect is an exchange of its own;
+    search_http_proxy_logs takes parent_exchange_id to list a call's, and
+    trace_id for the whole chain (the client's and its calls at any depth). A whole-body source held on disk is sent from the file; a
     source with a JSON path reads at most #{div(Defaults.in_memory_hold_max_bytes(), 1_048_576)} MiB (else invalid_source).
     """
   }
@@ -1820,7 +1822,8 @@ defmodule Alternera.Mcp.PipelineGuide do
       step: one stub per attempt, ordinals from 0. A status outside a
       Request step's success_statuses fails it with http_status
       (error.status, error.response with the body) as on live traffic;
-      when its retry's on covers the status, the next attempt takes the
+      when its retry's on covers the status (and its when, if any, the
+      body: give the answer that body), the next attempt takes the
       next ordinal, up to max_attempts, with no wait. So 500 then 200
       with max_attempts 2 is ordinal 0 = 500, ordinal 1 = 200; an attempt
       with no answer left is the error no_stub, and a later run of the

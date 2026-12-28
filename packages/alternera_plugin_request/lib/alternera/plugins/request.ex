@@ -68,9 +68,10 @@ defmodule Alternera.Plugins.Request do
   forward-side pipeline sends belongs in a header, not the URL.
 
   `retry` re-sends the call: at most `max_attempts` attempts, `delay_ms`
-  between them growing by `backoff`, on the outcomes `on` lists (`5xx`,
-  `4xx`, `connection`, `timeout`, `unavailable`, `tls`). Every attempt and
-  delay counts against the step's timeout (FR-046). `attempt_timeout_ms`,
+  between them growing by `backoff`, on the outcomes `on` lists
+  (`connection`, `timeout`, `unavailable`, `tls` and statuses: `5xx`,
+  `409`, `500-504`), a status only when the answer's JSON body says what
+  `when` asks for, if it is set (`Request.Retry`). Every attempt and delay counts against the step's timeout (FR-046). `attempt_timeout_ms`,
   when set, also ends each attempt (its redirects included) after that
   long, as a `timeout`, so a call the service holds does not take the time
   the next attempt needs; without it an attempt may take all the step's
@@ -176,6 +177,8 @@ defmodule Alternera.Plugins.Request do
   alias Alternera.Plugin.StepOutputs
   alias Alternera.Plugin.Targets
   alias Alternera.Plugins.Request.ContentCoding
+  alias Alternera.Plugins.Request.Retry
+  alias Alternera.Plugins.Request.Statuses
 
   @behaviour Alternera.Plugin.Provisional.Analysis
 
@@ -185,7 +188,6 @@ defmodule Alternera.Plugins.Request do
 
   @methods ~w(GET POST PUT PATCH DELETE HEAD OPTIONS)
   @backoffs ~w(none linear exponential)
-  @retry_on ~w(5xx 4xx connection timeout unavailable tls)
   @max_attempts 5
   @max_delay_ms 10_000
   # A step's own timeout is at most this long (`Pipelines.Step`).
@@ -202,7 +204,7 @@ defmodule Alternera.Plugins.Request do
   @impl true
   def settings_opts(%Settings{values: values} = cast) do
     {direction, access} = sides(cast.direction)
-    retry = retry(values["retry"])
+    retry = Retry.parse(values["retry"], cast.skipped)
 
     checks = %{
       url: {["url"], url(values["url"])},
@@ -539,7 +541,7 @@ defmodule Alternera.Plugins.Request do
 
   defp success_statuses([_ | _] = entries) do
     Enum.reduce_while(entries, {:ok, []}, fn entry, {:ok, acc} ->
-      case status_range(entry) do
+      case Statuses.range(entry) do
         {:ok, range} -> {:cont, {:ok, acc ++ [range]}}
         :error -> {:halt, {:error, "success status #{inspect(entry)} is not 2xx, 201 or 200-204"}}
       end
@@ -548,31 +550,6 @@ defmodule Alternera.Plugins.Request do
 
   defp success_statuses(_other), do: {:error, "success_statuses is a non-empty list"}
 
-  defp status_range(entry) when is_integer(entry) and entry in 100..599, do: {:ok, entry..entry}
-
-  defp status_range(entry) when is_binary(entry) do
-    entry = String.trim(entry)
-
-    cond do
-      Regex.match?(~r/\A[1-5]xx\z/i, entry) ->
-        first = String.to_integer(String.first(entry)) * 100
-        {:ok, first..(first + 99)}
-
-      match = Regex.run(~r/\A(\d{3})\s*-\s*(\d{3})\z/, entry) ->
-        [_, a, b] = match
-        {a, b} = {String.to_integer(a), String.to_integer(b)}
-        if a in 100..599 and b in a..599, do: {:ok, a..b}, else: :error
-
-      Regex.match?(~r/\A\d{3}\z/, entry) ->
-        status_range(String.to_integer(entry))
-
-      true ->
-        :error
-    end
-  end
-
-  defp status_range(_entry), do: :error
-
   @trace_contexts ~w(tenant send off)
 
   # Whether the call carries the trace on the wire: the step's choice, or
@@ -580,27 +557,6 @@ defmodule Alternera.Plugins.Request do
   defp trace_choice(%{trace_context: "send"}), do: true
   defp trace_choice(%{trace_context: "off"}), do: false
   defp trace_choice(_opts), do: :tenant
-
-  # No retry is one attempt; a retry the cast filled with its fields'
-  # defaults, its outcomes checked here (the schema types a list's items
-  # only as text).
-  defp retry(nil),
-    do: {:ok, %{max_attempts: 1, delay_ms: 0, backoff: "none", on: [], attempt_timeout_ms: nil}}
-
-  defp retry(retry) do
-    if Enum.all?(retry["on"], &(&1 in @retry_on)) do
-      {:ok,
-       %{
-         max_attempts: retry["max_attempts"],
-         delay_ms: retry["delay_ms"],
-         backoff: retry["backoff"],
-         on: retry["on"],
-         attempt_timeout_ms: retry["attempt_timeout_ms"]
-       }}
-    else
-      {:error, "retry on lists outcomes of #{Enum.join(@retry_on, ", ")}"}
-    end
-  end
 
   ## The runner's view of the step
 
@@ -766,7 +722,7 @@ defmodule Alternera.Plugins.Request do
   redirect the step would follow) is the `http_status` failure a live call
   gives, `extra` the map that failure carries (the status, the outputs
   the rows pick from, `request` and `response`, its body within the error
-  body cap). `retry?` says whether the step's `retry` covers the status,
+  body cap). `retry?` says whether the step's `retry` covers the answer,
   `max_attempts` how many attempts it allows, and `renews?` whether a live
   step would renew its token and call once more (a 401 to a step that
   authorizes, `renewed/8`).
@@ -843,7 +799,9 @@ defmodule Alternera.Plugins.Request do
         opts
       )
 
-    result = {:error, "http_status", "the call answered #{status}", status, response}
+    # A recording holds the body decoded beside the headers it came with.
+    judged = %{response | headers: ContentCoding.decoded_headers(response.headers)}
+    result = {:error, "http_status", "the call answered #{status}", status, judged}
 
     extra =
       opts
@@ -855,7 +813,7 @@ defmodule Alternera.Plugins.Request do
       type: "http_status",
       message: "the call answered #{status}",
       extra: extra,
-      retry?: retry?(result, opts.retry.on),
+      retry?: Retry.again?(result, opts.retry),
       max_attempts: opts.retry.max_attempts,
       renews?: status == 401 and Map.get(opts, :authorize) == true
     }
@@ -1466,7 +1424,7 @@ defmodule Alternera.Plugins.Request do
           |> attempt_timed_out(own, opts.retry.attempt_timeout_ms)
       end
 
-    if attempt < opts.retry.max_attempts and retry?(result, opts.retry.on) do
+    if attempt < opts.retry.max_attempts and Retry.again?(result, opts.retry) do
       delay = max(delay_ms(opts.retry, attempt), retry_after_ms(result))
 
       if remaining(deadline) > delay do
@@ -1876,13 +1834,6 @@ defmodule Alternera.Plugins.Request do
 
   defp success?(status, ranges), do: Enum.any?(ranges, &(status in &1))
 
-  defp retry?({:ok, _response}, _on), do: false
-
-  defp retry?({:error, "http_status", _message, status, _response}, on),
-    do: (status in 500..599 and "5xx" in on) or (status in 400..499 and "4xx" in on)
-
-  defp retry?({:error, type, _message, _status}, on), do: type in on
-
   defp delay_ms(%{delay_ms: delay, backoff: "none"}, _attempt), do: delay
   defp delay_ms(%{delay_ms: delay, backoff: "linear"}, attempt), do: delay * attempt
 
@@ -2025,11 +1976,16 @@ defmodule Alternera.Plugins.Request do
         required: false,
         role: :location
       ),
-      Location.schema_field(
-        "target",
-        "Where the response body is written: a whole body as it came, a JSON path or a variable as JSON when the body is JSON. Required unless `targets` is given.",
-        false
-      ),
+      # As `Location.schema_field/3`, without repeating the shape of a location
+      # that `source` and `targets` give (the entry's size, `ContextBudget`).
+      %{
+        key: "target",
+        type: :map,
+        required: false,
+        configurable: false,
+        description:
+          "Where the response body is written: a whole body as it came, a JSON path or a variable as JSON when the body is JSON. Required unless `targets` is given. A location, as the `to` of a `targets` row."
+      },
       Targets.schema_field(
         outputs(),
         "At least one row; the response body to one place at most. A step whose body row writes its direction's body runs in the body phase, where the response status is no longer written."
@@ -2104,11 +2060,44 @@ defmodule Alternera.Plugins.Request do
           },
           %{
             key: "on",
-            type: :list,
+            # A list of texts, a status also as a number (`409`), which no
+            # list item says: read by `Request.Retry.parse/1`.
+            type: :json,
             required: false,
-            item: :string,
             default: ["5xx", "connection", "timeout"],
-            description: "The outcomes retried: #{Enum.join(@retry_on, ", ")}."
+            description:
+              "What is retried: `connection`, `timeout`, `unavailable`, `tls` and statuses (`5xx`, `409`, `500-504`)."
+          },
+          %{
+            key: "when",
+            type: :map,
+            required: false,
+            fields: [
+              %{
+                key: "path",
+                type: :string,
+                required: true,
+                min_length: 1,
+                description: "Where in the body: `$.error.code`, `$.errors.0.message`."
+              },
+              %{
+                key: "operator",
+                type: :enum,
+                required: false,
+                values: Retry.operators(),
+                default: "equals",
+                description: "As text; case counts."
+              },
+              %{
+                key: "values",
+                # A list of texts, a code also as a number, as `on`.
+                type: :json,
+                required: true,
+                description: "One of these must match."
+              }
+            ],
+            description:
+              "Retries a status in `on` only when the answer's JSON body holds one of `values` at `path`; a body that is not JSON or too large is not retried. The other outcomes go by `on` alone."
           },
           %{
             key: "attempt_timeout_ms",

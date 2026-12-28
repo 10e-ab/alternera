@@ -273,6 +273,120 @@ defmodule AlterneraWeb.PipelinesLive.EditorRequestTest do
            }
   end
 
+  test "Retry takes other statuses and what the answer's body must say", %{
+    conn: conn,
+    tenant: tenant,
+    pipeline: pipeline
+  } do
+    granted(tenant, "Retry bot")
+    view = trace_step(conn, pipeline)
+
+    for kind <- ~w(5xx connection timeout),
+        do: type_into(view, "#{@card}-retry-on-#{kind}", "false")
+
+    refute has_element?(view, "##{@card}-retry-summary")
+    type_into(view, "#{@card}-retry-max", "2")
+    type_into(view, "#{@card}-retry-statuses", "409, 500-504")
+
+    assert has_element?(
+             view,
+             "##{@card}-retry-summary",
+             "Tries again when the status is 409 or 500-504."
+           )
+
+    refute has_element?(view, "##{@card}-retry-when-path")
+    type_into(view, "#{@card}-retry-when", "true")
+    type_into(view, "#{@card}-retry-when-path", "$.error.code")
+    type_into(view, "#{@card}-retry-when-values", "EXIST2\nLOCKED2\n")
+    type_into(view, "#{@card}-retry-on-connection", "true")
+
+    assert has_element?(
+             view,
+             "##{@card}-retry-summary",
+             "Tries again when the status is 409 or 500-504 and $.error.code is EXIST2 or LOCKED2, and on a failed connection."
+           )
+
+    type_into(view, "#{@card}-retry-when-operator", "contains")
+
+    assert saved_settings(view, pipeline, tenant)["retry"] == %{
+             "max_attempts" => 2,
+             "delay_ms" => 0,
+             "backoff" => "none",
+             "on" => ["connection", "409", "500-504"],
+             "when" => %{
+               "path" => "$.error.code",
+               "operator" => "contains",
+               "values" => ["EXIST2", "LOCKED2"]
+             }
+           }
+
+    # What it reads after a reload is what was stored.
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
+    assert has_element?(view, "##{@card}-retry-statuses[value='409, 500-504']")
+    assert has_element?(view, "##{@card}-retry-when-values", ~r/EXIST2\s+LOCKED2/)
+
+    # Not ticked any more, the condition goes.
+    type_into(view, "#{@card}-retry-when", "false")
+    refute has_element?(view, "##{@card}-retry-when-path")
+    refute Map.has_key?(saved_settings(view, pipeline, tenant)["retry"], "when")
+  end
+
+  test "a retry condition left empty or a status that is none is refused on save", %{
+    conn: conn,
+    tenant: tenant,
+    pipeline: pipeline
+  } do
+    granted(tenant, "Retry bot")
+    view = trace_step(conn, pipeline)
+
+    type_into(view, "#{@card}-retry-statuses", "40x")
+    save(view, pipeline)
+    assert has_element?(view, "##{@card}-retry[data-error='true']")
+    assert render(view) =~ "&quot;40x&quot; is neither"
+
+    type_into(view, "#{@card}-retry-statuses", "409")
+    type_into(view, "#{@card}-retry-when", "true")
+    save(view, pipeline)
+    assert has_element?(view, "##{@card}-retry[data-error='true']")
+    assert request_steps(pipeline, tenant) == []
+  end
+
+  test "a stored retry with keys left null reads as the plugin reads it", %{
+    conn: conn,
+    tenant: tenant,
+    pipeline: pipeline
+  } do
+    client = granted(tenant, "Retry bot")
+
+    Ash.update!(
+      pipeline,
+      %{
+        before: [
+          %{
+            "plugin" => "request",
+            "settings" => %{
+              "url" => "https://api.example.test/items",
+              "as_client_id" => client.id,
+              "retry" => %{"max_attempts" => nil, "on" => nil}
+            }
+          }
+        ]
+      },
+      action: :update,
+      authorize?: false,
+      tenant: tenant.id
+    )
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
+    assert has_element?(view, "##{@card}-retry-on-timeout[checked]")
+    refute has_element?(view, "##{@card}-retry-summary")
+
+    type_into(view, "#{@card}-retry-statuses", "409")
+
+    assert saved_settings(view, pipeline, tenant)["retry"]["on"] ==
+             ["5xx", "connection", "timeout", "409"]
+  end
+
   # One attempt is what a step with no retry runs, so Retry fields put back to
   # their defaults leave no retry behind for the draft to count as a change.
   test "Retry fields put back to their defaults store no retry", %{

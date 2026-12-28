@@ -291,7 +291,8 @@ followed, each a call of its own. A `303`, and a `301` or `302` after a
 growing by **Backoff** (`backoff`: `none`, the default, `linear` or
 `exponential`), on the outcomes **Retry on** lists (`on`: `5xx`, `4xx`,
 `connection`, `timeout`, `unavailable`, `tls`; in YAML `5xx`,
-`connection` and `timeout` when left out). Every
+`connection` and `timeout` when left out). **Other statuses** adds chosen
+ones to the same list: `409`, or a range, `500-504`. Every
 attempt and every delay counts against the step's **Timeout**; the
 forward side does not retry the call again. Without an **Attempt timeout
 (ms)** (`attempt_timeout_ms` inside `retry`, 1 to 600,000) an attempt may take all of the
@@ -313,6 +314,47 @@ times a call was tried and what each try got. When a
 `429` or `503` asks for a pause with `Retry-After` (seconds or a date),
 the next attempt waits at least that long; when the pause runs past the
 step's **Timeout**, the step stops retrying and fails with that answer.
+
+A service may use one status for every refusal and say in the body which
+one is worth another try. **Retry a status only when the answer's body
+says so** (`when` inside `retry`) reads a value in the JSON body of the
+answer: **JSON path** (`path`, such as `$.error.code` or
+`$.errors.0.message`), **Comparison** (`operator`: `equals`, the default,
+`contains` or `regex`) and **Any of** (`values`, one a line), of which one
+must match (at most 20). The value is compared as text, and case counts;
+spaces around a value in the list don't. With **Max
+attempts** above 1, a line under the fields says what is tried again.
+
+```yaml
+retry:
+  max_attempts: 2
+  delay_ms: 500
+  on: [409, connection]
+  when:
+    path: $.error.code
+    values: [LOCKED, ALREADY_EXISTS]
+```
+
+This step calls once more when the answer is a `409` whose `error.code` is
+`LOCKED` or `ALREADY_EXISTS`, and when the connection fails; a `409` with
+another code, and any other status, fails the step at once. When you don't
+know which status the service uses, list `4xx` and `5xx` and let the code
+decide.
+
+- The condition holds for every status in the list, `5xx` and `4xx`
+  included. `connection`, `timeout`, `unavailable` and `tls` have no answer
+  to read and are retried whatever it says.
+- A place in a list is a number after a dot, counted from 0:
+  `$.errors.0.message`.
+- An answer whose body has nothing at the path, or an object or a list
+  there, is not retried.
+- An answer whose body can't be read for it is not retried either, and the
+  log says why: it is not JSON, is coded in something other than gzip or
+  deflate, or is larger as sent than the tenant's body inspection limit
+  (1 MiB at most) or than 1 MiB decoded. A `regex` is tried on values of at
+  most 4 KB.
+- The condition only reads the body: what the step writes, and what
+  `error.response` holds when it fails, is the same as without one.
 
 Inside a [throttle or circuit breaker](pipelines.md#throttle-and-circuit-breaker)
 every attempt and every redirect first waits for its turn, or is refused

@@ -92,6 +92,45 @@ defmodule Alternera.ExportImport.PipelineRoundTripTest do
     assert Enum.map(response_side(imported), & &1["plugin"]) == ["rewrite"]
   end
 
+  test "a Request step's retry keeps its statuses and its condition", %{source: s, target: t} do
+    retry = %{
+      "max_attempts" => 2,
+      "on" => ["5xx", 409, "500-504", "connection"],
+      "when" => %{
+        "path" => "$.error.details.0.message",
+        "operator" => "regex",
+        "values" => ["^(LOCKED|EXISTS), try later$", "20112"]
+      }
+    }
+
+    user = fn tenant ->
+      TestHelpers.create_client(tenant, %{
+        display_name: "Retry bot",
+        auth_methods: [:password],
+        auth_match: :any,
+        pipelines_may_act_as: true
+      })
+    end
+
+    user.(t)
+
+    call = %{
+      "plugin" => "request",
+      "settings" => %{
+        "url" => "https://service.example/lines",
+        "as_client_id" => user.(s).id,
+        "retry" => retry
+      }
+    }
+
+    original = create_pipeline(s, flow([call], []))
+    text = yaml(original)
+
+    assert {:ok, %{pipelines: %{created: 1}}} = Importer.apply_import(text, t.id, :create_only)
+    assert [%{before: [%{"settings" => settings}]}] = read_all(t)
+    assert settings["retry"] == retry
+  end
+
   test "export then import keeps the body limit and its policy", %{source: s, target: t} do
     original = create_pipeline(s, %{body_max_bytes: 8_388_608, over_limit: "bypass"})
 

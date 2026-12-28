@@ -192,6 +192,12 @@ defmodule AlterneraWeb.UserDocsGeneratedTest do
   end
 
   describe "reference-plugins" do
+    test "lists the keys of an object inside an object" do
+      html = page!("reference-plugins").html
+      assert [_before, rest] = String.split(html, code("retry.when") <> " is an object", parts: 2)
+      assert rest |> String.split("</table>", parts: 2) |> hd() =~ code("operator")
+    end
+
     test "has one section per shipped plugin, read from the registry" do
       page = page!("reference-plugins")
       plugins = StepKinds.shipped()

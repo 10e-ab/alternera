@@ -47,8 +47,12 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
       be sent and a header row names `traceparent` or `tracestate`, a note
       says the proxy replaces them (`<prefix>-trace-context-header-note`).
     * **Retry**, behind its own toggle (`Editor.StepFields.disclosure/1`): max
-      attempts, delay, backoff, each attempt's own timeout and the outcomes
-      retried.
+      attempts, delay, backoff, each attempt's own timeout, the outcomes
+      retried (checkboxes, and **Statuses** for chosen ones: `409`,
+      `500-504`), and **Only when the answer's body says** (`retry.when`): a
+      JSON path, an operator and the values, one a line, since a pattern or
+      a message may hold a comma. With more than one attempt a sentence
+      says what is tried again (`<prefix>-retry-summary`).
 
   Every field a Configuration step may set says so while empty
   (`Plugin.Editor.ByMatch`): a "From Configuration" placeholder, a first
@@ -96,6 +100,10 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
     {"tls", "TLS"}
   ]
   @retry_on_kinds Enum.map(@retry_on, &elem(&1, 0))
+  @retry_errors @retry_on_kinds -- ~w(5xx 4xx)
+
+  @retry_operators [{"is", "equals"}, {"contains", "contains"}, {"matches regex", "regex"}]
+  @retry_operator_values Enum.map(@retry_operators, &elem(&1, 1))
 
   # The retry a step without one is shown with (`Plugins.Request.init/1`'s
   # defaults): one attempt, so nothing is retried until Max attempts says so.
@@ -157,6 +165,8 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
      |> assign_new(:granted_clients, fn -> [] end)
      |> assign_new(:configured, fn -> %{} end)
      |> assign_new(:statuses_text, fn -> nil end)
+     |> assign_new(:retry_statuses_text, fn -> nil end)
+     |> assign_new(:retry_values_text, fn -> nil end)
      |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
   end
 
@@ -346,8 +356,42 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
   defp field_change(socket, settings, "retry-on-" <> kind, value) when kind in @retry_on_kinds do
     on = retry(settings)["on"]
     on = if value == "true", do: Enum.uniq(on ++ [kind]), else: List.delete(on, kind)
-    # Kept in the order the checkboxes show.
-    put_retry(socket, settings, "on", Enum.filter(@retry_on_kinds, &(&1 in on)))
+    put_retry_on(socket, settings, Enum.filter(on, &(&1 in @retry_on_kinds)), retry_statuses(on))
+  end
+
+  defp field_change(socket, settings, "retry-statuses", value) do
+    kinds = Enum.filter(retry(settings)["on"], &(&1 in @retry_on_kinds))
+    typed = parse_statuses(value)
+
+    # A class typed here is its checkbox.
+    socket
+    |> assign(:retry_statuses_text, value)
+    |> put_retry_on(settings, kinds ++ typed, retry_statuses(typed))
+  end
+
+  defp field_change(socket, settings, "retry-when", "true"),
+    do:
+      put_retry(
+        socket,
+        settings,
+        "when",
+        retry(settings)["when"] || %{"path" => "", "operator" => "equals", "values" => []}
+      )
+
+  defp field_change(socket, settings, "retry-when", _off),
+    do: put_retry_map(socket, settings, Map.delete(retry(settings), "when"))
+
+  defp field_change(socket, settings, "retry-when-path", value),
+    do: put_retry_when(socket, settings, "path", String.trim(value))
+
+  defp field_change(socket, settings, "retry-when-operator", value)
+       when value in @retry_operator_values,
+       do: put_retry_when(socket, settings, "operator", value)
+
+  defp field_change(socket, settings, "retry-when-values", value) do
+    socket
+    |> assign(:retry_values_text, value)
+    |> put_retry_when(settings, "values", parse_lines(value))
   end
 
   defp field_change(socket, settings, "header-" <> rest, value) do
@@ -385,6 +429,29 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
     text |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
   end
 
+  defp parse_lines(text) do
+    text |> String.split(["\r\n", "\n"]) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+  end
+
+  # The checkboxes' outcomes in the order they show, then the statuses as
+  # typed.
+  defp put_retry_on(socket, settings, kinds, statuses) do
+    on = Enum.filter(@retry_on_kinds, &(&1 in kinds)) ++ statuses
+    put_retry(socket, settings, "on", on)
+  end
+
+  defp retry_statuses(on), do: Enum.reject(List.wrap(on), &(&1 in @retry_on_kinds))
+
+  defp put_retry_when(socket, settings, key, value) do
+    case retry(settings)["when"] do
+      %{} = condition ->
+        put_retry(socket, settings, "when", Map.put(condition, key, value))
+
+      _none ->
+        ignore(socket, "retry-when-" <> key)
+    end
+  end
+
   defp put_retry(socket, settings, key, value),
     do: put_retry_map(socket, settings, Map.put(retry(settings), key, value))
 
@@ -400,8 +467,13 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
 
   defp retry(settings) do
     case Map.get(settings, "retry") do
-      %{} = retry -> Map.merge(@default_retry, retry)
-      _ -> @default_retry
+      # A key stored as null is a key left out, as the plugin reads it.
+      %{} = retry ->
+        given = Map.reject(retry, fn {_key, value} -> is_nil(value) end)
+        @default_retry |> Map.merge(given) |> Map.update!("on", &List.wrap/1)
+
+      _ ->
+        @default_retry
     end
   end
 
@@ -471,14 +543,64 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
 
   defp url_error(_url), do: "An http:// or https:// URL with a host."
 
-  # The statuses as typed while they still give the stored list; rebuilt
-  # from it otherwise (it was changed elsewhere, or never typed into).
-  defp statuses_text(typed, settings) do
-    stored = Map.get(settings, "success_statuses", [])
+  # A list as typed while the text still gives the stored one; rebuilt from
+  # it otherwise (it was changed elsewhere, or never typed into).
+  defp list_text(typed, stored, parse, joint) do
+    stored = stored |> List.wrap() |> Enum.map(&text/1)
 
-    if is_binary(typed) and parse_statuses(typed) == Enum.map(List.wrap(stored), &text/1),
+    if is_binary(typed) and parse.(typed) == stored,
       do: typed,
-      else: stored |> List.wrap() |> Enum.map_join(", ", &text/1)
+      else: Enum.join(stored, joint)
+  end
+
+  # What the step tries again, in words; nil while it makes one attempt or
+  # the fields are not filled in.
+  defp retry_summary(retry) do
+    case retry["max_attempts"] |> text() |> Integer.parse() do
+      {attempts, ""} when attempts > 1 -> tried_again(retry)
+      _one_or_invalid -> nil
+    end
+  end
+
+  defp tried_again(retry) do
+    {errors, statuses} =
+      retry["on"] |> List.wrap() |> Enum.map(&text/1) |> Enum.split_with(&(&1 in @retry_errors))
+
+    condition = retry_condition(retry["when"])
+
+    answer =
+      if statuses != [] and condition != :incomplete,
+        do: "when the status is #{words(statuses)}#{condition}"
+
+    failure = if errors != [], do: "on #{errors |> Enum.map(&retry_label/1) |> words()}"
+
+    case Enum.reject([answer, failure], &is_nil/1) do
+      [] -> nil
+      parts -> "Tries again #{Enum.join(parts, ", and ")}."
+    end
+  end
+
+  defp retry_condition(%{"path" => path, "values" => [_ | _] = values} = condition)
+       when is_binary(path) and path != "" do
+    {label, _operator} =
+      List.keyfind(@retry_operators, condition["operator"] || "equals", 1, hd(@retry_operators))
+
+    " and #{path} #{label} #{values |> Enum.map(&text/1) |> words()}"
+  end
+
+  defp retry_condition(%{}), do: :incomplete
+  defp retry_condition(_none), do: ""
+
+  defp retry_label("tls"), do: "a TLS failure"
+  defp retry_label("timeout"), do: "a timeout"
+  defp retry_label("connection"), do: "a failed connection"
+  defp retry_label("unavailable"), do: "an unavailable service"
+
+  defp words([one]), do: one
+
+  defp words(several) do
+    {init, [last]} = Enum.split(several, -1)
+    "#{Enum.join(init, ", ")} or #{last}"
   end
 
   defp client_options(granted, selected) do
@@ -556,6 +678,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
 
   defp text(nil), do: ""
   defp text(value) when is_binary(value), do: value
+  defp text(value) when is_map(value) or is_list(value), do: Jason.encode!(value)
   defp text(value), do: to_string(value)
 
   @impl true
@@ -583,8 +706,32 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
         send_body?: Map.has_key?(settings, "source"),
         clients: client_options(assigns.granted_clients, selected),
         selected_user: selected,
-        statuses: statuses_text(assigns.statuses_text, settings),
+        statuses:
+          list_text(
+            assigns.statuses_text,
+            settings["success_statuses"],
+            &parse_statuses/1,
+            ", "
+          ),
         retry: retry,
+        retry_statuses:
+          list_text(
+            assigns.retry_statuses_text,
+            retry_statuses(retry["on"]),
+            &parse_statuses/1,
+            ", "
+          ),
+        retry_when: if(is_map(retry["when"]), do: retry["when"]),
+        retry_values:
+          list_text(
+            assigns.retry_values_text,
+            if(is_map(retry["when"]), do: retry["when"]["values"]),
+            &parse_lines/1,
+            "\n"
+          ),
+        retry_summary: retry_summary(retry),
+        retry_error?: Enum.any?(assigns.setting_errors, &match?(%{key: ["retry" | _]}, &1)),
+        retry_operators: @retry_operators,
         trace_context: trace_context(settings),
         trace_default: trace_default(assigns[:tenant_id]),
         select_class: @select_class,
@@ -883,7 +1030,7 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
           </p>
         </div>
 
-        <StepFields.disclosure id={"#{@prefix}-retry"} label="Retry">
+        <StepFields.disclosure id={"#{@prefix}-retry"} label="Retry" error?={@retry_error?}>
           <div class="grid grid-cols-1 sm:grid-cols-4 items-end gap-x-3 gap-y-2">
             <div>
               <label for={"#{@prefix}-retry-max"} class={label_class()}>Max attempts</label>
@@ -957,7 +1104,94 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.RequestEditor do
                 target={@myself}
               />
             </div>
+            <div class="mt-2 sm:w-1/2">
+              <label for={"#{@prefix}-retry-statuses"} class={label_class()}>
+                Other statuses
+              </label>
+              <.suggest_input
+                id={"#{@prefix}-retry-statuses"}
+                name={"#{@prefix}-retry-statuses"}
+                value={@retry_statuses}
+                mode="list"
+                suggestions={StatusSuggestions.codes()}
+                placeholder="409, 500-504"
+                spellcheck="false"
+                phx-change="change"
+                phx-debounce="300"
+                phx-target={@myself}
+                class={[@input_class, "font-mono"]}
+              />
+            </div>
           </div>
+          <div class="mt-3">
+            <.check
+              id={"#{@prefix}-retry-when"}
+              label="Retry a status only when the answer's body says so"
+              checked={@retry_when != nil}
+              target={@myself}
+            />
+            <div
+              :if={@retry_when}
+              id={"#{@prefix}-retry-when-fields"}
+              class="mt-2 grid grid-cols-[9rem_minmax(0,1fr)] items-start gap-x-3 gap-y-2"
+            >
+              <div class="col-span-2">
+                <label for={"#{@prefix}-retry-when-path"} class={label_class()}>JSON path</label>
+                <input
+                  type="text"
+                  id={"#{@prefix}-retry-when-path"}
+                  name={"#{@prefix}-retry-when-path"}
+                  value={text(@retry_when["path"])}
+                  placeholder="$.error.code"
+                  spellcheck="false"
+                  autocomplete="off"
+                  phx-change="change"
+                  phx-debounce="300"
+                  phx-target={@myself}
+                  class={[@input_class, "font-mono"]}
+                />
+              </div>
+              <div>
+                <label for={"#{@prefix}-retry-when-operator"} class={label_class()}>
+                  Comparison
+                </label>
+                <select
+                  id={"#{@prefix}-retry-when-operator"}
+                  name={"#{@prefix}-retry-when-operator"}
+                  phx-change="change"
+                  phx-target={@myself}
+                  class={[@select_class, "w-full"]}
+                >
+                  {Phoenix.HTML.Form.options_for_select(
+                    @retry_operators,
+                    @retry_when["operator"] || "equals"
+                  )}
+                </select>
+              </div>
+              <div>
+                <label for={"#{@prefix}-retry-when-values"} class={label_class()}>
+                  Any of, one a line
+                </label>
+                <textarea
+                  id={"#{@prefix}-retry-when-values"}
+                  name={"#{@prefix}-retry-when-values"}
+                  rows="2"
+                  spellcheck="false"
+                  phx-change="change"
+                  phx-debounce="300"
+                  phx-target={@myself}
+                  class={[@input_class, "font-mono"]}
+                >{Phoenix.HTML.Form.normalize_value("textarea", @retry_values)}</textarea>
+              </div>
+            </div>
+          </div>
+          <p
+            :if={@retry_summary}
+            id={"#{@prefix}-retry-summary"}
+            class="mt-2 text-sm text-gray-700 dark:text-gray-200 break-words"
+          >
+            {@retry_summary}
+          </p>
           <p class="mt-2 text-xs text-gray-500 dark:text-gray-300">
             Every attempt and delay counts against the step's timeout (Advanced). An attempt
             timeout cuts off a call the service holds, leaving time for the next attempt.

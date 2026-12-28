@@ -56,7 +56,8 @@ empty, whatever status it answered. `replay_failure/2` says what a live
 call answered as that exchange fails the step with: nil for a status in
 `success_statuses` or a redirect the step follows, else the
 `http_status` failure with the map `run/3` gives it (`status`,
-`outputs`, `request`, `response`), whether `retry.on` covers the status,
+`outputs`, `request`, `response`), whether `retry` covers the answer (`Request.Retry.again?/2`, its body
+condition tried on the recorded body),
 `retry.max_attempts`, and whether a live step would renew its token (a
 401 with `authorize`). It is no callback of the SDK: a pipeline
 test's run calls it when the plugin exports it, once per call stub. The summary marks the variables its header rows write
@@ -138,7 +139,7 @@ each retry writes it again.
 The plugin turns a status outside `success_statuses` into `http_status`
 with the status as the error's, follows at most five same-origin
 redirects when `follow_redirects` is on, and retries per `retry`
-(`max_attempts` 1 to 5, `delay_ms` 0 to 10,000, `backoff`, `on`,
+(`max_attempts` 1 to 5, `delay_ms` 0 to 10,000, `backoff`, `on`, `when`,
 `attempt_timeout_ms` 1 to 600,000), each attempt and delay within the
 step's time. `attempts/6` gives an attempt the step's deadline, or with
 `attempt_timeout_ms` the earlier of that and its own
@@ -150,7 +151,29 @@ for a call cut off, "the attempt's N ms ran out before the call" for a
 redirect hop that found none left, and any other reason (a guard's turn
 waited for) keeps its words with ", within the attempt's N ms" added. One
 that came back earlier, or at the step's deadline, keeps its message. Whether another attempt goes
-ahead is still measured against the step's deadline. Its summary carries `calls`
+ahead is still measured against the step's deadline.
+
+`Request.Retry` reads the setting once (`parse/1`: the outcomes as text, the
+statuses among them as ranges, the condition with its path split) and
+decides per attempt (`again?/2`). An error's type goes by `on`; a status
+must be in one of the ranges and, with a `when`, the answer's body must
+hold one of the values at the path. The body is the one the error keeps
+(`keep_error_body/2`, at most `Plugin.Error.max_body_bytes/1`), so nothing
+more is read or held for it and the step's outputs and `error.response` do
+not change; it is decoded for the comparison only, to at most 1 MiB. A
+regular expression is checked when the step is saved, kept compiled in the
+SDK's cache under `"request"`, and runs under a match limit of 100,000 on
+values of at most 4,096 bytes: the limit holds per place a match may start,
+so the length bounds the time. A recorded answer (`replay_failure/2`) is
+tried with the headers `ContentCoding.decoded_headers/1` leaves, since a
+recording holds the body decoded beside its `Content-Encoding`. A
+body cut at the cap, in a coding `ContentCoding` does not decode, or that is
+not JSON, and a pattern stopped at its limit, are no retry and a warning
+that names the status, the exchange and the reason, never the body. A path
+that leads to nothing, null, an object or a list is an answer without the
+value: no retry, no warning.
+
+The step's summary carries `calls`
 (`exchange_id`, `method`, `url`, `status`, `time_ms`, `time_us`,
 `attempt`), `attempts` and `outbound_us`, the calls' `time_us` summed: the
 exchange's outbound pipeline time (xref:index.adoc#recording[Recording]). A failed step carries

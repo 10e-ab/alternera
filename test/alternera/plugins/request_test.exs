@@ -12,6 +12,8 @@ defmodule Alternera.Plugins.RequestTest do
   """
   use ExUnit.Case, async: true
 
+  import ExUnit.CaptureLog
+
   alias Alternera.Pipelines.BodyMatch
   alias Alternera.Pipelines.Runner
   alias Alternera.Pipelines.Runner.Error
@@ -195,7 +197,8 @@ defmodule Alternera.Plugins.RequestTest do
     test "the retry field lists every key init/1 takes" do
       %{fields: fields} = Enum.find(Request.settings_schema(), &(&1.key == "retry"))
 
-      assert Enum.map(fields, & &1.key) == ~w(max_attempts delay_ms backoff on attempt_timeout_ms)
+      assert Enum.map(fields, & &1.key) ==
+               ~w(max_attempts delay_ms backoff on when attempt_timeout_ms)
 
       assert {:error, ["retry.max_attempt is not a setting"]} =
                Request.init(settings(%{"retry" => %{"max_attempt" => 3}}))
@@ -281,7 +284,7 @@ defmodule Alternera.Plugins.RequestTest do
       assert {:error, ["retry.max_attempts must be a whole number from 1 to 5"]} =
                Request.init(settings(%{"retry" => %{"max_attempts" => 9}}))
 
-      assert {:error, ["retry on lists outcomes of" <> _]} =
+      assert {:error, ["on 1: retry on lists outcomes of" <> _]} =
                Request.init(settings(%{"retry" => %{"on" => ["sometimes"]}}))
 
       assert {:ok, %{retry: %{attempt_timeout_ms: nil}}} = Request.init(settings())
@@ -769,6 +772,249 @@ defmodule Alternera.Plugins.RequestTest do
 
       assert cap_for(%{"in" => "request_body", "path" => "$.a"}, %{body_max_bytes: 0}) ==
                @default_cap
+    end
+  end
+
+  # What a service answers that refuses a record: one status for every
+  # refusal, the reason only as text inside the body.
+  defp refusal(code) do
+    ~s({"error":{"code":"DATABASE_ERROR","details":[{"code":20112,"message":"SVC-20112: Line.#{code}: refused"}]}})
+  end
+
+  defp code_retry(on, more \\ %{}) do
+    condition =
+      Map.merge(
+        %{
+          "path" => "$.error.details.0.message",
+          "operator" => "contains",
+          "values" => ["EXIST2", "LOCKED2"]
+        },
+        more
+      )
+
+    settings(%{"retry" => %{"max_attempts" => 2, "on" => on, "when" => condition}})
+  end
+
+  defp calls(result), do: Enum.map(summary(result).calls, &{&1.attempt, &1.status})
+
+  describe "the retry setting" do
+    test "on takes statuses and ranges beside the outcomes it took" do
+      assert {:ok, %{retry: retry}} =
+               Request.init(
+                 settings(%{"retry" => %{"on" => ["4xx", 409, "500-504", "connection"]}})
+               )
+
+      assert retry.on == ["4xx", "409", "500-504", "connection"]
+      assert retry.statuses == [400..499, 409..409, 500..504]
+      assert retry.condition == nil
+
+      for bad <- ["40x", "600", 99, "504-500", %{}, "sometimes"] do
+        assert {:error, ["on 1: retry on lists outcomes of" <> _]} =
+                 Request.init(settings(%{"retry" => %{"on" => [bad]}}))
+      end
+    end
+
+    test "a condition is refused by what is wrong with it" do
+      refused = fn condition, on ->
+        {:error, [message]} =
+          Request.init(settings(%{"retry" => %{"on" => on, "when" => condition}}))
+
+        message
+      end
+
+      good = %{"path" => "$.code", "values" => ["A", 20_112]}
+
+      assert {:ok, %{retry: %{condition: %{operator: "equals", values: ["A", "20112"]}}}} =
+               Request.init(settings(%{"retry" => %{"when" => good}}))
+
+      assert refused.(good, ["connection", "timeout"]) =~ "retry.on needs a status"
+      assert refused.(%{good | "path" => "$"}, ["4xx"]) =~ "retry.when.path"
+      assert refused.(%{good | "path" => ""}, ["4xx"]) =~ "path"
+      assert refused.(Map.delete(good, "path"), ["4xx"]) =~ "path is required"
+      assert refused.(Map.delete(good, "values"), ["4xx"]) =~ "values is required"
+      assert refused.(good, "4xx") =~ "retry.on must be a list"
+      assert refused.(%{good | "path" => "$.a[0].b"}, ["4xx"]) =~ "$.a.0.b"
+      assert refused.(%{good | "values" => ["A\nB"]}, ["4xx"]) =~ "line break"
+      assert refused.(%{good | "values" => Enum.to_list(1..21)}, ["4xx"]) =~ "1 to 20 texts"
+      assert refused.(%{good | "values" => "A"}, ["4xx"]) =~ "retry.when.values"
+      assert refused.(%{good | "values" => []}, ["4xx"]) =~ "values"
+      assert refused.(%{good | "values" => ["A", " "]}, ["4xx"]) =~ "none of them empty"
+      assert refused.(%{good | "values" => [%{}]}, ["4xx"]) =~ "retry.when.values"
+      assert refused.(Map.put(good, "operator", "like"), ["4xx"]) =~ "operator"
+      assert refused.(Map.put(good, "vlaues", []), ["4xx"]) =~ "vlaues is not a setting"
+
+      assert refused.(%{"path" => "$.a", "operator" => "regex", "values" => ["(a"]}, ["4xx"]) =~
+               "is not a regular expression"
+    end
+  end
+
+  describe "load/1 of a stored retry" do
+    test "skips an outcome it cannot read" do
+      load = fn on -> Request.load(settings(%{"retry" => %{"max_attempts" => 2, "on" => on}})) end
+
+      assert {:ok, %{retry: %{on: ["5xx"], max_attempts: 2}}, [_skipped]} = load.(["5xx", nil])
+      assert {:ok, %{retry: %{on: ["5xx", "409"]}}, []} = load.(["5xx", 409])
+    end
+  end
+
+  describe "a retry on chosen answers" do
+    test "a listed status is retried, its neighbours are not" do
+      retry = settings(%{"retry" => %{"max_attempts" => 2, "on" => ["409", "500-502"]}})
+
+      for {status, attempts} <- [{409, 2}, {500, 2}, {502, 2}, {408, 1}, {503, 1}] do
+        script([{:ok, status, ""}, {:ok, status, ""}])
+        assert length(calls(run(retry))) == attempts
+      end
+    end
+
+    test "once on 409 with either code, and the answer after it is the step's" do
+      for code <- ["EXIST2", "LOCKED2"] do
+        script([{:ok, 409, refusal(code)}, {:ok, 200, ~s({"id":7})}])
+        result = run(code_retry(["409"]))
+
+        assert result.status == :cont
+        assert calls(result) == [{1, 409}, {2, 200}]
+        assert vars(result)["result"]["id"] == 7
+      end
+    end
+
+    test "not on 409 with another code, nor on another status with a listed one" do
+      for {status, code} <- [{409, "NOT_ALLOWED"}, {400, "EXIST2"}, {422, "LOCKED2"}] do
+        script([{:ok, status, refusal(code)}])
+        result = run(code_retry(["409"]))
+
+        assert %Result{status: :error, error: %Error{type: "http_status", status: ^status}} =
+                 result
+
+        assert calls(result) == [{1, status}]
+        # The failure carries the answer as without a condition.
+        assert result.error.response["body"]["error"]["code"] == "DATABASE_ERROR"
+      end
+    end
+
+    test "the code is enough whatever the class of the status" do
+      for {on, status} <- [{["4xx"], 422}, {["4xx", "5xx"], 500}, {["400-599"], 409}] do
+        script([{:ok, status, refusal("LOCKED2")}, {:ok, 200, "{}"}])
+        assert calls(run(code_retry(on))) == [{1, status}, {2, 200}]
+
+        script([{:ok, status, refusal("OTHER")}])
+        assert calls(run(code_retry(on))) == [{1, status}]
+      end
+    end
+
+    test "the step before the retried one is called once" do
+      script([
+        {:ok, 201, ~s({"id":7})},
+        {:ok, 409, refusal("EXIST2")},
+        {:ok, 200, ~s({"id":7,"updated":true})}
+      ])
+
+      create = %{
+        "plugin" => "request",
+        "id" => "create",
+        "settings" =>
+          settings(%{
+            "url" => "https://api.example.com/lines",
+            "target" => %{"in" => "vars", "name" => "created"}
+          })
+      }
+
+      update = %{
+        "plugin" => "request",
+        "id" => "update",
+        "settings" =>
+          Map.merge(code_retry(["409"]), %{
+            "method" => "PATCH",
+            "url" => "https://api.example.com/lines/${var.created.id}"
+          })
+      }
+
+      prepared = Runner.prepare(%{on_receive: [create, update]}, %{tenant_id: "tenant-1"})
+
+      result =
+        Runner.run_request(
+          Map.merge(%{id: "p", name: "t", tenant_id: "tenant-1"}, prepared),
+          @request
+        )
+
+      assert result.status == :cont
+      assert_received {:called, %{method: "POST"}}
+      assert_received {:called, %{method: "PATCH"}}
+      assert_received {:called, %{method: "PATCH"}}
+      refute_received {:called, _}
+    end
+
+    test "equals, contains and regex compare the value as text" do
+      for {operator, value, body, attempts} <- [
+            {"equals", "LOCKED", ~s({"c":"LOCKED"}), 2},
+            {"equals", "LOCKED", ~s({"c":"LOCKED2"}), 1},
+            {"equals", "LOCKED", ~s({"c":"locked"}), 1},
+            {"equals", 20_112, ~s({"c":20112}), 2},
+            {"equals", "true", ~s({"c":true}), 2},
+            {"contains", "CK", ~s({"c":"LOCKED"}), 2},
+            {"regex", "^LOCK(ED|ING)$", ~s({"c":"LOCKING"}), 2},
+            {"regex", "^LOCK$", ~s({"c":"LOCKING"}), 1},
+            {"contains", "A", ~s({"c":["A"]}), 1},
+            {"contains", "null", ~s({"c":null}), 1},
+            {"contains", "A", ~s({"d":"A"}), 1}
+          ] do
+        script([{:ok, 409, body}, {:ok, 409, body}])
+        condition = %{"path" => "$.c", "operator" => operator, "values" => [value]}
+        assert {body, length(calls(run(code_retry(["409"], condition))))} == {body, attempts}
+      end
+    end
+
+    test "a coded answer is read decoded, and stays as it came on the error" do
+      coded = :zlib.gzip(refusal("EXIST2"))
+
+      script([
+        {:ok, 409, coded, [{"content-encoding", "gzip"}]},
+        {:ok, 409, coded, [{"content-encoding", "gzip"}]}
+      ])
+
+      result = run(code_retry(["409"]))
+      assert calls(result) == [{1, 409}, {2, 409}]
+      assert result.error.response["body_binary"]
+    end
+
+    test "a body the condition cannot be tried on is not retried, and logged without it" do
+      # The test config turns logging off; only this module's is turned on.
+      Logger.put_module_level(Request.Retry, :warning)
+      on_exit(fn -> Logger.delete_module_level(Request.Retry) end)
+
+      long = ~s({"error":{"details":[{"message":"EXIST2 ) <> String.duplicate("x", 1_100_000)
+
+      slow = %{"path" => "$.c", "operator" => "regex", "values" => ["(a+)+$"]}
+      slow_body = ~s({"c":"#{String.duplicate("a", 40)}!"})
+
+      for {body, headers, more, reason} <- [
+            {"EXIST2 in plain text", [], %{}, "not JSON"},
+            {"", [], %{}, "not JSON"},
+            {long, [], %{}, "too large"},
+            {"EXIST2", [{"content-encoding", "br"}], %{}, "cannot decode"},
+            {slow_body, [], slow, "pattern failed"},
+            {~s({"c":"#{String.duplicate("a", 5_000)}"}), [], slow, "too long for a pattern"}
+          ] do
+        script([{:ok, 409, body, headers}, {:ok, 200, "{}"}])
+
+        log =
+          capture_log([level: :warning], fn ->
+            result = run(code_retry(["409"], more))
+            assert %Result{status: :error, error: %Error{status: 409}} = result
+            assert calls(result) == [{1, 409}]
+          end)
+
+        assert log =~ reason
+        refute log =~ "EXIST2"
+      end
+    end
+
+    test "a connection error goes by on alone, whatever the condition" do
+      script([{:error, "connection", "refused"}, {:ok, 200, "{}"}])
+      assert run(code_retry(["409", "connection"])).status == :cont
+
+      script([{:error, "timeout", "late"}])
+      assert %Result{error: %Error{type: "timeout"}} = run(code_retry(["409", "connection"]))
     end
   end
 
