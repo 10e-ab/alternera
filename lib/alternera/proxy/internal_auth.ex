@@ -45,6 +45,7 @@ defmodule Alternera.Proxy.InternalAuth do
           optional(:trace_id) => String.t(),
           optional(:environment) => %{id: String.t() | nil},
           optional(:assistant_traffic) => true,
+          optional(:remote) => true,
           optional(:token_fetch) => %{profile_id: String.t(), environment_id: String.t() | nil}
         }
 
@@ -80,6 +81,10 @@ defmodule Alternera.Proxy.InternalAuth do
     * `:reusable` — the token signs in every connection that presents it
       until `revoke/1` or its lifetime ends it, for a simulation run's
       sender (`Testing.Simulator.Run`), which sends many requests a second.
+    * `:remote` — the token also signs in a connection that does not come
+      from this machine: a run whose requests load nodes send
+      (`Testing.Simulator.Run`). Every other token is taken from a loopback
+      connection only (`consume/2`).
     * `:ttl_ms` — token lifetime (default #{@default_ttl_ms}ms).
 
   Returns the opaque token string to place after `Internal ` in the
@@ -98,13 +103,20 @@ defmodule Alternera.Proxy.InternalAuth do
   Atomically consume a token. Returns `{:ok, payload}` exactly once for a
   valid, unexpired token, and each time for a `:reusable` one; `:error` if it's
   unknown, already spent, or expired.
+
+  `local?` is whether the connection that presents it comes from this
+  machine. One that does not gets `:error` for every token but a `:remote`
+  one, and spends nothing: a token on the wrong connection is still good on
+  the right one.
   """
-  @spec consume(String.t()) :: {:ok, payload()} | :error
-  def consume(token) when is_binary(token) do
-    GenServer.call(__MODULE__, {:consume, token})
+  @spec consume(String.t(), boolean()) :: {:ok, payload()} | :error
+  def consume(token, local? \\ true)
+
+  def consume(token, local?) when is_binary(token) do
+    GenServer.call(__MODULE__, {:consume, token, local? == true})
   end
 
-  def consume(_), do: :error
+  def consume(_, _), do: :error
 
   ## ── GenServer ──────────────────────────────────────────────────────────
 
@@ -139,6 +151,7 @@ defmodule Alternera.Proxy.InternalAuth do
       |> put_token_fetch(Keyword.get(opts, :token_fetch))
       |> put_environment(Keyword.fetch(opts, :environment))
       |> put_assistant_traffic(Keyword.get(opts, :assistant_traffic))
+      |> put_remote(Keyword.get(opts, :remote))
 
     :ets.insert(@table, {token, payload, expires_at, opts[:reusable] == true})
     {:reply, token, state}
@@ -149,7 +162,18 @@ defmodule Alternera.Proxy.InternalAuth do
     {:reply, :ok, state}
   end
 
-  def handle_call({:consume, token}, _from, state) do
+  def handle_call({:consume, token, false}, from, state) do
+    case :ets.lookup(@table, token) do
+      [{^token, %{remote: true}, _expires_at, _reusable?}] ->
+        handle_call({:consume, token, true}, from, state)
+
+      # No log line: anyone at the door can send this header, at any rate.
+      _local_only_or_unknown ->
+        {:reply, :error, state}
+    end
+  end
+
+  def handle_call({:consume, token, true}, _from, state) do
     result =
       case take(token) do
         [{^token, payload, expires_at, _reusable?}] ->
@@ -197,6 +221,9 @@ defmodule Alternera.Proxy.InternalAuth do
       _single_use_or_unknown -> :ets.take(@table, token)
     end
   end
+
+  defp put_remote(payload, true), do: Map.put(payload, :remote, true)
+  defp put_remote(payload, _local_only), do: payload
 
   defp put_trace(payload, trace_id) when is_binary(trace_id),
     do: Map.put(payload, :trace_id, trace_id)

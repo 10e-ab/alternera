@@ -410,6 +410,27 @@ and, set per instance:
   instance, so that a restarted instance closes the connection rows its
   previous run left open.
 
+### Load nodes for simulations
+
+A simulation's requests are sent by the instance that runs it, which then
+shares its processor with the traffic it is testing. To send from other
+machines, start more copies of the same image with
+`ALTERNERA_NODE_ROLE=load`, and with the settings above: the same
+database and secrets, `DNS_CLUSTER_QUERY`, `RELEASE_DISTRIBUTION=name`,
+the shared `RELEASE_COOKIE` and an `INSTANCE_ID` of its own. A load node
+joins the cluster and does nothing but send the requests of simulation
+runs. It listens at no proxy port, runs no scheduled pipelines or
+background jobs, and takes no share of the synchronized stores.
+
+- Keep load nodes out of the load balancer in front of the instances:
+  they answer `/up` but serve no traffic.
+- A load node connects to the instance that runs the simulation at the
+  address in that instance's node name, on its proxy ports. Those ports
+  must be open between the two on the private network. The run's login
+  crosses that network unencrypted, like the requests themselves.
+- A load node can do everything an instance can. Run it only on machines
+  you trust, on the same private network, with the same version.
+
 A load balancer in front of the proxy port hides the clients' addresses,
 which the proxy needs to identify a client by address:
 `PROXY_PROTOCOL_ENABLED=true` makes the proxy port read a PROXY protocol

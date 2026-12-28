@@ -340,8 +340,12 @@ defmodule Alternera.Testing.Simulator.Loader do
       copies == 0 ->
         {items, flows, state}
 
+      # Every share reads the whole window, and the first one counts what
+      # none of them sends.
       problem ->
-        count(state, row.id, [{:left_out, copies}, {{:problem, problem}, copies}])
+        if elem(state.share, 0) == 0,
+          do: count(state, row.id, [{:left_out, copies}, {{:problem, problem}, copies}])
+
         {items, flows, state}
 
       true ->

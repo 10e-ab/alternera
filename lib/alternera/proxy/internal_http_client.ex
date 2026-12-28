@@ -342,28 +342,35 @@ defmodule Alternera.Proxy.InternalHttpClient do
           :http | :https,
           [{String.t(), String.t()}],
           pos_integer(),
-          :inet.port_number()
+          :inet.port_number(),
+          String.t()
         ) ::
           keyword()
-  def connect_opts(scheme, proxy_headers, timeout, proxy_port \\ HttpProxyServer.bound_port())
+  def connect_opts(
+        scheme,
+        proxy_headers,
+        timeout,
+        proxy_port \\ HttpProxyServer.bound_port(),
+        proxy_host \\ @proxy_host
+      )
 
   # sobelow_skip ["Config.TLSVerify"]
-  def connect_opts(:https, proxy_headers, timeout, proxy_port) do
+  def connect_opts(:https, proxy_headers, timeout, proxy_port, proxy_host) do
     [
       protocols: [:http1],
       mode: :passive,
       # Deliberate: the tunnelled TLS leg ends at the proxy's forced
       # interception, never at the service (see "TLS" in the moduledoc).
       transport_opts: [verify: :verify_none],
-      proxy: {:http, @proxy_host, proxy_port, [timeout: timeout, tunnel_timeout: timeout]},
+      proxy: {:http, proxy_host, proxy_port, [timeout: timeout, tunnel_timeout: timeout]},
       proxy_headers: proxy_headers
     ]
   end
 
-  def connect_opts(_scheme, proxy_headers, timeout, proxy_port) do
+  def connect_opts(_scheme, proxy_headers, timeout, proxy_port, proxy_host) do
     [
       protocols: [:http1],
-      proxy: {:http, @proxy_host, proxy_port, [timeout: timeout, mode: :passive]},
+      proxy: {:http, proxy_host, proxy_port, [timeout: timeout, mode: :passive]},
       proxy_headers: proxy_headers
     ]
   end

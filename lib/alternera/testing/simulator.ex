@@ -36,11 +36,27 @@ defmodule Alternera.Testing.Simulator do
   """
   @spec start(Simulation.t(), term()) :: {:ok, SimulationRun.t()} | {:error, [String.t()]}
   def start(%Simulation{} = simulation, actor) do
-    with :ok <- switched_on(simulation.tenant_id),
+    with :ok <- proxy_node(),
+         :ok <- switched_on(simulation.tenant_id),
          :ok <- may_run(simulation, actor),
          {:ok, plan} <- Plan.build(simulation, actor) do
       start_run(plan)
     end
+  end
+
+  @doc """
+  Where a run started now would be sent from: the names of the cluster's
+  load nodes (`Alternera.NodeRole`), or none, when this node sends the
+  requests itself.
+  """
+  @spec load_nodes() :: [String.t()]
+  def load_nodes, do: Enum.map(Runs.load_nodes(), &to_string/1)
+
+  # A load node has no door for a run's requests to go in at.
+  defp proxy_node do
+    if Alternera.NodeRole.load?(),
+      do: {:error, ["This node only sends simulated requests. Start the run on a proxy node."]},
+      else: :ok
   end
 
   defp switched_on(tenant_id) do

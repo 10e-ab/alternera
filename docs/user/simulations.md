@@ -226,6 +226,32 @@ usage and usage plans.
 When the recorder cannot keep up, it holds connections back, and the page says
 for how long. Response times from then are longer than the systems' own.
 
+### Where a run is sent from
+
+The setup page says under **Sent from** where a run would be sent from now.
+With no load nodes, the instance that runs the simulation sends the requests
+itself. It then shares its processor with the traffic it is testing, so such a
+run shows how the systems behave rather than the most the proxy can take.
+
+Whoever runs the installation can start
+[load nodes](installing.md#load-nodes-for-simulations): more copies of the
+program that only send. A run started while there are load nodes is split
+evenly between them, and the instance sends nothing itself. A load node that
+is started later joins the next run.
+
+- Each load node sends through up to 500 connections of its own.
+- The run's page lists the load nodes under **Sent from**, with what each
+  has sent.
+- A load node that is lost during a run is marked **Lost at second** with
+  the second. The run goes on with the others, and what the lost one had
+  left of the saved requests is counted as not sent. What it had left of a
+  recorded window is not counted. With the last load node lost, the run
+  ends.
+- A pipeline that prepares the requests runs on the load node. A counter it
+  keeps in a store that is local to each instance counts on each load node
+  apart, so two load nodes hand out the same numbers. Use a synchronized or
+  persistent store for a number that must not repeat.
+
 ## Allowed hosts
 
 No simulation can reach a real system until a tenant admin allows it on the

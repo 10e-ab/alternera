@@ -4,7 +4,13 @@ defmodule Alternera.Testing.Simulator.Run do
 
   It puts the run on every node (`Simulator.Registry`), starts a sender for
   each share, and each second adds up what the nodes counted, tells whoever
-  watches, and looks whether the run must end:
+  watches, and looks whether the run must end. With no load node in the
+  cluster (`Alternera.NodeRole`) the run has one share, sent from its own
+  node. With load nodes it has one share for each, sent from there to this
+  node's doors (`Simulator.Door`), and this node sends nothing itself. A load
+  node that joins later takes no part in a run that is going.
+
+  The run ends when:
 
     * its time is out and the last answers are in: `:finished`
     * somebody stopped it, or deleted its simulation: `:stopped`
@@ -12,6 +18,12 @@ defmodule Alternera.Testing.Simulator.Run do
       failed, the simulator was turned off, or a node joined the cluster that
       does not know the run: `:failing`
     * its node stops: `:interrupted`
+
+  A load node that is lost, or whose sender fails, does not end the run
+  while another share goes on: its share's steady requests that were not
+  sent are counted as not sent, and the result names the node and the second
+  (`"sent_from"` in the totals). With the last share lost the run is
+  `:failing`.
 
   Ending comes first of everything: the run is over on every node, then its
   connections are closed, then the result is written. A run whose process
@@ -33,6 +45,7 @@ defmodule Alternera.Testing.Simulator.Run do
   alias Alternera.Testing.Simulator
   alias Alternera.Testing.Simulator.Answers
   alias Alternera.Testing.Simulator.Counts
+  alias Alternera.Testing.Simulator.Door
   alias Alternera.Testing.Simulator.Limits
   alias Alternera.Testing.Simulator.Registry, as: Runs
   alias Alternera.Testing.Simulator.Results
@@ -46,6 +59,10 @@ defmodule Alternera.Testing.Simulator.Run do
   # cut off.
   @settle_ms 500
   @lock_retries 5
+  # How far ahead the senders on load nodes start, so that each has its share
+  # before the moment, and a little more for each node.
+  @start_ahead_ms 1_000
+  @start_ahead_per_node_ms 200
 
   def start_link(plan) do
     GenServer.start_link(__MODULE__, plan,
@@ -85,30 +102,57 @@ defmodule Alternera.Testing.Simulator.Run do
       owner: node()
     }
 
+    # Read before the run is opened: a load node that joins after that does
+    # not know the run, and would send without counting.
+    load_nodes = Runs.load_nodes()
+
     case alone(plan, fn -> open(plan, head, now) end) do
       {:ok, row} ->
         Process.send_after(self(), :tick, @tick_ms)
-        {:ok, going(plan, row, head)}
+        {:ok, going(plan, row, head, load_nodes)}
 
       {:refused, message} ->
         {:stop, {:shutdown, {:refused, message}}}
     end
   end
 
-  defp going(plan, row, head) do
-    token = InternalAuth.issue(plan.tenant_id, reusable: true, ttl_ms: login_ms(plan))
+  defp going(plan, row, head, load_nodes) do
+    ahead_ms = start_ahead_ms(load_nodes)
 
-    %{
+    # The login is good from another machine only when a load node sends.
+    token =
+      InternalAuth.issue(plan.tenant_id,
+        reusable: true,
+        remote: load_nodes != [],
+        ttl_ms: login_ms(plan) + ahead_ms
+      )
+
+    {senders, unstarted} = start_senders(plan, token, load_nodes, ahead_ms)
+    if map_size(senders) == 0, do: send(self(), :no_sender)
+
+    state = %{
       plan: plan,
       row: row,
       head: head,
       token: token,
-      senders: start_senders(plan, token),
+      senders: senders,
+      # The nodes the run is sent from, with what each has sent and when it
+      # was lost.
+      sent_from: for(node <- sending_nodes(load_nodes), do: {node, %{sent: 0, rows: %{}}}),
+      lost: %{},
       results: Results.new(plan),
       ticks: 0,
-      sending_until: plan.duration_s + div(Limits.request_timeout_ms(), 1000) + 5
+      sending_until: plan.duration_s + div(Limits.request_timeout_ms() + ahead_ms, 1000) + 5
     }
+
+    Enum.reduce(unstarted, state, &lose(&2, &1))
   end
+
+  defp sending_nodes([]), do: [node()]
+  defp sending_nodes(load_nodes), do: load_nodes
+
+  defp start_ahead_ms([]), do: 0
+  defp start_ahead_ms(nodes), do: @start_ahead_ms + @start_ahead_per_node_ms * length(nodes)
 
   @doc "What a start is told while the simulation has a run."
   @spec already_running() :: String.t()
@@ -147,16 +191,31 @@ defmodule Alternera.Testing.Simulator.Run do
     end
   end
 
-  # One share, sent from here. More would be the same sender on other nodes.
-  defp start_senders(plan, token) do
-    shares = 1
+  # One share for each node that sends: this one, or every load node. A
+  # load node whose sender does not start is lost from the first second.
+  defp start_senders(plan, token, load_nodes, ahead_ms) do
+    nodes = sending_nodes(load_nodes)
+    shares = length(nodes)
+    start_ms = if load_nodes != [], do: System.system_time(:millisecond) + ahead_ms
 
-    for index <- 0..(shares - 1), into: MapSet.new() do
-      {:ok, pid} =
-        Sender.start_link(%{plan: plan, share: {index, shares}, token: token, owner: self()})
+    arg = %{plan: plan, token: token, owner: self(), door: Door.here(), start_ms: start_ms}
 
-      pid
-    end
+    nodes
+    |> Enum.with_index()
+    |> Enum.reduce({%{}, []}, fn {node, index}, {senders, unstarted} ->
+      share = %{node: node, share: {index, shares}}
+
+      case Sender.start(node, Map.put(arg, :share, share.share)) do
+        {:ok, pid} ->
+          Process.monitor(pid)
+          {Map.put(senders, pid, share), unstarted}
+
+        {:error, reason} ->
+          Logger.error("[Simulator] run #{plan.run_id}: no sender on #{node}: #{inspect(reason)}")
+
+          {senders, [share | unstarted]}
+      end
+    end)
   end
 
   # The login outlives the last request by a little; the run's end takes it
@@ -197,24 +256,72 @@ defmodule Alternera.Testing.Simulator.Run do
   def handle_info({:sent_all, _sender}, state), do: {:noreply, state}
 
   def handle_info({:drained, sender}, state) do
-    state = %{state | senders: MapSet.delete(state.senders, sender)}
+    state = %{state | senders: Map.delete(state.senders, sender)}
 
-    if MapSet.size(state.senders) == 0,
+    if map_size(state.senders) == 0,
       do: end_run(state, :finished, nil),
       else: {:noreply, state}
   end
+
+  def handle_info(:no_sender, state),
+    do: end_run(state, :failing, "No node could send the run. The error log says why.")
 
   def handle_info({:cluster_changed, joined}, state) do
     end_run(state, :failing, "The node #{joined} joined the cluster and does not know the run.")
   end
 
-  def handle_info({:EXIT, pid, reason}, state) do
-    if MapSet.member?(state.senders, pid) do
-      Logger.error("[Simulator] the sender of run #{state.plan.run_id} ended: #{inspect(reason)}")
-      end_run(state, :failing, "The sender failed. The error log says why.")
-    else
-      {:noreply, state}
+  def handle_info({:DOWN, _ref, :process, pid, reason}, state) do
+    case Map.pop(state.senders, pid) do
+      {nil, _senders} ->
+        {:noreply, state}
+
+      {%{node: node} = sender, senders} ->
+        Logger.error(
+          "[Simulator] the sender of run #{state.plan.run_id} on #{node} ended: #{inspect(reason)}"
+        )
+
+        state = %{state | senders: senders}
+
+        cond do
+          node == node() ->
+            end_run(state, :failing, "The sender failed. The error log says why.")
+
+          map_size(senders) == 0 ->
+            state = lose(state, sender)
+            end_run(state, :failing, "The last load node of the run, #{node}, was lost.")
+
+          true ->
+            {:noreply, lose(state, sender)}
+        end
     end
+  end
+
+  def handle_info({:EXIT, _pid, _reason}, state), do: {:noreply, state}
+
+  # A share that ends before its time: what it had left of the steady rows
+  # is counted as not sent, in the second it was lost.
+  defp lose(state, %{node: node, share: {index, shares}}) do
+    state = collect(state)
+    second = Runs.second(state.head)
+
+    done =
+      state.sent_from |> List.keyfind(node, 0, {node, %{rows: %{}}}) |> elem(1) |> Map.get(:rows)
+
+    counts =
+      for row <- state.plan.rows,
+          total = ceil(row.per_second * state.plan.duration_s),
+          share = max(ceil((total - index) / shares), 0),
+          left = share - Map.get(done, row.id, 0),
+          left > 0,
+          field <- [:not_sent, {:problem, "The load node #{node} was lost."}] do
+        {{second, :sent, row.id, field}, left}
+      end
+
+    %{
+      state
+      | lost: Map.put(state.lost, node, second),
+        results: Results.add(state.results, counts)
+    }
   end
 
   defp go_on(%{ticks: ticks} = state) do
@@ -258,15 +365,12 @@ defmodule Alternera.Testing.Simulator.Run do
              "[Simulator] run #{state.plan.run_id} may not be over everywhere: #{message}"
            )
 
-    for sender <- state.senders do
-      Process.unlink(sender)
-      Process.exit(sender, :kill)
-    end
+    for {sender, _share} <- state.senders, do: Process.exit(sender, :kill)
 
     InternalAuth.revoke(state.token)
 
     # The recorded answers go with the run: what arrives late is refused.
-    :erpc.multicall(Runs.nodes(), Answers, :drop, [state.plan.run_id], @collect_timeout_ms)
+    :erpc.multicall(Runs.all_nodes(), Answers, :drop, [state.plan.run_id], @collect_timeout_ms)
   end
 
   defp finish(state, status, reason) do
@@ -284,29 +388,67 @@ defmodule Alternera.Testing.Simulator.Run do
   # -- the result ------------------------------------------------------------
 
   defp collect(state) do
-    nodes = Runs.nodes()
+    nodes = Runs.all_nodes()
 
-    results =
-      nodes
-      |> :erpc.multicall(Counts, :take, [state.plan.run_id], @collect_timeout_ms)
-      |> Enum.zip(nodes)
-      |> Enum.reduce(state.results, fn
-        {{:ok, counts}, _node}, results ->
-          Results.add(results, counts)
+    nodes
+    |> :erpc.multicall(Counts, :take, [state.plan.run_id], @collect_timeout_ms)
+    |> Enum.zip(nodes)
+    |> Enum.reduce(state, fn
+      {{:ok, counts}, node}, state ->
+        %{
+          state
+          | results: Results.add(state.results, counts),
+            sent_from: sent_from(state.sent_from, node, counts)
+        }
 
-        {failure, node}, results ->
-          Logger.warning("[Simulator] no counts from #{node}: #{inspect(failure)}")
-          results
-      end)
+      # A lost node is said once, where it is lost (`lose/2`).
+      {failure, node}, state ->
+        if not Map.has_key?(state.lost, node),
+          do: Logger.warning("[Simulator] no counts from #{node}: #{inspect(failure)}")
 
-    %{state | results: results}
+        state
+    end)
+  end
+
+  # What a sending node has sent, and how far it is into each row's share
+  # (a request it could not send is behind it too).
+  defp sent_from(sent_from, node, counts) do
+    case List.keyfind(sent_from, node, 0) do
+      nil ->
+        sent_from
+
+      {node, tally} ->
+        tally =
+          Enum.reduce(counts, tally, fn
+            {{_second, :sent, row, field}, amount}, tally when field in [:sent, :not_sent] ->
+              tally = %{tally | rows: Map.update(tally.rows, row, amount, &(&1 + amount))}
+              if field == :sent, do: %{tally | sent: tally.sent + amount}, else: tally
+
+            _other, tally ->
+              tally
+          end)
+
+        List.keystore(sent_from, node, 0, {node, tally})
+    end
   end
 
   defp progress(state) do
-    %{
-      totals: Results.totals(state.results, Runs.second(state.head)),
-      series: Results.series(state.results)
-    }
+    totals =
+      state.results
+      |> Results.totals(Runs.second(state.head))
+      |> Map.put(
+        "sent_from",
+        for {node, tally} <- state.sent_from do
+          %{
+            "node" => to_string(node),
+            "load_node" => node != node(),
+            "sent" => tally.sent,
+            "lost_at_s" => Map.get(state.lost, node)
+          }
+        end
+      )
+
+    %{totals: totals, series: Results.series(state.results)}
   end
 
   defp announce(state) do

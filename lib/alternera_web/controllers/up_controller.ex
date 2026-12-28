@@ -108,6 +108,10 @@ defmodule AlterneraWeb.UpController do
         # readiness is about the web tier answering at all.
         {200, %{status: "UP", draining: false, note: "proxy server disabled"}}
 
+      Alternera.NodeRole.load?() ->
+        # A load node only sends simulated requests: it has no listener.
+        {200, %{status: "UP", draining: false, note: "load node: no listener"}}
+
       Process.whereis(HttpProxyServer) == nil ->
         {503, %{status: "DOWN", draining: false, reason: "listener not running"}}
 

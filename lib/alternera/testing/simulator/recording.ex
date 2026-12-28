@@ -182,6 +182,11 @@ defmodule Alternera.Testing.Simulator.Recording do
 
   defp allowed(simulation, actor) do
     cond do
+      # A copy belongs to the node that makes it, and the sweep looks for it
+      # among the proxy nodes.
+      Alternera.NodeRole.load?() ->
+        {:error, ["This node only sends simulated requests. Copy the window on a proxy node."]}
+
       TenantFeatures.off?(simulation.tenant_id, :simulator) ->
         {:error, ["The simulator is turned off for this tenant."]}
 

@@ -429,6 +429,7 @@ defmodule AlterneraWeb.SimulationRunLive do
           window?={Result.window(@run) != nil}
         />
         <Tables.answers rows={Result.filter_answers(@answers, @text, @only_failed, @only_slower)} />
+        <Tables.sent_from rows={Result.sent_from(@run)} />
 
         <p class="text-xs text-gray-600 dark:text-gray-300">
           Median: half of the requests were faster. Slowest 5%: 95 of 100 requests were faster than this. {if Result.window(
@@ -451,7 +452,13 @@ defmodule AlterneraWeb.SimulationRunLive do
     ended =
       if run.status != :running, do: ", ended after #{duration(Result.elapsed_s(run))}"
 
-    "Started#{by} in #{run.setup["environment"]}#{ended}"
+    from =
+      case Enum.count(Result.sent_from(run), & &1.load_node?) do
+        0 -> nil
+        count -> " from #{counted(count, "load node")}"
+      end
+
+    "Started#{by} in #{run.setup["environment"]}#{from}#{ended}"
   end
 
   defp ends(%{status: :running} = run, timezone) do

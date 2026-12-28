@@ -1356,3 +1356,19 @@ if config_env() != :test do
            Keyword.merge(resource_repo, resource_overrides)
   end
 end
+
+# A load node (`Alternera.NodeRole`): the same program, started only to send
+# the requests of simulation runs. Last in this file, so that it wins over
+# the Oban settings above.
+case System.get_env("ALTERNERA_NODE_ROLE") do
+  role when role in [nil, "", "proxy"] ->
+    :ok
+
+  "load" ->
+    config :alternera, node_role: :load
+    config :alternera, pipeline_triggers_enabled: false
+    config :alternera, Oban, queues: false, plugins: false
+
+  other ->
+    raise ~s(ALTERNERA_NODE_ROLE is #{inspect(other)}; it must be "proxy" or "load")
+end

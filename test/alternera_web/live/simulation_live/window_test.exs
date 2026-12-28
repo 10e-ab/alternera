@@ -189,6 +189,33 @@ defmodule AlterneraWeb.SimulationLive.WindowTest do
     )
   end
 
+  # Set for the whole node, as `hold_outlines/0` is.
+  defp load_nodes(names) do
+    Application.put_env(:alternera, :simulation_load_nodes, fn -> names end)
+    on_exit(fn -> Application.delete_env(:alternera, :simulation_load_nodes) end)
+  end
+
+  test "the load nodes are named, and followed as they come and go", ctx do
+    load_nodes(["load1@10.0.0.5", "load2@10.0.0.6"])
+    view = open(ctx, "new")
+
+    assert has_element?(view, "#simulation-sent-from-count", "Sent from 2 load nodes")
+    assert has_element?(view, "#simulation-sent-from-node-0", "load1@10.0.0.5")
+    assert has_element?(view, "#simulation-sent-from-node-1", "load2@10.0.0.6")
+    refute has_element?(view, "#simulation-sent-from", "this proxy node")
+
+    load_nodes(["load2@10.0.0.6"])
+    send(view.pid, :load_nodes)
+    assert has_element?(view, "#simulation-sent-from-count", "Sent from 1 load node")
+    assert has_element?(view, "#simulation-sent-from-node-0", "load2@10.0.0.6")
+    refute has_element?(view, "#simulation-sent-from-node-1")
+
+    load_nodes([])
+    send(view.pid, :load_nodes)
+    assert has_element?(view, "#simulation-sent-from", "Sent from this proxy node.")
+    refute has_element?(view, "#simulation-sent-from-node-0")
+  end
+
   test "a simulation not saved yet has no window to copy", ctx do
     view = open(ctx, "new")
     assert has_element?(view, "#simulation-window-unsaved")

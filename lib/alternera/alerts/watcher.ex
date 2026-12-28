@@ -88,9 +88,11 @@ defmodule Alternera.Alerts.Watcher do
 
   @doc false
   def child_spec_if_enabled do
-    if Keyword.get(Application.get_env(:alternera, __MODULE__, []), :enabled, false),
-      do: [Live, __MODULE__],
-      else: []
+    # Not on a load node, which watches nothing (`Alternera.NodeRole`).
+    if Keyword.get(Application.get_env(:alternera, __MODULE__, []), :enabled, false) and
+         not Alternera.NodeRole.load?(),
+       do: [Live, __MODULE__],
+       else: []
   end
 
   @impl true

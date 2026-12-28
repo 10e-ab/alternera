@@ -29,6 +29,7 @@ defmodule AlterneraWeb.SimulationLive.Components do
   attr :errors, :map, required: true
   attr :environments, :list, required: true, doc: "`{id, name}`, Saved first with the id \"\""
   attr :plays?, :boolean, default: false, doc: "whether a run would play a recorded window"
+  attr :load_nodes, :list, default: [], doc: "the names of the cluster's load nodes"
 
   def settings(assigns) do
     ~H"""
@@ -104,6 +105,40 @@ defmodule AlterneraWeb.SimulationLive.Components do
           </.hint>
         </div>
       </div>
+      <.sent_from nodes={@load_nodes} />
+    </div>
+    """
+  end
+
+  attr :nodes, :list, required: true
+
+  # Where a run's requests leave from: a fact of the cluster, not a field.
+  defp sent_from(assigns) do
+    ~H"""
+    <div id="simulation-sent-from">
+      <div class="mb-1 text-sm font-semibold text-gray-900 dark:text-white">Sent from</div>
+      <%= if @nodes == [] do %>
+        <p class="text-sm text-gray-700 dark:text-gray-200">Sent from this proxy node.</p>
+        <.hint id="simulation-sent-from-help">
+          Start load nodes to send from other machines.
+        </.hint>
+      <% else %>
+        <div class="flex flex-wrap items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
+          <span id="simulation-sent-from-count">
+            Sent from {SimulationParts.counted(length(@nodes), "load node")}
+          </span>
+          <.alternera_badge
+            :for={{node, index} <- Enum.with_index(@nodes)}
+            id={"simulation-sent-from-node-#{index}"}
+            color="gray"
+          >
+            {node}
+          </.alternera_badge>
+        </div>
+        <.hint id="simulation-sent-from-help">
+          Each sends one share of the requests. This proxy node sends none.
+        </.hint>
+      <% end %>
     </div>
     """
   end

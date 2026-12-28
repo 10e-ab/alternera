@@ -1,9 +1,9 @@
 defmodule AlterneraWeb.SimulationRunLive.Tables do
-  @moduledoc "The two tables of a run's page: what was sent and what answered."
+  @moduledoc "The tables of a run's page: what was sent, what answered, and from which nodes."
 
   use AlterneraWeb, :html
 
-  import AlterneraWeb.Tests.SimulationParts, only: [ms: 1, number: 1]
+  import AlterneraWeb.Tests.SimulationParts, only: [ms: 1, number: 1, status_colour: 1]
 
   attr :rows, :list, required: true, doc: "`Result.filter_sent/3`"
   attr :open, :any, required: true, doc: "the ids of the rows that are open"
@@ -158,6 +158,52 @@ defmodule AlterneraWeb.SimulationRunLive.Tables do
       >
         Nothing that answered matches the filter.
       </p>
+    </section>
+    """
+  end
+
+  attr :rows, :list, required: true, doc: "`Result.sent_from/1`: nothing is drawn for `[]`"
+
+  def sent_from(assigns) do
+    ~H"""
+    <section :if={@rows != []} id="simulation-run-sent-from" class="alternera-card overflow-x-auto">
+      <div class="space-y-1 p-4 pb-3">
+        <h2 class="text-sm font-semibold text-gray-900 dark:text-white">Sent from</h2>
+        <p class="text-xs text-gray-600 dark:text-gray-300">
+          Each load node sends one share of the run’s requests. The share of a node that is lost
+          stops there.
+        </p>
+      </div>
+      <table
+        id="simulation-run-sent-from-table"
+        class="alternera-table alternera-table-compact w-full"
+      >
+        <thead>
+          <tr>
+            <th scope="col">Node</th>
+            <th scope="col" class="text-right">Sent</th>
+            <th scope="col">State</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr :for={row <- @rows} id={row.dom_id}>
+            <td class="break-all font-mono text-xs">{row.node}</td>
+            <.count value={row.sent} />
+            <td>
+              <%= case row.state do %>
+                <% {:lost, second} -> %>
+                  <.alternera_badge id={"#{row.dom_id}-lost"} color={status_colour(:failing)}>
+                    Lost at second {number(second)}
+                  </.alternera_badge>
+                <% :sending -> %>
+                  Sending
+                <% :done -> %>
+                  Done
+              <% end %>
+            </td>
+          </tr>
+        </tbody>
+      </table>
     </section>
     """
   end
