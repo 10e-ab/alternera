@@ -87,6 +87,14 @@ defmodule Alternera.Testing.Simulator.LinksTest do
       assert Links.recall(run, "0.0", "order", 100, 50) == :failed
     end
 
+    test "word that it is coming, after word that it failed, changes nothing", %{run: run} do
+      :ok = Links.finish(run, "0.0", "create", false)
+      :ok = Links.expect(run, [{"create", "0.0", 10}, {"create", "0.1", 20}])
+
+      assert Links.recall(run, "0.0", "order", 100, 50) == :failed
+      assert Links.recall(run, "0.1", "order", 100, 50) == :wait
+    end
+
     test "a copy the create has no like of follows the pass's first", %{run: run} do
       :ok = Links.expect(run, [{"create", "0.0", 10}])
       assert Links.recall(run, "0.4", "order", 100, 50) == :wait

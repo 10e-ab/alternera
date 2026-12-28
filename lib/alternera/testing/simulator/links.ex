@@ -69,9 +69,11 @@ defmodule Alternera.Testing.Simulator.Links do
   @spec create_table() :: :ok
   def create_table do
     if :ets.whereis(@table) == :undefined do
+      # Ordered, with the run first in every key: a lookup of one run's
+      # entries reads those and no other run's.
       :ets.new(@table, [
         :named_table,
-        :set,
+        :ordered_set,
         :public,
         read_concurrency: true,
         write_concurrency: :auto
@@ -133,9 +135,15 @@ defmodule Alternera.Testing.Simulator.Links do
   @doc "Says which requests whose pipeline runs on the answer are coming: `{source, copy, due_us}`."
   @spec expect(String.t(), [{String.t(), copy(), integer()}]) :: :ok
   def expect(run_id, coming) do
+    # One that already ended as failed stays ended: from another node the
+    # word of its end can come before the word that it is coming.
     :ets.insert(
       @table,
-      for({source, copy, due} <- coming, do: {{run_id, :pending, source, copy}, due})
+      for(
+        {source, copy, due} <- coming,
+        not :ets.member(@table, {run_id, :failed, source, copy}),
+        do: {{run_id, :pending, source, copy}, due}
+      )
     )
 
     :ok
@@ -313,8 +321,7 @@ defmodule Alternera.Testing.Simulator.Links do
   @doc "Forgets a run."
   @spec drop(String.t()) :: :ok
   def drop(run_id) do
-    :ets.select_delete(@table, of_run(run_id))
-    :ok
+    Enum.each(of_run(run_id), &:ets.match_delete(@table, &1))
   rescue
     ArgumentError -> :ok
   end
@@ -322,11 +329,19 @@ defmodule Alternera.Testing.Simulator.Links do
   @doc "How many entries the run holds on this node."
   @spec held(String.t()) :: non_neg_integer()
   def held(run_id) do
-    :ets.select_count(@table, of_run(run_id))
+    run_id |> of_run() |> Enum.map(&:ets.select_count(@table, [{&1, [], [true]}])) |> Enum.sum()
   rescue
     ArgumentError -> 0
   end
 
-  defp of_run(run_id),
-    do: [{{:"$1", :_}, [{:==, {:element, 1, :"$1"}, {:const, run_id}}], [true]}]
+  # A run's entries, by the sizes of their keys: the run is the first part
+  # of each, so the ordered table reads only that run's.
+  defp of_run(run_id) do
+    [
+      {{run_id, :_}, :_},
+      {{run_id, :_, :_}, :_},
+      {{run_id, :_, :_, :_}, :_},
+      {{run_id, :_, :_, :_, :_}, :_}
+    ]
+  end
 end

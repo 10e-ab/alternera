@@ -1350,8 +1350,8 @@ the variable, in Replay and in a preview, `remember` does nothing and
 marked secret is refused (`store_refused`): a recalled value carries no
 secret mark.
 
-`Links` is an ETS table on the run's node, made by `Registry` and dropped
-with the run. A copy is `"<pass>.<number>"`, the pass through the window and
+`Links` is an ordered ETS table on the run's node, with the run's id first
+in every key, made by `Registry` and dropped with the run. A copy is `"<pass>.<number>"`, the pass through the window and
 the number among the copies of one recorded request (`Loader`); a steady
 row's requests all have `"0.0"`.
 
