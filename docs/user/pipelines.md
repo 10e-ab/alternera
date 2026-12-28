@@ -4696,9 +4696,9 @@ alone or with others. **Save** writes the draft and says "Saved to the
 draft of …. Nothing is live." The line under the toolbar names the
 request, the version the draft was taken from, how far behind it is and
 who saved it last. A draft has **Configuration**, **Executions**,
-**Tests** and **History**, which shows
-[what the draft changes](work.md#pipeline-drafts); **Alerts** are the
-pipeline's. Also left out are its triggers, its API section, running a step for real, and changing
+**Tests**, **Alerts**, where you change the [alert rules that go live with
+it](alerts.md#rules-in-a-requests-draft), and **History**, which shows
+[what the draft changes](work.md#pipeline-drafts). Left out are its triggers, its API section, running a step for real, and changing
 another pipeline from here, since those act on live pipelines at once.
 
 There are two ways to try a draft on a request. **Executions** lists the
@@ -5420,8 +5420,13 @@ holds already moves to its saved revision. On a ready release:
   Nothing here stops the release: the button reads **Activate anyway**
   while a rule is not looked after. Afterwards a callout names the rules
   that match no call in Live now, and **Rules** says so beside
-  each. A release never changes a rule. **Make live in…** and **Promote
+  each. A release changes no rule by itself. **Make live in…** and **Promote
   to …** check the rules that watch that environment the same way.
+- **Changes N alert rules** marks a ready release that makes live rules
+  [changed in a request's draft](alerts.md#rules-in-a-requests-draft), with
+  their names. Only a tenant admin can activate it, or make it live in the
+  environment a rule watches. A release that comes from git by itself waits
+  for a tenant admin too.
 - **Export…** downloads it at the pinned revisions, as **One YAML file**
   or as a **Directory, as a ZIP** with a file per pipeline, the form to
   keep in git ([a release as a

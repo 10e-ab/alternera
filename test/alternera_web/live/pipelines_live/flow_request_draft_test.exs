@@ -242,11 +242,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestDraftTest do
   end
 
   describe "the draft's flow" do
-    test "leaves out what is the live pipeline's alone", ctx do
+    test "offers its alert rules, and what the live pipeline is told apart", ctx do
       {:ok, view, _html} = live(ctx.conn, draft_path(ctx, "&pipeline_tab=alerts"))
 
-      assert flow(view).details_tab == :configuration
-      refute has_element?(view, "#pipeline-flow-mode-alerts")
+      assert flow(view).details_tab == :alerts
+      assert has_element?(view, "#pipeline-flow-alerts-draft-note")
       assert has_element?(view, "#pipeline-flow-mode-tests")
     end
 

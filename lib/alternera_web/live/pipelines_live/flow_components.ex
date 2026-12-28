@@ -433,7 +433,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
                `AlertsHere`); not for a new pipeline, nor at an earlier
                revision: rules are not part of a revision. --%>
             <button
-              :if={not @request_draft?}
               type="button"
               role="radio"
               id={"#{@id}-mode-alerts"}
@@ -443,9 +442,16 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
               phx-target={@target}
               disabled={not FlowAlerts.available?(@state)}
               title={
-                if FlowAlerts.available?(@state),
-                  do: "The pipeline's alerts, and the rules and steps that raise them",
-                  else: "Not for a new pipeline, nor at an earlier revision"
+                cond do
+                  not FlowAlerts.available?(@state) ->
+                    "Not for a new pipeline, nor at an earlier revision"
+
+                  @request_draft? ->
+                    "The alert rules about the pipeline, to change in this draft"
+
+                  true ->
+                    "The pipeline's alerts, and the rules and steps that raise them"
+                end
               }
               class="alternera-segment px-3"
             >
@@ -456,6 +462,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
                 class="alternera-pill alternera-pill-orange ml-1.5"
               >
                 {@state.alerts.open} open
+              </span>
+              <span
+                :if={(changed = length(FlowRequestDraft.alert_rules(@state))) > 0}
+                id={"#{@id}-mode-alerts-changed"}
+                class="alternera-pill alternera-pill-amber ml-1.5"
+              >
+                {changed} changed
               </span>
             </button>
             <%!-- The pipeline's newest executions (`FlowExecutions`), each
@@ -919,6 +932,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
             host={@target}
             host_lit={@state.alerts.lit}
             pick={@state.alerts.pick}
+            gen={@state.alerts.gen}
+            request_draft={FlowRequestDraft.row(@state)}
+            can_write={FlowEditing.can_edit?(@state) and FlowRequestDraft.open?(@state)}
           />
           <.resize_handle />
           <FlowHistoryPanel.text_diff
@@ -1972,13 +1988,19 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
       variant="secondary"
       busy
       phx-click="flow_put_into_pipeline"
-      phx-value-read={DateTime.to_iso8601(FlowRequestDraft.row(@state).updated_at)}
+      phx-value-read={
+        FlowRequestDraft.read_mark(
+          FlowRequestDraft.row(@state),
+          FlowRequestDraft.alert_rules(@state)
+        )
+      }
       phx-target={@target}
       data-confirm={
         FlowRequestDraft.into_confirm(
           @state.pipeline.name,
           FlowRequestDraft.row(@state),
-          @release_control
+          @release_control,
+          FlowRequestDraft.alert_rules(@state)
         )
       }
       class="w-full sm:w-auto"

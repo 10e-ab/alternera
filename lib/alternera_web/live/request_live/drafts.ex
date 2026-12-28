@@ -27,6 +27,7 @@ defmodule AlterneraWeb.RequestLive.Drafts do
   import AlterneraWeb.RequestLive.Components, only: [day: 1]
 
   alias Alternera.Intakes.Flow
+  alias AlterneraWeb.AlertRuleChanges
   alias AlterneraWeb.Components.AskAssistant
   alias AlterneraWeb.DraftUpToDate
   alias AlterneraWeb.PipelinesLive.FlowComponents
@@ -82,7 +83,7 @@ defmodule AlterneraWeb.RequestLive.Drafts do
             </.alternera_badge>
           </div>
           <p class="alternera-page-note mt-1" id={"request-draft-#{entry.draft.id}-about"}>
-            {about(entry.draft, @changes[entry.draft.id])}
+            {about(entry.draft, @changes[entry.draft.id], entry.alert_rules)}
           </p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
@@ -110,9 +111,14 @@ defmodule AlterneraWeb.RequestLive.Drafts do
             busy
             phx-click="put_draft_into_pipeline"
             phx-value-id={entry.draft.id}
-            phx-value-read={DateTime.to_iso8601(entry.draft.updated_at)}
+            phx-value-read={FlowRequestDraft.read_mark(entry.draft, entry.alert_rules)}
             data-confirm={
-              FlowRequestDraft.into_confirm(entry.pipeline.name, entry.draft, @release_control)
+              FlowRequestDraft.into_confirm(
+                entry.pipeline.name,
+                entry.draft,
+                @release_control,
+                entry.alert_rules
+              )
             }
           >
             {FlowRequestDraft.into_label(@release_control)}
@@ -320,26 +326,53 @@ defmodule AlterneraWeb.RequestLive.Drafts do
           "The draft of #{pipeline.name} is live."
       end
 
-    case result.tests do
-      0 -> saved
-      1 -> saved <> " Its test moved to the pipeline."
-      n -> saved <> " Its #{n} tests moved to the pipeline."
-    end
+    tests =
+      case result.tests do
+        0 -> nil
+        1 -> "Its test moved to the pipeline."
+        n -> "Its #{n} tests moved to the pipeline."
+      end
+
+    [saved, rules_done(result.alert_rules), tests]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join(" ")
   end
+
+  defp rules_done(%{live: 0, waiting: 0}), do: nil
+  defp rules_done(%{live: n, waiting: 0}), do: "#{AlertRuleChanges.count(n)} changed with it."
+
+  defp rules_done(%{live: 0, waiting: n}),
+    do: "#{AlertRuleChanges.count(n)} will change when it is released."
+
+  defp rules_done(%{live: live, waiting: n}),
+    do:
+      "#{AlertRuleChanges.count(live)} changed with it, and " <>
+        "#{AlertRuleChanges.count(n)} will when it is released."
 
   @doc """
   The line under a draft's name. `changes` is `Intakes.Drafts.changes/1`;
-  nil, when it is not known, leaves its part out.
+  nil, when it is not known, leaves its part out. `alert_rules` are those the
+  draft changes.
   """
-  @spec about(map(), map() | nil) :: String.t()
-  def about(draft, changes) do
+  @spec about(map(), map() | nil, [map()]) :: String.t()
+  def about(draft, changes, alert_rules \\ []) do
     [
       "Copied from version #{draft.base_revision} on #{day(draft.taken_at)}",
-      changes_words(changes),
+      changes_words(changes, alert_rules),
       saved_words(draft)
     ]
     |> Enum.reject(&is_nil/1)
     |> Enum.join(" · ")
+  end
+
+  defp changes_words(changes, []), do: changes_words(changes)
+
+  defp changes_words(changes, rules) do
+    rules = AlertRuleChanges.count(length(rules)) <> " changed"
+
+    if changes in [nil, %{steps: 0, settings: 0}],
+      do: rules,
+      else: changes_words(changes) <> " · " <> rules
   end
 
   defp changes_words(nil), do: nil

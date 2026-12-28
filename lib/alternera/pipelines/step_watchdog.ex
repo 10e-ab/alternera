@@ -39,8 +39,11 @@ defmodule Alternera.Pipelines.StepWatchdog do
   The table is this process's own: a restart loses the rows of the steps
   armed at the time, and those steps run on to the decision's outer bound
   (`config :alternera, :pipeline_decision_timeout_ms`), which stays
-  the net. Verdicts nobody read (an owner that went away first) are
-  swept after `@verdict_ttl_ms`.
+  the net. Every `@sweep_ms` the watchdog sweeps the table: verdicts
+  nobody read (an owner that went away first) after `@verdict_ttl_ms`, and
+  the rows of processes that are gone. A process killed at the decision
+  bound disarms nothing: its row would else stay until its timer fires, or
+  for good when the kill came between the timer's cancel and the delete.
   """
 
   use GenServer
@@ -213,11 +216,27 @@ defmodule Alternera.Pipelines.StepWatchdog do
         {{{:verdict, :_}, :_, :"$1"}, [{:<, :"$1", cutoff}], [true]}
       ])
 
+    drop_rows_of_the_gone()
     schedule_sweep()
     {:noreply, state}
   end
 
   def handle_info(_other, state), do: {:noreply, state}
+
+  # A timer that fires for a row dropped here finds nothing, as for a step
+  # that disarmed.
+  defp drop_rows_of_the_gone do
+    armed =
+      :ets.select(@table, [{{:"$1", :"$2", :_}, [{:is_reference, :"$1"}], [{{:"$1", :"$2"}}]}])
+
+    # `Process.alive?/1` raises for another node's process.
+    for {ref, pid} <- armed,
+        node(pid) == node(),
+        not Process.alive?(pid),
+        do: :ets.delete(@table, ref)
+
+    :ok
+  end
 
   # The verdict first, so the owner's `:DOWN` finds it; the kill before
   # the log line, so a slow logger never delays a kill or the timers

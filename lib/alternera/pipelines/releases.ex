@@ -29,6 +29,7 @@ defmodule Alternera.Pipelines.Releases do
   alias Alternera.Pipelines.Changes.ClearCacheAfterChange
   alias Alternera.Pipelines.CompilationSupervisor
   alias Alternera.Pipelines.CompiledModule
+  alias Alternera.Pipelines.GoesLive
   alias Alternera.Pipelines.MigrationUnit
   alias Alternera.Pipelines.OverLimitNotices
   alias Alternera.Pipelines.Pipeline
@@ -342,7 +343,9 @@ defmodule Alternera.Pipelines.Releases do
   keeps its kind, so writing it would fail after the pipelines went live.
   Refused with a guard's reason (`ActivationGuards`), such as `{:error,
   {:waits_for_yes, waits}}` while a pipeline is built against a request
-  version that waits for a decider's yes.
+  version that waits for a decider's yes, and with `{:error, {:goes_live,
+  text}}` while what goes live with it may not (`GoesLive`): alert rules
+  changed in a request's draft, which only a tenant admin makes live.
   """
   @spec activate(Tenant.t(), String.t(), term()) :: {:ok, PipelineRelease.t()} | {:error, term()}
   def activate(%Tenant{} = tenant, release_id, actor) do
@@ -350,6 +353,7 @@ defmodule Alternera.Pipelines.Releases do
          :ok <- variables_ready(release),
          :ok <- triggers_ready(release),
          :ok <- guards_pass(release),
+         :ok <- GoesLive.check(tenant.id, release.selection || %{}, nil, actor),
          {:ok, activated} <- change_release(release, :activate, actor) do
       follow_compiled(tenant.id)
       OverLimitNotices.release_activated(tenant.id, activated.items)

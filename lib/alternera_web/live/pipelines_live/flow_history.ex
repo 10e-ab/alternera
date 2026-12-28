@@ -298,7 +298,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistory do
     diff = diff(old, state.drawn_from, state.flow)
 
     if FlowRequestDraft.drawn?(state) and unmarked?(diff),
-      do: Map.put(diff, :same?, text_diff(old, drawn_pipeline(state)) == []),
+      do:
+        Map.put(
+          diff,
+          :same?,
+          FlowRequestDraft.alert_rules(state) == [] and
+            text_diff(old, drawn_pipeline(state)) == []
+        ),
       else: diff
   end
 

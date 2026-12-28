@@ -54,6 +54,7 @@ defmodule Alternera.Pipelines.Changes.ApplyRelease do
   alias Alternera.Pipelines.ApiDefinitions.DraftLinks
   alias Alternera.Pipelines.ApiExamples
   alias Alternera.Pipelines.Changes.ClearCacheAfterChange
+  alias Alternera.Pipelines.GoesLive
   alias Alternera.Pipelines.Hooks
   alias Alternera.Pipelines.Revisions
   alias Alternera.Pipelines.SchemaRegistry
@@ -61,6 +62,7 @@ defmodule Alternera.Pipelines.Changes.ApplyRelease do
   alias Alternera.Pipelines.Triggers.Transfer
   alias Alternera.Repo
   alias Alternera.SystemActor
+  alias Ash.Error.Changes.InvalidChanges
   alias Ecto.Adapters.SQL
 
   @impl true
@@ -78,6 +80,7 @@ defmodule Alternera.Pipelines.Changes.ApplyRelease do
     |> put_actor(:released_by_id, context.actor)
     |> Ash.Changeset.before_action(&prepare_activation/1)
     |> activates(true)
+    |> Ash.Changeset.after_action(&settle(&1, &2, context.actor))
   end
 
   defp activates(changeset, false), do: changeset
@@ -89,6 +92,7 @@ defmodule Alternera.Pipelines.Changes.ApplyRelease do
       _changeset, {:ok, release} = result ->
         ClearCacheAfterChange.announce(release.tenant_id)
         write_triggers(release)
+        GoesLive.committed(release.tenant_id)
         result
 
       _changeset, {:error, _error} = result ->
@@ -146,11 +150,13 @@ defmodule Alternera.Pipelines.Changes.ApplyRelease do
          # Its pipelines are read again at their revisions against the
          # versions it recorded: an imported release was never checked.
          :ok <- DraftLinks.check(tenant_id, selection, recorded),
+         {:ok, before} <- over_live(%{}, tenant_id),
          {:ok, items} <- over_live(selection, tenant_id),
          :ok <- Revisions.pin(tenant_id, items),
          {:ok, tests} <- tests_on_activation(tests, selection, tenant_id) do
       changeset
       |> put_activated(true, items)
+      |> Ash.Changeset.put_context(:served_before, before)
       # Live traffic reads the definition releases there are when it goes
       # live, not when it was prepared: a pipeline added since may name one
       # made after (`ApiDefinitions.Versions.cutoff/2`).
@@ -512,6 +518,32 @@ defmodule Alternera.Pipelines.Changes.ApplyRelease do
       {:ok, %{rows: [[nil]]}} -> {:error, :release_never_active}
       {:ok, %{rows: []}} -> {:error, :release_not_found}
       {:error, error} -> {:error, error}
+    end
+  end
+
+  # What goes live with the release's pipelines, once they are served. Not
+  # for a rollback, which is a create.
+  defp settle(changeset, release, actor) do
+    made_live = %{
+      environment_id: nil,
+      selection: release.selection || %{},
+      before: changeset.context.served_before
+    }
+
+    case GoesLive.settle(release.tenant_id, made_live, actor) do
+      :ok ->
+        {:ok, release}
+
+      {:error, {:goes_live, text}} ->
+        Logger.warning("Release #{release.id} not activated: #{text}")
+        {:error, InvalidChanges.exception(fields: [:id], message: text)}
+
+      {:error, error} ->
+        Logger.error(
+          "What goes live with release #{release.id} was not written: #{inspect(error)}"
+        )
+
+        {:error, error}
     end
   end
 

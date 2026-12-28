@@ -65,6 +65,7 @@ defmodule AlterneraWeb.RequestLive.Show do
   import AlterneraWeb.RequestLive.Components
   import AlterneraWeb.RequestLive.Changes
 
+  alias Alternera.Alerts.DraftRules
   alias Alternera.Conversations.Requests
   alias Alternera.Conversations.Threads
   alias Alternera.ErrorMessage
@@ -1566,10 +1567,11 @@ defmodule AlterneraWeb.RequestLive.Show do
   defp build_event("put_draft_into_pipeline", %{"id" => draft_id} = params, socket) do
     %{request: request, drafts: drafts, current_user: user, tenant_id: tenant_id} = socket.assigns
 
-    with %{draft: draft} <- Enum.find(drafts, &(&1.draft.id == draft_id)),
-         :ok <- FlowRequestDraft.as_shown(draft, params["read"]),
+    with %{draft: draft, alert_rules: rules} <- Enum.find(drafts, &(&1.draft.id == draft_id)),
+         :ok <- FlowRequestDraft.as_shown(draft, rules, params["read"]),
          told = FlowRequestDraft.told(socket.assigns, draft),
-         {:ok, result} <- Drafts.put_into_pipeline(draft, user, told: told) do
+         stamp = DraftRules.stamp(rules),
+         {:ok, result} <- Drafts.put_into_pipeline(draft, user, told: told, rules: stamp) do
       PipelineTests.after_save(result.pipeline.id, tenant_id, actor: user)
 
       {:noreply,

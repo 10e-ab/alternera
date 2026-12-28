@@ -19,6 +19,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryPanel do
 
   import AlterneraWeb.Components.HelpLink, only: [help_link: 1]
 
+  alias AlterneraWeb.AlertRuleChanges
   alias AlterneraWeb.Components.VersionDiff
   alias AlterneraWeb.Components.VersionList
   alias AlterneraWeb.DraftUpToDate
@@ -117,6 +118,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryPanel do
         drawn: drawn,
         current: FlowHistory.current(assigns.flow),
         entry: FlowRequestDraft.of(assigns.flow),
+        alert_rules:
+          if(drawn == :draft, do: FlowRequestDraft.alert_rules(assigns.flow), else: []),
         version: FlowHistory.drawn_version(history, drawn)
       )
 
@@ -202,7 +205,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryPanel do
               Clear
             </.alternera_button>
           </div>
-          <.diff_summary id={@id} diff={@diff} target={@target} />
+          <.diff_summary id={@id} diff={@diff} target={@target} alert_rules={@alert_rules} />
           <.made_for
             :if={@drawn != :draft}
             id={@id}
@@ -408,6 +411,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryPanel do
   attr :id, :string, required: true
   attr :diff, :map, required: true
   attr :target, :any, default: nil
+  attr :alert_rules, :list, default: [], doc: "the alert rules the draft drawn changes"
 
   defp diff_summary(assigns) do
     counts = Enum.frequencies(Map.values(assigns.diff.nodes))
@@ -425,6 +429,26 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryPanel do
           do: "Nothing: the draft is the same as revision #{@diff.from}.",
           else: "No change to the steps, the match or the settings."}
       </p>
+      <div :if={@alert_rules != []} id={"#{@id}-history-alert-rules"}>
+        <p class="text-xs font-medium text-gray-700 dark:text-gray-200">Alert rules</p>
+        <ul class="mt-1 space-y-1">
+          <li :for={rule <- @alert_rules} class="text-xs">
+            <button
+              type="button"
+              class="alternera-link-btn text-left"
+              phx-click="details_tab"
+              phx-value-tab="alerts"
+              phx-target={@target}
+            >
+              {rule.name}
+            </button>
+            <AlertRuleChanges.badge kind={rule.kind} class="ml-1" />
+            <span :if={rule.fields != []} class="block text-gray-600 dark:text-gray-300">
+              {Enum.join(AlertRuleChanges.field_words(rule.fields), ", ")}
+            </span>
+          </li>
+        </ul>
+      </div>
       <div :if={@counts != %{}} class="flex flex-wrap gap-1.5">
         <.diff_badge :for={{mark, count} <- Enum.sort(@counts)} mark={mark} count={count} />
       </div>

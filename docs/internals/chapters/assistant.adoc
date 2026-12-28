@@ -962,7 +962,10 @@ whose shipped text differs on the importing installation shows as stale.
 name now (`start_request` to `create_request`, `start_request_draft` to
 `create_pipeline_draft`, `discard_request_draft` to
 `discard_pipeline_draft`). The old name is in no list. `McpNormalizeInput` replaces it in a `tools/call`, alone or in a
-batch, before the allowlist or anything else is asked of the name, for
+batch, before the allowlist or anything else is asked of the name, and
+gives the call's arguments their names of now (`RenamedTools.current_input/2`:
+the two draft tools took the request as `request_id` and take it as
+`request`; no other tool's arguments are touched), for
 every key but a conversation's: there the call is refused as an unknown
 tool, because what a person allowed is kept by the tool's name.
 `ContextOverrides` reads an override or a switch stored under

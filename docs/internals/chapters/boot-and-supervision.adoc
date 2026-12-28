@@ -261,7 +261,9 @@ holds (xref:plugins.adoc#script-plugin[the Script plugin]).
 `:alternera_pipelines_step_watchdog`, the pipeline steps running under a
 timer, and kills the process running a step that ran past its time left
 (<<pipeline-time>>). The table is the watchdog's own, so a restart loses
-the steps armed at the time to the decision bound.
+the steps armed at the time to the decision bound. Every 10 seconds it
+drops the rows of processes that are gone, and the verdicts nobody read in
+a minute.
 
 The Throttle and Circuit breaker gates' state, one temporary process per
 tenant, environment and name started on the first call that needs it, is not in this

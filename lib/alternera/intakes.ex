@@ -34,7 +34,7 @@ defmodule Alternera.Intakes do
 
   use Boundary,
     top_level?: true,
-    deps: [Alternera, Alternera.{Editing, Landscape, Pipelines, Proxy, Specs, Testing}],
+    deps: [Alternera, Alternera.{Alerts, Editing, Landscape, Pipelines, Proxy, Specs, Testing}],
     exports: :all
 
   use Ash.Domain,

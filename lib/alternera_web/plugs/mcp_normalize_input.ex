@@ -133,7 +133,7 @@ defmodule AlterneraWeb.Plugs.McpNormalizeInput do
       now ->
         if ToolScope.conversation_key?(key),
           do: params,
-          else: put_in(params, ["params", "name"], now)
+          else: params |> current_input(name) |> put_in(["params", "name"], now)
     end
   end
 
@@ -141,6 +141,11 @@ defmodule AlterneraWeb.Plugs.McpNormalizeInput do
     do: %{params | "_json" => Enum.map(calls, &current_name(&1, key))}
 
   defp current_name(params, _key), do: params
+
+  defp current_input(%{"params" => %{"arguments" => %{"input" => input}}} = params, name),
+    do: put_in(params, ["params", "arguments", "input"], RenamedTools.current_input(name, input))
+
+  defp current_input(params, _name), do: params
 
   # Last, since it uses up what the person allowed.
   defp run_allowed(conn, params, key, session_id, opts) do

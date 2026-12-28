@@ -22,6 +22,7 @@ defmodule Alternera.Assistant do
     deps: [
       Alternera,
       Alternera.{
+        Alerts,
         Editing,
         ExportImport,
         Intakes,

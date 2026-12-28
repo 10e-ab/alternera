@@ -119,6 +119,14 @@ defmodule Alternera.Alerts.OwnRule do
       validate Alternera.Accounts.Validations.EnvironmentInTenant
     end
 
+    create :from_draft do
+      description "A rule a request's draft added, live under the id it had there."
+      accept [:id, :created_by | @fields]
+      change &on_its_system/2
+      validate Alternera.Alerts.OwnRule.Validate
+      validate Alternera.Accounts.Validations.EnvironmentInTenant
+    end
+
     update :update do
       primary? true
       require_atomic? false

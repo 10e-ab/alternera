@@ -819,7 +819,8 @@ argument at once. The card also always shows, on a request, for a save or commit
 makes a new pipeline, for `delete_pipeline`, `create_pipeline_from_exchange` and the
 compiled pipelines, and for the tools that make, activate or discard a release or
 switch release control. A key that is no conversation's works on no request, so nothing
-changes for it unless it gives `request`.
+changes for it unless it gives `request`. The own alert rules of a pipeline follow
+the same rule without that way past it (<<alerts-draft-rules>>).
 
 === The screens
 

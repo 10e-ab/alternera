@@ -46,6 +46,31 @@ defmodule AlterneraWeb.Plugs.McpRenamedToolsTest do
         do: assert(inspect(call(conn, tool)) =~ "Request type not found: no-such-type")
   end
 
+  test "the old draft tools take the request as they did, and no other tool does", ctx do
+    conn = with_key(build_conn(), create_api_key(ctx.user, ctx.tenant, %{role: :developer}))
+    id = Ecto.UUID.generate()
+
+    ask = fn tool, input ->
+      inspect(rpc(conn, "tools/call", %{name: tool, arguments: %{input: input}}))
+    end
+
+    for {old, now} <- [
+          {"start_request_draft", "create_pipeline_draft"},
+          {"discard_request_draft", "discard_pipeline_draft"}
+        ] do
+      reached = ask.(now, %{request: id, pipeline_id: "Orders"})
+      assert reached =~ "No pipeline is named"
+
+      assert ask.(old, %{request_id: id, pipeline_id: "Orders"}) == reached
+      assert ask.(old, Jason.encode!(%{request_id: id, pipeline_id: "Orders"})) == reached
+      assert ask.(old, %{request: id, pipeline_id: "Orders"}) == reached
+
+      # The tool of today, and a call with both, are not guessed at.
+      assert ask.(now, %{request_id: id, pipeline_id: "Orders"}) =~ "request_id"
+      assert ask.(old, %{request_id: id, request: id, pipeline_id: "Orders"}) =~ "request_id"
+    end
+  end
+
   test "a batch of a client's own key takes the old name too", %{conn: conn} do
     message = %{
       jsonrpc: "2.0",

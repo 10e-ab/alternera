@@ -43,6 +43,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
   require Logger
 
   alias Alternera.Accounts.Tenant
+  alias Alternera.Alerts.DraftRules
   alias Alternera.Alerts.ReleaseCheck
   alias Alternera.Alerts.Settings, as: AlertSettings
   alias Alternera.ErrorMessage
@@ -62,6 +63,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
   alias Alternera.Pipelines.VariableManifest
   alias Alternera.Testing.Environment
   alias Alternera.Testing.ManifestVariables
+  alias AlterneraWeb.AlertRuleChanges
   alias AlterneraWeb.Components.VariableManifestForm
   alias AlterneraWeb.PipelineWriteAccess
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
@@ -98,7 +100,9 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
      |> assign(:alert_panel, nil)
      |> assign(:alert_left, MapSet.new())
      |> assign(:alert_after, nil)
-     |> assign(:can_admin_alerts, false)}
+     |> assign(:can_admin_alerts, false)
+     |> assign(:release_rules, %{})
+     |> assign(:can_make_rules_live, false)}
   end
 
   @impl true
@@ -666,6 +670,16 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
                   >
                     {touches_text(touches)}
                   </.alternera_badge>
+                  <% rules = Map.get(@release_rules, release.id, []) %>
+                  <div :if={rules != []} id={"release-changes-alerts-#{release.id}"} class="mt-1">
+                    <.alternera_badge color="amber">
+                      Changes {AlertRuleChanges.count(length(rules))}
+                    </.alternera_badge>
+                    <small class="block text-gray-500 dark:text-gray-300">
+                      {Enum.map_join(rules, ", ", & &1.name)}{if not @can_make_rules_live,
+                        do: ". Only a tenant admin can make it live."}
+                    </small>
+                  </div>
                   <.alternera_badge :if={status(release, @current_id) == :active} color="green">
                     Active
                   </.alternera_badge>
@@ -1265,6 +1279,10 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
             "The release could not be activated: " <> ReleaseGate.text(waits)
           )
 
+        # Alert rules changed in a draft, which a tenant admin makes live.
+        {:error, {:goes_live, text}} ->
+          notify_error(socket, "The release could not be activated: " <> text)
+
         # A draft link refused (a release uses released API versions), or
         # another check of the release: its reason, as Create release says.
         {:error, %Ash.Error.Invalid{} = error} ->
@@ -1702,6 +1720,9 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
             ReleaseGate.text(waits)
         )
 
+      {:error, {:goes_live, text}} ->
+        notify_error(socket, made_live_refused(name, text))
+
       # The licence lapsed since the tab drew the button (logged by
       # `EnvironmentReleases`).
       {:error, :not_licensed} ->
@@ -1879,6 +1900,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
   defp reason_text({:missing_variables, missing}), do: VariableManifest.missing_text(missing)
   defp reason_text({:trigger_kinds, clashes}), do: Transfer.clash_text(clashes)
   defp reason_text({:waits_for_yes, waits}), do: ReleaseGate.text(waits)
+  defp reason_text({:goes_live, text}), do: text
 
   defp reason_text(%Ash.Error.Invalid{} = error) do
     case refusal_messages(error) do
@@ -2152,10 +2174,33 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
 
     socket
     |> assign(:alert_checks, ReleaseCheck.for_releases(tenant_id, ready, targets))
+    |> assign(:release_rules, release_rules(tenant_id, ready, socket.assigns.current_user))
+    |> assign(
+      :can_make_rules_live,
+      DraftRules.may_make_live?(socket.assigns.current_user, tenant_id)
+    )
     |> assign(
       :can_admin_alerts,
       SystemsComponents.can_admin?(socket.assigns.current_user, tenant_id, nil)
     )
+  end
+
+  # The alert rules changed in requests' drafts that go live with each ready
+  # release, by its id.
+  defp release_rules(_tenant_id, [], _user), do: %{}
+
+  defp release_rules(tenant_id, ready, user) do
+    ids = ready |> Enum.flat_map(&Map.keys(&1.selection)) |> Enum.uniq()
+
+    case DraftRules.waiting(tenant_id, ids, user) do
+      {:ok, entries} ->
+        rows = Enum.map(entries, & &1.row)
+        Map.new(ready, &{&1.id, DraftRules.of_release(rows, &1.selection)})
+
+      # Logged by `DraftRules.waiting/3`; the release itself still asks.
+      {:error, _error} ->
+        %{}
+    end
   end
 
   # What an environment serves now: its own release when it runs one,

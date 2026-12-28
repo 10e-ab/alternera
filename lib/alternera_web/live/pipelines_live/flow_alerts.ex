@@ -17,7 +17,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowAlerts do
   Alerts edits nothing of the pipeline: edit mode stops on the way in, as
   for Tests, and a step clicked is not selected. Rules are not part of a
   revision, so the view is not offered for an earlier one, nor for a new
-  pipeline.
+  pipeline. A request's draft has its own changes to them
+  (`Alerts.DraftRules`): there the panel and the marks show the rules as the
+  draft will make them, and nothing is open.
+
+  `gen` counts what may have changed the rules from outside the panel, which
+  reads them again when it moves.
   """
 
   alias AlterneraWeb.AlertsHere
@@ -35,7 +40,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowAlerts do
           marks: %{String.t() => String.t()},
           watching: %{String.t() => [String.t()]},
           lit: String.t() | nil,
-          pick: {non_neg_integer(), String.t()} | nil
+          pick: {non_neg_integer(), String.t()} | nil,
+          gen: non_neg_integer()
         }
 
   @doc "What a flow starts with: the open count of a saved pipeline at its current revision."
@@ -43,16 +49,19 @@ defmodule AlterneraWeb.PipelinesLive.FlowAlerts do
   def initial(_pipeline, _tenant_id, _user, true = _new_or_historical?), do: empty(0)
 
   def initial(pipeline, tenant_id, user, false),
-    do: empty(AlertsHere.open_count(tenant_id, user, pipeline.id))
+    do:
+      empty(
+        if FlowRequestDraft.draft?(pipeline),
+          do: 0,
+          else: AlertsHere.open_count(tenant_id, user, pipeline.id)
+      )
 
-  defp empty(open), do: %{open: open, marks: %{}, watching: %{}, lit: nil, pick: nil}
+  defp empty(open), do: %{open: open, marks: %{}, watching: %{}, lit: nil, pick: nil, gen: 0}
 
   @doc "Whether the view can be shown: a saved pipeline at its current revision."
   @spec available?(FlowState.t()) :: boolean()
   def available?(state),
-    do:
-      not (FlowState.new?(state) or FlowState.historical?(state) or
-             FlowRequestDraft.draft?(state))
+    do: not (FlowState.new?(state) or FlowState.historical?(state))
 
   @doc "The view shown: edit mode stopped, the canvas drawn, the marks read."
   @spec enter(FlowState.t(), term()) :: FlowState.t()
@@ -71,10 +80,21 @@ defmodule AlterneraWeb.PipelinesLive.FlowAlerts do
   @doc "The marks and the count read again (the panel changed a rule or an alert)."
   @spec reload(FlowState.t(), term()) :: FlowState.t()
   def reload(state, user) do
-    summary = AlertsHere.flow_summary(state.tenant_id, user, state.pipeline)
+    row = FlowRequestDraft.row(state)
+    summary = AlertsHere.flow_summary(state.tenant_id, user, state.pipeline, row)
     alerts = Map.merge(state.alerts || empty(0), summary)
-    %{state | alerts: Map.put(alerts, :lit, default_lit(alerts))}
+    %{state | alerts: %{alerts | lit: default_lit(alerts), gen: alerts.gen + 1}}
   end
+
+  @doc """
+  `fresh`, the flow `state` read again: the view goes on with what is lit in
+  it, and reads the rules again while it is the one shown.
+  """
+  @spec keep(FlowState.t(), FlowState.t(), term()) :: FlowState.t()
+  def keep(%{details_tab: :alerts} = fresh, %{alerts: %{} = alerts}, user),
+    do: reload(%{fresh | alerts: alerts}, user)
+
+  def keep(fresh, _state, _user), do: fresh
 
   # What is lit when nothing was picked: the step of an open alert.
   defp default_lit(%{lit: lit}) when is_binary(lit), do: lit

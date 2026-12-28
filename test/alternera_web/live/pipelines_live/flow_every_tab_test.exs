@@ -116,6 +116,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowEveryTabTest do
       live(ctx.conn, ~p"/pipelines/#{ctx.orders}/flow?request_draft=#{request.id}")
 
     assert has_element?(view, "[id$=wrapped-by] a")
-    assert walk(view) == ~w(configuration tests executions history)
+    assert walk(view) == ~w(configuration tests alerts executions history)
   end
 end

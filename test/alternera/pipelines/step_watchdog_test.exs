@@ -95,6 +95,9 @@ defmodule Alternera.Pipelines.StepWatchdogTest do
     end
   end
 
+  defp rows(pid),
+    do: :ets.select_count(StepWatchdog.table(), [{{:_, pid, :_}, [], [true]}])
+
   test "a step past its timeout is stopped with its process, and the owner reads which" do
     started = System.monotonic_time(:millisecond)
 
@@ -191,16 +194,56 @@ defmodule Alternera.Pipelines.StepWatchdogTest do
       end)
 
     assert_receive {:in_step, ^pid}, 5_000
+    # Read while it runs: the watchdog's own sweep may drop it after.
+    assert [ref] = :ets.select(StepWatchdog.table(), [{{:"$1", pid, :_}, [], [:"$1"]}])
     Process.exit(pid, :kill)
     assert_receive {:DOWN, ^monitor, :process, ^pid, :killed}, 5_000
 
-    assert [ref] = :ets.select(StepWatchdog.table(), [{{:"$1", pid, :_}, [], [:"$1"]}])
     send(StepWatchdog, {:overdue, ref})
     # Answered after the message sent before it.
     :sys.get_state(StepWatchdog)
 
     assert StepWatchdog.verdict(pid) == nil
     assert :ets.select_count(StepWatchdog.table(), [{{:_, pid, :_}, [], [true]}]) == 0
+  end
+
+  test "the sweep drops the row of a process already gone, and keeps a running step's" do
+    # Both are told when their step runs, so both are armed; the timers are
+    # far off, and the sweep's message is sent here.
+    slow = fn tag ->
+      sleeper(60_000, tag, %{
+        timeout_ms: 30_000,
+        opts: %{"ms" => 60_000, "tag" => tag, "tell" => self()}
+      })
+    end
+
+    [{gone, monitor}, {running, _monitor}] =
+      for tag <- ["gone", "running"] do
+        step = slow.(tag)
+
+        started =
+          spawn_monitor(fn ->
+            StepWatchdog.enable()
+            Runner.run_request(pipeline([step], %{deadline_ms: 30_000}), @request)
+          end)
+
+        assert_receive {:in_step, _pid}, 5_000
+        started
+      end
+
+    on_exit(fn -> Process.exit(running, :kill) end)
+
+    assert rows(gone) == 1
+    Process.exit(gone, :kill)
+    assert_receive {:DOWN, ^monitor, :process, ^gone, :killed}, 5_000
+
+    send(StepWatchdog, :sweep)
+    :sys.get_state(StepWatchdog)
+
+    assert rows(gone) == 0
+    assert rows(running) == 1
+    assert Process.alive?(running)
+    assert StepWatchdog.verdict(gone) == nil
   end
 
   test "disarming nil is a no-op and a verdict for an unknown pid is nil" do
