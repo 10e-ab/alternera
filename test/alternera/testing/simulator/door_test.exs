@@ -12,8 +12,19 @@ defmodule Alternera.Testing.Simulator.DoorTest do
   end
 
   test "a host this node cannot look up is told apart from one it can" do
-    assert Door.resolve(@door) == :ok
-    assert Door.resolve(%{@door | host: "localhost"}) == :ok
-    assert {:error, _reason} = Door.resolve(%{@door | host: "no-such-host.invalid"})
+    here = %{@door | node: node()}
+
+    assert Door.resolve(here) == :ok
+    assert Door.resolve(%{here | host: "localhost"}) == :ok
+    assert {:error, _reason} = Door.resolve(%{here | host: "no-such-host.invalid"})
+  end
+
+  test "loopback is the door's host only between nodes named after the same host" do
+    door = %{@door | node: :"proxy@127.0.0.1"}
+
+    assert Door.resolve(Door.seen_from(door, :"load@127.0.0.1"), :"load@127.0.0.1") == :ok
+
+    assert Door.resolve(Door.seen_from(door, :"load@10.0.0.6"), :"load@10.0.0.6") ==
+             {:error, :loopback_of_another_machine}
   end
 end

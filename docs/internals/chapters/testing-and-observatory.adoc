@@ -1352,7 +1352,9 @@ run's rules it gets from another node.
 
 A load node connects to the address in the run's node's name (the part
 after `@`, `Door.address/1`) at the ports the door names. A sender whose
-node cannot look that host up (`Door.resolve/1`) does not start, with the
+node cannot look that host up, or finds its own loopback under it though
+the two nodes are named after different hosts (`Door.resolve/2`), does not
+start, with the
 host in the error log, and its share counts as not sent. The run's token is
 issued with `remote: true` when load nodes send: `Authenticator` passes
 whether the connection is a loopback one to `InternalAuth.consume/2`, which

@@ -42,18 +42,30 @@ defmodule Alternera.Testing.Simulator.Door do
   def seen_from(%{node: node} = door, sender_node) when node == sender_node, do: door
   def seen_from(door, _sender_node), do: %{door | host: address(door.node)}
 
-  @doc "Whether this node can look up the door's host: `:ok`, or the reason it cannot."
-  @spec resolve(t()) :: :ok | {:error, :inet.posix()}
-  def resolve(%{host: host}) do
+  @doc """
+  Whether a sender on `sender_node` (this node) can find the door's host:
+  `:ok`, or the reason it cannot. A host that is this machine's loopback is
+  the door's only when both nodes are named after the same host; from any
+  other machine it would lead to the sender's own.
+  """
+  @spec resolve(t(), node()) :: :ok | {:error, :inet.posix() | :loopback_of_another_machine}
+  def resolve(%{host: host, node: door_node}, sender_node \\ node()) do
     name = String.to_charlist(host)
 
     with {:error, _reason} <- :inet.getaddr(name, :inet),
          {:error, reason} <- :inet.getaddr(name, :inet6) do
       {:error, reason}
     else
-      {:ok, _address} -> :ok
+      {:ok, found} ->
+        if loopback?(found) and address(door_node) != address(sender_node),
+          do: {:error, :loopback_of_another_machine},
+          else: :ok
     end
   end
+
+  defp loopback?({127, _, _, _}), do: true
+  defp loopback?({0, 0, 0, 0, 0, 0, 0, 1}), do: true
+  defp loopback?(_address), do: false
 
   @doc "The address in a node's name, or loopback for a node without one."
   @spec address(node()) :: String.t()
