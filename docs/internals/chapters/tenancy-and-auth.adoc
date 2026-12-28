@@ -1527,6 +1527,14 @@ actor straight from the cache without re-verifying the token, so a
 revoked or expired session token would keep working for the rest of that
 window.
 
+The same plug puts a tenant-bound key's tenant in the actor's
+`current_tenant_id`, in memory only. The policies of reverse sites and of
+the certificate resources compare the record's tenant with that field, and
+the user row holds the tenant its owner last made their default in the
+browser, so without this a key bound to another of the owner's tenants would
+be refused in its own. The membership and the key's role are asked for as
+before, and a key bound to no tenant keeps the user's default.
+
 The JSON:API at `/api/json` also accepts the browser session, so the
 Swagger UI at `/api/json/swaggerui` runs its calls as the signed-in user;
 `/api` and `/api/webhooks` take keys alone. `Plugs.ApiSessionAuth` runs

@@ -272,16 +272,21 @@ defmodule Alternera.SystemTest.McpToolsTest do
     end
 
     test "CRUD client lifecycle", %{api_key: api_key} do
+      # A name is unique in its tenant: a run cut short must not fail the next.
+      suffix = Ecto.UUID.generate()
+      name = "MCP System Test User #{suffix}"
+      new_name = "Updated MCP User #{suffix}"
+
       # Create
       resp =
         mcp_call(
           "create_client",
-          %{display_name: "MCP System Test User", auth_methods: ["password"], auth_match: "any"},
+          %{display_name: name, auth_methods: ["password"], auth_match: "any"},
           api_key
         )
 
       data = assert_mcp_success(resp)
-      assert data["display_name"] == "MCP System Test User"
+      assert data["display_name"] == name
       assert is_binary(data["username"])
       assert is_binary(data["password"]), "Password should be returned on create"
       client_id = data["id"]
@@ -290,12 +295,12 @@ defmodule Alternera.SystemTest.McpToolsTest do
       resp =
         mcp_call(
           "update_client",
-          %{client_id: client_id, display_name: "Updated MCP User"},
+          %{client_id: client_id, display_name: new_name},
           api_key
         )
 
       data = assert_mcp_success(resp)
-      assert data["display_name"] == "Updated MCP User"
+      assert data["display_name"] == new_name
 
       # Regenerate credentials
       resp = mcp_call("regenerate_client", %{client_id: client_id}, api_key)
@@ -950,7 +955,7 @@ defmodule Alternera.SystemTest.McpToolsTest do
         data = assert_mcp_success(resp)
 
         assert data["id"] == run_id
-        assert data["type"] in ["system", "load"]
+        assert data["type"] in ["system", "load", "conformance", "download"]
         assert data["status"] in ["pending", "running", "passed", "failed", "error"]
       end
     end

@@ -51,31 +51,32 @@ defmodule Alternera.SystemTest.PipelineStepTimeoutTest do
   @moduletag :system_test
 
   @timeout_ms 300
-  # The stop must come long before the slow step would have finished
-  # (`@slow_strings` near-matches take several seconds to check).
+  # The stop must come long before the slow step would have finished (its
+  # checks take several seconds).
   @stopped_within_ms 2_500
   @slow_strings 60
   # Fewer for the response test: the echo upstream refuses a request of more
-  # than 50 headers (431), and each near-match still takes about 80 ms.
+  # than 50 headers (431).
   @slow_headers_count 36
-  @near_match String.duplicate("a", 40) <> "b"
 
-  # The slow schemas are draft 4, which Validate checks with JsonXema and an
-  # unbounded `:re` match. A schema without `$schema` is draft 7, which JSV
-  # checks under a backtracking budget: the same near-match fails in a few
-  # milliseconds there, and no step would run past its timeout.
-  @draft_04 "http://json-schema.org/draft-04/schema#"
-
-  # Every string of an array must match: each near-match backtracks to the
-  # regex engine's match limit before it fails.
-  @slow_array %{
-    "$schema" => @draft_04,
-    "type" => "array",
-    "items" => %{"type" => "string", "pattern" => "^(a+)+$"}
+  # Validate gives each match a backtracking budget and refuses at once a
+  # text that passes it, so one catastrophic match is not slow. A dozen `a`s
+  # against `^(a+)+$` stay within it and take about 0.1 ms; the time comes
+  # from checking every string against many such patterns, all different
+  # because a schema's equal patterns are tried once.
+  @near_match String.duplicate("a", 12) <> "b"
+  @slow_string %{
+    "type" => "string",
+    "allOf" => for(n <- 1..400, do: %{"pattern" => "^(a+)+$|^#{n}$"})
   }
 
+  # Draft 4, which Validate checks with JsonXema.
+  @draft_04 "http://json-schema.org/draft-04/schema#"
+
+  @slow_array %{"$schema" => @draft_04, "type" => "array", "items" => @slow_string}
+
   # The echo upstream's answer lists the request's headers by name: each
-  # `x-slow-*` value is checked against the same pattern.
+  # `x-slow-*` value is checked against the same patterns.
   @slow_headers %{
     "$schema" => @draft_04,
     "type" => "object",
@@ -83,7 +84,7 @@ defmodule Alternera.SystemTest.PipelineStepTimeoutTest do
       "headers" => %{
         "type" => "object",
         "patternProperties" => %{
-          "^x-slow-" => %{"type" => "array", "items" => %{"type" => "string", "pattern" => "^(a+)+$"}}
+          "^x-slow-" => %{"type" => "array", "items" => @slow_string}
         }
       }
     }

@@ -52,6 +52,52 @@ defmodule AlterneraWeb.ReverseSitesApiTest do
     {:ok, conn: conn, tenant: tenant, tenant_id: tenant.id, other_tenant: other_tenant}
   end
 
+  describe "a tenant-bound key whose owner's current tenant is another" do
+    # `current_tenant_id` is the tenant the owner last made their default in
+    # the browser. The policies compare the site's tenant with it, so a key
+    # was refused in its own tenant (the Load Test runner's key was, once its
+    # owner's default was System Test).
+    setup %{tenant: tenant, other_tenant: other_tenant} do
+      user =
+        Alternera.TestHelpers.create_user(%{
+          is_super_admin: false,
+          current_tenant_id: other_tenant.id
+        })
+
+      Alternera.TestHelpers.create_membership(user, tenant)
+      key = Alternera.TestHelpers.create_api_key(user, tenant, %{role: :tenant_admin})
+
+      key_conn =
+        Phoenix.ConnTest.build_conn()
+        |> put_req_header("authorization", "Bearer #{key.__metadata__[:plaintext_api_key]}")
+        |> put_req_header("content-type", "application/vnd.api+json")
+
+      {:ok, key_conn: key_conn}
+    end
+
+    test "works in the key's tenant", %{key_conn: key_conn, tenant_id: tenant_id} do
+      site = create_site!(key_conn, tenant_id, %{"hostnames" => [unique_hostname()]})
+
+      # The second request is answered from the key cache.
+      assert json = json_response(get(key_conn, sites_path(tenant_id)), 200)
+      assert Enum.any?(json["data"], &(&1["id"] == site["data"]["id"]))
+    end
+
+    test "is not let into the owner's current tenant", %{
+      key_conn: key_conn,
+      other_tenant: other_tenant
+    } do
+      path = sites_path(other_tenant.id)
+
+      assert json_response(get(key_conn, path), 403)
+
+      assert json_response(
+               post(key_conn, path, site_params(%{"hostnames" => [unique_hostname()]})),
+               403
+             )
+    end
+  end
+
   describe "hostnames render for a tenant_admin, not just a super admin" do
     # Every other test in this file authenticates with a `:super_admin` key,
     # which takes ReverseSiteHostname's SuperAdminCheck bypass — so the

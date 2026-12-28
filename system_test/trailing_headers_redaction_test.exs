@@ -28,8 +28,6 @@ defmodule Alternera.SystemTest.TrailingHeadersRedactionTest do
   alias Alternera.Proxy.Authenticator
   alias Alternera.SystemTest.SystemTestHelper
 
-  @original_settings_key :original_trailer_redaction_settings
-
   setup_all do
     case SystemTestHelper.ResourceTracker.start_link() do
       {:ok, _pid} -> :ok
@@ -49,12 +47,11 @@ defmodule Alternera.SystemTest.TrailingHeadersRedactionTest do
     Authenticator.init_cache()
 
     tenant = SystemTestHelper.get_system_test_tenant()
-    original_settings = SystemTestHelper.get_tenant_settings(tenant.id)
-    Process.put(@original_settings_key, original_settings)
+    original = SystemTestHelper.get_tenant_settings(tenant.id)
 
+    # `original` is closed over: `on_exit` runs in a process of its own, where
+    # the process dictionary of this one is not seen.
     on_exit(fn ->
-      original = Process.get(@original_settings_key)
-
       if original do
         SystemTestHelper.update_tenant_redaction_settings(tenant, %{
           redaction_enabled: original.redaction_enabled || false,

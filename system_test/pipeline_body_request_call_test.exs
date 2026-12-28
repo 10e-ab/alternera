@@ -62,17 +62,14 @@ defmodule Alternera.SystemTest.PipelineBodyRequestCallTest do
 
     # A Request to the service's echo that sends `source` as its body.
     source_call = fn id, source ->
-      Map.put(
-        H.request_as(caller, %{
-          "method" => "POST",
-          "url" => "#{service}/echo",
-          "source" => source,
-          "target" => %{"in" => "vars", "name" => "svc"},
-          "timeout_ms" => 60_000
-        }),
-        "id",
-        id
-      )
+      caller
+      |> H.request_as(%{
+        "method" => "POST",
+        "url" => "#{service}/echo",
+        "source" => source,
+        "target" => %{"in" => "vars", "name" => "svc"}
+      })
+      |> Map.merge(%{"id" => id, "timeout_ms" => 60_000})
     end
 
     H.create_pipeline!(ctx, "b28 source", "/rc-source/", %{
@@ -82,16 +79,13 @@ defmodule Alternera.SystemTest.PipelineBodyRequestCallTest do
     })
 
     answer = fn id ->
-      Map.put(
-        H.request_as(caller, %{
-          "method" => "GET",
-          "url" => "#{service}/gen/#{@answer}/61/binary?length=1",
-          "target" => %{"in" => "request_body"},
-          "timeout_ms" => 60_000
-        }),
-        "id",
-        id
-      )
+      caller
+      |> H.request_as(%{
+        "method" => "GET",
+        "url" => "#{service}/gen/#{@answer}/61/binary?length=1",
+        "target" => %{"in" => "request_body"}
+      })
+      |> Map.merge(%{"id" => id, "timeout_ms" => 60_000})
     end
 
     H.create_pipeline!(ctx, "b28 answer", "/rc-answer/", %{

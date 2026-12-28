@@ -26,10 +26,21 @@ defmodule AlterneraWeb.Plugs.CachedApiKeyAuth do
   assign when it arrives here and is cached as before.
 
   The table itself is `Alternera.Accounts.ApiKeyCache`.
+
+  ## A key bound to a tenant acts in that tenant
+
+  Several resource policies (reverse sites, certificates) ask that the record's
+  tenant is the actor's `current_tenant_id`. On the user row that is the tenant
+  its owner last made their default in the browser, so a key bound to another
+  of their tenants was refused in its own. The actor of a tenant-bound key
+  therefore carries the key's tenant there, in memory only, as `LiveUserAuth`
+  does for a tab's `?tenant_id=`. The policies still ask for the membership and
+  the key's role. A key bound to no tenant keeps the user's default.
   """
 
   @behaviour Plug
 
+  alias Alternera.Accounts.ApiKey
   alias Alternera.Accounts.ApiKeyCache
   alias AshAuthentication.Strategy.ApiKey.Plug, as: ApiKeyPlug
 
@@ -59,7 +70,7 @@ defmodule AlterneraWeb.Plugs.CachedApiKeyAuth do
             # this request itself; see the moduledoc. Caching on presence alone
             # cached JWTs as API keys and outlived their revocation.
             authenticated_before? = Map.has_key?(conn.assigns, inner_opts.assign)
-            conn = ApiKeyPlug.call(conn, inner_opts)
+            conn = conn |> ApiKeyPlug.call(inner_opts) |> act_in_key_tenant(inner_opts.assign)
 
             if not authenticated_before? and not conn.halted and
                  Map.has_key?(conn.assigns, inner_opts.assign) do
@@ -71,6 +82,23 @@ defmodule AlterneraWeb.Plugs.CachedApiKeyAuth do
 
       _ ->
         ApiKeyPlug.call(conn, inner_opts)
+    end
+  end
+
+  # A JWT's or a session's actor carries no key and is left as it is.
+  defp act_in_key_tenant(conn, assign) do
+    actor = conn.assigns[assign]
+
+    case ApiKey.from_actor(actor) do
+      %{tenant_id: tenant_id} when is_binary(tenant_id) ->
+        actor = %{actor | current_tenant_id: tenant_id}
+
+        conn
+        |> Ash.PlugHelpers.set_actor(actor)
+        |> Plug.Conn.assign(assign, actor)
+
+      _ ->
+        conn
     end
   end
 

@@ -487,9 +487,9 @@ defmodule Alternera.SystemTest.ProbeHostAuthTest do
   end
 
   defp create_environment(tenant, name) do
-    Environment
-    |> Ash.Changeset.for_create(:create, %{name: name}, tenant: tenant.id)
-    |> Ash.create!(tenant: tenant.id, authorize?: false)
+    # On the live node: the create drops the environments its API access
+    # cache keeps, a table only that node has.
+    rpc!(Ash, :create!, [Environment, %{name: name}, [tenant: tenant.id, authorize?: false]])
   end
 
   defp create_variable(tenant, environment_id, key, value) do
@@ -504,7 +504,8 @@ defmodule Alternera.SystemTest.ProbeHostAuthTest do
 
   defp cleanup_environments(tenant, environments) do
     for env <- environments do
-      Ash.destroy!(env, tenant: tenant.id, authorize?: false)
+      # On the live node, as the create is.
+      rpc!(Ash, :destroy!, [env, [tenant: tenant.id, authorize?: false]])
     end
   end
 end

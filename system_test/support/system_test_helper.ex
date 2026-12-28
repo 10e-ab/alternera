@@ -3082,6 +3082,7 @@ defmodule Alternera.SystemTest.SystemTestHelper do
   - save_large_payload_to_file_domains → []
   - rate_limit_enabled → false, all rate limit thresholds → nil
   - read_timeout_ms → nil
+  - redaction_enabled → false, redact_* lists → []
 
   Resets protocol fields to full access:
   - allowed_inbound_protocols → all 6 protocols
@@ -3117,7 +3118,11 @@ defmodule Alternera.SystemTest.SystemTestHelper do
       rate_limit_websocket_per_week: nil,
       rate_limit_websocket_per_month: nil,
       read_timeout_ms: nil,
-      inbound_http2_max_concurrent_streams: nil
+      inbound_http2_max_concurrent_streams: nil,
+      redaction_enabled: false,
+      redact_headers: [],
+      redact_query_params: [],
+      redact_body_patterns: []
     }
 
     case update_tenant_via_api(tenant_id, params) do

@@ -341,34 +341,35 @@ defmodule Alternera.SystemTest.ApiAccessTest do
     # The reader holds users:read: a path that passed as `/users/{id}` or
     # `/users` but reached the upstream as something else would be a way
     # round the check.
-    @tricks [
+    # The reverse door answers 400 to a path two hops may read differently
+    # (`Streaming.H1Grammar.ambiguous_path?/1`), before any pipeline runs.
+    # The others it hands on as sent, and the API's check refuses them.
+    @ambiguous [
       "/shop/users/..%2Fhealth",
       "/shop/users/%2e%2e",
       "/shop/users/%2E%2E/health",
       "/shop/users/..",
       "/shop/./users",
       "/x/../shop/users",
-      "//shop/users",
-      "/shop//users",
       "/shop/users/a%5C..%5Chealth",
-      "/shop/users/%zz",
       "/shop/users/..;",
       "/shop/users/..;x/orders"
     ]
+    @unmatched ["//shop/users", "/shop//users", "/shop/users/%zz"]
+    @tricks Enum.map(@ambiguous, &{&1, 400}) ++ Enum.map(@unmatched, &{&1, 403})
 
     test "never reach the upstream, over HTTP/1.1", ctx do
-      for path <- @tricks do
-        # Both doors hand the path on as sent; the API's check refuses it.
+      for {path, expected} <- @tricks do
         %{status: status} = get(ctx, path, bearer(ctx.reader_key))
-        assert status == 403, "#{path} answered #{status}"
+        assert status == expected, "#{path} answered #{status}"
         refute_upstream(path)
       end
     end
 
     test "never reach the upstream, over HTTP/2", ctx do
-      for path <- @tricks do
+      for {path, expected} <- @tricks do
         %{status: status} = h2_get(ctx, path, bearer(ctx.reader_key))
-        assert status == 403, "#{path} answered #{status} over HTTP/2"
+        assert status == expected, "#{path} answered #{status} over HTTP/2"
         refute_upstream(path)
       end
     end

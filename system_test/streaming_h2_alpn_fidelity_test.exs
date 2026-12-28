@@ -225,16 +225,25 @@ defmodule Alternera.SystemTest.StreamingH2AlpnFidelityTest do
 
   # A value with leading or trailing whitespace is malformed in HTTP/2 (RFC
   # 9113 §8.2.1); an HTTP/1.1 origin would trim it while a rule matched it
-  # as written. The proxy resets the stream on arrival and never dials.
+  # as written. The proxy resets the stream on arrival and never dials. Mint
+  # refuses to send such a value, so the HEADERS frame is written by hand on
+  # its connection.
   test "a header value with leading or trailing whitespace is refused" do
     {upstream_port, server_task} = start_h2_capture_upstream(1, accept_timeout: 3_000)
     {:ok, conn} = open_h2_through_connect_mitm("localhost", upstream_port)
 
-    {:ok, conn, ref} =
-      Mint.HTTP2.request(conn, "GET", "/padded", [{"x-spaces", "  padded  "}], nil)
+    stream_id = conn.next_stream_id
 
-    assert {:reset, reason} = await_stream_end(conn, ref, 5_000)
-    assert reason == {:server_closed_request, :protocol_error}
+    send_raw_get(conn, stream_id, [
+      {":method", "GET"},
+      {":scheme", "https"},
+      {":authority", "localhost:#{upstream_port}"},
+      {":path", "/padded"},
+      {"x-spaces", "  padded  "}
+    ])
+
+    # PROTOCOL_ERROR (RFC 9113 §7).
+    assert await_raw_reset(conn, stream_id, 5_000) == {:reset, 0x1}
 
     assert %{streams: [], error: {:accept_failed, {:error, :timeout}}} =
              Task.await(server_task, 10_000),
@@ -378,19 +387,51 @@ defmodule Alternera.SystemTest.StreamingH2AlpnFidelityTest do
     end
   end
 
-  # Reads until `ref` completes or is reset: `{:done, conn}` or
-  # `{:reset, reason}` (the `Mint.HTTPError` reason).
-  defp await_stream_end(conn, ref, timeout) do
-    case Mint.HTTP2.recv(conn, 0, timeout) do
-      {:ok, conn, responses} ->
-        Enum.find_value(responses, fn
-          {:done, ^ref} -> {:done, conn}
-          {:error, ^ref, %Mint.HTTPError{reason: reason}} -> {:reset, reason}
-          _ -> nil
-        end) || await_stream_end(conn, ref, timeout)
+  # A request without a body as one HEADERS frame (END_STREAM, END_HEADERS).
+  # `:no_store` leaves the HPACK tables of both ends as they were.
+  defp send_raw_get(conn, stream_id, headers) do
+    {block, _table} =
+      HPAX.encode(for({name, value} <- headers, do: {:no_store, name, value}), HPAX.new(4096))
 
-      {:error, _conn, reason, _responses} ->
-        {:connection_error, reason}
+    block = IO.iodata_to_binary(block)
+
+    :ok =
+      :ssl.send(conn.socket, [
+        <<byte_size(block)::24, 0x1::8, 0x5::8, 0::1, stream_id::31>>,
+        block
+      ])
+  end
+
+  # Reads frames until one ends `stream_id`: `{:reset, error_code}` for an
+  # RST_STREAM, `{:answered, frame_type}` for a HEADERS or DATA frame, or
+  # `{:connection_error, reason}`. What Mint has read but not handled
+  # (`conn.buffer`) comes first.
+  defp await_raw_reset(conn, stream_id, timeout),
+    do: do_await_raw_reset(conn.socket, stream_id, conn.buffer, timeout)
+
+  defp do_await_raw_reset(
+         socket,
+         stream_id,
+         <<size::24, type::8, _flags::8, _::1, id::31, payload::binary-size(size), rest::binary>>,
+         timeout
+       ) do
+    case {type, id} do
+      {0x3, ^stream_id} ->
+        <<code::32>> = payload
+        {:reset, code}
+
+      {type, ^stream_id} when type in [0x0, 0x1] ->
+        {:answered, type}
+
+      _other ->
+        do_await_raw_reset(socket, stream_id, rest, timeout)
+    end
+  end
+
+  defp do_await_raw_reset(socket, stream_id, buffer, timeout) do
+    case :ssl.recv(socket, 0, timeout) do
+      {:ok, bytes} -> do_await_raw_reset(socket, stream_id, buffer <> bytes, timeout)
+      {:error, reason} -> {:connection_error, reason}
     end
   end
 

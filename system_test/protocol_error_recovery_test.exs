@@ -410,7 +410,7 @@ defmodule Alternera.SystemTest.ProtocolErrorRecoveryTest do
           Task.async(fn ->
             try do
               SystemTestHelper.make_proxy_request(
-                to: "http://localhost:1999#{i}/error"
+                to: "http://localhost:#{19_990 + i}/error"
               )
             rescue
               # Some connection errors may raise instead of returning error response

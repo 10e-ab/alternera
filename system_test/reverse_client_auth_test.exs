@@ -647,7 +647,10 @@ defmodule Alternera.SystemTest.ReverseClientAuthTest do
       Map.merge(
         %{
           tenant_id: ctx.tenant.id,
-          display_name: @name_prefix <> "#{System.unique_integer([:positive])}",
+          # Random, not `System.unique_integer/1`: that restarts with every
+          # run, a client that served traffic is kept, and a name is unique
+          # in its tenant.
+          display_name: @name_prefix <> Ecto.UUID.generate(),
           reverse_site_ids: [ctx.site.id]
         },
         Map.new(attrs)

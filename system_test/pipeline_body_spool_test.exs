@@ -65,13 +65,14 @@ defmodule Alternera.SystemTest.PipelineBodySpoolTest do
       "http://localhost:#{ctx.upstreams.plain.port}/service/gen/16/1/binary?stall_after=1&stall_ms=#{@stall_ms}"
 
     slow =
-      H.request_as(caller, %{
+      caller
+      |> H.request_as(%{
         "method" => "POST",
         "url" => service,
         "source" => %{"in" => "request_body"},
-        "target" => %{"in" => "vars", "name" => "svc"},
-        "timeout_ms" => 20_000
+        "target" => %{"in" => "vars", "name" => "svc"}
       })
+      |> Map.put("timeout_ms", 20_000)
 
     H.create_pipeline!(ctx, "b7 unlimited", "/spool-b7/", %{
       body_max_bytes: 0,

@@ -123,8 +123,12 @@ defmodule Alternera.SystemTest.SecureForwardProxyTest do
   end
 
   defp create_cert_user!(api_key, opts \\ []) do
+    # A name is unique in its tenant, and a client that served traffic is
+    # kept when the test deletes it, so every run needs names of its own.
+    name = Keyword.get(opts, :display_name, "Secure ingress user")
+
     args = %{
-      display_name: Keyword.get(opts, :display_name, "Secure ingress user"),
+      display_name: "#{name} #{Ecto.UUID.generate()}",
       auth_methods: Keyword.get(opts, :auth_methods, ["password", "client_cert"]),
       auth_match: Keyword.get(opts, :auth_match, "any")
     }
@@ -610,7 +614,7 @@ defmodule Alternera.SystemTest.SecureForwardProxyTest do
       end)
 
     assert expiry, "expected an expiry notification, got: #{inspect(notifications)}"
-    assert expiry["link"] =~ "tenants_tab=proxy"
+    assert expiry["link"] =~ "tenants_tab=clients"
   end
 end
 

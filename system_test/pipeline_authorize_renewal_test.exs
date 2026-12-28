@@ -94,6 +94,23 @@ defmodule Alternera.SystemTest.PipelineAuthorizeRenewalTest do
     sweep_profiles(ctx.tenant.id)
     ExUnit.Callbacks.on_exit(fn -> sweep_profiles(ctx.tenant.id) end)
 
+    # A token fetched less than 5 s ago is not renewed, and every test here
+    # has its first token rejected at once: the live node renews without the
+    # wait while this file runs.
+    before = rpc!(Application, :get_env, [:alternera, AuthTokenCache])
+
+    rpc!(Application, :put_env, [
+      :alternera,
+      AuthTokenCache,
+      Keyword.put(before || [], :renew_cooldown_ms, 0)
+    ])
+
+    ExUnit.Callbacks.on_exit(fn ->
+      if before,
+        do: rpc!(Application, :put_env, [:alternera, AuthTokenCache, before]),
+        else: rpc!(Application, :delete_env, [:alternera, AuthTokenCache])
+    end)
+
     {:ok, Map.put(ctx, :caller, H.caller!(ctx))}
   end
 

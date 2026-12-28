@@ -68,13 +68,14 @@ defmodule Alternera.SystemTest.PipelineBodyBudgetHeapTest do
       over_limit: "bypass",
       on_receive: [
         rewrite.("budget-rewrite", "A", "a"),
-        H.request_as(caller, %{
+        caller
+        |> H.request_as(%{
           "method" => "POST",
           "url" => service,
           "source" => %{"in" => "request_body"},
-          "target" => %{"in" => "vars", "name" => "svc"},
-          "timeout_ms" => 20_000
+          "target" => %{"in" => "vars", "name" => "svc"}
         })
+        |> Map.put("timeout_ms", 20_000)
       ]
     })
 

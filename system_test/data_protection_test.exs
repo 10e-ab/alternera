@@ -27,9 +27,6 @@ defmodule Alternera.SystemTest.DataProtectionTest do
   alias Alternera.Proxy.Authenticator
   alias Alternera.SystemTest.SystemTestHelper
 
-  # Store original settings for cleanup
-  @original_settings_key :original_redaction_settings
-
   setup_all do
     # Start the resource tracker (handle already started)
     case SystemTestHelper.ResourceTracker.start_link() do
@@ -53,13 +50,12 @@ defmodule Alternera.SystemTest.DataProtectionTest do
 
     # Get tenant and save original settings
     tenant = SystemTestHelper.get_system_test_tenant()
-    original_settings = SystemTestHelper.get_tenant_settings(tenant.id)
-    Process.put(@original_settings_key, original_settings)
+    original = SystemTestHelper.get_tenant_settings(tenant.id)
 
+    # `original` is closed over: `on_exit` runs in a process of its own, where
+    # the process dictionary of this one is not seen.
     on_exit(fn ->
       # Restore original settings after all tests
-      original = Process.get(@original_settings_key)
-
       if original do
         SystemTestHelper.update_tenant_redaction_settings(tenant, %{
           redaction_enabled: original.redaction_enabled || false,
