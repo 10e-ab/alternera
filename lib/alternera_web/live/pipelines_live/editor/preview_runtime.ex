@@ -706,7 +706,8 @@ defmodule AlterneraWeb.PipelinesLive.Editor.PreviewRuntime do
 
   # The drafts the Workbench gave this preview (`called_drafts`, pipeline
   # id => `%{name, pipeline, role}`): of the pipelines it calls (`:call`)
-  # and of those it runs inside (`:wrapper`); none on the flow page.
+  # and of those it runs inside (`:wrapper`); none on the flow page. A
+  # request's draft has the request's others (`:request`) on both.
   defp called_drafts(assigns), do: Map.get(assigns, :called_drafts) || %{}
 
   @doc """

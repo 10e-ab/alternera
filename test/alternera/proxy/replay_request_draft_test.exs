@@ -20,6 +20,7 @@ defmodule Alternera.Proxy.ReplayRequestDraftTest do
   alias Alternera.MaskingFixtures
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.PipelineExecution
+  alias Alternera.Pipelines.RanPipelines
   alias Alternera.Pipelines.RequestDraft
   alias Alternera.Pipelines.Store
   alias Alternera.Pipelines.Store.Scope
@@ -308,6 +309,61 @@ defmodule Alternera.Proxy.ReplayRequestDraftTest do
       assert {:ok, %{status: status, body: body}} = send_through(ctx, %{})
       assert status >= 500
       refute body =~ "live called"
+    end
+
+    # The main flow has no draft: it runs live, and what it calls, two calls
+    # down, runs the draft.
+    test "a live main flow runs the drafts its calls reach, and records who called whom", ctx do
+      call = fn pipeline ->
+        %{"id" => "c", "plugin" => "call", "settings" => %{"pipeline_id" => pipeline.id}}
+      end
+
+      nested = fn name, host, pipeline ->
+        attrs = attrs(ctx.tenant, host, "x")
+        insert_pipeline(%{attrs | name: name, implementation: [call.(pipeline)]})
+      end
+
+      middle = nested.("Middle", "middle-#{ctx.host}", ctx.pipeline)
+      main = nested.("Main", "main-#{ctx.host}", middle)
+
+      assert {:ok, %{body: "draft"}} =
+               send_through(ctx, %{url: "http://#{main.host_pattern}/orders"})
+
+      await_executions(ctx)
+
+      assert [
+               %{
+                 name: "Main",
+                 draft?: false,
+                 called: [%{name: "Middle", draft?: false, called: [%{draft?: true} = drafted]}]
+               }
+             ] = RanPipelines.tree(executions(ctx))
+
+      assert drafted.id == ctx.pipeline.id
+    end
+
+    test "a called draft that failed is recorded as the draft", ctx do
+      call = %{"id" => "c", "plugin" => "call", "settings" => %{"pipeline_id" => ctx.pipeline.id}}
+      attrs = attrs(ctx.tenant, "main-#{ctx.host}", "x")
+      main = insert_pipeline(%{attrs | implementation: [call]})
+      # Its own upstream refuses the connection.
+      failing = put_in(ctx.call, ["settings", "url"], "http://127.0.0.1:1/")
+      save_draft(ctx, %{implementation: [failing]})
+
+      assert {:ok, %{status: status}} =
+               send_through(ctx, %{url: "http://#{main.host_pattern}/orders"})
+
+      assert status >= 500
+      await_executions(ctx)
+      assert [%{draft?: false, called: [%{draft?: true}]}] = RanPipelines.tree(executions(ctx))
+    end
+
+    defp executions(ctx) do
+      PipelineExecution
+      |> Ash.Query.set_context(%{unbounded_traffic_scan: "one test's rows"})
+      |> Ash.Query.load(:pipeline)
+      |> Ash.read!(authorize?: false, tenant: ctx.tenant.id)
+      |> Enum.reject(&PipelineExecution.called?/1)
     end
 
     test "an Async step's run runs the drafts too", ctx do

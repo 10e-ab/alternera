@@ -18,6 +18,7 @@ defmodule AlterneraWeb.WorkbenchReplayItemTest do
   import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
 
   alias Alternera.MaskingFixtures
+  alias Alternera.Pipelines.Changes.ClearCacheAfterChange
   alias Alternera.Pipelines.ExchangeSnapshot
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.PipelineExecution
@@ -189,7 +190,9 @@ defmodule AlterneraWeb.WorkbenchReplayItemTest do
           copy: %{pipeline_id: pipeline.id, exchange_id: exchange, direction: :forward},
           pipeline: pipeline
         },
-        %{request: %{method: "GET", url: "https://x/", direction: :forward}, pipeline: pipeline}
+        %{request: %{method: "GET", url: "https://x/", direction: :forward}, pipeline: pipeline},
+        %{exchange_id: exchange, pipeline: Map.put(pipeline, :run_draft, exchange)},
+        %{exchange_id: exchange, pipeline: Map.put(pipeline, :through, %{id: exchange})}
       ]
 
       keys = Enum.map(asks, &ReplayItem.key_for/1)
@@ -198,7 +201,9 @@ defmodule AlterneraWeb.WorkbenchReplayItemTest do
                "replay:#{exchange}",
                "replay:#{exchange}?pipeline=#{pipeline.id}",
                "replay:copy:#{exchange}?pipeline=#{pipeline.id}",
-               "replay:new?pipeline=#{pipeline.id}"
+               "replay:new?pipeline=#{pipeline.id}",
+               "replay:#{exchange}?pipeline=#{pipeline.id}&run_draft=#{exchange}",
+               "replay:#{exchange}?pipeline=#{pipeline.id}&through=#{exchange}"
              ]
 
       for key <- keys, do: assert({:ok, {ReplayItem, _id}} = Workbench.parse_key(key))
@@ -209,7 +214,10 @@ defmodule AlterneraWeb.WorkbenchReplayItemTest do
             "replay:nope",
             "replay:new",
             "replay:copy:#{Ecto.UUID.generate()}",
-            "replay:#{Ecto.UUID.generate()}?pipeline=nope"
+            "replay:#{Ecto.UUID.generate()}?pipeline=nope",
+            "replay:#{Ecto.UUID.generate()}?pipeline=#{Ecto.UUID.generate()}&run_draft=nope",
+            "replay:#{Ecto.UUID.generate()}?pipeline=#{Ecto.UUID.generate()}&through=nope",
+            "replay:#{Ecto.UUID.generate()}&run_draft=#{Ecto.UUID.generate()}"
           ] do
         assert Workbench.parse_key(key) == :error
       end
@@ -457,6 +465,19 @@ defmodule AlterneraWeb.WorkbenchReplayItemTest do
 
       assert render(view) =~ "Fill in the URL first"
       assert tab(view, replay).state.session.tasks == %{}
+    end
+
+    test "a release makes a tab of a private pipeline read again what is live",
+         %{conn: conn} = ctx do
+      main = pipeline(ctx.tenant)
+      line = pipeline(ctx.tenant, %{private: true})
+      through = "#{key(ctx.exchange)}?pipeline=#{main.id}&through=#{line.id}"
+      view = mount_workbench(conn)
+      open(view, through)
+      before = tab(view, through).state.pipelines_rev
+
+      ClearCacheAfterChange.announce(ctx.tenant.id)
+      await(fn -> tab(view, through).state.pipelines_rev > before end)
     end
 
     test "a send that fails comes back through the tab", %{conn: conn} = ctx do

@@ -393,7 +393,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallel do
       reveal_step: state.parallel.reveal,
       hand_over: state.parallel.hand_over,
       host_tag: host_tag,
-      called_drafts: state.parallel.called_drafts,
+      # A request's draft calls the request's others; the Workbench gives it none.
+      called_drafts: Map.merge(state.parallel.called_drafts, state.request_drafts),
       dom_prefix: dom_prefix,
       embedded: true,
       text_mode: text?(state),

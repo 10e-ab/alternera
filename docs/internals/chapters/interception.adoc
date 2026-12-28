@@ -3661,7 +3661,11 @@ never carries the key. The same map swaps the preview's outer pipelines
 (`with_outer_drafts/1`, keeping the stored `enabled`), so the way out
 and the request side's On error run the drafts; which pipelines are
 outer stays what `PreviewInputs` read off the recording. The Workbench
-is the only caller (<<workbench-called-drafts>>).
+gives it the unsaved drafts drawn beside the pipeline
+(<<workbench-called-drafts>>), and the flow of a request's draft the
+request's other drafts as last saved (`FlowState`'s `request_drafts`, from
+`DraftCalls.others/4`; one that is switched off is left out, so the saved
+pipeline is previewed there), read again when one of them changes.
 
 Under release control the engine's list, which `fetch/2` reads, is the
 released one: a callee never released is missing from it and a changed
@@ -11454,8 +11458,8 @@ else the newest.
 *Run.* On a pipeline's page the dialog asks what the send runs
 (`ReplayModal.run_options/1`): the request's draft the page is of or the
 unsaved changes, the built-in Saved environment ("Last saved version"), the
-live pipeline, the other open requests' drafts, and the tenant's own
-environments. A choice from Run, and any send where this node does not listen
+live pipeline, the open requests that draft this pipeline or one it calls,
+and the tenant's own environments (<<draft-main-flows>>). A choice from Run, and any send where this node does not listen
 at the exchange's door (`ReplayExecutor.listening?/1`), is served in the app:
 `ReplayExecutor.replay/2` with `:request_draft`, `:open_draft` or `:in_app`
 hands the request to `Proxy.ForwardCall` with `in_app: true` instead of
@@ -11505,7 +11509,8 @@ called draft's entry and row carry the mark too.
 run the drafts too, and so does an Async step's run, whose Call steps find the
 same set (`Engine.with_environment_targets/2`). The dialog reads the draft again
 on every send, as the viewer: a closed request's is refused, and so is a draft
-that disables the pipeline or makes it private;
+that disables the pipeline or makes it private, or a request whose drafts are
+not the ones the text under Run named;
 `Editing.UnsavedPipeline.read/2` refuses unsaved changes for the same two
 reasons, or when the save would refuse them.
 
@@ -11515,6 +11520,48 @@ breaker are apart from live traffic too: the runner gives their steps
 `gate_environment_id` (`Store.Scope.gates/2`), which for a draft is the
 environment's id, or nothing, followed by `#draft-` and the draft's key. It
 holds no hour, so a draft's throttle counts on over the hour's end.
+
+[[draft-main-flows]]
+*Drafts along the calls.* Since a request's drafts replace their pipelines in
+the whole served set, a send through a pipeline with no draft runs that one as
+served and the drafts of what it calls. `Intakes.DraftCalls` says so in
+advance. `offers/4` gives the open requests (`Drafts.in_open_requests/2`, as
+the viewer) that draft a pipeline or one it reaches
+(`CalledDrafts.reachable/3`), which is the list under Run and what the dialog
+compares again on the send. An offer's `around` holds the request's drafts of
+pipelines that may wrap the one sent through (`Nesting.wrappers/2`) and what
+those reach: they are in the served set too and run when the request matches
+them. For a new request to a reverse site the environment is the one of the
+site its URL names, read again when the URL changes; a request picked under Run
+whose drafts that environment does not reach stays listed and is not sent.
+`main_flows/4` goes the other way
+(`CalledDrafts.main_flows/3`, each pipeline looked at once): from a private
+pipeline's draft up to the pipelines that are not private and the viewer may
+read. Both follow a draft's calls where there is a draft, else the served
+pipeline's (`Engine.served_set/2`, or `CallTargets.pipelines/1` for Live), and
+leave out a draft that is switched off, with what it would call. A callee
+whose name a script builds at run time is not seen. The flow offers the main
+flows as *Send through* (`FlowExecutions.send_through/3`): the main flow's
+`ReplayPicker`, whose `pipeline.run_draft` ends the tab's key as
+`&run_draft=<request id>` and picks that request under Run.
+
+The saved private pipeline has the same button. `saved_main_flows/4` looks
+through what is live and through what is saved, so with release control a caller
+that is not released yet is found too. Neither offers a pipeline that is
+private as saved. The tab's key ends in
+`&through=<pipeline id>`, Run starts on Live whatever the exchange ran in, and
+`revision_run/4` says which revision of the private pipeline the chosen Run
+reaches, read again when a pipeline is saved or a release changes what is live
+(`{:pipelines_released, …}`). When that is not the saved one, or there are unsaved changes, the
+warning says that they do not run, and names Last saved version where that
+reaches the saved revision. For the main flow's own unsaved changes, which may
+call other pipelines, only the unsaved changes are named.
+
+*Pipelines that ran.* `Pipelines.RanPipelines.tree/1` builds the dialog's list
+from the executions `ReplayRun` found and the calls recorded under their steps
+(`RecordedCalls`), so it shows what happened. Calls of one pipeline to another
+in one place are one entry. An Async step's run is another exchange and is not
+in it.
 
 [[draft-calls]]
 *A draft called from outside.* A client names a request's drafts, or what is

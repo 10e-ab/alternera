@@ -9,12 +9,17 @@ defmodule AlterneraWeb.Components.ReplayModalPipelineTest do
   use AlterneraWeb.ConnCase, async: true
 
   import AlterneraWeb.ReplayHost, only: [open_replay: 4, replay_assigns: 1]
+
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
   alias Alternera.DraftTokenFixtures
+  alias Alternera.Intakes.Submissions
+  alias Alternera.Pipelines.Engine
   alias Alternera.Pipelines.PipelineExecution
+  alias Alternera.Pipelines.Releases
   alias Alternera.Proxy.HttpExchange
+  alias Alternera.Testing.Environment
   alias AlterneraWeb.Components.ReplayModal
   alias AlterneraWeb.PipelinesLive.FlowComponents
 
@@ -345,6 +350,205 @@ defmodule AlterneraWeb.Components.ReplayModalPipelineTest do
     end
   end
 
+  describe "a request that drafts what the pipeline calls" do
+    setup ctx do
+      line = DraftTokenFixtures.flow!(ctx.tenant, "shop · line", :private, [])
+      call = DraftTokenFixtures.call(line)
+      main = DraftTokenFixtures.flow!(ctx.tenant, "shop · POST /orders", "192.0.2.10", [call])
+      Engine.clear_cache(ctx.tenant.id)
+      request = DraftTokenFixtures.request!(ctx.tenant, ctx.user, [line, main])
+      draft = DraftTokenFixtures.draft!(request, ctx.user, line, %{})
+      %{main: main, middle: line, request: request, draft: draft}
+    end
+
+    defp of(main, more \\ %{}), do: Map.merge(%{id: main.id, name: main.name, revision: 1}, more)
+
+    test "is listed under Run, and says what runs", ctx do
+      view = open(ctx, exchange(ctx.tenant), of(ctx.main))
+      option = "option[value='draft:#{ctx.request.id}']"
+      assert has_element?(view, option, "Draft in request: Retry a line")
+      refute has_element?(view, option <> "[selected]")
+
+      view
+      |> element("form[phx-submit]")
+      |> render_change(%{"_target" => ["run"], "run" => "draft:#{ctx.request.id}"})
+
+      assert render(view) =~ "Runs the live POST /orders with the draft of line as last saved."
+      refute has_element?(view, "option[value='live'][selected]")
+    end
+
+    test "is chosen from the start when it was opened from that draft", ctx do
+      view = open(ctx, exchange(ctx.tenant), of(ctx.main, %{run_draft: ctx.request.id}))
+      assert has_element?(view, "option[value='draft:#{ctx.request.id}'][selected]")
+    end
+
+    test "names the main flow's own draft among the drafts", ctx do
+      DraftTokenFixtures.draft!(ctx.request, ctx.user, ctx.main, %{})
+      view = open(ctx, exchange(ctx.tenant), of(ctx.main, %{run_draft: ctx.request.id}))
+      assert render(view) =~ "Runs the drafts of POST /orders and line as last saved"
+    end
+
+    test "says that the request's draft around it runs too, and refuses once it is new", ctx do
+      view = open(ctx, exchange(ctx.tenant), of(ctx.main, %{run_draft: ctx.request.id}))
+      continue = %{"id" => "continue", "type" => "continue"}
+      wrapper = DraftTokenFixtures.flow!(ctx.tenant, "shop · A log", "192.0.2.10", [continue])
+      {:ok, _link} = Submissions.link(ctx.request, ctx.user, :pipeline, wrapper.id)
+      {:ok, request} = Submissions.get(ctx.tenant.id, ctx.user, ctx.request.id)
+      DraftTokenFixtures.draft!(request, ctx.user, wrapper, %{})
+
+      view |> element("form[phx-submit]") |> render_submit()
+      assert render(view) =~ "drafts changed"
+      assert render(view) =~ "The draft of A log runs too if the request goes through it."
+    end
+
+    test "sends nothing when other drafts would run than it said, and says which", ctx do
+      view = open(ctx, exchange(ctx.tenant), of(ctx.main, %{run_draft: ctx.request.id}))
+      own = DraftTokenFixtures.draft!(ctx.request, ctx.user, ctx.main, %{})
+      view |> element("form[phx-submit]") |> render_submit()
+      assert render(view) =~ "drafts changed"
+      assert render(view) =~ "Runs the drafts of POST /orders and line as last saved"
+
+      # All gone: refused, and never sent live.
+      for draft <- [own, ctx.draft],
+          do: Ash.destroy!(draft, authorize?: false, tenant: ctx.tenant.id)
+
+      for _twice <- 1..2 do
+        view |> element("form[phx-submit]") |> render_submit()
+        assert render(view) =~ "The draft is no longer there."
+      end
+    end
+  end
+
+  describe "opened from a saved private pipeline" do
+    setup ctx do
+      line = DraftTokenFixtures.flow!(ctx.tenant, "shop · line", :private, [])
+      call = DraftTokenFixtures.call(line)
+      main = DraftTokenFixtures.flow!(ctx.tenant, "shop · POST /orders", "192.0.2.10", [call])
+      Engine.clear_cache(ctx.tenant.id)
+      :sys.get_state(Engine.server_name())
+      %{main: main, middle: line}
+    end
+
+    defp from(ctx, revision \\ 1) do
+      through = %{id: ctx.middle.id, name: ctx.middle.name, revision: revision}
+      of(ctx.main, %{through: through})
+    end
+
+    defp callout(view),
+      do: view |> element("#replay-pipeline-callout") |> render() |> LazyHTML.from_fragment()
+
+    defp text(view),
+      do: view |> callout() |> LazyHTML.text() |> String.split() |> Enum.join(" ")
+
+    test "starts on Live, says so and that it is sent for real", ctx do
+      view = open(ctx, exchange(ctx.tenant, %{method: "GET"}), from(ctx))
+      assert has_element?(view, "option[value='live'][selected]")
+      assert text(view) =~ "Sent for real"
+      assert text(view) =~ "Runs what is live."
+      refute text(view) =~ "not run"
+      refute text(view) =~ "saved revision"
+    end
+
+    test "starts on Live for an exchange that ran a draft of an open request", ctx do
+      request = DraftTokenFixtures.request!(ctx.tenant, ctx.user, [ctx.middle])
+      DraftTokenFixtures.draft!(request, ctx.user, ctx.middle, %{})
+      ran = ran_drafts(ctx, request, [ctx.main])
+      view = open(ctx, ran, from(ctx))
+      assert has_element?(view, "option[value='live'][selected]")
+      assert has_element?(view, "option[value='draft:#{request.id}']")
+    end
+
+    test "says that unsaved changes do not run", ctx do
+      view =
+        open_replay(ctx.tenant, ctx.user, [open_exchange: exchange(ctx.tenant).id],
+          pipeline: from(ctx),
+          through_draft?: true
+        )
+
+      assert text(view) =~ "The unsaved changes to line do not run."
+    end
+
+    test "says that what is not released does not run, and what would run it", ctx do
+      {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+
+      ctx.middle
+      |> Ash.Changeset.for_update(:update, %{priority: 60})
+      |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
+
+      Engine.clear_cache(ctx.tenant.id)
+      :sys.get_state(Engine.server_name())
+      view = open(ctx, exchange(ctx.tenant), from(ctx, 2))
+
+      assert text(view) =~
+               "Saved changes to line are not released and do not run: " <>
+                 "pick Last saved version to run them."
+
+      saved = saved_environment(ctx)
+
+      view
+      |> element("form[phx-submit]")
+      |> render_change(%{"_target" => ["run"], "run" => "environment:#{saved.id}"})
+
+      assert text(view) =~ "Runs the last saved version of every pipeline"
+      refute text(view) =~ "not released and"
+    end
+
+    test "says it no more once it is released", ctx do
+      {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+      save!(ctx, ctx.middle, %{priority: 60})
+      view = open(ctx, exchange(ctx.tenant), from(ctx, 2))
+      assert text(view) =~ "are not released"
+
+      {:ok, release} = Releases.create(tenant.id, ctx.user)
+      {:ok, _release} = Releases.activate(tenant, release.id, ctx.user)
+      Engine.clear_cache(ctx.tenant.id)
+      :sys.get_state(Engine.server_name())
+      send(view.pid, {:assign, %{pipelines_rev: 1}})
+      refute text(view) =~ "are not released"
+    end
+
+    test "says nothing of what is not released for the main flow's unsaved changes", ctx do
+      {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+      save!(ctx, ctx.middle, %{priority: 60})
+
+      view = open(ctx, exchange(ctx.tenant), from(ctx, 2), true)
+      assert text(view) =~ "are not released"
+
+      view
+      |> element("form[phx-submit]")
+      |> render_change(%{"_target" => ["run"], "run" => "unsaved"})
+
+      assert text(view) =~ "changes not saved yet"
+      refute text(view) =~ "are not released"
+    end
+
+    defp save!(ctx, pipeline, changes) do
+      pipeline
+      |> Ash.Changeset.for_update(:update, changes)
+      |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
+
+      Engine.clear_cache(ctx.tenant.id)
+      :sys.get_state(Engine.server_name())
+    end
+
+    test "says that Live does not run one that was never released", ctx do
+      DraftTokenFixtures.release_control!(ctx.tenant, true)
+      Engine.clear_cache(ctx.tenant.id)
+      :sys.get_state(Engine.server_name())
+      view = open(ctx, exchange(ctx.tenant), from(ctx))
+
+      assert text(view) =~
+               "That does not run line: pick Last saved version to run it."
+    end
+
+    defp saved_environment(ctx) do
+      {:ok, environments} =
+        Environment.by_tenant(ctx.tenant.id, actor: ctx.user, tenant: ctx.tenant.id)
+
+      Enum.find(environments, & &1.builtin)
+    end
+  end
+
   describe "the run panel" do
     defp panel(run) do
       render_component(&ReplayModal.run_panel/1,
@@ -386,6 +590,43 @@ defmodule AlterneraWeb.Components.ReplayModalPipelineTest do
       assert LazyHTML.text(document) =~ "revision 15"
       assert has?(document, "[data-step-outcome]")
       assert has?(document, "#replay-run-show")
+    end
+
+    test "the pipelines that ran, each under the one that called it" do
+      package = %{
+        "id" => "c",
+        "plugin" => "call",
+        "outcome" => "applied",
+        "summary" => %{"pipeline_id" => "p3", "pipeline_name" => "package"}
+      }
+
+      line = %{
+        "id" => "c",
+        "plugin" => "call",
+        "outcome" => "applied",
+        "summary" => %{"pipeline_id" => "p2", "pipeline_name" => "line", "draft_run" => true},
+        "calls" => [package]
+      }
+
+      ran = execution(%{summary: %{"steps" => [line]}, pipeline: %{name: "main"}})
+      run = {:ran, %{exchange_id: "x1", execution: ran, others: []}}
+      document = panel(run)
+
+      assert has?(document, "#replay-run-pipelines")
+
+      assert has?(
+               document,
+               "[data-ran-pipeline=p1] [data-ran-pipeline=p2] [data-ran-pipeline=p3]"
+             )
+
+      text = document |> LazyHTML.query("#replay-run-pipelines") |> LazyHTML.text()
+
+      assert text |> String.split() |> Enum.join(" ") ==
+               "Pipelines that ran main Live line Draft package Live"
+
+      # Alone, it is the panel's own heading.
+      alone = {:ran, %{exchange_id: "x1", execution: execution(), others: []}}
+      refute has?(panel(alone), "#replay-run-pipelines")
     end
 
     test "a failed run says so in words" do

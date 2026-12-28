@@ -1405,7 +1405,7 @@ defmodule AlterneraWeb.WorkbenchLive do
     end
   end
 
-  # A pipeline saved or deleted, a tenant's triggers, registry schemas or
+  # A pipeline saved, deleted or released, a tenant's triggers, registry schemas or
   # API definitions changed, its pipeline tests' updates settled, checked
   # or run: every tab hears of it, since several can draw the same
   # pipeline, or call it, or list it (`OtherPipelines`, an API definition's
@@ -1415,6 +1415,7 @@ defmodule AlterneraWeb.WorkbenchLive do
        when elem(message, 0) in [
               :pipeline_changed,
               :pipelines_deleted,
+              :pipelines_released,
               :request_draft_changed,
               :request_draft_deleted,
               :triggers_changed,

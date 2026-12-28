@@ -13,6 +13,7 @@ defmodule Alternera.DraftTokenFixtures do
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Types
   alias Alternera.Pipelines.DraftToken
+  alias Alternera.Pipelines.Pipeline
   alias Alternera.SettingsCache
   alias Alternera.TestHelpers
 
@@ -50,6 +51,24 @@ defmodule Alternera.DraftTokenFixtures do
     |> Map.merge(attrs)
     |> insert_pipeline()
   end
+
+  @doc "A saved pipeline of `tenant` named `name`, for `host` or `:private`, whose Implementation is `steps`."
+  def flow!(tenant, name, host, steps) do
+    Pipeline
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: tenant.id,
+      name: name,
+      host_pattern: if(host == :private, do: "*", else: host),
+      private: host == :private,
+      priority: 50,
+      implementation: steps
+    })
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
+  @doc "A Call step that runs `pipeline`."
+  def call(pipeline),
+    do: %{"id" => "call", "plugin" => "call", "settings" => %{"pipeline_id" => pipeline.id}}
 
   @doc "A Respond step that answers 200 with `body`."
   def respond(body),

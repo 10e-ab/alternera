@@ -25,6 +25,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   alias Alternera.Editing.Sessions
   alias Alternera.Editing.SessionWatch
   alias Alternera.Editing.StepRename
+  alias Alternera.Intakes.DraftCalls
   alias Alternera.Partition.UUIDv7
   alias Alternera.Pipelines.Access
   alias Alternera.Pipelines.ApiActions
@@ -153,6 +154,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
           script_called: %{String.t() => %{id: String.t(), name: String.t()}},
           can_write?: boolean(),
           can_replay?: boolean(),
+          main_flows: [%{id: String.t(), name: String.t(), revision: pos_integer()}],
+          request_drafts: %{String.t() => %{name: String.t(), pipeline: map(), role: :request}},
           show_wrappers?: boolean(),
           hidden_wrappers: MapSet.t(String.t()),
           ignore_cache?: boolean(),
@@ -631,6 +634,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
       access_roster: access_roster_of(drawn_from, wrappers, can_write?, tenant_id, user),
       # The offers of a replay (`FlowExecutions.replay/3`, which reads it again).
       can_replay?: not historical? and can_replay?(pipeline, user, tenant_id, memberships),
+      # The main flows a private pipeline is sent through
+      # (`FlowExecutions.send_through/3`), and of a request's draft
+      # (`FlowRequestDraft`) the request's other drafts, which the preview calls.
+      main_flows: main_flows(pipeline, new_or_historical?, others, user),
+      request_drafts: request_drafts(pipeline, historical?, user),
       show_wrappers?: false,
       hidden_wrappers: MapSet.new(),
       # The Preview's "Ignore cached entries" (`toggle_ignore_cache/1`).
@@ -714,6 +722,43 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
     FlowRequestDraft.open?(pipeline) and
       TestWriteAccess.granted?(TestWriteAccess.check(user, tenant_id, memberships))
   end
+
+  defp main_flows(_pipeline, true = _new_or_historical?, _others, _user), do: []
+
+  defp main_flows(pipeline, false = _new_or_historical?, others, user) do
+    %{id: id, tenant_id: tenant_id} = pipeline
+    request_id = FlowRequestDraft.request_id(pipeline)
+
+    cond do
+      not Private.private?(pipeline) ->
+        []
+
+      request_id != nil ->
+        DraftCalls.main_flows(request_id, to_string(id), user, tenant_id)
+
+      true ->
+        DraftCalls.saved_main_flows(to_string(id), [pipeline | others], user, tenant_id)
+    end
+  end
+
+  defp request_drafts(pipeline, historical?, user) do
+    request_id = FlowRequestDraft.request_id(pipeline)
+
+    if request_id != nil and not historical? do
+      others =
+        DraftCalls.others(request_id, to_string(pipeline.id), user, pipeline.tenant_id)
+
+      Map.new(others, fn {id, %{pipeline: draft} = other} ->
+        {id, Map.merge(other, %{pipeline: PreviewSetup.pipeline(draft, draft), role: :request})}
+      end)
+    else
+      %{}
+    end
+  end
+
+  # What a dry run calls in place of the saved pipelines.
+  defp called_drafts(state),
+    do: Map.new(state.request_drafts, fn {id, %{pipeline: pipeline}} -> {id, pipeline} end)
 
   defp saved_of(_pipeline, true), do: nil
 
@@ -2003,7 +2048,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
     put_dry(
       preview,
       PreviewSetup.run_with(pipeline, preview.setup, user, state.tenant_id, values, sample,
-        ignore_cache: ignore_cache?(state)
+        ignore_cache: ignore_cache?(state),
+        called_drafts: called_drafts(state)
       )
     )
   end
@@ -2336,7 +2382,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
     tenant_id = state.tenant_id
     recorded = %{preview | edit: FlowInputs.new(FlowInputs.sampling(state))}
     {values, sample} = FlowInputs.run_values(%{state | preview: recorded}, pipeline, user)
-    opts = [ignore_cache: ignore_cache?(state)]
+    opts = [ignore_cache: ignore_cache?(state), called_drafts: called_drafts(state)]
 
     fun = fn ->
       {generation, PreviewSetup.run_with(pipeline, setup, user, tenant_id, values, sample, opts)}
@@ -2355,7 +2401,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
     tenant_id = state.tenant_id
     {values, _sample} = FlowInputs.run_values(state, pipeline, user)
     {sample, preview} = FlowInputs.take_sample(preview)
-    opts = [ignore_cache: ignore_cache?(state)]
+    opts = [ignore_cache: ignore_cache?(state), called_drafts: called_drafts(state)]
 
     fun = fn ->
       {generation, PreviewSetup.run_with(pipeline, setup, user, tenant_id, values, sample, opts)}
@@ -3205,7 +3251,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
         {:ok, state |> refresh(user) |> follow_openness(state, user) |> FlowHistory.follow(user)}
 
       to_string(pipeline_id) != to_string(state.pipeline.id) ->
-        {:ok, state}
+        {:ok, follow_other_draft(state, meta, user)}
 
       # Its tests are the pipeline's own now.
       meta[:into_pipeline?] && Map.get(state, :tests) ->
@@ -3214,6 +3260,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
       true ->
         {:ok, state |> read_versions(user) |> FlowTests.refresh_requests(user)}
     end
+  end
+
+  # Another draft of the request this one is of: what the preview calls, and
+  # the way up to the main flows.
+  defp follow_other_draft(state, %{intake_id: request_id}, user) do
+    if FlowRequestDraft.drawn?(state) and FlowRequestDraft.request_id(state) == request_id,
+      do: refresh(state, user),
+      else: state
   end
 
   defp shown_draft_gone(state, meta, user) do

@@ -20,6 +20,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
 
   use AlterneraWeb, :html
 
+  import AlterneraWeb.Components.ActionsMenu, only: [actions_menu: 1]
   import AlterneraWeb.Components.EnabledSwitch, only: [switch_button: 1]
   import AlterneraWeb.Components.HelpLink, only: [help_link: 1]
 
@@ -39,6 +40,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   alias AlterneraWeb.DraftUpToDate
   alias AlterneraWeb.EditingFeedback
   alias AlterneraWeb.Live.Shared.PipelineEditorHost
+  alias AlterneraWeb.PipelineNames
   alias AlterneraWeb.PipelinesLive.ClampBox
   alias AlterneraWeb.PipelinesLive.EditingPresence
   alias AlterneraWeb.PipelinesLive.Editor.AccessFields
@@ -774,6 +776,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
               aria-label="Show the selected step's result on the exchange under it"
             /> Inline diff
           </label>
+          <.send_through id={@id} state={@state} target={@target} current_user={@current_user} />
           <%!-- The picked execution's request, else the chooser of the
              pipelines list (`FlowExecutions.replay/3`). --%>
           <span
@@ -806,6 +809,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
           class="alternera-flow-private-band"
         >
           <.private_tag id={@id} callers={@state.callers} />
+          <.send_through id={@id} state={@state} target={@target} current_user={@current_user} />
         </div>
 
         <%!-- Parallel has the editor's bar; Executions in Parallel still
@@ -1478,6 +1482,72 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
           n -> "Called by #{n} pipelines"
         end}
       </span>
+    </span>
+    """
+  end
+
+  # No request reaches a private pipeline, so it, or a request's draft of it,
+  # is tried through a main flow that calls it (`FlowExecutions.send_through/3`).
+  attr :id, :string, required: true
+  attr :state, :map, required: true
+  attr :target, :any, required: true
+  attr :current_user, :any, required: true
+
+  defp send_through(assigns) do
+    assigns = assign(assigns, :flows, FlowExecutions.main_flows(assigns.state))
+
+    ~H"""
+    <span :if={@flows != []} id={"#{@id}-through"} class="relative inline-flex ml-auto min-w-0">
+      <%= case @flows do %>
+        <% [flow] -> %>
+          <.alternera_button
+            id={"#{@id}-send-through"}
+            size="sm"
+            variant="secondary"
+            class="min-w-0"
+            phx-click="flow_send_through"
+            phx-value-pipeline={flow.id}
+            phx-target={@target}
+          >
+            <.icon name="hero-paper-airplane" class="w-4 h-4 mr-1 shrink-0" />
+            <span class="max-w-xs truncate" title={flow.name}>
+              Send through {PipelineNames.beside(flow.name, @state.pipeline.name)}
+            </span>
+          </.alternera_button>
+        <% flows -> %>
+          <.actions_menu
+            id={"#{@id}-send-through"}
+            palette_scope="Send through"
+            width="w-72"
+          >
+            <:trigger>
+              <.icon name="hero-paper-airplane" class="w-4 h-4 mr-1" /> Send through
+              <.icon name="hero-chevron-down" class="w-4 h-4 ml-1" />
+            </:trigger>
+            <:group>
+              <button
+                :for={flow <- flows}
+                type="button"
+                id={"#{@id}-send-through-#{flow.id}"}
+                phx-click="flow_send_through"
+                phx-value-pipeline={flow.id}
+                phx-target={@target}
+                class="alternera-menu-item"
+              >
+                <span class="truncate" title={flow.name}>
+                  {PipelineNames.beside(flow.name, @state.pipeline.name)}
+                </span>
+              </button>
+            </:group>
+          </.actions_menu>
+      <% end %>
+      <ReplayPicker.popover
+        :if={FlowExecutions.replay_picker(@state)}
+        id={"#{@id}-replay-picker"}
+        picker={FlowExecutions.replay_picker(@state)}
+        current_user={@current_user}
+        target={@target}
+      />
     </span>
     """
   end
@@ -4968,12 +5038,20 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
         end
 
       {_own_or_called, %{dirty?: true}} ->
-        "A dry run of your draft on this exchange, as the editor previews it."
+        "A dry run of your draft on this exchange, as the editor previews it." <> others_run(flow)
 
       _saved ->
-        "A dry run of the saved pipeline on this exchange, as the editor previews it."
+        what = if FlowRequestDraft.drawn?(flow), do: "request's draft", else: "saved pipeline"
+
+        "A dry run of the #{what} on this exchange, as the editor previews it." <>
+          others_run(flow)
     end
   end
+
+  defp others_run(%{request_drafts: drafts}) when map_size(drafts) > 0,
+    do: " The request's other drafts run in it too, as last saved."
+
+  defp others_run(_flow), do: ""
 
   defp preview_kind_label(:opened), do: "Linked exchange"
   defp preview_kind_label(:selected), do: "Selected execution"

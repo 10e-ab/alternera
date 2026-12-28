@@ -343,6 +343,16 @@ defmodule Alternera.Intakes.Drafts do
          do: {:ok, Enum.sort_by(entries, &String.downcase(&1.request.title))}
   end
 
+  @doc "Every draft the tenant's open requests hold, by the request's title. An error is logged."
+  @spec in_open_requests(term(), String.t()) :: {:ok, [entry()]} | {:error, term()}
+  def in_open_requests(actor, tenant_id) do
+    with {:ok, entries} <-
+           RequestDraft
+           |> Ash.Query.filter(intake.status in ^Flow.open())
+           |> entries(actor, tenant_id),
+         do: {:ok, Enum.sort_by(entries, &{String.downcase(&1.request.title), &1.request.id})}
+  end
+
   @doc """
   The draft `request_id` holds of `pipeline_id`, `{:error, :not_found}` when
   it holds none (or an id is none); a failed read is logged.

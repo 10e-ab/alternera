@@ -319,7 +319,11 @@ defmodule AlterneraWeb.PipelinesLive.ReplayPicker do
       }
       class="w-96 max-w-[90vw] overflow-hidden text-left"
     >
-      <h3 class="px-3 py-2 text-sm font-semibold text-gray-900 dark:text-white">Send a request</h3>
+      <h3 class="px-3 py-2 text-sm font-semibold text-gray-900 dark:text-white">
+        {if @picker.pipeline[:run_draft] || @picker.pipeline[:through],
+          do: "Send through #{@picker.pipeline.name}",
+          else: "Send a request"}
+      </h3>
       <.list picker={@picker} current_user={@current_user} id={@id} target={@target} />
     </.popover_panel>
     """

@@ -60,6 +60,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.PreviewColumn do
     doc: "the open drafts of the pipelines this one calls"
 
   attr :wrapper_drafts, :list, required: true, doc: "the open drafts of the pipelines around it"
+  attr :request_drafts, :list, required: true, doc: "the request's other drafts"
   attr :granted_clients, :list, required: true
   attr :current_user, :any, required: true
   attr :myself, :any, required: true
@@ -152,6 +153,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.PreviewColumn do
           inputs={@input_rows}
           called_drafts={@called_drafts}
           wrapper_drafts={@wrapper_drafts}
+          request_drafts={@request_drafts}
           dom_prefix={@dom_prefix}
           can_save_test={@can_save_test}
         />

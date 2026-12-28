@@ -49,4 +49,49 @@ defmodule Alternera.Pipelines.CalledDraftsTest do
     drafts = %{"a" => pipeline("a", []), "b" => pipeline("b", [call("a")])}
     assert CalledDrafts.reachable(a, drafts, []) == ["b"]
   end
+
+  describe "main_flows/3" do
+    defp private(id, steps), do: Map.put(pipeline(id, steps), :private, true)
+    defp ids(pipelines), do: Enum.map(pipelines, & &1.id)
+
+    test "the pipelines a request reaches, at any depth, through private ones" do
+      saved = [
+        pipeline("main", [call("line")]),
+        pipeline("other", [lua("name-line")]),
+        pipeline("apart", []),
+        private("line", [lua("name-package")]),
+        private("package", [])
+      ]
+
+      assert saved |> then(&CalledDrafts.main_flows("package", %{}, &1)) |> ids() == [
+               "main",
+               "other"
+             ]
+
+      assert CalledDrafts.main_flows("apart", %{}, saved) == []
+    end
+
+    test "a pipeline with a draft calls what the draft calls, and is what the draft is" do
+      saved = [pipeline("main", [call("a")]), pipeline("second", []), private("a", [])]
+
+      drafts = %{
+        "main" => pipeline("main", []),
+        "second" => pipeline("second", [call("a")]),
+        "third" => private("third", [call("a")])
+      }
+
+      assert "a" |> CalledDrafts.main_flows(drafts, saved) |> ids() == ["second"]
+    end
+
+    test "pipelines that call each other in a circle end the search" do
+      saved = [
+        private("a", [call("b"), call("a")]),
+        private("b", [call("a")]),
+        pipeline("main", [call("b")])
+      ]
+
+      assert "a" |> CalledDrafts.main_flows(%{}, saved) |> ids() == ["main"]
+      assert "main" |> CalledDrafts.main_flows(%{}, saved) == []
+    end
+  end
 end

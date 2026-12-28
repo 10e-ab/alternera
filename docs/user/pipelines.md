@@ -1577,6 +1577,17 @@ an **Upstream** step can reach one). It never wraps another pipeline
 and is never wrapped. Use it for steps several pipelines share, such as
 fetching a token or looking up a record.
 
+To try one, use **Send through** beside its **Private** tag. It carries the
+name of the pipeline that takes the requests and calls this one, directly
+or through others; with several of them it is a menu. It opens that
+pipeline's **Send request** with **Live pipeline** picked under **Run**, so
+the request is sent for real through what is live. The warning there says
+when this pipeline has changes that do not run: ones you have not saved, or
+ones saved but not released, which **Last saved version** runs. There is no
+button when no such pipeline is found, as when a script puts the called
+name together while it runs, on an earlier version, or for a viewer who may not
+send requests.
+
 Switching **Private** on also sets the pipeline's `path` label to
 `[private]`, so organizing by path gathers the private pipelines. It is
 set once, at the switch: change or remove the label like any other, and
@@ -3943,6 +3954,8 @@ traffic, the Pipelines page and other browsers run what is saved.
   there reruns this preview about a second after you stop typing. Once
   the called pipeline's tab closes or is replaced in its pane, the saved
   version runs again.
+  A [request's draft](#live-saved-and-drafts-for-requests) calls the
+  request's other drafts, as last saved.
 - **Calls nest.** When checkout calls cart and cart calls tax, with both
   open, checkout's preview runs both drafts; with only tax open, the
   saved cart calls tax's draft.
@@ -4711,9 +4724,14 @@ send the same request through each
 background run runs the drafts too. A draft has caches and stores of its own:
 it reads nothing that live traffic stored, live traffic reads nothing of the
 draft's, and what a draft stored is gone within about an hour.
-The preview runs the draft, and the other pipelines it calls or
-that wrap it as they are saved; its [tests](#tests-in-a-requests-draft)
+The preview runs the draft, and the request's other drafts where it calls
+those pipelines or they wrap it, as last saved; pipelines without a draft
+run as they are saved. Its [tests](#tests-in-a-requests-draft)
 run on all of the request's drafts.
+
+On a [private](#private-pipelines) pipeline's draft, **Send through** opens
+the calling pipeline's Send request with this request's drafts picked under
+**Run**, not the live pipelines.
 
 **Make it live**, beside Save, puts the draft into the pipeline; with
 release control on it is **Save into the pipeline**, and the next release

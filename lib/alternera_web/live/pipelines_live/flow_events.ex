@@ -57,7 +57,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
       run.
     * `flow_execution_pick`, `flow_execution_connect` and
       `flow_execution_replay` (`exchange`; for the last, none is the heading's
-      Send request, `FlowExecutions.replay/3`, whose chooser sends
+      Send request, `FlowExecutions.replay/3`, or `flow_send_through`
+      (`pipeline`, `FlowExecutions.send_through/3`), whose chooser sends
       `replay_picker_close`, `replay_picker_pick` (`exchange`),
       `replay_picker_example` (`example`) and `replay_picker_new`),
       `flow_execution_panel` (`tab`), `flow_execution_range` (`time_range`),
@@ -114,7 +115,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
              flow_history_restore flow_history_panel flow_history_link flow_history_unlink flow_history_choose_task flow_history_cancel_task flow_execution_pick flow_execution_connect flow_execution_replay flow_execution_panel
              flow_execution_range flow_execution_step flow_execution_dates flow_execution_page flow_execution_refresh
              flow_execution_mode flow_execution_preview
-             replay_picker_close replay_picker_pick replay_picker_example replay_picker_new
+             flow_send_through replay_picker_close replay_picker_pick replay_picker_example replay_picker_new
              flow_history_page flow_tests_page flow_test_panel flow_pipeline_panel
              add_parameter remove_parameter
              declare_parameters parameter_change add_context remove_context context_change
@@ -354,6 +355,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
 
   def handle("flow_execution_replay", _params, state, user),
     do: FlowExecutions.replay(state, nil, user)
+
+  # A private pipeline, or a request's draft of it, sent through a main flow.
+  def handle("flow_send_through", %{"pipeline" => id}, state, user) when is_binary(id),
+    do: FlowExecutions.send_through(state, id, user)
 
   # The chooser Send request opens with no execution picked
   # (`PipelinesLive.ReplayPicker`, the pipelines list's).

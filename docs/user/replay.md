@@ -73,15 +73,26 @@ calls.
   pipeline off or makes it private, is refused with the reason and
   nothing is sent.
 - **Draft in request**, one for each open request that holds a draft of
-  the pipeline: the draft as last saved. On that draft's own page it is
+  the pipeline, or of a pipeline it calls, at any depth: the request's
+  drafts as last saved. The line under Run names them. A pipeline the
+  request has no draft of runs as it is live. On the draft's own page it is
   **This draft**, and the one Run starts on. A draft that switches the
-  pipeline off or makes it private is refused with the reason.
+  pipeline off or makes it private is refused with the reason, and so is a
+  send when the request's drafts changed since you looked. The request's
+  drafts of pipelines that may run around this one are named
+  too, since they run when the request goes through them. For a new request
+  to a reverse site, the site in the URL decides what is live, and so which
+  drafts a send can reach. A pipeline whose
+  name a script puts together while it runs can't be found in advance, so a
+  request that drafts only that one is not listed.
 - **Environments**: any other of the tenant's
   [environments](variables-and-auth-profiles.md#environments) that runs on
   this installation, where licensing covers them.
 
 On the pipeline's own pages Run starts on the environment the exchange
-ran in, else on the live pipeline. A token the request fetches for an
+ran in, else on the live pipeline. Opened with **Send through** it starts on
+the live pipeline, or on the request's drafts from a draft
+([Private pipelines](pipelines.md#private-pipelines)). A token the request fetches for an
 auth profile is that environment's. A send through a draft is always
 recorded. A direct send runs no pipeline, so it has no Run. A pipeline
 that was never saved has to be saved once first; saved switched off, it
@@ -108,7 +119,10 @@ pick the replay on Executions and the diagram (the Replay tab stays open
 to send again); or it says the pipeline did not run on the request (an
 edited path or host can stop it matching), naming any pipeline that ran
 instead; or it says the run was not found yet, with a link to the
-pipeline's Executions. The new execution carries a **replay** badge, and
+pipeline's Executions. When more than one pipeline ran, **Pipelines that
+ran** lists them, each under the one that called it, marked **Draft** or
+with what else ran: **Live**, **Last saved** or **Live in** an environment.
+What an Async step starts runs on its own and is not in the list. The new execution carries a **replay** badge, and
 its panel says **Replay of** the time of the exchange it repeats, as a
 link while the list offers that exchange.
 

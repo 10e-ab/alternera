@@ -18,12 +18,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestDraftTest do
   import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
   import Alternera.TestHelpers
 
+  alias Alternera.DraftTokenFixtures
   alias Alternera.Editing.Session
   alias Alternera.Editing.Sessions
   alias Alternera.Intakes.Drafts
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Types
   alias Alternera.MaskingFixtures
+  alias Alternera.Pipelines.Engine
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Releases
   alias Alternera.Pipelines.RequestDraft
@@ -85,6 +87,23 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestDraftTest do
     {:ok, _link} = Submissions.link(request, ctx.admin, :pipeline, ctx.pipeline.id)
     {:ok, request} = Submissions.get(ctx.tenant.id, ctx.admin, request.id)
     request
+  end
+
+  # A private pipeline the request drafts, and the `count` that call it.
+  defp called_by(ctx, count) do
+    line = DraftTokenFixtures.flow!(ctx.tenant, "shop · line", :private, [])
+    call = DraftTokenFixtures.call(line)
+
+    main =
+      for n <- 1..count do
+        name = "shop · POST /orders #{n}"
+        DraftTokenFixtures.flow!(ctx.tenant, name, "orders.example", [call])
+      end
+
+    {:ok, _link} = Submissions.link(ctx.request, ctx.admin, :pipeline, line.id)
+    {:ok, _draft} = Drafts.take(ctx.request, line.id, ctx.admin)
+    Engine.clear_cache(ctx.tenant.id)
+    {line, main}
   end
 
   defp decline!(ctx) do
@@ -266,6 +285,129 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestDraftTest do
 
       item = "replay:new?pipeline=#{ctx.pipeline.id}&request_draft=#{ctx.request.id}"
       assert_push_event(view, "workbench:open", %{item: ^item})
+    end
+
+    test "a private pipeline's is sent through the main flow that calls it", ctx do
+      {line, main} = called_by(ctx, 1)
+      path = "/pipelines/#{line.id}/flow?request_draft=#{ctx.request.id}"
+      {:ok, view, _html} = live(ctx.conn, path)
+      refute has_element?(view, "#pipeline-flow-send-request")
+
+      view
+      |> element("#pipeline-flow-send-through", "Send through POST /orders 1")
+      |> render_click()
+
+      assert has_element?(
+               view,
+               "#pipeline-flow-replay-picker",
+               "Send through shop · POST /orders 1"
+             )
+
+      view |> element("#pipeline-flow-replay-picker-new") |> render_click()
+      item = "replay:new?pipeline=#{hd(main).id}&run_draft=#{ctx.request.id}"
+      assert_push_event(view, "workbench:open", %{item: ^item})
+
+      # Not one of its main flows.
+      render_hook(view, "flow_send_through", %{"pipeline" => ctx.pipeline.id})
+      refute has_element?(view, "#pipeline-flow-replay-picker")
+
+      # A draft nothing calls has no button.
+      for flow <- main do
+        flow
+        |> Ash.Changeset.for_update(:update, %{
+          implementation: [%{"id" => "u", "type" => "upstream"}]
+        })
+        |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
+      end
+
+      Engine.clear_cache(ctx.tenant.id)
+      {:ok, view, _html} = live(ctx.conn, path)
+      assert has_element?(view, "#pipeline-flow-private")
+      refute has_element?(view, "#pipeline-flow-through")
+    end
+
+    test "of several main flows one is picked from a menu, in every layout", ctx do
+      {line, main} = called_by(ctx, 2)
+
+      for layout <- ["", "&layout=text"] do
+        path = "/pipelines/#{line.id}/flow?request_draft=#{ctx.request.id}#{layout}"
+        {:ok, view, _html} = live(ctx.conn, path)
+
+        for flow <- main,
+            do:
+              assert(has_element?(view, "#pipeline-flow-send-through-#{flow.id}", "POST /orders"))
+
+        view |> element("#pipeline-flow-send-through-#{List.last(main).id}") |> render_click()
+        view |> element("#pipeline-flow-replay-picker-new") |> render_click()
+        item = "replay:new?pipeline=#{List.last(main).id}&run_draft=#{ctx.request.id}"
+        assert_push_event(view, "workbench:open", %{item: ^item})
+      end
+    end
+
+    test "the saved private pipeline is sent through them too, with Live", ctx do
+      {line, main} = called_by(ctx, 1)
+      path = "/pipelines/#{line.id}/flow"
+
+      for layout <- ["", "?layout=text"] do
+        {:ok, view, _html} = live(ctx.conn, path <> layout)
+        button = element(view, "button#pipeline-flow-send-through", "Send through POST /orders 1")
+        render_click(button)
+        assert has_element?(view, "#pipeline-flow-replay-picker", "Send through shop · POST")
+        view |> element("#pipeline-flow-replay-picker-new") |> render_click()
+        item = "replay:new?pipeline=#{hd(main).id}&through=#{line.id}"
+        assert_push_event(view, "workbench:open", %{item: ^item})
+      end
+
+      # Several: a menu. An earlier version, and one nothing calls: no button.
+      second =
+        DraftTokenFixtures.flow!(ctx.tenant, "shop · PUT /orders", "orders.example", [
+          DraftTokenFixtures.call(line)
+        ])
+
+      Engine.clear_cache(ctx.tenant.id)
+      {:ok, view, _html} = live(ctx.conn, path)
+
+      for flow <- [second | main],
+          do: assert(has_element?(view, "#pipeline-flow-send-through-#{flow.id}"))
+
+      line
+      |> Ash.Changeset.for_update(:update, %{priority: 60})
+      |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
+
+      {:ok, view, _html} = live(ctx.conn, path <> "?revision=1")
+      refute has_element?(view, "#pipeline-flow-through")
+
+      alone = DraftTokenFixtures.flow!(ctx.tenant, "shop · alone", :private, [])
+      Engine.clear_cache(ctx.tenant.id)
+      {:ok, view, _html} = live(ctx.conn, "/pipelines/#{alone.id}/flow")
+      assert has_element?(view, "#pipeline-flow-private")
+      refute has_element?(view, "#pipeline-flow-through")
+    end
+
+    test "who may not send has no button on the saved private pipeline", ctx do
+      {line, [main]} = called_by(ctx, 1)
+      viewer = create_user()
+      create_membership(viewer, ctx.tenant, "log_viewer")
+      {:ok, view, _html} = live(log_in_user(build_conn(), viewer), "/pipelines/#{line.id}/flow")
+      assert has_element?(view, "#pipeline-flow-private")
+      refute has_element?(view, "#pipeline-flow-through")
+      render_hook(view, "flow_send_through", %{"pipeline" => main.id})
+      refute has_element?(view, "#pipeline-flow-replay-picker")
+    end
+
+    test "its preview calls the request's other drafts, and follows them", ctx do
+      {line, [main]} = called_by(ctx, 1)
+      {:ok, _link} = Submissions.link(ctx.request, ctx.admin, :pipeline, main.id)
+      {:ok, _draft} = Drafts.take(ctx.request, main.id, ctx.admin)
+      path = "/pipelines/#{main.id}/flow?request_draft=#{ctx.request.id}"
+      {:ok, view, _html} = live(ctx.conn, path)
+      drafts = flow(view).request_drafts
+      assert %{role: :request, name: "shop · line"} = drafts[line.id]
+
+      {:ok, %{draft: draft}} = Drafts.fetch(ctx.request.id, line.id, ctx.admin, ctx.tenant.id)
+      :ok = Drafts.discard(draft, ctx.admin)
+      render(view)
+      refute Map.has_key?(flow(view).request_drafts, line.id)
     end
 
     test "a request that holds none leads to the pipeline's own flow", ctx do
