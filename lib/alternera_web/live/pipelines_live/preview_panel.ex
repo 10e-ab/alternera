@@ -331,6 +331,10 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
     doc:
       "the names of the called pipelines whose unsaved drafts the preview runs (the editors open beside it in the Workbench)"
 
+  attr :request_drafts, :list,
+    default: [],
+    doc: "the names of the pipelines the request also drafts, when this is a request's draft"
+
   attr :wrapper_drafts, :list,
     default: [],
     doc:
@@ -439,6 +443,18 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
         <.icon name="hero-pencil-square" class="mt-px h-4 w-4 shrink-0" />
         <span>
           Calls the unsaved draft of {draft_names(@called_drafts)}, open beside this one in the Workbench. Everywhere else, and once that editor closes, the saved version runs.
+        </span>
+      </p>
+
+      <p
+        :if={@request_drafts != []}
+        id={@dom_prefix <> "pipeline-preview-request-drafts"}
+        role="note"
+        class="mt-2 flex items-start gap-1.5 text-xs text-gray-700 dark:text-gray-200"
+      >
+        <.icon name="hero-pencil-square" class="mt-px h-4 w-4 shrink-0" />
+        <span>
+          Uses the request's drafts of {draft_names(@request_drafts)} where they run, as last saved.
         </span>
       </p>
 

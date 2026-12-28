@@ -166,7 +166,7 @@ draft is a whole copy of a pipeline, kept with the request: you change
 and test the copy while the pipeline stays as it is. Saving a draft
 changes only the draft. Nothing in it is live, and no caller reaches it;
 you can send a request through it yourself, with **Send request** on the
-draft, or [from your own API client](#calling-a-draft-from-outside).
+draft (**Send through** on a [private pipeline's](pipelines.md#live-saved-and-drafts-for-requests)), or [from your own API client](#calling-a-draft-from-outside).
 
 **Create a draft** copies the pipeline as it is saved now,
 whether or not that version is released. With several pipelines to choose

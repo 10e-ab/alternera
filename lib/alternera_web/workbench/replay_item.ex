@@ -18,6 +18,12 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
       (`Testing.SavedRequest`), titled by its name, with the tenant's
       Simulator on.
 
+  A key about a pipeline may end in `&request_draft=<request id>`, for the
+  request's draft of it, or in `&run_draft=<request id>`: the pipeline itself,
+  with that request's drafts of the pipelines it calls picked under Run, or in
+  `&through=<pipeline id>`: with Live picked, opened from that private
+  pipeline, of which the form says what runs (`FlowExecutions.send_through/3`).
+
   A key says all a reload needs, and nothing the browser could lie about: the
   pipeline's name and revision, whether a draft of it is open, a copy's
   direction and a new request's method and URL are read again in `load/2`
@@ -59,6 +65,7 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
   require Logger
 
   alias Alternera.Editing.Sessions
+  alias Alternera.Intakes.DraftCalls
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Private
   alias Alternera.Proxy.HttpExchange
@@ -78,6 +85,17 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
   def key_for(%{pipeline: %{request_draft: %{id: request_id}} = pipeline} = ask) do
     key = key_for(%{ask | pipeline: Map.delete(pipeline, :request_draft)})
     key <> "&request_draft=" <> request_id
+  end
+
+  def key_for(%{pipeline: %{run_draft: request_id} = pipeline} = ask)
+      when is_binary(request_id) do
+    key = key_for(%{ask | pipeline: Map.delete(pipeline, :run_draft)})
+    key <> "&run_draft=" <> request_id
+  end
+
+  def key_for(%{pipeline: %{through: %{id: through_id}} = pipeline} = ask) do
+    key = key_for(%{ask | pipeline: Map.delete(pipeline, :through)})
+    key <> "&through=" <> through_id
   end
 
   def key_for(%{example: %{example_id: example_id}, pipeline: %{id: pipeline_id}}),
@@ -106,14 +124,19 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
   def valid_id?(id) do
     case split_draft(id) do
       {id, nil} -> parse_id(id) != :error
-      {id, request_id} -> uuid?(request_id) and match?({_source, "" <> _}, parse_id(id))
+      {id, {_kind, of_id}} -> uuid?(of_id) and match?({_source, "" <> _}, parse_id(id))
     end
   end
 
+  # What follows a pipeline's id: the request whose draft of it the tab is
+  # (`:of`), or whose drafts it runs (`:run`), or the private pipeline it was
+  # opened from (`:through`).
   defp split_draft(id) do
-    case String.split(id, "&request_draft=", parts: 2) do
-      [id, request_id] -> {id, request_id}
-      [id] -> {id, nil}
+    case Regex.run(~r/\A(.*?)&(request_draft|run_draft|through)=(.*)\z/s, id) do
+      [_all, id, "request_draft", request_id] -> {id, {:of, request_id}}
+      [_all, id, "run_draft", request_id] -> {id, {:run, request_id}}
+      [_all, id, "through", through_id] -> {id, {:through, through_id}}
+      nil -> {id, nil}
     end
   end
 
@@ -145,22 +168,24 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
 
   @impl AlterneraWeb.Workbench.Item
   def load(id, %{current_user: user, tenant_id: tenant_id}) do
-    {id, request_id} = split_draft(id)
+    {id, draft} = split_draft(id)
     {source, pipeline_id} = parse_id(id)
 
     with :ok <- may_replay(user, tenant_id),
          {:ok, pipeline} <- read_pipeline(pipeline_id, user, tenant_id),
-         {:ok, pipeline} <- read_draft(pipeline, request_id, user),
+         {:ok, pipeline} <- read_draft(pipeline, draft, user),
+         {:ok, through} <- read_through(draft, user, tenant_id),
          {:ok, opened} <- read_source(source, pipeline, user, tenant_id) do
       {:ok,
        Map.merge(opened, %{
-         pipeline: pipeline && summary(pipeline),
+         pipeline: pipeline && summary(pipeline, draft, through),
          draft_key: draft_key(pipeline),
          draft?: draft?(draft_key(pipeline), tenant_id),
          session: nil,
          inbox: [],
          # Counted up when any pipeline is saved, for the ones a request can
-         # be prepared by.
+         # be prepared by, and with a release for what the private pipeline it
+         # was opened from runs as.
          pipelines_rev: 0
        })}
     end
@@ -199,8 +224,18 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
   end
 
   defp read_draft(pipeline, nil, _user), do: {:ok, pipeline}
+  defp read_draft(pipeline, {:through, _id}, _user), do: {:ok, pipeline}
 
-  defp read_draft(pipeline, request_id, user) do
+  # Refused when the pipeline reaches none of its drafts (any more).
+  defp read_draft(pipeline, {:run, request_id}, user) do
+    with {:ok, offers} <- DraftCalls.offers(to_string(pipeline.id), nil, user, pipeline.tenant_id) do
+      if Enum.any?(offers, &(&1.id == request_id)),
+        do: {:ok, pipeline},
+        else: {:error, "pipeline #{pipeline.id} runs no draft of request #{request_id}"}
+    end
+  end
+
+  defp read_draft(pipeline, {:of, request_id}, user) do
     with {:ok, draft} <- FlowRequestDraft.lay_over(pipeline, request_id, user),
          true <- FlowRequestDraft.open?(draft) do
       {:ok, draft}
@@ -209,6 +244,19 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
       {:error, reason} -> {:error, "no draft of request #{request_id}: #{inspect(reason)}"}
     end
   end
+
+  # The private pipeline it was opened from, nil for none.
+  defp read_through({:through, id}, user, tenant_id) do
+    case Ash.get(Pipeline, id, actor: user, tenant: tenant_id) do
+      {:ok, pipeline} ->
+        {:ok, %{id: to_string(pipeline.id), name: pipeline.name, revision: pipeline.revision}}
+
+      {:error, error} ->
+        {:error, "pipeline #{id} not readable in tenant #{tenant_id} (#{inspect(error)})"}
+    end
+  end
+
+  defp read_through(_draft_or_none, _user, _tenant_id), do: {:ok, nil}
 
   defp read_source({:exchange, id}, _pipeline, user, tenant_id) do
     case Ash.get(HttpExchange, id, actor: user, tenant: tenant_id) do
@@ -289,8 +337,16 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
     }
   end
 
-  defp summary(pipeline) do
+  defp summary(pipeline, draft, through) do
+    run_draft =
+      case draft do
+        {:run, request_id} -> request_id
+        _its_own_or_none -> nil
+      end
+
     %{
+      through: through,
+      run_draft: run_draft,
       id: to_string(pipeline.id),
       name: pipeline.name,
       revision: pipeline.revision,
@@ -336,14 +392,15 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
   # The pipeline saved, by anyone: the name and revision the request column
   # names ("Runs saved revision 3.") are read again. A pipeline that can no
   # longer be read keeps what the tab last showed; a send says the rest. It
-  # may be the one that prepares the request too, once it is made private.
+  # may be the one that prepares the request too, once it is made private. So
+  # is the private pipeline the tab was opened from.
   def handle_info(
         {:pipeline_changed, tenant_id, id, _meta},
-        %{state: %{pipeline: %{id: pipeline_id}} = state},
+        %{state: %{pipeline: %{id: pipeline_id} = pipeline} = state},
         ctx
       ) do
     read =
-      if to_string(id) == pipeline_id,
+      if to_string(id) in [pipeline_id, pipeline.through && pipeline.through.id],
         do: read_again(state, tenant_id, ctx),
         else: :unhandled
 
@@ -359,6 +416,14 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
         _ctx
       ),
       do: reread_pipelines(tab.state)
+
+  # What is live changed.
+  def handle_info(
+        {:pipelines_released, tenant_id},
+        %{tenant_id: tenant_id, state: %{pipeline: %{through: %{}}} = state},
+        _ctx
+      ),
+      do: reread_pipelines(state)
 
   # The request's draft the tab sends to, saved: it has no unsaved changes
   # any more, or others.
@@ -381,23 +446,32 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
   defp renamed(state), do: state
 
   # The private pipeline it may be prepared by, saved in another tab: the
-  # component reads the list, and makes the preview, again.
-  defp reread_pipelines(%{session: %{request_mode: :prepared}} = state),
-    do: {:ok, %{state | pipelines_rev: state.pipelines_rev + 1}, []}
-
+  # component reads the list, and makes the preview, again. A save or release
+  # of any pipeline may change what a send through the main flow reaches.
+  defp reread_pipelines(%{session: %{request_mode: :prepared}} = state), do: count_up(state)
+  defp reread_pipelines(%{pipeline: %{through: %{}}} = state), do: count_up(state)
   defp reread_pipelines(_state), do: :unhandled
 
+  defp count_up(state), do: {:ok, %{state | pipelines_rev: state.pipelines_rev + 1}, []}
+
   defp read_again(%{pipeline: %{id: pipeline_id}} = state, tenant_id, ctx) do
-    request_id = get_in(state.pipeline, [:request_draft, :id])
+    draft =
+      case state.pipeline do
+        %{request_draft: %{id: request_id}} -> {:of, request_id}
+        %{run_draft: request_id} when is_binary(request_id) -> {:run, request_id}
+        %{through: %{id: id}} -> {:through, id}
+        _none -> nil
+      end
 
     with {:ok, pipeline} <- read_pipeline(pipeline_id, ctx.current_user, tenant_id),
-         {:ok, pipeline} <- read_draft(pipeline, request_id, ctx.current_user) do
+         {:ok, pipeline} <- read_draft(pipeline, draft, ctx.current_user),
+         {:ok, through} <- read_through(draft, ctx.current_user, tenant_id) do
       key = draft_key(pipeline)
 
       {:ok,
        %{
          state
-         | pipeline: summary(pipeline),
+         | pipeline: summary(pipeline, draft, through),
            draft_key: key,
            draft?: draft?(key, tenant_id)
        }, []}
@@ -437,8 +511,16 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
 
     if socket.assigns[:drawn_for] == drawn,
       do: socket,
-      else: assign(socket, draft?: draft?(state.draft_key, tab.tenant_id), drawn_for: drawn)
+      else:
+        assign(socket,
+          draft?: draft?(state.draft_key, tab.tenant_id),
+          through_draft?: through_draft?(state.pipeline, tab.tenant_id),
+          drawn_for: drawn
+        )
   end
+
+  defp through_draft?(%{through: %{id: id}}, tenant_id), do: draft?({:pipeline, id}, tenant_id)
+  defp through_draft?(_opened_from_none, _tenant_id), do: false
 
   @impl Phoenix.LiveComponent
   def render(assigns) do
@@ -464,6 +546,7 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
         mask_query_params={@masking.mask_query_params}
         pipeline={@state.pipeline}
         draft?={@draft?}
+        through_draft?={@through_draft?}
         opening={@state.opening}
         session={@state.session}
         inbox={@state.inbox}

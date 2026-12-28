@@ -5767,10 +5767,10 @@ defmodule Alternera.Pipelines.Runner do
   # callee's outcomes, on the frame it failed with (FR-072, the `:error`
   # of `run_callee_flow/5`). The failed outcome `fail_step/5` records in its place
   # keeps them: what ran, the inputs and the request the call found, and
-  # which pipeline it called, so the callee's row is written
+  # which pipeline it called and whether as a draft, so the callee's row is written
   # (`CalledExecutions`) and the flow shows the step that failed.
   @nested_call_keys [:calls, :inputs, :call_request, :call_context]
-  @callee_summary_keys [:pipeline_id, :pipeline_name, :pipeline_revision]
+  @callee_summary_keys [:pipeline_id, :pipeline_name, :pipeline_revision, :draft_run, :draft_save]
 
   defp nested_call(%{outcomes: outcomes}, step) when is_list(outcomes) do
     id = Map.get(step, :id)

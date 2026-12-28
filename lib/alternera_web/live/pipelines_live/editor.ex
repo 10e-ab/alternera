@@ -1706,6 +1706,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
             recorded_at={PreviewRuntime.recorded_at(@preview_exchange)}
             called_drafts={PreviewRuntime.draft_names(assigns, :call)}
             wrapper_drafts={PreviewRuntime.draft_names(assigns, :wrapper)}
+            request_drafts={PreviewRuntime.draft_names(assigns, :request)}
             granted_clients={@granted_clients}
             current_user={@current_user}
             myself={@myself}

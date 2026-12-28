@@ -19,7 +19,7 @@ defmodule AlterneraWeb.ReplayHost do
   The component as `user` in `tenant`, opened on `opening` (`[open_exchange:
   id]`, `[open_copy: copy]`, `[open_request: request]`). Options:
 
-    * `:pipeline`, `:draft?` - as the tab passes them;
+    * `:pipeline`, `:draft?`, `:through_draft?` - as the tab passes them;
     * `:settings` - the test's settings cache
       (`SettingsCache.instance_pdict_entries/0`), read by this process;
     * `:masking` - the masking attributes to draw it with.
@@ -62,11 +62,16 @@ defmodule AlterneraWeb.ReplayHost do
        opening: session["opening"],
        pipeline: opts[:pipeline],
        draft?: opts[:draft?] || false,
+       through_draft?: opts[:through_draft?] || false,
+       pipelines_rev: 0,
        masking: opts[:masking] || %{}
      )}
   end
 
+  # What the tab passes anew, as after a release: `send(view.pid, {:assign, …})`.
   @impl true
+  def handle_info({:assign, assigns}, socket), do: {:noreply, assign(socket, assigns)}
+
   def handle_info({:workbench_item, _key, {ReplayModal, :finished, name, ref, result}}, socket) do
     send_update(ReplayModal, id: "replay-modal", inbox: [{name, ref, result}])
     {:noreply, socket}
@@ -86,6 +91,8 @@ defmodule AlterneraWeb.ReplayHost do
       current_user={@user}
       pipeline={@pipeline}
       draft?={@draft?}
+      through_draft?={@through_draft?}
+      pipelines_rev={@pipelines_rev}
       opening={@opening}
       {@masking}
     />

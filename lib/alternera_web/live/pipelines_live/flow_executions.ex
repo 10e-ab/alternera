@@ -655,6 +655,59 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutions do
     end
   end
 
+  @doc """
+  The main flows a private pipeline is sent through, saved or a request's
+  draft (`Intakes.DraftCalls`), for the viewer who may send; `[]` for any
+  other flow, and for an earlier version of it.
+  """
+  @spec main_flows(FlowState.t()) :: [map()]
+  def main_flows(state) do
+    as_opened? =
+      if FlowRequestDraft.draft?(state),
+        do: FlowRequestDraft.drawn?(state),
+        else: not FlowHistory.opened_earlier?(state)
+
+    if as_opened? and Map.get(state, :can_replay?, false) and FlowState.private?(state),
+      do: Map.get(state, :main_flows, []),
+      else: []
+  end
+
+  @doc """
+  Send through: the chooser of the main flow `id`, which must be one of
+  `main_flows/1`, whose pick opens that flow's Send request, with this
+  request's drafts under Run, or from the saved pipeline with Live, saying
+  what of it that runs. The role is read again.
+  """
+  @spec send_through(FlowState.t(), String.t(), term()) :: FlowState.t()
+  def send_through(state, id, user) do
+    with %{id: ^id} <- Enum.find(main_flows(state), &(&1.id == id)),
+         :granted <- TestWriteAccess.check(user, state.tenant_id),
+         {:ok, picker} <- ReplayPicker.read(id, user, state.tenant_id) do
+      from =
+        case FlowRequestDraft.request_id(state) do
+          nil -> %{through: %{id: to_string(state.pipeline.id)}}
+          request_id -> %{run_draft: request_id}
+        end
+
+      Map.put(state, :replay_picker, update_in(picker.pipeline, &Map.merge(&1, from)))
+    else
+      nil ->
+        ignored("send through", id, state)
+
+      {:refused, reason} ->
+        Logger.warning("Pipeline flow: Send through refused: #{reason}")
+        %{state | edit_notice: {:error, "That pipeline offers no request to send."}}
+
+      access ->
+        TestWriteAccess.log_refusal("Pipeline flow send through", user, state.tenant_id, access)
+
+        %{
+          state
+          | edit_notice: {:error, TestWriteAccess.refusal_message(access, "send a request")}
+        }
+    end
+  end
+
   @doc "The chooser Send request opened, nil while closed."
   @spec replay_picker(FlowState.t()) :: ReplayPicker.t() | nil
   def replay_picker(state), do: Map.get(state, :replay_picker)
@@ -669,7 +722,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutions do
   """
   @spec replay_pick(FlowState.t(), ReplayPicker.pick(), term()) :: FlowState.t()
   def replay_pick(state, pick, user) do
-    picker = if replay_offered?(state), do: replay_picker(state)
+    picker =
+      if replay_offered?(state) or main_flows(state) != [], do: replay_picker(state)
 
     case ReplayPicker.ask(picker, pick, user, state.tenant_id, who: "Pipeline flow replay") do
       {:ok, ask} -> state |> close_replay_picker() |> Map.put(:replay_asked, ask)
