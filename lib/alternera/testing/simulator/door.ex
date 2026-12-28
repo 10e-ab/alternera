@@ -67,6 +67,9 @@ defmodule Alternera.Testing.Simulator.Door do
   defp loopback?({0, 0, 0, 0, 0, 0, 0, 1}), do: true
   defp loopback?(_address), do: false
 
+  # A node without distribution is `nonode@nohost`, whose "nohost" no resolver
+  # knows. It has no other node to send from, so a sender on it takes the
+  # door as it is (`seen_from/2`), and `resolve/2` would refuse the name.
   @doc "The address in a node's name, or loopback for a node without one."
   @spec address(node()) :: String.t()
   def address(node) do
