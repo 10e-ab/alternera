@@ -37,6 +37,7 @@ defmodule AlterneraWeb.Router do
   pipeline :browser do
     plug :accepts, ["html"]
     plug :fetch_session
+    plug AlterneraWeb.Plugs.ReturnTo
     plug :fetch_live_flash
     plug :put_root_layout, html: {AlterneraWeb.Layouts, :root}
     plug :protect_from_forgery
@@ -119,6 +120,7 @@ defmodule AlterneraWeb.Router do
   pipeline :browser_super_admin do
     plug :accepts, ["html"]
     plug :fetch_session
+    plug AlterneraWeb.Plugs.ReturnTo
     plug :fetch_live_flash
     plug :put_root_layout, html: {AlterneraWeb.Layouts, :root}
     plug :protect_from_forgery
@@ -134,6 +136,7 @@ defmodule AlterneraWeb.Router do
   pipeline :browser_operator do
     plug :accepts, ["html"]
     plug :fetch_session
+    plug AlterneraWeb.Plugs.ReturnTo
     plug :fetch_live_flash
     plug :put_root_layout, html: {AlterneraWeb.Layouts, :root}
     plug :protect_from_forgery

@@ -6,6 +6,7 @@ defmodule AlterneraWeb.AuthController do
   alias Alternera.Accounts.Errors.SignInThrottled
   alias Alternera.Accounts.{GuestLogins, SignInThrottle}
   alias Alternera.Accounts.User
+  alias AlterneraWeb.Plugs.ReturnTo
   alias AshAuthentication.{Info, TokenResource}
 
   # A request for a link through a magic link strategy's own route
@@ -49,8 +50,7 @@ defmodule AlterneraWeb.AuthController do
     # is asked for from, so the two match behind a trusted proxy.
     if guest?, do: SignInThrottle.known_address(conn.remote_ip, to_string(user.email))
 
-    return_to =
-      if guest?, do: ~p"/guest", else: get_session(conn, :return_to) || ~p"/monitor"
+    return_to = ReturnTo.after_sign_in(conn, guest?)
 
     user = record_sign_in(activity, user, guest?)
 
@@ -62,7 +62,7 @@ defmodule AlterneraWeb.AuthController do
       end
 
     conn
-    |> delete_session(:return_to)
+    |> forget_return_to(user)
     |> store_in_session(user)
     # The id this session's LiveView sockets share, so that sign-out can
     # disconnect them (`sign_out/2`). One per sign-in, not per user: signing
@@ -76,6 +76,11 @@ defmodule AlterneraWeb.AuthController do
     |> put_flash(:info, message)
     |> redirect(to: return_to)
   end
+
+  # A temporary password is changed before any page opens, and the change ends
+  # the session: the page is kept for the sign-in after it.
+  defp forget_return_to(conn, %{must_change_password: true}), do: conn
+  defp forget_return_to(conn, _user), do: delete_session(conn, :return_to)
 
   # Records the time of a sign-in with a password or a link, and a guest's
   # sign-in on their login.

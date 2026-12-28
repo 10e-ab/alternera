@@ -108,6 +108,18 @@ to the `sign_in_with_token` exchange in a hidden POST form, because the
 strategy sets `sign_in_token_via_post?`: the library's default GET
 redirect put it in the URL, where browser history and the request log
 kept it. The request logger filters `password` and `token` parameters.
+After the exchange `AuthController.success/4` sends the browser to the page
+it was sent to sign in from. `Plugs.ReturnTo`, after `:fetch_session` in the
+browser pipelines that hold LiveViews, watches the answer: a GET of a
+LiveView page that ends in a redirect to `/sign-in` leaves its path and
+query in the session as `:return_to`. The address comes from the request,
+never from a parameter, so it cannot name another host. The query is
+dropped when the address is over 1800 bytes, because the session is a
+cookie of at most 4096. Pictures, fetches and downloads are not remembered,
+nor are the sign-in, reset, setup, password and "turned off" pages. Without
+a remembered page a member goes to `/monitor`; a guest goes to `/guest`
+unless the page is that one or under it. The entry is removed at sign-in, except for a user who must
+change their password first, whose next sign-in uses it.
 Signing out is `DELETE /sign-out`: `AuthController.sign_out/2` revokes
 the User session token, so a copied session cookie stops working, then
 clears the session. A LiveView already connected checked both when it
