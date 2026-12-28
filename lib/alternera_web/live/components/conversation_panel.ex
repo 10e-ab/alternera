@@ -593,6 +593,7 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
             :if={message.on}
             class="alternera-pill alternera-pill-blue"
             style="text-decoration:none"
+            title={message.on.title}
             navigate={
               SystemsComponents.href(@tenant_query, "/requests/#{message.on.id}", %{
                 "tab" => "conversation"
@@ -607,6 +608,7 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
               id={"message-task-#{message.id}"}
               class="alternera-pill alternera-pill-purple"
               style="text-decoration:none"
+              title={message.task.title}
               navigate={task_href(@tenant_query, message.task)}
             >
               On task: {message.task.title}
@@ -617,6 +619,7 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
               :if={not opens_task?(message.task, @current_user, @can_build)}
               id={"message-task-#{message.id}"}
               class="alternera-pill alternera-pill-purple"
+              title={message.task.title}
             >
               On task: {message.task.title}
             </span>

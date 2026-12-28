@@ -2,7 +2,8 @@ defmodule Alternera.Pipelines.Changes.StampRequestDraft do
   @moduledoc """
   Writes who saved a request's draft, and when, on the draft itself: the
   user, and the name to show (an API key's own name for a save made with
-  one, as the version history names it). Each save takes the next
+  one, as the version history names it; "the assistant" for a save made
+  with a conversation's key). Each save takes the next
   `save_number`.
   """
   use Ash.Resource.Change
@@ -30,6 +31,9 @@ defmodule Alternera.Pipelines.Changes.StampRequestDraft do
 
   defp name(actor) do
     case ApiKey.from_actor(actor) do
+      # A conversation key's name is "assistant:" and the conversation's id:
+      # nothing a reader can use.
+      %{conversation_id: id} when is_binary(id) -> "the assistant"
       %{name: name} when is_binary(name) and name != "" -> name
       _no_key -> person(actor)
     end

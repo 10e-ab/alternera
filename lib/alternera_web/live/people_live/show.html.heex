@@ -119,31 +119,39 @@
     <div class="alternera-page-grid">
       <div>
         <%!-- ABOUT --%>
+        <%!-- One card per text, as on a request's page, so the column
+             starts with a card, level with the rail. --%>
         <section :if={@tab == "about"} id="person-about" class="alternera-prose">
-          <.prose_section
-            id="person-what-they-decide"
-            heading={"What #{name} decides"}
-            field="what_they_decide"
-            value={@person.what_they_decide}
-            editable={@can_admin}
-            empty={"Write what needs #{name}'s yes, and what does not."}
-          />
-          <.prose_section
-            id="person-how-to-work-with"
-            heading={"How to work with #{name}"}
-            field="how_to_work_with"
-            value={@person.how_to_work_with}
-            editable={@can_admin}
-            empty={"How #{name} prefers to be reached, how fast they answer, who to go to instead."}
-          />
-          <.prose_section
-            id="person-good-to-know"
-            heading="Good to know"
-            field="good_to_know"
-            value={@person.good_to_know}
-            editable={@can_admin}
-            empty="Absences, stand-ins, anything else worth knowing."
-          />
+          <div class="alternera-card alternera-prose-card px-5 py-4 mb-3.5">
+            <.prose_section
+              id="person-what-they-decide"
+              heading={"What #{name} decides"}
+              field="what_they_decide"
+              value={@person.what_they_decide}
+              editable={@can_admin}
+              empty={"Write what needs #{name}'s yes, and what does not."}
+            />
+          </div>
+          <div class="alternera-card alternera-prose-card px-5 py-4 mb-3.5">
+            <.prose_section
+              id="person-how-to-work-with"
+              heading={"How to work with #{name}"}
+              field="how_to_work_with"
+              value={@person.how_to_work_with}
+              editable={@can_admin}
+              empty={"How #{name} prefers to be reached, how fast they answer, who to go to instead."}
+            />
+          </div>
+          <div class="alternera-card alternera-prose-card px-5 py-4 mb-3.5">
+            <.prose_section
+              id="person-good-to-know"
+              heading="Good to know"
+              field="good_to_know"
+              value={@person.good_to_know}
+              editable={@can_admin}
+              empty="Absences, stand-ins, anything else worth knowing."
+            />
+          </div>
         </section>
 
         <%!-- SYSTEMS AND ROLES --%>

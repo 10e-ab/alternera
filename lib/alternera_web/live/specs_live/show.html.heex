@@ -105,854 +105,879 @@
         </.side_nav>
       </div>
 
-      <div class="alternera-page-grid">
-        <div class="min-w-0" id="spec-main">
-          <%!-- WHAT IT DOES --%>
-          <section :if={@section == "features"} id="spec-today">
-            <%!-- Help for starting, not for reading. --%>
-            <p
-              :if={@edit or totals.total < 3}
-              class="alternera-page-note mb-4"
-              id="spec-explained"
-            >
-              Each line is a scenario: one thing it does, in a sentence. Features group them. Open a scenario to see how it is understood and which tests prove it.
-            </p>
-
-            <%!-- Adding a feature is the first thing done in Edit mode, so its
-                 button is at the top; the one at the foot stays for a long page. --%>
-            <div :if={@edit} class="mb-4 flex items-center justify-end" id="spec-edit-head">
-              <button
-                type="button"
-                id="spec-add-feature-top"
-                class="alternera-btn alternera-btn-primary alternera-btn-sm"
-                phx-click="open_feature"
+      <%!-- The main column measures itself as on a request's page, so the
+           rail goes under the section when it is narrow (the assistant
+           open beside it) instead of lying over it. --%>
+      <div class="alternera-request-main">
+        <div class="alternera-page-grid">
+          <div class="min-w-0" id="spec-main">
+            <%!-- WHAT IT DOES --%>
+            <section :if={@section == "features"} id="spec-today">
+              <%!-- Help for starting, not for reading, and Edit mode's first
+                 action: adding a feature (the button at the foot stays for a
+                 long page). Both sit in a card, so the column starts with
+                 one, level with the nav and the rail. --%>
+              <div
+                :if={@edit or totals.total < 3}
+                class="alternera-card mb-4 flex flex-wrap items-center gap-3 p-4"
+                id="spec-edit-head"
               >
-                <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Add a feature
-              </button>
-            </div>
+                <p class="alternera-page-note min-w-0 grow basis-80" id="spec-explained">
+                  Each line is a scenario: one thing it does, in a sentence. Features group them. Open a scenario to see how it is understood and which tests prove it.
+                </p>
+                <button
+                  :if={@edit}
+                  type="button"
+                  id="spec-add-feature-top"
+                  class="alternera-btn alternera-btn-primary alternera-btn-sm shrink-0"
+                  phx-click="open_feature"
+                >
+                  <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Add a feature
+                </button>
+              </div>
 
-            <div :if={@view.features == []} class="alternera-card p-4" id="spec-no-features">
-              <p class="alternera-page-note">
-                No features yet. {cond do
-                  @edit ->
-                    "Start with a feature, such as Create a quotation, then add the scenarios that belong to it."
+              <div :if={@view.features == []} class="alternera-card p-4" id="spec-no-features">
+                <p class="alternera-page-note">
+                  No features yet. {cond do
+                    @edit ->
+                      "Start with a feature, such as Create a quotation, then add the scenarios that belong to it."
 
-                  @can_edit ->
-                    "Press Edit to start with a feature."
+                    @can_edit ->
+                      "Press Edit to start with a feature."
 
-                  true ->
-                    "A tenant admin or a developer writes the spec."
-                end}
-              </p>
-            </div>
+                    true ->
+                      "A tenant admin or a developer writes the spec."
+                  end}
+                </p>
+              </div>
 
-            <%= for {feature, index} <- Enum.with_index(@view.features),
+              <%= for {feature, index} <- Enum.with_index(@view.features),
                     scenarios = shown(feature.scenarios, @only_unproven),
                     scenarios != [] or not @only_unproven do %>
-              <section
-                id={"spec-feature-#{index}"}
-                data-feature={feature.name}
-                class="scroll-mt-24 first:[&>h2]:mt-0"
-              >
-                <h2 class="alternera-page-h2 alternera-spec-feature flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span>{feature.name}</span>
-                  <span
-                    :if={feature.scenarios != []}
-                    class="alternera-page-note text-sm font-normal"
-                    id={"spec-feature-#{index}-proven"}
-                  >
-                    {proven_of(feature)} proven
-                  </span>
-                  <span class="grow"></span>
-                  <.feature_actions
-                    :if={@edit}
-                    index={index}
-                    feature={feature}
-                    count={length(@view.features)}
-                  />
-                </h2>
-
-                <div class="alternera-card divide-y divide-gray-200 dark:divide-gray-700">
-                  <p
-                    :if={feature.scenarios == []}
-                    class="alternera-page-note px-4 py-3"
-                    id={"spec-feature-#{index}-empty"}
-                  >
-                    No scenario yet in this feature.
-                    <button
+                <section
+                  id={"spec-feature-#{index}"}
+                  data-feature={feature.name}
+                  class="alternera-card alternera-feature-card scroll-mt-24"
+                >
+                  <h2 class="alternera-page-h2 alternera-spec-feature flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span>{feature.name}</span>
+                    <span
+                      :if={feature.scenarios != []}
+                      class="alternera-page-note text-sm font-normal"
+                      id={"spec-feature-#{index}-proven"}
+                    >
+                      {proven_of(feature)} proven
+                    </span>
+                    <span class="grow"></span>
+                    <.feature_actions
                       :if={@edit}
-                      type="button"
-                      id={"spec-feature-#{index}-new-scenario"}
-                      class="alternera-link-btn"
-                      phx-click="open_scenario"
-                      phx-value-feature={feature.name}
-                    >
-                      Add a scenario
-                    </button>
-                  </p>
+                      index={index}
+                      feature={feature}
+                      count={length(@view.features)}
+                    />
+                  </h2>
 
-                  <div
-                    :for={row <- scenarios}
-                    id={"scenario-#{row.scenario.id}"}
-                    data-proof={row.proof}
-                    class="px-2"
-                  >
-                    <% open = MapSet.member?(@open, row.scenario.id) %>
-                    <div class="flex items-start gap-2">
-                      <button
-                        type="button"
-                        id={"scenario-toggle-#{row.scenario.id}"}
-                        class="flex min-w-0 grow items-start gap-2.5 rounded px-2 py-2 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/40"
-                        phx-click="toggle_scenario"
-                        phx-value-id={row.scenario.id}
-                        aria-expanded={to_string(open)}
-                        aria-controls={"scenario-detail-#{row.scenario.id}"}
-                        title={proof_words(row.proof, row.tests)}
-                      >
-                        <.icon
-                          name={proof_icon(row.proof)}
-                          class={["w-4 h-4 mt-0.5 shrink-0", proof_tone(row.proof)]}
-                        />
-                        <span class="text-sm text-gray-900 dark:text-gray-100">
-                          {row.scenario.text}
-                          <span :if={row.proof == :proven} class="sr-only">(proven)</span>
-                          <span
-                            :if={row.proof != :proven}
-                            class={[
-                              "ml-1.5 text-xs font-medium whitespace-nowrap",
-                              proof_tone(row.proof)
-                            ]}
-                            data-state
-                          >
-                            {proof_note(row.proof)}
-                          </span>
-                        </span>
-                      </button>
-                      <%!-- The height of the sentence's first line, so the
-                           buttons sit centred on it. --%>
-                      <div
-                        :if={@edit}
-                        class="flex h-9 shrink-0 items-center gap-1 pr-2"
-                        id={"scenario-actions-#{row.scenario.id}"}
-                      >
-                        <button
-                          :for={
-                            {action, event, dir, icon, label} <- [
-                              {"edit", "open_scenario", nil, "hero-pencil", "Edit the scenario"},
-                              {"up", "move_scenario", "up", "hero-arrow-up",
-                               "Move the scenario up"},
-                              {"down", "move_scenario", "down", "hero-arrow-down",
-                               "Move the scenario down"}
-                            ]
-                          }
-                          type="button"
-                          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-                          phx-click={event}
-                          phx-value-id={row.scenario.id}
-                          phx-value-dir={dir}
-                          data-action={action}
-                          aria-label={"#{label}: #{row.scenario.text}"}
-                          title={label}
-                        >
-                          <.icon name={icon} class="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
-                          phx-click="remove_scenario"
-                          phx-value-id={row.scenario.id}
-                          data-action="remove"
-                          aria-label={"Remove the scenario: #{row.scenario.text}"}
-                          title="Remove the scenario"
-                        >
-                          <.icon name="hero-trash" class="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <%!-- An open question shows under its line, opened or not. --%>
+                  <div class="alternera-feature-rows divide-y divide-gray-200 dark:divide-gray-700">
                     <p
-                      :if={row.scenario.question && !open}
-                      class="mb-2 ml-9 border-l-2 border-orange-500 pl-3 text-sm text-gray-700 dark:text-gray-200"
-                      id={"scenario-asked-#{row.scenario.id}"}
+                      :if={feature.scenarios == []}
+                      class="alternera-page-note px-4 py-3"
+                      id={"spec-feature-#{index}-empty"}
                     >
-                      {row.scenario.question}
+                      No scenario yet in this feature.
+                      <button
+                        :if={@edit}
+                        type="button"
+                        id={"spec-feature-#{index}-new-scenario"}
+                        class="alternera-link-btn"
+                        phx-click="open_scenario"
+                        phx-value-feature={feature.name}
+                      >
+                        Add a scenario
+                      </button>
                     </p>
 
                     <div
-                      :if={open}
-                      id={"scenario-detail-#{row.scenario.id}"}
-                      class="ml-7 mt-1 mb-2 space-y-4 rounded border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-900/40"
+                      :for={row <- scenarios}
+                      id={"scenario-#{row.scenario.id}"}
+                      data-proof={row.proof}
+                      class="px-2"
                     >
-                      <p class="alternera-page-note" id={"scenario-proof-#{row.scenario.id}"}>
-                        {proof_words(row.proof, row.tests)}
-                      </p>
-                      <% rows = understood(row.scenario) %>
-                      <div :if={rows != []} id={"scenario-understood-#{row.scenario.id}"}>
-                        <.alternera_detail_list layout="inline" label_width="w-14">
-                          <:item :for={{label, text} <- rows} label={label}>{text}</:item>
-                        </.alternera_detail_list>
-                      </div>
-
-                      <.callout
-                        :if={row.scenario.question}
-                        kind={:warning}
-                        id={"scenario-question-#{row.scenario.id}"}
-                      >
-                        <:title>Open question</:title>
-                        {row.scenario.question}
-                      </.callout>
-
-                      <div>
-                        <h4 class="alternera-page-group">Tests that prove it</h4>
-                        <p :if={row.tests == []} class="alternera-page-note">
-                          No test is linked yet.
-                        </p>
-                        <table
-                          :if={row.tests != []}
-                          class="alternera-table alternera-table-compact alternera-table-plain text-sm"
-                          id={"scenario-tests-#{row.scenario.id}"}
+                      <% open = MapSet.member?(@open, row.scenario.id) %>
+                      <div class="flex items-start gap-2">
+                        <button
+                          type="button"
+                          id={"scenario-toggle-#{row.scenario.id}"}
+                          class="flex min-w-0 grow items-start gap-2.5 rounded px-2 py-2 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/40"
+                          phx-click="toggle_scenario"
+                          phx-value-id={row.scenario.id}
+                          aria-expanded={to_string(open)}
+                          aria-controls={"scenario-detail-#{row.scenario.id}"}
+                          title={proof_words(row.proof, row.tests)}
                         >
-                          <thead>
-                            <tr>
-                              <th>Test</th>
-                              <th>Pipeline</th>
-                              <th>Latest outcome</th>
-                              <th>Ran</th>
-                              <th :if={@can_edit}><span class="sr-only">Actions</span></th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            <tr
-                              :for={test <- row.tests}
-                              id={"scenario-test-#{row.scenario.id}-#{test.id}"}
+                          <.icon
+                            name={proof_icon(row.proof)}
+                            class={["w-4 h-4 mt-0.5 shrink-0", proof_tone(row.proof)]}
+                          />
+                          <span class="text-sm text-gray-900 dark:text-gray-100">
+                            {row.scenario.text}
+                            <span :if={row.proof == :proven} class="sr-only">(proven)</span>
+                            <span
+                              :if={row.proof != :proven}
+                              class={[
+                                "ml-1.5 text-xs font-medium whitespace-nowrap",
+                                proof_tone(row.proof)
+                              ]}
+                              data-state
                             >
-                              <td>
-                                <.link
-                                  class="text-blue-600 dark:text-blue-400 hover:underline"
-                                  navigate={test_href(@tenant_query, test)}
-                                >
-                                  {test.name}
-                                </.link>
-                              </td>
-                              <td>{test.pipeline || "A pipeline that is gone"}</td>
-                              <td>
-                                <% {words, color} = outcome(test) %>
-                                <.alternera_badge color={color}>{words}</.alternera_badge>
-                              </td>
-                              <td>
-                                {if test.ran_at,
-                                  do: SystemsComponents.ago(test.ran_at),
-                                  else: "never"}
-                              </td>
-                              <td :if={@can_edit} class="text-right">
-                                <button
-                                  type="button"
-                                  class="alternera-icon-btn"
-                                  aria-label={"Take the test #{test.name} off this scenario"}
-                                  title="Take off this scenario"
-                                  phx-click="unlink_test"
-                                  phx-value-scenario={row.scenario.id}
-                                  phx-value-test={test.id}
-                                >
-                                  <.icon name="hero-x-mark" class="w-4 h-4" />
-                                </button>
-                              </td>
-                            </tr>
-                          </tbody>
-                        </table>
+                              {proof_note(row.proof)}
+                            </span>
+                          </span>
+                        </button>
+                        <%!-- The height of the sentence's first line, so the
+                           buttons sit centred on it. --%>
+                        <div
+                          :if={@edit}
+                          class="flex h-9 shrink-0 items-center gap-1 pr-2"
+                          id={"scenario-actions-#{row.scenario.id}"}
+                        >
+                          <button
+                            :for={
+                              {action, event, dir, icon, label} <- [
+                                {"edit", "open_scenario", nil, "hero-pencil",
+                                 "Edit the scenario"},
+                                {"up", "move_scenario", "up", "hero-arrow-up",
+                                 "Move the scenario up"},
+                                {"down", "move_scenario", "down", "hero-arrow-down",
+                                 "Move the scenario down"}
+                              ]
+                            }
+                            type="button"
+                            class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                            phx-click={event}
+                            phx-value-id={row.scenario.id}
+                            phx-value-dir={dir}
+                            data-action={action}
+                            aria-label={"#{label}: #{row.scenario.text}"}
+                            title={label}
+                          >
+                            <.icon name={icon} class="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
+                            phx-click="remove_scenario"
+                            phx-value-id={row.scenario.id}
+                            data-action="remove"
+                            aria-label={"Remove the scenario: #{row.scenario.text}"}
+                            title="Remove the scenario"
+                          >
+                            <.icon name="hero-trash" class="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
+
+                      <%!-- An open question shows under its line, opened or not. --%>
+                      <p
+                        :if={row.scenario.question && !open}
+                        class="mb-2 ml-9 border-l-2 border-orange-500 pl-3 text-sm text-gray-700 dark:text-gray-200"
+                        id={"scenario-asked-#{row.scenario.id}"}
+                      >
+                        {row.scenario.question}
+                      </p>
 
                       <div
-                        :if={@can_edit}
-                        class="flex flex-wrap items-center gap-x-4 gap-y-1"
-                        id={"scenario-panel-actions-#{row.scenario.id}"}
+                        :if={open}
+                        id={"scenario-detail-#{row.scenario.id}"}
+                        class="ml-7 mt-1 mb-2 space-y-4 rounded border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-900/40"
                       >
-                        <button
-                          type="button"
-                          class="alternera-link-btn"
-                          phx-click="open_test"
-                          phx-value-id={row.scenario.id}
-                          data-action="link-test"
-                        >
-                          Link a test
-                        </button>
-                        <button
-                          type="button"
-                          class="alternera-link-btn"
-                          phx-click="open_question"
-                          phx-value-id={row.scenario.id}
-                          data-action="question"
-                        >
-                          {if row.scenario.question,
-                            do: "Change the question",
-                            else: "Ask a question"}
-                        </button>
-                        <button
+                        <p class="alternera-page-note" id={"scenario-proof-#{row.scenario.id}"}>
+                          {proof_words(row.proof, row.tests)}
+                        </p>
+                        <% rows = understood(row.scenario) %>
+                        <div :if={rows != []} id={"scenario-understood-#{row.scenario.id}"}>
+                          <.alternera_detail_list layout="inline" label_width="w-14">
+                            <:item :for={{label, text} <- rows} label={label}>{text}</:item>
+                          </.alternera_detail_list>
+                        </div>
+
+                        <.callout
                           :if={row.scenario.question}
-                          type="button"
-                          class="alternera-link-btn"
-                          phx-click="clear_question"
-                          phx-value-id={row.scenario.id}
-                          data-action="clear-question"
+                          kind={:warning}
+                          id={"scenario-question-#{row.scenario.id}"}
                         >
-                          It is answered
-                        </button>
-                        <button
-                          type="button"
-                          class="alternera-link-btn"
-                          phx-click="open_scenario"
-                          phx-value-id={row.scenario.id}
-                          data-action="edit"
+                          <:title>Open question</:title>
+                          {row.scenario.question}
+                        </.callout>
+
+                        <div>
+                          <h4 class="alternera-page-group">Tests that prove it</h4>
+                          <p :if={row.tests == []} class="alternera-page-note">
+                            No test is linked yet.
+                          </p>
+                          <table
+                            :if={row.tests != []}
+                            class="alternera-table alternera-table-compact alternera-table-plain text-sm"
+                            id={"scenario-tests-#{row.scenario.id}"}
+                          >
+                            <thead>
+                              <tr>
+                                <th>Test</th>
+                                <th>Pipeline</th>
+                                <th>Latest outcome</th>
+                                <th>Ran</th>
+                                <th :if={@can_edit}><span class="sr-only">Actions</span></th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              <tr
+                                :for={test <- row.tests}
+                                id={"scenario-test-#{row.scenario.id}-#{test.id}"}
+                              >
+                                <td>
+                                  <.link
+                                    class="text-blue-600 dark:text-blue-400 hover:underline"
+                                    navigate={test_href(@tenant_query, test)}
+                                  >
+                                    {test.name}
+                                  </.link>
+                                </td>
+                                <td>{test.pipeline || "A pipeline that is gone"}</td>
+                                <td>
+                                  <% {words, color} = outcome(test) %>
+                                  <.alternera_badge color={color}>{words}</.alternera_badge>
+                                </td>
+                                <td>
+                                  {if test.ran_at,
+                                    do: SystemsComponents.ago(test.ran_at),
+                                    else: "never"}
+                                </td>
+                                <td :if={@can_edit} class="text-right">
+                                  <button
+                                    type="button"
+                                    class="alternera-icon-btn"
+                                    aria-label={"Take the test #{test.name} off this scenario"}
+                                    title="Take off this scenario"
+                                    phx-click="unlink_test"
+                                    phx-value-scenario={row.scenario.id}
+                                    phx-value-test={test.id}
+                                  >
+                                    <.icon name="hero-x-mark" class="w-4 h-4" />
+                                  </button>
+                                </td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        </div>
+
+                        <div
+                          :if={@can_edit}
+                          class="flex flex-wrap items-center gap-x-4 gap-y-1"
+                          id={"scenario-panel-actions-#{row.scenario.id}"}
                         >
-                          Edit
-                        </button>
+                          <button
+                            type="button"
+                            class="alternera-link-btn"
+                            phx-click="open_test"
+                            phx-value-id={row.scenario.id}
+                            data-action="link-test"
+                          >
+                            Link a test
+                          </button>
+                          <button
+                            type="button"
+                            class="alternera-link-btn"
+                            phx-click="open_question"
+                            phx-value-id={row.scenario.id}
+                            data-action="question"
+                          >
+                            {if row.scenario.question,
+                              do: "Change the question",
+                              else: "Ask a question"}
+                          </button>
+                          <button
+                            :if={row.scenario.question}
+                            type="button"
+                            class="alternera-link-btn"
+                            phx-click="clear_question"
+                            phx-value-id={row.scenario.id}
+                            data-action="clear-question"
+                          >
+                            It is answered
+                          </button>
+                          <button
+                            type="button"
+                            class="alternera-link-btn"
+                            phx-click="open_scenario"
+                            phx-value-id={row.scenario.id}
+                            data-action="edit"
+                          >
+                            Edit
+                          </button>
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
-              </section>
-            <% end %>
+                </section>
+              <% end %>
 
-            <p
-              :if={@only_unproven and totals.not_proven == 0}
-              class="alternera-page-note mt-5"
-              id="spec-all-proven"
-            >
-              Every scenario is proven.
-            </p>
-
-            <div :if={@edit} class="mt-8 flex flex-wrap items-center gap-2" id="spec-edit-foot">
-              <button
-                type="button"
-                id="spec-add-feature"
-                class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-                phx-click="open_feature"
+              <p
+                :if={@only_unproven and totals.not_proven == 0}
+                class="alternera-page-note mt-5"
+                id="spec-all-proven"
               >
-                <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Add a feature
-              </button>
-              <span class="grow"></span>
-              <button
-                type="button"
-                id="spec-open-delete"
-                class="alternera-btn alternera-btn-danger-outline alternera-btn-sm"
-                phx-click="open_delete"
-              >
-                <.icon name="hero-trash" class="w-4 h-4 mr-1" /> Delete this spec
-              </button>
-            </div>
-          </section>
+                Every scenario is proven.
+              </p>
 
-          <%!-- LANDSCAPE, where the page opens: a request's Landscape, from
+              <div :if={@edit} class="mt-8 flex flex-wrap items-center gap-2" id="spec-edit-foot">
+                <button
+                  type="button"
+                  id="spec-add-feature"
+                  class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+                  phx-click="open_feature"
+                >
+                  <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Add a feature
+                </button>
+                <span class="grow"></span>
+                <button
+                  type="button"
+                  id="spec-open-delete"
+                  class="alternera-btn alternera-btn-danger-outline alternera-btn-sm"
+                  phx-click="open_delete"
+                >
+                  <.icon name="hero-trash" class="w-4 h-4 mr-1" /> Delete this spec
+                </button>
+              </div>
+            </section>
+
+            <%!-- LANDSCAPE, where the page opens: a request's Landscape, from
                the same components (the picture with its selection, the
                system cards, the flow and data tables and their dialogs),
                then what a spec alone has, Built with. Without flows
                nothing says which system a pipeline reaches, so the
                picture draws no lines. --%>
-          <section :if={@section == "landscape"} id="spec-landscape">
-            <% picture = picture(@view, systems, @tenant_query) %>
-            <Picture.picture_card
-              id="spec-picture"
-              name={@view.spec.name}
-              title="The picture"
-              sub="Drawn from the systems and flows on this page. Change them and it follows; nobody draws it by hand."
-              mermaid={picture.lines? && RequestComponents.picture_mermaid(picture)}
-            >
-              <Picture.landscape
-                left={picture.left}
-                middle_in={picture.middle_in}
-                middle_out={picture.middle_out}
-                right={picture.right}
-                flows={picture.flows}
-                label={picture.label}
-                empty="No systems yet"
-                select_event="select_on_picture"
-                selected={if(selection, do: @picture_selected)}
-              />
-              <:actions><.help_link topic={:spec_landscape} /></:actions>
-              <:legend>
-                <RequestComponents.picture_legend
-                  :if={picture.lines?}
-                  picture={picture}
-                  planned="Not built"
+            <section :if={@section == "landscape"} id="spec-landscape">
+              <% picture = picture(@view, systems, @tenant_query) %>
+              <Picture.picture_card
+                id="spec-picture"
+                name={@view.spec.name}
+                title="The picture"
+                sub="Drawn from the systems and flows on this page. Change them and it follows; nobody draws it by hand."
+                mermaid={picture.lines? && RequestComponents.picture_mermaid(picture)}
+              >
+                <Picture.landscape
+                  left={picture.left}
+                  middle_in={picture.middle_in}
+                  middle_out={picture.middle_out}
+                  right={picture.right}
+                  flows={picture.flows}
+                  label={picture.label}
+                  empty="No systems yet"
+                  select_event="select_on_picture"
+                  selected={if(selection, do: @picture_selected)}
                 />
-                <span :if={!picture.lines?} id="spec-picture-note">
-                  This spec has no flows yet, so nothing says which systems a pipeline connects and no lines are drawn.
-                </span>
-              </:legend>
-            </Picture.picture_card>
+                <:actions><.help_link topic={:spec_landscape} /></:actions>
+                <:legend>
+                  <RequestComponents.picture_legend
+                    :if={picture.lines?}
+                    picture={picture}
+                    planned="Not built"
+                  />
+                  <span :if={!picture.lines?} id="spec-picture-note">
+                    This spec has no flows yet, so nothing says which systems a pipeline connects and no lines are drawn.
+                  </span>
+                </:legend>
+              </Picture.picture_card>
 
-            <h2 class="alternera-page-h2 flex flex-wrap items-center gap-2">
-              Systems in this spec
-              <.info_note text="Pick from the systems you already have. The part each one plays decides where it sits in the picture." />
-            </h2>
-            <RequestComponents.system_cards
-              id="spec-system-cards"
-              row_id="spec-system"
-              role_id="spec-role"
-              empty_id="spec-no-systems"
-              systems={systems}
-              href={&href(@tenant_query, "/systems/#{&1}")}
-              editable={@edit}
-              confirm={false}
-              owner="spec"
-            >
-              <:mark :let={system}>
-                <span
-                  :if={!system.exists?}
-                  class="alternera-page-note"
-                  id={"spec-system-#{system.id}-removed"}
-                >
-                  (removed)
-                </span>
-              </:mark>
-            </RequestComponents.system_cards>
-            <RequestComponents.page_add :if={@edit} id="spec-add-system" kind="system">
-              Add a system
-            </RequestComponents.page_add>
-
-            <%!-- The flows and the data. Reading shows them when the spec
-                 holds any; Edit mode always, with their buttons. --%>
-            <%= if @edit or @view.flows != [] do %>
               <h2 class="alternera-page-h2 flex flex-wrap items-center gap-2">
-                What happens, flow by flow
-                <.info_note text="One row per thing Alternera does. Each row says what starts it and what it calls. The picture above is drawn from these rows." />
+                Systems in this spec
+                <.info_note text="Pick from the systems you already have. The part each one plays decides where it sits in the picture." />
               </h2>
-              <RequestComponents.flow_table
-                id="spec-flows"
-                row_id="spec-flow"
-                flows={@view.flows}
+              <RequestComponents.system_cards
+                id="spec-system-cards"
+                row_id="spec-system"
+                role_id="spec-role"
+                empty_id="spec-no-systems"
                 systems={systems}
-                pipelines={@pipelines}
+                href={&href(@tenant_query, "/systems/#{&1}")}
                 editable={@edit}
-                remove_event="remove_flow"
                 confirm={false}
                 owner="spec"
-                unbuilt="Not built"
-                href={&href(@tenant_query, &1)}
-              />
-              <RequestComponents.page_add :if={@edit} id="spec-add-flow" kind="flow">
-                Add a flow
-              </RequestComponents.page_add>
-            <% end %>
-            <%= if @edit or @view.data_rows != [] do %>
-              <h2 class="alternera-page-h2 flex flex-wrap items-center gap-2">Data that moves</h2>
-              <RequestComponents.data_table
-                id="spec-data"
-                rows={@view.data_rows}
-                editable={@edit}
-                confirm={false}
-              />
-              <RequestComponents.page_add :if={@edit} id="spec-add-data" kind="data">
-                Add a row
-              </RequestComponents.page_add>
-            <% end %>
-
-            <%!-- What a spec has and a request does not: what it is built
-                 with, last. --%>
-            <h2 class="alternera-page-h2 flex items-center gap-3">
-              <span>Built with</span>
-              <span class="grow"></span>
-              <%= if @edit do %>
-                <button
-                  :for={kind <- [:pipeline, :api_definition]}
-                  type="button"
-                  id={"spec-add-#{kind}"}
-                  class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-                  phx-click="open_link"
-                  phx-value-kind={kind}
-                >
-                  <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" />
-                  Link {article(kind)} {kind_words(kind)}
-                </button>
-              <% end %>
-            </h2>
-            <div class="alternera-card" id="spec-built-with">
-              <p
-                :if={built_count(@view) == 0}
-                class="alternera-page-note p-4"
-                id="spec-built-none"
               >
-                Not built yet.
-              </p>
-              <table :if={built_count(@view) > 0} class="alternera-table text-sm">
-                <thead>
-                  <tr>
-                    <th>Name</th>
-                    <th>What it is</th>
-                    <th :if={@edit}><span class="sr-only">Actions</span></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <%= for {kind, word, links} <- [
+                <:mark :let={system}>
+                  <span
+                    :if={!system.exists?}
+                    class="alternera-page-note"
+                    id={"spec-system-#{system.id}-removed"}
+                  >
+                    (removed)
+                  </span>
+                </:mark>
+              </RequestComponents.system_cards>
+              <RequestComponents.page_add :if={@edit} id="spec-add-system" kind="system">
+                Add a system
+              </RequestComponents.page_add>
+
+              <%!-- The flows and the data. Reading shows them when the spec
+                 holds any; Edit mode always, with their buttons. --%>
+              <%= if @edit or @view.flows != [] do %>
+                <h2 class="alternera-page-h2 flex flex-wrap items-center gap-2">
+                  What happens, flow by flow
+                  <.info_note text="One row per thing Alternera does. Each row says what starts it and what it calls. The picture above is drawn from these rows." />
+                </h2>
+                <RequestComponents.flow_table
+                  id="spec-flows"
+                  row_id="spec-flow"
+                  flows={@view.flows}
+                  systems={systems}
+                  pipelines={@pipelines}
+                  editable={@edit}
+                  remove_event="remove_flow"
+                  confirm={false}
+                  owner="spec"
+                  unbuilt="Not built"
+                  href={&href(@tenant_query, &1)}
+                />
+                <RequestComponents.page_add :if={@edit} id="spec-add-flow" kind="flow">
+                  Add a flow
+                </RequestComponents.page_add>
+              <% end %>
+              <%= if @edit or @view.data_rows != [] do %>
+                <h2 class="alternera-page-h2 flex flex-wrap items-center gap-2">
+                  Data that moves
+                </h2>
+                <RequestComponents.data_table
+                  id="spec-data"
+                  rows={@view.data_rows}
+                  editable={@edit}
+                  confirm={false}
+                />
+                <RequestComponents.page_add :if={@edit} id="spec-add-data" kind="data">
+                  Add a row
+                </RequestComponents.page_add>
+              <% end %>
+
+              <%!-- What a spec has and a request does not: what it is built
+                 with, last. --%>
+              <h2 class="alternera-page-h2 flex items-center gap-3">
+                <span>Built with</span>
+                <span class="grow"></span>
+                <%= if @edit do %>
+                  <button
+                    :for={kind <- [:pipeline, :api_definition]}
+                    type="button"
+                    id={"spec-add-#{kind}"}
+                    class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                    phx-click="open_link"
+                    phx-value-kind={kind}
+                  >
+                    <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" />
+                    Link {article(kind)} {kind_words(kind)}
+                  </button>
+                <% end %>
+              </h2>
+              <div class="alternera-card" id="spec-built-with">
+                <p
+                  :if={built_count(@view) == 0}
+                  class="alternera-page-note p-4"
+                  id="spec-built-none"
+                >
+                  Not built yet.
+                </p>
+                <table :if={built_count(@view) > 0} class="alternera-table text-sm">
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>What it is</th>
+                      <th :if={@edit}><span class="sr-only">Actions</span></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <%= for {kind, word, links} <- [
                         {:pipeline, "Pipeline", @view.pipelines},
                         {:api_definition, "API definition", @view.api_definitions}
                       ] do %>
-                    <tr :for={link <- links} id={"spec-#{kind}-#{link.id}"}>
-                      <td><.linked_name link={link} tenant_query={@tenant_query} /></td>
-                      <td>{word}</td>
-                      <td :if={@edit} class="text-right">
-                        <.unlink_button kind={kind} link={link} />
-                      </td>
-                    </tr>
-                  <% end %>
-                </tbody>
-              </table>
-            </div>
-          </section>
+                      <tr :for={link <- links} id={"spec-#{kind}-#{link.id}"}>
+                        <td><.linked_name link={link} tenant_query={@tenant_query} /></td>
+                        <td>{word}</td>
+                        <td :if={@edit} class="text-right">
+                          <.unlink_button kind={kind} link={link} />
+                        </td>
+                      </tr>
+                    <% end %>
+                  </tbody>
+                </table>
+              </div>
+            </section>
 
-          <%!-- THE REQUESTS ON THEIR WAY: what will change this spec and
+            <%!-- THE REQUESTS ON THEIR WAY: what will change this spec and
                is not built yet. A built one is in History. --%>
-          <div :if={@section == "requests"} class="alternera-card" id="spec-requests">
-            <.card_head title="Open requests" help={:spec_requests}>
-              <:actions>
-                <.link
-                  :if={!@edit}
-                  id="spec-requests-request-change"
-                  class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-                  navigate={href(@tenant_query, "/requests/new", %{"spec" => @view.spec.id})}
-                >
-                  <.icon name="hero-pencil-square" class="w-4 h-4 mr-1" /> Request a change
-                </.link>
-              </:actions>
-            </.card_head>
-            <div class="grid gap-3.5 p-4" id="spec-requests-list">
-              <p class="alternera-page-note" id="spec-requests-note">
-                Requests that change this spec and are not built yet, newest first. A request that is built has written its changes into the spec and is in History.
-              </p>
-              <.callout :if={@open_requests_error} kind={:error} id="spec-requests-error">
-                The open requests could not be read.
-              </.callout>
-              <p
-                :if={@open_requests == [] and not @open_requests_error}
-                class="alternera-page-note"
-                id="spec-requests-none"
-              >
-                No open requests. Request a change to start one.
-              </p>
-              <article
-                :for={request <- @open_requests}
-                class="alternera-card p-4"
-                id={"spec-request-#{request.id}"}
-                data-status={request.status}
-              >
-                <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <div :if={@section == "requests"} class="alternera-card" id="spec-requests">
+              <.card_head title="Open requests" help={:spec_requests}>
+                <:actions>
                   <.link
-                    id={"spec-request-#{request.id}-title"}
-                    class="font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                    :if={!@edit}
+                    id="spec-requests-request-change"
+                    class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+                    navigate={href(@tenant_query, "/requests/new", %{"spec" => @view.spec.id})}
+                  >
+                    <.icon name="hero-pencil-square" class="w-4 h-4 mr-1" /> Request a change
+                  </.link>
+                </:actions>
+              </.card_head>
+              <div class="grid gap-3.5 p-4" id="spec-requests-list">
+                <p class="alternera-page-note" id="spec-requests-note">
+                  Requests that change this spec and are not built yet, newest first. A request that is built has written its changes into the spec and is in History.
+                </p>
+                <.callout :if={@open_requests_error} kind={:error} id="spec-requests-error">
+                  The open requests could not be read.
+                </.callout>
+                <p
+                  :if={@open_requests == [] and not @open_requests_error}
+                  class="alternera-page-note"
+                  id="spec-requests-none"
+                >
+                  No open requests. Request a change to start one.
+                </p>
+                <article
+                  :for={request <- @open_requests}
+                  class="alternera-card p-4"
+                  id={"spec-request-#{request.id}"}
+                  data-status={request.status}
+                >
+                  <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <.link
+                      id={"spec-request-#{request.id}-title"}
+                      class="font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                      navigate={href(@tenant_query, "/requests/#{request.id}")}
+                    >
+                      {request.title}
+                    </.link>
+                    <.request_status request={request} id={"spec-request-#{request.id}-status"} />
+                    <span class="grow"></span>
+                    <.link
+                      id={"spec-request-#{request.id}-open"}
+                      class="alternera-row-link text-sm"
+                      navigate={href(@tenant_query, "/requests/#{request.id}")}
+                    >
+                      Open the request
+                    </.link>
+                  </div>
+                  <p class="alternera-page-note mt-1" id={"spec-request-#{request.id}-meta"}>
+                    {request.intake_type.name} · {RequestComponents.person_name(
+                      request.requester,
+                      "Unknown"
+                    )} · {request_day(request)}
+                    <% priority = RequestComponents.answer_text(request, "priority") %>
+                    <span :if={priority} id={"spec-request-#{request.id}-priority"}>
+                      · Priority {priority}
+                    </span>
+                  </p>
+                  <.alternera_detail_list layout="rows" class="mt-3">
+                    <:item
+                      :for={{key, label, text} <- long_answers(request)}
+                      label={label}
+                      label_class="w-36 shrink-0"
+                      class="min-w-0 grow"
+                    >
+                      <div
+                        id={"spec-request-#{request.id}-answer-#{key}"}
+                        class="alternera-md line-clamp-4"
+                      >
+                        {AlterneraWeb.Markdown.prose(text)}
+                      </div>
+                    </:item>
+                    <:item
+                      label="In the Landscape"
+                      label_class="w-36 shrink-0"
+                      class="min-w-0 grow"
+                    >
+                      <div id={"spec-request-#{request.id}-landscape"}>
+                        <%= case Map.get(@request_changes, request.id) do %>
+                          <% {:ok, []} -> %>
+                            Changes nothing: the same systems, flows and data.
+                          <% {:ok, lines} -> %>
+                            <ul class="space-y-0.5">
+                              <li :for={{word, kind, name} <- lines} data-change={word}>
+                                <span class="font-medium">{word}</span>
+                                <span class="alternera-page-note">{kind}</span>
+                                {name}
+                              </li>
+                            </ul>
+                          <% _unread -> %>
+                            Could not be read.
+                        <% end %>
+                      </div>
+                    </:item>
+                    <:item
+                      label="In the features"
+                      label_class="w-36 shrink-0"
+                      class="min-w-0 grow"
+                    >
+                      <% scenarios = feature_changes(request) %>
+                      <div id={"spec-request-#{request.id}-features"}>
+                        <%= if scenarios.words do %>
+                          <p>{scenarios.words}</p>
+                          <ul class="mt-1 space-y-0.5">
+                            <li :for={{word, text} <- scenarios.lines} data-change={word}>
+                              <span class="font-medium">{word}</span>
+                              {text}
+                            </li>
+                            <li :if={scenarios.more > 0} class="alternera-page-note" data-more>
+                              and {scenarios.more} more
+                            </li>
+                          </ul>
+                        <% else %>
+                          Changes no scenario.
+                        <% end %>
+                      </div>
+                    </:item>
+                  </.alternera_detail_list>
+                </article>
+              </div>
+            </div>
+
+            <%!-- THE CHANGES. As a request's Changes: who, when, and what was
+               before and after. --%>
+            <.live_component
+              :if={@section == "migrations" and @migrations}
+              module={AlterneraWeb.MigrationsLive.Section}
+              id="spec-migrations"
+              belongs_to={{:spec, @view.spec.id}}
+              tenant_id={@tenant_id}
+              tenant_query={@tenant_query}
+              current_user={@current_user}
+            />
+
+            <div :if={@section == "history" and @history} class="alternera-card" id="spec-history">
+              <.card_head title="History" help={:spec_history} />
+              <div class="grid gap-3.5 p-4" id="spec-history-list">
+                <p class="alternera-page-note" id="spec-history-note">
+                  Newest first. Which tests are linked to a scenario is not kept in the history.
+                  <span :if={length(@history) == Alternera.Specs.History.default_limit()}>
+                    The {length(@history)} latest changes are shown.
+                  </span>
+                </p>
+                <article
+                  :for={entry <- @history}
+                  class="alternera-card alternera-change-card"
+                  id={"spec-history-#{entry.id}"}
+                >
+                  <header>
+                    <span class="alternera-change-n">{entry.who}</span>
+                    <time datetime={DateTime.to_iso8601(entry.at)}>{history_day(entry.at)}</time>
+                    <%!-- Why: a request that was built wrote it. --%>
+                    <span
+                      :if={Alternera.Specs.History.reason_words(entry)}
+                      class="alternera-page-note"
+                      id={"spec-history-#{entry.id}-reason"}
+                    >
+                      <.link
+                        class="alternera-row-link"
+                        navigate={href(@tenant_query, "/requests/#{entry.reason.request_id}")}
+                      >
+                        {Alternera.Specs.History.reason_words(entry)}
+                      </.link>
+                    </span>
+                  </header>
+                  <div class="alternera-change-body">
+                    <%= for change <- entry.changes do %>
+                      <div class="alternera-change-row" data-kind={change.kind}>
+                        <span>{change.what}</span>
+                        <div>
+                          <del :if={change.before}>{change.before}</del>
+                          <span :if={change.before && change.after}>→</span>
+                          <ins :if={change.after}>{change.after}</ins>
+                        </div>
+                      </div>
+                      <div
+                        :for={{label, before, after_} <- change.details}
+                        class="alternera-change-row"
+                      >
+                        <span>{label}</span>
+                        <div>
+                          <del :if={before}>{before}</del>
+                          <span :if={before && after_}>→</span>
+                          <ins :if={after_}>{after_}</ins>
+                          <span :if={is_nil(after_)} class="alternera-page-note">(emptied)</span>
+                        </div>
+                      </div>
+                    <% end %>
+                    <div
+                      :if={@can_edit and entry.undoable?}
+                      class="alternera-change-src flex justify-end"
+                    >
+                      <button
+                        type="button"
+                        id={"spec-history-#{entry.id}-undo"}
+                        class="alternera-btn alternera-btn-outline alternera-btn-xs shrink-0"
+                        phx-click="open_undo"
+                        phx-value-id={entry.id}
+                      >
+                        <.icon name="hero-arrow-uturn-left" class="w-3.5 h-3.5" />
+                        Undo this change
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              </div>
+            </div>
+          </div>
+
+          <%!-- Facts about the spec, the same in every section and read only. --%>
+          <aside class="alternera-rail" id="spec-rail" aria-label="About this spec">
+            <%!-- What a click on the picture selected, first in the rail so it
+               is seen beside the picture, as on a request. --%>
+            <RequestComponents.picture_selection
+              :if={selection}
+              id="spec-picture-selection"
+              selection={selection}
+              systems={systems}
+              pipelines={@pipelines}
+              href={&href(@tenant_query, "/systems/#{&1}")}
+              link={&href(@tenant_query, &1)}
+              clear_event="clear_picture_selection"
+              owner="spec"
+              planned="Not built"
+            />
+            <%!-- Only while a request is on its way. --%>
+            <.rail_card
+              :if={@open_requests != []}
+              title="Changes on the way"
+              id="spec-open-requests"
+            >
+              <p
+                class="text-base font-semibold text-gray-900 dark:text-white"
+                id="spec-open-requests-count"
+              >
+                {plural(length(@open_requests), "open request")}
+              </p>
+              <ul class="mt-2 space-y-2 text-sm">
+                <li
+                  :for={request <- @open_requests}
+                  id={"spec-rail-request-#{request.id}"}
+                  class="break-words"
+                >
+                  <.link
+                    class="alternera-row-link"
                     navigate={href(@tenant_query, "/requests/#{request.id}")}
                   >
                     {request.title}
                   </.link>
-                  <.request_status request={request} id={"spec-request-#{request.id}-status"} />
-                  <span class="grow"></span>
-                  <.link
-                    id={"spec-request-#{request.id}-open"}
-                    class="alternera-row-link text-sm"
-                    navigate={href(@tenant_query, "/requests/#{request.id}")}
-                  >
-                    Open the request
-                  </.link>
-                </div>
-                <p class="alternera-page-note mt-1" id={"spec-request-#{request.id}-meta"}>
-                  {request.intake_type.name} · {RequestComponents.person_name(
-                    request.requester,
-                    "Unknown"
-                  )} · {request_day(request)}
-                  <% priority = RequestComponents.answer_text(request, "priority") %>
-                  <span :if={priority} id={"spec-request-#{request.id}-priority"}>
-                    · Priority {priority}
-                  </span>
-                </p>
-                <.alternera_detail_list layout="rows" class="mt-3">
-                  <:item
-                    :for={{key, label, text} <- long_answers(request)}
-                    label={label}
-                    label_class="w-36 shrink-0"
-                    class="min-w-0 grow"
-                  >
-                    <div
-                      id={"spec-request-#{request.id}-answer-#{key}"}
-                      class="alternera-md line-clamp-4"
-                    >
-                      {AlterneraWeb.Markdown.prose(text)}
-                    </div>
-                  </:item>
-                  <:item label="In the Landscape" label_class="w-36 shrink-0" class="min-w-0 grow">
-                    <div id={"spec-request-#{request.id}-landscape"}>
-                      <%= case Map.get(@request_changes, request.id) do %>
-                        <% {:ok, []} -> %>
-                          Changes nothing: the same systems, flows and data.
-                        <% {:ok, lines} -> %>
-                          <ul class="space-y-0.5">
-                            <li :for={{word, kind, name} <- lines} data-change={word}>
-                              <span class="font-medium">{word}</span>
-                              <span class="alternera-page-note">{kind}</span>
-                              {name}
-                            </li>
-                          </ul>
-                        <% _unread -> %>
-                          Could not be read.
-                      <% end %>
-                    </div>
-                  </:item>
-                  <:item label="In the features" label_class="w-36 shrink-0" class="min-w-0 grow">
-                    <% scenarios = feature_changes(request) %>
-                    <div id={"spec-request-#{request.id}-features"}>
-                      <%= if scenarios.words do %>
-                        <p>{scenarios.words}</p>
-                        <ul class="mt-1 space-y-0.5">
-                          <li :for={{word, text} <- scenarios.lines} data-change={word}>
-                            <span class="font-medium">{word}</span>
-                            {text}
-                          </li>
-                          <li :if={scenarios.more > 0} class="alternera-page-note" data-more>
-                            and {scenarios.more} more
-                          </li>
-                        </ul>
-                      <% else %>
-                        Changes no scenario.
-                      <% end %>
-                    </div>
-                  </:item>
-                </.alternera_detail_list>
-              </article>
-            </div>
-          </div>
-
-          <%!-- THE CHANGES. As a request's Changes: who, when, and what was
-               before and after. --%>
-          <.live_component
-            :if={@section == "migrations" and @migrations}
-            module={AlterneraWeb.MigrationsLive.Section}
-            id="spec-migrations"
-            belongs_to={{:spec, @view.spec.id}}
-            tenant_id={@tenant_id}
-            tenant_query={@tenant_query}
-            current_user={@current_user}
-          />
-
-          <div :if={@section == "history" and @history} class="alternera-card" id="spec-history">
-            <.card_head title="History" help={:spec_history} />
-            <div class="grid gap-3.5 p-4" id="spec-history-list">
-              <p class="alternera-page-note" id="spec-history-note">
-                Newest first. Which tests are linked to a scenario is not kept in the history.
-                <span :if={length(@history) == Alternera.Specs.History.default_limit()}>
-                  The {length(@history)} latest changes are shown.
-                </span>
-              </p>
-              <article
-                :for={entry <- @history}
-                class="alternera-card alternera-change-card"
-                id={"spec-history-#{entry.id}"}
-              >
-                <header>
-                  <span class="alternera-change-n">{entry.who}</span>
-                  <time datetime={DateTime.to_iso8601(entry.at)}>{history_day(entry.at)}</time>
-                  <%!-- Why: a request that was built wrote it. --%>
+                  <span class="mt-0.5 block"><.request_status request={request} /></span>
                   <span
-                    :if={Alternera.Specs.History.reason_words(entry)}
-                    class="alternera-page-note"
-                    id={"spec-history-#{entry.id}-reason"}
+                    :if={feature_changes(request).words}
+                    class="alternera-page-note mt-0.5 block"
+                    id={"spec-rail-request-#{request.id}-features"}
                   >
-                    <.link
-                      class="alternera-row-link"
-                      navigate={href(@tenant_query, "/requests/#{entry.reason.request_id}")}
-                    >
-                      {Alternera.Specs.History.reason_words(entry)}
-                    </.link>
+                    {feature_changes(request).words}
                   </span>
-                </header>
-                <div class="alternera-change-body">
-                  <%= for change <- entry.changes do %>
-                    <div class="alternera-change-row" data-kind={change.kind}>
-                      <span>{change.what}</span>
-                      <div>
-                        <del :if={change.before}>{change.before}</del>
-                        <span :if={change.before && change.after}>→</span>
-                        <ins :if={change.after}>{change.after}</ins>
-                      </div>
-                    </div>
-                    <div
-                      :for={{label, before, after_} <- change.details}
-                      class="alternera-change-row"
-                    >
-                      <span>{label}</span>
-                      <div>
-                        <del :if={before}>{before}</del>
-                        <span :if={before && after_}>→</span>
-                        <ins :if={after_}>{after_}</ins>
-                        <span :if={is_nil(after_)} class="alternera-page-note">(emptied)</span>
-                      </div>
-                    </div>
-                  <% end %>
-                  <div
-                    :if={@can_edit and entry.undoable?}
-                    class="alternera-change-src flex justify-end"
-                  >
-                    <button
-                      type="button"
-                      id={"spec-history-#{entry.id}-undo"}
-                      class="alternera-btn alternera-btn-outline alternera-btn-xs shrink-0"
-                      phx-click="open_undo"
-                      phx-value-id={entry.id}
-                    >
-                      <.icon name="hero-arrow-uturn-left" class="w-3.5 h-3.5" /> Undo this change
-                    </button>
-                  </div>
-                </div>
-              </article>
-            </div>
-          </div>
-        </div>
-
-        <%!-- Facts about the spec, the same in every section and read only. --%>
-        <aside class="alternera-rail" id="spec-rail" aria-label="About this spec">
-          <%!-- What a click on the picture selected, first in the rail so it
-               is seen beside the picture, as on a request. --%>
-          <RequestComponents.picture_selection
-            :if={selection}
-            id="spec-picture-selection"
-            selection={selection}
-            systems={systems}
-            pipelines={@pipelines}
-            href={&href(@tenant_query, "/systems/#{&1}")}
-            link={&href(@tenant_query, &1)}
-            clear_event="clear_picture_selection"
-            owner="spec"
-            planned="Not built"
-          />
-          <%!-- Only while a request is on its way. --%>
-          <.rail_card
-            :if={@open_requests != []}
-            title="Changes on the way"
-            id="spec-open-requests"
-          >
-            <p
-              class="text-base font-semibold text-gray-900 dark:text-white"
-              id="spec-open-requests-count"
-            >
-              {plural(length(@open_requests), "open request")}
-            </p>
-            <ul class="mt-2 space-y-2 text-sm">
-              <li
-                :for={request <- @open_requests}
-                id={"spec-rail-request-#{request.id}"}
-                class="break-words"
-              >
-                <.link
-                  class="alternera-row-link"
-                  navigate={href(@tenant_query, "/requests/#{request.id}")}
-                >
-                  {request.title}
-                </.link>
-                <span class="mt-0.5 block"><.request_status request={request} /></span>
-                <span
-                  :if={feature_changes(request).words}
-                  class="alternera-page-note mt-0.5 block"
-                  id={"spec-rail-request-#{request.id}-features"}
-                >
-                  {feature_changes(request).words}
-                </span>
-              </li>
-            </ul>
-            <.link
-              id="spec-open-requests-all"
-              class="alternera-row-link mt-3 inline-block text-sm"
-              patch={page_path(assigns, "requests", @edit)}
-            >
-              See them all
-            </.link>
-          </.rail_card>
-          <.rail_card title="Proof" id="spec-proof">
-            <p class="text-base font-semibold text-gray-900 dark:text-white" id="spec-counts">
-              {totals.proven} of {plural(totals.total, "scenario")} proven
-            </p>
-            <%!-- Sky for proven, orange for the rest; the numbers beside it
-                 say the same in words. --%>
-            <div
-              :if={totals.total > 0}
-              class="mt-2 flex h-1.5 gap-0.5 overflow-hidden rounded-full"
-              aria-hidden="true"
-              id="spec-proof-bar"
-            >
-              <span
-                :if={totals.proven > 0}
-                class="bg-sky-500"
-                style={"flex: #{totals.proven} 1 0%"}
-              ></span>
-              <span
-                :if={totals.not_proven > 0}
-                class="bg-orange-500"
-                style={"flex: #{totals.not_proven} 1 0%"}
-              ></span>
-            </div>
-            <div :if={totals.not_proven > 0} class="mt-3">
-              <p class={["text-sm font-medium", proof_tone(:failing)]} id="spec-not-proven">
-                {totals.not_proven} not proven
-              </p>
-              <ul class="mt-1 space-y-1 text-sm" id="spec-reasons">
-                <%= for state <- [:failing, :not_run, :no_test, :question],
-                        Map.get(@view.counts, state, 0) > 0 do %>
-                  <li class="flex items-center gap-2" data-reason={state}>
-                    <.icon
-                      name={proof_icon(state)}
-                      class={["w-4 h-4 shrink-0", proof_tone(state)]}
-                    />
-                    <span>{proof_note(state)}</span>
-                    <span class="ml-auto tabular-nums">{Map.get(@view.counts, state, 0)}</span>
-                  </li>
-                <% end %>
+                </li>
               </ul>
-              <div class="mt-3 flex items-center gap-2 border-t border-gray-200 pt-3 text-sm dark:border-gray-700">
-                <.switch_button
-                  id="spec-filter-toggle"
-                  checked={@only_unproven}
-                  phx-click="toggle_filter"
-                  aria-label="Show only the scenarios that are not proven"
-                />
-                <span>Show only those</span>
+              <.link
+                id="spec-open-requests-all"
+                class="alternera-row-link mt-3 inline-block text-sm"
+                patch={page_path(assigns, "requests", @edit)}
+              >
+                See them all
+              </.link>
+            </.rail_card>
+            <.rail_card title="Proof" id="spec-proof">
+              <p class="text-base font-semibold text-gray-900 dark:text-white" id="spec-counts">
+                {totals.proven} of {plural(totals.total, "scenario")} proven
+              </p>
+              <%!-- Sky for proven, orange for the rest; the numbers beside it
+                 say the same in words. --%>
+              <div
+                :if={totals.total > 0}
+                class="mt-2 flex h-1.5 gap-0.5 overflow-hidden rounded-full"
+                aria-hidden="true"
+                id="spec-proof-bar"
+              >
+                <span
+                  :if={totals.proven > 0}
+                  class="bg-sky-500"
+                  style={"flex: #{totals.proven} 1 0%"}
+                ></span>
+                <span
+                  :if={totals.not_proven > 0}
+                  class="bg-orange-500"
+                  style={"flex: #{totals.not_proven} 1 0%"}
+                ></span>
               </div>
-            </div>
-          </.rail_card>
+              <div :if={totals.not_proven > 0} class="mt-3">
+                <p class={["text-sm font-medium", proof_tone(:failing)]} id="spec-not-proven">
+                  {totals.not_proven} not proven
+                </p>
+                <ul class="mt-1 space-y-1 text-sm" id="spec-reasons">
+                  <%= for state <- [:failing, :not_run, :no_test, :question],
+                        Map.get(@view.counts, state, 0) > 0 do %>
+                    <li class="flex items-center gap-2" data-reason={state}>
+                      <.icon
+                        name={proof_icon(state)}
+                        class={["w-4 h-4 shrink-0", proof_tone(state)]}
+                      />
+                      <span>{proof_note(state)}</span>
+                      <span class="ml-auto tabular-nums">{Map.get(@view.counts, state, 0)}</span>
+                    </li>
+                  <% end %>
+                </ul>
+                <div class="mt-3 flex items-center gap-2 border-t border-gray-200 pt-3 text-sm dark:border-gray-700">
+                  <.switch_button
+                    id="spec-filter-toggle"
+                    checked={@only_unproven}
+                    phx-click="toggle_filter"
+                    aria-label="Show only the scenarios that are not proven"
+                  />
+                  <span>Show only those</span>
+                </div>
+              </div>
+            </.rail_card>
 
-          <.rail_card title="Takes part" id="spec-rail-takes-part">
-            <p :if={@view.participants == []} class="alternera-page-note">No system yet.</p>
-            <ul class="space-y-2 text-sm">
-              <li :for={system <- @view.participants} id={"spec-rail-system-#{system.id}"}>
-                <.linked_name link={system} tenant_query={@tenant_query} />
-                <%!-- A system without a part says "Takes part", as its card
+            <.rail_card title="Takes part" id="spec-rail-takes-part">
+              <p :if={@view.participants == []} class="alternera-page-note">No system yet.</p>
+              <ul class="space-y-2 text-sm">
+                <li :for={system <- @view.participants} id={"spec-rail-system-#{system.id}"}>
+                  <.linked_name link={system} tenant_query={@tenant_query} />
+                  <%!-- A system without a part says "Takes part", as its card
                      and the picture do. --%>
-                <span id={"spec-rail-system-#{system.id}-role"} class="block alternera-page-note">
-                  {role_words(system.role)}
-                </span>
-              </li>
-            </ul>
-          </.rail_card>
+                  <span
+                    id={"spec-rail-system-#{system.id}-role"}
+                    class="block alternera-page-note"
+                  >
+                    {role_words(system.role)}
+                  </span>
+                </li>
+              </ul>
+            </.rail_card>
 
-          <.rail_card title="Built with" id="spec-rail-built-with">
-            <p :if={built_count(@view) == 0} class="alternera-page-note">Not built yet.</p>
-            <%= for {kind, word, links} <- [
+            <.rail_card title="Built with" id="spec-rail-built-with">
+              <p :if={built_count(@view) == 0} class="alternera-page-note">Not built yet.</p>
+              <%= for {kind, word, links} <- [
                   {:pipeline, "pipeline", @view.pipelines},
                   {:api_definition, "API definition", @view.api_definitions}
                 ], links != [] do %>
-              <div class="mb-3 last:mb-0">
-                <div class="mb-1 text-xs font-semibold">{plural(length(links), word)}</div>
-                <ul class="space-y-1 text-sm">
-                  <li :for={link <- links} id={"spec-rail-#{kind}-#{link.id}"} class="break-words">
-                    <.linked_name link={link} tenant_query={@tenant_query} />
-                  </li>
-                </ul>
-              </div>
-            <% end %>
-          </.rail_card>
+                <div class="mb-3 last:mb-0">
+                  <div class="mb-1 text-xs font-semibold">{plural(length(links), word)}</div>
+                  <ul class="space-y-1 text-sm">
+                    <li
+                      :for={link <- links}
+                      id={"spec-rail-#{kind}-#{link.id}"}
+                      class="break-words"
+                    >
+                      <.linked_name link={link} tenant_query={@tenant_query} />
+                    </li>
+                  </ul>
+                </div>
+              <% end %>
+            </.rail_card>
 
-          <.rail_card title="Last changed" id="spec-last-changed">
-            <.alternera_detail_list layout="inline" label_width="w-14">
-              <:item label="Date">{changed_day(@view.spec.updated_at)}</:item>
-            </.alternera_detail_list>
-          </.rail_card>
-        </aside>
+            <.rail_card title="Last changed" id="spec-last-changed">
+              <.alternera_detail_list layout="inline" label_width="w-14">
+                <:item label="Date">{changed_day(@view.spec.updated_at)}</:item>
+              </.alternera_detail_list>
+            </.rail_card>
+          </aside>
+        </div>
       </div>
     </div>
   </div>

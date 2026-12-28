@@ -253,10 +253,11 @@
         </section>
 
         <section :if={@tab == "used"} id="kb-entry-used">
-          <p class="alternera-page-note mb-3">
-            Each time this entry was shown on an alert, and whether it helped.
-          </p>
           <div class="alternera-card" style="overflow-x:auto">
+            <.card_head
+              title="Used on"
+              sub="Each time this entry was shown on an alert, and whether it helped."
+            />
             <table class="alternera-table">
               <thead>
                 <tr>

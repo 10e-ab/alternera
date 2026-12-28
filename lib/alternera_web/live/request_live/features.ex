@@ -410,8 +410,13 @@ defmodule AlterneraWeb.RequestLive.Features do
 
     ~H"""
     <section id="request-features">
-      <div class="mb-2 flex flex-wrap items-start gap-3">
-        <p class="min-w-0 grow text-sm text-gray-900 dark:text-gray-100" id="request-features-lead">
+      <%!-- In a card: a sentence above the first card would start this
+           column lower than the nav and the rail. --%>
+      <div class="alternera-card mb-4 flex flex-wrap items-center gap-3 p-4">
+        <p
+          class="min-w-0 grow basis-80 text-sm text-gray-900 dark:text-gray-100"
+          id="request-features-lead"
+        >
           <%= if @spec do %>
             What this request changes in the spec <.link
               id="request-features-spec"
@@ -441,7 +446,7 @@ defmodule AlterneraWeb.RequestLive.Features do
 
       <p
         :if={@view && @view.features == []}
-        class="alternera-card alternera-page-note p-4"
+        class="alternera-card alternera-page-note mb-4 p-4"
         id="request-features-none"
       >
         No scenario yet. {if @editable,
@@ -450,18 +455,24 @@ defmodule AlterneraWeb.RequestLive.Features do
       </p>
 
       <%!-- Scenarios the request adds that sit under no feature yet. --%>
-      <section :for={{feature, _index} <- @unplaced} id="request-features-unplaced">
-        <h2 class="alternera-page-h2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+      <section
+        :for={{feature, _index} <- @unplaced}
+        id="request-features-unplaced"
+        class="alternera-card alternera-feature-card"
+      >
+        <h2 class="alternera-page-h2 alternera-spec-feature flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <span>Not placed under a feature yet</span>
           <span class="grow"></span>
           <span class="alternera-page-note text-sm font-normal">
             {feature_count(feature.scenarios, @early)}
           </span>
         </h2>
-        <.callout :if={@spec} kind={:warning} id="request-features-unplaced-note" class="mb-3">
-          Place each of these under a feature before the request is built: a scenario the spec does not know where to put is not written.
-        </.callout>
-        <div class="alternera-card divide-y divide-gray-200 dark:divide-gray-700">
+        <div :if={@spec} class="px-4 pb-3">
+          <.callout kind={:warning} id="request-features-unplaced-note">
+            Place each of these under a feature before the request is built: a scenario the spec does not know where to put is not written.
+          </.callout>
+        </div>
+        <div class="alternera-feature-rows divide-y divide-gray-200 dark:divide-gray-700">
           <.scenario_row
             :for={entry <- feature.scenarios}
             request_id={@request.id}
@@ -480,12 +491,12 @@ defmodule AlterneraWeb.RequestLive.Features do
         :for={{feature, index} <- @changed}
         id={"request-feature-#{index}"}
         data-feature={feature.name}
-        class="scroll-mt-24"
+        class="alternera-card alternera-feature-card scroll-mt-24"
       >
         <.feature_heading feature={feature} index={index} spec={@spec}>
           {feature_count(feature.scenarios, @early)}
         </.feature_heading>
-        <div class="alternera-card divide-y divide-gray-200 dark:divide-gray-700">
+        <div class="alternera-feature-rows divide-y divide-gray-200 dark:divide-gray-700">
           <.scenario_row
             :for={entry <- feature.scenarios}
             request_id={@request.id}
@@ -508,13 +519,13 @@ defmodule AlterneraWeb.RequestLive.Features do
         id={"request-feature-#{index}"}
         data-feature={feature.name}
         data-unchanged
-        class="scroll-mt-24"
+        class="alternera-card alternera-feature-card scroll-mt-24"
       >
         <% shown = MapSet.member?(@shown, feature.name) %>
         <.feature_heading feature={feature} index={index} spec={@spec}>
           no changes
         </.feature_heading>
-        <div class="alternera-card divide-y divide-gray-200 dark:divide-gray-700">
+        <div class="alternera-feature-rows divide-y divide-gray-200 dark:divide-gray-700">
           <p class="px-4 py-3 text-sm text-gray-700 dark:text-gray-200">
             <%= if feature.scenarios == [] do %>
               No scenario yet in this feature.

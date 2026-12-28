@@ -210,31 +210,39 @@
           <div>
             <%!-- OVERVIEW --%>
             <section :if={@tab == "about"} id="system-about">
+              <%!-- One card per text, as on a request's page: a bare heading
+                   would start this column lower than the nav and the rail. --%>
               <div class="alternera-prose">
-                <.prose_section
-                  id="system-what-it-is"
-                  heading="What it is"
-                  field="what_it_is"
-                  value={@system.what_it_is}
-                  editable={@can_build}
-                  empty="What the system is, who runs it, and how Alternera reaches it."
-                />
-                <.prose_section
-                  id="system-used-for"
-                  heading="What we use it for through Alternera"
-                  field="used_for"
-                  value={@system.used_for}
-                  editable={@can_build}
-                  empty="The flows that run against it, and what each is for."
-                />
-                <.prose_section
-                  id="system-good-to-know"
-                  heading="Good to know"
-                  field="good_to_know"
-                  value={@system.good_to_know}
-                  editable={@can_build}
-                  empty="Maintenance windows, limits, anything that surprised someone."
-                />
+                <div class="alternera-card alternera-prose-card px-5 py-4 mb-3.5">
+                  <.prose_section
+                    id="system-what-it-is"
+                    heading="What it is"
+                    field="what_it_is"
+                    value={@system.what_it_is}
+                    editable={@can_build}
+                    empty="What the system is, who runs it, and how Alternera reaches it."
+                  />
+                </div>
+                <div class="alternera-card alternera-prose-card px-5 py-4 mb-3.5">
+                  <.prose_section
+                    id="system-used-for"
+                    heading="What we use it for through Alternera"
+                    field="used_for"
+                    value={@system.used_for}
+                    editable={@can_build}
+                    empty="The flows that run against it, and what each is for."
+                  />
+                </div>
+                <div class="alternera-card alternera-prose-card px-5 py-4 mb-3.5">
+                  <.prose_section
+                    id="system-good-to-know"
+                    heading="Good to know"
+                    field="good_to_know"
+                    value={@system.good_to_know}
+                    editable={@can_build}
+                    empty="Maintenance windows, limits, anything that surprised someone."
+                  />
+                </div>
               </div>
             </section>
 
@@ -454,39 +462,43 @@
 
             <%!-- TRAFFIC --%>
             <section :if={@tab == "traffic"} id="system-traffic">
-              <div class="alternera-page-toolbar" style="margin-top:0">
-                <div class="alternera-segmented" role="group" aria-label="Period">
-                  <button
-                    :for={{value, label} <- periods()}
-                    id={"period-#{value}"}
-                    class="alternera-segment px-3"
-                    type="button"
-                    aria-pressed={to_string(@period == value)}
-                    phx-click="period"
-                    phx-value-period={value}
-                  >
-                    {label}
-                  </button>
+              <%!-- The period picker is in the chart card's head, not on a
+                   line above it, so the column starts with a card. --%>
+              <div class="alternera-card">
+                <.card_head title={"Calls from Alternera to #{@system.name}"}>
+                  <:actions>
+                    <div class="alternera-segmented" role="group" aria-label="Period">
+                      <button
+                        :for={{value, label} <- periods()}
+                        id={"period-#{value}"}
+                        class="alternera-segment px-3"
+                        type="button"
+                        aria-pressed={to_string(@period == value)}
+                        phx-click="period"
+                        phx-value-period={value}
+                      >
+                        {label}
+                      </button>
+                    </div>
+                  </:actions>
+                </.card_head>
+                <div style="padding:8px 16px 8px">
+                  <%= case period_summary(@period_calls, @overview, @system) do %>
+                    <% nil -> %>
+                      <p class="alternera-page-note" id="system-chart-loading">
+                        {if @period_calls == :failed or @overview == :failed,
+                          do: "The calls could not be read.",
+                          else: "Reading the calls…"}
+                      </p>
+                    <% s -> %>
+                      <.area_chart
+                        id="system-chart"
+                        values={Enum.map(s.series, &elem(&1, 1))}
+                        labels={axis_labels(s, @period)}
+                        label={"Calls per #{if @period == "24h", do: "hour", else: "day"}"}
+                      />
+                  <% end %>
                 </div>
-                <span class="grow"></span>
-                <span class="alternera-page-note">Calls from Alternera to {@system.name}</span>
-              </div>
-              <div class="alternera-card" style="padding:16px 16px 8px">
-                <%= case period_summary(@period_calls, @overview, @system) do %>
-                  <% nil -> %>
-                    <p class="alternera-page-note" id="system-chart-loading">
-                      {if @period_calls == :failed or @overview == :failed,
-                        do: "The calls could not be read.",
-                        else: "Reading the calls…"}
-                    </p>
-                  <% s -> %>
-                    <.area_chart
-                      id="system-chart"
-                      values={Enum.map(s.series, &elem(&1, 1))}
-                      labels={axis_labels(s, @period)}
-                      label={"Calls per #{if @period == "24h", do: "hour", else: "day"}"}
-                    />
-                <% end %>
               </div>
               <div class="alternera-card alternera-card-group" style="overflow:hidden">
                 <.card_head title="By host" />

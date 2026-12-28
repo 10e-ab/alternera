@@ -3267,11 +3267,16 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
   .alternera-request-types .alternera-menu-item[aria-current="page"] { background: var(--alternera-page-soft); font-weight: 600; }
 
   /* Conversation and files of a request, a system, a person (plan 072 phase 4) */
-  .alternera-conversation { display: grid; gap: 14px; max-width: 80ch; }
+  /* One column that may shrink: a grid item is otherwise as wide as its
+     longest unbroken line, and a message with a long task pill ran under
+     the rail. */
+  .alternera-conversation { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; max-width: 80ch; }
   .alternera-message { background: var(--alternera-page-card); border: 1px solid var(--alternera-page-line); border-radius: 10px; padding: 14px 16px; }
   .alternera-message-quiet { background: transparent; border-style: dashed; }
   .alternera-message-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13.5px; margin-bottom: 6px; }
   .alternera-message-head .alternera-avatar { margin: 0; }
+  /* A request's or task's title in a pill is cut at the message's width. */
+  .alternera-message-head .alternera-pill { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .alternera-message-time { margin-left: auto; font-size: 12px; color: var(--alternera-page-muted); }
   .alternera-message-sub { font-size: 13px; color: var(--alternera-page-muted); margin: 0 0 6px; }
   .alternera-message-body { font-size: 14.5px; line-height: 1.6; margin: 0 0 8px; white-space: pre-line; overflow-wrap: anywhere; }
@@ -3674,8 +3679,12 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
   .alternera-prose-card h3,
   .alternera-prose-card > .alternera-fold-row > .alternera-fold-row-line .font-medium { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--alternera-page-muted); }
   .alternera-page-grid .alternera-page-h2 { margin: 28px 0 10px; }
-  /* A spec's feature: a real heading over its scenarios, not a card label. */
-  .alternera-page-grid .alternera-page-h2.alternera-spec-feature { font-size: 18px; font-weight: 650; letter-spacing: 0; text-transform: none; color: inherit; }
+  /* A spec's feature: a real heading over its scenarios, not a card label.
+     It is the head of the feature's card, never a line above it, so the
+     column's first card starts level with the nav and the rail. */
+  .alternera-page-grid .alternera-page-h2.alternera-spec-feature { font-size: 16px; font-weight: 650; letter-spacing: 0; text-transform: none; color: inherit; margin: 0; padding: 12px 16px; }
+  .alternera-feature-card { margin-bottom: 16px; }
+  .alternera-feature-rows { border-top: 1px solid var(--alternera-page-line); }
   .alternera-picture-head h2 { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--alternera-page-muted); margin: 0; }
   .alternera-picture-head p { margin: 2px 0 0; font-size: 13px; color: var(--alternera-page-muted); }
   .alternera-picture-head .alternera-segmented { margin-left: auto; flex-shrink: 0; }
