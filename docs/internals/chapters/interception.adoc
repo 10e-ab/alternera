@@ -11659,8 +11659,11 @@ is held for a step that takes it (`BodyPhase.over_hold?/4`) is
 `:body_too_large` before any step runs, whatever the pipeline's `over_limit`:
 the stored body must not go out in place of the prepared one. What steps hold
 until their Close is given back as not sent when the run ends
-(`Runner.abandon_response_fills/1`), since After never runs. A result that
-stopped is `{:error, refusal}`, `:failed` or `:answered`, and nothing is sent.
+(`Runner.abandon_response_fills/1`), since After never runs in that run. A
+result that stopped is `{:error, refusal}`, `:failed` (with the error's type
+as `error_type`) or `:answered`, and nothing is sent. A simulation's run
+runs the pipeline's After on the answer, as a second run of its own
+(`answered/4`, <<simulator-links>>).
 Headers come back in the stored order: a name whose folded value is unchanged
 keeps its rows, a changed one is written once in its first row's place, and a
 new one goes last.

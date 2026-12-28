@@ -27,6 +27,13 @@ defmodule Alternera.Proxy.Interceptors.SimulationHook do
   @callback count(Simulated.t(), map()) :: :ok
   @callback held(Simulated.t(), String.t(), non_neg_integer()) :: :ok
 
+  # What a run's requests hand on to later ones, by the key a script makes
+  # (`Proxy.Simulated.link_get/2`).
+  @callback link_get(String.t(), String.t()) ::
+              {:ok, term()} | :failed | :wait | :none | :error
+  @callback link_put(String.t(), String.t(), term(), boolean()) ::
+              :ok | :error | {:error, atom()}
+
   @callback children() :: [Supervisor.child_spec() | module() | {module(), term()}]
 
   @compile {:inline, impl: 0}
@@ -52,5 +59,10 @@ defmodule Alternera.Proxy.Interceptors.SimulationHook do
 
   def count(simulated, facts), do: impl().count(simulated, facts)
   def held(simulated, host, ms), do: impl().held(simulated, host, ms)
+  def link_get(tenant_id, key), do: impl().link_get(tenant_id, key)
+
+  def link_put(tenant_id, key, value, dry_run?),
+    do: impl().link_put(tenant_id, key, value, dry_run?)
+
   def children, do: impl().children()
 end

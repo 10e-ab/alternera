@@ -166,6 +166,9 @@ defmodule Alternera.Testing.Simulator.Results do
       "sent" => sum(sent, :sent),
       "failed" => sum(sent, :failed),
       "not_sent" => sum(sent, :not_sent),
+      # Requests left out because the one they depend on failed
+      # (`Simulator.Links`).
+      "skipped" => sum(sent, :skipped),
       # Of the recorded window: requests that cannot be sent as they are,
       # requests the loader handed over after they were due, and whether the
       # run ended before the window was read to its end.
@@ -182,6 +185,7 @@ defmodule Alternera.Testing.Simulator.Results do
             "sent" => Map.get(counts, :sent, 0),
             "failed" => Map.get(counts, :failed, 0),
             "not_sent" => Map.get(counts, :not_sent, 0),
+            "skipped" => Map.get(counts, :skipped, 0),
             "left_out" => Map.get(counts, :left_out, 0),
             # How long the row's requests took when they were recorded.
             "recorded_p50_ms" => percentile(counts, :recorded_us, 0.5),

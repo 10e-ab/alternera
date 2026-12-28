@@ -68,8 +68,123 @@ defmodule Alternera.Plugins.Script.StoreApi do
 
     {table, st} = :luerl_heap.alloc_table(entries, st)
     {:ok, st} = :luerl.set_table_keys(["store"], table, st)
+
+    st =
+      Enum.reduce(
+        [remember: &__MODULE__.lua_remember/2, recall: &__MODULE__.lua_recall/2],
+        st,
+        fn {name, fun}, st ->
+          {fun, st} = :luerl.encode(fun, st)
+          {:ok, st} = :luerl.set_table_keys([Atom.to_string(name)], fun, st)
+          st
+        end
+      )
+
     put_access(st, nil)
   end
+
+  # -- a simulation's linked requests ----------------------------------------
+
+  # The store a simulation's run keeps what its requests hand on to later
+  # ones in. No tenant's store has this name: `$` is not in a store's name.
+  @links "$simulation"
+
+  @doc false
+  # `remember(name, recorded, value)`: in a simulation's run, keeps `value`
+  # for the later requests that `recall` it under `name` and the recorded
+  # value. A nil `value` says that this request made none. Outside a run it
+  # does nothing. A script that read a secret store may not: the value would
+  # come back from `recall` unmarked.
+  def lua_remember([name, recorded | rest], st) when is_binary(name) do
+    case link_key(name, recorded, "remember", st) do
+      nil ->
+        {[false], st}
+
+      key ->
+        access = access!(st, "put")
+
+        if secret_read?(st) do
+          raise_error(
+            :store_refused,
+            "remember: this script read a store marked secret, and a remembered value is not kept secret",
+            st
+          )
+        end
+
+        value = rest |> List.first() |> from_lua(st)
+
+        case Store.put(access.tenant_id, @links, key, value, dry_run?: access.dry_run?) do
+          :ok -> {[true], st}
+          {:error, reason} -> store_error(reason, "remember", @links, st)
+        end
+    end
+  end
+
+  def lua_remember(_args, st), do: usage("remember(name, recorded, value)", st)
+
+  @doc false
+  # `recall(name, recorded)`: the value an earlier request of the run
+  # remembered, or `recorded` itself when none makes it (and outside a run).
+  # When the request that makes it failed, this one is not sent: the script
+  # stops with `simulation_skipped`. While that request is on its way it
+  # stops with `simulation_wait`, and the run starts the pipeline again when
+  # the request is over.
+  def lua_recall([name, recorded | _rest], st) when is_binary(name) do
+    with key when is_binary(key) <- link_key(name, recorded, "recall", st),
+         access = access!(st, "get"),
+         {:ok, %{value: %{} = found}} <- Store.get(access.tenant_id, @links, key) do
+      case found do
+        %{"state" => "ok", "value" => value} ->
+          to_lua(value, st)
+
+        %{"state" => "wait"} ->
+          raise_error(
+            :simulation_wait,
+            "the request that makes #{name} #{link_text(recorded)} is on its way",
+            st
+          )
+
+        _failed ->
+          raise_error(
+            :simulation_skipped,
+            "the request that would have made #{name} #{link_text(recorded)} failed",
+            st
+          )
+      end
+    else
+      {:error, reason} -> store_error(reason, "recall", @links, st)
+      _none -> {[recorded], st}
+    end
+  end
+
+  def lua_recall(_args, st), do: usage("recall(name, recorded)", st)
+
+  # `vars.simulation` is the request's place in a run, which the run sets and
+  # signs (`Pipelines.PreparedRequest`); nil outside a run. In a run a
+  # recorded value that is neither text nor a number is a mistake of the
+  # script, such as a field the recorded answer does not have.
+  defp link_key(name, recorded, call, st) do
+    case :luerl.get_table_keys(["vars", "simulation"], st) do
+      {:ok, place, _st} when is_binary(place) and place != "" ->
+        if is_binary(recorded) or is_number(recorded) do
+          Enum.join([place, name, link_text(recorded)], "|")
+        else
+          raise_error(
+            :store_invalid_value,
+            "#{call}: the recorded value of #{name} must be text or a number, got #{inspect(recorded)}",
+            st
+          )
+        end
+
+      _outside_a_run ->
+        nil
+    end
+  end
+
+  defp link_text(recorded) when is_float(recorded) and trunc(recorded) == recorded,
+    do: Integer.to_string(trunc(recorded))
+
+  defp link_text(recorded), do: to_string(recorded)
 
   @doc """
   Sets what one run may reach: `%{tenant_id, dry_run?}` or nil (no tenant).

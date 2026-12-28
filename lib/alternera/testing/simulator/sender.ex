@@ -39,6 +39,7 @@ defmodule Alternera.Testing.Simulator.Sender do
   alias Alternera.Testing.Simulator.Counts
   alias Alternera.Testing.Simulator.Door
   alias Alternera.Testing.Simulator.Limits
+  alias Alternera.Testing.Simulator.Links
   alias Alternera.Testing.Simulator.Loader
   alias Alternera.Testing.Simulator.Portable
   alias Alternera.Testing.Simulator.Registry, as: Runs
@@ -124,7 +125,11 @@ defmodule Alternera.Testing.Simulator.Sender do
         tenant_id: plan.tenant_id,
         environment_id: plan.environment_id,
         token: token,
-        door: door
+        door: door,
+        # The sender's zero, and whether requests of the run wait for
+        # earlier ones (`Simulator.Links`).
+        start: start,
+        owner: node(owner)
       }
     }
 
@@ -169,6 +174,7 @@ defmodule Alternera.Testing.Simulator.Sender do
     if behind > 0,
       do: count_run(state.run_id, :loader, :behind, [{:requests, behind}])
 
+    expect(state, items)
     queue = Enum.reduce(items, state.queue, &:queue.in/2)
 
     state = %{
@@ -277,8 +283,28 @@ defmodule Alternera.Testing.Simulator.Sender do
       reauthorize?: false,
       compiled: item.compiled,
       request: item.request,
-      source: item.source
+      source: item.source,
+      copy: item.copy
     }
+  end
+
+  # The run's node is told which requests whose pipeline runs on the answer
+  # are coming, as they are handed over and well before they are due: a
+  # later request that recalls what one of them makes waits for it
+  # (`Simulator.Links`), whichever node sends it.
+  defp expect(state, items) do
+    coming =
+      for %{compiled: %{answered: %{}}, source: source} = item <- items,
+          is_binary(source),
+          do: {source, item.copy, item.at}
+
+    owner = node(state.owner)
+
+    cond do
+      coming == [] -> :ok
+      owner == node() -> Links.expect(state.run_id, coming)
+      true -> :erpc.cast(owner, Links, :expect, [state.run_id, coming])
+    end
   end
 
   defp taken(state, {:steady, row_id}) do

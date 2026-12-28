@@ -205,10 +205,12 @@ defmodule AlterneraWeb.SimulationRunLive.Result do
   defp sent_detail(totals) do
     failed = totals["failed"] || 0
     not_sent = totals["not_sent"] || 0
+    skipped = totals["skipped"] || 0
 
     [
       if(failed == 0, do: "None failed", else: "#{number(failed)} failed"),
-      not_sent > 0 && "#{number(not_sent)} not sent"
+      not_sent > 0 && "#{number(not_sent)} not sent",
+      skipped > 0 && "#{number(skipped)} skipped"
     ]
     |> Enum.filter(& &1)
     |> Enum.join(", ")
@@ -478,10 +480,20 @@ defmodule AlterneraWeb.SimulationRunLive.Result do
         n -> ["#{number(n)} left out: they cannot be sent as they are"]
       end
 
-    case behind(row) do
-      0 -> words(sent_failures(row)) ++ left_out
-      n -> words(sent_failures(row)) ++ ["#{number(n)} not sent: the run was behind" | left_out]
-    end
+    # Left out on purpose, so neither a failure nor behind.
+    skipped =
+      case row["skipped"] || 0 do
+        0 -> []
+        n -> ["#{number(n)} skipped: the request they depend on failed"]
+      end
+
+    behind =
+      case behind(row) do
+        0 -> []
+        n -> ["#{number(n)} not sent: the run was behind"]
+      end
+
+    words(sent_failures(row)) ++ behind ++ skipped ++ left_out
   end
 
   # -- failures in words -----------------------------------------------------

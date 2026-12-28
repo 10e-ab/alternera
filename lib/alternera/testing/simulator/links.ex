@@ -1,0 +1,330 @@
+defmodule Alternera.Testing.Simulator.Links do
+  @moduledoc """
+  What a run's requests hand on to later ones: the values a pipeline
+  remembered from an answer, for the pipeline of a later request to recall.
+
+  A client creates an order and then reads it. In a run the read must ask for
+  the order the run created, not the recorded one. The pipeline of the create
+  runs on its answer and remembers the new number under the recorded one
+  (`remember/6`); the pipeline of the read recalls it (`recall/5`).
+
+  ## Which copy
+
+  A recorded request is sent as many times as its row's Volume says. Each
+  copy has a place: the pass through the window and its number among the
+  copies of that request (`"1.2"`: second pass, third copy). A value is
+  remembered for the copy that made it and recalled by the same copy of the
+  later request, so the third read follows the third order. A read with more
+  copies than the order has falls back on the order's first copy of the pass.
+
+  ## Who makes what
+
+  A read waits for the request that makes its value, and for no other, so the
+  run must know what a request makes before it is answered. The first time a
+  kept row is sent, its pipeline's After runs on the *recorded* answer, as a
+  dry run in which `remember` only says what it would remember (`claim/2`,
+  `declare/4`, `declared/2`). From then on the row is the maker of those
+  names and recorded values, in every copy.
+
+  ## Waiting and skipping
+
+  The sender says which requests with an After are coming, as the loader hands
+  them over (`expect/2`), and the connection says when each is over
+  (`finish/4`). A `recall/5` that finds no value answers by what became of
+  its maker in this copy: still on its way is `:wait`, failed is `:failed`
+  (the read is skipped), and no maker at all is `:none` (the read goes out as
+  recorded: its order was created before the window). While an earlier
+  request of the copy has not said what it makes, the answer is `:wait` too.
+
+  The table is kept on the run's node, which a load node asks, and dropped
+  with the run (`drop/1`).
+
+  ## The place a script names
+
+  A script reaches the run with a key that starts with its request's place
+  (`place/5`): the run, the copy, the kept row, when it is due and how to
+  recall. The place is signed with a secret of this node, which is where the
+  pipeline runs and where the key is read (`parse/1`), so a pipeline outside
+  the run cannot make one.
+  """
+
+  @table :simulator_links
+  @poll_ms 25
+  # One value, and all of a run's, in bytes of the external term format.
+  @max_value_bytes 65_536
+  @max_run_bytes 67_108_864
+
+  @type copy :: String.t()
+  @type recalled :: {:ok, term()} | :failed | :wait | :none
+  @type place :: %{
+          run_id: String.t(),
+          copy: copy(),
+          source: String.t() | nil,
+          due: integer(),
+          mode: String.t(),
+          name: String.t()
+        }
+
+  @doc "Creates the table; its owner is `Simulator.Registry`."
+  @spec create_table() :: :ok
+  def create_table do
+    if :ets.whereis(@table) == :undefined do
+      :ets.new(@table, [
+        :named_table,
+        :set,
+        :public,
+        read_concurrency: true,
+        write_concurrency: :auto
+      ])
+    end
+
+    if :persistent_term.get({__MODULE__, :secret}, nil) == nil,
+      do: :persistent_term.put({__MODULE__, :secret}, :crypto.strong_rand_bytes(32))
+
+    :ok
+  end
+
+  # -- the place ----------------------------------------------------------------
+
+  @doc """
+  The place of a request in its run, signed. `mode` is `"run"`, `"nowait"`
+  (a recall never waits) or `"declare"` (see the module documentation).
+  """
+  @spec place(String.t(), copy(), String.t() | nil, integer(), String.t()) :: String.t()
+  def place(run_id, copy, source, due, mode) do
+    text = Enum.join([run_id, copy, source || "", due, mode], "|")
+    text <> "|" <> signature(text)
+  end
+
+  @doc "The key a script's `remember` and `recall` use: a place, the name and the recorded value."
+  @spec key(String.t(), String.t(), term()) :: String.t()
+  def key(place, name, recorded), do: Enum.join([place, name, to_string(recorded)], "|")
+
+  @doc "A store key taken apart, or `:error` for one whose place this node did not sign."
+  @spec parse(term()) :: {:ok, place(), String.t()} | :error
+  def parse(key) when is_binary(key) do
+    with [run_id, copy, source, due, mode, signature, name, recorded]
+         when run_id != "" and name != "" <- String.split(key, "|", parts: 8),
+         true <- signed?(Enum.join([run_id, copy, source, due, mode], "|"), signature),
+         {due, ""} <- Integer.parse(due) do
+      source = if source == "", do: nil, else: source
+
+      {:ok, %{run_id: run_id, copy: copy, source: source, due: due, mode: mode, name: name},
+       recorded}
+    else
+      _other -> :error
+    end
+  end
+
+  def parse(_key), do: :error
+
+  defp signature(text) do
+    secret = :persistent_term.get({__MODULE__, :secret})
+    :hmac |> :crypto.mac(:sha256, secret, text) |> binary_part(0, 16) |> Base.url_encode64()
+  end
+
+  defp signed?(text, signature) do
+    :persistent_term.get({__MODULE__, :secret}, nil) != nil and
+      Plug.Crypto.secure_compare(signature(text), signature)
+  end
+
+  # -- who is coming, and what became of them -------------------------------------
+
+  @doc "Says which requests whose pipeline runs on the answer are coming: `{source, copy, due_us}`."
+  @spec expect(String.t(), [{String.t(), copy(), integer()}]) :: :ok
+  def expect(run_id, coming) do
+    :ets.insert(
+      @table,
+      for({source, copy, due} <- coming, do: {{run_id, :pending, source, copy}, due})
+    )
+
+    :ok
+  rescue
+    # The run ended and the table went with the node's registry.
+    ArgumentError -> :ok
+  end
+
+  @doc "Says that the request is over; one that failed is remembered as such."
+  @spec finish(String.t(), copy(), String.t(), boolean()) :: :ok
+  def finish(run_id, copy, source, ok?) do
+    if not ok?, do: :ets.insert(@table, {{run_id, :failed, source, copy}, true})
+    :ets.delete(@table, {run_id, :pending, source, copy})
+    :ok
+  end
+
+  @doc "Whether the caller is the one to find out what the kept row `source` makes: the first to ask."
+  @spec claim(String.t(), String.t()) :: boolean()
+  def claim(run_id, source), do: :ets.insert_new(@table, {{run_id, :makes, source}, :asked})
+
+  @doc "Says that `source` makes the value of `name` for `recorded`."
+  @spec declare(String.t(), String.t(), String.t(), term()) :: :ok
+  def declare(run_id, source, name, recorded) do
+    :ets.insert(@table, {{run_id, :maker, name, to_string(recorded)}, source})
+    :ok
+  end
+
+  @doc "Says that all `source` makes has been declared."
+  @spec declared(String.t(), String.t()) :: :ok
+  def declared(run_id, source) do
+    :ets.insert(@table, {{run_id, :makes, source}, :known})
+    :ok
+  end
+
+  # -- values -------------------------------------------------------------------
+
+  @doc """
+  Remembers `value` under `name` and the recorded value, for this copy. A nil
+  value says that the request made none, and fails the copies that recall it.
+  A value, or a run's values together, over the limit is refused.
+  """
+  @spec remember(String.t(), copy(), String.t() | nil, String.t(), term(), term()) ::
+          :ok | {:error, :store_value_too_large | :store_full}
+  def remember(run_id, copy, source, name, recorded, value) do
+    recorded = to_string(recorded)
+    bytes = :erlang.external_size(value) + byte_size(name) + byte_size(recorded)
+
+    cond do
+      bytes > @max_value_bytes ->
+        {:error, :store_value_too_large}
+
+      :ets.update_counter(@table, {run_id, :bytes}, bytes, {{run_id, :bytes}, 0}) >
+          @max_run_bytes ->
+        {:error, :store_full}
+
+      true ->
+        kept = if is_nil(value), do: :failed, else: {:ok, value}
+        :ets.insert(@table, {{run_id, :value, copy, name, recorded}, kept})
+        if source, do: declare(run_id, source, name, recorded)
+        :ok
+    end
+  end
+
+  @doc """
+  What the request at `place` recalls for the recorded value. A `:wait` is
+  noted for `wait/4`, which the connection calls before it tries again.
+  """
+  @spec recall_at(place(), term()) :: recalled()
+  def recall_at(%{mode: "declare"}, _recorded), do: :none
+
+  def recall_at(%{run_id: run_id, copy: copy, name: name, due: due} = place, recorded) do
+    case recall(run_id, copy, name, recorded, due) do
+      :wait when place.mode == "nowait" or is_nil(place.source) ->
+        :none
+
+      :wait ->
+        :ets.insert(@table, {{run_id, :waits, place.source, copy}, {name, recorded, due}})
+        :wait
+
+      found ->
+        found
+    end
+  end
+
+  @doc "What the copy recalls under `name` for the recorded value; `due_us` is the asking request's time."
+  @spec recall(String.t(), copy(), String.t(), term(), integer()) :: recalled()
+  def recall(run_id, copy, name, recorded, due_us) do
+    recorded = to_string(recorded)
+    first = first_of_pass(copy)
+    maker = maker(run_id, name, recorded)
+
+    with :none <- value(run_id, copy, name, recorded),
+         :none <- became(run_id, maker, copy),
+         :none <- value(run_id, first, name, recorded),
+         :none <- became(run_id, maker, first) do
+      if maker == nil and undeclared_earlier?(run_id, copy, due_us), do: :wait, else: :none
+    end
+  end
+
+  defp value(run_id, copy, name, recorded) do
+    case :ets.lookup(@table, {run_id, :value, copy, name, recorded}) do
+      [{_key, kept}] -> kept
+      [] -> :none
+    end
+  end
+
+  defp maker(run_id, name, recorded) do
+    case :ets.lookup(@table, {run_id, :maker, name, recorded}) do
+      [{_key, source}] -> source
+      [] -> nil
+    end
+  end
+
+  # What became of the maker's request in this copy, when it left no value.
+  defp became(_run_id, nil, _copy), do: :none
+
+  defp became(run_id, maker, copy) do
+    cond do
+      :ets.member(@table, {run_id, :pending, maker, copy}) -> :wait
+      :ets.member(@table, {run_id, :failed, maker, copy}) -> :failed
+      true -> :none
+    end
+  end
+
+  # An earlier request of the copy that has not said what it makes may make
+  # this value.
+  defp undeclared_earlier?(run_id, copy, due_us) do
+    @table
+    |> :ets.select([
+      {{{run_id, :pending, :"$1", copy}, :"$2"}, [{:<, :"$2", due_us}], [:"$1"]}
+    ])
+    |> Enum.any?(&(:ets.lookup(@table, {run_id, :makes, &1}) != [{{run_id, :makes, &1}, :known}]))
+  end
+
+  defp first_of_pass(copy) do
+    case String.split(copy, ".", parts: 2) do
+      [pass, _number] -> pass <> ".0"
+      _other -> copy
+    end
+  end
+
+  @doc """
+  Waits until the recall that `recall_at/2` noted for the request no longer
+  answers `:wait`, at most `max_ms`. `:ok`, or `:timeout`.
+  """
+  @spec wait(String.t(), String.t(), copy(), non_neg_integer()) :: :ok | :timeout
+  def wait(run_id, source, copy, max_ms) do
+    case :ets.take(@table, {run_id, :waits, source, copy}) do
+      [{_key, {name, recorded, due}}] ->
+        poll(run_id, copy, {name, recorded, due}, System.monotonic_time(:millisecond) + max_ms)
+
+      [] ->
+        :ok
+    end
+  end
+
+  defp poll(run_id, copy, {name, recorded, due} = asked, until) do
+    cond do
+      recall(run_id, copy, name, recorded, due) != :wait ->
+        :ok
+
+      System.monotonic_time(:millisecond) >= until ->
+        :timeout
+
+      true ->
+        Process.sleep(@poll_ms)
+        poll(run_id, copy, asked, until)
+    end
+  end
+
+  # -- the end --------------------------------------------------------------------
+
+  @doc "Forgets a run."
+  @spec drop(String.t()) :: :ok
+  def drop(run_id) do
+    :ets.select_delete(@table, of_run(run_id))
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  @doc "How many entries the run holds on this node."
+  @spec held(String.t()) :: non_neg_integer()
+  def held(run_id) do
+    :ets.select_count(@table, of_run(run_id))
+  rescue
+    ArgumentError -> 0
+  end
+
+  defp of_run(run_id),
+    do: [{{:"$1", :_}, [{:==, {:element, 1, :"$1"}, {:const, run_id}}], [true]}]
+end

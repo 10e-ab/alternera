@@ -567,6 +567,185 @@ defmodule Alternera.Testing.Simulator.RecordedTest do
     end
   end
 
+  describe "requests that depend on each other" do
+    # An order is created and then read. The run's system gives every order
+    # the number 777; the recorded one was 100.
+    defp order_window(ctx) do
+      from = DateTime.add(DateTime.utc_now(), -1, :second)
+
+      for {method, path, index} <- [{"POST", "/orders", 0}, {"GET", "/orders/100", 1}] do
+        at = DateTime.add(from, 10 + index * 20, :millisecond)
+
+        HttpExchange
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: ctx.tenant.id,
+          method: method,
+          url: ctx.url <> path,
+          direction: :forward,
+          status_code: 200,
+          request_headers: %{"host" => "127.0.0.1:#{ctx.upstream.port}"},
+          response_headers: %{"content-type" => "application/json"},
+          response_text_body: ~s({"id":100}),
+          response_time_us: 1_000,
+          client_ip: "127.0.0.1",
+          requested_at: at,
+          responded_at: at
+        })
+        |> Ash.Changeset.force_change_attribute(:id, UUIDv7TestHelper.uuid7_from_datetime(at))
+        |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
+      end
+
+      {from, DateTime.add(from, 60, :millisecond)}
+    end
+
+    defp script(id, source, target) do
+      %{
+        "id" => id,
+        "plugin" => "script",
+        "settings" => %{"language" => "lua", "source" => source, "target" => target}
+      }
+    end
+
+    # Before: a read asks for the order the run made. After: a create
+    # remembers the new number under the recorded one.
+    defp order_pipeline(ctx, remember) do
+      recall = """
+      if req.method ~= "GET" then return "" end
+      return tostring(recall("order", string.match(req.path, "(%d+)$")))
+      """
+
+      AlterneraWeb.ReplaySimulatorHost.private_pipeline(
+        ctx.tenant,
+        [script("recall", recall, %{"in" => "request_headers", "name" => "x-order"})],
+        %{
+          host_pattern: "127.0.0.1",
+          after: [script("remember", remember, %{"in" => "vars", "name" => "remembered"})]
+        }
+      )
+    end
+
+    defp linked(ctx, upstream, remember, attrs \\ %{}) do
+      ctx = Map.merge(ctx, %{upstream: upstream, url: "http://127.0.0.1:#{upstream.port}"})
+      allow_host(ctx, "127.0.0.1")
+      {simulation, _recording} = copied(ctx, simulation(ctx, %{}), order_window(ctx))
+      real = rule("real", "real", %{"host_pattern" => "127.0.0.1", "allow_writes" => true})
+
+      {_run, result} =
+        play(
+          ctx,
+          simulation,
+          Map.merge(
+            %{answer_rules: [real], rest_pipeline_id: order_pipeline(ctx, remember).id},
+            attrs
+          )
+        )
+
+      {result, upstream_requests(upstream)}
+    end
+
+    @remember """
+    if req.method == "POST" then remember("order", recorded.res.json.id, res.json.id) end
+    return ""
+    """
+
+    test "a read asks for the order the run created, not the recorded one", ctx do
+      upstream =
+        start_upstream!(
+          body: ~s({"id":777}),
+          response_headers: [{"content-type", "application/json"}],
+          delay_ms: 150
+        )
+
+      {result, requests} = linked(ctx, upstream, @remember)
+
+      assert %{"sent" => 2, "failed" => 0, "skipped" => 0} = result.totals
+      assert [create, read] = requests
+      assert create =~ "POST /orders"
+      # The read waited for the create's answer, which came after it was due.
+      assert read =~ "GET /orders/100"
+      assert read =~ ~r/x-order: 777/i
+    end
+
+    test "every copy of the read follows its own copy of the create", ctx do
+      upstream =
+        start_upstream!(
+          body: ~s({"id":777}),
+          response_headers: [{"content-type", "application/json"}]
+        )
+
+      {result, requests} = linked(ctx, upstream, @remember, %{rest_volume: 3.0})
+
+      assert %{"sent" => 6, "failed" => 0, "skipped" => 0} = result.totals
+      reads = Enum.filter(requests, &(&1 =~ "GET /orders/100"))
+      assert length(reads) == 3
+      assert Enum.all?(reads, &(&1 =~ ~r/x-order: 777/i))
+    end
+
+    test "a read whose create failed is skipped, and counted as skipped", ctx do
+      upstream = start_upstream!(status: 500, body: "no")
+
+      # The failed answer has no number: the create says so.
+      remember = """
+      if req.method == "POST" then remember("order", recorded.res.json.id, nil) end
+      return ""
+      """
+
+      {result, requests} = linked(ctx, upstream, remember)
+
+      assert %{"sent" => 1, "failed" => 1, "skipped" => 1, "not_sent" => 0} = result.totals
+      assert [create] = requests
+      assert create =~ "POST /orders"
+    end
+
+    test "a create that gets no answer skips its reads, though it remembered nothing", ctx do
+      upstream = start_upstream!(body: ~s({"id":777}))
+      # A port nothing listens on.
+      {:ok, socket} = :gen_tcp.listen(0, [])
+      {:ok, port} = :inet.port(socket)
+      :ok = :gen_tcp.close(socket)
+
+      {result, _requests} = linked(ctx, %{upstream | port: port}, @remember)
+
+      assert %{"failed" => 1, "skipped" => 1} = result.totals
+    end
+
+    test "an After that fails is a problem of the row, and skips the reads", ctx do
+      # No JSON in the answer: `res.json.id` fails the script.
+      upstream = start_upstream!(status: 500, body: "no")
+
+      {result, requests} = linked(ctx, upstream, @remember)
+
+      assert %{"sent" => 1, "failed" => 1, "skipped" => 1} = result.totals
+      assert [_create] = requests
+
+      problems = result.totals["rows"] |> Enum.flat_map(&Map.keys(&1["problems"] || %{}))
+      assert Enum.any?(problems, &(&1 =~ "On the answer: "))
+    end
+
+    test "reads of orders nobody makes do not wait for each other", ctx do
+      upstream = start_upstream!(body: "ok", delay_ms: 400)
+      started = System.monotonic_time(:millisecond)
+
+      # Both requests have an After, and neither makes what the read recalls.
+      {result, requests} = linked(ctx, upstream, ~s(return ""), %{rest_volume: 4.0})
+
+      assert %{"sent" => 8, "skipped" => 0} = result.totals
+      assert length(requests) == 8
+      late = result.totals["rows"] |> Enum.map(&(&1["late_p95_ms"] || 0)) |> Enum.max()
+      assert late < 300, "the requests waited for each other: #{late} ms late"
+      assert System.monotonic_time(:millisecond) - started < 10_000
+    end
+
+    test "a read of what nobody made in the window goes out as recorded", ctx do
+      upstream = start_upstream!(body: "ok")
+
+      {result, requests} = linked(ctx, upstream, ~s(return ""))
+
+      assert %{"sent" => 2, "skipped" => 0} = result.totals
+      assert Enum.any?(requests, &(&1 =~ ~r/x-order: 100/i))
+    end
+  end
+
   describe "a call a sent request led to" do
     test "gets the recorded answer of the call in its place, then none", ctx do
       simulation = simulation(ctx, %{})

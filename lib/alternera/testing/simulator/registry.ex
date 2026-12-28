@@ -35,6 +35,7 @@ defmodule Alternera.Testing.Simulator.Registry do
   alias Alternera.Testing.Simulator.Answers
   alias Alternera.Testing.Simulator.Counts
   alias Alternera.Testing.Simulator.Hosts
+  alias Alternera.Testing.Simulator.Links
   alias Alternera.Testing.Simulator.Portable
 
   @runs :simulator_runs
@@ -356,6 +357,7 @@ defmodule Alternera.Testing.Simulator.Registry do
     :ets.new(@sessions, [:named_table, :bag, :public, write_concurrency: true])
     Counts.create_table()
     Answers.create_table()
+    Links.create_table()
     :ok = Hosts.subscribe()
     watch_recorder()
     {_ref, _members} = :pg.monitor(@scope, @group)
@@ -427,6 +429,7 @@ defmodule Alternera.Testing.Simulator.Registry do
       IntrospectionCache.forget_run(run_id)
       Counts.drop(run_id)
       Answers.drop(run_id)
+      Links.drop(run_id)
     end
 
     Process.send_after(self(), :sweep, @sweep_ms)

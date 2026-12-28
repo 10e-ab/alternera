@@ -88,25 +88,72 @@ arrows. **Everything else** takes the requests no row matches.
   0 none goes. The copies are spread evenly over the time until the next
   recorded request.
 - **Prepared by** runs a private pipeline on each request just before it is
-  sent, to give it a new order number or today's date for example.
+  sent, to give it a new order number or today's date for example. Its After
+  section runs on the answer
+  ([Requests that depend on each other](#requests-that-depend-on-each-other)).
 - **Recorded** and **To send** say how many requests of the window the row
   takes, and how many one pass sends at its Volume.
 
 Under **Saved requests at a steady rate**, a simulation can send saved
 requests as well, with or without a window.
 
-Each row sends one saved request at its own rate, such as 120 a minute.
-**Volume** multiplies the rate: 10 sends ten times as much, 0.5 half as much
-and 0 nothing, so a row can be left out without removing it. Under the rows
-stands how many requests that makes in all.
+### Requests that depend on each other
 
-**Prepared by** runs a private pipeline on each request before it is sent, to
-give every one a new order number for example. While the tenant masks anything,
-only someone who may see unmasked values can start a simulation that uses one.
+A client creates an order and then reads it. In a run the read must ask for
+the order the run created, not the recorded one. The pipeline under
+**Prepared by** does both halves, with two helpers of a
+[Script](plugin-script.md) step:
 
-Requests go out at their planned times and never wait for earlier answers. The
-list shows a saved request's method and host. The rest of its URL is left out,
-because it can hold credentials.
+```lua
+-- After, on the answer to the create
+remember("order", recorded.res.json.id, res.json and res.json.id)
+
+-- Before, on the read
+return "/orders/" .. recall("order", req.path_params.id)
+```
+
+In a run the pipeline's After section runs too, on the answer that came
+back. There `res` is that answer and `recorded.res` the answer that was
+recorded for the request: its `status`, `headers`, `body`, and `json` when
+the body is JSON of at most 256 KB. `remember(name, recorded, value)` keeps
+the new value under a name of your choice and the recorded value.
+`recall(name, recorded)` in a later request gives the new value back.
+
+- **The read waits for its create, and for nothing else.** A request whose
+  `recall` asks for a value that an earlier request is about to make is held
+  until that request is answered, for at most 25 seconds. Its pipeline then
+  runs again from the start, so a step before the `recall` runs twice. A
+  read that waits leaves late, and the run page counts it as late.
+- **Copies stay together.** At Volume 10 the third copy of the read gets the
+  number the third copy of the create remembered. A read with more copies
+  than the create falls back on the create's first copy.
+- **A failed create skips its reads.** When the create got no answer, when
+  its After section failed, or when it remembered no value (`remember` with
+  nil, as in the example for an answer without a number), the read is not
+  sent. It is counted as **skipped**, not as failed, so one failure does not
+  look like many.
+- **A value nobody creates goes as recorded.** `recall` gives the recorded
+  value back when no request of the window makes it, such as an order
+  created before the window.
+
+To know which request makes which value before any is answered, the run
+first runs the After section of each recorded request once on its *recorded*
+answer, as a dry run in which `remember` only notes the name and the
+recorded value. So call `remember` wherever the recorded answer has the
+value, whatever the new answer looks like.
+
+An After section that fails shows among the row's notes on the run page,
+with its error. An answer larger than 1 MB is not read: its After section
+does not run, and the requests that recall its values are skipped. A
+remembered value may be 64 KB at most, and a run's values 64 MB together.
+A script that has read a store marked secret cannot remember anything,
+because a recalled value is not kept secret. The After section is a run of
+its own: the variables the Before section set are not there.
+
+Saved requests at a steady rate have no copies and no recorded answer: they
+share one set of remembered values, `recorded` is nil, and a `recall` never
+waits. Outside a simulation's run, in Replay and in a preview, `remember`
+does nothing and `recall` gives the recorded value back.
 
 ### What answers
 

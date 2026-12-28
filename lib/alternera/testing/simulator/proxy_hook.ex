@@ -10,18 +10,22 @@ defmodule Alternera.Testing.Simulator.ProxyHook do
 
   @behaviour Alternera.Proxy.Interceptors.SimulationHook
 
+  require Logger
+
   alias Alternera.Pipelines.WireSecrets
   alias Alternera.Proxy.ClientLimits.Rate
   alias Alternera.Proxy.Simulated
   alias Alternera.Testing.Simulator.Answers
   alias Alternera.Testing.Simulator.Counts
   alias Alternera.Testing.Simulator.Hosts
+  alias Alternera.Testing.Simulator.Links
   alias Alternera.Testing.Simulator.Registry, as: Runs
   alias Alternera.Testing.Simulator.Rules
 
   # A run's result lists this many different calls apart, the rest of a send
   # row's together.
   @max_calls 500
+  @links_timeout_ms 5_000
 
   @impl true
   def children, do: [Alternera.Testing.Simulator.Supervisor]
@@ -155,6 +159,64 @@ defmodule Alternera.Testing.Simulator.ProxyHook do
       {:refuse, retry_ms, _state} -> {:hold, retry_ms}
       {:ok, _state} -> :ok
     end
+  end
+
+  # -- linked requests --------------------------------------------------------
+
+  @impl true
+  def link_get(tenant_id, key) do
+    with {:ok, place, recorded} <- Links.parse(key),
+         {:ok, owner} <- owner(place.run_id, tenant_id) do
+      at(owner, :recall_at, [place, recorded])
+    else
+      _not_a_run_of_the_tenant -> :error
+    end
+  end
+
+  # In the dry run that finds out what a request makes, `remember` only says
+  # so (`Links.declare/4`); any other dry run keeps nothing.
+  @impl true
+  def link_put(tenant_id, key, value, dry_run?) do
+    with {:ok, place, recorded} <- Links.parse(key),
+         {:ok, owner} <- owner(place.run_id, tenant_id) do
+      cond do
+        place.mode == "declare" and is_binary(place.source) ->
+          at(owner, :declare, [place.run_id, place.source, place.name, recorded])
+
+        dry_run? or place.mode == "declare" ->
+          :ok
+
+        true ->
+          at(owner, :remember, [
+            place.run_id,
+            place.copy,
+            place.source,
+            place.name,
+            recorded,
+            value
+          ])
+      end
+    else
+      _not_a_run_of_the_tenant -> :error
+    end
+  end
+
+  # The values are kept on the run's node (`Simulator.Links`).
+  defp owner(run_id, tenant_id) do
+    case Runs.part(run_id, :head) do
+      %{tenant_id: ^tenant_id, owner: owner} -> {:ok, owner}
+      _another_tenants_or_gone -> :error
+    end
+  end
+
+  defp at(owner, function, args) when owner == node(), do: apply(Links, function, args)
+
+  defp at(owner, function, args) do
+    :erpc.call(owner, Links, function, args, @links_timeout_ms)
+  catch
+    kind, reason ->
+      Logger.warning("[Simulator] #{owner} did not answer for a link: #{inspect({kind, reason})}")
+      :error
   end
 
   @impl true

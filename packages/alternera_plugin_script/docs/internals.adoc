@@ -480,7 +480,15 @@ which `call/5` and the record calls return as `{:error, {:script_fail,
 turns into the step's `{:error, type, message}` or `{:error, type,
 message, status}`; a record script's keeps its type and message only)
 and `stream` (it does nothing: the line is read from the text,
-`Reads.stream/1`), and the `json` and `xml` tables; the `store` table
+`Reads.stream/1`), and the `json` and `xml` tables; `remember` and
+`recall`, a put and a get on the store `$simulation` with a key made of the
+variable `simulation`, a signed place that only a simulation's run can make
+(without the variable `remember` does nothing and `recall` returns its
+second argument; a value marked failed stops the script with
+`simulation_skipped` and one on its way with `simulation_wait`; `remember`
+after a read from a secret store is `store_refused`, and a recorded value
+that is neither text nor a number `store_invalid_value`), and the global
+`recorded`, the variable of that name; the `store` table
 (`Script.StoreApi.install/1`; a read from a store marked secret sets a
 private flag that `call/5` and a held record run return as
 `{:secret_read, result}` around the result, and `Plugins.Script` then

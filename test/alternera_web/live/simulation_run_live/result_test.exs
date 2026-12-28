@@ -60,6 +60,39 @@ defmodule AlterneraWeb.SimulationRunLive.ResultTest do
       assert %{label: "Average rate", value: "10.3 a second"} = tile(run, "rate")
     end
 
+    test "the requests a run skipped are said beside the failed, and only when there are any" do
+      totals = %{"elapsed_s" => 18, "planned" => 6000, "sent" => 186}
+
+      assert %{detail: "None failed, 2 skipped"} =
+               tile(run(%{totals: Map.put(totals, "skipped", 2)}), "sent")
+
+      assert %{detail: "3 failed, 4 not sent, 1,200 skipped"} =
+               tile(
+                 run(%{
+                   totals: Map.merge(totals, %{"failed" => 3, "not_sent" => 4, "skipped" => 1200})
+                 }),
+                 "sent"
+               )
+
+      # A run from before the count, and one that skipped nothing.
+      assert %{detail: "None failed"} = tile(run(%{totals: totals}), "sent")
+
+      assert %{detail: "None failed"} =
+               tile(run(%{totals: Map.put(totals, "skipped", 0)}), "sent")
+    end
+
+    test "a run that only skipped requests is not behind" do
+      skipped = %{"late_p95_ms" => 2, "planned" => 600, "sent" => 400, "skipped" => 200}
+      run = run(%{totals: %{"skipped" => 200, "rows" => [skipped]}})
+
+      assert %{value: "On time", detail: "95 of 100 left within 2 ms of their time"} =
+               Result.pace(run)
+
+      # Nothing of the row left at all: every request was skipped.
+      none = %{"planned" => 600, "sent" => 0, "skipped" => 600}
+      assert %{value: "–"} = Result.pace(run(%{totals: %{"rows" => [none]}}))
+    end
+
     test "a run that has only begun, and one whose last answers came after its time" do
       assert %{value: "0 seconds of 10 minutes"} = tile(run(), "time")
       assert %{value: "0 of 6,000", detail: "None failed"} = tile(run(), "sent")
@@ -267,6 +300,37 @@ defmodule AlterneraWeb.SimulationRunLive.ResultTest do
 
       assert invoice.notes == ["Volume ×0, not sent"]
       assert narrow == %{}
+    end
+
+    test "a row says the requests it skipped, after its failures and before those left out" do
+      row = %{
+        "id" => "a",
+        "planned" => 6000,
+        "sent" => 100,
+        "failed" => 2,
+        "skipped" => 1200,
+        "left_out" => 3,
+        "problems" => %{"No answer in time." => 2, "Behind." => 5}
+      }
+
+      assert [%{notes: notes, failed: 2}] = Result.sent(run(%{totals: %{"rows" => [row]}}))
+
+      assert notes == [
+               "2 failed: No answer in time",
+               "5 not sent: the run was behind",
+               "1,200 skipped: the request they depend on failed",
+               "3 left out: they cannot be sent as they are"
+             ]
+
+      only = %{"id" => "a", "sent" => 100, "skipped" => 1}
+
+      assert [%{notes: ["1 skipped: the request they depend on failed"]}] =
+               Result.sent(run(%{totals: %{"rows" => [only]}}))
+
+      # A run from before the count, and a row that skipped nothing.
+      for row <- [%{"id" => "a", "sent" => 100}, %{"id" => "a", "sent" => 100, "skipped" => 0}] do
+        assert [%{notes: []}] = Result.sent(run(%{totals: %{"rows" => [row]}}))
+      end
     end
 
     test "a row whose requests went to several hosts is narrowed by what they share" do

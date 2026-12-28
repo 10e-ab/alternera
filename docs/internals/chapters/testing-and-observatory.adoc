@@ -1196,6 +1196,10 @@ recording when `rest_answer` is `recorded`.
 | Read the kept copy a stretch ahead of the clock for the sender, and hold
   the recorded answers of that stretch for the doors.
 
+| `Links`
+| What a run's requests hand on to later ones: the values a pipeline
+  remembered from an answer, on the run's node.
+
 | `Outline`
 | Says for the setup page what the rows and rules mean for the window.
 
@@ -1310,6 +1314,89 @@ its own clock when it takes the entries (`Answers.put_from/2`). The sender asks 
 requests wait, merges them with the steady rows by due time, and never
 sends one it was not handed: a loader that is behind makes requests late,
 counted as `loaded_late`.
+
+[[simulator-links]]
+==== Requests that depend on each other
+
+A client creates an order and then reads it; in a run the read must name the
+order the run created. The pipeline of a send row does both halves. Its
+request side prepares the request, as before, and for a run its After runs
+too, on the answer: `PreparedRequest.compile/2` keeps the pipeline a second
+time with nothing before the Continue (`answered`, nil for a pipeline with
+no After), and `PreparedRequest.answered/4` runs the response phase and the
+response body phase of it on the answer the connection read. It is a run of
+its own, so the variables the request side set are not there, and what its
+steps leave is read by nobody.
+
+A script reaches the run through two helpers of the Script package,
+`remember(name, recorded, value)` and `recall(name, recorded)`. They are a
+`put` and a `get` on a store named `$simulation`, a name no tenant's store
+can have, with a key made of the variable `simulation`, the name and the
+recorded value. `PreparedRequest.run/3` and `answered/4` set that variable
+(`:vars`) to the request's place, `Links.place/5`: the run's id, the copy,
+the kept row, the time the request is due in the run and a mode, signed
+with a secret of the node (HMAC-SHA-256, 16 bytes of it). The pipeline runs
+on the node that made the place, and `ProxyHook` reads the key there
+(`Links.parse/1`), so a variable some other pipeline sets names no run.
+`answered/4` also sets `recorded`, the recorded answer of the kept row
+(`Kept.response/1`: status, headers, body, and `json` for a body of at most
+262,144 bytes), which the script reads as the global `recorded`.
+`Pipelines.PluginStore` hands the two calls of that store to
+`Proxy.Simulated.link_get/2` and `link_put/4`, and `ProxyHook` checks that
+the run in the key is one of the store's tenant and calls `Simulator.Links`
+on the run's node (`head.owner`), over `:erpc` from a load node. Without
+the variable, in Replay and in a preview, `remember` does nothing and
+`recall` returns the recorded value. `remember` after a read from a store
+marked secret is refused (`store_refused`): a recalled value carries no
+secret mark.
+
+`Links` is an ETS table on the run's node, made by `Registry` and dropped
+with the run. A copy is `"<pass>.<number>"`, the pass through the window and
+the number among the copies of one recorded request (`Loader`); a steady
+row's requests all have `"0.0"`.
+
+A read waits for the request that makes its value and for no other, so the
+run finds out what a request makes before it is answered. The first
+connection to send a kept row whose pipeline has an After (`Links.claim/2`)
+runs `answered/4` on the row's *recorded* answer, as a dry run with the mode
+`declare`: there `remember` only records that this kept row makes the name
+and recorded value (`Links.declare/4`, the `:maker` entry), `recall` finds
+nothing, and `Links.declared/2` ends it. A failure of that run is logged at
+debug level, since a recorded answer may be one the steps do not take.
+
+* `Sender` tells the run's node which requests with an After are coming, as
+  the loader hands them over and well before they are due (`Links.expect/2`,
+  an `:erpc.cast` from a load node): a `:pending` entry per kept row and
+  copy, with its due time. `Connection` ends it (`Links.finish/4`), and a
+  request that was not sent, got no answer, got one over the limit or whose
+  After failed leaves a `:failed` entry.
+* `remember/6` keeps `{:ok, value}`, or `:failed` for nil, under the copy,
+  the name and the recorded value. A value over 65,536 bytes of the external
+  term format is `store_value_too_large`, and a run's values over
+  67,108,864 bytes together `store_full`.
+* `recall/5` gives the copy's value. Without one it goes by the maker's
+  entry for the copy: `:wait` while pending, `:failed` when failed. Then the
+  same for the pass's first copy, for a read with more copies than its
+  create. With no maker it is `:wait` while an earlier request of the copy
+  has not declared what it makes, else `:none`.
+
+A script's `recall` that gets `:wait` stops with the error type
+`simulation_wait`, and `Links.recall_at/2` notes what it asked for.
+`PreparedRequest` returns the type as the refusal's `error_type`, and
+`Connection` calls `Links.wait/4` on the run's node, which polls that recall
+every 25 ms for at most the request timeout less 5 s, and then runs the
+pipeline again from its start. It waits so three times at most; after that,
+or after a wait that timed out, the place has the mode `nowait` and a
+`:wait` is `:none`. A steady row's place is without a kept row and never
+waits. A `recall` that gets `:failed` stops with `simulation_skipped`, and
+the connection counts the request as `skipped`, neither sent nor failed
+(`totals["skipped"]`, and each row's).
+
+For a pipeline with an After the connection keeps the answer's head and
+body, up to 1,048,576 bytes (a larger body is let go and After does not
+run), decompresses it and runs `answered/4`. An After that fails is counted
+as a problem of the row, `On the answer: …`, which the run page shows among
+the row's notes.
 
 [[simulator-load-nodes]]
 ==== Load nodes
