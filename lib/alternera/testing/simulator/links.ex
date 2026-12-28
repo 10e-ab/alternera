@@ -189,21 +189,32 @@ defmodule Alternera.Testing.Simulator.Links do
           :ok | {:error, :store_value_too_large | :store_full}
   def remember(run_id, copy, source, name, recorded, value) do
     recorded = to_string(recorded)
+    key = {run_id, :value, copy, name, recorded}
     bytes = :erlang.external_size(value) + byte_size(name) + byte_size(recorded)
+
+    # A value written again takes the room of the new one only: the entry
+    # keeps its size, which is given back here.
+    before =
+      case :ets.lookup(@table, key) do
+        [{_key, _kept, size}] -> size
+        [] -> 0
+      end
+
+    added = bytes - before
 
     cond do
       bytes > @max_value_bytes ->
         {:error, :store_value_too_large}
 
-      :ets.update_counter(@table, {run_id, :bytes}, bytes, {{run_id, :bytes}, 0}) >
+      :ets.update_counter(@table, {run_id, :bytes}, added, {{run_id, :bytes}, 0}) >
           @max_run_bytes ->
         # A refused value takes no room.
-        :ets.update_counter(@table, {run_id, :bytes}, -bytes)
+        :ets.update_counter(@table, {run_id, :bytes}, -added)
         {:error, :store_full}
 
       true ->
         kept = if is_nil(value), do: :failed, else: {:ok, value}
-        :ets.insert(@table, {{run_id, :value, copy, name, recorded}, kept})
+        :ets.insert(@table, {key, kept, bytes})
         if source, do: declare(run_id, source, name, recorded)
         :ok
     end
@@ -247,7 +258,7 @@ defmodule Alternera.Testing.Simulator.Links do
 
   defp value(run_id, copy, name, recorded) do
     case :ets.lookup(@table, {run_id, :value, copy, name, recorded}) do
-      [{_key, kept}] -> kept
+      [{_key, kept, _bytes}] -> kept
       [] -> :none
     end
   end
@@ -341,7 +352,8 @@ defmodule Alternera.Testing.Simulator.Links do
       {{run_id, :_}, :_},
       {{run_id, :_, :_}, :_},
       {{run_id, :_, :_, :_}, :_},
-      {{run_id, :_, :_, :_, :_}, :_}
+      # A value, kept with its size.
+      {{run_id, :_, :_, :_, :_}, :_, :_}
     ]
   end
 end

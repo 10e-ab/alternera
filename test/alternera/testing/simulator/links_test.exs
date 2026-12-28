@@ -57,6 +57,16 @@ defmodule Alternera.Testing.Simulator.LinksTest do
       # A refused value takes no room: a small one still fits.
       assert Links.remember(run, "0.0", "create", "order", 100, 777) == :ok
     end
+
+    test "a value written again takes the room of the new one only", %{run: run} do
+      value = String.duplicate("x", 60_000)
+
+      # Twice the run's limit, under one name and recorded value.
+      results = for _n <- 1..2_400, do: Links.remember(run, "0.0", "create", "body", 1, value)
+
+      assert Enum.uniq(results) == [:ok]
+      assert Links.recall(run, "0.0", "body", 1, 50) == {:ok, value}
+    end
   end
 
   describe "what became of the request that makes a value" do
