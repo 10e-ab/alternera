@@ -435,11 +435,12 @@ defmodule Alternera.Proxy.Streaming.H2BodySpoolTest do
       test_pid = self()
       handler = {:bridge_upload, System.unique_integer()}
 
+      # Another test's event is ignored: a handler that raises is detached.
       :telemetry.attach(
         handler,
         [:alternera, :streaming, :bridge, :decided],
-        fn _event, _measurements, %{tenant_id: ^tenant_id} = meta, _ ->
-          send(test_pid, {:bridged, meta.decision})
+        fn _event, _measurements, metadata, _ ->
+          if metadata.tenant_id == tenant_id, do: send(test_pid, {:bridged, metadata.decision})
         end,
         nil
       )

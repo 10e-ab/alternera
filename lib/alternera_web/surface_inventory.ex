@@ -329,12 +329,15 @@ defmodule AlterneraWeb.SurfaceInventory do
         do: function
   end
 
+  # In this process, not in tasks: `reached` holds the call graph, tens of
+  # megabytes, and a task is sent a copy of what its function holds. A send
+  # does not yield while it copies, and one per tool and LiveView, back to
+  # back, held up the module loads and `:persistent_term` writes of the whole
+  # node for seconds: requests in other tests timed out behind them.
   defp invert(items, name, reached) do
-    items
-    |> Task.async_stream(&{name.(&1), reached.(&1)}, timeout: :infinity, ordered: false)
-    |> Enum.reduce(%{}, fn {:ok, {name, keys}}, acc ->
-      Enum.reduce(keys, acc, fn key, acc -> Map.update(acc, key, [name], &[name | &1]) end)
-    end)
+    for item <- items, key <- reached.(item), reduce: %{} do
+      acc -> Map.update(acc, key, [name.(item)], &[name.(item) | &1])
+    end
   end
 
   defp action_name(%{name: name}), do: name

@@ -170,11 +170,13 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderOverridesTest do
       test_pid = self()
       handler = {:spool_override, System.unique_integer()}
 
+      # Another test's event is ignored: a handler that raises is detached.
       :telemetry.attach(
         handler,
         [:alternera, :body_spool, :spilled],
-        fn _event, measurements, %{tenant_id: ^tenant_id}, _ ->
-          send(test_pid, {:spilled, measurements.threshold})
+        fn _event, measurements, metadata, _ ->
+          if metadata.tenant_id == tenant_id,
+            do: send(test_pid, {:spilled, measurements.threshold})
         end,
         nil
       )

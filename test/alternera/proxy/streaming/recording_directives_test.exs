@@ -121,10 +121,14 @@ defmodule Alternera.Proxy.Streaming.RecordingDirectivesTest do
     tenant_id = tenant.id
     handler = {:directives_total, System.unique_integer()}
 
+    # Telemetry is global and a handler that raises is detached for good:
+    # another test's event is ignored here, never a clause that does not match.
     :telemetry.attach(
       handler,
       [:alternera, :hot_path, :total_request],
-      fn _event, _measurements, %{tenant_id: ^tenant_id}, _ -> send(test_pid, :served) end,
+      fn _event, _measurements, metadata, _ ->
+        if metadata.tenant_id == tenant_id, do: send(test_pid, :served)
+      end,
       nil
     )
 
