@@ -3185,12 +3185,12 @@ The [**Pipelines**](app:/pipelines?pipelines_tab=pipelines) tab of the
 [Workbench](workbench.md) tab, **Export** opens the
 [export page](import-export.md#choosing-what-to-export) with every
 pipeline ticked and **Import**
-leads to the [import page](import-export.md#importing). The filter
-panel, which collapses to a bar showing how many filters are active,
-narrows the list by **Name/Description** (a substring of either),
-**Pattern** (a substring of the host pattern), **Status** and **Pivot**
-(**Continue**, **Upstream** or **Own steps**). **Clear** resets those
-four; label chips have their own **Clear all**. **Refresh** reads the
+leads to the [import page](import-export.md#importing). The toolbar's
+first line narrows the list by **Name/Description** (a substring of
+either), **Pattern** (a substring of the host pattern), **Status** and
+**Pivot** (**Continue**, **Upstream** or **Own steps**); a filter in use
+has an amber border. **Clear** resets those
+four; label chips have their own **Clear all**. The refresh button reads the
 list again, with its page, sort and filters kept; the list also
 [updates on its own](#when-someone-else-changes-a-pipeline).
 
@@ -3207,7 +3207,8 @@ carry. A private pipeline's pattern is `*`, so a `host` label is how it
 sorts under the host it serves. The **Pipelines** field of the
 tenant's [**Tree views**](tenant-settings.md#tree-views) card replaces
 the `host` default, keeping only keys your pipelines carry. The tree
-always shows every matching pipeline.
+holds every matching pipeline; a group of more than fifty shows the
+first fifty and **Show 50 more**.
 
 The levels:
 
@@ -3220,22 +3221,35 @@ The levels:
 - **Collapse all** folds the tree, and Alt-clicking a chevron folds or
   opens a whole branch.
 
-Pointing at a group shows its buttons on the right: its test buttons, an
-on/off switch and **Delete all**.
+The tree is one list with a header row, so each kind of figure is read
+straight down. A group row shows the key and its value, then **Tests**
+(**2 failing**), **Updates** (the tests with updates to review),
+**Pipelines** (how many it holds), its on/off switch and a ⋮ menu.
 
 - The switch is on when every pipeline under the group is enabled, and
   its knob sits halfway along the off track when only some are (pointing
   at it says how many, "2 of 3 on"). A click enables them all, or
   disables them all when they already are.
-- **Delete all** asks for confirmation.
-- A toast reports the outcome of both.
+- The menu has **Run tests**, **Schedule tests…**, **Review N failures**
+  and **Review N updates** (see [pipeline tests](pipeline-tests.md)),
+  **Enable all**, **Disable all** and **Delete all N pipelines**, which
+  asks for confirmation.
+- A toast reports the outcome.
 
-A leaf shows the priority as `P100`, the name, the host pattern, a
-**private** or **Continue** badge when it applies, and inline buttons in
-the order of the table's expanded row: a pencil to edit, a paper plane
-to [send a request](replay.md#replaying-from-a-pipeline) (not on a
-private pipeline), a beaker to open the [match tester](#the-match-tester),
-the pipeline's on/off switch and a bin to delete.
+A pipeline's row shows the priority as `P100`, the name, the host
+pattern and a **private** or **Continue** badge when it applies, then
+how its tests fared, its switch and a pencil to edit it. Its ⋮ menu has
+**Send a request…** (not on a private pipeline; see
+[replaying](replay.md#replaying-from-a-pipeline)), **Match tester** (see
+[the match tester](#the-match-tester)) and **Delete**.
+
+**Needs attention**, over the list while a test fails or has updates,
+says how many. **Show only** with **N failing** or **N updates** narrows
+the tree to the pipelines of those tests and opens the groups on the way
+to them; a group's own count does the same for that group. While the
+tree is narrowed, a group's counts, switch and **Delete all** are about
+the pipelines shown. **Show all** brings the rest back, with the groups
+open as they were; so does fixing the last one.
 
 Clicking a label in a pipeline's expanded details, in either view, adds a
 `key: value` chip under **Labels:** that narrows the list to pipelines
@@ -3272,8 +3286,8 @@ pipeline), **Match tester**, **Save as recipe…**
 on a pipeline with [pipeline tests](pipeline-tests.md) (it opens the
 recipe editor filled in from it; see [Recipes](assistant.md#recipes))
 and **Delete**. Where the row is too narrow for them, they are in an
-**Actions** menu instead. A tree row has all but **Save as recipe…** as
-its own buttons. A description cut short in the row shows in full when
+**Actions** menu instead. A tree row has all but **Save as recipe…**
+itself. A description cut short in the row shows in full when
 you point at it. Then:
 
 - **Labels:** each label as a chip that filters the list (above).
@@ -3306,8 +3320,8 @@ you point at it. Then:
 
 One pipeline: its switch, on a tree leaf or in the table's **On**
 column, and **Delete** in the expanded row. A disabled pipeline's row
-is dimmed in both views. Many pipelines: the switch
-and **Delete all** that pointing at a tree group shows, the last after
+is dimmed in both views. Many pipelines: the switch on a group's row in
+the tree, and **Delete all** in its ⋮ menu, the last after
 a confirmation. Creating, changing and deleting pipelines needs the
 `developer` or `tenant_admin` role, in the application, over the JSON:API and through
 the MCP tools. Other members read: they see the list and the
@@ -5622,8 +5636,10 @@ runs interpreted, from the cache, which a call fills when it is empty.
 ## Compilation status [pro]
 
 With the `compiled_pipelines` feature licensed, a tenant admin, a
-developer or a super admin sees a compilation bar above the
-[list](app:/pipelines?pipelines_tab=pipelines); other members do not.
+developer or a super admin sees which version is active on a button in
+the toolbar of the [list](app:/pipelines?pipelines_tab=pipelines), with
+a word when it needs a look; it opens the compile controls in place.
+Other members do not have it.
 **Compile Pipelines** is disabled while a compile runs or while the
 tenant has no enabled pipeline. It opens **Compilation Options**:
 **Version Name** (optional), **Record pipeline executions** (on by
@@ -5680,10 +5696,10 @@ client](members-and-clients.md#pinning-a-version-to-one-client).
 ### After a licence lapse
 
 Nothing on the proxy path checks the licence, so an active version
-keeps serving. While a version is active the bar stays, with a notice
+keeps serving. While a version is active the controls stay, with a notice
 in place of **Compile Pipelines**, **Source** and the bin, and
 **Activate** only for **None (Use Interpreted)**. Once None is active
-the bar is gone; stored versions are kept for when the licence returns.
+they are gone; stored versions are kept for when the licence returns.
 Activating or deleting a version is refused with "Compiled pipelines are
 not covered by the current licence. Only None (Use Interpreted) can be
 activated." The MCP tools follow the same rule:

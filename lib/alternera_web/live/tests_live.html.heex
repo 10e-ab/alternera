@@ -47,13 +47,60 @@
       >
         <span class="hero-arrow-up-tray w-3.5 h-3.5 mr-1" /> Import
       </.link>
+      <%!-- Creating a test needs the tenant admin or developer role; the
+            controls are left out for everyone else. The list is a component
+            of its own, so they name it as their target. --%>
+      <.actions_menu
+        :if={@active_tab == "mocks_spies" and @can_create_test}
+        id="new-test-menu-dropdown"
+        palette_scope="New test"
+        trigger_id="new-test-menu-button"
+        trigger_class="alternera-btn alternera-btn-primary alternera-btn-sm whitespace-nowrap"
+        menu_id="new-test-menu"
+        width="min-w-[10rem]"
+      >
+        <:trigger>
+          <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> New
+          <.icon name="hero-chevron-down" class="w-3.5 h-3.5 ml-1" />
+        </:trigger>
+        <:group>
+          <button
+            :for={
+              {type, label, pill} <- [
+                {"mock", "Mock", "alternera-pill-purple"},
+                {"spy", "Spy", "alternera-pill-cyan"}
+              ]
+            }
+            type="button"
+            id={"new-test-menu-#{type}"}
+            data-palette-label={"New #{label}"}
+            phx-click="new_test"
+            phx-value-type={type}
+            phx-target="#tests-list-tab-mocks_spies"
+            class="alternera-menu-item gap-2"
+          >
+            <span class={["alternera-pill px-1.5 text-[10px] font-semibold", pill]}>{label}</span>
+            New {label}
+          </button>
+        </:group>
+      </.actions_menu>
+      <button
+        :if={@active_tab == "probes" and @can_create_test}
+        type="button"
+        id="new-test-button"
+        phx-click="new_test"
+        phx-target="#tests-list-tab-probes"
+        class="alternera-btn alternera-btn-primary alternera-btn-sm whitespace-nowrap"
+      >
+        <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> New Probe
+      </button>
     </div>
   </div>
 
   <%!-- Tab Navigation --%>
   <div
     data-palette-section="Navigation"
-    class="bg-white dark:bg-gray-800 shadow-sm rounded-lg px-6"
+    class="bg-white dark:bg-gray-800 shadow-sm rounded-lg px-6 mb-3"
   >
     <.alternera_tabs
       id="tests-tabs"
@@ -77,104 +124,6 @@
       />
     </.alternera_tabs>
   </div>
-
-  <%!-- Compilation Controls - Only show for Mocks and Spies tabs --%>
-  <%= if @active_tab == "mocks_spies" and
-        show_compile_panel?(@compiled_tests_licensed, @active_versions) do %>
-    <div
-      id="tests-compile-panel"
-      data-palette-section="Actions"
-      data-licensed={to_string(@compiled_tests_licensed)}
-      class="flex flex-col gap-2 bg-gray-50 dark:bg-gray-800 rounded-lg px-4 py-3 border border-gray-200 dark:border-gray-700"
-    >
-      <p
-        :if={!@compiled_tests_licensed}
-        id="compiled-tests-lapsed-notice"
-        class="text-sm text-amber-800 dark:text-amber-200"
-      >
-        <.icon name="hero-exclamation-triangle" class="h-4 w-4 mr-1 inline" />
-        Licensing no longer covers compiled mocks and spies. An active version keeps serving until you switch it to None (Interpreted).
-      </p>
-      <%!-- One row per test type: Compile button + version selector + controls --%>
-      <%!-- Without the licence a row shows only while its type has an active
-            version, the one thing left to switch off. --%>
-      <.compile_type_row
-        :if={@compiled_tests_licensed or @active_versions.mock}
-        type={:mock}
-        compiling={@compiling}
-        available_versions={@available_versions_by_type.mock}
-        active_version={@active_versions.mock}
-        selected_version={@selected_versions.mock}
-        version_names={@version_names_by_type.mock}
-        licensed={@compiled_tests_licensed}
-        writable={@can_create_test}
-        source_download={@masking_permitted}
-      />
-      <.compile_type_row
-        :if={@compiled_tests_licensed or @active_versions.spy}
-        type={:spy}
-        compiling={@compiling}
-        available_versions={@available_versions_by_type.spy}
-        active_version={@active_versions.spy}
-        selected_version={@selected_versions.spy}
-        version_names={@version_names_by_type.spy}
-        licensed={@compiled_tests_licensed}
-        writable={@can_create_test}
-        source_download={@masking_permitted}
-      />
-
-      <%!-- Shared status line --%>
-      <div
-        :if={
-          @compiling or
-            (@compilation_status &&
-               (@compilation_status.status == "failed" || @compilation_status.compiled_at ||
-                  tests_need_recompile?(@compilation_status)))
-        }
-        class="flex flex-wrap items-center gap-2"
-      >
-        <%= if @compiling do %>
-          <span class="alternera-pill alternera-pill-round alternera-pill-yellow">
-            <svg
-              class="animate-pulse -ml-0.5 mr-1 h-2 w-2"
-              fill="currentColor"
-              viewBox="0 0 8 8"
-            >
-              <circle cx="4" cy="4" r="3" />
-            </svg>
-            Compiling
-          </span>
-        <% end %>
-        <%= if @compilation_status && @compilation_status.status == "failed" do %>
-          <span class="alternera-pill alternera-pill-round alternera-pill-red">
-            <svg class="-ml-0.5 mr-1 h-2 w-2" fill="currentColor" viewBox="0 0 8 8">
-              <circle cx="4" cy="4" r="3" />
-            </svg>
-            Last compile failed
-          </span>
-        <% end %>
-        <%!-- An active mock or spy version compiled under other matching
-              semantics: TestsRuntime refuses it and matches interpreted. --%>
-        <%= if !@compiling && tests_need_recompile?(@compilation_status) do %>
-          <span
-            id="tests-recompile-needed"
-            class="alternera-pill alternera-pill-round alternera-pill-orange"
-            title={
-              "Compiled under matching semantics v#{@compilation_status.semantics_version || "?"}; " <>
-                "the proxy now runs v#{Matching.semantics_version()}. Interpreted until recompiled."
-            }
-          >
-            <.icon name="hero-arrow-path" class="h-3 w-3 mr-1" /> Recompile needed
-          </span>
-        <% end %>
-        <%= if @compilation_status && @compilation_status.compiled_at do %>
-          <span class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">
-            Last compiled: {format_relative_time(@compilation_status.compiled_at)}
-          </span>
-        <% end %>
-      </div>
-    </div>
-  <% end %>
 
   <%!-- Tab Content --%>
   <%= cond do %>
@@ -239,6 +188,21 @@
         can_create_test={@can_create_test}
         tenant_admin={@tenant_admin}
         masking_permitted={@masking_permitted}
+        compile={
+          (@active_tab == "mocks_spies" and
+             show_compile_panel?(@compiled_tests_licensed, @active_versions)) &&
+            %{
+              licensed: @compiled_tests_licensed,
+              writable: @can_create_test,
+              source_download: @masking_permitted,
+              compiling: @compiling,
+              status: @compilation_status,
+              active_versions: @active_versions,
+              selected_versions: @selected_versions,
+              available_versions: @available_versions_by_type,
+              version_names: @version_names_by_type
+            }
+        }
       />
   <% end %>
 

@@ -468,68 +468,19 @@
             data-palette-section="View"
           >
             <div :if={@grid.view == :tree} class="flex flex-wrap items-center gap-2">
-              <span class="text-sm text-gray-500 dark:text-gray-300">Organize by:</span>
-              <div
+              <.organize_by
                 id="resource-group-by-keys"
-                phx-hook="SortableGroupBy"
-                class="flex items-center gap-2"
-              >
-                <div
-                  :for={key <- @grid.group_by}
-                  class={[
-                    "group-key-pill inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-full bg-blue-600 text-white",
-                    length(@grid.group_by) > 1 && "drag-handle cursor-grab"
-                  ]}
-                >
-                  <.icon
-                    :if={length(@grid.group_by) > 1}
-                    name="hero-bars-2"
-                    class="w-3 h-3 opacity-60"
-                  />
-                  {Grid.heading(key)}
-                  <button
-                    type="button"
-                    id={"resource-remove-group-key-#{key}"}
-                    phx-click="remove_group_key"
-                    phx-value-key={key}
-                    class="hover:bg-blue-800 rounded-full p-0.5 cursor-pointer"
-                    title={"Stop grouping by #{Grid.heading(key)}"}
-                  >
-                    <.icon name="hero-x-mark" class="w-3 h-3" />
-                  </button>
-                </div>
-              </div>
-              <form
-                :if={unused_group_keys(@entry, @grid) != []}
-                id="resource-add-group-key-form"
-                phx-change="add_group_key"
-                class="inline"
-              >
-                <select name="key" aria-label="Add a grouping level" class="alternera-input-xs">
-                  <option value="">+ Add level</option>
-                  <option :for={column <- unused_group_keys(@entry, @grid)} value={column.field}>
-                    {column.label}
-                  </option>
-                </select>
-              </form>
-              <button
-                :if={@tree_groups != []}
-                type="button"
-                id="resource-tree-expand-all"
-                phx-click="expand_all_tree"
-                class="alternera-btn alternera-btn-secondary alternera-btn-xs gap-1"
-              >
-                <.icon name="hero-chevron-double-down" class="w-3.5 h-3.5" /> Expand all
-              </button>
-              <button
-                :if={MapSet.size(@tree_expanded) > 0}
-                type="button"
-                id="resource-tree-collapse-all"
-                phx-click="collapse_all_tree"
-                class="alternera-btn alternera-btn-secondary alternera-btn-xs gap-1"
-              >
-                <.icon name="hero-chevron-double-up" class="w-3.5 h-3.5" /> Collapse all
-              </button>
+                form_id="resource-add-group-key-form"
+                keys={Enum.map(@grid.group_by, &{&1, Grid.heading(&1)})}
+                unused={Enum.map(unused_group_keys(@entry, @grid), &{&1.field, &1.label})}
+                add_event="add_group_key"
+                remove_id_prefix="resource-remove-group-key-"
+                expand_event={@tree_groups != [] && "expand_all_tree"}
+                expand_id="resource-tree-expand-all"
+                collapse_event="collapse_all_tree"
+                collapse_id="resource-tree-collapse-all"
+                can_collapse={MapSet.size(@tree_expanded) > 0}
+              />
             </div>
             <div :if={@grid.view == :table} class="flex items-center gap-2">
               <.columns_button table_layout={@table_layout} modified={@table_layout_modified} />
@@ -696,17 +647,29 @@
                   else: "No records yet."
               }
             />
-            <.tree_nodes
+            <.tree_card
               :if={@records != []}
-              entry={@entry}
-              groups={@tree_groups}
-              records={@tree_records}
-              expanded={@tree_expanded}
-              ref_labels={@ref_labels}
-              can_write={@can_write}
-              ui_ctx={@ui_ctx}
-              depth={0}
-            />
+              layout="resources"
+              title={
+                if(@grid.group_by == [],
+                  do: "Record",
+                  else: Enum.map_join(@grid.group_by, " › ", &Grid.heading/1)
+                )
+              }
+            >
+              <:col class="text-right">Records</:col>
+              <:col></:col>
+              <.tree_nodes
+                entry={@entry}
+                groups={@tree_groups}
+                records={@tree_records}
+                expanded={@tree_expanded}
+                ref_labels={@ref_labels}
+                can_write={@can_write}
+                ui_ctx={@ui_ctx}
+                depth={0}
+              />
+            </.tree_card>
           </div>
 
           <.alternera_section

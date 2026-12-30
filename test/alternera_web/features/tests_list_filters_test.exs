@@ -55,7 +55,7 @@ defmodule AlterneraWeb.Features.TestsListFiltersTest do
       session = within(session, @form, &select(&1, "Priority", option: "High (1-50)"))
       assert rows(session) == ids(t, [:orders])
 
-      session = within(session, @form, &select(&1, "Priority", option: "All"))
+      session = within(session, @form, &select(&1, "Priority", option: "Priority: all"))
       session = within(session, @form, &select(&1, "Type", option: "Spies"))
       assert rows(session) == ids(t, [:orders_spy])
 

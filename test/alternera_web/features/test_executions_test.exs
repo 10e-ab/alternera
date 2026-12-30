@@ -175,7 +175,7 @@ defmodule AlterneraWeb.Features.TestExecutionsTest do
       assert_has(
         session,
         ~s(#tests-filter-form-mock-spy select[name="filters[type]"] option[selected]),
-        text: "All"
+        text: "Type: all"
       )
     end
   end

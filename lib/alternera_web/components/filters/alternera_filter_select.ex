@@ -64,6 +64,13 @@ defmodule AlterneraWeb.Filters.AlterneraFilterSelect do
     doc:
       "Default value — when @value differs, the label is highlighted to indicate an active filter"
 
+  attr :compact, :boolean,
+    default: false,
+    doc:
+      "one line in a toolbar (`ListToolbar`): the label is for a screen reader only, so the " <>
+        "placeholder or the first option says what the field is, and an active filter shows " <>
+        "on the field's border"
+
   attr :rest, :global, doc: "Additional HTML attributes"
 
   def alternera_filter_select(assigns) do
@@ -80,7 +87,7 @@ defmodule AlterneraWeb.Filters.AlterneraFilterSelect do
       <label
         for={@id || id_from_name(@name)}
         class={[
-          "block text-sm font-medium mb-2",
+          if(@compact, do: "sr-only", else: "block text-sm font-medium mb-2"),
           if(active?(@value, @default),
             do: "text-amber-700 dark:text-amber-400",
             else: "text-gray-700 dark:text-gray-300"
@@ -92,7 +99,13 @@ defmodule AlterneraWeb.Filters.AlterneraFilterSelect do
       <select
         id={@id || id_from_name(@name)}
         name={@name}
-        class="alternera-input w-full h-[38px] text-sm"
+        class={[
+          if(@compact,
+            do: "alternera-input-sm w-full",
+            else: "alternera-input w-full h-[38px] text-sm"
+          ),
+          @compact && active?(@value, @default) && "border-amber-500 dark:border-amber-500"
+        ]}
         {@rest}
       >
         <%= if @prompt do %>

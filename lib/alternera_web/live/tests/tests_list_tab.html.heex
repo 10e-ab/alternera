@@ -1,268 +1,118 @@
 <div id={@id}>
-  <div class="flex justify-end">
-    <.help_link :if={is_list(@test_type)} topic={:mocks_spies} />
-  </div>
-  <%!-- Filter Panel (collapsible) --%>
-  <.alternera_filter_panel
+  <.list_toolbar
     id={"tests-filter-form-#{if is_list(@test_type), do: Enum.join(@test_type, "-"), else: @test_type}"}
-    collapsed={@filters_collapsed}
     active_filter_count={@active_filter_count}
-    displayed_count={@displayed_count}
-    total_count={@total_count}
-    item_type="tests"
-    filter_description="Filter tests by name, status, and priority"
-    toggle_event="toggle_filters"
-    clear_event="clear_filters"
-    filter_event="update_filters"
     target={@myself}
   >
-    <%!-- Name Filter --%>
-    <div>
-      <.alternera_filter_text_input
-        label="Search"
-        name="filters[name]"
-        value={@filters["name"] || ""}
-        placeholder="Search by name, description, or label..."
-        id={"name-filter-#{if is_list(@test_type), do: Enum.join(@test_type, "-"), else: @test_type}"}
+    <.alternera_filter_text_input
+      compact
+      label="Search"
+      name="filters[name]"
+      value={@filters["name"] || ""}
+      placeholder="Search by name, description, or label..."
+      id={"name-filter-#{if is_list(@test_type), do: Enum.join(@test_type, "-"), else: @test_type}"}
+      class="min-w-[12rem] max-w-sm flex-1"
+    />
+    <.alternera_filter_select
+      compact
+      label="Status"
+      name="filters[enabled]"
+      value={@filters["enabled"] || "all"}
+      default="all"
+      options={[{"Status: all", "all"}, {"Enabled", "enabled"}, {"Disabled", "disabled"}]}
+    />
+    <.alternera_filter_select
+      compact
+      label="Priority"
+      name="filters[priority]"
+      value={@filters["priority"] || "all"}
+      default="all"
+      options={[
+        {"Priority: all", "all"},
+        {"High (1-50)", "high"},
+        {"Normal (51-150)", "normal"},
+        {"Low (>150)", "low"}
+      ]}
+    />
+    <%!-- Only for the combined mocks & spies view. --%>
+    <.alternera_filter_select
+      :if={is_list(@test_type)}
+      compact
+      label="Type"
+      name="filters[type]"
+      value={@filters["type"] || "all"}
+      default="all"
+      options={[{"Type: all", "all"}, {"Mocks", "mock"}, {"Spies", "spy"}]}
+    />
+    <:left>
+      <.organize_by
+        :if={@view_mode == :labels}
+        id="group-by-keys"
+        form_id="tests-add-group-key-form"
+        keys={@group_by_keys}
+        unused={unused_group_keys(@available_label_keys, @group_by_keys)}
+        can_collapse={MapSet.size(@labels_expanded) > 0}
+        target={@myself}
       />
-    </div>
-
-    <%!-- Enabled Filter --%>
-    <div>
-      <.alternera_filter_select
-        label="Status"
-        name="filters[enabled]"
-        value={@filters["enabled"] || "all"}
-        default="all"
-        options={[
-          {"All", "all"},
-          {"Enabled", "enabled"},
-          {"Disabled", "disabled"}
-        ]}
+    </:left>
+    <:right>
+      <.shown_count
+        shown={
+          if(@view_mode == :labels and @show_only != nil,
+            do: count_leaves(@labels_tree),
+            else: @displayed_count
+          )
+        }
+        total={@total_count}
+        noun="tests"
+        loading={@list_loading}
       />
-    </div>
-
-    <%!-- Priority Filter --%>
-    <div>
-      <.alternera_filter_select
-        label="Priority"
-        name="filters[priority]"
-        value={@filters["priority"] || "all"}
-        default="all"
-        options={[
-          {"All", "all"},
-          {"High (1-50)", "high"},
-          {"Normal (51-150)", "normal"},
-          {"Low (>150)", "low"}
-        ]}
-      />
-    </div>
-
-    <%!-- Type Filter (only for combined mocks & spies view) --%>
-    <%= if is_list(@test_type) do %>
-      <div>
-        <.alternera_filter_select
-          label="Type"
-          name="filters[type]"
-          value={@filters["type"] || "all"}
-          default="all"
-          options={[
-            {"All", "all"},
-            {"Mocks", "mock"},
-            {"Spies", "spy"}
-          ]}
-        />
-      </div>
-    <% end %>
-
-    <:action>
-      <button
-        type="button"
-        data-run-shortcut
-        phx-click="refresh_list"
-        phx-target={@myself}
-        class="alternera-btn alternera-btn-primary min-w-[90px] whitespace-nowrap phx-click-loading:opacity-75"
-        title="Refresh (⌘/Ctrl+Enter)"
-      >
-        <.icon
-          name="hero-arrow-path"
-          class="h-4 w-4 sm:mr-1 phx-click-loading:animate-spin"
-        />
-        <span class="hidden sm:inline">Refresh</span>
-      </button>
-      <%!-- Creating a test needs the tenant admin or developer role; the
-            controls are left out for everyone else. --%>
-      <%= cond do %>
-        <% not @can_create_test -> %>
-        <% is_list(@test_type) -> %>
-          <.actions_menu
-            id="new-test-menu-dropdown"
-            palette_scope="New test"
-            trigger_id="new-test-menu-button"
-            trigger_class="alternera-btn alternera-btn-primary min-w-[90px] whitespace-nowrap"
-            menu_id="new-test-menu"
-            width="min-w-[10rem]"
-          >
-            <:trigger>
-              <.icon name="hero-plus" class="w-4 h-4 sm:mr-1" />
-              <span class="hidden sm:inline">New</span>
-              <.icon name="hero-chevron-down" class="w-4 h-4 ml-1" />
-            </:trigger>
-            <:group>
-              <button
-                type="button"
-                id="new-test-menu-mock"
-                data-palette-label="New Mock"
-                phx-click="new_test"
-                phx-value-type="mock"
-                phx-target={@myself}
-                class="alternera-menu-item gap-2"
-              >
-                <span class="alternera-pill alternera-pill-purple px-1.5 text-[10px] font-semibold">
-                  Mock
-                </span>
-                New Mock
-              </button>
-              <button
-                type="button"
-                id="new-test-menu-spy"
-                data-palette-label="New Spy"
-                phx-click="new_test"
-                phx-value-type="spy"
-                phx-target={@myself}
-                class="alternera-menu-item gap-2"
-              >
-                <span class="inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded bg-cyan-100 text-cyan-700 dark:bg-cyan-900/50 dark:text-cyan-300">
-                  Spy
-                </span>
-                New Spy
-              </button>
-            </:group>
-          </.actions_menu>
-        <% true -> %>
-          <button
-            type="button"
-            id="new-test-button"
-            phx-click="new_test"
-            phx-target={@myself}
-            class="alternera-btn alternera-btn-primary min-w-[90px] whitespace-nowrap"
-          >
-            <.icon name="hero-plus" class="w-4 h-4 sm:mr-1" />
-            <span class="hidden sm:inline">
-              {case @test_type do
-                :probe -> "New Probe"
-                _ -> "New Test"
-              end}
-            </span>
-          </button>
-      <% end %>
-    </:action>
-  </.alternera_filter_panel>
-
-  <%!-- View Mode Toggle & Organize By --%>
-  <div
-    class="flex flex-wrap items-center justify-between gap-y-2 mb-3"
-    data-palette-section="View"
-  >
-    <%!-- Group-by key selector (labels view only) --%>
-    <div :if={@view_mode == :labels} class="flex items-center gap-2 flex-wrap">
-      <span class="text-sm text-gray-600 dark:text-gray-300">Organize by:</span>
-      <div id="group-by-keys" phx-hook="SortableGroupBy" class="flex flex-wrap items-center gap-2">
-        <div
-          :for={key <- @group_by_keys}
-          class={[
-            "group-key-pill inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-full bg-blue-600 text-white whitespace-nowrap",
-            length(@group_by_keys) > 1 && "drag-handle cursor-grab"
-          ]}
-        >
-          <.icon
-            :if={length(@group_by_keys) > 1}
-            name="hero-bars-2"
-            class="w-3 h-3 opacity-60"
-          />
-          {key}
-          <button
-            type="button"
-            phx-click="remove_group_key"
-            phx-target={@myself}
-            phx-value-key={key}
-            class="hover:bg-blue-800 rounded-full p-0.5 cursor-pointer"
-            title={"Remove grouping by #{key}"}
-          >
-            <.icon name="hero-x-mark" class="w-3 h-3" />
-          </button>
-        </div>
-      </div>
-      <%!-- Expressions over the assigns, not a `<% unused_keys = ... %>` local:
-           a local is not change-tracked, so every option was re-sent on every
-           render, each tree toggle included. --%>
-      <%= if unused_group_keys(@available_label_keys, @group_by_keys) != [] do %>
-        <form
-          id="tests-add-group-key-form"
-          phx-change="add_group_key_select"
-          phx-target={@myself}
-          class="inline"
-        >
-          <select
-            name="key"
-            aria-label="Add a grouping level"
-            class="alternera-input-xs"
-          >
-            <option value="">+ Add level</option>
-            <option
-              :for={key <- unused_group_keys(@available_label_keys, @group_by_keys)}
-              value={key}
-            >
-              {key}
-            </option>
-          </select>
-        </form>
-      <% end %>
-      <%!-- Keyboard-reachable counterpart to Alt-clicking a chevron. Hidden
-           when nothing is expanded so it never offers a no-op. --%>
-      <button
-        :if={MapSet.size(@labels_expanded) > 0}
-        type="button"
-        phx-click="collapse_all_labels_nodes"
-        phx-target={@myself}
-        title="Collapse every group in the tree"
-        class="alternera-btn alternera-btn-secondary alternera-btn-xs gap-1"
-      >
-        <.icon name="hero-chevron-double-up" class="w-3.5 h-3.5" /> Collapse all
-      </button>
-    </div>
-    <div :if={@view_mode != :labels}></div>
-
-    <div class="flex flex-wrap items-center gap-2">
-      <%!-- Scoped to what this view has loaded: one page in the table, the
-           current load in the tree. --%>
-      <button
-        :if={@updates_available_count > 0}
-        type="button"
-        phx-click="review_updates"
-        phx-target={@myself}
-        title="Step through the pending updates shown on this page"
-        class="alternera-btn alternera-btn-updates alternera-btn-sm gap-1.5"
-      >
-        <.icon name="hero-clipboard-document-check" class="w-4 h-4" />
-        Review {@updates_available_count} update{if @updates_available_count == 1,
-          do: "",
-          else: "s"}
-      </button>
-      <button
-        :if={@failing_count > 0}
-        type="button"
-        phx-click="review_failures"
-        phx-target={@myself}
-        title="Step through the failing mocks shown on this page"
-        class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-red-100 dark:bg-red-900/40 text-red-800 dark:text-red-200 border border-red-300 dark:border-red-700 hover:bg-red-200 dark:hover:bg-red-900/60"
-      >
-        <.icon name="hero-x-circle" class="w-4 h-4" />
-        Review {@failing_count} failure{if @failing_count == 1, do: "", else: "s"}
-      </button>
+      <.panel_button :if={@compile} id="tests-compile" title="Compiled versions">
+        <CompilePanel.summary compile={@compile} />
+      </.panel_button>
       <.view_toggle mode={@view_mode} target={@myself} />
-    </div>
-  </div>
+      <.help_link :if={is_list(@test_type)} topic={:mocks_spies} />
+    </:right>
+    <:below>
+      <CompilePanel.panel :if={@compile} compile={@compile} />
+    </:below>
+  </.list_toolbar>
+
+  <%!-- Scoped to what this view has loaded: one page in the table, the
+       current load in the tree. --%>
+  <.attention_strip
+    id="tests-attention"
+    failing={@failing_count}
+    updates={@updates_available_count}
+    only={if(@view_mode == :labels, do: @show_only)}
+    can_narrow={@view_mode == :labels}
+    target={@myself}
+  >
+    <button
+      :if={@failing_count > 0}
+      type="button"
+      phx-click="review_failures"
+      phx-target={@myself}
+      title="Step through the failing mocks shown on this page"
+      class="alternera-btn alternera-btn-secondary alternera-btn-sm gap-1.5"
+    >
+      <.icon name="hero-x-circle" class="w-4 h-4 text-orange-600 dark:text-orange-400" />
+      Review {@failing_count} failure{if @failing_count == 1, do: "", else: "s"}
+    </button>
+    <button
+      :if={@updates_available_count > 0}
+      type="button"
+      phx-click="review_updates"
+      phx-target={@myself}
+      title="Step through the pending updates shown on this page"
+      class="alternera-btn alternera-btn-updates alternera-btn-sm gap-1.5"
+    >
+      <.icon name="hero-clipboard-document-check" class="w-4 h-4" />
+      Review {@updates_available_count} update{if @updates_available_count == 1,
+        do: "",
+        else: "s"}
+    </button>
+  </.attention_strip>
 
   <.active_label_filters filters={@label_filters} target={@myself} />
 
@@ -286,7 +136,6 @@
       :if={@view_mode == :labels}
       id="tests-labels-tree"
       phx-hook="TreeRecursiveToggle"
-      class="space-y-1"
       data-palette-section="Labels View"
     >
       <%= cond do %>
@@ -308,23 +157,31 @@
             description={@can_create_test && "Get started by creating a new test."}
           />
         <% true -> %>
-          <.labels_tree_nodes
-            nodes={@labels_tree}
-            expanded={@labels_expanded}
-            myself={@myself}
-            scenarios_enabled={@scenarios_enabled}
-            mock_staleness={@mock_staleness}
-            can_create_test={@can_create_test}
-            staleness_checking={@staleness_checking}
-            node_bulk_running={@node_bulk_running}
-            test_executions={@test_executions}
-            dismissed_changes={@dismissed_changes}
-            timezone={@timezone}
-            masking_scope={@masking_scope}
-            test_drafts={@test_drafts}
-            change_marks={@change_marks}
-            update_counts={@update_counts}
-          />
+          <.tree_card layout="tests" title={tree_title(@group_by_keys, "Test")}>
+            <:col>Latest run</:col>
+            <:col>Updates</:col>
+            <:col class="text-right">Tests</:col>
+            <:col>On</:col>
+            <:col></:col>
+            <.labels_tree_nodes
+              nodes={@labels_tree}
+              expanded={@labels_expanded}
+              myself={@myself}
+              scenarios_enabled={@scenarios_enabled}
+              mock_staleness={@mock_staleness}
+              can_create_test={@can_create_test}
+              staleness_checking={@staleness_checking}
+              node_bulk_running={@node_bulk_running}
+              test_executions={@test_executions}
+              dismissed_changes={@dismissed_changes}
+              timezone={@timezone}
+              masking_scope={@masking_scope}
+              test_drafts={@test_drafts}
+              change_marks={@change_marks}
+              update_counts={@update_counts}
+              leaves_shown={@leaves_shown}
+            />
+          </.tree_card>
       <% end %>
     </div>
 

@@ -1081,6 +1081,130 @@ defmodule AlterneraWeb.TestsFailureReviewTest do
       assert html =~ "prod"
     end
 
+    test "Show only narrows the tree to the failing, and back", %{conn: conn, tenant: tenant} do
+      failing = create_mock(tenant, "Broken", %{labels: %{"env" => "prod"}})
+      healthy = create_mock(tenant, "Healthy", %{labels: %{"env" => "prod"}})
+      record_execution(tenant, failing, :failure)
+      record_execution(tenant, healthy, :success)
+
+      {:ok, view, _html} = live(conn, "/tests?tests_group_by=env")
+      refute has_element?(view, "#test-tree-toggle-#{failing.id}")
+
+      view |> element("#tests-attention-failing") |> render_click()
+      assert has_element?(view, "#test-tree-toggle-#{failing.id}")
+      refute has_element?(view, "#test-tree-toggle-#{healthy.id}")
+
+      # What was open before is open again: nothing.
+      view |> element("#tests-attention-all") |> render_click()
+      refute has_element?(view, "#test-tree-toggle-#{failing.id}")
+      refute has_element?(view, "#tests-attention-all")
+    end
+
+    test "an action on a narrowed group reaches only what is shown", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      failing = create_mock(tenant, "Broken", %{labels: %{"env" => "prod"}})
+      healthy = create_mock(tenant, "Healthy", %{labels: %{"env" => "prod"}})
+      record_execution(tenant, failing, :failure)
+
+      {:ok, view, _html} = live(conn, "/tests?tests_group_by=env")
+      view |> element("#tests-attention-failing") |> render_click()
+      view |> element("[phx-click=node_delete_tests]", "Delete all 1 tests") |> render_click()
+
+      # The delete runs in a task of its own; the node is busy until the page
+      # hears that it is over, so nothing more can go after that.
+      assert_eventually(fn ->
+        refute has_element?(view, "[phx-click=node_delete_tests][disabled]")
+        {:ok, left} = Ash.read(Test, authorize?: false, tenant: tenant.id)
+        assert Enum.map(left, & &1.id) == [healthy.id]
+      end)
+    end
+
+    test "the table counts its own rows after Show only", %{conn: conn, tenant: tenant} do
+      failing = create_mock(tenant, "Broken", %{labels: %{"env" => "prod"}})
+      create_mock(tenant, "Healthy", %{labels: %{"env" => "prod"}})
+      record_execution(tenant, failing, :failure)
+
+      {:ok, view, _html} = live(conn, "/tests?tests_group_by=env")
+      view |> element("#tests-attention-failing") |> render_click()
+      assert render(view) =~ "Showing 1 of 2 tests"
+
+      view |> element("button[phx-click=switch_view][phx-value-mode=table]") |> render_click()
+      assert render(view) =~ "Showing 2 of 2 tests"
+    end
+
+    test "another grouping while narrowed opens its own groups, Show all closes them", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      failing = create_mock(tenant, "Broken", %{labels: %{"env" => "prod", "team" => "b"}})
+      other = create_mock(tenant, "Healthy", %{labels: %{"env" => "prod", "team" => "a"}})
+      record_execution(tenant, failing, :failure)
+
+      {:ok, view, _html} = live(conn, "/tests?tests_group_by=env")
+      # Open before narrowing: "0" is then `env: prod`, by team `team: a`.
+      view |> element("#tree-group-toggle-0") |> render_click()
+      view |> element("#tests-attention-failing") |> render_click()
+
+      list = with_target(view, "#tests-list-tab-mocks_spies")
+      render_click(list, "add_group_key", %{"key" => "team"})
+      render_click(list, "remove_group_key", %{"key" => "env"})
+      assert has_element?(view, "#test-tree-toggle-#{failing.id}")
+
+      view |> element("#tests-attention-all") |> render_click()
+      refute has_element?(view, "#test-tree-toggle-#{other.id}")
+      refute has_element?(view, "#test-tree-toggle-#{failing.id}")
+    end
+
+    test "a test that stops failing leaves the narrowed tree, the last one ends it", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      a = create_mock(tenant, "Broken A", %{labels: %{"env" => "prod"}})
+      b = create_mock(tenant, "Broken B", %{labels: %{"env" => "prod"}})
+      for mock <- [a, b], do: record_execution(tenant, mock, :failure)
+
+      {:ok, view, _html} = live(conn, "/tests?tests_group_by=env")
+      view |> element("#tests-attention-failing") |> render_click()
+
+      # A disabled mock is not failing.
+      view |> element("#test-tree-toggle-#{a.id}") |> render_click()
+      refute has_element?(view, "#test-tree-toggle-#{a.id}")
+      assert has_element?(view, "#test-tree-toggle-#{b.id}")
+
+      # With none left the tree is whole, its groups as they were: closed.
+      view |> element("#test-tree-toggle-#{b.id}") |> render_click()
+      refute has_element?(view, "#tests-attention")
+      refute has_element?(view, "#test-tree-toggle-#{b.id}")
+      view |> element("#tree-group-toggle-0") |> render_click()
+      assert has_element?(view, "#test-tree-toggle-#{a.id}")
+    end
+
+    test "Show all loads a row it opens again", %{conn: conn, tenant: tenant} do
+      failing = create_mock(tenant, "Broken")
+      record_execution(tenant, failing, :failure)
+
+      {:ok, view, _html} = live(conn, "/tests?tests_group_by=host")
+      view |> element("#tree-group-toggle-0") |> render_click()
+
+      row = "[phx-click=toggle_tree_expand][phx-value-test-id='#{failing.id}']"
+
+      unless has_element?(view, "#test-day-#{failing.id}"),
+        do: view |> element(row) |> render_click()
+
+      assert has_element?(view, "#test-day-#{failing.id}")
+      refute has_element?(view, "#test-day-#{failing.id}", "Loading…")
+
+      view |> element("#tests-attention-failing") |> render_click()
+      view |> element(row) |> render_click()
+      refute has_element?(view, "#test-day-#{failing.id}")
+
+      view |> element("#tests-attention-all") |> render_click()
+      assert has_element?(view, "#test-day-#{failing.id}")
+      refute has_element?(view, "#test-day-#{failing.id}", "Loading…")
+    end
+
     test "no button when nothing is failing", %{conn: conn, tenant: tenant} do
       mock = create_mock(tenant, "Healthy Mock")
       record_execution(tenant, mock, :success)

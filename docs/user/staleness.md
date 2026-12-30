@@ -52,8 +52,8 @@ no licence.
 
 ### Checking a mock now
 
-**Check staleness** on a mock's row (the **Actions** menu, or a hover
-icon in the tree) runs the check at once in the page's own process —
+**Check staleness** on a mock's row (the **Actions** menu, or the ⋮ menu
+in the tree) runs the check at once in the page's own process —
 nothing is queued. The toast says **Checking for updates...**, then
 **Found N update(s) for this test** or **No updates found**; when
 something was found the row expands to show it. The group action checks

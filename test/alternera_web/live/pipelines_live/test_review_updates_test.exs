@@ -164,7 +164,7 @@ defmodule AlterneraWeb.PipelinesLive.TestReviewUpdatesTest do
 
     test "a tree node shows its count and reviews its updates", ctx do
       view = open_page(ctx.conn, "/pipelines?pipelines_group_by=team")
-      assert has_element?(view, "#pipelines-tree-node-updates-0", "1 test with updates")
+      assert has_element?(view, "#pipelines-tree-node-updates-0", "1 update")
       render_click(view, "toggle_labels_node", %{"path" => "0"})
       assert has_element?(view, "#pipeline-tree-tests-#{ctx.pipeline.id}-updates")
 
@@ -173,12 +173,68 @@ defmodule AlterneraWeb.PipelinesLive.TestReviewUpdatesTest do
       assert has_element?(view, "#pipeline-test-review-update-stub", "The upstream's answer")
     end
 
+    test "Show only narrows the tree to the pipelines with updates", ctx do
+      {:ok, other} =
+        Pipeline
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: ctx.tenant.id,
+          name: "quiet",
+          host_pattern: "quiet.example",
+          labels: %{"team" => "erp"}
+        })
+        |> Ash.create(authorize?: false, tenant: ctx.tenant.id)
+
+      view = open_page(ctx.conn, "/pipelines?pipelines_group_by=team")
+      view |> element("#pipelines-attention-updates") |> render_click()
+
+      # The way to it is open; the pipeline without updates is left out.
+      assert has_element?(view, "#pipeline-tree-pipeline-#{ctx.pipeline.id}")
+      refute has_element?(view, "#pipeline-tree-pipeline-#{other.id}")
+
+      view |> element("#pipelines-attention-all") |> render_click()
+      refute has_element?(view, "#pipeline-tree-pipeline-#{ctx.pipeline.id}")
+      render_click(view, "toggle_labels_node", %{"path" => "0"})
+      assert has_element?(view, "#pipeline-tree-pipeline-#{other.id}")
+    end
+
+    test "updates on a pipeline the page does not show: a review, no Show only", ctx do
+      view = open_page(ctx.conn, "/pipelines?pipelines_list_name=nothing-like-it")
+      assert has_element?(view, "#pipelines-review-updates")
+      refute has_element?(view, "#pipelines-attention-updates")
+    end
+
+    test "a change to a pipeline Show only leaves out goes to the chip", ctx do
+      other =
+        Pipeline
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: ctx.tenant.id,
+          name: "quiet",
+          host_pattern: "quiet.example",
+          labels: %{"team" => "erp"}
+        })
+        |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
+
+      view = open_page(ctx.conn, "/pipelines?pipelines_group_by=team")
+      view |> element("#pipelines-attention-updates") |> render_click()
+
+      other
+      |> Ash.Changeset.for_update(:update, %{description: "changed"})
+      |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
+
+      assert_eventually(fn ->
+        assert has_element?(view, "#pipelines-off-page-toggle", "1 changed")
+      end)
+
+      view |> element("#pipelines-attention-all") |> render_click()
+      refute has_element?(view, "#pipelines-off-page")
+    end
+
     # A verdict from outside the page (an MCP tool, the API, another tab)
     # reaches the tree too: `Review.settle_candidate/3` announces it on
     # `"pipeline_tests:<tenant>"`, not only the review the page has open.
     test "an update dismissed elsewhere leaves the tree's count", ctx do
       view = open_page(ctx.conn, "/pipelines?pipelines_group_by=team")
-      assert has_element?(view, "#pipelines-tree-node-updates-0", "1 test with updates")
+      assert has_element?(view, "#pipelines-tree-node-updates-0", "1 update")
       assert has_element?(view, "#pipelines-review-updates")
 
       for candidate <- candidates(ctx) do

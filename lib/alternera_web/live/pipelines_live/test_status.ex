@@ -220,6 +220,10 @@ defmodule AlterneraWeb.PipelinesLive.TestStatus do
   attr :status, :map, default: nil
   attr :class, :string, default: nil, doc: "layout only, such as a margin"
 
+  attr :with_updates, :boolean,
+    default: true,
+    doc: "false where `pipeline_updates/1` has a column of its own"
+
   def pipeline_status(assigns) do
     assigns =
       assigns
@@ -231,13 +235,13 @@ defmodule AlterneraWeb.PipelinesLive.TestStatus do
           do: {bucket, n}
         )
       )
-      |> assign(:updates, updates(assigns.status))
+      |> assign(:updates, if(assigns.with_updates, do: updates(assigns.status), else: 0))
 
     ~H"""
     <span
       :if={@pills != [] or @updates > 0}
       id={@id}
-      class={["inline-flex flex-shrink-0 items-center gap-1", @class]}
+      class={["inline-flex flex-wrap items-center gap-1", @class]}
       title="Latest stored run of this pipeline's tests"
     >
       <span
@@ -247,52 +251,54 @@ defmodule AlterneraWeb.PipelinesLive.TestStatus do
       >
         {label(bucket, n)}
       </span>
-      <span
-        :if={@updates > 0}
-        id={"#{@id}-updates"}
-        data-updates={@updates}
-        title="Tests whose saved answers newer recorded traffic contradicts"
-        class="alternera-pill alternera-pill-round alternera-pill-yellow text-[10px] font-semibold"
-      >
-        <.icon name="hero-exclamation-circle" class="w-3 h-3 mr-0.5" />{updates_label(@updates)}
-      </span>
+      <.updates_pill id={@id} updates={@updates} />
     </span>
     """
   end
 
-  @doc "A tree node's failure and update counts, and a spinner while its tests run."
+  attr :id, :string, required: true, doc: "as `pipeline_status/1`'s"
+  attr :status, :map, default: nil
+
+  @doc "How many of a pipeline's tests have updates waiting, on its own."
+  def pipeline_updates(assigns) do
+    ~H"""
+    <.updates_pill id={@id} updates={updates(@status)} short />
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :updates, :integer, required: true
+  attr :short, :boolean, default: false, doc: "in a column headed Updates"
+
+  defp updates_pill(assigns) do
+    ~H"""
+    <span
+      :if={@updates > 0}
+      id={"#{@id}-updates"}
+      data-updates={@updates}
+      title="Tests whose saved answers newer recorded traffic contradicts"
+      class="alternera-pill alternera-pill-yellow text-[10px] font-semibold"
+    >
+      <.icon name="hero-exclamation-circle" class="w-3 h-3 mr-0.5" />{if @short,
+        do: "#{@updates} update#{if @updates == 1, do: "", else: "s"}",
+        else: updates_label(@updates)}
+    </span>
+    """
+  end
+
+  @doc "The spinner beside a tree node's name while its tests run."
   attr :path, :string, required: true
-  attr :failing, :integer, default: 0
-  attr :updates, :integer, default: 0
   attr :running, :boolean, default: false
 
-  def node_badge(assigns) do
+  def node_running(assigns) do
     ~H"""
     <span
       :if={@running}
       id={"pipelines-tree-node-tests-running-#{@path}"}
       role="status"
-      class="inline-flex items-center text-xs text-gray-500 dark:text-gray-300"
+      class="inline-flex shrink-0 items-center whitespace-nowrap text-xs font-normal text-gray-600 dark:text-gray-300"
     >
       <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1 animate-spin" /> Running tests…
-    </span>
-    <span
-      :if={@failing > 0}
-      id={"pipelines-tree-node-tests-#{@path}"}
-      data-failing={@failing}
-      title="Tests failing in their latest stored run, in the pipelines of this group"
-      class={["alternera-pill text-[10px]", pill(:failed)]}
-    >
-      {@failing} failing
-    </span>
-    <span
-      :if={@updates > 0}
-      id={"pipelines-tree-node-updates-#{@path}"}
-      data-updates={@updates}
-      title="Tests with pending updates to their saved answers, in the pipelines of this group"
-      class="alternera-pill alternera-pill-round alternera-pill-yellow text-[10px] font-semibold"
-    >
-      <.icon name="hero-exclamation-circle" class="w-3 h-3 mr-0.5" />{updates_label(@updates)}
     </span>
     """
   end

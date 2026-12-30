@@ -28,6 +28,7 @@ defmodule AlterneraWeb.Components.AlterneraExpandableTreeDiffTest do
     end
 
     def tree_node_badges(assigns), do: ~H""
+    def tree_node_status(assigns), do: ~H""
   end
 
   defp tree(assigns) do

@@ -500,7 +500,9 @@ tenant admins compile, activate and delete versions.
 
 ### Compiling a version
 
-The bar above the [list](app:/tests?tests_tab=mocks_spies) carries one
+A button in the toolbar of the [list](app:/tests?tests_tab=mocks_spies)
+says which versions are active, with a word when one needs a look
+(**Recompile needed**, **Last compile failed**). It opens one
 row per type, **Mock version** and **Spy version**, each with its
 **Compile Mocks** or **Compile Spies** button: a mock version and a spy
 version are separate modules with separate selectors, and recompiling

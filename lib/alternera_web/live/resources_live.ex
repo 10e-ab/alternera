@@ -53,6 +53,11 @@ defmodule AlterneraWeb.ResourcesLive do
   require Logger
 
   import AlterneraWeb.Components.AdvancedSearch, only: [advanced_search: 1]
+
+  import AlterneraWeb.Components.AlterneraExpandableTree,
+    only: [tree_card: 1, group_name: 1, indent: 1, indent: 2]
+
+  import AlterneraWeb.Components.ListToolbar, only: [organize_by: 1]
   import AlterneraWeb.Components.ListView, only: [view_toggle: 1]
   import AlterneraWeb.AlterneraEmptyState, only: [alternera_empty_state: 1]
   import AlterneraWeb.Components.DetailPanel, only: [detail_actions: 1]
@@ -1835,39 +1840,33 @@ defmodule AlterneraWeb.ResourcesLive do
     <div
       :for={group <- @groups}
       id={"resource-tree-group-#{Tree.dom(group.path)}"}
-      class={[@depth == 0 && "alternera-card", @depth > 0 && "rounded-lg"]}
     >
+      <%!-- The whole row is the button: it holds nothing else to press. --%>
       <button
         type="button"
         id={"resource-tree-toggle-#{Tree.dom(group.path)}"}
         phx-click="toggle_tree_group"
         phx-value-path={group.path}
         aria-expanded={to_string(MapSet.member?(@expanded, group.path))}
-        class={[
-          "w-full flex items-center gap-2 px-3 py-2 text-left text-sm hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded-lg transition-colors",
-          @depth == 0 && "font-semibold"
-        ]}
-        style={"padding-left: #{@depth * 20 + 12}px"}
+        class={["alternera-tree-row w-full text-left", @depth == 0 && "alternera-tree-root"]}
       >
-        <.disclosure_chevron open={MapSet.member?(@expanded, group.path)} class="text-gray-400" />
-        <%!-- The value alone, as /tests and /pipelines name a group; an
-             empty one reads "(no <field>)" as theirs do. --%>
-        <span
-          class="truncate min-w-0 text-gray-900 dark:text-white"
-          title={"#{group.label}: #{group.value}"}
-        >
-          {if group.value == Tree.empty(),
-            do: "(no #{String.downcase(group.label)})",
-            else: group.value}
+        <span class="flex min-w-0 items-center gap-2" style={indent(@depth)}>
+          <.disclosure_chevron open={MapSet.member?(@expanded, group.path)} class="text-gray-400" />
+          <%!-- An empty value reads "(no <field>)" as on /tests and /pipelines. --%>
+          <.group_name
+            key={group.label}
+            value={
+              if group.value == Tree.empty(),
+                do: "(no #{String.downcase(group.label)})",
+                else: to_string(group.value)
+            }
+            missing={group.value == Tree.empty()}
+          />
         </span>
-        <span
-          class="ml-auto text-xs text-gray-500 dark:text-gray-400"
-          title={"#{group.count} record(s)"}
-        >
-          {group.count}
-        </span>
+        <span class="alternera-tree-number" title={"#{group.count} record(s)"}>{group.count}</span>
+        <span></span>
       </button>
-      <div :if={MapSet.member?(@expanded, group.path)} class="pb-1 space-y-0.5">
+      <div :if={MapSet.member?(@expanded, group.path)} class="pb-1">
         <.tree_nodes
           entry={@entry}
           groups={group.groups}
@@ -1883,8 +1882,8 @@ defmodule AlterneraWeb.ResourcesLive do
     <div
       :for={record <- @records}
       id={"resource-tree-record-#{Map.get(record, Grid.primary_key(@entry))}"}
-      class="flex items-center gap-3 px-3 py-1.5 text-sm rounded-md hover:bg-gray-50 dark:hover:bg-gray-700/50"
-      style={"padding-left: #{@depth * 20 + 32}px"}
+      class="flex items-center gap-3 pr-3 py-1.5 text-sm hover:bg-gray-50 dark:hover:bg-gray-700/50"
+      style={indent(@depth, 24)}
     >
       <span class="font-mono font-medium text-gray-900 dark:text-white">
         {Grid.key_of(@entry, record)}

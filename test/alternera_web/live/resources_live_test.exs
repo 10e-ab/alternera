@@ -422,8 +422,8 @@ defmodule AlterneraWeb.ResourcesLiveTest do
         view
         |> render()
         |> LazyHTML.from_fragment()
-        |> LazyHTML.query("#resource-tree > div[id^=resource-tree-group-] > button")
-        |> Enum.map(&(&1 |> LazyHTML.text() |> String.split() |> Enum.at(0)))
+        |> LazyHTML.query("#resource-tree div[id^=resource-tree-group-] > button")
+        |> Enum.map(&(&1 |> LazyHTML.text() |> String.split() |> Enum.at(-2)))
 
       assert values == ~w(0.5 2 1000)
     end

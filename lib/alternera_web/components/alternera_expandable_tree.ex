@@ -18,16 +18,21 @@ defmodule AlterneraWeb.Components.AlterneraExpandableTree do
   The leaf tag is not matched on, so a caller can keep emitting `{:pipeline, ...}`
   or `{:test, ...}`; only `:group` is reserved.
 
-  The domain markup comes from a `renderer` module, which defines three
+  Every row lies on the columns of the card around it (`tree_card/1`): the
+  name, then the caller's cells, with the group's count between them.
+
+  The domain markup comes from a `renderer` module, which defines four
   function components:
 
     * `tree_leaf/1` — the whole leaf row, including its own click wiring and
       any expanded detail panel. Gets `item`, `path`, `depth`, `expanded?`,
       the leaf's `state` and `ctx`.
-    * `tree_node_actions/1` — bulk-action buttons for a group, revealed on
-      hover. Gets `node` and `ctx`.
-    * `tree_node_badges/1` — anything to show beside the count, such as a
-      failure tally. Gets `node` and `ctx`.
+    * `tree_node_badges/1` — anything to show beside a group's name, such as
+      the clock of a schedule. Gets `node` and `ctx`.
+    * `tree_node_status/1` — a group's cells before the count, such as a
+      failure tally: one `tree_cell/1` per column. Gets `node` and `ctx`.
+    * `tree_node_actions/1` — a group's cells after the count: its on/off
+      switch and its actions menu. Gets `node` and `ctx`.
 
   `node` holds the `group` (without its children), `busy?`, the
   `enabled_count` / `total_count` of the subtree, `running` (the bulk actions
@@ -46,10 +51,14 @@ defmodule AlterneraWeb.Components.AlterneraExpandableTree do
   children live in a `AlterneraWeb.Components.AlterneraExpandableTreeLevel`
   that keeps its own last render, so a toggle sends the nodes it moved.
 
-  One event is fixed, because both callers already named it the same:
-  `toggle_labels_node` (a group's toggle button and its count chip). Pass
-  `target` when the caller is a LiveComponent; a nil target renders no
-  `phx-target` at all.
+  A level of more than 50 leaves shows the first ones and a button for the
+  next (`shown`, `show_more_leaves` with the level's `path`): one group of a
+  thousand tests is otherwise a thousand rows, and their menus with them.
+
+  Two events are fixed, because both callers name them the same:
+  `toggle_labels_node` (a group's toggle, which covers its row) and
+  `show_more_leaves`. Pass `target` when the caller is a LiveComponent; a nil
+  target renders no `phx-target` at all.
   """
   use Phoenix.Component
 
@@ -58,6 +67,8 @@ defmodule AlterneraWeb.Components.AlterneraExpandableTree do
   alias AlterneraWeb.Components.AlterneraExpandableTreeLevel
   alias AlterneraWeb.Live.Shared.TreePaths
   alias Phoenix.LiveView.TagEngine
+
+  @page 50
 
   @doc """
   The key under which a bulk action on a node is tracked while it runs.
@@ -101,14 +112,137 @@ defmodule AlterneraWeb.Components.AlterneraExpandableTree do
   the node shows does: an entry that compares equal to its last render sends
   nothing. A collapsed group's children are not walked; they are not
   rendered.
+
+  `shown` holds how many leaves a level shows past the first #{@page}, by the
+  path of its group (`""` for a tree without groups). An expanded leaf is
+  always among them: a link or a review that opened it must find it.
   """
   def entries(
         nodes,
         expanded,
         node_bulk_running,
         node_state \\ fn _group -> %{} end,
-        leaf_state \\ fn _item, _expanded? -> %{} end
+        leaf_state \\ fn _item, _expanded? -> %{} end,
+        shown \\ %{}
       ) do
+    level(nodes, "", {expanded, node_bulk_running, node_state, leaf_state, shown})
+  end
+
+  defp level(nodes, parent, {expanded, node_bulk_running, node_state, leaf_state, shown} = opts) do
+    total = Enum.count(nodes, &(elem(&1, 0) != :group))
+    limit = leaf_limit(nodes, total, Map.get(shown, parent, @page), expanded)
+
+    # A level holds groups or leaves, never both, so its first `limit` nodes
+    # are leaves whenever anything is cut.
+    drawn = if total > limit, do: Enum.take(nodes, limit), else: nodes
+
+    node_entries(drawn, opts, expanded, node_bulk_running, node_state, leaf_state) ++
+      if(total > limit,
+        do: [%{kind: :more, path: "#{parent}.more", parent: parent, shown: limit, total: total}],
+        else: []
+      )
+  end
+
+  defp leaf_limit(_nodes, total, wanted, _expanded) when total <= wanted, do: wanted
+
+  defp leaf_limit(nodes, _total, wanted, expanded) do
+    nodes
+    |> Enum.with_index(1)
+    |> Enum.reduce(wanted, fn
+      {{_kind, _item, path}, position}, limit when position > limit ->
+        if MapSet.member?(expanded, path), do: position, else: limit
+
+      _node, limit ->
+        limit
+    end)
+  end
+
+  @doc """
+  `shown` after `show_more_leaves` on the level at `path`: #{@page} more than
+  are drawn, which an expanded leaf can have made more than `shown` says.
+  """
+  def show_more(shown, nodes, expanded, path) do
+    case level_limit(shown, nodes, expanded, path) do
+      nil -> shown
+      limit -> Map.put(shown, path, limit + @page)
+    end
+  end
+
+  @doc """
+  `shown` when what is expanded goes from `before` to `now`: a level that
+  reached down to a leaf now closed keeps its length, so the leaf that was
+  just closed, and those above it, stay where they are.
+  """
+  def keep_shown(shown, nodes, before, now) do
+    before
+    |> MapSet.difference(now)
+    |> Enum.map(&(TreePaths.parent(&1) || ""))
+    |> Enum.uniq()
+    |> Enum.reduce(shown, fn parent, acc ->
+      case level_limit(shown, nodes, before, parent) do
+        limit when is_integer(limit) and limit > @page -> Map.put(acc, parent, limit)
+        _ -> acc
+      end
+    end)
+  end
+
+  # How many leaves the level under `parent` draws, nil when it is gone.
+  defp level_limit(shown, nodes, expanded, parent) do
+    level =
+      case {parent, parent != "" && TreePaths.find_group(nodes, parent)} do
+        {"", _} -> nodes
+        {_, nil} -> nil
+        {_, group} -> group.children
+      end
+
+    if level do
+      total = Enum.count(level, &(elem(&1, 0) != :group))
+      leaf_limit(level, total, Map.get(shown, parent, @page), expanded)
+    end
+  end
+
+  @doc "The ids of every leaf in `nodes`, as strings."
+  def leaf_ids(nodes) do
+    Enum.flat_map(nodes, fn
+      {:group, group} -> leaf_ids(group.children)
+      {_kind, item, _path} -> [to_string(item.id)]
+    end)
+  end
+
+  @doc """
+  The nodes whose leaves `keep?` accepts, and the groups that hold one, each
+  with its count of them. Paths stay as they were, so what is open, a link
+  to a row and an action on a group still name the same node.
+  """
+  def prune(nodes, keep?) do
+    Enum.flat_map(nodes, fn
+      {:group, group} ->
+        case prune(group.children, keep?) do
+          [] -> []
+          children -> [{:group, %{group | children: children, count: count_leaves(children)}}]
+        end
+
+      {_kind, item, _path} = leaf ->
+        if keep?.(item), do: [leaf], else: []
+    end)
+  end
+
+  defp count_leaves(nodes) do
+    Enum.reduce(nodes, 0, fn
+      {:group, group}, count -> count + group.count
+      _leaf, count -> count + 1
+    end)
+  end
+
+  @doc "The path of every group in `nodes`, at any depth."
+  def group_paths(nodes) do
+    Enum.flat_map(nodes, fn
+      {:group, group} -> [group.path | group_paths(group.children)]
+      _leaf -> []
+    end)
+  end
+
+  defp node_entries(nodes, opts, expanded, node_bulk_running, node_state, leaf_state) do
     Enum.map(nodes, fn
       {:group, group} ->
         expanded? = MapSet.member?(expanded, group.path)
@@ -127,9 +261,7 @@ defmodule AlterneraWeb.Components.AlterneraExpandableTree do
           })
 
         children =
-          if expanded?,
-            do: entries(group.children, expanded, node_bulk_running, node_state, leaf_state),
-            else: []
+          if expanded?, do: level(group.children, group.path, opts), else: []
 
         %{
           kind: :group,
@@ -162,6 +294,80 @@ defmodule AlterneraWeb.Components.AlterneraExpandableTree do
         do: String.replace_prefix(key, prefix, "")
   end
 
+  attr :id, :string, default: nil
+
+  attr :layout, :string,
+    required: true,
+    values: ~w(tests pipelines search resources),
+    doc: "the list, which names its column widths in app.css (`alternera-tree-<layout>`)"
+
+  attr :title, :string, required: true, doc: "the name column's heading: the levels, `host › app`"
+
+  slot :col, doc: "a column's heading, in order" do
+    attr :class, :string
+  end
+
+  slot :inner_block, required: true
+
+  @doc """
+  The card a tree is drawn in: its header row and the columns every row
+  below lies on.
+  """
+  def tree_card(assigns) do
+    ~H"""
+    <div id={@id} class="alternera-card alternera-tree">
+      <div class={["alternera-tree-body", "alternera-tree-#{@layout}"]}>
+        <div class="alternera-tree-row alternera-tree-head">
+          <span class="truncate" title={@title}>{@title}</span>
+          <span :for={col <- @col} class={["truncate", col[:class]]}>{render_slot(col)}</span>
+        </div>
+        {render_slot(@inner_block)}
+      </div>
+    </div>
+    """
+  end
+
+  attr :class, :any, default: nil
+  slot :inner_block
+
+  @doc "One cell of a tree row after its name. Empty, it still takes its column."
+  def tree_cell(assigns) do
+    ~H"""
+    <div class={["alternera-tree-cell", @class]}>{render_slot(@inner_block)}</div>
+    """
+  end
+
+  @doc "Where a row at `depth` starts, as a style."
+  def indent(depth, extra \\ 0), do: "padding-left: #{depth * 16 + 12 + extra}px"
+
+  attr :key, :string, required: true
+  attr :value, :string, required: true
+  attr :missing, :boolean, default: false, doc: "the \"(no host)\" group"
+  attr :mono, :boolean, default: false
+
+  @doc """
+  A group's name: the label it groups by, then its value on one line, whole
+  in the tooltip.
+  """
+  def group_name(assigns) do
+    ~H"""
+    <span class="alternera-tree-key">{@key}</span>
+    <span
+      class={[
+        "min-w-0 truncate",
+        @mono && "font-mono",
+        if(@missing,
+          do: "italic text-gray-600 dark:text-gray-300",
+          else: "text-gray-900 dark:text-white"
+        )
+      ]}
+      title={@value}
+    >
+      {@value}
+    </span>
+    """
+  end
+
   attr :entries, :list, required: true, doc: "from `entries/5`"
   attr :renderer, :atom, required: true, doc: "the module defining the tree_* components"
   attr :ctx, :map, default: %{}, doc: "shared context handed to every renderer component"
@@ -181,44 +387,50 @@ defmodule AlterneraWeb.Components.AlterneraExpandableTree do
 
   def alternera_expandable_tree(assigns) do
     ~H"""
-    <div
-      :for={entry <- @entries}
-      :key={entry.path}
-      class={
-        entry.kind == :group &&
-          if(@depth == 0, do: "alternera-card", else: "rounded-lg")
-      }
-    >
-      <%= if entry.kind == :group do %>
-        <%!-- data-tree-path: the live lists pulse a collapsed group when a
-             record under it changed (ListChangeMarks, spec 061). --%>
-        <div
-          class="flex items-center group/node rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
-          data-tree-path={entry.path}
-        >
-          <button
-            type="button"
-            id={"#{@id_prefix}-group-toggle-#{dom_path(entry.path)}"}
-            phx-click="toggle_labels_node"
-            phx-target={@target}
-            phx-value-path={entry.path}
-            data-tree-node="group"
-            aria-label={"#{if entry.expanded?, do: "Collapse", else: "Expand"} group: #{Enum.join(@trail ++ [group_label(entry.group)], " › ")}"}
-            aria-expanded={to_string(entry.expanded?)}
-            class={[
-              "flex-1 flex items-center gap-2 px-3 py-2 text-left rounded-lg",
-              @depth == 0 && "text-sm font-semibold",
-              @depth > 0 && "text-sm"
-            ]}
-            style={"padding-left: #{@depth * 20 + 12}px"}
+    <div :for={entry <- @entries} :key={entry.path}>
+      <%= case entry.kind do %>
+        <% :group -> %>
+          <%!-- data-tree-path: the live lists pulse a collapsed group when a
+               record under it changed (ListChangeMarks, spec 061). --%>
+          <div
+            class={["alternera-tree-row", @depth == 0 && "alternera-tree-root"]}
+            data-tree-path={entry.path}
           >
-            <.disclosure_chevron open={entry.expanded?} class="text-gray-400" />
-            <span class="text-gray-900 dark:text-white">{entry.group.value}</span>
-          </button>
-          <div class={[
-            "items-center gap-2",
-            if(entry.node.busy?, do: "flex", else: "hidden group-hover/node:flex")
-          ]}>
+            <div class="flex min-w-0 items-center gap-2" style={indent(@depth)}>
+              <button
+                type="button"
+                id={"#{@id_prefix}-group-toggle-#{dom_path(entry.path)}"}
+                phx-click="toggle_labels_node"
+                phx-target={@target}
+                phx-value-path={entry.path}
+                data-tree-node="group"
+                aria-label={"#{if entry.expanded?, do: "Collapse", else: "Expand"} group: #{Enum.join(@trail ++ [group_label(entry.group)], " › ")}"}
+                aria-expanded={to_string(entry.expanded?)}
+                title={entry.group.value}
+                data-tree-name={entry.group.value}
+                class="alternera-tree-toggle flex min-w-0 items-center gap-2 text-left"
+              >
+                <.disclosure_chevron open={entry.expanded?} class="text-gray-400" />
+                <.group_name
+                  key={entry.group.key}
+                  value={entry.group.value}
+                  missing={Map.get(entry.group, :missing?, false)}
+                />
+              </button>
+              <.renderer_component
+                renderer={@renderer}
+                fun={:tree_node_badges}
+                node={entry.node}
+                ctx={@ctx}
+              />
+            </div>
+            <.renderer_component
+              renderer={@renderer}
+              fun={:tree_node_status}
+              node={entry.node}
+              ctx={@ctx}
+            />
+            <span class="alternera-tree-number">{entry.group.count}</span>
             <.renderer_component
               renderer={@renderer}
               fun={:tree_node_actions}
@@ -226,45 +438,44 @@ defmodule AlterneraWeb.Components.AlterneraExpandableTree do
               ctx={@ctx}
             />
           </div>
+          <.live_component
+            :if={entry.expanded?}
+            module={AlterneraExpandableTreeLevel}
+            id={"#{@id_prefix}-level-#{dom_path(entry.path)}"}
+            class={@depth == 0 && "pb-1"}
+            entries={entry.children}
+            renderer={@renderer}
+            ctx={@ctx}
+            depth={@depth + 1}
+            trail={@trail ++ [group_label(entry.group)]}
+            target={@target}
+            id_prefix={@id_prefix}
+          />
+        <% :more -> %>
+          <div class="flex items-center gap-2 py-2 text-xs" style={indent(@depth, 24)}>
+            <button
+              type="button"
+              id={"#{@id_prefix}-more-#{dom_path(entry.parent)}"}
+              phx-click="show_more_leaves"
+              phx-target={@target}
+              phx-value-path={entry.parent}
+              class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+            >
+              Show {min(entry.total - entry.shown, 50)} more
+            </button>
+            <span class="text-gray-600 dark:text-gray-300">{entry.shown} of {entry.total} shown</span>
+          </div>
+        <% :leaf -> %>
           <.renderer_component
             renderer={@renderer}
-            fun={:tree_node_badges}
-            node={entry.node}
+            fun={:tree_leaf}
+            item={entry.item}
+            path={entry.path}
+            depth={@depth}
+            expanded?={entry.expanded?}
+            state={entry.state}
             ctx={@ctx}
           />
-          <span
-            phx-click="toggle_labels_node"
-            phx-target={@target}
-            phx-value-path={entry.path}
-            class="pl-2 pr-3 text-xs text-gray-600 dark:text-gray-300 tabular-nums cursor-pointer"
-          >
-            {entry.group.count}
-          </span>
-        </div>
-        <.live_component
-          :if={entry.expanded?}
-          module={AlterneraExpandableTreeLevel}
-          id={"#{@id_prefix}-level-#{dom_path(entry.path)}"}
-          class={@depth == 0 && "pb-2"}
-          entries={entry.children}
-          renderer={@renderer}
-          ctx={@ctx}
-          depth={@depth + 1}
-          trail={@trail ++ [group_label(entry.group)]}
-          target={@target}
-          id_prefix={@id_prefix}
-        />
-      <% else %>
-        <.renderer_component
-          renderer={@renderer}
-          fun={:tree_leaf}
-          item={entry.item}
-          path={entry.path}
-          depth={@depth}
-          expanded?={entry.expanded?}
-          state={entry.state}
-          ctx={@ctx}
-        />
       <% end %>
     </div>
     """

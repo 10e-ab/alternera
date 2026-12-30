@@ -294,9 +294,10 @@ test list marks a call test **call**, with the parameters it passes.
 
 **Review failures** walks the tests whose latest stored run failed, one
 by one, as the Tests page's failure review does. It opens from the
-flow's **Tests** tab (this pipeline's tests), beside **Run all tests** on the
-Pipelines page (every test), from a tree node's actions (the tests under
-it), and as **Review N failures** after the flow's tabs (unless the
+flow's **Tests** tab (this pipeline's tests), on the Pipelines page
+(every test; under **Needs attention** with a count while some fail),
+from a tree group's ⋮ menu (the tests under it), and as **Review N
+failures** after the flow's tabs (unless the
 draft has unsaved changes; closing it returns to that tab). From a flow
 in the Workbench it opens over the Workbench, and closing it leaves you
 on the flow's tab, whose tests then run again. It is for tenant admins
@@ -391,7 +392,7 @@ restored, change the comparison instead.
 
 A test with a changed answer gets an **Update** badge, and its pipeline
 and tree group count them. **Review N updates** (on the flow's **Tests** tab, beside
-**Review failures** on the Pipelines page, or in a tree node's actions)
+**Review failures** on the Pipelines page, or in a tree group's ⋮ menu)
 walks them, with the change in status, headers and body:
 
 - **Update the saved answer** makes the new answer the recorded one and
@@ -410,7 +411,7 @@ changes nothing but its own record:
 
 - **Run all tests**, at the top of the [Pipelines page](app:/pipelines):
   every pipeline's enabled tests.
-- **Run tests**, among a group's buttons in the list's
+- **Run tests**, in a group's ⋮ menu in the list's
   [tree](pipelines.md#grouping-and-filtering-the-list): the pipelines carrying the
   group's key and value, those of the groups above it and the page's
   label chips (**(no key)** stands for pipelines without that key); a
@@ -465,10 +466,10 @@ that minute.
 - **Schedule** on the flow's **Tests** tab schedules a saved
   pipeline; the tab then shows the expression, enabled or paused, and
   the last run, with **Edit schedule** and **Remove**.
-- **Schedule tests…**, the clock among a group's buttons in the
+- **Schedule tests…**, in a group's ⋮ menu in the
   [tree](pipelines.md#grouping-and-filtering-the-list), schedules what that group's
   **Run tests** runs, without the page's label chips. A scheduled group
-  shows a clock beside its count (grey while paused; hover for the
+  shows a clock beside its name (grey while paused; hover for the
   expression).
 
 The form's **Enabled** switch pauses a schedule. An expression the proxy

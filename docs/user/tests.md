@@ -29,15 +29,17 @@ The page has two tabs:
 **Simulator** is on. The header carries
 **Export** (a ZIP of every test in the tenant) and
 [**Import**](app:/import) — see
-[Import and export](import-export.md#exporting).
+[Import and export](import-export.md#exporting) — and **New**, a menu
+with [**New Mock**](app:/tests/new) and **New Spy**.
 
-The filter panel narrows the list by **Search** (a substring of the
-name, the description, or a label key or value), **Status** (All,
+The toolbar's first line narrows the list by **Search** (a substring of
+the name, the description, or a label key or value), **Status** (all,
 Enabled, Disabled), **Priority** (High 1–50, Normal 51–150, Low >150)
-and **Type** (Mocks, Spies). The panel collapses to a bar that shows how
-many filters are active, with **Clear** and **Refresh** beside it.
-**New** opens a menu with [**New Mock**](app:/tests/new) and **New
-Spy**. Clicking a label in a test's expanded details adds a
+and **Type** (Mocks, Spies), with **Clear** and a refresh button beside
+them; a filter in use has an amber border. The second line holds the
+grouping, how many tests are shown, the button that opens the
+[compiled versions](mocks.md#compiling-a-version), and **Tree** or
+**Table**. Clicking a label in a test's expanded details adds a
 `key: value` chip under **Labels:** that narrows the list to tests
 carrying it; each further label narrows it more. × on a chip removes it
 and **Clear all** removes them all.
@@ -48,12 +50,13 @@ list.
 
 ### Grouping and filtering the list
 
-**Tree** is the default view; **View:** switches to **Table**. The tree
+**Tree** is the default view; the toggle beside it switches to
+**Table**. The tree
 groups tests by label keys. The starting keys are the **Tests** field
 of the tenant's
 [**Tree views**](tenant-settings.md#tree-views) card, keeping only keys
 your tests carry; without a usable key the tree groups by `host`, or by
-the first key alphabetically. **Organize by:** shows one pill per key,
+the first key alphabetically. **Organize by** shows one pill per key,
 removable with its × and draggable when there are several; **+ Add
 level** nests another key, and tests without it gather under
 `(no <key>)`. Opening a group whose only child is such a level opens
@@ -61,24 +64,37 @@ that level too, on down to the first level with a choice in it, and
 opens the test at the bottom when it is the only one. **Collapse all**
 appears once a group is open, and
 Alt-clicking a chevron (Option on a Mac) collapses everything below a
-group or opens one more level. The tree always shows every matching
-test.
+group or opens one more level. The tree holds every matching test; a
+group of more than fifty shows the first fifty and **Show 50 more**.
 
-A group row shows its value, a count, a red badge with the number of
-enabled mocks whose last execution failed and an amber badge with the
-number of tests that have updates to review. Hovering a group reveals
-its action icons: review the updates, review the failures, check
-staleness for the group (the first and third belong to the
-`test_staleness` feature, which every installation has), an on/off
-switch and delete all ("Delete all N tests under key: value? This
-cannot be undone."). The switch is on when every test under the group
-is enabled, and its knob sits halfway along the off track when only
-some are (pointing at it says how many, "2 of 3 on"); a click enables
-them all, or disables them all when they already are. A leaf shows a
-**Mock** or **Spy** chip, the name, the **Update** and
-**Error** / **Failed** badges, an execution count and the description;
-its hover icons are check staleness (mocks), the test's on/off switch,
-version history (gated by `version_history`), edit and delete.
+The tree is one list with a header row, so each kind of figure is read
+straight down. A group row shows the key and its value, then **Latest
+run** (**2 failing**, the enabled mocks whose last execution failed),
+**Updates** (the tests that have updates to review), **Tests** (how many
+it holds) and its on/off switch. The switch is on when every test under
+the group is enabled, and its knob sits halfway along the off track when
+only some are (pointing at it says how many, "2 of 3 on"); a click
+enables them all, or disables them all when they already are. The ⋮ menu
+at the end of the row has the rest: **Review N failures**, **Review N
+updates**, **Check staleness of all** (the last two belong to the
+`test_staleness` feature, which every installation has), **Enable all**,
+**Disable all** and **Delete all N tests** ("Delete all N tests under
+key: value? This cannot be undone.").
+
+A test's row shows a **Mock** or **Spy** chip, the name, an execution
+count and the description, then **Failed** or **Error** under **Latest
+run**, **Update** under **Updates**, its switch and a pencil to edit it.
+Its ⋮ menu has **Version history** (gated by `version_history`),
+**Check staleness** (mocks) and **Delete**. A narrow list leaves out the
+execution count and the description.
+
+**Needs attention**, over the list while something fails or has updates,
+says how much. **Show only** with **N failing** or **N updates** narrows
+the tree to those tests and opens the groups on the way to them; a
+group's own count does the same for that group. While the tree is
+narrowed, a group's counts and actions are about the tests shown.
+**Show all** brings the rest back, with the groups open as they were; so
+does fixing the last one.
 
 **Table** shows twenty tests per page with **Name / Description**,
 **Type**, **Priority**, **Executions** (how many times the test has
@@ -125,15 +141,15 @@ opens and kept current while it stays open:
 - The test's **ID** with a copy button, and when it was created and
   last updated.
 
-The tree's expanded panel is the same without the buttons: a tree leaf
-has them as hover icons, in the same order.
+The tree's expanded panel is the same without the buttons: a test's row
+in the tree has them itself.
 
 ### Enabling, disabling and deleting tests
 
 One test: its switch, on a tree leaf or in the table's **On** column,
 and **Delete** in the expanded row. A disabled test's row is dimmed in
-both views. A whole group: the switch and the
-delete all icon that pointing at a tree group shows. A disabled test
+both views. A whole group: the switch on its row in the tree, and
+**Delete all** in its ⋮ menu. A disabled test
 never matches. On a tenant whose active compiled version is static, a toggle
 takes effect only after a recompile, and the toggle says so. Deleting
 asks "Are you sure you want to delete this test?", releases a
@@ -148,7 +164,8 @@ test".
 
 ### Reviewing updates and failures
 
-**Review N updates** steps through the pending update candidates of the
+**Review N updates**, under **Needs attention**, steps through the
+pending update candidates of the
 tests on the loaded page, one candidate per step; what each step offers
 is described under
 [Accepting and ignoring](staleness.md#accepting-and-ignoring).
