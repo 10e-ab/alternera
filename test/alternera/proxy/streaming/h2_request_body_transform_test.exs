@@ -231,9 +231,17 @@ defmodule Alternera.Proxy.Streaming.H2RequestBodyTransformTest do
     defp reset?(conn, sid) do
       case recv_content_frame(conn) do
         {{:rst_stream, ^sid, _code}, _conn} -> true
-        {{:headers, ^sid, _, _, _}, _conn} -> false
+        {{:headers, ^sid, _, _, _} = head, conn} -> flunk_answered(conn, sid, head)
         {_frame, conn} -> reset?(conn, sid)
       end
+    end
+
+    # Says which answer came in place of the reset.
+    defp flunk_answered(conn, sid, head) do
+      {_conn, status, body, _headers} =
+        read_response(%{conn | pending: [head | conn.pending]}, sid)
+
+      flunk("expected stream #{sid} to be reset, it was answered #{status}: #{inspect(body)}")
     end
 
     test "a body larger than the stream window streams whole", ctx do

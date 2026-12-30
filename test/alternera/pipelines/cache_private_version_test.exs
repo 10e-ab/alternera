@@ -97,10 +97,11 @@ defmodule Alternera.Pipelines.CachePrivateVersionTest do
     assert own.outcome == :miss
     assert shared.outcome == :hit
 
-    versions = tenant.id |> private_refs() |> Enum.map(&elem(&1, 2))
-    assert length(versions) == 2
-    assert v1 in versions
-    v2 = Enum.find(versions, &(&1 != v1))
+    # The old version's entries are not counted here: the application's own
+    # sweeper may already have dropped them, on its 10 s pass.
+    v2 = second.cache_version
+    assert v2 != v1
+    assert v2 in (tenant.id |> private_refs() |> Enum.map(&elem(&1, 2)))
 
     :ok = Sweeper.sweep_versions(tenant.id)
     assert [{:private, _, ^v2, "own"}] = private_refs(tenant.id)
