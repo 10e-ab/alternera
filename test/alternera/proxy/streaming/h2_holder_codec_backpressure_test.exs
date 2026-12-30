@@ -319,6 +319,24 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecBackpressureTest do
       assert {:error, :timeout} = :gen_tcp.recv(client, 0, 100)
     end
 
+    test "is not written to a client that has closed the connection",
+         %{state: state, ref: ref} do
+      Alternera.LogLevelHelpers.raise_module_level(H2HolderCodec, :warning)
+      send(self(), {:h2_stream, ref, {:data, "too late", false}})
+      # In this order: closing takes the socket's own message out of the mailbox.
+      :gen_tcp.close(state.inbound_socket)
+      send(self(), {:tcp_closed, state.inbound_socket})
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          state = state |> H2HolderCodec.test_step() |> H2HolderCodec.test_step()
+          refute state.open?
+          assert state.cork == nil
+        end)
+
+      refute log =~ "inbound send failed"
+    end
+
     test "one event alone is written and acked as ever", %{state: state, ref: ref, client: client} do
       _state = H2HolderCodec.test_handle_holder_stream_event(state, ref, {:data, "alone", false})
 

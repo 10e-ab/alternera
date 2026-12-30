@@ -992,12 +992,12 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
       {tag, sock} when sock == state.inbound_socket and tag in [:tcp_closed, :ssl_closed] ->
         Logger.debug("[H2HolderCodec] inbound closed")
-        {:cont, state |> uncork() |> close(:inbound_closed)}
+        {:cont, state |> drop_cork() |> close(:inbound_closed)}
 
       {tag, sock, reason}
       when sock == state.inbound_socket and tag in [:tcp_error, :ssl_error] ->
         Logger.debug("[H2HolderCodec] inbound transport error: #{inspect(reason)}")
-        {:cont, state |> uncork() |> close({:inbound_error, reason})}
+        {:cont, state |> drop_cork() |> close({:inbound_error, reason})}
 
       {:h2_stream, ref, event} ->
         {:cont, state |> cork() |> handle_holder_stream_event(ref, event) |> uncork_if_full()}
@@ -15236,6 +15236,10 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
     %{state | cork: nil, cork_frames: 0, cork_bytes: 0, cork_events: 0, cork_acks: %{}}
   end
+
+  # The client is gone: there is nobody to write to. The acks go with the
+  # frames, since closing gives up every stream they are for.
+  defp drop_cork(state), do: %{empty_cork(state) | cork: nil, cork_acks: %{}}
 
   defp write_inbound(state, frame) do
     # Outbound frames are liveness too (a long streaming response with a
