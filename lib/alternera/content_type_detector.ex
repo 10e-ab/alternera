@@ -175,7 +175,7 @@ defmodule Alternera.ContentTypeDetector do
   end
 
   defp detect_by_printability(content) do
-    if String.printable?(content) and not has_binary_characteristics?(content) do
+    if Alternera.TextCheck.printable?(content) and not has_binary_characteristics?(content) do
       "text/plain"
     end
   end

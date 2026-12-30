@@ -2053,7 +2053,21 @@ still recovers to a consistent state, and the control-plane `Repo` keeps
 synchronous commit, so tenants, settings and users are never in that
 window. It is the one durability gap the never-drop policy does not close,
 because it is on the far side of the acknowledgement the pipeline treats
-as durable. The traffic tables are partitioned twice: `LIST` by tenant, then
+as durable.
+
+Each `TrafficRepo` connection also chooses lz4 for the large values it
+stores, bodies above all (`TrafficRepo.set_compression/2`, the pool's
+`after_connect`). PostgreSQL compresses a row larger than about 2 KB, and
+its default before version 19, pglz, takes several times the CPU of lz4 for
+about the same size. The choice is a statement run after connecting, because
+a server built without lz4 refuses a connection that names it as a startup
+parameter. The statement changes nothing when the server does not list lz4 or
+uses it already, and a failure is logged as a warning and leaves the
+server's default. Only newly stored values are affected: PostgreSQL records
+the method with each value, so rows of both kinds are read alike, and older
+ones keep pglz until retention drops their partition.
+
+The traffic tables are partitioned twice: `LIST` by tenant, then
 `RANGE` by time within the tenant, in day, week or month periods named
 `d20260316`, `2026w11` or `m202603`. Anything but the weekly period, like
 the per-table retention values below, needs the `advanced_retention`

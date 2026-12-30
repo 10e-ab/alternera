@@ -384,7 +384,7 @@ defmodule Alternera.Proxy.WebSocketMessage do
 
   # Helper function for generating payload previews
   defp generate_payload_preview(payload) when is_binary(payload) do
-    if String.printable?(payload) do
+    if Alternera.TextCheck.printable?(payload) do
       String.slice(payload, 0, 200)
     else
       "[Binary data: #{byte_size(payload)} bytes]"
