@@ -977,6 +977,10 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPoolTest do
       Enum.each(holders, fn {_shard, holder} -> release_worker(holder) end)
       assert_eventually(fn -> assert Enum.all?(shards_a, &H1PoolSweeper.idle?/1) end)
 
+      # Last use is kept in whole milliseconds, and two pools used within the
+      # same one are evicted in the order of their ports: let it pass.
+      Process.sleep(2)
+
       {:ok, pool_b} = acquire.(port_b)
       assert Enum.all?(shards_a, &Process.alive?/1)
 
