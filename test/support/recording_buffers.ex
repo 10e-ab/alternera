@@ -10,9 +10,23 @@ defmodule Alternera.RecordingBuffers do
   tests and cleared the outage they had just set; on a loaded runner a
   flush queued behind the test's shared connection set it before the test
   did. Suspended between callbacks, a buffer has no flush in flight.
+
+  A row written without a buffer (a certificate error, an exchange whose
+  buffer is not running) goes through the same insert on a
+  `RecordingTasks` process, and one an earlier test started clears the flag
+  just as well. Those are waited for before the buffers are suspended,
+  since they may be handing a buffer their row.
   """
 
+  use Boundary, top_level?: true, check: [in: false, out: false]
+
   import ExUnit.Callbacks, only: [on_exit: 1]
+
+  alias Alternera.Proxy.RecordingTasks
+
+  # A writer an earlier test killed leaks its slot for the life of the node
+  # (`RecordingTasks`): the wait is then spent, and the test goes on.
+  @drain_ms 2_000
 
   @buffers [
     Alternera.Proxy.ExchangeBuffer,
@@ -23,11 +37,12 @@ defmodule Alternera.RecordingBuffers do
   ]
 
   @doc """
-  Suspends every running recording buffer but those in `except` until the
-  test exits. Call it from `setup`, before the test starts a buffer of its
-  own under one of these names.
+  Waits for the recording writers in flight, then suspends every running
+  recording buffer but those in `except` until the test exits. Call it from
+  `setup`, before the test starts a buffer of its own under one of these names.
   """
   def suspend(except \\ []) do
+    RecordingTasks.await_drain(@drain_ms)
     suspended = for name <- @buffers -- except, pid = Process.whereis(name), do: pid
     Enum.each(suspended, &:sys.suspend/1)
     on_exit(fn -> Enum.each(suspended, &resume/1) end)

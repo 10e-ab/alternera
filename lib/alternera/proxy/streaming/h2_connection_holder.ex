@@ -98,7 +98,8 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
   # Frames queued, and messages handled since the first of them, before the
   # queue is written even though more messages wait (`queue_frame/2`). Most
   # messages queue nothing while a download is read, so the frames alone
-  # would not bound how long the first of them waits.
+  # would not bound how long the first of them waits. The message that queued
+  # the first frame counts as one of the 64.
   @max_queued_frames 64
   @max_queued_messages 64
   # 16 MiB at the max stream tier — the hard ceiling on per-holder
@@ -1070,6 +1071,13 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
   @doc """
   Send DATA on a stream. `timeout` bounds the wait for the holder, 30_000 by
   default; a Request step's call passes the time left to its deadline.
+
+  `:ok` says the holder took the bytes, not that they are on the socket: while
+  other messages wait for the holder they may still be queued behind this
+  reply, at most 64 KiB, 64 frames or 64 messages (`queue_frame/2`), and
+  while the upstream's flow-control window is shut they wait for it, up to
+  16 MiB a stream. A caller that must know when they were written opens the
+  stream with `:ack_sends` and counts the `{:data_sent, n}` events.
   """
   @spec send_data(stream_handle(), iodata(), boolean(), timeout()) :: :ok | {:error, term()}
   def send_data(
@@ -1811,7 +1819,10 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
     end
   end
 
-  # `write_when_idle/1`: nothing else is waiting.
+  # The zero timeout of `write_when_idle/1`: nothing else is waiting. It is the
+  # only GenServer timeout this process may use: another one would arrive here
+  # too, and every callback's return replaces it. A timer that means something
+  # else is a `Process.send_after/3` with a message of its own, as `:idle_close`.
   defp on_info(:timeout, state), do: {:noreply, write_queued(state)}
 
   defp on_info(_msg, state), do: {:noreply, state}
@@ -3557,6 +3568,9 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
   defp write_queued(state) do
     send_frames(state, state.out)
 
+    # Also after a failed write, which `send_frames/2` logs: the reports only let
+    # an upload go on, and the socket's close event that follows ends every
+    # stream they are for.
     state.out_reports
     |> Enum.reverse()
     |> Enum.each(fn {caller, ref, nbytes} ->
@@ -3566,7 +3580,9 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
     drop_queued(state)
   end
 
-  # The socket is gone: there is nobody to write to.
+  # The socket is gone: there is nobody to write to. The `:data_sent` reports
+  # owed go too, since the bytes were not sent; their owners are told that the
+  # connection closed.
   defp drop_queued(state),
     do: %{state | out: [], out_frames: 0, out_bytes: 0, out_messages: 0, out_reports: []}
 

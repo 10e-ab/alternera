@@ -259,7 +259,8 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
   # What is kept for one write to the client (`send_inbound/2`).
   # `@max_cork_events` is how many upstream events may be handled while a
-  # frame waits: most of them send nothing when the client's window is shut.
+  # frame waits, the one that sent it included: most of them send nothing when
+  # the client's window is shut.
   @max_cork_frames 64
   @max_cork_events 64
   @max_cork_bytes H2FlowControl.max_write_bytes()
