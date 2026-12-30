@@ -20,12 +20,50 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPool do
 
   ## Generations
 
-  The last key element is the tenant's pool generation
+  The key's `generation` element is the tenant's pool generation
   (`PoolManager.generation/1`). A settings save bumps it, so the next
   `acquire/5` misses the registry and spawns a pool under the new settings
   while the previous generation's pools drain (`PoolManager`).
 
+  ## Shards
+
+  A `NimblePool` is one process, and every checkout and checkin of its
+  connections passes through it: it takes the socket out of
+  `{:active, :once}` and hands its ownership to the caller, one request at
+  a time. One process per origin capped an origin at about 20,000 requests
+  a second on an 18-core machine that was otherwise idle (measured
+  2026-12-30). So the connections of one origin are split over up to
+  `@max_shards` pool processes, the shards, each a `NimblePool` of its own
+  under a key that ends in the shard's index. `shard_sizes/1` gives the
+  split: the size is divided as evenly as it goes, a shard has at least
+  `@min_shard_size` connections, and the shards' sizes add up to the size,
+  so an origin is never dialed more often than its size allows. A size
+  under twice `@min_shard_size` is one shard.
+
+  A caller prefers the shard its pid hashes to, so a keep-alive client
+  stays with one shard. Each shard counts its callers in flight (an
+  `:atomics` cell, kept with the shard's size as its value in the
+  registry), and a caller whose preferred shard has as many as it has
+  connections takes the shard with the most connections to spare instead,
+  spawning it if nobody has yet.
+
+  `acquire/5` only reads the count, so callers that arrive together can
+  pick the same shard. `transaction/4` settles it: it raises the count, and
+  a caller that finds itself past the shard's connections takes its count
+  back and claims a place on a running shard of the same origin that has
+  one, or, through `:reacquire`, on the shard a fresh `acquire/5` names
+  (one not spawned yet included). Only when no shard has a connection to
+  spare does it queue, on the shard it came with. A caller therefore never
+  waits for a connection while another shard of its origin has one idle.
+
+  A caller killed inside its transaction never lowers the count.
+  `H1PoolSweeper` lowers it for the caller, when its pass finds the caller's
+  busy row and the caller dead (`forget_caller/1`).
+
   ## Pools per tenant
+
+  The bound below counts origins: an origin's shards are one pool to it,
+  evicted together.
 
   A pool is spawned per key before anything is dialed: the SSRF guard and
   the self-loop guard run at the dial, inside the caller's transaction,
@@ -72,14 +110,33 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPool do
 
   @default_checkout_timeout_ms 5_000
   @max_pools_per_tenant 1_000
+  @max_shards 8
+  @min_shard_size 4
 
   @doc "Workers per pool key when the tenant sets no `streaming_h1_pool_size`."
   @spec default_size() :: pos_integer()
   def default_size, do: Defaults.streaming_h1_pool_size()
 
   @doc """
+  The connections of each shard of a pool of `size` connections (see
+  "Shards" in the module documentation): `shard_sizes(16)` is `{4, 4, 4, 4}`,
+  `shard_sizes(7)` is `{7}`, `shard_sizes(1024)` is eight shards of 128.
+  """
+  @spec shard_sizes(pos_integer()) :: tuple()
+  def shard_sizes(size) when is_integer(size) and size > 0 do
+    shards = size |> div(@min_shard_size) |> min(@max_shards) |> max(1)
+    base = div(size, shards)
+    extra = rem(size, shards)
+
+    0..(shards - 1)
+    |> Enum.map(fn shard -> if shard < extra, do: base + 1, else: base end)
+    |> List.to_tuple()
+  end
+
+  @doc """
   Pools one tenant may hold before a spawn evicts its least recently used
-  idle pool (see "Pools per tenant" in the module documentation).
+  idle pool (see "Pools per tenant" in the module documentation). A pool's
+  shards count as one.
   """
   @spec max_pools_per_tenant() :: pos_integer()
   def max_pools_per_tenant, do: @max_pools_per_tenant
@@ -90,7 +147,7 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPool do
   @type key ::
           {tenant_id :: binary() | nil, host :: binary(), port :: pos_integer(),
            scheme :: :http | :https, dial_class(), client_identity_fp :: binary() | nil,
-           generation :: non_neg_integer()}
+           generation :: non_neg_integer(), shard :: non_neg_integer()}
 
   @type fun_result ::
           {:ok, term(), H1Connection.t()}
@@ -188,28 +245,68 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPool do
     # needing any invalidation plumbing (FR-009).
     client_identity_fp = Keyword.get(opts, :client_identity_fp)
 
-    key =
+    origin =
       {tenant_id, host, port, scheme, dial_class, client_identity_fp,
        PoolManager.generation(tenant_id)}
 
-    # The registry drops a dead pool's entry asynchronously (its monitor
-    # fires after the exit), so a lookup right after `stop_tenant/1` — the
-    # `:noproc` re-acquire in `transaction/4` is exactly that moment — can
-    # still hand back the dead pid. Treat it as a miss; `spawn_pool/5`
-    # resolves the race with the registry via `:already_started`.
-    case Registry.lookup(H1PoolRegistry, key) do
-      [{pid, _}] ->
-        if Process.alive?(pid), do: {:ok, pid}, else: spawn_pool(key, host, port, scheme, opts)
+    sizes = opts |> Keyword.get(:size, default_size()) |> shard_sizes()
+    preferred = :erlang.phash2(self(), tuple_size(sizes))
+
+    case shard_load(origin, preferred) do
+      {pid, in_flight} when in_flight < elem(sizes, preferred) ->
+        {:ok, pid}
+
+      :none ->
+        spawn_pool(origin, preferred, sizes, opts)
+
+      {pid, _in_flight} ->
+        acquire_spare(origin, sizes, preferred, pid, opts)
+    end
+  end
+
+  # The shard's pid and its callers in flight, or `:none` when it is not
+  # running.
+  #
+  # The registry drops a dead pool's entry asynchronously (its monitor
+  # fires after the exit), so a lookup right after `stop_tenant/1` — the
+  # `:noproc` re-acquire in `transaction/4` is exactly that moment — can
+  # still hand back the dead pid. Treat it as a miss; `spawn_pool/4`
+  # resolves the race with the registry via `:already_started`.
+  defp shard_load(origin, shard) do
+    case Registry.lookup(H1PoolRegistry, Tuple.insert_at(origin, 7, shard)) do
+      [{pid, {in_flight, _size}}] ->
+        if Process.alive?(pid), do: {pid, :atomics.get(in_flight, 1)}, else: :none
 
       [] ->
-        spawn_pool(key, host, port, scheme, opts)
+        :none
+    end
+  end
+
+  # The preferred shard has a caller on every connection: the shard with the
+  # most connections to spare, one nobody has spawned yet included, or the
+  # preferred one when none has any, so the caller queues where it would
+  # have without shards.
+  defp acquire_spare(origin, sizes, preferred, preferred_pid, opts) do
+    spare =
+      for shard <- 0..(tuple_size(sizes) - 1), shard != preferred do
+        case shard_load(origin, shard) do
+          {pid, in_flight} -> {elem(sizes, shard) - in_flight, shard, pid}
+          :none -> {elem(sizes, shard), shard, nil}
+        end
+      end
+
+    case Enum.max(spare, fn -> {0, preferred, preferred_pid} end) do
+      {free, _shard, pid} when free > 0 and is_pid(pid) -> {:ok, pid}
+      {free, shard, nil} when free > 0 -> spawn_pool(origin, shard, sizes, opts)
+      _none_to_spare -> {:ok, preferred_pid}
     end
   end
 
   @doc """
   Enumerate every H1 pool currently registered. Returns one map per
   pool — used by the UI/API observability surfaces to render the
-  streaming substrate's pool inventory.
+  streaming substrate's pool inventory. A pool split into shards is one
+  entry, with the pid of its lowest running shard.
   """
   @spec list_pools() :: [
           %{
@@ -222,19 +319,24 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPool do
           }
         ]
   def list_pools do
-    Registry.select(H1PoolRegistry, [
-      {{{:"$1", :"$2", :"$3", :"$4", :"$5", :"$6", :_}, :"$7", :_}, [],
+    H1PoolRegistry
+    |> Registry.select([
+      {{{:"$1", :"$2", :"$3", :"$4", :"$5", :"$6", :"$7", :"$8"}, :"$9", :_}, [],
        [
-         %{
-           tenant_id: :"$1",
-           host: :"$2",
-           port: :"$3",
-           scheme: :"$4",
-           client_identity_fp: :"$6",
-           pid: :"$7"
-         }
+         {{{{:"$1", :"$2", :"$3", :"$4", :"$5", :"$6", :"$7"}}, :"$8",
+           %{
+             tenant_id: :"$1",
+             host: :"$2",
+             port: :"$3",
+             scheme: :"$4",
+             client_identity_fp: :"$6",
+             pid: :"$9"
+           }}}
        ]}
     ])
+    |> Enum.sort()
+    |> Enum.dedup_by(fn {origin, _shard, _pool} -> origin end)
+    |> Enum.map(fn {_origin, _shard, pool} -> pool end)
   end
 
   @doc """
@@ -247,7 +349,7 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPool do
   def stop_tenant(tenant_id) do
     pids =
       Registry.select(H1PoolRegistry, [
-        {{{:"$1", :_, :_, :_, :_, :_, :_}, :"$2", :_}, [{:==, :"$1", tenant_id}], [:"$2"]}
+        {{{:"$1", :_, :_, :_, :_, :_, :_, :_}, :"$2", :_}, [{:==, :"$1", tenant_id}], [:"$2"]}
       ])
 
     Enum.each(pids, &terminate_pool/1)
@@ -260,7 +362,7 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPool do
   def pooled_tenant_ids do
     H1PoolRegistry
     |> Registry.select([
-      {{{:"$1", :_, :_, :_, :_, :_, :_}, :_, :_}, [{:is_binary, :"$1"}], [:"$1"]}
+      {{{:"$1", :_, :_, :_, :_, :_, :_, :_}, :_, :_}, [{:is_binary, :"$1"}], [:"$1"]}
     ])
     |> Enum.uniq()
   end
@@ -272,7 +374,7 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPool do
   @spec stale_pool_pids(binary() | nil, non_neg_integer()) :: [pid()]
   def stale_pool_pids(tenant_id, generation) do
     Registry.select(H1PoolRegistry, [
-      {{{:"$1", :_, :_, :_, :_, :_, :"$2"}, :"$3", :_},
+      {{{:"$1", :_, :_, :_, :_, :_, :"$2", :_}, :"$3", :_},
        [{:andalso, {:==, :"$1", tenant_id}, {:<, :"$2", generation}}], [:"$3"]}
     ])
   end
@@ -356,22 +458,129 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPool do
     meta = Keyword.get(opts, :checkout_meta)
     wait = {checkout_timeout_ms, Keyword.get(opts, :deadline)}
 
-    case do_transaction(pool_pid, fun, wait, _retries_left = 1, meta) do
-      {:error, :noproc} = error ->
-        case Keyword.get(opts, :reacquire) do
-          nil ->
-            error
+    reacquire = Keyword.get(opts, :reacquire)
+    run = &do_transaction(&1, fun, wait, _retries_left = 1, meta)
 
-          reacquire when is_function(reacquire, 0) ->
-            reacquire_and_run(reacquire, fun, wait, meta)
-        end
+    case with_place(pool_pid, reacquire, run) do
+      {:error, :noproc} when is_function(reacquire, 0) ->
+        reacquire_and_run(reacquire, run)
 
       other ->
         other
     end
   end
 
-  defp reacquire_and_run(reacquire, fun, wait, meta) do
+  # Runs `run` on the shard this caller has a place on: `pool_pid`, or
+  # another shard of the same origin when `pool_pid` has a caller on every
+  # connection ("Shards" in the module documentation). The caller is counted
+  # in flight on that shard for as long as `run` takes, its queueing and a
+  # `{:retry, _}`'s second checkout included.
+  defp with_place(pool_pid, reacquire, run) do
+    {pool_pid, in_flight} = claim_place(pool_pid, reacquire)
+
+    try do
+      run.(pool_pid)
+    after
+      if in_flight, do: :atomics.sub(in_flight, 1, 1)
+    end
+  end
+
+  defp claim_place(pool_pid, reacquire) do
+    case shard_of(pool_pid) do
+      nil ->
+        # Gone: the checkout answers `:noproc`.
+        {pool_pid, nil}
+
+      {key, in_flight, size} ->
+        if claim(in_flight, size) do
+          {pool_pid, in_flight}
+        else
+          case claim_spare(key, pool_pid, reacquire) do
+            nil ->
+              # No shard has a connection to spare: queue here.
+              :atomics.add(in_flight, 1, 1)
+              {pool_pid, in_flight}
+
+            place ->
+              place
+          end
+        end
+    end
+  end
+
+  # A place on the shard, unless that makes more callers than connections.
+  defp claim(in_flight, size) do
+    if :atomics.add_get(in_flight, 1, 1) <= size do
+      true
+    else
+      :atomics.sub(in_flight, 1, 1)
+      false
+    end
+  end
+
+  # A place on another shard of the origin: a running one first, then the
+  # one a fresh `acquire/5` names, which spawns a shard nobody has yet.
+  defp claim_spare(key, pool_pid, reacquire) do
+    running =
+      Enum.find_value(0..(@max_shards - 1), fn shard ->
+        with [{pid, {in_flight, size}}] when pid != pool_pid <-
+               Registry.lookup(H1PoolRegistry, put_elem(key, 7, shard)),
+             true <- claim(in_flight, size) do
+          {pid, in_flight}
+        else
+          _none -> nil
+        end
+      end)
+
+    running || claim_reacquired(pool_pid, reacquire)
+  end
+
+  defp claim_reacquired(_pool_pid, nil), do: nil
+
+  defp claim_reacquired(pool_pid, reacquire) do
+    with {:ok, pid} when pid != pool_pid <- reacquire.(),
+         {_key, in_flight, size} <- shard_of(pid),
+         true <- claim(in_flight, size) do
+      {pid, in_flight}
+    else
+      {:error, reason} ->
+        Logger.warning(
+          "[H1ConnectionPool] no other shard for a caller of full #{inspect(pool_pid)}: " <>
+            "acquire answered #{inspect(reason)}; queueing on it"
+        )
+
+        nil
+
+      _none ->
+        nil
+    end
+  end
+
+  # The shard's key, its count of callers in flight and its size; nil for a
+  # pool that is gone.
+  defp shard_of(pool_pid) do
+    with [key] <- Registry.keys(H1PoolRegistry, pool_pid),
+         [{^pool_pid, {in_flight, size}}] <- Registry.lookup(H1PoolRegistry, key) do
+      {key, in_flight, size}
+    else
+      _gone -> nil
+    end
+  end
+
+  @doc """
+  Takes a caller that died inside its transaction out of the shard's count
+  of callers in flight: the `after` block that does it never ran. Called by
+  `H1PoolSweeper` for each busy row it prunes for a dead caller.
+  """
+  @spec forget_caller(pid()) :: :ok
+  def forget_caller(pool_pid) do
+    case shard_of(pool_pid) do
+      {_key, in_flight, _size} -> :atomics.sub(in_flight, 1, 1)
+      nil -> :ok
+    end
+  end
+
+  defp reacquire_and_run(reacquire, run) do
     case reacquire.() do
       {:ok, fresh_pool} ->
         Logger.warning(
@@ -379,7 +588,7 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPool do
             "and running the exchange once"
         )
 
-        do_transaction(fresh_pool, fun, wait, _retries_left = 1, meta)
+        with_place(fresh_pool, nil, run)
 
       {:error, _} = error ->
         error
@@ -472,6 +681,45 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPool do
     end
   end
 
+  # The checkin for a conn the fun wants kept: the conn, ready to idle in the
+  # pool, or `:closed` for one that could not be made so.
+  defp keep(%H1Connection{} = conn, pool_pid) do
+    case return_to_pool(conn, pool_pid) do
+      {:ok, idle_conn} ->
+        {:ok, idle_conn}
+
+      {:error, reason} ->
+        # The upstream closed while the answer was read, most often. The
+        # exchange is done; only the connection is not kept.
+        Logger.debug(
+          "[H1ConnectionPool] #{conn.host}:#{conn.port} not returned to its pool " <>
+            "(#{inspect(reason)}); closing the connection"
+        )
+
+        :ok = H1Connection.close(conn)
+        :closed
+    end
+  end
+
+  # Everything a connection needs before it idles in its pool, done here in
+  # the caller so that the pool process, which every caller of the shard
+  # waits on, does none of it: the idle stamp and the byte counts, the
+  # socket's ownership, and `{:active, :once}`, which makes the socket tell
+  # the pool when the upstream closes it idle.
+  #
+  # The ownership goes first. The pool does not know the connection is back
+  # until this caller checks it in, so nobody else can be using it yet; and
+  # a close that arrives after `{:active, :once}` must reach the pool, not
+  # the mailbox of a caller that has moved on to its next request.
+  defp return_to_pool(%H1Connection{} = conn, pool_pid) do
+    conn = H1Connection.mark_returned_to_pool(conn)
+
+    with :ok <- H1Connection.transfer_to(conn, pool_pid),
+         :ok <- H1Connection.set_active(conn, :once) do
+      {:ok, conn}
+    end
+  end
+
   # The checkout after a `{:retry, _}`: its timeout still counts, its wait
   # is not a sample of its own.
   defp retry_meta(nil), do: nil
@@ -523,8 +771,7 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPool do
     # closed with this process, and its row is left open.
     case fun_result do
       {:ok, result, %H1Connection{} = updated_conn} ->
-        _ = H1Connection.transfer_to(updated_conn, pool_pid)
-        {{:ok, result}, {:ok, updated_conn}}
+        {{:ok, result}, keep(updated_conn, pool_pid)}
 
       {:close, result, %H1Connection{} = updated_conn} ->
         :ok = H1Connection.close(updated_conn)
@@ -554,10 +801,11 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPool do
 
   ## ── internals ─────────────────────────────────────────────────────────
 
-  defp spawn_pool(key, host, port, scheme, opts) do
-    {tenant_id, _, _, _, _, _, _generation} = key
+  defp spawn_pool(origin, shard, sizes, opts) do
+    {tenant_id, host, port, scheme, _, _, _generation} = origin
+    key = Tuple.insert_at(origin, 7, shard)
 
-    make_room(tenant_id, Keyword.get(opts, :max_pools, @max_pools_per_tenant))
+    make_room(origin, Keyword.get(opts, :max_pools, @max_pools_per_tenant))
 
     worker_args =
       [
@@ -577,10 +825,14 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPool do
 
     pool_opts = [
       worker: {H1NimbleWorker, worker_args},
-      pool_size: Keyword.get(opts, :size, default_size()),
+      pool_size: elem(sizes, shard),
       max_idle_time: :infinity,
       lazy: true,
-      name: {:via, Registry, {H1PoolRegistry, key}}
+      # The value is the shard's count of callers in flight and its size
+      # ("Shards" in the module documentation).
+      name:
+        {:via, Registry,
+         {H1PoolRegistry, key, {:atomics.new(1, signed: true), elem(sizes, shard)}}}
     ]
 
     child_spec = %{
@@ -611,20 +863,32 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPool do
   # idle pools, least recently used first. A caller that acquired an evicted
   # pool and has not checked out yet sees `:noproc` and re-acquires
   # (`transaction/4`).
-  defp make_room(tenant_id, max_pools) do
-    pids =
-      Registry.select(H1PoolRegistry, [
-        {{{:"$1", :_, :_, :_, :_, :_, :_}, :"$2", :_}, [{:==, :"$1", tenant_id}], [:"$2"]}
-      ])
+  defp make_room(origin, max_pools) do
+    tenant_id = elem(origin, 0)
 
-    excess = length(pids) - max(max_pools, 1) + 1
+    pools =
+      H1PoolRegistry
+      |> Registry.select([
+        {{{:"$1", :"$2", :"$3", :"$4", :"$5", :"$6", :"$7", :_}, :"$8", :_},
+         [{:==, :"$1", tenant_id}],
+         [{{{{:"$1", :"$2", :"$3", :"$4", :"$5", :"$6", :"$7"}}, :"$8"}}]}
+      ])
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    # Another shard of a pool that is running takes no room: the bound
+    # counts origins.
+    excess =
+      if is_map_key(pools, origin), do: 0, else: map_size(pools) - max(max_pools, 1) + 1
 
     if excess > 0 do
-      pids
-      |> Enum.filter(&H1PoolSweeper.idle?/1)
-      |> Enum.sort_by(&(H1PoolSweeper.last_activity(&1) || 0))
+      pools
+      |> Map.values()
+      |> Enum.filter(fn shards -> Enum.all?(shards, &H1PoolSweeper.idle?/1) end)
+      |> Enum.sort_by(fn shards ->
+        shards |> Enum.map(&(H1PoolSweeper.last_activity(&1) || 0)) |> Enum.max()
+      end)
       |> Enum.take(excess)
-      |> Enum.each(&terminate_pool/1)
+      |> Enum.each(fn shards -> Enum.each(shards, &terminate_pool/1) end)
     end
 
     :ok

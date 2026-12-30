@@ -23,9 +23,10 @@ defmodule Alternera.Proxy.Streaming.H1NimbleWorker do
     * `handle_checkout/4` — transfers the socket's `controlling_process`
       to the caller, hands the conn struct over.
     * `handle_checkin/4` — caller returns `{:ok, conn}` to keep the
-      worker, or `:close` to drop it. Socket ownership transfers back
-      to the pool process before checkin so subsequent checkouts can
-      transfer it onward.
+      worker, or `:close` to drop it. Before it checks in, the caller
+      transfers the socket's ownership back to the pool process, so
+      subsequent checkouts can transfer it onward, and sets
+      `{:active, :once}`.
     * `terminate_worker/3` — closes the socket cleanly.
   """
 
@@ -203,18 +204,15 @@ defmodule Alternera.Proxy.Streaming.H1NimbleWorker do
 
   @impl true
   def handle_checkin({:ok, %H1Connection{} = conn}, _from, _old_conn, pool_state) do
-    # Caller (codec) already transferred socket ownership back to us in
-    # the transaction wrapper. Stamp the idle clock (consumed by the next
-    # checkout's `http1_idle_timeout_ms` staleness guard), then flip to
-    # `{:active, :once}` so the BEAM delivers `{:tcp_closed, _}` /
-    # `{:ssl_closed, _}` to this process if upstream closes the keep-alive
-    # idle. `handle_info/2` below picks them up and removes the worker.
-    conn = H1Connection.mark_returned_to_pool(conn)
-
-    case H1Connection.set_active(conn, :once) do
-      :ok -> {:ok, conn, pool_state}
-      {:error, _} -> {:remove, :checkin_set_active_failed, pool_state}
-    end
+    # The caller did everything the connection needs to idle here before
+    # it checked in (`H1ConnectionPool.return_to_pool/2`): stamped the idle
+    # clock the next checkout's `http1_idle_timeout_ms` staleness guard
+    # reads, made this process the socket's owner and set
+    # `{:active, :once}`, so the BEAM delivers `{:tcp_closed, _}` /
+    # `{:ssl_closed, _}` here if the upstream closes the keep-alive idle.
+    # `handle_info/2` below picks them up and removes the worker. None of it
+    # is done here: this process serves one caller at a time.
+    {:ok, conn, pool_state}
   end
 
   def handle_checkin(:close, _from, _old_conn, pool_state) do

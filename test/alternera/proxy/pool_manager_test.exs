@@ -137,8 +137,9 @@ defmodule Alternera.Proxy.PoolManagerTest do
       old = acquire!(tenant)
       ref = Process.monitor(old)
 
-      assert [{^old, _}] =
-               Registry.lookup(H1PoolRegistry, {tenant, @host, 80, :http, false, nil, 0})
+      # The key ends in the generation and the shard this caller prefers.
+      assert [{^tenant, @host, 80, :http, false, nil, 0, _shard}] =
+               Registry.keys(H1PoolRegistry, old)
 
       assert {:ok, :completed} = PoolManager.recreate_pools(tenant, %{streaming_h1_pool_size: 4})
       assert_receive {:DOWN, ^ref, :process, ^old, _}, 2_000
@@ -146,8 +147,8 @@ defmodule Alternera.Proxy.PoolManagerTest do
       new = acquire!(tenant)
       refute new == old
 
-      assert [{^new, _}] =
-               Registry.lookup(H1PoolRegistry, {tenant, @host, 80, :http, false, nil, 1})
+      assert [{^tenant, @host, 80, :http, false, nil, 1, _shard}] =
+               Registry.keys(H1PoolRegistry, new)
     end
 
     test "keeps a busy pool until its transaction returns, while new requests get a new pool" do

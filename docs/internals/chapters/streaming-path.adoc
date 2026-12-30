@@ -389,7 +389,7 @@ client can change in its request gets past it.
 
 [source,elixir]
 ----
-{tenant_id, host, port, scheme, dial_class, client_identity_fp, generation}
+{tenant_id, host, port, scheme, dial_class, client_identity_fp, generation, shard}
 ----
 
 spawned lazily on first use and registered in `H1PoolRegistry`. Two
@@ -403,9 +403,63 @@ carry them. `dial_class` is the acquire's `reverse_trusted?` (`false`, or
 plugin says;
 xref:plugins.adoc#plugin-sdk-outbound[Outbound calls and reserved names]),
 except for a reverse site's own upstream, where it is
-`{:site, site_id, size}`. The last element is the tenant's pool
+`{:site, site_id, size}`. The `generation` element is the tenant's pool
 generation, read from `PoolManager` on every acquisition; how it changes
 is described under <<applying-pool-settings>>.
+
+The last element is the shard. A `NimblePool` is one process, and every
+checkout and checkin of its connections passes through it: at a checkout
+it takes the socket out of `{:active, :once}` and makes the caller its
+owner, one request at a time. With one process per origin, an origin
+topped out at about 20,000 requests a second on an 18-core machine whose
+other cores were idle (a load run of 2026-12-30). So the connections of
+one origin are split over several pool processes, each a `NimblePool`
+registered under the origin's key with its own index.
+`H1ConnectionPool.shard_sizes/1` gives the split: the size is divided as
+evenly as it goes over at most 8 shards of at least 4 connections each, so
+16 connections are four shards of 4, 32 are eight of 4, and a size under 8
+is one shard. The shards' sizes add up to the size: an origin is never
+dialed more often than before.
+
+A caller prefers the shard its pid hashes to (`:erlang.phash2/2`), so a
+keep-alive client stays with one shard. Each shard counts its callers in
+flight in an `:atomics` cell, kept with the shard's size as the shard's
+value in `H1PoolRegistry`. `acquire/5` reads the preferred shard's count;
+when it has reached the shard's connections, the caller takes the shard
+with the most connections to spare instead, one that is not spawned yet
+included.
+
+`acquire/5` only reads, so callers that arrive together can pick the same
+shard. `transaction/4` settles it. It raises the count, and a caller that
+finds itself past the shard's connections takes its count back and claims
+a place on a running shard of the same origin that has one, or, through
+its `:reacquire` function, on the shard a fresh `acquire/5` names. Only
+when no shard has a connection to spare does it queue, on the shard it
+came with, so a caller does not wait for a connection while another shard
+of its origin has one idle. The caller stays counted until the transaction
+ends, a `{:retry, _}`'s second checkout included.
+
+A caller killed inside its transaction never lowers the count. The
+sweeper does it for the caller: every pass prunes the busy rows of dead
+callers, of pools in use too, and each pruned caller is taken out of its
+shard's count (`forget_caller/1`).
+`list_pools/0`, the inventory behind the Metrics tab and the system API,
+reports an origin's shards as one pool.
+
+A connection goes back to its shard ready to idle, and the caller makes it
+so before it checks in (`return_to_pool/2`): it stamps the idle clock and
+the byte counts, makes the pool process the socket's owner, and then sets
+`{:active, :once}`, so that the pool hears of a close while the connection
+idles and drops it. The ownership goes first, so a close that arrives
+after `{:active, :once}` reaches the pool and not the mailbox of a caller
+that has gone on to its next request. A close that reaches the pool before
+the checkin does is dropped, since the pool does not hold the connection
+yet; the next checkout then fails to take the socket out of
+`{:active, :once}` and the pool dials a new connection in its place. When either step fails, the upstream
+closed during the exchange: the caller closes the connection and checks it
+in as closed. The pool process itself does nothing at a checkin but put
+the connection back. It did all of this once, and that was about half of
+what it did per request.
 
 A forward pool's worker count is the tenant's `streaming_h1_pool_size`
 (default 16, `Settings.Defaults.streaming_h1_pool_size/0`), read when the
@@ -586,7 +640,9 @@ where the refusal is answered and recorded. A client that walks hosts or
 ports would therefore leave a process, and the connections it opened,
 behind per target until the sweeper's next pass. `H1ConnectionPool`
 bounds that per tenant. A tenant holds at most 1,000 pools
-(`max_pools_per_tenant/0`), and a spawn at the bound first terminates the
+(`max_pools_per_tenant/0`; an origin's shards count as one pool and are
+evicted together, and another shard of a running pool takes no room), and
+a spawn at the bound first terminates the
 tenant's idle pool with the oldest activity stamp. A pool with a caller
 in flight is never terminated, so the bound is passed only by as many
 pools as the tenant has requests in flight, which its connection quota
