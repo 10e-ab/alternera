@@ -386,10 +386,13 @@
 
         <%!-- WHO WAS TOLD --%>
         <section :if={@tab == "told"} id="alert-told">
-          <p class="alternera-page-note mb-3">
-            Who hears about an alert follows from their part in anything it is about: the systems, the pipeline, the API. Nobody is picked by hand. When it is about a host nobody has named, the admins are told.
-          </p>
+          <%!-- The explaining sentence is in the card's head (its information
+               icon), not above the card: the column starts with a card. --%>
           <div class="alternera-card" style="overflow-x:auto">
+            <.card_head
+              title="Who was told"
+              sub="Who hears about an alert follows from their part in anything it is about: the systems, the pipeline, the API. Nobody is picked by hand. When it is about a host nobody has named, the admins are told."
+            />
             <table class="alternera-table">
               <thead>
                 <tr>
@@ -420,10 +423,11 @@
 
         <%!-- BEFORE --%>
         <section :if={@tab == "before"} id="alert-before">
-          <p class="alternera-page-note mb-3">
-            The same alert on the same system, earlier. What ended it then is the first thing to try now.
-          </p>
           <div class="alternera-card" style="overflow-x:auto">
+            <.card_head
+              title="Before"
+              sub="The same alert on the same system, earlier. What ended it then is the first thing to try now."
+            />
             <table class="alternera-table">
               <thead>
                 <tr>

@@ -173,7 +173,7 @@ defmodule AlterneraWeb.RequestLive.Components do
   """
   def pipeline_work(assigns) do
     ~H"""
-    <div class="alternera-card mt-4" style="overflow-x:auto" id="request-pipeline-work">
+    <div class="alternera-card" style="overflow-x:auto" id="request-pipeline-work">
       <AlterneraWeb.Components.RecordPage.card_head
         title="Pipeline changes"
         sub="The pipeline revisions saved for this request's tasks, by the version they went into."

@@ -3,7 +3,8 @@ defmodule AlterneraWeb.RequestLive.Drafts do
   The Draft section of a request's page: the drafts the request holds of
   the pipelines it links to or names (`Alternera.Intakes.Drafts`).
 
-    * One card per draft: its pipeline, the revision it was taken from and
+    * One card for the section, its label in the card's head, and in it
+      one card per draft: its pipeline, the revision it was taken from and
       when, how much it changes, who saved it last, and how many versions
       it is behind the pipeline, with the way into its editor and, for
       those who may write it, the button that puts it into the pipeline
@@ -29,6 +30,7 @@ defmodule AlterneraWeb.RequestLive.Drafts do
   alias Alternera.Intakes.Flow
   alias AlterneraWeb.AlertRuleChanges
   alias AlterneraWeb.Components.AskAssistant
+  alias AlterneraWeb.Components.RecordPage
   alias AlterneraWeb.DraftUpToDate
   alias AlterneraWeb.PipelinesLive.FlowComponents
   alias AlterneraWeb.PipelinesLive.FlowRequestDraft
@@ -57,170 +59,187 @@ defmodule AlterneraWeb.RequestLive.Drafts do
         free: free(assigns.candidates, assigns.drafts)
       )
 
+    assigns = assign(assigns, :tail?, tail?(assigns))
+
     ~H"""
-    <section id="request-drafts">
-      <h2 class="alternera-page-h2 flex items-center gap-1.5" id="request-drafts-heading">
-        Pipeline drafts <.help_link topic={:request_drafts} />
-      </h2>
-      <p class="alternera-page-note mb-3" id="request-drafts-lede">
-        You work on a copy. The live pipeline stays as it is.
-      </p>
+    <%!-- One card, its label in its head: a label or a sentence above the
+         first card would start this column lower than the nav and the rail. --%>
+    <section id="request-drafts" class="alternera-card">
+      <RecordPage.card_head
+        id="request-drafts-heading"
+        title="Pipeline drafts"
+        help={:request_drafts}
+      />
+      <div class="grid gap-3.5 p-4">
+        <p class="alternera-page-note" id="request-drafts-lede">
+          You work on a copy. The live pipeline stays as it is.
+        </p>
 
-      <div
-        :for={entry <- @drafts}
-        id={"request-draft-#{entry.draft.id}"}
-        class="alternera-card px-5 py-4 mb-3.5 flex flex-wrap items-center justify-between gap-x-6 gap-y-3"
-      >
-        <div class="min-w-0 grow basis-80">
-          <div class="flex flex-wrap items-center gap-2">
-            <b class="break-words" id={"request-draft-#{entry.draft.id}-name"}>{entry.pipeline.name}</b>
-            <.alternera_badge
-              color={if entry.behind > 0, do: "amber", else: "sky"}
-              variant="pill"
-              id={"request-draft-#{entry.draft.id}-behind"}
-            >
-              {behind_words(entry.behind)}
-            </.alternera_badge>
-          </div>
-          <p class="alternera-page-note mt-1" id={"request-draft-#{entry.draft.id}-about"}>
-            {about(entry.draft, @changes[entry.draft.id], entry.alert_rules)}
-          </p>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <.link
-            id={"request-draft-#{entry.draft.id}-open"}
-            class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-            navigate={editor_path(@tenant_query, @request.id, entry.pipeline.id)}
-            data-workbench-open={
-              FlowComponents.workbench_key(entry.pipeline.id, nil, request_draft: @request.id)
-            }
-          >
-            Open the draft
-          </.link>
-          <DraftUpToDate.button
-            :if={@writes and entry.behind > 0}
-            id={"request-draft-#{entry.draft.id}-up-to-date"}
-            for={"request-draft-#{entry.draft.id}-update"}
-            size="sm"
-          />
-          <.alternera_button
-            :if={@writes and entry.behind == 0}
-            id={"request-draft-#{entry.draft.id}-into-pipeline"}
-            variant="secondary"
-            size="sm"
-            busy
-            phx-click="put_draft_into_pipeline"
-            phx-value-id={entry.draft.id}
-            phx-value-read={FlowRequestDraft.read_mark(entry.draft, entry.alert_rules)}
-            data-confirm={
-              FlowRequestDraft.into_confirm(
-                entry.pipeline.name,
-                entry.draft,
-                @release_control,
-                entry.alert_rules
-              )
-            }
-          >
-            {FlowRequestDraft.into_label(@release_control)}
-          </.alternera_button>
-          <.alternera_button
-            :if={@writes}
-            id={"request-draft-#{entry.draft.id}-discard"}
-            variant="danger-outline"
-            size="sm"
-            phx-click="discard_draft"
-            phx-value-id={entry.draft.id}
-            data-confirm={"Discard the draft of #{entry.pipeline.name}? Its changes and the tests written for it go with it."}
-          >
-            Discard
-          </.alternera_button>
-        </div>
-        <.live_component
-          :if={@writes}
-          module={DraftUpToDate}
-          id={"request-draft-#{entry.draft.id}-update"}
-          draft={entry.draft}
-          name={entry.pipeline.name}
-          current_user={@current_user}
-        />
-      </div>
-
-      <%= cond do %>
-        <% not @open -> %>
-          <p class="alternera-page-note" id="request-drafts-closed">
-            {closed_words(@request.status, @drafts)}
-          </p>
-        <% not @can_build -> %>
-          <p :if={@drafts == []} class="alternera-page-note" id="request-drafts-none">
-            No pipeline is being changed yet. A tenant admin or a developer starts one.
-          </p>
-        <% @candidates == [] and @drafts == [] -> %>
-          <div class="alternera-card px-5 py-4" id="request-drafts-no-pipeline">
-            <p class="text-sm">This request has no pipeline to change yet.</p>
-            <p class="alternera-page-note mt-1">
-              Name the pipeline on one of the flows under Landscape, or have the assistant link it to the request.
+        <div
+          :for={entry <- @drafts}
+          id={"request-draft-#{entry.draft.id}"}
+          class="alternera-card px-5 py-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-3"
+        >
+          <div class="min-w-0 grow basis-80">
+            <div class="flex flex-wrap items-center gap-2">
+              <b class="break-words" id={"request-draft-#{entry.draft.id}-name"}>{entry.pipeline.name}</b>
+              <.alternera_badge
+                color={if entry.behind > 0, do: "amber", else: "sky"}
+                variant="pill"
+                id={"request-draft-#{entry.draft.id}-behind"}
+              >
+                {behind_words(entry.behind)}
+              </.alternera_badge>
+            </div>
+            <p class="alternera-page-note mt-1" id={"request-draft-#{entry.draft.id}-about"}>
+              {about(entry.draft, @changes[entry.draft.id], entry.alert_rules)}
             </p>
-            <button
-              type="button"
-              id="request-drafts-to-flows"
-              class="alternera-btn alternera-btn-secondary alternera-btn-sm mt-3"
-              phx-click="tab"
-              phx-value-tab="systems"
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <.link
+              id={"request-draft-#{entry.draft.id}-open"}
+              class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+              navigate={editor_path(@tenant_query, @request.id, entry.pipeline.id)}
+              data-workbench-open={
+                FlowComponents.workbench_key(entry.pipeline.id, nil, request_draft: @request.id)
+              }
             >
-              Open Landscape
-            </button>
-            <AskAssistant.button
-              id="request-drafts-ask-link"
-              label="Ask the assistant to link one"
+              Open the draft
+            </.link>
+            <DraftUpToDate.button
+              :if={@writes and entry.behind > 0}
+              id={"request-draft-#{entry.draft.id}-up-to-date"}
+              for={"request-draft-#{entry.draft.id}-update"}
+              size="sm"
+            />
+            <.alternera_button
+              :if={@writes and entry.behind == 0}
+              id={"request-draft-#{entry.draft.id}-into-pipeline"}
               variant="secondary"
               size="sm"
-              class="mt-3"
-              text={link_prompt(@request)}
-            />
+              busy
+              phx-click="put_draft_into_pipeline"
+              phx-value-id={entry.draft.id}
+              phx-value-read={FlowRequestDraft.read_mark(entry.draft, entry.alert_rules)}
+              data-confirm={
+                FlowRequestDraft.into_confirm(
+                  entry.pipeline.name,
+                  entry.draft,
+                  @release_control,
+                  entry.alert_rules
+                )
+              }
+            >
+              {FlowRequestDraft.into_label(@release_control)}
+            </.alternera_button>
+            <.alternera_button
+              :if={@writes}
+              id={"request-draft-#{entry.draft.id}-discard"}
+              variant="danger-outline"
+              size="sm"
+              phx-click="discard_draft"
+              phx-value-id={entry.draft.id}
+              data-confirm={"Discard the draft of #{entry.pipeline.name}? Its changes and the tests written for it go with it."}
+            >
+              Discard
+            </.alternera_button>
           </div>
-        <% @free == [] -> %>
-        <% match?([_], @free) -> %>
-          <% [{id, name}] = @free %>
-          <.alternera_button
-            id="request-draft-take"
-            variant="secondary"
-            title={"Create a draft of #{name}"}
-            size="sm"
-            phx-click="take_draft"
-            phx-value-pipeline={id}
-          >
-            {take_words(@drafts)}
-          </.alternera_button>
-        <% true -> %>
-          <.actions_menu
-            id="request-draft-take"
-            palette_scope="Draft"
-            class="relative inline-block"
-            menu_id="request-draft-take-menu"
-            width="left-0 right-auto w-80 max-w-[90vw]"
-            trigger_class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-          >
-            <:trigger>
-              {take_words(@drafts)}
-              <.icon name="hero-chevron-down" class="w-3.5 h-3.5 ml-1" />
-            </:trigger>
-            <:group>
-              <button
-                :for={{id, name} <- @free}
-                type="button"
-                id={"request-draft-take-#{id}"}
-                class="alternera-menu-item"
+          <.live_component
+            :if={@writes}
+            module={DraftUpToDate}
+            id={"request-draft-#{entry.draft.id}-update"}
+            draft={entry.draft}
+            name={entry.pipeline.name}
+            current_user={@current_user}
+          />
+        </div>
+
+        <div :if={@tail?} id="request-drafts-tail">
+          <%= cond do %>
+            <% not @open -> %>
+              <p class="alternera-page-note" id="request-drafts-closed">
+                {closed_words(@request.status, @drafts)}
+              </p>
+            <% not @can_build -> %>
+              <p :if={@drafts == []} class="alternera-page-note" id="request-drafts-none">
+                No pipeline is being changed yet. A tenant admin or a developer starts one.
+              </p>
+            <% @candidates == [] and @drafts == [] -> %>
+              <div class="alternera-card px-5 py-4" id="request-drafts-no-pipeline">
+                <p class="text-sm">This request has no pipeline to change yet.</p>
+                <p class="alternera-page-note mt-1">
+                  Name the pipeline on one of the flows under Landscape, or have the assistant link it to the request.
+                </p>
+                <button
+                  type="button"
+                  id="request-drafts-to-flows"
+                  class="alternera-btn alternera-btn-secondary alternera-btn-sm mt-3"
+                  phx-click="tab"
+                  phx-value-tab="systems"
+                >
+                  Open Landscape
+                </button>
+                <AskAssistant.button
+                  id="request-drafts-ask-link"
+                  label="Ask the assistant to link one"
+                  variant="secondary"
+                  size="sm"
+                  class="mt-3"
+                  text={link_prompt(@request)}
+                />
+              </div>
+            <% @free == [] -> %>
+            <% match?([_], @free) -> %>
+              <% [{id, name}] = @free %>
+              <.alternera_button
+                id="request-draft-take"
+                variant="secondary"
+                title={"Create a draft of #{name}"}
+                size="sm"
                 phx-click="take_draft"
                 phx-value-pipeline={id}
               >
-                {name}
-              </button>
-            </:group>
-          </.actions_menu>
-      <% end %>
+                {take_words(@drafts)}
+              </.alternera_button>
+            <% true -> %>
+              <.actions_menu
+                id="request-draft-take"
+                palette_scope="Draft"
+                class="relative inline-block"
+                menu_id="request-draft-take-menu"
+                width="left-0 right-auto w-80 max-w-[90vw]"
+                trigger_class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+              >
+                <:trigger>
+                  {take_words(@drafts)}
+                  <.icon name="hero-chevron-down" class="w-3.5 h-3.5 ml-1" />
+                </:trigger>
+                <:group>
+                  <button
+                    :for={{id, name} <- @free}
+                    type="button"
+                    id={"request-draft-take-#{id}"}
+                    class="alternera-menu-item"
+                    phx-click="take_draft"
+                    phx-value-pipeline={id}
+                  >
+                    {name}
+                  </button>
+                </:group>
+              </.actions_menu>
+          <% end %>
+        </div>
+      </div>
     </section>
     """
   end
+
+  # Whether anything is drawn under the drafts: the wrapper is left out
+  # otherwise, so that the card's grid adds no gap for an empty row.
+  defp tail?(%{open: false}), do: true
+  defp tail?(%{can_build: false, drafts: drafts}), do: drafts == []
+  defp tail?(%{candidates: [], drafts: []}), do: true
+  defp tail?(%{free: free}), do: free != []
 
   attr :pipelines, :list, required: true, doc: "`{id, name}`, at least one"
   attr :look, :string, required: true, doc: "the button's classes"

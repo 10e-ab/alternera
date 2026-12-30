@@ -120,17 +120,18 @@ defmodule AlterneraWeb.RequestLive.DraftTokens do
     assigns = assign(assigns, days: @days, can_make?: assigns.open and assigns.drafts?)
 
     ~H"""
-    <section id={@id} class={["mt-8", !@shown? && "hidden"]}>
-      <h2 class="alternera-page-h2 flex items-center gap-1.5">
-        Call it from outside <.help_link topic={:draft_tokens} />
-      </h2>
-      <p class="alternera-page-note mb-3">
-        Run this request's drafts from your own API client: send its calls with a token in the
-        Alternera-Draft header, beside the client's own key or other sign-in. A token does not work
-        alone. Calls without it run what is live.
-      </p>
+    <section id={@id} class={["alternera-card mt-4", !@shown? && "hidden"]}>
+      <AlterneraWeb.Components.RecordPage.card_head
+        title="Call it from outside"
+        help={:draft_tokens}
+      />
 
-      <div class="alternera-card px-5 py-4 space-y-4">
+      <div class="p-4 space-y-4">
+        <p class="alternera-page-note">
+          Run this request's drafts from your own API client: send its calls with a token in the
+          Alternera-Draft header, beside the client's own key or other sign-in. A token does not work
+          alone. Calls without it run what is live.
+        </p>
         <p id={"#{@id}-where"} class="text-sm">
           <%= if @sites == [] do %>
             No reverse site accepts draft calls. A tenant admin switches on <b>Accept draft calls</b>
