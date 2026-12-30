@@ -11,7 +11,7 @@
   current_uri={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/people")}
   active_section={:systems}
 >
-  <:sections :if={@person} title={@person.name} kind="Person" icon="hero-user">
+  <:sections :if={@person} title={@person.name} kind="Person">
     <.side_nav
       id="person-tabs"
       active={@tab}
@@ -62,14 +62,18 @@
       />
     </.side_nav>
   </:sections>
-  <:heading :if={@person}>
+  <:heading
+    :let={crumbs}
+    :if={@person}
+    crumbs={[
+      {"Systems", AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/systems")},
+      {"People", AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/people")}
+    ]}
+  >
     <.page_heading
       id="person"
       title={@person.name}
-      crumbs={[
-        {"Systems", AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/systems")},
-        {"People", AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/people")}
-      ]}
+      crumbs={crumbs}
       editable={@can_admin}
     >
       <.help_link topic={:person_page} />

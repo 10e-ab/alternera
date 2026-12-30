@@ -35,7 +35,7 @@ defmodule AlterneraWeb.ProxyMonitor.MetricsTabTest do
       render_async(view, 5_000)
 
       # Use specific selector for tab button
-      assert has_element?(view, "[data-tab-item][phx-value-tab='metrics']")
+      assert has_element?(view, "#monitor-tabs [phx-value-tab='metrics']")
     end
 
     test "switches to metrics tab when clicked", %{conn: conn} do
@@ -43,7 +43,7 @@ defmodule AlterneraWeb.ProxyMonitor.MetricsTabTest do
       render_async(view, 5_000)
 
       view
-      |> element("[data-tab-item][phx-value-tab='metrics']")
+      |> element("#monitor-tabs [phx-value-tab='metrics']")
       |> render_click()
 
       assert has_element?(view, "#metrics-tab")

@@ -5,6 +5,8 @@ defmodule AlterneraWeb.SearchLive do
 
   use AlterneraWeb, :live_view
 
+  import AlterneraWeb.Components.SideNav, only: [side_nav: 1]
+
   import AlterneraWeb.Search.TargetComponents, only: [target_component: 1]
 
   import AlterneraWeb.Search.TableLayoutComponents,

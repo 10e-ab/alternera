@@ -303,14 +303,14 @@ defmodule AlterneraWeb.WorkLive do
         </p>
         <p :if={@list == "tasks"}>What there is to do, who does it, and what each task is about.</p>
       </:lede>
-      <:tabs>
+      <:sections title="Specs">
         <SpecsComponents.section_tabs
           active={@list}
           specs={@spec_count}
           requests={@request_open}
           tasks={open_mine(@tasks, @filters, @current_user)}
         />
-      </:tabs>
+      </:sections>
       <:actions>
         <.link
           :if={@can_build}

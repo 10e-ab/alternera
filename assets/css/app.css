@@ -270,7 +270,7 @@
     @apply sticky top-0 z-[35] bg-white border-b border-gray-200 dark:bg-gray-800 dark:border-gray-700;
     container: alternera-page-bar / inline-size;
   }
-  /* One row: the page's name, its tabs, its actions, the Assistant. The bar
+  /* One row: the page's name, its actions, the Assistant. The bar
    * is measured (the container), the row laid out by it: the sidebar and
    * the Assistant take their width from the bar. */
   .alternera-page-bar-row {
@@ -306,24 +306,6 @@
   .alternera-bar-title.alternera-editable:focus {
     text-overflow: clip;
   }
-  /* The page's tab bar in it: the tabs reach the bar's lower edge, and what
-   * does not fit goes under More (OverflowTabs). */
-  .alternera-page-bar-tabs {
-    @apply min-w-0 flex-1 self-stretch pl-3;
-  }
-  .alternera-page-bar-tabs ~ .alternera-page-bar-space {
-    @apply hidden;
-  }
-  /* Over the tab component's own margin and line, which are utilities. */
-  .alternera-page-bar-tabs > div {
-    @apply mb-0! h-full border-b-0!;
-  }
-  .alternera-page-bar-tabs nav {
-    @apply h-full;
-  }
-  .alternera-page-bar-tabs .alternera-tab {
-    height: calc(var(--alternera-page-bar) - 1px);
-  }
   /* A name in the bar that keeps its width while the page's own name is cut
    * off: shorter where the bar is narrow. */
   .alternera-bar-short {
@@ -335,27 +317,6 @@
     }
     .alternera-bar-short {
       max-width: 8rem;
-    }
-    /* The tabs go under the name and the actions. */
-    .alternera-page-bar-row:has(> .alternera-page-bar-tabs) {
-      @apply flex-wrap;
-    }
-    .alternera-page-bar-row > .alternera-page-bar-tabs {
-      @apply order-2 flex-none w-full pl-0;
-    }
-    .alternera-page-bar-tabs .alternera-tab {
-      @apply h-10;
-    }
-    .alternera-page-bar-row > .alternera-page-bar-space {
-      @apply block;
-    }
-    /* In a row that wraps, the heading is cut off before the actions leave
-     * it. */
-    .alternera-page-bar-row:has(> .alternera-page-bar-tabs) > .alternera-bar-heading {
-      @apply shrink basis-0 grow;
-    }
-    .alternera-page-bar-row:has(> .alternera-page-bar-tabs) > .alternera-bar-heading ~ .alternera-page-bar-space {
-      @apply hidden;
     }
   }
   /* Less room yet: of the crumbs only the last that leads somewhere, so the
@@ -395,7 +356,7 @@
       @apply order-1 w-full flex-wrap pb-2;
     }
     .alternera-page-bar-row > .alternera-bar-heading {
-      @apply shrink basis-0 grow;
+      @apply shrink basis-0 grow max-w-max;
     }
     .alternera-page-bar-row > .alternera-bar-heading ~ .alternera-page-bar-space {
       @apply hidden;
@@ -410,7 +371,7 @@
   }
   /* The Assistant's panel covers a phone from the bar's first row down. */
   @media (width < 40rem) {
-    .alternera-page-bar[data-assistant] :is(.alternera-page-bar-tabs, .alternera-page-bar-actions) {
+    .alternera-page-bar[data-assistant] .alternera-page-bar-actions {
       @apply hidden;
     }
   }
@@ -430,6 +391,15 @@
     display: none;
     @variant folded {
       display: block;
+    }
+    /* A phone's drawer hides the list too. A page with crumbs needs the room
+     * for its name. */
+    @media (width < 48rem) {
+      display: block;
+      margin-right: auto;
+      .alternera-page-bar-row:has(.alternera-bar-crumbs) > & {
+        display: none;
+      }
     }
   }
   .alternera-page-bar-section:not(:empty)::before {
@@ -488,8 +458,9 @@
   }
   .alternera-sidebar-title {
     @apply px-2 pt-2 pb-2.5 mb-1 border-b border-gray-200 dark:border-gray-700;
+    /* Folded, a rule under the ways back; the page's bar has the name. */
     @variant folded {
-      @apply flex justify-center px-0 text-gray-900 dark:text-white;
+      @apply p-0 mt-1.5 mb-2;
     }
   }
   /* Named groups; folded, a thin rule stands for each name but the first's. */
@@ -521,10 +492,13 @@
       @apply absolute -top-1 -right-1 ml-0 min-w-4 h-4 px-1 text-[10px] leading-4;
     }
   }
-  /* A section's count, on its icon's corner while folded. */
+  /* A section's count and the Workbench's, on the icon's corner while folded. */
   .alternera-sidebar-badge {
     @variant folded {
       @apply absolute -top-0.5 -right-0.5 ml-0 min-w-4 h-3.5 px-1 rounded-full bg-gray-200 text-center text-[10px] leading-[0.875rem] text-gray-800 dark:bg-gray-600 dark:text-gray-100;
+      &:empty {
+        display: none;
+      }
     }
   }
   /* Folded by the width, there is nothing to unfold. */

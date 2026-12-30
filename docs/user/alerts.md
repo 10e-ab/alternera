@@ -26,7 +26,7 @@ to.
 alerts raised in the time range, newest first. The number beside its name
 is the open alerts nobody has.
 
-Three tabs at the top switch between [**Alerts**](app:/alerts),
+Three tabs in the sidebar switch between [**Alerts**](app:/alerts),
 [**Rules**](app:/alerts/rules) (see [below](#rules))
 and [**Solved before**](app:/alerts/kb); each tab shows how many there are:
 the open alerts, the rules, and the entries.

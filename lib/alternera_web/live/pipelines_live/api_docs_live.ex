@@ -154,11 +154,14 @@ defmodule AlterneraWeb.PipelinesLive.ApiDocsLive do
       active_section={:pipelines}
       persistent_notifications={@persistent_notifications}
     >
-      <:heading>
+      <:heading
+        :let={crumbs}
+        crumbs={[{"Pipelines", ~p"/pipelines"}, {"APIs", ~p"/pipelines?pipelines_tab=apis"}]}
+      >
         <.page_heading
           id="api-docs-page"
           title={@definition.name}
-          crumbs={[{"Pipelines", ~p"/pipelines"}, {"APIs", ~p"/pipelines?pipelines_tab=apis"}]}
+          crumbs={crumbs}
         >
           <.help_link topic={:api_docs_page} />
         </.page_heading>

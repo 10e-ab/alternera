@@ -14,7 +14,7 @@ from the ask to what was built. Instead of facts scattered over mails and
 chats, the request holds them in one page that people and agents read the
 same way.
 
-[**Specs**](app:/specs) in the top navigation (**G W**) has three tabs:
+[**Specs**](app:/specs) in the sidebar (**G W**) has three tabs:
 **Specs** (see [Specs](specs.md)), **Requests** and **Tasks** (see
 [Building a request and tasks](work.md)). [**Requests**](app:/work) lists
 the tenant's requests. The filter above the list

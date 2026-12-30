@@ -445,6 +445,12 @@ defmodule AlterneraWeb.TenantShowLive do
     |> maybe_load_storage_stats(active_tab)
   end
 
+  # The way back to the list of tenants, for whoever has one.
+  defp tenants_list(super_admin?, query_string) do
+    if super_admin? and Alternera.Licensing.feature_enabled?(:multi_tenant),
+      do: {"Tenants", AdminReturn.list_path("tenants", query_string)}
+  end
+
   # Fetch functions that return data without socket (for async loading)
   defp fetch_tenant_users(tenant, current_user) do
     query =

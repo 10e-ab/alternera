@@ -77,12 +77,12 @@ defmodule AlterneraWeb.WorkLiveTest do
 
   test "the tabs patch to the Tasks list and back, keeping the filter", ctx do
     {:ok, view, _html} = live(ctx.conn, "/work?whose=everyone")
-    assert has_element?(view, "#work-tabs button.alternera-tab-active", "Requests")
+    assert has_element?(view, "#work-tabs button[aria-current=page]", "Requests")
     assert has_element?(view, "#work-requests")
 
     view |> element("#work-tabs button[phx-value-tab=tasks]") |> render_click()
     assert_patch(view, "/work?list=tasks&whose=everyone")
-    assert has_element?(view, "#work-tabs button.alternera-tab-active", "Tasks")
+    assert has_element?(view, "#work-tabs button[aria-current=page]", "Tasks")
     refute has_element?(view, "#work-requests")
     assert has_element?(view, "#work-tasks")
     # Type does not apply to tasks.

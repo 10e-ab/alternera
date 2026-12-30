@@ -11,14 +11,18 @@
   current_uri={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/work")}
   active_section={:specs}
 >
-  <:heading :if={@request}>
+  <:heading
+    :let={crumbs}
+    :if={@request}
+    crumbs={[
+      {"Specs", AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/specs")},
+      {"Requests", AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/work")}
+    ]}
+  >
     <.page_heading
       id="request"
       title={@view.title}
-      crumbs={[
-        {"Specs", AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/specs")},
-        {"Requests", AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/work")}
-      ]}
+      crumbs={crumbs}
     >
       <.help_link topic={:request_page} />
     </.page_heading>
@@ -95,7 +99,7 @@
       </:group>
     </.actions_menu>
   </:actions>
-  <:sections :if={@request} title={@request.title} kind="Request" icon="hero-inbox-arrow-down">
+  <:sections :if={@request} title={@request.title} kind="Request">
     <% check_sections =
       Builder.asked_sections(
         @request,

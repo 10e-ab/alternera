@@ -19,7 +19,7 @@ system's endpoints each time you open the system. Add an endpoint and the
 configuration and traffic for that host join the system; remove it and they
 leave.
 
-The [**Systems**](app:/systems) page in the top navigation lists them.
+The [**Systems**](app:/systems) page in the sidebar lists them.
 
 ## Endpoints
 
@@ -61,7 +61,7 @@ endpoints.
 
 The page shows the tenant's systems as a **Table**, as **Cards** or as a
 **Map**, and under them the hosts the traffic reached that no system has
-named yet. The figures cover the last 7 days. The tabs at the top switch
+named yet. The figures cover the last 7 days. The tabs in the sidebar switch
 to [**People**](people.md), who has a say about the systems, and to
 [**Quantum readiness**](quantum-readiness.md), which of them still agree a
 classical key exchange; the **Systems** and **People** tabs say how many

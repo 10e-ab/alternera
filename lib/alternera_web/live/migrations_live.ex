@@ -110,7 +110,7 @@ defmodule AlterneraWeb.MigrationsLive do
         </button>
       </:actions>
       <div id="migrations-page">
-        <.callout :if={@error} kind={:error} id="migrations-error">{@error}</.callout>
+        <.callout :if={@error} kind={:error} id="migrations-error" class="mb-4">{@error}</.callout>
 
         <.alternera_empty_state
           :if={@rows == [] and !@error}

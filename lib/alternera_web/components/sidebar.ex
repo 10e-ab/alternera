@@ -9,7 +9,7 @@ defmodule AlterneraWeb.Components.Sidebar do
   and Fold sidebar. Only the middle scrolls, so the foot is always in view.
 
   The middle is the main menu, or, on a page with sections of its own (the
-  `sections` slot: Settings, a tenant, a spec), those in its place, under a
+  `sections` slot: Live's lists, Settings, a tenant, a spec), those in its place, under a
   row back to the main menu. That row only flips which of the two shows
   (`data-menu` on `#app-sidebar`), in the browser; the next page opens on
   its own sections again.
@@ -36,6 +36,7 @@ defmodule AlterneraWeb.Components.Sidebar do
   attr :active_section, :atom, default: nil
   attr :alerts_count, :integer, default: nil
   attr :sections, :list, default: [], doc: "`Layouts.app`'s `:sections` slot"
+  attr :heading, :list, default: [], doc: "`Layouts.app`'s `:heading` slot, for its crumbs"
   slot :context, doc: "the tenant and environment pickers"
 
   # Written as calls over `@current_uri` in the template, not derived into
@@ -105,8 +106,8 @@ defmodule AlterneraWeb.Components.Sidebar do
               <.icon name="hero-arrow-left" class="w-4 h-4 shrink-0" />
               <span class="folded:sr-only">Main menu</span>
             </button>
+            <.back_row back={parent(@heading)} id="sidebar-back" />
             <div class="alternera-sidebar-title" title={section.title}>
-              <.icon name={section.icon} class="hidden folded:block w-5 h-5" />
               <div class="folded:sr-only">
                 <span :if={section[:kind]} class="block text-xs text-gray-500 dark:text-gray-400">
                   {section.kind}
@@ -127,18 +128,7 @@ defmodule AlterneraWeb.Components.Sidebar do
             data-palette-section="Navigation"
             data-palette-collapsed
           >
-            <button
-              :for={section <- @sections}
-              type="button"
-              id="sidebar-page-sections"
-              class="alternera-sidebar-link w-full mb-2"
-              data-sidebar-view="sections"
-              data-palette-exclude
-              title={"Back to " <> section.title}
-            >
-              <.icon name="hero-arrow-right" class="w-4 h-4 shrink-0" />
-              <span class="truncate folded:sr-only">Back to {section.title}</span>
-            </button>
+            <.back_row back={parent(@heading)} id="sidebar-menu-back" />
             <.nav_group label="Traffic">
               <.nav_link
                 navigate={"/monitor" <> nav_query(@current_uri)}
@@ -271,10 +261,10 @@ defmodule AlterneraWeb.Components.Sidebar do
             <span
               id="workbench-header-label"
               phx-update="ignore"
-              class="flex min-w-0 flex-1 items-center gap-1"
+              class="flex min-w-0 flex-1 items-center gap-1 folded:contents"
             >
               <span data-workbench-name class="truncate folded:hidden">Workbench</span>
-              <span data-workbench-count class="alternera-sidebar-count tabular-nums"></span>
+              <span data-workbench-count class="alternera-sidebar-badge tabular-nums"></span>
             </span>
           </button>
 
@@ -346,15 +336,12 @@ defmodule AlterneraWeb.Components.Sidebar do
     default: [],
     doc: "the page's own actions: `Layouts.app`'s `:actions` slot"
 
-  attr :tabs, :list, default: [], doc: "the page's tab bar: `Layouts.app`'s `:tabs` slot"
-
   slot :inner_block, doc: "extras before the Assistant button"
 
   @doc """
   The bar over the page: which section of the app this is, and on the right
-  the Assistant's button. The page puts its own heading, tabs and actions in
-  it. Where the bar is narrow the tabs take a row of their own and a word
-  marked `alternera-bar-label` is hidden; on a phone the actions take a row
+  the Assistant's button. The page puts its own heading and actions in it.
+  Where the bar is narrow a word marked `alternera-bar-label` is hidden; on a phone the actions take a row
   too, and the Menu button opens the sidebar. The height of its first row is
   `--alternera-page-bar` in app.css.
   """
@@ -385,21 +372,16 @@ defmodule AlterneraWeb.Components.Sidebar do
         >
           {section_label(@active_section)}
         </span>
-        {render_slot(@heading)}
-        <%!-- The current one of the page's own sections, while the folded
-           sidebar shows only its icon; the AppSidebar hook writes it. --%>
+        <%= for heading <- @heading do %>
+          {render_slot(heading, heading[:crumbs] || [])}
+        <% end %>
+        <%!-- The current one of the page's own sections, while the sidebar
+           shows only its icon or is a drawer; the AppSidebar hook writes it. --%>
         <span
           id="page-bar-section"
           phx-update="ignore"
           class="alternera-page-bar-section min-w-0 truncate text-sm font-medium text-gray-900 dark:text-white"
         ></span>
-        <div
-          :if={@tabs != []}
-          class="alternera-page-bar-tabs"
-          data-palette-section="Navigation"
-        >
-          {render_slot(@tabs)}
-        </div>
         <span class="alternera-page-bar-space"></span>
         {render_slot(@inner_block)}
         <div :if={@actions != []} class="alternera-page-bar-actions" data-palette-section="Actions">
@@ -431,6 +413,38 @@ defmodule AlterneraWeb.Components.Sidebar do
   defp section_label(nil), do: nil
   defp section_label(:monitor), do: "Live"
   defp section_label(section), do: section |> to_string() |> String.capitalize()
+
+  attr :back, :any, default: nil, doc: "`{label, path}`, or nil for no row"
+  attr :id, :string, required: true
+
+  # What the page belongs to (its last crumb that is a page), in both of the
+  # sidebar's views. Its arrow differs from Main menu's: folded, the icon is
+  # all there is. The command palette has it from the crumbs. The anchor is
+  # written out for the reason `nav_link/1` gives.
+  defp back_row(assigns) do
+    ~H"""
+    <a
+      :if={@back}
+      id={@id}
+      href={elem(@back, 1)}
+      data-phx-link="redirect"
+      data-phx-link-state="push"
+      data-palette-exclude
+      class="alternera-sidebar-link"
+      title={"Back to #{elem(@back, 0)}"}
+    >
+      <.icon name="hero-arrow-uturn-left" class="w-4 h-4 shrink-0" />
+      <span class="truncate folded:sr-only">Back to {elem(@back, 0)}</span>
+    </a>
+    """
+  end
+
+  defp parent(heading) do
+    heading
+    |> Enum.flat_map(&(&1[:crumbs] || []))
+    |> Enum.reverse()
+    |> Enum.find(fn {_label, path} -> path end)
+  end
 
   attr :label, :string, required: true
   slot :inner_block, required: true

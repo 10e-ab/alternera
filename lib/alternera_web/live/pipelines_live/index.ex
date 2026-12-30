@@ -2,6 +2,8 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   use AlterneraWeb, :live_view
 
   use AlterneraWeb.PaletteAction
+
+  import AlterneraWeb.Components.SideNav, only: [side_nav: 1]
   import AlterneraWeb.NotificationHelpers
   require Logger
   require Ash.Query

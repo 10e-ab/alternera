@@ -315,11 +315,11 @@ defmodule AlterneraWeb.AlertsLiveTest do
 
         assert has_element?(
                  view,
-                 ~s(#alerts-tabs button.alternera-tab-active[phx-value-tab="#{path}"])
+                 ~s(#alerts-tabs button[aria-current=page][phx-value-tab="#{path}"])
                )
 
         assert view |> element(~s(#alerts-tabs button[phx-value-tab="/alerts"])) |> render() =~
-                 ~r/alternera-count[^>]*>1</
+                 ~r/alternera-sidebar-badge[^>]*>\s*1\s*</
       end
 
       {:ok, view, _html} = live(ctx.conn, "/alerts")
@@ -498,7 +498,7 @@ defmodule AlterneraWeb.AlertsLiveTest do
       {:ok, view, _html} = live(ctx.conn, "/alerts")
 
       assert view |> element(~s(#alerts-tabs button[phx-value-tab="/alerts/kb"])) |> render() =~
-               ~r/alternera-count[^>]*>1</
+               ~r/alternera-sidebar-badge[^>]*>\s*1\s*</
     end
 
     test "an entry: take an addition, leave one, publish a draft, discard another", ctx do

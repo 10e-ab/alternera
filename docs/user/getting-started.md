@@ -169,10 +169,15 @@ kept in this browser. The sidebar folds by itself in a window narrower
 than 1100 pixels, or than 1440 while the assistant is open beside the
 page.
 
-A page with sections of its own, such as [**Settings**](app:/settings),
-the tenant page, a system, a spec or a request, lists them in the
-sidebar in place of the menu above. **Main menu** at their top shows that
-menu again, and **Back to …** returns to the page's sections.
+In a section with tabs the sidebar lists those in place of the menu above:
+**HTTP**, **WebSocket Sessions** and the rest in [**Live**](app:/monitor),
+for example, which **G 1** to **G 9** open. A page with sections of its own,
+such as [**Settings**](app:/settings), the tenant page, a system, a spec or
+a request, lists them there too. **Main menu** at the top of the list shows
+the menu again without leaving the page, and the menu's highlighted entry
+brings the page's list back. A page that is one of a list
+also has a row that leaves it for that list: **Back to Systems** on a
+system's page, **Back to Users** on a user's.
 
 A bar over the page names the section you are in and holds the
 **Assistant** button, for a super admin while the assistant is available

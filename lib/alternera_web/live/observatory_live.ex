@@ -6,6 +6,8 @@ defmodule AlterneraWeb.ObservatoryLive do
 
   use AlterneraWeb, :live_view
 
+  import AlterneraWeb.Components.SideNav, only: [side_nav: 1]
+
   alias AlterneraWeb.ObservatoryLive.StatusColours
   alias AlterneraWeb.Settings.Shared.TimezoneHelpers
 
@@ -2688,19 +2690,21 @@ defmodule AlterneraWeb.ObservatoryLive do
       active_section={:observatory}
     >
       <:heading><.page_heading title="Observatory" /></:heading>
-      <:tabs>
-        <.alternera_tabs
+      <:sections title="Observatory">
+        <.side_nav
+          numbered
+          label="Observatory"
           id="observatory-tabs"
           active={@active_tab}
-          on_change="switch_tab"
+          on_select="switch_tab"
         >
-          <:tab id="load" label="Load Tests" />
-          <:tab id="system" label="System Tests" />
-          <:tab id="conformance" label="Conformance" />
-          <:tab id="download" label="Downloads" />
-          <:tab :if={@admin?} id="config" label="Configuration" />
-        </.alternera_tabs>
-      </:tabs>
+          <:tab id="load" label="Load Tests" group="" icon="hero-bolt" />
+          <:tab id="system" label="System Tests" group="" icon="hero-beaker" />
+          <:tab id="conformance" label="Conformance" group="" icon="hero-check-badge" />
+          <:tab id="download" label="Downloads" group="" icon="hero-arrow-down-tray" />
+          <:tab :if={@admin?} id="config" label="Configuration" group="" icon="hero-cog-6-tooth" />
+        </.side_nav>
+      </:sections>
       <div>
         <%!-- Configuration tab (targets, schedules, runner status) --%>
         <.config_tab

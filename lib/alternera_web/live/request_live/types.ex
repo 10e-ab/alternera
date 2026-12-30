@@ -321,23 +321,24 @@ defmodule AlterneraWeb.RequestLive.Types do
       current_uri={SystemsComponents.href(@tenant_query, "/requests/types")}
       active_section={:specs}
     >
-      <:heading>
-        <%!-- The id carries the type: the title and the sentence are kept by
+      <:heading
+        :let={crumbs}
+        crumbs={
+          [
+            {"Specs", SystemsComponents.href(@tenant_query, "/specs")},
+            {"Requests", SystemsComponents.href(@tenant_query, "/work")}
+          ] ++
+            if(@type, do: [{"Request types", nil}], else: [])
+        }
+      >
+        <%!-- "Request types" is words only: their list is on this page.
+             The id carries the type: the title and the sentence are kept by
              the browser while they are edited (`phx-update="ignore"`), so a
              patch to another type must replace them, not keep them. --%>
         <.page_heading
           id={if @type, do: "request-type-title-#{@type.id}", else: "request-types"}
           title={if @type, do: @type.name, else: "Request types"}
-          crumbs={
-            [
-              {"Specs", SystemsComponents.href(@tenant_query, "/specs")},
-              {"Requests", SystemsComponents.href(@tenant_query, "/work")}
-            ] ++
-              if(@type,
-                do: [{"Request types", SystemsComponents.href(@tenant_query, "/requests/types")}],
-                else: []
-              )
-          }
+          crumbs={crumbs}
           editable={@type != nil}
         >
           <.help_link topic={:request_types} />

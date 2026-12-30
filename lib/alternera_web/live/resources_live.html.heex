@@ -11,7 +11,14 @@
   current_uri={href(@tenant_query, "/resources")}
   active_section={:resources}
 >
-  <:heading>
+  <:heading
+    :let={crumbs}
+    crumbs={
+      if @entry || @package_page,
+        do: [{"Resources", href(@tenant_query, "/resources")}],
+        else: []
+    }
+  >
     <.page_heading
       title={
         cond do
@@ -20,11 +27,7 @@
           true -> "Resources"
         end
       }
-      crumbs={
-        if @entry || @package_page,
-          do: [{"Resources", href(@tenant_query, "/resources")}],
-          else: []
-      }
+      crumbs={crumbs}
     >
       <.help_link :if={is_nil(@entry)} topic={:resources} />
       <.help_link

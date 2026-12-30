@@ -351,6 +351,7 @@ defmodule AlterneraWeb.ResourcesLiveTest do
 
       {:ok, view, _html} = live(conn, "/resources/finance.unit_of_measure")
       assert has_element?(view, "[data-field=base_unit_id]", "KG")
+      assert has_element?(view, "#sidebar-menu-back[href^='/resources']", "Back to Resources")
       refute render(view) =~ kg.id |> to_string() |> then(&">#{&1}<")
 
       render_patch(view, "/resources/finance.unit_of_measure?in=base_unit_id&q=kg")

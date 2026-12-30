@@ -80,7 +80,11 @@ defmodule AlterneraWeb.PageMountQueryCountTest do
       assert dead["users"] == 1
       assert dead["user_tenant_memberships"] == unquote(dead_memberships)
 
-      {:ok, _view, _html} = live(conn)
+      {:ok, view, _html} = live(conn)
+
+      # What the mount sends itself (the tenant page's member list) and
+      # starts is done before the count, however busy the machine is.
+      render_async(view, 5_000)
 
       connected = drain()
 

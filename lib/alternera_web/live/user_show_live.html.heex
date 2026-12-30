@@ -12,13 +12,13 @@
   active_section={:admin}
   persistent_notifications={@persistent_notifications}
 >
-  <:heading>
+  <:heading :let={crumbs} crumbs={[{"Users", AdminReturn.list_path("users", @query_string)}]}>
     <%!-- The way back forgets this user, so the sidebar's Admin does not
           lead straight here again. --%>
     <.page_heading
       id="user"
       title={to_string(@user.email)}
-      crumbs={[{"Users", AdminReturn.list_path("users", @query_string)}]}
+      crumbs={crumbs}
     >
       <.help_link topic={:admin_user} />
       <.alternera_badge color={if @user.disabled, do: "red", else: "green"} class="shrink-0">

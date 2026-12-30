@@ -1,6 +1,6 @@
 // The sidebar's own behaviour (Components.Sidebar, `#app-sidebar`): folding,
-// the way back from a page's sections to the main menu, and the drawer it is
-// on a phone. How each state looks is CSS; this only sets the attributes.
+// the way between a page's sections and the main menu, and the drawer it is on
+// a phone. How each state looks is CSS; this only sets the attributes.
 //
 //   html[data-sidebar="folded"]   the user folded it. Kept in localStorage
 //                                 and set before first paint (root.html.heex).
@@ -48,6 +48,11 @@ export default {
       const view = event.target.closest("[data-sidebar-view]");
       if (view) return this.showMenu(view.dataset.sidebarView === "menu");
       if (event.target.closest("[data-sidebar-fold]")) return setFolded(!folded());
+      if (this.isHere(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        return this.showMenu(false);
+      }
       // A pick in the drawer closes it; a menu's trigger opens its menu there.
       if (event.target.closest("a[href], [phx-value-tab]")) this.close();
     };
@@ -117,6 +122,16 @@ export default {
     return this.el.dataset.view === "sections" && !("menu" in this.el.dataset) ? "sections" : "menu";
   },
 
+  // A press on the main menu's current entry, on a page that has sections: it
+  // brings those back and leaves the page as it is, unsaved edits and all. A
+  // shortcut's or the palette's click (not trusted) follows the link, and so
+  // does one for a new tab.
+  isHere(event) {
+    if (!event.isTrusted || event.metaKey || event.ctrlKey || event.shiftKey) return false;
+    if (this.el.dataset.view !== "sections" || this.view() !== "menu") return false;
+    return !!event.target.closest('.alternera-sidebar-link[aria-current="page"]');
+  },
+
   // The part that scrolls: in a short window the foot goes with the list.
   scroller() {
     return getComputedStyle(this.body).overflowY === "auto" ? this.body : this.list;
@@ -126,8 +141,13 @@ export default {
     if (menu) this.el.dataset.menu = "";
     else delete this.el.dataset.menu;
     this.restoreScroll();
-    // The row that was pressed is gone: the keyboard goes on from its pair.
-    const next = this.el.querySelector(menu ? "#sidebar-page-sections" : "#sidebar-main-menu");
+    // The row that was pressed is gone: the keyboard goes on from the one that
+    // leads back.
+    const next = menu
+      ? this.el.querySelector(
+          '.alternera-sidebar-link[aria-current="page"]:not(#page-sections *)',
+        )
+      : this.el.querySelector("#sidebar-main-menu");
     if (next) next.focus({ preventScroll: true });
   },
 
@@ -145,7 +165,8 @@ export default {
   },
 
   // What the fold button does next, and the current section's name in the
-  // page's bar, where it shows while the sidebar is folded.
+  // page's bar, where it shows while the sidebar is folded or a drawer. Not
+  // when the page has that name itself (People).
   sync() {
     if (this.fold) {
       this.fold.title = folded() ? "Unfold the sidebar" : "Fold the sidebar";
@@ -153,7 +174,9 @@ export default {
     }
     const label = document.getElementById("page-bar-section");
     const current = this.el.querySelector('#page-sections [aria-current="page"]');
-    const text = current ? current.dataset.label : "";
+    const name = current ? current.dataset.label : "";
+    const heading = document.querySelector("#page-bar h1");
+    const text = heading && heading.textContent.trim() === name ? "" : name;
     if (label && label.textContent !== text) label.textContent = text;
   },
 

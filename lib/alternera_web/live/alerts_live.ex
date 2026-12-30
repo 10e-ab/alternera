@@ -844,21 +844,28 @@ defmodule AlterneraWeb.AlertsLive do
       <:lede>
         <p>What has gone wrong or is about to, what it is about, who has it, and how it ended.</p>
       </:lede>
-      <:tabs>
+      <:sections title="Alerts">
         <.list_tabs id="alerts-tabs" active={href(@tenant_query, "/alerts")}>
-          <:tab path={href(@tenant_query, "/alerts")} label="Alerts" count={@tab_counts.alerts} />
+          <:tab
+            path={href(@tenant_query, "/alerts")}
+            label="Alerts"
+            icon="hero-bell"
+            count={@tab_counts.alerts}
+          />
           <:tab
             path={href(@tenant_query, "/alerts/rules")}
             label="Rules"
+            icon="hero-adjustments-horizontal"
             count={@tab_counts.rules}
           />
           <:tab
             path={href(@tenant_query, "/alerts/kb")}
             label="Solved before"
+            icon="hero-light-bulb"
             count={@tab_counts.entries}
           />
         </.list_tabs>
-      </:tabs>
+      </:sections>
       <div class="alternera-page" id="alerts-page">
         <.callout :if={@list_error} kind={:error} id="alerts-error" class="mb-4">
           {@list_error}

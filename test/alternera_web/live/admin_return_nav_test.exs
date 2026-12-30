@@ -98,6 +98,21 @@ defmodule AlterneraWeb.AdminReturnNavTest do
       assert has_element?(view, ~s(#tenant-crumb-0[href*="admin_tab=tenants"]))
       refute has_element?(view, ~s(#tenant-crumb-0[href*="admin_tenant"]))
     end
+
+    test "the sidebar leads back to the list, under the sections and the main menu", %{
+      conn: conn,
+      super_admin: super_admin,
+      tenant: tenant
+    } do
+      conn = log_in_user(conn, super_admin)
+      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}")
+      render_async(view, 5_000)
+
+      for row <- ["#page-sections #sidebar-back", "#main-nav-links #sidebar-menu-back"] do
+        assert has_element?(view, ~s(#{row}[href*="admin_tab=tenants"]), "Back to Tenants")
+        refute has_element?(view, ~s(#{row}[href*="admin_tenant"]))
+      end
+    end
   end
 
   describe "user page" do
@@ -112,6 +127,19 @@ defmodule AlterneraWeb.AdminReturnNavTest do
 
       assert nav_points_at?(view, "/users/#{other.id}")
       assert nav_carries?(view, "admin_user=#{other.id}")
+    end
+
+    test "the sidebar leads back to the list of users", %{
+      conn: conn,
+      super_admin: super_admin,
+      other: other
+    } do
+      conn = log_in_user(conn, super_admin)
+      {:ok, view, _html} = live(conn, "/users/#{other.id}")
+      render_async(view, 5_000)
+
+      row = "#main-nav-links #sidebar-menu-back"
+      assert has_element?(view, ~s(#{row}[href*="admin_tab=users"]), "Back to Users")
     end
 
     test "opening a user forgets a remembered tenant (and vice versa)", %{

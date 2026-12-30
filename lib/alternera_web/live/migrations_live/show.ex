@@ -460,11 +460,15 @@ defmodule AlterneraWeb.MigrationsLive.Show do
       current_uri={SystemsComponents.href(@tenant_query, "/migrations")}
       active_section={:migrations}
     >
-      <:heading :if={@unit}>
+      <:heading
+        :let={crumbs}
+        :if={@unit}
+        crumbs={[{"Migrations", SystemsComponents.href(@tenant_query, "/migrations")}]}
+      >
         <.page_heading
           id="migration"
           title={@unit.name}
-          crumbs={[{"Migrations", SystemsComponents.href(@tenant_query, "/migrations")}]}
+          crumbs={crumbs}
         >
           <.help_link topic={:migration_page} />
         </.page_heading>

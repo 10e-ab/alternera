@@ -162,7 +162,7 @@ defmodule AlterneraWeb.SystemsLiveTest do
     system!(ctx, "erp", [])
     view = open(ctx.conn, "/systems")
 
-    assert has_element?(view, "#systems-tabs .alternera-tab-active[phx-value-tab='/systems']")
+    assert has_element?(view, "#systems-tabs [aria-current=page][phx-value-tab='/systems']")
     assert has_element?(view, "#systems-tabs [phx-value-tab='/systems']", "1")
     assert has_element?(view, "#systems-tabs [phx-value-tab='/people']", "People")
     assert has_element?(view, "#systems-tabs [phx-value-tab='/quantum-readiness']")

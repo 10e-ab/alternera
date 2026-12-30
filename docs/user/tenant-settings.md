@@ -64,7 +64,7 @@ tenant is still enabled or still holds members, environments, variables,
 tests, pipelines, saved searches, auth profiles, API keys, certificates
 or reverse sites; clients, the built-in Saved environment and all
 recorded traffic go with it. With
-the `multi_tenant` feature **← Back to Tenants** returns to the admin
+the `multi_tenant` feature **Back to Tenants** in the sidebar returns a super admin to the admin
 page's [Tenants](app:/admin?admin_tab=tenants) tab, and while you are
 here the sidebar's **Admin** link comes back to this tenant.
 

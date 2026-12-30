@@ -1113,13 +1113,13 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
       <:sections
         title={(@flow && @flow.pipeline.name) || assigns[:loading_name] || "New pipeline"}
         kind="Pipeline"
-        icon="hero-arrows-right-left"
       >
         <.live_component module={FlowSections} id="pipeline-flow" flow={@flow} />
       </:sections>
-      <:heading>
+      <:heading :let={crumbs} crumbs={[{"Pipelines", ~p"/pipelines"}]}>
         <.flow_heading
           name={(@flow && @flow.pipeline.name) || assigns[:loading_name] || "New pipeline"}
+          crumbs={crumbs}
           enabled={@flow == nil or @flow.pipeline.enabled}
           flow={@flow}
         />
@@ -1192,12 +1192,13 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   end
 
   attr :name, :string, required: true
+  attr :crumbs, :list, required: true
   attr :enabled, :boolean, default: true
   attr :flow, :map, default: nil, doc: "nil before the socket connects"
 
   defp flow_heading(assigns) do
     ~H"""
-    <.page_heading title={@name} crumbs={[{"Pipelines", ~p"/pipelines"}]}>
+    <.page_heading title={@name} crumbs={@crumbs}>
       <.help_link topic={:pipeline_flow} />
       <FlowVersions.switcher :if={@flow} id="pipeline-flow" state={@flow} />
       <span :if={not @enabled} class="alternera-pill alternera-pill-gray shrink-0">Disabled</span>

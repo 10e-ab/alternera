@@ -384,8 +384,8 @@ defmodule AlterneraWeb.ObservatoryLive.Compare do
       current_uri={@current_uri}
       active_section={:observatory}
     >
-      <:heading>
-        <.page_heading title="Compare Runs" crumbs={[{"Observatory", @back_path}]} />
+      <:heading :let={crumbs} crumbs={[{"Observatory", @back_path}]}>
+        <.page_heading title="Compare Runs" crumbs={crumbs} />
       </:heading>
       <div>
         <%= if @error do %>

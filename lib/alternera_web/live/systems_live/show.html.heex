@@ -11,11 +11,11 @@
   current_uri={href(@tenant_query, "/systems")}
   active_section={:systems}
 >
-  <:heading :if={@system}>
+  <:heading :let={crumbs} :if={@system} crumbs={[{"Systems", href(@tenant_query, "/systems")}]}>
     <.page_heading
       id="system"
       title={@system.name}
-      crumbs={[{"Systems", href(@tenant_query, "/systems")}]}
+      crumbs={crumbs}
       editable={@can_build}
     >
       <.help_link topic={:system_page} />
@@ -96,7 +96,7 @@
       </:group>
     </.actions_menu>
   </:actions>
-  <:sections :if={@system} title={@system.name} kind="System" icon="hero-server-stack">
+  <:sections :if={@system} title={@system.name} kind="System">
     <.side_nav
       id="system-tabs"
       active={@tab}

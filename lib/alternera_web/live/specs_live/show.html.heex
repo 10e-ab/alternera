@@ -14,11 +14,11 @@
   <%!-- Two ids: the in-place fields keep their own DOM
        (phx-update="ignore"), so the editable title must not be patched into
        the plain one or back. --%>
-  <:heading :if={@view}>
+  <:heading :let={crumbs} :if={@view} crumbs={[{"Specs", href(@tenant_query, "/specs")}]}>
     <.page_heading
       id={if @edit, do: "spec", else: "spec-read"}
       title={@view.spec.name}
-      crumbs={[{"Specs", href(@tenant_query, "/specs")}]}
+      crumbs={crumbs}
       editable={@edit}
     >
       <.help_link topic={:spec_page} />
@@ -76,7 +76,7 @@
       <span class="alternera-bar-label ml-1">{if @edit, do: "Done", else: "Edit"}</span>
     </button>
   </:actions>
-  <:sections :if={@view} title={@view.spec.name} kind="Spec" icon="hero-clipboard-document-check">
+  <:sections :if={@view} title={@view.spec.name} kind="Spec">
     <.side_nav
       id="spec-nav"
       active={@section}

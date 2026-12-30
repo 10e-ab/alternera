@@ -19,13 +19,27 @@
       The systems your integrations connect: what each one is, who owns it, what runs against it and how it is doing.
     </p>
   </:lede>
-  <:tabs>
+  <:sections title="Systems">
     <.list_tabs id="systems-tabs" active={href(@tenant_query, "/systems")}>
-      <:tab path={href(@tenant_query, "/systems")} label="Systems" count={length(@systems)} />
-      <:tab path={href(@tenant_query, "/people")} label="People" count={@people_count} />
-      <:tab path={href(@tenant_query, "/quantum-readiness")} label="Quantum readiness" />
+      <:tab
+        path={href(@tenant_query, "/systems")}
+        label="Systems"
+        icon="hero-server-stack"
+        count={length(@systems)}
+      />
+      <:tab
+        path={href(@tenant_query, "/people")}
+        label="People"
+        icon="hero-users"
+        count={@people_count}
+      />
+      <:tab
+        path={href(@tenant_query, "/quantum-readiness")}
+        label="Quantum readiness"
+        icon="hero-lock-closed"
+      />
     </.list_tabs>
-  </:tabs>
+  </:sections>
   <%!-- Systems and people travel in the Export all archive and the
         Import page; the tenant is named, as on Pipelines, so a tab
         switched to another tenant does not export or import the wrong

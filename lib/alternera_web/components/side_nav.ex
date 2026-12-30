@@ -19,7 +19,7 @@ defmodule AlterneraWeb.Components.SideNav do
 
   ## Example
 
-      <:sections title={@tenant.name} kind="Tenant" icon="hero-building-office">
+      <:sections title={@tenant.name} kind="Tenant">
         <.side_nav id="tenant-nav" active={@active_tab} label="Tenant sections">
           <:tab id="overview" label="Overview" group="Tenant" icon="hero-home" />
           <:tab id="members" label="Members" group="Tenant" icon="hero-users" count={length(@members)} />
@@ -37,6 +37,10 @@ defmodule AlterneraWeb.Components.SideNav do
   attr :active, :string, required: true, doc: "the current entry's id"
   attr :label, :string, default: "Sections", doc: "the navigation's accessible name"
   attr :on_select, :string, default: "switch_tab", doc: "the event a pick sends"
+
+  attr :numbered, :boolean,
+    default: false,
+    doc: "G 1–9 pick its entries (`keyboard_shortcuts.js`): the lists of a section, as Live's"
 
   slot :tab, required: true do
     attr :id, :string, required: true
@@ -88,6 +92,7 @@ defmodule AlterneraWeb.Components.SideNav do
               id={@id <> "-" <> tab.id}
               phx-click={@on_select}
               phx-value-tab={tab.id}
+              data-tab-item={@numbered}
               aria-current={if tab.id == @active, do: "page"}
               class="alternera-sidebar-link w-full"
               data-label={tab.label}

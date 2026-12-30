@@ -79,6 +79,43 @@ defmodule AlterneraWeb.SidebarTest do
            )
   end
 
+  test "a section's lists take the main menu's place, numbered for G 1–9", %{conn: conn} do
+    for {path, title, id, current} <- [
+          {"/monitor", "Live", "monitor-tabs", "HTTP"},
+          {"/search", "Search", "search-type-tabs", "HTTP"},
+          {"/pipelines", "Pipelines", "pipelines-tabs", "Pipelines"},
+          {"/tests", "Tests", "tests-tabs", "Mocks & Spies"},
+          {"/systems", "Systems", "systems-tabs", "Systems"},
+          {"/people", "Systems", "systems-tabs", "People"},
+          {"/quantum-readiness", "Systems", "systems-tabs", "Quantum readiness"},
+          {"/specs", "Specs", "work-tabs", "Specs"},
+          {"/work", "Specs", "work-tabs", "Requests"},
+          {"/alerts", "Alerts", "alerts-tabs", "Alerts"},
+          {"/alerts/rules", "Alerts", "alerts-tabs", "Rules"},
+          {"/alerts/kb", "Alerts", "alerts-tabs", "Solved before"}
+        ] do
+      {:ok, view, _html} = live(conn, path)
+
+      assert has_element?(view, ~s(#app-sidebar[data-view="sections"])), path
+      assert has_element?(view, "#page-sections .alternera-sidebar-title", title), path
+
+      assert has_element?(
+               view,
+               ~s(#page-sections ##{id} [data-tab-item][aria-current="page"]),
+               current
+             ),
+             "#{path} does not show #{current} as current"
+    end
+  end
+
+  test "a pick in a section's lists switches to it", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/monitor")
+
+    view |> element("#monitor-tabs [phx-value-tab=websocket]") |> render_click()
+
+    assert has_element?(view, ~s(#monitor-tabs [aria-current="page"]), "WebSocket Sessions")
+  end
+
   test "the foot holds Settings, Docs, the user's menu and Fold sidebar", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/monitor")
 
@@ -121,25 +158,29 @@ defmodule AlterneraWeb.SidebarTest do
   end
 
   test "a page without sections shows the main menu alone", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/monitor")
+    {:ok, view, _html} = live(conn, "/migrations")
 
     assert has_element?(view, ~s(#app-sidebar[data-view="menu"]))
     refute has_element?(view, "#page-sections")
-    refute has_element?(view, "#sidebar-page-sections")
   end
 
-  test "a page's sections take the main menu's place, with a way back", %{conn: conn} do
+  test "a page's sections take the main menu's place, with a way to it", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/settings")
 
     assert has_element?(view, ~s(#app-sidebar[data-view="sections"]))
     assert has_element?(view, "#page-sections .alternera-sidebar-title", "Settings")
     assert has_element?(view, ~s(#sidebar-main-menu[data-sidebar-view="menu"]), "Main menu")
+    refute has_element?(view, "#sidebar-back")
 
+    # The current entry brings the sections back (the hook), so no row says
+    # "Back to" the page that is open.
     assert has_element?(
              view,
-             ~s(#sidebar-page-sections[data-sidebar-view="sections"]),
+             ~s(#app-sidebar .alternera-sidebar-link[aria-current="page"]),
              "Settings"
            )
+
+    refute has_element?(view, "#main-nav-links", "Back to")
 
     # The main menu stays in the page, for the shortcuts and the palette.
     assert has_element?(view, ~s(#main-nav-links[data-palette-collapsed] a[data-shortcut="G L"]))
@@ -147,5 +188,25 @@ defmodule AlterneraWeb.SidebarTest do
     assert has_element?(view, ~s(#settings-nav-preferences[aria-current="page"]))
     view |> element("#page-sections #settings-nav-password") |> render_click()
     assert has_element?(view, ~s(#settings-nav-password[aria-current="page"]))
+  end
+
+  test "a page under a list leads back to it, the nearest of its crumbs", %{conn: conn} do
+    for {path, list, label} <- [
+          {"/requests/new", "/work", "Requests"},
+          {"/requests/types", "/work", "Requests"},
+          {"/alerts/kb/new", "/alerts/kb", "Solved before"}
+        ] do
+      {:ok, view, _html} = live(conn, path)
+
+      assert has_element?(
+               view,
+               ~s(#main-nav-links #sidebar-menu-back[href^="#{list}"][data-palette-exclude]),
+               "Back to #{label}"
+             ),
+             path
+
+      # The heading has them too.
+      assert has_element?(view, "#page-bar .alternera-bar-crumbs a", label), path
+    end
   end
 end

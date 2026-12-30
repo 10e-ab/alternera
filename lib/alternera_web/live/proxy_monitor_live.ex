@@ -6,6 +6,8 @@ defmodule AlterneraWeb.ProxyMonitorLive do
 
   use AlterneraWeb, :live_view
   use AlterneraWeb.PaletteAction
+
+  import AlterneraWeb.Components.SideNav, only: [side_nav: 1]
   require Logger
 
   alias Alternera.Proxy.PassthroughStatsCollector

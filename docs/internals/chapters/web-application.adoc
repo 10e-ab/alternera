@@ -4588,13 +4588,21 @@ banners and the page. The document scrolls; the sidebar and the bar are
 sticky, and what sticks under the bar takes its offset from that property.
 
 The sidebar holds the main menu or the page's own sections. A page gives
-those as the `<:sections title=… icon=…>` slot of `Layouts.app`, with a
+those as the `<:sections title=…>` slot of `Layouts.app`, with a
 `<.side_nav>` in it (Settings, Admin, a tenant, a system, a spec, a
 request, a person, an alert, a "Solved before" entry, a pipeline). Both lists are always in the page: `data-view` on `#app-sidebar`
 says which one the page asks for, and the `AppSidebar` hook sets
-`data-menu` when the **Main menu** row was pressed. The list that does not
+`data-menu` when the **Main menu** row was pressed. A press on the menu's
+current entry removes it again and does not navigate, so the page keeps its
+unsaved edits; a `G` shortcut or the palette still follows that link. The list that does not
 show carries `data-palette-collapsed`, by which the command palette and
 the `G` shortcuts still use its links.
+
+The lists of a section are such sections too: Live's HTTP and WebSocket
+Sessions, Pipelines' Executions and Stores. Where each list is a LiveView
+of its own (Systems, People and Quantum readiness; the three of Alerts) the
+slot holds `<.list_tabs>`, a `<.side_nav>` whose picks navigate. `numbered`
+on it gives its entries to the `G 1` to `G 9` shortcuts.
 
 Folded, the sidebar is 3.5rem wide instead of 14.5rem. The `folded`
 variant in `app.css` holds all three causes: `data-sidebar="folded"` on
@@ -4609,7 +4617,8 @@ Workbench button is pressed (`sidebar:close`, from `workbench.js`, which
 stops that click) and when the window grows past 48rem. In a window under
 36rem high the foot scrolls together with the list. The hook also keeps the menu's scroll position across live navigations, each of
 which draws the sidebar anew, and writes the current section's name into
-the bar, where it shows while the sidebar is folded.
+the bar, where it shows while the sidebar is folded (or a drawer, on a page without crumbs), unless
+the page's own name is the same.
 
 A page names its type in the required `page` attribute: `:list`,
 `:record`, `:settings`, `:workspace` (the pipeline's flow) or `:guide`. It
@@ -4619,9 +4628,11 @@ every route.
 
 What a page says about itself goes in slots. `<:heading>` holds
 `<.page_heading>` (`Components.PageHeading`): the page's `h1`, and before
-it the `crumbs` of what it belongs to, the one way back a page has.
-`<:tabs>` holds its `<.alternera_tabs>` and `<:actions>` its buttons, the
-filled one last; all three are in the bar. `<:lede>` is the opening
+it the `crumbs` of what it belongs to. A page gives those to the slot
+(`<:heading :let={crumbs} crumbs={…}>`), which hands them on to the heading,
+and the sidebar draws a "Back to" row for the last one with a path: Back to
+Tenants, Back to Systems. A page with sections has the row in both views.
+`<:actions>` holds its buttons, the filled one last; both are in the bar. `<:lede>` is the opening
 sentence, or a record's facts, at the top of the page. The Credo check
 `Alternera.Credo.Check.PageShell` refuses an `h1`, a breadcrumb, a "Back
 to" link and a `max-w-6xl` or `max-w-7xl` in a page. `fill` makes the page
@@ -4629,8 +4640,7 @@ fill the window, so that the document does not scroll; only the pipeline's
 flow does.
 
 The bar is a size container. Under 62rem the words marked
-`alternera-bar-label` are hidden from sight, not from a screen reader, and
-the tabs are a row of their own. Under 50rem only the last crumb that has
+`alternera-bar-label` are hidden from sight, not from a screen reader. Under 50rem only the last crumb that has
 a link is shown. Under 40rem the actions are a row too, and a menu among
 them opens from that row's left edge.
 

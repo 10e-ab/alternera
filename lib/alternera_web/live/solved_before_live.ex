@@ -140,34 +140,41 @@ defmodule AlterneraWeb.SolvedBeforeLive do
           What went wrong, why, and what ended it. Written by the assistant when an alert is over, checked by a person, and shown first the next time.
         </p>
       </:lede>
-      <:tabs>
+      <:sections title="Alerts">
         <.list_tabs id="alerts-tabs" active={href(@tenant_query, "/alerts/kb")}>
-          <:tab path={href(@tenant_query, "/alerts")} label="Alerts" count={@tab_counts.alerts} />
+          <:tab
+            path={href(@tenant_query, "/alerts")}
+            label="Alerts"
+            icon="hero-bell"
+            count={@tab_counts.alerts}
+          />
           <:tab
             path={href(@tenant_query, "/alerts/rules")}
             label="Rules"
+            icon="hero-adjustments-horizontal"
             count={@tab_counts.rules}
           />
           <:tab
             path={href(@tenant_query, "/alerts/kb")}
             label="Solved before"
+            icon="hero-light-bulb"
             count={@tab_counts.entries}
           />
         </.list_tabs>
-      </:tabs>
+      </:sections>
       <:actions>
         <.link
           id="kb-write"
           navigate={href(@tenant_query, "/alerts/kb/new")}
           title="Write an entry"
-          class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+          class="alternera-btn alternera-btn-primary alternera-btn-sm"
         >
           <.icon name="hero-pencil-square" class="w-3.5 h-3.5" />
           <span class="alternera-bar-label ml-1">Write an entry</span>
         </.link>
       </:actions>
       <div class="alternera-page" id="kb-page">
-        <.callout :if={@list_error} kind={:error} id="kb-error">{@list_error}</.callout>
+        <.callout :if={@list_error} kind={:error} id="kb-error" class="mb-4">{@list_error}</.callout>
 
         <div class="alternera-alert-figures alternera-kb-figures" id="kb-figures">
           <div :for={{label, value} <- @figures} class="alternera-card">

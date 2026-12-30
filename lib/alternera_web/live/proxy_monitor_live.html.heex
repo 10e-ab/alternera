@@ -27,21 +27,28 @@
         else: "Real-time monitoring of proxy requests and responses"}
     </p>
   </:lede>
-  <:tabs>
-    <.alternera_tabs
-      id="monitor-tabs"
-      active={@active_tab}
-      on_change="switch_tab"
-    >
-      <:tab id="http" label="HTTP" />
-      <:tab id="websocket" label="WebSocket Sessions" />
-      <:tab id="websocket_messages" label="WebSocket Messages" />
-      <:tab id="connections" label="Connections" />
-      <:tab id="passthrough" label="Passthrough" />
-      <:tab id="ssl_errors" label="SSL Errors" />
-      <:tab :if={@performance_metrics_enabled} id="metrics" label="Metrics" />
-    </.alternera_tabs>
-  </:tabs>
+  <:sections title="Live">
+    <.side_nav numbered label="Live" id="monitor-tabs" active={@active_tab} on_select="switch_tab">
+      <:tab id="http" label="HTTP" group="" icon="hero-globe-alt" />
+      <:tab id="websocket" label="WebSocket Sessions" group="" icon="hero-bolt" />
+      <:tab
+        id="websocket_messages"
+        label="WebSocket Messages"
+        group=""
+        icon="hero-chat-bubble-left-right"
+      />
+      <:tab id="connections" label="Connections" group="" icon="hero-link" />
+      <:tab id="passthrough" label="Passthrough" group="" icon="hero-forward" />
+      <:tab id="ssl_errors" label="SSL Errors" group="" icon="hero-shield-exclamation" />
+      <:tab
+        :if={@performance_metrics_enabled}
+        id="metrics"
+        label="Metrics"
+        group=""
+        icon="hero-chart-bar"
+      />
+    </.side_nav>
+  </:sections>
   <div phx-hook="Download" id="download-handler" style="display: none;"></div>
   <%!-- No Notification hook here: Layouts.app already mounts one
        (#notification-container) on every page. A second instance registers a

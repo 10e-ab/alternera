@@ -96,8 +96,8 @@ defmodule AlterneraWeb.ProxyMonitor.FrozenPauseTest do
 
     # Leave the HTTP tab and come back: the component is destroyed and re-created,
     # so this is the reload that used to leak the newer row onto the page.
-    view |> element("[phx-click='switch_tab'][phx-value-tab='connections']") |> render_click()
-    view |> element("[phx-click='switch_tab'][phx-value-tab='http']") |> render_click()
+    view |> element("#monitor-tabs [phx-value-tab='connections']") |> render_click()
+    view |> element("#monitor-tabs [phx-value-tab='http']") |> render_click()
     # The re-created tab reads its first page in a task again.
     render_async(view, 5_000)
 

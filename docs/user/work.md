@@ -19,7 +19,7 @@ before the request is submitted.
 
 ## The Requests and Tasks tabs
 
-[**Specs**](app:/specs) in the top navigation has three tabs.
+[**Specs**](app:/specs) in the sidebar has three tabs.
 [**Requests**](app:/work) and [**Tasks**](app:/work?list=tasks) are two
 of them, each with the count of what is still open and a filter panel
 above the list; the first, **Specs**, is described in [Specs](specs.md).

@@ -5,6 +5,8 @@ defmodule AlterneraWeb.TestsLive do
 
   use AlterneraWeb, :live_view
   use AlterneraWeb.PaletteAction
+
+  import AlterneraWeb.Components.SideNav, only: [side_nav: 1]
   require Logger
   require Ash.Query
   import AlterneraWeb.NotificationHelpers

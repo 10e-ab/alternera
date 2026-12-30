@@ -19,7 +19,7 @@
       Who asks for integrations, who owns the systems, and who has to be told. Most of them never log in.
     </p>
   </:lede>
-  <:tabs>
+  <:sections title="Systems">
     <.list_tabs
       id="systems-tabs"
       active={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/people")}
@@ -27,19 +27,22 @@
       <:tab
         path={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/systems")}
         label="Systems"
+        icon="hero-server-stack"
         count={@system_count}
       />
       <:tab
         path={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/people")}
         label="People"
+        icon="hero-users"
         count={length(@people)}
       />
       <:tab
         path={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/quantum-readiness")}
         label="Quantum readiness"
+        icon="hero-lock-closed"
       />
     </.list_tabs>
-  </:tabs>
+  </:sections>
   <:actions :if={@can_admin}>
     <button
       type="button"

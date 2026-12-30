@@ -11,7 +11,7 @@
   current_uri={href(@tenant_query, "/alerts")}
   active_section={:alerts}
 >
-  <:sections :if={@alert} title={@alert.title} kind={Book.label(@alert)} icon="hero-bell">
+  <:sections :if={@alert} title={@alert.title} kind={Book.label(@alert)}>
     <.side_nav
       id="alert-tabs"
       active={@tab}
@@ -30,11 +30,11 @@
       <:tab id="before" label="Before" count={length(@before)} group="" icon="hero-clock" />
     </.side_nav>
   </:sections>
-  <:heading :if={@alert}>
+  <:heading :let={crumbs} :if={@alert} crumbs={[{"Alerts", href(@tenant_query, "/alerts")}]}>
     <.page_heading
       id="alert"
       title={@alert.title}
-      crumbs={[{"Alerts", href(@tenant_query, "/alerts")}]}
+      crumbs={crumbs}
     >
       <.help_link topic={:alert_page} />
     </.page_heading>

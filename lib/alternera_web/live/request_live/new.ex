@@ -293,13 +293,16 @@ defmodule AlterneraWeb.RequestLive.New do
       current_uri={SystemsComponents.href(@tenant_query, "/requests/new")}
       active_section={:specs}
     >
-      <:heading>
+      <:heading
+        :let={crumbs}
+        crumbs={[
+          {"Specs", SystemsComponents.href(@tenant_query, "/specs")},
+          {"Requests", SystemsComponents.href(@tenant_query, "/work")}
+        ]}
+      >
         <.page_heading
           title="What do you need?"
-          crumbs={[
-            {"Specs", SystemsComponents.href(@tenant_query, "/specs")},
-            {"Requests", SystemsComponents.href(@tenant_query, "/work")}
-          ]}
+          crumbs={crumbs}
         >
           <.help_link topic={:requests} />
         </.page_heading>

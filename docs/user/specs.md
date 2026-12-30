@@ -13,7 +13,7 @@ that belong together, such as **Create a quotation**. A
 scenario is linked to the pipeline tests that prove it, so the spec also
 says how much of it is shown to hold right now.
 
-[**Specs**](app:/specs) in the top navigation (**G W**) opens the list.
+[**Specs**](app:/specs) in the sidebar (**G W**) opens the list.
 The section has three tabs: **Specs**, [**Requests**](app:/work) and
 [**Tasks**](app:/work?list=tasks), each with a count (see
 [Requests](requests.md) and [Building a request and tasks](work.md)).

@@ -178,7 +178,7 @@ defmodule AlterneraWeb.Layouts do
     The page's type, which says what its bar and its top hold:
 
       * `:list`: a section's own page, many things of one kind. The name the
-        navigation gives it, no crumbs, `:tabs` for sibling lists or views,
+        navigation gives it, no crumbs, `:sections` for sibling lists or views,
         "New …" as the one filled button in `:actions`.
       * `:record`: one thing with a name. Crumbs and the name; its sections,
         when it has them, in `:sections`.
@@ -194,11 +194,17 @@ defmodule AlterneraWeb.Layouts do
     doc: """
     The page's name, a `<.page_heading>`, in its bar in place of the
     section's name.
-    """
+    """ do
+    attr :crumbs, :list,
+      doc: """
+      What the page belongs to, outermost first: `{label, path}`, a nil path
+      for one that is no page. The slot hands them on to the heading
+      (`<:heading :let={crumbs} crumbs={…}><.page_heading crumbs={crumbs} …>`),
+      and the sidebar has a "Back to" row for the last one with a path.
+      """
+  end
 
   slot :lede, doc: "one sentence on the page, or a record's facts in one line, over its content"
-
-  slot :tabs, doc: "the page's tab bar, an `<.alternera_tabs>`, in its bar after the name"
 
   slot :actions,
     doc: """
@@ -209,12 +215,12 @@ defmodule AlterneraWeb.Layouts do
 
   slot :sections,
     doc: """
-    The page's own sections, a `<.side_nav>`: the sidebar shows them in place
-    of the main menu, with a row back to it.
+    The page's own sections, or the lists of the section it is in (Live's
+    HTTP and WebSocket Sessions), a `<.side_nav>`: the sidebar shows them in
+    place of the main menu, with a row back to it.
     """ do
     attr :title, :string, required: true, doc: "what the sections belong to"
     attr :kind, :string, doc: "what that is, over the title (Spec, System)"
-    attr :icon, :string, required: true, doc: "stands for the title in the folded sidebar"
   end
 
   slot :inner_block, required: true
@@ -249,6 +255,7 @@ defmodule AlterneraWeb.Layouts do
         active_section={@active_section}
         alerts_count={@alerts_count}
         sections={@sections}
+        heading={@heading}
       >
         <:context :if={tenant_switcher?(@current_user) || @environment_picker}>
           <.tenant_switcher
@@ -281,7 +288,6 @@ defmodule AlterneraWeb.Layouts do
           assistant_open?={assistant_sidebar_open?(@current_user)}
           heading={@heading}
           actions={@actions}
-          tabs={@tabs}
         >
           <div
             :if={show_navbar_memory?() && @navbar_memory}

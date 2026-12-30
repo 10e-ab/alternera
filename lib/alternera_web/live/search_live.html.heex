@@ -43,22 +43,38 @@
   <%!-- Traffic type strip. Literal tabs on purpose: the user-guide coverage
           test reads them from this template. Adding a type is one line here
           plus its target module and an entry in Targets' @targets list. --%>
-  <:tabs>
-    <.alternera_tabs
+  <:sections title="Search">
+    <.side_nav
+      numbered
       id="search-type-tabs"
-      nav_label="Traffic type"
+      label="Traffic type"
       active={@search_type}
-      on_change="switch_search_type"
+      on_select="switch_search_type"
     >
-      <:tab id="http" label="HTTP" />
-      <:tab id="websocket_sessions" label="WebSocket Sessions" />
-      <:tab id="websocket_messages" label="WebSocket Messages" />
-      <:tab id="inbound_connections" label="Inbound Connections" />
-      <:tab id="outbound_connections" label="Outbound Connections" />
-      <:tab id="ssl_errors" label="SSL Errors" />
-      <:tab id="pipeline_executions" label="Pipeline Executions" />
-    </.alternera_tabs>
-  </:tabs>
+      <:tab id="http" label="HTTP" group="" icon="hero-globe-alt" />
+      <:tab id="websocket_sessions" label="WebSocket Sessions" group="" icon="hero-bolt" />
+      <:tab
+        id="websocket_messages"
+        label="WebSocket Messages"
+        group=""
+        icon="hero-chat-bubble-left-right"
+      />
+      <:tab
+        id="inbound_connections"
+        label="Inbound Connections"
+        group=""
+        icon="hero-arrow-down-left"
+      />
+      <:tab
+        id="outbound_connections"
+        label="Outbound Connections"
+        group=""
+        icon="hero-arrow-up-right"
+      />
+      <:tab id="ssl_errors" label="SSL Errors" group="" icon="hero-shield-exclamation" />
+      <:tab id="pipeline_executions" label="Pipeline Executions" group="" icon="hero-play" />
+    </.side_nav>
+  </:sections>
   <div phx-hook="PageVisibility" id="page-visibility"></div>
   <div
     phx-hook="Download"

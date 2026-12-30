@@ -1003,14 +1003,18 @@ defmodule AlterneraWeb.SimulationLive do
       current_uri={SimulationParts.list_path(@tenant_query)}
       active_section={:tests}
     >
-      <:heading :if={@form}>
+      <:heading
+        :let={crumbs}
+        :if={@form}
+        crumbs={[
+          {"Tests", SystemsComponents.href(@tenant_query, "/tests")},
+          {"Simulations", SimulationParts.list_path(@tenant_query)}
+        ]}
+      >
         <.page_heading
           id="simulation"
           title={@page_title}
-          crumbs={[
-            {"Tests", SystemsComponents.href(@tenant_query, "/tests")},
-            {"Simulations", SimulationParts.list_path(@tenant_query)}
-          ]}
+          crumbs={crumbs}
         >
           <.help_link topic={:simulation} />
         </.page_heading>

@@ -205,14 +205,14 @@ defmodule AlterneraWeb.SpecsLive do
       <:lede>
         <p>What everything does today, in plain sentences, and which of them tests prove.</p>
       </:lede>
-      <:tabs>
+      <:sections title="Specs">
         <.section_tabs
           active="specs"
           specs={if @list_error, do: nil, else: length(@specs)}
           requests={@work_counts.requests}
           tasks={@work_counts.tasks}
         />
-      </:tabs>
+      </:sections>
       <:actions :if={@can_edit}>
         <button
           type="button"

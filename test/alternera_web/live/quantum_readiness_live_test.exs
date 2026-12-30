@@ -253,7 +253,7 @@ defmodule AlterneraWeb.QuantumReadinessLiveTest do
 
     assert has_element?(
              view,
-             "#systems-tabs .alternera-tab-active[phx-value-tab='/quantum-readiness']"
+             "#systems-tabs [aria-current=page][phx-value-tab='/quantum-readiness']"
            )
 
     assert {:error, {:live_redirect, %{to: "/systems"}}} =

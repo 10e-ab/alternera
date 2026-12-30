@@ -138,7 +138,7 @@ defmodule AlterneraWeb.Features.TestExecutionsTest do
         conn
         |> visit("/tests?tests_view=table")
         |> within("#tests-filter-form-mock-spy", &select(&1, "Type", option: "Spies"))
-        |> click_button(~s([data-tab-item][phx-value-tab="executions"]), "Executions")
+        |> click_button(~s(#tests-tabs [phx-value-tab="executions"]), "Executions")
 
       assert rows(session) == ids(e, [:billing, :spy, :mock])
 
@@ -168,7 +168,7 @@ defmodule AlterneraWeb.Features.TestExecutionsTest do
         conn
         |> visit(@page <> "&tests_view=table")
         |> within(@form, &select(&1, "Type", option: "Mock"))
-        |> click_button(~s([data-tab-item][phx-value-tab="mocks_spies"]), "Mocks & Spies")
+        |> click_button(~s(#tests-tabs [phx-value-tab="mocks_spies"]), "Mocks & Spies")
 
       assert t.orders_spy.id in visible_row_ids(session, "#tests-list-mock-spy")
 

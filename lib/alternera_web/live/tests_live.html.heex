@@ -20,28 +20,34 @@
   <:lede>
     <p>Manage test mocks and assertions for API testing</p>
   </:lede>
-  <:tabs>
-    <.alternera_tabs
-      id="tests-tabs"
-      active={@active_tab}
-      on_change="select_tab"
-    >
-      <:tab id="mocks_spies" label="Mocks & Spies" />
-      <:tab :if={@probes_enabled} id="probes" label="Probes" />
-      <:tab :if={@scenarios_enabled} id="scenarios" label="Scenarios" />
-      <:tab id="executions" label="Executions" />
+  <:sections title="Tests">
+    <.side_nav numbered label="Tests" id="tests-tabs" active={@active_tab} on_select="select_tab">
+      <:tab id="mocks_spies" label="Mocks & Spies" group="" icon="hero-beaker" />
+      <:tab :if={@probes_enabled} id="probes" label="Probes" group="" icon="hero-signal" />
+      <:tab
+        :if={@scenarios_enabled}
+        id="scenarios"
+        label="Scenarios"
+        group=""
+        icon="hero-queue-list"
+      />
+      <:tab id="executions" label="Executions" group="" icon="hero-play" />
       <:tab
         :if={saved_requests?(@can_create_test, @tenant_id, @current_user)}
         id="saved_requests"
         label="Saved requests"
+        group=""
+        icon="hero-bookmark"
       />
       <:tab
         :if={saved_requests?(@can_create_test, @tenant_id, @current_user)}
         id="simulations"
         label="Simulations"
+        group=""
+        icon="hero-cube-transparent"
       />
-    </.alternera_tabs>
-  </:tabs>
+    </.side_nav>
+  </:sections>
   <%!-- The tenant is named explicitly: without it Export and Import fall
         back to the user's stored default, so a tab switched to another
         tenant would read or write the wrong tenant's tests. --%>

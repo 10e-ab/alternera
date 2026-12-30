@@ -21,7 +21,7 @@ defmodule Alternera.Credo.Check.PageShell do
       `Layouts.app` draws every signed-in page. The page's name and what it
       belongs to go in its `:heading` slot with `<.page_heading title=…
       crumbs=…>` (`AlterneraWeb.Components.PageHeading`), the opening
-      sentence in `:lede`, tabs in `:tabs`, buttons in `:actions`. So a page
+      sentence in `:lede`, tabs in `:sections`, buttons in `:actions`. So a page
       has no `<h1>`, no breadcrumb of its own and no "Back to …" link, and
       it does not narrow itself with `max-w-6xl` or `max-w-7xl`.
 

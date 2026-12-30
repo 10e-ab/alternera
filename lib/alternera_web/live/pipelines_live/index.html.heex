@@ -21,20 +21,28 @@
     <:lede :if={@tenant_id}>
       <p>Configure how requests are matched and transformed</p>
     </:lede>
-    <:tabs :if={@tenant_id}>
-      <.alternera_tabs
+    <:sections :if={@tenant_id} title="Pipelines">
+      <.side_nav
+        numbered
+        label="Pipelines"
         id="pipelines-tabs"
         active={@active_tab}
-        on_change="select_pipelines_tab"
+        on_select="select_pipelines_tab"
       >
-        <:tab id="pipelines" label="Pipelines" />
-        <:tab id="executions" label="Executions" />
-        <:tab id="stores" label="Stores" />
-        <:tab id="triggers" label="Triggers" />
-        <:tab id="apis" label="APIs" />
-        <:tab :if={releases_on?(@current_user, @tenant_id)} id="releases" label="Releases" />
-      </.alternera_tabs>
-    </:tabs>
+        <:tab id="pipelines" label="Pipelines" group="" icon="hero-share" />
+        <:tab id="executions" label="Executions" group="" icon="hero-play" />
+        <:tab id="stores" label="Stores" group="" icon="hero-circle-stack" />
+        <:tab id="triggers" label="Triggers" group="" icon="hero-clock" />
+        <:tab id="apis" label="APIs" group="" icon="hero-code-bracket" />
+        <:tab
+          :if={releases_on?(@current_user, @tenant_id)}
+          id="releases"
+          label="Releases"
+          group=""
+          icon="hero-tag"
+        />
+      </.side_nav>
+    </:sections>
     <:actions :if={@tenant_id}>
       <%!-- The failure review of every pipeline's tests whose latest
             stored run failed (spec 067 S5), for whoever may write tests.

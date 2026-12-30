@@ -279,14 +279,18 @@ defmodule AlterneraWeb.SimulationRunLive do
       current_uri={list_path(@tenant_query)}
       active_section={:tests}
     >
-      <:heading :if={@run}>
+      <:heading
+        :let={crumbs}
+        :if={@run}
+        crumbs={[
+          {"Simulations", list_path(@tenant_query)},
+          {@run.simulation.name, simulation_path(@run.simulation_id, @tenant_query)}
+        ]}
+      >
         <.page_heading
           id="run"
           title={"Run of #{moment(@run.started_at, @timezone)}"}
-          crumbs={[
-            {"Simulations", list_path(@tenant_query)},
-            {@run.simulation.name, simulation_path(@run.simulation_id, @tenant_query)}
-          ]}
+          crumbs={crumbs}
         >
           <.help_link topic={:simulation_run} />
           <.run_pill id="run-status" status={@run.status} stop_reason={@run.stop_reason} />

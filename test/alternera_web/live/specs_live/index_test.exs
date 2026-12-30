@@ -86,7 +86,7 @@ defmodule AlterneraWeb.SpecsLive.IndexTest do
 
       # By name: Customer master data comes first.
       assert render(view) =~ ~r/Customer master data.*Sales quotations/s
-      assert has_element?(view, "#work-tabs button.alternera-tab-active", "Specs")
+      assert has_element?(view, "#work-tabs button[aria-current=page]", "Specs")
       assert has_element?(view, "#page-bar a[href='/docs/specs']")
     end
 
@@ -217,7 +217,7 @@ defmodule AlterneraWeb.SpecsLive.IndexTest do
       spec!(ctx, "Sales quotations")
 
       {:ok, view, _html} = live(ctx.conn, "/specs")
-      assert has_element?(view, "#work-tabs button.alternera-tab-active", "Specs")
+      assert has_element?(view, "#work-tabs button[aria-current=page]", "Specs")
       assert has_element?(view, "#work-tabs button[phx-value-tab=specs]", "1")
       assert has_element?(view, "#work-tabs button[phx-value-tab=requests]", "Requests")
       assert has_element?(view, "#work-tabs button[phx-value-tab=tasks]", "Tasks")
@@ -230,12 +230,12 @@ defmodule AlterneraWeb.SpecsLive.IndexTest do
       assert_redirect(view, "/work?list=tasks")
 
       {:ok, view, _html} = live(ctx.conn, "/work")
-      assert has_element?(view, "#work-tabs button.alternera-tab-active", "Requests")
+      assert has_element?(view, "#work-tabs button[aria-current=page]", "Requests")
       assert has_element?(view, "#work-tabs button[phx-value-tab=specs]", "1")
       assert has_element?(view, "#work-tabs button[phx-value-tab=tasks]")
 
       {:ok, tasks, _html} = live(ctx.conn, "/work?list=tasks")
-      assert has_element?(tasks, "#work-tabs button.alternera-tab-active", "Tasks")
+      assert has_element?(tasks, "#work-tabs button[aria-current=page]", "Tasks")
       assert has_element?(tasks, "#work-tabs button[phx-value-tab=specs]")
 
       view |> element("#work-tabs button[phx-value-tab=specs]") |> render_click()

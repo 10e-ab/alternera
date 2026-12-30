@@ -21,7 +21,8 @@ defmodule AlterneraWeb.Components.PageHeading do
   attr :crumbs, :list,
     default: [],
     doc:
-      "what the page belongs to, outermost first: `{label, path}`, a nil path for one that is no page"
+      "what the page belongs to, as the `:heading` slot hands it over: give it to the slot, " <>
+        "so that the sidebar's Back to row follows it"
 
   attr :editable, :boolean, default: false, doc: "the name is edited in place (`InlineEdit`)"
   attr :field, :string, default: "name", doc: "the field an edit saves"

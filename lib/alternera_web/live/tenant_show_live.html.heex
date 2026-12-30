@@ -14,17 +14,13 @@
   navbar_hibernating={@woke_from_hibernation}
   persistent_notifications={@persistent_notifications}
 >
-  <:heading>
+  <:heading :let={crumbs} crumbs={List.wrap(tenants_list(@is_super_admin, @query_string))}>
     <%!-- The way back forgets this tenant, so the sidebar's Admin does not
           lead straight here again. --%>
     <.page_heading
       id="tenant"
       title={@tenant.name}
-      crumbs={
-        if @is_super_admin and Alternera.Licensing.feature_enabled?(:multi_tenant),
-          do: [{"Tenants", AdminReturn.list_path("tenants", @query_string)}],
-          else: []
-      }
+      crumbs={crumbs}
     >
       <.help_link topic={:tenant} />
       <.alternera_badge
@@ -156,7 +152,10 @@
       </:group>
     </.actions_menu>
   </:actions>
-  <:sections title={@tenant.name} kind="Tenant" icon="hero-building-office">
+  <:sections
+    title={@tenant.name}
+    kind="Tenant"
+  >
     <.side_nav id="tenant-nav" active={@active_tab} label="Tenant sections">
       <:tab id="overview" label="Overview" group="Tenant" icon="hero-home" />
       <:tab id="features" label="Features" group="Tenant" icon="hero-squares-2x2" />

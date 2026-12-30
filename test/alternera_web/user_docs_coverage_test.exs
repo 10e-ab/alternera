@@ -125,9 +125,9 @@ defmodule AlterneraWeb.UserDocsCoverageTest do
 
         # The link is written out, or handed to a component that draws it
         # in its card head (`help=` on `RecordPage.card_head/1`,
-        # `intro_help=` on the tasks panel, `topic=` on `ListPage.list_header/1`).
+        # `intro_help=` on the tasks panel).
         assert File.read!(path) =~
-                 ~r/(<\.(?:help_link|list_header)\s[^>]*topic=|\s(?:intro_)?help=)\{:#{surface.topic}\}/,
+                 ~r/(<\.help_link\s[^>]*topic=|\s(?:intro_)?help=)\{:#{surface.topic}\}/,
                "#{surface.id}: #{surface.template} has no <.help_link topic={:#{surface.topic}}"
       end
     end

@@ -162,11 +162,11 @@ defmodule AlterneraWeb.DocumentLive do
       current_uri={SystemsComponents.href(@tenant_query, "/work")}
       active_section={if(@document && @document.intake_id, do: :specs, else: :systems)}
     >
-      <:heading :if={@document}>
+      <:heading :let={crumbs} :if={@document} crumbs={crumbs(@crumb, @tenant_query)}>
         <.page_heading
           id="document"
           title={@document.name}
-          crumbs={crumbs(@crumb, @tenant_query)}
+          crumbs={crumbs}
           editable={@document.kind == :page}
         >
           <.help_link topic={:documents} />

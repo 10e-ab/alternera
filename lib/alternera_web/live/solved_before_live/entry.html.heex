@@ -15,7 +15,6 @@
     :if={@entry}
     title={@entry.title}
     kind={SolvedBefore.label(@entry)}
-    icon="hero-light-bulb"
   >
     <.side_nav
       id="kb-entry-tabs"
@@ -34,16 +33,19 @@
       />
     </.side_nav>
   </:sections>
-  <:heading>
+  <:heading
+    :let={crumbs}
+    crumbs={[
+      {"Alerts", href(@tenant_query, "/alerts")},
+      {"Solved before", href(@tenant_query, "/alerts/kb")}
+    ]}
+  >
     <%!-- A new entry is created by the first thing written into it. --%>
     <.page_heading
       :if={@live_action == :new or @entry}
       id={if @live_action == :new, do: "kb-new", else: "kb-entry"}
       title={if @live_action == :new, do: "", else: @entry.title}
-      crumbs={[
-        {"Alerts", href(@tenant_query, "/alerts")},
-        {"Solved before", href(@tenant_query, "/alerts/kb")}
-      ]}
+      crumbs={crumbs}
       editable
       field="title"
       placeholder={if @live_action == :new, do: "Untitled entry", else: "Name"}

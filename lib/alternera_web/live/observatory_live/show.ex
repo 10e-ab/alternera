@@ -214,11 +214,11 @@ defmodule AlterneraWeb.ObservatoryLive.Show do
       current_uri={@current_uri}
       active_section={:observatory}
     >
-      <:heading>
+      <:heading :let={crumbs} crumbs={[{"Observatory", @back_path}]}>
         <.page_heading
           id="run"
           title={run_title(@run)}
-          crumbs={[{"Observatory", @back_path}]}
+          crumbs={crumbs}
         >
           <span
             :if={PipelineAxes.label(@run)}
