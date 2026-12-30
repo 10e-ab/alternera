@@ -2460,6 +2460,24 @@ window.addEventListener("alternera:scroll-into-view", (e) => {
   if (e.target instanceof Element) e.target.scrollIntoView({ behavior: "smooth", block: "start" });
 });
 
+// The × of a filter's chip (`AlterneraFilterPanel`, a filter folded under
+// More filters): empty the field in the form the event is sent to, and let
+// the form's own `phx-change` post it. Only the browser knows a field's
+// empty value: a select goes back to its first option, checkboxes to none.
+window.addEventListener("alternera:clear-filter", (e) => {
+  const form = e.target;
+  if (!(form instanceof HTMLFormElement)) return;
+  let last = null;
+  form.querySelectorAll(`[name="${CSS.escape(e.detail.name)}"]`).forEach((field) => {
+    if (field.type === "hidden") return;
+    if (field.type === "checkbox" || field.type === "radio") field.checked = false;
+    else if (field instanceof HTMLSelectElement) field.selectedIndex = 0;
+    else field.value = "";
+    last = field;
+  });
+  if (last) last.dispatchEvent(new Event("input", { bubbles: true }));
+});
+
 // Closing a viewer modal that a click opened (spec 066). The click added a
 // history entry carrying the modal's URL parameter; going back removes it,
 // so Back after closing lands where the user was before opening instead of

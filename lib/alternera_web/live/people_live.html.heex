@@ -11,16 +11,23 @@
   active_section={:systems}
 >
   <div id="people-page">
-    <div class="mb-4 flex flex-wrap justify-between items-start gap-3">
-      <div>
-        <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
-          People <.help_link topic={:people} />
-        </h1>
-        <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
-          Who asks for integrations, who owns the systems, and who has to be told. Most of them never log in.
-        </p>
-      </div>
-    </div>
+    <.list_header
+      title="People"
+      topic={:people}
+      subtitle="Who asks for integrations, who owns the systems, and who has to be told. Most of them never log in."
+    >
+      <:action>
+        <.alternera_button
+          :if={@can_admin}
+          id="new-person"
+          variant="primary"
+          phx-click="new_person"
+          data-palette-action
+        >
+          <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New person
+        </.alternera_button>
+      </:action>
+    </.list_header>
 
     <.list_tabs
       id="systems-tabs"
@@ -45,17 +52,13 @@
     <% rows = rows(@people, @access, @who, @find) %>
     <.alternera_filter_panel
       id="people-filters"
-      collapsed={@filters_collapsed}
       active_filter_count={Enum.count([@who != "all", String.trim(@find) != ""], & &1)}
       displayed_count={length(rows)}
       total_count={length(@people)}
       item_type="people"
       filter_description="Filter people by name and who they are"
-      toggle_event="toggle_filters"
       clear_event="clear_filters"
       filter_event="filters"
-      grid_class="grid-cols-1 sm:grid-cols-3 lg:grid-cols-6"
-      class="mb-4"
     >
       <.alternera_filter_text_input
         label="Search"
@@ -76,23 +79,11 @@
           {"Can log in (#{can_log_in(@people, @access)})", "login"}
         ]}
       />
-      <:action>
-        <button
-          :if={@can_admin}
-          id="new-person"
-          type="button"
-          class="alternera-btn alternera-filter-btn alternera-btn-primary"
-          phx-click="new_person"
-          data-palette-section="Actions"
-          data-palette-action
-        >
-          <.icon name="hero-plus" class="w-4 h-4 sm:mr-1" />
-          <span class="hidden sm:inline">New person</span>
-        </button>
-      </:action>
     </.alternera_filter_panel>
 
-    <.callout :if={@list_error} kind={:error} id="people-list-error">{@list_error}</.callout>
+    <.callout :if={@list_error} kind={:error} id="people-list-error" class="mb-4">
+      {@list_error}
+    </.callout>
 
     <div :if={is_nil(@list_error)} class="alternera-card overflow-x-auto mb-6">
       <table class="alternera-table" id="people-list">

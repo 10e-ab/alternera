@@ -799,29 +799,22 @@ defmodule AlterneraWeb.AlertRulesLive do
       active_section={:alerts}
     >
       <div class="alternera-page" id="alert-rules-page">
-        <div class="mb-4 flex flex-wrap justify-between items-start gap-3">
-          <div>
-            <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
-              Rules <.help_link topic={:alert_rules} />
-            </h1>
-            <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
-              Alternera watches all traffic the same way, whether or not a host has been named as a system, and a system can differ. Add rules of your own with the conditions pipelines use. A pipeline raises its own alerts where it knows something Alternera cannot.
-            </p>
-          </div>
-          <div
-            :if={@can_admin}
-            class="flex flex-wrap items-center gap-2"
-            data-palette-section="Actions"
-          >
+        <.list_header
+          title="Rules"
+          topic={:alert_rules}
+          subtitle="Alternera watches all traffic the same way, whether or not a host has been named as a system, and a system can differ. Add rules of your own with the conditions pipelines use. A pipeline raises its own alerts where it knows something Alternera cannot."
+        >
+          <:action>
             <AskAssistant.button
+              :if={@can_admin}
               id="alert-rules-ask"
               text="Write an alert rule for me: "
               label="Ask the assistant for a rule"
               variant="secondary"
               size="sm"
             />
-          </div>
-        </div>
+          </:action>
+        </.list_header>
 
         <.list_tabs id="alerts-tabs" active={href(@tenant_query, "/alerts/rules")}>
           <:tab path={href(@tenant_query, "/alerts")} label="Alerts" count={@tab_counts.alerts} />
@@ -837,7 +830,9 @@ defmodule AlterneraWeb.AlertRulesLive do
           />
         </.list_tabs>
 
-        <.callout :if={@list_error} kind={:error} id="alert-rules-error">{@list_error}</.callout>
+        <.callout :if={@list_error} kind={:error} id="alert-rules-error" class="mb-4">
+          {@list_error}
+        </.callout>
 
         <h3 class="alternera-section-title">Watched by Alternera</h3>
         <p class="alternera-page-note mb-3">

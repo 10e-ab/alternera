@@ -1,13 +1,13 @@
 defmodule AlterneraWeb.ProxyMonitorCollapsedValidationTest do
   @moduledoc """
-  Tests for collapsed filter bar date validation across all proxy monitor tabs,
-  Test Executions, and Observatory.
+  Date validation in the filter card's always visible row, with More filters
+  folded, across the monitor tabs, Test Executions and Observatory.
 
-  Covers in collapsed state:
+  Covers:
   - Switching to custom fills default dates (non-empty)
   - Clearing a date shows a red border on that input (alternera-input-error)
   - Refresh button is disabled when there are validation errors
-  - Dates persist from URL params in collapsed state
+  - Dates persist from URL params
   """
 
   use AlterneraWeb.ConnCase, async: true
@@ -29,10 +29,10 @@ defmodule AlterneraWeb.ProxyMonitorCollapsedValidationTest do
   end
 
   # ---------------------------------------------------------------------------
-  # HTTP tab – collapsed bar (custom collapsed bar, not alternera_filter_panel)
+  # HTTP tab
   # ---------------------------------------------------------------------------
 
-  describe "HTTP tab collapsed filter bar" do
+  describe "HTTP tab with the filters folded" do
     test "switching to custom fills default dates", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
 
@@ -42,8 +42,8 @@ defmodule AlterneraWeb.ProxyMonitorCollapsedValidationTest do
       render_async(view, 5_000)
 
       view
-      |> form("[phx-change='change_http_time_range']", %{"time_range" => "custom"})
-      |> render_change()
+      |> element("select[phx-change='change_http_time_range']")
+      |> render_change(%{"time_range" => "custom"})
 
       # The default dates arrive with the URL patch the parent LiveView makes
       # (`handle_params`); rendering before it lands reads empty fields.
@@ -54,7 +54,7 @@ defmodule AlterneraWeb.ProxyMonitorCollapsedValidationTest do
       assert html =~ ~r/name="date_to"\s+[^>]*value="[^"]+"/
     end
 
-    test "clearing date_from shows red border in collapsed bar", %{conn: conn, user: user} do
+    test "clearing date_from shows red border", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
 
       {:ok, view, _html} =
@@ -66,17 +66,17 @@ defmodule AlterneraWeb.ProxyMonitorCollapsedValidationTest do
       render_async(view, 5_000)
 
       view
-      |> form("[phx-change='change_date_range']", %{
+      |> element("input[name='date_from'][phx-change='change_date_range']")
+      |> render_change(%{
         "date_from" => "",
         "date_to" => "2026-01-01T18:00"
       })
-      |> render_change()
 
       html = render(view)
       assert html =~ "alternera-input-error"
     end
 
-    test "refresh button disabled when validation error in collapsed bar", %{
+    test "refresh button disabled when validation error", %{
       conn: conn,
       user: user
     } do
@@ -94,7 +94,7 @@ defmodule AlterneraWeb.ProxyMonitorCollapsedValidationTest do
       assert has_element?(view, ~s(button[aria-label="Refresh"][disabled]))
     end
 
-    test "custom dates shown in collapsed bar from URL", %{conn: conn, user: user} do
+    test "custom dates shown from the URL", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
 
       {:ok, view, _html} =
@@ -111,10 +111,10 @@ defmodule AlterneraWeb.ProxyMonitorCollapsedValidationTest do
   end
 
   # ---------------------------------------------------------------------------
-  # Connections tab – collapsed bar (custom collapsed bar, not alternera_filter_panel)
+  # Connections tab
   # ---------------------------------------------------------------------------
 
-  describe "Connections tab collapsed filter bar" do
+  describe "Connections tab with the filters folded" do
     test "switching to custom fills default dates", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
 
@@ -127,15 +127,15 @@ defmodule AlterneraWeb.ProxyMonitorCollapsedValidationTest do
       render_async(view, 5_000)
 
       view
-      |> form("[phx-change='change_conn_time_range']", %{"time_range" => "custom"})
-      |> render_change()
+      |> element("select[phx-change='change_conn_time_range']")
+      |> render_change(%{"time_range" => "custom"})
 
       html = render(view)
       assert html =~ ~r/name="conn_date_from"\s+[^>]*value="[^"]+"/
       assert html =~ ~r/name="conn_date_to"\s+[^>]*value="[^"]+"/
     end
 
-    test "clearing date_from shows red border in collapsed bar", %{conn: conn, user: user} do
+    test "clearing date_from shows red border", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
 
       {:ok, view, _html} =
@@ -147,11 +147,11 @@ defmodule AlterneraWeb.ProxyMonitorCollapsedValidationTest do
       render_async(view, 5_000)
 
       view
-      |> form("[phx-change='change_conn_date_range']", %{
+      |> element("input[name='conn_date_from'][phx-change='change_conn_date_range']")
+      |> render_change(%{
         "conn_date_from" => "",
         "conn_date_to" => "2026-01-01T18:00"
       })
-      |> render_change()
 
       html = render(view)
       assert html =~ "alternera-input-error"
@@ -159,10 +159,10 @@ defmodule AlterneraWeb.ProxyMonitorCollapsedValidationTest do
   end
 
   # ---------------------------------------------------------------------------
-  # SSL Errors tab – collapsed bar (uses alternera_filter_panel)
+  # SSL Errors tab
   # ---------------------------------------------------------------------------
 
-  describe "SSL Errors tab collapsed filter bar" do
+  describe "SSL Errors tab with the filters folded" do
     test "switching to custom fills default dates", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
 
@@ -175,15 +175,15 @@ defmodule AlterneraWeb.ProxyMonitorCollapsedValidationTest do
       render_async(view, 5_000)
 
       view
-      |> form("[phx-change='change_errors_time_range']", %{"time_range" => "custom"})
-      |> render_change()
+      |> element("select[phx-change='change_errors_time_range']")
+      |> render_change(%{"time_range" => "custom"})
 
       html = render(view)
       assert html =~ ~r/name="errors_date_from"\s+[^>]*value="[^"]+"/
       assert html =~ ~r/name="errors_date_to"\s+[^>]*value="[^"]+"/
     end
 
-    test "clearing date_from shows red border in collapsed bar", %{conn: conn, user: user} do
+    test "clearing date_from shows red border", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
 
       {:ok, view, _html} =
@@ -195,17 +195,17 @@ defmodule AlterneraWeb.ProxyMonitorCollapsedValidationTest do
       render_async(view, 5_000)
 
       view
-      |> form("[phx-change='change_errors_date_range']", %{
+      |> element("input[name='errors_date_from'][phx-change='change_errors_date_range']")
+      |> render_change(%{
         "errors_date_from" => "",
         "errors_date_to" => "2026-01-01T18:00"
       })
-      |> render_change()
 
       html = render(view)
       assert html =~ "alternera-input-error"
     end
 
-    test "refresh button disabled when validation error in collapsed bar", %{
+    test "refresh button disabled when validation error", %{
       conn: conn,
       user: user
     } do
@@ -222,7 +222,7 @@ defmodule AlterneraWeb.ProxyMonitorCollapsedValidationTest do
       assert has_element?(view, ~s(button[aria-label="Refresh"][disabled]))
     end
 
-    test "pause button in collapsed bar pauses and resumes", %{conn: conn, user: user} do
+    test "pause button pauses and resumes", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
 
       {:ok, view, _html} =
@@ -242,10 +242,10 @@ defmodule AlterneraWeb.ProxyMonitorCollapsedValidationTest do
   end
 
   # ---------------------------------------------------------------------------
-  # WebSocket Sessions tab – collapsed bar (uses alternera_filter_panel)
+  # WebSocket Sessions tab
   # ---------------------------------------------------------------------------
 
-  describe "WebSocket Sessions tab collapsed filter bar" do
+  describe "WebSocket Sessions tab with the filters folded" do
     test "switching to custom fills default dates", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
 
@@ -258,15 +258,15 @@ defmodule AlterneraWeb.ProxyMonitorCollapsedValidationTest do
       render_async(view, 5_000)
 
       view
-      |> form("[phx-change='change_ws_time_range']", %{"time_range" => "custom"})
-      |> render_change()
+      |> element("select[phx-change='change_ws_time_range']")
+      |> render_change(%{"time_range" => "custom"})
 
       html = render(view)
       assert html =~ ~r/name="ws_date_from"\s+[^>]*value="[^"]+"/
       assert html =~ ~r/name="ws_date_to"\s+[^>]*value="[^"]+"/
     end
 
-    test "clearing date_from shows red border in collapsed bar", %{conn: conn, user: user} do
+    test "clearing date_from shows red border", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
 
       {:ok, view, _html} =
@@ -278,17 +278,17 @@ defmodule AlterneraWeb.ProxyMonitorCollapsedValidationTest do
       render_async(view, 5_000)
 
       view
-      |> form("[phx-change='change_ws_date_range']", %{
+      |> element("input[name='ws_date_from'][phx-change='change_ws_date_range']")
+      |> render_change(%{
         "ws_date_from" => "",
         "ws_date_to" => "2026-01-01T18:00"
       })
-      |> render_change()
 
       html = render(view)
       assert html =~ "alternera-input-error"
     end
 
-    test "refresh button disabled when validation error in collapsed bar", %{
+    test "refresh button disabled when validation error", %{
       conn: conn,
       user: user
     } do
@@ -307,11 +307,11 @@ defmodule AlterneraWeb.ProxyMonitorCollapsedValidationTest do
   end
 
   # ---------------------------------------------------------------------------
-  # WebSocket Messages tab – collapsed bar (uses alternera_filter_panel)
+  # WebSocket Messages tab
   # ---------------------------------------------------------------------------
 
-  describe "WebSocket Messages tab collapsed filter bar" do
-    test "clearing date_from shows red border in collapsed bar", %{conn: conn, user: user} do
+  describe "WebSocket Messages tab with the filters folded" do
+    test "clearing date_from shows red border", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
 
       {:ok, view, _html} =
@@ -324,14 +324,14 @@ defmodule AlterneraWeb.ProxyMonitorCollapsedValidationTest do
 
       # Switch to custom first (fills defaults)
       view
-      |> form("[phx-change='update_ws_message_filters']", %{
+      |> form("#ws-message-filter-form", %{
         "ws_message_filters" => %{"time_range" => "custom"}
       })
       |> render_change()
 
       # Now clear date_from — target the date form specifically (has .flex class)
       view
-      |> form("form[phx-change='update_ws_message_filters'].flex", %{
+      |> form("#ws-message-filter-form", %{
         "ws_message_filters" => %{"date_from" => "", "date_to" => "2026-01-01T18:00"}
       })
       |> render_change()
@@ -340,7 +340,7 @@ defmodule AlterneraWeb.ProxyMonitorCollapsedValidationTest do
       assert html =~ "alternera-input-error"
     end
 
-    test "refresh button disabled when validation error in collapsed bar", %{
+    test "refresh button disabled when validation error", %{
       conn: conn,
       user: user
     } do
@@ -356,14 +356,14 @@ defmodule AlterneraWeb.ProxyMonitorCollapsedValidationTest do
 
       # Switch to custom
       view
-      |> form("[phx-change='update_ws_message_filters']", %{
+      |> form("#ws-message-filter-form", %{
         "ws_message_filters" => %{"time_range" => "custom"}
       })
       |> render_change()
 
       # Clear date_from
       view
-      |> form("form[phx-change='update_ws_message_filters'].flex", %{
+      |> form("#ws-message-filter-form", %{
         "ws_message_filters" => %{"date_from" => "", "date_to" => "2026-01-01T18:00"}
       })
       |> render_change()
@@ -374,11 +374,11 @@ defmodule AlterneraWeb.ProxyMonitorCollapsedValidationTest do
   end
 
   # ---------------------------------------------------------------------------
-  # Test Executions – collapsed bar (uses alternera_filter_panel)
+  # Test Executions
   # URL param: tests_filters_collapsed=true
   # ---------------------------------------------------------------------------
 
-  describe "Test Executions collapsed filter bar" do
+  describe "Test Executions with the filters folded" do
     test "switching to custom fills default dates", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
 
@@ -386,15 +386,15 @@ defmodule AlterneraWeb.ProxyMonitorCollapsedValidationTest do
         live(conn, "/tests?tests_tab=executions&tests_filters_collapsed=true")
 
       view
-      |> form("form[phx-change='change_time_range'][phx-target]", %{"time_range" => "custom"})
-      |> render_change()
+      |> element("select[phx-change='change_time_range']")
+      |> render_change(%{"time_range" => "custom"})
 
       html = render(view)
       assert html =~ ~r/name="date_from"\s+[^>]*value="[^"]+"/
       assert html =~ ~r/name="date_to"\s+[^>]*value="[^"]+"/
     end
 
-    test "clearing date_from shows red border in collapsed bar", %{conn: conn, user: user} do
+    test "clearing date_from shows red border", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
 
       {:ok, view, _html} =
@@ -404,11 +404,11 @@ defmodule AlterneraWeb.ProxyMonitorCollapsedValidationTest do
         )
 
       view
-      |> form("[phx-change='change_date_range']", %{
+      |> element("input[name='date_from'][phx-change='change_date_range']")
+      |> render_change(%{
         "date_from" => "",
         "date_to" => "2026-01-01T18:00"
       })
-      |> render_change()
 
       html = render(view)
       assert html =~ "alternera-input-error"
@@ -416,11 +416,11 @@ defmodule AlterneraWeb.ProxyMonitorCollapsedValidationTest do
   end
 
   # ---------------------------------------------------------------------------
-  # Observatory – collapsed bar (uses alternera_filter_panel)
+  # Observatory
   # URL param: filters_collapsed=true
   # ---------------------------------------------------------------------------
 
-  describe "Observatory collapsed filter bar" do
+  describe "Observatory with the filters folded" do
     test "switching to custom fills default dates", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
 
@@ -428,15 +428,15 @@ defmodule AlterneraWeb.ProxyMonitorCollapsedValidationTest do
         live(conn, "/observatory?filters_collapsed=true")
 
       view
-      |> form("form[phx-change='change_time_range']", %{"time_range" => "custom"})
-      |> render_change()
+      |> element("select[phx-change='change_time_range']")
+      |> render_change(%{"time_range" => "custom"})
 
       html = render(view)
       assert html =~ ~r/name="date_from"\s+[^>]*value="[^"]+"/
       assert html =~ ~r/name="date_to"\s+[^>]*value="[^"]+"/
     end
 
-    test "clearing date_from shows red border in collapsed bar", %{conn: conn, user: user} do
+    test "clearing date_from shows red border", %{conn: conn, user: user} do
       conn = log_in_user(conn, user)
 
       {:ok, view, _html} =
@@ -446,11 +446,11 @@ defmodule AlterneraWeb.ProxyMonitorCollapsedValidationTest do
         )
 
       view
-      |> form("[phx-change='change_date_range']", %{
+      |> element("input[name='date_from'][phx-change='change_date_range']")
+      |> render_change(%{
         "date_from" => "",
         "date_to" => "2026-01-01T18:00"
       })
-      |> render_change()
 
       html = render(view)
       assert html =~ "alternera-input-error"

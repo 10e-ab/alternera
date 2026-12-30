@@ -26,7 +26,7 @@ defmodule AlterneraWeb.Features.MonitorWsSessionsTest do
     "monitor_tab" => "websocket",
     "time_range" => "60",
     "stats_collapsed" => "false",
-    "monitor_filters_collapsed" => "false"
+    "monitor_filters_collapsed" => "true"
   }
 
   setup %{conn: conn} do

@@ -153,7 +153,6 @@ defmodule AlterneraWeb.ProxyMonitor.PassthroughTab do
       |> assign(:timezone, assigns[:timezone] || "UTC")
       |> assign(:recording_mode, assigns[:recording_mode] || :record_all)
       |> assign(:stats_collapsed, assigns[:stats_collapsed] || false)
-      |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
       # Parent tracks paused and pending_updates globally
       |> assign(:paused, assigns[:initial_paused] || false)
       |> assign(:paused_at, assigns[:paused_at])
@@ -230,11 +229,6 @@ defmodule AlterneraWeb.ProxyMonitor.PassthroughTab do
     # Notify parent to update StreamBuffer pause state
     send(self(), {:passthrough_pause_changed, new_paused})
 
-    {:noreply, socket}
-  end
-
-  def handle_event("toggle_filters", _params, socket) do
-    notify_parent({:toggle_filters, nil})
     {:noreply, socket}
   end
 

@@ -48,11 +48,8 @@ defmodule AlterneraWeb.AlertsLive do
   # The time range a page opens on: "Last 30 days" of
   # `FilterHelpers.time_range_options/0`.
   @default_range 43_200
-  # The filter and stats panels, collapsed, are in the address.
-  @collapsed [
-    filters_collapsed: "alerts_filters_collapsed",
-    stats_collapsed: "alerts_stats_collapsed"
-  ]
+  # The stats panel, collapsed, is in the address.
+  @collapsed [stats_collapsed: "alerts_stats_collapsed"]
   # The most day columns "Raised per day" draws; a longer custom window
   # shows its last days.
   @max_day_columns 62
@@ -102,7 +99,6 @@ defmodule AlterneraWeb.AlertsLive do
      |> assign(:list_error, nil)
      |> assign(:tab_counts, %{alerts: nil, rules: nil, entries: nil})
      |> assign(:stats_collapsed, false)
-     |> assign(:filters_collapsed, false)
      |> assign(:filter, %{})
      |> assign(time_range: @default_range, time_anchor: nil, date_from: "", date_to: "")
      |> assign(:filter_errors, %{})
@@ -233,9 +229,6 @@ defmodule AlterneraWeb.AlertsLive do
     do: {:noreply, push_patch(socket, to: page_path(socket.assigns, %{}, %{}))}
 
   def handle_event("refresh", _params, socket), do: {:noreply, load(socket)}
-
-  def handle_event("toggle_filters", _params, socket),
-    do: {:noreply, CollapsedParams.toggle(socket, :filters_collapsed, "alerts_filters_collapsed")}
 
   def handle_event("toggle_stats_panel", _params, socket),
     do: {:noreply, CollapsedParams.toggle(socket, :stats_collapsed, "alerts_stats_collapsed")}
@@ -845,16 +838,11 @@ defmodule AlterneraWeb.AlertsLive do
       active_section={:alerts}
     >
       <div class="alternera-page" id="alerts-page">
-        <div class="mb-4 flex flex-wrap justify-between items-start gap-3">
-          <div>
-            <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
-              Alerts <.help_link topic={:alerts} />
-            </h1>
-            <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
-              What has gone wrong or is about to, what it is about, who has it, and how it ended.
-            </p>
-          </div>
-        </div>
+        <.list_header
+          title="Alerts"
+          topic={:alerts}
+          subtitle="What has gone wrong or is about to, what it is about, who has it, and how it ended."
+        />
 
         <.list_tabs id="alerts-tabs" active={href(@tenant_query, "/alerts")}>
           <:tab path={href(@tenant_query, "/alerts")} label="Alerts" count={@tab_counts.alerts} />
@@ -880,8 +868,6 @@ defmodule AlterneraWeb.AlertsLive do
             title="Alerts in the selected time range"
             subtitle="Alerts in the selected time range"
             collapsed={@stats_collapsed}
-            grid_cols="5"
-            class="mb-4"
           >
             <:stat :for={{key, label, value, unit} <- @figures}>
               <.alternera_stat_card
@@ -891,7 +877,7 @@ defmodule AlterneraWeb.AlertsLive do
                 unit={unit}
               />
             </:stat>
-            <:alerts>
+            <:details>
               <div class="alternera-alert-graphs" style="margin-bottom:0">
                 <div id="alerts-per-day">
                   <h4 class="alternera-group-label">Raised per day</h4>
@@ -986,24 +972,21 @@ defmodule AlterneraWeb.AlertsLive do
                   </div>
                 </div>
               </div>
-            </:alerts>
+            </:details>
           </.statistics_panel>
         </div>
 
         <.alternera_filter_panel
           id="alerts-filters"
-          collapsed={@filters_collapsed}
           active_filter_count={@active_filter_count}
           displayed_count={length(@shown)}
           total_count={length(@alerts)}
           item_type="alerts"
           filter_description="Filter alerts by word, state, time and who has them"
-          toggle_event="toggle_filters"
           clear_event="clear_filters"
           filter_event="filters"
           refresh_event="refresh"
-          grid_class="grid-cols-1 sm:grid-cols-3 lg:grid-cols-6"
-          class="mb-4"
+          refresh_id="alerts-refresh"
         >
           <.alternera_filter_text_input
             label="Search"
@@ -1039,7 +1022,6 @@ defmodule AlterneraWeb.AlertsLive do
           />
           <.range_select
             id="alerts-filter-range"
-            class="col-span-2"
             name="time_range"
             range={@time_range}
             anchor={@time_anchor}
@@ -1066,35 +1048,23 @@ defmodule AlterneraWeb.AlertsLive do
             value={@date_to}
             error={@filter_errors[:date_to]}
           />
-          <:action>
-            <.refresh_button id="alerts-refresh" phx-click="refresh" />
-          </:action>
-        </.alternera_filter_panel>
-
-        <div
-          :if={@filter["day"] || @filter["raiser"]}
-          class="alternera-filter-chips"
-          id="alerts-chips"
-        >
-          <span :if={@filter["day"]} class="alternera-filter-chip" id="alerts-chip-day">
-            Day: {@filter["day"]}
-            <.link
+          <:chips :if={@filter["day"] || @filter["raiser"]}>
+            <.filter_chip
+              :if={@filter["day"]}
+              id="alerts-chip-day"
+              label="Day"
+              value={@filter["day"]}
               patch={filter_path(assigns_socket(assigns), %{"day" => nil})}
-              aria-label={"Remove the filter Day: #{@filter["day"]}"}
-            >
-              <.icon name="hero-x-mark-mini" class="w-3.5 h-3.5" />
-            </.link>
-          </span>
-          <span :if={@filter["raiser"]} class="alternera-filter-chip" id="alerts-chip-raiser">
-            Raised by: {raiser_name(@filter["raiser"])}
-            <.link
+            />
+            <.filter_chip
+              :if={@filter["raiser"]}
+              id="alerts-chip-raiser"
+              label="Raised by"
+              value={raiser_name(@filter["raiser"])}
               patch={filter_path(assigns_socket(assigns), %{"raiser" => nil})}
-              aria-label={"Remove the filter Raised by: #{raiser_name(@filter["raiser"])}"}
-            >
-              <.icon name="hero-x-mark-mini" class="w-3.5 h-3.5" />
-            </.link>
-          </span>
-        </div>
+            />
+          </:chips>
+        </.alternera_filter_panel>
 
         <div class="alternera-card mb-6" style="overflow-x:auto">
           <table class="alternera-table" id="alerts-table">
@@ -1249,7 +1219,6 @@ defmodule AlterneraWeb.AlertsLive do
           :time_anchor,
           :date_from,
           :date_to,
-          :filters_collapsed,
           :stats_collapsed
         ])
     }

@@ -1,70 +1,21 @@
-<div id="ssl-errors-tab" class="space-y-6">
-  <div class="flex justify-end -mb-4">
-    <.help_link topic={:monitor_ssl_errors} />
-  </div>
+<div id="ssl-errors-tab">
   <%!-- Error Filter Panel --%>
   <.alternera_filter_panel
     id="error-filter-form"
-    collapsed={@filters_collapsed}
     active_filter_count={@errors_active_filter_count}
     displayed_count={@errors_displayed_count}
     item_type="errors"
     filter_description="Filter SSL errors"
-    toggle_event="toggle_filters"
     clear_event="clear_error_filters"
     filter_event="update_error_filters"
     target={@myself}
-    grid_class="grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5"
     paused={@errors_paused}
     pause_event="toggle_errors_pause"
+    pending_updates={@errors_pending_updates}
     refresh_event="refresh"
     loading={@loading}
     filter_errors={@filter_errors}
   >
-    <:collapsed_extra>
-      <form id="errors-time-range-form" phx-change="change_errors_time_range" phx-target={@myself}>
-        <.range_select
-          compact
-          id="errors-time-range-compact"
-          name="time_range"
-          range={@errors_time_range}
-          anchor={@time_anchor}
-          date_from={@date_from}
-          date_to={@date_to}
-          timezone={@timezone}
-        />
-      </form>
-      <form
-        :if={@errors_time_range == :custom}
-        id="errors-date-range-form"
-        phx-change="change_errors_date_range"
-        phx-target={@myself}
-        class="flex items-center gap-2"
-      >
-        <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">From</label>
-        <input
-          aria-label="From"
-          type="datetime-local"
-          name="errors_date_from"
-          value={@date_from}
-          class={[
-            "alternera-input-xs",
-            Map.get(@filter_errors, :date_from) && "alternera-input-error"
-          ]}
-        />
-        <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">To</label>
-        <input
-          aria-label="To"
-          type="datetime-local"
-          name="errors_date_to"
-          value={@date_to}
-          class={[
-            "alternera-input-xs",
-            Map.get(@filter_errors, :date_to) && "alternera-input-error"
-          ]}
-        />
-      </form>
-    </:collapsed_extra>
     <%!-- Host Filter --%>
     <div>
       <.alternera_filter_text_input
@@ -147,48 +98,16 @@
       phx-target={@myself}
     />
 
-    <:action>
-      <span
-        :if={@errors_paused && @errors_pending_updates > 0}
-        class="px-2 py-1 text-xs bg-amber-700 text-white rounded-full animate-pulse whitespace-nowrap"
-      >
-        {@errors_pending_updates} pending
-      </span>
-      <.pause_button
-        paused={@errors_paused}
-        phx-click="toggle_errors_pause"
-        phx-target={@myself}
+    <:help><.help_link topic={:monitor_ssl_errors} /></:help>
+    <:notice>
+      <.scan_cap_note
+        from={@scan_capped_from}
+        limit={@scan_cap_limit}
+        timezone={@timezone}
+        search_path="/search?search_type=ssl_errors"
       />
-      <.refresh_button
-        disabled={map_size(@filter_errors) > 0}
-        loading={@loading}
-        phx-click="refresh"
-        phx-target={@myself}
-      />
-    </:action>
+    </:notice>
   </.alternera_filter_panel>
-
-  <%!-- Scan cap indicator --%>
-  <div
-    :if={@scan_capped_from}
-    class="mb-2 flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400"
-  >
-    <.icon name="hero-exclamation-triangle-mini" class="w-4 h-4 flex-shrink-0" />
-    <span>
-      Filtered search limited to most recent {format_integer(@scan_cap_limit)} rows (from {ScanCap.format_scan_cap_time(
-        @scan_capped_from,
-        @timezone
-      )}).
-      Use
-      <.link
-        navigate="/search?search_type=ssl_errors"
-        class="underline hover:text-amber-700 dark:hover:text-amber-300"
-      >
-        Search
-      </.link>
-      for full history.
-    </span>
-  </div>
 
   <div data-palette-section="SSL Errors">
     <.certificate_error_table

@@ -1,7 +1,4 @@
-<div id="websocket-messages-tab" class="space-y-6">
-  <div class="flex justify-end -mb-4">
-    <.help_link topic={:monitor_websocket_messages} />
-  </div>
+<div id="websocket-messages-tab">
   <%!-- Filter Panel --%>
   <.alternera_filter_panel
     id="ws-message-filter-form"
@@ -14,61 +11,13 @@
     clear_event="clear_ws_message_filters"
     filter_event="update_ws_message_filters"
     target={@myself}
-    grid_class="grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8"
     paused={@paused}
     pause_event="toggle_pause"
+    pending_updates={@pending_updates}
     refresh_event="refresh"
     loading={@loading}
     filter_errors={@filter_errors}
   >
-    <:collapsed_extra>
-      <form
-        id="ws-message-filters-form"
-        phx-change="update_ws_message_filters"
-        phx-target={@myself}
-      >
-        <.range_select
-          compact
-          id="ws-messages-time-range-compact"
-          name="ws_message_filters[time_range]"
-          range={@ws_message_filters["time_range"]}
-          anchor={@time_anchor}
-          date_from={@date_from}
-          date_to={@date_to}
-          timezone={@timezone}
-        />
-      </form>
-      <form
-        :if={@ws_message_filters["time_range"] == "custom"}
-        id="ws-message-date-range-form"
-        phx-change="update_ws_message_filters"
-        phx-target={@myself}
-        class="flex items-center gap-2"
-      >
-        <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">From</label>
-        <input
-          aria-label="From"
-          type="datetime-local"
-          name="ws_message_filters[date_from]"
-          value={@ws_message_filters["date_from"] || @date_from}
-          class={[
-            "alternera-input-xs",
-            Map.get(@filter_errors, :date_from) && "alternera-input-error"
-          ]}
-        />
-        <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">To</label>
-        <input
-          aria-label="To"
-          type="datetime-local"
-          name="ws_message_filters[date_to]"
-          value={@ws_message_filters["date_to"] || @date_to}
-          class={[
-            "alternera-input-xs",
-            Map.get(@filter_errors, :date_to) && "alternera-input-error"
-          ]}
-        />
-      </form>
-    </:collapsed_extra>
     <%!-- URL Filter --%>
     <div>
       <.alternera_filter_text_input
@@ -89,63 +38,17 @@
       />
     </div>
 
-    <%!-- Size Min Filter --%>
-    <.alternera_filter_text_input
-      label="Min Size"
-      name="ws_message_filters[size_min]"
-      value={@ws_message_filters["size_min"] || ""}
-      placeholder=">100KB"
-      error={Map.get(@filter_errors, :size_min)}
+    <.alternera_filter_select
+      label="Direction"
+      name="ws_message_filters[direction]"
+      value={@ws_message_filters["direction"] || "all"}
+      default="all"
+      options={[
+        {"All", "all"},
+        {"Client → Server", "client_to_server"},
+        {"Server → Client", "server_to_client"}
+      ]}
     />
-
-    <%!-- Size Max Filter --%>
-    <.alternera_filter_text_input
-      label="Max Size"
-      name="ws_message_filters[size_max]"
-      value={@ws_message_filters["size_max"] || ""}
-      placeholder=">100KB"
-      error={Map.get(@filter_errors, :size_max)}
-    />
-
-    <%!-- Session ID Filter --%>
-    <.alternera_filter_text_input
-      label="Session ID"
-      name="ws_message_filters[session_id]"
-      value={@ws_message_filters["session_id"] || ""}
-      placeholder="UUID..."
-      error={@filter_errors[:session_id]}
-    />
-
-    <%!-- Direction Filter --%>
-    <div>
-      <.alternera_filter_select
-        label="Direction"
-        name="ws_message_filters[direction]"
-        value={@ws_message_filters["direction"] || "all"}
-        default="all"
-        options={[
-          {"All", "all"},
-          {"Client → Server", "client_to_server"},
-          {"Server → Client", "server_to_client"}
-        ]}
-      />
-    </div>
-
-    <%!-- Message Type Filter --%>
-    <div>
-      <.alternera_filter_select
-        label="Type"
-        name="ws_message_filters[message_type]"
-        value={@ws_message_filters["message_type"] || "all"}
-        default="all"
-        options={[
-          {"All", "all"},
-          {"Text", "text"},
-          {"Binary", "binary"}
-        ]}
-      />
-    </div>
-
     <%!-- Time Range Filter --%>
     <div>
       <.range_select
@@ -176,44 +79,49 @@
       error={Map.get(@filter_errors, :date_to)}
     />
 
-    <:action>
-      <span
-        :if={@paused && @pending_updates > 0}
-        class="px-2 py-1 text-xs bg-amber-700 text-white rounded-full animate-pulse whitespace-nowrap"
-      >
-        {@pending_updates} pending
-      </span>
-      <.pause_button paused={@paused} phx-click="toggle_pause" phx-target={@myself} />
-      <.refresh_button
-        disabled={map_size(@filter_errors) > 0}
-        loading={@loading}
-        phx-click="refresh"
-        phx-target={@myself}
+    <:more
+      label="Min Size"
+      name="ws_message_filters[size_min]"
+      value={@ws_message_filters["size_min"] || ""}
+      placeholder=">100KB"
+      error={Map.get(@filter_errors, :size_min)}
+    />
+    <:more
+      label="Max Size"
+      name="ws_message_filters[size_max]"
+      value={@ws_message_filters["size_max"] || ""}
+      placeholder=">100KB"
+      error={Map.get(@filter_errors, :size_max)}
+    />
+    <:more
+      label="Session ID"
+      name="ws_message_filters[session_id]"
+      value={@ws_message_filters["session_id"] || ""}
+      placeholder="UUID..."
+      error={@filter_errors[:session_id]}
+    />
+    <:more
+      type="select"
+      label="Type"
+      name="ws_message_filters[message_type]"
+      value={@ws_message_filters["message_type"] || "all"}
+      default="all"
+      options={[
+        {"All", "all"},
+        {"Text", "text"},
+        {"Binary", "binary"}
+      ]}
+    />
+    <:help><.help_link topic={:monitor_websocket_messages} /></:help>
+    <:notice>
+      <.scan_cap_note
+        from={@scan_capped_from}
+        limit={@scan_cap_limit}
+        timezone={@timezone}
+        search_path="/search?search_type=websocket_messages"
       />
-    </:action>
+    </:notice>
   </.alternera_filter_panel>
-
-  <%!-- Scan cap indicator --%>
-  <div
-    :if={@scan_capped_from}
-    class="mb-2 flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400"
-  >
-    <.icon name="hero-exclamation-triangle-mini" class="w-4 h-4 flex-shrink-0" />
-    <span>
-      Filtered search limited to most recent {format_integer(@scan_cap_limit)} rows (from {ScanCap.format_scan_cap_time(
-        @scan_capped_from,
-        @timezone
-      )}).
-      Use
-      <.link
-        navigate="/search?search_type=websocket_messages"
-        class="underline hover:text-amber-700 dark:hover:text-amber-300"
-      >
-        Search
-      </.link>
-      for full history.
-    </span>
-  </div>
 
   <%!-- WebSocket Messages Table --%>
   <div data-palette-section="WebSocket Messages">

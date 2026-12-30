@@ -23,13 +23,9 @@ defmodule AlterneraWeb.SpecsLive do
   import AlterneraWeb.SpecsLive.Components
 
   alias Alternera.Specs.Library
-  alias AlterneraWeb.CollapsedParams
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
-
-  # The filter panel, collapsed, is in the address.
-  @collapsed [filters_collapsed: "specs_filters_collapsed"]
 
   @impl true
   def mount(_params, _session, socket) do
@@ -51,7 +47,6 @@ defmodule AlterneraWeb.SpecsLive do
      # Who works anyone's requests and tasks, for the Work counts.
      |> assign(:can_build, SystemsComponents.can_build?(user, tenant_id, memberships))
      |> assign(:q, "")
-     |> assign(:filters_collapsed, false)
      |> assign(:specs, [])
      |> assign(:texts, %{})
      |> assign(:work_counts, %{requests: nil, tasks: nil})
@@ -63,13 +58,9 @@ defmodule AlterneraWeb.SpecsLive do
   end
 
   @impl true
-  def handle_params(params, uri, socket) do
+  def handle_params(params, _uri, socket) do
     q = if is_binary(params["q"]), do: params["q"], else: ""
-
-    {:noreply,
-     socket
-     |> assign(:q, q)
-     |> CollapsedParams.assign_from(params, uri, @collapsed)}
+    {:noreply, assign(socket, :q, q)}
   end
 
   @impl true
@@ -82,9 +73,6 @@ defmodule AlterneraWeb.SpecsLive do
     do: {:noreply, patch(socket, Map.get(filters, "q", ""))}
 
   def handle_event("clear_filters", _params, socket), do: {:noreply, patch(socket, "")}
-
-  def handle_event("toggle_filters", _params, socket),
-    do: {:noreply, CollapsedParams.toggle(socket, :filters_collapsed, "specs_filters_collapsed")}
 
   def handle_event("refresh", _params, socket), do: {:noreply, load(socket)}
 
@@ -155,10 +143,7 @@ defmodule AlterneraWeb.SpecsLive do
   end
 
   defp patch(socket, q) do
-    query =
-      if(String.trim(q) == "", do: %{}, else: %{"q" => q})
-      |> Map.merge(CollapsedParams.query(socket.assigns, @collapsed))
-
+    query = if String.trim(q) == "", do: %{}, else: %{"q" => q}
     push_patch(socket, to: SystemsComponents.href(socket.assigns.tenant_query, "/specs", query))
   end
 
@@ -214,16 +199,23 @@ defmodule AlterneraWeb.SpecsLive do
       active_section={:specs}
     >
       <div id="specs-page">
-        <div class="mb-4 flex flex-wrap justify-between items-start gap-3">
-          <div>
-            <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
-              Specs <.help_link topic={:specs} />
-            </h1>
-            <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
-              What everything does today, in plain sentences, and which of them tests prove.
-            </p>
-          </div>
-        </div>
+        <.list_header
+          title="Specs"
+          topic={:specs}
+          subtitle="What everything does today, in plain sentences, and which of them tests prove."
+        >
+          <:action>
+            <.alternera_button
+              :if={@can_edit}
+              id="new-spec"
+              variant="primary"
+              phx-click="new_spec"
+              data-palette-action
+            >
+              <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New spec
+            </.alternera_button>
+          </:action>
+        </.list_header>
 
         <.section_tabs
           active="specs"
@@ -235,17 +227,15 @@ defmodule AlterneraWeb.SpecsLive do
         <% kept = keep(@specs, @texts, @q) %>
         <.alternera_filter_panel
           id="specs-filters"
-          collapsed={@filters_collapsed}
           active_filter_count={if String.trim(@q) == "", do: 0, else: 1}
           displayed_count={length(kept)}
           total_count={length(@specs)}
           item_type="specs"
           filter_description="Find a spec by name, summary, system or scenario"
-          toggle_event="toggle_filters"
           clear_event="clear_filters"
           filter_event="filters"
-          grid_class="grid-cols-1"
-          class="mb-4"
+          refresh_event="refresh"
+          refresh_id="specs-refresh"
         >
           <.alternera_filter_text_input
             label="Search"
@@ -254,21 +244,6 @@ defmodule AlterneraWeb.SpecsLive do
             placeholder="Search by name, summary, system or scenario"
             phx-debounce="200"
           />
-          <:action>
-            <.refresh_button id="specs-refresh" phx-click="refresh" />
-            <button
-              :if={@can_edit}
-              type="button"
-              id="new-spec"
-              phx-click="new_spec"
-              data-palette-section="Actions"
-              data-palette-action
-              class="alternera-btn alternera-filter-btn alternera-btn-primary"
-            >
-              <.icon name="hero-plus" class="w-4 h-4 sm:mr-1" />
-              <span class="hidden sm:inline">New spec</span>
-            </button>
-          </:action>
         </.alternera_filter_panel>
 
         <.callout :if={@list_error} kind={:error} id="specs-list-error" class="mb-4">

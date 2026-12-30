@@ -203,14 +203,18 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabSimulationTest do
 
       assert assert_patch(view) =~ "simulation=without"
       assert shown(view, ctx.rows) == [:plain]
-      refute has_element?(view, "#simulation-filter-chip")
     end
 
-    test "holding a run shows it in the select and as a chip, through another change", ctx do
+    test "holding a run shows it in the select and as one chip, through another change", ctx do
       view = monitor(ctx.conn, "&simulation=#{@run}")
       selected = "#simulation-filter option[value='#{@run}'][selected]"
+      chip = ".alternera-filter-chip"
 
-      assert has_element?(view, "#simulation-filter-chip[title='#{@run}']", "019ff1b3")
+      assert has_element?(view, chip, "Run 019ff1b3")
+      # One chip for it, not a second from the page.
+      assert view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query(chip) |> Enum.count() ==
+               1
+
       assert has_element?(view, selected, "Run 019ff1b3")
 
       view
@@ -220,8 +224,11 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabSimulationTest do
       assert has_element?(view, selected)
       assert shown(view, ctx.rows) == [:led_to, :sent]
 
-      view |> element("#remove-simulation-filter") |> render_click()
-      refute has_element?(view, "#simulation-filter-chip")
+      view
+      |> form("#filter-form", %{"filters" => %{"simulation" => "", "termination" => ""}})
+      |> render_change()
+
+      refute has_element?(view, chip)
       refute has_element?(view, "#simulation-filter option[value='#{@run}']")
       assert has_element?(view, "#simulation-filter option[value=''][selected]")
       assert shown(view, ctx.rows) == [:led_to, :other, :plain, :sent]
@@ -233,7 +240,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabSimulationTest do
       for value <- ["", "only", @run] do
         view = monitor(ctx.conn, "&simulation=#{value}")
         refute has_element?(view, "#simulation-filter")
-        refute has_element?(view, "#simulation-filter-chip")
+        refute has_element?(view, ".alternera-filter-chip")
         assert shown(view, ctx.rows) == [:led_to, :other, :plain, :sent]
       end
     end
@@ -245,7 +252,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabSimulationTest do
       switch_simulator(ctx.tenant, false)
 
       assert_eventually(fn -> refute has_element?(view, "#simulation-filter") end)
-      refute has_element?(view, "#simulation-filter-chip")
+      refute has_element?(view, ".alternera-filter-chip")
       assert shown(view, ctx.rows) == [:led_to, :other, :plain, :sent]
     end
   end

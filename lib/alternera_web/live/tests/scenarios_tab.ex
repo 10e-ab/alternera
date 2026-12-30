@@ -48,7 +48,6 @@ defmodule AlterneraWeb.Tests.ScenariosTab do
      |> assign(:total_pages, 0)
      |> assign(:show_editor, false)
      |> assign(:selected_scenario, nil)
-     |> assign(:filters_collapsed, false)
      |> assign(:filter_enabled, "all")
      |> assign(:filter_scheduled, "all")
      |> assign(:search_term, "")
@@ -585,10 +584,6 @@ defmodule AlterneraWeb.Tests.ScenariosTab do
       |> load_scenarios()
 
     {:noreply, socket}
-  end
-
-  def handle_event("toggle_filters", _, socket) do
-    {:noreply, assign(socket, :filters_collapsed, !socket.assigns.filters_collapsed)}
   end
 
   def handle_event("clear_filters", _, socket) do

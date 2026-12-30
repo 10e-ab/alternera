@@ -37,7 +37,8 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabStatistics do
   @type card :: %{
           required(:value) => String.t(),
           required(:unit) => String.t(),
-          optional(:color) => String.t()
+          optional(:color) => String.t(),
+          optional(:unit_on_line) => boolean()
         }
 
   @no_value "-"
@@ -80,13 +81,19 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabStatistics do
 
   @doc """
   The Requests card. `cap_limit` is the row budget the figures were capped
-  at, or nil when they cover the whole selected range.
+  at, or nil when they cover the whole selected range. A capped count keeps
+  its unit on the collapsed panel's line, which would otherwise pass it off
+  as the whole range.
   """
   @spec requests_card(traffic() | nil, pos_integer() | nil) :: card()
   def requests_card(nil, _cap_limit), do: %{value: @no_value, unit: requests_unit(nil)}
 
   def requests_card(%{requests: requests}, cap_limit),
-    do: %{value: format_count(requests), unit: requests_unit(cap_limit)}
+    do: %{
+      value: format_count(requests),
+      unit: requests_unit(cap_limit),
+      unit_on_line: cap_limit != nil
+    }
 
   @doc """
   The Errors card: the share of requests that failed, amber once any did.

@@ -199,7 +199,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
       # A refused address's note shows the allowlist to the operator only.
       |> assign(:operator, BlockedAddressNote.operator?(assigns.current_user))
       |> assign(:timezone, assigns[:timezone] || "UTC")
-      |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
+      |> assign(:filters_collapsed, Map.get(assigns, :filters_collapsed, true))
       |> assign(:stats_collapsed, assigns[:stats_collapsed] || false)
       |> assign(:conn_paused, assigns[:initial_paused] || false)
       |> assign(:paused_at, assigns[:paused_at])
@@ -1700,10 +1700,9 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
   # The re-read on the parent's stats tick (every 5s while this tab is the
   # active one and the browser tab is visible): the statistics, and nothing
   # else, are read again once StatsRefresh.due?/3 finds them old enough. Not
-  # while the panel is collapsed, and not while paused, when the window is
-  # frozen and the statistics cannot change.
+  # while paused, when the window is frozen and the statistics cannot change.
   defp refresh_connection_stats(
-         %{assigns: %{initialized: true, stats_collapsed: false, conn_paused: false}} = socket,
+         %{assigns: %{initialized: true, conn_paused: false}} = socket,
          now_ms
        ) do
     assigns = socket.assigns

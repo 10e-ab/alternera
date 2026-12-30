@@ -174,7 +174,6 @@ defmodule AlterneraWeb.ProxyMonitor.SSLErrorsTab do
       |> assign(:tenant_id, assigns.tenant_id)
       |> assign(:current_user, assigns.current_user)
       |> assign(:timezone, assigns[:timezone] || "UTC")
-      |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
       # Parent tracks paused and pending_updates globally
       |> assign(:errors_paused, assigns[:initial_paused] || false)
       |> assign(:paused_at, assigns[:paused_at])
@@ -439,10 +438,6 @@ defmodule AlterneraWeb.ProxyMonitor.SSLErrorsTab do
     notify_parent({:url_params_changed, filters_to_url_params(filters)})
 
     {:noreply, socket}
-  end
-
-  def handle_event("toggle_filters", _params, socket) do
-    {:noreply, update(socket, :filters_collapsed, &(!&1))}
   end
 
   def handle_event("clear_error_filters", _params, socket) do

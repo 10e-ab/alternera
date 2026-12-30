@@ -31,9 +31,10 @@ Three tabs at the top switch between [**Alerts**](app:/alerts),
 and [**Solved before**](app:/alerts/kb); each tab shows how many there are:
 the open alerts, the rules, and the entries.
 
-**Alerts in the selected time range**, a card that folds away with its
-chevron (the address keeps it folded, as it keeps the filter panel), holds the figures (open now, that nobody has, raised, how many
-ended by themselves, the typical time until over) and three graphs.
+**Alerts in the selected time range** is a card with the figures (open
+now, that nobody has, raised, how many ended by themselves, the typical
+time until over) and three graphs. Its chevron folds the graphs away and
+leaves the figures on one line; the address keeps it folded.
 
 The filter below it narrows the list:
 

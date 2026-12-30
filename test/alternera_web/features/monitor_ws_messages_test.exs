@@ -25,7 +25,7 @@ defmodule AlterneraWeb.Features.MonitorWsMessagesTest do
     "monitor_tab" => "websocket_messages",
     "time_range" => "60",
     "stats_collapsed" => "false",
-    "monitor_filters_collapsed" => "false"
+    "monitor_filters_collapsed" => "true"
   }
 
   setup %{conn: conn} do

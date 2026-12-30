@@ -90,28 +90,25 @@ defmodule AlterneraWeb.MigrationsLive do
       active_section={:migrations}
     >
       <div id="migrations-page">
-        <div class="mb-4 flex flex-wrap justify-between items-start gap-3">
-          <div>
-            <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
-              Migrations <.help_link topic={:migrations} />
-            </h1>
-            <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
-              Integrations you're moving here from another platform.
-            </p>
-          </div>
-          <.alternera_button
-            :if={@can_write and @rows != []}
-            id="new-migration"
-            variant="primary"
-            phx-click="new"
-            data-palette-section="Actions"
-            data-palette-action
-          >
-            <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New migration
-          </.alternera_button>
-        </div>
+        <.list_header
+          title="Migrations"
+          topic={:migrations}
+          subtitle="Integrations you're moving here from another platform."
+        >
+          <:action>
+            <.alternera_button
+              :if={@can_write and @rows != []}
+              id="new-migration"
+              variant="primary"
+              phx-click="new"
+              data-palette-action
+            >
+              <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New migration
+            </.alternera_button>
+          </:action>
+        </.list_header>
 
-        <.callout :if={@error} kind={:error} id="migrations-error">{@error}</.callout>
+        <.callout :if={@error} kind={:error} id="migrations-error" class="mb-4">{@error}</.callout>
 
         <.alternera_empty_state
           :if={@rows == [] and !@error}
@@ -133,6 +130,12 @@ defmodule AlterneraWeb.MigrationsLive do
           </:action>
         </.alternera_empty_state>
 
+        <.list_line
+          :if={@rows != []}
+          id="migrations-line"
+          displayed_count={length(@rows)}
+          item_type={if length(@rows) == 1, do: "migration", else: "migrations"}
+        />
         <div :if={@rows != []} class="alternera-card overflow-x-auto">
           <.migrations_table id="migrations-table" rows={@rows} tenant_query={@tenant_query} />
         </div>

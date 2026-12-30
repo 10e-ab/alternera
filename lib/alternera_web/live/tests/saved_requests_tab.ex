@@ -43,7 +43,6 @@ defmodule AlterneraWeb.Tests.SavedRequestsTab do
      socket
      |> assign(
        find: "",
-       filters_collapsed: false,
        load_error: nil,
        total: 0,
        shown: 0,
@@ -80,9 +79,6 @@ defmodule AlterneraWeb.Tests.SavedRequestsTab do
   end
 
   @impl true
-  def handle_event("toggle_filters", _params, socket),
-    do: {:noreply, update(socket, :filters_collapsed, &(!&1))}
-
   def handle_event("filter_change", params, socket) do
     find = if is_binary(params["find"]), do: params["find"], else: ""
     {:noreply, socket |> assign(:find, find) |> load()}
@@ -237,30 +233,24 @@ defmodule AlterneraWeb.Tests.SavedRequestsTab do
   def render(assigns) do
     ~H"""
     <div id="saved-requests-tab">
-      <div class="flex justify-end">
-        <.help_link topic={:tests_saved_requests} />
-      </div>
       <.callout :if={!@on?} id="saved-requests-turned-off" kind={:info}>
         The simulator is turned off for this tenant. Its saved requests are kept.
       </.callout>
       <div :if={@on?}>
         <.alternera_filter_panel
           id="saved-requests-filter-form"
-          collapsed={@filters_collapsed}
           active_filter_count={if(String.trim(@find) == "", do: 0, else: 1)}
           displayed_count={@shown}
           total_count={@total}
           item_type="saved requests"
           filter_description="Filter saved requests by name and pipeline"
-          toggle_event="toggle_filters"
           clear_event="clear_filters"
           filter_event="filter_change"
           refresh_event="refresh"
+          refresh_id="saved-requests-refresh"
           target={@myself}
         >
-          <:action>
-            <.refresh_button id="saved-requests-refresh" phx-click="refresh" phx-target={@myself} />
-          </:action>
+          <:help><.help_link topic={:tests_saved_requests} /></:help>
           <.alternera_filter_text_input
             id="saved-requests-find"
             label="Search"

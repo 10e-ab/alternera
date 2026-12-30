@@ -52,15 +52,15 @@ defmodule AlterneraWeb.ScenariosEditorUrlTest do
 
   test "opening the new-scenario editor keeps the rest of the query string", %{conn: conn} do
     {:ok, view, _html} =
-      live(conn, "/tests?tests_tab=scenarios&tests_filters_collapsed=true")
+      live(conn, "/tests?tests_tab=scenarios&time_range=60")
 
-    view |> element(~s(button[phx-click="new_scenario"]) <> ":first-of-type") |> render_click()
+    view |> element("#new-scenario") |> render_click()
 
     path = assert_patch(view)
 
     assert path =~ "action=new", "the editor should open"
 
-    assert path =~ "tests_filters_collapsed=true",
+    assert path =~ "time_range=60",
            "opening the editor should not drop the rest of the query string"
   end
 
@@ -71,7 +71,7 @@ defmodule AlterneraWeb.ScenariosEditorUrlTest do
     scenario = create_scenario(tenant)
 
     {:ok, view, _html} =
-      live(conn, "/tests?tests_tab=scenarios&tests_filters_collapsed=true")
+      live(conn, "/tests?tests_tab=scenarios&time_range=60")
 
     view
     |> element(~s([phx-click="edit_scenario"][phx-value-scenario-id="#{scenario.id}"]))
@@ -82,14 +82,14 @@ defmodule AlterneraWeb.ScenariosEditorUrlTest do
     assert path =~ "action=edit"
     assert path =~ "scenario_id=#{scenario.id}"
 
-    assert path =~ "tests_filters_collapsed=true",
+    assert path =~ "time_range=60",
            "opening the editor should not drop the rest of the query string"
   end
 
   test "closing the editor clears the action so it does not re-open", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/tests?tests_tab=scenarios")
 
-    view |> element(~s(button[phx-click="new_scenario"]) <> ":first-of-type") |> render_click()
+    view |> element("#new-scenario") |> render_click()
     assert assert_patch(view) =~ "action=new"
 
     view |> element(~s(button[phx-click="close_editor"]), "Cancel") |> render_click()

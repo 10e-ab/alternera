@@ -27,7 +27,6 @@ defmodule AlterneraWeb.QuantumReadinessLive do
   alias Alternera.Settings
   alias Alternera.SSL.KeyExchange
   alias Alternera.SSL.KeyExchangePolicy
-  alias AlterneraWeb.CollapsedParams
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
@@ -36,8 +35,6 @@ defmodule AlterneraWeb.QuantumReadinessLive do
   import AlterneraWeb.Components.ListTabs, only: [list_tabs: 1]
 
   @days 7
-  # The filter panel, collapsed, is in the address; the filters are not.
-  @collapsed [filters_collapsed: "quantum_filters_collapsed"]
   @hosts_shown 3
   @empty_filters %{"find" => "", "direction" => "", "kind" => "", "named" => ""}
 
@@ -60,7 +57,6 @@ defmodule AlterneraWeb.QuantumReadinessLive do
      |> assign(:list_error, nil)
      |> assign(:inventory, :loading)
      |> assign(:filters, Map.put(@empty_filters, "find", find_param(params)))
-     |> assign(:filters_collapsed, false)
      |> assign(
        :can_admin,
        SystemsComponents.can_admin?(user, tenant_id, socket.assigns[:mount_memberships])
@@ -175,10 +171,6 @@ defmodule AlterneraWeb.QuantumReadinessLive do
   end
 
   @impl true
-  def handle_params(params, uri, socket),
-    do: {:noreply, CollapsedParams.assign_from(socket, params, uri, @collapsed)}
-
-  @impl true
   def handle_event("filters", %{"filters" => filters}, socket),
     do:
       {:noreply,
@@ -190,10 +182,6 @@ defmodule AlterneraWeb.QuantumReadinessLive do
 
   def handle_event("clear_filters", _params, socket),
     do: {:noreply, assign(socket, :filters, @empty_filters)}
-
-  def handle_event("toggle_filters", _params, socket),
-    do:
-      {:noreply, CollapsedParams.toggle(socket, :filters_collapsed, "quantum_filters_collapsed")}
 
   def handle_event("refresh", _params, socket),
     do: {:noreply, socket |> load_registry() |> read_inventory()}

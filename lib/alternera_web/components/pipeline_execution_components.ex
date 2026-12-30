@@ -9,14 +9,10 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
 
   import AlterneraWeb.Components.Icon, only: [icon: 1]
 
-  import AlterneraWeb.Components.Disclosure,
-    only: [collapse_toggle: 1, disclosure_chevron: 1]
+  import AlterneraWeb.Components.Disclosure, only: [disclosure_chevron: 1]
 
   import AlterneraWeb.Components.Callout, only: [callout: 1]
   import AlterneraWeb.Components.OutsideMark, only: [outside_mark: 1]
-
-  import AlterneraWeb.Components.FilterActions,
-    only: [clear_filters_button: 1, pause_button: 1, refresh_button: 1]
 
   import AlterneraWeb.AlterneraCoreComponents,
     only: [alternera_pagination: 1, alternera_detail_list: 1]
@@ -26,7 +22,8 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
   import AlterneraWeb.Components.AlterneraDetailsView
   import AlterneraWeb.Components.AlterneraExpandableTable
   import AlterneraWeb.Components.HttpExchangeComponents, only: [method_badge: 1]
-  import AlterneraWeb.CoreComponents, only: [format_integer: 1]
+  import AlterneraWeb.Components.ListPage, only: [list_line: 1, scan_cap_note: 1]
+  import AlterneraWeb.Filters.AlterneraFilterPanel, only: [alternera_filter_panel: 1]
   import AlterneraWeb.Filters.AlterneraFilterTextInput
   import AlterneraWeb.Filters.RangeSelect
   import AlterneraWeb.Filters.AlterneraFilterSelect
@@ -58,8 +55,8 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
   alias AlterneraWeb.XmlFormatter
   alias Phoenix.LiveView.JS
 
-  # The list's name with what started its executions, which the collapsed
-  # filter panel would otherwise hide along with the "Started by" select.
+  # The list line: what started the executions, whether or not the "Started
+  # by" select is folded away.
   defp executions_heading(%{"source" => "triggered"}),
     do: "Pipeline executions started by a trigger"
 
@@ -94,7 +91,7 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
   attr :pipelines_filters, :map, default: %{}
   attr :pipelines_active_filter_count, :integer, default: 0
   attr :return_to, :string, default: nil
-  attr :filters_collapsed, :boolean, default: false
+  attr :filters_collapsed, :boolean, default: true
   attr :filter_errors, :map, default: %{}
   attr :target, :any, default: nil
   attr :loading, :boolean, default: false
@@ -122,291 +119,142 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
       "MapSet of expanded row ids. Passing it switches the table to server-driven expansion, which is what lets an expanded row survive a re-render (the client-side hook cannot)."
 
   slot :help,
-    doc: "A help link for the filter card's header, shown collapsed and expanded alike"
+    doc: "A help link for the filter card's row"
 
   def pipeline_executions_table(assigns) do
     ~H"""
-    <div class="space-y-6">
-      <%!-- Filter Panel --%>
-      <div
-        data-palette-section="Filters"
-        class={[
-          "alternera-card transition-all",
-          if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
-        ]}
+    <div>
+      <.alternera_filter_panel
+        id="pipeline-executions-filter-form"
+        collapsed={@filters_collapsed}
+        active_filter_count={@pipelines_active_filter_count}
+        filter_description="Filter pipeline executions"
+        clear_event="clear_executions_filters"
+        filter_event="update_executions_filters"
+        target={@target}
+        paused={@paused}
+        pause_event="toggle_pause"
+        refresh_event="refresh"
+        refresh_id="pipeline-executions-refresh"
+        loading={@loading}
+        filter_errors={@filter_errors}
       >
-        <div class={[
-          "flex items-center gap-2",
-          !@filters_collapsed && "mb-4"
-        ]}>
-          <.collapse_toggle
-            collapsed={@filters_collapsed}
-            title="Filters"
-            label="filters"
-            count={@pipelines_active_filter_count}
-            subtitle="Filter applied pipelines"
-            phx-click="toggle_filters"
-            phx-target={@target}
-            data-palette-section="Actions"
-            class="flex-1 min-w-0"
-          >
-            <span :if={@filters_collapsed} class="text-sm text-gray-500 dark:text-gray-300">
-              <%= if @loading do %>
-                Loading...
-              <% else %>
-                {executions_heading(@pipelines_filters)}
-              <% end %>
-            </span>
-          </.collapse_toggle>
-          {render_slot(@help)}
-          <.clear_filters_button
-            :if={@filters_collapsed}
-            disabled={@pipelines_active_filter_count == 0}
-            compact
-            phx-click="clear_executions_filters"
-            phx-target={@target}
-          />
-          <.pause_button
-            :if={@filters_collapsed}
-            paused={@paused}
-            compact
-            phx-click="toggle_pause"
-            phx-target={@target}
-          />
-          <.refresh_button
-            :if={@filters_collapsed}
-            disabled={map_size(@filter_errors) > 0}
-            loading={@loading}
-            compact
-            phx-click="refresh"
-            phx-target={@target}
-          />
-        </div>
-
-        <%!-- A plain <form>, not <.form>: without an action `form/1` renders only
-             its attributes, fused into one dynamic that is re-sent whenever
-             anything inside the form changes. --%>
-        <form
-          :if={!@filters_collapsed}
-          phx-change="update_executions_filters"
-          phx-debounce="300"
+        <.alternera_filter_text_input
+          label="Pipeline Name"
+          name="pipelines_filters[pipeline_name]"
+          value={Map.get(@pipelines_filters, "pipeline_name", "")}
+          placeholder="pipeline1|pipeline2"
+        />
+        <.alternera_filter_select
+          label="Status"
+          name="pipelines_filters[status]"
+          value={Map.get(@pipelines_filters, "status", "all")}
+          default="all"
+          options={[
+            {"All", "all"},
+            {"Success", "success"},
+            {"Error", "error"}
+          ]}
+        />
+        <.alternera_filter_select
+          label="Started by"
+          name="pipelines_filters[source]"
+          value={Map.get(@pipelines_filters, "source") || "all"}
+          default="all"
+          options={[
+            {"All", "all"},
+            {"Traffic", "traffic"},
+            {"Trigger", "triggered"},
+            {"Async step", "async"}
+          ]}
+          id="pipeline-executions-source"
+        />
+        <.range_select
+          id="pipeline-executions-time-range"
+          name="time_range"
+          range={@time_range}
+          anchor={@time_anchor}
+          date_from={@date_from}
+          date_to={@date_to}
+          timezone={@timezone}
+          step_target={@target}
+          phx-change="change_executions_time_range"
           phx-target={@target}
-          id="pipeline-executions-filter-form"
-        >
-          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-7 gap-4">
-            <%!-- What started the run: proxied traffic, a trigger or an Async step --%>
-            <.alternera_filter_select
-              label="Started by"
-              id="pipeline-executions-source"
-              name="pipelines_filters[source]"
-              value={Map.get(@pipelines_filters, "source") || "all"}
-              default="all"
-              options={[
-                {"All", "all"},
-                {"Traffic", "traffic"},
-                {"Trigger", "triggered"},
-                {"Async step", "async"}
-              ]}
-            />
-
-            <%!-- Pipeline Name Search --%>
-            <.alternera_filter_text_input
-              label="Pipeline Name"
-              name="pipelines_filters[pipeline_name]"
-              value={Map.get(assigns, :pipelines_filters, %{}) |> Map.get("pipeline_name", "")}
-              placeholder="pipeline1|pipeline2"
-            />
-
-            <%!-- Host Filter --%>
-            <.alternera_filter_text_input
-              label="Host"
-              name="pipelines_filters[host]"
-              value={Map.get(assigns, :pipelines_filters, %{}) |> Map.get("host", "")}
-              placeholder="google|api"
-            />
-
-            <%!-- Path Search --%>
-            <.alternera_filter_text_input
-              label="Path"
-              name="pipelines_filters[path]"
-              value={Map.get(assigns, :pipelines_filters, %{}) |> Map.get("path", "")}
-              placeholder="/api|/users"
-            />
-
-            <%!-- Exchange ID Filter --%>
-            <.alternera_filter_text_input
-              label="Exchange ID"
-              name="pipelines_filters[exchange_id]"
-              value={Map.get(assigns, :pipelines_filters, %{}) |> Map.get("exchange_id", "")}
-              placeholder="UUID..."
-            />
-
-            <%!-- Status Filter --%>
-            <.alternera_filter_select
-              label="Status"
-              name="pipelines_filters[status]"
-              value={Map.get(assigns, :pipelines_filters, %{}) |> Map.get("status", "all")}
-              default="all"
-              options={[
-                {"All", "all"},
-                {"Success", "success"},
-                {"Error", "error"}
-              ]}
-            />
-
-            <%!-- The environment the exchange ran in, copied onto the row --%>
-            <.alternera_filter_select
-              :if={@environments}
-              label="Environment"
-              id="pipeline-executions-environment"
-              name="pipelines_filters[environment]"
-              value={Map.get(@pipelines_filters, "environment") || ""}
-              options={EnvironmentTag.filter_options(@environments)}
-            />
-
-            <%!-- Time Range --%>
-            <.range_select
-              id="pipeline-executions-time-range"
-              class="col-span-2"
-              name="time_range"
-              range={@time_range}
-              anchor={@time_anchor}
-              date_from={@date_from}
-              date_to={@date_to}
-              timezone={@timezone}
-              step_target={@target}
-              phx-change="change_executions_time_range"
-              phx-target={@target}
-            />
-            <%!-- Custom Date Range Inputs --%>
-            <div :if={@time_range == :custom or @time_range == "custom"}>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                From
-              </label>
-              <input
-                aria-label="From"
-                type="datetime-local"
-                name="pipelines_date_from"
-                value={@date_from}
-                phx-change="change_executions_date_range"
-                phx-target={@target}
-                class={[
-                  "alternera-input w-full text-sm",
-                  Map.get(@filter_errors, :date_from) && "alternera-input-error"
-                ]}
-              />
-              <p
-                :if={Map.get(@filter_errors, :date_from)}
-                class="mt-1 text-xs text-red-600 dark:text-red-400"
-              >
-                {Map.get(@filter_errors, :date_from)}
-              </p>
-            </div>
-            <div :if={@time_range == :custom or @time_range == "custom"}>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                To
-              </label>
-              <input
-                aria-label="To"
-                type="datetime-local"
-                name="pipelines_date_to"
-                value={@date_to}
-                phx-change="change_executions_date_range"
-                phx-target={@target}
-                class={[
-                  "alternera-input w-full text-sm",
-                  Map.get(@filter_errors, :date_to) && "alternera-input-error"
-                ]}
-              />
-              <p
-                :if={Map.get(@filter_errors, :date_to)}
-                class="mt-1 text-xs text-red-600 dark:text-red-400"
-              >
-                {Map.get(@filter_errors, :date_to)}
-              </p>
-            </div>
-          </div>
-
-          <%!-- Filter Actions --%>
-          <div class="flex flex-wrap items-center justify-between gap-2 mt-4">
-            <div class="text-sm text-gray-600 dark:text-gray-300">
-              <%= if @loading do %>
-                Loading...
-              <% else %>
-                {executions_heading(@pipelines_filters)}
-              <% end %>
-            </div>
-            <div class="flex items-center gap-2">
-              <span
-                :if={Map.get(assigns, :pipelines_active_filter_count, 0) > 0}
-                class="px-2 py-1 text-xs bg-blue-600 text-white rounded-full whitespace-nowrap"
-              >
-                {Map.get(assigns, :pipelines_active_filter_count, 0)} active {if Map.get(
-                                                                                   assigns,
-                                                                                   :pipelines_active_filter_count,
-                                                                                   0
-                                                                                 ) == 1,
-                                                                                 do: "filter",
-                                                                                 else: "filters"}
-              </span>
-              <.clear_filters_button
-                disabled={Map.get(assigns, :pipelines_active_filter_count, 0) == 0}
-                phx-click="clear_executions_filters"
-                phx-target={@target}
-              />
-              <span
-                :if={Map.get(assigns, :paused, false) && Map.get(assigns, :pending_updates, 0) > 0}
-                class="px-2 py-1 text-xs bg-amber-700 text-white rounded-full animate-pulse whitespace-nowrap"
-              >
-                {Map.get(assigns, :pending_updates, 0)} pending
-              </span>
-              <.pause_button
-                paused={Map.get(assigns, :paused, false)}
-                phx-click="toggle_pause"
-                phx-target={@target}
-              />
-              <.refresh_button
-                id="pipeline-executions-refresh"
-                disabled={map_size(@filter_errors) > 0}
-                loading={@loading}
-                phx-click="refresh"
-                phx-target={@target}
-              />
-              <.link
-                id="pipeline-executions-open-in-search"
-                navigate={executions_search_path(assigns)}
-                title="Search and chart these executions over the whole history"
-                class="alternera-btn alternera-filter-btn alternera-btn-neutral"
-              >
-                <.icon name="hero-chart-bar" class="w-4 h-4 mr-1.5" /> Open in Search
-              </.link>
-            </div>
-          </div>
-        </form>
-      </div>
-
-      <%!-- Scan cap indicator --%>
-      <div
-        :if={@scan_capped_from}
-        class="mb-2 flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400"
+        />
+        <.alternera_filter_text_input
+          :if={@time_range in [:custom, "custom"]}
+          label="From"
+          name="pipelines_date_from"
+          value={@date_from}
+          type="datetime-local"
+          error={Map.get(@filter_errors, :date_from)}
+          phx-change="change_executions_date_range"
+          phx-target={@target}
+        />
+        <.alternera_filter_text_input
+          :if={@time_range in [:custom, "custom"]}
+          label="To"
+          name="pipelines_date_to"
+          value={@date_to}
+          type="datetime-local"
+          error={Map.get(@filter_errors, :date_to)}
+          phx-change="change_executions_date_range"
+          phx-target={@target}
+        />
+        <:more
+          label="Host"
+          name="pipelines_filters[host]"
+          value={Map.get(@pipelines_filters, "host", "")}
+          placeholder="google|api"
+        />
+        <:more
+          label="Path"
+          name="pipelines_filters[path]"
+          value={Map.get(@pipelines_filters, "path", "")}
+          placeholder="/api|/users"
+        />
+        <:more
+          label="Exchange ID"
+          name="pipelines_filters[exchange_id]"
+          value={Map.get(@pipelines_filters, "exchange_id", "")}
+          placeholder="UUID..."
+        />
+        <:more
+          :if={@environments}
+          type="select"
+          label="Environment"
+          name="pipelines_filters[environment]"
+          value={Map.get(@pipelines_filters, "environment") || ""}
+          options={EnvironmentTag.filter_options(@environments)}
+          id="pipeline-executions-environment"
+        />
+        <:help>{render_slot(@help)}</:help>
+        <:notice>
+          <.scan_cap_note
+            from={@scan_capped_from}
+            limit={@scan_cap_limit}
+            timezone={@timezone}
+            search_path="/search"
+          />
+        </:notice>
+      </.alternera_filter_panel>
+      <.list_line
+        id="pipeline-executions-line"
+        text={executions_heading(@pipelines_filters)}
+        loading={@loading}
+        pending={if @paused, do: @pending_updates, else: 0}
       >
-        <.icon name="hero-exclamation-triangle-mini" class="w-4 h-4 flex-shrink-0" />
-        <span>
-          Filtered search limited to most recent {format_integer(@scan_cap_limit)} rows
-          (from {AlterneraWeb.ProxyMonitor.Shared.ScanCap.format_scan_cap_time(
-            @scan_capped_from,
-            @timezone
-          )}).
-          Use
+        <:right>
           <.link
-            navigate="/search"
-            class="underline hover:text-amber-700 dark:hover:text-amber-300"
+            id="pipeline-executions-open-in-search"
+            navigate={executions_search_path(assigns)}
+            title="Search and chart these executions over the whole history"
+            class="alternera-btn alternera-btn-secondary alternera-btn-sm"
           >
-            Search
+            <.icon name="hero-chart-bar" class="w-3.5 h-3.5 mr-1" /> Open in Search
           </.link>
-          for full history.
-        </span>
-      </div>
+        </:right>
+      </.list_line>
 
       <%!-- Executions Table --%>
       <.alternera_expandable_table

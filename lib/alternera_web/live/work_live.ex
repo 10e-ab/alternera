@@ -28,15 +28,11 @@ defmodule AlterneraWeb.WorkLive do
   alias Alternera.Intakes.Types
   alias Alternera.Landscape.ExternalSystem
   alias Alternera.Work.Tasks
-  alias AlterneraWeb.CollapsedParams
   alias AlterneraWeb.SpecsLive.Components, as: SpecsComponents
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
   alias AlterneraWeb.WorkLive.Filter
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
-
-  # The filter panel, collapsed, is in the address.
-  @collapsed [filters_collapsed: "work_filters_collapsed"]
 
   @impl true
   def mount(_params, _session, socket) do
@@ -58,7 +54,6 @@ defmodule AlterneraWeb.WorkLive do
      )
      |> assign(:list, "requests")
      |> assign(:filters, Filter.empty())
-     |> assign(:filters_collapsed, false)
      |> assign(:loaded, false)
      |> assign(:requests, [])
      |> assign(:request_total, 0)
@@ -83,7 +78,6 @@ defmodule AlterneraWeb.WorkLive do
     socket =
       socket
       |> assign(list: list, filters: filters, open_task: params["task"], page_uri: uri)
-      |> CollapsedParams.assign_from(params, uri, @collapsed)
       |> then(&if(&1.assigns.loaded, do: &1, else: load(&1)))
 
     {:noreply, if(changed?, do: load_requests(socket), else: socket)}
@@ -104,9 +98,6 @@ defmodule AlterneraWeb.WorkLive do
   def handle_event("clear_filters", _params, socket),
     do: {:noreply, patch(socket, Filter.empty(), socket.assigns.list)}
 
-  def handle_event("toggle_filters", _params, socket),
-    do: {:noreply, CollapsedParams.toggle(socket, :filters_collapsed, "work_filters_collapsed")}
-
   def handle_event("refresh", _params, socket),
     do: {:noreply, socket |> load() |> load_requests()}
 
@@ -119,11 +110,7 @@ defmodule AlterneraWeb.WorkLive do
 
     # Only what the tab offers: a State of the other tab, or a Type on Tasks,
     # would narrow the list with nothing in the panel to show it.
-    query =
-      filters
-      |> Filter.from_params(list)
-      |> Filter.to_query(list)
-      |> Map.merge(CollapsedParams.query(socket.assigns, @collapsed))
+    query = filters |> Filter.from_params(list) |> Filter.to_query(list)
 
     push_patch(socket, to: SystemsComponents.href(socket.assigns.tenant_query, "/work", query))
   end
@@ -296,16 +283,12 @@ defmodule AlterneraWeb.WorkLive do
       active_section={:specs}
     >
       <div id="work-page">
-        <div class="mb-4 flex flex-wrap justify-between items-start gap-3">
-          <div>
-            <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
-              Specs <.help_link topic={:requests} />
-            </h1>
-            <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
-              What people have asked for, and who each request is waiting for.
-            </p>
-          </div>
-          <div class="flex flex-wrap items-center gap-2" data-palette-section="Actions">
+        <.list_header
+          title="Specs"
+          topic={:requests}
+          subtitle="What people have asked for, and who each request is waiting for."
+        >
+          <:action>
             <.link
               :if={@can_build}
               id="request-types"
@@ -314,8 +297,27 @@ defmodule AlterneraWeb.WorkLive do
             >
               <.icon name="hero-document-text" class="w-3.5 h-3.5 mr-1" /> Request types
             </.link>
-          </div>
-        </div>
+            <%!-- On Tasks, New task opens the panel's own form (its
+                 open_add, as Add a task under the list does). --%>
+            <.alternera_button
+              :if={@list == "tasks"}
+              id="new-task"
+              variant="primary"
+              phx-click={JS.push("open_add", target: "#work-tasks")}
+              data-palette-action
+            >
+              <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New task
+            </.alternera_button>
+            <.link
+              :if={@list != "tasks"}
+              id="new-request"
+              navigate={SystemsComponents.href(@tenant_query, "/requests/new")}
+              class="alternera-btn alternera-btn-primary"
+            >
+              <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New request
+            </.link>
+          </:action>
+        </.list_header>
 
         <% ctx = context(assigns) %>
         <% mine_tasks = Filter.whose_tasks(@tasks, @filters, @current_user) %>
@@ -327,11 +329,6 @@ defmodule AlterneraWeb.WorkLive do
           tasks={Enum.count(mine_tasks, &(&1.state != :done))}
         />
 
-        <%!-- Pulled up into the tab bar's margin, as on Pipelines. --%>
-        <div :if={@list == "tasks"} class="flex justify-end -mt-5 mb-1">
-          <.help_link topic={:tasks} />
-        </div>
-
         <% kept =
           if @list == "tasks",
             do: Filter.keep_tasks(@tasks, @filters, @current_user, ctx.today),
@@ -342,7 +339,6 @@ defmodule AlterneraWeb.WorkLive do
             else: Filter.request_options(@types, @systems) %>
         <.alternera_filter_panel
           id="work-filters"
-          collapsed={@filters_collapsed}
           active_filter_count={Filter.count(@filters)}
           displayed_count={length(kept)}
           total_count={if @list == "tasks", do: length(@tasks), else: @request_total}
@@ -352,11 +348,10 @@ defmodule AlterneraWeb.WorkLive do
               do: "Filter tasks by whose, state and system",
               else: "Filter requests by whose, state, type and system"
           }
-          toggle_event="toggle_filters"
           clear_event="clear_filters"
           filter_event="filters"
-          grid_class="grid-cols-1 sm:grid-cols-3 lg:grid-cols-6"
-          class="mb-4"
+          refresh_event="refresh"
+          refresh_id="work-refresh"
         >
           <.alternera_filter_text_input
             label="Search"
@@ -405,33 +400,7 @@ defmodule AlterneraWeb.WorkLive do
             prompt="Any time"
             options={options.wanted}
           />
-          <:action>
-            <%!-- In the slot, not the panel's `refresh_event`: that attribute
-                 drops this slot from the collapsed header, and New request
-                 (New task on Tasks) with it. --%>
-            <.refresh_button id="work-refresh" phx-click="refresh" />
-            <%!-- On Tasks, New task opens the panel's own form (its
-                 open_add, as Add a task under the list does). --%>
-            <button
-              :if={@list == "tasks"}
-              type="button"
-              id="new-task"
-              phx-click={JS.push("open_add", target: "#work-tasks")}
-              class="alternera-btn alternera-filter-btn alternera-btn-primary"
-            >
-              <.icon name="hero-plus" class="w-4 h-4 sm:mr-1" />
-              <span class="hidden sm:inline">New task</span>
-            </button>
-            <.link
-              :if={@list != "tasks"}
-              id="new-request"
-              navigate={SystemsComponents.href(@tenant_query, "/requests/new")}
-              class="alternera-btn alternera-filter-btn alternera-btn-primary"
-            >
-              <.icon name="hero-plus" class="w-4 h-4 sm:mr-1" />
-              <span class="hidden sm:inline">New request</span>
-            </.link>
-          </:action>
+          <:help :if={@list == "tasks"}><.help_link topic={:tasks} /></:help>
         </.alternera_filter_panel>
 
         <.callout :if={@load_error} kind={:error} id="work-load-error" class="mb-4">

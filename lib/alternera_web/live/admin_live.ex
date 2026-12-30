@@ -189,13 +189,11 @@ defmodule AlterneraWeb.AdminLive do
         |> assign(:user_sort_field, :inserted_at)
         |> assign(:user_sort_direction, :desc)
         |> assign(:user_page, 1)
-        |> assign(:user_filters_collapsed, false)
         # Tenant tab params
         |> assign(:tenant_search, "")
         |> assign(:tenant_sort_field, :inserted_at)
         |> assign(:tenant_sort_direction, :desc)
         |> assign(:tenant_page, 1)
-        |> assign(:tenant_filters_collapsed, false)
         |> LicenseCard.assign_license_card()
 
       {:ok, socket}
@@ -237,8 +235,6 @@ defmodule AlterneraWeb.AdminLive do
       tenant_page = Pagination.parse_page(params["tenant_page"])
 
       # Read collapsed state from URL
-      user_filters_collapsed = params["user_collapsed"] == "1"
-      tenant_filters_collapsed = params["tenant_collapsed"] == "1"
 
       previous_tab = socket.assigns.active_tab
 
@@ -257,8 +253,6 @@ defmodule AlterneraWeb.AdminLive do
         |> assign(:tenant_sort_direction, tenant_sort_direction)
         |> assign(:user_page, user_page)
         |> assign(:tenant_page, tenant_page)
-        |> assign(:user_filters_collapsed, user_filters_collapsed)
-        |> assign(:tenant_filters_collapsed, tenant_filters_collapsed)
         |> LicenseCard.refresh_license_status()
 
       # An old id (`system`), a hidden page or an unknown one opened another
@@ -394,60 +388,6 @@ defmodule AlterneraWeb.AdminLive do
   @impl true
   def handle_info({:update_tenant_page, page}, socket) do
     {:noreply, patch_params(socket, %{"tenant_page" => page_param(page)}, replace: true)}
-  end
-
-  @impl true
-  def handle_info({:update_user_filters_collapsed, collapsed}, socket) do
-    uri = URI.parse(socket.assigns[:current_uri] || "/admin")
-
-    existing_params =
-      case uri.query do
-        nil -> %{}
-        query -> URI.decode_query(query)
-      end
-
-    updated_params =
-      if collapsed do
-        Map.put(existing_params, "user_collapsed", "1")
-      else
-        Map.delete(existing_params, "user_collapsed")
-      end
-
-    new_uri =
-      if map_size(updated_params) > 0 do
-        "/admin?" <> URI.encode_query(updated_params)
-      else
-        "/admin"
-      end
-
-    {:noreply, push_patch(socket, to: new_uri, replace: true)}
-  end
-
-  @impl true
-  def handle_info({:update_tenant_filters_collapsed, collapsed}, socket) do
-    uri = URI.parse(socket.assigns[:current_uri] || "/admin")
-
-    existing_params =
-      case uri.query do
-        nil -> %{}
-        query -> URI.decode_query(query)
-      end
-
-    updated_params =
-      if collapsed do
-        Map.put(existing_params, "tenant_collapsed", "1")
-      else
-        Map.delete(existing_params, "tenant_collapsed")
-      end
-
-    new_uri =
-      if map_size(updated_params) > 0 do
-        "/admin?" <> URI.encode_query(updated_params)
-      else
-        "/admin"
-      end
-
-    {:noreply, push_patch(socket, to: new_uri, replace: true)}
   end
 
   @impl true

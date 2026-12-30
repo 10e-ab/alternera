@@ -76,7 +76,7 @@ defmodule AlterneraWeb.AlertsLiveTest do
     view |> element("#alerts-by-about a", "ERP") |> render_click()
     assert_patch(view, "/alerts?about=system%3A#{ctx.erp.id}")
     refute has_element?(view, "#alert-#{ctx.over.id}")
-    assert view |> element("#alerts-filters") |> render() =~ ~r/Showing 1<span[^>]*> of 2/
+    assert view |> element("#alerts-filters-line") |> render() =~ ~r/Showing 1<span[^>]*> of 2/
     assert has_element?(view, "#alerts-filter-about option[selected]", "ERP")
 
     # Searching finds an alert by any thing it is about.
@@ -461,9 +461,9 @@ defmodule AlterneraWeb.AlertsLiveTest do
 
       view |> element(~s(#alerts-stats button[phx-click="toggle_stats_panel"])) |> render_click()
       assert assert_patch(view) =~ "alerts_stats_collapsed=true"
-      refute has_element?(view, "#alerts-figure-raised")
+      # The figures stay on one line, the graphs go.
+      assert has_element?(view, ".alternera-stats-line #alerts-figure-raised")
       refute has_element?(view, "#alerts-per-day")
-      assert view |> element("#alerts-stats") |> render() =~ "Alerts in the selected time range"
     end
   end
 
