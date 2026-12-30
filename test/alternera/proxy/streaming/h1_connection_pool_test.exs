@@ -1070,6 +1070,10 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPoolTest do
                  {:ok, :done, conn}
                end)
 
+      # The socket could not be handed to the pool (`transfer_to/2` answers an
+      # error for a closed one), so the caller closed the conn and checked it
+      # in as closed: the exchange's result stands, the worker is gone, and
+      # the next checkout gets one that was never dialed.
       assert {:ok, nil} =
                H1ConnectionPool.transaction(pool, fn conn -> {:ok, conn.socket, conn} end)
     end

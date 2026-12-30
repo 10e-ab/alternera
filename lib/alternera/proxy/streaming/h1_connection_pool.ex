@@ -475,6 +475,13 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPool do
   # connection ("Shards" in the module documentation). The caller is counted
   # in flight on that shard for as long as `run` takes, its queueing and a
   # `{:retry, _}`'s second checkout included.
+  #
+  # `run` writes the caller's busy row first thing (`do_transaction/5`), which
+  # is what lets `H1PoolSweeper` give the place back for a caller killed
+  # later, queued or not. A caller killed between the two keeps its place
+  # until the shard is terminated. The other order leaves the same few
+  # instructions, with a row and no place, and the sweeper would then give
+  # back a place nobody took.
   defp with_place(pool_pid, reacquire, run) do
     {pool_pid, in_flight} = claim_place(pool_pid, reacquire)
 
@@ -711,6 +718,15 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPool do
   # until this caller checks it in, so nobody else can be using it yet; and
   # a close that arrives after `{:active, :once}` must reach the pool, not
   # the mailbox of a caller that has moved on to its next request.
+  #
+  # Accepted: a close that reaches the pool between `{:active, :once}` here
+  # and the checkin is not acted on. NimblePool offers a message to its idle
+  # workers only, and this one is still checked out, so the closed socket
+  # idles in the pool. The next checkout finds it: `handle_checkout/4` cannot
+  # take a closed socket out of `{:active, :once}`, removes the worker and
+  # NimblePool dials another for the same caller, before anything was sent.
+  # Setting `{:active, :once}` in `handle_checkin/4` would close the window
+  # and put a socket call per request back into the pool process.
   defp return_to_pool(%H1Connection{} = conn, pool_pid) do
     conn = H1Connection.mark_returned_to_pool(conn)
 
