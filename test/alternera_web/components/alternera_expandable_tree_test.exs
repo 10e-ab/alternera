@@ -25,14 +25,14 @@ defmodule AlterneraWeb.Components.AlterneraExpandableTreeTest do
       [%{children: children}] = entries([group("0", leaves(1..120, "0."))], ["0"])
 
       assert length(children) == 51
-      assert %{kind: :more, parent: "0", shown: 50, total: 120} = List.last(children)
+      assert %{kind: :more, parent: "0", shown: 50, total: 120, next: 50} = List.last(children)
     end
 
     test "shows 50 more each time, and no button at the end" do
       nodes = [group("0", leaves(1..120, "0."))]
       shown = Tree.show_more(%{}, nodes, MapSet.new(["0"]), "0")
       [%{children: children}] = entries(nodes, ["0"], shown)
-      assert %{kind: :more, shown: 100} = List.last(children)
+      assert %{kind: :more, shown: 100, next: 20} = List.last(children)
 
       [%{children: children}] =
         entries(nodes, ["0"], Tree.show_more(shown, nodes, MapSet.new(["0"]), "0"))

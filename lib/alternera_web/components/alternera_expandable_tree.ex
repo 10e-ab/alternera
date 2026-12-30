@@ -138,7 +138,16 @@ defmodule AlterneraWeb.Components.AlterneraExpandableTree do
 
     node_entries(drawn, opts, expanded, node_bulk_running, node_state, leaf_state) ++
       if(total > limit,
-        do: [%{kind: :more, path: "#{parent}.more", parent: parent, shown: limit, total: total}],
+        do: [
+          %{
+            kind: :more,
+            path: "#{parent}.more",
+            parent: parent,
+            shown: limit,
+            total: total,
+            next: min(total - limit, @page)
+          }
+        ],
         else: []
       )
   end
@@ -461,7 +470,7 @@ defmodule AlterneraWeb.Components.AlterneraExpandableTree do
               phx-value-path={entry.parent}
               class="alternera-btn alternera-btn-secondary alternera-btn-xs"
             >
-              Show {min(entry.total - entry.shown, 50)} more
+              Show {entry.next} more
             </button>
             <span class="text-gray-600 dark:text-gray-300">{entry.shown} of {entry.total} shown</span>
           </div>
