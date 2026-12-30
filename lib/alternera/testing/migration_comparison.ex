@@ -420,8 +420,8 @@ defmodule Alternera.Testing.MigrationComparison do
     |> Ash.create()
   end
 
-  defp outcome(%{where: :answer, part: "Status", old: old, new: new, outcome: outcome}) do
-    if error?(new) and class(new) > class(old), do: :failed, else: outcome
+  defp outcome(%{where: :answer, part: "Status", outcome: :different, old: old, new: new}) do
+    if error?(new) and class(new) > class(old), do: :failed, else: :different
   end
 
   defp outcome(%{outcome: outcome}), do: outcome
@@ -429,7 +429,9 @@ defmodule Alternera.Testing.MigrationComparison do
   defp error?(status), do: class(status) >= 4
   defp class(status), do: div(String.to_integer(status), 100)
 
-  defp name(%{where: :answer, part: "Status", old: old, new: new}), do: "#{old} → #{new}"
+  defp name(%{where: :answer, part: "Status", outcome: :different, old: old, new: new}),
+    do: "#{old} → #{new}"
+
   defp name(%{name: name}), do: name
 
   # A finding known from before: found again, or gone from requests that had it.
