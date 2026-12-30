@@ -1,5 +1,5 @@
 defmodule Alternera.Credo.Check.PageShellTest do
-  # Serial: Credo's services, started here, are one per VM.
+  # async: false — Credo's services, started here, are one per VM.
   use ExUnit.Case, async: false
 
   alias Alternera.Credo.Check.PageShell
@@ -8,7 +8,12 @@ defmodule Alternera.Credo.Check.PageShellTest do
   @compile {:no_warn_undefined, PageShell}
 
   setup_all do
-    {:ok, _} = Application.ensure_all_started(:credo)
+    # `mix precommit` can run this in the VM its Credo step ran in, which
+    # starts them itself.
+    case Application.ensure_all_started(:credo) do
+      {:ok, _} -> :ok
+      {:error, {:credo, {{:already_started, _}, _}}} -> :ok
+    end
 
     unless Code.ensure_loaded?(PageShell),
       do: Code.require_file("credo/checks/page_shell.ex")
