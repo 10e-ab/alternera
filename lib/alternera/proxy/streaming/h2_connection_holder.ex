@@ -94,6 +94,13 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
   # The most request DATA one write to the upstream carries
   # (`write_pending/7`).
   @max_write_bytes H2FlowControl.max_write_bytes()
+
+  # Frames queued, and messages handled since the first of them, before the
+  # queue is written even though more messages wait (`queue_frame/2`). Most
+  # messages queue nothing while a download is read, so the frames alone
+  # would not bound how long the first of them waits.
+  @max_queued_frames 64
+  @max_queued_messages 64
   # 16 MiB at the max stream tier — the hard ceiling on per-holder
   # dispatched-but-unacked receive bytes.
   @max_conn_window_target @stream_window_target * @conn_window_stream_multiple
@@ -1321,6 +1328,14 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
           batch_rx?: Application.get_env(:alternera, :h2_read_batching, true),
           in_read?: false,
           rx_dirty: [],
+          # Frames not yet written to the upstream (`queue_frame/2`): the
+          # iodata, how many, their bytes, the messages handled since the
+          # first, and the `:data_sent` reports owed once they are written.
+          out: [],
+          out_frames: 0,
+          out_bytes: 0,
+          out_messages: 0,
+          out_reports: [],
           # Overridable for tests only — production always uses the default.
           max_pending_send_total:
             Keyword.get(opts, :max_pending_send_total, @max_pending_send_total),
@@ -1368,7 +1383,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
           |> Keyword.get(:init_pending_frames, [])
           |> Enum.reduce(state, fn frame, acc -> handle_frame(frame, acc) end)
 
-        {:ok, state}
+        {:ok, write_queued(state)}
 
       {:error, reason} ->
         :telemetry.execute(
@@ -1388,7 +1403,9 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
   end
 
   @impl true
-  def handle_call({:open_stream, caller, headers, end_stream?, stream_opts}, _from, state) do
+  def handle_call(message, from, state), do: message |> on_call(from, state) |> write_when_idle()
+
+  defp on_call({:open_stream, caller, headers, end_stream?, stream_opts}, _from, state) do
     # A holder is shared by key and outlives the acquire that started it, so it
     # takes on the chain of the stream it is now serving. `$callers` hand-off
     # for tests: a no-op outside the test build (see `Alternera.ScopedEnv`).
@@ -1411,7 +1428,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
     end
   end
 
-  def handle_call({:send_data, sid, bytes, end_stream?}, _from, state) do
+  defp on_call({:send_data, sid, bytes, end_stream?}, _from, state) do
     case Map.fetch(state.streams, sid) do
       {:ok, _stream} ->
         case do_send_data(state, sid, bytes, end_stream?) do
@@ -1427,7 +1444,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
     end
   end
 
-  def handle_call({:send_trailers, sid, trailers}, _from, state) do
+  defp on_call({:send_trailers, sid, trailers}, _from, state) do
     case Map.fetch(state.streams, sid) do
       {:ok, _stream} ->
         # do_send_trailers cannot fail: oversized blocks split into
@@ -1441,7 +1458,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
     end
   end
 
-  def handle_call(:capacity, _from, state) do
+  defp on_call(:capacity, _from, state) do
     info = %{
       open_streams: map_size(state.streams),
       max_streams: state.peer_max_concurrent_streams,
@@ -1451,7 +1468,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
     {:reply, {:ok, info}, state}
   end
 
-  def handle_call(:activate, _from, state) do
+  defp on_call(:activate, _from, state) do
     case set_active(state.upstream_socket, state.upstream_transport) do
       :ok ->
         # Socket is now armed for reads — safe to publish in the registry.
@@ -1472,7 +1489,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
 
   # Defensive catch-all: an unmatched call would otherwise FunctionClauseError
   # and kill the shared upstream connection for every multiplexed stream on it.
-  def handle_call(msg, _from, state) do
+  defp on_call(msg, _from, state) do
     Logger.warning("[H2ConnectionHolder] unexpected call: #{inspect(msg)}")
     {:reply, {:error, :unexpected_call}, state}
   end
@@ -1495,7 +1512,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
     increment = state.conn_window_target - state.flow.connection_recv
 
     if increment > 0 do
-      send_frame(state, encode_window_update(0, increment))
+      state = queue_frame(state, encode_window_update(0, increment))
 
       flow =
         state.flow
@@ -1605,10 +1622,12 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
   defp add_conn_send(flow, _extra), do: flow
 
   @impl true
-  def handle_cast({:reset_stream, sid, error_code}, state) do
+  def handle_cast(message, state), do: message |> on_cast(state) |> write_when_idle()
+
+  defp on_cast({:reset_stream, sid, error_code}, state) do
     case Map.fetch(state.streams, sid) do
       {:ok, _stream} ->
-        send_frame(state, encode_rst_stream(sid, error_code))
+        state = queue_frame(state, encode_rst_stream(sid, error_code))
         new_state = release_stream(state, sid, {:rst, error_code})
         {:noreply, new_state}
 
@@ -1617,7 +1636,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
     end
   end
 
-  def handle_cast({:send_data_async, sid, bytes, end_stream?}, state) do
+  defp on_cast({:send_data_async, sid, bytes, end_stream?}, state) do
     case Map.fetch(state.streams, sid) do
       {:ok, %{caller: caller, ref: ref}} ->
         case do_send_data(state, sid, bytes, end_stream?) do
@@ -1639,7 +1658,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
     end
   end
 
-  def handle_cast({:ack_recv, sid, nbytes}, state) do
+  defp on_cast({:ack_recv, sid, nbytes}, state) do
     # Consumer confirmed `nbytes` were written toward the inbound side —
     # advance the credit accounting and flush any WINDOW_UPDATE the threshold
     # logic now owes (connection scope first, then the stream's). Acks for a
@@ -1649,7 +1668,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
     {:noreply, state |> maybe_send_window_update(0) |> maybe_send_window_update(sid)}
   end
 
-  def handle_cast({:ack_recv_many, acks}, state) do
+  defp on_cast({:ack_recv_many, acks}, state) do
     # `{:ack_recv, _, _}` for each stream, then the connection's
     # WINDOW_UPDATE once and each stream's.
     flow =
@@ -1663,7 +1682,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
      Enum.reduce(acks, state, fn {sid, _nbytes}, state -> maybe_send_window_update(state, sid) end)}
   end
 
-  def handle_cast(:close_when_idle, state) do
+  defp on_cast(:close_when_idle, state) do
     # Retired by a pool recreation: drop out of selection now and close as
     # soon as nothing is in flight. An already idle holder closes at once
     # (`:idle_close` sends GOAWAY(NO_ERROR) and stops when no stream is open).
@@ -1673,7 +1692,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
   end
 
   # Defensive catch-all — same rationale as the handle_call catch-all above.
-  def handle_cast(msg, state) do
+  defp on_cast(msg, state) do
     Logger.warning("[H2ConnectionHolder] unexpected cast: #{inspect(msg)}")
     {:noreply, state}
   end
@@ -1681,8 +1700,10 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
   ## ── socket data ─────────────────────────────────────────────────────────
 
   @impl true
-  def handle_info({tag, sock, data}, %{upstream_socket: sock} = state)
-      when tag in [:tcp, :ssl] do
+  def handle_info(message, state), do: message |> on_info(state) |> write_when_idle()
+
+  defp on_info({tag, sock, data}, %{upstream_socket: sock} = state)
+       when tag in [:tcp, :ssl] do
     state = check_mailbox(state)
 
     case feed_unless_closing(state, data) do
@@ -1727,33 +1748,34 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
 
       {:error, reason} ->
         Logger.warning("[H2ConnectionHolder] frame parse error: #{inspect(reason)}")
-        send_frame(state, encode_goaway(0, protocol_error_code()))
+        state = queue_frame(state, encode_goaway(0, protocol_error_code()))
         state = broadcast_close(state, {:protocol_error, reason})
         {:stop, :normal, state}
     end
   end
 
-  def handle_info({tag, sock}, %{upstream_socket: sock} = state)
-      when tag in [:tcp_closed, :ssl_closed] do
+  defp on_info({tag, sock}, %{upstream_socket: sock} = state)
+       when tag in [:tcp_closed, :ssl_closed] do
     Logger.debug("[H2ConnectionHolder] upstream closed")
-    state = broadcast_close(state, :upstream_closed)
+    state = state |> drop_queued() |> broadcast_close(:upstream_closed)
     {:stop, :normal, state}
   end
 
-  def handle_info({tag, sock, reason}, %{upstream_socket: sock} = state)
-      when tag in [:tcp_error, :ssl_error] do
+  defp on_info({tag, sock, reason}, %{upstream_socket: sock} = state)
+       when tag in [:tcp_error, :ssl_error] do
     Logger.warning("[H2ConnectionHolder] upstream transport error: #{inspect(reason)}")
-    state = broadcast_close(state, {:transport_error, reason})
+    state = state |> drop_queued() |> broadcast_close({:transport_error, reason})
     {:stop, :normal, state}
   end
 
-  def handle_info({:DOWN, mref, :process, _pid, _reason}, state) do
+  defp on_info({:DOWN, mref, :process, _pid, _reason}, state) do
     case Map.fetch(state.caller_monitors, mref) do
       {:ok, sid} ->
         # Caller died mid-stream — RST upstream and release.
-        if Map.has_key?(state.streams, sid) do
-          send_frame(state, encode_rst_stream(sid, @h2_cancel))
-        end
+        state =
+          if Map.has_key?(state.streams, sid),
+            do: queue_frame(state, encode_rst_stream(sid, @h2_cancel)),
+            else: state
 
         new_state = release_stream(state, sid, :caller_down)
         {:noreply, new_state}
@@ -1763,10 +1785,10 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
     end
   end
 
-  def handle_info(:idle_close, state) do
+  defp on_info(:idle_close, state) do
     if map_size(state.streams) == 0 do
       Logger.debug("[H2ConnectionHolder] idle close, sending GOAWAY")
-      send_frame(state, encode_goaway(0, @h2_no_error))
+      state = queue_frame(state, encode_goaway(0, @h2_no_error))
 
       :telemetry.execute(
         [:alternera, :streaming, :h2_holder, :goaway, :send],
@@ -1781,6 +1803,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
         }
       )
 
+      state = write_queued(state)
       close_socket(state)
       {:stop, :normal, state}
     else
@@ -1788,7 +1811,10 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
     end
   end
 
-  def handle_info(_msg, state), do: {:noreply, state}
+  # `write_when_idle/1`: nothing else is waiting.
+  defp on_info(:timeout, state), do: {:noreply, write_queued(state)}
+
+  defp on_info(_msg, state), do: {:noreply, state}
 
   @impl true
   def terminate(reason, state) do
@@ -1797,6 +1823,11 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
     # idempotent — close paths that already broadcast (parse error, upstream
     # closed, transport error, fatal frame) are not double-notified.
     state = broadcast_close(state, :holder_terminated)
+
+    # The GOAWAY that says why, or whatever else was still queued. Not after a
+    # crash: this is then the state from before the callback that failed, and
+    # what it has queued may have been written since.
+    state = if close_reason_atom(reason) == :normal, do: write_queued(state), else: state
 
     # Wire byte counters live in the kernel per socket — must be read
     # BEFORE close_socket/1. When the socket is already dead (upstream
@@ -2012,7 +2043,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
           "GOAWAY(ENHANCE_YOUR_CALM), closing #{map_size(state.streams)} stream(s)"
       )
 
-      send_frame(state, encode_goaway(0, @h2_enhance_your_calm))
+      state = queue_frame(state, encode_goaway(0, @h2_enhance_your_calm))
 
       state
       |> broadcast_close({:protocol_error, :mailbox_flood})
@@ -2048,7 +2079,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
             "GOAWAY(ENHANCE_YOUR_CALM), closing #{map_size(state.streams)} stream(s)"
         )
 
-        send_frame(state, encode_goaway(0, @h2_enhance_your_calm))
+        state = queue_frame(state, encode_goaway(0, @h2_enhance_your_calm))
 
         state
         |> broadcast_close({:protocol_error, :control_frame_flood})
@@ -2078,7 +2109,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
 
       {:error, reason} ->
         Logger.warning("[H2ConnectionHolder] HPACK decode error: #{inspect(reason)}")
-        send_frame(state, encode_goaway(0, H2HpackCodecPair.error_code(reason)))
+        state = queue_frame(state, encode_goaway(0, H2HpackCodecPair.error_code(reason)))
 
         state
         |> broadcast_close({:hpack_decode_error, reason})
@@ -2104,7 +2135,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
             "window — GOAWAY(FLOW_CONTROL_ERROR)"
         )
 
-        send_frame(state, encode_goaway(0, flow_control_error_code()))
+        state = queue_frame(state, encode_goaway(0, flow_control_error_code()))
 
         state
         |> broadcast_close({:protocol_error, :recv_window_overrun})
@@ -2121,7 +2152,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
         flow = H2FlowControl.record_recv_orphan(state.flow, flow_size)
         state = maybe_send_window_update(%{state | flow: flow}, 0)
 
-        send_frame(state, encode_rst_stream(sid, flow_control_error_code()))
+        state = queue_frame(state, encode_rst_stream(sid, flow_control_error_code()))
         state = dispatch_to_caller(state, sid, {:rst_stream, flow_control_error_code()})
         release_stream(state, sid, {:protocol_error, :recv_window_overrun})
     end
@@ -2150,7 +2181,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
           "[H2ConnectionHolder] invalid upstream SETTINGS: #{reason}; GOAWAY(#{code})"
         )
 
-        send_frame(state, encode_goaway(0, code))
+        state = queue_frame(state, encode_goaway(0, code))
 
         state
         |> broadcast_close({:settings_error, reason})
@@ -2185,7 +2216,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
             "[H2ConnectionHolder] zero-increment connection WINDOW_UPDATE — GOAWAY(PROTOCOL_ERROR)"
           )
 
-          send_frame(state, encode_goaway(0, protocol_error_code()))
+          state = queue_frame(state, encode_goaway(0, protocol_error_code()))
 
           state
           |> broadcast_close({:protocol_error, :zero_window_increment})
@@ -2198,7 +2229,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
             "[H2ConnectionHolder] zero-increment WINDOW_UPDATE on stream #{sid} — RST_STREAM(PROTOCOL_ERROR)"
           )
 
-          send_frame(state, encode_rst_stream(sid, protocol_error_code()))
+          state = queue_frame(state, encode_rst_stream(sid, protocol_error_code()))
           state = dispatch_to_caller(state, sid, {:rst_stream, protocol_error_code()})
           release_stream(state, sid, {:protocol_error, :zero_window_increment})
 
@@ -2211,7 +2242,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
             "[H2ConnectionHolder] connection WINDOW_UPDATE overflow — GOAWAY(FLOW_CONTROL_ERROR)"
           )
 
-          send_frame(state, encode_goaway(0, flow_control_error_code()))
+          state = queue_frame(state, encode_goaway(0, flow_control_error_code()))
 
           state
           |> broadcast_close({:protocol_error, :window_overflow})
@@ -2225,7 +2256,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
             "[H2ConnectionHolder] WINDOW_UPDATE overflow on stream #{sid} — RST_STREAM(FLOW_CONTROL_ERROR)"
           )
 
-          send_frame(state, encode_rst_stream(sid, flow_control_error_code()))
+          state = queue_frame(state, encode_rst_stream(sid, flow_control_error_code()))
           state = dispatch_to_caller(state, sid, {:rst_stream, flow_control_error_code()})
           release_stream(state, sid, {:protocol_error, :window_overflow})
       end
@@ -2279,8 +2310,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
 
   defp handle_frame({:ping, false, payload}, state) do
     # Echo ACK.
-    send_frame(state, encode_ping_ack(payload))
-    state
+    queue_frame(state, encode_ping_ack(payload))
   end
 
   defp handle_frame({:ping, true, _}, state), do: state
@@ -2305,7 +2335,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
     case H2HpackCodecPair.decode(state.codec, block) do
       {:ok, _decoded, new_codec} ->
         state = %{state | codec: new_codec}
-        send_frame(state, encode_rst_stream(promised_id, @h2_refused_stream))
+        state = queue_frame(state, encode_rst_stream(promised_id, @h2_refused_stream))
 
         :telemetry.execute(
           [:alternera, :streaming, :h2, :push_promise, :refused],
@@ -2327,7 +2357,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
       {:error, reason} ->
         Logger.warning("[H2ConnectionHolder] PUSH_PROMISE HPACK decode error: #{inspect(reason)}")
 
-        send_frame(state, encode_goaway(0, H2HpackCodecPair.error_code(reason)))
+        state = queue_frame(state, encode_goaway(0, H2HpackCodecPair.error_code(reason)))
 
         state
         |> broadcast_close({:hpack_decode_error, reason})
@@ -2388,7 +2418,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
         )
 
         if Map.has_key?(state.streams, sid) do
-          send_frame(state, encode_rst_stream(sid, protocol_error_code()))
+          state = queue_frame(state, encode_rst_stream(sid, protocol_error_code()))
           state = dispatch_to_caller(state, sid, {:rst_stream, protocol_error_code()})
           release_stream(state, sid, {:headers_priority_self_dependency, sid})
         else
@@ -2400,7 +2430,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
 
       {:error, reason} ->
         Logger.warning("[H2ConnectionHolder] HPACK decode error: #{inspect(reason)}")
-        send_frame(state, encode_goaway(0, H2HpackCodecPair.error_code(reason)))
+        state = queue_frame(state, encode_goaway(0, H2HpackCodecPair.error_code(reason)))
 
         state
         |> broadcast_close({:hpack_decode_error, reason})
@@ -2444,7 +2474,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
       })
 
     # ACK the SETTINGS.
-    send_frame(state, encode_settings_ack())
+    state = queue_frame(state, encode_settings_ack())
 
     # Broadcast settings change to all callers (per contract).
     broadcast_settings_changed(state, %{
@@ -2493,7 +2523,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
           pending_trailers: nil,
           paused?: false,
           # `open_stream/4`'s `:ack_sends` — report every write of this
-          # stream's request DATA to the owner (see notify_data_sent/3).
+          # stream's request DATA to the owner (see queue_data/4).
           ack_sends?: stream_opts.ack_sends?,
           # `open_stream/4`'s `:batch_events` (see flush_all_rx/1).
           batch_events?: stream_opts.batch_events?
@@ -2523,7 +2553,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
             state.peer_max_frame_size
           )
 
-        send_frame(new_state, frames)
+        new_state = queue_frame(new_state, frames)
 
         handle = %{
           holder: self(),
@@ -2583,9 +2613,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
         {:ok, state}
 
       _ ->
-        frame = encode_data(sid, <<>>, end_stream?)
-        send_frame(state, frame)
-        {:ok, state}
+        {:ok, queue_frame(state, encode_data(sid, <<>>, end_stream?))}
     end
   end
 
@@ -2640,7 +2668,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
       %{tenant_id: state.tenant_id, upstream_stream_id: sid, direction: :outbound, scope: scope}
     )
 
-    send_frame(state, encode_rst_stream(sid, @h2_cancel))
+    state = queue_frame(state, encode_rst_stream(sid, @h2_cancel))
     {:error, :send_queue_overflow, release_stream(state, sid, :send_queue_overflow)}
   end
 
@@ -2724,9 +2752,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
   # rides the final frame only when the backlog fully empties AND
   # `end_stream?` is set — a partial drain never carries the flag.
   defp send_pending_frames(state, sid, pending, psize, budget, end_stream?) do
-    {state, rest, sent} = write_pending(state, sid, pending, psize, budget, end_stream?, 0)
-    notify_data_sent(state, sid, sent)
-    {state, rest, sent}
+    write_pending(state, sid, pending, psize, budget, end_stream?, 0)
   end
 
   # @max_write_bytes of frames to a write: a 64 KiB piece is four frames at
@@ -2750,7 +2776,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
       )
 
     written = now_sent - sent
-    if written > 0, do: send_frame(state, frames)
+    state = if written > 0, do: queue_data(state, sid, frames, written), else: state
     left = budget - written
 
     if written > 0 and left > 0,
@@ -2758,22 +2784,27 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
       else: {state, rest, now_sent}
   end
 
-  # One event per batch of frames, AFTER the blocking socket writes returned:
-  # an upstream that stops reading its TCP socket while its H2 windows stay
-  # open makes `send_frame/2` block, and the owner must not credit its own
-  # peer for bytes that are still waiting behind that write.
-  defp notify_data_sent(_state, _sid, 0), do: :ok
+  # Request DATA, with the report its owner asked for (`:ack_sends`): kept
+  # beside the frames and sent once the write that carries them has returned
+  # (`write_queued/1`). An upstream that stops reading its TCP socket while
+  # its H2 windows stay open makes that write block, and the owner must not
+  # credit its own peer for bytes still waiting behind it.
+  defp queue_data(state, sid, frames, nbytes) do
+    state = queue_frame(state, frames)
 
-  defp notify_data_sent(state, sid, sent) do
-    case Map.fetch(state.streams, sid) do
-      {:ok, %{ack_sends?: true, caller: caller, ref: ref}} ->
-        send(caller, {:h2_stream, ref, {:data_sent, sent}})
-        :ok
+    case state.streams do
+      %{^sid => %{ack_sends?: true, caller: caller, ref: ref}} ->
+        %{state | out_reports: add_report(state.out_reports, caller, ref, nbytes)}
 
       _ ->
-        :ok
+        state
     end
   end
+
+  defp add_report([{caller, ref, sent} | reports], caller, ref, nbytes),
+    do: [{caller, ref, sent + nbytes} | reports]
+
+  defp add_report(reports, caller, ref, nbytes), do: [{caller, ref, nbytes} | reports]
 
   defp do_send_pending_frames(state, _sid, pending, _psize, budget, _end_stream?, sent, frames)
        when budget <= 0 do
@@ -3038,9 +3069,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
             state.peer_max_frame_size
           )
 
-        state = %{state | codec: new_codec}
-        send_frame(state, frames)
-        state
+        queue_frame(%{state | codec: new_codec}, frames)
     end
   end
 
@@ -3075,7 +3104,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
         "[H2ConnectionHolder] upstream PRIORITY frame with #{label} sid=#{sid} — RST_STREAM(#{code})"
       )
 
-      send_frame(state, encode_rst_stream(sid, code))
+      state = queue_frame(state, encode_rst_stream(sid, code))
       state = dispatch_to_caller(state, sid, {:rst_stream, code})
       release_stream(state, sid, release_reason)
     else
@@ -3246,8 +3275,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
     state =
       case Map.fetch(state.streams, sid) do
         {:ok, %{request_done?: false}} ->
-          send_frame(state, encode_rst_stream(sid, @h2_no_error))
-          state
+          queue_frame(state, encode_rst_stream(sid, @h2_no_error))
 
         {:ok, %{pending_end_stream?: true}} ->
           # `request_done?` is set when END_STREAM is QUEUED (window-blocked
@@ -3257,8 +3285,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
           # stream to free the upstream slot in lockstep (else its open-stream
           # count drifts and triggers REFUSED_STREAM bursts, exactly what the
           # request_done?: false branch above guards against).
-          send_frame(state, encode_rst_stream(sid, @h2_no_error))
-          state
+          queue_frame(state, encode_rst_stream(sid, @h2_no_error))
 
         _ ->
           state
@@ -3378,7 +3405,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
   defp maybe_send_window_update(state, sid) do
     case H2FlowControl.window_update_to_send(state.flow, sid) do
       {:ok, increment} ->
-        send_frame(state, encode_window_update(sid, increment))
+        state = queue_frame(state, encode_window_update(sid, increment))
 
         # The peer may send that much more; the drained count starts again.
         %{state | flow: H2FlowControl.window_update_sent(state.flow, sid, increment)}
@@ -3459,16 +3486,100 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
   defp set_active(socket, :tls), do: :ssl.setopts(socket, active: true)
   defp set_active(socket, :tcp), do: :inet.setopts(socket, active: true)
 
-  # W8.3: every call site fires-and-forgets, so a failed upstream send
-  # (GOAWAY/RST/WINDOW_UPDATE/DATA on a dying socket) was fully silent —
-  # log it here at the choke point. The socket-close event that follows
-  # drives the actual teardown; this is observability, not control flow.
-  defp send_frame(state, frame) do
-    case do_send_frame(state, frame) do
+  # What the holder writes is queued and goes out in as few socket writes as
+  # the traffic allows. A TLS write is a call to the connection's sender
+  # process, and the holder waits for its answer: with a write per frame a
+  # busy holder spent over 40% of its time in that wait, with messages
+  # queued behind it and the machine idle, and one connection carried little
+  # more than half of what it can.
+  #
+  # The queue is written when the mailbox is empty (`write_when_idle/1`), so
+  # a frame never waits for traffic that may not come, and a lone request is
+  # written at once. Under a steady load it is written at @max_queued_frames
+  # frames, @max_queued_messages messages or @max_write_bytes, whichever comes
+  # first: the send timeout bounds one write (see `write_pending/7`).
+  #
+  # The order on the wire is the order of the calls, which HPACK depends on.
+  # A caller that drops the state this returns drops its frame.
+  defp queue_frame(state, frame) do
+    bytes = IO.iodata_length(frame)
+
+    state =
+      if state.out_bytes + bytes > @max_write_bytes, do: write_queued(state), else: state
+
+    %{
+      state
+      | out: [state.out, frame],
+        out_frames: state.out_frames + 1,
+        out_bytes: state.out_bytes + bytes
+    }
+  end
+
+  # What every callback returns through. With nothing waiting the queue is
+  # written here, ahead of a call's reply: waking the caller first would add
+  # that to the time of a request on its own. Otherwise the zero timeout
+  # stands in for the check: it comes back as `:timeout` once the mailbox is
+  # empty, also when what was waiting is a system message, which no callback
+  # of ours sees.
+  defp write_when_idle({:reply, reply, state}) do
+    case write_if_due(state) do
+      %{out_frames: 0} = state -> {:reply, reply, state}
+      state -> {:reply, reply, state, 0}
+    end
+  end
+
+  defp write_when_idle({:noreply, state}) do
+    case write_if_due(state) do
+      %{out_frames: 0} = state -> {:noreply, state}
+      state -> {:noreply, state, 0}
+    end
+  end
+
+  # `terminate/2` writes what is queued.
+  defp write_when_idle({:stop, _reason, _state} = stop), do: stop
+
+  defp write_if_due(%{out_frames: 0} = state), do: state
+
+  defp write_if_due(%{out_frames: frames, out_bytes: bytes, out_messages: messages} = state)
+       when frames >= @max_queued_frames or bytes >= @max_write_bytes or
+              messages + 1 >= @max_queued_messages,
+       do: write_queued(state)
+
+  defp write_if_due(state) do
+    case Process.info(self(), :message_queue_len) do
+      {:message_queue_len, 0} -> write_queued(state)
+      _waiting -> %{state | out_messages: state.out_messages + 1}
+    end
+  end
+
+  defp write_queued(%{out_frames: 0} = state), do: state
+
+  defp write_queued(state) do
+    send_frames(state, state.out)
+
+    state.out_reports
+    |> Enum.reverse()
+    |> Enum.each(fn {caller, ref, nbytes} ->
+      send(caller, {:h2_stream, ref, {:data_sent, nbytes}})
+    end)
+
+    drop_queued(state)
+  end
+
+  # The socket is gone: there is nobody to write to.
+  defp drop_queued(state),
+    do: %{state | out: [], out_frames: 0, out_bytes: 0, out_messages: 0, out_reports: []}
+
+  # W8.3: a failed upstream send (GOAWAY/RST/WINDOW_UPDATE/DATA on a dying
+  # socket) is logged here at the choke point. The socket-close event that
+  # follows drives the actual teardown; this is observability, not control
+  # flow.
+  defp send_frames(state, frames) do
+    case do_send_frame(state, frames) do
       :ok ->
         :ok
 
-      {:error, :timeout} = err ->
+      {:error, :timeout} ->
         # The upstream read nothing for the whole send timeout and the socket
         # is closed under every stream on it (`send_timeout_close`); the
         # `:closed` failures that follow are its echo.
@@ -3479,17 +3590,15 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
             "#{map_size(state.streams)} stream(s) on it"
         )
 
-        err
-
-      {:error, reason} = err ->
+      {:error, reason} ->
         Logger.warning(
           "[H2ConnectionHolder] upstream send failed " <>
             "(#{state.upstream_transport} #{inspect(state.host)}:#{inspect(state.port)}): " <>
             inspect(reason)
         )
-
-        err
     end
+
+    :ok
   end
 
   defp do_send_frame(%{upstream_socket: socket, upstream_transport: :tls}, frame) do

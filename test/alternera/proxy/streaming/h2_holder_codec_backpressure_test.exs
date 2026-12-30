@@ -194,6 +194,131 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecBackpressureTest do
       refute_received {:"$gen_cast", {:ack_recv, _, _}}
     end
 
+    test "waits for the upstream events behind it and goes out in one write",
+         %{state: state, ref: ref, ref2: ref2, client: client} do
+      send(self(), {:h2_stream, ref, {:data, "first", false}})
+      send(self(), {:h2_stream, ref2, {:data, "second", false}})
+      before = writes(state)
+
+      state = state |> H2HolderCodec.test_step() |> H2HolderCodec.test_step()
+      assert writes(state) == before
+      refute_received {:"$gen_cast", _}
+
+      # No message waits: the write, and then the acks.
+      state = H2HolderCodec.test_step(state)
+      assert state.cork == nil
+      assert writes(state) == before + 1
+
+      assert {:ok, <<5::24, 0, 0, 1::32, "first", 6::24, 0, 0, 3::32, "second">>} =
+               :gen_tcp.recv(client, 0, 1_000)
+
+      assert_received {:"$gen_cast", {:ack_recv_many, acks}}
+      assert Enum.sort(acks) == [{1, 5}, {3, 6}]
+    end
+
+    test "is written before any other message is handled",
+         %{state: state, ref: ref, client: client} do
+      send(self(), {:h2_stream, ref, {:data, "ready", false}})
+      send(self(), {:tcp, state.inbound_socket, ping("waiting!")})
+
+      state = H2HolderCodec.test_step(state)
+      before = writes(state)
+      state = H2HolderCodec.test_step(state)
+
+      # The response, then the PING's own answer.
+      assert writes(state) == before + 2
+
+      assert {:ok, <<5::24, 0, 0, 1::32, "ready", 8::24, 6, 1, 0::32, "waiting!">>} =
+               :gen_tcp.recv(client, 31, 1_000)
+    end
+
+    test "passes 64 KiB in no write", %{state: state, ref: ref, ref2: ref2, client: client} do
+      bytes = :binary.copy("x", 40_000)
+      send(self(), {:h2_stream, ref, {:data, bytes, false}})
+      send(self(), {:h2_stream, ref2, {:data, bytes, false}})
+      state = put_in(state.flow.connection_send, 1_000_000)
+      before = writes(state)
+
+      state = state |> H2HolderCodec.test_step() |> H2HolderCodec.test_step()
+      assert writes(state) > before
+      state = H2HolderCodec.test_step(state)
+      assert state.cork == nil
+
+      {:ok, received} = :gen_tcp.recv(client, 80_000, 1_000)
+      assert byte_size(received) == 80_000
+    end
+
+    test "waits for no more than 64 upstream events that send nothing",
+         %{state: state, ref: ref} do
+      send(self(), {:h2_stream, ref, {:data, "ready", false}})
+      for _ <- 1..100, do: send(self(), {:h2_stream, ref, :flow_paused})
+      before = writes(state)
+
+      state = Enum.reduce(1..63, state, fn _, state -> H2HolderCodec.test_step(state) end)
+      assert writes(state) == before
+
+      state = H2HolderCodec.test_step(state)
+      assert writes(state) == before + 1
+    end
+
+    test "is written before a phase the loop waits for",
+         %{state: state, ref: ref, client: client} do
+      send(self(), {:h2_stream, ref, {:data, "ready", false}})
+      state = H2HolderCodec.test_step(state)
+      # As many phases pending as may be: the next one is waited for.
+      pending = Map.new(1..32, &{make_ref(), 100 + &1})
+      state = %{state | phase_monitors: pending}
+
+      # The phase itself reads what the client has got by then.
+      {state, seen} =
+        H2HolderCodec.test_start_phase(
+          state,
+          3,
+          fn -> :gen_tcp.recv(client, 14, 1_000) end,
+          fn state, outcome -> {state, outcome} end
+        )
+
+      assert seen == {:ok, {:ok, <<5::24, 0, 0, 1::32, "ready">>}}
+      # Still in, for what the event goes on to send.
+      assert state.cork == []
+    end
+
+    test "is written when a later event crashes its handler",
+         %{state: state, ref: ref, ref2: ref2, client: client} do
+      send(self(), {:h2_stream, ref, {:data, "ready", false}})
+      send(self(), {:h2_stream, ref2, {:data, :no_binary, false}})
+
+      _state = state |> H2HolderCodec.test_step() |> H2HolderCodec.test_step()
+
+      assert {:ok, <<5::24, 0, 0, 1::32, "ready">>} = :gen_tcp.recv(client, 0, 1_000)
+      assert_received {:"$gen_cast", {:ack_recv_many, [{1, 5}]}}
+    end
+
+    test "is not written twice when the handler wrote before it crashed",
+         %{state: state, ref: ref, ref2: ref2, client: client} do
+      state = put_in(state.flow.connection_send, 1_000_000)
+      bytes = :binary.copy("x", 40_000)
+      send(self(), {:h2_stream, ref, {:data, "ready", false}})
+
+      send(
+        self(),
+        {:h2_streams,
+         [
+           {ref, {:data, bytes, false}},
+           {ref2, {:data, bytes, false}},
+           {ref2, {:data, :no_binary, false}}
+         ]}
+      )
+
+      _state = state |> H2HolderCodec.test_step() |> H2HolderCodec.test_step()
+
+      # "ready" and the first 40,000 bytes (three frames), once.
+      assert {:ok, <<5::24, 0, 0, 1::32, "ready", _rest::binary>>} =
+               :gen_tcp.recv(client, 14 + 40_000 + 3 * 9, 1_000)
+
+      assert {:error, :timeout} = :gen_tcp.recv(client, 0, 100)
+    end
+
     test "one event alone is written and acked as ever", %{state: state, ref: ref, client: client} do
       _state = H2HolderCodec.test_handle_holder_stream_event(state, ref, {:data, "alone", false})
 
@@ -499,4 +624,11 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodecBackpressureTest do
   end
 
   defp parse_frames(_), do: []
+
+  defp writes(state) do
+    {:ok, [send_cnt: count]} = :inet.getstat(state.inbound_socket, [:send_cnt])
+    count
+  end
+
+  defp ping(payload), do: <<8::24, 6, 0, 0::32, payload::binary>>
 end
