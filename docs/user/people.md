@@ -337,8 +337,12 @@ Each person in People chooses, for each kind of mail, whether it comes
   goes, and again at most every three days.
 - **Someone writes in a conversation you are in**: the conversation of a
   system they decide about or look after, of a request that names one or
-  that they asked for, or one they wrote in before. The copy of what was
-  written down in their name follows this row too.
+  that they asked for, or one they wrote in before while they are a member
+  or have a part in the system, an outside contact included. Take their
+  part away and they hear no more of it. The copy of what was written down
+  in their name follows this row too. When a member wrote down what
+  someone else said, the mail names the member first. At most 20 of these
+  an hour go at once to one person; the rest wait for the morning summary.
 - **An alert opens on a system you decide about** (or look after), and
   **on a system you are told about**.
 - **An alert is over**.
@@ -354,7 +358,7 @@ photo beside the text, inside the mail itself, when they have one. The
 morning summary is text only.
 
 The morning summary is one mail with everything kept for it, grouped as
-waiting, alerts, conversations and requests done. It goes at 07:00 on
+waiting, alerts, conversations (the first 50 messages) and requests done. It goes at 07:00 on
 working days (Monday to Friday), and only when there is something in it.
 The installation's operator sets the time zone that 07:00 is in with
 `ALTERNERA_MAIL_TIME_ZONE` (UTC when unset).

@@ -410,6 +410,8 @@ sender can write that header too.
 The endpoint answers 202 when the mail was added; 422 when it was refused:
 DMARC did not pass, no recipient names anything here, the mail does not
 name exactly one sender, it is an automatic reply, or it cannot be read;
+429 when the sender or the conversation has reached its hourly limit, so
+have the mail server keep the mail and hand it on again later;
 400 when a header is missing; 401 on a wrong secret and 503 when no secret
 is set. The log has a warning with the reason for each refusal.
 

@@ -471,7 +471,7 @@ defmodule Alternera.ExportImport.ConversationsImportTest do
     assert %{created: 0, updated: 0, unchanged: 4} = again.conversation_messages
   end
 
-  test "an imported copy is older than an hour, so it uses up no one's copies", ctx do
+  test "an imported copy keeps when it was mailed", ctx do
     {:ok, %{conversation_messages: messages}} = ConversationRecords.export(ctx.source.id)
     now = DateTime.utc_now()
     week_ago = DateTime.add(now, -7, :day)
@@ -506,7 +506,7 @@ defmodule Alternera.ExportImport.ConversationsImportTest do
 
     just_now = Enum.find(on_request, &(&1.body == "Just now."))
     assert just_now.copy_sent_to == "sam.cole@example.com"
-    assert DateTime.diff(DateTime.utc_now(), just_now.copy_sent_at) > 3600
+    assert DateTime.compare(just_now.copy_sent_at, now) == :eq
 
     last_week = Enum.find(on_request, &(&1.body == "Last week."))
     assert DateTime.compare(last_week.copy_sent_at, week_ago) == :eq

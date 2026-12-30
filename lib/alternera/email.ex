@@ -11,6 +11,9 @@ defmodule Alternera.Email do
   installation with no saved email settings, or with email switched off, or
   without the `:multi_user` licence feature, sends no mail at all.
 
+  Every mail is marked as automatic (`Auto-Submitted: auto-generated`), so a
+  mailbox that answers by itself does not answer it.
+
   ## Two SMTP authentication modes
 
   `SystemSettings.email/0`'s `:auth` field picks between:
@@ -137,7 +140,7 @@ defmodule Alternera.Email do
           {:ok, term()} | {:error, term()}
   def deliver(%Swoosh.Email{} = email, settings) when is_map(settings) do
     if SystemSettings.email_enabled?(settings) do
-      {result, extra_secrets} = attempt_deliver(email, settings)
+      {result, extra_secrets} = email |> automatic() |> attempt_deliver(settings)
 
       log_if_failed(email, result, [
         settings.password,
@@ -403,6 +406,14 @@ defmodule Alternera.Email do
       )
 
       :error
+  end
+
+  # Every mail from here is sent by the product and not by a person: said so
+  # (RFC 3834), an out-of-office or a ticket system does not answer it.
+  defp automatic(email) do
+    email
+    |> Swoosh.Email.header("Auto-Submitted", "auto-generated")
+    |> Swoosh.Email.header("X-Auto-Response-Suppress", "OOF, AutoReply")
   end
 
   ## ── mailer dispatch (with test seams — see moduledoc) ─────────────────

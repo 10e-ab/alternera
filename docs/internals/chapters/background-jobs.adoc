@@ -106,7 +106,8 @@ pinned to it (<<boot-and-supervision>>).
 
 | `Workers.MorningMailWorker`
 | hourly; works at 07 on working days
-| When `PersonMail.morning?/1` holds (07:00 to 07:59, Monday to Friday, in
+| Every hour, `Conversations.MailLimits.prune/0` deletes the mail counts
+  older than an hour (<<conversations>>). When `PersonMail.morning?/1` holds (07:00 to 07:59, Monday to Friday, in
   `config :alternera, :mail_time_zone`, read from
   `ALTERNERA_MAIL_TIME_ZONE` at boot, which refuses an unknown zone; UTC
   when unset), first `Intakes.Mail.send_reminders/1`, then

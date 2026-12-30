@@ -21,6 +21,7 @@ defmodule Alternera.Conversations.Threads do
   require Logger
 
   alias Alternera.Conversations.Document
+  alias Alternera.Conversations.MailLimits
   alias Alternera.Conversations.Message
   alias Alternera.Email
   alias Alternera.Intakes.Markdown
@@ -31,7 +32,6 @@ defmodule Alternera.Conversations.Threads do
   alias Alternera.Landscape.PersonMail
   alias Alternera.Landscape.Systems
   alias Alternera.MailAddresses
-  alias Alternera.Repo
   alias Alternera.SystemSettings
 
   @type subject :: {:intake | :system | :person, String.t()}
@@ -48,13 +48,6 @@ defmodule Alternera.Conversations.Threads do
   @type copy :: :sent | :queued | :none | {:not_sent, not_sent()}
 
   @subject_field %{intake: :intake_id, system: :system_id, person: :person_id}
-  # How many copies one member may have mailed in an hour: a copy comes
-  # from the installation's own sender, so it is not a way to mail anyone
-  # anything at will.
-  @copies_per_hour 20
-  # How many copies one person may be mailed in an hour, from every member
-  # together: they never asked for them.
-  @copies_per_person_hour 5
   @list_limit 500
 
   # ---- Reading --------------------------------------------------------------
@@ -503,10 +496,14 @@ defmodule Alternera.Conversations.Threads do
         {{:not_sent, :turned_off}, message}
 
       PersonMail.timing(person, :conversation, about(message)) == :summary ->
-        {queue_copy(message, person, opts), message}
+        within_limits(message, address, actor, fn ->
+          {queue_copy(message, person, opts), message}
+        end)
 
       true ->
-        claim_and_send(message, person, actor, address, settings, opts)
+        within_limits(message, address, actor, fn ->
+          deliver_copy(message, person, actor, address, settings, opts)
+        end)
     end
   end
 
@@ -524,133 +521,77 @@ defmodule Alternera.Conversations.Threads do
     })
   end
 
-  # The copy is claimed (`copy_sent_to` set) before the copies are counted,
-  # so adds running at once each see the others' claims and together never
-  # pass the limit; a claim over the limit, or a mail that does not go, is
-  # taken back.
-  defp claim_and_send(message, person, actor, address, settings, opts) do
-    with {:ok, claimed} <- set_copy(message, address),
-         :ok <- within_limit(claimed),
-         :ok <- within_recipient_limit(claimed),
-         {:ok, _} <-
-           Email.deliver(copy_mail(claimed, person, actor, address, settings, opts), settings) do
-      {:sent, claimed}
-    else
-      {:error, :over_limit} ->
+  # A copy comes from the installation's own sender and the person never
+  # asked for it, so it is not a way to mail anyone anything at will: it
+  # counts for the member and for the address, sent now or kept for the
+  # morning (`MailLimits`), and no longer when it did not go.
+  defp within_limits(message, address, actor, send) do
+    limits = [copies_by_member: message.author_user_id, copies_to_address: address]
+
+    case MailLimits.take(limits) do
+      {:ok, taken} ->
+        {copy, message} = send.()
+        if match?({:not_sent, _reason}, copy), do: MailLimits.give_back(taken)
+        {copy, message}
+
+      {:error, :copies_by_member} ->
         Logger.warning(
-          "Conversations: no copy of message #{message.id}: #{Submissions.user_name(actor)} sent #{@copies_per_hour} copies in the last hour"
+          "Conversations: no copy of message #{message.id}: #{Submissions.user_name(actor)} reached the copies an hour of one member"
         )
 
-        {{:not_sent, :member_limit}, unclaim(message)}
+        {{:not_sent, :member_limit}, message}
 
-      {:error, :recipient_over_limit} ->
+      {:error, :copies_to_address} ->
         Logger.warning(
-          "Conversations: no copy of message #{message.id}: #{address} was sent #{@copies_per_person_hour} copies in the last hour"
+          "Conversations: no copy of message #{message.id}: #{address} reached the copies an hour to one person"
         )
 
-        {{:not_sent, :person_limit}, unclaim(message)}
+        {{:not_sent, :person_limit}, message}
+    end
+  end
+
+  defp deliver_copy(message, person, actor, address, settings, opts) do
+    case Email.deliver(copy_mail(message, person, actor, address, settings, opts), settings) do
+      {:ok, _} ->
+        {:sent, mark_copied(message, address)}
 
       {:error, error} ->
         Logger.error(
           "Conversations: the copy of message #{message.id} to #{address} failed: #{inspect(error)}"
         )
 
-        {{:not_sent, :failed}, unclaim(message)}
+        {{:not_sent, :failed}, message}
     end
   end
 
-  # `:copy_sent` is forbidden to every actor (a member could otherwise
-  # clear their own claims and so the limit); only this module sets it.
-  defp set_copy(message, address),
-    do:
-      Ash.update(
-        message,
-        %{copy_sent_to: address, copy_sent_at: address && DateTime.utc_now()},
-        action: :copy_sent,
-        authorize?: false,
-        tenant: message.tenant_id
-      )
-
-  # A claim that cannot be taken back stays: it counts against the
-  # member's and the person's limits until its hour is over, though no
-  # mail went. That errs toward fewer copies, never more.
-  defp unclaim(message) do
-    case set_copy(message, nil) do
+  # `:copy_sent` is forbidden to every actor; only this module sets it.
+  defp mark_copied(message, address) do
+    message
+    |> Ash.update(%{copy_sent_to: address, copy_sent_at: DateTime.utc_now()},
+      action: :copy_sent,
+      authorize?: false,
+      tenant: message.tenant_id
+    )
+    |> case do
       {:ok, message} ->
         message
 
       {:error, error} ->
         Logger.error(
-          "Conversations: taking back the copy claim of message #{message.id} failed: #{inspect(error)}"
+          "Conversations: noting the copy of message #{message.id} failed: #{inspect(error)}"
         )
 
         message
     end
   end
 
-  # Within the limit: the recorder's claimed copies in the last hour, this
-  # one included, are at most `@copies_per_hour`. A count that fails is
-  # over the limit.
-  defp within_limit(%{author_user_id: user_id}) do
-    since = DateTime.add(DateTime.utc_now(), -3600, :second)
-
-    # Counted across every tenant: the limit guards the installation's one
-    # sender, which a member of several tenants shares between them.
-    # (Imported here, not for the module: Swoosh.Email's `from/2` is
-    # imported in `copy_mail/6`.)
-    import Ecto.Query, only: [from: 2]
-
-    query =
-      from m in "conversation_messages",
-        where:
-          m.author_user_id == type(^user_id, :binary_id) and not is_nil(m.copy_sent_to) and
-            m.copy_sent_at > ^since,
-        select: count()
-
-    case count_copies(query) do
-      {:ok, count} when count <= @copies_per_hour ->
-        :ok
-
-      {:ok, _count} ->
-        {:error, :over_limit}
-
-      {:error, error} ->
-        Logger.error("Conversations: counting the copies of #{user_id} failed: #{inspect(error)}")
-        {:error, :over_limit}
-    end
-  end
-
-  # Within the person's limit: the copies to this address in the last hour,
-  # from anyone in any tenant and this one included, are at most
-  # `@copies_per_person_hour`. A count that fails is over the limit.
-  defp within_recipient_limit(%{copy_sent_to: address}) do
-    since = DateTime.add(DateTime.utc_now(), -3600, :second)
-    import Ecto.Query, only: [from: 2]
-
-    query =
-      from m in "conversation_messages",
-        where:
-          not is_nil(m.copy_sent_to) and
-            fragment("lower(?)", m.copy_sent_to) == fragment("lower(?)", ^address) and
-            m.copy_sent_at > ^since,
-        select: count()
-
-    case count_copies(query) do
-      {:ok, count} when count <= @copies_per_person_hour ->
-        :ok
-
-      {:ok, _count} ->
-        {:error, :recipient_over_limit}
-
-      {:error, error} ->
-        Logger.error("Conversations: counting the copies to #{address} failed: #{inspect(error)}")
-        {:error, :recipient_over_limit}
-    end
-  end
-
   @doc "The hourly copy limits: per member, and per person from everyone."
   @spec copy_limits() :: %{member: pos_integer(), person: pos_integer()}
-  def copy_limits, do: %{member: @copies_per_hour, person: @copies_per_person_hour}
+  def copy_limits,
+    do: %{
+      member: MailLimits.limit(:copies_by_member),
+      person: MailLimits.limit(:copies_to_address)
+    }
 
   @doc """
   Whether the actor may mail a person a copy in the tenant (`Message`'s
@@ -661,13 +602,6 @@ defmodule Alternera.Conversations.Threads do
     Message
     |> Ash.ActionInput.for_action(:may_copy, %{}, actor: actor, tenant: tenant_id)
     |> Ash.can?(actor, maybe_is: false)
-  end
-
-  # A count that fails is reported, so the limit fails closed.
-  defp count_copies(query) do
-    {:ok, Repo.one(query)}
-  rescue
-    error -> {:error, error}
   end
 
   @doc false

@@ -19,7 +19,9 @@ defmodule Alternera.Conversations do
   holds the operations the pages, the MCP tools and the import share, run
   as the acting user under the resources' policies.
 
-  Free in every installation: nothing here sends anything to anyone.
+  Free in every installation. The people in a conversation are told by mail
+  (`Conversations.Mail`) where mail to people is licensed, within hourly
+  limits (`Conversations.MailLimits`).
   """
 
   use Boundary,
@@ -35,5 +37,6 @@ defmodule Alternera.Conversations do
     resource Alternera.Conversations.Message
     resource Alternera.Conversations.Document
     resource Alternera.Conversations.SeenAddress
+    resource Alternera.Conversations.MailCount
   end
 end

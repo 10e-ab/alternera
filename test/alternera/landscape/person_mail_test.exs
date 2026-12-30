@@ -14,8 +14,9 @@ defmodule Alternera.Landscape.PersonMailTest do
   import Alternera.TestHelpers
   import Swoosh.TestAssertions
 
+  alias Alternera.Accounts.UserTenantMembership
   alias Alternera.Alerts.{About, Book}
-  alias Alternera.Conversations.Threads
+  alias Alternera.Conversations.{MailLimits, Threads}
   alias Alternera.Intakes.{Intake, Types}
   alias Alternera.Intakes.Mail, as: RequestMail
   alias Alternera.Landscape.{MailItem, People, PersonMail, Pictures, Systems}
@@ -336,6 +337,218 @@ defmodule Alternera.Landscape.PersonMailTest do
                  body: "Every five minutes is fine.",
                  copy: true
                })
+    end
+  end
+
+  describe "who a conversation tells, and how often" do
+    setup ctx do
+      mia = person!(ctx.tenant, ctx.admin, "Mia Ross", %{mail_conversation: :at_once})
+      {:ok, _} = People.set_part(mia, ctx.erp, ctx.admin, :looks_after)
+      drain()
+      %{mia: mia}
+    end
+
+    defp write!(ctx, attrs, opts \\ []) do
+      {:ok, message} =
+        Threads.add_message(
+          ctx.tenant.id,
+          Keyword.get(opts, :actor, ctx.admin),
+          {:system, ctx.erp.id},
+          Map.merge(%{kind: :note, body: "The ERP is down on Sunday."}, attrs),
+          Keyword.take(opts, [:mail])
+        )
+
+      message
+    end
+
+    defp mailed do
+      receive do
+        {:email, mail} -> [mail | mailed()]
+      after
+        0 -> []
+      end
+    end
+
+    test "a mail names who wrote it down, not only who is said to have said it", ctx do
+      viewer = create_user(%{name: "Lee Park"})
+      create_membership(viewer, ctx.tenant, "log_viewer")
+      drain()
+
+      {:ok, _, :none} =
+        Threads.record_said(ctx.tenant.id, viewer, {:system, ctx.erp.id}, %{
+          how: :call,
+          name: "Finance\r\nBcc: x@example.com",
+          body: "Pay the new account."
+        })
+
+      assert [mail] = mailed()
+
+      assert mail.subject ==
+               "Lee Park wrote down what Finance Bcc: x@example.com said about ERP"
+
+      write!(ctx, %{kind: :mail, author_name: "Jo Park", forwarded_by: "Tom Baker"},
+        actor: SystemActor.new()
+      )
+
+      assert [%{subject: "Tom Baker forwarded what Jo Park wrote about ERP"}] = mailed()
+    end
+
+    test "someone else's words never carry their photo", ctx do
+      {:ok, _} = Pictures.set(ctx.sam, ctx.admin, %{"kind" => "image", "image" => png(40, 40)})
+      said = %{author_name: "Sam Cole", author_person_id: ctx.sam.id}
+
+      write!(ctx, said)
+      assert [%{attachments: []}] = mailed()
+
+      # What Sam wrote, as a guest page or a mail from Sam adds it.
+      write!(ctx, said, actor: SystemActor.new())
+      assert [%{attachments: [_photo], subject: "Sam Cole wrote about ERP"}] = mailed()
+    end
+
+    test "who wrote in it hears more only while they belong", ctx do
+      ana = person!(ctx.tenant, ctx.admin, "Ana Lind", %{mail_conversation: :at_once})
+      {:ok, _} = People.set_part(ana, ctx.erp, ctx.admin, :outside_contact)
+      kim_login = create_user(%{name: "Kim Lane"})
+      membership = create_membership(kim_login, ctx.tenant, "developer")
+
+      kim =
+        person!(ctx.tenant, ctx.admin, "Kim Lane", %{
+          mail_conversation: :at_once,
+          user_id: kim_login.id
+        })
+
+      stranger = person!(ctx.tenant, ctx.admin, "Max Hill", %{mail_conversation: :at_once})
+
+      for person <- [ana, kim, stranger] do
+        write!(ctx, %{author_name: person.name, author_person_id: person.id},
+          actor: SystemActor.new()
+        )
+      end
+
+      drain()
+
+      told = fn ->
+        write!(ctx, %{})
+        mailed() |> Enum.map(fn %{to: [{name, _}]} -> name end) |> Enum.sort()
+      end
+
+      # Max never had a part: one mail to the address opens nothing.
+      assert told.() == ["Ana Lind", "Kim Lane", "Mia Ross"]
+
+      {:ok, _} = People.set_part(ana, ctx.erp, ctx.admin, nil)
+      Ash.Seed.update!(membership, %{disabled: true})
+      drain()
+      assert told.() == ["Mia Ross"]
+    end
+
+    test "past 20 an hour to one address the rest wait for the morning", ctx do
+      for _ <- 1..21, do: write!(ctx, %{})
+      assert length(mailed()) == 20
+      assert [%{kind: :conversation, sent_at: nil}] = items(ctx.mia)
+
+      # Another message's writer changes nothing for the address.
+      other = create_user(%{name: "Kim Lane"})
+      create_membership(other, ctx.tenant, "developer")
+      drain()
+      write!(ctx, %{}, actor: other)
+      assert mailed() == []
+      assert length(items(ctx.mia)) == 2
+    end
+
+    test "what waits for the morning is not counted as sent", ctx do
+      {:ok, mia} = People.update(ctx.mia, ctx.admin, %{mail_conversation: :summary})
+      for _ <- 1..21, do: write!(ctx, %{})
+      {:ok, _} = People.update(mia, ctx.admin, %{mail_conversation: :at_once})
+      write!(ctx, %{})
+      assert length(mailed()) == 1
+    end
+
+    test "a message told to nobody mails nobody", ctx do
+      write!(ctx, %{}, mail: %{nobody: true})
+      assert mailed() == []
+      assert items(ctx.sam) == []
+    end
+
+    test "a mail that arrived counts for the address that sent it, who is not told", ctx do
+      {:ok, _} = People.update(ctx.mia, ctx.admin, %{email: "mia.ross@example.com"})
+      sent = %{from: "mia.ross@example.com"}
+      forwarded = &%{kind: :mail, author_name: &1, forwarded_by: "Mia Ross"}
+      write!(ctx, forwarded.("Jo Park"), actor: SystemActor.new(), mail: sent)
+      assert mailed() == []
+
+      key = "#{ctx.tenant.id} jo@example.com"
+      for _ <- 1..100, do: {:ok, _} = MailLimits.take(told_by_writer: key)
+
+      # Another name each time is still the same sender.
+      write!(ctx, %{kind: :mail, author_name: "Jo #{key}"},
+        actor: SystemActor.new(),
+        mail: %{from: "jo@example.com"}
+      )
+
+      assert mailed() == []
+      assert [_] = items(ctx.mia)
+    end
+
+    test "who asked for a request hears of it while their login is in the tenant", ctx do
+      login = create_user(%{name: "Kim Lane"})
+
+      membership =
+        Ash.Seed.seed!(UserTenantMembership, %{
+          user_id: login.id,
+          tenant_id: ctx.tenant.id,
+          role: :guest
+        })
+
+      person!(ctx.tenant, ctx.admin, "Kim Lane", %{
+        mail_conversation: :at_once,
+        user_id: login.id
+      })
+
+      request = request!(ctx, "Stock levels", [], login)
+      drain()
+
+      told = fn ->
+        {:ok, _} =
+          Threads.add_message(ctx.tenant.id, ctx.admin, {:intake, request.id}, %{
+            kind: :note,
+            body: "Soon."
+          })
+
+        mailed() |> Enum.map(fn %{to: [{name, _}]} -> name end)
+      end
+
+      assert told.() == ["Kim Lane"]
+      Ash.Seed.update!(membership, %{disabled: true})
+      assert told.() == []
+    end
+
+    test "the morning lists 50 messages and says how many more", ctx do
+      for n <- 1..52, do: write!(ctx, %{body: "Message #{n}."})
+
+      # A copy has no page to read it on, so it is never one of the "more".
+      {:ok, _, :queued} =
+        Threads.record_said(ctx.tenant.id, ctx.admin, {:system, ctx.erp.id}, %{
+          how: :call,
+          name: "Sam Cole",
+          body: "Said on a call.",
+          copy: true
+        })
+
+      drain()
+      PersonMail.send_summaries()
+      mail = Enum.find(mailed(), &match?([{"Sam Cole", _}], &1.to))
+      assert mail.subject == "Your morning summary: 53 things"
+      assert mail.text_body =~ "Said on a call."
+      assert mail.text_body =~ "Message 50."
+      refute mail.text_body =~ "Message 51."
+      assert mail.text_body =~ "And 2 more."
+    end
+
+    test "every mail says it is automatic", ctx do
+      write!(ctx, %{})
+      assert [%{headers: headers}] = mailed()
+      assert headers["Auto-Submitted"] == "auto-generated"
+      assert headers["X-Auto-Response-Suppress"] == "OOF, AutoReply"
     end
   end
 

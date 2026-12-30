@@ -536,8 +536,8 @@ and `global?`, the system actor alone; deleted with its person or
 tenant) with `sent_at` nil. `send_summaries/0` reads every unsent item,
 drops (marks sent) those whose kind the person has since turned off, and
 sends each person one mail, "Your morning summary: n things", grouped as
-waiting, alerts, conversations and requests done, marking its items sent
-only when it went; a person with no address has theirs dropped, and a
+waiting, alerts, conversations (every copy, the first 50 messages, then how many more) and
+requests done, marking its items sent only when it went; a person with no address has theirs dropped, and a
 failed send stays for the next morning. `remind/3` sends the
 `:reminder` (one request by title, several as a list) unless a
 `:reminder` item for the person is newer than three days; a reminder

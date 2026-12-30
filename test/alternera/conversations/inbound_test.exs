@@ -11,7 +11,7 @@ defmodule Alternera.Conversations.InboundTest do
   import Alternera.TestHelpers
 
   alias Alternera.Accounts.MemberName
-  alias Alternera.Conversations.{Inbound, Threads}
+  alias Alternera.Conversations.{Inbound, MailLimits, Threads}
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Types
   alias Alternera.Landscape.{People, Systems}
@@ -235,7 +235,74 @@ defmodule Alternera.Conversations.InboundTest do
 
     assert {:error, :automatic_reply} = Inbound.receive_mail(auto.("Auto-Replied"), [to])
     assert {:ok, [_]} = Inbound.receive_mail(auto.("auto-generated"), [to])
+    assert {:ok, [_]} = Inbound.receive_mail(auto.("no"), [to])
+
+    for line <- ["X-Autoreply: yes", "X-Autorespond: away", "Precedence: auto_reply"] do
+      raw = mail(to, "sam@example.com", "Away", "Back Monday", line <> "\r\n")
+      assert {:error, :automatic_reply} = Inbound.receive_mail(raw, [to])
+    end
   end
+
+  test "what no person wrote is told apart from what one did", ctx do
+    to = MailAddresses.for_system(ctx.tenant.id, ctx.erp)
+
+    automatic = fn from, extra ->
+      {:ok, mail} = Inbound.read(mail(to, from, "Hello", "Text", extra))
+      mail.automatic
+    end
+
+    assert automatic.("sam@example.com", "") == nil
+    assert automatic.("sam@example.com", "Auto-Submitted: no (a person)\r\n") == nil
+    assert automatic.("sam@example.com", "Precedence: list\r\n") == nil
+    assert automatic.("sam@example.com", "Auto-Submitted: auto-generated; a=b\r\n") == :notice
+    assert automatic.("sam@example.com", "Precedence: Bulk\r\n") == :notice
+    assert automatic.("sam@example.com", "Return-Path: <>\r\n") == :notice
+    assert automatic.("noreply@example.com", "") == :notice
+    assert automatic.("system-support@example.com", "") == nil
+    assert automatic.("noreply@example.com", "Auto-Submitted: auto-replied\r\n") == :reply
+  end
+
+  test "past an hourly limit a mail is refused for now, for every address on it", ctx do
+    {:ok, pay} = Systems.create(ctx.tenant.id, ctx.admin, %{key: "payments", name: "Payments"})
+    erp_address = MailAddresses.for_system(ctx.tenant.id, ctx.erp)
+    pay_address = MailAddresses.for_system(ctx.tenant.id, pay)
+    raw = &mail(erp_address, &1, "Again", "And again")
+    limit = MailLimits.limit(:received_from)
+
+    for _ <- 1..limit do
+      assert {:ok, _} = MailLimits.take(received_from: "#{ctx.tenant.id} sam@example.com")
+    end
+
+    assert {:error, :too_many} = Inbound.receive_mail(raw.("SAM@example.com"), [erp_address])
+    assert {:ok, [_]} = Inbound.receive_mail(raw.("mia@example.com"), [erp_address])
+
+    for _ <- 2..MailLimits.limit(:received_on) do
+      assert {:ok, _} = MailLimits.take(received_on: ctx.erp.id)
+    end
+
+    # Nothing is added to Payments either, so the retry adds it once.
+    assert {:error, :too_many} =
+             Inbound.receive_mail(raw.("mia@example.com"), [erp_address, pay_address])
+
+    assert {:ok, []} = Threads.messages(ctx.tenant.id, ctx.admin, {:system, pay.id})
+
+    # A conversation strangers filled still takes mail from who is known.
+    {:ok, _} = People.create(ctx.tenant.id, ctx.admin, %{name: "Jo", email: "jo@example.com"})
+    assert {:ok, [_]} = Inbound.receive_mail(raw.("jo@example.com"), [erp_address])
+
+    conn =
+      build_conn()
+      |> put_req_header("alternera-mail-secret", secret())
+      |> put_req_header("alternera-mail-recipient", erp_address)
+      |> put_req_header("alternera-mail-dmarc", "pass")
+      |> put_req_header("content-type", "message/rfc822")
+      |> post("/api/mail/inbound", raw.("mia@example.com"))
+
+    assert json_response(conn, 429)["error"] =~ "Try again later"
+  end
+
+  defp secret,
+    do: Application.fetch_env!(:alternera, AlterneraWeb.MailInboundController)[:secret]
 
   test "the endpoint needs the secret, the envelope and a DMARC pass", %{conn: conn} = ctx do
     to = MailAddresses.for_system(ctx.tenant.id, ctx.erp)

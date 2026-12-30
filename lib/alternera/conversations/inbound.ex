@@ -26,7 +26,14 @@ defmodule Alternera.Conversations.Inbound do
   another than the one shown (the address is read before encoded words are
   decoded, as the mail server reads it), and an automatic reply (RFC 3834) with
   `{:error, :automatic_reply}`: it answers a mail Alternera sent, and
-  would be answered by another.
+  would be answered by another. Any other mail no person wrote (a notice, a
+  bulk mail, one from an address like `noreply@`) is added and told to
+  nobody by mail, for the same reason.
+
+  One address may send so many mails an hour to a tenant, and one
+  conversation take so many from addresses that are neither a member's nor
+  in People (`MailLimits`); past either the whole mail is refused with
+  `{:error, :too_many}`, to be handed on again later.
 
   A mail whose recipients name nothing here is refused with
   `{:error, :no_recipient}`; one that cannot be read with
@@ -37,12 +44,14 @@ defmodule Alternera.Conversations.Inbound do
   require Logger
 
   alias Alternera.Accounts.MemberName
-  alias Alternera.Conversations.{SeenAddress, Threads}
+  alias Alternera.Conversations.{MailLimits, SeenAddress, Threads}
   alias Alternera.Landscape.{People, Systems}
   alias Alternera.MailAddresses
   alias Alternera.SystemActor
 
   @max_subjects 5
+  # Looks automatic on the People page; `@no_person` is what is sure to be.
+  @no_person ~r/^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounces?)[@+._-]/i
   @automatic ~r/^(no-?reply|do-?not-?reply|notifications?|mailer-daemon|postmaster|bounces?|alerts?|system)[@+._-]/i
 
   @doc """
@@ -52,12 +61,13 @@ defmodule Alternera.Conversations.Inbound do
   """
   @spec receive_mail(binary(), [String.t()]) ::
           {:ok, [map()]}
-          | {:error, :no_recipient | :no_sender | :automatic_reply | :unreadable}
+          | {:error, :no_recipient | :no_sender | :automatic_reply | :too_many | :unreadable}
   def receive_mail(raw, recipients) when is_binary(raw) and is_list(recipients) do
     with {:ok, mail} <- read(raw),
          :ok <- one_sender(mail),
          :ok <- no_reply(mail),
-         [_ | _] = targets <- targets(recipients) do
+         [_ | _] = targets <- targets(recipients),
+         :ok <- within_limits(targets, mail.from.address) do
       {:ok, Enum.flat_map(targets, &deliver(&1, mail))}
     else
       [] ->
@@ -68,6 +78,9 @@ defmodule Alternera.Conversations.Inbound do
 
       {:error, :automatic_reply} ->
         refuse(:automatic_reply, "it is an automatic reply", recipients)
+
+      {:error, :too_many} ->
+        refuse(:too_many, "an hourly limit is reached", recipients)
 
       # Logged by `read/1`.
       {:error, :unreadable} ->
@@ -96,8 +109,36 @@ defmodule Alternera.Conversations.Inbound do
   defp other_address?(%{bare: bare, address: address}),
     do: String.contains?(bare, "@") and String.downcase(bare) != address
 
-  defp no_reply(%{auto_submitted: "auto-replied" <> _}), do: {:error, :automatic_reply}
+  defp no_reply(%{automatic: :reply}), do: {:error, :automatic_reply}
   defp no_reply(_mail), do: :ok
+
+  # Counted for the sender once in each tenant and for each conversation, all
+  # or none: a mail one conversation cannot take now is handed on again
+  # later for all of them, so it is neither lost there nor added twice
+  # elsewhere. A conversation's own limit is for senders nobody here knows,
+  # who could otherwise fill it and keep everyone else out.
+  defp within_limits(targets, from) do
+    tenants = targets |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
+    strange = Enum.reject(tenants, &known?(&1, from))
+
+    limits =
+      for(tenant_id <- tenants, do: {:received_from, "#{tenant_id} #{from}"}) ++
+        for {tenant_id, {_kind, id}} <- targets, tenant_id in strange, do: {:received_on, id}
+
+    case MailLimits.take(limits) do
+      {:ok, _taken} ->
+        :ok
+
+      {:error, limit} ->
+        Logger.warning("Inbound mail: #{limit} reached for #{inspect(targets)}")
+        {:error, :too_many}
+    end
+  end
+
+  defp known?(tenant_id, address) do
+    Map.has_key?(members_by_address(tenant_id), address) or
+      Map.has_key?(people_by_address(tenant_id), address)
+  end
 
   # --- Reading the mail ---------------------------------------------
 
@@ -120,8 +161,7 @@ defmodule Alternera.Conversations.Inbound do
      %{
        from: List.first(senders),
        senders: senders,
-       auto_submitted:
-         headers |> header("auto-submitted") |> to_string() |> String.trim() |> String.downcase(),
+       automatic: automatic(headers, List.first(senders)),
        to: addresses(header(raw, "to")),
        cc: addresses(header(raw, "cc")),
        subject: header(headers, "subject"),
@@ -137,6 +177,41 @@ defmodule Alternera.Conversations.Inbound do
     kind, reason ->
       Logger.error("Inbound mail could not be read: #{inspect({kind, reason})}")
       {:error, :unreadable}
+  end
+
+  # `:reply` for a mail a mailbox answered by itself, `:notice` for any other
+  # no person wrote, nil for a person's. Not every responder says it is one,
+  # which is what the hourly limits are for.
+  defp automatic(headers, from) do
+    cond do
+      reply?(headers) -> :reply
+      notice?(headers) or (from != nil and Regex.match?(@no_person, from.address)) -> :notice
+      true -> nil
+    end
+  end
+
+  defp reply?(headers) do
+    said(headers, "auto-submitted") == "auto-replied" or
+      said(headers, "precedence") == "auto_reply" or
+      said(headers, "x-autoreply") not in ["", "no"] or
+      said(headers, "x-autorespond") not in ["", "no"]
+  end
+
+  defp notice?(headers) do
+    said(headers, "auto-submitted") not in ["", "no"] or
+      said(headers, "precedence") in ["bulk", "junk"] or
+      said(headers, "return-path") == "<>"
+  end
+
+  # A header's word, without its parameters or a comment.
+  defp said(headers, name) do
+    headers
+    |> header(name)
+    |> to_string()
+    |> String.split([";", "("], parts: 2)
+    |> hd()
+    |> String.trim()
+    |> String.downcase()
   end
 
   defp header(headers, name) do
@@ -431,7 +506,15 @@ defmodule Alternera.Conversations.Inbound do
       forwarded_by: forwarded_by
     }
 
-    case Threads.add_message(tenant_id, actor, subject, attrs) do
+    # Whoever sent it, which DMARC vouched for: the author may be one the
+    # forwarded text names.
+    told = %{
+      nobody: mail.automatic != nil,
+      from: mail.from.address,
+      from_user_id: get_in(members, [mail.from.address, :id])
+    }
+
+    case Threads.add_message(tenant_id, actor, subject, attrs, mail: told) do
       {:ok, message} ->
         Enum.each(mail.attachments, &attach(tenant_id, actor, subject, message, &1))
         see(tenant_id, mail, members, people, author)
@@ -507,7 +590,8 @@ defmodule Alternera.Conversations.Inbound do
       )
 
     Map.new(rows, fn [email, id, name] ->
-      {email, %{name: MemberName.shown(%{id: Ecto.UUID.load!(id), name: name})}}
+      id = Ecto.UUID.load!(id)
+      {email, %{id: id, name: MemberName.shown(%{id: id, name: name})}}
     end)
   rescue
     error ->

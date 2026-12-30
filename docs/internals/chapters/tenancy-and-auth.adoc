@@ -327,7 +327,9 @@ is off, and `SystemSettings.email_enabled?/0` also requires the
 applies on the next send on every instance sharing the database. All three
 senders deliver through `Alternera.Email.deliver/1`, which hands the
 stored SMTP settings to Swoosh per call and returns
-`{:error, :email_disabled}` when email is off.
+`{:error, :email_disabled}` when email is off. It marks every mail
+`Auto-Submitted: auto-generated` (and `X-Auto-Response-Suppress: OOF,
+AutoReply`), so a mailbox that answers by itself does not answer it.
 
 The same row holds the SSRF allowlist entered on Admin → Allowed addresses
 (`ssrf_allowlist`, written by `SystemSettings.put_ssrf_allowlist/1`, which

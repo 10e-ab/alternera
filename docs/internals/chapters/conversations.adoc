@@ -99,28 +99,19 @@ membership and holds a key to its role, so a log viewer records but
 never mails), the person takes mail about conversations
 (`PersonMail.timing/2` of `:conversation`: `:off` answers
 `{:not_sent, :turned_off}`, `:summary` keeps the copy for their morning
-summary with `PersonMail.queue/3` and answers `:queued`), the
-recorder (`author_user_id`) had at most `@copies_per_hour` (20) copies
-mailed in the last hour, and the address had at most
-`@copies_per_person_hour` (5) from anyone, counted across every tenant
-with the address case-folded (`lower(copy_sent_to)` on both sides, in SQL, with its own partial
-index). Counting across tenants is deliberate: it caps
-unsolicited mail to one address, at the price that an admin of any
-tenant who records 5 copies to an address uses up that hour for every
-other tenant. The copy is claimed first (`copy_sent_to` set by
-`:copy_sent`), then the recorder's messages with `copy_sent_to` set and
-`copy_sent_at` within the hour are counted across every tenant (the
-limit guards the installation's one sender; a partial index on
-`author_user_id, copy_sent_at` where `copy_sent_to` is set, in every
-tenant, keeps it cheap), this one included, so adds
-running at once see each other's claims and together never pass the
-limit; the person's count follows the member's in the same way. A claim
-over either limit, a failed count or a mail that does not go
-clears `copy_sent_to` and `copy_sent_at` again. The `:copy_sent` action
-is forbidden to every actor and run only by `Threads` with
-`authorize?: false`, so no one can clear their own copies to reset the
-count, and `:delete` refuses a message whose `copy_sent_at` is less than
-an hour old (`Validations.CopyHeld`), so deleting it gives no copy back. A message with no `author_user_id` (the
+summary with `PersonMail.queue/3` and answers `:queued`), and neither
+hourly limit is reached: 20 copies for the recorder (`author_user_id`)
+and 5 for the address, from anyone. `Conversations.MailLimits.take/1`
+counts the copy against both before it is sent or kept, in a table of its
+own (`conversation_mail_counts`, `MailCount`), so deleting the message, or
+the request or system it is on, gives no copy back. A copy that does not
+go is given back. Both count across every tenant: the installation has one
+sender, and an address is one person wherever it is written, at the price
+that an admin of any tenant who records 5 copies to an address uses up
+that hour for every other tenant. `:copy_sent` notes the address and time
+on the message once a copy was mailed; it is forbidden to every actor and
+run only by `Threads` with `authorize?: false`. A message with no
+`author_user_id` (the
 system, a key with no user) sends no copy: there is no one to count it
 for. The result is `:sent`, `{:not_sent, reason}` (a copy was asked for
 and did not go: `:no_person`, `:no_address`, `:mail_off`, `:no_member`,
@@ -135,9 +126,8 @@ replies to `opts[:reply_to]`: the
 subject's inbound address from `Threads.copy_context/3` (a request's or a
 system's `MailAddresses` address, so an answer arrives through `Inbound`
 in the same conversation, matched to the person by address), else the
-recorder's own address. After it is delivered `copy_sent_to` is set. The
-result is `{:ok, message, :sent | :not_sent | :none}`; a copy that cannot
-go is logged and leaves the message as added.
+recorder's own address. A copy that cannot go is logged and leaves the
+message as added.
 
 The composer (`Live.Components.ConversationPanel`) reads the day and time
 typed in the member's `timezone` from user settings
@@ -219,9 +209,8 @@ the other modes when it differs and a tenant admin imports
 message's `author_user_id` and, unless the author's name is theirs, its
 `recorded_by`; `ImportedBy.file/2` writes a file's author as "X (imported
 by Y)". Only an import without an actor names the file's `author_user`
-again when a member here has that email. A copy's `copy_sent_at` within the last hour is moved back
-to just over an hour ago: the copy limits count it across every tenant,
-and a copy an import brings was not mailed from here.
+again when a member here has that email. An imported copy uses up nobody's
+hourly limit: only what is mailed from here is counted.
 
 === Mail
 
@@ -257,9 +246,20 @@ address is refused (`:no_sender`), since the one DMARC passed could be
 another than the one shown. Addresses are read from the header as it came
 and encoded words are decoded only in the name, so text in an encoded word
 is never an address; a `From` with a second address outside quotes is
-refused too. So is one with `Auto-Submitted:
-auto-replied` (`:automatic_reply`), which would answer the mail
-`Conversations.Mail` sends. No header of the message routes it: each
+refused too. So is an automatic reply (`:automatic_reply`): one with
+`Auto-Submitted: auto-replied`, `Precedence: auto_reply`, `X-Autoreply` or
+`X-Autorespond`, which would answer the mail `Conversations.Mail` sends.
+Any other mail no person wrote (another `Auto-Submitted` value than `no`,
+`Precedence: bulk` or `junk`, an empty `Return-Path`, or a sender like
+`noreply@` or `mailer-daemon@`) is added, but told to nobody by mail: two mailboxes that answer
+by themselves would otherwise answer each other through the conversation.
+A responder that does not say it is one is held by the limits: 60 mails an
+hour from one address to one tenant, and 200 into one conversation from
+addresses that are neither a member's nor in People, so a stranger cannot
+fill it for those who are (`MailLimits`, `:received_from` and
+`:received_on`). A mail over a limit for any of its subjects is refused for
+all with `:too_many`, answered 429 so that the mail server hands it on
+again later: added to some, it would be lost or added twice. No header of the message routes it: each
 envelope recipient that parses names a tenant by slug and a system by
 key or a request by the id suffix (a SQL `right(replace(id::text, '-',
 ''), 8)`). For each subject found it adds a `:mail` message as the system
@@ -291,12 +291,26 @@ by `Changes.MailPeople`, after its transaction, to
 in that conversation through `Landscape.PersonMail` as `:conversation`:
 on a system, those with a `decides` or `looks_after` part in it; on a
 request, those with such a part in a system it names and the person whose
-login asked for it; on either, every person who wrote in it before
-(`author_person_id`). The writer (`author_person_id`, or the person whose
-`user_id` is `author_user_id`) is left out; a message on a person tells
+login asked for it, while that login is in the tenant; on either, every person who wrote in it before
+(`author_person_id`) and still belongs: a member of the tenant (an enabled
+membership other than `guest`), or someone with any part, an outside
+contact's included, in the system or in one the request names. Whoever
+lost their part hears no more, and mail from someone with no part opens
+nothing to them. The writer (`author_person_id`, or the person whose
+`user_id` is `author_user_id`) is left out, and so is whoever sent or forwarded a mail that arrived; a message on a person tells
 nobody. The action's context may add people under `:mail` (`tell`, ids
 in People) and words before the subject's name (`about`): a comment on a
 task tells the person the task is given to that way and its mail reads
 "wrote about the task "…" on …", since `Conversations` may not refer to
-`Work`. Each mail answers to the subject's inbound address and carries up
+`Work`. The subject line names who did it: "Lee Park wrote down what Sam
+Cole said about ERP" for a message with `recorded_by`, "… forwarded what …
+wrote about …" with `forwarded_by`, and only the author's own word goes
+under their name alone and with their photo.
+
+A person who takes conversations at once is mailed at once up to 20 times
+an hour, and one writer's messages (`author_user_id`, else the person, else
+the name in its tenant; for a mail that arrived, the address that sent it) make up to 100 such mails (`:told_to_address`,
+`:told_by_writer`). Past either, `PersonMail.tell/4` is asked with
+`at_once?: false` and the mail waits for the morning summary. Each mail
+answers to the subject's inbound address and carries up
 to 600 characters of the message.

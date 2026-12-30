@@ -78,19 +78,6 @@ defmodule Alternera.Conversations.Message do
       # Deleting a message clears `reply_to_id` on its replies: found here,
       # not by a scan of every message.
       index [:reply_to_id], all_tenants?: true
-
-      # The hourly copy limit (`Threads`) counts a member's copies across
-      # every tenant.
-      index [:author_user_id, :copy_sent_at],
-        where: "copy_sent_to IS NOT NULL",
-        all_tenants?: true
-
-      # The hourly limit per person counts the copies to one address
-      # across every tenant.
-      index ["lower(copy_sent_to)", :copy_sent_at],
-        name: "conversation_messages_copy_recipient_index",
-        where: "copy_sent_to IS NOT NULL",
-        all_tenants?: true
     end
   end
 
@@ -229,7 +216,6 @@ defmodule Alternera.Conversations.Message do
     destroy :delete do
       primary? true
       require_atomic? false
-      validate Validations.CopyHeld
     end
   end
 
@@ -257,8 +243,8 @@ defmodule Alternera.Conversations.Message do
       forbid_if always()
     end
 
-    # Set only by `Threads` (authorize? false): a member who could clear
-    # their own copies could reset the hourly copy limit.
+    # Set only by `Threads` (authorize? false), once a copy went: it says
+    # what was mailed, not what a member claims was.
     policy action(:copy_sent) do
       forbid_if always()
     end
@@ -357,7 +343,7 @@ defmodule Alternera.Conversations.Message do
 
     attribute :copy_sent_at, :utc_datetime_usec do
       public? true
-      description "When the copy was mailed; the hourly copy limit counts by it."
+      description "When the copy was mailed."
     end
 
     attribute :suggestions, {:array, :map} do

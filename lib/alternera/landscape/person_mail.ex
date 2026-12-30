@@ -52,6 +52,8 @@ defmodule Alternera.Landscape.PersonMail do
   }
 
   @reminder_days 3
+  # How many messages one morning summary lists.
+  @conversations_listed 50
 
   @type kind ::
           :waiting
@@ -134,13 +136,18 @@ defmodule Alternera.Landscape.PersonMail do
   a `:system` or a `:request`), `reply_to` (where an answer goes) and
   `from_person_id` (who said it: their photo goes inline in a mail at
   once, never in the summary). Options:
-  `settings:` from `gate/0`.
+  `settings:` from `gate/0`; `at_once?: false` keeps what would go at once
+  for the summary, for a caller with a limit on it.
   """
   @spec tell(Person.t(), kind(), item(), keyword()) :: result()
   def tell(%Person{} = person, kind, item, opts \\ []) do
     case timing(person, kind, item[:about]) do
-      :off -> :off
-      timing -> tell_when(person, kind, item, timing, opts)
+      :off ->
+        :off
+
+      timing ->
+        timing = if opts[:at_once?] == false, do: :summary, else: timing
+        tell_when(person, kind, item, timing, opts)
     end
   end
 
@@ -273,10 +280,13 @@ defmodule Alternera.Landscape.PersonMail do
     new()
     |> from(Email.sender(settings))
     |> to({person.name, address})
-    |> subject(subject)
+    |> subject(one_line(subject))
     |> text_body(body)
     |> then(&if(reply_to, do: reply_to(&1, reply_to), else: &1))
   end
+
+  # A subject may hold a name someone typed: one line, whatever is in it.
+  defp one_line(text), do: String.replace(text, ~r/[\p{Cc}\s]+/u, " ")
 
   # A mail at once about what someone said carries their photo inline,
   # beside the same text as HTML; the plain text stays for every reader.
@@ -495,18 +505,37 @@ defmodule Alternera.Landscape.PersonMail do
       for {title, kinds} <- @groups,
           in_group = Enum.filter(items, &(&1.kind in kinds)),
           in_group != [] do
-        lines =
-          Enum.map_join(in_group, "\n\n", fn item ->
-            [item.subject, item.text, see_it(person, item.link)]
-            |> Enum.reject(&(&1 in [nil, ""]))
-            |> Enum.join("\n")
-          end)
-
-        title <> "\n\n" <> lines
+        title <> "\n\n" <> group_lines(in_group, person)
       end
 
     Enum.join(groups ++ [footer(person)], "\n\n")
   end
+
+  # What waits, alerts and requests done are all listed; a conversation can
+  # be of any length, so its first ones are, and how many more there are.
+  # A copy of what was written in the person's name links nowhere they could
+  # read it instead, so it is always listed.
+  defp group_lines(items, person) do
+    {listed, more} = listed(items)
+
+    lines =
+      Enum.map(listed, fn item ->
+        [item.subject, item.text, see_it(person, item.link)]
+        |> Enum.reject(&(&1 in [nil, ""]))
+        |> Enum.join("\n")
+      end)
+
+    more = if more == [], do: [], else: ["And #{length(more)} more."]
+    Enum.join(lines ++ more, "\n\n")
+  end
+
+  defp listed([%{kind: :conversation} | _] = items) do
+    {messages, copies} = Enum.split_with(items, & &1.link)
+    {listed, more} = Enum.split(messages, @conversations_listed)
+    {copies ++ listed, more}
+  end
+
+  defp listed(items), do: {items, []}
 
   defp mark_sent([]), do: :ok
 
