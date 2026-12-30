@@ -58,6 +58,7 @@ defmodule Alternera.Mcp.PipelineTextTools do
                   "change) names whole pipelines with passing tests to copy."
 
   alias Alternera.Assistant.ContextOverrides
+  alias Alternera.Assistant.Folders
   alias Alternera.Assistant.RequestWork
   alias Alternera.Assistant.SpecContext
   alias Alternera.Editing.Document
@@ -134,7 +135,7 @@ defmodule Alternera.Mcp.PipelineTextTools do
              "be true once the pipeline does what the user asked, in its expectations. Then " <>
              "check_pipeline_text with the text and these tests until tests_passed. A value " <>
              "masked for you shows as masked:…; in an expectation it stands for that value. " <>
-             recipes_hint(exchange_words(exchange), context.tenant) <>
+             recipes_hint(exchange_words(exchange), context) <>
              cut_hint(drawn)
        }
        |> with_script_starters(drawn.draft, context.tenant)
@@ -192,7 +193,7 @@ defmodule Alternera.Mcp.PipelineTextTools do
       |> PipelineText.render(ids_to_names)
 
     tests
-    |> with_tests(pipeline)
+    |> with_tests(pipeline, context)
     |> Map.merge(%{pipeline_id: pipeline.id, updated_at: pipeline.updated_at, text: text})
   end
 
@@ -356,7 +357,7 @@ defmodule Alternera.Mcp.PipelineTextTools do
 
   # A pipeline with no tests gets one to fill in, shaped from it, so that a
   # model copies the shape instead of reading a guide for it.
-  defp with_tests(tests, pipeline) when tests in [nil, ""] do
+  defp with_tests(tests, pipeline, context) when tests in [nil, ""] do
     %{
       tests: nil,
       tests_template: PipelineTestsText.template(pipeline),
@@ -365,20 +366,23 @@ defmodule Alternera.Mcp.PipelineTextTools do
           "proves, make its request one the pipeline takes and its expectations what the user " <>
           "asked for, then pass it as tests (beside text) to check_pipeline_text and " <>
           "save_pipeline_text. " <>
-          recipes_hint(step_words(pipeline), Map.get(pipeline, :tenant_id))
+          recipes_hint(step_words(pipeline), context)
     }
   end
 
-  defp with_tests(tests, pipeline),
+  defp with_tests(tests, pipeline, context),
     do: %{
       tests: tests,
       note:
         "To change a test, write it under its name in tests (fields left out stay as " <>
           "stored) and pass tests to check_pipeline_text and save_pipeline_text. " <>
-          recipes_hint(step_words(pipeline), Map.get(pipeline, :tenant_id))
+          recipes_hint(step_words(pipeline), context)
     }
 
-  defp recipes_hint(words, tenant_id) do
+  # The recipes `get_pipeline_guide` has for the caller.
+  defp recipes_hint(words, context) do
+    tenant_id = context |> Map.get(:actor) |> Folders.context_tenant(context.tenant)
+
     case RecipeIndex.match(words, tenant_id) do
       [] ->
         @recipes_hint

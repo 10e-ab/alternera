@@ -56,6 +56,9 @@ defmodule Alternera.Proxy.ForwardCall do
       references the step wrote into the call are stamped with: the call's
       exchange takes it as its own, so they resolve at its upstream write
       (`Pipelines.WireSecrets`);
+    * `outside_trace` — the trace came from outside the proxy (a queue
+      message's `traceparent`, or that of the request the call is made for): in a simulation's trace the call is not the
+      run's own (`Proxy.Simulated`)
     * `no_bypass` — a source trigger's message run (`Pipelines.Triggers.MessageRun`):
       no pipeline of the call's exchange bypasses a body it cannot take, and
       none continues past such a refusal (`Pipelines.Runner`'s `no_bypass?`);
@@ -130,6 +133,7 @@ defmodule Alternera.Proxy.ForwardCall do
           optional(:record_exchange) => boolean() | {:unless_empty_receive, module()},
           optional(:candidates) => [map()],
           optional(:no_bypass) => boolean(),
+          optional(:outside_trace) => boolean(),
           optional(:as_own_user) => boolean(),
           optional(:request_draft) => String.t() | nil,
           optional(:open_draft) => struct() | nil,
@@ -623,6 +627,7 @@ defmodule Alternera.Proxy.ForwardCall do
         # exchange runs in place of the ones its host matches.
         candidates: Map.get(call, :candidates),
         no_bypass: Map.get(call, :no_bypass) == true,
+        outside_trace: Map.get(call, :outside_trace) == true,
         no_site: Map.get(call, :door) == :no_site,
         # The app chose the site for this host itself, so the handler does not
         # look it up among the sites served to clients.

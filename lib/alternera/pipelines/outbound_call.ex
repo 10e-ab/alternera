@@ -22,7 +22,11 @@ defmodule Alternera.Pipelines.OutboundCall do
   alias Alternera.Proxy.ClientIdentityToken
   alias Alternera.Proxy.DraftCall
   alias Alternera.Proxy.ForwardCall
+  alias Alternera.Proxy.Simulated
   alias Alternera.Settings
+
+  defp outside_trace?(auth_info),
+    do: Simulated.of(auth_info) != nil and not Simulated.own?(auth_info)
 
   @doc """
   The parts of a call that come from the exchange the step runs in (its
@@ -49,6 +53,9 @@ defmodule Alternera.Pipelines.OutboundCall do
       trace_id: Map.get(context, :trace_id) || trace_id(request),
       trace_flags: Map.get(request, :trace_flags),
       tracestate: Map.get(request, :tracestate),
+      # A call made for a request from outside that names a simulation's
+      # trace is no more the run's own than that request (`Proxy.Simulated`).
+      outside_trace: outside_trace?(Map.get(request, :auth_info)),
       secret_token: request_string(request, :secret_token),
       token_fetch: token_fetch(request),
       on_behalf_of: ClientIdentityToken.on_behalf_of(Map.get(request, :auth_info)),

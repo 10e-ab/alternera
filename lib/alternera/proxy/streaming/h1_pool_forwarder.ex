@@ -914,13 +914,13 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # over its rate or quota is answered 429 with `Retry-After` and the
   # RateLimit fields, before any pipeline, mock or upstream; one that
   # passes carries the fields to its response when the site asks for them
-  # (`put_limit_fields/2`). A simulated request is not counted: it is the
-  # client's in name alone.
+  # (`put_limit_fields/2`). A simulation's own request is not counted: it is
+  # the client's in name alone.
   defp limited_request(state, parsed, client_ip) do
     scope = Map.get(state, :reverse) || :forward
 
     {result, plan_id} =
-      if Simulated.of(state.auth_info),
+      if Simulated.own?(state.auth_info),
         do: {:unlimited, nil},
         else: ClientLimits.check_with_plan(state.tenant_id, scope, state.auth_info, client_ip)
 
@@ -5547,7 +5547,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # prepared it, stamped with a token of its own, as a Request step's call
   # carries its caller's.
   defp put_arrival(parsed, state) do
-    case Simulated.arrive(state.tenant_id, parsed.trace_id) do
+    case Simulated.arrive(state.tenant_id, parsed.trace_id, own_trace?(state)) do
       nil ->
         parsed
 
@@ -5562,6 +5562,11 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
         Map.put(parsed, :simulation, simulated)
     end
   end
+
+  # A trace the proxy gave the request itself: not one from a client's
+  # `traceparent`, nor from a queue message's.
+  defp own_trace?(%{forward_call: %{outside_trace: true}}), do: false
+  defp own_trace?(state), do: inherited_trace(state) != nil
 
   # A Request step's call names its exchange before it is sent, so the step
   # can link to the row (`Proxy.ForwardCall`); the id is used once, by the

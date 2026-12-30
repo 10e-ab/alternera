@@ -41,6 +41,7 @@ defmodule Alternera.Mcp.AssistantTools do
   alias Alternera.Accounts.Tenant
   alias Alternera.Assistant.Conversations
   alias Alternera.Assistant.ConversationServer
+  alias Alternera.Assistant.PermissionCard
   alias Alternera.Assistant.Permissions
   alias Alternera.Assistant.UiForms
   alias Alternera.Mcp.ErrorLog
@@ -68,7 +69,16 @@ defmodule Alternera.Mcp.AssistantTools do
       argument :tool_use_id, :string, description: "The agent's id for the tool call."
 
       run fn input, context ->
-        tool_input = input.arguments.tool_input || %{}
+        # The card and the call get the same term; an input no card can show
+        # goes on as it is and is refused by the conversation.
+        tool_input =
+          case PermissionCard.call_input(
+                 input.arguments.tool_name,
+                 input.arguments.tool_input || %{}
+               ) do
+            {:ok, tool_input} -> tool_input
+            :error -> input.arguments.tool_input
+          end
 
         case ApiKey.from_actor(context.actor) do
           %{conversation_id: conversation_id} when is_binary(conversation_id) ->

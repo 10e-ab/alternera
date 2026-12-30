@@ -4,7 +4,7 @@ defmodule Alternera.Proxy.Simulated do
   (`Interceptors.SimulationHook`): the request a run sent, or a call that
   request led to, recognised by the trace id the run gave it.
 
-  Both doors look a request up once its trace is known (`arrive/2`) and carry
+  Both doors look a request up once its trace is known (`arrive/3`) and carry
   the answer on the request's `auth_info`, as they carry its environment, so
   every later stage reads it there: the pipelines, the mock match, the dial
   and the recording. It belongs to one request and is dropped with it
@@ -20,6 +20,12 @@ defmodule Alternera.Proxy.Simulated do
       allows the host it ends up at
     * `:none` no rule answers it: a pipeline may still answer, but nothing is
       dialled
+
+  A trace id travels: every host a simulated request is sent to reads it. So
+  one that arrives with it is held to the run's rules whoever sent it, but
+  only the request the run sent and the calls the proxy itself makes for it
+  (`own?`) have their sign-in answered by the run and go uncounted by the
+  client's usage plan. Any other signs in and is counted as ordinary traffic.
 
   A request with no mock and no permission to be dialled is refused here
   (`refuse?/1` texts), never passed on.
@@ -41,6 +47,7 @@ defmodule Alternera.Proxy.Simulated do
     :recorded,
     answer: :none,
     sent?: false,
+    own?: false,
     over?: false
   ]
 
@@ -55,17 +62,25 @@ defmodule Alternera.Proxy.Simulated do
           recorded: {:ok, map()} | :miss | nil,
           answer: :mock | :real | :none,
           sent?: boolean(),
+          own?: boolean(),
           over?: boolean()
         }
 
   @type refusal :: {atom(), String.t()}
 
-  @doc "The run a request of `tenant_id` in trace `trace_id` belongs to, or nil."
-  @spec arrive(String.t() | nil, String.t() | nil) :: t() | nil
-  def arrive(tenant_id, trace_id) when is_binary(tenant_id) and is_binary(trace_id),
-    do: SimulationHook.arrive(tenant_id, trace_id)
+  @doc """
+  The run a request of `tenant_id` in trace `trace_id` belongs to, or nil.
+  `inherited?` says that the proxy gave the request its trace (a Request
+  step's call, a key or token fetch), not whoever sent it.
+  """
+  @spec arrive(String.t() | nil, String.t() | nil, boolean()) :: t() | nil
+  def arrive(tenant_id, trace_id, inherited?)
+      when is_binary(tenant_id) and is_binary(trace_id) do
+    with %__MODULE__{} = simulated <- SimulationHook.arrive(tenant_id, trace_id),
+         do: %{simulated | own?: inherited? or simulated.sent?}
+  end
 
-  def arrive(_tenant_id, _trace_id), do: nil
+  def arrive(_tenant_id, _trace_id, _inherited?), do: nil
 
   @doc """
   `auth_info` of a request that belongs to a run: without the secret token,
@@ -86,8 +101,12 @@ defmodule Alternera.Proxy.Simulated do
   def of(%{simulation: %__MODULE__{} = simulated}), do: simulated
   def of(_auth_info), do: nil
 
+  @doc "Whether the request is the run's own, which no usage plan counts (`own?`)."
+  @spec own?(map() | nil) :: boolean()
+  def own?(auth_info), do: match?(%{own?: true}, of(auth_info))
+
   @doc """
-  The reverse site `reverse` as the sign-in of a simulated request reads it:
+  The reverse site `reverse` as the sign-in of a run's own request reads it:
   with the run and the request's trace as `:simulation`, so a call to the
   site's identity provider falls under the run's rules too, and its answer is
   kept for that run alone (`JwksCache`, `IntrospectionCache`).
@@ -97,8 +116,11 @@ defmodule Alternera.Proxy.Simulated do
 
   def sign_in_at(reverse, auth_info, trace_id) do
     case of(auth_info) do
-      nil -> reverse
-      simulated -> Map.put(reverse, :simulation, %{run_id: simulated.run_id, trace_id: trace_id})
+      %{own?: true} = simulated ->
+        Map.put(reverse, :simulation, %{run_id: simulated.run_id, trace_id: trace_id})
+
+      _none_or_outside ->
+        reverse
     end
   end
 

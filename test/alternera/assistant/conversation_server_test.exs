@@ -1221,9 +1221,21 @@ defmodule Alternera.Assistant.ConversationServerTest do
   end
 
   describe "the host account's other MCP servers" do
-    test "a super admin's turn may load them; any other user's turn is strict", ctx do
+    test "a super admin's turn loads them only with a folder, when no tenant text is read",
+         ctx do
       server = open(ctx, "simple_text")
       :ok = ConversationServer.send_message(server, "one", ctx.admin)
+      assert_receive {:assistant_argv, argv}, 5_000
+      await_turn()
+      assert "--strict-mcp-config" in argv
+
+      Alternera.SystemSettings.put_test_override(:assistant, %{
+        backends: %{"claude_code" => %{"working_dir" => System.tmp_dir!()}}
+      })
+
+      on_exit(fn -> Alternera.SystemSettings.delete_test_override(:assistant) end)
+
+      :ok = ConversationServer.send_message(server, "two", ctx.admin)
       assert_receive {:assistant_argv, argv}, 5_000
       await_turn()
       refute "--strict-mcp-config" in argv

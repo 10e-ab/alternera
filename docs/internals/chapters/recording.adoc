@@ -1993,7 +1993,11 @@ close path, which snapshots the same counters and then deletes them.
   leave the connection open forever, since a zero-row `UPDATE` looks
   exactly like success; with it, zero rows means the insert was rejected
   or the partition was dropped under a long-lived connection, and it is
-  logged as such.
+  logged as such. What a peer writes in its handshake (the SNI, the ALPN
+  protocol, a certificate's subject, issuer and names) goes through
+  `Representable.term/1` and is cut to a length of its own (`@peer_text`)
+  before the row and the broadcast, since a NUL or a byte that is not UTF-8
+  in one of these text columns would lose the row.
 +
 A connection's own counters ride in the connection process's state and are
 written at close; only the values an operator needs to see live are flushed

@@ -1423,14 +1423,17 @@ defmodule Alternera.Pipelines.Engine do
     end
   end
 
+  # The builder before may have stored its list and let go between this
+  # request's miss and its claim: that list is current, so it is taken rather
+  # than built again.
   defp build_and_store(tenant_id, claim) do
-    case read_pipelines(tenant_id) do
-      {:ok, prepared} ->
-        store_pipelines(tenant_id, prepared, claim)
-        prepared
-
-      :error ->
-        last_served(tenant_id)
+    with :miss <- cached_pipelines(tenant_id),
+         {:ok, prepared} <- read_pipelines(tenant_id) do
+      store_pipelines(tenant_id, prepared, claim)
+      prepared
+    else
+      :error -> last_served(tenant_id)
+      stored when is_list(stored) -> stored
     end
   after
     SingleFlight.release(:pipelines_cache, claim)

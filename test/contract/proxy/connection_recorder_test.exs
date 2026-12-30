@@ -93,6 +93,25 @@ defmodule Alternera.Proxy.ConnectionRecorderTest do
     |> TrafficRepo.one()
   end
 
+  # PostgreSQL refuses a NUL and bytes that are not UTF-8: the row was lost.
+  test "a handshake's bytes that are no text do not lose the row", %{tenant: tenant} do
+    id =
+      ConnectionRecorder.record_inbound_open(%{
+        connection_id: "nul",
+        connection_type: :passthrough,
+        client_ip: "127.0.0.1",
+        client_port: 54_321,
+        target_host: "api.example.test",
+        target_port: 443,
+        sni_hostname: <<"a", 0, ".example.test">>,
+        alpn_protocol: <<0xFF>>,
+        tenant_id: tenant.id
+      })
+
+    assert_eventually(fn -> assert get_inbound(id) end)
+    assert %{sni_hostname: "a\\x00.example.test", alpn_protocol: "\\xFF"} = get_inbound(id)
+  end
+
   describe "record_inbound_open/1" do
     test "inserts inbound connection record and returns UUID", %{tenant: tenant} do
       id =

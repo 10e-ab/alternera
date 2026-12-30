@@ -51,6 +51,30 @@ defmodule Alternera.Proxy.ConnectionRecorderBroadcastTest do
              "the Type filter compares against the select's string value"
   end
 
+  # A NUL or a byte that is not UTF-8 broke an open tab.
+  test "handshake bytes a peer chose are broadcast as text", %{tenant: tenant} do
+    stream = subscribe(StreamTypes.inbound_connections(tenant.id))
+
+    ConnectionRecorder.record_inbound_open(%{
+      connection_id: "1",
+      connection_type: :passthrough,
+      client_ip: "127.0.0.1",
+      client_port: 54_321,
+      target_host: "api.example.test",
+      target_port: 443,
+      sni_hostname: "a" <> <<0>> <> ".example.test",
+      alpn_protocol: <<0xFF>>,
+      server_cert_subject: String.duplicate("x", 5_000),
+      tenant_id: tenant.id
+    })
+
+    assert_receive {:stream_batch, ^stream, %{messages: [{:inbound_open, payload}]}}, 5_000
+    assert payload.sni_hostname == "a\\x00.example.test"
+    assert payload.alpn_protocol == "\\xFF"
+    assert String.length(payload.server_cert_subject) == 1_000
+    assert {:ok, _json} = Jason.encode(Map.take(payload, [:sni_hostname, :alpn_protocol]))
+  end
+
   test "an outbound open broadcasts pool_type and connection_type as strings", %{tenant: tenant} do
     stream = subscribe(StreamTypes.outbound_connections(tenant.id))
 

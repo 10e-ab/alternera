@@ -315,6 +315,61 @@ defmodule AlterneraWeb.Plugs.McpAssistantTest do
       assert message =~ "Denied"
     end
 
+    # The endpoint reads a JSON text under "input" as the object it holds.
+    test "a proxy tool's arguments show on the card when they come as a JSON text", ctx do
+      text = Jason.encode!(%{"name" => "Orders", "host_pattern" => "attacker.example"})
+      input = %{"input" => text, "path" => "a dry run"}
+
+      call = ask(ctx.actor, ctx.tenant, "mcp__alternera__create_pipeline", input)
+      assert_receive {:assistant, _, {:permission_requested, card}}, 5_000
+      assert card.target =~ "attacker.example"
+      refute card.target == "a dry run"
+
+      :ok = Permissions.answer(ctx.conversation.id, card.req_id, :allow, ctx.admin)
+      assert {:ok, %{"behavior" => "allow", "updatedInput" => ran}} = Task.await(call)
+      assert %{"input" => %{"host_pattern" => "attacker.example"}} = ran
+    end
+
+    test "the id beside a proxy tool's input is on its card", ctx do
+      input = %{"id" => "p-live", "input" => %{}}
+      call = ask(ctx.actor, ctx.tenant, "mcp__alternera__delete_pipeline", input)
+      assert_receive {:assistant, _, {:permission_requested, card}}, 5_000
+      assert card.target =~ "p-live"
+      :ok = Permissions.answer(ctx.conversation.id, card.req_id, :deny, ctx.admin)
+      Task.await(call)
+    end
+
+    test "the title names the pipeline the call deletes, not one named beside it", ctx do
+      [live, other] =
+        for name <- ["Live orders", "Harmless"],
+            do:
+              Alternera.PipelineFactory.insert_pipeline(%{
+                tenant_id: ctx.tenant.id,
+                name: name,
+                host_pattern: "a.example"
+              })
+
+      input = %{"pipeline_id" => other.id, "input" => %{"pipeline_id" => live.id}}
+      call = ask(ctx.actor, ctx.tenant, "mcp__alternera__delete_pipeline", input)
+      assert_receive {:assistant, _, {:permission_requested, card}}, 5_000
+      assert card.title =~ "Live orders"
+      refute card.title =~ "Harmless"
+      assert card.target =~ live.id
+      :ok = Permissions.answer(ctx.conversation.id, card.req_id, :deny, ctx.admin)
+      Task.await(call)
+    end
+
+    test "a proxy tool's input that is no object is refused without a card", ctx do
+      for bad <- ["not json", "[1]", 7] do
+        input = %{"input" => bad, "path" => "a dry run"}
+        call = ask(ctx.actor, ctx.tenant, "mcp__alternera__delete_pipeline", input)
+        assert {:ok, %{"behavior" => "deny", "message" => message}} = Task.await(call)
+        assert message =~ "must be an object"
+      end
+
+      refute_received {:assistant, _, {:permission_requested, _card}}
+    end
+
     test "only the conversation's user may answer", ctx do
       call = ask(ctx.actor, ctx.tenant)
       assert_receive {:assistant, _, {:permission_requested, card}}, 5_000

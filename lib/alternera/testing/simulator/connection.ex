@@ -275,7 +275,12 @@ defmodule Alternera.Testing.Simulator.Connection do
   defp json(_body), do: nil
 
   defp simulated(row, context) do
-    %Simulated{run_id: context.run_id, row: row.id, environment_id: context.environment_id}
+    %Simulated{
+      run_id: context.run_id,
+      row: row.id,
+      environment_id: context.environment_id,
+      own?: true
+    }
   end
 
   # -- the request -----------------------------------------------------------

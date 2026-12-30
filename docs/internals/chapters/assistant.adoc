@@ -274,7 +274,11 @@ by `scripts/assistant_spike.sh`:
   `alternera` replaces a user-scoped server of the same name, which a
   developer of the proxy usually has with their own unnarrowed key.
 * `--strict-mcp-config` and `--setting-sources project,local` on every
-  turn but a super admin's (`host_mcp_servers?`, set by `spawn_cli_turn`):
+  turn but a super admin's with a working folder (`host_mcp_servers?`, set
+  by `spawn_cli_turn` from `Folders.host_servers?/1`; without a folder the turn
+  reads the tenant's prompt, notes and tool descriptions, which must not
+  steer that account's servers, so it loads them only without `:multi_user`,
+  where the super admin is the one user and wrote that text):
   the other MCP servers, settings, hooks, plugins and permission allow
   rules the proxy's OS account configured for the CLI act with that
   account's credentials, outside every tenant, so a tenant's user on a
@@ -284,7 +288,7 @@ by `scripts/assistant_spike.sh`:
   project and local settings it reads are the proxy's own. `ConversationServer` also
   answers a permission request for another server's tool (`mcp__` but not
   `mcp__alternera__`) from a user who is not a super admin with
-  `:denied`, logged, without a card. A super admin's turn loads the
+  `:denied`, logged, without a card. A super admin's turn with a folder loads the
   account's user settings as the CLI does when run by hand.
 * `--tools ""` with no working folder (no built-in tools at all), else
   `--tools default` plus `--add-dir` per extra folder, with the folder as
@@ -927,9 +931,13 @@ leaves `guide/1` shipped; and the MCP endpoint, where
 `McpNormalizeInput.rewrite_tool_descriptions/2`, a `before_send` on a
 `tools/list` request, rewrites each listed tool's description for the
 request's tenant (`apply_to_tools/2`; the JSON or the SSE frame alike),
-so the hosted assistant, an external client and a local model read the
-same list, and `Mcp.ContextReport.tools/4` measures the same. One reader
-is left out: a conversation whose agent holds the file and command tools
+so the hosted assistant, a member's external client and a local model read the
+same list, and `Mcp.ContextReport.tools/4` measures the same. Two readers
+are left out. A super admin's own key reads the shipped descriptions and
+guide in every tenant, since that client runs with the tools of whoever
+operates the installation (not without `:multi_user`, where the super admin is
+the tenant's one admin). `Folders.context_tenant/2` answers whose edits a caller
+reads, for the guide and for the recipes `get_pipeline_text` points to. And a conversation whose agent holds the file and command tools
 on the proxy's machine (a super admin's while the installation has a
 working folder, `Folders.host_tools?/1`) reads no tenant-written context,
 since a tenant's admins must not steer tools they may never have.
@@ -1514,6 +1522,13 @@ readable question leaves `card.questions` empty: the card says so and
 offers Deny alone, since `{:answers, _}` is refused unless the card has a
 question.
 
+The MCP endpoint reads a proxy tool's `input` from a JSON text as well as from
+an object. `PermissionCard.call_input/2` decodes such a text before the card is
+made, so the card, the grant and the `updatedInput` of the answer are one
+term; an `input` that is no object either way is refused without a card, and
+logged. The card shows the arguments beside `input` too
+(`PermissionCard.shown_arguments/1`).
+
 *Allow in this session* answers the card with `:allow_session`: the server
 adds the card's grant to `session_grants`, and a later `ask_permission` with
 the same grant is allowed at once, with a `:permission` row
@@ -1522,7 +1537,8 @@ grant (`PermissionCard.grant/3`) of an MCP tool (a name that starts with
 `mcp__`: the proxy's, or one of the user's other servers) is the tool, as
 each call names another pipeline or setting, except a proxy tool of the
 `:outbound` or `:trust` card group, whose grant is a hash of the call's
-arguments and the card's content, so it covers the same call only; any
+arguments (under `input` and beside it, where an update or a delete takes
+its record's id) and the card's content, so it covers the same call only; any
 other tool's is `{tool, target}`, so that allowing one command or file does
 not allow the tool. The grants live in the server process only and a tenant switch clears
 them.

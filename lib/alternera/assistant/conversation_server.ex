@@ -737,33 +737,18 @@ defmodule Alternera.Assistant.ConversationServer do
     end
   end
 
-  # A question waits for the user's answer: nothing grants it.
-  def handle_call({:ask_permission, %{tool_name: @ask_user_question} = request}, from, state) do
-    if state.pending do
-      {:reply, {:error, :pending}, state}
-    else
-      details = card_details(state, request.tool_name, request.input)
-      {:noreply, open_card(state, request, details, from)}
-    end
-  end
-
-  # Allowed for this session, then the user's auto-approval settings
-  # (`AutoApprove`), come first: the agent's parallel calls arrive while a
-  # card is open, and a granted one needs no card of its own.
   def handle_call({:ask_permission, request}, from, state) do
-    if other_server_tool?(request.tool_name) and state.user.is_super_admin != true do
-      # Another MCP server's tool is the proxy's OS account's, with that
-      # account's credentials: a user who is not a super admin gets no card
-      # to approve it with. Their turns load no such server (`Agent.Claude`,
-      # `--strict-mcp-config`); this refuses one that arrives all the same.
-      Logger.warning(
-        "Assistant conversation #{state.conversation.id}: #{request.tool_name} denied " <>
-          "without a card, only a super admin may use the host account's other MCP servers"
-      )
+    case PermissionCard.call_input(request.tool_name, request.input) do
+      {:ok, input} ->
+        permission_asked(%{request | input: input}, from, state)
 
-      {:reply, {:ok, :denied}, state}
-    else
-      ask_by_request(request, from, state)
+      :error ->
+        Logger.warning(
+          "Assistant conversation #{state.conversation.id}: #{request.tool_name} refused " <>
+            "without a card, its input is not an object"
+        )
+
+        {:reply, {:ok, {:refused, "The tool's input must be an object."}}, state}
     end
   end
 
@@ -1417,8 +1402,10 @@ defmodule Alternera.Assistant.ConversationServer do
       working_dir: working_dir,
       extra_dirs: extra_dirs,
       # Only a super admin, who runs the installation, reaches the MCP
-      # servers the proxy's OS account has configured for the agent.
-      host_mcp_servers?: user.is_super_admin == true,
+      # servers the proxy's OS account has configured for the agent, and
+      # only in a turn that reads nothing a tenant's admins wrote, which
+      # must not steer that account's tools.
+      host_mcp_servers?: Folders.host_servers?(user),
       system_prompt: ContextOverrides.system_prompt(context_tenant_id, opts),
       model: Backends.effective_model("claude_code", state.conversation.model),
       permission_mode:
@@ -1973,19 +1960,39 @@ defmodule Alternera.Assistant.ConversationServer do
       RequestWork.untested(name, args, user, tenant_id)
   end
 
-  # As the call itself is read (`Plugs.McpNormalizeInput`), which also takes
-  # the arguments as a JSON text: read as none here, they would be allowed
-  # without the question.
+  # A JSON text was decoded when the question came (`PermissionCard.call_input/2`).
   defp call_arguments(%{"input" => %{} = args}), do: args
+  defp call_arguments(_input), do: %{}
 
-  defp call_arguments(%{"input" => text}) when is_binary(text) do
-    case Jason.decode(text) do
-      {:ok, %{} = args} -> args
-      _not_an_object -> %{}
+  # A question waits for the user's answer: nothing grants it.
+  defp permission_asked(%{tool_name: @ask_user_question} = request, from, state) do
+    if state.pending do
+      {:reply, {:error, :pending}, state}
+    else
+      details = card_details(state, request.tool_name, request.input)
+      {:noreply, open_card(state, request, details, from)}
     end
   end
 
-  defp call_arguments(_input), do: %{}
+  # Allowed for this session, then the user's auto-approval settings
+  # (`AutoApprove`), come first: the agent's parallel calls arrive while a
+  # card is open, and a granted one needs no card of its own.
+  defp permission_asked(request, from, state) do
+    if other_server_tool?(request.tool_name) and state.user.is_super_admin != true do
+      # Another MCP server's tool is the proxy's OS account's, with that
+      # account's credentials: a user who is not a super admin gets no card
+      # to approve it with. Their turns load no such server (`Agent.Claude`,
+      # `--strict-mcp-config`); this refuses one that arrives all the same.
+      Logger.warning(
+        "Assistant conversation #{state.conversation.id}: #{request.tool_name} denied " <>
+          "without a card, only a super admin may use the host account's other MCP servers"
+      )
+
+      {:reply, {:ok, :denied}, state}
+    else
+      ask_by_request(request, from, state)
+    end
+  end
 
   defp keep_allowed(%{pending: %{asked_call: call}} = state),
     do: %{state | allowed_calls: [call | state.allowed_calls]}
@@ -2128,13 +2135,20 @@ defmodule Alternera.Assistant.ConversationServer do
      PermissionCard.played_step(state.conversation.tenant_id, args) || change}
   end
 
-  # A proxy tool (a delete, a settings update): its own arguments, which it
-  # takes under "input", as "key: value" pairs, every one of them, and the
+  # A proxy tool (a delete, a settings update): its own arguments, under
+  # "input" and beside it, as "key: value" pairs, every one of them, and the
   # whole input below when a value is too long for its line
   # (`PermissionCard.arguments/1`). A draft's token says nothing to the user
   # and is left out.
-  defp card_details(state, "mcp__" <> _ = tool, %{"input" => args}) when is_map(args) do
-    {target, change} = args |> Map.delete("token") |> PermissionCard.arguments()
+  defp card_details(state, "mcp__" <> _ = tool, input) when is_map(input) do
+    # The title says what the tool will do, so it reads what the tool reads.
+    args = call_arguments(input)
+
+    {target, change} =
+      input
+      |> PermissionCard.shown_arguments()
+      |> Map.delete("token")
+      |> PermissionCard.arguments()
 
     title =
       PipelineSaveCard.itself(args) <> proxy_title(tool) <> pipeline_named(state, tool, args)

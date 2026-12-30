@@ -1236,7 +1236,7 @@ for its answer (`request_timeout_ms`), all three under
 At most three runs of a tenant go at once in the cluster
 (`max_runs_per_tenant`) and ten on a node (`max_runs`), since every request of
 a run costs the node a connection, its pipelines and a recorded exchange, and
-simulated requests are outside the usage plans. `Run` counts the heads in
+a run's own requests are outside the usage plans. `Run` counts the heads in
 `Registry` and opens the run under one `:global` lock, taken after the
 simulation's own, so that starts at the same moment do not all find room.
 
@@ -1511,7 +1511,7 @@ run's node alone, whatever other proxy nodes the cluster has.
 Each sent request gets a fresh random trace id in `traceparent`.
 `Registry.expect/2` puts the id on every proxy node before the request leaves; one
 whose id did not reach them all is not sent. At both doors
-`Proxy.Simulated.arrive/2` looks the trace id up, for a request of the same
+`Proxy.Simulated.arrive/3` looks the trace id up, for a request of the same
 tenant only, and the answer travels as `auth_info.simulation`. The first
 arrival is the sent request, the later ones the calls it led to; a system
 that passes `traceparent` on is recognised without any other header. A
@@ -1519,12 +1519,24 @@ request sent from a recorded window carries the id of its kept row with the
 trace (`source`), which is what its calls' recorded answers are found by. The id
 says nothing by itself and is never derived from anything.
 
+Every host a simulated request is sent to reads its trace id, and so does
+whoever reads the monitor, so an id does not say who sent a request. One that
+arrives with it is held to the run's rules whoever sent it, which only
+restricts it, and runs in the run's environment. Two things are kept for the
+run's own requests (`own?`: the sent one, and a call whose trace the proxy
+gave it, such as a Request step's or a key fetch's): a sign-in the rules answer, and staying outside
+the usage plans. Any other signs in against the real provider and is counted
+by its client's plan. A trigger's run for a queue message with a `traceparent`
+is such an outside call too (`outside_trace` on the `ForwardCall`), since the
+message's sender wrote it, and so is every call a pipeline makes for an outside
+request (`OutboundCall.context_fields/1`).
+
 An id is kept for ten minutes, and a run for as long after its end. Until
 then a late call is refused as `simulation_over`; after that it is ordinary
 traffic.
 
 A reverse site that signs clients in with a trusted issuer's token may have to
-ask the provider for its keys or about the token. For a simulated request that
+ask the provider for its keys or about the token. For a run's own request that
 call goes out in the request's trace, so the rules answer it, and what comes
 back is kept for the run alone (`Simulated.sign_in_at/3`, `JwksCache`,
 `IntrospectionCache`): the provider's cached keys are not used either.

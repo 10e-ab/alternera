@@ -17,6 +17,7 @@ defmodule Alternera.Assistant.Folders do
   alias Alternera.Accounts.ApiKey
   alias Alternera.Assistant.Backends
   alias Alternera.Assistant.ToolScope
+  alias Alternera.Licensing
 
   @doc "The working folder and extra folders as stored, `{nil, []}` when unset."
   @spec configured() :: {String.t() | nil, [String.t()]}
@@ -39,17 +40,47 @@ defmodule Alternera.Assistant.Folders do
   def host_tools?(_user), do: false
 
   @doc """
+  Whether `user`'s turns on the coding agent load the MCP servers and
+  settings the proxy's OS account has for it: a super admin's with a working
+  folder (`host_tools?/1`), which read no tenant-written text, or any of
+  theirs where the installation has one user, who wrote that text.
+  """
+  @spec host_servers?(term()) :: boolean()
+  def host_servers?(%{is_super_admin: true} = user), do: host_tools?(user) or not other_admins?()
+  def host_servers?(_user), do: false
+
+  # Without `:multi_user` the super admin is the one user.
+  defp other_admins?, do: Licensing.feature_enabled?(:multi_user)
+
+  @doc """
+  The tenant whose edits of the assistant's context `actor` reads: `tenant_id`,
+  or nil for one who reads the shipped context only.
+  """
+  @spec context_tenant(term(), String.t() | nil) :: String.t() | nil
+  def context_tenant(actor, tenant_id),
+    do: if(shipped_context_only?(actor), do: nil, else: tenant_id)
+
+  @doc """
   Whether an MCP request by `actor` must read the shipped context only (tool
   descriptions, the pipeline guide, recipes and migration guides) and none
-  of the tenant's edits of it: a conversation key (`ToolScope`) whose user
-  holds the file and command tools (`host_tools?/1`). Any conversation of
+  of the tenant's edits of it. Two keys do:
+
+    * a super admin's own key: their client runs on the machine of whoever
+      operates the installation, with tools a tenant's admins may never have
+      (not where the installation has one user, who is the tenant's admin)
+    * a conversation key (`ToolScope`) whose user holds the file and command
+      tools (`host_tools?/1`)
+
+  Any conversation of
   such a user counts, an API backend's too, since the key does not say
   which backend its conversation runs on; there it only means the shipped
   text.
   """
   @spec shipped_context_only?(term()) :: boolean()
   def shipped_context_only?(actor) do
-    ToolScope.conversation_key?(ApiKey.from_actor(actor)) and host_tools?(actor)
+    if ToolScope.conversation_key?(ApiKey.from_actor(actor)),
+      do: host_tools?(actor),
+      else: match?(%{is_super_admin: true}, actor) and other_admins?()
   end
 
   @doc "Trims a working folder (blank: nil) and extra folders (blanks and repeats dropped)."

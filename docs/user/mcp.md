@@ -700,7 +700,8 @@ guide's core and topics, for their tenant on the Assistant group's
 [Context](assistant.md#context-and-notes) page. The list a client
 gets from `tools/list` in that tenant carries those descriptions, and
 `get_pipeline_guide` those texts, for every client alike, so the agents
-other members connect with their own keys read the edited texts too; the
+other members connect with their own keys read the edited texts too (a
+super admin's own key reads the shipped ones); the
 same holds for the tenant's notes on a plugin, which `get_pipeline_guide`
 adds after the plugin's topic. A
 tool's input schema and what it does are never changed: a description

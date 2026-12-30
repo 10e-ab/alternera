@@ -306,7 +306,10 @@ sidebar's assistant alone: an external client on
 [`/mcp`](mcp.md) and a local model get the same list, and the Tools
 table says so. A tenant administrator who edits one is therefore writing
 text that every member's client, and every model they use, reads as the
-tool's own words; the same trust the tenant's settings already carry.
+tool's own words; the same trust the tenant's settings already carry. A
+super admin's own key is the exception, on an installation with more
+than one user: its client reads the shipped descriptions and pipeline
+guide in every tenant.
 The tool's input schema and what it does stay as shipped.
 
 **Turning a part off.** The rows that can be left out carry a switch in
@@ -726,6 +729,14 @@ Assistant page). They are the installation's, not a user's, and are
 used in super admins' conversations only. The folder must exist and be
 readable by the proxy's operating-system user. The folder's own project files, such as
 its agent instructions, apply as when you run the agent there yourself.
+
+The MCP servers, plugins and settings that the proxy's operating-system
+user has set up for the agent are loaded with a folder only, and in super
+admins' conversations only. Without one the agent reads your tenant's own
+prompt and notes, and has the proxy's tools alone. If that user's settings
+file is where the agent gets its sign-in from, set a folder, or give the
+sign-in in the proxy's environment. On an installation with a single user
+they are always loaded.
 
 With a folder set, the agent reads inside it without asking, and every
 write or command waits for you: a card says what the agent wants to do,

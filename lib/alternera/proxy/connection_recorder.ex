@@ -13,10 +13,38 @@ defmodule Alternera.Proxy.ConnectionRecorder do
 
   alias Alternera.Proxy.RecordingRetry
   alias Alternera.Proxy.RecordingTasks
+  alias Alternera.Proxy.Representable
   alias Alternera.SSL.KeyExchange
   alias Alternera.SSL.KeyExchangePolicy
   alias Alternera.StreamTypes
   alias Alternera.TrafficRepo
+
+  # What a peer writes in its handshake, with the most characters kept of it.
+  # `server_cert_san` is long in an ordinary certificate.
+  @peer_text [
+    sni_hostname: 255,
+    alpn_protocol: 255,
+    proxy_cert_subject: 1_000,
+    server_cert_subject: 1_000,
+    server_cert_issuer: 1_000,
+    server_cert_san: 20_000
+  ]
+
+  # The peer chooses these bytes. A NUL or a byte that is not UTF-8 would
+  # lose the row (PostgreSQL refuses it) and take down an open Connections
+  # tab (its diff is JSON), so each is written as `\xHH`, for the row and
+  # the broadcast alike.
+  defp printable(attrs) do
+    Enum.reduce(@peer_text, attrs, fn {field, most}, attrs ->
+      case attrs do
+        %{^field => text} when is_binary(text) ->
+          Map.put(attrs, field, text |> Representable.term() |> String.slice(0, most))
+
+        _absent ->
+          attrs
+      end
+    end)
+  end
 
   # --- Inbound connections (client → proxy) ---
 
@@ -26,6 +54,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
   """
   @spec record_inbound_open(map()) :: binary()
   def record_inbound_open(attrs) do
+    attrs = printable(attrs)
     id = Uniq.UUID.uuid7()
     now = DateTime.utc_now()
     would_refuse = inbound_would_refuse(attrs)
@@ -373,6 +402,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
   end
 
   defp do_record_outbound_open(attrs, tenant_id) do
+    attrs = printable(attrs)
     id = Uniq.UUID.uuid7()
     now = DateTime.utc_now()
     would_refuse = outbound_would_refuse(attrs)

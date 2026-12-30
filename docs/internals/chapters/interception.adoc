@@ -6966,6 +6966,8 @@ to the engine, which erases the tenant's keys stored before that one. Keys
 are numbered in the order they are stored and the row only moves to a
 newer one, so an older key is one the row no longer names; reading the
 row instead raced a build that stored while the sweep ran.
+With the lock taken it looks for the list once more: another builder may
+have stored one and let go between this request's miss and its claim.
 The others poll every 2 ms for the stored list, and one that waited
 2,000 ms takes the list last served to the tenant on this node, logged
 at warning, and only with none reads a list of its own and stores

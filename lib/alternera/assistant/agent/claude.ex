@@ -37,7 +37,8 @@ defmodule Alternera.Assistant.Agent.Claude do
     it must not need permission. Built-in tools (writes, commands) and the user's
     other MCP servers still ask, through the sidebar card.
   * **`--strict-mcp-config` and `--setting-sources project,local` unless
-    the turn is a super admin's** (`host_mcp_servers?`): the servers,
+    the turn is a super admin's that reads no other admin's text**
+    (`host_mcp_servers?`, `Folders.host_servers?/1`): the servers,
     settings, hooks, plugins and allow rules the proxy's OS account
     configured for the CLI act with that account's credentials, so a
     tenant's user on a shared backend gets the proxy's own server only and
@@ -214,12 +215,11 @@ defmodule Alternera.Assistant.Agent.Claude do
   # The MCP servers, settings, hooks, plugins and permission allow rules the
   # proxy's OS account configured for the agent act with that account's
   # credentials, outside every tenant: only a turn that says it is the
-  # installation's own (`host_mcp_servers?: true`, a super admin's) loads
+  # installation's own (`host_mcp_servers?: true`, `Folders.host_servers?/1`) loads
   # them. Every other turn gets the proxy's server and nothing else, and
   # no user-scoped settings: `--setting-sources project,local` reads only
   # the settings of its working directory, which for such a turn is always
-  # `Paths.scratch_dir/0` (no folder is passed to a user who is not a
-  # super admin), a folder under the proxy's own assistant directory.
+  # `Paths.scratch_dir/0` (a turn with a folder loads them), a folder under the proxy's own assistant directory.
   defp strict_mcp_args(%{host_mcp_servers?: true}), do: []
 
   defp strict_mcp_args(_input),

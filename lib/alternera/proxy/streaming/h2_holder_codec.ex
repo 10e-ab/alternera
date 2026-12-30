@@ -1520,7 +1520,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     # It carries the run in an `auth_info` of its own: another stream of the
     # connection may be ordinary traffic.
     arrival =
-      case Simulated.arrive(state.tenant_id, Map.get(arrival, :trace_id)) do
+      case Simulated.arrive(state.tenant_id, Map.get(arrival, :trace_id), own_trace?(state)) do
         nil -> arrival
         simulated -> Map.put(arrival, :auth_info, Simulated.put(state.auth_info, simulated))
       end
@@ -1734,9 +1734,9 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   defp limited_stream(state, sid, decoded, end_stream?, arrival, client_ip) do
     auth_info = Map.get(arrival, :auth_info) || state.auth_info
 
-    # A simulated stream is not counted, as at the HTTP/1.1 door.
+    # A simulation's own stream is not counted, as at the HTTP/1.1 door.
     {result, plan_id} =
-      if Simulated.of(auth_info),
+      if Simulated.own?(auth_info),
         do: {:unlimited, nil},
         else:
           ClientLimits.check_with_plan(
@@ -4633,6 +4633,10 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
         %{}
     end
   end
+
+  # A trace the proxy gave the stream itself, not the client's `traceparent`.
+  defp own_trace?(%{auth_info: %{trace_id: trace_id}}), do: is_binary(trace_id)
+  defp own_trace?(_state), do: false
 
   # The token the stream's secret references are stamped with, or nil.
   defp stream_secret_token(state, sid), do: Map.get(pending_meta_for(state, sid), :secret_token)

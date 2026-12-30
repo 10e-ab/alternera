@@ -1128,7 +1128,7 @@ defmodule AlterneraWeb.TenantShow.ContextSection do
                   <% :tools -> %>
                     <div id="context-tools">
                       <p class="mb-2 text-xs text-gray-500 dark:text-gray-300">
-                        Every tool a conversation here may use, with its whole definition's size against the one-tool budget. A description edited here is what every MCP client in this tenant reads: the sidebar's assistant, an external client and a local model alike.
+                        Every tool a conversation here may use, with its whole definition's size against the one-tool budget. A description edited here is what every MCP client in this tenant reads: the sidebar's assistant, an external client and a local model alike. Only a super admin's own client reads the shipped text.
                       </p>
                       <.parts_table
                         id="context-tools-table"
@@ -1562,7 +1562,7 @@ defmodule AlterneraWeb.TenantShow.ContextSection do
         id="context-override-tool-note"
         kind={:info}
       >
-        A tool's description is read by every MCP client in this tenant: the sidebar's assistant, an external client and a local model alike. The tool's input schema and what it does stay as shipped.
+        A tool's description is read by every MCP client in this tenant: the sidebar's assistant, an external client and a local model alike. Only a super admin's own client reads the shipped text. The tool's input schema and what it does stay as shipped.
       </.callout>
       <div>
         <.input
