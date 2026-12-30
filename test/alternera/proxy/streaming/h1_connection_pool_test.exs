@@ -8,7 +8,7 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPoolTest do
   import Alternera.TestHelpers, only: [assert_eventually: 1]
 
   alias Alternera.Proxy.PoolManager
-  alias Alternera.Proxy.Streaming.{H1Connection, H1ConnectionPool, H1PoolRegistry}
+  alias Alternera.Proxy.Streaming.{H1Connection, H1ConnectionPool, H1PoolRegistry, H1PoolSweeper}
 
   # ── helpers ────────────────────────────────────────────────────────────
 
@@ -46,6 +46,13 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPoolTest do
       {:error, :closed} ->
         :ok
     end
+  end
+
+  # The shard's count of callers in flight.
+  defp in_flight(shard) do
+    [key] = Registry.keys(H1PoolRegistry, shard)
+    [{^shard, {in_flight, _size, _shards}}] = Registry.lookup(H1PoolRegistry, key)
+    :atomics.get(in_flight, 1)
   end
 
   # ── tests ──────────────────────────────────────────────────────────────
@@ -134,7 +141,7 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPoolTest do
       assert_receive {:DOWN, ^ref, :process, ^pid1, _}, 1_000
 
       # The registry drops the entry when it takes in the pool's exit.
-      key = {nil, "127.0.0.1", port, :http, false, nil, PoolManager.generation(nil)}
+      key = {nil, "127.0.0.1", port, :http, false, nil, PoolManager.generation(nil), 0}
       assert_eventually(fn -> assert [] = Registry.lookup(H1PoolRegistry, key) end)
 
       {:ok, pid2} =
@@ -817,6 +824,283 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPoolTest do
     end
   end
 
+  describe "shards" do
+    test "the split keeps the size and gives a shard at least four connections" do
+      assert H1ConnectionPool.shard_sizes(1) == {1}
+      assert H1ConnectionPool.shard_sizes(7) == {7}
+      assert H1ConnectionPool.shard_sizes(8) == {4, 4}
+      assert H1ConnectionPool.shard_sizes(16) == {4, 4, 4, 4}
+      assert H1ConnectionPool.shard_sizes(18) == {5, 5, 4, 4}
+      assert H1ConnectionPool.shard_sizes(32) == {4, 4, 4, 4, 4, 4, 4, 4}
+      assert H1ConnectionPool.shard_sizes(1024) == Tuple.duplicate(128, 8)
+
+      for size <- 1..300 do
+        sizes = H1ConnectionPool.shard_sizes(size)
+        assert Tuple.sum(sizes) == size
+      end
+    end
+
+    test "callers past a shard's connections take the other shard's, up to the size" do
+      {port, _, _} = accept_only_upstream()
+
+      acquire = fn ->
+        H1ConnectionPool.acquire("tenant-shards", "127.0.0.1", port, :http, size: 8)
+      end
+
+      # Eight callers, one after the other so each sees the ones before it
+      # in flight: a pool of 8 is two shards of 4, and whichever shard a
+      # caller's pid prefers, all eight get a connection.
+      holders =
+        for _ <- 1..8 do
+          {:ok, shard} = acquire.()
+          {shard, hold_worker(shard)}
+        end
+
+      shards = holders |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
+      assert length(shards) == 2
+      assert holders |> Enum.frequencies_by(&elem(&1, 0)) |> Map.values() == [4, 4]
+
+      # No ninth connection: with every shard full the caller waits on its own.
+      {:ok, full} = acquire.()
+      assert full in shards
+
+      assert {:error, :pool_full} =
+               H1ConnectionPool.transaction(full, fn conn -> {:ok, :ok, conn} end, 20)
+
+      # The two shards are one pool to the inventory.
+      assert [%{host: "127.0.0.1", port: ^port}] =
+               Enum.filter(H1ConnectionPool.list_pools(), &(&1.tenant_id == "tenant-shards"))
+
+      Enum.each(holders, fn {_shard, holder} -> release_worker(holder) end)
+
+      # Released callers are no longer counted, so a shard is preferred again.
+      assert_eventually(fn ->
+        for shard <- shards do
+          assert in_flight(shard) == 0
+        end
+      end)
+    end
+
+    test "callers that picked the same shard together still all get a connection" do
+      {port, _, _} = accept_only_upstream()
+      test = self()
+
+      acquire = fn ->
+        H1ConnectionPool.acquire("tenant-shard-race", "127.0.0.1", port, :http, size: 16)
+      end
+
+      # All sixteen acquire before any of them is counted in flight, so each
+      # gets the shard its pid prefers, however many others did: the
+      # transaction moves the ones past a shard's four connections.
+      callers =
+        for _ <- 1..16 do
+          spawn_link(fn ->
+            {:ok, shard} = acquire.()
+            send(test, {:acquired, self()})
+
+            receive do
+              :go -> :ok
+            end
+
+            result =
+              H1ConnectionPool.transaction(
+                shard,
+                fn conn ->
+                  send(test, {:holding, self()})
+
+                  receive do
+                    :release -> {:ok, :done, conn}
+                  end
+                end,
+                200,
+                reacquire: acquire
+              )
+
+            send(test, {:result, self(), result})
+          end)
+        end
+
+      for caller <- callers, do: assert_receive({:acquired, ^caller}, 1_000)
+      Enum.each(callers, &send(&1, :go))
+      for caller <- callers, do: assert_receive({:holding, ^caller}, 1_000)
+
+      Enum.each(callers, &send(&1, :release))
+      for caller <- callers, do: assert_receive({:result, ^caller, {:ok, :done}}, 1_000)
+    end
+
+    test "a caller killed in its transaction stops counting once the sweeper sees it" do
+      {port, _, _} = accept_only_upstream()
+      test = self()
+
+      {:ok, shard} =
+        H1ConnectionPool.acquire("tenant-shard-killed", "127.0.0.1", port, :http, size: 4)
+
+      caller =
+        spawn(fn ->
+          H1ConnectionPool.transaction(shard, fn _conn ->
+            send(test, :holding)
+            Process.sleep(:infinity)
+          end)
+        end)
+
+      assert_receive :holding, 1_000
+      assert in_flight(shard) == 1
+
+      ref = Process.monitor(caller)
+      Process.exit(caller, :kill)
+      assert_receive {:DOWN, ^ref, :process, ^caller, _}, 1_000
+
+      # The `after` block never ran. The sweeper's busy test prunes the dead
+      # caller's row and gives its place back, once however often it is asked.
+      assert H1PoolSweeper.idle?(shard)
+      assert H1PoolSweeper.idle?(shard)
+      assert in_flight(shard) == 0
+    end
+
+    test "a pool's shards are one pool to the tenant's bound, evicted together" do
+      tenant = "tenant-shard-bound"
+      {port_a, _, _} = accept_only_upstream()
+      {port_b, _, _} = accept_only_upstream()
+      {port_c, _, _} = accept_only_upstream()
+      acquire = &H1ConnectionPool.acquire(tenant, "127.0.0.1", &1, :http, size: 8, max_pools: 2)
+
+      # Both shards of the first pool, then a second pool: three processes,
+      # two pools, and the bound of two evicts nothing.
+      holders =
+        for _ <- 1..8 do
+          {:ok, shard} = acquire.(port_a)
+          {shard, hold_worker(shard)}
+        end
+
+      shards_a = holders |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
+      assert length(shards_a) == 2
+      Enum.each(holders, fn {_shard, holder} -> release_worker(holder) end)
+      assert_eventually(fn -> assert Enum.all?(shards_a, &H1PoolSweeper.idle?/1) end)
+
+      {:ok, pool_b} = acquire.(port_b)
+      assert Enum.all?(shards_a, &Process.alive?/1)
+
+      # A third pool takes the place of the least recently used one, whole.
+      refs = Enum.map(shards_a, &Process.monitor/1)
+      H1PoolSweeper.mark_activity(pool_b)
+      {:ok, _pool_c} = acquire.(port_c)
+
+      for ref <- refs, do: assert_receive({:DOWN, ^ref, :process, _, _}, 1_000)
+      assert Process.alive?(pool_b)
+    end
+
+    test "callers one after the other share one shard, whichever processes they are" do
+      {port, _, _} = accept_only_upstream()
+
+      # A shard is spawned only when no running one has a connection to
+      # spare, so a pool that is never busier than one shard's connections
+      # stays one process, and its callers reuse the same connections.
+      pids =
+        for _ <- 1..12 do
+          Task.await(
+            Task.async(fn ->
+              {:ok, shard} =
+                H1ConnectionPool.acquire("tenant-shard-quiet", "127.0.0.1", port, :http)
+
+              {:ok, :ok} = H1ConnectionPool.transaction(shard, fn conn -> {:ok, :ok, conn} end)
+              shard
+            end)
+          )
+        end
+
+      assert [_one] = Enum.uniq(pids)
+    end
+
+    test "a caller keeps to one shard while it has a connection to spare" do
+      {port, _, _} = accept_only_upstream()
+
+      pids =
+        for _ <- 1..5 do
+          {:ok, pid} = H1ConnectionPool.acquire("tenant-shard-own", "127.0.0.1", port, :http)
+          pid
+        end
+
+      assert [_one] = Enum.uniq(pids)
+    end
+  end
+
+  describe "returning a connection" do
+    test "the caller hands the socket to the pool, set to tell it of a close" do
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, port} = :inet.port(listener)
+
+      {:ok, pool} =
+        H1ConnectionPool.acquire("tenant-return", "127.0.0.1", port, :http, size: 1)
+
+      assert {:ok, {socket, upstream_sock}} =
+               H1ConnectionPool.transaction(pool, fn conn ->
+                 {:ok, conn} = H1Connection.connect(conn)
+                 {:ok, upstream_sock} = :gen_tcp.accept(listener, 1_000)
+                 {:ok, {conn.socket, upstream_sock}, conn}
+               end)
+
+      assert {:connected, ^pool} = :erlang.port_info(socket, :connected)
+      assert {:ok, [active: :once]} = :inet.getopts(socket, [:active])
+
+      # The upstream closes the idle connection: the pool hears of it and
+      # drops the worker, so the next checkout dials instead of reusing it.
+      :ok = :gen_tcp.close(upstream_sock)
+
+      assert_eventually(fn ->
+        assert {:ok, nil} =
+                 H1ConnectionPool.transaction(pool, fn conn -> {:ok, conn.socket, conn} end)
+      end)
+    end
+
+    test "a close that reaches the pool before the checkin does not keep the connection" do
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, port} = :inet.port(listener)
+
+      {:ok, pool} =
+        H1ConnectionPool.acquire("tenant-return-race", "127.0.0.1", port, :http, size: 1)
+
+      # The upstream's close is waiting on the socket when the caller sets
+      # `{:active, :once}`: the pool is told of it while the connection is
+      # still checked out, and it drops a message for a worker it does not
+      # hold. The checkout after it finds the socket closed and dials.
+      assert {:ok, :done} =
+               H1ConnectionPool.transaction(pool, fn conn ->
+                 {:ok, conn} = H1Connection.connect(conn)
+                 {:ok, upstream_sock} = :gen_tcp.accept(listener, 1_000)
+                 :ok = :gen_tcp.close(upstream_sock)
+                 Process.sleep(50)
+                 {:ok, :done, conn}
+               end)
+
+      assert {:ok, nil} =
+               H1ConnectionPool.transaction(pool, fn conn -> {:ok, conn.socket, conn} end)
+    end
+
+    test "a connection the upstream closed before it was returned is not kept" do
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, port} = :inet.port(listener)
+
+      {:ok, pool} =
+        H1ConnectionPool.acquire("tenant-return-closed", "127.0.0.1", port, :http, size: 1)
+
+      assert {:ok, :done} =
+               H1ConnectionPool.transaction(pool, fn conn ->
+                 {:ok, conn} = H1Connection.connect(conn)
+                 {:ok, upstream_sock} = :gen_tcp.accept(listener, 1_000)
+                 :ok = :gen_tcp.close(upstream_sock)
+                 :ok = :gen_tcp.close(conn.socket)
+                 {:ok, :done, conn}
+               end)
+
+      # The socket could not be handed to the pool (`transfer_to/2` answers an
+      # error for a closed one), so the caller closed the conn and checked it
+      # in as closed: the exchange's result stands, the worker is gone, and
+      # the next checkout gets one that was never dialed.
+      assert {:ok, nil} =
+               H1ConnectionPool.transaction(pool, fn conn -> {:ok, conn.socket, conn} end)
+    end
+  end
+
   describe "registry" do
     test "the pool's registry entry is auto-removed when the pool exits" do
       {port, _, _} = accept_only_upstream()
@@ -824,8 +1108,9 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPoolTest do
       # Key includes the feature-026 `reverse_trusted?` element (false = the
       # normal/forward path) and ends with the tenant's pool generation (0
       # until a settings save recreates the pools; for no tenant, until a
-      # trust change retires every pool).
-      key = {nil, "127.0.0.1", port, :http, false, nil, PoolManager.generation(nil)}
+      # trust change retires every pool), then the shard: a pool of one
+      # connection is one shard, 0.
+      key = {nil, "127.0.0.1", port, :http, false, nil, PoolManager.generation(nil), 0}
 
       {:ok, pid} =
         H1ConnectionPool.acquire(nil, "127.0.0.1", port, :http, size: 1, max_overflow: 0)

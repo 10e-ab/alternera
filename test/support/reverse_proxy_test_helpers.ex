@@ -392,9 +392,10 @@ defmodule Alternera.ReverseProxyTestHelpers do
   def reverse_site_pool_classes(tenant_id) do
     Alternera.Proxy.Streaming.H1PoolRegistry
     |> Registry.select([
-      {{{:"$1", :_, :_, :_, :"$2", :_, :_}, :_, :_}, [{:==, :"$1", tenant_id}], [:"$2"]}
+      {{{:"$1", :_, :_, :_, :"$2", :_, :_, :_}, :_, :_}, [{:==, :"$1", tenant_id}], [:"$2"]}
     ])
     |> Enum.filter(&match?({:site, _, _}, &1))
+    |> Enum.uniq()
   end
 
   @doc "Updates a reverse site via its `:update` action (tenant-scoped)."

@@ -30,7 +30,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolSweeper do
   use GenServer
   require Logger
 
-  alias Alternera.Proxy.Streaming.{H1PoolRegistry, H1PoolSupervisor}
+  alias Alternera.Proxy.Streaming.{H1ConnectionPool, H1PoolRegistry, H1PoolSupervisor}
 
   @activity_table :h1_pool_activity
   # In-flight transactions as {pool_pid, caller_pid} rows (duplicate_bag).
@@ -164,6 +164,11 @@ defmodule Alternera.Proxy.Streaming.H1PoolSweeper do
         [{^pool_pid, last_ms}] ->
           if now - last_ms >= state.close_ms do
             maybe_terminate(pool_pid, key)
+          else
+            # A pool in use is never asked whether it is busy, and its dead
+            # callers would stay counted in flight on their shard for good:
+            # prune them on every pass.
+            _ = busy?(pool_pid)
           end
       end
     end)
@@ -232,7 +237,13 @@ defmodule Alternera.Proxy.Streaming.H1PoolSweeper do
                 "on pool #{inspect(pool_pid)} (caller killed mid-transaction)"
             )
 
-            :ets.delete_object(@busy_table, row)
+            # Its place on the shard too, which its `after` block never gave
+            # back: once, whoever prunes the row (this runs in any caller of
+            # `idle?/1`) and however many rows a `{:retry, _}` left of it.
+            if :ets.select_delete(@busy_table, [{row, [], [true]}]) > 0 do
+              H1ConnectionPool.forget_caller(pool_pid)
+            end
+
             false
           end
         end)
