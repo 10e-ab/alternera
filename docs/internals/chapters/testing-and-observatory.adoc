@@ -165,7 +165,13 @@ partitions (default 4; `Mix.Tasks.Test.Changed.Partitions`), each a
 `mix` process with a database and reverse-proxy ports of its own and
 `+S 4` (or 3) with the busy-wait flags added to any `ELIXIR_ERL_OPTIONS`, as
 `mix test.parallel` runs them, which records its files' references
-through `mix test.changed.worker` for the parent to merge. Files are dealt
+through `mix test.changed.worker` for the parent to merge. The parent
+gives each run an output directory with a random name, so runs in two
+worktrees never write to the same files. A partition passes only when it
+exits with 0, its output holds ExUnit's result line and its worker has
+written the references, which it does after `mix test` returns; one
+without both stopped before finishing, so it fails the run, prints the end
+of its output, and its references are not recorded. Files are dealt
 longest first to the partition with the least time so far, by how long
 each took when last run (`Mix.Tasks.Test.Changed.Timings`, an ExUnit
 formatter added beside the configured ones, kept in

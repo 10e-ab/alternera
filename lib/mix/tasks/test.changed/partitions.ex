@@ -38,9 +38,16 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
   where three took 129 s; five BEAMs of three took 145 s. Each BEAM's
   database pools follow its schedulers (`config/test.exs`), so four of
   four hold 4 x (Repo 12, Traffic 12, Search 2, Oban 4) = 120 connections,
-  well inside Postgres' `max_connections` beside a dev server. Output goes to a file per partition;
-  a partition that passes prints its summary, one that fails prints all
-  of its output.
+  well inside Postgres' `max_connections` beside a dev server. Output goes to a file per partition,
+  in a directory no other run uses; a partition that passes prints its
+  summary, one that fails prints all of its output.
+
+  An exit status of 0 alone does not make a partition passed: its output
+  must also hold ExUnit's result line, and its worker must have written the
+  references, which it does after `mix test` returns (a test can print a
+  line that looks like a result). One without both stopped before
+  finishing, so it counts as failed, prints the end of its output, and
+  records nothing, which selects its files again next time.
   """
 
   use Boundary, classify_to: AlterneraWeb
@@ -63,6 +70,13 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
   # the next while a line ends in a comma.
   @async_use ~r/^[ \t]*use[ \t]+[\w.]++(?:[^\n]*,[ \t]*\n)*[^\n]*?\basync:\s*true/m
   @ports_per_slot 10
+  # What a finished `mix test` prints: ExUnit's result line ("Result: 0
+  # tests" when every test was excluded; "1 doctest, 5 tests, 0 failures"
+  # before Elixir 1.20), or Mix's own when it had no file to run (`--failed`
+  # with nothing failed).
+  @result_line ~r/^(Result: |(\d+ \w+, )*\d+ failures?\b|There are no tests to run)/
+  # How much of a stopped partition's output is printed.
+  @tail_bytes 4_000
 
   @doc """
   How many partitions to run `selected` as: 1, or `parallel` (at most one
@@ -80,15 +94,13 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
   @doc """
   Runs `selected` as `n` partitions, balanced by `times`, and returns what
   each file referenced and how long it took, the indexes of the partitions
-  that failed, and the output directory.
+  that failed or stopped before finishing, and the output directory.
+  `mix` is the executable each partition starts (tests pass a stand-in).
   """
-  @spec run([Path.t()], pos_integer(), [String.t()], Timings.t()) ::
+  @spec run([Path.t()], pos_integer(), [String.t()], Timings.t(), Path.t()) ::
           {{%{Path.t() => [module()]}, Timings.t()}, [pos_integer()], Path.t()}
-  def run(selected, n, passthrough, times) do
-    dir =
-      Path.join(System.tmp_dir!(), "alternera_test_changed_#{System.unique_integer([:positive])}")
-
-    File.mkdir_p!(dir)
+  def run(selected, n, passthrough, times, mix \\ mix!()) do
+    dir = output_dir!()
     groups = split(selected, n, times)
     n = length(groups)
 
@@ -102,7 +114,7 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
     results =
       groups
       |> Enum.with_index(1)
-      |> Task.async_stream(&run_partition(&1, dir, passthrough),
+      |> Task.async_stream(&run_partition(&1, dir, passthrough, mix),
         timeout: :infinity,
         max_concurrency: n,
         ordered: true
@@ -114,41 +126,73 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
 
     recorded = results |> Enum.map(&elem(&1.recorded, 0)) |> Enum.reduce(%{}, &Map.merge/2)
     times = results |> Enum.map(&elem(&1.recorded, 1)) |> Enum.reduce(%{}, &Map.merge/2)
-    failed = for %{status: status, index: i} <- results, status != 0, do: i
+    failed = for %{outcome: outcome, index: i} <- results, outcome != :passed, do: i
     {{recorded, times}, failed, dir}
   end
 
-  defp run_partition({files, i}, dir, passthrough) do
+  # Random, and refused when it exists. `System.unique_integer/1` is unique
+  # in one VM only and starts low in each, so runs in two worktrees got the
+  # same directory: the later one wrote over the earlier one's file lists,
+  # output and references while it ran.
+  defp output_dir! do
+    name = "alternera_test_changed_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
+    dir = Path.join(System.tmp_dir!(), name)
+    File.mkdir!(dir)
+    dir
+  end
+
+  defp run_partition({files, i}, dir, passthrough, mix) do
     files_file = Path.join(dir, "files_#{i}.txt")
     record_file = Path.join(dir, "refs_#{i}.bin")
     output_file = Path.join(dir, "partition_#{i}.txt")
     File.write!(files_file, Enum.join(files, "\n"))
 
     {_, status} =
-      System.cmd(mix!(), ["test.changed.worker", files_file, record_file | passthrough],
+      System.cmd(mix, ["test.changed.worker", files_file, record_file | passthrough],
         env: env(i),
         stderr_to_stdout: true,
         into: File.stream!(output_file)
       )
 
-    recorded =
-      case File.read(record_file) do
-        {:ok, bin} ->
-          {%{}, %{}} = recorded = :erlang.binary_to_term(bin)
-          recorded
+    finished? = finished?(output_file, record_file, passthrough)
 
-        {:error, reason} ->
-          # The worker writes the file after `mix test` returns; a run that
-          # raised (a test file that does not compile) writes none.
-          Mix.shell().error(
-            "partition #{i}: no references recorded (#{record_file}: " <>
-              "#{:file.format_error(reason)}); its files run again next time"
-          )
-
-          {%{}, %{}}
+    outcome =
+      cond do
+        status != 0 -> {:failed, status}
+        finished? -> :passed
+        true -> :stopped
       end
 
-    %{index: i, files: length(files), status: status, output: output_file, recorded: recorded}
+    # References of a run that did not finish are partial.
+    recorded = if finished?, do: read_record(record_file, i), else: {%{}, %{}}
+
+    %{index: i, files: length(files), outcome: outcome, output: output_file, recorded: recorded}
+  end
+
+  # The worker writes the record after `mix test` returns, so a run that
+  # stopped has none, whatever its tests printed. A formatter given with
+  # `--formatter` replaces ExUnit's own, and with it the result line; the
+  # record alone then says the run finished.
+  defp finished?(output_file, record_file, passthrough) do
+    File.exists?(record_file) and
+      (Enum.any?(passthrough, &String.starts_with?(&1, "--formatter")) or
+         output_file |> File.stream!() |> Enum.any?(&String.match?(&1, @result_line)))
+  end
+
+  defp read_record(record_file, i) do
+    case File.read(record_file) do
+      {:ok, bin} ->
+        {%{}, %{}} = recorded = :erlang.binary_to_term(bin)
+        recorded
+
+      {:error, reason} ->
+        Mix.shell().error(
+          "partition #{i}: no references recorded (#{record_file}: " <>
+            "#{:file.format_error(reason)}); its files run again next time"
+        )
+
+        {%{}, %{}}
+    end
   end
 
   defp env(i) do
@@ -199,11 +243,22 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
     System.find_executable("mix") || Mix.raise("cannot find the mix executable on the PATH")
   end
 
-  defp report(%{index: i, files: files, status: 0, output: output}) do
+  defp report(%{index: i, files: files, outcome: :passed, output: output}) do
     Mix.shell().info("partition #{i} (#{files} files): #{summary(output)}")
   end
 
-  defp report(%{index: i, files: files, status: status, output: output}) do
+  defp report(%{index: i, files: files, outcome: :stopped, output: output}) do
+    Mix.shell().error(
+      "\n==> partition #{i} (#{files} files) stopped before finishing: it exited with 0 " <>
+        "before `mix test` was done. Its files run again next time. The end of #{output}:\n"
+    )
+
+    text = File.read!(output)
+    size = min(byte_size(text), @tail_bytes)
+    IO.binwrite([binary_part(text, byte_size(text), -size), "\n"])
+  end
+
+  defp report(%{index: i, files: files, outcome: {:failed, status}, output: output}) do
     Mix.shell().info("\n==> partition #{i} (#{files} files) exited with #{status}:\n")
     # As bytes: a test's output need not be valid UTF-8, and `Mix.shell().info/1`
     # raised on it, which hid the failures it was there to show.
@@ -213,7 +268,7 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
   defp summary(output) do
     output
     |> File.stream!()
-    |> Enum.filter(&String.match?(&1, ~r/^(Finished|Result|\d+ (tests|doctests))/))
+    |> Enum.filter(&(&1 =~ ~r/^Finished/ or &1 =~ @result_line))
     |> Enum.map_join(" ", &String.trim/1)
   end
 

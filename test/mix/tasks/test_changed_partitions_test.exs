@@ -1,6 +1,8 @@
 defmodule Mix.Tasks.Test.Changed.PartitionsTest do
   use ExUnit.Case, async: true
 
+  import ExUnit.CaptureIO
+
   alias Mix.Tasks.Test.Changed.Partitions
 
   @moduletag :tmp_dir
@@ -137,5 +139,127 @@ defmodule Mix.Tasks.Test.Changed.PartitionsTest do
     File.write!(path, "defmodule T do\n  use ExUnit.Case, async: false\n" <> nested <> "end\n")
 
     assert Partitions.serial?(path)
+  end
+
+  describe "run/5" do
+    # Runs one file as one partition whose `mix` is a shell script: it writes
+    # a record, prints `output` and exits with `status`.
+    defp run_stub(dir, output, opts \\ []) do
+      record = Path.join(dir, "record.bin")
+
+      File.write!(
+        record,
+        :erlang.term_to_binary({%{"a_test.exs" => [Enum]}, %{"a_test.exs" => 5}})
+      )
+
+      printed = Path.join(dir, "printed.txt")
+      File.write!(printed, output)
+      mix = Path.join(dir, "mix")
+
+      File.write!(mix, """
+      #!/bin/sh
+      #{if Keyword.get(opts, :record, true), do: ~s(cp "#{record}" "$3")}
+      cat "#{printed}"
+      exit #{Keyword.get(opts, :status, 0)}
+      """)
+
+      File.chmod!(mix, 0o755)
+      files = write_tests(dir, :serial, 1)
+
+      {{recorded, failed, out_dir}, shown} =
+        with_io(fn ->
+          {errors, result} = run_capturing_stderr(files, Keyword.get(opts, :args, []), mix)
+          IO.write(errors)
+          result
+        end)
+
+      on_exit(fn -> File.rm_rf!(out_dir) end)
+      %{recorded: recorded, failed: failed, shown: shown, dir: out_dir}
+    end
+
+    defp run_capturing_stderr(files, args, mix) do
+      {result, errors} = with_io(:stderr, fn -> Partitions.run(files, 1, args, %{}, mix) end)
+      {errors, result}
+    end
+
+    test "a partition with a result line passes and is recorded", %{tmp_dir: dir} do
+      run = run_stub(dir, "...\nFinished in 0.1 seconds\n\nResult: 3 passed\n")
+
+      assert run.failed == []
+      assert run.recorded == {%{"a_test.exs" => [Enum]}, %{"a_test.exs" => 5}}
+      assert run.shown =~ "partition 1 (1 files): Finished in 0.1 seconds Result: 3 passed"
+    end
+
+    test "one that exits with 0 in the middle of its tests fails and is not recorded",
+         %{tmp_dir: dir} do
+      run = run_stub(dir, String.duplicate("x", 10_000) <> "\nthe last test\n.....")
+
+      assert run.failed == [1]
+      assert run.recorded == {%{}, %{}}
+      assert run.shown =~ "partition 1 (1 files) stopped before finishing"
+      assert run.shown =~ "the last test\n....."
+      # The end of the output, not all of it.
+      refute run.shown =~ String.duplicate("x", 5_000)
+    end
+
+    test "a line that looks like a result does not hide an early stop", %{tmp_dir: dir} do
+      run = run_stub(dir, "..\nResult: printed by a test\n...", record: false)
+
+      assert run.failed == [1]
+      assert run.recorded == {%{}, %{}}
+      assert run.shown =~ "stopped before finishing"
+    end
+
+    test "the result line of an Elixir before 1.20 counts", %{tmp_dir: dir} do
+      for line <- [
+            "120 tests, 0 failures",
+            "1 test, 0 failures",
+            "1 doctest, 2 properties, 5 tests, 0 failures, 3 excluded",
+            "0 failures"
+          ] do
+        run = run_stub(dir, "..\nFinished in 0.1 seconds\n#{line}\n")
+        assert run.failed == []
+        assert run.shown =~ "partition 1 (1 files): Finished in 0.1 seconds #{line}"
+      end
+    end
+
+    test "one that stops before printing anything fails", %{tmp_dir: dir} do
+      run = run_stub(dir, "", record: false)
+      assert run.failed == [1]
+      assert run.shown =~ "stopped before finishing"
+    end
+
+    test "one that had no test to run passes", %{tmp_dir: dir} do
+      excluded =
+        "All tests have been excluded.\n\nFinished in 0.0 seconds\n\nResult: 0 tests, 4 excluded\n"
+
+      assert run_stub(dir, excluded).failed == []
+
+      run = run_stub(dir, "There are no tests to run\n", args: ["--failed"])
+      assert run.failed == []
+      assert run.shown =~ "partition 1 (1 files): There are no tests to run"
+    end
+
+    test "with a formatter of the caller's, the record says it finished", %{tmp_dir: dir} do
+      args = ["--formatter", "My.Formatter"]
+      assert run_stub(dir, "ok\n", args: args).failed == []
+      assert run_stub(dir, "ok\n", args: args, record: false).failed == [1]
+    end
+
+    test "one that exits with a failure prints all its output and is recorded", %{tmp_dir: dir} do
+      run = run_stub(dir, "the first line\nResult: 2/3 passed\n", status: 2)
+
+      assert run.failed == [1]
+      assert run.recorded == {%{"a_test.exs" => [Enum]}, %{"a_test.exs" => 5}}
+      assert run.shown =~ "exited with 2"
+      assert run.shown =~ "the first line"
+    end
+
+    # A number counted up in one VM is not enough: another worktree's run is
+    # another VM, which counts from the same start.
+    test "the output directory has a random name", %{tmp_dir: dir} do
+      run = run_stub(dir, "Result: 1 passed\n")
+      assert Path.basename(run.dir) =~ ~r/\Aalternera_test_changed_[0-9a-f]{16}\z/
+    end
   end
 end
