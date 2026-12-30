@@ -1637,7 +1637,7 @@ defmodule AlterneraWeb.ProxyMonitorLive do
     memberships = socket.assigns[:mount_memberships]
 
     socket
-    |> assign(:page_title, "Live Monitor")
+    |> assign(:page_title, "Live")
     |> assign(:current_scope, current_user)
     |> assign(:current_tenant_id, tenant_settings.tenant_id)
     |> assign(:recording_mode, tenant_settings.recording_mode)

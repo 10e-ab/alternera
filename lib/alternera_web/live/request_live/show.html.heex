@@ -1,4 +1,5 @@
 <Layouts.app
+  page={:record}
   flash={@flash}
   current_scope={@current_scope}
   current_user={@current_user}
@@ -10,6 +11,90 @@
   current_uri={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/work")}
   active_section={:specs}
 >
+  <:heading :if={@request}>
+    <.page_heading
+      id="request"
+      title={@view.title}
+      crumbs={[
+        {"Specs", AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/specs")},
+        {"Requests", AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/work")}
+      ]}
+    >
+      <.help_link topic={:request_page} />
+    </.page_heading>
+  </:heading>
+  <:lede :if={@request && @view.description}>
+    <.page_lede id="request" text={@view.description} />
+  </:lede>
+  <:actions :if={@request}>
+    <.saved_mark id="request-saved" />
+    <button
+      :if={can_edit?(@request, @current_user, @can_build)}
+      type="button"
+      id="request-edit"
+      class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+      phx-click="open_edit_request"
+    >
+      Edit
+    </button>
+    <button
+      :if={
+        Builder.builder?(@request, @current_user, @can_build) and @can_build and
+          @request.status == :submitted
+      }
+      type="button"
+      id="request-decline"
+      class="alternera-btn alternera-btn-danger-outline alternera-btn-sm"
+      phx-click="move"
+      phx-value-to="declined"
+      data-confirm={"Decline #{@request.title}? #{person_name(@request.requester, "The requester")} sees it on the request."}
+    >
+      Decline
+    </button>
+    <.actions_menu :if={@can_build} id="request-actions" palette_scope="Request">
+      <:group>
+        <a
+          id="request-markdown"
+          class="alternera-menu-item"
+          href={
+            AlterneraWeb.SystemsLive.Components.href(
+              @tenant_query,
+              "/requests/#{@request.id}/markdown"
+            )
+          }
+          download
+        >
+          Download as Markdown
+        </a>
+      </:group>
+      <:group :if={Alternera.Intakes.Flow.next(@request.status) != []}>
+        <button
+          :for={
+            to <-
+              Alternera.Intakes.Flow.next(@request.status) -- [:submitted]
+          }
+          type="button"
+          id={"request-move-#{to}"}
+          class="alternera-menu-item"
+          phx-click="move"
+          phx-value-to={to}
+        >
+          Mark as {String.downcase(Alternera.Intakes.Flow.label(to))}
+        </button>
+      </:group>
+      <:group>
+        <button
+          type="button"
+          id="delete-request"
+          class="alternera-menu-item alternera-menu-item-danger"
+          phx-click="delete_request"
+          data-confirm={"Delete #{@request.title}? Its history goes with it."}
+        >
+          Delete
+        </button>
+      </:group>
+    </.actions_menu>
+  </:actions>
   <:sections :if={@request} title={@request.title} kind="Request" icon="hero-inbox-arrow-down">
     <% check_sections =
       Builder.asked_sections(
@@ -232,80 +317,6 @@
         versions: @versions,
         can_confirm: @can_confirm
       }) %>
-    <.page_crumbs items={[
-      {"Specs", href.("/specs")},
-      {"Requests", href.("/work")},
-      {@request.title, nil}
-    ]} />
-
-    <.page_titlebar
-      id="request"
-      title={@view.title}
-      lede={@view.description}
-    >
-      <:help><.help_link topic={:request_page} /></:help>
-      <:actions>
-        <button
-          :if={editable}
-          type="button"
-          id="request-edit"
-          class="alternera-btn alternera-btn-secondary"
-          phx-click="open_edit_request"
-        >
-          Edit
-        </button>
-        <button
-          :if={builder and @can_build and @request.status == :submitted}
-          type="button"
-          id="request-decline"
-          class="alternera-btn alternera-btn-danger-outline"
-          phx-click="move"
-          phx-value-to="declined"
-          data-confirm={"Decline #{@request.title}? #{person_name(@request.requester, "The requester")} sees it on the request."}
-        >
-          Decline
-        </button>
-        <.actions_menu :if={@can_build} id="request-actions" palette_scope="Request">
-          <:group>
-            <a
-              id="request-markdown"
-              class="alternera-menu-item"
-              href={href.("/requests/#{@request.id}/markdown")}
-              download
-            >
-              Download as Markdown
-            </a>
-          </:group>
-          <:group :if={Alternera.Intakes.Flow.next(@request.status) != []}>
-            <button
-              :for={
-                to <-
-                  Alternera.Intakes.Flow.next(@request.status) -- [:submitted]
-              }
-              type="button"
-              id={"request-move-#{to}"}
-              class="alternera-menu-item"
-              phx-click="move"
-              phx-value-to={to}
-            >
-              Mark as {String.downcase(Alternera.Intakes.Flow.label(to))}
-            </button>
-          </:group>
-          <:group>
-            <button
-              type="button"
-              id="delete-request"
-              class="alternera-menu-item alternera-menu-item-danger"
-              phx-click="delete_request"
-              data-confirm={"Delete #{@request.title}? Its history goes with it."}
-            >
-              Delete
-            </button>
-          </:group>
-        </.actions_menu>
-      </:actions>
-    </.page_titlebar>
-
     <EditDialog.dialog :if={@editing} editing={@editing} request={@request} />
 
     <div class="alternera-page-meta" id="request-meta">

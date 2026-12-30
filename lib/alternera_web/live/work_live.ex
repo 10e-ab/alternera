@@ -44,7 +44,7 @@ defmodule AlterneraWeb.WorkLive do
 
     {:ok,
      socket
-     |> assign(:page_title, "Specs")
+     |> assign(:page_title, "Requests")
      |> assign(:current_scope, user)
      |> assign(:tenant_id, tenant_id)
      |> assign(:tenant_query, tenant_query)
@@ -77,6 +77,7 @@ defmodule AlterneraWeb.WorkLive do
 
     socket =
       socket
+      |> assign(:page_title, list_title(list))
       |> assign(list: list, filters: filters, open_task: params["task"], page_uri: uri)
       |> then(&if(&1.assigns.loaded, do: &1, else: load(&1)))
 
@@ -267,10 +268,18 @@ defmodule AlterneraWeb.WorkLive do
     end
   end
 
+  defp list_title("tasks"), do: "Tasks"
+  defp list_title(_requests), do: "Requests"
+
+  # The open tasks the Tasks tab counts: those of whom the filter names.
+  defp open_mine(tasks, filters, user),
+    do: tasks |> Filter.whose_tasks(filters, user) |> Enum.count(&(&1.state != :done))
+
   @impl true
   def render(assigns) do
     ~H"""
     <Layouts.app
+      page={:list}
       flash={@flash}
       current_scope={@current_scope}
       current_user={@current_user}
@@ -282,53 +291,65 @@ defmodule AlterneraWeb.WorkLive do
       current_uri={SystemsComponents.href(@tenant_query, "/work")}
       active_section={:specs}
     >
-      <div id="work-page">
-        <.list_header
-          title="Specs"
-          topic={:requests}
-          subtitle="What people have asked for, and who each request is waiting for."
-        >
-          <:action>
-            <.link
-              :if={@can_build}
-              id="request-types"
-              navigate={SystemsComponents.href(@tenant_query, "/requests/types")}
-              class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-            >
-              <.icon name="hero-document-text" class="w-3.5 h-3.5 mr-1" /> Request types
-            </.link>
-            <%!-- On Tasks, New task opens the panel's own form (its
-                 open_add, as Add a task under the list does). --%>
-            <.alternera_button
-              :if={@list == "tasks"}
-              id="new-task"
-              variant="primary"
-              phx-click={JS.push("open_add", target: "#work-tasks")}
-              data-palette-action
-            >
-              <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New task
-            </.alternera_button>
-            <.link
-              :if={@list != "tasks"}
-              id="new-request"
-              navigate={SystemsComponents.href(@tenant_query, "/requests/new")}
-              class="alternera-btn alternera-btn-primary"
-            >
-              <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New request
-            </.link>
-          </:action>
-        </.list_header>
-
-        <% ctx = context(assigns) %>
-        <% mine_tasks = Filter.whose_tasks(@tasks, @filters, @current_user) %>
-
+      <:heading>
+        <.page_heading title={list_title(@list)}>
+          <.help_link :if={@list != "tasks"} topic={:requests} />
+          <.help_link :if={@list == "tasks"} topic={:tasks} />
+        </.page_heading>
+      </:heading>
+      <:lede>
+        <p :if={@list != "tasks"}>
+          What people have asked for, and who each request is waiting for.
+        </p>
+        <p :if={@list == "tasks"}>What there is to do, who does it, and what each task is about.</p>
+      </:lede>
+      <:tabs>
         <SpecsComponents.section_tabs
           active={@list}
           specs={@spec_count}
           requests={@request_open}
-          tasks={Enum.count(mine_tasks, &(&1.state != :done))}
+          tasks={open_mine(@tasks, @filters, @current_user)}
         />
-
+      </:tabs>
+      <:actions>
+        <.link
+          :if={@can_build}
+          id="request-types"
+          navigate={SystemsComponents.href(@tenant_query, "/requests/types")}
+          title="Request types"
+          class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+        >
+          <.icon name="hero-document-text" class="w-3.5 h-3.5" />
+          <span class="alternera-bar-label ml-1">Request types</span>
+        </.link>
+        <%!-- On Tasks, New task opens the panel's own form (its open_add, as
+          Add a task under the list does). --%>
+        <button
+          :if={@list == "tasks"}
+          type="button"
+          id="new-task"
+          phx-click={JS.push("open_add", target: "#work-tasks")}
+          title="New task"
+          data-palette-action
+          class="alternera-btn alternera-btn-primary alternera-btn-sm"
+        >
+          <.icon name="hero-plus" class="w-3.5 h-3.5" />
+          <span class="alternera-bar-label ml-1">New task</span>
+        </button>
+        <.link
+          :if={@list != "tasks"}
+          id="new-request"
+          navigate={SystemsComponents.href(@tenant_query, "/requests/new")}
+          title="New request"
+          data-palette-action
+          class="alternera-btn alternera-btn-primary alternera-btn-sm"
+        >
+          <.icon name="hero-plus" class="w-3.5 h-3.5" />
+          <span class="alternera-bar-label ml-1">New request</span>
+        </.link>
+      </:actions>
+      <div id="work-page">
+        <% ctx = context(assigns) %>
         <% kept =
           if @list == "tasks",
             do: Filter.keep_tasks(@tasks, @filters, @current_user, ctx.today),
@@ -400,7 +421,6 @@ defmodule AlterneraWeb.WorkLive do
             prompt="Any time"
             options={options.wanted}
           />
-          <:help :if={@list == "tasks"}><.help_link topic={:tasks} /></:help>
         </.alternera_filter_panel>
 
         <.callout :if={@load_error} kind={:error} id="work-load-error" class="mb-4">

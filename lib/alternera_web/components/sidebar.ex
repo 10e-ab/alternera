@@ -346,73 +346,84 @@ defmodule AlterneraWeb.Components.Sidebar do
     default: [],
     doc: "the page's own actions: `Layouts.app`'s `:actions` slot"
 
+  attr :tabs, :list, default: [], doc: "the page's tab bar: `Layouts.app`'s `:tabs` slot"
+
   slot :inner_block, doc: "extras before the Assistant button"
 
   @doc """
   The bar over the page: which section of the app this is, and on the right
-  the Assistant's button. A page may put its own heading and actions in it
-  (the pipeline's flow); a word in them marked `alternera-bar-label` is
-  hidden where the bar is narrow, and a phone gets the actions as a second
-  row. On a phone also the Menu button that opens the
-  sidebar. Its height is `--alternera-page-bar` in app.css.
+  the Assistant's button. The page puts its own heading, tabs and actions in
+  it. Where the bar is narrow the tabs take a row of their own and a word
+  marked `alternera-bar-label` is hidden; on a phone the actions take a row
+  too, and the Menu button opens the sidebar. The height of its first row is
+  `--alternera-page-bar` in app.css.
   """
   def page_bar(assigns) do
     ~H"""
     <div
       id="page-bar"
-      data-palette-global
       class={["alternera-page-bar", @assistant_open? && "sm:mr-[28rem]"]}
-      data-own-actions={@actions != [] && "true"}
+      data-assistant={@assistant_open? && "open"}
     >
-      <button
-        type="button"
-        id="main-nav-toggle"
-        class="alternera-icon-btn -ml-2 p-2 md:hidden"
-        aria-label="Menu"
-        title="Menu"
-        aria-controls="app-sidebar"
-        aria-expanded="false"
-        data-sidebar-open
-        data-palette-exclude
-      >
-        <.icon name="hero-bars-3" class="w-5 h-5" />
-      </button>
-      <span
-        :if={@heading == []}
-        class="min-w-0 truncate text-sm font-medium text-gray-600 dark:text-gray-300"
-      >
-        {section_label(@active_section)}
-      </span>
-      {render_slot(@heading)}
-      <%!-- The current one of the page's own sections, while the folded
+      <div class="alternera-page-bar-row">
+        <button
+          type="button"
+          id="main-nav-toggle"
+          class="alternera-icon-btn -ml-2 p-2 md:hidden"
+          aria-label="Menu"
+          title="Menu"
+          aria-controls="app-sidebar"
+          aria-expanded="false"
+          data-sidebar-open
+          data-palette-exclude
+        >
+          <.icon name="hero-bars-3" class="w-5 h-5" />
+        </button>
+        <span
+          :if={@heading == []}
+          class="min-w-0 truncate text-sm font-medium text-gray-600 dark:text-gray-300"
+        >
+          {section_label(@active_section)}
+        </span>
+        {render_slot(@heading)}
+        <%!-- The current one of the page's own sections, while the folded
            sidebar shows only its icon; the AppSidebar hook writes it. --%>
-      <span
-        id="page-bar-section"
-        phx-update="ignore"
-        class="alternera-page-bar-section min-w-0 truncate text-sm font-medium text-gray-900 dark:text-white"
-      ></span>
-      <span class="alternera-page-bar-space flex-1"></span>
-      {render_slot(@inner_block)}
-      <div :if={@actions != []} class="alternera-page-bar-actions">
-        {render_slot(@actions)}
+        <span
+          id="page-bar-section"
+          phx-update="ignore"
+          class="alternera-page-bar-section min-w-0 truncate text-sm font-medium text-gray-900 dark:text-white"
+        ></span>
+        <div
+          :if={@tabs != []}
+          class="alternera-page-bar-tabs"
+          data-palette-section="Navigation"
+        >
+          {render_slot(@tabs)}
+        </div>
+        <span class="alternera-page-bar-space"></span>
+        {render_slot(@inner_block)}
+        <div :if={@actions != []} class="alternera-page-bar-actions" data-palette-section="Actions">
+          {render_slot(@actions)}
+        </div>
+        <%!-- Assistant sidebar toggle (spec 057): super admins, while available --%>
+        <button
+          :if={@assistant?}
+          type="button"
+          id="assistant-toggle"
+          phx-click="assistant_toggle"
+          data-shortcut="G ?"
+          data-palette-global
+          aria-label="Assistant"
+          aria-pressed={to_string(@assistant_open?)}
+          title="Assistant (G ?)"
+          data-palette-section="Actions"
+          data-palette-order="990"
+          class="alternera-nav-link gap-1.5"
+        >
+          <.icon name="hero-sparkles" class="w-4 h-4" />
+          <span class="alternera-bar-label">Assistant</span>
+        </button>
       </div>
-      <%!-- Assistant sidebar toggle (spec 057): super admins, while available --%>
-      <button
-        :if={@assistant?}
-        type="button"
-        id="assistant-toggle"
-        phx-click="assistant_toggle"
-        data-shortcut="G ?"
-        aria-label="Assistant"
-        aria-pressed={to_string(@assistant_open?)}
-        title="Assistant (G ?)"
-        data-palette-section="Actions"
-        data-palette-order="990"
-        class="alternera-nav-link gap-1.5"
-      >
-        <.icon name="hero-sparkles" class="w-4 h-4" />
-        <span class="max-sm:sr-only">Assistant</span>
-      </button>
     </div>
     """
   end

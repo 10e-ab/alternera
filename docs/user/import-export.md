@@ -310,7 +310,7 @@ session. Someone who may not see recorded values gets
 The [**Export**](app:/export) page lists what the tenant has and
 exports what you tick, as one `export-<tenant>.zip` that
 [**Import**](app:/import) reads. The **Export** buttons of the
-[Pipelines page](app:/pipelines) and [Test Management](app:/tests) open
+[Pipelines page](app:/pipelines) and [Tests](app:/tests) open
 it with every pipeline or every test ticked; the tenant page's
 **Actions** menu opens it with nothing ticked (**Choose what to export**).
 
@@ -623,7 +623,7 @@ them.
 
 ## Importing
 
-[**Import**](app:/import) on the [Test Management](app:/tests) and
+[**Import**](app:/import) on the [Tests](app:/tests) and
 [Pipelines](app:/pipelines) headers opens `/import`, a three-step page:
 **1. Upload**, **2. Preview**, **3. Results**. It imports into your
 current tenant; **Import** in the **Actions** menu of the

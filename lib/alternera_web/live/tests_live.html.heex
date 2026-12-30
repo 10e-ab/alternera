@@ -1,4 +1,5 @@
 <Layouts.app
+  page={:list}
   flash={@flash}
   current_scope={@current_scope}
   current_user={@current_user}
@@ -13,101 +14,17 @@
   navbar_hibernating={@woke_from_hibernation}
   persistent_notifications={@persistent_notifications}
 >
-  <div phx-hook="PageVisibility" id="page-visibility"></div>
-  <%!-- Download handler hook --%>
-  <div phx-hook="Download" id="tests-download-handler" style="display: none;"></div>
-
-  <%!-- Header Section --%>
-  <div class="mb-4 flex flex-wrap justify-between items-start gap-3">
-    <div>
-      <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
-        Test Management <.help_link topic={:tests} />
-      </h1>
-      <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
-        Manage test mocks and assertions for API testing
-      </p>
-    </div>
-    <div class="flex flex-wrap items-center gap-2" data-palette-section="Actions">
-      <%!-- The tenant is named explicitly: without it the controller falls
-            back to the user's stored default, so a tab switched to another
-            tenant would silently download the wrong tenant's tests. --%>
-      <.link
-        :if={@can_create_test}
-        id="tests-export-link"
-        navigate={~p"/export?select=tests&tenant_id=#{@tenant_id}"}
-        class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-      >
-        <span class="hero-arrow-down-tray w-3.5 h-3.5 mr-1" /> Export
-      </.link>
-      <%!-- The tenant is named, as on Export: Import otherwise falls back to
-            the user's stored default tenant. --%>
-      <.link
-        id="tests-import-link"
-        navigate={~p"/import?tenant_id=#{@tenant_id}"}
-        class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-      >
-        <span class="hero-arrow-up-tray w-3.5 h-3.5 mr-1" /> Import
-      </.link>
-      <%!-- Creating a test needs the tenant admin or developer role; the
-            controls are left out for everyone else. The list is a component
-            of its own, so they name it as their target. --%>
-      <.actions_menu
-        :if={@active_tab == "mocks_spies" and @can_create_test}
-        id="new-test-menu-dropdown"
-        palette_scope="New test"
-        trigger_id="new-test-menu-button"
-        trigger_class="alternera-btn alternera-btn-primary alternera-btn-sm whitespace-nowrap"
-        menu_id="new-test-menu"
-        width="min-w-[10rem]"
-      >
-        <:trigger>
-          <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> New
-          <.icon name="hero-chevron-down" class="w-3.5 h-3.5 ml-1" />
-        </:trigger>
-        <:group>
-          <button
-            :for={
-              {type, label, pill} <- [
-                {"mock", "Mock", "alternera-pill-purple"},
-                {"spy", "Spy", "alternera-pill-cyan"}
-              ]
-            }
-            type="button"
-            id={"new-test-menu-#{type}"}
-            data-palette-label={"New #{label}"}
-            phx-click="new_test"
-            phx-value-type={type}
-            phx-target="#tests-list-tab-mocks_spies"
-            class="alternera-menu-item gap-2"
-          >
-            <span class={["alternera-pill px-1.5 text-[10px] font-semibold", pill]}>{label}</span>
-            New {label}
-          </button>
-        </:group>
-      </.actions_menu>
-      <button
-        :if={@active_tab == "probes" and @can_create_test}
-        type="button"
-        id="new-test-button"
-        phx-click="new_test"
-        phx-target="#tests-list-tab-probes"
-        class="alternera-btn alternera-btn-primary alternera-btn-sm whitespace-nowrap"
-      >
-        <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> New Probe
-      </button>
-    </div>
-  </div>
-
-  <%!-- Tab Navigation --%>
-  <div
-    data-palette-section="Navigation"
-    class="bg-white dark:bg-gray-800 shadow-sm rounded-lg px-6 mb-3"
-  >
+  <:heading>
+    <.page_heading title="Tests"><.help_link topic={:tests} /></.page_heading>
+  </:heading>
+  <:lede>
+    <p>Manage test mocks and assertions for API testing</p>
+  </:lede>
+  <:tabs>
     <.alternera_tabs
       id="tests-tabs"
       active={@active_tab}
       on_change="select_tab"
-      class="border-none mb-0"
     >
       <:tab id="mocks_spies" label="Mocks & Spies" />
       <:tab :if={@probes_enabled} id="probes" label="Probes" />
@@ -124,7 +41,83 @@
         label="Simulations"
       />
     </.alternera_tabs>
-  </div>
+  </:tabs>
+  <%!-- The tenant is named explicitly: without it Export and Import fall
+        back to the user's stored default, so a tab switched to another
+        tenant would read or write the wrong tenant's tests. --%>
+  <:actions>
+    <.link
+      :if={@can_create_test}
+      id="tests-export-link"
+      navigate={~p"/export?select=tests&tenant_id=#{@tenant_id}"}
+      title="Export"
+      class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+    >
+      <.icon name="hero-arrow-down-tray" class="w-3.5 h-3.5" />
+      <span class="alternera-bar-label ml-1">Export</span>
+    </.link>
+    <.link
+      id="tests-import-link"
+      navigate={~p"/import?tenant_id=#{@tenant_id}"}
+      title="Import"
+      class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+    >
+      <.icon name="hero-arrow-up-tray" class="w-3.5 h-3.5" />
+      <span class="alternera-bar-label ml-1">Import</span>
+    </.link>
+    <%!-- Creating a test needs the tenant admin or developer role; the
+          controls are left out for everyone else. The list is a component
+          of its own, so they name it as their target. --%>
+    <.actions_menu
+      :if={@active_tab == "mocks_spies" and @can_create_test}
+      id="new-test-menu-dropdown"
+      palette_scope="New test"
+      trigger_id="new-test-menu-button"
+      trigger_class="alternera-btn alternera-btn-primary alternera-btn-sm whitespace-nowrap"
+      menu_id="new-test-menu"
+      width="min-w-[10rem]"
+    >
+      <:trigger>
+        <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> New
+        <.icon name="hero-chevron-down" class="w-3.5 h-3.5 ml-1" />
+      </:trigger>
+      <:group>
+        <button
+          :for={
+            {type, label, pill} <- [
+              {"mock", "Mock", "alternera-pill-purple"},
+              {"spy", "Spy", "alternera-pill-cyan"}
+            ]
+          }
+          type="button"
+          id={"new-test-menu-#{type}"}
+          data-palette-label={"New #{label}"}
+          phx-click="new_test"
+          phx-value-type={type}
+          phx-target="#tests-list-tab-mocks_spies"
+          class="alternera-menu-item gap-2"
+        >
+          <span class={["alternera-pill px-1.5 text-[10px] font-semibold", pill]}>{label}</span>
+          New {label}
+        </button>
+      </:group>
+    </.actions_menu>
+    <button
+      :if={@active_tab == "probes" and @can_create_test}
+      type="button"
+      id="new-test-button"
+      phx-click="new_test"
+      phx-target="#tests-list-tab-probes"
+      title="New probe"
+      class="alternera-btn alternera-btn-primary alternera-btn-sm"
+    >
+      <.icon name="hero-plus" class="w-3.5 h-3.5" />
+      <span class="alternera-bar-label ml-1">New probe</span>
+    </button>
+  </:actions>
+  <div phx-hook="PageVisibility" id="page-visibility"></div>
+  <%!-- Download handler hook --%>
+  <div phx-hook="Download" id="tests-download-handler" style="display: none;"></div>
 
   <%!-- Tab Content --%>
   <%= cond do %>

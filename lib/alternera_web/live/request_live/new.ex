@@ -281,6 +281,7 @@ defmodule AlterneraWeb.RequestLive.New do
   def render(assigns) do
     ~H"""
     <Layouts.app
+      page={:record}
       flash={@flash}
       current_scope={@current_scope}
       current_user={@current_user}
@@ -292,14 +293,23 @@ defmodule AlterneraWeb.RequestLive.New do
       current_uri={SystemsComponents.href(@tenant_query, "/requests/new")}
       active_section={:specs}
     >
-      <div class="alternera-page alternera-request-start" id="request-start">
-        <div class="flex items-center gap-2">
-          <h1 class="alternera-page-title">What do you need?</h1>
+      <:heading>
+        <.page_heading
+          title="What do you need?"
+          crumbs={[
+            {"Specs", SystemsComponents.href(@tenant_query, "/specs")},
+            {"Requests", SystemsComponents.href(@tenant_query, "/work")}
+          ]}
+        >
           <.help_link topic={:requests} />
-        </div>
-        <p class="alternera-page-lede">
+        </.page_heading>
+      </:heading>
+      <:lede>
+        <p>
           Describe it in your own words, or paste the mail or chat where it was asked for. The assistant turns it into a request you can check and complete.
         </p>
+      </:lede>
+      <div class="alternera-page alternera-request-start" id="request-start">
         <p :if={@system} class="alternera-page-note mb-3" id="request-system">
           About the system <strong>{@system.name}</strong>: the request names it.
         </p>

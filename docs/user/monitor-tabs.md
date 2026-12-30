@@ -8,7 +8,7 @@ verified: "0.9.0"
 
 The [**HTTP**](app:/monitor?monitor_tab=http) tab is covered in
 [recording and the monitor](recording.md). This page describes the other
-tabs of the [**Live Monitor**](app:/monitor) page: what each records,
+tabs of the [**Live**](app:/monitor) page: what each records,
 its columns, filters and expanded rows, and what you can do from a row.
 
 The tabs work like the HTTP tab ([live updates and

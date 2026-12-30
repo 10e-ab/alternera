@@ -120,6 +120,7 @@ defmodule AlterneraWeb.SolvedBeforeLive do
 
     ~H"""
     <Layouts.app
+      page={:list}
       flash={@flash}
       current_scope={@current_scope}
       current_user={@current_user}
@@ -131,23 +132,15 @@ defmodule AlterneraWeb.SolvedBeforeLive do
       current_uri={href(@tenant_query, "/alerts/kb")}
       active_section={:alerts}
     >
-      <div class="alternera-page" id="kb-page">
-        <.list_header
-          title="Solved before"
-          topic={:solved_before}
-          subtitle="What went wrong, why, and what ended it. Written by the assistant when an alert is over, checked by a person, and shown first the next time."
-        >
-          <:action>
-            <.link
-              id="kb-write"
-              class="alternera-btn alternera-btn-primary"
-              navigate={href(@tenant_query, "/alerts/kb/new")}
-            >
-              <.icon name="hero-pencil-square" class="w-4 h-4 mr-1" /> Write an entry
-            </.link>
-          </:action>
-        </.list_header>
-
+      <:heading>
+        <.page_heading title="Solved before"><.help_link topic={:solved_before} /></.page_heading>
+      </:heading>
+      <:lede>
+        <p>
+          What went wrong, why, and what ended it. Written by the assistant when an alert is over, checked by a person, and shown first the next time.
+        </p>
+      </:lede>
+      <:tabs>
         <.list_tabs id="alerts-tabs" active={href(@tenant_query, "/alerts/kb")}>
           <:tab path={href(@tenant_query, "/alerts")} label="Alerts" count={@tab_counts.alerts} />
           <:tab
@@ -161,8 +154,20 @@ defmodule AlterneraWeb.SolvedBeforeLive do
             count={@tab_counts.entries}
           />
         </.list_tabs>
-
-        <.callout :if={@list_error} kind={:error} id="kb-error" class="mb-4">{@list_error}</.callout>
+      </:tabs>
+      <:actions>
+        <.link
+          id="kb-write"
+          navigate={href(@tenant_query, "/alerts/kb/new")}
+          title="Write an entry"
+          class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+        >
+          <.icon name="hero-pencil-square" class="w-3.5 h-3.5" />
+          <span class="alternera-bar-label ml-1">Write an entry</span>
+        </.link>
+      </:actions>
+      <div class="alternera-page" id="kb-page">
+        <.callout :if={@list_error} kind={:error} id="kb-error">{@list_error}</.callout>
 
         <div class="alternera-alert-figures alternera-kb-figures" id="kb-figures">
           <div :for={{label, value} <- @figures} class="alternera-card">

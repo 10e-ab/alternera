@@ -1,4 +1,5 @@
 <Layouts.app
+  page={:list}
   flash={@flash}
   current_scope={@current_scope}
   current_user={@current_user}
@@ -10,51 +11,60 @@
   current_uri={href(@tenant_query, "/systems")}
   active_section={:systems}
 >
-  <div id="systems-page">
-    <.list_header
-      title="Systems"
-      topic={:systems}
-      subtitle="The systems your integrations connect: what each one is, who owns it, what runs against it and how it is doing."
-    >
-      <:action>
-        <%!-- Systems and people travel in the Export all archive and the
-              Import page; the tenant is named, as on Pipelines, so a tab
-              switched to another tenant does not export or import the wrong
-              one. --%>
-        <.link
-          :if={@tenant_id && @can_build}
-          id="systems-export-link"
-          navigate={~p"/export?tenant_id=#{@tenant_id}"}
-          class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-        >
-          <.icon name="hero-arrow-down-tray" class="w-3.5 h-3.5 mr-1" /> Export
-        </.link>
-        <.link
-          :if={@tenant_id && @can_build}
-          id="systems-import-link"
-          navigate={~p"/import?tenant_id=#{@tenant_id}"}
-          class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-        >
-          <.icon name="hero-arrow-up-tray" class="w-3.5 h-3.5 mr-1" /> Import
-        </.link>
-        <.alternera_button
-          :if={@can_build}
-          id="new-system"
-          variant="primary"
-          phx-click="new_system"
-          data-palette-action
-        >
-          <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New system
-        </.alternera_button>
-      </:action>
-    </.list_header>
-
+  <:heading>
+    <.page_heading title="Systems"><.help_link topic={:systems} /></.page_heading>
+  </:heading>
+  <:lede>
+    <p>
+      The systems your integrations connect: what each one is, who owns it, what runs against it and how it is doing.
+    </p>
+  </:lede>
+  <:tabs>
     <.list_tabs id="systems-tabs" active={href(@tenant_query, "/systems")}>
       <:tab path={href(@tenant_query, "/systems")} label="Systems" count={length(@systems)} />
       <:tab path={href(@tenant_query, "/people")} label="People" count={@people_count} />
       <:tab path={href(@tenant_query, "/quantum-readiness")} label="Quantum readiness" />
     </.list_tabs>
-
+  </:tabs>
+  <%!-- Systems and people travel in the Export all archive and the
+        Import page; the tenant is named, as on Pipelines, so a tab
+        switched to another tenant does not export or import the wrong
+        one. --%>
+  <:actions :if={@tenant_id}>
+    <.link
+      :if={@can_build}
+      id="systems-export-link"
+      navigate={~p"/export?tenant_id=#{@tenant_id}"}
+      title="Export"
+      class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+    >
+      <.icon name="hero-arrow-down-tray" class="w-3.5 h-3.5" />
+      <span class="alternera-bar-label ml-1">Export</span>
+    </.link>
+    <.link
+      :if={@can_build}
+      id="systems-import-link"
+      navigate={~p"/import?tenant_id=#{@tenant_id}"}
+      title="Import"
+      class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+    >
+      <.icon name="hero-arrow-up-tray" class="w-3.5 h-3.5" />
+      <span class="alternera-bar-label ml-1">Import</span>
+    </.link>
+    <button
+      :if={@can_build}
+      type="button"
+      id="new-system"
+      phx-click="new_system"
+      title="New system"
+      data-palette-action
+      class="alternera-btn alternera-btn-primary alternera-btn-sm"
+    >
+      <.icon name="hero-plus" class="w-3.5 h-3.5" />
+      <span class="alternera-bar-label ml-1">New system</span>
+    </button>
+  </:actions>
+  <div id="systems-page">
     <.callout :if={@list_error} id="systems-list-error" kind={:error} class="mb-4">
       {@list_error}
     </.callout>

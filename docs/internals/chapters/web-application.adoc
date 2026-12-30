@@ -4590,7 +4590,7 @@ sticky, and what sticks under the bar takes its offset from that property.
 The sidebar holds the main menu or the page's own sections. A page gives
 those as the `<:sections title=… icon=…>` slot of `Layouts.app`, with a
 `<.side_nav>` in it (Settings, Admin, a tenant, a system, a spec, a
-request, a pipeline). Both lists are always in the page: `data-view` on `#app-sidebar`
+request, a person, an alert, a "Solved before" entry, a pipeline). Both lists are always in the page: `data-view` on `#app-sidebar`
 says which one the page asks for, and the `AppSidebar` hook sets
 `data-menu` when the **Main menu** row was pressed. The list that does not
 show carries `data-palette-collapsed`, by which the command palette and
@@ -4611,13 +4611,28 @@ stops that click) and when the window grows past 48rem. In a window under
 which draws the sidebar anew, and writes the current section's name into
 the bar, where it shows while the sidebar is folded.
 
-Three more things a page may give `Layouts.app`, which only the pipeline's
-flow does: `<:heading>` puts the page's own heading in the bar in place of
-the app section's name, `<:actions>` its actions before the Assistant's
-button, and `fill` makes the page fill the window, so that the
-document does not scroll. The bar is a size container: under 62rem
-the words marked `alternera-bar-label` are hidden from sight, not from a
-screen reader. Under 40rem of window the actions are a second row.
+A page names its type in the required `page` attribute: `:list`,
+`:record`, `:settings`, `:workspace` (the pipeline's flow) or `:guide`. It
+is on `<main>` as `data-page`, where `app.css` keeps the cards of a
+settings page without a table at 56rem. `AlterneraWeb.PageTypesTest` holds the type of
+every route.
+
+What a page says about itself goes in slots. `<:heading>` holds
+`<.page_heading>` (`Components.PageHeading`): the page's `h1`, and before
+it the `crumbs` of what it belongs to, the one way back a page has.
+`<:tabs>` holds its `<.alternera_tabs>` and `<:actions>` its buttons, the
+filled one last; all three are in the bar. `<:lede>` is the opening
+sentence, or a record's facts, at the top of the page. The Credo check
+`Alternera.Credo.Check.PageShell` refuses an `h1`, a breadcrumb, a "Back
+to" link and a `max-w-6xl` or `max-w-7xl` in a page. `fill` makes the page
+fill the window, so that the document does not scroll; only the pipeline's
+flow does.
+
+The bar is a size container. Under 62rem the words marked
+`alternera-bar-label` are hidden from sight, not from a screen reader, and
+the tabs are a row of their own. Under 50rem only the last crumb that has
+a link is shown. Under 40rem the actions are a row too, and a menu among
+them opens from that row's left edge.
 
 The links' addresses are calls over `@current_uri` in the template, not
 assigns: a function component's derived assigns are re-sent on every

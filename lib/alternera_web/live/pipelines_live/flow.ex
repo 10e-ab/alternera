@@ -1096,6 +1096,7 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   def render(assigns) do
     ~H"""
     <Layouts.app
+      page={:workspace}
       flash={@flash}
       current_scope={@current_scope}
       current_user={@current_user}
@@ -1117,7 +1118,7 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
         <.live_component module={FlowSections} id="pipeline-flow" flow={@flow} />
       </:sections>
       <:heading>
-        <.page_heading
+        <.flow_heading
           name={(@flow && @flow.pipeline.name) || assigns[:loading_name] || "New pipeline"}
           enabled={@flow == nil or @flow.pipeline.enabled}
           flow={@flow}
@@ -1194,26 +1195,13 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   attr :enabled, :boolean, default: true
   attr :flow, :map, default: nil, doc: "nil before the socket connects"
 
-  # In the page's bar: one line, the name cut off before anything else is.
-  defp page_heading(assigns) do
+  defp flow_heading(assigns) do
     ~H"""
-    <div class="flex min-w-0 items-center gap-2">
-      <nav class="shrink-0 text-sm" aria-label="Breadcrumb" data-palette-section="Navigation">
-        <.link navigate={~p"/pipelines"} class="text-blue-600 hover:underline dark:text-blue-400">
-          Pipelines
-        </.link>
-        <span class="ml-1 text-gray-400" aria-hidden="true">/</span>
-      </nav>
-      <h1
-        class="min-w-0 truncate text-sm font-semibold text-gray-900 dark:text-white"
-        title={@name}
-      >
-        {@name}
-      </h1>
+    <.page_heading title={@name} crumbs={[{"Pipelines", ~p"/pipelines"}]}>
       <.help_link topic={:pipeline_flow} />
       <FlowVersions.switcher :if={@flow} id="pipeline-flow" state={@flow} />
       <span :if={not @enabled} class="alternera-pill alternera-pill-gray shrink-0">Disabled</span>
-    </div>
+    </.page_heading>
     """
   end
 

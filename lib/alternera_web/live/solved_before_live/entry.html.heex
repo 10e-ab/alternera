@@ -1,4 +1,5 @@
 <Layouts.app
+  page={:record}
   flash={@flash}
   current_scope={@current_scope}
   current_user={@current_user}
@@ -10,29 +11,64 @@
   current_uri={href(@tenant_query, "/alerts/kb")}
   active_section={:alerts}
 >
+  <:sections
+    :if={@entry}
+    title={@entry.title}
+    kind={SolvedBefore.label(@entry)}
+    icon="hero-light-bulb"
+  >
+    <.side_nav
+      id="kb-entry-tabs"
+      active={@tab}
+      on_select="tab"
+      label="Sections of this entry"
+    >
+      <:tab id="entry" label="The entry" group="" icon="hero-document-text" />
+      <:tab id="used" label="Used on" count={length(@entry.uses)} group="" icon="hero-link" />
+      <:tab
+        id="changed"
+        label="How it changed"
+        count={length(@entry.history)}
+        group=""
+        icon="hero-clock"
+      />
+    </.side_nav>
+  </:sections>
+  <:heading>
+    <%!-- A new entry is created by the first thing written into it. --%>
+    <.page_heading
+      :if={@live_action == :new or @entry}
+      id={if @live_action == :new, do: "kb-new", else: "kb-entry"}
+      title={if @live_action == :new, do: "", else: @entry.title}
+      crumbs={[
+        {"Alerts", href(@tenant_query, "/alerts")},
+        {"Solved before", href(@tenant_query, "/alerts/kb")}
+      ]}
+      editable
+      field="title"
+      placeholder={if @live_action == :new, do: "Untitled entry", else: "Name"}
+    >
+      <.help_link topic={:solved_before_entry} />
+      <span :if={@live_action == :new} class="alternera-pill alternera-pill-gray shrink-0">
+        Not published
+      </span>
+    </.page_heading>
+  </:heading>
+  <:lede>
+    <.page_lede
+      :if={@live_action == :new or @entry}
+      id={if @live_action == :new, do: "kb-new", else: "kb-entry"}
+      text={if @live_action == :new, do: "", else: @entry.summary}
+      editable
+      field="summary"
+      placeholder="Say in one sentence what goes wrong."
+    />
+  </:lede>
+  <:actions>
+    <.saved_mark id={if @live_action == :new, do: "kb-new-saved", else: "kb-entry-saved"} />
+  </:actions>
   <%!-- A NEW ENTRY: created by the first thing written into it --%>
   <div :if={@live_action == :new} class="alternera-page" id="kb-new-page">
-    <.page_crumbs items={[
-      {"Alerts", href(@tenant_query, "/alerts")},
-      {"Solved before", href(@tenant_query, "/alerts/kb")},
-      {"New entry", nil}
-    ]} />
-    <.page_titlebar
-      id="kb-new"
-      title=""
-      title_placeholder="Untitled entry"
-      lede=""
-      editable={true}
-      title_field="title"
-      lede_field="summary"
-      lede_placeholder="Say in one sentence what goes wrong."
-    >
-      <:help><.help_link topic={:solved_before_entry} /></:help>
-      <:actions>
-        <span class="alternera-pill alternera-pill-gray">Not published</span>
-      </:actions>
-    </.page_titlebar>
-
     <div class="alternera-page-meta">
       <span>
         System
@@ -114,23 +150,6 @@
 
   <%!-- AN ENTRY --%>
   <div :if={@entry} class="alternera-page" id="kb-entry-page">
-    <.page_crumbs items={[
-      {"Alerts", href(@tenant_query, "/alerts")},
-      {"Solved before", href(@tenant_query, "/alerts/kb")},
-      {SolvedBefore.label(@entry), nil}
-    ]} />
-    <.page_titlebar
-      id="kb-entry"
-      title={@entry.title}
-      lede={@entry.summary}
-      editable={true}
-      title_field="title"
-      lede_field="summary"
-      lede_placeholder="Say in one sentence what goes wrong."
-    >
-      <:help><.help_link topic={:solved_before_entry} /></:help>
-    </.page_titlebar>
-
     <div class="alternera-page-meta" id="kb-entry-meta">
       <span
         :if={@entry.state == :published}
@@ -191,18 +210,6 @@
         </div>
       </.callout>
     </div>
-
-    <.alternera_tabs
-      id="kb-entry-tabs"
-      active={@tab}
-      on_change="tab"
-      size="page"
-      nav_label="Sections of this entry"
-    >
-      <:tab id="entry" label="The entry" />
-      <:tab id="used" label="Used on" count={length(@entry.uses)} />
-      <:tab id="changed" label="How it changed" count={length(@entry.history)} />
-    </.alternera_tabs>
 
     <div class="alternera-page-grid">
       <div>

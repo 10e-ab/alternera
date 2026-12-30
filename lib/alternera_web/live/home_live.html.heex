@@ -1,4 +1,5 @@
 <Layouts.app
+  page={:list}
   flash={@flash}
   current_scope={@current_scope}
   current_user={@current_user}
@@ -10,23 +11,49 @@
   current_uri={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/home")}
   active_section={:systems}
 >
+  <:heading>
+    <.page_heading
+      id="home"
+      title={
+        cond do
+          is_nil(@person) -> "Home"
+          @preview -> "Home of #{@person.name}"
+          true -> "#{greeting()}, #{first_name(@person)}"
+        end
+      }
+    >
+      <.help_link topic={:home} />
+    </.page_heading>
+  </:heading>
+  <:lede :if={!@error}>
+    <p :if={is_nil(@person)}>
+      Home shows what waits for a person and their systems. Your login is not a person in People yet.
+    </p>
+    <p :if={@person} id="home-lede">
+      {lede(
+        if(@uses.requests, do: @waiting),
+        if(@uses.systems, do: @alerts),
+        @preview,
+        @person
+      )}
+    </p>
+  </:lede>
+  <:actions :if={!@error}>
+    <.link
+      :if={@person && @uses.requests}
+      navigate={SystemsComponents.href(@tenant_query, "/requests/new")}
+      class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+      id="home-ask"
+    >
+      Ask for something
+    </.link>
+  </:actions>
   <div class="alternera-page" id="home-page">
     <.callout :if={@error} kind={:error} id="home-error">{@error}</.callout>
 
     <%= cond do %>
       <% @error -> %>
       <% is_nil(@person) -> %>
-        <div class="alternera-page-titlebar">
-          <div>
-            <div class="flex items-center gap-2">
-              <h1 class="alternera-page-title">Home</h1>
-              <.help_link topic={:home} />
-            </div>
-            <p class="alternera-page-lede">
-              Home shows what waits for a person and their systems. Your login is not a person in People yet.
-            </p>
-          </div>
-        </div>
         <.callout kind={:info} id="home-no-person">
           Open your entry in
           <.link navigate={SystemsComponents.href(@tenant_query, "/people")} class="underline">People</.link>
@@ -40,37 +67,6 @@
             class="underline"
           >Back to {@person.name}</.link>
         </.callout>
-
-        <div class="alternera-page-titlebar">
-          <div>
-            <div class="flex items-center gap-2">
-              <h1 class="alternera-page-title" id="home-title">
-                {if @preview,
-                  do: "Home of #{@person.name}",
-                  else: "#{greeting()}, #{first_name(@person)}"}
-              </h1>
-              <.help_link topic={:home} />
-            </div>
-            <p class="alternera-page-lede" id="home-lede">
-              {lede(
-                if(@uses.requests, do: @waiting),
-                if(@uses.systems, do: @alerts),
-                @preview,
-                @person
-              )}
-            </p>
-          </div>
-          <div class="alternera-page-actions">
-            <.link
-              :if={@uses.requests}
-              navigate={SystemsComponents.href(@tenant_query, "/requests/new")}
-              class="alternera-btn alternera-btn-secondary"
-              id="home-ask"
-            >
-              Ask for something
-            </.link>
-          </div>
-        </div>
 
         <h2 :if={@uses.requests} class="alternera-page-h2" style="margin-top:22px">
           Waiting for {if @preview, do: first_name(@person), else: "you"}

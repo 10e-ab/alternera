@@ -1,4 +1,5 @@
 <Layouts.app
+  page={:settings}
   flash={@flash}
   current_scope={@current_scope}
   current_user={@current_user}
@@ -13,6 +14,59 @@
   navbar_hibernating={@woke_from_hibernation}
   persistent_notifications={@persistent_notifications}
 >
+  <:heading>
+    <.page_heading title="Admin"><.help_link topic={:admin} /></.page_heading>
+  </:heading>
+  <:lede>
+    <p>Settings for the whole installation; each tenant has its own page</p>
+    <%!-- The counts as ways to their pages. A System-only visit (see the
+         LiveView's moduledoc) has none of those pages, so no counts. --%>
+    <.stat_line :if={not @system_only?} id="admin-stats" class="mt-1">
+      <:item :if={@tenant_count} id="admin-stats-tenants" click="switch_tab" value="tenants">
+        {count_label(@tenant_count, "tenant", "tenants")}
+      </:item>
+      <:item :if={@user_count} id="admin-stats-users" click="switch_tab" value="users">
+        {count_label(@user_count, "user", "users")}
+      </:item>
+      <:item id="admin-stats-notifications" click="switch_tab" value="notifications">
+        {length(@installation_notifications)} pending {if length(@installation_notifications) == 1,
+          do: "notification",
+          else: "notifications"}
+      </:item>
+      <:item :if={@pro_edition} id="admin-stats-license" click="switch_tab" value="license">
+        License: {AlterneraWeb.Components.LicenseCard.state_label(@license_status.state)}
+      </:item>
+    </.stat_line>
+  </:lede>
+  <%!-- The dialogs these open are the tabs' own, so the click goes to them. --%>
+  <:actions>
+    <button
+      :if={@active_tab == "tenants" and "tenants" in @shown_pages}
+      type="button"
+      id="new-tenant"
+      phx-click="show_create_tenant_modal"
+      phx-target="#admin-tenants"
+      title="New tenant"
+      data-palette-action
+      class="alternera-btn alternera-btn-primary alternera-btn-sm"
+    >
+      <.icon name="hero-plus" class="w-3.5 h-3.5" />
+      <span class="alternera-bar-label ml-1">New tenant</span>
+    </button>
+    <button
+      :if={@active_tab == "users" and "users" in @shown_pages and @multi_user?}
+      type="button"
+      id="new-user"
+      phx-click="show_create_user_modal"
+      phx-target="#admin-users"
+      title="New user"
+      data-palette-action
+      class="alternera-btn alternera-btn-primary alternera-btn-sm"
+    >
+      <.icon name="hero-plus" class="w-3.5 h-3.5" />
+      <span class="alternera-bar-label ml-1">New user</span>
+    </button>
+  </:actions>
   <:sections title="Admin" icon="hero-shield-check">
     <.side_nav id="admin-nav" active={@active_tab} label="Admin sections">
       <:tab
@@ -89,54 +143,6 @@
     </.side_nav>
   </:sections>
   <div phx-hook="PageVisibility" id="page-visibility"></div>
-  <.list_header
-    title="Admin"
-    topic={:admin}
-    subtitle="Settings for the whole installation; each tenant has its own page"
-  >
-    <%!-- The counts as ways to their pages. A System-only visit (see the
-         LiveView's moduledoc) has none of those pages, so no counts. --%>
-    <.stat_line :if={not @system_only?} id="admin-stats" class="mt-1">
-      <:item :if={@tenant_count} id="admin-stats-tenants" click="switch_tab" value="tenants">
-        {count_label(@tenant_count, "tenant", "tenants")}
-      </:item>
-      <:item :if={@user_count} id="admin-stats-users" click="switch_tab" value="users">
-        {count_label(@user_count, "user", "users")}
-      </:item>
-      <:item id="admin-stats-notifications" click="switch_tab" value="notifications">
-        {length(@installation_notifications)} pending {if length(@installation_notifications) == 1,
-          do: "notification",
-          else: "notifications"}
-      </:item>
-      <:item :if={@pro_edition} id="admin-stats-license" click="switch_tab" value="license">
-        License: {AlterneraWeb.Components.LicenseCard.state_label(@license_status.state)}
-      </:item>
-    </.stat_line>
-    <%!-- The dialogs these open are the tabs' own, so the click goes to them. --%>
-    <:action>
-      <.alternera_button
-        :if={@active_tab == "tenants" and "tenants" in @shown_pages}
-        id="new-tenant"
-        variant="primary"
-        phx-click="show_create_tenant_modal"
-        phx-target="#admin-tenants"
-        data-palette-action
-      >
-        <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Tenant
-      </.alternera_button>
-      <.alternera_button
-        :if={@active_tab == "users" and "users" in @shown_pages and @multi_user?}
-        id="new-user"
-        variant="primary"
-        phx-click="show_create_user_modal"
-        phx-target="#admin-users"
-        data-palette-action
-      >
-        <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New User
-      </.alternera_button>
-    </:action>
-  </.list_header>
-
   <div>
     <%!-- Which pages show: AdminLive's moduledoc (Gating). --%>
 

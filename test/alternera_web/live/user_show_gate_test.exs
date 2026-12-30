@@ -28,7 +28,7 @@ defmodule AlterneraWeb.UserShowGateTest do
     assert flash["error"] =~ "You must be a super admin"
   end
 
-  test "a super admin sees Back to Users without the multi_tenant feature", %{
+  test "a super admin sees the way back to Users without the multi_tenant feature", %{
     conn: conn,
     home: home,
     other: other
@@ -39,6 +39,6 @@ defmodule AlterneraWeb.UserShowGateTest do
 
     {:ok, view, _html} = live(log_in_user(conn, admin), "/users/#{other.id}")
 
-    assert has_element?(view, "#back-to-admin", "Back to Users")
+    assert has_element?(view, "#user-crumb-0", "Users")
   end
 end

@@ -316,7 +316,7 @@ defmodule AlterneraWeb.SearchLive do
     # Initialize socket with all assigns
     socket =
       socket
-      |> assign(:page_title, "Search History")
+      |> assign(:page_title, "Search")
       |> assign(:target, target)
       |> assign(:search_type, target.id())
       |> assign(:current_scope, current_user)

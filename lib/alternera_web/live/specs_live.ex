@@ -187,6 +187,7 @@ defmodule AlterneraWeb.SpecsLive do
   def render(assigns) do
     ~H"""
     <Layouts.app
+      page={:list}
       flash={@flash}
       current_scope={@current_scope}
       current_user={@current_user}
@@ -198,32 +199,34 @@ defmodule AlterneraWeb.SpecsLive do
       current_uri={SystemsComponents.href(@tenant_query, "/specs")}
       active_section={:specs}
     >
-      <div id="specs-page">
-        <.list_header
-          title="Specs"
-          topic={:specs}
-          subtitle="What everything does today, in plain sentences, and which of them tests prove."
-        >
-          <:action>
-            <.alternera_button
-              :if={@can_edit}
-              id="new-spec"
-              variant="primary"
-              phx-click="new_spec"
-              data-palette-action
-            >
-              <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New spec
-            </.alternera_button>
-          </:action>
-        </.list_header>
-
+      <:heading>
+        <.page_heading title="Specs"><.help_link topic={:specs} /></.page_heading>
+      </:heading>
+      <:lede>
+        <p>What everything does today, in plain sentences, and which of them tests prove.</p>
+      </:lede>
+      <:tabs>
         <.section_tabs
           active="specs"
           specs={if @list_error, do: nil, else: length(@specs)}
           requests={@work_counts.requests}
           tasks={@work_counts.tasks}
         />
-
+      </:tabs>
+      <:actions :if={@can_edit}>
+        <button
+          type="button"
+          id="new-spec"
+          phx-click="new_spec"
+          title="New spec"
+          data-palette-action
+          class="alternera-btn alternera-btn-primary alternera-btn-sm"
+        >
+          <.icon name="hero-plus" class="w-3.5 h-3.5" />
+          <span class="alternera-bar-label ml-1">New spec</span>
+        </button>
+      </:actions>
+      <div id="specs-page">
         <% kept = keep(@specs, @texts, @q) %>
         <.alternera_filter_panel
           id="specs-filters"

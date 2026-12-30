@@ -13,7 +13,6 @@ defmodule AlterneraWeb.AdminReturnNavTest do
 
   # The navbar Admin entry is the only link bound to the "G A" shortcut.
   @admin_nav ~s(a[data-shortcut="G A"])
-  @back_link "#back-to-admin"
 
   setup do
     unique_id = System.unique_integer([:positive])
@@ -84,7 +83,7 @@ defmodule AlterneraWeb.AdminReturnNavTest do
       assert nav_carries?(view, "tenants_tab=clients")
     end
 
-    test "'Back to Tenants' forgets the tenant and lands on the tenants list", %{
+    test "the Tenants crumb forgets the tenant and lands on the tenants list", %{
       conn: conn,
       super_admin: super_admin,
       tenant: tenant
@@ -94,10 +93,10 @@ defmodule AlterneraWeb.AdminReturnNavTest do
       {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}")
       render_async(view, 5_000)
 
-      assert has_element?(view, @back_link, "Back to Tenants")
-      assert has_element?(view, @back_link <> ~s([href^="/admin"]))
-      assert has_element?(view, @back_link <> ~s([href*="admin_tab=tenants"]))
-      refute has_element?(view, @back_link <> ~s([href*="admin_tenant"]))
+      assert has_element?(view, "#tenant-crumb-0", "Tenants")
+      assert has_element?(view, ~s(#tenant-crumb-0[href^="/admin"]))
+      assert has_element?(view, ~s(#tenant-crumb-0[href*="admin_tab=tenants"]))
+      refute has_element?(view, ~s(#tenant-crumb-0[href*="admin_tenant"]))
     end
   end
 
@@ -136,7 +135,7 @@ defmodule AlterneraWeb.AdminReturnNavTest do
       refute nav_carries?(tenant_view, "admin_user")
     end
 
-    test "'Back to Users' forgets the user and lands on the users list", %{
+    test "the Users crumb forgets the user and lands on the users list", %{
       conn: conn,
       super_admin: super_admin,
       other: other
@@ -145,8 +144,8 @@ defmodule AlterneraWeb.AdminReturnNavTest do
       {:ok, view, _html} = live(conn, "/users/#{other.id}?admin_tab=tenants")
       render_async(view, 5_000)
 
-      assert has_element?(view, @back_link, "Back to Users")
-      assert has_element?(view, @back_link <> ~s([href="/admin?admin_tab=users"]))
+      assert has_element?(view, "#user-crumb-0", "Users")
+      assert has_element?(view, ~s(#user-crumb-0[href="/admin?admin_tab=users"]))
     end
   end
 

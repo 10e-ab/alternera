@@ -43,22 +43,16 @@ defmodule AlterneraWeb.SpecsLive.Components do
 
   def section_tabs(assigns) do
     ~H"""
-    <div
-      data-palette-section="Navigation"
-      class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-4 px-6"
+    <.alternera_tabs
+      id="work-tabs"
+      active={@active}
+      on_change="list_tab"
+      nav_label="Specs, requests and tasks"
     >
-      <.alternera_tabs
-        id="work-tabs"
-        active={@active}
-        on_change="list_tab"
-        nav_label="Specs, requests and tasks"
-        class="border-none mb-0"
-      >
-        <:tab id="specs" label="Specs" count={@specs} />
-        <:tab id="requests" label="Requests" count={@requests} />
-        <:tab id="tasks" label="Tasks" count={@tasks} />
-      </.alternera_tabs>
-    </div>
+      <:tab id="specs" label="Specs" count={@specs} />
+      <:tab id="requests" label="Requests" count={@requests} />
+      <:tab id="tasks" label="Tasks" count={@tasks} />
+    </.alternera_tabs>
     """
   end
 

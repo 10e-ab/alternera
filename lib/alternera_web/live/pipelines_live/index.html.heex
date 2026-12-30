@@ -1,5 +1,6 @@
 <div id="pipelines-live" phx-hook="Download">
   <Layouts.app
+    page={:list}
     flash={@flash}
     current_scope={@current_scope}
     current_user={assigns[:current_user]}
@@ -14,6 +15,123 @@
     navbar_hibernating={@woke_from_hibernation}
     persistent_notifications={@persistent_notifications}
   >
+    <:heading>
+      <.page_heading title="Pipelines"><.help_link topic={:pipelines} /></.page_heading>
+    </:heading>
+    <:lede :if={@tenant_id}>
+      <p>Configure how requests are matched and transformed</p>
+    </:lede>
+    <:tabs :if={@tenant_id}>
+      <.alternera_tabs
+        id="pipelines-tabs"
+        active={@active_tab}
+        on_change="select_pipelines_tab"
+      >
+        <:tab id="pipelines" label="Pipelines" />
+        <:tab id="executions" label="Executions" />
+        <:tab id="stores" label="Stores" />
+        <:tab id="triggers" label="Triggers" />
+        <:tab id="apis" label="APIs" />
+        <:tab :if={releases_on?(@current_user, @tenant_id)} id="releases" label="Releases" />
+      </.alternera_tabs>
+    </:tabs>
+    <:actions :if={@tenant_id}>
+      <%!-- The failure review of every pipeline's tests whose latest
+            stored run failed (spec 067 S5), for whoever may write tests.
+            With failures on the page it stands in the strip over the
+            list instead, with their count. --%>
+      <button
+        :if={
+          @pipelines_tree_ctx[:can_write_tests?] and
+            (@active_tab != "pipelines" or
+               (not @list_loading and failing_tests(@pipeline_test_status) == 0))
+        }
+        type="button"
+        id="pipelines-review-failures"
+        phx-click="review_pipeline_test_failures"
+        title="Review the tests whose latest stored run failed, one by one"
+        class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+      >
+        <.icon name="hero-clipboard-document-check" class="w-3.5 h-3.5" />
+        <span class="alternera-bar-label ml-1">Review failures</span>
+      </button>
+      <%!-- Runs every saved pipeline's enabled tests and stores the run
+                (spec 067 FR-033); not gated on the write role, as opening
+                the editor is not. --%>
+      <button
+        type="button"
+        id="pipelines-run-all-tests"
+        phx-click="run_all_pipeline_tests"
+        disabled={MapSet.member?(@pipeline_tests_running, "all")}
+        title="Run the tests of every pipeline as saved, and store the results"
+        class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+      >
+        <.icon
+          name={
+            if MapSet.member?(@pipeline_tests_running, "all"),
+              do: "hero-arrow-path",
+              else: "hero-check-badge"
+          }
+          class={[
+            "w-3.5 h-3.5",
+            MapSet.member?(@pipeline_tests_running, "all") && "animate-spin"
+          ]}
+        />
+        <span class="alternera-bar-label ml-1">
+          {if MapSet.member?(@pipeline_tests_running, "all"),
+            do: "Running tests…",
+            else: "Run all tests"}
+        </span>
+      </button>
+      <.actions_menu
+        :if={@can_write_pipelines}
+        id="pipelines-actions"
+        palette_scope="Pipelines"
+        trigger_class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+      >
+        <:group>
+          <%!-- The tenant is named explicitly: without it Export and
+                    Import fall back to the user's stored default, so a tab
+                    switched to another tenant would read or write the wrong
+                    tenant's pipelines. --%>
+          <.link
+            id="pipelines-export-link"
+            navigate={~p"/export?select=pipelines&tenant_id=#{@tenant_id}"}
+            class="alternera-menu-item"
+          >
+            <.icon name="hero-arrow-down-tray" class="w-4 h-4 mr-2" /> Export
+          </.link>
+          <%!-- An import writes pipelines (and tests, and settings), so
+                    it is offered to whoever may write them. --%>
+          <.link
+            id="pipelines-import-link"
+            navigate={~p"/import?tenant_id=#{@tenant_id}"}
+            class="alternera-menu-item"
+          >
+            <.icon name="hero-arrow-up-tray" class="w-4 h-4 mr-2" /> Import
+          </.link>
+        </:group>
+      </.actions_menu>
+      <%!-- A plain <a> with the attributes `.link navigate` renders:
+                 the new pipeline's flow is another LiveView (`PipelinesLive.Flow`),
+                 so a navigation and no patch; the layout is picked in it. Its
+                 address keeps the list's, whose `tenant_id` is where the
+                 pipeline is created and whose `pipeline_layout` it opens in.
+                 A click opens it as a Workbench tab (`data-workbench-open`). --%>
+      <a
+        :if={@can_write_pipelines and @active_tab == "pipelines"}
+        id="new-pipeline-link"
+        href={flow_link_path(@current_uri, ~p"/pipelines/new/flow")}
+        data-workbench-open="pipeline-flow:new"
+        data-phx-link="redirect"
+        data-phx-link-state="push"
+        title="New pipeline"
+        class="alternera-btn alternera-btn-primary alternera-btn-sm"
+      >
+        <.icon name="hero-plus" class="w-3.5 h-3.5" />
+        <span class="alternera-bar-label ml-1">New pipeline</span>
+      </a>
+    </:actions>
     <div phx-hook="PageVisibility" id="page-visibility"></div>
     <div :if={@tenant_id == nil} class="text-center py-12">
       <.icon name="hero-exclamation-triangle" class="mx-auto h-12 w-12 text-yellow-400" />
@@ -24,127 +142,6 @@
     </div>
 
     <div :if={@tenant_id != nil}>
-      <div class="mb-4 flex flex-wrap justify-between items-start gap-3">
-        <div>
-          <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
-            Pipelines <.help_link topic={:pipelines} />
-          </h1>
-          <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
-            Configure how requests are matched and transformed
-          </p>
-        </div>
-        <div class="flex flex-wrap items-center gap-2" data-palette-section="Actions">
-          <%!-- Runs every saved pipeline's enabled tests and stores the run
-                (spec 067 FR-033); not gated on the write role, as opening
-                the editor is not. --%>
-          <button
-            type="button"
-            id="pipelines-run-all-tests"
-            phx-click="run_all_pipeline_tests"
-            disabled={MapSet.member?(@pipeline_tests_running, "all")}
-            title="Run the tests of every pipeline as saved, and store the results"
-            class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-          >
-            <.icon
-              name={
-                if MapSet.member?(@pipeline_tests_running, "all"),
-                  do: "hero-arrow-path",
-                  else: "hero-check-badge"
-              }
-              class={[
-                "w-3.5 h-3.5 mr-1",
-                MapSet.member?(@pipeline_tests_running, "all") && "animate-spin"
-              ]}
-            />
-            {if MapSet.member?(@pipeline_tests_running, "all"),
-              do: "Running tests…",
-              else: "Run all tests"}
-          </button>
-          <%!-- The failure review of every pipeline's tests whose latest
-                stored run failed (spec 067 S5), for whoever may write tests.
-                With failures on the page it stands in the strip over the
-                list instead, with their count. --%>
-          <button
-            :if={
-              @pipelines_tree_ctx[:can_write_tests?] and
-                (@active_tab != "pipelines" or
-                   (not @list_loading and failing_tests(@pipeline_test_status) == 0))
-            }
-            type="button"
-            id="pipelines-review-failures"
-            phx-click="review_pipeline_test_failures"
-            title="Review the tests whose latest stored run failed, one by one"
-            class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-          >
-            <.icon name="hero-clipboard-document-check" class="w-3.5 h-3.5 mr-1" />
-            Review failures
-          </button>
-          <%!-- The tenant is named explicitly: without it the controller falls
-                back to the user's stored default, so a tab switched to another
-                tenant would silently download the wrong tenant's pipelines. --%>
-          <.link
-            :if={@can_write_pipelines}
-            id="pipelines-export-link"
-            navigate={~p"/export?select=pipelines&tenant_id=#{@tenant_id}"}
-            class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-          >
-            <.icon name="hero-arrow-down-tray" class="w-3.5 h-3.5 mr-1" /> Export
-          </.link>
-          <%!-- An import writes pipelines (and tests, and settings), so it is
-                offered to whoever may write them. It names the tenant as
-                Export does: without it Import falls back to the user's
-                stored default and would write into another tenant. --%>
-          <.link
-            :if={@can_write_pipelines}
-            id="pipelines-import-link"
-            navigate={~p"/import?tenant_id=#{@tenant_id}"}
-            class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-          >
-            <.icon name="hero-arrow-up-tray" class="w-3.5 h-3.5 mr-1" /> Import
-          </.link>
-          <%!-- A plain <a> with the attributes `.link navigate` renders:
-               the new pipeline's flow is another LiveView (`PipelinesLive.Flow`),
-               so a navigation and no patch; the layout is picked in it. Its
-               address keeps the list's, whose `tenant_id` is where the
-               pipeline is created and whose `pipeline_layout` it opens in.
-               A click opens it as a Workbench tab (`data-workbench-open`). --%>
-          <a
-            :if={@can_write_pipelines and @active_tab == "pipelines"}
-            id="new-pipeline-link"
-            href={flow_link_path(@current_uri, ~p"/pipelines/new/flow")}
-            data-workbench-open="pipeline-flow:new"
-            data-phx-link="redirect"
-            data-phx-link-state="push"
-            class="alternera-btn alternera-btn-primary alternera-btn-sm whitespace-nowrap"
-          >
-            <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> New Pipeline
-          </a>
-        </div>
-      </div>
-
-      <%!-- Tab Navigation --%>
-      <div
-        data-palette-section="Navigation"
-        class={[
-          "bg-white dark:bg-gray-800 shadow-sm rounded-lg px-6",
-          if(@active_tab == "pipelines", do: "mb-3", else: "mb-6")
-        ]}
-      >
-        <.alternera_tabs
-          id="pipelines-tabs"
-          active={@active_tab}
-          on_change="select_pipelines_tab"
-          class="border-none mb-0"
-        >
-          <:tab id="pipelines" label="Pipelines" />
-          <:tab id="executions" label="Executions" />
-          <:tab id="stores" label="Stores" />
-          <:tab id="triggers" label="Triggers" />
-          <:tab id="apis" label="APIs" />
-          <:tab :if={releases_on?(@current_user, @tenant_id)} id="releases" label="Releases" />
-        </.alternera_tabs>
-      </div>
-
       <div :if={@active_tab == "pipelines"}>
         <.compilation_progress :if={@compiling} />
 

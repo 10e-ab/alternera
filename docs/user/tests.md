@@ -8,7 +8,7 @@ verified: "0.9.0"
 
 A **test** is a stored request/response pair with matching conditions and
 assertions. The proxy keeps two kinds, both on the
-[**Test Management**](app:/tests) page (`/tests`):
+[**Tests**](app:/tests) page (`/tests`):
 
 | Type      | What it does                                                                 | Runs when                                   |
 |-----------|------------------------------------------------------------------------------|---------------------------------------------|

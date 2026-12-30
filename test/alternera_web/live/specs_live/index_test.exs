@@ -87,7 +87,7 @@ defmodule AlterneraWeb.SpecsLive.IndexTest do
       # By name: Customer master data comes first.
       assert render(view) =~ ~r/Customer master data.*Sales quotations/s
       assert has_element?(view, "#work-tabs button.alternera-tab-active", "Specs")
-      assert has_element?(view, "#specs-page a[href='/docs/specs']")
+      assert has_element?(view, "#page-bar a[href='/docs/specs']")
     end
 
     test "the find box narrows by name, summary, system and scenario text", ctx do

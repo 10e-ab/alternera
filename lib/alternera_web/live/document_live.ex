@@ -141,10 +141,16 @@ defmodule AlterneraWeb.DocumentLive do
     end
   end
 
+  defp crumbs({items, last}, tenant_query) do
+    Enum.map(items, fn {text, path} -> {text, SystemsComponents.href(tenant_query, path)} end) ++
+      [{last, nil}]
+  end
+
   @impl true
   def render(assigns) do
     ~H"""
     <Layouts.app
+      page={:record}
       flash={@flash}
       current_scope={@current_scope}
       current_user={@current_user}
@@ -156,42 +162,38 @@ defmodule AlterneraWeb.DocumentLive do
       current_uri={SystemsComponents.href(@tenant_query, "/work")}
       active_section={if(@document && @document.intake_id, do: :specs, else: :systems)}
     >
-      <div :if={@document} class="alternera-page" id="document-page">
-        <% {items, last} = @crumb %>
-        <.page_crumbs items={
-          Enum.map(items, fn {text, path} -> {text, SystemsComponents.href(@tenant_query, path)} end) ++
-            [{last, nil}, {@document.name, nil}]
-        } />
-        <.page_titlebar
+      <:heading :if={@document}>
+        <.page_heading
           id="document"
           title={@document.name}
-          lede={Threads.origin(@document)}
+          crumbs={crumbs(@crumb, @tenant_query)}
           editable={@document.kind == :page}
-          title_field="name"
-          lede_editable={false}
         >
-          <:help><.help_link topic={:documents} /></:help>
-          <:actions>
-            <a
-              id="document-download"
-              class="alternera-btn alternera-btn-secondary"
-              href={SystemsComponents.href(@tenant_query, "/documents/#{@document.id}/download")}
-            >
-              Download
-            </a>
-            <button
-              :if={@can_admin or @document.author_user_id == @current_user.id}
-              type="button"
-              id="delete-document"
-              class="alternera-btn alternera-btn-danger-outline"
-              phx-click="delete"
-              data-confirm={"Delete #{@document.name}?"}
-            >
-              Delete
-            </button>
-          </:actions>
-        </.page_titlebar>
-
+          <.help_link topic={:documents} />
+        </.page_heading>
+      </:heading>
+      <:lede :if={@document}><.page_lede id="document" text={Threads.origin(@document)} /></:lede>
+      <:actions :if={@document}>
+        <.saved_mark id="document-saved" />
+        <a
+          id="document-download"
+          class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+          href={SystemsComponents.href(@tenant_query, "/documents/#{@document.id}/download")}
+        >
+          Download
+        </a>
+        <button
+          :if={@can_admin or @document.author_user_id == @current_user.id}
+          type="button"
+          id="delete-document"
+          class="alternera-btn alternera-btn-danger-outline alternera-btn-sm"
+          phx-click="delete"
+          data-confirm={"Delete #{@document.name}?"}
+        >
+          Delete
+        </button>
+      </:actions>
+      <div :if={@document} class="alternera-page" id="document-page">
         <div class="alternera-page-meta">
           <span>Added {Calendar.strftime(@document.inserted_at, "%-d %b %Y")}</span>
           <span :if={@document.size}>{@document.size} bytes</span>

@@ -55,7 +55,8 @@ defmodule AlterneraWeb.Layouts do
   ## Examples
 
       <Layouts.app flash={@flash}>
-        <h1>Content</h1>
+        <:heading><.page_heading title="Systems" /></:heading>
+        Content
       </Layouts.app>
 
   """
@@ -170,10 +171,41 @@ defmodule AlterneraWeb.Layouts do
     or in a low window it scrolls as any other.
     """
 
-  slot :heading,
-    doc: "the page's own heading, its `h1`, in its bar in place of the section's name"
+  attr :page, :atom,
+    values: [:list, :record, :settings, :workspace, :guide],
+    required: true,
+    doc: """
+    The page's type, which says what its bar and its top hold:
 
-  slot :actions, doc: "the page's own actions in its bar, before the Assistant's button"
+      * `:list`: a section's own page, many things of one kind. The name the
+        navigation gives it, no crumbs, `:tabs` for sibling lists or views,
+        "New …" as the one filled button in `:actions`.
+      * `:record`: one thing with a name. Crumbs and the name; its sections,
+        when it has them, in `:sections`.
+      * `:settings`: forms. Crumbs when it belongs to something, `:sections`.
+      * `:workspace`: an editor that fills the page (`fill`). Crumbs and the
+        name, no `:lede`, and Save in a bar at the foot.
+      * `:guide`: the documentation's reader, whose article has the heading.
+
+    `AlterneraWeb.PageTypesTest` lists every route's.
+    """
+
+  slot :heading,
+    doc: """
+    The page's name, a `<.page_heading>`, in its bar in place of the
+    section's name.
+    """
+
+  slot :lede, doc: "one sentence on the page, or a record's facts in one line, over its content"
+
+  slot :tabs, doc: "the page's tab bar, an `<.alternera_tabs>`, in its bar after the name"
+
+  slot :actions,
+    doc: """
+    The page's own actions in its bar, before the Assistant's button: small
+    buttons, at most one filled and that one last, the rest in an
+    `<.actions_menu>`.
+    """
 
   slot :sections,
     doc: """
@@ -249,6 +281,7 @@ defmodule AlterneraWeb.Layouts do
           assistant_open?={assistant_sidebar_open?(@current_user)}
           heading={@heading}
           actions={@actions}
+          tabs={@tabs}
         >
           <div
             :if={show_navbar_memory?() && @navbar_memory}
@@ -368,13 +401,16 @@ defmodule AlterneraWeb.Layouts do
         <.command_palette />
         <.docs_palette_entries />
 
-        <main class={
-          case {@fill, assistant_sidebar_open?(@current_user)} do
-            {true, open?} -> ["alternera-page-fill", open? && "lg:pr-[28rem]"]
-            {false, true} -> "px-4 pt-4 pb-6 sm:px-6 lg:pl-8 lg:pr-[30rem]"
-            {false, false} -> "px-4 pt-4 pb-6 sm:px-6 lg:px-8"
-          end
-        }>
+        <main
+          data-page={@page}
+          class={
+            case {@fill, assistant_sidebar_open?(@current_user)} do
+              {true, open?} -> ["alternera-page-fill", open? && "lg:pr-[28rem]"]
+              {false, true} -> "px-4 pt-4 pb-6 sm:px-6 lg:pl-8 lg:pr-[30rem]"
+              {false, false} -> "px-4 pt-4 pb-6 sm:px-6 lg:px-8"
+            end
+          }
+        >
           <%!-- Most pages open with a childless hook div (`PageVisibility`,
             `Download`); its `space-y-4` bottom margin collapsed up through
             the zero-height box and pushed every page 16px lower. --%>
@@ -384,6 +420,9 @@ defmodule AlterneraWeb.Layouts do
               else: "mx-auto max-w-none space-y-4 [&>[phx-hook]:not(:has(*))]:mb-0"
             )
           }>
+            <div :if={@lede != []} id="page-lede" class="alternera-lede">
+              {render_slot(@lede)}
+            </div>
             {render_slot(@inner_block)}
           </div>
         </main>

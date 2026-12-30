@@ -35,20 +35,14 @@ defmodule AlterneraWeb.Components.ListTabs do
 
   def list_tabs(assigns) do
     ~H"""
-    <div
-      data-palette-section="Navigation"
-      class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-4 px-6"
+    <.alternera_tabs
+      id={@id}
+      active={@active}
+      on_change="list_tab"
+      nav_label={@nav_label}
     >
-      <.alternera_tabs
-        id={@id}
-        active={@active}
-        on_change="list_tab"
-        nav_label={@nav_label}
-        class="border-none mb-0"
-      >
-        <:tab :for={tab <- @tab} id={tab.path} label={tab.label} count={tab[:count]} />
-      </.alternera_tabs>
-    </div>
+      <:tab :for={tab <- @tab} id={tab.path} label={tab.label} count={tab[:count]} />
+    </.alternera_tabs>
     """
   end
 

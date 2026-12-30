@@ -1,4 +1,5 @@
 <Layouts.app
+  page={:list}
   flash={@flash}
   current_scope={@current_scope}
   current_user={@current_user}
@@ -13,6 +14,34 @@
   navbar_hibernating={@woke_from_hibernation}
   persistent_notifications={@persistent_notifications}
 >
+  <:heading>
+    <.page_heading title="Live">
+      <.help_link topic={:monitor} />
+      <span :if={@paused} class="shrink-0 text-sm text-amber-700 dark:text-amber-400">(Paused)</span>
+    </.page_heading>
+  </:heading>
+  <:lede>
+    <p>
+      {if @paused,
+        do: "Updates paused - Click Resume to continue monitoring",
+        else: "Real-time monitoring of proxy requests and responses"}
+    </p>
+  </:lede>
+  <:tabs>
+    <.alternera_tabs
+      id="monitor-tabs"
+      active={@active_tab}
+      on_change="switch_tab"
+    >
+      <:tab id="http" label="HTTP" />
+      <:tab id="websocket" label="WebSocket Sessions" />
+      <:tab id="websocket_messages" label="WebSocket Messages" />
+      <:tab id="connections" label="Connections" />
+      <:tab id="passthrough" label="Passthrough" />
+      <:tab id="ssl_errors" label="SSL Errors" />
+      <:tab :if={@performance_metrics_enabled} id="metrics" label="Metrics" />
+    </.alternera_tabs>
+  </:tabs>
   <div phx-hook="Download" id="download-handler" style="display: none;"></div>
   <%!-- No Notification hook here: Layouts.app already mounts one
        (#notification-container) on every page. A second instance registers a
@@ -29,42 +58,6 @@
   <%!-- data-place-private: recorded traffic; the assistant's place keeps
        what it reads here from a tenant that does not let it read traffic. --%>
   <div id="monitor-container" data-place-private>
-    <%!-- Header Section --%>
-    <.list_header
-      title="Live Monitor"
-      topic={:monitor}
-      subtitle={
-        if @paused,
-          do: "Updates paused - Click Resume to continue monitoring",
-          else: "Real-time monitoring of proxy requests and responses"
-      }
-    >
-      <:note :if={@paused}>
-        <span class="ml-2 text-sm font-normal text-amber-700 dark:text-amber-400">(Paused)</span>
-      </:note>
-    </.list_header>
-
-    <%!-- Tab Navigation --%>
-    <div
-      data-palette-section="Navigation"
-      class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-4 px-6"
-    >
-      <.alternera_tabs
-        id="monitor-tabs"
-        active={@active_tab}
-        on_change="switch_tab"
-        class="border-none mb-0"
-      >
-        <:tab id="http" label="HTTP" />
-        <:tab id="websocket" label="WebSocket Sessions" />
-        <:tab id="websocket_messages" label="WebSocket Messages" />
-        <:tab id="connections" label="Connections" />
-        <:tab id="passthrough" label="Passthrough" />
-        <:tab id="ssl_errors" label="SSL Errors" />
-        <:tab :if={@performance_metrics_enabled} id="metrics" label="Metrics" />
-      </.alternera_tabs>
-    </div>
-
     <%!-- HTTP Traffic Tab --%>
     <.live_component
       :if={@active_tab == "http"}

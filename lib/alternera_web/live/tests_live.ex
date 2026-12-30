@@ -171,7 +171,7 @@ defmodule AlterneraWeb.TestsLive do
     # is initialized here but also managed by TestsListTab component
     socket =
       socket
-      |> assign(:page_title, "Test Management")
+      |> assign(:page_title, "Tests")
       |> assign(:current_scope, current_user)
       |> assign(:memory_usage, format_memory(get_memory()))
       |> assign(:current_user, current_user)

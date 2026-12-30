@@ -298,7 +298,7 @@ monitor scan cap. On any other field a `null` is ignored.
 ### Saving a search
 
 The saved-search tools work on the same [saved searches](search.md#saved-searches)
-as the **Save** and **Load** buttons on [**Search History**](app:/search),
+as the **Save** and **Load** buttons on [**Search**](app:/search),
 so a search an assistant saves is listed under **Load** and runs there like
 one saved by hand. A search is the condition tree of the advanced filters,
 written as JSON:

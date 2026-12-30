@@ -227,6 +227,18 @@ defmodule AlterneraWeb.WorkLiveTest do
     assert has_element?(view, "#work-tasks-empty", "No task matches the filter.")
   end
 
+  test "the page's name, sentence and title follow the tab", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/work")
+    assert has_element?(view, "#page-title", "Requests")
+    assert page_title(view) =~ "Requests"
+
+    view |> element("#work-tabs button[phx-value-tab=tasks]") |> render_click()
+    assert has_element?(view, "#page-title", "Tasks")
+    assert has_element?(view, "#page-lede", "What there is to do")
+    refute has_element?(view, "#page-lede", "What people have asked for")
+    assert page_title(view) =~ "Tasks"
+  end
+
   test "a tab switch drops a state and a type the other tab does not offer", ctx do
     request = request!(ctx, ctx.integration, "Orders to the ERP")
 

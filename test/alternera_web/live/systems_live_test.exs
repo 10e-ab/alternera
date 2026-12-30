@@ -178,14 +178,13 @@ defmodule AlterneraWeb.SystemsLiveTest do
              |> render_click()
   end
 
-  test "the title bar offers Export, Import and New system", ctx do
+  test "the bar offers Export, Import and New system", ctx do
     view = open(ctx.conn, "/systems")
     tenant_id = ctx.tenant.id
 
     assert has_element?(view, ~s(#systems-export-link[href="/export?tenant_id=#{tenant_id}"]))
     assert has_element?(view, ~s(#systems-import-link[href="/import?tenant_id=#{tenant_id}"]))
-    assert has_element?(view, "#new-system.alternera-btn-primary", "New system")
-    refute has_element?(view, "#systems-filters #new-system")
+    assert has_element?(view, "#page-bar #new-system", "New system")
 
     view |> element("#new-system") |> render_click()
     assert has_element?(view, "#system-form")
@@ -1119,8 +1118,8 @@ defmodule AlterneraWeb.SystemsLiveTest do
 
       assert has_element?(
                view,
-               ~s(#system-new-request[href="/requests/new?system=#{erp.id}"]),
-               "New request about the ERP"
+               ~s(#system-new-request[href="/requests/new?system=#{erp.id}"][title="New request about the ERP"]),
+               "New request"
              )
 
       {:ok, view, _html} = live(ctx.conn, "/requests/new?system=#{erp.id}")

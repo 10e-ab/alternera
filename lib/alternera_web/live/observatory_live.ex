@@ -2675,6 +2675,7 @@ defmodule AlterneraWeb.ObservatoryLive do
   def render(assigns) do
     ~H"""
     <Layouts.app
+      page={:list}
       flash={@flash}
       current_scope={@current_scope}
       current_user={@current_user}
@@ -2686,29 +2687,21 @@ defmodule AlterneraWeb.ObservatoryLive do
       current_uri={@current_uri}
       active_section={:observatory}
     >
-      <div>
-        <h1 class="text-2xl font-bold text-gray-900 dark:text-white mb-6">
-          Test Observatory
-        </h1>
-
-        <div
-          data-palette-section="Navigation"
-          class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6"
+      <:heading><.page_heading title="Observatory" /></:heading>
+      <:tabs>
+        <.alternera_tabs
+          id="observatory-tabs"
+          active={@active_tab}
+          on_change="switch_tab"
         >
-          <.alternera_tabs
-            id="observatory-tabs"
-            active={@active_tab}
-            on_change="switch_tab"
-            class="border-none mb-0"
-          >
-            <:tab id="load" label="Load Tests" />
-            <:tab id="system" label="System Tests" />
-            <:tab id="conformance" label="Conformance" />
-            <:tab id="download" label="Downloads" />
-            <:tab :if={@admin?} id="config" label="Configuration" />
-          </.alternera_tabs>
-        </div>
-
+          <:tab id="load" label="Load Tests" />
+          <:tab id="system" label="System Tests" />
+          <:tab id="conformance" label="Conformance" />
+          <:tab id="download" label="Downloads" />
+          <:tab :if={@admin?} id="config" label="Configuration" />
+        </.alternera_tabs>
+      </:tabs>
+      <div>
         <%!-- Configuration tab (targets, schedules, runner status) --%>
         <.config_tab
           :if={@active_tab == "config"}

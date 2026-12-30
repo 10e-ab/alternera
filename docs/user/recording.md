@@ -14,7 +14,7 @@ act on one, and how bodies are stored, masked, redacted and kept.
 
 ## The monitor
 
-The [**Live Monitor**](app:/monitor) page has one tab per kind of
+The [**Live**](app:/monitor) page has one tab per kind of
 traffic:
 
 - [**HTTP**](app:/monitor?monitor_tab=http) — exchanges, newest first.

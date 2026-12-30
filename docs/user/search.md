@@ -7,7 +7,7 @@ verified: "0.9.0"
 ---
 
 The monitor shows what is arriving now.
-[**Search History**](app:/search) (the **Search** page, `G S` from the
+[**Search**](app:/search) (`G S` from the
 keyboard) finds traffic across everything the tenant still keeps, groups
 it, and shares a search as a link. It has no live stream, every query is
 bounded by a time range, and the results come from a separate database

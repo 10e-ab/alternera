@@ -1,4 +1,5 @@
 <Layouts.app
+  page={if @entry || @package_page, do: :record, else: :list}
   flash={@flash}
   current_scope={@current_scope}
   current_user={@current_user}
@@ -10,50 +11,45 @@
   current_uri={href(@tenant_query, "/resources")}
   active_section={:resources}
 >
-  <div class="w-full" id="resources-page">
-    <div class="mb-6">
-      <nav
-        :if={@entry || @package_page}
-        class="mb-1 text-sm text-gray-600 dark:text-gray-300"
-        aria-label="Breadcrumb"
-        data-palette-section="Navigation"
-      >
-        <.link
-          id="resources-back"
-          navigate={href(@tenant_query, "/resources")}
-          class="hover:underline"
-        >
-          Resources
-        </.link>
-        <span aria-hidden="true">/</span> {if @entry,
-          do: @entry.package_id,
-          else: elem(@package_page, 0)}
-      </nav>
-      <h1 class="text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
-        {cond do
+  <:heading>
+    <.page_heading
+      title={
+        cond do
           @entry -> @entry.label
           @package_page -> @page_title
           true -> "Resources"
-        end}
-        <.help_link :if={is_nil(@entry)} topic={:resources} />
-        <.help_link
-          :if={@entry}
-          id="resource-help-link"
-          path={AlterneraWeb.UserDocs.resource_path(@entry)}
-          heading={@entry.label}
-        />
-      </h1>
-      <p :if={@entry && @entry.description} class="mt-1 text-sm text-gray-600 dark:text-gray-300">
-        {@entry.description}
-      </p>
-      <p :if={@package_page} class="mt-1 text-sm text-gray-600 dark:text-gray-300">
-        {elem(@package_page, 1).description}
-      </p>
-      <p :if={!@entry and !@package_page} class="mt-1 text-sm text-gray-600 dark:text-gray-300">
-        Reference data the resource packages of this installation define, kept per tenant.
-      </p>
-    </div>
+        end
+      }
+      crumbs={
+        if @entry || @package_page,
+          do: [{"Resources", href(@tenant_query, "/resources")}],
+          else: []
+      }
+    >
+      <.help_link :if={is_nil(@entry)} topic={:resources} />
+      <.help_link
+        :if={@entry}
+        id="resource-help-link"
+        path={AlterneraWeb.UserDocs.resource_path(@entry)}
+        heading={@entry.label}
+      />
+    </.page_heading>
+  </:heading>
+  <:lede>
+    <p>
+      {cond do
+        @entry ->
+          @entry.description
 
+        @package_page ->
+          elem(@package_page, 1).description
+
+        true ->
+          "Reference data the resource packages of this installation define, kept per tenant."
+      end}
+    </p>
+  </:lede>
+  <div class="w-full" id="resources-page">
     <%!-- Runs the resource's declared actions (input, confirmation, outcome). --%>
     <.live_component
       :if={@entry && @ui_ctx && @licensed && @tenant_id}

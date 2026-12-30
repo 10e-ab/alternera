@@ -1,4 +1,5 @@
 <Layouts.app
+  page={:record}
   flash={@flash}
   current_scope={@current_scope}
   current_user={@current_user}
@@ -10,6 +11,91 @@
   current_uri={href(@tenant_query, "/systems")}
   active_section={:systems}
 >
+  <:heading :if={@system}>
+    <.page_heading
+      id="system"
+      title={@system.name}
+      crumbs={[{"Systems", href(@tenant_query, "/systems")}]}
+      editable={@can_build}
+    >
+      <.help_link topic={:system_page} />
+    </.page_heading>
+  </:heading>
+  <:lede :if={@system}>
+    <div class="flex items-center gap-3">
+      <PictureSetting.picture_button
+        id="system-picture"
+        for={@system}
+        target="system-picture-setting"
+        editable={@can_build}
+      />
+      <div class="min-w-0 flex-1">
+        <.page_lede id="system" text={@system.description} editable={@can_build} />
+      </div>
+    </div>
+  </:lede>
+  <:actions :if={@system}>
+    <.saved_mark id="system-saved" />
+    <AlterneraWeb.Components.AskAssistant.button
+      id="system-open-assistant"
+      label="Open in assistant"
+      variant="secondary"
+      size="small"
+      icon={false}
+      text={"About the system #{@system.name} (key #{@system.key}): "}
+    />
+    <%!-- As Work's New request, with this system already named. --%>
+    <.link
+      id="system-new-request"
+      title={"New request about the #{@system.name}"}
+      class="alternera-btn alternera-btn-primary alternera-btn-sm"
+      navigate={href(@tenant_query, "/requests/new", %{"system" => @system.id})}
+    >
+      New request
+    </.link>
+    <.actions_menu :if={@can_build} id="system-actions" palette_scope="System">
+      <:group>
+        <button
+          type="button"
+          id="system-open-rename"
+          class="alternera-menu-item"
+          phx-click="open_rename"
+        >
+          Rename
+        </button>
+        <button
+          type="button"
+          id="system-open-picture"
+          class="alternera-menu-item"
+          phx-click={JS.push("open", target: "#system-picture-setting")}
+        >
+          Change the picture
+        </button>
+        <button type="button" class="alternera-menu-item" phx-click="open_hosts">
+          Change its hosts
+        </button>
+        <button
+          type="button"
+          id="system-open-callers"
+          class="alternera-menu-item"
+          phx-click="open_callers"
+        >
+          Change its clients and sites
+        </button>
+      </:group>
+      <:group>
+        <button
+          type="button"
+          id="delete-system"
+          class="alternera-menu-item alternera-menu-item-danger"
+          phx-click="delete_system"
+          data-confirm={"Delete #{@system.name}? Its hosts go with it; nothing else changes."}
+        >
+          Delete this system
+        </button>
+      </:group>
+    </.actions_menu>
+  </:actions>
   <:sections :if={@system} title={@system.name} kind="System" icon="hero-server-stack">
     <.side_nav
       id="system-tabs"
@@ -76,84 +162,6 @@
     </.side_nav>
   </:sections>
   <div :if={@system} class="alternera-page" id="system-page">
-    <.page_crumbs items={[{"Systems", href(@tenant_query, "/systems")}, {@system.name, nil}]} />
-    <.page_titlebar
-      id="system"
-      title={@system.name}
-      lede={@system.description}
-      editable={@can_build}
-    >
-      <:lead>
-        <PictureSetting.picture_button
-          id="system-picture"
-          for={@system}
-          target="system-picture-setting"
-          editable={@can_build}
-        />
-      </:lead>
-      <:help><.help_link topic={:system_page} /></:help>
-      <:actions>
-        <AlterneraWeb.Components.AskAssistant.button
-          id="system-open-assistant"
-          label="Open in assistant"
-          variant="secondary"
-          size="medium"
-          icon={false}
-          text={"About the system #{@system.name} (key #{@system.key}): "}
-        />
-        <%!-- As Work's New request, with this system already named. --%>
-        <.link
-          id="system-new-request"
-          class="alternera-btn alternera-btn-primary"
-          navigate={href(@tenant_query, "/requests/new", %{"system" => @system.id})}
-        >
-          New request about the {@system.name}
-        </.link>
-        <.actions_menu :if={@can_build} id="system-actions" palette_scope="System">
-          <:group>
-            <button
-              type="button"
-              id="system-open-rename"
-              class="alternera-menu-item"
-              phx-click="open_rename"
-            >
-              Rename
-            </button>
-            <button
-              type="button"
-              id="system-open-picture"
-              class="alternera-menu-item"
-              phx-click={JS.push("open", target: "#system-picture-setting")}
-            >
-              Change the picture
-            </button>
-            <button type="button" class="alternera-menu-item" phx-click="open_hosts">
-              Change its hosts
-            </button>
-            <button
-              type="button"
-              id="system-open-callers"
-              class="alternera-menu-item"
-              phx-click="open_callers"
-            >
-              Change its clients and sites
-            </button>
-          </:group>
-          <:group>
-            <button
-              type="button"
-              id="delete-system"
-              class="alternera-menu-item alternera-menu-item-danger"
-              phx-click="delete_system"
-              data-confirm={"Delete #{@system.name}? Its hosts go with it; nothing else changes."}
-            >
-              Delete this system
-            </button>
-          </:group>
-        </.actions_menu>
-      </:actions>
-    </.page_titlebar>
-
     <%!-- The system's facts on every tab: labelled fields in a grid, the
          look of a filter panel's fields. --%>
     <div class="alternera-card alternera-fact-grid" id="system-meta">

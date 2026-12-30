@@ -26,7 +26,7 @@ defmodule AlterneraWeb.Live.Shared.AdminReturn do
   immediately undone by the next click on "Admin":
 
     * `clear/1` — landing on `/admin` at all (`AdminLive.build_admin_uri/1`)
-    * `list_path/2` — the explicit "← Back to Tenants" / "← Back to Users"
+    * `list_path/2` — the "Tenants" / "Users" crumb
       links on the two detail pages
     * the not-found redirects in both detail LiveViews, which drop the whole
       query string, so a deleted tenant or user self-clears after one bounce

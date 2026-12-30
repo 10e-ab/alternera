@@ -267,17 +267,62 @@
     @apply flex items-stretch min-h-dvh;
   }
   .alternera-page-bar {
-    @apply sticky top-0 z-[35] flex items-center gap-3 px-4 sm:px-6 lg:px-8 bg-white border-b border-gray-200 dark:bg-gray-800 dark:border-gray-700;
-    height: var(--alternera-page-bar);
+    @apply sticky top-0 z-[35] bg-white border-b border-gray-200 dark:bg-gray-800 dark:border-gray-700;
+    container: alternera-page-bar / inline-size;
   }
-  /* A page's own actions in its bar (`Layouts.app`'s `:actions`). Their
-   * words (`alternera-bar-label`) go where the bar is narrow, by its own
-   * width: the sidebar and the Assistant take theirs from it. */
+  /* One row: the page's name, its tabs, its actions, the Assistant. The bar
+   * is measured (the container), the row laid out by it: the sidebar and
+   * the Assistant take their width from the bar. */
+  .alternera-page-bar-row {
+    @apply flex items-center gap-x-3 px-4 sm:px-6 lg:px-8;
+    min-height: calc(var(--alternera-page-bar) - 1px);
+  }
+  .alternera-page-bar-space {
+    @apply flex-1;
+  }
   .alternera-page-bar-actions {
     @apply flex shrink-0 items-center gap-2;
   }
-  .alternera-page-bar {
-    container: alternera-page-bar / inline-size;
+  /* The page's name and what it belongs to (Components.PageHeading): one
+   * line, the name cut off before anything else is. */
+  .alternera-bar-heading {
+    @apply flex min-w-0 items-center gap-2;
+  }
+  .alternera-bar-crumbs {
+    @apply flex shrink-0 items-center gap-1.5 text-[13px] text-gray-600 dark:text-gray-300;
+  }
+  .alternera-bar-crumbs a {
+    @apply block max-w-40 truncate rounded-sm hover:text-gray-900 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:hover:text-white;
+  }
+  .alternera-bar-crumbs i {
+    @apply not-italic text-gray-400 dark:text-gray-500;
+  }
+  .alternera-bar-title {
+    @apply min-w-0 truncate text-base font-semibold text-gray-900 dark:text-white;
+  }
+  .alternera-bar-title.alternera-editable {
+    @apply mx-0 -ml-1 px-1;
+  }
+  .alternera-bar-title.alternera-editable:focus {
+    text-overflow: clip;
+  }
+  /* The page's tab bar in it: the tabs reach the bar's lower edge, and what
+   * does not fit goes under More (OverflowTabs). */
+  .alternera-page-bar-tabs {
+    @apply min-w-0 flex-1 self-stretch pl-3;
+  }
+  .alternera-page-bar-tabs ~ .alternera-page-bar-space {
+    @apply hidden;
+  }
+  /* Over the tab component's own margin and line, which are utilities. */
+  .alternera-page-bar-tabs > div {
+    @apply mb-0! h-full border-b-0!;
+  }
+  .alternera-page-bar-tabs nav {
+    @apply h-full;
+  }
+  .alternera-page-bar-tabs .alternera-tab {
+    height: calc(var(--alternera-page-bar) - 1px);
   }
   /* A name in the bar that keeps its width while the page's own name is cut
    * off: shorter where the bar is narrow. */
@@ -291,27 +336,95 @@
     .alternera-bar-short {
       max-width: 8rem;
     }
-  }
-  /* A phone has no room for them beside the name: a second row. Nothing
-   * sticks under the bar there. */
-  @media (width < 40rem) {
-    .alternera-page-bar[data-own-actions] {
-      @apply h-auto min-h-12 flex-wrap gap-y-1.5 py-2;
+    /* The tabs go under the name and the actions. */
+    .alternera-page-bar-row:has(> .alternera-page-bar-tabs) {
+      @apply flex-wrap;
     }
-    .alternera-page-bar[data-own-actions] > .alternera-page-bar-actions {
-      @apply order-last w-full;
+    .alternera-page-bar-row > .alternera-page-bar-tabs {
+      @apply order-2 flex-none w-full pl-0;
     }
-    /* The heading is cut off before the Assistant's button leaves its row. */
-    .alternera-page-bar[data-own-actions] > :has(> h1) {
-      @apply flex-1 basis-0;
+    .alternera-page-bar-tabs .alternera-tab {
+      @apply h-10;
     }
-    .alternera-page-bar[data-own-actions] > .alternera-page-bar-space {
+    .alternera-page-bar-row > .alternera-page-bar-space {
+      @apply block;
+    }
+    /* In a row that wraps, the heading is cut off before the actions leave
+     * it. */
+    .alternera-page-bar-row:has(> .alternera-page-bar-tabs) > .alternera-bar-heading {
+      @apply shrink basis-0 grow;
+    }
+    .alternera-page-bar-row:has(> .alternera-page-bar-tabs) > .alternera-bar-heading ~ .alternera-page-bar-space {
       @apply hidden;
     }
-    /* The Assistant's panel starts under both rows. */
-    html:has(.alternera-page-bar[data-own-actions]) #assistant-sidebar {
-      --alternera-page-bar: 5.5625rem;
+  }
+  /* Less room yet: of the crumbs only the last that leads somewhere, so the
+   * name is not cut off to nothing. */
+  @container alternera-page-bar (width < 50rem) {
+    .alternera-bar-crumbs > :is(span, i),
+    .alternera-bar-crumbs > a:has(~ a) {
+      @apply hidden;
     }
+    .alternera-bar-crumbs > a:not(:has(~ a)) {
+      @apply block max-w-28;
+    }
+    .alternera-bar-crumbs > a:not(:has(~ a)) + i {
+      @apply inline;
+    }
+  }
+  /* A phone has no room for the actions beside the name either. */
+  @container alternera-page-bar (width < 40rem) {
+    .alternera-bar-crumbs > a:not(:has(~ a)) {
+      @apply max-w-20;
+    }
+    /* A menu opens under the row from its left edge: from its button's right
+     * edge it would leave the screen. */
+    .alternera-page-bar-actions {
+      @apply relative;
+    }
+    .alternera-page-bar-actions .actions-dropdown {
+      @apply static!;
+    }
+    .alternera-page-bar-actions .alternera-menu-panel {
+      @apply left-0 right-auto top-full mt-0 max-w-full;
+    }
+    .alternera-page-bar-row:has(> .alternera-page-bar-actions) {
+      @apply flex-wrap;
+    }
+    .alternera-page-bar-row > .alternera-page-bar-actions {
+      @apply order-1 w-full flex-wrap pb-2;
+    }
+    .alternera-page-bar-row > .alternera-bar-heading {
+      @apply shrink basis-0 grow;
+    }
+    .alternera-page-bar-row > .alternera-bar-heading ~ .alternera-page-bar-space {
+      @apply hidden;
+    }
+    /* "Saved" takes no room in a row that wraps until it is said. */
+    .alternera-page-bar-actions > .alternera-saved {
+      @apply order-last;
+    }
+    .alternera-page-bar-actions > .alternera-saved:not([data-on]) {
+      @apply absolute;
+    }
+  }
+  /* The Assistant's panel covers a phone from the bar's first row down. */
+  @media (width < 40rem) {
+    .alternera-page-bar[data-assistant] :is(.alternera-page-bar-tabs, .alternera-page-bar-actions) {
+      @apply hidden;
+    }
+  }
+  /* What opens a page under the bar: a sentence on it, or a record's facts. */
+  .alternera-lede {
+    @apply text-sm text-gray-600 dark:text-gray-300;
+  }
+  .alternera-lede > p {
+    max-width: 80ch;
+  }
+  /* Settings cards are as wide as their fields read well. A page with a
+   * table takes the whole width, all its cards alike. */
+  main[data-page="settings"]:not(:has(table, [id^="resizable-table-"])) .alternera-card {
+    max-width: 56rem;
   }
   .alternera-page-bar-section {
     display: none;
@@ -3942,7 +4055,6 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
   /* An object page's section tabs in a white bar, as Search's type strip,
    * and its facts under them in a card: labelled fields in a grid, the
    * look of a filter panel's fields. */
-  .alternera-page-tabbar { @apply bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-4 px-6; }
   .alternera-fact-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; padding: 14px 16px; margin-bottom: 20px; font-size: 14px; }
   @media (max-width: 900px) { .alternera-fact-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .alternera-fact-grid-label { @apply block text-sm font-medium mb-2 text-gray-700 dark:text-gray-300; }

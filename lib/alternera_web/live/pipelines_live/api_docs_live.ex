@@ -141,6 +141,7 @@ defmodule AlterneraWeb.PipelinesLive.ApiDocsLive do
   def render(assigns) do
     ~H"""
     <Layouts.app
+      page={:record}
       flash={@flash}
       current_scope={@current_scope}
       current_user={@current_user}
@@ -153,27 +154,15 @@ defmodule AlterneraWeb.PipelinesLive.ApiDocsLive do
       active_section={:pipelines}
       persistent_notifications={@persistent_notifications}
     >
-      <div class="mb-4">
-        <nav class="mb-1 text-sm" aria-label="Breadcrumb" data-palette-section="Navigation">
-          <.link navigate={~p"/pipelines"} class="text-blue-600 hover:underline dark:text-blue-400">
-            Pipelines
-          </.link>
-          <span class="mx-1 text-gray-400">/</span>
-          <.link
-            id="api-docs-page-apis"
-            navigate={~p"/pipelines?pipelines_tab=apis"}
-            class="text-blue-600 hover:underline dark:text-blue-400"
-          >
-            APIs
-          </.link>
-          <span class="mx-1 text-gray-400">/</span>
-          <span class="text-gray-600 dark:text-gray-300">Docs</span>
-        </nav>
-        <h1 id="api-docs-page-title" class="text-xl font-bold text-gray-900 dark:text-white">
-          {@definition.name} <.help_link topic={:api_docs_page} />
-        </h1>
-      </div>
-
+      <:heading>
+        <.page_heading
+          id="api-docs-page"
+          title={@definition.name}
+          crumbs={[{"Pipelines", ~p"/pipelines"}, {"APIs", ~p"/pipelines?pipelines_tab=apis"}]}
+        >
+          <.help_link topic={:api_docs_page} />
+        </.page_heading>
+      </:heading>
       <.live_component
         module={ApiDocsPanel}
         id="api-docs-page"

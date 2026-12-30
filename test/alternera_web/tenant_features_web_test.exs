@@ -64,7 +64,7 @@ defmodule AlterneraWeb.TenantFeaturesWebTest do
       assert {:error, {_kind, %{to: "/turned-off/specs"}}} = live(ctx.conn, "/specs")
 
       {:ok, view, _html} = live(ctx.conn, "/turned-off/specs")
-      assert has_element?(view, "#feature-turned-off h1", "Specs is turned off for")
+      assert has_element?(view, "#feature-turned-off h2", "Specs is turned off for")
       assert has_element?(view, "#feature-turned-off-settings[href*='tenants_tab=features']")
       refute has_element?(view, "#main-nav-links a[href^='/specs']")
       assert has_element?(view, "#main-nav-links a[href^='/systems']")
@@ -124,7 +124,7 @@ defmodule AlterneraWeb.TenantFeaturesWebTest do
 
       assert {:ok, _view, _html} = live(ctx.conn, "/pipelines")
       {:ok, view, _html} = live(ctx.conn, "/turned-off/releases")
-      assert has_element?(view, "#feature-turned-off h1", "Releases is turned off for")
+      assert has_element?(view, "#feature-turned-off h2", "Releases is turned off for")
 
       {:ok, _} = TenantFeatures.put(ctx.tenant, :releases, true, SystemActor.new())
       assert_redirect(view, "/pipelines?pipelines_tab=releases", 1_000)

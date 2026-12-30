@@ -58,7 +58,7 @@ defmodule AlterneraWeb.Search.Target do
   @callback id() :: String.t()
   @doc "Tab label."
   @callback label() :: String.t()
-  @doc "Page subtitle under the Search History heading."
+  @doc "Page subtitle under the Search heading."
   @callback subtitle() :: String.t()
   @doc "Empty-state text for the table and tree."
   @callback empty_message() :: String.t()
