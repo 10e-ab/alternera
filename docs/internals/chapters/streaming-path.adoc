@@ -424,10 +424,16 @@ dialed more often than before.
 A caller prefers the shard its pid hashes to (`:erlang.phash2/2`), so a
 keep-alive client stays with one shard. Each shard counts its callers in
 flight in an `:atomics` cell, kept with the shard's size as the shard's
-value in `H1PoolRegistry`. `acquire/5` reads the preferred shard's count;
-when it has reached the shard's connections, the caller takes the shard
-with the most connections to spare instead, one that is not spawned yet
-included.
+value in `H1PoolRegistry`. `acquire/5` reads the preferred shard's count.
+When that shard is not running, or its count has reached its connections,
+the caller takes the running shard with the most connections to spare
+instead, and `acquire/5` spawns a shard, the lowest not running, only when
+no running one has any. Shards therefore open with the load. An origin
+that never has more callers at once than one shard has connections stays
+one process and reuses one set of connections whichever processes call,
+as it did before shards. Once more shards run, calls spread over them, and
+an origin that then goes quiet can hold a warm connection in each until
+the sweeper terminates the idle ones.
 
 `acquire/5` only reads, so callers that arrive together can pick the same
 shard. `transaction/4` settles it. It raises the count, and a caller that

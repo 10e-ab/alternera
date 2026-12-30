@@ -51,7 +51,7 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPoolTest do
   # The shard's count of callers in flight.
   defp in_flight(shard) do
     [key] = Registry.keys(H1PoolRegistry, shard)
-    [{^shard, {in_flight, _size}}] = Registry.lookup(H1PoolRegistry, key)
+    [{^shard, {in_flight, _size, _shards}}] = Registry.lookup(H1PoolRegistry, key)
     :atomics.get(in_flight, 1)
   end
 
@@ -987,6 +987,28 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPoolTest do
 
       for ref <- refs, do: assert_receive({:DOWN, ^ref, :process, _, _}, 1_000)
       assert Process.alive?(pool_b)
+    end
+
+    test "callers one after the other share one shard, whichever processes they are" do
+      {port, _, _} = accept_only_upstream()
+
+      # A shard is spawned only when no running one has a connection to
+      # spare, so a pool that is never busier than one shard's connections
+      # stays one process, and its callers reuse the same connections.
+      pids =
+        for _ <- 1..12 do
+          Task.await(
+            Task.async(fn ->
+              {:ok, shard} =
+                H1ConnectionPool.acquire("tenant-shard-quiet", "127.0.0.1", port, :http)
+
+              {:ok, :ok} = H1ConnectionPool.transaction(shard, fn conn -> {:ok, :ok, conn} end)
+              shard
+            end)
+          )
+        end
+
+      assert [_one] = Enum.uniq(pids)
     end
 
     test "a caller keeps to one shard while it has a connection to spare" do
