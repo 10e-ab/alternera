@@ -1619,6 +1619,20 @@ bytes the codec has queued, not chunks still in its mailbox. A translator
 paused this way holds its pool worker; the codec's stall deadline on the
 queue is what ends the wait when the client never drains it.
 
+The mailbox has a bound of its own, a credit. Bytes are queued only for a
+closed window, so a client that opens its windows wide and then stops
+reading its socket never causes a pause: the codec blocks in the write, for
+up to the inbound send timeout, and every chunk the translator read
+meanwhile waited in the codec's mailbox, at the upstream's speed. The codec
+therefore answers each `{:response_data, bytes, _}` with
+`{:response_ack, byte_size}` as it takes the message out of its mailbox
+(`ack_response_data/3`), and the translator's sink stops reading the
+upstream while more than 1 MiB is unacknowledged
+(`@response_credit_bytes`, `await_response_credit/2`). The mailbox then
+holds at most that and one read for each bridge stream. The wait has no
+timeout: the codec acknowledges, ends when its write times out (the
+translator is linked to it), or kills the translator with the stream.
+
 Request-side backpressure on an H1-to-H2 bridge pauses the owner, the
 HTTP/1.1 codec, which then stops reading the client socket until it is
 resumed. Two conditions pause it, and the translator tells the owner only

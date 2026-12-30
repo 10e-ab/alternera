@@ -82,9 +82,9 @@ defmodule Alternera.Pipelines.ExecutionBufferTest do
     exchange_id = insert_exchange!(ctx.tenant.id)
 
     good = matching_pipeline(ctx.pipeline)
-    # A key that is not valid UTF-8 in a jsonb column: the encoder refuses it
-    # on every attempt (F8, docs/CONFORMANCE_FINDINGS.md).
-    poison = matching_pipeline(ctx.pipeline, %{summary: %{"broken\x85" => true}})
+    # A text column that is not valid UTF-8: the server refuses it on every
+    # attempt. (A jsonb field with such a byte is mended and recorded.)
+    poison = matching_pipeline(ctx.pipeline, %{error_message: "broken\x85"})
 
     log =
       capture_log(fn ->
@@ -101,6 +101,21 @@ defmodule Alternera.Pipelines.ExecutionBufferTest do
     pipeline_id = ctx.pipeline.id
     assert_received {:written, %{pipeline_id: ^pipeline_id}}
     refute_received {:written, _}
+  end
+
+  test "a row with bytes jsonb cannot hold lands on the first flush, escaped", ctx do
+    exchange_id = insert_exchange!(ctx.tenant.id)
+
+    rows = [
+      matching_pipeline(ctx.pipeline),
+      matching_pipeline(ctx.pipeline, %{summary: %{"broken\x85" => "caf\xE9"}})
+    ]
+
+    await_task(Engine.save_pipeline_executions(rows, exchange_id, ctx.tenant.id))
+    assert {:ok, _flushed} = ExecutionBuffer.flush()
+
+    assert execution_count(exchange_id) == 2
+    assert queued([exchange_id]) == 0
   end
 
   test "a parent's :shutdown drains the table before the buffer exits", ctx do

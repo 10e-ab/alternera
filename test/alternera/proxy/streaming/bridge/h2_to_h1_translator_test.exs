@@ -24,6 +24,9 @@ defmodule Alternera.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
     def init(opts), do: opts
 
     @impl Plug
+    def call(%{request_path: "/big"} = conn, _opts),
+      do: Plug.Conn.send_resp(conn, 200, String.duplicate("x", 8 * 1024 * 1024))
+
     def call(conn, _opts) do
       {:ok, body, conn} = Plug.Conn.read_body(conn, length: 1_000_000)
       hdr = Plug.Conn.get_req_header(conn, "x-echo") |> List.first() || ""
@@ -90,6 +93,69 @@ defmodule Alternera.Proxy.Streaming.Bridge.H2ToH1TranslatorTest do
       {:translator, ^ref, event} -> wait_for_done_loop(ref, [event | acc], timeout_ms)
     after
       timeout_ms -> Enum.reverse(acc)
+    end
+  end
+
+  describe "response credit" do
+    # The owner writes to the client in its own process. While that write
+    # blocks, every chunk the translator reads waits in the owner's mailbox:
+    # unbounded, at the upstream's speed, before the credit.
+    test "no more than the credit is sent ahead of the owner's acknowledgements" do
+      {_bandit, port} = start_bandit()
+
+      {:ok, handle} =
+        H2ToH1Translator.start(
+          self(),
+          [
+            {":method", "GET"},
+            {":scheme", "http"},
+            {":authority", "127.0.0.1:#{port}"},
+            {":path", "/big"}
+          ],
+          {"127.0.0.1", port, :http},
+          tenant_id: Ecto.UUID.generate(),
+          request_end_stream?: true
+        )
+
+      ref = handle.ref
+      assert_receive {:translator, ^ref, {:response_headers, _, false}}, 8_000
+
+      # An owner that acknowledges nothing: the translator stops reading.
+      sent_ahead = take_response_data(ref, 500)
+      assert sent_ahead > 0
+      assert sent_ahead <= 1024 * 1024 + 256 * 1024
+      refute_received {:translator, ^ref, {:exchange_done, _, _}}
+
+      # Acknowledged, it reads on, and the whole body arrives.
+      total = acknowledge_until_done(handle.pid, ref, sent_ahead, sent_ahead)
+      assert total == 8 * 1024 * 1024
+    end
+  end
+
+  # Bytes of response data that arrive until none has for `idle_ms`.
+  defp take_response_data(ref, idle_ms, bytes \\ 0) do
+    receive do
+      {:translator, ^ref, {:response_data, data, _}} ->
+        take_response_data(ref, idle_ms, bytes + byte_size(data))
+    after
+      idle_ms -> bytes
+    end
+  end
+
+  defp acknowledge_until_done(pid, ref, to_acknowledge, total) do
+    send(pid, {:response_ack, to_acknowledge})
+
+    receive do
+      {:translator, ^ref, {:response_data, data, _}} ->
+        acknowledge_until_done(pid, ref, byte_size(data), total + byte_size(data))
+
+      {:translator, ^ref, {:exchange_done, _, _}} ->
+        total
+
+      {:translator, ^ref, {:exchange_failed, reason}} ->
+        flunk("exchange failed: #{inspect(reason)}")
+    after
+      8_000 -> flunk("the translator did not read on after #{total} bytes")
     end
   end
 

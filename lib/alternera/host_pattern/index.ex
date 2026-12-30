@@ -168,6 +168,11 @@ defmodule Alternera.HostPattern.Index do
 
   # "a.b.ms.com" → ["b.ms.com", "ms.com", "com"]: longest first, never the
   # host itself (a suffix entry never matches its apex).
+  #
+  # A host longer than a DNS name can be has no suffixes: each one is hashed
+  # for its lookup, which is quadratic in a client-chosen name made of dots.
+  defp parent_suffixes(host) when byte_size(host) > 254, do: []
+
   defp parent_suffixes(host) do
     case :binary.split(host, ".") do
       [_single] -> []

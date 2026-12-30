@@ -46,6 +46,17 @@ defmodule Alternera.Proxy.RecordingRetryTest do
       # forever.
       assert RecordingRetry.classify(%ErlangError{original: {:invalid_byte, 0x85}}) == :poison
 
+      # A value that stops inside a UTF-8 sequence ("caf\xE9") raises
+      # `:unexpected_end`. It was retriable, and one such row kept its whole
+      # batch from landing for the ten-minute retry window.
+      # A term with no encoder at all raises another exception.
+      assert RecordingRetry.classify(%Protocol.UndefinedError{protocol: JSON.Encoder, value: {1}}) ==
+               :poison
+
+      for reason <- [:unexpected_end, {:unexpected_sequence, "\xE9"}, {:unsupported_type, self()}] do
+        assert RecordingRetry.classify(%ErlangError{original: reason}) == :poison
+      end
+
       assert RecordingRetry.classify(%Jason.EncodeError{message: "invalid byte 0x85 in <<…>>"}) ==
                :poison
 
@@ -341,22 +352,63 @@ defmodule Alternera.Proxy.RecordingRetryTest do
                RecordingRetry.insert_classified("websocket_messages", [poison])
     end
 
-    test "a non-UTF-8 key in a jsonb column fails in the JSON encoder: poison, not transient",
-         ctx do
-      # This is the F8 shape: the header map goes to jsonb, and the encoder
-      # raises client-side with no SQLSTATE.
-      poison =
-        message_db_record(ctx.session_id, ctx.tenant.id, %{metadata: %{"header\x85" => "v"}})
+    test "bytes a jsonb column cannot hold are escaped and the row is stored", ctx do
+      # The F8 shape (a header map headed for jsonb: the encoder raises
+      # client-side, with no SQLSTATE), a value that ends inside a UTF-8
+      # sequence, which was classed transient, and a NUL the server refuses.
+      for {metadata, stored} <- [
+            {%{"header\x85" => "v"}, %{"header\\x85" => "v"}},
+            {%{"q" => "caf\xE9"}, %{"q" => "caf\\xE9"}},
+            {%{"q" => ["a", <<"a", 0, "b">>]}, %{"q" => ["a", "a\\x00b"]}},
+            {%{"value" => {:ok, "caf\xE9"}}, %{"value" => ~S({:ok, <<99, 97, 102, 233>>})}}
+          ] do
+        row = message_db_record(ctx.session_id, ctx.tenant.id, %{metadata: metadata})
 
-      assert {:error, :poison, %ErlangError{original: {:invalid_byte, 0x85}}} =
-               RecordingRetry.insert_classified("websocket_messages", [poison])
+        assert {:ok, 1} = RecordingRetry.insert_classified("websocket_messages", [row])
+        assert message_metadata(row.id) == stored
+      end
     end
 
-    test "its batchmates land and it is quarantined instead of retried forever", ctx do
+    test "a row with bytes jsonb cannot hold lands with its batchmates, the bytes escaped",
+         ctx do
       good1 = message_db_record(ctx.session_id, ctx.tenant.id)
 
+      rows =
+        for metadata <- [
+              %{"header\x85" => "v"},
+              %{"q" => "caf\xE9"},
+              %{"q" => ["a", <<"a", 0, "b">>]}
+            ] do
+          message_db_record(ctx.session_id, ctx.tenant.id, %{metadata: metadata})
+        end
+
+      good2 = message_db_record(ctx.session_id, ctx.tenant.id)
+
+      Enum.each([good1] ++ rows ++ [good2], &seed_buffer(&1, ctx.tenant.id))
+
+      # ONE flush: the batch must not wait for the retry window.
+      {:ok, _flushed} = WebSocketMessageBuffer.flush()
+
+      assert message_count(good1.id) == 1
+      assert message_count(good2.id) == 1
+
+      assert Enum.map(rows, &message_metadata(&1.id)) == [
+               %{"header\\x85" => "v"},
+               %{"q" => "caf\\xE9"},
+               %{"q" => ["a", "a\\x00b"]}
+             ]
+
+      for record <- [good1, good2 | rows] do
+        assert :ets.lookup(:websocket_message_buffer, record.id) == []
+      end
+    end
+
+    test "a row nothing can repair is quarantined and its batchmates land", ctx do
+      good1 = message_db_record(ctx.session_id, ctx.tenant.id)
+
+      # A text column, not jsonb: a top-level binary is left as it is.
       poison =
-        message_db_record(ctx.session_id, ctx.tenant.id, %{metadata: %{"header\x85" => "v"}})
+        message_db_record(ctx.session_id, ctx.tenant.id, %{payload_text: "header" <> <<0x85>>})
 
       good2 = message_db_record(ctx.session_id, ctx.tenant.id)
 
@@ -701,6 +753,14 @@ defmodule Alternera.Proxy.RecordingRetryTest do
         updated_at: now
       },
       overrides
+    )
+  end
+
+  defp message_metadata(raw_id) do
+    id = Ecto.UUID.load!(raw_id)
+
+    TrafficRepo.one(
+      from(m in "websocket_messages", where: m.id == type(^id, :binary_id), select: m.metadata)
     )
   end
 

@@ -265,7 +265,7 @@ defmodule Alternera.MixProject do
       # force-lowercases header names). The legacy WebSocket bridging path
       # that also pulled in mint_web_socket is gone -- the streaming WS path
       # (WebSocketRelay) is Mint.WebSocket-free -- so that dep was dropped.
-      {:mint, "~> 1.4"},
+      {:mint, "~> 1.12"},
       {:nimble_pool, "~> 1.0"},
       {:castore, "~> 1.0"},
       {:telemetry_metrics, "~> 1.0"},

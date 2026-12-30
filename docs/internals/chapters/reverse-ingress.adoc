@@ -619,7 +619,10 @@ never resolved to one would be a fabricated attribution
   and writes out the index's exact and suffix tiers, one row per key
   (hostnames are unique across the installation). A stored hostname that
   reads as a pattern or as any host, which `HostnameSyntax` never admits,
-  is logged and left out;
+  is logged and left out. `SiteCache.match/1` answers `:no_match` for a
+  name over 254 bytes (a DNS name with its root dot) before normalising or
+  looking anything up: the name is the client's SNI, `Host` or
+  `:authority`, and the wildcard walk tries one suffix for each label;
 * `:reverse_proxy_cert_keys`, `cert_id` to the `:ssl` options
   `[cert: [leaf | chain], key: {type, der}]`, decoded on the first
   handshake that needs them from the database row, the key decrypted

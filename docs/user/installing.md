@@ -21,7 +21,7 @@ from there.
   touches many tables in one transaction.
 - **The server**, as a release image or built from source. Building needs
   Elixir 1.19 or later with Erlang/OTP; the images and CI are pinned to
-  Elixir 1.20.4 on OTP 29, and only that pair is tested.
+  Elixir 1.20.5 on OTP 29, and only that pair is tested.
 - **Disk the server can write.** Certificates, large recorded bodies and
   the rotated log files go to `priv/` and `logs/` under the working
   directory unless you move them (see [Storage](#storage)). That disk, the

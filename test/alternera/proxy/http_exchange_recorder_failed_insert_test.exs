@@ -95,16 +95,37 @@ defmodule Alternera.Proxy.HttpExchangeRecorderFailedInsertTest do
 
       log =
         capture_log(fn ->
-          # A header name that is not valid UTF-8, heading for a jsonb column:
-          # the JSON encoder raises client-side, before the server ever sees
-          # the row, so no retry could change the outcome (F8,
-          # docs/CONFORMANCE_FINDINGS.md).
-          record_failure!(tenant, record_id: record_id, headers: %{"x-broken\x85" => "v"})
+          # A text column that is not valid UTF-8: the server refuses it, no
+          # retry could change the outcome, and nothing repairs a top-level
+          # value (a bytea column holds any byte).
+          record_failure!(tenant, record_id: record_id, method: "GE\x85")
         end)
 
       assert log =~ "direct failed-exchange insert was permanently rejected"
       assert log =~ "not recorded"
       assert exchange_count(record_id) == 0
+    end
+
+    test "bytes a jsonb column cannot hold are recorded escaped, not lost", %{tenant: tenant} do
+      # A request must not be able to keep itself out of the record: F8's
+      # header name, a value that ends inside a UTF-8 sequence, and a NUL in
+      # a query parameter each cost the row before.
+      for {field, value, stored} <- [
+            {:headers, %{"x-broken\x85" => "v"}, %{"x-broken\\x85" => "v"}},
+            {:headers, %{"x-a" => "caf\xE9"}, %{"x-a" => "caf\\xE9"}},
+            {:query_params, %{"q" => <<"a", 0, "b">>}, %{"q" => "a\\x00b"}}
+          ] do
+        record_id = Uniq.UUID.uuid7()
+
+        log =
+          capture_log(fn ->
+            record_failure!(tenant, [{:record_id, record_id}, {field, value}])
+          end)
+
+        assert log =~ "escaped as \\xHH"
+        refute log =~ "not recorded"
+        assert stored == exchange_jsonb(record_id, field)
+      end
     end
 
     test "the recorded exchange reaches the live stream", %{tenant: tenant} do
@@ -285,6 +306,17 @@ defmodule Alternera.Proxy.HttpExchangeRecorderFailedInsertTest do
           status_code: e.status_code,
           response_text_body: e.response_text_body
         }
+      )
+    )
+  end
+
+  defp exchange_jsonb(record_id, field) do
+    column = if field == :headers, do: :request_headers, else: field
+
+    TrafficRepo.one(
+      from(e in "http_exchanges",
+        where: e.id == type(^record_id, :binary_id),
+        select: field(e, ^column)
       )
     )
   end

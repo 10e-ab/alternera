@@ -346,12 +346,31 @@ restarts drains whatever it finds in its table.
   violation, or any other SQLSTATE outside the transient classes) or the
   client-side encoder did before they were sent: a header name that is not
   UTF-8 raises `ErlangError` `{:invalid_byte, byte}` in the jsonb
-  extension (Elixir's `JSON`, `Alternera.PostgrexTypes`), and the
-  server never sees the row. An Ash writer's `Invalid` and `Forbidden` verdicts
+  extension (Elixir's `JSON`, `Alternera.PostgrexTypes`), a value that
+  stops inside a UTF-8 sequence raises `:unexpected_end`, and the
+  server never sees the row. Every reason that encoder gives is poison
+  (`{:unexpected_sequence, _}` and `{:unsupported_type, _}` too), and so
+  is `Protocol.UndefinedError` for a term it has no implementation for (a
+  tuple, a pid). An Ash
+  writer's `Invalid` and `Forbidden` verdicts
   count too. After a row-by-row salvage pass that lets the good rows of
   the batch land, the bad row is quarantined with an error log carrying
   its id and a telemetry event. Quarantine is the only removal path and it
   is never silent.
++
+Bytes a `jsonb` column cannot hold are mended before a row is given up:
+when `insert_classified/3`, which every recorder writes through, gets a
+poison verdict, `Representable.record/1` rewrites the row's map-valued and
+list-valued fields (the `jsonb` columns of a schemaless row), each byte
+that is not UTF-8 and each NUL (SQLSTATE 22P05) as the four characters
+`\xHH`, in keys and values at any depth, and each tuple, pid, reference,
+port and function as its `inspect/1` text, and the rows are inserted once
+more with a warning in the log. A request therefore cannot keep itself
+out of the record with `?q=%FF` or a header value in Latin-1; it is
+recorded with `\xFF` where the byte was. The escape is for reading: a
+value that held those four characters literally reads the same. Top-level
+values are not touched (a `bytea` column holds any byte), so a text column
+with such a byte is still quarantined. The normal path pays nothing.
 * *Unrecognised*: anything else lands on the retriable path but with a
   bounded age, ten minutes from when the row was buffered, one policy for
   every buffer (`config :alternera, :recording_retry, max_age_ms`).

@@ -31,7 +31,10 @@ defmodule Alternera.Proxy.Streaming.Bridge.H2ToH1Translator do
       `Expect: 100-continue` client). Forwarded as a bare HEADERS frame; the
       stream stays open for the final response.
     * `{:translator, ref, {:response_headers, decoded_h2_headers, end_stream?}}`
-    * `{:translator, ref, {:response_data, bytes, end_stream?}}`
+    * `{:translator, ref, {:response_data, bytes, end_stream?}}`; the owner
+      answers each one that carries bytes with `{:response_ack, byte_size}`
+      when it takes it out of its mailbox, and the translator reads no more
+      of the upstream while over 1 MiB is unacknowledged
     * `{:translator, ref, {:response_trailers, decoded_h2_trailers}}`
     * `{:translator, ref, {:exchange_done, status, summary}}`
     * `{:translator, ref, {:exchange_failed, reason}}`
@@ -1004,8 +1007,17 @@ defmodule Alternera.Proxy.Streaming.Bridge.H2ToH1Translator do
   defp force_no_body_for_method(conn, _method), do: conn
 
   defp step_recv_response_body(owner_pid, ref, conn, recv_timeout) do
+    unacked = :counters.new(1, [])
+
     forward_fn = fn bytes ->
       send(owner_pid, {:translator, ref, {:response_data, bytes, false}})
+      # Credit: the owner acknowledges each chunk as it takes it out of its
+      # mailbox, and no more than `@response_credit_bytes` are sent ahead of
+      # that. The pause below is about the client's HTTP/2 window; this is
+      # about the owner being blocked in a write to a client that leaves its
+      # windows open and does not read, when nothing is window-queued and no
+      # pause is ever signalled.
+      await_response_credit(unacked, byte_size(bytes))
       # W2 response-side backpressure: the sink runs synchronously inside
       # `recv_body_to`'s read loop, so blocking here stops reading the upstream
       # H1 socket → TCP backpressure throttles the upstream. When the inbound H2
@@ -1089,6 +1101,52 @@ defmodule Alternera.Proxy.Streaming.Bridge.H2ToH1Translator do
   #   which stops reading the upstream H1 socket → TCP backpressure. It resumes
   #   on `:flow_resumed` (queue drained below the low-water mark). A slow client
   #   is throttled, not aborted.
+
+  #   That pause counts what is queued for a closed window. The owner writes
+  #   to the client in its own process, and while one write blocks (a client
+  #   with open windows that does not read its socket) nothing is queued and
+  #   nothing pauses: every chunk read meanwhile would wait in the owner's
+  #   mailbox, at the upstream's speed, for up to the inbound send timeout
+  #   (3 GB per stream at 100 MB/s). So the sink also keeps a credit: the
+  #   owner answers each `{:response_data, …}` it dequeues with
+  #   `{:response_ack, n}`, and the sink stops reading the upstream while
+  #   more than `@response_credit_bytes` are unacknowledged. The mailbox then
+  #   holds at most that plus one read per bridge stream.
+
+  @response_credit_bytes 1024 * 1024
+
+  defp await_response_credit(unacked, sent) do
+    :counters.add(unacked, 1, sent)
+    take_response_acks(unacked)
+
+    if :counters.get(unacked, 1) > @response_credit_bytes,
+      do: block_for_response_credit(unacked),
+      else: :ok
+  end
+
+  defp take_response_acks(unacked) do
+    receive do
+      {:response_ack, n} ->
+        :counters.sub(unacked, 1, n)
+        take_response_acks(unacked)
+    after
+      0 -> :ok
+    end
+  end
+
+  # No timeout, for the reason `wait_if_flow_paused/0` has none: the owner
+  # acknowledges, or its blocked write times out and it ends, which ends this
+  # linked process, or it kills us with the stream.
+  defp block_for_response_credit(unacked) do
+    receive do
+      {:response_ack, n} ->
+        :counters.sub(unacked, 1, n)
+
+        if :counters.get(unacked, 1) > @response_credit_bytes,
+          do: block_for_response_credit(unacked),
+          else: :ok
+    end
+  end
 
   # Block the response-recv sink while the codec has paused us. Non-blocking
   # check first (`after 0`) so unpaused streaming pays no cost; once a

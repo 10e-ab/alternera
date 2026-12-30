@@ -204,9 +204,9 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # stops sending WINDOW_UPDATEs (slow client, congested network),
   # we queue bytes here. Exceeding the cap aborts the stream with
   # RST_STREAM(CANCEL) rather than buffering unbounded memory.
-  # True end-to-end backpressure (ack/credit protocol back to the
-  # H1 read loop) is documented as a follow-up in the translator
-  # moduledoc.
+  # The read loop is held back twice before that: paused at
+  # `@bridge_pause_high_water` of queued bytes, and by the credit of
+  # `ack_response_data/3` for what waits in this process's mailbox.
   @max_pending_send_per_stream 16 * 1024 * 1024
 
   # The same queues, summed over the connection. A stream's StreamBudget claim
@@ -1093,6 +1093,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
         end
 
       {:translator, ref, event} ->
+        ack_response_data(state, ref, event)
         {:cont, state |> uncork() |> handle_translator_event(ref, event)}
 
       {:body_floor_check, sid, token} ->
@@ -13310,6 +13311,25 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   end
 
   ## ── T026: bridge translator response events ──────────────────────────
+
+  # Credit for the bridge translator's response body: it reads the upstream
+  # no further than `@response_credit_bytes` ahead of these. Sent here, where
+  # the message leaves the mailbox, and not where the bytes are written or
+  # queued: what has to stay bounded is the mailbox, which nothing else
+  # counts, while this process is blocked writing to a client that keeps its
+  # windows open and does not read. What is queued for a closed window, or
+  # behind a pending phase, is bounded by `maybe_signal_bridge_flow/3`.
+  defp ack_response_data(state, ref, {:response_data, bytes, _end_stream?})
+       when byte_size(bytes) > 0 do
+    with {:ok, sid} <- Map.fetch(state.stream_by_ref, ref),
+         %{pid: pid} <- bridge_translator_for(state, sid) do
+      send(pid, {:response_ack, byte_size(bytes)})
+    end
+
+    :ok
+  end
+
+  defp ack_response_data(_state, _ref, _event), do: :ok
 
   # An event of a stream whose phase is pending queues behind it, and is
   # replayed through here (`replay_phase_queue/3`).
