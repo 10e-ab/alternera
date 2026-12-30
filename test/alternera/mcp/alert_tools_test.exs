@@ -81,7 +81,7 @@ defmodule Alternera.Mcp.AlertToolsTest do
 
   test "the rules are read, their numbers changed, a system made to differ and put back", ctx do
     assert {:ok, %{rules: rules}} = run(:alert_rules, %{}, ctx)
-    assert length(rules) == 8
+    assert length(rules) == 9
 
     assert {:ok, %{rules: rules}} =
              run(:alert_rules, %{rule: "slow", settings: %{"times" => 4}, urgency: "high"}, ctx)

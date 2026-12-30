@@ -11,6 +11,7 @@ defmodule Alternera.DataMaskerShownTest do
 
   alias Alternera.DataMasker
   alias Alternera.DataRedactor
+  alias Alternera.Settings.Defaults
 
   doctest Alternera.DataMasker, only: [changed_keys: 2]
   doctest Alternera.DataRedactor, only: [redact_url_query: 2]
@@ -42,6 +43,21 @@ defmodule Alternera.DataMaskerShownTest do
 
     assert DataMasker.shown_headers(headers, tenant.id, :unmasked) ==
              %{"Client-Secret" => "s3", "X-Redacted" => @redacted, "Accept" => "*/*"}
+  end
+
+  test "a session cookie is masked by default on both sides, each of several too" do
+    tenant = create_tenant(%{mask_headers: Defaults.mask_headers()})
+    Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+    shown =
+      DataMasker.mask_headers(
+        %{"cookie" => "sid=abc", "Set-Cookie" => ["sid=abc", "csrf=def"], "accept" => "*/*"},
+        tenant.id
+      )
+
+    assert shown["accept"] == "*/*"
+    refute inspect(shown) =~ "abc"
+    refute inspect(shown) =~ "def"
   end
 
   test "query params and URLs: redacted, then masked, encoding kept", %{tenant: tenant} do

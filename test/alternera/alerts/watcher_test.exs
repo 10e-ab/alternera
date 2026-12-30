@@ -279,6 +279,87 @@ defmodule Alternera.Alerts.WatcherTest do
     assert {:ok, [_one]} = Book.list(ctx.tenant.id, ctx.admin)
   end
 
+  describe "HTTPS that could not be inspected" do
+    test "is one alert about the hosts, whichever they are, that mails nobody", ctx do
+      :ok = CallCounts.count_uninspected(ctx.tenant.id, "api.erp.example", 443)
+
+      assert [{"not_inspected", _place, :raised}] = run(ctx)
+      {:ok, [alert]} = Book.list(ctx.tenant.id, ctx.admin)
+      assert alert.urgency == :low
+      assert [%{"kind" => "system", "name" => "ERP"}] = alert.about
+      assert alert.summary =~ "1 HTTPS connection"
+      assert alert.summary =~ "ERP"
+
+      # Another host a minute later is the same alert, not a second one.
+      later = CallCounts.minute_now()
+      row = %{{{:host, "other.example"}, later} => 3}
+      assert [] = run(ctx, uninspected: row)
+      {:ok, [same]} = Book.list(ctx.tenant.id, ctx.admin)
+      assert same.id == alert.id
+      assert same.summary =~ "3 HTTPS connections"
+    end
+
+    test "names a handful of hosts, however many a client asks for", ctx do
+      minute = CallCounts.minute_now()
+      rows = Map.new(1..50, &{{{:host, "h#{&1}.example"}, minute}, &1})
+
+      assert [{"not_inspected", _place, :raised}] = run(ctx, uninspected: rows)
+      {:ok, [alert]} = Book.list(ctx.tenant.id, ctx.admin)
+      assert length(alert.about) == 5
+      assert hd(alert.about)["name"] == "h50.example"
+    end
+
+    test "counts whatever the host in rows that do not grow with the hosts", ctx do
+      for n <- 1..5_000, do: CallCounts.count_uninspected(ctx.tenant.id, "h#{n}.example", 443)
+
+      rows = CallCounts.uninspected(ctx.tenant.id, CallCounts.minute_now() - 5)
+      assert rows |> Map.values() |> Enum.sum() == 5_000
+      # At most 16 rows a minute and scheduler, each naming its last host.
+      assert map_size(rows) <= 2 * 16 * System.schedulers()
+    end
+
+    test "ends after its quiet minutes, or at once when switched off", ctx do
+      now = DateTime.utc_now()
+      minute = CallCounts.minute_now()
+      rows = %{{{:host, "a.example"}, minute} => 1}
+      assert [{"not_inspected", _place, :raised}] = run(ctx, uninspected: rows, now: now)
+
+      assert [] = run(ctx, uninspected: %{}, now: DateTime.add(now, 10, :minute))
+
+      assert [{"not_inspected", _place, :ended}] =
+               run(ctx, uninspected: %{}, now: DateTime.add(now, 31, :minute))
+
+      assert [{"not_inspected", _place, :raised}] = run(ctx, uninspected: rows, now: now)
+      {:ok, _} = Settings.set_rule(ctx.tenant.id, ctx.admin, "not_inspected", %{enabled: false})
+      assert [{"not_inspected", _place, :ended}] = run(ctx, uninspected: rows, now: now)
+    end
+
+    test "a host the rule does not watch does not hide another", ctx do
+      {:ok, _} =
+        Settings.set_rule_system(ctx.tenant.id, ctx.admin, "not_inspected", "host:a.example", %{
+          watched: false
+        })
+
+      :ok = CallCounts.count_uninspected(ctx.tenant.id, "b.example", 443)
+      :ok = CallCounts.count_uninspected(ctx.tenant.id, "a.example", 443)
+
+      assert [{"not_inspected", _place, :raised}] = run(ctx)
+      {:ok, [alert]} = Book.list(ctx.tenant.id, ctx.admin)
+      assert [%{"name" => "b.example"}] = alert.about
+      assert alert.summary =~ "1 HTTPS connection"
+    end
+
+    test "leaves out a host the rule does not watch", ctx do
+      {:ok, _} =
+        Settings.set_rule_system(ctx.tenant.id, ctx.admin, "not_inspected", "host:a.example", %{
+          watched: false
+        })
+
+      rows = %{{{:host, "a.example"}, CallCounts.minute_now()} => 5}
+      assert [] = run(ctx, uninspected: rows)
+    end
+  end
+
   test "quiet hours span midnight" do
     assert Settings.quiet?("22:00", "07:00", ~U[2026-12-13 23:30:00Z])
     assert Settings.quiet?("22:00", "07:00", ~U[2026-12-13 06:59:00Z])

@@ -164,6 +164,16 @@ What is not withheld:
 - A later step that copies the value somewhere else records the copy as
   it is, and so does a pipeline the script passed the value to as an
   input.
+- A value saved again in a store that is not marked **Secret**, with
+  `store.put` or a Store step, is an ordinary value there: the Stores tab
+  shows it, and a later read of it is recorded as it is.
+
+> **A secret store hides values from view, not from the people who write
+> pipelines.** A step that reads the store holds the real value, and its
+> author can save it in an ordinary store or send it to a server of their
+> own. Mark every store **Secret** that a pipeline copies such a value to,
+> and give the Developer role only to
+> [people you trust with them](members-and-clients.md#what-a-developer-does-not-see).
 
 ## The Stores tab
 

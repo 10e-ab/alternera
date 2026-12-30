@@ -81,6 +81,33 @@ defmodule Alternera.Integration.ConnectFailedInnerHandshakeTest do
     end
   end
 
+  # The tunnel still opens (the user's decision: a CONNECT is not refused for
+  # a certificate the proxy cannot make), and it is counted for the alert.
+  test "a leaf that cannot be made is passed through and counted for the alert", ctx do
+    [ca_key] = Path.wildcard("priv/ssl/tenants/#{ctx.tenant.id}/certificates/cert-*/ca-key.pem")
+    File.write!(ca_key, "not a key")
+
+    client = connect(ctx.tenant.id, ctx.port)
+    assert {:ok, response} = :gen_tcp.recv(client, 0, 10_000)
+    assert response =~ ~r{^HTTP/1\.1 200}
+    assert_receive :upstream_accepted, 2_000
+
+    assert [{{{:host, "127.0.0.1"}, _minute}, 1}] = uninspected(ctx.tenant.id)
+  end
+
+  test "a tenant with no CA passes through and is not counted", ctx do
+    bare = create_tenant()
+    client = connect(bare.id, ctx.port)
+    assert {:ok, "HTTP/1.1 200" <> _} = :gen_tcp.recv(client, 0, 10_000)
+    assert uninspected(bare.id) == []
+  end
+
+  defp uninspected(tenant_id) do
+    tenant_id
+    |> Alternera.CallCounts.uninspected(Alternera.CallCounts.minute_now() - 5)
+    |> Enum.to_list()
+  end
+
   # The peer may send a TLS alert before it closes.
   defp closed?(client) do
     case :gen_tcp.recv(client, 0, 5_000) do

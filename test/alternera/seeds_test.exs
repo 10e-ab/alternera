@@ -79,6 +79,8 @@ defmodule Alternera.SeedsTest do
       # someone emptied :default_settings.
       assert "authorization" in tenant.mask_headers
       assert "cookie" in tenant.mask_headers
+      # The response that issues a session, beside the request that carries it.
+      assert "set-cookie" in tenant.mask_headers
       assert "password" in tenant.mask_query_params
       assert tenant.mask_body_patterns != []
     end

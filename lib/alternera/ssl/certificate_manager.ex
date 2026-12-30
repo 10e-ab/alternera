@@ -626,7 +626,7 @@ defmodule Alternera.SSL.CertificateManager do
         cert_dir = build_tenant_cert_directory(tenant_id, cert_id)
         File.mkdir_p!(cert_dir)
 
-        safe_cert_name = sanitize_filename(cert_name)
+        safe_cert_name = leaf_file_name(cert_name)
         cert_file = Path.join(cert_dir, "#{safe_cert_name}.pem")
         key_file = Path.join(cert_dir, "#{safe_cert_name}-key.pem")
 
@@ -680,7 +680,7 @@ defmodule Alternera.SSL.CertificateManager do
     cert_dir = build_tenant_cert_directory(tenant_id, cert_id)
     File.mkdir_p!(cert_dir)
 
-    safe_cert_name = sanitize_filename(cert_name)
+    safe_cert_name = leaf_file_name(cert_name)
     cert_file = Path.join(cert_dir, "#{safe_cert_name}.pem")
     key_file = Path.join(cert_dir, "#{safe_cert_name}-key.pem")
 
@@ -703,8 +703,8 @@ defmodule Alternera.SSL.CertificateManager do
 
       if File.exists?(ca_cert_path) and File.exists?(ca_key_path) do
         try do
-          san_entries = build_san_entries(safe_cert_name, hostname)
-          cn = build_cn(safe_cert_name, hostname)
+          san_entries = build_san_entries(cert_name, hostname)
+          cn = build_cn(cert_name, hostname)
 
           key_file_out = Path.join(cert_dir, "#{safe_cert_name}-key.pem")
           cert_file_out = Path.join(cert_dir, "#{safe_cert_name}.pem")
@@ -875,6 +875,26 @@ defmodule Alternera.SSL.CertificateManager do
 
   # Private functions
 
+  # The longest name a leaf's files are named by as it is. With "-key.pem" a
+  # file name has 255 bytes at most, and a hostname may take 253 of them.
+  @max_leaf_file_name 200
+
+  # What a leaf's files are called, without their endings: the certificate
+  # name, or for a very long one its beginning and a hash of the whole. The
+  # short form has no dots, so `get_cert_name_for_host/1` gives it back
+  # unchanged and the certificate list can delete by it.
+  defp leaf_file_name(cert_name) do
+    name = sanitize_filename(cert_name)
+
+    if byte_size(name) <= @max_leaf_file_name do
+      name
+    else
+      hash = :crypto.hash(:sha256, cert_name) |> Base.encode16(case: :lower)
+      beginning = name |> binary_part(0, 100) |> String.replace(".", "_")
+      "#{beginning}-#{hash}"
+    end
+  end
+
   # Sanitize a string to be safe for use as a filename
   defp sanitize_filename(name) do
     # Replace problematic characters with underscores
@@ -971,7 +991,7 @@ defmodule Alternera.SSL.CertificateManager do
 
   defp delete_domain_certificate_in(domain, tenant_id, cert_id) do
     cert_name = get_cert_name_for_host(domain)
-    safe_name = sanitize_filename(cert_name)
+    safe_name = leaf_file_name(cert_name)
     cert_dir = build_tenant_cert_directory(tenant_id, cert_id)
 
     cert_file = Path.join(cert_dir, "#{safe_name}.pem")
@@ -1219,6 +1239,7 @@ defmodule Alternera.SSL.CertificateManager do
     end
   end
 
+  # `cert_name` names the leaf's files (`leaf_file_name/1`).
   defp generate_domain_certificate_for_name(hostname, cert_name, tenant_id, cert_id, state) do
     # Get CA certificate and key paths for signing (using the snapshotted cert id).
     case get_ca_paths_for_tenant(tenant_id, cert_id, state) do
@@ -1242,7 +1263,7 @@ defmodule Alternera.SSL.CertificateManager do
             {:error, {:generation_failed, e}}
         end
 
-      {:error, :no_active_ca} = err ->
+      {:error, _reason} = err ->
         err
     end
   end
@@ -1259,8 +1280,10 @@ defmodule Alternera.SSL.CertificateManager do
     # leaf is always filed under the CA that actually signed it.
     cert_dir = build_tenant_cert_directory(tenant_id, cert_id)
     File.mkdir_p!(cert_dir)
-    san_entries = build_san_entries(cert_name, hostname)
-    cn = build_cn(cert_name, hostname)
+    # Who the leaf is made out to comes from the hostname, never from the file
+    # name, which is not the name of a host when it was shortened.
+    san_entries = hostname |> get_cert_name_for_host() |> build_san_entries(hostname)
+    cn = hostname |> get_cert_name_for_host() |> build_cn(hostname)
 
     # cert_name is already sanitized by caller
     key_file = Path.join(cert_dir, "#{cert_name}-key.pem")
@@ -1344,27 +1367,37 @@ defmodule Alternera.SSL.CertificateManager do
   end
 
   defp build_san_entries("wildcard." <> base_domain, _hostname) do
-    "DNS:*.#{base_domain}, DNS:#{base_domain}, DNS:www.#{base_domain}"
+    san_text(["*.#{base_domain}", base_domain, "www.#{base_domain}"])
   end
 
   defp build_san_entries(_cert_name, "www." <> rest) do
-    "DNS:www.#{rest}, DNS:#{rest}"
+    san_text(["www.#{rest}", rest])
   end
 
   defp build_san_entries(_cert_name, hostname) do
-    "DNS:#{hostname}, DNS:www.#{hostname}"
+    san_text([hostname, "www.#{hostname}"])
+  end
+
+  # A name the proxy adds to the one asked for is left out when it is longer
+  # than a DNS name can be: no client can ask for it, and one that checks a
+  # certificate's names may refuse it for that.
+  defp san_text(names) do
+    names |> Enum.filter(&(byte_size(&1) <= 253)) |> Enum.map_join(", ", &"DNS:#{&1}")
   end
 
   defp build_cn("wildcard." <> base_domain, _hostname) do
     cn_candidate = "*.#{base_domain}"
     # Validate CN length (must be < 64 chars per X.509 spec)
-    if String.length(cn_candidate) >= 64, do: base_domain, else: cn_candidate
+    if String.length(cn_candidate) >= 64, do: short_cn(base_domain), else: cn_candidate
   end
 
   defp build_cn(_cert_name, hostname) do
-    # Use the actual hostname for CN, truncate if too long
-    if String.length(hostname) >= 64, do: String.slice(hostname, 0, 63), else: hostname
+    short_cn(hostname)
   end
+
+  # A common name takes 64 characters. Clients read the SAN, which has the
+  # whole name.
+  defp short_cn(name), do: String.slice(name, 0, 63)
 
   defp write_cert_config(config_file, san_entries) do
     # basicConstraints/subjectKeyIdentifier/authorityKeyIdentifier are required for
@@ -1610,7 +1643,8 @@ defmodule Alternera.SSL.CertificateManager do
           "refusing system-CA fallback (passthrough)"
       )
 
-      {:error, :no_active_ca}
+      # Not `:no_active_ca`: the tenant has a CA, and this is a fault.
+      {:error, :ca_files_not_found}
     end
   end
 

@@ -150,6 +150,13 @@ The fixed rules, on from the start with nothing to set up.
 | A host cannot be reached | Calls in the last 3 minutes and none of them answered | The next answer |
 | A client is refused | A client gets more than 100 answers of 401, 403 and 429 from an API you publish in 60 minutes; about the API and the client | After 30 minutes without it |
 | A schedule did not run | A pipeline's schedule has not started 10 minutes after its time; about the pipeline | When it starts |
+| HTTPS could not be inspected | At least 1 HTTPS connection in 10 minutes went through unread because the proxy could not make a certificate for the host; one alert, about up to 5 of the hosts. Low urgency: it mails nobody | After 30 minutes without it |
+
+The last rule does not count hosts you chose to pass through, or a tenant
+without an active [tenant CA](certificates.md#tenant-ca): that traffic is
+not meant to be inspected.
+[Troubleshooting HTTPS](troubleshooting-https.md) says what to look at
+when it is raised.
 
 Two more rules are listed as not watched yet: a certificate about to run
 out, and messages piling up on a queue. Alternera does not record what

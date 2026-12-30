@@ -1419,6 +1419,11 @@ and the exchange a Request step's call makes. A rewrite of
 `Authorization: Bearer {{secret.TOKEN}}` is recorded as exactly that,
 and so is anything a later step copied it into.
 
+**The step's author picks the server.** A secret goes to whatever host
+the request goes to, so a malicious author can send it to a server of
+their own and read it there. Pipeline authors are
+[trusted with the tenant's secrets](members-and-clients.md#what-a-developer-does-not-see).
+
 **Only a step's reference is resolved.** The value goes in only for a
 reference a pipeline step of the same exchange wrote from its settings.
 A `{{secret.NAME}}` that a client puts in its own request (a header, the

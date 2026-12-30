@@ -552,6 +552,11 @@ value, in the exchange, the pipeline's executions and everything else
 that shows them; see
 [what a recording shows](pipelines.md#tenant-variables-and-secrets).
 
+This hides a secret from view, not from the people who write pipelines:
+anyone who may write a pipeline can have a step send a secret to a server
+of their own and read it there. See
+[what a Developer does not see](members-and-clients.md#what-a-developer-does-not-see).
+
 Resolved variables are cached in memory per tenant and environment. The
 cache is dropped on every instance on any variable create, update or
 delete and on any environment delete, so a change applies to the next

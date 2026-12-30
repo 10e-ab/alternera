@@ -100,6 +100,71 @@ defmodule Alternera.SSL.CertificateManagerTest do
       assert output =~ ~r/CN\s?=\s?example\.com/
     end
 
+    # A file name takes 255 bytes and a DNS name 253, which with
+    # "-key.pem" was too long: no leaf, and the tunnel went by uninspected.
+    test "mints a leaf for the longest hostnames, of its own for each", %{
+      tenant_id: tenant_id,
+      domains_dir: domains_dir
+    } do
+      base = String.duplicate("a", 60) |> List.duplicate(3) |> Enum.join(".")
+      fill = 253 - byte_size(base) - byte_size("..example.com") - 1
+      one = "#{base}.#{String.duplicate("b", fill)}1.example.com"
+      two = "#{base}.#{String.duplicate("b", fill)}2.example.com"
+      assert byte_size(one) == 253
+
+      assert {:ok, cert_one, key_one} =
+               CertificateManager.get_certificate_for_domain(one, tenant_id)
+
+      assert {:ok, cert_two, _key} = CertificateManager.get_certificate_for_domain(two, tenant_id)
+      assert cert_one != cert_two
+
+      assert {:ok, ^cert_one, ^key_one} =
+               CertificateManager.get_certificate_for_domain(one, tenant_id)
+
+      {text, 0} = System.cmd("openssl", ["x509", "-in", cert_one, "-noout", "-text"])
+      assert text =~ "DNS:#{one}"
+      refute text =~ "DNS:#{two}"
+      # Longer than a DNS name can be, which a strict client may refuse.
+      refute text =~ "DNS:www."
+
+      # The certificate list shows it by its file's name, which Delete takes.
+      cert_id =
+        domains_dir |> Path.dirname() |> Path.basename() |> String.replace_prefix("cert-", "")
+
+      listed = CertificateManager.list_generated_domain_certificates(tenant_id, cert_id)
+      assert %{domain: shown} = Enum.find(listed, &(&1.cert_path == cert_one))
+      assert :ok = CertificateManager.delete_domain_certificate(shown, tenant_id, cert_id)
+      refute File.exists?(cert_one)
+      assert File.exists?(cert_two)
+    end
+
+    # The wildcard leaf of a long base domain is named by the short form and
+    # still made out to the domain.
+    test "a long base domain keeps its wildcard names", %{tenant_id: tenant_id} do
+      base = String.duplicate("c", 230) <> ".example"
+
+      assert {:ok, cert, _key} =
+               CertificateManager.get_certificate_for_domain("www2.#{base}", tenant_id)
+
+      {text, 0} = System.cmd("openssl", ["x509", "-in", cert, "-noout", "-text"])
+      assert text =~ "DNS:*.#{base}"
+    end
+
+    test "an active CA whose files cannot be written is a fault, not a missing CA", %{
+      tenant_id: tenant_id,
+      ca_cert: ca_cert,
+      ca_key: ca_key
+    } do
+      File.rm!(ca_key)
+      File.rm!(ca_cert)
+      File.mkdir_p!(ca_cert)
+
+      assert {:error, reason} =
+               CertificateManager.get_certificate_for_domain("fault.example", tenant_id)
+
+      refute reason == :no_active_ca
+    end
+
     test "returns cached certificate for existing domain", %{tenant_id: tenant_id} do
       # First request
       {:ok, cert_path1, key_path1} =

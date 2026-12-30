@@ -125,6 +125,15 @@ whether a
 [store is secret](caching-and-store.md#secret-stores) is an
 Administrator's to decide.
 
+> **A Developer can get at every secret variable of the tenant.** A step
+> sends a secret to the server the step names, and the Developer who
+> writes the step picks that server. A malicious Developer can therefore
+> send each secret to a server of their own and read it there. The dots
+> on the Variables page and the reference in the recordings stop a secret
+> from being seen by accident; they do not stop someone who sets out to
+> read it. Give the role only to people you trust with all the tenant's
+> secret variables, and change the secrets when such a person leaves.
+
 Masking hides values from view. It does not keep them from a pipeline:
 a step works on the real request, so someone who writes steps can copy
 a masked value to a place that is not masked, or send it on. That holds

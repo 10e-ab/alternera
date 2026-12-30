@@ -171,7 +171,12 @@ the `Telemetry.MetricsAccumulator` pattern, no process and no shared row.
 A 4xx answer to a call to a published API also adds to a `:c` row per
 API, client and minute (calls, 401/403/429, 429), which
 `refusals/2` reads; an own rule hit adds the exchange's pipelines to `:p`
-rows (`rule_pipelines/2`).
+rows (`rule_pipelines/2`). A `CONNECT` tunnel that should have been
+inspected and was passed through for want of a certificate is counted by
+`count_uninspected/3` in `:u` rows, with the system or host of the last
+one. Its hash picks one of 16 rows (`@slots`) per tenant, minute and
+scheduler, so a few hosts are each counted by name and a client that asks
+for many does not grow the table.
 The answer time goes to a histogram, two buckets per doubling of
 milliseconds (`bucket/1`, at most 47), from which the typical answer and
 the slowest 5% and 1% are read. That function is called only when
@@ -251,6 +256,14 @@ is on:
   (`Pipelines.Triggers.Timing`). Read from `pipeline_triggers` and
   `pipeline_trigger_states` only when the rule is on. About the pipeline;
   it ends at once when a run starts.
+* `not_inspected`: at least `count` HTTPS tunnels over the last `window`
+  minutes were passed through because no certificate could be made for the
+  host, from every node's `uninspected/2`. The tenant has one such alert,
+  about up to 5 of the hosts (`@max_hosts_named`), those with the most
+  tunnels first: what stops a certificate usually stops them all, and the
+  hostname is the client's, so an alert per host could be made to fill the
+  list. A host or system the rule does not watch is left out of the count;
+  other numbers of its own do not apply. Urgency low, so it mails nobody.
 * an own rule: its matched calls and hits over its window against
   `amount` calls or percent, more or fewer, per place for a system, a
   host or all traffic, and summed over every place for an API, a client
@@ -266,7 +279,8 @@ raises one (keys `watch:<rule>` and `watch:own:<id>`, the latter's `rule`
 quiet hours (`Settings.quiet?/3`, which spans midnight). While it lasts,
 the alert is kept current (`Book.seen/2`, no event) and raised again at
 most every 15 minutes. An open alert is matched to a verdict by its key
-and its first thing. It ends after `over_after` minutes without the
+and its first thing (the one of `not_inspected` by its key alone,
+`with_first/2`). It ends after `over_after` minutes without the
 condition since `last_seen_at` (`quiet`, `unreachable` and `schedule` at
 once). A rule switched off, or a place no longer watched by it, ends its
 open alerts; an open watched alert that no verdict speaks for any more (a

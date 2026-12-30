@@ -1605,7 +1605,7 @@ defmodule Alternera.Proxy.SecureIngress do
         mocked_island(ssl_socket, host, port, leftover, ctx, test_id)
 
       _other ->
-        case interception_certificate(ctx, host) do
+        case interception_certificate(ctx, host, port) do
           {:ok, cert_file, key_file} ->
             intercept_and_dispatch(ssl_socket, host, port, leftover, ctx, cert_file, key_file)
 
@@ -1688,7 +1688,7 @@ defmodule Alternera.Proxy.SecureIngress do
     ]
   end
 
-  defp interception_certificate(ctx, host) do
+  defp interception_certificate(ctx, host, port) do
     if Connect.should_intercept_connect?(ctx.tenant_id, host, ctx.auth_info) do
       case Connect.mitm_certificate_for(host, ctx.tenant_id) do
         {:ok, cert_file, key_file} ->
@@ -1710,6 +1710,7 @@ defmodule Alternera.Proxy.SecureIngress do
               "#{inspect(reason)} — falling back to passthrough"
           )
 
+          Connect.count_uninspected(reason, ctx.tenant_id, host, port)
           :passthrough
       end
     else

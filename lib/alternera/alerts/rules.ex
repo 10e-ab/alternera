@@ -125,6 +125,18 @@ defmodule Alternera.Alerts.Rules do
       watched: true,
       fields: [{"minutes", :integer, 10, min: 1, max: 1440, unit: "minutes"}],
       default_urgency: :high
+    },
+    %{
+      id: "not_inspected",
+      what: "HTTPS could not be inspected",
+      about: "About the hosts",
+      watched: true,
+      fields: [
+        {"count", :integer, 1, min: 1, max: 1_000_000, unit: "connections"},
+        {"window", :integer, 10, min: 1, max: 60, unit: "minutes"},
+        {"over_after", :integer, 30, min: 1, max: 1440, unit: "minutes"}
+      ],
+      default_urgency: :low
     }
   ]
 
@@ -265,6 +277,14 @@ defmodule Alternera.Alerts.Rules do
   def sentence(%{id: "schedule"} = rule, settings) do
     s = Map.merge(defaults(rule), settings)
     "A scheduled pipeline has not started #{s["minutes"]} minutes after its time"
+  end
+
+  def sentence(%{id: "not_inspected"} = rule, settings) do
+    s = Map.merge(defaults(rule), settings)
+
+    "No certificate could be made for at least #{s["count"]} HTTPS " <>
+      "#{if s["count"] == 1, do: "connection", else: "connections"} in #{s["window"]} minutes, " <>
+      "so they were passed through unread"
   end
 
   def sentence(%{id: "queue"} = rule, settings) do

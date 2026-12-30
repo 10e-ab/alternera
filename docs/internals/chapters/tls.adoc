@@ -240,6 +240,15 @@ touches the manager. The manager itself is a
 child of the application supervisor, and the cache table is owned by the
 application process and survives its restart (<<boot-and-supervision>>).
 
+A leaf's files are named by its certificate name. One over 200 bytes
+(`@max_leaf_file_name`) is named by its first 100, with the dots replaced,
+and a SHA-256 of the whole, because a hostname may take 253 bytes and a
+file name with its ending only 255 (`leaf_file_name/1`). Who the leaf is
+made out to comes from the hostname and never from the file name; a common
+name is cut at 63 characters, and the SAN has the whole name. An active CA
+whose files cannot be written to disk is `{:error, :ca_files_not_found}`, a
+fault, and not `:no_active_ca`.
+
 A CA keeps at most 5,000 leaves on disk (`@default_max_leaves`). When a
 mint takes the directory past that, `prune_leaves/2` removes the oldest
 by modification time, and 500 more with them so the directory is not
