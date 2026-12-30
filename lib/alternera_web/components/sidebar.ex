@@ -337,11 +337,23 @@ defmodule AlterneraWeb.Components.Sidebar do
   attr :active_section, :atom, default: nil
   attr :assistant?, :boolean, default: false
   attr :assistant_open?, :boolean, default: false
+
+  attr :heading, :list,
+    default: [],
+    doc: "the page's name in place of the section's: `Layouts.app`'s `:heading` slot"
+
+  attr :actions, :list,
+    default: [],
+    doc: "the page's own actions: `Layouts.app`'s `:actions` slot"
+
   slot :inner_block, doc: "extras before the Assistant button"
 
   @doc """
   The bar over the page: which section of the app this is, and on the right
-  the Assistant's button. On a phone also the Menu button that opens the
+  the Assistant's button. A page may put its own heading and actions in it
+  (the pipeline's flow); a word in them marked `alternera-bar-label` is
+  hidden where the bar is narrow, and a phone gets the actions as a second
+  row. On a phone also the Menu button that opens the
   sidebar. Its height is `--alternera-page-bar` in app.css.
   """
   def page_bar(assigns) do
@@ -350,6 +362,7 @@ defmodule AlterneraWeb.Components.Sidebar do
       id="page-bar"
       data-palette-global
       class={["alternera-page-bar", @assistant_open? && "sm:mr-[28rem]"]}
+      data-own-actions={@actions != [] && "true"}
     >
       <button
         type="button"
@@ -364,9 +377,13 @@ defmodule AlterneraWeb.Components.Sidebar do
       >
         <.icon name="hero-bars-3" class="w-5 h-5" />
       </button>
-      <span class="min-w-0 truncate text-sm font-medium text-gray-600 dark:text-gray-300">
+      <span
+        :if={@heading == []}
+        class="min-w-0 truncate text-sm font-medium text-gray-600 dark:text-gray-300"
+      >
         {section_label(@active_section)}
       </span>
+      {render_slot(@heading)}
       <%!-- The current one of the page's own sections, while the folded
            sidebar shows only its icon; the AppSidebar hook writes it. --%>
       <span
@@ -374,8 +391,11 @@ defmodule AlterneraWeb.Components.Sidebar do
         phx-update="ignore"
         class="alternera-page-bar-section min-w-0 truncate text-sm font-medium text-gray-900 dark:text-white"
       ></span>
-      <span class="flex-1"></span>
+      <span class="alternera-page-bar-space flex-1"></span>
       {render_slot(@inner_block)}
+      <div :if={@actions != []} class="alternera-page-bar-actions">
+        {render_slot(@actions)}
+      </div>
       <%!-- Assistant sidebar toggle (spec 057): super admins, while available --%>
       <button
         :if={@assistant?}

@@ -331,12 +331,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowReplayTest do
         refute has_element?(view, "#pipeline-flow-preview-bar")
         view |> element("#pipeline-flow-send-request") |> render_click()
 
-        assert has_element?(view, "#pipeline-flow-send-request-picker-new")
+        assert has_element?(view, "#pipeline-flow-replay-picker-new")
 
-        view |> element("#pipeline-flow-send-request-picker-row-#{run.id}") |> render_click()
+        view |> element("#pipeline-flow-replay-picker-row-#{run.id}") |> render_click()
 
         assert_asked(view, replay_key(pipeline, last))
-        refute has_element?(view, "#pipeline-flow-send-request-picker")
+        refute has_element?(view, "#pipeline-flow-replay-picker")
       end
     end
 

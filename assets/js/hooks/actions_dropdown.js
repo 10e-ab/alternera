@@ -29,6 +29,8 @@
 // Expects, inside the hook element:
 //   [data-actions-trigger]  the button that opens the menu
 //   [data-actions-menu]     the menu, hidden with Tailwind's `hidden`
+//   [data-actions-keep-open] (optional, in the menu) a block whose clicks
+//                           leave it open: switches
 //
 // With data-actions-fixed on the hook element, the menu is positioned against
 // the trigger in viewport coordinates each time it opens, and closes when the
@@ -60,6 +62,8 @@ export default {
       }
 
       if (!this.menu.contains(event.target)) return;
+      // Switches flipped one after another: the menu waits for them.
+      if (event.target.closest("[data-actions-keep-open]")) return;
 
       // A pick inside the menu closes it. The phx-click on the item is
       // unaffected — LiveView handles that click independently.

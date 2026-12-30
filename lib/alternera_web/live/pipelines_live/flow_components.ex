@@ -1,9 +1,10 @@
 defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   @moduledoc """
-  Draws a pipeline's flow (`PipelinesLive.FlowState`): the toolbar, the
-  canvas and the details of the step picked, for the flow page
-  (`PipelinesLive.Flow`) and the Workbench's flow tab
-  (`Workbench.PipelineFlowItem`).
+  Draws a pipeline's flow (`PipelinesLive.FlowState`): the canvas and the
+  details of the step picked, for the flow page (`PipelinesLive.Flow`) and
+  the Workbench's flow tab (`Workbench.PipelineFlowItem`). What stands
+  around the canvas (the sections, the layout switch, the canvas's movable
+  toolbar, the status) is `FlowFrame`'s.
 
   The canvas is nested flexbox (`alternera-flow-*` in `assets/css/app.css`);
   panning, zooming, fit, fullscreen and the orientation are the
@@ -20,7 +21,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
 
   use AlterneraWeb, :html
 
-  import AlterneraWeb.Components.ActionsMenu, only: [actions_menu: 1]
   import AlterneraWeb.Components.EnabledSwitch, only: [switch_button: 1]
   import AlterneraWeb.Components.HelpLink, only: [help_link: 1]
 
@@ -33,14 +33,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   alias Alternera.Pipelines.PreviewInputs
   alias Alternera.Pipelines.Releases
   alias AlterneraWeb.AlertsHere
-  alias AlterneraWeb.Components.DivergenceChoice
   alias AlterneraWeb.Components.HostPatternField
   alias AlterneraWeb.Components.HttpExchangeComponents
   alias AlterneraWeb.Components.PipelineExecutionComponents
   alias AlterneraWeb.DraftUpToDate
-  alias AlterneraWeb.EditingFeedback
   alias AlterneraWeb.Live.Shared.PipelineEditorHost
-  alias AlterneraWeb.PipelineNames
   alias AlterneraWeb.PipelinesLive.ClampBox
   alias AlterneraWeb.PipelinesLive.EditingPresence
   alias AlterneraWeb.PipelinesLive.Editor.AccessFields
@@ -52,8 +49,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   alias AlterneraWeb.PipelinesLive.FlowExecutionMode
   alias AlterneraWeb.PipelinesLive.FlowExecutions
   alias AlterneraWeb.PipelinesLive.FlowExecutionsPanel
+  alias AlterneraWeb.PipelinesLive.FlowFrame
   alias AlterneraWeb.PipelinesLive.FlowGraph
-  alias AlterneraWeb.PipelinesLive.FlowHistory
   alias AlterneraWeb.PipelinesLive.FlowHistoryPanel
   alias AlterneraWeb.PipelinesLive.FlowInputs
   alias AlterneraWeb.PipelinesLive.FlowMatchPanel
@@ -76,7 +73,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   alias AlterneraWeb.PipelinesLive.OnErrorRaises
   alias AlterneraWeb.PipelinesLive.PreviewPanel
   alias AlterneraWeb.PipelinesLive.RenameWizard
-  alias AlterneraWeb.PipelinesLive.ReplayPicker
   alias AlterneraWeb.PipelinesLive.ResponsesList
   alias AlterneraWeb.PipelinesLive.TestsPanel
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
@@ -253,14 +249,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
 
   attr :presence_in_frame?, :boolean,
     default: false,
-    doc: "the frame draws `frame_presence/1` in its title row (the Workbench, unsplit)"
+    doc: "the frame draws `frame_presence/1`: the page's bar, the Workbench's title row (unsplit)"
 
   def flow_view(assigns) do
     assigns =
       assign(assigns,
         frames: wrapper_frames(assigns.state),
         pair_lines: canvas_pair_lines(assigns.state),
-        # A request's draft has no Alerts of its own.
         request_draft?: FlowRequestDraft.draft?(assigns.state),
         tabbed?: tabbed?(assigns.state),
         test_editing?: FlowTestEditing.open?(assigns.state),
@@ -349,8 +344,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
       data-editing={@state.editing? && "true"}
       data-flow-selected={@state.selected && @state.selected.path}
       data-orientation="horizontal"
-      data-layout={if(@test_layout == :canvas, do: marked_layout(@state), else: @test_layout)}
-      data-layouts-off={layouts_off(@state)}
+      data-layout={
+        if(@test_layout == :canvas, do: FlowFrame.marked_layout(@state), else: @test_layout)
+      }
+      data-layouts-off={FlowFrame.layouts_off(@state)}
       data-private={FlowState.private?(@state) && "true"}
       data-flow-view={@state.pipeline.id}
       data-sync-url={FlowParallel.available?(@state) && @test_layout == :canvas && @sync_url}
@@ -371,449 +368,70 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
            rows up here, the diagram, a pick's details and the tab's list
            on the left (its own aside). --%>
       <div class="alternera-flow-top" data-flow-top data-palette-section="Flow">
-        <div class="alternera-flow-header flex flex-wrap items-center gap-2 border-b border-gray-200 px-3 py-2 dark:border-gray-700">
-          <%!-- What the step details and the diagram show: the steps as set,
-             or what they did on the preview exchange (`FlowState.preview`,
-             chosen as the editor chooses it, in the row below). --%>
-          <%!-- In the Workbench's title row (`frame_presence/1`), it is here
-             for fullscreen only, which shows this element and nothing around
-             it. --%>
-          <div
-            :if={@ctx.collab}
-            class={["min-w-0", @presence_in_frame? && "alternera-flow-fullscreen-only"]}
-          >
-            <EditingPresence.header
-              id_prefix={"#{@id}#{if(@presence_in_frame?, do: "-fullscreen")}-editing"}
-              participants={@ctx.collab.participants}
-              me={@ctx.collab.me}
-              noun="pipeline"
-            />
-          </div>
-          <%!-- The page has it beside the pipeline's name; a Workbench tab
-             has no heading of its own. --%>
-          <FlowVersions.switcher :if={@host_tag} id={@id} state={@state} workbench? />
-          <div id={"#{@id}-mode"} class="alternera-segmented" role="radiogroup" aria-label="Show">
-            <button
-              type="button"
-              role="radio"
-              aria-checked={to_string(@state.details_tab == :configuration)}
-              phx-click="details_tab"
-              phx-value-tab="configuration"
-              phx-target={@target}
-              class="alternera-segment px-3"
-            >
-              Configuration
-            </button>
-            <%!-- The pipeline's tests and the run of the one picked
-               (`FlowTests`); not for a flow opened at an earlier revision. --%>
-            <button
-              type="button"
-              role="radio"
-              id={"#{@id}-mode-tests"}
-              aria-checked={to_string(@state.details_tab == :tests)}
-              phx-click="details_tab"
-              phx-value-tab="tests"
-              phx-target={@target}
-              disabled={FlowHistory.opened_earlier?(@state) or FlowState.new?(@state)}
-              title={
-                if FlowState.new?(@state),
-                  do: "A new pipeline has no tests until it is created",
-                  else: "The pipeline's tests, and each one's run through the flow"
-              }
-              class="alternera-segment px-3"
-            >
-              Tests
-              <span
-                :if={(failing = FlowTests.failing(@state)) > 0}
-                id={"#{@id}-mode-tests-failing"}
-                class={["alternera-pill ml-1.5", TestsPanel.outcome_pill(:failed)]}
-              >
-                {failing} failing
-              </span>
-            </button>
-            <%!-- The pipeline's alerts and what raises them (`FlowAlerts`,
-               `AlertsHere`); not for a new pipeline, nor at an earlier
-               revision: rules are not part of a revision. --%>
-            <button
-              type="button"
-              role="radio"
-              id={"#{@id}-mode-alerts"}
-              aria-checked={to_string(@state.details_tab == :alerts)}
-              phx-click="details_tab"
-              phx-value-tab="alerts"
-              phx-target={@target}
-              disabled={not FlowAlerts.available?(@state)}
-              title={
-                cond do
-                  not FlowAlerts.available?(@state) ->
-                    "Not for a new pipeline, nor at an earlier revision"
-
-                  @request_draft? ->
-                    "The alert rules about the pipeline, to change in this draft"
-
-                  true ->
-                    "The pipeline's alerts, and the rules and steps that raise them"
-                end
-              }
-              class="alternera-segment px-3"
-            >
-              Alerts
-              <span
-                :if={@state.alerts.open > 0}
-                id={"#{@id}-mode-alerts-open"}
-                class="alternera-pill alternera-pill-orange ml-1.5"
-              >
-                {@state.alerts.open} open
-              </span>
-              <span
-                :if={(changed = length(FlowRequestDraft.alert_rules(@state))) > 0}
-                id={"#{@id}-mode-alerts-changed"}
-                class="alternera-pill alternera-pill-amber ml-1.5"
-              >
-                {changed} changed
-              </span>
-            </button>
-            <%!-- The pipeline's newest executions (`FlowExecutions`), each
-               previewed on the diagram; not for a new pipeline, nor for a
-               flow opened at an earlier revision. --%>
-            <button
-              type="button"
-              role="radio"
-              id={"#{@id}-mode-executions"}
-              aria-checked={to_string(@state.details_tab == :executions)}
-              phx-click="details_tab"
-              phx-value-tab="executions"
-              phx-target={@target}
-              disabled={FlowHistory.opened_earlier?(@state) or FlowState.new?(@state)}
-              title={
-                cond do
-                  FlowState.new?(@state) -> "A new pipeline has no executions until it is created"
-                  FlowHistory.opened_earlier?(@state) -> "Not at an earlier revision"
-                  @request_draft? -> "The live pipeline's last executions, to run this draft on"
-                  true -> "The pipeline's last executions, to preview or connect it to"
-                end
-              }
-              class="alternera-segment px-3"
-            >
-              Executions
-            </button>
-            <%!-- The pipeline's versions (`FlowHistory`); not for a new
-               pipeline. History draws earlier revisions itself, and stays
-               on while it does. --%>
-            <button
-              :if={FlowState.history?()}
-              type="button"
-              role="radio"
-              id={"#{@id}-mode-history"}
-              aria-checked={to_string(@state.details_tab == :history)}
-              phx-click="details_tab"
-              phx-value-tab="history"
-              phx-target={@target}
-              disabled={FlowState.new?(@state)}
-              title={
-                cond do
-                  FlowState.new?(@state) -> "A new pipeline has no history until it is created"
-                  @request_draft? -> "What the draft changes, and every save of the pipeline"
-                  true -> "Every save of the pipeline, to compare, restore or open as it was"
-                end
-              }
-              class="alternera-segment px-3"
-            >
-              History
-            </button>
-          </div>
-          <%!-- The Tests tab has its own in its panel. The review runs the saved
-             pipeline, so not over unsaved changes. --%>
-          <FlowTestsPanel.review_failures
-            :if={review_failures?(@state)}
-            id={"#{@id}-review-failures"}
-            flow_id={@id}
-            flow={@state}
-          />
-          <span class="flex-1"></span>
-          <%!-- The browser's alone (`FlowCanvas`): orientation, zoom, fit,
-             fullscreen. The layout group goes last, so it stays put when
-             Parallel and Text hide the zoom buttons before it. --%>
-          <div id={"#{@id}-controls"} phx-update="ignore" class="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              data-flow-action="zoom-out"
-              class="alternera-icon-btn"
-              aria-label="Zoom out"
-              title="Zoom out (-)"
-            >
-              <.icon name="hero-minus" class="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              data-flow-action="reset"
-              data-flow-zoom-label
-              data-palette-label="Actual size"
-              class="alternera-btn alternera-btn-outline alternera-btn-xs min-w-[3.5rem] tabular-nums"
-              title="Actual size (0)"
-            >
-              100%
-            </button>
-            <button
-              type="button"
-              data-flow-action="zoom-in"
-              class="alternera-icon-btn"
-              aria-label="Zoom in"
-              title="Zoom in (+)"
-            >
-              <.icon name="hero-plus" class="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              data-flow-action="fit"
-              class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-              title="Fit to view (F)"
-            >
-              <.icon name="hero-arrows-pointing-in" class="w-4 h-4 mr-1" /> Fit
-            </button>
-            <button
-              type="button"
-              data-flow-action="fullscreen"
-              class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-              title="Fullscreen"
-            >
-              <.icon name="hero-arrows-pointing-out" class="w-4 h-4 mr-1" />
-              <span data-flow-fullscreen-label>Fullscreen</span>
-            </button>
-            <div class="alternera-segmented" role="radiogroup" aria-label="Orientation">
-              <button
-                type="button"
-                role="radio"
-                aria-checked="true"
-                data-flow-orientation="horizontal"
-                class="alternera-segment px-3"
-              >
-                <.icon name="hero-arrow-long-right" class="w-4 h-4 mr-1" /> Horizontal
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked="false"
-                data-flow-orientation="vertical"
-                class="alternera-segment px-3"
-              >
-                <.icon name="hero-arrow-long-down" class="w-4 h-4 mr-1" /> Vertical
-              </button>
-              <%!-- The editor's cards in place of the canvas (`FlowParallel`);
-                 the server's, so it is a push. The hook marks the picked
-                 one from `data-layout`. --%>
-              <button
-                :if={FlowParallel.available?(@state)}
-                type="button"
-                role="radio"
-                aria-checked={to_string(marked_layout(@state) == :parallel)}
-                disabled={layouts_off(@state) != nil}
-                id={"#{@id}-layout-parallel"}
-                data-flow-layout="parallel"
-                phx-click="flow_layout"
-                phx-value-layout="parallel"
-                phx-target={@target}
-                class="alternera-segment px-3"
-                title="Side by side: in Tests the test's columns, or else the editor's cards"
-              >
-                <.icon name="hero-view-columns" class="w-4 h-4 mr-1" /> Parallel
-              </button>
-              <%!-- The editor's text (`Editor.TextMode`): the pipeline as
-                 YAML, the preview beside it. --%>
-              <button
-                :if={FlowParallel.available?(@state)}
-                type="button"
-                role="radio"
-                aria-checked={to_string(marked_layout(@state) == :text)}
-                disabled={layouts_off(@state) != nil}
-                id={"#{@id}-layout-text"}
-                data-flow-layout="text"
-                phx-click="flow_layout"
-                phx-value-layout="text"
-                phx-target={@target}
-                class="alternera-segment px-3"
-                title="As text (YAML): in Tests the test, or else the pipeline"
-              >
-                <.icon name="hero-code-bracket" class="w-4 h-4 mr-1" /> Text
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <%!-- Preview: the exchange it runs against, chosen as in the editor
-           (`PreviewPanel.selector/1`). What the pipeline links and its
-           last match are the Pipeline card's and its settings'. --%>
-        <%!-- What the canvas draws: the exchange it previews on, and its
-           switches (wrappers, called pipelines, Inline diff); nothing of
-           it in Parallel, the editor's. --%>
+        <%!-- Who is in the draft: the frame shows it (`frame_presence/1`:
+             the page's bar, the Workbench's title row), so here for
+             fullscreen only, which shows this element and nothing around
+             it; in a split Workbench pane it is here always. The header
+             has a height with nobody in it, so not when editing alone. --%>
         <div
-          :if={not @parallel?}
-          id={"#{@id}-preview-bar"}
-          class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-gray-200 px-3 py-2 dark:border-gray-700"
+          :if={@ctx.collab && frame_presence?(@state)}
+          class={[
+            "min-w-0 px-3 py-2",
+            @presence_in_frame? && "alternera-flow-fullscreen-only"
+          ]}
         >
-          <%!-- Executions: the execution picked, as recorded or previewed
-             against a revision (`FlowExecutionMode`), in place of the
-             exchange selector. --%>
+          <EditingPresence.header
+            id_prefix={"#{@id}#{if(@presence_in_frame?, do: "-fullscreen")}-editing"}
+            participants={@ctx.collab.participants}
+            me={@ctx.collab.me}
+            noun="pipeline"
+          />
+        </div>
+        <%!-- A Workbench tab has no sidebar and no bar of its own: the
+             sections, the layout switch and the status are rows here
+             (`FlowFrame`), where the page has them around the flow. --%>
+        <div
+          :if={@host_tag}
+          class="alternera-flow-header flex flex-wrap items-center gap-2 border-b border-gray-200 px-3 py-2 dark:border-gray-700"
+        >
+          <FlowVersions.switcher id={@id} state={@state} workbench? />
+          <FlowFrame.section_row id={@id} state={@state} target={@target} />
+          <span class="flex-1"></span>
+          <FlowFrame.bar_actions
+            id={@id}
+            state={@state}
+            target={@target}
+            current_user={@current_user}
+          />
+        </div>
+        <div
+          :if={@host_tag}
+          class="border-b border-gray-200 px-3 py-1.5 dark:border-gray-700"
+        >
+          <FlowFrame.status
+            id={@id}
+            state={@state}
+            target={@target}
+            current_user={@current_user}
+          />
+        </div>
+        <%!-- Executions: the execution picked, as recorded or previewed
+             against a revision (`FlowExecutionMode`). --%>
+        <div
+          :if={
+            not @parallel? and @state.details_tab == :executions and @state.executions != nil and
+              FlowExecutionMode.heading(@state) != nil
+          }
+          class="border-b border-gray-200 px-3 py-2 dark:border-gray-700"
+        >
           <FlowExecutionsPanel.mode_bar
-            :if={@state.details_tab == :executions and @state.executions != nil}
             id={@id}
             flow={@state}
             target={@target}
             current_user={@current_user}
           />
-          <PreviewPanel.selector
-            :if={
-              @state.details_tab not in [:tests, :alerts, :history, :executions] and
-                @state.preview not in [nil, :none]
-            }
-            dom_prefix={"#{@id}-"}
-            options={FlowState.preview_options(@state)}
-            selected={@state.preview_choice}
-            copy_at={get_in(@state.preview, [:setup, :copy_at])}
-            current_user={@current_user}
-            target={@target || "##{@id}"}
-          />
-          <%!-- The way to what the dry run takes, wherever the selection is. --%>
-          <.alternera_button
-            :if={
-              @state.details_tab not in [:tests, :alerts, :history] and
-                @state.preview not in [nil, :none] and not FlowState.recorded_view?(@state)
-            }
-            id={"#{@id}-inputs-button"}
-            variant="outline"
-            size="xs"
-            phx-click="preview_open_inputs"
-            phx-target={@target || "##{@id}"}
-          >
-            Inputs
-            <.alternera_badge
-              :if={FlowInputs.edited?(@state.preview)}
-              id={"#{@id}-inputs-edited"}
-              color="amber"
-              variant="small"
-              class="ml-1"
-            >
-              edited
-            </.alternera_badge>
-          </.alternera_button>
-          <%!-- A pipeline with a response cache: the dry run reads its
-             entries (it never writes one); the switch runs it as if none
-             were stored, Clear empties the saved pipeline's on this
-             instance (`FlowState.clear_response_caches/1`). --%>
-          <%= if @state.details_tab not in [:tests, :alerts, :history] and
-                 @state.preview not in [nil, :none] and FlowState.response_caches?(@state) and
-                 not FlowState.recorded_view?(@state) do %>
-            <label
-              id={"#{@id}-ignore-cache-label"}
-              class="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200"
-              title="Run the preview as if no response were cached: every lookup misses and reads nothing"
-            >
-              <.switch_button
-                id={"#{@id}-ignore-cache"}
-                checked={FlowState.ignore_cache?(@state)}
-                phx-click="flow_ignore_cache"
-                phx-target={@target || "##{@id}"}
-                aria-label="Ignore cached entries in the preview"
-              /> Ignore cached entries
-            </label>
-            <button
-              :if={@state.can_write? and FlowState.saved_response_caches?(@state)}
-              type="button"
-              id={"#{@id}-clear-caches"}
-              phx-click="flow_clear_caches"
-              phx-target={@target || "##{@id}"}
-              data-confirm="Clear the cached responses of the saved pipeline on this instance? Requests miss until the cache fills again; a store the cache shares by name is cleared whole."
-              title="Empty the saved pipeline's response caches on this instance"
-              class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
-            >
-              <.icon name="hero-trash" class="w-3.5 h-3.5 mr-1" /> Clear cached responses
-            </button>
-          <% end %>
-          <span class="flex-1"></span>
-          <%!-- A private pipeline: in this bar's free end, not a row of
-             its own. It is never wrapped: nothing to say of wrappers. --%>
-          <.private_tag :if={FlowState.private?(@state)} id={@id} callers={@state.callers} />
-          <%= if @state.wrappers == [] and not FlowState.private?(@state) do %>
-            <span id={"#{@id}-no-wrappers"} class="text-xs text-gray-500 dark:text-gray-400">
-              No pipeline wraps this one
-            </span>
-          <% end %>
-          <%= if @state.wrappers != [] do %>
-            <label class="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
-              <.switch_button
-                id={"#{@id}-wrappers"}
-                checked={@state.show_wrappers?}
-                phx-click="toggle_wrappers"
-                phx-target={@target}
-                aria-label="Show the pipelines that wrap this one"
-              /> Wrappers ({length(@state.wrappers)})
-            </label>
-          <% end %>
-          <label
-            :if={@state.calls != %{}}
-            class="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200"
-          >
-            <.switch_button
-              id={"#{@id}-calls"}
-              checked={FlowState.all_calls_open?(@state)}
-              phx-click="toggle_calls"
-              phx-target={@target}
-              aria-label="Show the called pipelines inside the steps that call them"
-            /> Called pipelines ({map_size(@state.calls)})
-          </label>
-          <%!-- The selected step's result on the preview's exchange, as a
-             card under its box, beside it when vertical
-             (`selected_result/1`). --%>
-          <label
-            :if={@state.details_tab in [:configuration, :executions] and is_map(@state.preview)}
-            class="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200"
-          >
-            <.switch_button
-              id={"#{@id}-results"}
-              checked={@state.show_result?}
-              phx-click="flow_toggle_result"
-              phx-target={@target}
-              aria-label="Show the selected step's result on the exchange under it"
-            /> Inline diff
-          </label>
-          <.send_through id={@id} state={@state} target={@target} current_user={@current_user} />
-          <%!-- The picked execution's request, else the chooser of the
-             pipelines list (`FlowExecutions.replay/3`). --%>
-          <span
-            :if={FlowExecutions.replay_offered?(@state)}
-            class="relative inline-flex ml-auto"
-          >
-            <.alternera_button
-              id={"#{@id}-send-request"}
-              size="sm"
-              variant="secondary"
-              phx-click="flow_execution_replay"
-              phx-target={@target}
-            >
-              <.icon name="hero-paper-airplane" class="w-4 h-4 mr-1" /> Send request
-            </.alternera_button>
-            <ReplayPicker.popover
-              :if={FlowExecutions.replay_picker(@state)}
-              id={"#{@id}-replay-picker"}
-              picker={FlowExecutions.replay_picker(@state)}
-              current_user={@current_user}
-              target={@target}
-            />
-          </span>
         </div>
 
-        <%!-- Parallel has no preview bar: there the private tag is a
-           band of its own. --%>
-        <div
-          :if={@parallel? and FlowState.private?(@state)}
-          class="alternera-flow-private-band"
-        >
-          <.private_tag id={@id} callers={@state.callers} />
-          <.send_through id={@id} state={@state} target={@target} current_user={@current_user} />
-        </div>
-
-        <%!-- Parallel has the editor's bar; Executions in Parallel still
-           reports its Connect here. --%>
         <%!-- The preview's exchange went through another revision than
            the one drawn: its recorded calls are those of that revision's
            steps (`FlowState.preview_revision_gap/1`). --%>
@@ -834,7 +452,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
           gap={FlowExecutionMode.gap(@state)}
         />
 
-        <.edit_bar
+        <%!-- Parallel has the editor's notices; Executions in Parallel still
+           reports its Connect here. --%>
+        <FlowFrame.notices
           :if={not @parallel? or @state.details_tab == :executions}
           id={@id}
           state={@state}
@@ -956,6 +576,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
             tabindex="0"
             aria-label="Pipeline flow. Drag to pan, Ctrl or Cmd and the wheel to zoom."
           >
+            <FlowFrame.toolbar :if={not @parallel?} id={@id} state={@state} target={@target} />
             <div class="alternera-flow-world" data-flow-world>
               <%!-- The pipeline's card, and under it what is around it:
                    Called by (a private pipeline) or Wrapped by, then Calls.
@@ -1461,97 +1082,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
 
   # The ends' names: a request and its response, or for a private
   # pipeline a call into it and what it returns.
-  # A private pipeline (`Pipelines.Private`): the word, how it runs as the
-  # badge's tooltip, and who calls it.
-  attr :id, :string, required: true
-  attr :callers, :list, required: true
-
-  defp private_tag(assigns) do
-    ~H"""
-    <span id={"#{@id}-private"} class="inline-flex items-center gap-2 text-xs">
-      <.alternera_badge
-        color="indigo"
-        title="No request reaches it: it runs only when another pipeline calls it."
-      >
-        Private
-      </.alternera_badge>
-      <span id={"#{@id}-private-callers"} class="text-gray-500 dark:text-gray-400">
-        {case length(@callers) do
-          0 -> "No pipeline calls it"
-          1 -> "Called by 1 pipeline"
-          n -> "Called by #{n} pipelines"
-        end}
-      </span>
-    </span>
-    """
-  end
-
-  # No request reaches a private pipeline, so it, or a request's draft of it,
-  # is tried through a main flow that calls it (`FlowExecutions.send_through/3`).
-  attr :id, :string, required: true
-  attr :state, :map, required: true
-  attr :target, :any, required: true
-  attr :current_user, :any, required: true
-
-  defp send_through(assigns) do
-    assigns = assign(assigns, :flows, FlowExecutions.main_flows(assigns.state))
-
-    ~H"""
-    <span :if={@flows != []} id={"#{@id}-through"} class="relative inline-flex ml-auto min-w-0">
-      <%= case @flows do %>
-        <% [flow] -> %>
-          <.alternera_button
-            id={"#{@id}-send-through"}
-            size="sm"
-            variant="secondary"
-            class="min-w-0"
-            phx-click="flow_send_through"
-            phx-value-pipeline={flow.id}
-            phx-target={@target}
-          >
-            <.icon name="hero-paper-airplane" class="w-4 h-4 mr-1 shrink-0" />
-            <span class="max-w-xs truncate" title={flow.name}>
-              Send through {PipelineNames.beside(flow.name, @state.pipeline.name)}
-            </span>
-          </.alternera_button>
-        <% flows -> %>
-          <.actions_menu
-            id={"#{@id}-send-through"}
-            palette_scope="Send through"
-            width="w-72"
-          >
-            <:trigger>
-              <.icon name="hero-paper-airplane" class="w-4 h-4 mr-1" /> Send through
-              <.icon name="hero-chevron-down" class="w-4 h-4 ml-1" />
-            </:trigger>
-            <:group>
-              <button
-                :for={flow <- flows}
-                type="button"
-                id={"#{@id}-send-through-#{flow.id}"}
-                phx-click="flow_send_through"
-                phx-value-pipeline={flow.id}
-                phx-target={@target}
-                class="alternera-menu-item"
-              >
-                <span class="truncate" title={flow.name}>
-                  {PipelineNames.beside(flow.name, @state.pipeline.name)}
-                </span>
-              </button>
-            </:group>
-          </.actions_menu>
-      <% end %>
-      <ReplayPicker.popover
-        :if={FlowExecutions.replay_picker(@state)}
-        id={"#{@id}-replay-picker"}
-        picker={FlowExecutions.replay_picker(@state)}
-        current_user={@current_user}
-        target={@target}
-      />
-    </span>
-    """
-  end
-
   defp terminal_name("request", true), do: "Call in"
   defp terminal_name("response", true), do: "Return"
   defp terminal_name("request", _private?), do: "Request"
@@ -2257,239 +1787,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   end
 
   defp recorded_gap_note(assigns), do: ~H""
-
-  # The row under the toolbar: the saved revision, when and by whom
-  # (`FlowState.saved`), whether editing or not; in edit mode
-  # (`FlowEditing`) also what the draft holds and its save check (the
-  # buttons are `edit_actions/1`, in the bottom bar); and the last notice.
-  attr :id, :string, required: true
-  attr :state, :map, required: true
-  attr :target, :any, required: true
-  attr :current_user, :any, default: nil
-
-  defp edit_bar(assigns) do
-    draft = assigns.state.draft
-
-    assigns =
-      assign(assigns,
-        dirty?: draft != nil and draft.dirty?,
-        changes: (draft && draft.changes) || 0,
-        problems: FlowEditing.problems(draft),
-        diverged: draft && draft[:diverged],
-        saved: Map.get(assigns.state, :saved),
-        request_draft: FlowRequestDraft.of(assigns.state)
-      )
-
-    ~H"""
-    <%!-- `-edit-bar` while editing, as it was; `-saved-bar` when the row
-         only names the saved revision. --%>
-    <div
-      :if={(@state.editing? or @saved) || @request_draft}
-      id={if(@state.editing?, do: "#{@id}-edit-bar", else: "#{@id}-saved-bar")}
-      class="flex flex-wrap items-center gap-2 border-b border-gray-200 bg-white px-3 py-1.5 text-xs dark:border-gray-700 dark:bg-gray-800"
-    >
-      <span :if={@state.editing?} class="alternera-pill alternera-pill-amber">Editing</span>
-      <%!-- A request's draft: whose it is, what it was taken from and its own
-           last save. --%>
-      <span
-        :if={@request_draft}
-        id={"#{@id}-request-draft"}
-        class="text-gray-600 dark:text-gray-300"
-      >
-        <.link
-          navigate={
-            ~p"/requests/#{@request_draft.request.id}?#{[tab: "draft", tenant_id: @state.tenant_id]}"
-          }
-          class="font-medium text-blue-600 hover:underline dark:text-blue-400"
-        >Draft of {@request_draft.request.title}</.link>
-        · from version {@request_draft.draft.base_revision} · {FlowVersions.behind_words(
-          @request_draft.behind
-        )}<span :if={@request_draft.draft.saved_at}> · saved {LastMatch.absolute_time(
-          @request_draft.draft.saved_at,
-          @current_user
-        )}</span><span :if={@request_draft.draft.saved_by_name}> by {@request_draft.draft.saved_by_name}</span>
-        · no traffic runs it<span :if={not FlowRequestDraft.open?(@state)}> · read only: the request is closed</span>
-      </span>
-      <span
-        :if={@saved}
-        id={"#{@id}-saved-revision"}
-        class="text-gray-600 dark:text-gray-300"
-      >
-        <span class="font-medium text-gray-900 dark:text-white">Revision {@saved.revision}</span><span :if={
-          @saved.at
-        }> · saved {LastMatch.absolute_time(@saved.at, @current_user)}</span><span :if={@saved.by}> by {@saved.by}</span><span
-          :if={@state.details_tab == :alerts}
-          id={"#{@id}-saved-alerts-note"}
-        > · alert rules are not part of a revision: they take effect when saved</span>
-      </span>
-      <.link
-        :if={@state.details_tab == :alerts}
-        navigate={~p"/alerts/rules"}
-        id={"#{@id}-configure-alerts"}
-        class="alternera-btn alternera-btn-secondary alternera-btn-xs ml-auto"
-      >
-        Rules
-      </.link>
-      <%!-- Leaving the page with changes asks the browser first
-           (`UnsavedGuard`); the draft itself stays. --%>
-      <div
-        :if={@dirty?}
-        id={"#{@id}-edit-unsaved"}
-        phx-hook="UnsavedGuard"
-        data-message={
-          if @request_draft,
-            do: "This draft has unsaved changes. Leave anyway?",
-            else: "This pipeline has unsaved changes in its draft. Leave anyway?"
-        }
-        data-survives-reload
-        class="hidden"
-      >
-      </div>
-      <span :if={@state.editing?} id={"#{@id}-edit-changes"} class="text-gray-600 dark:text-gray-300">
-        <%= cond do %>
-          <% not @dirty? -> %>
-            No unsaved changes.
-          <% @changes == 1 -> %>
-            1 unsaved change in the draft.
-          <% true -> %>
-            {@changes} unsaved changes in the draft.
-        <% end %>
-      </span>
-      <span
-        :if={@problems != []}
-        id={"#{@id}-edit-problems"}
-        class="alternera-pill alternera-pill-orange"
-        title={Enum.join(@problems, "\n")}
-      >
-        To fix before saving: {Enum.join(@problems, "; ")}
-      </span>
-      <%!-- What the last action said, on this line beside the revision it
-           concerns: an Info (Saved., Connected.) or a Warning (a save the
-           checks warned about, each warning a line of the tooltip). An
-           error keeps a row of its own below. --%>
-      <span
-        :if={inline_notice?(@state.edit_notice)}
-        id={"#{@id}-edit-inline-notice"}
-        role="status"
-        title={elem(@state.edit_notice, 1)}
-        class="inline-flex min-w-0 max-w-full items-center gap-1.5 text-gray-700 dark:text-gray-200"
-      >
-        <span class={[
-          "alternera-pill inline-flex shrink-0 items-center gap-1",
-          if(elem(@state.edit_notice, 0) == :warning,
-            do: "alternera-pill-amber",
-            else: "alternera-pill-sky"
-          )
-        ]}>
-          <.icon
-            name={
-              if(elem(@state.edit_notice, 0) == :warning,
-                do: "hero-exclamation-triangle",
-                else: "hero-information-circle"
-              )
-            }
-            class="h-3.5 w-3.5"
-          />
-          {if elem(@state.edit_notice, 0) == :warning, do: "Warning", else: "Info"}
-        </span>
-        <span class="truncate">{notice_text(@state.edit_notice)}</span>
-        <button
-          type="button"
-          id={"#{@id}-edit-inline-notice-dismiss"}
-          phx-click="flow_dismiss_notice"
-          phx-target={@target}
-          class="alternera-icon-btn shrink-0"
-          aria-label="Dismiss"
-        >
-          <.icon name="hero-x-mark" class="h-3 w-3" />
-        </button>
-      </span>
-    </div>
-    <%!-- The pipeline was saved elsewhere while the draft held unsaved
-         changes (`Editing.Session`'s divergence): Take theirs or
-         Overwrite, asked again in place as the editor's callout does
-         (`Editor.Heading`), in whatever layout is open
-         (`FlowEditing.resolve/3`). A draft with nothing unsaved follows
-         such a save by itself, and the flow says so in the notice below. --%>
-    <div
-      :if={@state.editing? and @diverged}
-      id={"#{@id}-edit-diverged"}
-      role="alert"
-      class="flex flex-wrap items-center gap-2 border-b border-gray-200 border-l-4 border-l-amber-500 bg-white px-3 py-1.5 text-xs text-gray-800 dark:border-gray-700 dark:bg-gray-900/60 dark:text-gray-100"
-    >
-      <span class="flex-1">
-        {EditingFeedback.diverged_saver(@diverged, @current_user)} saved this {if @request_draft,
-          do: "draft",
-          else: "pipeline"}{if EditingFeedback.own_save?(
-                                 @diverged,
-                                 @current_user
-                               ),
-                               do: " on another page"} after you started editing. Your changes are not saved yet.
-      </span>
-      <DivergenceChoice.divergence_choice
-        :if={FlowParallel.available?(@state)}
-        id={"#{@id}-edit-diverged"}
-        confirm={@state[:resolve_confirm]}
-        events="flow"
-        target={@target}
-        saved_at={EditingFeedback.saved_at(@diverged[:at], @current_user)}
-        size="xs"
-      />
-      <%!-- As recorded and a past revision draw something else than the
-           draft, so the choice waits for a view that draws it. --%>
-      <span :if={not FlowParallel.available?(@state)} class="text-gray-500 dark:text-gray-400">
-        Leave this view to take theirs or overwrite.
-      </span>
-    </div>
-    <div
-      :if={
-        @state.edit_notice &&
-          not (inline_notice?(@state.edit_notice) and
-                 (@state.editing? or @saved != nil or @request_draft != nil))
-      }
-      id={"#{@id}-edit-notice"}
-      role={if elem(@state.edit_notice, 0) == :error, do: "alert", else: "status"}
-      class={[
-        "flex items-start gap-2 border-b border-gray-200 border-l-4 bg-white px-3 py-1.5 text-xs dark:border-gray-700 dark:bg-gray-900/60",
-        case elem(@state.edit_notice, 0) do
-          :error -> "border-l-orange-500 text-gray-800 dark:text-gray-100"
-          :warning -> "border-l-amber-500 text-gray-800 dark:text-gray-100"
-          _info -> "border-l-sky-500 text-gray-700 dark:text-gray-200"
-        end
-      ]}
-    >
-      <.icon
-        :if={elem(@state.edit_notice, 0) == :warning}
-        name="hero-exclamation-triangle"
-        class="mt-px h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400"
-      />
-      <span class="flex-1">{notice_text(@state.edit_notice)}</span>
-      <button
-        type="button"
-        phx-click="flow_dismiss_notice"
-        phx-target={@target}
-        class="alternera-icon-btn"
-        aria-label="Dismiss"
-      >
-        <.icon name="hero-x-mark" class="w-3.5 h-3.5" />
-      </button>
-    </div>
-    """
-  end
-
-  # An Info or a Warning goes on the edit bar's line; an error keeps a row.
-  defp inline_notice?({kind, _text}) when kind in [:info, :warning], do: true
-  defp inline_notice?(_notice), do: false
-
-  # A save's warnings in one line: how many, then each, joined.
-  defp notice_text({:warning, text}) do
-    case String.split(text, "\n", trim: true) do
-      [one] -> "Saved with a warning: #{one}"
-      many -> "Saved with #{length(many)} warnings: #{Enum.join(many, "; ")}"
-    end
-  end
-
-  defp notice_text({_kind, text}), do: text
 
   # A pipeline drawn inside the wrappers: its three sections, its On error
   # under them when it has any, the next pipeline inside its Continue.
@@ -4703,29 +4000,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
 
   # Whether the details column holds two tabs: History's, Executions',
   # Tests' or Configuration's.
-  # Tests with no test shown: Parallel and Text lay out a test there, so
-  # they have nothing to show and are disabled. The buttons sit in the
-  # hook's `phx-update="ignore"` controls, so the first render sets
-  # `disabled` and after that the root's `data-layouts-off` says it
-  # (`FlowCanvas` applyOrientation).
-  defp no_test_shown?(state),
-    do: state.details_tab == :tests and FlowTestEditing.shown(state) == nil
-
-  # The layout the Parallel and Text buttons mark: in Tests, the test's own.
-  defp marked_layout(%{details_tab: :tests} = state), do: FlowTestEditing.layout(state)
-
-  defp marked_layout(state),
-    do: if(FlowParallel.version_drawn?(state), do: :canvas, else: state.layout)
-
-  # Why Parallel and Text cannot be picked, as their tooltip; nil when they can.
-  defp layouts_off(state) do
-    cond do
-      no_test_shown?(state) -> "Open or create a test to see it side by side or as text"
-      FlowParallel.version_drawn?(state) -> "A saved version is drawn on the diagram"
-      true -> nil
-    end
-  end
-
   defp tabbed?(state),
     do:
       history_tabs?(state) or execution_tabs?(state) or FlowTests.tabs?(state) or
@@ -4796,14 +4070,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   # History comparing two revisions (`FlowHistory.diff/3`), else nil.
   defp history_diff(%{details_tab: :history, history: %{diff: %{} = diff}}), do: diff
   defp history_diff(_state), do: nil
-
-  defp review_failures?(%{details_tab: :tests}), do: false
-  defp review_failures?(%{draft: %{dirty?: true}}), do: false
-
-  defp review_failures?(%{tests: %{can_write?: true}} = state),
-    do: not FlowRequestDraft.draft?(state) and FlowTests.failing(state) > 0
-
-  defp review_failures?(_state), do: false
 
   defp history_text?(%{details_tab: :history, history: %{text?: true, diff: %{}}}), do: true
   defp history_text?(_state), do: false

@@ -598,7 +598,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTest do
 
       assert has_element?(
                view,
-               ~s(#pipeline-flow-mode [phx-value-tab='configuration'][aria-checked="true"])
+               ~s(#pipeline-flow-mode [phx-value-tab='configuration'][aria-current="page"])
              )
     end
 

@@ -358,17 +358,16 @@ defmodule AlterneraWeb.PipelinesLive.TestReviewTest do
     assert has_element?(view, "#pipeline-test-review-page-position", "Page 1 of 2")
   end
 
-  test "the flow's other tabs link to the review, and closing it comes back", ctx do
+  test "the flow counts its failures in the sidebar and links to the review from Tests", ctx do
     {pipeline, _test} = pipeline_with_test(ctx, "a.example")
     break_header(ctx, pipeline)
     conn = log_in_user(ctx.conn, ctx.admin)
 
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow")
     render_async(view, @async_ms)
-    assert has_element?(view, "#pipeline-flow-review-failures", "Review 1 failure")
+    assert has_element?(view, "#pipeline-flow-mode-tests-failing", "1 failing")
 
     view |> element("#pipeline-flow-mode-tests") |> render_click()
-    refute has_element?(view, "#pipeline-flow-review-failures")
     assert has_element?(view, "#pipeline-flow-tests-review")
 
     page =
@@ -439,10 +438,11 @@ defmodule AlterneraWeb.PipelinesLive.TestReviewTest do
     render_hook(view, "open", %{"item" => key})
     render_async(view, @async_ms)
 
-    button = "#" <> AlterneraWeb.Workbench.item_dom_id(key) <> "-flow-review-failures"
-    assert has_element?(view, button, "Review 1 failure")
-
-    view |> element(button) |> render_click()
+    flow = "#" <> AlterneraWeb.Workbench.item_dom_id(key) <> "-flow"
+    assert has_element?(view, flow <> "-mode-tests-failing", "1 failing")
+    view |> element(flow <> "-mode-tests") |> render_click()
+    render_async(view, @async_ms)
+    view |> element(flow <> "-tests-review") |> render_click()
     render_async(view, @async_ms)
 
     assert has_element?(view, "#pipeline-test-review-name", test.name)

@@ -162,6 +162,19 @@ defmodule AlterneraWeb.Layouts do
     `false` default is what a dead render gets.
     """
 
+  attr :fill, :boolean,
+    default: false,
+    doc: """
+    The page fills the window under its bar and scrolls inside itself (the
+    pipeline's flow), without the margins of a page that scrolls. On a phone
+    or in a low window it scrolls as any other.
+    """
+
+  slot :heading,
+    doc: "the page's own heading, its `h1`, in its bar in place of the section's name"
+
+  slot :actions, doc: "the page's own actions in its bar, before the Assistant's button"
+
   slot :sections,
     doc: """
     The page's own sections, a `<.side_nav>`: the sidebar shows them in place
@@ -194,6 +207,7 @@ defmodule AlterneraWeb.Layouts do
     <div
       class="alternera-shell"
       data-sections={@sections != [] && "true"}
+      data-fill={@fill && "true"}
       data-assistant={assistant_sidebar_open?(@current_user) && "open"}
     >
       <.sidebar
@@ -233,6 +247,8 @@ defmodule AlterneraWeb.Layouts do
           active_section={@active_section}
           assistant?={assistant_sidebar?(@current_user)}
           assistant_open?={assistant_sidebar_open?(@current_user)}
+          heading={@heading}
+          actions={@actions}
         >
           <div
             :if={show_navbar_memory?() && @navbar_memory}
@@ -352,14 +368,22 @@ defmodule AlterneraWeb.Layouts do
         <.command_palette />
         <.docs_palette_entries />
 
-        <main class={[
-          "px-4 pt-4 pb-6 sm:px-6",
-          if(assistant_sidebar_open?(@current_user), do: "lg:pl-8 lg:pr-[30rem]", else: "lg:px-8")
-        ]}>
+        <main class={
+          case {@fill, assistant_sidebar_open?(@current_user)} do
+            {true, open?} -> ["alternera-page-fill", open? && "lg:pr-[28rem]"]
+            {false, true} -> "px-4 pt-4 pb-6 sm:px-6 lg:pl-8 lg:pr-[30rem]"
+            {false, false} -> "px-4 pt-4 pb-6 sm:px-6 lg:px-8"
+          end
+        }>
           <%!-- Most pages open with a childless hook div (`PageVisibility`,
             `Download`); its `space-y-4` bottom margin collapsed up through
             the zero-height box and pushed every page 16px lower. --%>
-          <div class="mx-auto max-w-none space-y-4 [&>[phx-hook]:not(:has(*))]:mb-0">
+          <div class={
+            if(@fill,
+              do: "alternera-page-fill",
+              else: "mx-auto max-w-none space-y-4 [&>[phx-hook]:not(:has(*))]:mb-0"
+            )
+          }>
             {render_slot(@inner_block)}
           </div>
         </main>

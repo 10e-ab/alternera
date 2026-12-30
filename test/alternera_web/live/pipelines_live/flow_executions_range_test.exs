@@ -335,7 +335,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionsRangeTest do
          %{conn: conn, pipeline: pipeline} do
       for tab <- ~w(tests executions history) do
         path = ~p"/pipelines/#{pipeline}/flow?pipeline_tab=#{tab}"
-        selector = "#pipeline-flow-mode-#{tab}[aria-checked='true']"
+        selector = "#pipeline-flow-mode-#{tab}[aria-current='page']"
 
         assert conn
                |> get(path)

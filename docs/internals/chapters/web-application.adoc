@@ -1420,7 +1420,7 @@ state built by `PipelineTestEditorItem.view/4` with no read. While the
 pipeline itself is edited `shown/1` is nil and the step's own details show.
 `flow_test_edit` from the footer loads `tests.editing`
 (`PipelineTestEditorItem.load/2`) and `FlowTestSidebar.bar/1` draws the bar
-under the toolbar, whose buttons name the component's root as their
+above the canvas, whose buttons name the component's root as their
 `phx-target`. Without a `section` the component is the Workbench's whole tab.
 `Testing.AssertionSuggestions` is pure: from the run's `observed`, the draft
 and the flow's preview exchange it gives the section's suggestions, the
@@ -1495,24 +1495,62 @@ details even with no test to show, and entering the tab ends edit mode with
 so that the tests run on it and follow its changes. Closing a Workbench tab with unsaved pipeline changes asks in the footer
 (`FlowEditing.request_close/1`, `FlowComponents.close_question/1`, the state's
 `close_warning`), on any tab while the draft is dirty, and in the pipeline's
-Parallel and Text. On the page the edit bar's `UnsavedGuard` asks the browser.
+Parallel and Text. On the page the status line's `UnsavedGuard` asks the browser.
 
-The edit bar also names the save the flow draws, `FlowState`'s `saved`
+What stands around the canvas is `PipelinesLive.FlowFrame`'s, the same
+pieces with the same ids in both places a flow is drawn. On the page
+(`PipelinesLive.Flow`, `Layouts.app` with `fill`) the sections are the
+sidebar's `<.side_nav>`, the layout switch, Inputs and Send request
+(`bar_actions/1`) are the page bar's `:actions` slot, and `status/1` is in
+the foot beside `edit_actions/1`. A Workbench tab has neither sidebar nor
+bar, so `flow_view/1` draws `section_row/1`, `bar_actions/1` and
+`status/1` as two rows over the canvas. `FlowFrame.sections/1` is the one
+list of sections, with each one's reason when it is disabled and its
+counts. The sidebar's goes through the `FlowSections` component: the
+flow's state changes with every draft change and dry run, and a slot of
+`Layouts.app` would send the whole list again each time, while the
+component's assigns are equal and send nothing. The layout switch is
+outside the hook element, so its wrapper names the canvas in
+`data-flow-controls-for`, and `FlowCanvas` answers and marks the controls
+of every element naming it.
+
+`toolbar/1` (zoom, Fit, Fullscreen, the Show menu) is inside
+`.alternera-flow-viewport`, so a panel beside the canvas never covers it
+and fullscreen keeps it; there it also shows a second layout switch
+(`-toolbar-layout`), since the page's bar is not drawn. `FlowCanvas` puts
+the corner in its `data-corner` (`tr`, `br`, `bl` or `tl`), again after
+each patch, from the browser's `pipeline-flow-toolbar-corner`;
+`assets/js/flow_toolbar.js` holds the arithmetic: a drag of 4px or more
+ends in the corner nearest the toolbar's centre, a click on the handle
+goes to the next one clockwise. A press or a key on the toolbar never
+reaches the canvas. The Show menu's block carries
+`data-actions-keep-open`, which makes `ActionsDropdown` leave the menu
+open for a click in it.
+
+`fill` makes the page column the window's height and the canvas, the side
+lists and the editor's columns take what the bars leave, each scrolling
+by itself; the document does not scroll. The editor's box is a size
+container, and `--alternera-editor-column` caps its columns at its height
+less the editor's heading. In a viewport under 640px wide or 600px high
+the page scrolls as any other, the canvas at most 70vh.
+
+The status line also names the save the flow draws, `FlowState`'s `saved`
 (`%{revision, at, by}`): the pipeline's `revision` and `updated_at`, and
 the email of the user the latest `Pipeline.Version` names (else its API
 key's name) when that version holds this revision, read once per
 `build/3`. It is nil for a new pipeline and for an earlier revision. With
-it the row shows outside edit mode too, as `-saved-bar` (`-edit-bar` stays
-the edit mode's). Above it, `FlowState.preview_revision_gap/1` compares
+it the line shows outside edit mode too, as `-saved-bar` (`-edit-bar` stays
+the edit mode's). Above the canvas, `FlowState.preview_revision_gap/1` compares
 the revision the preview's exchange recorded for the pipeline
 (`applied_pipeline_revisions`, `Revisions.of_exchange/2`) with the one
 drawn, and a note says so when they differ: the recorded calls a dry run
 reuses are that revision's steps'.
 
-The rows above the tab's content (the mode and layout row, the Preview
-bar, the edit bar, the test bar) are one `.alternera-flow-top`, sticky in
-every layout: under the app header on the page, at the top of the
-Workbench's scroller there (`--alternera-flow-head-top`). The flow root is
+The rows above the tab's content (notices, the test bar, Executions'
+mode row and, in a Workbench tab, the sections and the status) are one
+`.alternera-flow-top`, sticky in every layout where something scrolls
+under it: at the top of the Workbench's scroller, or on the page under
+its bar (`--alternera-flow-head-top`). The flow root is
 `overflow: clip` rather than `hidden`, which would make it the scroll
 container and hold the rows in place. The rows stick only where there is
 room for them, a viewport at least 600px high and a flow card at least
@@ -1551,7 +1589,7 @@ the editor, and leaves the editor's session in `deactivate/1`.
 touch what it follows (`FlowParallel.editor_assigns/4`, assigned whole)
 does not run its preview again. A private pipeline (`Pipelines.Private`,
 `FlowState.private?/1`) is drawn as a call: `data-private` on the flow,
-a band, its callers under the card (`FlowState`'s `callers`,
+a Private tag in the status line, its callers under the card (`FlowState`'s `callers`,
 `Pipelines.Callers.callers_in/2` over the tenant's other pipelines,
 `Pipelines.StepAnalysis.pipelines_called/1` reading a Script's literal
 names), Call in and Return ends and a Parameters box in the Match box's
@@ -4552,7 +4590,7 @@ sticky, and what sticks under the bar takes its offset from that property.
 The sidebar holds the main menu or the page's own sections. A page gives
 those as the `<:sections title=… icon=…>` slot of `Layouts.app`, with a
 `<.side_nav>` in it (Settings, Admin, a tenant, a system, a spec, a
-request). Both lists are always in the page: `data-view` on `#app-sidebar`
+request, a pipeline). Both lists are always in the page: `data-view` on `#app-sidebar`
 says which one the page asks for, and the `AppSidebar` hook sets
 `data-menu` when the **Main menu** row was pressed. The list that does not
 show carries `data-palette-collapsed`, by which the command palette and
@@ -4572,6 +4610,14 @@ stops that click) and when the window grows past 48rem. In a window under
 36rem high the foot scrolls together with the list. The hook also keeps the menu's scroll position across live navigations, each of
 which draws the sidebar anew, and writes the current section's name into
 the bar, where it shows while the sidebar is folded.
+
+Three more things a page may give `Layouts.app`, which only the pipeline's
+flow does: `<:heading>` puts the page's own heading in the bar in place of
+the app section's name, `<:actions>` its actions before the Assistant's
+button, and `fill` makes the page fill the window, so that the
+document does not scroll. The bar is a size container: under 62rem
+the words marked `alternera-bar-label` are hidden from sight, not from a
+screen reader. Under 40rem of window the actions are a second row.
 
 The links' addresses are calls over `@current_uri` in the template, not
 assigns: a function component's derived assigns are re-sent on every

@@ -96,10 +96,12 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   alias AlterneraWeb.PipelinesLive.FlowEvents
   alias AlterneraWeb.PipelinesLive.FlowExecutionMode
   alias AlterneraWeb.PipelinesLive.FlowExecutions
+  alias AlterneraWeb.PipelinesLive.FlowFrame
   alias AlterneraWeb.PipelinesLive.FlowHistory
   alias AlterneraWeb.PipelinesLive.FlowParallel
   alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.FlowRuns
+  alias AlterneraWeb.PipelinesLive.FlowSections
   alias AlterneraWeb.PipelinesLive.FlowState
   alias AlterneraWeb.PipelinesLive.FlowTestActions
   alias AlterneraWeb.PipelinesLive.FlowTestEditing
@@ -1105,19 +1107,43 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
       current_uri={@current_uri}
       active_section={:pipelines}
       persistent_notifications={@persistent_notifications}
+      fill
     >
-      <%= if @flow do %>
+      <:sections
+        title={(@flow && @flow.pipeline.name) || assigns[:loading_name] || "New pipeline"}
+        kind="Pipeline"
+        icon="hero-arrows-right-left"
+      >
+        <.live_component module={FlowSections} id="pipeline-flow" flow={@flow} />
+      </:sections>
+      <:heading>
         <.page_heading
-          name={@flow.pipeline.name || "New pipeline"}
-          enabled={@flow.pipeline.enabled}
+          name={(@flow && @flow.pipeline.name) || assigns[:loading_name] || "New pipeline"}
+          enabled={@flow == nil or @flow.pipeline.enabled}
           flow={@flow}
         />
+      </:heading>
+      <:actions :if={@flow}>
+        <FlowComponents.frame_presence
+          :if={FlowComponents.frame_presence?(@flow)}
+          id="pipeline-flow"
+          state={@flow}
+        />
+        <FlowFrame.bar_actions id="pipeline-flow" state={@flow} current_user={@current_user} />
+      </:actions>
 
-        <.callout :if={@flow.deleted?} kind={:warning} class="mb-4">
+      <%= if @flow do %>
+        <.callout :if={@flow.deleted?} kind={:warning} class="mx-4 my-3">
           This pipeline was deleted. The flow shows it as it was.
         </.callout>
 
-        <.callout :if={@flow.seed_notice} id="pipeline-flow-seed-notice" kind={:warning} size={:sm}>
+        <.callout
+          :if={@flow.seed_notice}
+          id="pipeline-flow-seed-notice"
+          kind={:warning}
+          size={:sm}
+          class="mx-4 my-3"
+        >
           {@flow.seed_notice}
         </.callout>
 
@@ -1126,6 +1152,7 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
           revision={FlowExecutionMode.callout_revision(@flow)}
           pipeline_id={@flow.pipeline.id}
           current_user={@current_user}
+          class="mx-4 my-3"
         />
 
         <.flow_view
@@ -1134,23 +1161,30 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
           current_user={@current_user}
           sync_url="page"
           url_orientation={@url_orientation}
+          presence_in_frame?
         />
-        <%!-- The page's bottom bar, as the Workbench's footer and the
-             editor's: Save and Discard; the first rightmost. --%>
-        <div
-          :if={FlowComponents.edit_actions?(@flow)}
-          id="pipeline-flow-actions"
-          class="alternera-card sticky bottom-0 z-10 mt-2 flex flex-row-reverse flex-wrap items-center gap-2 px-3 py-2"
-        >
-          <.edit_actions id="pipeline-flow" state={@flow} />
+        <%!-- The page's foot: the status and the preview's exchange, and,
+             as the Workbench's footer, Save and Discard, the first
+             rightmost. --%>
+        <div id="pipeline-flow-foot" class="alternera-flow-foot">
+          <FlowFrame.status id="pipeline-flow" state={@flow} current_user={@current_user} />
+          <div
+            :if={FlowComponents.edit_actions?(@flow)}
+            id="pipeline-flow-actions"
+            class="ml-auto flex max-w-full flex-row-reverse flex-wrap items-center gap-2 max-sm:w-full"
+          >
+            <.edit_actions id="pipeline-flow" state={@flow} />
+          </div>
         </div>
       <% else %>
         <%!-- Before the socket connects there is no flow yet (`mount/3`):
              the heading and a loading line. --%>
-        <.page_heading name={@loading_name} />
-        <div id="pipeline-flow-loading" class="alternera-card">
-          <p class="px-4 py-3 text-sm text-gray-500 dark:text-gray-300">Loading…</p>
-        </div>
+        <p
+          id="pipeline-flow-loading"
+          class="px-4 py-3 text-sm text-gray-500 dark:text-gray-300"
+        >
+          Loading…
+        </p>
       <% end %>
     </Layouts.app>
     """
@@ -1160,28 +1194,25 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   attr :enabled, :boolean, default: true
   attr :flow, :map, default: nil, doc: "nil before the socket connects"
 
+  # In the page's bar: one line, the name cut off before anything else is.
   defp page_heading(assigns) do
     ~H"""
-    <div class="mb-4 flex flex-wrap items-center gap-3">
-      <div class="min-w-0 flex-1">
-        <nav class="mb-1 text-sm" aria-label="Breadcrumb" data-palette-section="Navigation">
-          <.link
-            navigate={~p"/pipelines"}
-            class="text-blue-600 hover:underline dark:text-blue-400"
-          >
-            Pipelines
-          </.link>
-          <span class="mx-1 text-gray-400">/</span>
-          <span class="text-gray-600 dark:text-gray-300">Flow</span>
-        </nav>
-        <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          <h1 class="min-w-0 truncate text-xl font-bold text-gray-900 dark:text-white">
-            {@name} <.help_link topic={:pipeline_flow} />
-          </h1>
-          <FlowVersions.switcher :if={@flow} id="pipeline-flow" state={@flow} />
-        </div>
-      </div>
-      <span :if={not @enabled} class="alternera-pill alternera-pill-gray">Disabled</span>
+    <div class="flex min-w-0 items-center gap-2">
+      <nav class="shrink-0 text-sm" aria-label="Breadcrumb" data-palette-section="Navigation">
+        <.link navigate={~p"/pipelines"} class="text-blue-600 hover:underline dark:text-blue-400">
+          Pipelines
+        </.link>
+        <span class="ml-1 text-gray-400" aria-hidden="true">/</span>
+      </nav>
+      <h1
+        class="min-w-0 truncate text-sm font-semibold text-gray-900 dark:text-white"
+        title={@name}
+      >
+        {@name}
+      </h1>
+      <.help_link topic={:pipeline_flow} />
+      <FlowVersions.switcher :if={@flow} id="pipeline-flow" state={@flow} />
+      <span :if={not @enabled} class="alternera-pill alternera-pill-gray shrink-0">Disabled</span>
     </div>
     """
   end

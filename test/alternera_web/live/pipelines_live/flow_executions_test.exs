@@ -30,7 +30,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionsTest do
 
     view = executions(conn, pipeline)
 
-    assert has_element?(view, "#pipeline-flow-mode-executions[aria-checked='true']")
+    assert has_element?(view, "#pipeline-flow-mode-executions[aria-current='page']")
 
     shown =
       view

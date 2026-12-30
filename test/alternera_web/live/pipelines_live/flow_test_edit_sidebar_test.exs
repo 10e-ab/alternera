@@ -203,7 +203,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestEditSidebarTest do
 
       {:ok, view, _html} = live(ctx.conn, ~p"/pipelines/#{ctx.pipeline}/flow")
       assert has_element?(view, "#pipeline-flow-mode-tests-failing", "1 failing")
-      assert has_element?(view, "#pipeline-flow-mode-tests[aria-checked='false']")
+      assert has_element?(view, "#pipeline-flow-mode-tests:not([aria-current])")
     end
 
     test "the review's Ignore writes the spy row's own list", ctx do

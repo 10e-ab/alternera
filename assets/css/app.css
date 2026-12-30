@@ -270,6 +270,49 @@
     @apply sticky top-0 z-[35] flex items-center gap-3 px-4 sm:px-6 lg:px-8 bg-white border-b border-gray-200 dark:bg-gray-800 dark:border-gray-700;
     height: var(--alternera-page-bar);
   }
+  /* A page's own actions in its bar (`Layouts.app`'s `:actions`). Their
+   * words (`alternera-bar-label`) go where the bar is narrow, by its own
+   * width: the sidebar and the Assistant take theirs from it. */
+  .alternera-page-bar-actions {
+    @apply flex shrink-0 items-center gap-2;
+  }
+  .alternera-page-bar {
+    container: alternera-page-bar / inline-size;
+  }
+  /* A name in the bar that keeps its width while the page's own name is cut
+   * off: shorter where the bar is narrow. */
+  .alternera-bar-short {
+    max-width: 18rem;
+  }
+  @container alternera-page-bar (width < 62rem) {
+    .alternera-bar-label {
+      @apply sr-only;
+    }
+    .alternera-bar-short {
+      max-width: 8rem;
+    }
+  }
+  /* A phone has no room for them beside the name: a second row. Nothing
+   * sticks under the bar there. */
+  @media (width < 40rem) {
+    .alternera-page-bar[data-own-actions] {
+      @apply h-auto min-h-12 flex-wrap gap-y-1.5 py-2;
+    }
+    .alternera-page-bar[data-own-actions] > .alternera-page-bar-actions {
+      @apply order-last w-full;
+    }
+    /* The heading is cut off before the Assistant's button leaves its row. */
+    .alternera-page-bar[data-own-actions] > :has(> h1) {
+      @apply flex-1 basis-0;
+    }
+    .alternera-page-bar[data-own-actions] > .alternera-page-bar-space {
+      @apply hidden;
+    }
+    /* The Assistant's panel starts under both rows. */
+    html:has(.alternera-page-bar[data-own-actions]) #assistant-sidebar {
+      --alternera-page-bar: 5.5625rem;
+    }
+  }
   .alternera-page-bar-section {
     display: none;
     @variant folded {
@@ -1142,11 +1185,114 @@
     background-size: 20px 20px;
     touch-action: none;
   }
+  /* The toolbar floating over the canvas (`FlowFrame.toolbar/1`), in the
+   * corner `data-corner` names, the top right until the hook says. */
+  .alternera-flow-toolbar {
+    @apply absolute top-3 right-3 z-20 flex max-w-[calc(100%-1.5rem)] cursor-default flex-wrap items-center gap-1 rounded-lg border border-gray-200 bg-white p-1 shadow-md dark:border-gray-600 dark:bg-gray-800;
+  }
+  .alternera-flow-toolbar[data-corner^="b"] {
+    @apply top-auto bottom-3;
+  }
+  .alternera-flow-toolbar[data-corner$="l"] {
+    @apply right-auto left-3;
+  }
+  .alternera-flow-toolbar[data-corner^="b"] .alternera-menu-panel {
+    @apply top-auto bottom-full mt-0 mb-2;
+  }
+  .alternera-flow-toolbar[data-dragging] {
+    @apply shadow-xl;
+  }
+  .alternera-flow-toolbar-grip {
+    @apply flex h-7 w-5 flex-none cursor-grab touch-none items-center justify-center rounded text-gray-500 hover:bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-gray-400 dark:hover:bg-gray-700;
+  }
+  .alternera-flow-toolbar[data-dragging] .alternera-flow-toolbar-grip {
+    @apply cursor-grabbing;
+  }
+  .alternera-flow-toolbar-grip > span {
+    @apply h-3.5 w-2;
+    background-image: radial-gradient(circle, currentColor 1.1px, transparent 1.4px);
+    background-size: 4px 4.67px;
+  }
+  .alternera-flow-toolbar-text {
+    @apply inline-flex h-7 items-center rounded px-1.5 text-xs font-medium whitespace-nowrap text-gray-700 hover:bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-gray-200 dark:hover:bg-gray-700;
+  }
+  /* The Workbench's Close and Save float over the canvas's bottom right
+   * corner. */
+  #workbench-modal-body .alternera-flow-toolbar[data-corner="br"] {
+    @apply bottom-16;
+  }
   .alternera-flow-viewport[data-dragging] {
     @apply cursor-grabbing select-none;
   }
   .alternera-flow:fullscreen {
     @apply flex flex-col rounded-none;
+  }
+  /* The flow page's foot (`FlowFrame.status/1`, Save and Discard). */
+  .alternera-flow-foot {
+    @apply sticky bottom-0 z-20 flex min-h-14 flex-none flex-wrap items-center gap-x-4 gap-y-2 border-t border-gray-200 bg-white px-4 py-2 dark:border-gray-700 dark:bg-gray-800;
+  }
+  /* The status wraps within itself, beside the buttons. */
+  .alternera-flow-foot > :first-child {
+    @apply min-w-[min(100%,20rem)] flex-1;
+  }
+  /* A page that fills the window (`Layouts.app`'s `fill`): the column under
+   * the bar is the window's height and the page scrolls inside itself. The
+   * canvas, the lists beside it and the editor's columns each take what the
+   * bars leave. In a low window or on a phone the page scrolls as a document
+   * and these are the heights above. */
+  .alternera-shell[data-fill] .alternera-flow {
+    @apply rounded-none border-0 shadow-none;
+  }
+  @media (min-width: 640px) and (min-height: 600px) {
+    /* The document has nothing to scroll, whatever a library adds after the
+     * page (CodeMirror's tooltip holder is 2px high). */
+    html:has(.alternera-shell[data-fill]) {
+      overflow: hidden;
+    }
+    .alternera-shell[data-fill] > #page-column {
+      @apply flex h-dvh flex-col;
+    }
+    .alternera-page-fill,
+    .alternera-shell[data-fill] .alternera-flow,
+    .alternera-shell[data-fill] .alternera-flow > .alternera-flow-main {
+      @apply flex min-h-0 flex-1 flex-col;
+    }
+    .alternera-shell[data-fill] .alternera-flow-top {
+      flex: none;
+    }
+    .alternera-shell[data-fill] .alternera-flow-body {
+      @apply min-h-0 flex-1;
+    }
+    .alternera-shell[data-fill]
+      :is(
+        .alternera-flow-viewport,
+        .alternera-flow-details,
+        .alternera-flow-details-tabbed,
+        .alternera-flow-tests-list,
+        .alternera-flow-history-list,
+        .alternera-flow-history-text
+      ) {
+      @apply h-auto max-h-none min-h-0;
+    }
+    /* Parallel and Text: the tab's list and the editor beside each other,
+     * each scrolling. The editor's box is a size container, so its columns
+     * take its height (100cqh) less its heading. */
+    .alternera-shell[data-fill]
+      .alternera-flow:is([data-layout="parallel"], [data-layout="text"])
+      > .alternera-flow-main {
+      @apply flex-row items-stretch;
+      --alternera-editor-top: 0px;
+      --alternera-editor-column: calc(100cqh - 4.5rem);
+    }
+    .alternera-shell[data-fill]
+      .alternera-flow:is([data-layout="parallel"], [data-layout="text"])
+      .alternera-flow-body {
+      flex: none;
+    }
+    .alternera-shell[data-fill] .alternera-flow > .alternera-flow-main > :not(.alternera-flow-body, .hidden) {
+      @apply min-h-0 overflow-y-auto;
+      container-type: size;
+    }
   }
   /* A modal title row with something in its centre (`title_center`): on the
    * panel's centre, whatever the title's length, which takes equal sides.
@@ -1191,8 +1337,20 @@
   .alternera-flow-body {
     @apply flex flex-col sm:flex-row;
   }
+  /* The canvas keeps room for its toolbar: the panels beside it give way
+   * first, whatever their widths say. */
   .alternera-flow-body > .alternera-flow-viewport {
-    @apply min-w-0 flex-1;
+    @apply min-w-0 flex-1 sm:min-w-[min(21rem,40%)];
+  }
+  .alternera-flow-body
+    > :is(
+      .alternera-flow-tests-list,
+      .alternera-flow-history-list,
+      .alternera-flow-details,
+      .alternera-flow-details-tabbed
+    ),
+  .alternera-flow-body > .contents > :is(.alternera-flow-details, .alternera-flow-details-tabbed) {
+    @apply sm:min-w-0 sm:shrink;
   }
   .alternera-flow-details {
     @apply flex max-h-[70vh] flex-none flex-col border-t border-gray-200 bg-white sm:w-[var(--flow-details-width,30rem)] sm:border-l sm:border-t-0 dark:border-gray-700 dark:bg-gray-800;
@@ -1737,9 +1895,6 @@
   .alternera-flow[data-private] .alternera-flow-viewport {
     @apply m-2 rounded-md;
     border: 2px dashed var(--color-indigo-400);
-  }
-  .alternera-flow-private-band {
-    @apply flex flex-wrap items-center gap-2 border-b border-l-4 border-gray-200 border-l-indigo-500 bg-white px-3 py-1.5 text-xs text-gray-700 dark:border-gray-700 dark:border-l-indigo-400 dark:bg-gray-900/60 dark:text-gray-200;
   }
   .alternera-flow-called-by {
     @apply w-80 space-y-0.5 rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs dark:border-gray-700 dark:bg-gray-800;

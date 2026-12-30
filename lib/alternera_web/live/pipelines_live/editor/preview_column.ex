@@ -76,7 +76,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.PreviewColumn do
       id={@dom_prefix <> "pipeline-editor-preview-column"}
       data-palette-section="Preview"
       data-editor-column="preview"
-      class="min-w-0 xl:max-h-[calc(100dvh-15rem)] xl:overflow-y-auto"
+      class="min-w-0 xl:max-h-[var(--alternera-editor-column,calc(100dvh-15rem))] xl:overflow-y-auto"
     >
       <Layout.column_strip
         column="preview"

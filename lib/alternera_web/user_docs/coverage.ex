@@ -1451,7 +1451,7 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       "../workbench/pipeline_test_editor_view.ex"
     ),
 
-    # ── the flow's Alerts mode (a toolbar mode, no `<:tab>`) ────────────
+    # ── the flow's Alerts section (`FlowFrame.sections/1`, no `<:tab>`) ────────────
     section.(
       :section_pipeline_flow_alerts,
       "/pipelines/:id/flow (Alerts)",
@@ -1465,7 +1465,7 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       "request_live/draft_tokens.ex"
     ),
 
-    # ── the flow's Executions mode (a toolbar mode, no `<:tab>`) ────────
+    # ── the flow's Executions section (`FlowFrame.sections/1`, no `<:tab>`) ────────
     section.(
       :section_pipeline_flow_executions,
       "/pipelines/:id/flow (Executions)",

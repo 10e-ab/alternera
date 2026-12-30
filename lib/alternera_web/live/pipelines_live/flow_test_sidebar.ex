@@ -4,7 +4,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestSidebar do
   holds what the node picked has of the test, drawn by the test editor the
   Workbench's tab draws (`PipelineTestEditor`, with a `section`), read-only
   until the footer's Edit (`FlowTestEditing`); and while it is being edited
-  the bar under the flow's toolbar (`bar/1`: the test's name, Unsaved
+  the bar above the flow's canvas (`bar/1`: the test's name, Unsaved
   changes, Run and Take result as expectations) and, in the footer the
   pipeline's Save and Discard use (`footer/1`, through
   `FlowComponents.edit_actions/1`), Save, Discard and Done, or the question

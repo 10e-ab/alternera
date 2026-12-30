@@ -49,6 +49,15 @@ defmodule AlterneraWeb.Components.SideNav do
       doc:
         "a dot before the label, as in `<.alternera_tabs>`: `:done` or `:missing`; nil shows none"
 
+    attr :about, :string, doc: "what its tooltip says after the label; why, when `disabled`"
+    attr :disabled, :boolean, doc: "cannot be picked now; say why in `about`"
+
+    attr :pills, :list,
+      doc: """
+      counts that need a word, `%{id, count, word, class}` with a pill's colour
+      class: "2 failing", "1 open". Folded, the first one's number is on the icon
+      """
+
     attr :changed, :string,
       doc: "who changed something in it that has not been looked at; nil shows nothing"
   end
@@ -82,9 +91,8 @@ defmodule AlterneraWeb.Components.SideNav do
               aria-current={if tab.id == @active, do: "page"}
               class="alternera-sidebar-link w-full"
               data-label={tab.label}
-              title={
-                if tab[:changed], do: "#{tab.label}: #{tab.changed} changed this", else: tab.label
-              }
+              title={tooltip(tab)}
+              disabled={tab[:disabled]}
             >
               <.icon name={tab.icon} class="w-[18px] h-[18px] shrink-0" />
               <span
@@ -114,6 +122,17 @@ defmodule AlterneraWeb.Components.SideNav do
                 changed
               </span>
               <span
+                :for={{pill, index} <- Enum.with_index(tab[:pills] || [])}
+                id={@id <> "-" <> tab.id <> "-" <> pill.id}
+                class={[
+                  "alternera-pill shrink-0 folded:absolute folded:-top-0.5 folded:-right-0.5 folded:px-1 folded:py-0 folded:text-[10px]",
+                  pill.class,
+                  if(index == 0, do: "ml-auto", else: "-ml-1 folded:hidden")
+                ]}
+              >
+                {"#{pill.count} "}<span class="ml-1 folded:sr-only">{pill.word}</span>
+              </span>
+              <span
                 :if={tab[:count]}
                 class={[
                   "ml-auto min-w-0 shrink-[9999] truncate text-xs tabular-nums text-gray-600 dark:text-gray-300",
@@ -138,6 +157,12 @@ defmodule AlterneraWeb.Components.SideNav do
     </nav>
     """
   end
+
+  defp tooltip(%{changed: who, label: label}) when is_binary(who),
+    do: "#{label}: #{who} changed this"
+
+  defp tooltip(%{about: about, label: label}) when is_binary(about), do: "#{label}: #{about}"
+  defp tooltip(%{label: label}), do: label
 
   defp chunk_groups(tabs) do
     tabs

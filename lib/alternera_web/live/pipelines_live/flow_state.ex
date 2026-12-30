@@ -1612,7 +1612,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
     do: %{state | opened_exchange_id: id, preview: nil, preview_choice: nil}
 
   @doc """
-  Shows the toolbar's Configuration, Tests, Executions or History tab. Configuration
+  Shows the flow's Configuration, Tests, Executions or History tab. Configuration
   previews the pipeline live: its exchange and executions are read the
   first time. `"preview"`, the tab Configuration replaced, shows
   Configuration.

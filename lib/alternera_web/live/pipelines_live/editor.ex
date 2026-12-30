@@ -96,7 +96,6 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
   alias AlterneraWeb.PipelinesLive.OtherPipelines
   alias AlterneraWeb.PipelinesLive.PreviewPanel
   alias AlterneraWeb.PipelinesLive.RenameWizard
-  alias AlterneraWeb.PipelinesLive.ReplayPicker
   alias AlterneraWeb.PipelinesLive.TestsPanel
   alias AlterneraWeb.PipelineWriteAccess
   alias AlterneraWeb.Workbench.ApiDefinitionItem
@@ -478,13 +477,10 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
       # The flow's Parallel layout (`FlowParallel`): its tabs hold the flow,
       # History and Tests, and it folds a column per tab.
       |> assign_new(:embedded, fn -> false end)
-      # The flow's Send request in the heading line, `%{id, target, picker, current_user}`
-      # from `FlowParallelEditor` (`picker`: its chooser while open,
-      # `PipelinesLive.ReplayPicker`); nil where the flow offers none.
-      |> assign_new(:send_request, fn -> nil end)
       # The Workbench tab the editor is drawn in (`notify_host/2`); nil on a page.
       |> assign_new(:host_tag, fn -> nil end)
-      # The Workbench's title row draws who is in the draft (unsplit), so
+      # The frame draws who is in the draft (the page's bar, the Workbench's
+      # title row unsplit), so
       # the heading keeps its own for fullscreen.
       |> assign_new(:presence_in_frame?, fn -> false end)
       |> assign_new(:force_collapsed, fn -> "" end)
@@ -1439,26 +1435,6 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
               }
               target={@myself}
             />
-            <%!-- The flow's event, so the flow's target (nil on the page:
-               its LiveView). --%>
-            <span :if={@send_request} class="relative inline-flex shrink-0">
-              <.alternera_button
-                id={@send_request.id}
-                size="sm"
-                variant="secondary"
-                phx-click="flow_execution_replay"
-                phx-target={@send_request.target}
-              >
-                <.icon name="hero-paper-airplane" class="w-4 h-4 mr-1" /> Send request
-              </.alternera_button>
-              <ReplayPicker.popover
-                :if={@send_request.picker}
-                id={"#{@send_request.id}-picker"}
-                picker={@send_request.picker}
-                current_user={@send_request.current_user}
-                target={@send_request.target}
-              />
-            </span>
           </:tools>
         </Heading.heading>
 
@@ -1507,7 +1483,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor do
           />
           <div
             :if={not @text_mode}
-            class="min-w-0 xl:max-h-[calc(100dvh-15rem)] xl:overflow-y-auto xl:pr-2"
+            class="min-w-0 xl:max-h-[var(--alternera-editor-column,calc(100dvh-15rem))] xl:overflow-y-auto xl:pr-2"
           >
             <%!-- The Connected Exchange box's own form, empty: its input sits in
             the pipeline form below and names this one, since forms cannot

@@ -3,7 +3,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
   The flow view as an editor (`PipelinesLive.FlowState`): Configuration is
   edit mode for whoever may write the pipeline (`settle/2`), where changes go
   into its draft, the same one the editor works on (`Editing.Session`), as
-  the session's operations (`Editing.Document`). The toolbar shows what the
+  the session's operations (`Editing.Document`). The status line shows what the
   draft holds (its changes, its save check) with **Save** and **Discard**;
   another tab leaves edit mode and stays joined to the draft (`stand_down/1`),
   so the flow goes on drawing it and closing still asks about it. **Edit**
@@ -259,7 +259,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
 
   @doc """
   Applies `ops` to the draft, in order, and draws it. An operation the
-  session refuses stops the rest and says why in the toolbar.
+  session refuses stops the rest and says why in the status line.
   """
   @spec apply_ops(FlowState.t(), [map()], term()) :: FlowState.t()
   def apply_ops(state, ops, user) do
@@ -270,7 +270,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
   # Applies the operations `build` makes from the state and the draft's
   # document as it is now (its editing ids, which the drawn flow has not):
   # `{:ok, state}` drawn again, or `{:error, state}` with the reason in the
-  # toolbar, drawn again too.
+  # status line, drawn again too.
   defp try_ops(%{editing?: false} = state, _build, _user) do
     Logger.warning("Pipeline flow: a change to #{state.pipeline.id} outside edit mode, dropped")
     {:error, state}
@@ -428,7 +428,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
   @doc """
   Links the pipeline's draft to exchange `typed` (an id, as pasted), as the
   editor's Linked exchange box does: an exchange of the tenant the user may
-  read, else the toolbar says why. nil clears the link. The Preview follows.
+  read, else the status line says why. nil clears the link. The Preview follows.
   """
   @spec link_exchange(FlowState.t(), String.t() | nil, term()) :: FlowState.t()
   def link_exchange(state, nil, user), do: relink(state, nil, user)
@@ -1681,7 +1681,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
   @doc """
   Saves the draft as the pipeline (`Session.commit/3`): the flow is read
   again. A save the pipeline's checks refuse, or a pipeline saved
-  elsewhere since the draft began, says so in the toolbar.
+  elsewhere since the draft began, says so in the status line.
   """
   @spec save(FlowState.t(), term()) :: FlowState.t()
   def save(state, user) do
@@ -1978,7 +1978,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
       {:error, "The draft did not answer. Try again."}
   end
 
-  @doc "Clears the toolbar's notice."
+  @doc "Clears the status line's notice."
   @spec dismiss_notice(FlowState.t()) :: FlowState.t()
   def dismiss_notice(state), do: %{state | edit_notice: nil}
 
