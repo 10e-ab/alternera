@@ -53,6 +53,7 @@ defmodule Alternera.Intakes.Versions do
 
   alias Alternera.Accounts.ApiKey
   alias Alternera.Accounts.MemberName
+  alias Alternera.Changes.InTenant
   alias Alternera.Checks.ActorRoles
   alias Alternera.Intakes.Intake
   alias Alternera.Intakes.IntakeTypeVersion
@@ -694,9 +695,16 @@ defmodule Alternera.Intakes.Versions do
   # whoever last marked it as built (the hand-over), so the task reaches
   # someone's Waiting for you. A request built by a client or the system,
   # with no builder, leaves it unassigned.
-  defp builder_of(%Intake{assignee_id: id}) when not is_nil(id), do: id
-
+  # Who a task about what was built is given to; nobody when they have left
+  # the tenant since, so the task is made all the same.
   defp builder_of(intake) do
+    id = built_by(intake)
+    if InTenant.user?(id, intake.tenant_id), do: id
+  end
+
+  defp built_by(%Intake{assignee_id: id}) when not is_nil(id), do: id
+
+  defp built_by(intake) do
     Alternera.Intakes.IntakeEvent
     |> Ash.Query.filter(
       intake_id == ^intake.id and kind == :status and to_status == :built and

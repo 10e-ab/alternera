@@ -108,6 +108,41 @@ defmodule AlterneraWeb.Plugs.McpSessionTenantTest do
       assert {:error, :not_found} = SessionStore.get_tenant(session_id, user.id)
     end
 
+    # Going on with no tenant would leave the tools that need none, some of
+    # which reach every tenant the user is in.
+    test "a pinned key whose user lost the tenant is refused" do
+      tenant = TestHelpers.create_tenant()
+      user = TestHelpers.create_user()
+      membership = TestHelpers.create_membership(user, tenant)
+      actor = with_key(user, %{tenant_id: tenant.id, role: :tenant_admin})
+      refute call_plug(actor).halted
+
+      Ash.destroy!(membership, authorize?: false)
+      conn = call_plug(actor)
+      assert conn.halted
+      assert conn.status == 403
+      assert %{"error" => %{"message" => message}} = Jason.decode!(conn.resp_body)
+      assert message =~ "tenant"
+    end
+
+    test "a pinned key of a disabled tenant is refused" do
+      tenant = TestHelpers.create_tenant()
+      user = TestHelpers.create_user(%{current_tenant_id: tenant.id})
+      actor = with_key(user, %{tenant_id: tenant.id, role: :tenant_admin})
+      disable!(tenant)
+
+      conn = call_plug(actor)
+      assert conn.halted
+      assert conn.status == 403
+    end
+
+    test "an unpinned key with no tenant goes on without one" do
+      user = TestHelpers.create_user(%{is_super_admin: true})
+      conn = call_plug(with_key(user, %{role: :super_admin}))
+      refute conn.halted
+      assert Ash.PlugHelpers.get_tenant(conn) == nil
+    end
+
     test "an unpinned super-admin key records its session's tenant" do
       tenant = TestHelpers.create_tenant()
       user = TestHelpers.create_user(%{is_super_admin: true, current_tenant_id: tenant.id})

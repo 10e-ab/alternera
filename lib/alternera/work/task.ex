@@ -49,6 +49,17 @@ defmodule Alternera.Work.Task do
     :waits_on_ids
   ]
 
+  @in_tenant [
+    ids: [
+      intake_id: "intakes",
+      system_id: "external_systems",
+      alert_id: "alerts",
+      assignee_person_id: "people",
+      waits_on_ids: "work_tasks"
+    ],
+    members: [:assignee_user_id]
+  ]
+
   postgres do
     table "work_tasks"
     repo Alternera.Repo
@@ -102,6 +113,7 @@ defmodule Alternera.Work.Task do
       primary? true
       description "Add a task."
       accept @fields
+      validate {Alternera.Changes.InTenant, @in_tenant}
       change relate_actor(:created_by, allow_nil?: true)
       change Alternera.Work.Changes.OneAssignee
       change Alternera.Work.Changes.TidyDetails
@@ -132,6 +144,7 @@ defmodule Alternera.Work.Task do
 
       accept @fields -- [:intake_id, :system_id, :alert_id]
       require_atomic? false
+      validate {Alternera.Changes.InTenant, @in_tenant}
       change Alternera.Work.Changes.OneAssignee
       change Alternera.Work.Changes.TidyDetails
     end

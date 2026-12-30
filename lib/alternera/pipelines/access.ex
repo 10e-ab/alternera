@@ -132,8 +132,10 @@ defmodule Alternera.Pipelines.Access do
   Whether the caller of `request` may run `pipeline`. A request an API
   that checks access let through (`:api_access`, set by
   `Pipelines.Engine`) has been decided there: the pipeline's own block
-  steps aside. A `:live_block` does not: the engine leaves it out where the
-  API granted the call Live.
+  steps aside. The grant is for the call as it arrived (`grant/2`): a
+  request a step has pointed elsewhere meets the block. A `:live_block`
+  does not step aside: the engine leaves it out where the API granted the
+  call Live.
   """
   @spec allows?(map(), map()) :: boolean()
   def allows?(%{live_block: block} = pipeline, request) do
@@ -141,15 +143,26 @@ defmodule Alternera.Pipelines.Access do
       allows?(Map.delete(pipeline, :live_block), request)
   end
 
-  def allows?(_pipeline, %{api_access: api}) when is_binary(api), do: true
-
   def allows?(pipeline, request) do
     auth_info = Map.get(request, :auth_info)
 
-    not restricted?(pipeline) or
+    not restricted?(pipeline) or grant_holds?(request) or
       (ClientGroups.signed_in?(auth_info) and who_allowed?(pipeline, auth_info) and
          scopes_held?(pipeline, auth_info))
   end
+
+  @typedoc "The API that let a call through, and the call it was asked about."
+  @type grant :: {String.t(), tuple()}
+
+  @doc """
+  `request` marked as let through by the API `api_id` (`:api_access`), for
+  the method, host, port and path it has now.
+  """
+  @spec grant(map(), String.t()) :: map()
+  def grant(request, api_id), do: Map.put(request, :api_access, {api_id, target(request)})
+
+  defp grant_holds?(%{api_access: {_api_id, target}} = request), do: target(request) == target
+  defp grant_holds?(_request), do: false
 
   @doc "The access block of `pipeline` alone."
   @spec block(map()) :: map()
@@ -164,9 +177,9 @@ defmodule Alternera.Pipelines.Access do
   @typedoc """
   What Live lets in, for a call with a draft token: the sets Live runs (the
   list and, compiled, the module's `match_definitions/0`), the API that
-  granted the call, and what it granted: the call as it arrived.
+  granted the call, and the call as it arrived.
   """
-  @type live :: %{sets: [[map()]], api: String.t() | nil, arrived: tuple()}
+  @type live :: %{sets: [[map()]], api: grant() | nil, arrived: tuple()}
 
   @doc "The `t:live/0` of `sets` for `request` as it arrived, with the engine's `:api_access`."
   @spec live([[map()]], map()) :: live()
@@ -193,7 +206,7 @@ defmodule Alternera.Pipelines.Access do
   @spec live_refusal(live(), map()) :: Error.t() | nil
   def live_refusal(live, request) do
     request =
-      if live.api && target(request) == live.arrived,
+      if live.api,
         do: Map.put(request, :api_access, live.api),
         else: Map.delete(request, :api_access)
 

@@ -3071,7 +3071,11 @@ A Call step's pipeline is not checked; the pipeline that calls it was.
 Nor is any pipeline of a request an API that checks access granted by
 a scope the client holds (<<api-access>>): the engine marks it
 `:api_access`, and the first clause of `allows?/2` lets it through
-without reading the block. A request the API passed without a scope (an
+without reading the block. The mark holds the method, host, port and path
+the call arrived with beside the entry's id (`Access.grant/2`), and counts
+only while the request still has them (`Access.grant_holds?/1`): one a step
+has pointed elsewhere meets the block of the pipeline it reaches. A request
+the API passed without a scope (an
 open operation, a preflight, a requirement any signed-in client meets)
 is not marked and meets the block.
 
@@ -3207,8 +3211,8 @@ and 403 for `forbidden`. A 401's error carries the challenge
 (`Runner.Error`'s `challenge`) the request's site sends on its own 401
 (`ReverseSignIn.www_authenticate/1` of `SiteCache.match/1`, `Bearer
 realm="api"` without a site), which `ErrorAnswer.build/4` writes as
-`WWW-Authenticate`. A grant puts the entry's id in the request's
-`:api_access`, and the pipelines' blocks step aside (<<pipeline-access>>);
+`WWW-Authenticate`. A grant puts the entry's id and what the request asked
+for in its `:api_access`, and the pipelines' blocks step aside (<<pipeline-access>>);
 a pass leaves the request as it was.
 
 *Writing it.* The grid on the definition's Access section

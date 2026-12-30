@@ -804,7 +804,8 @@ With email off the application stops promising mail it cannot send:
   adds existing accounts only; for an address with no account it
   answers that a super admin has to create the account, with a password,
   under Admin → Users first.
-- Email changes apply immediately. Under
+- Only a super admin changes an email address, their own or, on a user's
+  page, someone else's, and it applies immediately. Under
   [**Settings → Email address**](app:/settings?settings_tab=email) the
   new address becomes the sign-in address as soon as the current
   password is accepted, with no confirmation link

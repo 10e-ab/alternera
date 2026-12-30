@@ -10,8 +10,12 @@ defmodule AlterneraWeb.Settings.SecurityTab do
   `@email_enabled` is `Alternera.SystemSettings.email_enabled?/0`, read
   once when the component initializes. With email on, `:change_email` mails a
   confirmation link and the stored address only moves when it is clicked.
-  With email off there is no link to click, so the action applies the new
-  address in place of mailing (see `User.Senders.SendEmailChangeConfirmationEmail`)
+  With email off nobody can prove that they read the new address: a super
+  admin's own is applied as it is written, and everyone else is told, in
+  place of the form, that a super admin changes addresses.
+
+  For a super admin with email off the action applies the new address in
+  place of mailing (see `User.Senders.SendEmailChangeConfirmationEmail`)
   — but still RETURNS the pre-confirm struct. This component therefore
   reloads the user, and hands the parent the new address with
   `{:user_updated, user}` so the sidebar and every other tab show it. The
@@ -23,8 +27,10 @@ defmodule AlterneraWeb.Settings.SecurityTab do
   require Logger
   import AlterneraWeb.NotificationHelpers
 
+  alias Alternera.Accounts.Errors.SignInThrottled
   alias Alternera.Email.DeliveryError
   alias Alternera.ErrorMessage
+  alias AshAuthentication.Errors.AuthenticationFailed
 
   @impl true
   def mount(socket) do
@@ -107,7 +113,7 @@ defmodule AlterneraWeb.Settings.SecurityTab do
           # other refusal of the same submit (a confirmation that does not
           # match), so it is looked for among the errors.
           {:error, %Ash.Error.Forbidden{errors: errors} = error} ->
-            if Enum.any?(errors, &is_struct(&1, AshAuthentication.Errors.AuthenticationFailed)) do
+            if Enum.any?(errors, &is_struct(&1, AuthenticationFailed)) do
               Logger.warning(
                 "Failed password change attempt for user #{current_user.id}: " <>
                   ErrorMessage.loggable(error, params)
@@ -120,7 +126,7 @@ defmodule AlterneraWeb.Settings.SecurityTab do
                   ErrorMessage.loggable(error, params)
               )
 
-              {:noreply, password_toast(socket, :error, ErrorMessage.human(error))}
+              {:noreply, password_toast(socket, :error, refusal(error))}
             end
 
           {:error, error} ->
@@ -232,8 +238,7 @@ defmodule AlterneraWeb.Settings.SecurityTab do
   end
 
   defp email_change_result(
-         {:error,
-          %Ash.Error.Forbidden{errors: [%AshAuthentication.Errors.AuthenticationFailed{}]}},
+         {:error, %Ash.Error.Forbidden{errors: [%AuthenticationFailed{}]}},
          socket,
          _new_email,
          current_user
@@ -279,10 +284,32 @@ defmodule AlterneraWeb.Settings.SecurityTab do
     end
   end
 
+  # Too many wrong current passwords, or a wrong one beside another refusal.
+  defp email_change_result(
+         {:error, %Ash.Error.Forbidden{} = error},
+         socket,
+         _new_email,
+         current_user
+       ) do
+    Logger.warning(
+      "Email change refused for user #{current_user.id}: " <> ErrorMessage.loggable(error)
+    )
+
+    {:noreply, email_toast(socket, :error, refusal(error))}
+  end
+
   defp email_change_result({:error, error}, socket, _new_email, current_user) do
     Logger.error("Email change error for user #{current_user.id}: #{inspect(error)}")
 
     {:noreply, email_toast(socket, :error, "Failed to change email address. Please try again.")}
+  end
+
+  defp refusal(%{errors: errors} = error) do
+    cond do
+      text = SignInThrottled.text(error) -> text
+      Enum.any?(errors, &is_struct(&1, AuthenticationFailed)) -> "Current password is incorrect"
+      true -> ErrorMessage.human(error)
+    end
   end
 
   # The confirmation sender runs in the action's after_action hook, whose

@@ -31,6 +31,15 @@ defmodule Alternera.Conversations.Document do
   @members [:tenant_admin, :developer, :log_viewer]
   @max_bytes 10 * 1024 * 1024
 
+  @in_tenant [
+    ids: [
+      intake_id: "intakes",
+      system_id: "external_systems",
+      person_id: "people",
+      message_id: "conversation_messages"
+    ]
+  ]
+
   postgres do
     table "conversation_documents"
     repo Alternera.Repo
@@ -90,6 +99,7 @@ defmodule Alternera.Conversations.Document do
       change Changes.DocumentAuthor
       change Changes.MeasureData
       validate Validations.OneSubject
+      validate {Alternera.Changes.InTenant, @in_tenant}
     end
 
     create :write do
@@ -101,6 +111,7 @@ defmodule Alternera.Conversations.Document do
       change Changes.DocumentAuthor
       change Changes.MarkPageDrafted
       validate Validations.OneSubject
+      validate {Alternera.Changes.InTenant, @in_tenant}
     end
 
     create :generate do
@@ -112,6 +123,7 @@ defmodule Alternera.Conversations.Document do
       change Changes.DocumentAuthor
       validate present(:generated_from)
       validate Validations.OneSubject
+      validate {Alternera.Changes.InTenant, @in_tenant}
     end
 
     create :import do

@@ -5,6 +5,7 @@ defmodule AlterneraWeb.ChangePasswordLiveTest do
   import Alternera.TestHelpers
 
   alias Alternera.Accounts.User
+  alias Alternera.ScopedEnv
   alias AshAuthentication.Plug.Helpers, as: AuthPlugHelpers
 
   @password "password123"
@@ -90,6 +91,26 @@ defmodule AlterneraWeb.ChangePasswordLiveTest do
 
       assert has_element?(view, "#change-password-error")
     end
+  end
+
+  test "says when wrong passwords must wait", %{conn: conn} do
+    ScopedEnv.put_test_override(:sign_in_throttle, enabled: true)
+    {:ok, view, _html} = live(log_in(conn, create_user(%{})), "/change-password")
+    render_async(view, 5_000)
+
+    for _attempt <- 1..6 do
+      view
+      |> form("#change-password-form",
+        password_form: %{
+          current_password: "wrong-password",
+          password: "fresh-password-1",
+          password_confirmation: "fresh-password-1"
+        }
+      )
+      |> render_submit()
+    end
+
+    assert has_element?(view, "#change-password-error", "Too many wrong passwords")
   end
 
   test "works as a voluntary change page without the gate", %{conn: conn} do

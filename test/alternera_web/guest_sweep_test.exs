@@ -95,6 +95,8 @@ defmodule AlterneraWeb.GuestSweepTest do
   # Files that may read guest memberships (`include_guests`) or query the
   # memberships table in SQL, each checked for guests.
   @include_guests_files [
+    # Only the user ids, to tell their open pages that the tenant changed.
+    "lib/alternera/accounts/changes/broadcast_access_changed.ex",
     "lib/alternera/accounts/guest_logins.ex",
     "lib/alternera/accounts/preparations/leave_out_guests.ex"
   ]
@@ -105,6 +107,8 @@ defmodule AlterneraWeb.GuestSweepTest do
     "lib/alternera/conversations/inbound.ex" => "leaves guests out (role <> 'guest')",
     "lib/alternera/proxy/draft_call.ex" =>
       "a draft token's owner: works for an enabled tenant_admin or developer only",
+    "lib/alternera/changes/in_tenant.ex" =>
+      "counts a guest on purpose: a task may be given to one; answers yes or no, reads no row out",
     "lib/alternera/checks/handles_client_keys.ex" =>
       "counts a guest's membership on purpose: a person who handles a client's keys, any role, enabled"
   }

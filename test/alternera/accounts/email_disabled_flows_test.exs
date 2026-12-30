@@ -8,8 +8,9 @@ defmodule Alternera.Accounts.EmailDisabledFlowsTest do
       confirmation-required preparation).
     * `request_password_reset_token` is silently ignored, the same
       observable outcome as an unknown email or a Free-mode installation.
-    * `:change_email` applies the pending address change IMMEDIATELY instead
-      of mailing a confirmation link (`SendEmailChangeConfirmationEmail`'s
+    * `:change_email` is refused for everyone but a super admin, since
+      nobody could prove they read the new address. A super admin's applies
+      IMMEDIATELY instead of mailing a confirmation link (`SendEmailChangeConfirmationEmail`'s
       auto-confirm path), sends no mail at all (neither the confirmation nor
       the old-address warning), and does not touch the unrelated
       `:confirmed_at` field.
@@ -72,8 +73,22 @@ defmodule Alternera.Accounts.EmailDisabledFlowsTest do
 
   describe ":change_email with email disabled" do
     setup do
-      user = create_user(%{password: @password})
+      user = create_user(%{password: @password, is_super_admin: true})
       %{user: user}
+    end
+
+    test "is refused for a user who is no super admin" do
+      user = create_user(%{password: @password})
+
+      assert {:error, error} =
+               Ash.update(user, %{email: "unproven@test.com", current_password: @password},
+                 action: :change_email,
+                 actor: user
+               )
+
+      assert Exception.message(error) =~ "super admin"
+      assert {:ok, reloaded} = Ash.get(User, user.id, authorize?: false)
+      assert reloaded.email == user.email
     end
 
     test "applies the new address immediately, with no mail sent", %{user: user} do

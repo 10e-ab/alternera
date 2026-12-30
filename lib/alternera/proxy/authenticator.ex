@@ -635,18 +635,29 @@ defmodule Alternera.Proxy.Authenticator do
 
   defp verify_from_cache(username, cache_key) do
     case check_cache(cache_key) do
-      {:ok, client_id, tenant_id, display_name, mock_version, spy_version, methods, match} ->
+      {:ok,
+       {client_id, tenant_id, display_name, mock_version, spy_version, methods, match, checked}} ->
         # The cache holds the (expensive) Bcrypt verification, never the
         # user's continued right to authenticate: revocation must take
         # effect immediately, including on nodes whose local cache the
         # write-hook invalidation never reached (no clustering — see
-        # invalidate_client_cache/1). So re-check active status here,
-        # as the pre-auth_methods code did on every request.
+        # invalidate_client_cache/1). So the client's row is read on every
+        # hit: whether it is active, how it may sign in, and whether its
+        # password is still the one that was verified.
         case client_status(client_id) do
-          :active ->
+          {:active, ^checked, methods, match} ->
             Logger.debug("✓ Auth cache HIT for username: #{inspect(username)}")
 
             {:ok, client_id, tenant_id, display_name, mock_version, spy_version, methods, match}
+
+          {:active, _password, _methods, _match} ->
+            Logger.info(
+              "The password of client #{client_id}, or how it may sign in, changed since it was " <>
+                "verified here — dropping the cache entry"
+            )
+
+            :ets.delete(auth_table_name(), cache_key)
+            :miss
 
           :inactive ->
             Logger.warning(
@@ -678,11 +689,9 @@ defmodule Alternera.Proxy.Authenticator do
     Logger.debug("✗ Auth cache MISS for username: #{inspect(username)} - querying database")
 
     case verify_from_database(username, password) do
-      {:ok, client_id, tenant_id, display_name, mock_version, spy_version, methods, match} ->
-        update_cache(
-          cache_key,
-          {client_id, tenant_id, display_name, mock_version, spy_version, methods, match}
-        )
+      {:ok,
+       {client_id, tenant_id, display_name, mock_version, spy_version, methods, match, _} = row} ->
+        update_cache(cache_key, row)
 
         Logger.debug("✓ Cached credentials for username: #{inspect(username)}")
 
@@ -699,7 +708,8 @@ defmodule Alternera.Proxy.Authenticator do
   # revocation, which is the difference between a stale cache entry living
   # out its TTL and every cached credential in the installation being
   # refused at once.
-  @spec client_status(binary()) :: :active | :inactive | :unknown
+  @spec client_status(binary()) ::
+          {:active, binary() | nil, [atom()], atom()} | :inactive | :unknown
   defp client_status(client_id) do
     require Ash.Query
 
@@ -710,10 +720,11 @@ defmodule Alternera.Proxy.Authenticator do
     # node-local, but this re-check hits the database on every cached hit.
     case Client
          |> Ash.Query.filter(id == ^client_id and active == true and tenant.disabled == false)
-         |> Ash.Query.select([:id])
+         |> Ash.Query.select([:id, :password_hash, :auth_methods, :auth_match])
          |> Ash.read(actor: Alternera.SystemActor.new()) do
-      {:ok, [_ | _]} ->
-        :active
+      {:ok, [client | _]} ->
+        {:active, password_mark(client), SignInMethods.forward(client.auth_methods),
+         client.auth_match}
 
       {:ok, []} ->
         :inactive
@@ -738,6 +749,13 @@ defmodule Alternera.Proxy.Authenticator do
       )
 
       :unknown
+  end
+
+  # Which password was verified, without keeping its hash in the cache; nil
+  # for a client that may not sign in with one, which matches no entry.
+  defp password_mark(client) do
+    if :password in client.auth_methods,
+      do: :crypto.hash(:sha256, client.password_hash || "")
   end
 
   defp verify_from_database(username, password) do
@@ -770,8 +788,10 @@ defmodule Alternera.Proxy.Authenticator do
         # never verify (previously auth_mode :ip users skipped Bcrypt
         # entirely and any password "verified" here, gated only later).
         if password_verified?(client, password) do
-          {:ok, client.id, client.tenant_id, client.display_name, client.mock_version,
-           client.spy_version, SignInMethods.forward(client.auth_methods), client.auth_match}
+          {:ok,
+           {client.id, client.tenant_id, client.display_name, client.mock_version,
+            client.spy_version, SignInMethods.forward(client.auth_methods), client.auth_match,
+            password_mark(client)}}
         else
           Logger.warning("Invalid password for client: #{inspect(username)}")
           {:error, :invalid_credentials}
@@ -1134,12 +1154,12 @@ defmodule Alternera.Proxy.Authenticator do
       [{^cache_key, value, expiry}] ->
         if System.monotonic_time(:millisecond) < expiry do
           case value do
-            {client_id, tenant_id, display_name, mock_version, spy_version, methods, match} ->
-              {:ok, client_id, tenant_id, display_name, mock_version, spy_version, methods, match}
+            row when tuple_size(row) == 8 ->
+              {:ok, row}
 
             _ ->
-              # Unknown/older cache format (pre-auth_methods entries lack
-              # the policy fields, so they cannot be served) — treat as a
+              # Unknown/older cache format (it lacks the policy fields or
+              # the password's mark, so it cannot be served) — treat as a
               # miss and re-verify from the DB.
               :miss
           end
@@ -1263,6 +1283,7 @@ defmodule Alternera.Proxy.Authenticator do
 
     if table_exists?(auth_table) do
       match_spec = [
+        {{:_, {client_id, :_, :_, :_, :_, :_, :_, :_}, :_}, [], [true]},
         {{:_, {client_id, :_, :_, :_, :_, :_, :_}, :_}, [], [true]},
         {{:_, {client_id, :_, :_, :_, :_, :_}, :_}, [], [true]},
         {{:_, {client_id, :_, :_, :_, :_}, :_}, [], [true]},
@@ -1403,7 +1424,7 @@ defmodule Alternera.Proxy.Authenticator do
     auth_table = auth_table_name()
 
     if table_exists?(auth_table) do
-      match_spec = [{{:_, {:_, tenant_id, :_, :_, :_, :_, :_}, :_}, [], [true]}]
+      match_spec = [{{:_, {:_, tenant_id, :_, :_, :_, :_, :_, :_}, :_}, [], [true]}]
       :ets.select_delete(auth_table, match_spec)
     end
 

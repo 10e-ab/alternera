@@ -59,6 +59,8 @@ defmodule Alternera.Accounts.UserTenantMembership do
       validate fn changeset, context ->
         validate_view_unmasked(changeset, context.actor)
       end
+
+      change {Alternera.Accounts.Changes.EndGuestPassword, on: :membership}
     end
 
     update :update do

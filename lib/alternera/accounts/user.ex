@@ -318,8 +318,7 @@ defmodule Alternera.Accounts.User do
         end
       end
 
-      validate {AshAuthentication.Strategy.Password.PasswordValidation,
-                strategy_name: :password, password_argument: :current_password}
+      validate Alternera.Accounts.Validations.CurrentPassword
 
       change {AshAuthentication.Strategy.Password.HashPasswordChange, strategy_name: :password}
 
@@ -336,7 +335,8 @@ defmodule Alternera.Accounts.User do
       holds the new address in the confirmation token and clears it from
       this changeset before it is applied — the stored `email` is
       unchanged until the user clicks the confirmation link mailed to the
-      NEW address. Contract for the Settings UI: `Ash.update(user, %{email:
+      NEW address. With email off there is no link: only a super admin may
+      use it, and it applies at once. Contract for the Settings UI: `Ash.update(user, %{email:
       ..., current_password: ...}, action: :change_email, actor: user)`.
       """
 
@@ -352,6 +352,27 @@ defmodule Alternera.Accounts.User do
           {:error, message: "this account is disabled"}
         else
           :ok
+        end
+      end
+
+      # Without mail nobody can prove that they read the new address, and an
+      # address is what an account is found by (an invitation, a membership
+      # added by address). Only a super admin, who may write any address
+      # through `:update`, takes one unproven.
+      validate fn changeset, _context ->
+        # Without the feature the action is refused as such, by its policy.
+        if changeset.data.is_super_admin or Alternera.SystemSettings.email_enabled?() or
+             not Alternera.Licensing.feature_enabled?(:multi_user) do
+          :ok
+        else
+          Logger.warning(
+            "Refused email change for user #{changeset.data.id}: mail is off, so the address cannot be confirmed"
+          )
+
+          {:error,
+           field: :email,
+           message:
+             "cannot be confirmed: this installation sends no mail. A super admin can change it for you"}
         end
       end
 
@@ -497,7 +518,7 @@ defmodule Alternera.Accounts.User do
       # bails out (`%{valid?: false} = changeset -> changeset`) without
       # invoking any queued hook once the changeset is already invalid, and
       # that check happens once, after every `validate` on this action —
-      # including the `PasswordValidation` below — has run, regardless of
+      # including the `CurrentPassword` below — has run, regardless of
       # where in this DSL block each one is declared. So a caller who gets
       # the current password wrong never reaches this query at all: a
       # wrong-password request for an address that IS taken and one for an
@@ -575,8 +596,7 @@ defmodule Alternera.Accounts.User do
         end
       end
 
-      validate {AshAuthentication.Strategy.Password.PasswordValidation,
-                strategy_name: :password, password_argument: :current_password}
+      validate Alternera.Accounts.Validations.CurrentPassword
 
       # Throttle: see @email_change_cooldown_seconds above for why this
       # action in particular needs one. changeset.data is the record as
@@ -895,7 +915,7 @@ defmodule Alternera.Accounts.User do
       applies AT ONCE, unconfirmed: this is the out-of-band path for an
       installation whose mail does not arrive, where `:change_email`'s
       confirmation link is never delivered (with email switched off under
-      Admin → Email, `:change_email` itself applies at once). `:change_email` remains the self-service
+      Admin → Email, `:change_email` is a super admin's alone and applies at once). `:change_email` remains the self-service
       flow (current password + a link to the new address); this one is gated
       on super admin + `super_admin_bypass` instead.
       """
@@ -1060,6 +1080,7 @@ defmodule Alternera.Accounts.User do
       # A super-admin change reloads the user's open pages; the admin pages
       # checked the flag when they mounted.
       change {Alternera.Accounts.Changes.BroadcastAccessChanged, subject: :user}
+      change {Alternera.Accounts.Changes.EndGuestPassword, on: :super_admin}
       require_atomic? false
     end
 
@@ -1304,18 +1325,22 @@ defmodule Alternera.Accounts.User do
       end
 
       validate confirm(:password, :password_confirmation)
+      validate attribute_does_not_equal(:disabled, true), message: "this account is disabled"
       change {AshAuthentication.Strategy.Password.HashPasswordChange, strategy_name: :password}
     end
 
     # A guest who goes from a password to a link by mail
     # (`GuestLogins.use_link/1`): the password stops working at once.
     # Changing `hashed_password` ends every session of the user
-    # (`Changes.RevokeTokensOnPasswordChange`). The system actor only.
+    # (`Changes.RevokeTokensOnPasswordChange`). So does a guest who becomes a
+    # member or a super admin (`Changes.EndGuestPassword`). The system actor
+    # only.
     update :clear_guest_password do
       require_atomic? false
       accept []
       validate attribute_equals(:made_for_guest, true)
       change set_attribute(:hashed_password, nil)
+      change Alternera.Accounts.Changes.BroadcastSessionsRevoked
     end
 
     action :request_password_reset_token do
@@ -1583,6 +1608,9 @@ defmodule Alternera.Accounts.User do
     # one. A cheap in-memory check (`changing_attribute?/2`, no DB call) on
     # every :update, including hot paths like :record_sign_in — negligible.
     change Alternera.Accounts.Changes.RevokeTokensOnPasswordChange, on: [:update]
+
+    # And the links mailed to an address whenever the address changes.
+    change Alternera.Accounts.Changes.RevokeLinksOnEmailChange, on: [:update]
   end
 
   attributes do

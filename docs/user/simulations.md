@@ -264,7 +264,8 @@ The slowest 5% is the time that 95 of 100 requests were faster than. The times
 are rounded up, by a fifth at most.
 
 A run ends by itself when its time is out, when too many requests fail, when
-the simulator is turned off, or when the one who started it may no longer run
+the simulator is turned off, when it prepares requests with a pipeline and
+Pipelines are turned off, or when the one who started it may no longer run
 simulations in the tenant. A tenant can have three runs going at once, and a
 proxy ten. The page then says why. Its setup and
 result are kept with the simulation, under **Runs**, until the simulation is

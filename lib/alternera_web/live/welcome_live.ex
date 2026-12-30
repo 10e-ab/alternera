@@ -20,6 +20,10 @@ defmodule AlterneraWeb.WelcomeLive do
   it signs in as it always does and opens the link again, and "Go to my
   view" then only keeps its mail choices and lets it in
   (`GuestLogins.accept_signed_in/2`).
+
+  "Go to my view" reads the invitation again first: one sent again or
+  withdrawn while the page was open says that it does not work, and writes
+  nothing.
   """
 
   use AlterneraWeb, :live_view
@@ -36,6 +40,7 @@ defmodule AlterneraWeb.WelcomeLive do
     socket =
       socket
       |> assign(:page_title, "Welcome")
+      |> assign(:invitation, token)
       |> assign(:token, token)
       |> assign(:sign_in?, false)
       |> assign(:error, nil)
@@ -96,13 +101,20 @@ defmodule AlterneraWeb.WelcomeLive do
   def handle_event("change", %{"welcome" => params}, socket),
     do: {:noreply, assign(socket, :form, to_form(params, as: :welcome))}
 
-  def handle_event("go", %{"welcome" => params}, %{assigns: %{state: :open}} = socket) do
-    %{login: login, person: person} = socket.assigns
+  # The browser is posting the sign-in form already.
+  def handle_event("go", _params, %{assigns: %{sign_in?: true}} = socket), do: {:noreply, socket}
 
-    with {:ok, _person} <- Guests.settle(person, params),
+  def handle_event("go", %{"welcome" => params}, %{assigns: %{state: :open}} = socket) do
+    %{invitation: invitation, login: login, person: person} = socket.assigns
+
+    with {:ok, login} <- GuestLogins.by_invitation(invitation),
+         {:ok, _person} <- Guests.settle(person, params),
          {:ok, _user, token} <- GuestLogins.accept(login, params) do
       {:noreply, assign(socket, sign_in?: true, error: nil, token: token)}
     else
+      {:error, state} when is_atom(state) ->
+        {:noreply, no_longer(socket, state)}
+
       {:error, message} ->
         Logger.warning("Welcome: login #{login.id} could not come in: #{message}")
         {:noreply, assign(socket, error: message, form: to_form(params, as: :welcome))}
@@ -110,12 +122,16 @@ defmodule AlterneraWeb.WelcomeLive do
   end
 
   def handle_event("go", %{"welcome" => params}, %{assigns: %{state: :signed_in}} = socket) do
-    %{login: login, person: person, current_user: user} = socket.assigns
+    %{invitation: invitation, login: login, person: person, current_user: user} = socket.assigns
 
-    with {:ok, _person} <- Guests.settle(person, Map.delete(params, "name")),
+    with {:ok, login} <- GuestLogins.by_invitation(invitation),
+         {:ok, _person} <- Guests.settle(person, Map.delete(params, "name")),
          :ok <- GuestLogins.accept_signed_in(login, user) do
       {:noreply, push_navigate(socket, to: "/guest?tenant=#{login.tenant_id}")}
     else
+      {:error, state} when is_atom(state) ->
+        {:noreply, no_longer(socket, state)}
+
       {:error, message} ->
         Logger.warning("Welcome: login #{login.id} could not come in: #{message}")
         {:noreply, assign(socket, error: message, form: to_form(params, as: :welcome))}
@@ -123,6 +139,14 @@ defmodule AlterneraWeb.WelcomeLive do
   end
 
   def handle_event("go", _params, socket), do: {:noreply, socket}
+
+  defp no_longer(socket, state) do
+    Logger.warning(
+      "Welcome: the invitation of login #{socket.assigns.login.id} was #{state} when it was accepted"
+    )
+
+    assign(socket, state: state, error: nil)
+  end
 
   @impl true
   def render(assigns) do

@@ -444,7 +444,7 @@ of them.
 The CA test runs once, when the rows are read into the cache. It also has
 a sharp
 edge: a tenant in custom mode with no uploaded rows still asks for
-`:verify_peer` but supplies no `cacerts`, so every dial fails rather than
+`:verify_peer` with an empty `cacerts`, so every dial fails rather than
 quietly falling back to the system store. The anchors are cached per
 tenant in `:upstream_ca_certificate_cache` (public ETS, created by
 `Application.start/2`, `CertificateVerifier.init_cache/0`): a fresh dial

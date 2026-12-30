@@ -17,6 +17,8 @@ defmodule Alternera.Changes.TouchParent do
       part: `parents` are then read from that row (a time entry's task holds
       the request).
 
+  Only a record of the part's own tenant is touched.
+
   A row the database removes itself (an `on_delete`) runs no change, so it
   touches nothing.
   """
@@ -48,13 +50,13 @@ defmodule Alternera.Changes.TouchParent do
   defp targets(nil, _via, _parents), do: []
 
   defp targets(record, nil, parents) do
-    for {resource, key} <- parents, id = id(record, key), do: {resource, id}
+    for {resource, key} <- parents, id = id(record, key), do: {resource, id, record.tenant_id}
   end
 
   defp targets(record, {resource, key}, parents) do
     case id(record, key) do
       nil -> []
-      id -> from(row in resource, where: row.id == ^id) |> Repo.one() |> targets(nil, parents)
+      id -> resource |> own_row(id, record.tenant_id) |> Repo.one() |> targets(nil, parents)
     end
   end
 
@@ -65,9 +67,11 @@ defmodule Alternera.Changes.TouchParent do
     end
   end
 
-  defp touch({resource, id}) do
-    Repo.update_all(from(row in resource, where: row.id == ^id),
-      set: [changed_at: DateTime.utc_now()]
-    )
+  # In the part's own tenant only, whatever id the part holds.
+  defp touch({resource, id, tenant_id}) do
+    Repo.update_all(own_row(resource, id, tenant_id), set: [changed_at: DateTime.utc_now()])
   end
+
+  defp own_row(resource, id, tenant_id),
+    do: from(row in resource, where: row.id == ^id and row.tenant_id == ^tenant_id)
 end

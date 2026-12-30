@@ -227,6 +227,39 @@ defmodule Alternera.Testing.Simulator.RunTest do
       assert Enum.all?(upstream_requests(ctx.upstream), &(&1 =~ ~r/x-key: k3y-value/i))
       refute inspect(exchanges(ctx, 3)) =~ "k3y-value"
     end
+
+    test "ends the run when Pipelines are turned off; a run without one goes on", ctx do
+      prepare =
+        AlterneraWeb.ReplaySimulatorHost.private_pipeline(
+          ctx.tenant,
+          [AlterneraWeb.ReplaySimulatorHost.set_header("X-Key", "1")],
+          %{host_pattern: "sent.example"}
+        )
+
+      saved = saved_request(ctx, "http://sent.example/ping")
+
+      attrs = fn row ->
+        %{
+          duration_seconds: 60,
+          send_rows: [send_row(saved, Map.merge(%{"rate" => 1, "per" => "hour"}, row))],
+          rest_mock_ids: [mock(ctx).id]
+        }
+      end
+
+      plain = start_run!(ctx, attrs.(%{}))
+      prepared = start_run!(ctx, attrs.(%{"pipeline_id" => prepare.id}))
+      :ok = Simulator.subscribe(prepared.id)
+
+      {:ok, tenant} =
+        Alternera.TenantFeatures.put(ctx.tenant, :pipelines, false, Alternera.SystemActor.new())
+
+      SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+      ended = await_end(prepared)
+      assert ended.status == :failing
+      assert ended.stop_reason =~ "Pipelines were turned off"
+      assert Runs.active(ctx.tenant.id) == [plain.id]
+    end
   end
 
   describe "what a request needs before the rules are asked" do

@@ -249,6 +249,10 @@ too), only this tenant is yours: **Sign … out everywhere** is not offered,
 and taking the login away closes their pages here and leaves the rest of
 their login alone.
 
+A guest who becomes a member of a tenant, or a super admin, loses the
+password they chose as a guest and is signed out: they set a new one with
+**Forgot your password?**, or a super admin sets it for them.
+
 When the installation sends no mail, a guest who signs in with a link
 cannot get one: **Make a sign-in link** (offered only then) shows a link that signs them in
 once, within 15 minutes, for you to pass on, and the list below records

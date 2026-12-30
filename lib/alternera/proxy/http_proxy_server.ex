@@ -355,6 +355,10 @@ defmodule Alternera.Proxy.HttpProxyServer do
   defp cleanup_stale_connections do
     ConnectionTracker.cleanup_stale()
     ConnectionTracker.close_disabled_tenants()
+
+    # Not in this process, which has the listener: the read may wait for the
+    # database.
+    Task.Supervisor.start_child(Alternera.TaskSupervisor, &ConnectionTracker.close_gone_clients/0)
   end
 
   @doc """

@@ -348,10 +348,12 @@ defmodule Alternera.SSL.CertificateVerifier do
     case drop_distrusted(load_custom_ca_certs(tenant_id), tenant_id) do
       [] ->
         Logger.warning(
-          "No custom CA certificates found for tenant #{tenant_id}, verification may fail"
+          "No custom CA certificate is trusted for tenant #{tenant_id}; every verified dial fails"
         )
 
-        []
+        # Said outright: with no `cacerts` the HTTP client adds the operating
+        # system's own roots.
+        [cacerts: []]
 
       pinned ->
         trusted = Enum.map(pinned, fn {der, _pinned_host, _ca?} -> der end)

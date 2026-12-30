@@ -4,6 +4,8 @@ defmodule Alternera.Proxy.ConnectionTrackerTest do
 
   alias Alternera.Proxy.ConnectionTracker
 
+  require Ecto.Query
+
   setup do
     # Re-create the table fresh for each test, since cleanup_by_pid only removes
     # rows whose pid is dead — we want a totally clean slate.
@@ -163,6 +165,40 @@ defmodule Alternera.Proxy.ConnectionTrackerTest do
       ConnectionTracker.cleanup_by_pid(pid)
 
       assert :ets.tab2list(:proxy_connection_clients) == []
+    end
+  end
+
+  describe "close_gone_clients/0" do
+    setup tags do
+      Alternera.DataCase.setup_sandbox(tags)
+    end
+
+    defp write!(resource, id, set) do
+      {1, _} =
+        resource |> Ecto.Query.where(id: ^id) |> Alternera.Repo.update_all(set: set)
+    end
+
+    test "closes the sessions of clients that may no longer sign in" do
+      tenant = Alternera.TestHelpers.create_tenant()
+      off = Alternera.TestHelpers.create_tenant()
+      [stays, inactive] = for _ <- 1..2, do: Alternera.TestHelpers.create_client(tenant)
+      of_disabled = Alternera.TestHelpers.create_client(off)
+
+      # Written past the hooks, as another node's change reaches this one.
+      write!(Alternera.Accounts.Client, inactive.id, active: false)
+      write!(Alternera.Accounts.Tenant, off.id, disabled: true)
+
+      kept = [session_of(stays.id, self()), session_of("not-a-uuid", self())]
+
+      closed =
+        for id <- [inactive.id, of_disabled.id, Ecto.UUID.generate()], do: session_of(id, self())
+
+      refs = Enum.map(closed, &Process.monitor/1)
+
+      assert ConnectionTracker.close_gone_clients() == :ok
+
+      for ref <- refs, do: assert_receive({:DOWN, ^ref, :process, _pid, :killed})
+      assert Enum.all?(kept, &Process.alive?/1)
     end
   end
 

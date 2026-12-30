@@ -1608,7 +1608,9 @@ calls for ordinary traffic. The nodes are those in the `:pg` group
 count. Ending begins by closing the
 run on every node, load nodes included, and killing the senders with their
 connections; only then is
-the result written. A WebSocket a simulated request opened is told by its
+the result written. A run that prepares its requests with a pipeline ends
+within a second of Pipelines being turned off for the tenant; a run that
+does not goes on. A WebSocket a simulated request opened is told by its
 node's registry (`SimulationHook.watch_end/2`) and closed. A run whose node was killed is marked `:interrupted` by
 `Workers.OrphanSweepWorker`.
 

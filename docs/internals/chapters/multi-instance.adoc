@@ -107,8 +107,8 @@ active version, whose eval-mode cache revalidates after five minutes and
 is forced to read after fifteen (<<interception>>). Password
 authentication is the exception: the cache holds only the bcrypt
 verification, and every cached hit re-reads whether the client is
-still active and its tenant still enabled, so a revocation or a tenant
-disable takes effect for password clients on every node at once; the TTL
+still active, its tenant still enabled and its password the one verified,
+so a revocation, a new password or a tenant disable takes effect for password clients on every node at once; the TTL
 bounds the lag only while the database cannot answer. IP authentication
 is not an exception. It is served from a per-node table that is reloaded
 once it is older than `auth_cache_ttl_ms` (five minutes by default), and
@@ -121,7 +121,11 @@ established connections, but `ConnectionTracker` is node-local, so the
 write's hook reaches only its own node's connections. Every other node
 closes its own from the forward listener's 30-second sweep once its settings
 refresh brings in the `disabled` flag: up to five and a half minutes
-(<<tenancy-and-auth>>). `StreamBuffer` itself is node-local: producers cast
+(<<tenancy-and-auth>>). A client that is removed or turned off is cast to
+every connected node, and the same sweep reads the tagged clients in the
+database, so a node the cast did not reach closes them within about 30
+seconds. A credential that changed while its client stays active reaches
+the other nodes' open connections by the cast alone. `StreamBuffer` itself is node-local: producers cast
 to the locally registered process and it sends batches straight to the
 subscriber pids it holds in its own state. On a clustered installation
 `StreamBuffer.ClusterRelay` carries row-event streams to nodes with a

@@ -60,6 +60,29 @@ defmodule Alternera.Mcp.WorkToolsTest do
     assert {:ok, %{count: 1}} = run(:list_tasks, %{person: "Sam Cole"}, ctx)
   end
 
+  test "a guest is given a task as their user; without the login, as the person", ctx do
+    tenant_id = ctx.tenant.id
+    {:ok, sam} = People.get(tenant_id, ctx.actor, "Sam Cole")
+    guest = TestHelpers.create_user(%{})
+    {:ok, _} = People.update(sam, Alternera.SystemActor.new(), %{user_id: guest.id})
+    add = fn -> run(:add_task, %{title: "Get a key", assignee: "Sam Cole"}, ctx) end
+
+    assert {:ok, %{id: id}} = add.()
+    assert {:ok, %{assignee_person_id: person_id, assignee_user_id: nil}} = task(id, tenant_id)
+    assert person_id == sam.id
+
+    Alternera.Accounts.UserTenantMembership
+    |> Ash.Changeset.for_create(:add_guest, %{user_id: guest.id, tenant_id: tenant_id})
+    |> Ash.create!(actor: Alternera.SystemActor.new())
+
+    assert {:ok, %{id: id}} = add.()
+    assert {:ok, %{assignee_user_id: user_id}} = task(id, tenant_id)
+    assert user_id == guest.id
+  end
+
+  defp task(id, tenant_id),
+    do: Ash.get(Alternera.Work.Task, id, authorize?: false, tenant: tenant_id)
+
   test "the assistant starts and finishes its task; done records a person's minutes", ctx do
     {:ok, %{id: id}} =
       run(:add_task, %{title: "Draft it", request: ctx.request.id, assignee: "assistant"}, ctx)

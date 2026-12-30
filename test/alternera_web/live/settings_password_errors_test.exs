@@ -49,4 +49,49 @@ defmodule AlterneraWeb.SettingsPasswordErrorsTest do
     refute log =~ "typed-other-secret-2"
     refute log =~ "not-the-password-1"
   end
+
+  test "password and email say when wrong passwords must wait", %{conn: conn} do
+    Alternera.ScopedEnv.put_test_override(:sign_in_throttle,
+      enabled: true,
+      account_free_failures: 1,
+      account_base_delay_ms: 60_000
+    )
+
+    Alternera.SystemSettings.put_test_override(:email, %{
+      enabled: true,
+      relay: "smtp.example.com",
+      sender_address: "proxy@example.com"
+    })
+
+    tenant = create_tenant()
+    conn = log_in_user(conn, create_user(%{current_tenant_id: tenant.id}))
+
+    capture_log(fn ->
+      {:ok, view, _html} = live(conn, "/settings?settings_tab=password")
+
+      wrong = %{
+        "current_password" => "not-the-password-1",
+        "password" => "typed-new-secret-1",
+        "password_confirmation" => "typed-new-secret-1"
+      }
+
+      for _attempt <- 1..2 do
+        view
+        |> form("form[phx-submit='change_password']", %{"password_form" => wrong})
+        |> render_submit()
+      end
+
+      assert_push_event(view, "notification", %{message: "Too many wrong passwords" <> _})
+
+      {:ok, view, _html} = live(conn, "/settings?settings_tab=email")
+
+      view
+      |> form("#change-email-form", %{
+        "email_form" => %{"email" => "next@example.com", "current_password" => "password123"}
+      })
+      |> render_submit()
+
+      assert_push_event(view, "notification", %{message: "Too many wrong passwords" <> _})
+    end)
+  end
 end
