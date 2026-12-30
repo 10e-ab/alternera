@@ -294,14 +294,9 @@ defmodule Alternera.Testing.FlowComparison do
   defp found(item, where, show) do
     item
     |> row(part_word(item.part), show)
-    |> Map.merge(%{key: found_key(item), where: where})
+    |> Map.merge(%{key: item.key, where: where})
     |> Map.put_new(:diff, nil)
   end
-
-  # A status is no recorded value to keep out of a key, and a 200 that becomes a
-  # 502 is another thing than one that becomes a 400.
-  defp found_key(%Difference{part: :status} = item), do: "#{item.key}|#{item.old}|#{item.new}"
-  defp found_key(item), do: item.key
 
   # -- The answer --------------------------------------------------------------
 
