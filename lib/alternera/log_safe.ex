@@ -31,7 +31,6 @@ defmodule Alternera.LogSafe do
     end
   end
 
-  def url(nil), do: "-"
   def url(_other), do: "-"
 
   @doc "A stacktrace as text, each call by its arity in place of its arguments."

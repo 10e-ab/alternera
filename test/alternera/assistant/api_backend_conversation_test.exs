@@ -543,6 +543,8 @@ defmodule Alternera.Assistant.ApiBackendConversationTest do
     dir = Paths.history_dir(conversation.id)
     assert [_file] = File.ls!(dir)
     stderr = Paths.stderr_path(conversation.id)
+    # Only a turn of a CLI agent makes this folder; no such test may have run.
+    File.mkdir_p!(Path.dirname(stderr))
     File.write!(stderr, "what the agent program printed")
 
     :ok = Conversations.delete(conversation.id, ctx.admin)
