@@ -16,7 +16,8 @@ defmodule AlterneraWeb.Workbench.TestEditorItem do
       `"new:<uuid>"`, which the editor joins each time it is drawn. A second
       request with the same seed selects that tab.
     * A reload restores `"test:new:<uuid>"` while its draft row is there (a
-      new test's session keeps it until ten minutes after its last participant
+      new test's session keeps it while its tab is there (`Session.hold/1`)
+      and until ten minutes after its last participant
       left, `Editing.Session`); after that the tab is dropped, and the
       Workbench logs why.
 
@@ -117,6 +118,15 @@ defmodule AlterneraWeb.Workbench.TestEditorItem do
   @impl AlterneraWeb.Workbench.Item
   def editing_key(%{tenant_id: tenant_id, state: state}),
     do: Sessions.key(tenant_id, :test, document_id(state))
+
+  @impl AlterneraWeb.Workbench.Item
+  def new_draft_key(%{state: %{test: %{id: id}}}) when is_binary(id), do: nil
+  def new_draft_key(tab), do: editing_key(tab)
+
+  # The drawn editor stays in its session and has told its host all it will.
+  @impl AlterneraWeb.Workbench.Item
+  def carry_over(state, fresh),
+    do: Map.merge(fresh, Map.take(state, [:session, :draft_left?, :host]))
 
   defp document_id(%{test: %{id: id}}) when is_binary(id), do: id
   defp document_id(%{new_document_id: document_id}), do: document_id
@@ -225,7 +235,9 @@ defmodule AlterneraWeb.Workbench.TestEditorItem do
       seed: seed,
       notice: notice,
       host: TestEditorHost.new_state(),
-      session: nil
+      session: nil,
+      # Its draft was joined when the tab stopped being drawn (`deactivate/1`).
+      draft_left?: false
     }
   end
 
@@ -275,6 +287,15 @@ defmodule AlterneraWeb.Workbench.TestEditorItem do
     end
   end
 
+  # A saved test's draft waits for the next opening; a new test's goes ten
+  # minutes after its last participant left (`Editing.Session`). An editor
+  # that could join no session edits without one.
+  @impl AlterneraWeb.Workbench.Item
+  def keeps_draft?(%{state: %{test: %{id: id}} = state}) when is_binary(id),
+    do: state.session != nil or state.draft_left?
+
+  def keeps_draft?(_new_test), do: false
+
   @impl AlterneraWeb.Workbench.Item
   def closing?(state), do: state.host.close_warning
 
@@ -283,7 +304,8 @@ defmodule AlterneraWeb.Workbench.TestEditorItem do
   @impl AlterneraWeb.Workbench.Item
   def deactivate(%{state: state}) do
     if state.session, do: EditorSession.leave(state.session)
-    %{state | session: nil, host: TestEditorHost.stay(state.host)}
+    left? = state.session != nil or state.draft_left?
+    %{state | session: nil, draft_left?: left?, host: TestEditorHost.stay(state.host)}
   end
 
   # Keep editing, from this tab's footer (`handle_event/3`): the question
@@ -336,6 +358,11 @@ defmodule AlterneraWeb.Workbench.TestEditorItem do
     end
   end
 
+  # The drawn editor could join no session: what is typed now is in no
+  # draft, whatever an earlier one held.
+  defp effect(:no_session, state, _tab, _ctx),
+    do: {%{state | session: nil, draft_left?: false}, []}
+
   # The editing session sends to this process; the drawn editor is the one
   # it is about (the editor drops a message of a session it is not in).
   defp effect({:forward, key, message}, state, _tab, ctx) do
@@ -357,7 +384,16 @@ defmodule AlterneraWeb.Workbench.TestEditorItem do
   defp effect({:created_open, test}, state, _tab, _ctx) do
     if state.session && Process.alive?(state.session.pid), do: EditorSession.leave(state.session)
 
-    state = %{state | test: test, new_document_id: nil, seed: nil, notice: nil, session: nil}
+    state = %{
+      state
+      | test: test,
+        new_document_id: nil,
+        seed: nil,
+        notice: nil,
+        session: nil,
+        draft_left?: false
+    }
+
     message = TestEditorHost.saved_message(:created)
 
     {state, [{:rekey, key(state)}, {:push_event, "notification", notification(message, test)}]}

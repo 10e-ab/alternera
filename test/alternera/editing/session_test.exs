@@ -751,6 +751,37 @@ defmodule Alternera.Editing.SessionTest do
              Ash.get!(Pipeline, id, authorize?: false, tenant: ctx.tenant.id)
   end
 
+  test "a process that holds it keeps an idle session, until it exits", ctx do
+    key = Sessions.new_key(ctx.tenant.id, :pipeline)
+    {:ok, session} = Sessions.open(key, idle_ms: 100)
+    ref = Process.monitor(session)
+
+    {:ok, holder} = Agent.start(fn -> nil end)
+    :ok = Agent.get(holder, fn _ -> Session.hold(session) end)
+    :ok = Agent.get(holder, fn _ -> Session.hold(session) end)
+    {:ok, participant, %{participants: [_only_one]}} = Session.join(session, ctx.admin)
+    :ok = Session.leave(session, participant)
+
+    refute_receive {:DOWN, ^ref, :process, _, _}, 300
+
+    Agent.stop(holder)
+    assert_receive {:DOWN, ^ref, :process, _, :normal}, 1_000
+  end
+
+  test "a session let go idles out, unless another process holds it too", ctx do
+    {:ok, session} = Sessions.open(Sessions.new_key(ctx.tenant.id, :pipeline), idle_ms: 100)
+    ref = Process.monitor(session)
+    {:ok, other} = Agent.start(fn -> :ok = Session.hold(session) end)
+    :ok = Session.hold(session)
+
+    :ok = Session.release(session)
+    refute_receive {:DOWN, ^ref, :process, _, _}, 300
+
+    Agent.cast(other, fn _ -> Session.release(session) end)
+    assert_receive {:DOWN, ^ref, :process, _, :normal}, 1_000
+    Agent.stop(other)
+  end
+
   test "leaving, and a participant going down, remove it; the idle session stops and the draft stays",
        ctx do
     key = Sessions.key(ctx.tenant.id, :pipeline, ctx.pipeline.id)

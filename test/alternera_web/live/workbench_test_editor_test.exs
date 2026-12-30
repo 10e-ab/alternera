@@ -21,10 +21,12 @@ defmodule AlterneraWeb.WorkbenchTestEditorTest do
   import Alternera.ListFixtures, only: [create_http_exchange: 2]
   import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
 
+  alias Alternera.Editing.EndedDrafts
   alias Alternera.Editing.Session
   alias Alternera.Editing.Sessions
   alias Alternera.MaskingFixtures
   alias Alternera.Testing.Test
+  alias AlterneraWeb.Workbench.Saved
   alias AlterneraWeb.WorkbenchLive
 
   setup %{conn: conn} do
@@ -37,7 +39,8 @@ defmodule AlterneraWeb.WorkbenchTestEditorTest do
 
     on_exit(fn -> stop_sessions(tenant) end)
 
-    {:ok, conn: log_in_user(conn, ada), tenant: tenant, one: one, two: two, three: three}
+    {:ok,
+     conn: log_in_user(conn, ada), ada: ada, tenant: tenant, one: one, two: two, three: three}
   end
 
   defp create_mock(tenant, name) do
@@ -335,6 +338,31 @@ defmodule AlterneraWeb.WorkbenchTestEditorTest do
       assert draft(ctx.tenant, key) == nil
     end
 
+    test "a switch of Workbench leaves a saved test's draft, and asks about a new test",
+         %{conn: conn} = ctx do
+      Alternera.ScopedEnv.put_test_override(:editing_idle_ms, 60_000)
+      {:ok, erp} = Saved.create(ctx.ada, ctx.tenant.id, "erp", %{})
+      # `init` shows the latest named Workbench: erp.
+      view = mount_workbench(conn)
+      open_test(view, ctx.one)
+      key = "test:" <> ctx.one.id
+      type_name(view, "Kept through a switch")
+      settle(view, ctx.tenant, key)
+
+      render_hook(view, "switch", %{"id" => "scratch"})
+      assert has_element?(view, "#workbench-state[data-name='Workbench']")
+      assert draft(ctx.tenant, key).dirty
+
+      open(view, "test:new?type=mock")
+      [new_key] = tab_keys(view)
+      type_name(view, "New, not saved")
+      settle(view, ctx.tenant, new_key)
+
+      render_hook(view, "switch", %{"id" => erp.id})
+      assert has_element?(view, "#workbench-state[data-name='Workbench']")
+      assert has_element?(view, "#wb-test-editor-close-warning")
+    end
+
     test "Close all closes the clean tabs before the first dirty one and stops there",
          %{conn: conn} = ctx do
       view = mount_workbench(conn)
@@ -450,6 +478,97 @@ defmodule AlterneraWeb.WorkbenchTestEditorTest do
       settle(view, ctx.tenant, key)
       assert [_] = participants(ctx.tenant, key)
       assert view |> element("#p0-test_name") |> render() =~ "New, kept"
+    end
+
+    # The session idles out 100 ms after its last participant left (ten
+    # minutes outside tests), and would take a new test's draft with it.
+    test "a new test's draft outlasts the idle time while its tab is hidden or set aside",
+         %{conn: conn} = ctx do
+      other = create_tenant()
+      create_membership(ctx.ada, other)
+      view = mount_workbench(conn)
+      open(view, "test:new?type=mock")
+      [key] = tab_keys(view)
+      type_name(view, "New, kept")
+      settle(view, ctx.tenant, key)
+
+      render_hook(view, "minimise", %{})
+      Process.sleep(300)
+      assert draft(ctx.tenant, key).dirty
+
+      for tenant <- [other, ctx.tenant] do
+        render_hook(view, "page", %{"url" => "http://localhost/tests?tenant_id=#{tenant.id}"})
+        Process.sleep(300)
+        assert draft(ctx.tenant, key).dirty
+      end
+
+      render_hook(view, "restore", %{})
+      settle(view, ctx.tenant, key)
+      assert view |> element("#p0-test_name") |> render() =~ "New, kept"
+    end
+
+    # Closed, a new test's tab no longer keeps its session open: the session
+    # idles out again (100 ms in tests) and takes the draft along.
+    test "a closed tab lets go of its new test's session", %{conn: conn} = ctx do
+      view = mount_workbench(conn)
+      open(view, "test:new?type=mock")
+      [key] = tab_keys(view)
+      settle(view, ctx.tenant, key)
+      render_hook(view, "minimise", %{})
+      pid = Sessions.lookup(session_key(ctx.tenant, key))
+      assert is_pid(pid)
+      ref = Process.monitor(pid)
+
+      render_hook(view, "close", %{"key" => key})
+      assert tab_keys(view) == []
+      assert_receive {:DOWN, ^ref, :process, _pid, :normal}, 2_000
+    end
+
+    # An assistant turn reads clean tabs again; the drawn editor stays in its
+    # session and does not say so again.
+    test "stays the tab's after an assistant write, so a switch asks nothing",
+         %{conn: conn} = ctx do
+      {:ok, _erp} = Saved.create(ctx.ada, ctx.tenant.id, "erp", %{})
+      view = mount_workbench(conn)
+      open_test(view, ctx.one)
+      key = "test:" <> ctx.one.id
+      settle(view, ctx.tenant, key)
+
+      send(view.pid, {:assistant_wrote, ctx.tenant.id})
+      settle(view, ctx.tenant, key)
+      type_name(view, "After the assistant")
+      settle(view, ctx.tenant, key)
+
+      render_hook(view, "switch", %{"id" => "scratch"})
+      assert has_element?(view, "#workbench-state[data-name='Workbench']")
+      assert draft(ctx.tenant, key).dirty
+      # The participant left with the tab, not a second one behind it.
+      assert participants(ctx.tenant, key) == []
+    end
+
+    test "a saved test edited without a session after it was hidden asks before a switch",
+         %{conn: conn} = ctx do
+      {:ok, _erp} = Saved.create(ctx.ada, ctx.tenant.id, "erp", %{})
+      view = mount_workbench(conn)
+      open_test(view, ctx.one)
+      key = "test:" <> ctx.one.id
+      settle(view, ctx.tenant, key)
+      render_hook(view, "minimise", %{})
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        # No session can be opened for it any more.
+        :ok = EndedDrafts.put(session_key(ctx.tenant, key), %{how: :discarded})
+        render_hook(view, "restore", %{})
+        settle(view, ctx.tenant, key)
+        type_name(view, "In no draft")
+        # A key pressed marks the editor changed, session or not.
+        view |> element("#p0-test-editor-form") |> render_hook("test_touched", %{})
+        settle(view, ctx.tenant, key)
+      end)
+
+      render_hook(view, "switch", %{"id" => "scratch"})
+      assert has_element?(view, "#workbench-state[data-name='erp']")
+      assert has_element?(view, "#wb-test-editor-close-warning")
     end
 
     test "is left when the tab closes and when the Workbench minimises", %{conn: conn} = ctx do

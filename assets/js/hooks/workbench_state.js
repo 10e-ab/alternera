@@ -244,6 +244,13 @@ export function plainClick(e) {
     !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 }
 
+// Whether the Workbench asks before this click on a tenant switcher's row
+// (`link`): it leaves `tenant`, the one its unsaved tabs are in, in this
+// browser tab.
+export function asksTenantSwitch(e, link, tenant) {
+  return Boolean(tenant && link) && plainClick(e) && link.dataset.tenantSwitch !== tenant;
+}
+
 export function itemToOpen(el) {
   if (!el || typeof el.closest !== "function") return null;
   const opener = el.closest("a[data-workbench-open], button[data-workbench-open]");

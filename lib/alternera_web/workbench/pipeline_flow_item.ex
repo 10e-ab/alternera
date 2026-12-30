@@ -812,6 +812,18 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
     end
   end
 
+  # In every layout: on the canvas no editor is in the session (`editing_key/1`).
+  @impl AlterneraWeb.Workbench.Item
+  def new_draft_key(%{state: state}),
+    do: if(FlowState.new?(state), do: FlowState.draft_key(state))
+
+  # A saved pipeline's draft waits for the next opening. A new one's goes ten
+  # minutes after its last participant left (`Editing.Session`), and a test
+  # edited on the flow is the tab's alone.
+  @impl AlterneraWeb.Workbench.Item
+  def keeps_draft?(%{state: state}),
+    do: not FlowState.new?(state) and not FlowTestEditing.dirty?(state)
+
   @impl AlterneraWeb.Workbench.Item
   def closing?(state), do: state.close_warning or FlowTestEditing.closing_tab?(state)
 

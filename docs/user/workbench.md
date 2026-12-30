@@ -103,8 +103,19 @@ there is nothing to save; **Discard** asks first.
 - Closing an editor's tab with unsaved changes asks first: **Keep
   editing** or **Discard and close**. The test editor and the pipeline
   editor also offer **Close and keep the draft** and **Save and close**.
+- Switching to another Workbench asks first where the changes would be
+  lost ([opening and switching](#opening-and-switching)).
 - Reloading or closing the browser tab asks first while a tab has
-  unsaved changes.
+  unsaved changes that would be lost, also when that tab is minimised or
+  behind another.
+- While someone else is editing an API definition's draft alone, your
+  changes to it stay in your tab. They join the draft when you come back
+  to the tab after the other person has left it, unless that person
+  changed the same field or the text too: a warning then says so, and
+  you save or discard yours in the tab.
+- What you typed into **Send request** is not kept as a draft: closing
+  its tab, switching Workbench or tenant, or reloading drops it without
+  asking.
 - Moving to another page does not ask, since the Workbench and its tabs
   stay open.
 
@@ -160,7 +171,10 @@ The tabs belong to the browser tab.
 - Following a link or typing an address shows that page with the tabs
   minimised.
 - Signing out closes them. So does switching tenant, unless the
-  Workbench has a name ([named Workbenches](#named-workbenches)).
+  Workbench has a name ([named Workbenches](#named-workbenches)). Tabs
+  with unsaved changes that would be lost are set aside instead: the
+  browser asks before you switch, and they are back, minimised, when you
+  return to the tenant. They last as long as the browser tab.
 
 **Back** goes to what you were looking at before you switched or opened
 a tab: the previous tab, or the page with the Workbench minimised. Back
@@ -193,17 +207,26 @@ tabs last as long as the browser tab.
 
 From then on every change is kept: the tabs, the panes and how they are
 split. Nothing in a tab is kept with it but what it shows: a tab opens
-again from the pipeline, test or exchange it shows, and an editor's
-unsaved changes stay its draft. A tab that no longer opens (its pipeline
+again from the pipeline, test or exchange it shows, and the
+unsaved changes of a saved pipeline, test or API definition stay its
+draft. A tab that no longer opens (its pipeline
 deleted, its exchange past the retention) is left out, and you are told
 how many were.
 
 ### Opening and switching
 
 - Click a Workbench in the list to open it, the one you are on too when
-  it is minimised. Its tabs replace the ones on screen, without asking:
-  an editor with unsaved changes keeps them as its draft. A Workbench
+  it is minimised. Its tabs replace the ones on screen. A Workbench
   with no tab opens empty, ready for the next thing you open.
+- A saved pipeline, test or API definition with unsaved changes keeps
+  them as its draft, so nothing asks. Any other editor with unsaved
+  changes (a client, a reverse site, a trigger, a schema, an example, a
+  pipeline test, a pipeline or test not saved yet, or an API definition
+  whose draft someone else is editing alone) comes to the front
+  and asks: **Keep editing**, or discard them and close. No other tab
+  closes and you stay on the Workbench you were on; switch again once
+  the changes are saved or discarded. **New Workbench…** asks the same
+  way.
 - The ring at the left of a row makes that Workbench the active one
   without opening it: minimised, it stays minimised, and the next
   pipeline, test or exchange you open goes into it. The active one has a

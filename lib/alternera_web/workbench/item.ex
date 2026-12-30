@@ -43,6 +43,17 @@ defmodule AlterneraWeb.Workbench.Item do
     * `request_close/1`: Close, × and Escape all ask
       first; `{:ask, state}` keeps the tab open, selected, showing the
       question in `state`.
+    * `keeps_draft?/1`: whether the unsaved changes `request_close/1` asks
+      about outlast the tab, in a draft on the server that opening it again
+      finds. Without the callback they do not: they are the tab's alone, so
+      a switch of Workbench asks first too, and a switch of tenant sets the
+      tab aside.
+    * `new_draft_key/1`: the editing session that holds the draft of a
+      document not saved yet, or nil. It goes when nobody is in it, so the
+      Workbench holds it while the tab is there, drawn or not.
+    * `carry_over/2`: the tab was read again under a drawn editor (an
+      assistant's write); the item carries over what that editor told the
+      old state and will not say again, such as the session it is in.
     * `closing?/1`: the frame leaves out its own Close while the item asks.
     * `deactivate/1`: the tab is no longer drawn (another tab was
       selected, it closed, the Workbench minimised or cleared); the item
@@ -97,6 +108,9 @@ defmodule AlterneraWeb.Workbench.Item do
                       storage_key: 1,
                       handle_info: 3,
                       request_close: 1,
+                      keeps_draft?: 1,
+                      new_draft_key: 1,
+                      carry_over: 2,
                       closing?: 1,
                       deactivate: 1,
                       deactivate: 2,
@@ -205,6 +219,15 @@ defmodule AlterneraWeb.Workbench.Item do
 
   @doc "Whether the tab may close now, or asks first (`{:ask, state}`)."
   @callback request_close(tab :: map()) :: :close | {:ask, state :: term()}
+
+  @doc "Whether the tab's unsaved changes stay in a server draft once it is closed without an answer."
+  @callback keeps_draft?(tab :: map()) :: boolean()
+
+  @doc "The editing session of the draft of a document not saved yet, or nil."
+  @callback new_draft_key(tab :: map()) :: term() | nil
+
+  @doc "The state read again (`fresh`) for a tab, with what its drawn editor told `state`."
+  @callback carry_over(state :: term(), fresh :: term()) :: term()
 
   @doc "Whether the item shows its own question in place of the frame's Close."
   @callback closing?(state :: term()) :: boolean()

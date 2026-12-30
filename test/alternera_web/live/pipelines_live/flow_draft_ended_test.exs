@@ -237,6 +237,30 @@ defmodule AlterneraWeb.PipelinesLive.FlowDraftEndedTest do
     defp tab_keys(view),
       do: :sys.get_state(view.pid).socket.assigns.tabs.tabs |> Enum.map(& &1.key)
 
+    # On the canvas too, where no editor is in the session: hidden, the tab
+    # is the only way back to the draft (`:editing_idle_ms`, 100 ms here).
+    test "a new pipeline drawn on the canvas keeps its draft while hidden",
+         %{conn: conn, tenant: tenant} do
+      {view, _key, document_id, flow} = new_tab(conn)
+      session_key = session_key(tenant, document_id)
+
+      view
+      |> element(flow)
+      |> render_hook("flow_add_at", %{"list" => "implementation", "index" => "0"})
+
+      view |> element("#{flow}-add-upstream") |> render_click()
+      _ = render(view)
+      assert is_pid(Sessions.lookup(session_key))
+
+      render_hook(view, "minimise", %{})
+      Process.sleep(300)
+
+      assert {:ok, %{dirty: true}} = Sessions.draft(session_key)
+      render_hook(view, "restore", %{})
+      _ = render(view)
+      assert has_element?(view, ~s(#{flow} [data-flow-node="implementation/0"]))
+    end
+
     test "the canvas follows another participant's Create and names who",
          %{conn: conn, tenant: tenant, admin: admin} do
       {view, key, document_id, _flow} = new_tab(conn)
@@ -329,13 +353,17 @@ defmodule AlterneraWeb.PipelinesLive.FlowDraftEndedTest do
       assert_no_session(session)
     end
 
-    test "a tab hidden past the idle timeout joins again, on a blank draft",
+    # The Workbench holds a hidden tab's session (`Session.hold/1`); here it
+    # is made to let go, so the session idles out with its draft.
+    test "a hidden tab whose session idled out joins again, on a blank draft",
          %{conn: conn, tenant: tenant, admin: admin} do
       {view, key, document_id, flow} = new_tab(conn)
       hide(view, tenant, admin, key)
       session = session_key(tenant, document_id)
 
-      wait_down(Sessions.lookup(session))
+      held = Sessions.lookup(session)
+      GenServer.cast(held, {:release, view.pid})
+      wait_down(held)
       show(view, key)
 
       assert key in tab_keys(view)

@@ -51,11 +51,13 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionDraft do
   def join(state, user) do
     key = key(state)
     mode = if state.can_write?, do: :edit, else: :watch
+    unsent = unsent(state)
+    left = Map.get(state, :draft_left)
 
     # A session that idles out as it is joined is opened again
     # (`Sessions.with_session/3`).
-    case Sessions.with_session(key, [], &join_as(&1, user, mode)) do
-      {:ok, pid, participant_id, snapshot, mode} ->
+    case Sessions.with_session(key, [], &join_beside(&1, user, mode, left, unsent)) do
+      {:ok, pid, participant_id, snapshot, mode, apart?} ->
         SessionWatch.watch(pid, {:editing, key})
 
         draft = %{
@@ -66,26 +68,29 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionDraft do
           doc: snapshot.document,
           mode: mode,
           participants: Map.get(snapshot, :participants, []),
-          diverged: snapshot.diverged
+          diverged: snapshot.diverged,
+          # The copy the tab's own changes were made on, while they are
+          # apart from what others changed since (`join_beside/5`).
+          apart_from: if(apart?, do: left.doc)
         }
 
-        state = Map.put(state, :draft, draft)
+        state = state |> Map.put(:draft, draft) |> Map.delete(:draft_left)
 
         # A draft with unsaved changes is what the tab shows; a clean one
         # takes what the tab already changed before it joined (an inferred
         # document handed to it as it opened).
-        if snapshot.dirty,
-          do: take(state, snapshot.document),
+        if snapshot.dirty or unsent != [],
+          do: state |> take(snapshot.document) |> resend(unsent),
           else: state |> sync_result(true) |> elem(1)
 
       {:error, reason} ->
         Logger.error("#{@log} draft #{inspect(key)} not joined: #{inspect(reason)}")
-        Map.put(state, :draft, nil)
+        state |> Map.put(:draft, nil) |> Map.delete(:draft_left)
     end
   catch
     :exit, reason ->
       Logger.error("#{@log} draft of #{state.definition.id} not joined: #{inspect(reason)}")
-      Map.put(state, :draft, nil)
+      state |> Map.put(:draft, nil) |> Map.delete(:draft_left)
   end
 
   @doc """
@@ -137,7 +142,46 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionDraft do
     end
   end
 
+  # A tab that only watches keeps them as its own.
+  defp resend(%{draft: %{doc: doc}} = state, [_ | _] = unsent),
+    do: take(state, apply_ops(doc, unsent), doc)
+
   defp resend(state, _unsent), do: state
+
+  # Joins with `unsent`, what a tab that left the draft at `left` still has
+  # to send. Where someone changed the same field since, sending it would
+  # write over that (the document's text is one field): the tab then only
+  # watches, `apart?`, and its changes stay its own, to save or discard.
+  defp join_beside(pid, user, mode, left, unsent) do
+    with {:ok, pid, participant_id, snapshot, mode} <- join_as(pid, user, mode) do
+      cond do
+        not changed_since?(left, snapshot.document, unsent) ->
+          {:ok, pid, participant_id, snapshot, mode, false}
+
+        mode == :watch ->
+          {:ok, pid, participant_id, snapshot, mode, true}
+
+        true ->
+          Session.leave(pid, participant_id)
+
+          with {:ok, pid, participant_id, snapshot, mode} <- join_as(pid, user, :watch),
+               do: {:ok, pid, participant_id, snapshot, mode, true}
+      end
+    end
+  end
+
+  defp changed_since?(_left, _doc, []), do: false
+
+  defp changed_since?(%{doc: before}, doc, unsent) do
+    theirs = MapSet.new(ops(before, doc), &place/1)
+    # What they changed to the very same value is no conflict.
+    mine = MapSet.new(ops(doc, apply_ops(doc, unsent)), &place/1)
+    Enum.any?(unsent, &(place(&1) in theirs and place(&1) in mine))
+  end
+
+  # What an operation sets: a field, or a label.
+  defp place(%{"type" => "set_field", "field" => field}), do: {:field, field}
+  defp place(%{"key" => key}), do: {:label, key}
 
   defp join_as(pid, user, mode) do
     case Session.join(pid, user, mode: mode) do
@@ -155,17 +199,58 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionDraft do
     end
   end
 
-  @doc "Leaves the draft (it stays for the next join): the state without `draft`."
-  def leave(%{draft: %{pid: pid, participant_id: participant_id}} = state) do
-    Session.leave(pid, participant_id)
-    Map.put(state, :draft, nil)
-  catch
-    :exit, reason ->
-      Logger.warning("#{@log} leaving a draft that is gone: #{inspect(reason)}")
-      Map.put(state, :draft, nil)
+  @doc """
+  Leaves the draft (it stays for the next join): the state without `draft`,
+  and in `draft_left` the draft's copy as the tab last had it, which says
+  what of the tab's is not in the draft (`unsent/1`) for the next join.
+  """
+  def leave(%{draft: %{pid: pid, participant_id: participant_id} = draft} = state) do
+    left = %{doc: draft.apart_from || draft.doc, watched?: draft.mode == :watch}
+
+    try do
+      Session.leave(pid, participant_id)
+    catch
+      :exit, reason ->
+        Logger.warning("#{@log} leaving a draft that is gone: #{inspect(reason)}")
+    end
+
+    Map.merge(state, %{draft: nil, draft_left: left})
   end
 
   def leave(state), do: Map.put(state, :draft, nil)
+
+  @doc """
+  Whether the draft has all the tab's changes, or gets the text held back
+  (`flush/1`) as the tab goes. Not when the tab only watches it, when the
+  draft refused a change, or when there is none: the tab then holds them
+  alone.
+  """
+  def kept?(%{draft: %{doc: doc} = draft} = state),
+    do: Map.get(draft, :flush_scheduled, false) or ops(doc, wanted(state)) == []
+
+  def kept?(%{draft_left: %{}} = state), do: unsent(state) == []
+  def kept?(_state), do: false
+
+  @doc "Whether the tab's changes are kept out of the draft it joined (`join/2`)."
+  def apart?(%{draft: %{apart_from: %{}}}), do: true
+  def apart?(_state), do: false
+
+  # What a tab that left the draft has and the draft did not: a tab that
+  # only watches, while someone else edits, sends nothing. Of such a tab
+  # only what differs from the saved definition is its own; where it shows
+  # the saved one (Discard), it did not change the other's draft.
+  defp unsent(%{draft_left: %{doc: doc, watched?: watched?}} = state) do
+    unsent = ops(doc, wanted(state))
+
+    if watched? do
+      own = MapSet.new(ops(saved(state), wanted(state)), &place/1)
+      Enum.filter(unsent, &(place(&1) in own))
+    else
+      unsent
+    end
+  end
+
+  defp unsent(_state), do: []
 
   @doc """
   Sends what the tab's working copy changes against the draft's copy as
@@ -428,6 +513,15 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionDraft do
       "hosts" => attrs.hosts,
       "labels" => state.labels || %{}
     }
+  end
+
+  # The saved definition, as the same document.
+  defp saved(state) do
+    wanted(%{
+      document: state.saved_document,
+      params: state.saved_params,
+      labels: state.saved_labels
+    })
   end
 
   defp ops(doc, wanted) do

@@ -23,6 +23,7 @@ defmodule AlterneraWeb.WorkbenchPipelineTestEditorTest do
   alias Alternera.Testing.PipelineTest
   alias Alternera.Testing.PipelineTests
   alias AlterneraWeb.Workbench.PipelineTestEditorItem
+  alias AlterneraWeb.Workbench.Saved
   alias AlterneraWeb.WorkbenchLive
 
   setup do
@@ -271,6 +272,22 @@ defmodule AlterneraWeb.WorkbenchPipelineTestEditorTest do
     click(view, "#workbench-close")
     click(view, "#wb-pipeline-test-editor-close-discard")
     assert tab_keys(view) == []
+  end
+
+  test "unsaved changes ask before a switch to another Workbench", ctx do
+    test = saved_test(ctx)
+    {:ok, erp} = Saved.create(ctx.admin, ctx.tenant.id, "erp", %{})
+    view = ctx.conn |> log_in_user(ctx.admin) |> mount_workbench()
+    open(view, "pipeline-test:#{test.id}")
+    # The latest named Workbench came back on `init`: the tab is in it.
+    assert has_element?(view, "#workbench-state[data-name='#{erp.name}']")
+    view |> form("#p0-pte-heading-form", %{"name" => "Changed"}) |> render_change()
+
+    render_hook(view, "switch", %{"id" => "scratch"})
+
+    assert has_element?(view, "#workbench-state[data-name='erp']")
+    assert has_element?(view, "#wb-pipeline-test-editor-close-warning")
+    assert has_element?(view, "#p0-pte-name[value='Changed']")
   end
 
   test "a one-sided header rule says its side, and Both sides widens it", ctx do

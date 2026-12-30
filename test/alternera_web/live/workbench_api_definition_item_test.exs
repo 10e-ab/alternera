@@ -486,6 +486,181 @@ defmodule AlterneraWeb.WorkbenchApiDefinitionItemTest do
       send(task.pid, :stop)
     end
 
+    # Without `:collaborative_editing` one user edits and the next only
+    # watches: that tab's edits are in no draft.
+    test "a tab that only watches asks before a switch, and keeps its edit when hidden", ctx do
+      Alternera.Licensing.put_test_override(
+        :features,
+        Map.put(
+          Map.new(Alternera.Licensing.configured_features()),
+          :collaborative_editing,
+          false
+        )
+      )
+
+      {:ok, pid} = Sessions.open(ctx.key, [])
+      {:ok, bobs, _snap} = Session.join(pid, ctx.bob)
+
+      {:ok, _rev} =
+        Session.apply(pid, bobs, %{
+          "type" => "set_field",
+          "field" => "description",
+          "value" => "Bob's"
+        })
+
+      view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+      # The tab joined when it was drawn.
+      _ = render(view)
+
+      assert Enum.sort(Enum.map(Session.snapshot(pid).participants, & &1.mode)) ==
+               [:edit, :watch]
+
+      select_view(view, "settings")
+      # Dirty with Bob's changes alone, which the draft has: nothing to lose.
+      refute has_element?(view, "#workbench-unsaved-guard")
+
+      view
+      |> form("#p0-api-definition-settings-form", api_definition: %{namespace: "mine"})
+      |> render_change()
+
+      assert Session.snapshot(pid).document["namespace"] != "mine"
+      assert has_element?(view, "#workbench-unsaved-guard")
+
+      render_hook(view, "minimise", %{})
+      assert has_element?(view, "#workbench-unsaved-guard")
+      render_hook(view, "restore", %{})
+      _ = render(view)
+      assert has_element?(view, ~s(#p0-api-definition-settings-form [value="mine"]))
+
+      render_hook(view, "save_name", %{"kind" => "new", "workbench" => %{"name" => "erp"}})
+      assert has_element?(view, "#workbench-state[data-name='Workbench']")
+      assert has_element?(view, "#workbench [phx-click='discard_and_close']")
+    end
+
+    # Bob edits, the tab watches with a change of its own and is hidden, Bob
+    # changes the same field and goes: the tab could edit now.
+    test "a tab that watched does not write over what changed while it was hidden", ctx do
+      one_editor()
+      {pid, bobs, stop} = bob_edits(ctx)
+      set = &Session.apply(pid, bobs, %{"type" => "set_field", "field" => &1, "value" => &2})
+      {:ok, _rev} = set.("namespace", "bobs")
+
+      view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+      _ = render(view)
+      select_view(view, "settings")
+
+      view
+      |> form("#p0-api-definition-settings-form", api_definition: %{namespace: "mine"})
+      |> render_change()
+
+      render_hook(view, "minimise", %{})
+      {:ok, _rev} = set.("namespace", "bobs-later")
+      stop.()
+
+      # Shown twice: it does not write over it the second time either.
+      for _time <- 1..2 do
+        render_hook(view, "restore", %{})
+        _ = render(view)
+        _ = render(view)
+
+        {:ok, draft} = Sessions.draft(ctx.key)
+        assert draft.document["namespace"] == "bobs-later"
+        assert has_element?(view, ~s(#p0-api-definition-settings-form [value="mine"]))
+        assert has_element?(view, "#workbench-unsaved-guard")
+        render_hook(view, "minimise", %{})
+      end
+
+      assert_push_event(view, "notification", %{message: "Your changes to" <> _})
+    end
+
+    test "a tab that watched sends its change once it can edit, if nobody changed that", ctx do
+      one_editor()
+      {pid, bobs, stop} = bob_edits(ctx)
+
+      view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+      _ = render(view)
+      select_view(view, "settings")
+
+      view
+      |> form("#p0-api-definition-settings-form", api_definition: %{namespace: "mine"})
+      |> render_change()
+
+      render_hook(view, "minimise", %{})
+
+      {:ok, _rev} =
+        Session.apply(pid, bobs, %{
+          "type" => "set_field",
+          "field" => "description",
+          "value" => "Bob's"
+        })
+
+      stop.()
+      render_hook(view, "restore", %{})
+      _ = render(view)
+      _ = render(view)
+
+      {:ok, draft} = Sessions.draft(ctx.key)
+      assert draft.document["namespace"] == "mine"
+      assert draft.document["description"] == "Bob's"
+    end
+
+    # Discard shows the saved definition; that is no change of the tab's, to
+    # send over the other editor's once it can.
+    test "a watching tab's Discard does not undo the other's changes later", ctx do
+      one_editor()
+      {pid, bobs, stop} = bob_edits(ctx)
+
+      {:ok, _rev} =
+        Session.apply(pid, bobs, %{
+          "type" => "set_field",
+          "field" => "namespace",
+          "value" => "bobs"
+        })
+
+      view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+      _ = render(view)
+      view |> element("#wb-api-definition-discard") |> render_click()
+      _ = render(view)
+      render_hook(view, "minimise", %{})
+      stop.()
+      render_hook(view, "restore", %{})
+      _ = render(view)
+      _ = render(view)
+
+      {:ok, draft} = Sessions.draft(ctx.key)
+      assert draft.document["namespace"] == "bobs"
+    end
+
+    test "an assistant write leaves the tab in its draft", ctx do
+      view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+      _ = render(view)
+      send(view.pid, {:assistant_wrote, ctx.tenant.id})
+      _ = render(view)
+      select_view(view, "settings")
+
+      view
+      |> form("#p0-api-definition-settings-form", api_definition: %{namespace: "after"})
+      |> render_change()
+
+      assert Session.snapshot(Sessions.lookup(ctx.key)).document["namespace"] == "after"
+      refute has_element?(view, "#workbench-unsaved-guard")
+    end
+
+    defp one_editor do
+      Alternera.Licensing.put_test_override(
+        :features,
+        Map.put(Map.new(Alternera.Licensing.configured_features()), :collaborative_editing, false)
+      )
+    end
+
+    # Bob in the draft as its one editor, and how he leaves it. The session
+    # outlives him (`idle_ms`).
+    defp bob_edits(ctx) do
+      {:ok, pid} = Sessions.open(ctx.key, idle_ms: 60_000)
+      {:ok, bobs, _snap} = Session.join(pid, ctx.bob)
+      {pid, bobs, fn -> :ok = Session.leave(pid, bobs) end}
+    end
+
     # The session crashes while the tab holds text the throttle has not sent
     # (`ApiDefinitionDraft`'s `@text_every_ms`): the tab joins a fresh
     # session (`Editing.SessionWatch`) and sends that text to it, rather

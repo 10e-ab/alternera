@@ -93,6 +93,16 @@ defmodule AlterneraWeb.WorkbenchLive do
   first one that asks, which is selected with its question; the tabs after
   it stay open.
 
+  Switching to another Workbench, or starting a new one, asks the same way,
+  but only for a tab whose changes would go with it (`Item.keeps_draft?/1`,
+  `loses_changes/1`): the first such tab is selected with its question, no
+  tab closes, and the user switches again once it is answered. A tab whose
+  changes are in a server draft goes without a word. A switch of tenant
+  cannot be refused here (the page has moved already), so such tabs are set
+  aside (`aside`, per tenant) and come back with the tenant. While there are
+  any, open or aside, `#workbench-unsaved-guard` has the browser ask before
+  a reload, and before the tenant switcher leaves the tenant.
+
   A request for a tab that is open selects it; what the request carries
   beside its key goes to the item first (`Item.reopen/2`: another preview
   exchange for an open pipeline editor).
@@ -121,7 +131,8 @@ defmodule AlterneraWeb.WorkbenchLive do
   The page's tenant is per browser tab and lives in the page's URL
   (`?tenant_id=`, else the user's own), which this view never sees: the
   hook sends the URL after every navigation. A tab carries the tenant it
-  opened in; a page that switches tenant clears the Workbench.
+  opened in; a page that switches tenant clears the Workbench, but for the
+  tabs set aside for their unsaved changes.
 
   ## Named Workbenches
 
@@ -148,6 +159,8 @@ defmodule AlterneraWeb.WorkbenchLive do
   import AlterneraWeb.NotificationHelpers
 
   alias Alternera.Assistant.ConversationServer
+  alias Alternera.Editing.Session
+  alias Alternera.Editing.Sessions
   alias Alternera.Pipelines.ApiDefinitions
   alias Alternera.Pipelines.RequestDraft
   alias Alternera.Pipelines.SchemaRegistry
@@ -216,6 +229,11 @@ defmodule AlterneraWeb.WorkbenchLive do
       # Scratch), Scratch's tabs kept while a named one shows, the switcher.
       |> assign(:current, nil)
       |> assign(:scratch, nil)
+      # The tabs left in another tenant with changes only they hold, by
+      # tenant: `%{workbench: id | nil, tabs: [tab]}` (`set_aside/2`).
+      |> assign(:aside, %{})
+      # The editing sessions this process holds open (`hold_new_drafts/1`).
+      |> assign(:held_sessions, MapSet.new())
       |> assign(:saved_snapshot, nil)
       |> assign(:save_timer, nil)
       |> assign(:save_failed?, false)
@@ -276,6 +294,7 @@ defmodule AlterneraWeb.WorkbenchLive do
       |> assign(:can_split?, Tabs.can_split?(assigns.tabs))
       |> assign(:drawn, Tabs.drawn(assigns.tabs))
       |> assign(:frame_state, frame_state(assigns))
+      |> assign(:unsaved_here?, loses_changes(assigns.tabs.tabs) != [])
 
     ~H"""
     <div
@@ -298,6 +317,19 @@ defmodule AlterneraWeb.WorkbenchLive do
         data-name={if(@current, do: @current.name, else: "Workbench")}
         data-count={length(@tabs.tabs)}
       >{if(@current, do: @current.name, else: "Workbench")} · {length(@tabs.tabs)}</span>
+
+      <%!-- Changes only a tab holds, whether it is drawn or not: a reload
+           loses them, and the tenant switcher puts them out of sight. --%>
+      <div
+        :if={@unsaved_here? or @aside != %{}}
+        id="workbench-unsaved-guard"
+        phx-hook="UnsavedGuard"
+        data-reload-only
+        data-tenant={@unsaved_here? && @page_tenant_id}
+        data-tenant-message="Workbench tabs with unsaved changes stay behind in this tenant, and come back when you return to it. Switch tenant?"
+        class="hidden"
+      >
+      </div>
 
       <.palette_entries :if={@initialised?} current={@current} saved={@saved_list} />
 
@@ -870,8 +902,12 @@ defmodule AlterneraWeb.WorkbenchLive do
       )
       when kind in ["name", "new", "rename"] do
     shown? = frame_shown?(socket.assigns)
+    asking = if kind == "new", do: ask_before_leaving(socket), else: :leave
 
-    case save_name(socket, String.to_existing_atom(kind), name) do
+    case with(:leave <- asking, do: save_name(socket, String.to_existing_atom(kind), name)) do
+      {:ask, socket} ->
+        {:noreply, close_switcher(socket)}
+
       {:ok, socket} ->
         socket = socket |> close_switcher() |> refresh_saved_list()
         empty_open? = shown? and Tabs.empty?(socket.assigns.tabs)
@@ -885,8 +921,9 @@ defmodule AlterneraWeb.WorkbenchLive do
 
   # A row of the switcher: Scratch (`"scratch"`) or a named Workbench. The
   # one shown leaves first: a named one is saved and let go, Scratch's tabs
-  # are kept here. Its tabs close without asking (an editor keeps its
-  # draft), and the other's open in their place.
+  # are kept here. Its tabs close and the other's open in their place,
+  # unless one holds changes no draft keeps: that one asks, and the switch
+  # does not happen (`ask_before_leaving/1`).
   #
   # A row's click makes that Workbench the active one and opens it (an
   # empty one in its empty frame). Its tick (`"activate" => "true"`) only
@@ -896,18 +933,10 @@ defmodule AlterneraWeb.WorkbenchLive do
     activate? = params["activate"] == "true"
     minimised? = activate? and not frame_shown?(socket.assigns)
     socket = close_switcher(socket)
-    current_id = socket.assigns.current && socket.assigns.current.id
 
-    cond do
-      (target == "scratch" and is_nil(current_id)) or target == current_id ->
-        {:noreply, if(activate?, do: socket, else: open_frame(socket))}
-
-      target == "scratch" ->
-        {:noreply, switch_to_scratch(socket, minimised?)}
-
-      true ->
-        {:noreply, switch_to_saved(socket, target, minimised?)}
-    end
+    if target == current_target(socket.assigns.current),
+      do: {:noreply, if(activate?, do: socket, else: open_frame(socket))},
+      else: {:noreply, switch_to(socket, target, minimised?)}
   end
 
   # Deletes the named Workbench shown; its tabs stay open, in Scratch.
@@ -1191,6 +1220,7 @@ defmodule AlterneraWeb.WorkbenchLive do
      socket
      |> detach_current()
      |> assign(:scratch, nil)
+     |> assign(:aside, %{})
      |> change(&Tabs.close_all/1)
      |> push_event("workbench:clear", %{})}
   end
@@ -1352,6 +1382,35 @@ defmodule AlterneraWeb.WorkbenchLive do
 
   defp ask_close(%{type: module} = tab) do
     if implements?(module, :request_close, 1), do: module.request_close(tab), else: :close
+  end
+
+  # The tabs that would ask before closing and whose changes no server draft
+  # keeps (`Item.keeps_draft?/1`), each with its asking state.
+  defp loses_changes(tabs) do
+    Enum.flat_map(tabs, fn %{type: module} = tab ->
+      with {:ask, state} <- ask_close(tab),
+           false <- implements?(module, :keeps_draft?, 1) and module.keeps_draft?(tab) do
+        [{tab, state}]
+      else
+        _nothing_lost -> []
+      end
+    end)
+  end
+
+  # Before the Workbench shown makes way for another: `:leave`, or the first
+  # tab that would lose its changes selected with its question.
+  defp ask_before_leaving(socket) do
+    case loses_changes(socket.assigns.tabs.tabs) do
+      [] ->
+        :leave
+
+      [{%{key: key, title: title}, state} | _rest] ->
+        {:ask,
+         socket
+         |> assign(:tabs, Tabs.put_state(socket.assigns.tabs, key, state))
+         |> change(&(&1 |> Tabs.select(key) |> Tabs.restore()))
+         |> notify_info("#{title} has unsaved changes. Save or discard them, then switch again.")}
+    end
   end
 
   # The frame's heading and the tab's tooltip (`Item.heading/1`, else the label).
@@ -1558,9 +1617,42 @@ defmodule AlterneraWeb.WorkbenchLive do
       |> Map.put(:scratch, scratch)
 
     socket
+    |> hold_new_drafts()
     |> publish_on_screen()
     |> push_event("workbench:persist", payload)
     |> schedule_save()
+  end
+
+  # A test or pipeline not saved yet has its draft in an editing session that
+  # ends, and takes the draft along, a while after its last participant
+  # left; and a tab not drawn has left. So this process holds the session of
+  # each such tab (`Session.hold/1`), open or set aside, and lets go of those
+  # whose tab is gone.
+  defp hold_new_drafts(%{assigns: %{held_sessions: held}} = socket) do
+    aside = Enum.flat_map(socket.assigns.aside, fn {_tenant_id, %{tabs: tabs}} -> tabs end)
+
+    wanted =
+      for %{type: module} = tab <- socket.assigns.tabs.tabs ++ aside,
+          implements?(module, :new_draft_key, 1),
+          key = module.new_draft_key(tab),
+          pid = Sessions.lookup(key),
+          into: %{},
+          do: {pid, key}
+
+    for pid <- held, not is_map_key(wanted, pid), do: Session.release(pid)
+
+    holding =
+      for {pid, key} <- wanted, pid in held or hold_session(pid, key), into: MapSet.new(), do: pid
+
+    assign(socket, :held_sessions, holding)
+  end
+
+  defp hold_session(pid, key) do
+    Session.hold(pid) == :ok
+  catch
+    :exit, reason ->
+      Logger.warning("[Workbench] The draft #{inspect(key)} is not held: #{inspect(reason)}")
+      false
   end
 
   # ---- Named Workbenches -----------------------------------------------------
@@ -1698,6 +1790,18 @@ defmodule AlterneraWeb.WorkbenchLive do
     end
   end
 
+  # The switcher's name for the Workbench shown (`current`).
+  defp current_target(nil), do: "scratch"
+  defp current_target(%{id: id}), do: id
+
+  defp switch_to(socket, target, minimised?) do
+    case ask_before_leaving(socket) do
+      {:ask, socket} -> socket
+      :leave when target == "scratch" -> switch_to_scratch(socket, minimised?)
+      :leave -> switch_to_saved(socket, target, minimised?)
+    end
+  end
+
   defp switch_to_scratch(socket, minimised?) do
     scratch = socket.assigns.scratch
 
@@ -1785,8 +1889,9 @@ defmodule AlterneraWeb.WorkbenchLive do
   end
 
   # The Workbench shown makes way for another: a named one is saved and let
-  # go, Scratch's tabs are kept (`scratch`). Its tabs close without asking;
-  # an editor keeps its draft (`Item.deactivate/1`).
+  # go, Scratch's tabs are kept (`scratch`). Its tabs close; what would be
+  # lost with them was asked about before (`ask_before_leaving/1`), and the
+  # other editors keep their drafts (`Item.deactivate/1`).
   defp leave_current(socket) do
     socket =
       case socket.assigns.current do
@@ -2137,7 +2242,7 @@ defmodule AlterneraWeb.WorkbenchLive do
              :close <- ask_close(tab),
              {:ok, fresh} <- load_tab(socket, tab.key, tab.tenant_id),
              true <- fresh.key == tab.key do
-          Tabs.put_state(tabs, tab.key, fresh.state)
+          Tabs.put_state(tabs, tab.key, carry_over(tab, fresh.state))
         else
           {:error, reason} ->
             Logger.info(
@@ -2153,6 +2258,9 @@ defmodule AlterneraWeb.WorkbenchLive do
 
     assign(socket, :tabs, tabs)
   end
+
+  defp carry_over(%{type: module, state: state}, fresh),
+    do: if(implements?(module, :carry_over, 2), do: module.carry_over(state, fresh), else: fresh)
 
   # The page's URL, and from it the page's tenant: its `tenant_id`
   # parameter as `LiveUserAuth` resolves it, else the user's own. Read again
@@ -2183,12 +2291,21 @@ defmodule AlterneraWeb.WorkbenchLive do
   # kept beside it are dropped: both are of the tenant left. Then the new
   # tenant's latest named Workbench no other browser tab shows comes back,
   # minimised (`attach_latest/1`), unless `attach: false` (a tab about to
-  # open in it) or the hook has not said what it kept yet (`init`).
+  # open in it) or the hook has not said what it kept yet (`init`). Tabs with
+  # changes only they hold are set aside for the tenant left, and those set
+  # aside for the new one come back (`set_aside/2`, `bring_back/2`).
   defp switch_tenant(socket, tenant_id, opts \\ []) do
     if tenant_id == socket.assigns.page_tenant_id do
       socket
     else
-      socket = socket |> save_now() |> detach_current() |> assign(:scratch, nil)
+      workbench_id = socket.assigns.current && socket.assigns.current.id
+
+      socket =
+        socket
+        |> save_now()
+        |> detach_current()
+        |> assign(:scratch, nil)
+        |> set_aside(workbench_id)
 
       socket =
         if Tabs.empty?(socket.assigns.tabs) do
@@ -2207,11 +2324,83 @@ defmodule AlterneraWeb.WorkbenchLive do
 
       socket = socket |> put_page_tenant(tenant_id) |> refresh_saved_list()
 
-      if Keyword.get(opts, :attach, true) and socket.assigns.initialised? and
-           socket.assigns.active?,
-         do: socket |> attach_latest() |> persist(),
-         else: socket
+      show_tenants(socket, tenant_id, Keyword.get(opts, :attach, true))
     end
+  end
+
+  # What the page's new tenant has to show: the tabs set aside for it, else
+  # its latest free named Workbench.
+  defp show_tenants(%{assigns: %{aside: aside}} = socket, tenant_id, _attach?)
+       when is_map_key(aside, tenant_id),
+       do: bring_back(socket, tenant_id)
+
+  defp show_tenants(%{assigns: %{initialised?: true, active?: true}} = socket, _tenant_id, true),
+    do: socket |> attach_latest() |> persist()
+
+  defp show_tenants(socket, _tenant_id, _attach?), do: socket
+
+  # Keeps the tabs whose changes would be lost (`loses_changes/1`) for the
+  # page's return to its tenant, as they are once no longer drawn, with the
+  # named Workbench they were in. In this process only, as an open tab's.
+  defp set_aside(socket, workbench_id) do
+    socket = hold_new_drafts(socket)
+    before = socket.assigns.tabs
+    tabs = before |> Tabs.minimise() |> deactivate_left(before)
+
+    case loses_changes(tabs.tabs) do
+      [] ->
+        assign(socket, :tabs, tabs)
+
+      losing ->
+        kept = %{workbench: workbench_id, tabs: Enum.map(losing, &elem(&1, 0))}
+
+        socket
+        |> assign(:tabs, tabs)
+        |> update(:aside, &Map.put(&1, socket.assigns.page_tenant_id, kept))
+        |> notify_info(
+          "Workbench tabs with unsaved changes wait in the tenant you left, " <>
+            "until you return to it: " <> Enum.map_join(kept.tabs, ", ", & &1.title)
+        )
+    end
+  end
+
+  # The named Workbench tabs set aside were in, shown again when it can be.
+  defp show_left(socket, nil), do: socket
+
+  defp show_left(socket, id) do
+    with {:ok, record} <-
+           Saved.get(socket.assigns.current_user, socket.assigns.page_tenant_id, id),
+         false <- Saved.held_elsewhere?(record.id) do
+      show_saved(socket, record, true)
+    else
+      reason ->
+        Logger.info(
+          "[Workbench] The tabs set aside come back in Scratch, not in saved Workbench #{id}: " <>
+            if(reason == true, do: "another browser tab shows it", else: inspect(reason))
+        )
+
+        socket
+    end
+  end
+
+  # The tabs set aside for `tenant_id`, minimised, in the named Workbench they
+  # were in unless it is gone or another browser tab shows it; then, and for
+  # Scratch's, in Scratch.
+  defp bring_back(socket, tenant_id) do
+    {%{workbench: id, tabs: kept}, aside} = Map.pop(socket.assigns.aside, tenant_id)
+    socket = assign(socket, :aside, aside)
+
+    socket
+    |> show_left(id)
+    |> change(fn tabs ->
+      kept
+      |> Enum.reduce(tabs, fn tab, tabs ->
+        if Tabs.open?(tabs, tab.key),
+          do: Tabs.put_state(tabs, tab.key, tab.state),
+          else: Tabs.open(tabs, tab)
+      end)
+      |> Tabs.minimise()
+    end)
   end
 
   # The page tenant's pipeline saves (`Changes.Meta`), whoever made them:

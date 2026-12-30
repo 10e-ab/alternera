@@ -6,6 +6,7 @@
 // does a link the Workbench opens as a tab. Two of these can be drawn at once
 // (a flow test's bar, its text); one answer does for both.
 import { takesClick } from "./workbench";
+import { asksTenantSwitch } from "./workbench_state";
 
 // In development, phoenix_live_reload reloads the page when a web file
 // changes. A guard marked `data-survives-reload` protects a draft stored on
@@ -37,6 +38,19 @@ export default {
         event.stopImmediatePropagation();
       }
     };
+    // `data-tenant`: a navigation keeps the changes, but the tenant switcher
+    // puts them out of sight until the user is back in that tenant. A click
+    // that opens another browser tab leaves nothing.
+    this.onTenantClick = (event) => {
+      const link = event.target.closest?.("a[data-tenant-switch]");
+      if (event.unsavedGuardAsked || !asksTenantSwitch(event, link, this.el.dataset.tenant)) return;
+      event.unsavedGuardAsked = true;
+      if (!window.confirm(this.el.dataset.tenantMessage)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    };
+    window.addEventListener("click", this.onTenantClick, true);
     window.addEventListener("beforeunload", this.onBeforeUnload);
     // `data-reload-only`: changes a LiveView navigation keeps (a Workbench
     // tab's, which outlives the page), so only a reload or a closed tab asks.
@@ -46,5 +60,6 @@ export default {
   destroyed() {
     window.removeEventListener("beforeunload", this.onBeforeUnload);
     window.removeEventListener("click", this.onClick, true);
+    window.removeEventListener("click", this.onTenantClick, true);
   },
 };

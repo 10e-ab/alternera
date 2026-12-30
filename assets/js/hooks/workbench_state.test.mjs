@@ -125,6 +125,15 @@ test("only a plain click is the Workbench's; a modified one is the browser's", (
   assert.equal(S.plainClick(null), false);
 });
 
+test("the tenant switcher asks only when its click leaves the unsaved tabs' tenant", () => {
+  const link = { dataset: { tenantSwitch: "b" } };
+  assert.equal(S.asksTenantSwitch({ button: 0 }, link, "a"), true);
+  assert.equal(S.asksTenantSwitch({ button: 0 }, link, "b"), false);
+  assert.equal(S.asksTenantSwitch({ button: 0, metaKey: true }, link, "a"), false);
+  assert.equal(S.asksTenantSwitch({ button: 0 }, link, undefined), false);
+  assert.equal(S.asksTenantSwitch({ button: 0 }, null, "a"), false);
+});
+
 test("scroll areas are kept per tab and found again by their path", () => {
   const leaf = { children: [], parentElement: null };
   const mid = { children: [{}, leaf], parentElement: null };

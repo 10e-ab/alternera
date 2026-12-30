@@ -684,7 +684,9 @@ compare-and-set is what keeps two instances apart without a cluster
 grows; a save and *Take theirs* advance it with `rebase`. Nothing deletes
 a draft by age: a save, *Discard* on the list, or the pipeline's destroy
 (`Pipelines.Changes.DiscardEditingDraft`) does, and so does a session
-that idles out on a `new:` key, whose draft nobody can reopen.
+that idles out on a `new:` key, whose draft nobody can reopen. While a
+Workbench tab still can, its process holds the session (`Session.hold/1`)
+and it does not idle out.
 The draft log is also what the editor's Activity panel shows: the
 snapshot carries its last 50 entries (`activity`), and the session sends
 `{:activity, [entry]}` after each operation and when the stored pipeline
@@ -2665,7 +2667,9 @@ topic (`ConversationServer.user_topic/1`): on
 `{:assistant_wrote, tenant_id}`, sent after a turn that wrote,
 `refresh_tabs/2` loads again each tab of that tenant that would close
 without asking (no unsaved changes, `Item.request_close/1`) and keeps the
-fresh state when the key is unchanged, so the tab shows the write. A flow
+fresh state when the key is unchanged, so the tab shows the write. What
+the drawn editor told the old state and does not say again, the editing
+session it is in, goes over to the new one (`Item.carry_over/2`). A flow
 tab is left alone, since it follows the pipeline's saves itself and holds
 an editing session, and a tab that no longer loads keeps what it showed.
 
@@ -3548,7 +3552,23 @@ showed) keeps an empty frame up (`empty_open?`, with the switcher and
 Minimise); `change/2` and `restore/2` clear it once there are tabs again,
 and `minimise` clears it.
 
-Switching (`switch`) leaves the Workbench shown (`leave_current/1`: a
+Switching (`switch`), and New Workbench with tabs open, first look for a
+tab that would lose changes (`loses_changes/1`): one whose
+`Item.request_close/1` asks and whose `Item.keeps_draft?/1` does not say
+that a server draft has them. A saved test, a saved pipeline and an API
+definition keep theirs, if the draft has the changes: an API definition
+tab that only watches, while someone else edits, sends the draft nothing,
+and a test editor that joined no session has none
+(`{:test_editor_no_session}`). A new test's or
+pipeline's draft goes ten minutes after its last participant left
+(`Editing.Session`), and every other editor holds its changes in the
+tab's state alone, as does a test edited on a pipeline's flow. The first such tab is
+selected with its own question, no tab closes and the switch does not
+happen (`ask_before_leaving/1`); the user switches again once it is
+answered. The Send request tab has no `request_close/1`, so it goes
+without asking, as it does on Close.
+
+With nothing to lose, switching leaves the Workbench shown (`leave_current/1`: a
 named one is saved and let go, Scratch's tabs are kept in `scratch`),
 closes its tabs through `change/2`, so drawn editors are deactivated and
 keep their drafts, and restores the other's snapshot with `restore/2`;
@@ -3576,9 +3596,38 @@ page's, and so no tab came back, it shows the page tenant's latest free
 one instead. With no stored copy and no tab yet, it shows
 the tenant's latest named Workbench no other process holds
 (`Saved.latest_free/2`), minimised. A tenant switch (`switch_tenant/3`)
-saves and lets go of the one shown, drops `scratch`, clears the tabs as
-before and then does the same for the new tenant; `{:workbench_open, key,
+saves and lets go of the one shown, drops `scratch`, sets aside the tabs
+that would lose changes (`set_aside/2`), clears the others
+and then does the same for the new tenant; `{:workbench_open, key,
 tenant_id}` switches with `attach: false`, since a tab is about to open.
+
+A tab not drawn has left its editing session, which for a new test or
+pipeline would end the draft in those ten minutes. The Workbench's process
+therefore holds the session of each such tab, open or aside
+(`Item.new_draft_key/1`, `Session.hold/1`, `hold_new_drafts/1`): a monitor
+rather than a participant, so nobody sees it. It lets go
+(`Session.release/1`) once the tab is neither, and the ten minutes start
+then, or when the process exits.
+
+An API definition tab that watched may join as the editor when it is shown
+again. It then sends the draft what it changed itself
+(`ApiDefinitionDraft.unsent/1`: what differs from the draft's copy it last
+had and from the saved definition), unless someone changed the same field
+or label since: the text is one field, so sending it would write over
+theirs. Then the tab only watches (`apart_from`), says so in a warning,
+and keeps its changes for the user to save or discard.
+
+The page has moved by the time the Workbench hears of its tenant, so that
+switch cannot be refused. The tabs set aside wait in the process
+(`aside`, by tenant, with the id of the named Workbench they were in) and
+come back minimised with the tenant (`bring_back/2`): in that Workbench,
+or in Scratch when it is gone or another browser tab shows it. While any
+tab would lose changes, open or aside, the Workbench draws
+`#workbench-unsaved-guard` (the `UnsavedGuard` hook with
+`data-reload-only`), so a reload asks whether the tab is drawn or not.
+With such a tab open it carries `data-tenant`, and the hook also asks
+before a plain click on a tenant switcher's row for another tenant
+(`asksTenantSwitch` in `workbench_state.js`).
 
 === The Search page's per-type cache
 

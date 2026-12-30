@@ -299,9 +299,18 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
   @impl Workbench.Item
   def closing?(state), do: state.close_warning
 
+  # The draft has the document, settings and labels, but not a label still
+  # being typed; and there is none when it could not be joined.
   @impl Workbench.Item
-  def deactivate(%{state: state}),
-    do: %{ApiDefinitionDraft.leave(state) | close_warning: false}
+  def keeps_draft?(%{state: state}),
+    do: ApiDefinitionDraft.kept?(state) and String.trim(state.new_label["key"]) == ""
+
+  # Text the draft has not been sent yet goes first: the tab may be closing.
+  @impl Workbench.Item
+  def deactivate(%{state: state}) do
+    state = state |> ApiDefinitionDraft.flush() |> ApiDefinitionDraft.leave()
+    %{state | close_warning: false}
+  end
 
   # The component's change: the tab's next state and what the Workbench does.
   @impl Workbench.Item
@@ -447,9 +456,20 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
       ),
       do: {:ok, ApiDefinitionDraft.flush(state), []}
 
-  def handle_info({:api_definition_join, key}, %{key: key, state: state}, %{current_user: user}),
-    do:
-      {:ok, if(Map.get(state, :draft), do: state, else: ApiDefinitionDraft.join(state, user)), []}
+  def handle_info({:api_definition_join, key}, %{key: key, state: state}, %{current_user: user}) do
+    state = if Map.get(state, :draft), do: state, else: ApiDefinitionDraft.join(state, user)
+
+    effects =
+      if ApiDefinitionDraft.apart?(state),
+        do: [
+          {:notify, :warning,
+           "Your changes to #{state.definition.name} are in this tab only: someone else " <>
+             "changed the same parts of its draft meanwhile. Save or discard yours here."}
+        ],
+        else: []
+
+    {:ok, state, effects}
+  end
 
   # The shared draft's session went down (`Editing.SessionWatch`): joined
   # again.
@@ -505,6 +525,10 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
     </span>
     """
   end
+
+  # The drawn tab joins once per mount, so it stays in the draft it is in.
+  @impl Workbench.Item
+  def carry_over(state, fresh), do: Map.put(fresh, :draft, Map.get(state, :draft))
 
   # The tab's shared draft, while it is in one.
   @impl Workbench.Item
