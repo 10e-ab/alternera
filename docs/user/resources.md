@@ -23,7 +23,7 @@ opens it.
 
 ## The Resources page
 
-[**Resources**](app:/resources) in the top navigation lists the resources of
+[**Resources**](app:/resources) in the sidebar lists the resources of
 the current tenant, grouped by package, each with its number of records.
 Open one to see its records in a table with the columns the resource names.
 **API** beside the record buttons opens the resource's REST operations in

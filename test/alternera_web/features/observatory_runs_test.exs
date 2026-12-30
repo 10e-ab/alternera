@@ -199,7 +199,7 @@ defmodule AlterneraWeb.Features.ObservatoryRunsTest do
     test "a tab switch and a time range change drop the page", %{conn: conn} do
       conn
       |> visit(@page <> "?page=2")
-      |> click_button("[data-tab-item]", "System Tests")
+      |> click_button("#observatory-tabs [data-tab-item]", "System Tests")
       |> assert_url(@page, query_params: %{"tab" => "system"})
 
       conn

@@ -19,7 +19,7 @@ before the request is submitted.
 
 ## The Requests and Tasks tabs
 
-[**Specs**](app:/specs) in the top navigation has three tabs.
+[**Specs**](app:/specs) in the sidebar has three tabs.
 [**Requests**](app:/work) and [**Tasks**](app:/work?list=tasks) are two
 of them, each with the count of what is still open and a filter panel
 above the list; the first, **Specs**, is described in [Specs](specs.md).
@@ -52,6 +52,14 @@ nothing), when it is due (marked late when it is past), and its state:
 **Everyone's**, **Search** also finds the task's request and system, and
 **Due** takes the place of **Wanted by**. In its actions **New task**
 opens the form that adds a task, as **Add a task** under the list does.
+The sidebar has quick filters under the tabs, each with how many it leaves
+within the other filters. On **Requests** they are **Waiting for me**,
+**Open** and **Overdue** (the desired date has passed and the request is
+still open), on **Tasks** **Open** (not done), **Overdue** and
+**Waiting**. They set **Whose**, **State** and **Wanted by** or **Due**.
+The first one is **All of mine**, or **All requests** or **All tasks**
+while **Whose** is **Everyone's**.
+
 The filter is kept when you switch tabs, except a **State** or **Type**
 the other tab does not have.
 

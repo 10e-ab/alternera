@@ -1,9 +1,9 @@
 defmodule AlterneraWeb.Components.ListPage do
   @moduledoc """
   What every list page (a table under a filter card) has around its list:
-  `list_header/1`, the title with the page's actions, where the button that
-  makes a new row always stands; and `list_line/1`, the one line above the
-  table with the count and the view switch.
+  `list_line/1`, the one line above the table with the count and the view
+  switch, and `scan_cap_note/1`. The page's name and its actions, the button
+  that makes a new row among them, are the frame's (`Layouts.app`).
 
   `<.alternera_filter_panel>` draws the filter card and, given a
   `displayed_count`, the list line under it. A page calls `list_line/1`
@@ -11,50 +11,10 @@ defmodule AlterneraWeb.Components.ListPage do
   """
   use Phoenix.Component
 
-  import AlterneraWeb.Components.HelpLink, only: [help_link: 1]
   import AlterneraWeb.Components.Icon, only: [icon: 1]
   import AlterneraWeb.CoreComponents, only: [format_integer: 1]
 
   alias AlterneraWeb.ProxyMonitor.Shared.ScanCap
-
-  @doc """
-  A list page's heading. The `action` slot holds its actions: secondary ones
-  first (Export, Import), then the primary one last.
-
-      <.list_header title="Systems" topic={:systems} subtitle="The systems …">
-        <:action>
-          <.alternera_button id="new-system" phx-click="new_system">…</.alternera_button>
-        </:action>
-      </.list_header>
-  """
-  attr :title, :string, required: true
-  attr :topic, :atom, default: nil, doc: "the help topic beside the title"
-  attr :subtitle, :string, default: nil
-  slot :note, doc: "beside the title, such as (Paused)"
-  slot :inner_block, doc: "under the subtitle, such as a stat line"
-  slot :action
-
-  def list_header(assigns) do
-    ~H"""
-    <div class="mb-4 flex flex-wrap items-start justify-between gap-3">
-      <div class="min-w-0 flex-1 basis-80">
-        <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
-          {@title} <.help_link :if={@topic} topic={@topic} />
-          {render_slot(@note)}
-        </h1>
-        <p :if={@subtitle} class="mt-1 text-sm text-gray-600 dark:text-gray-300">{@subtitle}</p>
-        {render_slot(@inner_block)}
-      </div>
-      <div
-        :if={@action != []}
-        class="flex flex-wrap items-center gap-2"
-        data-palette-section="Actions"
-      >
-        {render_slot(@action)}
-      </div>
-    </div>
-    """
-  end
 
   @doc """
   The line above a list: how many rows it shows, what the page adds to that

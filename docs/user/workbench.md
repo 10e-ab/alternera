@@ -29,7 +29,7 @@ as a tab.
 - A link such as `/monitor?trace=<id>` or `/tests/<id>/edit` opens its
   tab and leaves the page at its list.
 
-The **Workbench** button in the navigation bar shows how many tabs there
+The **Workbench** button in the sidebar shows how many tabs there
 are, with the Workbench's name on a wide window. It opens the list of
 your Workbenches ([named Workbenches](#named-workbenches)); click the
 one you are on to bring its tabs back on screen.
@@ -115,7 +115,7 @@ does the × at the frame's top right, which a Workbench split into panes
 does not have. A click beside the frame does nothing.
 
 Minimised, the Workbench is one click away: the **Workbench** button in
-the navigation bar opens the list, and a click on the Workbench you are
+the sidebar opens the list, and a click on the Workbench you are
 on shows its tabs again. Opening a tab from a page brings it back too.
 
 ## Splitting into panes
@@ -176,7 +176,7 @@ each thing you work on. Your named Workbenches are your own: no other
 member sees them.
 
 The list of your Workbenches in the tenant you are in opens from the
-**Workbench** button in the navigation bar, and from the name button at
+**Workbench** button in the sidebar, and from the name button at
 the left of the Workbench's own tab row. The command palette's **Switch
 Workbench: <name>** opens another of them, or **Scratch**, from
 anywhere.

@@ -173,6 +173,16 @@ defmodule AlterneraWeb.WorkbenchSavedTest do
 
       render_hook(view, "toggle_switcher", %{})
       refute has_element?(view, "#workbench-switcher")
+
+      # Placed above the button, it ends inside the window's top edge.
+      render_hook(view, "toggle_switcher", %{"left" => 16, "bottom" => 212})
+
+      assert has_element?(
+               view,
+               ~s(#workbench-switcher[style*="bottom: 212px"][style*="max-height: calc(100dvh - 212px"])
+             )
+
+      render_hook(view, "toggle_switcher", %{})
     end
 
     test "Scratch with tabs offers both Save these tabs and New Workbench", ctx do

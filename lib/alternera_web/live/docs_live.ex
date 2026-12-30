@@ -13,7 +13,7 @@ defmodule AlterneraWeb.DocsLive do
   link to the tenant page carries a `{tenant}` placeholder that is filled
   with the reader's current tenant here, or unlinked when there is none,
   and a tenant chosen for this browser tab (`?tenant_id=`) is carried into
-  every app link so the target opens on the same tenant, as the navbar
+  every app link so the target opens on the same tenant, as the sidebar
   does.
 
   Which rendering a reader gets is `UserDocs.edition/0`, taken at mount:

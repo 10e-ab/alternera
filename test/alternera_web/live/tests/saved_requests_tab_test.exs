@@ -14,7 +14,7 @@ defmodule AlterneraWeb.Tests.SavedRequestsTabTest do
   alias Alternera.Testing.SavedRequest
 
   @path "/tests?tests_tab=saved_requests"
-  @tab "button[phx-click='select_tab'][phx-value-tab='saved_requests']"
+  @tab "#tests-tabs button[phx-value-tab='saved_requests']"
   @off "The simulator is turned off for this tenant."
   @gone "That saved request is gone."
   @notify_timeout 5_000
@@ -175,7 +175,7 @@ defmodule AlterneraWeb.Tests.SavedRequestsTabTest do
 
     refute has_element?(view, @tab)
     refute has_element?(view, "#saved-requests-tab")
-    assert has_element?(view, "button.alternera-tab-active[phx-value-tab='mocks_spies']")
+    assert has_element?(view, "button[aria-current=page][phx-value-tab='mocks_spies']")
   end
 
   test "who became a log_viewer under an open tab opens and deletes nothing", ctx do
@@ -217,7 +217,7 @@ defmodule AlterneraWeb.Tests.SavedRequestsTabTest do
 
       refute has_element?(view, @tab)
       refute has_element?(view, "#saved-requests-tab")
-      assert has_element?(view, "button.alternera-tab-active[phx-value-tab='mocks_spies']")
+      assert has_element?(view, "button[aria-current=page][phx-value-tab='mocks_spies']")
     end
 
     test "a tenant that never switched it on has no tab", _ctx do

@@ -1,4 +1,5 @@
 <Layouts.app
+  page={:record}
   flash={@flash}
   current_scope={@current_scope}
   current_user={@current_user}
@@ -10,6 +11,120 @@
   current_uri={href(@tenant_query, "/specs")}
   active_section={:specs}
 >
+  <%!-- Two ids: the in-place fields keep their own DOM
+       (phx-update="ignore"), so the editable title must not be patched into
+       the plain one or back. --%>
+  <:heading :let={crumbs} :if={@view} crumbs={[{"Specs", href(@tenant_query, "/specs")}]}>
+    <.page_heading
+      id={if @edit, do: "spec", else: "spec-read"}
+      title={@view.spec.name}
+      crumbs={crumbs}
+      editable={@edit}
+    >
+      <.help_link topic={:spec_page} />
+    </.page_heading>
+  </:heading>
+  <:lede :if={@view}>
+    <.page_lede
+      id={if @edit, do: "spec", else: "spec-read"}
+      text={@view.spec.summary}
+      editable={@edit}
+      field="summary"
+      placeholder="Say in one or two sentences what it does today."
+    />
+  </:lede>
+  <:actions :if={@view}>
+    <.saved_mark id="spec-saved" />
+    <.link
+      :if={!@edit}
+      id="spec-request-change"
+      class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+      navigate={href(@tenant_query, "/requests/new", %{"spec" => @view.spec.id})}
+      aria-label="Request a change"
+      title="Request a change"
+    >
+      <.icon name="hero-pencil-square" class="w-3.5 h-3.5" />
+      <span class="alternera-bar-label ml-1">Request a change</span>
+    </.link>
+    <.link
+      id="spec-history-link"
+      class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+      patch={page_path(assigns, "history", @edit)}
+      aria-label="History"
+      title="History"
+    >
+      <.icon name="hero-clock" class="w-3.5 h-3.5" />
+      <span class="alternera-bar-label ml-1">History</span>
+    </.link>
+    <button
+      :if={@can_edit}
+      type="button"
+      id="spec-edit-toggle"
+      class={[
+        "alternera-btn alternera-btn-sm",
+        if(@edit,
+          do: "alternera-btn-primary alternera-btn-sm",
+          else: "alternera-btn-secondary alternera-btn-sm"
+        )
+      ]}
+      phx-click="toggle_edit"
+      aria-pressed={to_string(@edit)}
+      aria-label={if @edit, do: "Done", else: "Edit"}
+      title={if @edit, do: "Done editing", else: "Edit this spec"}
+    >
+      <.icon name={if @edit, do: "hero-check", else: "hero-pencil"} class="w-3.5 h-3.5" />
+      <span class="alternera-bar-label ml-1">{if @edit, do: "Done", else: "Edit"}</span>
+    </button>
+  </:actions>
+  <:sections :if={@view} title={@view.spec.name} kind="Spec">
+    <.side_nav
+      id="spec-nav"
+      active={@section}
+      on_select="section"
+      label="Sections of this spec"
+    >
+      <:tab
+        id="landscape"
+        label="Landscape"
+        group=""
+        icon="hero-map"
+        count={length(@view.participants)}
+      />
+      <:tab
+        id="features"
+        label="Features"
+        group=""
+        icon="hero-list-bullet"
+        count={totals(@view.counts).total}
+      />
+      <:tab
+        id="requests"
+        label="Open requests"
+        group=""
+        icon="hero-inbox-arrow-down"
+        count={length(@open_requests)}
+      />
+      <:tab
+        :if={@migrations}
+        id="migrations"
+        label="Migrations"
+        group=""
+        icon="hero-arrows-right-left"
+      />
+      <:tab id="history" label="History" group="" icon="hero-clock" />
+      <:under for="features">
+        <a
+          :for={{feature, index} <- Enum.with_index(@view.features)}
+          id={"spec-nav-feature-#{index}"}
+          href={"#spec-feature-#{index}"}
+          class="flex items-center gap-2 rounded py-1 pl-6 pr-2 text-xs text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-700/50 dark:hover:text-white"
+        >
+          <span class="truncate">{feature.name}</span>
+          <span class="ml-auto whitespace-nowrap tabular-nums">{proven_of(feature)}</span>
+        </a>
+      </:under>
+    </.side_nav>
+  </:sections>
   <div
     :if={@view}
     class="alternera-page"
@@ -22,89 +137,8 @@
       @section == "landscape" && selection(@picture_selected, @view, systems, @tenant_query) %>
     <%!-- Built as a request's page is: the title row, the page's sections
          down the left, the section in the middle and a rail of facts. --%>
-    <.page_crumbs items={[{"Specs", href(@tenant_query, "/specs")}, {@view.spec.name, nil}]} />
-    <%!-- Two ids: the in-place fields keep their own DOM
-         (phx-update="ignore"), so the editable title must not be patched
-         into the plain one or back. --%>
-    <.page_titlebar
-      id={if @edit, do: "spec", else: "spec-read"}
-      title={@view.spec.name}
-      lede={@view.spec.summary}
-      editable={@edit}
-      lede_field="summary"
-      lede_placeholder="Say in one or two sentences what it does today."
-    >
-      <:help><.help_link topic={:spec_page} /></:help>
-      <:actions>
-        <.link
-          :if={!@edit}
-          id="spec-request-change"
-          class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-          navigate={href(@tenant_query, "/requests/new", %{"spec" => @view.spec.id})}
-          aria-label="Request a change"
-          title="Request a change"
-        >
-          <%!-- On a phone the three buttons are their icons, so none is cut off. --%>
-          <.icon name="hero-pencil-square" class="w-4 h-4 sm:mr-1" />
-          <span class="hidden sm:inline">Request a change</span>
-        </.link>
-        <.link
-          id="spec-history-link"
-          class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-          patch={page_path(assigns, "history", @edit)}
-          aria-label="History"
-          title="History"
-        >
-          <.icon name="hero-clock" class="w-4 h-4 sm:mr-1" />
-          <span class="hidden sm:inline">History</span>
-        </.link>
-        <button
-          :if={@can_edit}
-          type="button"
-          id="spec-edit-toggle"
-          class={[
-            "alternera-btn alternera-btn-sm",
-            if(@edit, do: "alternera-btn-primary", else: "alternera-btn-secondary")
-          ]}
-          phx-click="toggle_edit"
-          aria-pressed={to_string(@edit)}
-          aria-label={if @edit, do: "Done", else: "Edit"}
-          title={if @edit, do: "Done editing", else: "Edit this spec"}
-        >
-          <.icon name={if @edit, do: "hero-check", else: "hero-pencil"} class="w-4 h-4 sm:mr-1" />
-          <span class="hidden sm:inline">{if @edit, do: "Done", else: "Edit"}</span>
-        </button>
-      </:actions>
-    </.page_titlebar>
-
     <% totals = totals(@view.counts) %>
-    <div class="mt-6 lg:grid lg:grid-cols-[290px_minmax(0,1fr)] lg:gap-6">
-      <div>
-        <.side_nav
-          id="spec-nav"
-          active={@section}
-          on_select="section"
-          label="Sections of this spec"
-        >
-          <:tab id="landscape" label="Landscape" group="" count={length(@view.participants)} />
-          <:tab id="features" label="Features" group="" count={totals.total} />
-          <:tab id="requests" label="Open requests" group="" count={length(@open_requests)} />
-          <:tab :if={@migrations} id="migrations" label="Migrations" group="" />
-          <:tab id="history" label="History" group="" />
-          <:under for="features">
-            <a
-              :for={{feature, index} <- Enum.with_index(@view.features)}
-              id={"spec-nav-feature-#{index}"}
-              href={"#spec-feature-#{index}"}
-              class="flex items-center gap-2 rounded py-1 pl-6 pr-2 text-xs text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-700/50 dark:hover:text-white"
-            >
-              <span class="truncate">{feature.name}</span>
-              <span class="ml-auto whitespace-nowrap tabular-nums">{proven_of(feature)}</span>
-            </a>
-          </:under>
-        </.side_nav>
-      </div>
-
+    <div class="mt-6">
       <%!-- The main column measures itself as on a request's page, so the
            rail goes under the section when it is narrow (the assistant
            open beside it) instead of lying over it. --%>

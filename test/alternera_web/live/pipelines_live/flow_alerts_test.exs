@@ -92,7 +92,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowAlertsTest do
 
   defp alerts(conn, pipeline) do
     {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
-    assert view |> element("#pipeline-flow-mode-alerts-open") |> render() =~ "1 open"
+    assert has_element?(view, "#pipeline-flow-mode-alerts-open", "1 open")
     view |> element("#pipeline-flow-mode-alerts") |> render_click()
     view
   end

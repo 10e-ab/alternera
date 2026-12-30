@@ -170,6 +170,9 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabLiveTest do
         assert TriggersTab.consumer_health(trigger, state_of(trigger)).colour == colour
       end
 
+      # Those in orange are what the sidebar's Failing keeps.
+      assert has_element?(view, "#triggers-quick-failing .tabular-nums", "3")
+
       {view, cell} = health(view, failing)
 
       assert has_element?(
@@ -310,5 +313,55 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabLiveTest do
     )
 
     assert has_element?(view, "#{row(other)} [data-col-id=last-run]", "Never")
+  end
+
+  describe "the sidebar's quick filters" do
+    test "failing and off narrow the table, and follow a runner's write", ctx do
+      on = Ash.Seed.update!(trigger!(ctx), %{enabled: true})
+      off = trigger!(ctx)
+      waiting = consumer!(ctx, nil)
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+      for {kind, count} <- [all: 3, failing: 0, off: 1],
+          do: assert(has_element?(view, "#triggers-quick-#{kind} .tabular-nums", "#{count}"))
+
+      assert has_element?(view, "#triggers-quick-failing[disabled]")
+
+      :ok = State.flush({on.id, nil}, ctx.tenant.id, failed_run(), 1, 0)
+      # One that is off is not failing, whatever its last run.
+      :ok = State.flush({off.id, nil}, ctx.tenant.id, failed_run(), 1, 0)
+
+      assert_eventually(
+        fn -> assert has_element?(view, "#triggers-quick-failing .tabular-nums", "1") end,
+        timeout: 5_000
+      )
+
+      view |> element("#triggers-quick-failing") |> render_click()
+      assert assert_patch(view) =~ "triggers_show=failing"
+      assert has_element?(view, "#triggers-quick-failing[aria-pressed=true]")
+      assert has_element?(view, row(on))
+      refute has_element?(view, row(off))
+      refute has_element?(view, row(waiting))
+    end
+
+    test "one that leaves nothing says so and shows all again", ctx do
+      trigger = trigger!(ctx)
+      {:ok, view, _html} = live(ctx.conn, @tab_path <> "&triggers_show=failing")
+      assert has_element?(view, "#pipelines-triggers-none-left", "No trigger is failing.")
+
+      view |> element("#pipelines-triggers-none-left button") |> render_click()
+      refute assert_patch(view) =~ "triggers_show"
+      assert has_element?(view, row(trigger))
+    end
+
+    test "failing is the last run's, off is the switch's", ctx do
+      on = Ash.Seed.update!(trigger!(ctx), %{enabled: true})
+      assert TriggersTab.in_view?(on, %{last_runs: [%{"outcome" => "failed"}]}, :failing)
+      refute TriggersTab.in_view?(on, %{last_runs: [%{"outcome" => "done"}]}, :failing)
+      refute TriggersTab.in_view?(on, nil, :failing)
+      refute TriggersTab.in_view?(on, nil, :off)
+      assert TriggersTab.in_view?(%{on | enabled: false}, nil, :off)
+    end
   end
 end

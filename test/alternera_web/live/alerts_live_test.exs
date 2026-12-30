@@ -315,11 +315,11 @@ defmodule AlterneraWeb.AlertsLiveTest do
 
         assert has_element?(
                  view,
-                 ~s(#alerts-tabs button.alternera-tab-active[phx-value-tab="#{path}"])
+                 ~s(#alerts-tabs button[aria-current=page][phx-value-tab="#{path}"])
                )
 
         assert view |> element(~s(#alerts-tabs button[phx-value-tab="/alerts"])) |> render() =~
-                 ~r/alternera-count[^>]*>1</
+                 ~r/alternera-sidebar-badge[^>]*>\s*1\s*</
       end
 
       {:ok, view, _html} = live(ctx.conn, "/alerts")
@@ -498,7 +498,7 @@ defmodule AlterneraWeb.AlertsLiveTest do
       {:ok, view, _html} = live(ctx.conn, "/alerts")
 
       assert view |> element(~s(#alerts-tabs button[phx-value-tab="/alerts/kb"])) |> render() =~
-               ~r/alternera-count[^>]*>1</
+               ~r/alternera-sidebar-badge[^>]*>\s*1\s*</
     end
 
     test "an entry: take an addition, leave one, publish a draft, discard another", ctx do
@@ -588,5 +588,45 @@ defmodule AlterneraWeb.AlertsLiveTest do
       {:ok, entry} = SolvedBefore.get(ctx.tenant.id, ctx.admin, entry.id)
       assert SolvedBefore.worked(entry) == {1, 1}
     end
+  end
+
+  test "the sidebar's quick filters set State and Who has it", ctx do
+    {:ok, held, :new} =
+      Book.raise_alert(ctx.tenant.id, [About.system(ctx.erp)], SystemActor.new(), %{
+        "title" => "Prices are late",
+        "raised_by_kind" => :watch,
+        "rule" => "late"
+      })
+
+    {:ok, _} = Book.take(held, ctx.admin, ctx.admin)
+    {:ok, view, _html} = live(ctx.conn, "/alerts")
+
+    for {kind, count} <- [all: 3, open: 2, nobody: 1, mine: 1],
+        do: assert(has_element?(view, "#alerts-quick-#{kind} .tabular-nums", "#{count}"))
+
+    assert has_element?(view, "#alerts-quick-all[aria-pressed=true]")
+
+    view |> element("#alerts-quick-nobody") |> render_click()
+    assert_patch(view, "/alerts?holder=nobody&state=open")
+    assert has_element?(view, "#alerts-quick-nobody[aria-pressed=true]")
+    assert has_element?(view, "#alert-#{ctx.open.id}")
+    refute has_element?(view, "#alert-#{held.id}")
+
+    view |> element("#alerts-quick-mine") |> render_click()
+    assert_patch(view, "/alerts?holder=me&state=open")
+    assert has_element?(view, "#alert-#{held.id}")
+    refute has_element?(view, "#alert-#{ctx.open.id}")
+
+    view |> element("#alerts-quick-all") |> render_click()
+    assert_patch(view, "/alerts")
+
+    # Within the panel's other filters, which stay; over alerts are no
+    # quick filter's.
+    {:ok, view, _html} = live(ctx.conn, "/alerts?q=prices&state=over")
+    refute has_element?(view, "#alerts-quick [aria-pressed=true]")
+    assert has_element?(view, "#alerts-quick-all .tabular-nums", "1")
+    assert has_element?(view, "#alerts-quick-nobody[disabled]")
+    view |> element("#alerts-quick-open") |> render_click()
+    assert_patch(view, "/alerts?q=prices&state=open")
   end
 end

@@ -267,6 +267,7 @@ defmodule AlterneraWeb.SimulationRunLive do
   def render(assigns) do
     ~H"""
     <Layouts.app
+      page={:record}
       flash={@flash}
       current_scope={@current_scope}
       current_user={@current_user}
@@ -278,65 +279,66 @@ defmodule AlterneraWeb.SimulationRunLive do
       current_uri={list_path(@tenant_query)}
       active_section={:tests}
     >
+      <:heading
+        :let={crumbs}
+        :if={@run}
+        crumbs={[
+          {"Simulations", list_path(@tenant_query)},
+          {@run.simulation.name, simulation_path(@run.simulation_id, @tenant_query)}
+        ]}
+      >
+        <.page_heading
+          id="run"
+          title={"Run of #{moment(@run.started_at, @timezone)}"}
+          crumbs={crumbs}
+        >
+          <.help_link topic={:simulation_run} />
+          <.run_pill id="run-status" status={@run.status} stop_reason={@run.stop_reason} />
+        </.page_heading>
+      </:heading>
+      <:lede :if={@run}>
+        <p id="run-started">{started(@run)}</p>
+        <% playback = Result.playback(@run) %>
+        <p :if={playback} id="run-playback">{playback}</p>
+      </:lede>
+      <:actions :if={@run}>
+        <.alternera_button
+          :if={@run.status == :running}
+          id="run-stop"
+          size="small"
+          variant="danger"
+          phx-click="stop"
+          busy
+          spinning={@stopping}
+          disabled={@stopping}
+        >
+          Stop
+        </.alternera_button>
+        <.link
+          id="run-monitor"
+          navigate={monitor_path(assigns).(%{})}
+          class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+        >
+          Show in the monitor
+        </.link>
+        <.link
+          id="run-setup"
+          navigate={simulation_path(@run.simulation_id, @tenant_query)}
+          class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+        >
+          Setup
+        </.link>
+        <.alternera_button
+          :if={@run.status != :running}
+          id="run-again"
+          size="small"
+          phx-click="run_again"
+          busy
+        >
+          Run again
+        </.alternera_button>
+      </:actions>
       <div :if={@run} id="simulation-run" class="space-y-5">
-        <div class="flex flex-wrap items-start justify-between gap-3">
-          <div class="min-w-0 space-y-1.5">
-            <.link
-              id="run-back"
-              navigate={simulation_path(@run.simulation_id, @tenant_query)}
-              class="break-words text-sm text-blue-600 hover:underline dark:text-blue-400"
-            >
-              ‹ {@run.simulation.name}
-            </.link>
-            <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
-              Run of {moment(@run.started_at, @timezone)} <.help_link topic={:simulation_run} />
-            </h1>
-            <div class="flex flex-wrap items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
-              <.run_pill id="run-status" status={@run.status} stop_reason={@run.stop_reason} />
-              <span id="run-started">{started(@run)}</span>
-            </div>
-            <% playback = Result.playback(@run) %>
-            <p :if={playback} id="run-playback" class="text-sm text-gray-600 dark:text-gray-300">
-              {playback}
-            </p>
-          </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <.alternera_button
-              :if={@run.status == :running}
-              id="run-stop"
-              variant="danger"
-              phx-click="stop"
-              busy
-              spinning={@stopping}
-              disabled={@stopping}
-            >
-              Stop
-            </.alternera_button>
-            <.link
-              id="run-monitor"
-              navigate={monitor_path(assigns).(%{})}
-              class="alternera-btn alternera-btn-secondary"
-            >
-              Show in the monitor
-            </.link>
-            <.link
-              id="run-setup"
-              navigate={simulation_path(@run.simulation_id, @tenant_query)}
-              class="alternera-btn alternera-btn-secondary"
-            >
-              Setup
-            </.link>
-            <.alternera_button
-              :if={@run.status != :running}
-              id="run-again"
-              phx-click="run_again"
-              busy
-            >
-              Run again
-            </.alternera_button>
-          </div>
-        </div>
-
         <.callout :if={@refused} kind={:error} id="run-refused" role="alert">
           <:title>{elem(@refused, 0)}</:title>
           <p :for={message <- elem(@refused, 1)}>{message}</p>

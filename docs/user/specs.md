@@ -13,7 +13,7 @@ that belong together, such as **Create a quotation**. A
 scenario is linked to the pipeline tests that prove it, so the spec also
 says how much of it is shown to hold right now.
 
-[**Specs**](app:/specs) in the top navigation (**G W**) opens the list.
+[**Specs**](app:/specs) in the sidebar (**G W**) opens the list.
 The section has three tabs: **Specs**, [**Requests**](app:/work) and
 [**Tasks**](app:/work?list=tasks), each with a count (see
 [Requests](requests.md) and [Building a request and tasks](work.md)).
@@ -48,16 +48,22 @@ systems and their roles, and the sentences of its scenarios; a spec is
 kept when it holds every word typed. The search stays in the page's
 address.
 
+The sidebar has quick filters under the section's tabs: **All specs**,
+**Failing** (a scenario's test fails) and **Not proven** (a scenario is
+not proven, for whatever reason, so the failing ones too). Each says how
+many specs it leaves of those the search finds, and is kept in the
+address. One with nothing to show is dimmed.
+
 **New spec** asks for the name, the summary and the features, one on each
 line. Features can be added later.
 
 ## A spec's page
 
 A spec's page is laid out as a [request's page](requests.md) is. Under
-the name and the summary, a menu on the left holds the page's four
+the name and the summary, the sidebar holds the page's four
 sections, the section itself fills the middle, and a column on the right
-holds the facts about the spec. On a narrow window the menu becomes a
-list to pick from and the column moves under the section. The page's
+holds the facts about the spec. On a narrow window
+the column moves under the section. The page's
 address keeps the section, so a link or a reload opens the same one.
 
 The column on the right is the same in every section, and nothing in it

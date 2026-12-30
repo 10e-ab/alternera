@@ -59,6 +59,7 @@ defmodule AlterneraWeb.TurnedOffLive do
   def render(assigns) do
     ~H"""
     <Layouts.app
+      page={:list}
       flash={@flash}
       current_user={@current_user}
       current_scope={@current_scope}
@@ -67,24 +68,23 @@ defmodule AlterneraWeb.TurnedOffLive do
       default_tenant_id={assigns[:default_tenant_id]}
       alerts_count={assigns[:alerts_count]}
     >
-      <div class="max-w-2xl mx-auto mt-16 px-4">
-        <div id="feature-turned-off" class="alternera-card p-8 text-center">
-          <.icon name="hero-no-symbol" class="w-8 h-8 text-gray-400 dark:text-gray-500" />
-          <h1 class="mt-3 text-lg font-medium text-gray-900 dark:text-white">
-            {@feature.name} is turned off for {tenant_name(@current_user)}
-          </h1>
-          <p class="mt-2 text-sm text-gray-600 dark:text-gray-300">
-            Nothing has been deleted. A tenant admin can turn it on under Admin, Features.
-          </p>
-          <.link
-            :if={@can_admin}
-            id="feature-turned-off-settings"
-            navigate={"/tenants/#{@tenant_id}?tenants_tab=features"}
-            class="alternera-btn alternera-btn-primary mt-5"
-          >
-            Open Features
-          </.link>
-        </div>
+      <:heading><.page_heading title={@feature.name} /></:heading>
+      <div id="feature-turned-off" class="alternera-card p-8 text-center max-w-2xl mx-auto mt-12">
+        <.icon name="hero-no-symbol" class="w-8 h-8 text-gray-400 dark:text-gray-500" />
+        <h2 class="mt-3 text-lg font-medium text-gray-900 dark:text-white">
+          {@feature.name} is turned off for {tenant_name(@current_user)}
+        </h2>
+        <p class="mt-2 text-sm text-gray-600 dark:text-gray-300">
+          Nothing has been deleted. A tenant admin can turn it on under Admin, Features.
+        </p>
+        <.link
+          :if={@can_admin}
+          id="feature-turned-off-settings"
+          navigate={"/tenants/#{@tenant_id}?tenants_tab=features"}
+          class="alternera-btn alternera-btn-primary mt-5"
+        >
+          Open Features
+        </.link>
       </div>
     </Layouts.app>
     """

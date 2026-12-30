@@ -28,6 +28,9 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
   30 seconds while the tab is mounted (`send_update_after/3` to the
   component's own cid, so a removed tab stops it) catches what no write
   announces: a lease that lapsed, the next cron run.
+  The page's quick filters (`show_only`: `:failing`, `:off` or nil) narrow
+  the table; how many triggers each leaves is told to the page as
+  `{:tab_views, "triggers", counts}` when it changes (`publish_views/1`).
   Every write is checked with `PipelineWriteAccess` and carries the user
   as the actor for the resource's policies.
 
@@ -49,6 +52,7 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
   require Ash.Query
 
   import AlterneraWeb.Components.EnabledSwitch, only: [switch_button: 1]
+  import AlterneraWeb.Components.QuickFilters, only: [quick_filter_empty: 1]
 
   alias Alternera.ErrorMessage
   alias Alternera.Pipelines.BodySteps
@@ -86,6 +90,8 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
      |> assign(:upcoming_warned, MapSet.new())
      |> assign(:expanded, MapSet.new())
      |> assign(:error, nil)
+     |> assign(:show_only, nil)
+     |> assign(:published_views, nil)
      |> assign(:ticking, false)}
   end
 
@@ -122,6 +128,7 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
       |> assign(:tenant_id, assigns.tenant_id)
       |> assign(:environment_id, environment_id)
       |> assign(:environment_names, environment_names(assigns))
+      |> assign(:show_only, Map.get(assigns, :show_only))
 
     socket =
       cond do
@@ -322,6 +329,7 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
     |> assign(:states, %{})
     |> assign(:pipeline_names, %{})
     |> assign(:pipeline_bodies, %{})
+    |> publish_views()
   end
 
   defp load(socket) do
@@ -346,7 +354,34 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
     |> assign(:pipeline_names, pipeline_names(tenant_id, user, triggers))
     |> assign(:pipeline_bodies, pipeline_bodies(tenant_id, user, triggers))
     |> put_upcoming()
+    |> publish_views()
   end
+
+  # How many triggers each quick filter leaves, for the page's sidebar.
+  defp publish_views(socket) do
+    %{triggers: triggers, states: states} = socket.assigns
+    count = fn view -> Enum.count(triggers, &in_view?(&1, states[&1.id], view)) end
+    views = %{all: length(triggers), failing: count.(:failing), off: count.(:off)}
+
+    if views != socket.assigns.published_views, do: send(self(), {:tab_views, "triggers", views})
+
+    assign(socket, :published_views, views)
+  end
+
+  @doc """
+  Whether a quick filter keeps the trigger. Failing: it is on, and its
+  source fails or gives messages it retries, or the last run of its
+  schedule failed. Off: it is switched off.
+  """
+  @spec in_view?(Trigger.t(), map() | nil, :failing | :off | nil) :: boolean()
+  def in_view?(_trigger, _state, nil), do: true
+  def in_view?(trigger, _state, :off), do: not trigger.enabled
+  def in_view?(%{enabled: false}, _state, :failing), do: false
+
+  def in_view?(%{mode: :source} = trigger, state, :failing),
+    do: consumer_health(trigger, state).state in [:source_failing, :paused, :retrying]
+
+  def in_view?(_schedule, state, :failing), do: last_run(state)["outcome"] == "failed"
 
   # Each enabled cron trigger's next run as the viewer reads times, worked
   # out here at load rather than in the template, so a render (a row
@@ -396,7 +431,7 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
            environment_id: environment
          ) do
       {:ok, changed} ->
-        assign(socket, :states, Map.merge(states, changed))
+        socket |> assign(:states, Map.merge(states, changed)) |> publish_views()
 
       {:error, error} ->
         Logger.error(
@@ -505,6 +540,9 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
 
   @impl true
   def render(assigns) do
+    %{triggers: triggers, states: states, show_only: only} = assigns
+    assigns = assign(assigns, :shown, Enum.filter(triggers, &in_view?(&1, states[&1.id], only)))
+
     ~H"""
     <div id="pipelines-triggers-tab" class="w-full space-y-6" data-palette-section="Triggers">
       <div class="flex justify-between items-start gap-4">
@@ -574,10 +612,17 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
         </div>
       </div>
 
+      <.quick_filter_empty
+        :if={@triggers != [] and @shown == []}
+        id="pipelines-triggers-none-left"
+      >
+        {if @show_only == :off, do: "No trigger is off.", else: "No trigger is failing."}
+      </.quick_filter_empty>
+
       <.alternera_expandable_table
-        :if={@triggers != []}
+        :if={@shown != []}
         id="pipelines-triggers-table"
-        rows={trigger_rows(@triggers, @states, @pipeline_names, @pipeline_bodies, @upcoming)}
+        rows={trigger_rows(@shown, @states, @pipeline_names, @pipeline_bodies, @upcoming)}
         row_id={& &1.id}
         row_label={& &1.trigger.name}
         expanded_ids={@expanded}

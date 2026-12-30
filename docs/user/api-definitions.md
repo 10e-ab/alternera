@@ -37,6 +37,11 @@ name and Version is left out; **Updated**, when the definition was last
 saved, shows on a wide one. A click on **Name** or **Updated** sorts by
 it.
 
+The sidebar has quick filters: **All APIs**, **Drifting** (at least one
+operation drifts) and **Unreleased changes** (the draft differs from
+the active version), each with how many definitions it leaves once the
+column it reads is filled in. The one in use is kept in the address.
+
 A click on a row opens the definition to read, in place, without opening
 its editor. The opened row is the same for everyone who may see the
 definition. From the top it shows:

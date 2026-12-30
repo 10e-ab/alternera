@@ -73,6 +73,12 @@ defmodule AlterneraWeb.Components.AlterneraExpandableTable do
   attr :class, :string, default: nil, doc: "additional CSS classes for the table container"
   attr :timezone, :string, default: "UTC", doc: "timezone for datetime columns"
 
+  attr :min_width, :string,
+    default: nil,
+    doc:
+      "Tailwind min-width class (e.g. \"min-w-[64rem]\") the rows may not shrink below: past it " <>
+        "the table scrolls sideways. For a table whose fixed columns can fill it"
+
   attr :sort_field, :atom,
     default: nil,
     doc: "currently sorted field (atom, e.g. :name or :inserted_at)"
@@ -219,7 +225,7 @@ defmodule AlterneraWeb.Components.AlterneraExpandableTable do
           <%!-- alternera-table-inner and alternera-table-head are the LayoutTable hook's:
                it widens the inner box past the window when the columns do
                not fit, and measures the header cells. --%>
-          <div class="alternera-table-inner w-full min-w-0">
+          <div class={["alternera-table-inner w-full", @min_width || "min-w-0"]}>
             <%!-- Header row --%>
             <div class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500 relative">
               <div class={["alternera-table-head flex items-center w-full", gutter_class(assigns)]}>

@@ -1,4 +1,5 @@
 <Layouts.app
+  page={:guide}
   flash={@flash}
   active_section={:docs}
   current_scope={@current_scope}
@@ -21,10 +22,10 @@
        list drifting to the far edge of a wide screen. Each is a card, in the
        same style as the monitor's panels.
 
-       From lg up the three are pinned 5rem from the top (the 3.5rem navbar
-       plus main's 1.5rem padding) and each scrolls inside its own card, so
-       the article keeps the same gap under the navbar as the lists instead
-       of sliding beneath it. 6.5rem is that 5rem plus main's bottom padding.
+       From lg up the three are pinned under the page's bar (its height
+       plus main's 1rem padding) and each scrolls inside its own card, so
+       the article keeps the same gap under the bar as the lists instead
+       of sliding beneath it. The 2.5rem are main's top and bottom padding.
        The article takes focus (tabindex) so the keyboard can scroll it. --%>
   <div
     id="docs"
@@ -34,7 +35,7 @@
     <nav
       id="docs-nav"
       aria-label="Documentation pages"
-      class="alternera-card w-full shrink-0 lg:w-80 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6.5rem)] lg:overflow-y-auto p-3"
+      class="alternera-card w-full shrink-0 lg:w-64 lg:sticky lg:top-[calc(var(--alternera-page-bar)+1rem)] lg:max-h-[calc(100dvh-var(--alternera-page-bar)-2.5rem)] lg:overflow-y-auto p-3"
     >
       <%!-- The search stays at the top of the list while it scrolls: sticky
            inside the nav's own scroll box, pulled out over the nav's p-3 so
@@ -124,7 +125,7 @@
     <article
       id="docs-page"
       tabindex="0"
-      class="alternera-card min-w-0 flex-1 lg:sticky lg:top-20 lg:h-[calc(100dvh-6.5rem)] lg:overflow-y-auto focus:outline-none px-6 py-5 sm:px-8 sm:py-6"
+      class="alternera-card min-w-0 flex-1 lg:sticky lg:top-[calc(var(--alternera-page-bar)+1rem)] lg:h-[calc(100dvh-var(--alternera-page-bar)-2.5rem)] lg:overflow-y-auto focus:outline-none px-6 py-5 sm:px-8 sm:py-6"
     >
       <%= if @page do %>
         <h1 class="text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
@@ -183,7 +184,7 @@
       id="docs-toc"
       aria-label="On this page"
       data-palette-section="On this page"
-      class="alternera-card hidden xl:block w-80 shrink-0 sticky top-20 max-h-[calc(100dvh-6.5rem)] overflow-y-auto p-3"
+      class="alternera-card hidden 2xl:block w-64 shrink-0 sticky top-[calc(var(--alternera-page-bar)+1rem)] max-h-[calc(100dvh-var(--alternera-page-bar)-2.5rem)] overflow-y-auto p-3"
     >
       <h2 class="px-2 mb-1 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
         On this page

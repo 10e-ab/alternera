@@ -19,14 +19,13 @@ What a tenant admin manages inside one tenant (members, clients,
 settings) is on [the tenant's own page](app:/tenants/{tenant}); see
 [Members and clients](members-and-clients.md#members-and-roles).
 Without the `super_admin_bypass` feature that page is also where the
-navigation bar's **Admin** link leads.
+sidebar's **Admin** link leads.
 
 ## The Admin page [pro]
 
-The [**Admin**](app:/admin) page (the **Admin** link in the navigation
-bar, shortcut `G A`) holds the settings of the whole installation; each
-tenant has its own page. A list down the left side, a menu above the
-page on a phone, groups its pages:
+The [**Admin**](app:/admin) page (the **Admin** link in the sidebar,
+shortcut `G A`) holds the settings of the whole installation; each
+tenant has its own page. The sidebar lists its pages in groups:
 
 - **People:** [**Tenants**](app:/admin?admin_tab=tenants) and
   [**Users**](app:/admin?admin_tab=users).
@@ -75,7 +74,7 @@ Click a row to open [the user's page](#a-users-page).
 
 ### Creating a user
 
-**New User**, in the page's title bar, needs the `multi_user` feature. It asks for **Email
+**New user**, in the page's title bar, needs the `multi_user` feature. It asks for **Email
 Address**, **Name (Optional)**, **Password** (at least 8 characters) and
 **Confirm Password**, and the account can sign in with that password at
 once. When [email is enabled](#email) it also gets a **Confirm your
@@ -311,7 +310,7 @@ There are two ways to bring in someone who has no account, and both end
 with a membership in a tenant:
 
 - **Create the account, then add it.** A super admin creates the user
-  with **New User** ([creating a user](#creating-a-user), `multi_user`)
+  with **New user** ([creating a user](#creating-a-user), `multi_user`)
   and sets the password; a tenant admin then adds the address with
   **Add Member** on the tenant's **Members** page
   (`multi_tenant`). Use this when you hand the password over yourself.
@@ -440,7 +439,7 @@ turns on.
    [**Overview**](app:/tenants/{tenant}?tenants_tab=overview);
    **Verify**, then **Save license**.
 3. Features switch on at once on this instance and within a minute on
-   the others. Reload the page: the navbar gains **Admin** and the
+   the others. Reload the page: the sidebar gains **Admin** and the
    tenant switcher, and the tenant page gains its gated entries.
 4. Restart once if the key is to turn on metrics collection, resources
    or the companion relay (`secure_relay`), which start at boot.
@@ -643,7 +642,7 @@ with **Keep editing** and **Discard and leave**, and the browser asks
 before the page is reloaded or left. **More** under a field opens the
 longer explanation.
 
-Without `super_admin_bypass`, the top bar's **Admin** opens the current
+Without `super_admin_bypass`, the sidebar's **Admin** opens the current
 tenant's page instead of the Admin page. With `multi_user`, that page
 shows super admins **System settings** in its **Actions** menu, which
 opens these three pages, the only ones of the Admin page they then see.

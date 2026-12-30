@@ -1,4 +1,5 @@
 <Layouts.app
+  page={:settings}
   flash={@flash}
   current_scope={@current_scope}
   current_user={@current_user}
@@ -13,14 +14,11 @@
   navbar_hibernating={@woke_from_hibernation}
   persistent_notifications={@persistent_notifications}
 >
-  <div phx-hook="PageVisibility" id="page-visibility"></div>
-  <div class="mb-6">
-    <h1 class="text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
-      Settings <.help_link topic={:settings_page} />
-    </h1>
-    <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
-      Your own preferences and sign-in; they follow you across tenants
-    </p>
+  <:heading>
+    <.page_heading title="Settings"><.help_link topic={:settings_page} /></.page_heading>
+  </:heading>
+  <:lede>
+    <p>Your own preferences and sign-in; they follow you across tenants</p>
     <.stat_line id="settings-stats" class="mt-1">
       <:item
         :if={"email" in @shown_pages}
@@ -47,20 +45,37 @@
         {count_label(@tenant_count, "tenant", "tenants")}
       </:item>
     </.stat_line>
-  </div>
-
-  <div class="lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-6">
+  </:lede>
+  <:sections title="Settings">
+    <.side_nav id="settings-nav" active={@active_tab} label="Settings sections">
+      <:tab id="preferences" label="Preferences" group="You" icon="hero-adjustments-horizontal" />
+      <:tab
+        :if={"assistant" in @shown_pages}
+        id="assistant"
+        label="Assistant"
+        group="You"
+        icon="hero-sparkles"
+      />
+      <:tab
+        :if={"email" in @shown_pages}
+        id="email"
+        label="Email address"
+        group="Sign-in"
+        icon="hero-envelope"
+      />
+      <:tab id="password" label="Password" group="Sign-in" icon="hero-lock-closed" />
+      <:tab id="api" label="Your API keys" group="Sign-in" icon="hero-key" />
+      <:tab
+        id="certificates"
+        label="Certificates to install"
+        group="Your machines"
+        icon="hero-document-check"
+      />
+    </.side_nav>
+  </:sections>
+  <div phx-hook="PageVisibility" id="page-visibility"></div>
+  <div>
     <%!-- Which pages show: SettingsLive's moduledoc. --%>
-    <div>
-      <.side_nav id="settings-nav" active={@active_tab} label="Settings sections">
-        <:tab id="preferences" label="Preferences" group="You" />
-        <:tab :if={"assistant" in @shown_pages} id="assistant" label="Assistant" group="You" />
-        <:tab :if={"email" in @shown_pages} id="email" label="Email address" group="Sign-in" />
-        <:tab id="password" label="Password" group="Sign-in" />
-        <:tab id="api" label="Your API keys" group="Sign-in" />
-        <:tab id="certificates" label="Certificates to install" group="Your machines" />
-      </.side_nav>
-    </div>
 
     <div class="min-w-0 space-y-6">
       <.live_component

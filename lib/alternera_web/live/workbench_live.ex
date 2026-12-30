@@ -1595,6 +1595,10 @@ defmodule AlterneraWeb.WorkbenchLive do
        when is_number(left) and is_number(top) and left >= 0 and top >= 0,
        do: %{left: round(left), top: round(top)}
 
+  defp switcher_anchor(%{"left" => left, "bottom" => bottom})
+       when is_number(left) and is_number(bottom) and left >= 0 and bottom >= 0,
+       do: %{left: round(left), bottom: round(bottom)}
+
   defp switcher_anchor(_params), do: nil
 
   # The name form's Save: names the Workbench shown (Scratch), starts a new

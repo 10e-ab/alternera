@@ -52,6 +52,7 @@ defmodule AlterneraWeb.SystemsLive do
   on_mount AlterneraWeb.Components.ListTabs
 
   import AlterneraWeb.Components.ListTabs, only: [list_tabs: 1]
+  import AlterneraWeb.Components.QuickFilters, only: [in_use: 3, quick_filters: 1]
 
   @days 7
   # The unnamed hosts, collapsed, are in the address.
@@ -194,6 +195,12 @@ defmodule AlterneraWeb.SystemsLive do
 
   def handle_event("filters", %{"filters" => filters}, socket),
     do: {:noreply, patch(socket, socket.assigns.show_as, Filter.from_params(filters))}
+
+  # The sidebar's quick filters set the panel's State and Owner.
+  def handle_event("show_only", %{"kind" => kind}, socket) do
+    %{show_as: as, filters: filters} = socket.assigns
+    {:noreply, patch(socket, as, Filter.quick(filters, kind))}
+  end
 
   def handle_event("clear_filters", _params, socket),
     do: {:noreply, patch(socket, socket.assigns.show_as, Filter.empty())}

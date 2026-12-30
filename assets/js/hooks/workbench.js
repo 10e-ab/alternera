@@ -96,7 +96,7 @@ document.addEventListener(
   true,
 );
 
-// The Workbench switcher's buttons (`data-workbench-switcher`: the header's
+// The Workbench switcher's buttons (`data-workbench-switcher`: the sidebar's
 // Workbench button and the name button in the Workbench's top bar) open
 // and close it. Caught here, before LiveView, so the click is not also a
 // click away from the switcher (its `phx-click-away`), which would close
@@ -114,7 +114,15 @@ document.addEventListener(
     const rect = button.getBoundingClientRect();
     const width = Math.min(320, window.innerWidth - 32);
     const left = Math.max(16, Math.min(rect.left, window.innerWidth - width - 16));
-    active.pushEvent("toggle_switcher", { left: Math.round(left), top: Math.round(rect.bottom + 6) });
+    // Above it, when the button is in the window's lower half (the
+    // sidebar's foot), where there is no room under it.
+    const edge =
+      rect.top > window.innerHeight / 2
+        ? { bottom: Math.round(window.innerHeight - rect.top + 6) }
+        : { top: Math.round(rect.bottom + 6) };
+    active.pushEvent("toggle_switcher", { left: Math.round(left), ...edge });
+    // Stopped above, so the phone's drawer does not see its row pressed.
+    if (button.closest("#app-sidebar")) window.dispatchEvent(new Event("sidebar:close"));
   },
   true,
 );

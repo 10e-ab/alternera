@@ -220,7 +220,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
            }
 
     # What only a preview has.
-    refute has_element?(view, "#pipeline-flow-inputs-button")
+    assert has_element?(view, "#pipeline-flow-inputs-button[disabled]")
     refute has_element?(view, "#pipeline-flow-ignore-cache")
     refute has_element?(view, "#pipeline-flow-execution-preview-form")
 
@@ -239,7 +239,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
     assert has_element?(view, "#pipeline-flow-execution-mode-preview[aria-checked='true']")
     assert heading(view) =~ "Preview · rev #{pipeline.revision} · on the exchange of"
     assert "not stored (preview)" in pills(view, "after/0")
-    assert has_element?(view, "#pipeline-flow-inputs-button")
+    assert has_element?(view, "#pipeline-flow-inputs-button:not([disabled])")
     assert has_element?(view, "#pipeline-flow-ignore-cache")
     assert match?({:ok, _}, flow(view).preview.dry)
     refute FlowState.view_only?(flow(view))

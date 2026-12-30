@@ -110,7 +110,7 @@ defmodule AlterneraWeb.AlertRulesLiveTest do
   test "a host nobody named can differ, as a system can", ctx do
     seen_host(ctx, "cdn.fonts.example")
     {:ok, view, _html} = live(ctx.conn, "/alerts/rules")
-    assert has_element?(view, "#alert-rules-page h1", "Rules")
+    assert has_element?(view, "#page-bar h1", "Rules")
     view |> element("#rule-failing") |> render_click()
 
     view |> form("#differ-add-failing", %{"place" => "host:cdn.fonts.example"}) |> render_change()

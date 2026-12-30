@@ -43,6 +43,7 @@ import AdvancedSearchTab from "./hooks/advanced_search_tab";
 import TreeRecursiveToggle from "./hooks/tree_recursive_toggle";
 import CollapseLabel, { CollapseLabelContainer } from "./hooks/collapse_label";
 import ActionsDropdown from "./hooks/actions_dropdown";
+import AppSidebar from "./hooks/app_sidebar";
 import MermaidDiagram from "./hooks/mermaid_diagram";
 import LuaEditor from "./hooks/lua_editor";
 import ApiDocs from "./hooks/api_docs";
@@ -1754,7 +1755,9 @@ const OverflowTabs = {
     }
 
     // Tabs don't fit - need overflow handling
-    const isMobile = window.innerWidth < 640;
+    // The width the classes go by (`sm:`), under which More has no word.
+    // `innerWidth` is wider than that on a phone whose page scrolls sideways.
+    const isMobile = !window.matchMedia("(width >= 40rem)").matches;
 
     // On mobile with overflow: show only active tab + dropdown
     if (isMobile) {
@@ -2372,6 +2375,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     CollapseLabel: CollapseLabel,
     CollapseLabelContainer: CollapseLabelContainer,
     ActionsDropdown: ActionsDropdown,
+    AppSidebar: AppSidebar,
     ConnectionTimer: ConnectionTimer,
     PendingTimer: PendingTimer,
     ObservatoryChart: ObservatoryChart,

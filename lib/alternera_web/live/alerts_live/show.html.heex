@@ -1,4 +1,5 @@
 <Layouts.app
+  page={:record}
   flash={@flash}
   current_scope={@current_scope}
   current_user={@current_user}
@@ -10,32 +11,59 @@
   current_uri={href(@tenant_query, "/alerts")}
   active_section={:alerts}
 >
+  <:sections :if={@alert} title={@alert.title} kind={Book.label(@alert)}>
+    <.side_nav
+      id="alert-tabs"
+      active={@tab}
+      on_select="tab"
+      label="Sections of this alert"
+    >
+      <:tab id="happening" label="What is happening" group="" icon="hero-signal" />
+      <:tab id="todo" label="What to do" group="" icon="hero-wrench" />
+      <:tab
+        id="told"
+        label="Who was told"
+        count={length(@alert.told)}
+        group=""
+        icon="hero-envelope"
+      />
+      <:tab id="before" label="Before" count={length(@before)} group="" icon="hero-clock" />
+    </.side_nav>
+  </:sections>
+  <:heading :let={crumbs} :if={@alert} crumbs={[{"Alerts", href(@tenant_query, "/alerts")}]}>
+    <.page_heading
+      id="alert"
+      title={@alert.title}
+      crumbs={crumbs}
+    >
+      <.help_link topic={:alert_page} />
+    </.page_heading>
+  </:heading>
+  <:lede :if={@alert && @alert.summary}>
+    <.page_lede id="alert" text={@alert.summary} />
+  </:lede>
+  <:actions :if={@alert}>
+    <.saved_mark id="alert-saved" />
+    <button
+      :if={@alert.state == :open and not mine?(@alert, @current_user)}
+      type="button"
+      id="alert-take"
+      class="alternera-btn alternera-btn-primary alternera-btn-sm"
+      phx-click="take"
+    >
+      I have it
+    </button>
+    <button
+      :if={@alert.state == :open and mine?(@alert, @current_user)}
+      type="button"
+      id="alert-give-back"
+      class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+      phx-click="give_back"
+    >
+      Give it back
+    </button>
+  </:actions>
   <div :if={@alert} class="alternera-page" id="alert-page">
-    <.page_crumbs items={[{"Alerts", href(@tenant_query, "/alerts")}, {Book.label(@alert), nil}]} />
-    <.page_titlebar id="alert" title={@alert.title} lede={@alert.summary}>
-      <:help><.help_link topic={:alert_page} /></:help>
-      <:actions>
-        <button
-          :if={@alert.state == :open and not mine?(@alert, @current_user)}
-          type="button"
-          id="alert-take"
-          class="alternera-btn alternera-btn-primary"
-          phx-click="take"
-        >
-          I have it
-        </button>
-        <button
-          :if={@alert.state == :open and mine?(@alert, @current_user)}
-          type="button"
-          id="alert-give-back"
-          class="alternera-btn alternera-btn-secondary"
-          phx-click="give_back"
-        >
-          Give it back
-        </button>
-      </:actions>
-    </.page_titlebar>
-
     <div class="alternera-page-meta" id="alert-meta">
       <% {colour, words} = state_pill(@alert) %>
       <span class={"alternera-pill alternera-pill-#{colour}"} id="alert-state">{words}</span>
@@ -72,19 +100,6 @@
       <span :if={@alert.closes_when && @alert.state == :open}>{@alert.closes_when}</span>
       <span :if={@alert.state == :over && @alert.ended_how} id="alert-ended-how">{@alert.ended_how}</span>
     </div>
-
-    <.alternera_tabs
-      id="alert-tabs"
-      active={@tab}
-      on_change="tab"
-      size="page"
-      nav_label="Sections of this alert"
-    >
-      <:tab id="happening" label="What is happening" />
-      <:tab id="todo" label="What to do" />
-      <:tab id="told" label="Who was told" count={length(@alert.told)} />
-      <:tab id="before" label="Before" count={length(@before)} />
-    </.alternera_tabs>
 
     <div class="alternera-page-grid">
       <div>

@@ -1,4 +1,5 @@
 <Layouts.app
+  page={:list}
   flash={@flash}
   current_scope={@current_scope}
   current_user={@current_user}
@@ -10,25 +11,15 @@
   current_uri={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/people")}
   active_section={:systems}
 >
-  <div id="people-page">
-    <.list_header
-      title="People"
-      topic={:people}
-      subtitle="Who asks for integrations, who owns the systems, and who has to be told. Most of them never log in."
-    >
-      <:action>
-        <.alternera_button
-          :if={@can_admin}
-          id="new-person"
-          variant="primary"
-          phx-click="new_person"
-          data-palette-action
-        >
-          <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New person
-        </.alternera_button>
-      </:action>
-    </.list_header>
-
+  <:heading>
+    <.page_heading title="People"><.help_link topic={:people} /></.page_heading>
+  </:heading>
+  <:lede>
+    <p>
+      Who asks for integrations, who owns the systems, and who has to be told. Most of them never log in.
+    </p>
+  </:lede>
+  <:sections title="Systems">
     <.list_tabs
       id="systems-tabs"
       active={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/people")}
@@ -36,19 +27,36 @@
       <:tab
         path={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/systems")}
         label="Systems"
+        icon="hero-server-stack"
         count={@system_count}
       />
       <:tab
         path={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/people")}
         label="People"
+        icon="hero-users"
         count={length(@people)}
       />
       <:tab
         path={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/quantum-readiness")}
         label="Quantum readiness"
+        icon="hero-lock-closed"
       />
     </.list_tabs>
-
+  </:sections>
+  <:actions :if={@can_admin}>
+    <button
+      type="button"
+      id="new-person"
+      phx-click="new_person"
+      title="New person"
+      data-palette-action
+      class="alternera-btn alternera-btn-primary alternera-btn-sm"
+    >
+      <.icon name="hero-plus" class="w-3.5 h-3.5" />
+      <span class="alternera-bar-label ml-1">New person</span>
+    </button>
+  </:actions>
+  <div id="people-page">
     <% rows = rows(@people, @access, @who, @find) %>
     <.alternera_filter_panel
       id="people-filters"

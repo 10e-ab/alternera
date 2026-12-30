@@ -14,7 +14,7 @@ from the ask to what was built. Instead of facts scattered over mails and
 chats, the request holds them in one page that people and agents read the
 same way.
 
-[**Specs**](app:/specs) in the top navigation (**G W**) has three tabs:
+[**Specs**](app:/specs) in the sidebar (**G W**) has three tabs:
 **Specs** (see [Specs](specs.md)), **Requests** and **Tasks** (see
 [Building a request and tasks](work.md)). [**Requests**](app:/work) lists
 the tenant's requests. The filter above the list
@@ -104,8 +104,7 @@ builder, and the wanted date and priority when the request has them.
 What the assistant wrote is not marked as its own: the text is the
 request's, whoever wrote it.
 
-The page's sections are listed down the left side, in groups (on a
-phone, a list above the page). A request opens on **Landscape**,
+The page's sections are listed in the sidebar, in groups. A request opens on **Landscape**,
 whoever you are and whatever its state. **The request** holds what was asked:
 
 - **What is asked**: the answers whose section is **The request**, such
@@ -567,7 +566,7 @@ and how a missed one is linked by hand.
 
 ## The assistant and requests
 
-The **Assistant** button in the top bar opens the assistant with the
+The **Assistant** button in the page's bar opens the assistant with the
 request as its context. A conversation started on a request's page, or first used there,
 keeps a reference to it (one request per conversation: the first), and
 what the assistant creates in that conversation (a pipeline, an API

@@ -1,11 +1,11 @@
 defmodule AlterneraWeb.Live.Shared.AdminReturn do
   @moduledoc """
-  Remembers which admin detail page you were last on, so the navbar "Admin"
+  Remembers which admin detail page you were last on, so the sidebar "Admin"
   link takes you back there instead of dropping you on the list.
 
   Without this, a super admin configuring one tenant pays a detour on every
   round trip: customer tenant → Monitor → Admin lands on the tenant *list*, because
-  the tenant lives in the path (`/tenants/:id`) while the only state the navbar
+  the tenant lives in the path (`/tenants/:id`) while the only state the sidebar
   carries between pages is the query string (see `AlterneraWeb.Layouts.app/1`,
   which re-appends the current query to every nav link). Tenant admins never see
   this — their Admin link already points at `current_tenant_id`.
@@ -13,7 +13,7 @@ defmodule AlterneraWeb.Live.Shared.AdminReturn do
   ## Mechanism
 
   `TenantShowLive` and `UserShowLive` stamp their own id into the query string
-  they build for the navbar (`admin_tenant` / `admin_user`), so it rides along
+  they build for the sidebar (`admin_tenant` / `admin_user`), so it rides along
   to every other page for free. `target/1` reads it back.
 
   The two params are mutually exclusive **by construction**: each `stamp_*`
@@ -26,7 +26,7 @@ defmodule AlterneraWeb.Live.Shared.AdminReturn do
   immediately undone by the next click on "Admin":
 
     * `clear/1` — landing on `/admin` at all (`AdminLive.build_admin_uri/1`)
-    * `list_path/2` — the explicit "← Back to Tenants" / "← Back to Users"
+    * `list_path/2` — the "Tenants" / "Users" crumb
       links on the two detail pages
     * the not-found redirects in both detail LiveViews, which drop the whole
       query string, so a deleted tenant or user self-clears after one bounce
@@ -78,8 +78,8 @@ defmodule AlterneraWeb.Live.Shared.AdminReturn do
   end
 
   @doc """
-  The navbar "Admin" destination for a super admin, given the query string the
-  navbar is carrying. Falls back to the admin list when nothing is remembered.
+  The sidebar's "Admin" destination for a super admin, given the query string the
+  sidebar is carrying. Falls back to the admin list when nothing is remembered.
   """
   def target(query_string) when is_binary(query_string) do
     case remembered(query_string) do

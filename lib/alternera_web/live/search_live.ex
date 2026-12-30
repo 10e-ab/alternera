@@ -5,6 +5,8 @@ defmodule AlterneraWeb.SearchLive do
 
   use AlterneraWeb, :live_view
 
+  import AlterneraWeb.Components.SideNav, only: [side_nav: 1]
+
   import AlterneraWeb.Search.TargetComponents, only: [target_component: 1]
 
   import AlterneraWeb.Search.TableLayoutComponents,
@@ -316,7 +318,7 @@ defmodule AlterneraWeb.SearchLive do
     # Initialize socket with all assigns
     socket =
       socket
-      |> assign(:page_title, "Search History")
+      |> assign(:page_title, "Search")
       |> assign(:target, target)
       |> assign(:search_type, target.id())
       |> assign(:current_scope, current_user)

@@ -81,7 +81,7 @@ ran in, the expanded row names it, and the **Environment** filter in
 narrows to **Saved**, **None** (Live) or **Any**. Saved keeps store
 entries of its own, apart from Live's.
 
-The header's environment picker chooses the environment a browser tab
+The sidebar's environment picker chooses the environment a browser tab
 looks at, beside the tenant switcher: **Saved** (or, with the licence,
 any of the tenant's environments), **Live** for the default one, or
 **Any environment**. It is the `environment` parameter of the page's

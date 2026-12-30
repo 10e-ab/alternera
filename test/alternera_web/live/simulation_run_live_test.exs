@@ -165,7 +165,7 @@ defmodule AlterneraWeb.SimulationRunLiveTest do
     {:ok, view, html} = open(ctx, stored_run(ctx))
 
     assert text(view, "h1") =~ "Run of 2026-12-01 13:41"
-    assert text(view, "#run-back") == "‹ Black Friday orders"
+    assert text(view, "#run-crumb-1") == "Black Friday orders"
     assert text(view, "#run-status") == "Stopped by itself"
     assert text(view, "#run-started") == "Started by Kim in Saved, ended after 18 seconds"
     assert text(view, "#run-ending") =~ "61% of the last ten seconds' requests failed"

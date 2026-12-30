@@ -2,6 +2,9 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   use AlterneraWeb, :live_view
 
   use AlterneraWeb.PaletteAction
+
+  import AlterneraWeb.Components.QuickFilters, only: [counted_rows: 1, quick_filters: 1]
+  import AlterneraWeb.Components.SideNav, only: [side_nav: 1]
   import AlterneraWeb.NotificationHelpers
   require Logger
   require Ash.Query
@@ -125,6 +128,14 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   def assistant_page_context(assigns) do
     if tab = assigns[:active_tab], do: [page: :pipelines, tab: tab], else: [page: :pipelines]
   end
+
+  # The quick filters of the tabs that are components: each tab's URL
+  # parameter and, in `@tab_views`, what it may say.
+  @tab_show_params %{"triggers" => "triggers_show", "apis" => "apis_show"}
+  @tab_views %{
+    "triggers" => %{"failing" => :failing, "off" => :off},
+    "apis" => %{"drifting" => :drifting, "changed" => :changed}
+  }
 
   @impl true
   def mount(params, session, socket) do
@@ -264,7 +275,12 @@ defmodule AlterneraWeb.PipelinesLive.Index do
       # The tree narrowed to what needs attention (`:failing`, `:updates`),
       # and what was open before it was.
       |> assign(:show_only, nil)
+      |> assign(:pipeline_views, nil)
       |> assign(:expanded_before_only, nil)
+      # What the quick filters of the Triggers, APIs and Executions tabs
+      # leave, by tab, as the tab last told it, and which one is in use.
+      |> assign(:tab_views, %{})
+      |> assign(:tab_show_only, %{})
       |> assign(:leaves_shown, %{})
       |> assign(:labels_view_pipelines, [])
       |> assign(:labels_expanded, MapSet.new())
@@ -368,6 +384,10 @@ defmodule AlterneraWeb.PipelinesLive.Index do
     socket =
       socket
       |> assign(:active_tab, new_tab)
+      |> assign(
+        :tab_show_only,
+        Map.new(@tab_show_params, fn {tab, param} -> {tab, parse_tab_view(tab, params[param])} end)
+      )
       |> assign(:exec_filters, exec_filters_from_params(params))
       |> assign(:exec_time_range, DatetimeHelpers.parse_time_range(params["time_range"], 60))
       |> then(fn socket ->
@@ -463,6 +483,9 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   }
   @list_labels_param "pipelines_list_labels"
   @list_page_param "pipelines_list_page"
+  @list_show_param "pipelines_show"
+
+  defp parse_tab_view(tab, kind), do: @tab_views[tab][kind]
 
   defp default_list_filters do
     %{"enabled" => "all", "pivot" => "all", "name" => "", "pattern" => ""}
@@ -478,7 +501,11 @@ defmodule AlterneraWeb.PipelinesLive.Index do
       params
       |> Map.take(
         ["sort_by", "sort_dir", "pipelines_view", "pipelines_group_by"] ++
-          [@list_labels_param, @list_page_param | Map.values(@list_filter_params)]
+          [
+            @list_labels_param,
+            @list_page_param,
+            @list_show_param | Map.values(@list_filter_params)
+          ]
       )
       |> Map.put(:tenant_id, socket.assigns[:tenant_id])
 
@@ -501,6 +528,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
     |> assign(:active_filter_count, count_active_filters(filters))
     |> assign(:label_filters, decode_label_filters(params[@list_labels_param]))
     |> assign(:current_page, parse_page(params[@list_page_param]))
+    |> assign(:show_only, parse_view(params[@list_show_param]))
   end
 
   # Only non-default values are written, so a default list has a bare URL.
@@ -637,6 +665,12 @@ defmodule AlterneraWeb.PipelinesLive.Index do
 
   defp environment_column_id(%{key: :default}), do: "default"
   defp environment_column_id(%{key: id}), do: id
+
+  # The environments' columns have a width of their own and would leave the
+  # name and the pattern none beside the sidebar.
+  defp table_min_width([]), do: nil
+  defp table_min_width([_, _, _ | _]), do: "md:min-w-[86rem]"
+  defp table_min_width(_few), do: "md:min-w-[72rem]"
 
   defp environment_column_class(column, current) do
     if environment_column_current?(column, current),
@@ -1007,10 +1041,41 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   def handle_event("show_more_leaves", %{"path" => path}, socket),
     do: {:noreply, show_more_leaves(socket, path)}
 
-  # The tree narrowed to what fails or has updates, with every group on the
-  # way to it open: see `TestsListTab`'s.
+  # The list narrowed to one kind of pipeline (`assign_views/3`), from the
+  # sidebar's quick filters and the strip over the list. The table's page is
+  # read again; the tree is narrowed as it stands, with every group on the
+  # way to what is left open: see `TestsListTab`'s.
+  # On the Triggers and APIs tabs the pick is in the address and handed to
+  # the tab (`show_only`), which tells the counts (`:tab_views`).
+  def handle_event("show_only", %{"kind" => kind}, %{assigns: %{active_tab: tab}} = socket)
+      when is_map_key(@tab_show_params, tab) do
+    only = parse_tab_view(tab, kind)
+
+    {:noreply,
+     socket
+     |> assign(:skip_list_reload, true)
+     |> patch_list_params(%{@tab_show_params[tab] => show_param(only)})}
+  end
+
+  def handle_event(
+        "show_only",
+        %{"kind" => kind},
+        %{assigns: %{active_tab: "executions"}} = socket
+      ) do
+    send_update(ExecutionsTab, id: "pipeline-executions-tab", show_only: kind)
+    {:noreply, socket}
+  end
+
+  def handle_event("show_only", %{"kind" => kind}, %{assigns: %{view_mode: :table}} = socket) do
+    {:noreply,
+     patch_list_params(socket, %{
+       @list_show_param => show_param(parse_view(kind)),
+       @list_page_param => nil
+     })}
+  end
+
   def handle_event("show_only", %{"kind" => kind} = params, socket) do
-    socket = socket |> assign(:show_only, parse_only(kind)) |> build_labels_tree()
+    socket = socket |> assign(:show_only, parse_view(kind)) |> build_labels_tree()
 
     case {socket.assigns.show_only, socket.assigns.expanded_before_only} do
       {nil, _before} ->
@@ -1698,6 +1763,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
               |> refresh_body_steps(updated_pipeline)
               |> stream_insert(:pipelines, updated_pipeline)
               |> assign(:enabled_pipelines_count, enabled_count)
+              |> recount_disabled(updated_pipeline)
               |> mark_pipelines_changed()
             end
 
@@ -2202,6 +2268,10 @@ defmodule AlterneraWeb.PipelinesLive.Index do
      )}
   end
 
+  # What a tab's quick filters leave, from the tab's component.
+  def handle_info({:tab_views, tab, views}, socket),
+    do: {:noreply, update(socket, :tab_views, &Map.put(&1, tab, views))}
+
   def handle_info(:prune_list_changes, socket),
     do: {:noreply, ListChanges.handle_prune(socket, DateTime.utc_now())}
 
@@ -2290,6 +2360,9 @@ defmodule AlterneraWeb.PipelinesLive.Index do
         |> load_labels_view_pipelines()
         |> then(&load_body_steps(&1, &1.assigns.labels_view_pipelines))
         |> then(&load_test_status(&1, &1.assigns.labels_view_pipelines))
+        |> then(
+          &assign_views(&1, &1.assigns.labels_view_pipelines, &1.assigns.pipeline_test_status)
+        )
         |> load_node_schedules()
         |> build_labels_tree()
 
@@ -2470,15 +2543,60 @@ defmodule AlterneraWeb.PipelinesLive.Index do
     narrow_tree(socket, tree)
   end
 
-  # `show_only`: the tree keeps the pipelines whose tests need attention.
+  # The quick filters' ids, as `show_only`'s `kind` and in the address.
+  @views %{
+    "failing" => :failing,
+    "updates" => :updates,
+    "drafts" => :drafts,
+    "disabled" => :disabled
+  }
+
+  defp parse_view(kind), do: @views[kind]
+
+  defp show_param(nil), do: nil
+  defp show_param(only), do: to_string(only)
+
+  # The pipelines of each quick filter, by id, among all that match the other
+  # filters: whose tests fail or have updates (`status`, by `TestStatus`),
+  # with unsaved edits, switched off.
+  defp assign_views(socket, pipelines, status) do
+    drafts = socket.assigns.pipeline_drafts
+
+    pick = fn keep ->
+      for p <- pipelines, id = to_string(p.id), keep.(p, id), into: MapSet.new(), do: id
+    end
+
+    assign(socket, :pipeline_views, %{
+      all: length(pipelines),
+      failing: pick.(fn _p, id -> TestStatus.failing(status[id]) > 0 end),
+      updates: pick.(fn _p, id -> TestStatus.updates(status[id]) > 0 end),
+      drafts: pick.(fn _p, id -> is_map_key(drafts, id) end),
+      disabled: pick.(fn p, _id -> p.enabled == false end)
+    })
+  end
+
+  # The table keeps the row a switch was pressed on until its next load.
+  defp recount_disabled(%{assigns: %{pipeline_views: nil}} = socket, _pipeline), do: socket
+
+  defp recount_disabled(socket, %{id: id, enabled: enabled}) do
+    change = if enabled, do: &MapSet.delete/2, else: &MapSet.put/2
+
+    update(socket, :pipeline_views, fn views ->
+      Map.update!(views, :disabled, &change.(&1, to_string(id)))
+    end)
+  end
+
+  defp view_count(nil, _kind), do: nil
+  defp view_count(views, :all), do: views.all
+  defp view_count(views, kind), do: MapSet.size(views[kind])
+
+  # `show_only`: the tree keeps the pipelines of that quick filter.
   # With none left it shows everything again rather than an empty tree.
   defp narrow_tree(%{assigns: %{show_only: nil}} = socket, tree),
     do: assign(socket, :labels_tree, tree)
 
-  defp narrow_tree(%{assigns: %{show_only: only, pipeline_test_status: status}} = socket, tree) do
-    count = if only == :failing, do: &TestStatus.failing/1, else: &TestStatus.updates/1
-
-    case AlterneraExpandableTree.prune(tree, &(count.(status[to_string(&1.id)]) > 0)) do
+  defp narrow_tree(%{assigns: %{show_only: only, pipeline_views: views}} = socket, tree) do
+    case AlterneraExpandableTree.prune(tree, &MapSet.member?(views[only], to_string(&1.id))) do
       [] -> socket |> assign(:show_only, nil) |> assign(:labels_tree, tree) |> widened()
       narrowed -> assign(socket, :labels_tree, narrowed)
     end
@@ -2490,12 +2608,8 @@ defmodule AlterneraWeb.PipelinesLive.Index do
     before = socket.assigns.expanded_before_only
     socket = socket |> assign(:expanded_before_only, nil) |> ListChanges.reset_off_page()
 
-    if before do
-      send(self(), :push_view_state)
-      put_expanded(socket, before)
-    else
-      socket
-    end
+    send(self(), :push_view_state)
+    if before, do: put_expanded(socket, before), else: socket
   end
 
   # As `TestsListTab`'s: a path is a position, which another grouping gives
@@ -2612,6 +2726,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
       existing_params
       |> put_or_remove("pipelines_view", view_mode_to_param(socket.assigns.view_mode))
       |> put_group_by_keys(socket.assigns)
+      |> put_or_remove(@list_show_param, show_param(socket.assigns.show_only))
       |> put_or_remove(
         "pipelines_expanded",
         socket.assigns.labels_expanded |> Enum.sort() |> Enum.join(",")
@@ -3737,6 +3852,13 @@ defmodule AlterneraWeb.PipelinesLive.Index do
       |> apply_query_filters(filters)
       |> maybe_filter_by_labels(label_filters)
 
+    # Before the stream: its rows read the badges when they render.
+    socket = load_drafts(socket)
+    rows = fetch_view_rows(filtered_query, current_user)
+    status = TestStatus.load(rows, tenant_id, current_user)
+    socket = socket |> assign_views(rows, status) |> drop_empty_view()
+    filtered_query = in_view(filtered_query, socket.assigns)
+
     total_count = fetch_count(filtered_query, current_user)
     total_pages = if total_count > 0, do: ceil(total_count / per_page), else: 1
 
@@ -3760,8 +3882,6 @@ defmodule AlterneraWeb.PipelinesLive.Index do
     socket = prune_expanded_ids(socket, paginated_pipelines)
 
     socket
-    # Before the stream: its rows read the badges when they render.
-    |> load_drafts()
     |> load_body_steps(paginated_pipelines)
     |> load_test_status(paginated_pipelines)
     |> load_environment_columns(tenant_id)
@@ -3772,6 +3892,34 @@ defmodule AlterneraWeb.PipelinesLive.Index do
     |> assign(:displayed_count, length(paginated_pipelines))
     |> assign(:total_pages, total_pages)
     |> assign(:enabled_pipelines_count, enabled_count)
+  end
+
+  # Every pipeline the filters leave, for the quick filters' counts.
+  defp fetch_view_rows(query, current_user) do
+    case query |> Ash.Query.select([:id, :enabled]) |> Ash.read(actor: current_user) do
+      {:ok, rows} ->
+        rows
+
+      {:error, error} ->
+        Logger.error("[PipelinesLive] Failed to count the quick filters: #{inspect(error)}")
+        []
+    end
+  end
+
+  # As `narrow_tree/2`: a quick filter that leaves nothing is taken off.
+  defp drop_empty_view(%{assigns: %{show_only: nil}} = socket), do: socket
+
+  defp drop_empty_view(%{assigns: %{show_only: only, pipeline_views: views}} = socket) do
+    if MapSet.size(views[only]) == 0,
+      do: socket |> assign(:show_only, nil) |> widened(),
+      else: socket
+  end
+
+  defp in_view(query, %{show_only: nil}), do: query
+
+  defp in_view(query, %{show_only: only, pipeline_views: views}) do
+    ids = MapSet.to_list(views[only])
+    Ash.Query.filter(query, id in ^ids)
   end
 
   # Table-row expansion is kept to rows on the current page, so the URL mirrors
@@ -4327,7 +4475,13 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   # A run finished: the tree's status is read again in place; the table's
   # rows are a stream, so its page is read again.
   defp refresh_test_status(%{assigns: %{view_mode: :labels}} = socket),
-    do: socket |> load_test_status(socket.assigns.labels_view_pipelines) |> rebuild_narrowed()
+    do:
+      socket
+      |> load_test_status(socket.assigns.labels_view_pipelines)
+      |> then(
+        &assign_views(&1, &1.assigns.labels_view_pipelines, &1.assigns.pipeline_test_status)
+      )
+      |> rebuild_narrowed()
 
   defp refresh_test_status(socket), do: load_pipelines(socket)
 
@@ -5412,7 +5566,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   end
 
   # A link from the list to a pipeline's flow (`PipelinesLive.Flow`) carries
-  # the list's query string, so the flow's way back and the navbar keep the
+  # the list's query string, so the flow's way back and the sidebar keep the
   # list's view mode, sort, filters and tab. `pipeline_executions` stays
   # behind: it is the list's modal, not the flow's.
   defp flow_link_path(current_uri, path) do

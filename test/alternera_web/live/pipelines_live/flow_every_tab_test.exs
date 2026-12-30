@@ -65,7 +65,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEveryTabTest do
     end)
   end
 
-  @tab "button[role=radio][phx-click=details_tab]"
+  @tab "#pipeline-flow-mode button[phx-click=details_tab]"
 
   # Each enabled tab from each other one. Answers the tabs walked.
   defp walk(view) do
@@ -78,7 +78,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEveryTabTest do
 
     for from <- tabs, to <- tabs, tab <- [from, to] do
       view |> element("#{@tab}[phx-value-tab=#{tab}]") |> render_click()
-      assert has_element?(view, "#{@tab}[phx-value-tab=#{tab}][aria-checked=true]")
+      assert has_element?(view, "#{@tab}[phx-value-tab=#{tab}][aria-current=page]")
     end
 
     tabs

@@ -5,6 +5,9 @@ defmodule AlterneraWeb.TestsLive do
 
   use AlterneraWeb, :live_view
   use AlterneraWeb.PaletteAction
+
+  import AlterneraWeb.Components.QuickFilters, only: [quick_filters: 1]
+  import AlterneraWeb.Components.SideNav, only: [side_nav: 1]
   require Logger
   require Ash.Query
   import AlterneraWeb.NotificationHelpers
@@ -171,7 +174,7 @@ defmodule AlterneraWeb.TestsLive do
     # is initialized here but also managed by TestsListTab component
     socket =
       socket
-      |> assign(:page_title, "Test Management")
+      |> assign(:page_title, "Tests")
       |> assign(:current_scope, current_user)
       |> assign(:memory_usage, format_memory(get_memory()))
       |> assign(:current_user, current_user)
@@ -204,6 +207,11 @@ defmodule AlterneraWeb.TestsLive do
       |> assign(:scenarios_enabled, Features.scenarios_enabled?())
       |> assign(:url_params, %{})
       |> assign(:current_uri, "/tests")
+      # The quick filters' counts and the one in use, by list tab id, as
+      # TestsListTab sends them
+      |> assign(:test_views, %{})
+      # The Executions tab's, by result
+      |> assign(:result_counts, %{})
       # Test list state - needed by handle_event/handle_info handlers
       |> assign(:expanded_rows, MapSet.new())
       |> assign(:expanded_sections, %{})
@@ -270,7 +278,7 @@ defmodule AlterneraWeb.TestsLive do
       |> maybe_put_filter("tests_priority", filters["priority"], "all")
       |> maybe_put_filter("tests_type", filters["type"], "all")
 
-    # Build current_uri from params for navbar link preservation
+    # Build current_uri from params for sidebar link preservation
     current_uri = build_current_uri(url_params)
 
     # Determine scenarios-specific action from query params
@@ -582,6 +590,27 @@ defmodule AlterneraWeb.TestsLive do
     # Push tab to URL, preserving current filters and other pages' params
     path = build_tests_url(socket.assigns.url_params, tab_id, socket.assigns.filters)
     {:noreply, push_patch(socket, to: path)}
+  end
+
+  # A quick filter in the sidebar: the list tab does the narrowing.
+  def handle_event(
+        "show_only",
+        %{"kind" => kind},
+        %{assigns: %{active_tab: "executions"}} = socket
+      ) do
+    send_update(ExecutionsTab, id: "executions-tab", show_only: kind)
+    {:noreply, socket}
+  end
+
+  def handle_event("show_only", %{"kind" => kind}, socket) do
+    if socket.assigns.active_tab in @tests_list_tabs,
+      do:
+        send_update(TestsListTab,
+          id: "tests-list-tab-#{socket.assigns.active_tab}",
+          show_only: kind
+        )
+
+    {:noreply, socket}
   end
 
   # A manual run sends the saved request with the bearer token of a matching
@@ -1949,6 +1978,9 @@ defmodule AlterneraWeb.TestsLive do
   end
 
   # Handle ExecutionsTab URL param updates
+  def handle_info({:executions_tab, {:result_counts, counts}}, socket),
+    do: {:noreply, assign(socket, :result_counts, counts)}
+
   def handle_info({:executions_tab, {:update_url_params, exec_params}}, socket) do
     # Replace every param the tab owns with what it sent: a filter back at its
     # default, or page 1, is absent from the message and so leaves the URL.
@@ -2037,6 +2069,17 @@ defmodule AlterneraWeb.TestsLive do
     else
       {:noreply, socket}
     end
+  end
+
+  # The list tab counted its quick filters again, or another one is in use:
+  # drawn in the sidebar, and the one in use kept in the address.
+  def handle_info({:tests_list_tab_views_changed, id, counts, only}, socket) do
+    views = Map.put(socket.assigns.test_views, id, %{counts: counts, only: only})
+
+    handle_info(
+      {:tests_list_tab_params_changed, %{"tests_show" => only && to_string(only)}},
+      assign(socket, :test_views, views)
+    )
   end
 
   # Handle TestsListTab view mode change (table/labels)
@@ -3322,6 +3365,12 @@ defmodule AlterneraWeb.TestsLive do
   end
 
   def format_relative_time(_), do: ""
+
+  # A quick filter's count, nil until the list tab has read its tests.
+  defp view_count(views, tab, kind), do: get_in(views, ["tests-list-tab-#{tab}", :counts, kind])
+
+  defp view_in_use(views, tab),
+    do: to_string(get_in(views, ["tests-list-tab-#{tab}", :only]) || :all)
 
   defp build_current_uri(params) when is_map(params) do
     # Remove the "id" param if present (used for edit route)

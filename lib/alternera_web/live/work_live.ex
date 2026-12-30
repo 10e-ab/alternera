@@ -15,13 +15,16 @@ defmodule AlterneraWeb.WorkLive do
 
   The filter (`WorkLive.Filter`: search, whose, state, type, system and
   wanted by; the Tasks tab drops type) is kept in the address and narrows
-  the requests in the database and the tasks in memory; **New request** in its actions opens the start screen, and on Tasks **New task** opens the task form.
+  the requests in the database and the tasks in memory; the sidebar's quick
+  filters (`Filter.quick/3`) set the same filters, each counted within the
+  others; **New request** in its actions opens the start screen, and on Tasks **New task** opens the task form.
   """
 
   use AlterneraWeb, :live_view
 
   require Logger
 
+  import AlterneraWeb.Components.QuickFilters, only: [in_use: 3, quick_filters: 1]
   import AlterneraWeb.RequestLive.Components
 
   alias Alternera.Intakes.Submissions
@@ -44,7 +47,7 @@ defmodule AlterneraWeb.WorkLive do
 
     {:ok,
      socket
-     |> assign(:page_title, "Specs")
+     |> assign(:page_title, "Requests")
      |> assign(:current_scope, user)
      |> assign(:tenant_id, tenant_id)
      |> assign(:tenant_query, tenant_query)
@@ -58,6 +61,7 @@ defmodule AlterneraWeb.WorkLive do
      |> assign(:requests, [])
      |> assign(:request_total, 0)
      |> assign(:request_open, 0)
+     |> assign(:request_quick_counts, %{})
      |> assign(:tasks, [])
      |> assign(:spec_count, nil)
      |> assign(:types, [])
@@ -77,6 +81,7 @@ defmodule AlterneraWeb.WorkLive do
 
     socket =
       socket
+      |> assign(:page_title, list_title(list))
       |> assign(list: list, filters: filters, open_task: params["task"], page_uri: uri)
       |> then(&if(&1.assigns.loaded, do: &1, else: load(&1)))
 
@@ -94,6 +99,11 @@ defmodule AlterneraWeb.WorkLive do
 
   def handle_event("filters", %{"filters" => filters}, socket),
     do: {:noreply, patch(socket, filters, socket.assigns.list)}
+
+  def handle_event("show_only", %{"kind" => kind}, socket) do
+    %{filters: filters, list: list} = socket.assigns
+    {:noreply, patch(socket, Filter.quick(filters, kind, list), list)}
+  end
 
   def handle_event("clear_filters", _params, socket),
     do: {:noreply, patch(socket, Filter.empty(), socket.assigns.list)}
@@ -161,11 +171,13 @@ defmodule AlterneraWeb.WorkLive do
     with {:ok, requests} <-
            Submissions.list(tenant_id, user, Filter.request_filters(filters, ctx)),
          {:ok, total} <- Submissions.count(tenant_id, user, whose),
-         {:ok, open} <- Submissions.count(tenant_id, user, Map.put(whose, :status, "open")) do
+         {:ok, open} <- Submissions.count(tenant_id, user, Map.put(whose, :status, "open")),
+         {:ok, quick_counts} <- request_quick_counts(tenant_id, user, filters, ctx) do
       assign(socket,
         requests: requests,
         request_total: total,
         request_open: open,
+        request_quick_counts: quick_counts,
         list_error: nil
       )
     else
@@ -176,10 +188,39 @@ defmodule AlterneraWeb.WorkLive do
           requests: [],
           request_total: 0,
           request_open: 0,
+          request_quick_counts: %{},
           list_error: "The work could not be read."
         )
     end
   end
+
+  # How many requests each quick filter leaves, within the other filters.
+  defp request_quick_counts(tenant_id, user, filters, ctx) do
+    Enum.reduce_while(Filter.quick_kinds("requests"), {:ok, %{}}, fn kind, {:ok, counts} ->
+      query = filters |> Filter.quick(kind, "requests") |> Filter.request_filters(ctx)
+
+      case Submissions.count(tenant_id, user, query) do
+        {:ok, count} -> {:cont, {:ok, Map.put(counts, kind, count)}}
+        {:error, error} -> {:halt, {:error, error}}
+      end
+    end)
+  end
+
+  defp quick_counts(%{list: "tasks", load_error: error}) when error != nil, do: %{}
+
+  defp quick_counts(%{list: "tasks"} = assigns) do
+    %{tasks: tasks, filters: filters, current_user: user} = assigns
+
+    Map.new(Filter.quick_kinds("tasks"), fn kind ->
+      {kind, tasks |> Filter.keep_tasks(Filter.quick(filters, kind, "tasks"), user) |> length()}
+    end)
+  end
+
+  defp quick_counts(assigns), do: assigns.request_quick_counts
+
+  # The whole list is only your own until Whose says Everyone's.
+  defp all_label(%{"whose" => "everyone"}, list), do: "All #{list}"
+  defp all_label(_filters, _list), do: "All of mine"
 
   # The tenant's systems, id and name, for the System filter.
   defp system_names(tenant_id, user) do
@@ -267,10 +308,18 @@ defmodule AlterneraWeb.WorkLive do
     end
   end
 
+  defp list_title("tasks"), do: "Tasks"
+  defp list_title(_requests), do: "Requests"
+
+  # The open tasks the Tasks tab counts: those of whom the filter names.
+  defp open_mine(tasks, filters, user),
+    do: tasks |> Filter.whose_tasks(filters, user) |> Enum.count(&(&1.state != :done))
+
   @impl true
   def render(assigns) do
     ~H"""
     <Layouts.app
+      page={:list}
       flash={@flash}
       current_scope={@current_scope}
       current_user={@current_user}
@@ -282,53 +331,117 @@ defmodule AlterneraWeb.WorkLive do
       current_uri={SystemsComponents.href(@tenant_query, "/work")}
       active_section={:specs}
     >
-      <div id="work-page">
-        <.list_header
-          title="Specs"
-          topic={:requests}
-          subtitle="What people have asked for, and who each request is waiting for."
-        >
-          <:action>
-            <.link
-              :if={@can_build}
-              id="request-types"
-              navigate={SystemsComponents.href(@tenant_query, "/requests/types")}
-              class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-            >
-              <.icon name="hero-document-text" class="w-3.5 h-3.5 mr-1" /> Request types
-            </.link>
-            <%!-- On Tasks, New task opens the panel's own form (its
-                 open_add, as Add a task under the list does). --%>
-            <.alternera_button
-              :if={@list == "tasks"}
-              id="new-task"
-              variant="primary"
-              phx-click={JS.push("open_add", target: "#work-tasks")}
-              data-palette-action
-            >
-              <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New task
-            </.alternera_button>
-            <.link
-              :if={@list != "tasks"}
-              id="new-request"
-              navigate={SystemsComponents.href(@tenant_query, "/requests/new")}
-              class="alternera-btn alternera-btn-primary"
-            >
-              <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New request
-            </.link>
-          </:action>
-        </.list_header>
-
-        <% ctx = context(assigns) %>
-        <% mine_tasks = Filter.whose_tasks(@tasks, @filters, @current_user) %>
-
+      <:heading>
+        <.page_heading title={list_title(@list)}>
+          <.help_link :if={@list != "tasks"} topic={:requests} />
+          <.help_link :if={@list == "tasks"} topic={:tasks} />
+        </.page_heading>
+      </:heading>
+      <:lede>
+        <p :if={@list != "tasks"}>
+          What people have asked for, and who each request is waiting for.
+        </p>
+        <p :if={@list == "tasks"}>What there is to do, who does it, and what each task is about.</p>
+      </:lede>
+      <:sections title="Specs" foldable>
         <SpecsComponents.section_tabs
           active={@list}
           specs={@spec_count}
           requests={@request_open}
-          tasks={Enum.count(mine_tasks, &(&1.state != :done))}
+          tasks={open_mine(@tasks, @filters, @current_user)}
         />
-
+        <% counts = quick_counts(assigns) %>
+        <.quick_filters
+          id="work-quick"
+          label={"Show " <> @list}
+          active={in_use(@filters, Filter.quick_kinds(@list), &Filter.quick(&1, &2, @list))}
+        >
+          <:filter
+            id="all"
+            label={all_label(@filters, @list)}
+            icon="hero-list-bullet"
+            count={counts["all"]}
+          />
+          <:filter
+            :if={@list != "tasks"}
+            id="waiting"
+            label="Waiting for me"
+            icon="hero-hand-raised"
+            about="requests whose next step is yours"
+            count={counts["waiting"]}
+            disabled={counts["waiting"] == 0}
+          />
+          <:filter
+            id="open"
+            label="Open"
+            icon="hero-inbox"
+            about={
+              if @list == "tasks",
+                do: "tasks that are not done",
+                else: "requests that are not built or declined"
+            }
+            count={counts["open"]}
+            disabled={counts["open"] == 0}
+          />
+          <:filter
+            id="overdue"
+            label="Overdue"
+            icon="hero-clock"
+            tone={:failing}
+            about="open, with a date that has passed"
+            count={counts["overdue"]}
+            disabled={counts["overdue"] == 0}
+          />
+          <:filter
+            :if={@list == "tasks"}
+            id="waiting"
+            label="Waiting"
+            icon="hero-pause-circle"
+            about="tasks that wait for something"
+            count={counts["waiting"]}
+            disabled={counts["waiting"] == 0}
+          />
+        </.quick_filters>
+      </:sections>
+      <:actions>
+        <.link
+          :if={@can_build}
+          id="request-types"
+          navigate={SystemsComponents.href(@tenant_query, "/requests/types")}
+          title="Request types"
+          class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+        >
+          <.icon name="hero-document-text" class="w-3.5 h-3.5" />
+          <span class="alternera-bar-label ml-1">Request types</span>
+        </.link>
+        <%!-- On Tasks, New task opens the panel's own form (its open_add, as
+          Add a task under the list does). --%>
+        <button
+          :if={@list == "tasks"}
+          type="button"
+          id="new-task"
+          phx-click={JS.push("open_add", target: "#work-tasks")}
+          title="New task"
+          data-palette-action
+          class="alternera-btn alternera-btn-primary alternera-btn-sm"
+        >
+          <.icon name="hero-plus" class="w-3.5 h-3.5" />
+          <span class="alternera-bar-label ml-1">New task</span>
+        </button>
+        <.link
+          :if={@list != "tasks"}
+          id="new-request"
+          navigate={SystemsComponents.href(@tenant_query, "/requests/new")}
+          title="New request"
+          data-palette-action
+          class="alternera-btn alternera-btn-primary alternera-btn-sm"
+        >
+          <.icon name="hero-plus" class="w-3.5 h-3.5" />
+          <span class="alternera-bar-label ml-1">New request</span>
+        </.link>
+      </:actions>
+      <div id="work-page">
+        <% ctx = context(assigns) %>
         <% kept =
           if @list == "tasks",
             do: Filter.keep_tasks(@tasks, @filters, @current_user, ctx.today),
@@ -400,7 +513,6 @@ defmodule AlterneraWeb.WorkLive do
             prompt="Any time"
             options={options.wanted}
           />
-          <:help :if={@list == "tasks"}><.help_link topic={:tasks} /></:help>
         </.alternera_filter_panel>
 
         <.callout :if={@load_error} kind={:error} id="work-load-error" class="mb-4">

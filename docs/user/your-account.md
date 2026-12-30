@@ -7,8 +7,8 @@ verified: "0.9.0"
 ---
 
 The [**Settings**](app:/settings) page holds what belongs to you rather
-than to a tenant, and follows you across tenants. A list down the left
-side, a menu above the page on a phone, groups its pages:
+than to a tenant, and follows you across tenants. The sidebar
+lists its pages in groups:
 
 - **You:** [**Preferences**](app:/settings?settings_tab=preferences) and,
   when the assistant is offered to you,
@@ -54,8 +54,8 @@ Both pause preferences are described from the monitor's side under
 ### Light and dark theme
 
 **Theme** under Display has three buttons: light, dark and
-system (follows the OS setting). The menu under your initials in the
-navigation bar has the same three. The choice is stored in the browser,
+system (follows the OS setting). The menu under your name in the
+sidebar has the same three. The choice is stored in the browser,
 not in your account.
 
 ## Assistant

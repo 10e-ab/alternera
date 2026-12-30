@@ -35,6 +35,7 @@ defmodule AlterneraWeb.PeopleLive.Show do
   require Logger
 
   import AlterneraWeb.Components.RecordPage
+  import AlterneraWeb.Components.SideNav, only: [side_nav: 1]
   import AlterneraWeb.PeopleLive.Components
 
   alias Alternera.Accounts.{GuestLogins, UserTenantMembership}

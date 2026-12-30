@@ -1,4 +1,5 @@
 <Layouts.app
+  page={:settings}
   flash={@flash}
   current_scope={@current_scope}
   current_user={@current_user}
@@ -13,12 +14,11 @@
   navbar_hibernating={@woke_from_hibernation}
   persistent_notifications={@persistent_notifications}
 >
-  <div phx-hook="PageVisibility" id="page-visibility"></div>
-  <.list_header
-    title="Admin"
-    topic={:admin}
-    subtitle="Settings for the whole installation; each tenant has its own page"
-  >
+  <:heading>
+    <.page_heading title="Admin"><.help_link topic={:admin} /></.page_heading>
+  </:heading>
+  <:lede>
+    <p>Settings for the whole installation; each tenant has its own page</p>
     <%!-- The counts as ways to their pages. A System-only visit (see the
          LiveView's moduledoc) has none of those pages, so no counts. --%>
     <.stat_line :if={not @system_only?} id="admin-stats" class="mt-1">
@@ -37,68 +37,114 @@
         License: {AlterneraWeb.Components.LicenseCard.state_label(@license_status.state)}
       </:item>
     </.stat_line>
-    <%!-- The dialogs these open are the tabs' own, so the click goes to them. --%>
-    <:action>
-      <.alternera_button
-        :if={@active_tab == "tenants" and "tenants" in @shown_pages}
-        id="new-tenant"
-        variant="primary"
-        phx-click="show_create_tenant_modal"
-        phx-target="#admin-tenants"
-        data-palette-action
-      >
-        <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Tenant
-      </.alternera_button>
-      <.alternera_button
-        :if={@active_tab == "users" and "users" in @shown_pages and @multi_user?}
-        id="new-user"
-        variant="primary"
-        phx-click="show_create_user_modal"
-        phx-target="#admin-users"
-        data-palette-action
-      >
-        <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New User
-      </.alternera_button>
-    </:action>
-  </.list_header>
-
-  <div class="lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-6">
+  </:lede>
+  <%!-- The dialogs these open are the tabs' own, so the click goes to them. --%>
+  <:actions>
+    <button
+      :if={@active_tab == "tenants" and "tenants" in @shown_pages}
+      type="button"
+      id="new-tenant"
+      phx-click="show_create_tenant_modal"
+      phx-target="#admin-tenants"
+      title="New tenant"
+      data-palette-action
+      class="alternera-btn alternera-btn-primary alternera-btn-sm"
+    >
+      <.icon name="hero-plus" class="w-3.5 h-3.5" />
+      <span class="alternera-bar-label ml-1">New tenant</span>
+    </button>
+    <button
+      :if={@active_tab == "users" and "users" in @shown_pages and @multi_user?}
+      type="button"
+      id="new-user"
+      phx-click="show_create_user_modal"
+      phx-target="#admin-users"
+      title="New user"
+      data-palette-action
+      class="alternera-btn alternera-btn-primary alternera-btn-sm"
+    >
+      <.icon name="hero-plus" class="w-3.5 h-3.5" />
+      <span class="alternera-bar-label ml-1">New user</span>
+    </button>
+  </:actions>
+  <:sections title="Admin">
+    <.side_nav id="admin-nav" active={@active_tab} label="Admin sections">
+      <:tab
+        :if={"tenants" in @shown_pages}
+        id="tenants"
+        label="Tenants"
+        group="People"
+        icon="hero-building-office"
+      />
+      <:tab
+        :if={"users" in @shown_pages}
+        id="users"
+        label="Users"
+        group="People"
+        icon="hero-users"
+      />
+      <:tab
+        :if={"trusted_roots" in @shown_pages}
+        id="trusted_roots"
+        label="Trusted roots"
+        group="Security"
+        icon="hero-shield-check"
+      />
+      <:tab
+        :if={"allowed_addresses" in @shown_pages}
+        id="allowed_addresses"
+        label="Allowed addresses"
+        group="Security"
+        icon="hero-globe-alt"
+      />
+      <:tab
+        :if={"email" in @shown_pages}
+        id="email"
+        label="Email"
+        group="Services"
+        icon="hero-envelope"
+      />
+      <:tab
+        :if={"assistant" in @shown_pages}
+        id="assistant"
+        label="Assistant"
+        group="Services"
+        icon="hero-sparkles"
+      />
+      <:tab
+        :if={"notifications" in @shown_pages}
+        id="notifications"
+        label="Notifications"
+        group="Installation"
+        icon="hero-bell"
+        count={if @installation_notifications != [], do: length(@installation_notifications)}
+      />
+      <:tab
+        :if={"plugins" in @shown_pages}
+        id="plugins"
+        label="Plugins"
+        group="Installation"
+        icon="hero-puzzle-piece"
+      />
+      <:tab
+        :if={"resource_packages" in @shown_pages}
+        id="resource_packages"
+        label="Resource packages"
+        group="Installation"
+        icon="hero-cube"
+      />
+      <:tab
+        :if={"license" in @shown_pages}
+        id="license"
+        label="License"
+        group="Installation"
+        icon="hero-identification"
+      />
+    </.side_nav>
+  </:sections>
+  <div phx-hook="PageVisibility" id="page-visibility"></div>
+  <div>
     <%!-- Which pages show: AdminLive's moduledoc (Gating). --%>
-    <div>
-      <.side_nav id="admin-nav" active={@active_tab} label="Admin sections">
-        <:tab :if={"tenants" in @shown_pages} id="tenants" label="Tenants" group="People" />
-        <:tab :if={"users" in @shown_pages} id="users" label="Users" group="People" />
-        <:tab
-          :if={"trusted_roots" in @shown_pages}
-          id="trusted_roots"
-          label="Trusted roots"
-          group="Security"
-        />
-        <:tab
-          :if={"allowed_addresses" in @shown_pages}
-          id="allowed_addresses"
-          label="Allowed addresses"
-          group="Security"
-        />
-        <:tab :if={"email" in @shown_pages} id="email" label="Email" group="Services" />
-        <:tab :if={"assistant" in @shown_pages} id="assistant" label="Assistant" group="Services" />
-        <:tab
-          :if={"notifications" in @shown_pages}
-          id="notifications"
-          label="Notifications"
-          group="Installation"
-          count={if @installation_notifications != [], do: length(@installation_notifications)}
-        />
-        <:tab :if={"plugins" in @shown_pages} id="plugins" label="Plugins" group="Installation" />
-        <:tab
-          :if={"resource_packages" in @shown_pages}
-          id="resource_packages"
-          label="Resource packages"
-          group="Installation"
-        />
-        <:tab :if={"license" in @shown_pages} id="license" label="License" group="Installation" />
-      </.side_nav>
-    </div>
 
     <div class="min-w-0">
       <%!-- Users Tab --%>

@@ -439,6 +439,12 @@ defmodule AlterneraWeb.SimulationLiveTest do
       refute has_element?(view, "#simulation-runs-error")
     end
 
+    test "leads back to the tests of the tenant in its address", ctx do
+      path = "/tests/simulations/#{ctx.simulation.id}?tenant_id=#{ctx.tenant.id}"
+      {:ok, view, _html} = live(ctx.conn, path)
+      assert has_element?(view, "#simulation-crumb-0[href='/tests?tenant_id=#{ctx.tenant.id}']")
+    end
+
     test "names the pipelines while Pipelines is turned off", ctx do
       {:ok, tenant} = TenantFeatures.put(ctx.tenant, :pipelines, false, SystemActor.new())
       SettingsCache.update_tenant_settings_sync(tenant.id, tenant)

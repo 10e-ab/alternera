@@ -13,6 +13,8 @@ defmodule AlterneraWeb.SpecsLive.Components do
 
   use AlterneraWeb, :html
 
+  import AlterneraWeb.Components.SideNav, only: [side_nav: 1]
+
   require Logger
 
   alias Alternera.Intakes.Submissions
@@ -33,7 +35,8 @@ defmodule AlterneraWeb.SpecsLive.Components do
     do: TestWriteAccess.granted?(TestWriteAccess.check(user, tenant_id, memberships))
 
   @doc """
-  The section's tab bar. `active` is `"specs"`, `"requests"` or `"tasks"`;
+  The section's lists, for `Layouts.app`'s `:sections` slot. `active` is
+  `"specs"`, `"requests"` or `"tasks"`;
   the page handles `list_tab` (`tab_path/2` gives where a tab leads).
   """
   attr :active, :string, required: true
@@ -43,22 +46,17 @@ defmodule AlterneraWeb.SpecsLive.Components do
 
   def section_tabs(assigns) do
     ~H"""
-    <div
-      data-palette-section="Navigation"
-      class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-4 px-6"
+    <.side_nav
+      numbered
+      id="work-tabs"
+      active={@active}
+      on_select="list_tab"
+      label="Specs, requests and tasks"
     >
-      <.alternera_tabs
-        id="work-tabs"
-        active={@active}
-        on_change="list_tab"
-        nav_label="Specs, requests and tasks"
-        class="border-none mb-0"
-      >
-        <:tab id="specs" label="Specs" count={@specs} />
-        <:tab id="requests" label="Requests" count={@requests} />
-        <:tab id="tasks" label="Tasks" count={@tasks} />
-      </.alternera_tabs>
-    </div>
+      <:tab id="specs" label="Specs" group="" icon="hero-clipboard-document-check" count={@specs} />
+      <:tab id="requests" label="Requests" group="" icon="hero-inbox" count={@requests} />
+      <:tab id="tasks" label="Tasks" group="" icon="hero-check-circle" count={@tasks} />
+    </.side_nav>
     """
   end
 

@@ -1,4 +1,5 @@
 <Layouts.app
+  page={:record}
   flash={@flash}
   current_user={@current_user}
   user_tenants={@user_tenants}
@@ -8,96 +9,56 @@
   alerts_count={assigns[:alerts_count]}
   current_scope={@current_scope}
   current_uri={@current_uri}
+  active_section={:admin}
   persistent_notifications={@persistent_notifications}
 >
-  <%!-- Header --%>
-  <div class="mb-4">
-    <nav class="mb-2" aria-label="Breadcrumb" data-palette-section="Navigation">
-      <%!-- Forgets this user, so the navbar "Admin" link doesn't drag you
-            straight back in after you explicitly asked for the list. --%>
-      <%!-- Anchor written out rather than `<.link navigate=>`, whose single
-           `{@rest}` spread cannot be diffed apart from the href: the id and
-           class were re-sent on every URL patch of this page. --%>
-      <a
-        id="back-to-admin"
-        href={AdminReturn.list_path("users", @query_string)}
-        data-phx-link="redirect"
-        data-phx-link-state="push"
-        class="text-blue-600 hover:text-blue-800 dark:text-blue-400"
+  <:heading :let={crumbs} crumbs={[{"Users", AdminReturn.list_path("users", @query_string)}]}>
+    <%!-- The way back forgets this user, so the sidebar's Admin does not
+          lead straight here again. --%>
+    <.page_heading
+      id="user"
+      title={to_string(@user.email)}
+      crumbs={crumbs}
+    >
+      <.help_link topic={:admin_user} />
+      <.alternera_badge color={if @user.disabled, do: "red", else: "green"} class="shrink-0">
+        {if @user.disabled, do: "Disabled", else: "Active"}
+      </.alternera_badge>
+      <.alternera_badge :if={@user.is_super_admin} color="purple" class="shrink-0">
+        Super Admin
+      </.alternera_badge>
+    </.page_heading>
+  </:heading>
+  <:lede>
+    <p>{if @user.name, do: @user.name, else: "No name set"}</p>
+  </:lede>
+  <:actions>
+    <%= if @user.id != @current_user.id do %>
+      <button
+        type="button"
+        phx-click="toggle_user_disabled"
+        title={if @user.disabled, do: "Enable user account", else: "Disable user account"}
+        class="alternera-btn alternera-btn-secondary alternera-btn-sm"
       >
-        ← Back to Users
-      </a>
-    </nav>
-
-    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-      <div class="min-w-0">
-        <div class="flex flex-wrap items-center gap-2 sm:gap-3" data-palette-section="Actions">
-          <h1 class="text-2xl font-bold text-gray-900 dark:text-white truncate">
-            {@user.email} <.help_link topic={:admin_user} />
-          </h1>
-          <span class={[
-            "px-3 py-1 text-sm font-semibold rounded-full whitespace-nowrap",
-            if(@user.disabled,
-              do: "alternera-pill-red",
-              else: "alternera-pill-green"
-            )
-          ]}>
-            {if @user.disabled, do: "Disabled", else: "Active"}
-          </span>
-          <%= if @user.is_super_admin do %>
-            <span class="alternera-pill alternera-pill-round alternera-pill-purple px-3 py-1 text-sm font-semibold">
-              Super Admin
-            </span>
-          <% end %>
-        </div>
-        <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
-          {if @user.name, do: @user.name, else: "No name set"}
-        </p>
-      </div>
-
-      <div class="flex flex-wrap items-center gap-2 sm:gap-3" data-palette-section="Actions">
-        <%= if @user.id != @current_user.id do %>
-          <button
-            phx-click="toggle_user_disabled"
-            title={if @user.disabled, do: "Enable user account", else: "Disable user account"}
-            class={[
-              "px-3 sm:px-4 py-2 text-sm font-medium text-white rounded-md flex items-center gap-2 whitespace-nowrap",
-              if(@user.disabled,
-                do: "bg-green-700 hover:bg-green-800",
-                else: "bg-orange-700 hover:bg-orange-800"
-              )
-            ]}
-          >
-            <.icon
-              name={if @user.disabled, do: "hero-play", else: "hero-pause"}
-              class="w-4 h-4"
-            />
-            <span class="hidden sm:inline">
-              {if @user.disabled, do: "Enable User", else: "Disable User"}
-            </span>
-            <span class="sm:hidden" aria-hidden="true">
-              {if @user.disabled, do: "Enable", else: "Disable"}
-            </span>
-          </button>
-
-          <button
-            phx-click="delete_user"
-            data-confirm="Are you sure you want to delete this user? This action cannot be undone."
-            class="alternera-btn alternera-btn-danger sm:px-4 flex gap-2 whitespace-nowrap"
-          >
-            <.icon name="hero-trash" class="w-4 h-4" />
-            <span class="hidden sm:inline">Delete User</span>
-            <span class="sm:hidden" aria-hidden="true">Delete</span>
-          </button>
-        <% else %>
-          <span class="px-3 py-2 text-sm text-gray-500 bg-gray-100 rounded-md dark:bg-gray-700 dark:text-gray-300">
-            This is your account
-          </span>
-        <% end %>
-      </div>
-    </div>
-  </div>
-
+        <.icon name={if @user.disabled, do: "hero-play", else: "hero-pause"} class="w-3.5 h-3.5" />
+        <span class="alternera-bar-label ml-1">
+          {if @user.disabled, do: "Enable User", else: "Disable User"}
+        </span>
+      </button>
+      <button
+        type="button"
+        phx-click="delete_user"
+        data-confirm="Are you sure you want to delete this user? This action cannot be undone."
+        title="Delete User"
+        class="alternera-btn alternera-btn-danger-outline alternera-btn-sm"
+      >
+        <.icon name="hero-trash" class="w-3.5 h-3.5" />
+        <span class="alternera-bar-label ml-1">Delete User</span>
+      </button>
+    <% else %>
+      <span class="text-sm text-gray-600 dark:text-gray-300">This is your account</span>
+    <% end %>
+  </:actions>
   <div class="space-y-6">
     <%!-- User Details --%>
     <div

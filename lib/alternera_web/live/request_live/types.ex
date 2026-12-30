@@ -309,6 +309,7 @@ defmodule AlterneraWeb.RequestLive.Types do
   def render(assigns) do
     ~H"""
     <Layouts.app
+      page={:settings}
       flash={@flash}
       current_scope={@current_scope}
       current_user={@current_user}
@@ -320,12 +321,59 @@ defmodule AlterneraWeb.RequestLive.Types do
       current_uri={SystemsComponents.href(@tenant_query, "/requests/types")}
       active_section={:specs}
     >
+      <:heading
+        :let={crumbs}
+        crumbs={
+          [
+            {"Specs", SystemsComponents.href(@tenant_query, "/specs")},
+            {"Requests", SystemsComponents.href(@tenant_query, "/work")}
+          ] ++
+            if(@type, do: [{"Request types", nil}], else: [])
+        }
+      >
+        <%!-- "Request types" is words only: their list is on this page.
+             The id carries the type: the title and the sentence are kept by
+             the browser while they are edited (`phx-update="ignore"`), so a
+             patch to another type must replace them, not keep them. --%>
+        <.page_heading
+          id={if @type, do: "request-type-title-#{@type.id}", else: "request-types"}
+          title={if @type, do: @type.name, else: "Request types"}
+          crumbs={crumbs}
+          editable={@type != nil}
+        >
+          <.help_link topic={:request_types} />
+        </.page_heading>
+      </:heading>
+      <:lede :if={@type}>
+        <.page_lede
+          id={"request-type-title-#{@type.id}"}
+          text={@type.description}
+          editable
+          placeholder="Say in one sentence when to use this type."
+        />
+      </:lede>
+      <:actions :if={@type}>
+        <.saved_mark id={"request-type-title-#{@type.id}-saved"} />
+        <.actions_menu id="request-type-actions" palette_scope="Request type">
+          <:group>
+            <button
+              type="button"
+              id="copy-request-type"
+              class="alternera-menu-item"
+              phx-click="copy_type"
+            >Copy</button>
+            <button
+              type="button"
+              id="archive-request-type"
+              class="alternera-menu-item"
+              phx-click="archive_type"
+            >
+              {if @type.archived_at, do: "Use again", else: "Archive"}
+            </button>
+          </:group>
+        </.actions_menu>
+      </:actions>
       <div class="alternera-page" id="request-types-page">
-        <.page_crumbs items={[
-          {"Specs", SystemsComponents.href(@tenant_query, "/specs")},
-          {"Requests", SystemsComponents.href(@tenant_query, "/work")},
-          {"Request types", nil}
-        ]} />
         <div class="alternera-request-types">
           <nav class="alternera-card p-2" aria-label="Request types" id="request-type-list">
             <.link
@@ -349,39 +397,6 @@ defmodule AlterneraWeb.RequestLive.Types do
           </nav>
 
           <div :if={@type} id="request-type">
-            <%!-- The id carries the type: the title and the sentence are
-             kept by the browser while they are edited (`phx-update="ignore"`),
-             so a patch to another type must replace them, not keep them. --%>
-            <.page_titlebar
-              id={"request-type-title-#{@type.id}"}
-              title={@type.name}
-              lede={@type.description}
-              editable={true}
-              title_field="name"
-              lede_placeholder="Say in one sentence when to use this type."
-            >
-              <:help><.help_link topic={:request_types} /></:help>
-              <:actions>
-                <.actions_menu id="request-type-actions" palette_scope="Request type">
-                  <:group>
-                    <button
-                      type="button"
-                      id="copy-request-type"
-                      class="alternera-menu-item"
-                      phx-click="copy_type"
-                    >Copy</button>
-                    <button
-                      type="button"
-                      id="archive-request-type"
-                      class="alternera-menu-item"
-                      phx-click="archive_type"
-                    >
-                      {if @type.archived_at, do: "Use again", else: "Archive"}
-                    </button>
-                  </:group>
-                </.actions_menu>
-              </:actions>
-            </.page_titlebar>
             <div class="alternera-page-meta">
               <span>Version <strong>{@type.current_version}</strong></span>
               <span :if={@type.archived_at} class="alternera-pill alternera-pill-gray">Archived: no new requests</span>

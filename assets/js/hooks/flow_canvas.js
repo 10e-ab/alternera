@@ -1,4 +1,5 @@
 import { loadSeenMarks, saveSeenMarks } from "./editing_focus";
+import { clampDrag, nearestCorner, nextCorner, readCorner, writeCorner } from "../flow_toolbar";
 
 // FlowCanvas: the pipeline flow view's canvas (PipelinesLive.Flow), and the
 // test editor's (TestsLive.Editor.FlowMode), which keeps the address itself.
@@ -18,6 +19,13 @@ import { loadSeenMarks, saveSeenMarks } from "./editing_focus";
 //     editor's [data-flow-widths] that also holds its form (the panels'
 //     CSS reads it), kept out of patches and remembered per browser in
 //     localStorage.
+//   * the toolbar over the canvas [data-flow-toolbar]: its handle
+//     ([data-flow-toolbar-grip]) drags it to a corner, a click or Enter
+//     moves it to the next; data-corner on it, remembered per browser
+//     (flow_toolbar.js). It is inside the viewport, but a press, a drag or a
+//     key on it is its own, never the canvas's.
+//   * controls outside the hook element, in a [data-flow-controls-for]
+//     naming this canvas: the page's bar holds the layout switch.
 //   * orientation [data-flow-orientation]: data-orientation on the hook
 //     element, remembered per browser in localStorage. The other two
 //     layouts, Parallel and Text ([data-flow-layout], the editor's cards
@@ -240,6 +248,7 @@ export default {
     // The viewport can be replaced by a patch (the Preview bar is drawn above
     // it), so its events are taken on the hook element, which stays.
     const inViewport = (handler) => (e) => {
+      if (e.target.closest("[data-flow-toolbar]")) return;
       if (e.target.closest("[data-flow-viewport]") === this.viewport) handler(e);
     };
     this.onPointerDown = inViewport((e) => this.pointerDown(e));
@@ -256,22 +265,26 @@ export default {
       }
     };
 
+    this.corner = readCorner(window.localStorage);
+    this.onToolbarDown = (e) => this.toolbarDown(e);
+    this.onToolbarMove = (e) => this.toolbarMove(e);
+    this.onToolbarUp = () => this.toolbarUp();
+
     this.el.addEventListener("click", this.onClick);
     this.el.addEventListener("pointerdown", this.onPointerDown);
+    this.el.addEventListener("pointerdown", this.onToolbarDown);
     this.el.addEventListener("pointerdown", this.onResizeDown);
     this.el.addEventListener("keydown", this.onResizeKey);
     this.el.addEventListener("dblclick", this.onResizeReset);
     this.el.addEventListener("wheel", this.onWheel, { passive: false });
     this.el.addEventListener("keydown", this.onKey);
     document.addEventListener("fullscreenchange", this.onFullscreen);
-    // Controls drawn outside the hook element, in a toolbar of the page
-    // (`[data-flow-controls-for]` naming this canvas: the test editor's).
+    // Controls drawn outside the hook element
+    // (`[data-flow-controls-for]` naming this canvas: the page's bar's, the
+    // test editor's).
     this.onOuterClick = (e) => {
-      const action = e.target.closest("[data-flow-action]");
-      const outer = action && action.closest("[data-flow-controls-for]");
-      if (outer && outer.dataset.flowControlsFor === this.el.id && !this.el.contains(outer)) {
-        this.action(action.dataset.flowAction);
-      }
+      const outer = e.target.closest("[data-flow-controls-for]");
+      if (outer && outer.dataset.flowControlsFor === this.el.id && !this.el.contains(outer)) this.control(e);
     };
     document.addEventListener("click", this.onOuterClick);
 
@@ -283,6 +296,7 @@ export default {
     this.handleEvent("flow-refit", () => requestAnimationFrame(() => this.fit()));
 
     this.layout = this.el.dataset.layout;
+    this.applyCorner();
     this.applyOrientation();
     this.applyResultSize();
     this.syncResizeValues();
@@ -321,6 +335,7 @@ export default {
     this.viewport = this.el.querySelector("[data-flow-viewport]");
     const selectedBefore = this.selected;
     this.selected = this.el.dataset.flowSelected || null;
+    this.applyCorner();
     this.applyOrientation();
     this.apply();
     this.observeSizes();
@@ -352,11 +367,72 @@ export default {
     if (this.topSized) this.topSized.disconnect();
     this.endMove(false);
     this.resizeUp();
+    this.toolbarUp();
     window.removeEventListener("pointerup", this.onResultResized);
     document.removeEventListener("fullscreenchange", this.onFullscreen);
     document.removeEventListener("click", this.onOuterClick);
     window.removeEventListener("pointermove", this.onPointerMove);
     window.removeEventListener("pointerup", this.onPointerUp);
+  },
+
+  // ---- The toolbar over the canvas ----
+
+  // A patch puts the server's markup back, which names no corner and has no
+  // drag under way.
+  applyCorner() {
+    const toolbar = this.el.querySelector("[data-flow-toolbar]");
+    if (!toolbar) return;
+    toolbar.dataset.corner = this.corner;
+    const by = this.toolbarDrag && this.toolbarDrag.by;
+    toolbar.style.transform = by ? `translate(${by.x}px, ${by.y}px)` : "";
+    toolbar.toggleAttribute("data-dragging", !!by);
+  },
+
+  moveToolbar(corner) {
+    this.corner = corner;
+    writeCorner(window.localStorage, corner);
+    this.applyCorner();
+  },
+
+  toolbarDown(e) {
+    const grip = e.button === 0 && e.target.closest("[data-flow-toolbar-grip]");
+    if (!grip) return;
+    this.gripMoved = false;
+    this.toolbarDrag = {
+      x: e.clientX,
+      y: e.clientY,
+      box: grip.closest("[data-flow-toolbar]").getBoundingClientRect(),
+      area: this.viewRect(),
+    };
+    window.addEventListener("pointermove", this.onToolbarMove);
+    window.addEventListener("pointerup", this.onToolbarUp);
+    window.addEventListener("pointercancel", this.onToolbarUp);
+  },
+
+  toolbarMove(e) {
+    const { x, y, box, area } = this.toolbarDrag;
+    const dx = e.clientX - x;
+    const dy = e.clientY - y;
+    if (!this.gripMoved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+    this.gripMoved = true;
+    this.toolbarDrag.by = clampDrag(dx, dy, box, area);
+    this.applyCorner();
+  },
+
+  toolbarUp() {
+    if (!this.toolbarDrag) return;
+    const { area, box, by } = this.toolbarDrag;
+    this.toolbarDrag = null;
+    window.removeEventListener("pointermove", this.onToolbarMove);
+    window.removeEventListener("pointerup", this.onToolbarUp);
+    window.removeEventListener("pointercancel", this.onToolbarUp);
+    if (!by) return;
+    // From where the drag began, not from the element: a patch or the
+    // toolbar gone with its canvas leaves nothing to measure.
+    const { width, height } = box;
+    this.moveToolbar(nearestCorner({ left: box.left + by.x, top: box.top + by.y, width, height }, area));
+    // The click that ends the drag comes after pointerup, if it comes.
+    setTimeout(() => (this.gripMoved = false), 0);
   },
 
   setPanelWidth(panel, width) {
@@ -519,7 +595,7 @@ export default {
     const layout = this.el.dataset.layout;
     const editor = editorLayout(layout);
     this.el.setAttribute("data-orientation", this.orientation);
-    this.el.querySelectorAll("[data-flow-orientation]").forEach((button) => {
+    this.controlEls("[data-flow-orientation]").forEach((button) => {
       const on = !editor && button.dataset.flowOrientation === this.orientation;
       button.setAttribute("aria-checked", on ? "true" : "false");
     });
@@ -527,7 +603,7 @@ export default {
     // (the test's own layouts) have nothing to show. Its value is the
     // tooltip; the button's own title comes back when it clears.
     const off = this.el.dataset.layoutsOff || null;
-    this.el.querySelectorAll("[data-flow-layout]").forEach((button) => {
+    this.controlEls("[data-flow-layout]").forEach((button) => {
       button.setAttribute("aria-checked", button.dataset.flowLayout === layout ? "true" : "false");
       if (button.dataset.title === undefined) button.dataset.title = button.title;
       button.disabled = !!off;
@@ -786,8 +862,8 @@ export default {
   // The elements matching `selector` in the hook element and in the
   // controls drawn outside it for this canvas.
   controlEls(selector) {
-    const outer = document.querySelectorAll(`[data-flow-controls-for="${CSS.escape(this.el.id)}"] ${selector}`);
-    return [...this.el.querySelectorAll(selector), ...outer];
+    const named = document.querySelectorAll(`[data-flow-controls-for="${CSS.escape(this.el.id)}"] ${selector}`);
+    return new Set([...this.el.querySelectorAll(selector), ...named]);
   },
 
   action(name) {
@@ -805,9 +881,14 @@ export default {
     }
   },
 
-  click(e) {
+  // A click on one of the canvas's controls, wherever it is drawn; whether
+  // it was on one.
+  control(e) {
     const action = e.target.closest("[data-flow-action]");
-    if (action && this.el.contains(action)) return this.action(action.dataset.flowAction);
+    if (action) {
+      this.action(action.dataset.flowAction);
+      return true;
+    }
 
     const orientation = e.target.closest("[data-flow-orientation]");
     if (orientation) {
@@ -819,6 +900,23 @@ export default {
       }
       this.applyOrientation();
       requestAnimationFrame(() => this.fit());
+      return true;
+    }
+
+    // Parallel and Text are the server's to draw. Fullscreen shows the canvas
+    // alone, without their Save or the way back: it ends.
+    if (e.target.closest("[data-flow-layout]")) {
+      if (document.fullscreenElement === this.el) this.toggleFullscreen();
+      return true;
+    }
+    return false;
+  },
+
+  click(e) {
+    if (this.control(e)) return;
+
+    if (e.target.closest("[data-flow-toolbar]")) {
+      if (e.target.closest("[data-flow-toolbar-grip]") && !this.gripMoved) this.moveToolbar(nextCorner(this.corner));
       return;
     }
 

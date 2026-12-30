@@ -146,7 +146,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditingTest do
           ~p"/pipelines/#{ctx.pipeline}/flow?exchange=#{exchange}&pipeline_tab=executions"
         )
 
-      assert has_element?(view, "#pipeline-flow-mode button[aria-checked=true]", "Executions")
+      assert has_element?(view, "#pipeline-flow-mode button[aria-current=page]", "Executions")
       refute has_element?(view, "#pipeline-flow[data-editing=true]")
 
       view |> element("#pipeline-flow-mode [phx-value-tab='configuration']") |> render_click()

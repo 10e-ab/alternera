@@ -109,7 +109,7 @@ defmodule AlterneraWeb.Components.FilterActions do
       class={[
         if(@compact,
           do: "alternera-icon-btn alternera-filter-icon-btn alternera-icon-btn-primary",
-          else: "alternera-btn alternera-filter-btn alternera-btn-primary"
+          else: "alternera-btn alternera-filter-btn alternera-btn-outline"
         ),
         @class
       ]}

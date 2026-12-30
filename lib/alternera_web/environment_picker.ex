@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.EnvironmentPicker do
   @moduledoc """
-  The header's environment picker: which environment this tab looks at.
+  The sidebar's environment picker: which environment this tab looks at.
 
   The choice is the URL parameter `environment`, carried from page to page
   by the navigation links like `tenant_id` and stored nowhere. Its value

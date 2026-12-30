@@ -3248,10 +3248,18 @@ how its tests fared, its switch and a pencil to edit it. Its ⋮ menu has
 [replaying](replay.md#replaying-from-a-pipeline)), **Match tester** (see
 [the match tester](#the-match-tester)) and **Delete**.
 
+The sidebar has quick filters under the section's lists: **All
+pipelines**, **Failing** (a test failed), **Updates to review**,
+**Drafts** (unsaved changes) and **Disabled**. Each says how many
+pipelines it leaves within the filters above the list, narrows the tree
+or the table to them, and is kept in the address. One with nothing to
+show is dimmed.
+
 **Needs attention**, over the list while a test fails or has updates,
-says how many. **Show only** with **N failing** or **N updates** narrows
-the tree to the pipelines of those tests and opens the groups on the way
-to them; a group's own count does the same for that group. While the
+says how many tests. **Show only** with **N failing** or **N updates** narrows
+the list to the pipelines of those tests, as **Failing** and **Updates to
+review** in the sidebar do, and in the tree opens the groups on the way to
+them; a group's own count does the same for that group. While the
 tree is narrowed, a group's counts, switch and **Delete all** are about
 the pipelines shown. **Show all** brings the rest back, with the groups
 open as they were; so does fixing the last one.
@@ -3265,7 +3273,7 @@ one and **Clear all** removes them all.
 **Pattern**, **Priority**, **On** (the pipeline's on/off switch),
 **Pivot** and **Tests** (the latest [stored
 run](pipeline-tests.md#stored-runs) of its tests); narrow windows drop
-columns. The pencil at a row's right end opens the pipeline's flow
+columns, and with a column per environment the table scrolls sideways. The pencil at a row's right end opens the pipeline's flow
 without expanding the row. Under the name, one badge per step names
 the step id and the plugin in step order, such as **rewrite-1 ·
 Rewrite**; hovering it shows the plugin's one-line summary of the
@@ -4425,7 +4433,7 @@ steps there (an enabled pipeline is not created before something there
 makes the response; a disabled one may be), in its own draft, in the layout you last
 picked or your default. All four layouts share the draft. Give it a
 name and a host (the Pipeline card's settings and **Match** on the
-canvas; a row under the toolbar names what is missing) and add steps.
+canvas; the line at the foot names what is missing) and add steps.
 **Create** saves it in any layout, and the flow becomes the new
 pipeline's. When someone else in the draft creates it, your flow follows
 and says who did; when they discard it, the flow closes. A new pipeline
@@ -4442,11 +4450,11 @@ the list.
 pipelines. **Save** and **Discard** stand in the bar at the flow's foot
 and turn on with unsaved changes. Changes go into the pipeline's draft,
 the one the editor works on, so each shows the other's changes as they
-are made. A row under the toolbar names the saved revision, when it was
+are made. The line at the foot names the saved revision, when it was
 saved and by whom (shown without edit mode too), counts the unsaved
 changes and names what would stop a save. When the exchange the preview
 runs against went through another revision than the saved one, a note
-above that row says which: steps that differ from the revision it went
+above the diagram says which: steps that differ from the revision it went
 through have no recorded calls on it, so the preview may answer
 otherwise than the exchange did. **Discard** drops them for everyone in the
 draft. Another tab leaves edit mode and keeps the draft. A link from an
@@ -4466,7 +4474,7 @@ In edit mode:
 - The pipeline's settings are fields, as in the editor's **Details**:
   the **Connected exchange** (**Show**, paste an id and **Update**,
   **Connect last match**, **Clear**, **Connect it**; it goes into the
-  draft and **Preview against**'s **Connected exchange** follows),
+  draft and the **Preview** menu's **Connected exchange** follows),
   labels (with the **Suggested:** `path` label for a new pipeline),
   **Parameters** and **Context** (add, change, remove, **Declare from the
   steps**). The **Match** box holds the **Host** (**Any host** or
@@ -4513,7 +4521,7 @@ In edit mode:
   branch that holds, so branch order matters: drag a branch label onto
   another branch of the same choice, or use its arrows. **Otherwise**
   always comes last.
-- The bar under the toolbar names what to fix before saving. When a
+- The line at the foot names what to fix before saving. When a
   save is refused, each step the refusal names gets an orange border and
   a **Fix to save** pill (the messages are in its tooltip) until it is
   fixed or the draft discarded; its details show each message where it
@@ -4564,14 +4572,15 @@ saved pipeline. Steps that reach outside use what they recorded, the
 upstream's response is the recorded one, and wrappers show what they
 recorded.
 
-**Preview against**, under the toolbar, picks the exchange:
+The **Preview** menu at the foot names the exchange in use and picks
+another:
 
 - It offers **Connected exchange** (or *none*), **Linked exchange** (the
   one you opened the flow from: an exchange or one of its executions)
   and **Last match** in the day.
 - It starts on the linked exchange, else the connected one, else the
   last match.
-- The refresh button after **Last match** looks for a newer match, and a
+- **Look up the last match again** looks for a newer match, and a
   preview on **Last match** moves to it.
 - The Pipeline card's settings show the last match, or **No match in the
   last day**, with a button that looks again.
@@ -4607,7 +4616,7 @@ The preview reruns a moment after every draft change, here or in the
 editor; while a newer run is coming the last result stays, dimmed, with
 **Updating…**.
 
-With **Inline diff** on (the default; on the **Preview against** row),
+With **Inline diff** on (the default; under **Show** in the toolbar),
 the selected step has a card under it on the diagram (beside it in the
 vertical layout) with what it changed: body lines (up to 40, and how
 many more), headers set or removed, the answer, or its error. Drag the
@@ -4661,7 +4670,7 @@ The **Request** end:
   the editor (**Add** or remove context rows; **Reset to the recorded
   values**); the changes are for the preview only and go when you switch
   exchange (connecting the current one keeps them).
-- **Editing the request.** **Inputs**, in the bar, opens the **Request**
+- **Editing the request.** **Inputs**, in the page's bar, opens the **Request**
   end anywhere in the flow, with the request itself editable: method,
   URL, headers, body (**Find in body** on its label's line marks every
   match). A value left as shown keeps the recorded one. Nothing is sent
@@ -4707,7 +4716,7 @@ of this.
 A [request](requests.md) can hold a draft of a pipeline: a whole copy to
 change and test before anything goes live. While an open request holds
 one, a switcher stands beside the pipeline's name on the flow page, and
-first in the flow's toolbar in a Workbench tab. It names the version you
+first in the flow's top row in a Workbench tab. It names the version you
 look at and opens the others:
 
 - **Live** is what traffic gets: the pipeline as it is saved, or with
@@ -4725,7 +4734,7 @@ draft beside the pipeline.
 
 You change a request's draft as you change a pipeline, in every layout,
 alone or with others. **Save** writes the draft and says "Saved to the
-draft of …. Nothing is live." The line under the toolbar names the
+draft of …. Nothing is live." The line at the foot names the
 request, the version the draft was taken from, how far behind it is and
 who saved it last. A draft has **Configuration**, **Executions**,
 **Tests**, **Alerts**, where you change the [alert rules that go live with
@@ -4781,7 +4790,7 @@ revision.
   on top, marked **Opened**, as is a connected exchange that is older or
   no longer stored, marked **Connected**.
 - **Picking one** shows it on the diagram, and the preview stays on its
-  exchange in **Configuration**, where **Preview against** names it
+  exchange in **Configuration**, where the **Preview** menu names it
   **Selected execution**. Nothing is stored by picking.
 - **With a step selected**, the right panel has two tabs, **Execution**
   and the step's details.
@@ -4803,8 +4812,8 @@ and a line saying what is drawn:
     condition's result) and how long the proxy took to find this
     pipeline, the pipelines it tried before it included.
   - **Response** shows the status the client got.
-  - **Inputs** and the response cache switches are hidden: nothing drawn
-    runs again.
+  - **Inputs** is off and the response cache switches are hidden: nothing
+    drawn runs again.
   - **Templates.** Hovering a field that holds a template in a selected
     step's details shows what it gives on a dry run of the recorded
     request, which the tooltip says: a template that reads what an
@@ -4870,7 +4879,7 @@ picked. Tenant admins and developers can save; the exchange must still
 be stored.
 
 **Replay this request…**, the send icon on the selected row, and **Send
-request** in the flow's heading while this tab is shown open the [Replay
+request** in the page's bar while this tab is shown open the [Replay
 screen](replay.md#replaying-from-a-pipeline) on that exchange, or on a
 connected exchange's [stored copy](replay.md#from-the-stored-copy) once
 it is gone. On another tab, or with nothing picked, **Send request**
@@ -4994,7 +5003,7 @@ own settings stay on **Configuration**:
 
 **Edit** (only for members who may change tests) does three things:
 
-- It puts a bar under the toolbar with the test's name, **Run** and
+- It puts a bar above the diagram with the test's name, **Run** and
   **Take result as expectations**.
 - It puts **Save**, **Discard** and **Done** in the footer where the
   pipeline's **Save** and **Discard** go (with a note beside **Save**
@@ -5098,13 +5107,13 @@ runs and History needs a member who may write tests.
 
 A pipeline earlier in the order whose Implementation is Continue runs
 around the ones after it ([how pipelines nest](#how-pipelines-nest)).
-**Wrappers**, on the **Preview against** row, draws them as frames with
+**Wrappers**, under **Show** in the toolbar, draws them as frames with
 their own Before, Implementation and After, the next pipeline inside
 each right after its Continue and the pipeline you opened innermost,
 outlined in blue. A wrapper marked **wraps** takes every request this
 pipeline takes; **may wrap** takes some, depending on a header, query
 parameter or pattern, decided per request. A wrapper's name opens its
-flow. With no wrappers the toolbar says so instead of offering the
+flow. With no wrappers **Show** says so instead of offering the
 switch. **Wrapped by** under the pipeline's card lists them, each a link
 to its flow with the inner parameters it takes (what an **Outer pipeline
 parameter** here may write) and **Show around**, which draws that one around
@@ -5113,7 +5122,8 @@ switch draws or hides them all.
 
 ### Called pipelines
 
-**Called pipelines** draws each called pipeline inside its Call step,
+**Called pipelines**, under **Show** in the toolbar, draws each called
+pipeline inside its Call step,
 marked **called**: its Before, Implementation and After (its host,
 conditions and priority do not apply there). Called pipelines' own Call
 steps open the same way a few levels deep; a call back into a pipeline
@@ -5155,13 +5165,27 @@ last stored run on that draft. The request's title opens its draft there.
 
 ### Moving around the flow
 
+- **Configuration**, **Tests**, **Alerts**, **Executions** and
+  **History** are the pipeline's sections, in the sidebar. A section says
+  how many tests fail (**2 failing**), how many alerts are open (**1
+  open**) and how many alert rules a request's draft changes (**1
+  changed**); one that cannot be opened now says why when you point at
+  it. **Main menu** above them goes back to the app's own menu.
+- The page's bar has the way back to the list, the layout switch,
+  **Inputs** and **Send request**, in every layout and section. Where the
+  bar is narrow they show their icons only. The foot has what is saved,
+  what is not, the **Preview** menu, **Discard** and **Save**.
+- A pipeline opened in the [Workbench](workbench.md) has the sections and
+  the layout switch in a row at the top of its tab instead, with the
+  saved revision and the **Preview** menu under them.
 - **Horizontal** and **Vertical** turn the flow left to right or top to
   bottom (in vertical, a container's lanes sit side by side).
 - **Parallel** shows [the Parallel layout](#the-parallel-layout) instead of the
   diagram, with its Save at the foot; the selected step is brought into
   view, and the last card you click or type into is selected when the
-  diagram comes back. The flow's tabs hold **History** and **Tests**,
-  and the diagram's switches are not offered.
+  diagram comes back. Each column scrolls by itself. **History** and
+  **Tests** stay in the sidebar, and there is no toolbar, as there is no
+  diagram.
   In **Tests** and **History** the list is the first column (Tests
   replaces the details column, History folds the preview). On
   **Executions** and **History** the editor is read-only. A comparison
@@ -5215,11 +5239,18 @@ last stored run on that draft. The request's title opens its draft there.
   arrow keys; double-click for the default). The widths are kept in this
   browser, and the test editor's flow works the same way.
 - Drag the canvas to move it; **Ctrl** (**Cmd** on a Mac) with the wheel,
-  or a pinch, zooms at the pointer. **+**, **−**, the percentage (back to
-  100%) and **Fit** do the same, as do the keys **+**, **-**, **0**,
-  **F** and the arrows with the canvas focused. The view stays as you
-  left it across tabs until a reload. **Fullscreen** fills the screen;
-  **Esc** leaves.
+  or a pinch, zooms at the pointer. The keys **+**, **-**, **0**, **F**
+  and the arrows do the same with the canvas focused. The view stays as
+  you left it across tabs until a reload.
+- The toolbar over the canvas has zoom out, the percentage (back to
+  100%), zoom in, **Fit**, **Fullscreen** and **Show**: what the canvas
+  draws besides the pipeline's own steps ([**Wrappers**](#wrappers),
+  [**Called pipelines**](#called-pipelines) and **Inline diff**), with how
+  many are on. Drag it by its handle to any corner, or click the handle
+  (or press **Enter** on it) for the next corner; this browser remembers
+  which. **Fullscreen** shows the canvas alone, with the layout switch in
+  the toolbar; **Esc** leaves, and so does picking **Parallel** or
+  **Text**.
 
 The flow redraws when someone saves the pipeline, a wrapper or a called
 pipeline. With the pipeline open in your editor it follows your draft
@@ -5254,6 +5285,11 @@ run**; expanded, its **Starting exchange** opens the exchange whose step
 started it. The other filters narrow the choice shown, and **Clear**
 resets them all, **Started by** to **All**. An exchange ID filter lists
 that exchange's executions whatever **Started by** says.
+
+The sidebar has two quick filters, **All executions** and **Failed**,
+which set **Status**. Their counts cover the time range and the other
+filters, up to the tenant's **Max scan rows** (pointing at one says so),
+and follow new executions within a few seconds.
 
 ### Checking that a pipeline fired
 

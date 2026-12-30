@@ -56,6 +56,8 @@ defmodule AlterneraWeb.Components.ActionsMenu do
     default: "alternera-btn alternera-btn-secondary alternera-btn-sm",
     doc: "a string or a class list"
 
+  attr :trigger_title, :string, default: nil, doc: "the trigger's tooltip"
+
   attr :menu_id, :string, default: nil
 
   slot :trigger, doc: "the trigger's content; an ellipsis and \"Actions\" by default"
@@ -83,6 +85,7 @@ defmodule AlterneraWeb.Components.ActionsMenu do
         aria-haspopup="true"
         aria-expanded="false"
         class={@trigger_class}
+        title={@trigger_title}
         data-no-expand
       >
         <%= if @trigger == [] do %>

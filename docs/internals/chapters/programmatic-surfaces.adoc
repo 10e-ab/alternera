@@ -1916,7 +1916,7 @@ session must stick to one node.
   The tenant is the one the *request* names —
   the `:tenant_id` path segment, or `?tenant_id=` where the route carries
   only a certificate id — ahead of the caller's stored
-  `current_tenant_id`, which is read only when the request names none: the navbar switcher sets `?tenant_id=` per browser
+  `current_tenant_id`, which is read only when the request names none: the sidebar's switcher sets `?tenant_id=` per browser
   tab, and reading the stored default first would refuse a tab its own
   certificates. Access follows `TenantAccess`, which lets a licensed super
   admin reach any tenant rather than only an exact match.

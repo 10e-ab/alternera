@@ -1,4 +1,5 @@
 <Layouts.app
+  page={:record}
   flash={@flash}
   current_scope={@current_scope}
   current_user={@current_user}
@@ -10,77 +11,141 @@
   current_uri={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/people")}
   active_section={:systems}
 >
-  <div :if={@person} class="alternera-page" id="person-page">
-    <% name = first_name(@person) %>
-    <.page_crumbs items={[
+  <:sections :if={@person} title={@person.name} kind="Person">
+    <.side_nav
+      id="person-tabs"
+      active={@tab}
+      on_select="tab"
+      label="Sections about this person"
+    >
+      <:tab id="about" label="About" group="" icon="hero-user" />
+      <:tab
+        id="roles"
+        label="Systems and roles"
+        count={length(@person.roles)}
+        group=""
+        icon="hero-server-stack"
+      />
+      <:tab
+        id="requests"
+        label="Requests"
+        count={length(@requests)}
+        group=""
+        icon="hero-inbox-arrow-down"
+      />
+      <:tab
+        id="tasks"
+        label="Tasks"
+        count={@task_count}
+        group=""
+        icon="hero-clipboard-document-check"
+      />
+      <:tab
+        id="conversation"
+        label="Conversation"
+        count={@counts.messages}
+        group=""
+        icon="hero-chat-bubble-left-right"
+      />
+      <:tab
+        id="documents"
+        label="Documents"
+        count={@counts.documents}
+        group=""
+        icon="hero-document-text"
+      />
+      <:tab
+        id="access"
+        label={"What #{first_name(@person)} sees and is sent"}
+        group=""
+        icon="hero-eye"
+      />
+    </.side_nav>
+  </:sections>
+  <:heading
+    :let={crumbs}
+    :if={@person}
+    crumbs={[
       {"Systems", AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/systems")},
-      {"People", AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/people")},
-      {@person.name, nil}
-    ]} />
-    <.page_titlebar
+      {"People", AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/people")}
+    ]}
+  >
+    <.page_heading
       id="person"
       title={@person.name}
-      lede={@person.description}
+      crumbs={crumbs}
       editable={@can_admin}
-      lede_placeholder={"Say in one sentence who #{name} is to your integrations."}
     >
-      <:lead>
-        <PictureSetting.picture_button
-          id="person-picture"
-          for={@person}
-          target="person-picture-setting"
-          editable={picture_editable?(@person, @current_user, @can_admin)}
+      <.help_link topic={:person_page} />
+    </.page_heading>
+  </:heading>
+  <:lede :if={@person}>
+    <div class="flex items-center gap-3">
+      <PictureSetting.picture_button
+        id="person-picture"
+        for={@person}
+        target="person-picture-setting"
+        editable={picture_editable?(@person, @current_user, @can_admin)}
+      />
+      <div class="min-w-0 flex-1">
+        <.page_lede
+          id="person"
+          text={@person.description}
+          editable={@can_admin}
+          placeholder={"Say in one sentence who #{first_name(@person)} is to your integrations."}
         />
-      </:lead>
-      <:help><.help_link topic={:person_page} /></:help>
-      <:actions>
-        <.link
-          id="person-write-to"
-          class="alternera-btn alternera-btn-secondary"
-          patch={
-            AlterneraWeb.SystemsLive.Components.href(
-              @tenant_query,
-              "/people/#{@person.id}",
-              %{"tab" => "conversation"}
-            )
-          }
+      </div>
+    </div>
+  </:lede>
+  <:actions :if={@person}>
+    <.saved_mark id="person-saved" />
+    <.link
+      id="person-write-to"
+      class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+      patch={
+        AlterneraWeb.SystemsLive.Components.href(
+          @tenant_query,
+          "/people/#{@person.id}",
+          %{"tab" => "conversation"}
+        )
+      }
+    >
+      Write to {first_name(@person)}
+    </.link>
+    <AlterneraWeb.Components.AskAssistant.button
+      id="person-open-assistant"
+      label="Open in assistant"
+      variant="secondary"
+      size="small"
+      icon={false}
+      text={"About #{@person.name}, #{sub_line(@person)}: "}
+    />
+    <.actions_menu :if={@can_admin} id="person-actions" palette_scope="Person">
+      <:group>
+        <button
+          type="button"
+          id="person-open-picture"
+          class="alternera-menu-item"
+          phx-click={JS.push("open", target: "#person-picture-setting")}
         >
-          Write to {name}
-        </.link>
-        <AlterneraWeb.Components.AskAssistant.button
-          id="person-open-assistant"
-          label="Open in assistant"
-          variant="secondary"
-          size="medium"
-          icon={false}
-          text={"About #{@person.name}, #{sub_line(@person)}: "}
-        />
-        <.actions_menu :if={@can_admin} id="person-actions" palette_scope="Person">
-          <:group>
-            <button
-              type="button"
-              id="person-open-picture"
-              class="alternera-menu-item"
-              phx-click={JS.push("open", target: "#person-picture-setting")}
-            >
-              Change the picture
-            </button>
-          </:group>
-          <:group>
-            <button
-              type="button"
-              id="delete-person"
-              class="alternera-menu-item alternera-menu-item-danger"
-              phx-click="delete_person"
-              data-confirm={"Delete #{@person.name}? Their parts in systems go with them."}
-            >
-              Delete
-            </button>
-          </:group>
-        </.actions_menu>
-      </:actions>
-    </.page_titlebar>
-
+          Change the picture
+        </button>
+      </:group>
+      <:group>
+        <button
+          type="button"
+          id="delete-person"
+          class="alternera-menu-item alternera-menu-item-danger"
+          phx-click="delete_person"
+          data-confirm={"Delete #{@person.name}? Their parts in systems go with them."}
+        >
+          Delete
+        </button>
+      </:group>
+    </.actions_menu>
+  </:actions>
+  <div :if={@person} class="alternera-page" id="person-page">
+    <% name = first_name(@person) %>
     <div class="alternera-page-meta" id="person-meta">
       <% {colour, words} = access_pill(@access, @person) %>
       <span class={"alternera-pill alternera-pill-#{colour}"} id="person-access">{words}</span>
@@ -99,22 +164,6 @@
         {away_text(@person)}
       </span>
     </div>
-
-    <.alternera_tabs
-      id="person-tabs"
-      active={@tab}
-      on_change="tab"
-      size="page"
-      nav_label="Sections about this person"
-    >
-      <:tab id="about" label="About" />
-      <:tab id="roles" label="Systems and roles" count={length(@person.roles)} />
-      <:tab id="requests" label="Requests" count={length(@requests)} />
-      <:tab id="tasks" label="Tasks" count={@task_count} />
-      <:tab id="conversation" label="Conversation" count={@counts.messages} />
-      <:tab id="documents" label="Documents" count={@counts.documents} />
-      <:tab id="access" label={"What #{name} sees and is sent"} />
-    </.alternera_tabs>
 
     <div class="alternera-page-grid">
       <div>

@@ -1,4 +1,5 @@
 <Layouts.app
+  page={:record}
   flash={@flash}
   current_scope={@current_scope}
   current_user={@current_user}
@@ -10,6 +11,246 @@
   current_uri={AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/work")}
   active_section={:specs}
 >
+  <:heading
+    :let={crumbs}
+    :if={@request}
+    crumbs={[
+      {"Specs", AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/specs")},
+      {"Requests", AlterneraWeb.SystemsLive.Components.href(@tenant_query, "/work")}
+    ]}
+  >
+    <.page_heading
+      id="request"
+      title={@view.title}
+      crumbs={crumbs}
+    >
+      <.help_link topic={:request_page} />
+    </.page_heading>
+  </:heading>
+  <:lede :if={@request && @view.description}>
+    <.page_lede id="request" text={@view.description} />
+  </:lede>
+  <:actions :if={@request}>
+    <.saved_mark id="request-saved" />
+    <button
+      :if={can_edit?(@request, @current_user, @can_build)}
+      type="button"
+      id="request-edit"
+      class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+      phx-click="open_edit_request"
+    >
+      Edit
+    </button>
+    <button
+      :if={
+        Builder.builder?(@request, @current_user, @can_build) and @can_build and
+          @request.status == :submitted
+      }
+      type="button"
+      id="request-decline"
+      class="alternera-btn alternera-btn-danger-outline alternera-btn-sm"
+      phx-click="move"
+      phx-value-to="declined"
+      data-confirm={"Decline #{@request.title}? #{person_name(@request.requester, "The requester")} sees it on the request."}
+    >
+      Decline
+    </button>
+    <.actions_menu :if={@can_build} id="request-actions" palette_scope="Request">
+      <:group>
+        <a
+          id="request-markdown"
+          class="alternera-menu-item"
+          href={
+            AlterneraWeb.SystemsLive.Components.href(
+              @tenant_query,
+              "/requests/#{@request.id}/markdown"
+            )
+          }
+          download
+        >
+          Download as Markdown
+        </a>
+      </:group>
+      <:group :if={Alternera.Intakes.Flow.next(@request.status) != []}>
+        <button
+          :for={
+            to <-
+              Alternera.Intakes.Flow.next(@request.status) -- [:submitted]
+          }
+          type="button"
+          id={"request-move-#{to}"}
+          class="alternera-menu-item"
+          phx-click="move"
+          phx-value-to={to}
+        >
+          Mark as {String.downcase(Alternera.Intakes.Flow.label(to))}
+        </button>
+      </:group>
+      <:group>
+        <button
+          type="button"
+          id="delete-request"
+          class="alternera-menu-item alternera-menu-item-danger"
+          phx-click="delete_request"
+          data-confirm={"Delete #{@request.title}? Its history goes with it."}
+        >
+          Delete
+        </button>
+      </:group>
+    </.actions_menu>
+  </:actions>
+  <:sections :if={@request} title={@request.title} kind="Request">
+    <% check_sections =
+      Builder.asked_sections(
+        @request,
+        check_context(
+          request_systems(@view, @registry, @deciders),
+          @counts,
+          @sources,
+          @spec_marks,
+          @scenario_view,
+          Builder.requester_builds?(@request, @current_user, @can_build, @members)
+        )
+      ) %>
+    <.side_nav
+      id="request-tabs"
+      active={@tab}
+      on_select="tab"
+      label="Sections of this request"
+    >
+      <:tab
+        id="request"
+        changed={ChangedMarks.elsewhere(@changed_marks, "request", @tab)}
+        label="What is asked"
+        group="The request"
+        icon="hero-question-mark-circle"
+        mark={tab_mark(@request, "request")}
+      />
+      <:tab
+        id="systems"
+        changed={ChangedMarks.elsewhere(@changed_marks, "systems", @tab)}
+        label="Landscape"
+        group="The request"
+        icon="hero-map"
+        mark={tab_mark(@request, "systems")}
+      />
+      <:tab
+        id="features"
+        changed={ChangedMarks.elsewhere(@changed_marks, "features", @tab)}
+        label="Features"
+        group="The request"
+        icon="hero-list-bullet"
+        count={Features.nav_count(@request)}
+      />
+      <:tab
+        id="technical"
+        changed={ChangedMarks.elsewhere(@changed_marks, "technical", @tab)}
+        label="Technical details"
+        group="The request"
+        icon="hero-wrench-screwdriver"
+        mark={tab_mark(@request, "technical")}
+      />
+      <:tab
+        :if={Builder.builder?(@request, @current_user, @can_build)}
+        id="check"
+        changed={ChangedMarks.elsewhere(@changed_marks, "check", @tab)}
+        label="Check request"
+        group="Build"
+        icon="hero-check-circle"
+        count={
+          check_sections != [] &&
+            "#{Builder.checked_count(@request, check_sections)} of #{length(check_sections)}"
+        }
+      />
+      <:tab
+        :if={Builder.builder?(@request, @current_user, @can_build)}
+        id="plan"
+        changed={ChangedMarks.elsewhere(@changed_marks, "plan", @tab)}
+        label="Plan"
+        group="Build"
+        icon="hero-calendar-days"
+      />
+      <:tab
+        :if={Builder.builder?(@request, @current_user, @can_build) or @tasks != []}
+        id="work"
+        changed={ChangedMarks.elsewhere(@changed_marks, "work", @tab)}
+        label="Tasks"
+        group="Build"
+        icon="hero-clipboard-document-check"
+        count={
+          @tasks != [] &&
+            "#{Enum.count(@tasks, &(&1.state == :done))} of #{length(@tasks)}"
+        }
+      />
+      <:tab
+        :if={
+          Builder.builder?(@request, @current_user, @can_build) or
+            DraftsSection.shown?(@drafts, @can_build)
+        }
+        id="draft"
+        changed={ChangedMarks.elsewhere(@changed_marks, "draft", @tab)}
+        label="Pipeline drafts"
+        group="Build"
+        icon="hero-pencil-square"
+        count={if @drafts != [], do: length(@drafts)}
+      />
+      <:tab
+        :if={@migrations}
+        id="migrations"
+        changed={ChangedMarks.elsewhere(@changed_marks, "migrations", @tab)}
+        label="Migrations"
+        group="Build"
+        icon="hero-arrows-right-left"
+      />
+      <:tab
+        id="conversation"
+        changed={ChangedMarks.elsewhere(@changed_marks, "conversation", @tab)}
+        label="Conversation"
+        group="Context"
+        icon="hero-chat-bubble-left-right"
+        count={@counts.messages}
+      />
+      <:tab
+        id="documents"
+        changed={ChangedMarks.elsewhere(@changed_marks, "documents", @tab)}
+        label="Documents"
+        group="Context"
+        icon="hero-document-text"
+        count={@counts.documents}
+      />
+      <:tab
+        id="brief"
+        changed={ChangedMarks.elsewhere(@changed_marks, "brief", @tab)}
+        label="What the assistant reads"
+        group="Context"
+        icon="hero-sparkles"
+      />
+      <:tab
+        :if={not Flow.direct?(@request.status)}
+        id="changes"
+        changed={ChangedMarks.elsewhere(@changed_marks, "changes", @tab)}
+        label="Changes"
+        group="History"
+        icon="hero-document-duplicate"
+        count={length(@versions.saved) + length(@versions.coming)}
+      />
+      <:tab
+        id="pipelines"
+        changed={ChangedMarks.elsewhere(@changed_marks, "pipelines", @tab)}
+        label="Pipeline changes"
+        group="History"
+        icon="hero-share"
+        count={@pipeline_work |> Enum.flat_map(& &1.ranges) |> length()}
+      />
+      <:tab
+        id="result"
+        changed={ChangedMarks.elsewhere(@changed_marks, "result", @tab)}
+        label="Result and history"
+        group="History"
+        icon="hero-flag"
+      />
+    </.side_nav>
+  </:sections>
   <div :if={@request} class="alternera-page" id="request-page">
     <% editable = can_edit?(@request, @current_user, @can_build) %>
     <% missing = missing(@view) %>
@@ -41,14 +282,15 @@
     <% builder = Builder.builder?(@request, @current_user, @can_build) %>
     <%!-- What Check request asks about: the sections the request says something
      in. The menu's count, the cards and Before you approve go by it. --%>
-    <% check_context = %{
-      systems: systems,
-      counts: @counts,
-      sources: @sources,
-      spec_marks: @spec_marks,
-      scenario_view: @scenario_view,
-      requester_builds: Builder.requester_builds?(@request, @current_user, @can_build, @members)
-    } %>
+    <% check_context =
+      check_context(
+        systems,
+        @counts,
+        @sources,
+        @spec_marks,
+        @scenario_view,
+        Builder.requester_builds?(@request, @current_user, @can_build, @members)
+      ) %>
     <% check_sections = Builder.asked_sections(@request, check_context) %>
     <% same_person = Builder.same_person?(@request, check_context) %>
     <% estimate_asked = EstimateCard.asked(@request, same_person) %>
@@ -79,80 +321,6 @@
         versions: @versions,
         can_confirm: @can_confirm
       }) %>
-    <.page_crumbs items={[
-      {"Specs", href.("/specs")},
-      {"Requests", href.("/work")},
-      {@request.title, nil}
-    ]} />
-
-    <.page_titlebar
-      id="request"
-      title={@view.title}
-      lede={@view.description}
-    >
-      <:help><.help_link topic={:request_page} /></:help>
-      <:actions>
-        <button
-          :if={editable}
-          type="button"
-          id="request-edit"
-          class="alternera-btn alternera-btn-secondary"
-          phx-click="open_edit_request"
-        >
-          Edit
-        </button>
-        <button
-          :if={builder and @can_build and @request.status == :submitted}
-          type="button"
-          id="request-decline"
-          class="alternera-btn alternera-btn-danger-outline"
-          phx-click="move"
-          phx-value-to="declined"
-          data-confirm={"Decline #{@request.title}? #{person_name(@request.requester, "The requester")} sees it on the request."}
-        >
-          Decline
-        </button>
-        <.actions_menu :if={@can_build} id="request-actions" palette_scope="Request">
-          <:group>
-            <a
-              id="request-markdown"
-              class="alternera-menu-item"
-              href={href.("/requests/#{@request.id}/markdown")}
-              download
-            >
-              Download as Markdown
-            </a>
-          </:group>
-          <:group :if={Alternera.Intakes.Flow.next(@request.status) != []}>
-            <button
-              :for={
-                to <-
-                  Alternera.Intakes.Flow.next(@request.status) -- [:submitted]
-              }
-              type="button"
-              id={"request-move-#{to}"}
-              class="alternera-menu-item"
-              phx-click="move"
-              phx-value-to={to}
-            >
-              Mark as {String.downcase(Alternera.Intakes.Flow.label(to))}
-            </button>
-          </:group>
-          <:group>
-            <button
-              type="button"
-              id="delete-request"
-              class="alternera-menu-item alternera-menu-item-danger"
-              phx-click="delete_request"
-              data-confirm={"Delete #{@request.title}? Its history goes with it."}
-            >
-              Delete
-            </button>
-          </:group>
-        </.actions_menu>
-      </:actions>
-    </.page_titlebar>
-
     <EditDialog.dialog :if={@editing} editing={@editing} request={@request} />
 
     <div class="alternera-page-meta" id="request-meta">
@@ -214,129 +382,7 @@
 
     <%!-- The page's sections down the left, grouped as on Settings and
          Admin: what was asked, the builder's steps, the talk, the history. --%>
-    <div class="lg:grid lg:grid-cols-[290px_minmax(0,1fr)] lg:gap-6">
-      <div>
-        <.side_nav
-          id="request-tabs"
-          active={@tab}
-          on_select="tab"
-          label="Sections of this request"
-        >
-          <:tab
-            id="request"
-            changed={ChangedMarks.elsewhere(@changed_marks, "request", @tab)}
-            label="What is asked"
-            group="The request"
-            mark={tab_mark(@request, "request")}
-          />
-          <:tab
-            id="systems"
-            changed={ChangedMarks.elsewhere(@changed_marks, "systems", @tab)}
-            label="Landscape"
-            group="The request"
-            mark={tab_mark(@request, "systems")}
-          />
-          <:tab
-            id="features"
-            changed={ChangedMarks.elsewhere(@changed_marks, "features", @tab)}
-            label="Features"
-            group="The request"
-            count={Features.nav_count(@request)}
-          />
-          <:tab
-            id="technical"
-            changed={ChangedMarks.elsewhere(@changed_marks, "technical", @tab)}
-            label="Technical details"
-            group="The request"
-            mark={tab_mark(@request, "technical")}
-          />
-          <:tab
-            :if={builder}
-            id="check"
-            changed={ChangedMarks.elsewhere(@changed_marks, "check", @tab)}
-            label="Check request"
-            group="Build"
-            count={
-              check_sections != [] &&
-                "#{Builder.checked_count(@request, check_sections)} of #{length(check_sections)}"
-            }
-          />
-          <:tab
-            :if={builder}
-            id="plan"
-            changed={ChangedMarks.elsewhere(@changed_marks, "plan", @tab)}
-            label="Plan"
-            group="Build"
-          />
-          <:tab
-            :if={builder or @tasks != []}
-            id="work"
-            changed={ChangedMarks.elsewhere(@changed_marks, "work", @tab)}
-            label="Tasks"
-            group="Build"
-            count={
-              @tasks != [] &&
-                "#{Enum.count(@tasks, &(&1.state == :done))} of #{length(@tasks)}"
-            }
-          />
-          <:tab
-            :if={builder or DraftsSection.shown?(@drafts, @can_build)}
-            id="draft"
-            changed={ChangedMarks.elsewhere(@changed_marks, "draft", @tab)}
-            label="Pipeline drafts"
-            group="Build"
-            count={if @drafts != [], do: length(@drafts)}
-          />
-          <:tab
-            :if={@migrations}
-            id="migrations"
-            changed={ChangedMarks.elsewhere(@changed_marks, "migrations", @tab)}
-            label="Migrations"
-            group="Build"
-          />
-          <:tab
-            id="conversation"
-            changed={ChangedMarks.elsewhere(@changed_marks, "conversation", @tab)}
-            label="Conversation"
-            group="Context"
-            count={@counts.messages}
-          />
-          <:tab
-            id="documents"
-            changed={ChangedMarks.elsewhere(@changed_marks, "documents", @tab)}
-            label="Documents"
-            group="Context"
-            count={@counts.documents}
-          />
-          <:tab
-            id="brief"
-            changed={ChangedMarks.elsewhere(@changed_marks, "brief", @tab)}
-            label="What the assistant reads"
-            group="Context"
-          />
-          <:tab
-            :if={not Flow.direct?(@request.status)}
-            id="changes"
-            changed={ChangedMarks.elsewhere(@changed_marks, "changes", @tab)}
-            label="Changes"
-            group="History"
-            count={length(@versions.saved) + length(@versions.coming)}
-          />
-          <:tab
-            id="pipelines"
-            changed={ChangedMarks.elsewhere(@changed_marks, "pipelines", @tab)}
-            label="Pipeline changes"
-            group="History"
-            count={@pipeline_work |> Enum.flat_map(& &1.ranges) |> length()}
-          />
-          <:tab
-            id="result"
-            changed={ChangedMarks.elsewhere(@changed_marks, "result", @tab)}
-            label="Result and history"
-            group="History"
-          />
-        </.side_nav>
-      </div>
+    <div>
       <div class="alternera-request-main">
         <.callout :if={@error} kind={:error} id="request-error" class="mb-4">{@error}</.callout>
 

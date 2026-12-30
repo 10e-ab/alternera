@@ -12,7 +12,7 @@ defmodule AlterneraWeb.Components.AskAssistant do
   its box's draft. The click also sets the assistant's place, so the
   message carries where it was asked.
 
-  Like every modal's Assistant button, it is shown only where the navbar's
+  Like every modal's Assistant button, it is shown only where the page bar's
   toggle exists (`#assistant-toggle`: a super admin while the assistant is
   available), by CSS (`.alternera-ask-assistant` in `assets/css/app.css`),
   since a component has no current user to ask.

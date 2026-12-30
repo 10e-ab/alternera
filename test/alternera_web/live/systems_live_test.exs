@@ -162,7 +162,7 @@ defmodule AlterneraWeb.SystemsLiveTest do
     system!(ctx, "erp", [])
     view = open(ctx.conn, "/systems")
 
-    assert has_element?(view, "#systems-tabs .alternera-tab-active[phx-value-tab='/systems']")
+    assert has_element?(view, "#systems-tabs [aria-current=page][phx-value-tab='/systems']")
     assert has_element?(view, "#systems-tabs [phx-value-tab='/systems']", "1")
     assert has_element?(view, "#systems-tabs [phx-value-tab='/people']", "People")
     assert has_element?(view, "#systems-tabs [phx-value-tab='/quantum-readiness']")
@@ -178,14 +178,13 @@ defmodule AlterneraWeb.SystemsLiveTest do
              |> render_click()
   end
 
-  test "the title bar offers Export, Import and New system", ctx do
+  test "the bar offers Export, Import and New system", ctx do
     view = open(ctx.conn, "/systems")
     tenant_id = ctx.tenant.id
 
     assert has_element?(view, ~s(#systems-export-link[href="/export?tenant_id=#{tenant_id}"]))
     assert has_element?(view, ~s(#systems-import-link[href="/import?tenant_id=#{tenant_id}"]))
-    assert has_element?(view, "#new-system.alternera-btn-primary", "New system")
-    refute has_element?(view, "#systems-filters #new-system")
+    assert has_element?(view, "#page-bar #new-system", "New system")
 
     view |> element("#new-system") |> render_click()
     assert has_element?(view, "#system-form")
@@ -1119,8 +1118,8 @@ defmodule AlterneraWeb.SystemsLiveTest do
 
       assert has_element?(
                view,
-               ~s(#system-new-request[href="/requests/new?system=#{erp.id}"]),
-               "New request about the ERP"
+               ~s(#system-new-request[href="/requests/new?system=#{erp.id}"][title="New request about the ERP"]),
+               "New request"
              )
 
       {:ok, view, _html} = live(ctx.conn, "/requests/new?system=#{erp.id}")
@@ -1299,5 +1298,39 @@ defmodule AlterneraWeb.SystemsLiveTest do
   test "the traffic error callout says the traffic could not be read" do
     html = render_component(&Components.traffic_error/1, id: "traffic-error")
     assert html =~ "The traffic could not be read"
+  end
+
+  test "the sidebar's quick filters set State and Owner", ctx do
+    erp = system!(ctx, "erp", ["api.erp.example"])
+    crm = system!(ctx, "crm", ["api.crm.example"])
+
+    {:ok, _, :new} =
+      Book.raise_alert(ctx.tenant.id, [About.system(erp)], SystemActor.new(), %{
+        "title" => "Orders are not reaching the ERP",
+        "raised_by_kind" => :watch,
+        "rule" => "orders"
+      })
+
+    view = open(ctx.conn, "/systems")
+
+    for {kind, count} <- [all: 2, warn: 1, quiet: 1, no_owner: 2],
+        do: assert(has_element?(view, "#systems-quick-#{kind} .tabular-nums", "#{count}"))
+
+    view |> element("#systems-quick-warn") |> render_click()
+    assert_patch(view, "/systems?state=warn")
+    assert has_element?(view, "#systems-quick-warn[aria-pressed=true]")
+    assert has_element?(view, "#system-row-#{erp.id}")
+    refute has_element?(view, "#system-row-#{crm.id}")
+
+    view |> element("#systems-quick-no_owner") |> render_click()
+    assert_patch(view, "/systems?owner=none")
+    assert has_element?(view, "#systems-quick-no_owner[aria-pressed=true]")
+
+    # The panel's other filters stay, and narrow the counts.
+    view = open(ctx.conn, "/systems?find=crm")
+    assert has_element?(view, "#systems-quick-warn[disabled]")
+    view |> element("#systems-quick-quiet") |> render_click()
+    assert_patch(view, "/systems?find=crm&state=quiet")
+    assert has_element?(view, "#system-row-#{crm.id}")
   end
 end

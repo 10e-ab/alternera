@@ -85,12 +85,12 @@ defmodule AlterneraWeb.ProxyMonitorUrlParamsTest do
 
       # Switch to http tab
       view
-      |> element("[phx-click='switch_tab'][phx-value-tab='http']")
+      |> element("#monitor-tabs [phx-value-tab='http']")
       |> render_click()
 
       # Switch back to websocket tab
       view
-      |> element("[phx-click='switch_tab'][phx-value-tab='websocket']")
+      |> element("#monitor-tabs [phx-value-tab='websocket']")
       |> render_click()
 
       html = render(view)
@@ -374,7 +374,7 @@ defmodule AlterneraWeb.ProxyMonitorUrlParamsTest do
 
       # Switch to ssl_errors tab
       view
-      |> element("[phx-click='switch_tab'][phx-value-tab='ssl_errors']")
+      |> element("#monitor-tabs [phx-value-tab='ssl_errors']")
       |> render_click()
 
       html = render(view)

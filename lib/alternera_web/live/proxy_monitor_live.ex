@@ -6,6 +6,9 @@ defmodule AlterneraWeb.ProxyMonitorLive do
 
   use AlterneraWeb, :live_view
   use AlterneraWeb.PaletteAction
+
+  import AlterneraWeb.Components.QuickFilters, only: [counted_rows: 1, quick_filters: 1]
+  import AlterneraWeb.Components.SideNav, only: [side_nav: 1]
   require Logger
 
   alias Alternera.Proxy.PassthroughStatsCollector
@@ -197,7 +200,7 @@ defmodule AlterneraWeb.ProxyMonitorLive do
       end)
 
     # Always assign url_params and current_uri early so later apply_* functions have access to the latest params
-    # and the navbar links are always up-to-date with the current URL params including tenant_id
+    # and the sidebar links are always up-to-date with the current URL params including tenant_id
     current_uri = build_current_uri(url_params)
 
     socket =
@@ -506,6 +509,28 @@ defmodule AlterneraWeb.ProxyMonitorLive do
       |> push_patch(to: path)
 
     {:noreply, socket}
+  end
+
+  # What the sidebar's quick filters say, from the HTTP tab. Under load the
+  # requests in progress change with every batch, so the page takes the
+  # newest once a second.
+  def handle_info({:http_tab, {:quick_counts, counts}}, socket) do
+    if socket.assigns.quick_counts_held? do
+      {:noreply, assign(socket, :next_quick_counts, counts)}
+    else
+      Process.send_after(self(), :show_quick_counts, 1_000)
+      {:noreply, assign(socket, quick_counts: counts, quick_counts_held?: true)}
+    end
+  end
+
+  def handle_info(:show_quick_counts, %{assigns: %{next_quick_counts: nil}} = socket),
+    do: {:noreply, assign(socket, :quick_counts_held?, false)}
+
+  def handle_info(:show_quick_counts, socket) do
+    Process.send_after(self(), :show_quick_counts, 1_000)
+
+    {:noreply,
+     assign(socket, quick_counts: socket.assigns.next_quick_counts, next_quick_counts: nil)}
   end
 
   # Consolidated toggle handlers - all tabs use the same toggle logic
@@ -910,7 +935,7 @@ defmodule AlterneraWeb.ProxyMonitorLive do
 
   # Clicking the tab that is already open changes nothing, unless it clears a
   # connection selection below. Patching anyway pushed a duplicate history
-  # entry, so Back had to be pressed twice, and re-rendered the navbar for it.
+  # entry, so Back had to be pressed twice, and re-rendered the sidebar for it.
   @impl true
   def handle_event("switch_tab", %{"tab" => tab}, socket) do
     if tab == socket.assigns.active_tab and
@@ -926,6 +951,25 @@ defmodule AlterneraWeb.ProxyMonitorLive do
 
       {:noreply, push_patch(socket, to: build_monitor_path_with_tab(socket, tab))}
     end
+  end
+
+  # A quick filter of the HTTP list is its Status filter, so the tab applies
+  # it as it does one typed, and writes the address.
+  @quick_statuses %{
+    "all" => "",
+    "client_errors" => "4xx",
+    "server_errors" => "5xx",
+    "in_progress" => "pending"
+  }
+
+  def handle_event("show_only", %{"kind" => kind}, socket)
+      when is_map_key(@quick_statuses, kind) do
+    send_update(AlterneraWeb.ProxyMonitor.HttpTab,
+      id: "http-tab",
+      show_status: @quick_statuses[kind]
+    )
+
+    {:noreply, socket}
   end
 
   @palette_events ~w[switch_tab switch_connections_subtab toggle_pause toggle_stats_panel
@@ -1331,13 +1375,13 @@ defmodule AlterneraWeb.ProxyMonitorLive do
   # Delegate memory formatting to shared helper
   defp format_memory(bytes), do: FormatHelpers.format_bytes(bytes)
 
-  # The navbar memory readout is off unless :show_navbar_memory is set, and the
+  # The page bar's memory readout is off unless :show_navbar_memory is set, and the
   # layout renders nothing for it when it is off — but handing it the number
   # anyway is NOT free. `Layouts.app` is a function component, so its assigns
   # map is rebuilt from the call-site attrs on every invocation; every nav href
   # and class it derives in its own body (monitor_query, current_path, …) hits
   # the "key absent" branch of Phoenix.Component.assign/3 and is marked changed.
-  # One changing attr therefore re-renders the WHOLE navbar — measured at 4.2 KB
+  # One changing attr therefore re-renders the WHOLE sidebar — measured at 4.2 KB
   # per health tick, every 5s, for a readout nobody can see. Every other LiveView
   # skips its memory timer entirely when the flag is off; the monitor's health
   # tick has to run regardless, so it drops the value here instead.
@@ -1637,7 +1681,7 @@ defmodule AlterneraWeb.ProxyMonitorLive do
     memberships = socket.assigns[:mount_memberships]
 
     socket
-    |> assign(:page_title, "Live Monitor")
+    |> assign(:page_title, "Live")
     |> assign(:current_scope, current_user)
     |> assign(:current_tenant_id, tenant_settings.tenant_id)
     |> assign(:recording_mode, tenant_settings.recording_mode)
@@ -1679,6 +1723,7 @@ defmodule AlterneraWeb.ProxyMonitorLive do
     |> assign(:url_params, mount_params.url_params)
     |> assign_new(:return_to, fn -> mount_params.current_uri end)
     |> assign(:filters, mount_params.filters)
+    |> assign(quick_counts: %{}, next_quick_counts: nil, quick_counts_held?: false)
     |> assign_pause(mount_params.paused_at)
     |> assign(:auto_paused, false)
     |> assign(:pending_updates, 0)
@@ -2096,5 +2141,11 @@ defmodule AlterneraWeb.ProxyMonitorLive do
       Logger.info("[ProxyMonitor] LiveView connected (first mount)")
       false
     end
+  end
+
+  # The quick filter the Status filter stands for; another status is none.
+  defp quick_filter(status) do
+    status = String.trim(status || "")
+    Enum.find_value(@quick_statuses, "", fn {kind, term} -> if term == status, do: kind end)
   end
 end

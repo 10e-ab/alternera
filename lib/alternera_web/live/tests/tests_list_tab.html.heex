@@ -84,8 +84,7 @@
     id="tests-attention"
     failing={@failing_count}
     updates={@updates_available_count}
-    only={if(@view_mode == :labels, do: @show_only)}
-    can_narrow={@view_mode == :labels}
+    only={if(@show_only in [:failing, :updates], do: @show_only)}
     target={@myself}
   >
     <button

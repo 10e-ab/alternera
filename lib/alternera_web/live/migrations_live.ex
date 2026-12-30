@@ -78,6 +78,7 @@ defmodule AlterneraWeb.MigrationsLive do
   def render(assigns) do
     ~H"""
     <Layouts.app
+      page={:list}
       flash={@flash}
       current_scope={@current_scope}
       current_user={@current_user}
@@ -89,25 +90,26 @@ defmodule AlterneraWeb.MigrationsLive do
       current_uri={SystemsComponents.href(@tenant_query, "/migrations")}
       active_section={:migrations}
     >
-      <div id="migrations-page">
-        <.list_header
-          title="Migrations"
-          topic={:migrations}
-          subtitle="Integrations you're moving here from another platform."
+      <:heading>
+        <.page_heading title="Migrations"><.help_link topic={:migrations} /></.page_heading>
+      </:heading>
+      <:lede>
+        <p>Integrations you're moving here from another platform.</p>
+      </:lede>
+      <:actions :if={@can_write and @rows != []}>
+        <button
+          type="button"
+          id="new-migration"
+          phx-click="new"
+          title="New migration"
+          data-palette-action
+          class="alternera-btn alternera-btn-primary alternera-btn-sm"
         >
-          <:action>
-            <.alternera_button
-              :if={@can_write and @rows != []}
-              id="new-migration"
-              variant="primary"
-              phx-click="new"
-              data-palette-action
-            >
-              <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New migration
-            </.alternera_button>
-          </:action>
-        </.list_header>
-
+          <.icon name="hero-plus" class="w-3.5 h-3.5" />
+          <span class="alternera-bar-label ml-1">New migration</span>
+        </button>
+      </:actions>
+      <div id="migrations-page">
         <.callout :if={@error} kind={:error} id="migrations-error" class="mb-4">{@error}</.callout>
 
         <.alternera_empty_state

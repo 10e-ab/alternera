@@ -95,7 +95,7 @@ defmodule AlterneraWeb.AdminLiveTest do
       |> render_click()
 
       # Tab should be switched to users
-      assert render(view) =~ "New User"
+      assert has_element?(view, "[phx-click='show_create_user_modal']", "New user")
     end
 
     test "opens add user modal", %{conn: conn, admin_user: admin_user} do
@@ -311,7 +311,7 @@ defmodule AlterneraWeb.AdminLiveTest do
       |> render_click()
 
       # Tab should be switched to tenants
-      assert render(view) =~ "New Tenant"
+      assert has_element?(view, "[title='New tenant']", "New tenant")
     end
 
     test "displays existing tenants", %{conn: conn, admin_user: admin_user, tenant: tenant} do

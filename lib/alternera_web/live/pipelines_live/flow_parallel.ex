@@ -3,7 +3,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallel do
   The flow's Parallel layout: the pipeline editor's cards
   (`PipelinesLive.Editor`, its sections side by side) in the flow's frame,
   in place of the canvas. Horizontal and Vertical draw the canvas; the
-  toolbar's layout switch picks among the three, and its tabs
+  layout switch (`FlowFrame`) picks among the three, and the flow's sections
   (Configuration, Tests, Executions, History) stay: in Parallel, Executions
   and History list in a column beside the editor, which is read-only
   (`can_save?/1`). Tests has a Parallel of its

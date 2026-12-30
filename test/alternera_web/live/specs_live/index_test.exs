@@ -86,8 +86,8 @@ defmodule AlterneraWeb.SpecsLive.IndexTest do
 
       # By name: Customer master data comes first.
       assert render(view) =~ ~r/Customer master data.*Sales quotations/s
-      assert has_element?(view, "#work-tabs button.alternera-tab-active", "Specs")
-      assert has_element?(view, "#specs-page a[href='/docs/specs']")
+      assert has_element?(view, "#work-tabs button[aria-current=page]", "Specs")
+      assert has_element?(view, "#page-bar a[href='/docs/specs']")
     end
 
     test "the find box narrows by name, summary, system and scenario text", ctx do
@@ -201,7 +201,7 @@ defmodule AlterneraWeb.SpecsLive.IndexTest do
   end
 
   describe "navigation" do
-    test "the top bar has Specs, pointing at /specs", ctx do
+    test "the sidebar has Specs, pointing at /specs", ctx do
       {:ok, view, _html} = live(ctx.conn, "/specs")
 
       assert has_element?(
@@ -217,7 +217,7 @@ defmodule AlterneraWeb.SpecsLive.IndexTest do
       spec!(ctx, "Sales quotations")
 
       {:ok, view, _html} = live(ctx.conn, "/specs")
-      assert has_element?(view, "#work-tabs button.alternera-tab-active", "Specs")
+      assert has_element?(view, "#work-tabs button[aria-current=page]", "Specs")
       assert has_element?(view, "#work-tabs button[phx-value-tab=specs]", "1")
       assert has_element?(view, "#work-tabs button[phx-value-tab=requests]", "Requests")
       assert has_element?(view, "#work-tabs button[phx-value-tab=tasks]", "Tasks")
@@ -230,16 +230,54 @@ defmodule AlterneraWeb.SpecsLive.IndexTest do
       assert_redirect(view, "/work?list=tasks")
 
       {:ok, view, _html} = live(ctx.conn, "/work")
-      assert has_element?(view, "#work-tabs button.alternera-tab-active", "Requests")
+      assert has_element?(view, "#work-tabs button[aria-current=page]", "Requests")
       assert has_element?(view, "#work-tabs button[phx-value-tab=specs]", "1")
       assert has_element?(view, "#work-tabs button[phx-value-tab=tasks]")
 
       {:ok, tasks, _html} = live(ctx.conn, "/work?list=tasks")
-      assert has_element?(tasks, "#work-tabs button.alternera-tab-active", "Tasks")
+      assert has_element?(tasks, "#work-tabs button[aria-current=page]", "Tasks")
       assert has_element?(tasks, "#work-tabs button[phx-value-tab=specs]")
 
       view |> element("#work-tabs button[phx-value-tab=specs]") |> render_click()
       assert_redirect(view, "/specs")
     end
+  end
+
+  test "the sidebar's quick filters: failing and not proven", ctx do
+    pipeline = pipeline!(ctx.tenant, "quotations-to-erp")
+
+    for {name, outcome} <- [{"Proven", :passed}, {"Broken", :failed}, {"Untested", nil}] do
+      spec = spec!(ctx, name)
+      scenario = scenario!(ctx, spec, "#{name} works")
+
+      if outcome do
+        {:ok, _} = Library.link(ctx.tenant.id, ctx.admin, spec.id, :pipeline, pipeline.id)
+        test = pipeline_test!(pipeline, "#{name} works")
+        {:ok, _} = Library.link_test(ctx.tenant.id, ctx.admin, scenario.id, test.id)
+        result!(test, outcome)
+      end
+    end
+
+    {:ok, view, _html} = live(ctx.conn, "/specs")
+
+    for {kind, count} <- [all: 3, failing: 1, not_proven: 2],
+        do: assert(has_element?(view, "#specs-quick-#{kind} .tabular-nums", "#{count}"))
+
+    view |> element("#specs-quick-failing") |> render_click()
+    assert_patch(view, "/specs?show=failing")
+    assert has_element?(view, "#specs-quick-failing[aria-pressed=true]")
+    assert has_element?(view, "#specs-list", "Broken")
+    refute has_element?(view, "#specs-list", "Untested")
+
+    # The search narrows the counts and keeps the pick, which then says it
+    # leaves nothing.
+    view |> form("#specs-filters", %{"filters" => %{"q" => "untested"}}) |> render_change()
+    assert_patch(view, "/specs?q=untested&show=failing")
+    assert has_element?(view, "#specs-quick-not_proven .tabular-nums", "1")
+    assert has_element?(view, "#specs-none-left", "No spec has a failing scenario.")
+
+    view |> element("#specs-none-left button") |> render_click()
+    assert_patch(view, "/specs?q=untested")
+    assert has_element?(view, "#specs-list", "Untested")
   end
 end

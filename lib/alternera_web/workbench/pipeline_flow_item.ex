@@ -1180,7 +1180,7 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
      |> run_background()}
   end
 
-  # A refused save or discard stays open, saying why in the toolbar.
+  # A refused save or discard stays open, saying why in the status line.
   defp close_unless_refused(socket, %{edit_notice: {:error, _message}} = state),
     do: put_state(socket, FlowEditing.stay(state))
 

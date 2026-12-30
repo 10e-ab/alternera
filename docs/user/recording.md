@@ -14,7 +14,7 @@ act on one, and how bodies are stored, masked, redacted and kept.
 
 ## The monitor
 
-The [**Live Monitor**](app:/monitor) page has one tab per kind of
+The [**Live**](app:/monitor) page has one tab per kind of
 traffic:
 
 - [**HTTP**](app:/monitor?monitor_tab=http) — exchanges, newest first.
@@ -260,6 +260,16 @@ text fields a bar separates alternatives, so `shop|api` matches either.
 Text fields apply 300 ms after you stop typing; checkboxes, selects and
 **Clear** apply at once. The label of a field with a value turns amber.
 
+The sidebar has four quick filters for the same list, each with the number
+of exchanges it leaves within the time range and the other filters:
+**All exchanges**, **Client errors (4xx)**, **Server errors (5xx)** and
+**In progress**. The first three set **Status**; the counts are read with
+the statistics, so they follow new traffic within half a minute, and stop
+at the tenant's **Max scan rows** (pointing at one says so).
+**In progress** lists the requests still waiting for their answer, as they
+come and go. It knows only those that arrived while the page was open, and
+shows no number while the list is paused.
+
 | Field                | Matches                                                             |
 |----------------------|---------------------------------------------------------------------|
 | **Methods**          | Any of the ticked methods                                           |
@@ -267,7 +277,7 @@ Text fields apply 300 ms after you stop typing; checkboxes, selects and
 | **Body**             | Text in a request or response body stored inline                    |
 | **Headers**          | Text in a header name or value, including the headers a reverse site dropped from the request |
 | **Query Params**     | Text in the query string                                            |
-| **Status**           | Exact codes or a class, e.g. `200|404|5xx`; `5xx` has no upper bound, and any other word matches nothing |
+| **Status**           | Exact codes or a class, e.g. `200|404|5xx`; `5xx` has no upper bound, `pending` is **In progress**, and any other word matches nothing |
 | **Protocol (Server)**, **Client Protocol** | HTTP/1.x or HTTP/2 on either leg; **Unknown** on the server side means no upstream was involved, as for a mock-served exchange |
 | **Direction**        | Forward or reverse traffic (reverse proxy installations only)       |
 | **Termination**      | Completed, one of the four terminations, or **Terminated (any)**    |

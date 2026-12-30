@@ -68,6 +68,7 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
   inside: what changed and how many steps ended in each outcome.
   """
   use Phoenix.Component
+  import AlterneraWeb.Components.ActionsMenu, only: [actions_menu: 1]
   import AlterneraWeb.Components.Duration, only: [duration_text: 1]
 
   require Logger
@@ -220,6 +221,75 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
         <.icon name="hero-arrow-path" class="w-3.5 h-3.5" />
       </button>
     </div>
+    """
+  end
+
+  @doc """
+  `selector/1` as a menu, for the flow's status line: the button names the
+  exchange in use, the menu the others, with the same ids and events. The
+  last entry looks the last match up again.
+  """
+  attr :options, :list, required: true
+  attr :selected, :atom, default: nil
+  attr :copy_at, :any, default: nil, doc: "as `selector/1`'s"
+  attr :current_user, :any, required: true
+  attr :target, :any, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
+
+  def menu(assigns) do
+    assigns =
+      assign(assigns,
+        chosen: Enum.find(assigns.options, &(&1.kind == assigns.selected and not disabled?(&1)))
+      )
+
+    ~H"""
+    <.actions_menu
+      :if={@options != []}
+      id={@dom_prefix <> "pipeline-preview-selector"}
+      palette_scope="Preview against"
+      class="relative min-w-0"
+      width="left-0 right-auto w-80 max-w-[90vw]"
+      trigger_class="alternera-btn alternera-btn-outline alternera-btn-xs max-w-full"
+      trigger_title="The exchange the preview runs against"
+    >
+      <:trigger>
+        <span class="min-w-0 truncate">
+          Preview: {if @chosen,
+            do: option_label(@chosen, @copy_at, @current_user),
+            else: "no exchange"}
+        </span>
+        <.icon name="hero-chevron-down" class="ml-1 h-3.5 w-3.5 shrink-0" />
+      </:trigger>
+      <:group>
+        <button
+          :for={option <- @options}
+          type="button"
+          id={"#{@dom_prefix}pipeline-preview-option-#{option.kind}"}
+          phx-click={if(!disabled?(option), do: "set_preview_source")}
+          phx-value-source={option.kind}
+          phx-target={@target}
+          disabled={disabled?(option)}
+          aria-pressed={to_string(option == @chosen)}
+          data-exchange-id={option.exchange_id}
+          title={option_title(option, @current_user)}
+          class="alternera-menu-item disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          <span class="min-w-0 flex-1">{option_label(option, @copy_at, @current_user)}</span>
+          <.icon :if={option == @chosen} name="hero-check" class="ml-2 h-4 w-4 shrink-0" />
+        </button>
+      </:group>
+      <:group :if={Enum.any?(@options, &(&1.kind == :last))}>
+        <button
+          type="button"
+          id={@dom_prefix <> "pipeline-preview-last-refresh"}
+          phx-click="refresh_last_match"
+          phx-target={@target}
+          class="alternera-menu-item"
+        >
+          <.icon name="hero-arrow-path" class="mr-2 h-4 w-4 shrink-0" /> Look up the last match again
+        </button>
+      </:group>
+    </.actions_menu>
     """
   end
 

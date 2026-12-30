@@ -54,7 +54,7 @@ defmodule AlterneraWeb.WorkLive.FilterTest do
   end
 
   test "from_params drops what the tab does not offer" do
-    params = %{"whose" => "waiting", "state" => "open", "type" => "t", "q" => "erp"}
+    params = %{"whose" => "waiting", "state" => "submitted", "type" => "t", "q" => "erp"}
     assert Filter.from_params(params) == Map.merge(Filter.empty(), params)
     assert Filter.from_params(params, "tasks") == %{Filter.empty() | "q" => "erp"}
 
@@ -145,8 +145,10 @@ defmodule AlterneraWeb.WorkLive.FilterTest do
     assert keep.(%{"whose" => "everyone", "wanted" => "week"}) == [assistant]
     assert keep.(%{"whose" => "everyone", "type" => "type-a"}) == all
 
+    assert keep.(%{"whose" => "everyone", "state" => "open"}) == [mine, assistant]
+
     options = Filter.task_options([erp])
-    assert Enum.map(options.states, &elem(&1, 1)) == ~w(not_started working waiting done)
+    assert Enum.map(options.states, &elem(&1, 1)) == ~w(open not_started working waiting done)
     assert options.systems == [{"ERP", "erp"}]
   end
 end

@@ -20,6 +20,7 @@ defmodule AlterneraWeb.SolvedBeforeLive.Entry do
   require Logger
 
   import AlterneraWeb.Components.RecordPage
+  import AlterneraWeb.Components.SideNav, only: [side_nav: 1]
 
   alias Alternera.Accounts.MemberName
   alias Alternera.Alerts.{Book, Entry, SolvedBefore}

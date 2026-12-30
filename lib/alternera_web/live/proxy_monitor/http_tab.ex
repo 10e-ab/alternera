@@ -172,6 +172,14 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
      # Requests whose pending row is being held back — see @pending_defer_ms.
      |> assign(:deferred_pending, %{})
      |> assign(:deferred_pending_timer, nil)
+     # The requests still unanswered @pending_defer_ms after they came, by id
+     # (`{row, seq}`): what the In progress quick filter lists. Unlike
+     # pending_ids they outlive a reload of the list.
+     |> assign(:in_flight, %{})
+     # The quick filters' figures from the last read, and what the page was
+     # last told (publish_counts/1).
+     |> assign(:row_counts, nil)
+     |> assign(:published_counts, nil)
      |> assign(:scan_capped_from, nil)
      |> assign(:scan_cap_limit, nil)
      # Statistics panel: traffic figures over the listed rows. Read from the
@@ -314,6 +322,14 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
 
   def update(%{clear_filters: true}, socket) do
     {:ok, do_clear_filters(socket)}
+  end
+
+  # The sidebar's quick filters. A text still in its debounce goes with it.
+  def update(%{show_status: status}, socket) do
+    {:ok,
+     socket
+     |> assign(:filter_ref, nil)
+     |> apply_filters_immediately(Map.put(socket.assigns.filters, "status", status))}
   end
 
   def update(%{refresh: true} = assigns, socket) do
@@ -550,7 +566,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     # Rows still held back by @pending_defer_ms go too: the flush timer keeps
     # running, and inserting them once paused would show exactly the frozen
     # "Pending" badge this is here to avoid.
-    socket = assign(socket, :deferred_pending, %{})
+    socket = socket |> assign(deferred_pending: %{}, in_flight: %{}) |> publish_counts()
 
     if MapSet.size(pending_ids) == 0 do
       socket
@@ -749,10 +765,15 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
 
   def handle_async(
         :http_stats,
-        {:ok, {{:ok, stats, cap_limit}, finished_at, duration_ms}},
+        {:ok, {{:ok, stats, cap_limit, counts, ended}, finished_at, duration_ms}},
         socket
       ) do
-    {:noreply, put_http_stats(socket, stats, cap_limit, finished_at, duration_ms)}
+    {:noreply,
+     socket
+     |> put_http_stats(stats, cap_limit, finished_at, duration_ms)
+     |> assign(:row_counts, counts)
+     |> forget_ended(ended)
+     |> publish_counts()}
   end
 
   def handle_async(:http_stats, {:ok, {{:error, error}, finished_at, duration_ms}}, socket) do
@@ -1717,7 +1738,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   # or forget it while it is still held back by @pending_defer_ms. An id this
   # tab never showed is a no-op.
   defp drop_pending_exchange(socket, id) do
-    socket = update(socket, :deferred_pending, &Map.delete(&1, id))
+    socket = socket |> update(:deferred_pending, &Map.delete(&1, id)) |> landed([id])
 
     if MapSet.member?(socket.assigns.pending_ids, id) do
       socket
@@ -1801,12 +1822,89 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
         |> update(:pending_ids, &MapSet.put(&1, to_string(pending.id)))
         |> handle_exchange_update(pending, :pending, window)
       end)
+      |> took_off(due)
 
     socket
     |> assign(:deferred_pending, Map.new(waiting))
     |> assign(:deferred_pending_timer, nil)
     |> schedule_deferred_pending_flush()
   end
+
+  # Past this many the oldest are forgotten: a node that dies takes its
+  # requests' endings with it.
+  @max_in_flight 1_000
+
+  defp took_off(socket, []), do: socket
+
+  defp took_off(socket, due) do
+    in_flight =
+      Enum.into(due, socket.assigns.in_flight, fn {id, {pending, _deadline, seq}} ->
+        {id, {pending, seq}}
+      end)
+
+    excess = map_size(in_flight) - @max_in_flight
+
+    in_flight =
+      if excess > 0,
+        do: in_flight |> by_arrival() |> Enum.drop(excess) |> Map.new(),
+        else: in_flight
+
+    socket |> assign(:in_flight, in_flight) |> publish_counts()
+  end
+
+  defp landed(socket, ids) do
+    left = Map.drop(socket.assigns.in_flight, ids)
+
+    if map_size(left) == map_size(socket.assigns.in_flight),
+      do: socket,
+      else: socket |> assign(:in_flight, left) |> publish_counts()
+  end
+
+  defp by_arrival(in_flight), do: Enum.sort_by(in_flight, fn {_id, {_row, seq}} -> seq end)
+
+  # What the sidebar's quick filters say, told to the page when it changed:
+  # the last read's figures and the requests in flight that the other
+  # filters let through. Nothing is known to be in flight while paused.
+  defp publish_counts(socket) do
+    in_progress = if socket.assigns.paused, do: nil, else: length(in_flight_rows(socket))
+    counts = Map.put(socket.assigns.row_counts || %{}, :in_progress, in_progress)
+
+    if counts != socket.assigns.published_counts, do: notify_parent({:quick_counts, counts})
+
+    socket = assign(socket, :published_counts, counts)
+
+    if in_progress && in_progress_only?(socket.assigns.filters),
+      do: assign(socket, :displayed_count, in_progress),
+      else: socket
+  end
+
+  defp in_flight_rows(%{assigns: %{in_flight: in_flight}}) when in_flight == %{}, do: []
+
+  defp in_flight_rows(socket) do
+    window = id_window(socket)
+    filters = Map.put(socket.assigns.filters, "status", "")
+
+    for {_id, {row, _seq}} <- by_arrival(socket.assigns.in_flight),
+        live_row_passes_filters?(socket, row, window, filters),
+        do: row
+  end
+
+  # In progress lists what the database does not hold yet, so its rows are
+  # put back after a load: oldest first, as each goes in at the top.
+  defp show_in_flight(socket) do
+    if in_progress_only?(socket.assigns.filters) and not socket.assigns.paused and
+         socket.assigns.http_page == 1 do
+      Enum.reduce(in_flight_rows(socket), socket, fn row, acc ->
+        acc
+        |> update(:pending_ids, &MapSet.put(&1, to_string(row.id)))
+        |> stream_insert(:http_exchanges, row, at: 0, limit: @page_size)
+      end)
+    else
+      socket
+    end
+  end
+
+  defp in_progress_only?(filters), do: String.trim(filters["status"] || "") == "pending"
 
   defp resolve_request(%{id: _id, method: _} = request, _socket), do: request
 
@@ -1899,7 +1997,9 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     was_expanded = MapSet.member?(socket.assigns.expanded_rows, to_string(exchange.id))
 
     socket =
-      update(socket, :pending_ids, &MapSet.delete(&1, to_string(exchange.id)))
+      socket
+      |> update(:pending_ids, &MapSet.delete(&1, to_string(exchange.id)))
+      |> landed([to_string(exchange.id)])
 
     updated_exchange =
       exchange
@@ -1968,18 +2068,21 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   # of a value the screen hides. Only the copy used for matching is masked;
   # the row that is streamed is the one received. Rows are masked only while
   # a content filter, or the Correlation filter, is set.
-  defp live_row_passes_filters?(socket, exchange, window) do
+  defp live_row_passes_filters?(socket, exchange, window),
+    do: live_row_passes_filters?(socket, exchange, window, socket.assigns.filters)
+
+  defp live_row_passes_filters?(socket, exchange, window, filters) do
     filters_lc = socket.assigns.filters_lowercase
 
     exchange =
       if content_filtered?(filters_lc) or
-           socket.assigns.filters["correlation_id"] not in [nil, ""] do
+           filters["correlation_id"] not in [nil, ""] do
         MaskedSearch.mask_for_matching(exchange, MaskedSearch.config(socket.assigns.search_scope))
       else
         exchange
       end
 
-    exchange_passes_filters?(exchange, socket.assigns.filters, filters_lc, window)
+    exchange_passes_filters?(exchange, filters, filters_lc, window)
   end
 
   defp content_filtered?(filters_lc) do
@@ -2154,6 +2257,12 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   defp exchange_status_matches?(_exchange, status) when status in [nil, ""], do: true
 
   defp exchange_status_matches?(exchange, status_filter) do
+    if in_progress_only?(%{"status" => status_filter}),
+      do: is_nil(exchange.status_code) and is_nil(Map.get(exchange, :termination)),
+      else: status_term_matches?(exchange, status_filter)
+  end
+
+  defp status_term_matches?(exchange, status_filter) do
     status_filter
     |> String.split("|")
     |> Enum.map(&String.trim/1)
@@ -2161,6 +2270,8 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     |> Enum.any?(&status_code_matches?(exchange.status_code, &1))
   end
 
+  # No answer yet. nil sorts after every number, so `nil >= 500` is true.
+  defp status_code_matches?(nil, _term), do: false
   defp status_code_matches?(code, "2xx"), do: code >= 200 and code < 300
   defp status_code_matches?(code, "3xx"), do: code >= 300 and code < 400
   defp status_code_matches?(code, "4xx"), do: code >= 400 and code < 500
@@ -2831,7 +2942,8 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
         filters: socket.assigns.filters,
         current_user: socket.assigns.current_user,
         paused_at: socket.assigns[:paused_at],
-        search_scope: socket.assigns.search_scope
+        search_scope: socket.assigns.search_scope,
+        in_flight: Map.keys(socket.assigns.in_flight)
       }
 
       pdict = SettingsCache.instance_pdict_entries()
@@ -2857,22 +2969,81 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     |> assign(:http_stats_started_at, nil)
   end
 
-  # Runs in the task. `{:ok, figures, cap_limit}` or `{:error, error}`.
+  # Runs in the task. `{:ok, figures, cap_limit, counts, ended}`, the quick
+  # filters' counts and the requests in flight that are recorded by now, or
+  # `{:error, error}`.
   defp fetch_http_stats(context, window) do
     {from_date, cap_limit} = stats_window(context, window)
+    opts = [actor: context.current_user || :system, authorize?: context.current_user != nil]
 
-    query =
-      exchange_list_query(from_date, window.to_date, context.filters, context.current_user,
-        paused_at: context.paused_at,
-        search_scope: context.search_scope
-      )
+    case context |> stats_query(from_date, window.to_date) |> HttpTabStatistics.load(opts) do
+      {:ok, stats} ->
+        {:ok, stats, cap_limit, fetch_counts(context, window, opts), fetch_ended(context, opts)}
 
-    actor = context.current_user || :system
-
-    case HttpTabStatistics.load(query, actor: actor, authorize?: context.current_user != nil) do
-      {:ok, stats} -> {:ok, stats, cap_limit}
-      {:error, error} -> {:error, error}
+      {:error, error} ->
+        {:error, error}
     end
+  end
+
+  # The counts leave the Status filter out, or a pick would empty the others.
+  defp fetch_counts(context, window, opts) do
+    context = put_in(context.filters["status"], "")
+    {from_date, cap_limit} = stats_window(context, window)
+
+    case context
+         |> stats_query(from_date, window.to_date)
+         |> HttpTabStatistics.load_counts(opts) do
+      {:ok, counts} ->
+        Map.put(counts, :cap_limit, cap_limit)
+
+      {:error, error} ->
+        Logger.error(
+          "[HTTP Tab] Failed to count the quick filters for tenant #{context.tenant_id}: " <>
+            inspect(error)
+        )
+
+        nil
+    end
+  end
+
+  # A request whose ending never came (the live stream drops messages under
+  # load) is in the database once it has ended.
+  defp fetch_ended(%{in_flight: []}, _opts), do: []
+
+  defp fetch_ended(%{in_flight: ids, tenant_id: tenant_id}, opts) do
+    HttpExchange
+    |> Ash.Query.filter(tenant_id == ^tenant_id and id in ^ids)
+    |> Ash.Query.select([:id])
+    |> Ash.read(opts)
+    |> case do
+      {:ok, rows} ->
+        Enum.map(rows, &to_string(&1.id))
+
+      {:error, error} ->
+        Logger.error(
+          "[HTTP Tab] Failed to look up requests in flight for tenant #{tenant_id}: " <>
+            inspect(error)
+        )
+
+        []
+    end
+  end
+
+  defp forget_ended(socket, []), do: socket
+
+  defp forget_ended(socket, ended) do
+    socket = landed(socket, ended)
+
+    if in_progress_only?(socket.assigns.filters),
+      do: Enum.reduce(ended, socket, &stream_delete(&2, :http_exchanges, %{id: &1})),
+      else: socket
+  end
+
+  defp stats_query(context, from_date, to_date) do
+    exchange_list_query(from_date, to_date, context.filters, context.current_user,
+      paused_at: context.paused_at,
+      search_scope: context.search_scope
+    )
   end
 
   # Every read is timed, the failed ones too: the tick's re-read is spaced by
@@ -2952,6 +3123,8 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     # to rows that no longer exist in the freshly streamed list.
     |> assign(:pending_ids, MapSet.new())
     |> stream(:http_exchanges, exchanges_with_details, reset: true)
+    |> show_in_flight()
+    |> publish_counts()
   end
 
   # The expanded rows and the page travel in one message, through the parent's
@@ -3398,6 +3571,15 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     ]
   end
 
+  # `pending`, the In progress quick filter: no status and no ending, which
+  # a recorded row always has one of. The rows are the live ones
+  # (show_in_flight/1).
+  defp apply_status_filter(query, filters) do
+    if in_progress_only?(filters),
+      do: Ash.Query.filter(query, is_nil(status_code) and is_nil(termination)),
+      else: QueryBuilder.apply_status_filter(query, filters["status"])
+  end
+
   defp apply_date_range_filter(query, from_date, to_date) do
     query
     |> then(fn q ->
@@ -3423,7 +3605,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     |> QueryBuilder.apply_method_filter(filters["methods"])
     |> QueryBuilder.apply_url_filter(filters["url"])
     |> QueryBuilder.apply_id_filter(filters["id"])
-    |> QueryBuilder.apply_status_filter(filters["status"])
+    |> apply_status_filter(filters)
     |> QueryBuilder.apply_protocol_filter(filters["protocol"])
     |> QueryBuilder.apply_client_protocol_filter(filters["client_protocol"])
     |> QueryBuilder.apply_direction_filter(filters["direction"])

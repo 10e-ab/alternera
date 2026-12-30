@@ -193,10 +193,16 @@ defmodule AlterneraWeb.ObservatoryLive.Show do
     end
   end
 
+  defp run_title(run) do
+    type = "#{String.capitalize(to_string(run.type))} Test Run"
+    if run.protocol, do: "#{type} (#{run.protocol})", else: type
+  end
+
   @impl true
   def render(assigns) do
     ~H"""
     <Layouts.app
+      page={:record}
       flash={@flash}
       current_scope={@current_scope}
       current_user={@current_user}
@@ -208,44 +214,35 @@ defmodule AlterneraWeb.ObservatoryLive.Show do
       current_uri={@current_uri}
       active_section={:observatory}
     >
-      <div class="max-w-7xl mx-auto px-4 py-6">
-        <.link
-          navigate={@back_path}
-          class="text-sm text-blue-600 dark:text-blue-400 hover:underline mb-4 inline-block"
+      <:heading :let={crumbs} crumbs={[{"Observatory", @back_path}]}>
+        <.page_heading
+          id="run"
+          title={run_title(@run)}
+          crumbs={crumbs}
         >
-          &larr; Back to Observatory
-        </.link>
-
-        <%!-- Header --%>
+          <span
+            :if={PipelineAxes.label(@run)}
+            id="run-pipeline-axes"
+            class="alternera-pill alternera-pill-indigo shrink-0"
+            title="Pipeline profile · door · mode"
+          >
+            {PipelineAxes.label(@run)}
+          </span>
+          <.run_status_badge status={@run.status} />
+        </.page_heading>
+      </:heading>
+      <:actions :if={@run.status in [:pending, :running]}>
+        <button
+          type="button"
+          phx-click="abort_run"
+          data-confirm="Abort this run? The runner process is killed and the run is recorded as cancelled."
+          class="alternera-btn alternera-btn-danger-outline alternera-btn-sm gap-1"
+        >
+          <.icon name="hero-stop-circle" class="w-4 h-4" /> Abort run
+        </button>
+      </:actions>
+      <div>
         <div class="alternera-card p-6 mb-6">
-          <div class="flex items-center justify-between mb-4">
-            <h1 class="text-xl font-bold">
-              {String.capitalize(to_string(@run.type))} Test Run
-              <%= if @run.protocol do %>
-                <span class="text-gray-500 dark:text-gray-400 font-normal">({@run.protocol})</span>
-              <% end %>
-              <span
-                :if={PipelineAxes.label(@run)}
-                id="run-pipeline-axes"
-                class="alternera-pill alternera-pill-indigo ml-2 align-middle font-normal"
-                title="Pipeline profile · door · mode"
-              >
-                {PipelineAxes.label(@run)}
-              </span>
-            </h1>
-            <div class="flex items-center gap-3">
-              <button
-                :if={@run.status in [:pending, :running]}
-                type="button"
-                phx-click="abort_run"
-                data-confirm="Abort this run? The runner process is killed and the run is recorded as cancelled."
-                class="alternera-btn alternera-btn-danger-outline gap-1 px-3 py-1"
-              >
-                <.icon name="hero-stop-circle" class="w-4 h-4" /> Abort run
-              </button>
-              <.run_status_badge status={@run.status} />
-            </div>
-          </div>
           <div class="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
             <div>
               <div class="text-gray-500 dark:text-gray-300">Git SHA</div>

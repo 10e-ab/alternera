@@ -183,7 +183,7 @@ defmodule AlterneraWeb.SearchPipelineExecutionsTest do
     await(view, &(&1 =~ "gamma-only.example.test"))
     html = render(view)
     refute html =~ "login-beta.example.test"
-    assert has_element?(view, "#search-type-tabs .alternera-tab-active", "Pipeline Executions")
+    assert has_element?(view, "#search-type-tabs [aria-current=page]", "Pipeline Executions")
   end
 
   test "a row expands into the execution's details", ctx do

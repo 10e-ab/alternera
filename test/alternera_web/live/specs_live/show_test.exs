@@ -146,8 +146,8 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
 
       assert has_element?(view, "#spec-read-title", "Sales quotations")
       assert has_element?(view, "#spec-read-lede", "A quotation becomes an order.")
-      assert has_element?(view, "#spec-page a[href='/docs/specs#a-specs-page']")
-      assert has_element?(view, ".alternera-page-crumbs a[href='/specs']", "Specs")
+      assert has_element?(view, "#page-bar a[href='/docs/specs#a-specs-page']")
+      assert has_element?(view, ".alternera-bar-crumbs a[href='/specs']", "Specs")
 
       # Built as a request's page: the side menu, the section, the rail.
       assert has_element?(
@@ -902,7 +902,7 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
       view |> element("#spec-add-feature") |> render_click()
       view |> form("#spec-feature-form", %{"f" => %{"name" => "changing"}}) |> render_submit()
       assert has_element?(view, "#spec-feature-error", "a feature is there twice")
-      refute render(view) =~ ~r/heading|topic is there/
+      refute view |> element("#spec-feature-modal") |> render() =~ ~r/heading|topic is there/
       view |> element("#spec-feature-modal button", "Cancel") |> render_click()
 
       view |> element("#spec-feature-0-remove") |> render_click()
@@ -1748,7 +1748,7 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
       end
     end
 
-    test "the title row's buttons keep their names when they are icons on a phone", ctx do
+    test "the bar's buttons keep their names when they are icons in a narrow bar", ctx do
       view = open(ctx)
 
       for {id, name} <- [
@@ -1756,7 +1756,7 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
             {"spec-history-link", "History"},
             {"spec-edit-toggle", "Edit"}
           ] do
-        assert has_element?(view, "##{id}[aria-label='#{name}'] span.hidden.sm\\:inline", name)
+        assert has_element?(view, "##{id}[aria-label='#{name}'] span.alternera-bar-label", name)
       end
     end
 

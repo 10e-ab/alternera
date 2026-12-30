@@ -14,7 +14,7 @@ defmodule AlterneraWeb.Filters.AlterneraFilterPanel do
   replaces its filters with what the form posts.
 
   A new row is not a filter: the button that makes one goes in the page's
-  header (`AlterneraWeb.Components.ListPage.list_header/1`).
+  bar (the `actions` slot of `AlterneraWeb.Layouts.app/1`).
 
   ## Examples
 

@@ -58,7 +58,7 @@ defmodule AlterneraWeb.AdminLive do
   the Assistant page is offered (`assistant_page?/0`) on an installation with
   `:multi_user`. That visit is `@system_only?`: no other page shows, every
   navigation lands on a System page, and the licence-card and palette events
-  are refused. The top bar's Admin link does not lead there (it goes to the
+  are refused. The sidebar's Admin link does not lead there (it goes to the
   tenant page without the bypass), so the tenant page's "System settings"
   entry is the way in, shown by `system_only_offered?/1`.
 

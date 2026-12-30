@@ -209,9 +209,7 @@ defmodule AlterneraWeb.Components.ListToolbar do
 
   attr :only, :atom,
     default: nil,
-    doc: "what the tree is narrowed to: `:failing`, `:updates` or nil"
-
-  attr :can_narrow, :boolean, default: true, doc: "false in the table, which has no Show only"
+    doc: "what the list is narrowed to: `:failing`, `:updates` or nil"
 
   attr :waiting, :boolean,
     default: false,
@@ -222,7 +220,7 @@ defmodule AlterneraWeb.Components.ListToolbar do
 
   @doc """
   What needs looking at in a list, over it: how many fail and how many
-  updates wait, each narrowing the tree to them (`show_only` with `kind`),
+  updates wait, each narrowing the list to them (`show_only` with `kind`),
   and the caller's review buttons. Nothing to look at, nothing drawn.
   """
   def attention_strip(assigns) do
@@ -249,7 +247,7 @@ defmodule AlterneraWeb.Components.ListToolbar do
         <.icon name="hero-exclamation-circle" class="h-4 w-4" /> Needs attention
       </span>
       <div
-        :if={@can_narrow and (@failing > 0 or @updates > 0 or @only != nil)}
+        :if={@failing > 0 or @updates > 0 or @only != nil}
         class="flex flex-wrap items-center gap-1.5"
       >
         <span class="text-xs text-gray-600 dark:text-gray-300">Show only</span>
@@ -353,9 +351,4 @@ defmodule AlterneraWeb.Components.ListToolbar do
   defp attention_label(:failing, n), do: "#{n} failing"
   defp attention_label(:updates, 1), do: "1 update"
   defp attention_label(:updates, n), do: "#{n} updates"
-
-  @doc "`show_only`'s `kind` as the tree keeps it; anything unknown shows all."
-  def parse_only("failing"), do: :failing
-  def parse_only("updates"), do: :updates
-  def parse_only(_all), do: nil
 end

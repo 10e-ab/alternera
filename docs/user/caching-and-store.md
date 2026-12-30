@@ -61,7 +61,7 @@ to 1,000 in each. [Throttles](plugin-throttle.md) and
 environment too.
 
 The [Stores tab](#the-stores-tab) shows the entries of the environment
-the header's environment picker names, and the MCP store tools take an
+the sidebar's environment picker names, and the MCP store tools take an
 `environment_id`. A [trigger's](pipeline-triggers.md#where-a-trigger-runs)
 run uses the stores of the environment it runs in (the tenant's own in
 Live), and a pipeline test its private one. Deleting an

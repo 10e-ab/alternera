@@ -22,11 +22,11 @@ to.
 
 ## The list
 
-[**Alerts**](app:/alerts) in the navigation bar (**G E**) lists the
+[**Alerts**](app:/alerts) in the sidebar (**G E**) lists the
 alerts raised in the time range, newest first. The number beside its name
 is the open alerts nobody has.
 
-Three tabs at the top switch between [**Alerts**](app:/alerts),
+Three tabs in the sidebar switch between [**Alerts**](app:/alerts),
 [**Rules**](app:/alerts/rules) (see [below](#rules))
 and [**Solved before**](app:/alerts/kb); each tab shows how many there are:
 the open alerts, the rules, and the entries.
@@ -48,6 +48,11 @@ The filter below it narrows the list:
 - **About**: one thing the alerts are about.
 - **Who has it**: **Anyone**, **Me**, **Nobody**, or a person who has
   one.
+
+The sidebar has quick filters for the same list: **All alerts**, **Open**,
+**Nobody has it** and **Mine**, the last two of the open ones. They set
+**State** and **Who has it**, and each says how many alerts it leaves
+within the time range and the other filters.
 
 It says how many alerts it shows of those in the time range; **Clear**
 puts every field back and **Refresh** reads the alerts again. Everything

@@ -311,6 +311,7 @@ defmodule AlterneraWeb.ImportLive do
   def render(assigns) do
     ~H"""
     <Layouts.app
+      page={:settings}
       flash={@flash}
       current_scope={@current_scope}
       current_user={@current_user}
@@ -321,28 +322,27 @@ defmodule AlterneraWeb.ImportLive do
       alerts_count={assigns[:alerts_count]}
       current_uri="/import"
     >
+      <:heading>
+        <.page_heading title="Import"><.help_link topic={:import_export} /></.page_heading>
+      </:heading>
+      <:lede :if={@import_tenant_name}>
+        <p>
+          Importing to
+          <span class="font-medium text-gray-900 dark:text-white">{@import_tenant_name}</span>
+        </p>
+      </:lede>
+      <:actions :if={@can_export}>
+        <.link
+          id="import-export-link"
+          navigate={~p"/export"}
+          title="Export"
+          class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+        >
+          <.icon name="hero-arrow-down-tray" class="w-3.5 h-3.5" />
+          <span class="alternera-bar-label ml-1">Export</span>
+        </.link>
+      </:actions>
       <div class="w-full">
-        <div class="mb-6 flex flex-wrap items-start gap-3">
-          <div class="flex-1">
-            <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
-              Import <.help_link topic={:import_export} />
-            </h1>
-            <p :if={@import_tenant_name} class="mt-1 text-sm text-gray-600 dark:text-gray-300">
-              Importing to
-              <span class="font-medium text-gray-900 dark:text-white">{@import_tenant_name}</span>
-            </p>
-          </div>
-          <.link
-            :if={@can_export}
-            id="import-export-link"
-            data-palette-section="Actions"
-            navigate={~p"/export"}
-            class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-          >
-            <.icon name="hero-arrow-down-tray" class="w-3.5 h-3.5 mr-1" /> Export
-          </.link>
-        </div>
-
         <%!-- Step indicator --%>
         <div class="flex items-center gap-2 mb-6 text-sm">
           <span class={step_class(@step, :upload)}>1. Upload</span>

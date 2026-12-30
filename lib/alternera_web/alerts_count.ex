@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.AlertsCount do
   @moduledoc """
-  The count beside **Alerts** in the header (plan 072 phase 6): the
+  The count beside **Alerts** in the sidebar (plan 072 phase 6): the
   tenant's open alerts that nobody has. Read once at mount
   (`Alerts.Book.unattended_count/1`, one indexed count) and again on each
   change broadcast on the tenant's alerts topic, which a connected page

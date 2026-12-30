@@ -190,7 +190,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowVersions do
       id={"#{@id}-versions"}
       menu_id={"#{@id}-versions-menu"}
       palette_scope="Version"
-      class="relative min-w-0"
+      class={["relative", if(@workbench?, do: "min-w-0", else: "shrink-0")]}
       width="left-0 right-auto w-80 max-w-[90vw]"
       trigger_class="alternera-btn alternera-btn-outline alternera-btn-xs max-w-full"
     >
@@ -199,7 +199,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowVersions do
         <span
           id={"#{@id}-versions-shown"}
           class={[
-            "alternera-pill max-w-[18rem] truncate",
+            "alternera-pill alternera-bar-short truncate",
             if(@draft?, do: "alternera-pill-amber", else: "alternera-pill-gray")
           ]}
           title={@shown}

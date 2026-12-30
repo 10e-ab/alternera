@@ -372,6 +372,7 @@ defmodule AlterneraWeb.ObservatoryLive.Compare do
   def render(assigns) do
     ~H"""
     <Layouts.app
+      page={:record}
       flash={@flash}
       current_scope={@current_scope}
       current_user={@current_user}
@@ -383,18 +384,10 @@ defmodule AlterneraWeb.ObservatoryLive.Compare do
       current_uri={@current_uri}
       active_section={:observatory}
     >
-      <div class="max-w-7xl mx-auto px-4 py-6">
-        <.link
-          navigate={@back_path}
-          class="text-sm text-blue-600 dark:text-blue-400 hover:underline mb-4 inline-block"
-        >
-          &larr; Back to Observatory
-        </.link>
-
-        <h1 class="text-2xl font-bold mb-6">
-          Compare Runs
-        </h1>
-
+      <:heading :let={crumbs} crumbs={[{"Observatory", @back_path}]}>
+        <.page_heading title="Compare Runs" crumbs={crumbs} />
+      </:heading>
+      <div>
         <%= if @error do %>
           <.callout kind={:warning}>
             {@error}

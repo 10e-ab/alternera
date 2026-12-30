@@ -333,6 +333,7 @@ defmodule AlterneraWeb.ExportLive do
   def render(assigns) do
     ~H"""
     <Layouts.app
+      page={:settings}
       flash={@flash}
       current_scope={@current_scope}
       current_user={@current_user}
@@ -343,28 +344,28 @@ defmodule AlterneraWeb.ExportLive do
       alerts_count={assigns[:alerts_count]}
       current_uri="/export"
     >
+      <:heading>
+        <.page_heading title="Export"><.help_link topic={:import_export} /></.page_heading>
+      </:heading>
+      <:lede :if={@export_tenant_name}>
+        <p>
+          Exporting from
+          <span class="font-medium text-gray-900 dark:text-white">{@export_tenant_name}</span>
+          — tick what to export, then download it as a ZIP that Import reads.
+        </p>
+      </:lede>
+      <:actions>
+        <.link
+          id="export-import-link"
+          navigate={import_path(@export_tenant_id)}
+          title="Import"
+          class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+        >
+          <.icon name="hero-arrow-up-tray" class="w-3.5 h-3.5" />
+          <span class="alternera-bar-label ml-1">Import</span>
+        </.link>
+      </:actions>
       <div class="w-full">
-        <div class="mb-6 flex flex-wrap items-start gap-3">
-          <div class="flex-1">
-            <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
-              Export <.help_link topic={:import_export} />
-            </h1>
-            <p :if={@export_tenant_name} class="mt-1 text-sm text-gray-600 dark:text-gray-300">
-              Exporting from
-              <span class="font-medium text-gray-900 dark:text-white">{@export_tenant_name}</span>
-              — tick what to export, then download it as a ZIP that Import reads.
-            </p>
-          </div>
-          <.link
-            id="export-import-link"
-            data-palette-section="Actions"
-            navigate={import_path(@export_tenant_id)}
-            class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-          >
-            <.icon name="hero-arrow-up-tray" class="w-3.5 h-3.5 mr-1" /> Import
-          </.link>
-        </div>
-
         <.callout :if={@error} kind={:error} class="mb-6">{@error}</.callout>
 
         <div :if={@selection} class="space-y-6 pb-24">

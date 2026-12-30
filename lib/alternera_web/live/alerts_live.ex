@@ -31,6 +31,7 @@ defmodule AlterneraWeb.AlertsLive do
   require Logger
 
   import AlterneraWeb.Components.ListTabs, only: [list_tabs: 1]
+  import AlterneraWeb.Components.QuickFilters, only: [in_use: 3, quick_filters: 1]
 
   alias Alternera.Accounts.MemberName
   alias Alternera.Alerts.{About, Book, Rules, Settings, SolvedBefore}
@@ -199,6 +200,12 @@ defmodule AlterneraWeb.AlertsLive do
       |> Map.take(~w(q state about holder))
       |> Map.new(fn {key, value} -> {key, present(value)} end)
 
+    {:noreply, push_patch(socket, to: filter_path(socket, changes))}
+  end
+
+  # The sidebar's quick filters set the panel's State and Who has it.
+  def handle_event("show_only", %{"kind" => kind}, socket) do
+    changes = socket.assigns.filter |> quick(kind) |> Map.take(~w(state holder))
     {:noreply, push_patch(socket, to: filter_path(socket, changes))}
   end
 
@@ -404,6 +411,32 @@ defmodule AlterneraWeb.AlertsLive do
     |> then(&if(:about in skip, do: &1, else: by_about(&1, filter["about"])))
     |> then(&if(:raiser in skip, do: &1, else: by_raiser(&1, filter["raiser"])))
   end
+
+  @quick ~w(all open nobody mine)
+
+  # The filter with a quick filter chosen: Open, or open and nobody has it,
+  # or open and yours. A person picked under Who has it stays under All and
+  # Open.
+  defp quick(filter, kind) do
+    person = if filter["holder"] in ~w(me nobody), do: nil, else: filter["holder"]
+
+    {state, holder} =
+      case kind do
+        "open" -> {"open", person}
+        "nobody" -> {"open", "nobody"}
+        "mine" -> {"open", "me"}
+        _all -> {"all", person}
+      end
+
+    Map.merge(filter, %{"state" => state, "holder" => holder})
+  end
+
+  # How many alerts each quick filter leaves, within the other filters; nil
+  # when they could not be read.
+  defp quick_counts(%{list_error: error}, _opts) when error != nil, do: %{}
+
+  defp quick_counts(%{alerts: alerts, filter: filter}, opts),
+    do: Map.new(@quick, &{&1, alerts |> narrowed(quick(filter, &1), opts) |> length()})
 
   defp by_state(alerts, "open"), do: Enum.filter(alerts, &(&1.state == :open))
   defp by_state(alerts, "over"), do: Enum.filter(alerts, &(&1.state == :over))
@@ -804,6 +837,8 @@ defmodule AlterneraWeb.AlertsLive do
     assigns =
       assign(assigns,
         shown: shown,
+        quick: in_use(assigns.filter, @quick, &quick/2),
+        quick_counts: quick_counts(assigns, opts),
         colours: colours,
         window_words: window_words,
         figures: figures(narrow.([:state]), window_words),
@@ -826,6 +861,7 @@ defmodule AlterneraWeb.AlertsLive do
 
     ~H"""
     <Layouts.app
+      page={:list}
       flash={@flash}
       current_scope={@current_scope}
       current_user={@current_user}
@@ -837,27 +873,69 @@ defmodule AlterneraWeb.AlertsLive do
       current_uri={href(@tenant_query, "/alerts")}
       active_section={:alerts}
     >
-      <div class="alternera-page" id="alerts-page">
-        <.list_header
-          title="Alerts"
-          topic={:alerts}
-          subtitle="What has gone wrong or is about to, what it is about, who has it, and how it ended."
-        />
-
+      <:heading>
+        <.page_heading title="Alerts"><.help_link topic={:alerts} /></.page_heading>
+      </:heading>
+      <:lede>
+        <p>What has gone wrong or is about to, what it is about, who has it, and how it ended.</p>
+      </:lede>
+      <:sections title="Alerts" foldable>
         <.list_tabs id="alerts-tabs" active={href(@tenant_query, "/alerts")}>
-          <:tab path={href(@tenant_query, "/alerts")} label="Alerts" count={@tab_counts.alerts} />
+          <:tab
+            path={href(@tenant_query, "/alerts")}
+            label="Alerts"
+            icon="hero-bell"
+            count={@tab_counts.alerts}
+          />
           <:tab
             path={href(@tenant_query, "/alerts/rules")}
             label="Rules"
+            icon="hero-adjustments-horizontal"
             count={@tab_counts.rules}
           />
           <:tab
             path={href(@tenant_query, "/alerts/kb")}
             label="Solved before"
+            icon="hero-light-bulb"
             count={@tab_counts.entries}
           />
         </.list_tabs>
-
+        <.quick_filters id="alerts-quick" label="Show alerts" active={@quick}>
+          <:filter
+            id="all"
+            label="All alerts"
+            icon="hero-list-bullet"
+            about={"raised " <> @window_words}
+            count={@quick_counts["all"]}
+          />
+          <:filter
+            id="open"
+            label="Open"
+            icon="hero-exclamation-circle"
+            tone={:failing}
+            about="alerts that are not over"
+            count={@quick_counts["open"]}
+            disabled={@quick_counts["open"] == 0}
+          />
+          <:filter
+            id="nobody"
+            label="Nobody has it"
+            icon="hero-user-minus"
+            about="open alerts that nobody has taken"
+            count={@quick_counts["nobody"]}
+            disabled={@quick_counts["nobody"] == 0}
+          />
+          <:filter
+            id="mine"
+            label="Mine"
+            icon="hero-user"
+            about="open alerts that you have"
+            count={@quick_counts["mine"]}
+            disabled={@quick_counts["mine"] == 0}
+          />
+        </.quick_filters>
+      </:sections>
+      <div class="alternera-page" id="alerts-page">
         <.callout :if={@list_error} kind={:error} id="alerts-error" class="mb-4">
           {@list_error}
         </.callout>

@@ -903,7 +903,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowRequestDraftTest do
       write_draft(ctx, "2")
       view = history(ctx)
 
-      assert has_element?(view, "#pipeline-flow-mode-history[aria-checked='true']")
+      assert has_element?(view, "#pipeline-flow-mode-history[aria-current='page']")
       assert has_element?(view, "#{@list} li:first-child[data-revision='draft']", "Draft")
       assert has_element?(view, "#{@list} [data-revision='draft'][aria-current='true']")
       assert has_element?(view, "#{@list} [data-revision='1']", "current")

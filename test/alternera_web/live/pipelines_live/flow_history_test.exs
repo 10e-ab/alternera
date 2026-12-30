@@ -120,7 +120,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryTest do
        %{conn: conn, pipeline: pipeline} do
     view = history(conn, pipeline)
 
-    assert has_element?(view, "#pipeline-flow-mode-history[aria-checked='true']")
+    assert has_element?(view, "#pipeline-flow-mode-history[aria-current='page']")
     assert has_element?(view, "#pipeline-flow-history-list [data-revision='2']", "current")
 
     assert has_element?(
@@ -151,7 +151,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryTest do
     assert has_element?(view, "#pipeline-flow-revision", "revision 1")
     refute has_element?(view, "#pipeline-flow-edit")
     # History stays the mode, and on, while it draws an earlier revision.
-    assert has_element?(view, "#pipeline-flow-mode-history[aria-checked='true']")
+    assert has_element?(view, "#pipeline-flow-mode-history[aria-current='page']")
     refute has_element?(view, "#pipeline-flow-mode-history[disabled]")
 
     view |> element("#pipeline-flow-history-restore") |> render_click()
@@ -375,7 +375,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryTest do
 
         view |> element("#pipeline-flow-mode-#{tab}") |> render_click()
 
-        assert has_element?(view, "#pipeline-flow-mode-#{tab}[aria-checked='true']")
+        assert has_element?(view, "#pipeline-flow-mode-#{tab}[aria-current='page']")
         assert at_current?(view, pipeline)
         assert :sys.get_state(view.pid).socket.assigns.current_uri =~ "pipeline_tab=#{tab}"
       end
@@ -386,7 +386,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryTest do
 
       view |> element("#pipeline-flow-mode-tests") |> render_click()
 
-      assert has_element?(view, "#pipeline-flow-mode-tests[aria-checked='true']")
+      assert has_element?(view, "#pipeline-flow-mode-tests[aria-current='page']")
       assert at_current?(view, pipeline)
     end
 
@@ -397,7 +397,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryTest do
 
       view |> element("#pipeline-flow-mode-executions") |> render_click()
 
-      assert has_element?(view, "#pipeline-flow-mode-executions[aria-checked='true']")
+      assert has_element?(view, "#pipeline-flow-mode-executions[aria-current='page']")
 
       assert at_current?(
                view,

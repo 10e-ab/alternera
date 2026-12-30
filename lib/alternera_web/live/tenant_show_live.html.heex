@@ -1,4 +1,5 @@
 <Layouts.app
+  page={:record}
   flash={@flash}
   current_scope={@current_scope}
   current_user={@current_user}
@@ -13,272 +14,279 @@
   navbar_hibernating={@woke_from_hibernation}
   persistent_notifications={@persistent_notifications}
 >
+  <:heading :let={crumbs} crumbs={List.wrap(tenants_list(@is_super_admin, @query_string))}>
+    <%!-- The way back forgets this tenant, so the sidebar's Admin does not
+          lead straight here again. --%>
+    <.page_heading
+      id="tenant"
+      title={@tenant.name}
+      crumbs={crumbs}
+    >
+      <.help_link topic={:tenant} />
+      <.alternera_badge
+        id="tenant-state"
+        color={if @tenant.disabled, do: "red", else: "green"}
+        variant="pill"
+        class="shrink-0"
+      >
+        {if @tenant.disabled, do: "Disabled", else: "Active"}
+      </.alternera_badge>
+    </.page_heading>
+  </:heading>
+  <%!-- When it was created, and the counts as links. --%>
+  <:lede>
+    <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
+      <span
+        id="tenant-created"
+        title={Calendar.strftime(@tenant.inserted_at, "%B %d, %Y at %I:%M %p UTC")}
+      >
+        Created {Calendar.strftime(@tenant.inserted_at, "%b %-d, %Y")}
+      </span>
+      <%!-- The counts fill in a moment after the page opens. The monitor
+             and Tests show the tenant the session is in, so requests and
+             tests link there only for that tenant. --%>
+      <.stat_line id="tenant-stats">
+        <:item
+          :if={Alternera.Licensing.feature_enabled?(:multi_tenant)}
+          id="tenant-stats-members"
+          click="switch_tab"
+          value="members"
+        >
+          {count_label(length(@members), "member", "members")}
+        </:item>
+        <:item id="tenant-stats-clients" click="switch_tab" value="clients">
+          {count_label(@stats.client_count, "client", "clients")}
+        </:item>
+        <:item id="stat-card-requests" navigate={current_tenant?(assigns) && ~p"/monitor"}>
+          {count_label(@stats.exchange_count, "request", "requests")}
+        </:item>
+        <:item id="tenant-stats-tests" navigate={current_tenant?(assigns) && ~p"/tests"}>
+          {count_label(@stats.mock_count, "test", "tests")}
+        </:item>
+      </.stat_line>
+    </div>
+  </:lede>
+  <:actions>
+    <.actions_menu
+      id="tenant-actions"
+      palette_scope={@tenant.name}
+      width="w-64"
+      trigger_class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+    >
+      <:group id="tenant-actions-data">
+        <.link
+          :if={@system_settings_link?}
+          id="tenant-system-settings-link"
+          navigate={~p"/admin?admin_tab=assistant"}
+          title="Installation-wide settings, including the assistant's backends"
+          class="alternera-menu-item"
+        >
+          <.icon name="hero-cog-8-tooth" class="w-4 h-4 mr-2" /> <span>System settings</span>
+        </.link>
+        <.link
+          id="tenant-export-choose"
+          navigate={~p"/export?tenant_id=#{@tenant.id}"}
+          title="Tick the pipelines, tests, recipes and settings to export"
+          class="alternera-menu-item"
+        >
+          <.icon name="hero-check-circle" class="w-4 h-4 mr-2" />
+          <span>Choose what to export</span>
+        </.link>
+        <a
+          id="tenant-export-all"
+          href={"/export/all?tenant_id=#{@tenant.id}"}
+          title="Everything the tenant holds as a ZIP archive: pipelines, tests, settings, systems, people, requests with their tasks and conversations, and alerts"
+          class="alternera-menu-item"
+        >
+          <.icon name="hero-arrow-down-tray" class="w-4 h-4 mr-2" /> <span>Export all</span>
+        </a>
+        <a
+          id="tenant-export-settings"
+          href={"/export/settings?tenant_id=#{@tenant.id}"}
+          class="alternera-menu-item"
+        >
+          <.icon name="hero-arrow-down-tray" class="w-4 h-4 mr-2" />
+          <span>Export settings</span>
+        </a>
+        <.link
+          id="tenant-import"
+          navigate={~p"/import?tenant_id=#{@tenant.id}"}
+          class="alternera-menu-item"
+        >
+          <.icon name="hero-arrow-up-tray" class="w-4 h-4 mr-2" /> <span>Import</span>
+        </.link>
+      </:group>
+      <:group :if={@is_super_admin} id="tenant-actions-state">
+        <button
+          type="button"
+          id="tenant-toggle-disabled"
+          phx-click="toggle_tenant_disabled"
+          title={
+            if @tenant.disabled,
+              do: "Enable tenant and restore access",
+              else: "Disable tenant: refuse its proxy traffic and block switching into it"
+          }
+          data-confirm={
+            if @tenant.disabled,
+              do: nil,
+              else:
+                "Disable this tenant? Its proxy traffic is refused at once, and members whose current tenant it is are moved to another tenant — Enable Tenant does not move them back."
+          }
+          class="alternera-menu-item"
+        >
+          <.icon
+            name={if @tenant.disabled, do: "hero-play", else: "hero-pause"}
+            class="w-4 h-4 mr-2"
+          />
+          <span>{if @tenant.disabled, do: "Enable tenant", else: "Disable tenant"}</span>
+        </button>
+        <button
+          type="button"
+          id="tenant-delete"
+          phx-click="delete_tenant"
+          data-confirm="Delete this tenant? It must be disabled and emptied first (other members, environments, variables, tests, pipelines, saved searches, auth profiles, API keys, certificates, reverse sites). Its clients and ALL recorded traffic are deleted with it. This cannot be undone."
+          class="alternera-menu-item alternera-menu-item-danger"
+        >
+          <.icon name="hero-trash" class="w-4 h-4 mr-2" /> <span>Delete tenant</span>
+        </button>
+      </:group>
+    </.actions_menu>
+  </:actions>
+  <:sections
+    title={@tenant.name}
+    kind="Tenant"
+  >
+    <.side_nav id="tenant-nav" active={@active_tab} label="Tenant sections">
+      <:tab id="overview" label="Overview" group="Tenant" icon="hero-home" />
+      <:tab id="features" label="Features" group="Tenant" icon="hero-squares-2x2" />
+      <:tab
+        :if={Alternera.Licensing.feature_enabled?(:multi_tenant)}
+        id="members"
+        label="Members"
+        group="Tenant"
+        icon="hero-users"
+        count={length(@members)}
+      />
+      <:tab
+        :if={Alternera.Licensing.feature_enabled?(:multi_user)}
+        id="api"
+        label="Member API keys"
+        group="Tenant"
+        icon="hero-key"
+      />
+      <:tab
+        :if={Alternera.Licensing.feature_enabled?(:version_history)}
+        id="history"
+        label="History"
+        group="Tenant"
+        icon="hero-clock"
+      />
+      <:tab id="settings" label="Settings" group="Proxy" icon="hero-cog-6-tooth" />
+      <:tab id="privacy" label="Privacy" group="Proxy" icon="hero-eye-slash" />
+      <:tab
+        :if={@tab_modes.rate_limits != :hidden}
+        id="rate_limits"
+        label="Rate limits"
+        group="Proxy"
+        icon="hero-bolt"
+      />
+      <:tab id="plugins" label="Plugins" group="Proxy" icon="hero-puzzle-piece" />
+      <:tab id="reverse_sites" label="Sites" group="Reverse proxy" icon="hero-globe-alt" />
+      <:tab
+        id="clients"
+        label="Clients"
+        group="Clients"
+        icon="hero-computer-desktop"
+        count={@stats.client_count}
+      />
+      <:tab id="tokens" label="Tokens" group="Clients" icon="hero-ticket" />
+      <:tab id="usage_plans" label="Usage plans" group="Clients" icon="hero-chart-bar" />
+      <:tab id="certificates" label="Domain" group="Certificates" icon="hero-document-check" />
+      <:tab
+        id="client_certificates"
+        label="Upstream identity"
+        group="Certificates"
+        icon="hero-identification"
+      />
+      <:tab
+        id="ssl_verification"
+        label="Verification"
+        group="Certificates"
+        icon="hero-shield-check"
+      />
+      <:tab id="key_exchange" label="Key exchange" group="Certificates" icon="hero-lock-closed" />
+      <:tab id="automock" label="Auto-mock and staleness" group="Testing" icon="hero-beaker" />
+      <:tab
+        :if={@tab_modes.simulator != :hidden}
+        id="simulator"
+        label="Simulator"
+        group="Testing"
+        icon="hero-play"
+      />
+      <:tab id="variables" label="Variables" group="Testing" icon="hero-variable" />
+      <:tab id="authorization" label="Authorization" group="Testing" icon="hero-finger-print" />
+      <%!-- How releases travel: the environments' order Promote follows,
+              and the repository that carries releases between installations. --%>
+      <:tab
+        :if={@tab_modes.environments != :hidden}
+        id="environments"
+        label="Environments"
+        group={if @tab_modes.releases != :hidden, do: "Releases", else: "Testing"}
+        icon="hero-square-3-stack-3d"
+      />
+      <:tab
+        :if={@tab_modes.releases != :hidden}
+        id="git_repository"
+        label="Git repository"
+        group="Releases"
+        icon="hero-code-bracket-square"
+      />
+      <:tab id="storage" label="Storage" group="Operations" icon="hero-circle-stack" />
+      <:tab id="performance" label="Performance" group="Operations" icon="hero-rocket-launch" />
+      <:tab id="notifications" label="Notifications" group="Operations" icon="hero-bell" />
+      <:tab id="display" label="Display" group="Operations" icon="hero-adjustments-horizontal" />
+      <:tab
+        :if={@tab_modes.assistant != :hidden}
+        id="assistant"
+        label="Settings"
+        group="Assistant"
+        icon="hero-sparkles"
+      />
+      <:tab
+        :if={@tab_modes.assistant != :hidden}
+        id="assistant_conventions"
+        label="Conventions"
+        group="Assistant"
+        icon="hero-book-open"
+      />
+      <:tab
+        :if={@tab_modes.assistant != :hidden}
+        id="assistant_context"
+        label="Context"
+        group="Assistant"
+        icon="hero-document-text"
+      />
+      <:tab
+        :if={@tab_modes.assistant != :hidden}
+        id="assistant_recipes"
+        label="Recipes"
+        group="Assistant"
+        icon="hero-clipboard-document-list"
+      />
+    </.side_nav>
+  </:sections>
   <div phx-hook="PageVisibility" id="page-visibility"></div>
   <%!-- Receives the "download" events pushed by the certificates / SSL verification tabs --%>
   <div phx-hook="Download" id="tenant-show-download-handler" style="display: none;"></div>
-  <%!-- Header: one line of name, state and creation date, the counts as
-       links, and every page-wide action in one menu. --%>
-  <div class="mb-6">
-    <%= if @is_super_admin and Alternera.Licensing.feature_enabled?(:multi_tenant) do %>
-      <nav class="mb-2" aria-label="Breadcrumb" data-palette-section="Navigation">
-        <%!-- Forgets this tenant, so the navbar "Admin" link doesn't drag you
-              straight back in after you explicitly asked for the list. --%>
-        <%!-- Anchor written out rather than `<.link navigate=>`, whose single
-             `{@rest}` spread cannot be diffed apart from the href: the id and
-             class were re-sent on every URL patch of this page. --%>
-        <a
-          id="back-to-admin"
-          href={AdminReturn.list_path("tenants", @query_string)}
-          data-phx-link="redirect"
-          data-phx-link-state="push"
-          class="text-sm text-blue-600 hover:text-blue-800 dark:text-blue-400"
-        >
-          ← Back to Tenants
-        </a>
-      </nav>
-    <% end %>
-
-    <div class="flex flex-wrap items-start justify-between gap-3">
-      <div class="min-w-0">
-        <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h1 class="flex min-w-0 items-center gap-2 text-2xl font-bold text-gray-900 dark:text-white">
-            <span class="truncate">{@tenant.name}</span> <.help_link topic={:tenant} />
-          </h1>
-          <.alternera_badge
-            id="tenant-state"
-            color={if @tenant.disabled, do: "red", else: "green"}
-            variant="pill"
-          >
-            {if @tenant.disabled, do: "Disabled", else: "Active"}
-          </.alternera_badge>
-          <span
-            id="tenant-created"
-            class="text-sm text-gray-600 dark:text-gray-300"
-            title={Calendar.strftime(@tenant.inserted_at, "%B %d, %Y at %I:%M %p UTC")}
-          >
-            Created {Calendar.strftime(@tenant.inserted_at, "%b %-d, %Y")}
-          </span>
-        </div>
-        <%!-- The counts fill in a moment after the page opens. The monitor
-             and Tests show the tenant the session is in, so requests and
-             tests link there only for that tenant. --%>
-        <.stat_line id="tenant-stats" class="mt-1">
-          <:item
-            :if={Alternera.Licensing.feature_enabled?(:multi_tenant)}
-            id="tenant-stats-members"
-            click="switch_tab"
-            value="members"
-          >
-            {count_label(length(@members), "member", "members")}
-          </:item>
-          <:item id="tenant-stats-clients" click="switch_tab" value="clients">
-            {count_label(@stats.client_count, "client", "clients")}
-          </:item>
-          <:item id="stat-card-requests" navigate={current_tenant?(assigns) && ~p"/monitor"}>
-            {count_label(@stats.exchange_count, "request", "requests")}
-          </:item>
-          <:item id="tenant-stats-tests" navigate={current_tenant?(assigns) && ~p"/tests"}>
-            {count_label(@stats.mock_count, "test", "tests")}
-          </:item>
-        </.stat_line>
-      </div>
-
-      <.actions_menu id="tenant-actions" palette_scope={@tenant.name} width="w-64">
-        <:group id="tenant-actions-data">
-          <.link
-            :if={@system_settings_link?}
-            id="tenant-system-settings-link"
-            navigate={~p"/admin?admin_tab=assistant"}
-            title="Installation-wide settings, including the assistant's backends"
-            class="alternera-menu-item"
-          >
-            <.icon name="hero-cog-8-tooth" class="w-4 h-4 mr-2" /> <span>System settings</span>
-          </.link>
-          <.link
-            id="tenant-export-choose"
-            navigate={~p"/export?tenant_id=#{@tenant.id}"}
-            title="Tick the pipelines, tests, recipes and settings to export"
-            class="alternera-menu-item"
-          >
-            <.icon name="hero-check-circle" class="w-4 h-4 mr-2" />
-            <span>Choose what to export</span>
-          </.link>
-          <a
-            id="tenant-export-all"
-            href={"/export/all?tenant_id=#{@tenant.id}"}
-            title="Everything the tenant holds as a ZIP archive: pipelines, tests, settings, systems, people, requests with their tasks and conversations, and alerts"
-            class="alternera-menu-item"
-          >
-            <.icon name="hero-arrow-down-tray" class="w-4 h-4 mr-2" /> <span>Export all</span>
-          </a>
-          <a
-            id="tenant-export-settings"
-            href={"/export/settings?tenant_id=#{@tenant.id}"}
-            class="alternera-menu-item"
-          >
-            <.icon name="hero-arrow-down-tray" class="w-4 h-4 mr-2" />
-            <span>Export settings</span>
-          </a>
-          <.link
-            id="tenant-import"
-            navigate={~p"/import?tenant_id=#{@tenant.id}"}
-            class="alternera-menu-item"
-          >
-            <.icon name="hero-arrow-up-tray" class="w-4 h-4 mr-2" /> <span>Import</span>
-          </.link>
-        </:group>
-        <:group :if={@is_super_admin} id="tenant-actions-state">
-          <button
-            type="button"
-            id="tenant-toggle-disabled"
-            phx-click="toggle_tenant_disabled"
-            title={
-              if @tenant.disabled,
-                do: "Enable tenant and restore access",
-                else: "Disable tenant: refuse its proxy traffic and block switching into it"
-            }
-            data-confirm={
-              if @tenant.disabled,
-                do: nil,
-                else:
-                  "Disable this tenant? Its proxy traffic is refused at once, and members whose current tenant it is are moved to another tenant — Enable Tenant does not move them back."
-            }
-            class="alternera-menu-item"
-          >
-            <.icon
-              name={if @tenant.disabled, do: "hero-play", else: "hero-pause"}
-              class="w-4 h-4 mr-2"
-            />
-            <span>{if @tenant.disabled, do: "Enable tenant", else: "Disable tenant"}</span>
-          </button>
-          <button
-            type="button"
-            id="tenant-delete"
-            phx-click="delete_tenant"
-            data-confirm="Delete this tenant? It must be disabled and emptied first (other members, environments, variables, tests, pipelines, saved searches, auth profiles, API keys, certificates, reverse sites). Its clients and ALL recorded traffic are deleted with it. This cannot be undone."
-            class="alternera-menu-item alternera-menu-item-danger"
-          >
-            <.icon name="hero-trash" class="w-4 h-4 mr-2" /> <span>Delete tenant</span>
-          </button>
-        </:group>
-      </.actions_menu>
-    </div>
-  </div>
-
   <%!-- Shown on every page: this tenant's HTTPS is passthrough without an
         active CA. Above both columns, so the navigation and the page start
         on the same line. --%>
   <.no_active_ca_banner active_ca?={@tenant_has_active_ca} class="mb-4" />
 
-  <div class="lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-6">
+  <div>
     <%!-- Environments exist while licensed, Assistant while the assistant
           is licensed, Rate limits while licensed or while stored limits
           still apply. See `tab_modes/1` in the LiveView. --%>
-    <div>
-      <.side_nav id="tenant-nav" active={@active_tab} label="Tenant sections">
-        <:tab id="overview" label="Overview" group="Tenant" />
-        <:tab id="features" label="Features" group="Tenant" />
-        <:tab
-          :if={Alternera.Licensing.feature_enabled?(:multi_tenant)}
-          id="members"
-          label="Members"
-          group="Tenant"
-          count={length(@members)}
-        />
-        <:tab
-          :if={Alternera.Licensing.feature_enabled?(:multi_user)}
-          id="api"
-          label="Member API keys"
-          group="Tenant"
-        />
-        <:tab
-          :if={Alternera.Licensing.feature_enabled?(:version_history)}
-          id="history"
-          label="History"
-          group="Tenant"
-        />
-        <:tab id="settings" label="Settings" group="Proxy" />
-        <:tab id="privacy" label="Privacy" group="Proxy" />
-        <:tab
-          :if={@tab_modes.rate_limits != :hidden}
-          id="rate_limits"
-          label="Rate limits"
-          group="Proxy"
-        />
-        <:tab id="plugins" label="Plugins" group="Proxy" />
-        <:tab
-          id="reverse_sites"
-          label="Sites"
-          group="Reverse proxy"
-        />
-        <:tab id="clients" label="Clients" group="Clients" count={@stats.client_count} />
-        <:tab id="tokens" label="Tokens" group="Clients" />
-        <:tab id="usage_plans" label="Usage plans" group="Clients" />
-        <:tab id="certificates" label="Domain" group="Certificates" />
-        <:tab id="client_certificates" label="Upstream identity" group="Certificates" />
-        <:tab id="ssl_verification" label="Verification" group="Certificates" />
-        <:tab id="key_exchange" label="Key exchange" group="Certificates" />
-        <:tab id="automock" label="Auto-mock and staleness" group="Testing" />
-        <:tab
-          :if={@tab_modes.simulator != :hidden}
-          id="simulator"
-          label="Simulator"
-          group="Testing"
-        />
-        <:tab
-          id="variables"
-          label="Variables"
-          group="Testing"
-        />
-        <:tab
-          id="authorization"
-          label="Authorization"
-          group="Testing"
-        />
-        <%!-- How releases travel: the environments' order Promote follows,
-              and the repository that carries releases between installations. --%>
-        <:tab
-          :if={@tab_modes.environments != :hidden}
-          id="environments"
-          label="Environments"
-          group={if @tab_modes.releases != :hidden, do: "Releases", else: "Testing"}
-        />
-        <:tab
-          :if={@tab_modes.releases != :hidden}
-          id="git_repository"
-          label="Git repository"
-          group="Releases"
-        />
-        <:tab id="storage" label="Storage" group="Operations" />
-        <:tab id="performance" label="Performance" group="Operations" />
-        <:tab id="notifications" label="Notifications" group="Operations" />
-        <:tab id="display" label="Display" group="Operations" />
-        <:tab
-          :if={@tab_modes.assistant != :hidden}
-          id="assistant"
-          label="Settings"
-          group="Assistant"
-        />
-        <:tab
-          :if={@tab_modes.assistant != :hidden}
-          id="assistant_conventions"
-          label="Conventions"
-          group="Assistant"
-        />
-        <:tab
-          :if={@tab_modes.assistant != :hidden}
-          id="assistant_context"
-          label="Context"
-          group="Assistant"
-        />
-        <:tab
-          :if={@tab_modes.assistant != :hidden}
-          id="assistant_recipes"
-          label="Recipes"
-          group="Assistant"
-        />
-      </.side_nav>
-    </div>
 
     <div class="min-w-0">
       <%!-- Tab Content --%>

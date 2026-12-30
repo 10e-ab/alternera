@@ -12,7 +12,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallelEditor do
   use AlterneraWeb, :live_component
 
   alias AlterneraWeb.PipelinesLive.Editor
-  alias AlterneraWeb.PipelinesLive.FlowExecutions
   alias AlterneraWeb.PipelinesLive.FlowParallel
 
   @impl true
@@ -24,20 +23,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowParallelEditor do
         assigns.host_tag,
         assigns.dom_prefix
       )
-      # The canvas's Send request, in the editor's heading line: Parallel and
-      # Text have no preview bar. The click goes to the flow, as there.
-      |> Map.put(
-        :send_request,
-        if(FlowExecutions.replay_offered?(assigns.flow),
-          do: %{
-            id: "#{assigns.flow_id}-send-request",
-            target: assigns[:target],
-            picker: FlowExecutions.replay_picker(assigns.flow),
-            current_user: assigns.current_user
-          }
-        )
-      )
-      # Who is in the draft goes in the Workbench's title row when unsplit.
+      # Who is in the draft goes in the frame: the page's bar, the Workbench's
+      # title row when unsplit.
       |> Map.put(:presence_in_frame?, Map.get(assigns, :presence_in_frame?, false))
 
     {:ok, socket |> assign(:id, assigns.id) |> assign(:editor, editor)}

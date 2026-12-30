@@ -499,6 +499,7 @@ defmodule AlterneraWeb.ObservatoryAbortTest do
 
       {:ok, view, _} = live(conn, "/observatory/runs/#{r.id}")
       assert has_element?(view, "button[phx-click=abort_run]")
+      assert has_element?(view, "#sidebar-menu-back[href^='/observatory']", "Back to Observatory")
 
       view |> element("button[phx-click=abort_run]") |> render_click()
 

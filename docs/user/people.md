@@ -10,8 +10,8 @@ verified: "0.9.0"
 for them, who decides about each system, who looks after one, who has to be
 told, and the contacts at your suppliers. Most of them never log in to
 Alternera. It is the second tab under [**Systems**](app:/systems): the
-**Systems**, **People** and **Quantum readiness** tabs at the top of each
-of the three pages move between them, each with its count beside the
+**Systems**, **People** and **Quantum readiness** tabs in the
+sidebar move between the three pages, each with its count beside the
 name, or open [**People**](app:/people) directly.
 
 ## The four parts

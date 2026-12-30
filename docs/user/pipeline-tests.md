@@ -295,10 +295,9 @@ test list marks a call test **call**, with the parameters it passes.
 **Review failures** walks the tests whose latest stored run failed, one
 by one, as the Tests page's failure review does. It opens from the
 flow's **Tests** tab (this pipeline's tests), on the Pipelines page
-(every test; under **Needs attention** with a count while some fail),
-from a tree group's ⋮ menu (the tests under it), and as **Review N
-failures** after the flow's tabs (unless the
-draft has unsaved changes; closing it returns to that tab). From a flow
+(every test; under **Needs attention** with a count while some fail) and
+from a tree group's ⋮ menu (the tests under it). In the flow, **Tests** in
+the sidebar says how many fail. From a flow
 in the Workbench it opens over the Workbench, and closing it leaves you
 on the flow's tab, whose tests then run again. It is for tenant admins
 and developers.

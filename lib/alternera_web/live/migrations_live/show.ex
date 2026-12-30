@@ -26,7 +26,6 @@ defmodule AlterneraWeb.MigrationsLive.Show do
   require Logger
 
   import AlterneraWeb.Components.EnabledSwitch, only: [switch_button: 1]
-  import AlterneraWeb.Components.RecordPage, only: [page_crumbs: 1]
   import AlterneraWeb.Components.StageLine
   import AlterneraWeb.MigrationsLive.Components
 
@@ -449,6 +448,7 @@ defmodule AlterneraWeb.MigrationsLive.Show do
   def render(assigns) do
     ~H"""
     <Layouts.app
+      page={:record}
       flash={@flash}
       current_scope={@current_scope}
       current_user={@current_user}
@@ -460,37 +460,42 @@ defmodule AlterneraWeb.MigrationsLive.Show do
       current_uri={SystemsComponents.href(@tenant_query, "/migrations")}
       active_section={:migrations}
     >
+      <:heading
+        :let={crumbs}
+        :if={@unit}
+        crumbs={[{"Migrations", SystemsComponents.href(@tenant_query, "/migrations")}]}
+      >
+        <.page_heading
+          id="migration"
+          title={@unit.name}
+          crumbs={crumbs}
+        >
+          <.help_link topic={:migration_page} />
+        </.page_heading>
+      </:heading>
+      <:lede :if={@unit}>
+        <p class="break-words">{requests_words(@unit)}</p>
+      </:lede>
+      <:actions :if={@unit && @can_write}>
+        <.actions_menu id="migration-actions" palette_scope="Migration">
+          <:group>
+            <button type="button" id="migration-edit" class="alternera-menu-item" phx-click="edit">
+              Edit
+            </button>
+          </:group>
+          <:group>
+            <button
+              type="button"
+              id="migration-delete"
+              class="alternera-menu-item alternera-menu-item-danger"
+              phx-click="ask_delete"
+            >
+              Delete
+            </button>
+          </:group>
+        </.actions_menu>
+      </:actions>
       <div :if={@unit} id="migration-page" class="space-y-4">
-        <div>
-          <.page_crumbs items={[
-            {"Migrations", SystemsComponents.href(@tenant_query, "/migrations")},
-            {@unit.name, nil}
-          ]} />
-          <div class="flex flex-wrap items-start justify-between gap-3">
-            <h1 class="min-w-0 break-words text-2xl font-bold text-gray-900 dark:text-white">
-              {@unit.name} <.help_link topic={:migration_page} />
-            </h1>
-            <.actions_menu :if={@can_write} id="migration-actions" palette_scope="Migration">
-              <:group>
-                <button type="button" id="migration-edit" class="alternera-menu-item" phx-click="edit">
-                  Edit
-                </button>
-              </:group>
-              <:group>
-                <button
-                  type="button"
-                  id="migration-delete"
-                  class="alternera-menu-item alternera-menu-item-danger"
-                  phx-click="ask_delete"
-                >
-                  Delete
-                </button>
-              </:group>
-            </.actions_menu>
-          </div>
-          <p class="break-words text-sm text-gray-600 dark:text-gray-300">{requests_words(@unit)}</p>
-        </div>
-
         <p id="migration-next" class="text-sm text-gray-900 dark:text-gray-100">
           <b>Next:</b> {todo(@row)}
         </p>

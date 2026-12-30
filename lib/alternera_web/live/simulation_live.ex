@@ -34,7 +34,6 @@ defmodule AlterneraWeb.SimulationLive do
   require Ash.Query
   require Logger
 
-  import AlterneraWeb.Components.RecordPage, only: [page_crumbs: 1]
   import AlterneraWeb.SimulationLive.Components
   import AlterneraWeb.SimulationLive.Window
 
@@ -55,6 +54,7 @@ defmodule AlterneraWeb.SimulationLive do
   alias AlterneraWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias AlterneraWeb.Settings.Shared.TimezoneHelpers
   alias AlterneraWeb.SimulationLive.Form
+  alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
   alias AlterneraWeb.Tests.SimulationParts
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
@@ -991,6 +991,7 @@ defmodule AlterneraWeb.SimulationLive do
   def render(assigns) do
     ~H"""
     <Layouts.app
+      page={:record}
       flash={@flash}
       current_scope={@current_scope}
       current_user={@current_user}
@@ -1002,6 +1003,51 @@ defmodule AlterneraWeb.SimulationLive do
       current_uri={SimulationParts.list_path(@tenant_query)}
       active_section={:tests}
     >
+      <:heading
+        :let={crumbs}
+        :if={@form}
+        crumbs={[
+          {"Tests", SystemsComponents.href(@tenant_query, "/tests")},
+          {"Simulations", SimulationParts.list_path(@tenant_query)}
+        ]}
+      >
+        <.page_heading
+          id="simulation"
+          title={@page_title}
+          crumbs={crumbs}
+        >
+          <.help_link topic={:simulation} />
+        </.page_heading>
+      </:heading>
+      <:actions :if={@form}>
+        <span
+          :if={why_not_start(assigns)}
+          id="simulation-start-why"
+          class="text-sm text-gray-600 dark:text-gray-300"
+        >
+          {why_not_start(assigns)}
+        </span>
+        <.alternera_button
+          id="simulation-save"
+          size="small"
+          type="submit"
+          variant="secondary"
+          form="simulation-form"
+          phx-disable-with="Saving…"
+        >
+          Save
+        </.alternera_button>
+        <.alternera_button
+          id="simulation-start"
+          size="small"
+          phx-click="start"
+          phx-disable-with="Starting…"
+          disabled={why_not_start(assigns) != nil}
+          aria-describedby={why_not_start(assigns) && "simulation-start-why"}
+        >
+          Start
+        </.alternera_button>
+      </:actions>
       <div :if={@form} id="simulation-page" class="space-y-5">
         <% shown_errors = if @tried?, do: @errors, else: Form.typing_errors(@errors) %>
         <% window? = @simulation != nil and @simulation.recorded_from != nil %>
@@ -1009,45 +1055,6 @@ defmodule AlterneraWeb.SimulationLive do
         <% played =
           if ready? and Form.plays?(@form),
             do: Form.played(@form, Recording.window_us(@simulation) / 1_000_000) %>
-        <div>
-          <.page_crumbs items={[
-            {"Simulations", SimulationParts.list_path(@tenant_query)},
-            {@page_title, nil}
-          ]} />
-          <div class="flex flex-wrap items-start justify-between gap-3">
-            <h1 class="min-w-0 break-words text-2xl font-bold text-gray-900 dark:text-white">
-              {@page_title} <.help_link topic={:simulation} />
-            </h1>
-            <div class="flex flex-wrap items-center gap-2">
-              <span
-                :if={why_not_start(assigns)}
-                id="simulation-start-why"
-                class="text-sm text-gray-600 dark:text-gray-300"
-              >
-                {why_not_start(assigns)}
-              </span>
-              <.alternera_button
-                id="simulation-save"
-                type="submit"
-                variant="secondary"
-                form="simulation-form"
-                phx-disable-with="Saving…"
-              >
-                Save
-              </.alternera_button>
-              <.alternera_button
-                id="simulation-start"
-                phx-click="start"
-                phx-disable-with="Starting…"
-                disabled={why_not_start(assigns) != nil}
-                aria-describedby={why_not_start(assigns) && "simulation-start-why"}
-              >
-                Start
-              </.alternera_button>
-            </div>
-          </div>
-        </div>
-
         <div
           :if={@changed?}
           id="simulation-unsaved-guard"

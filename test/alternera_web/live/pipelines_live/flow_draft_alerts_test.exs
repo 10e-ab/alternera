@@ -108,7 +108,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowDraftAlertsTest do
     assert view |> element("#pipeline-flow-alerts-rule-#{ctx.rule.id}-was") |> render() =~
              "More than 3"
 
-    assert view |> element("#pipeline-flow-mode-alerts-changed") |> render() =~ "1 changed"
+    assert has_element?(view, "#pipeline-flow-mode-alerts-changed", "1 changed")
     assert live_rules(ctx) == [{"Orders fail", 3, true}]
 
     click(view, "rule-#{ctx.rule.id}-undo")

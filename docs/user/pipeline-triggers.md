@@ -72,11 +72,17 @@ as any other does: one that works clears them. A second **Run now** while
 that run is going is refused. **Run now** and **Edit** are also buttons
 in a trigger's expanded row.
 
+The sidebar has quick filters: **All triggers**, **Failing** and **Off**,
+each with how many triggers it leaves. **Failing** keeps the triggers
+that are on and whose last run failed or, for a source trigger, whose
+source fails or whose messages are being retried. The one in use is kept
+in the address.
+
 A trigger starts switched off. Switching it on starts it on one of the
 proxy's instances within a few seconds.
 
 The counts, last runs and instance shown are those of the environment
-the header's environment picker names (**Live** when it names none), and **Run now** runs the trigger
+the sidebar's environment picker names (**Live** when it names none), and **Run now** runs the trigger
 there. Under a trigger's name the tab says where it runs when that is
 more than one place ("Runs in Live, QA; shown: QA"), or that it does not
 run in the picked one.
