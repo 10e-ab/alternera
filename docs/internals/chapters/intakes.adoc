@@ -826,7 +826,7 @@ the same rule without that way past it (<<alerts-draft-rules>>).
 
 === The screens
 
-The Requests tab of the Specs section (`WorkLive`, `/work`; the top bar's
+The Requests tab of the Specs section (`WorkLive`, `/work`; the sidebar's
 Specs item opens `SpecsLive`, `/specs`, whose tab bar
 `SpecsLive.Components.section_tabs/1` both pages draw) lists the requests through
 `Submissions.list/3` and keeps Open (every status but built and declined,

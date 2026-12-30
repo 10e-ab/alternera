@@ -270,7 +270,7 @@ defmodule AlterneraWeb.TestsLive do
       |> maybe_put_filter("tests_priority", filters["priority"], "all")
       |> maybe_put_filter("tests_type", filters["type"], "all")
 
-    # Build current_uri from params for navbar link preservation
+    # Build current_uri from params for sidebar link preservation
     current_uri = build_current_uri(url_params)
 
     # Determine scenarios-specific action from query params

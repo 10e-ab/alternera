@@ -13,6 +13,126 @@
   navbar_hibernating={@woke_from_hibernation}
   persistent_notifications={@persistent_notifications}
 >
+  <:sections title={@tenant.name} kind="Tenant" icon="hero-building-office">
+    <.side_nav id="tenant-nav" active={@active_tab} label="Tenant sections">
+      <:tab id="overview" label="Overview" group="Tenant" icon="hero-home" />
+      <:tab id="features" label="Features" group="Tenant" icon="hero-squares-2x2" />
+      <:tab
+        :if={Alternera.Licensing.feature_enabled?(:multi_tenant)}
+        id="members"
+        label="Members"
+        group="Tenant"
+        icon="hero-users"
+        count={length(@members)}
+      />
+      <:tab
+        :if={Alternera.Licensing.feature_enabled?(:multi_user)}
+        id="api"
+        label="Member API keys"
+        group="Tenant"
+        icon="hero-key"
+      />
+      <:tab
+        :if={Alternera.Licensing.feature_enabled?(:version_history)}
+        id="history"
+        label="History"
+        group="Tenant"
+        icon="hero-clock"
+      />
+      <:tab id="settings" label="Settings" group="Proxy" icon="hero-cog-6-tooth" />
+      <:tab id="privacy" label="Privacy" group="Proxy" icon="hero-eye-slash" />
+      <:tab
+        :if={@tab_modes.rate_limits != :hidden}
+        id="rate_limits"
+        label="Rate limits"
+        group="Proxy"
+        icon="hero-bolt"
+      />
+      <:tab id="plugins" label="Plugins" group="Proxy" icon="hero-puzzle-piece" />
+      <:tab id="reverse_sites" label="Sites" group="Reverse proxy" icon="hero-globe-alt" />
+      <:tab
+        id="clients"
+        label="Clients"
+        group="Clients"
+        icon="hero-computer-desktop"
+        count={@stats.client_count}
+      />
+      <:tab id="tokens" label="Tokens" group="Clients" icon="hero-ticket" />
+      <:tab id="usage_plans" label="Usage plans" group="Clients" icon="hero-chart-bar" />
+      <:tab id="certificates" label="Domain" group="Certificates" icon="hero-document-check" />
+      <:tab
+        id="client_certificates"
+        label="Upstream identity"
+        group="Certificates"
+        icon="hero-identification"
+      />
+      <:tab
+        id="ssl_verification"
+        label="Verification"
+        group="Certificates"
+        icon="hero-shield-check"
+      />
+      <:tab id="key_exchange" label="Key exchange" group="Certificates" icon="hero-lock-closed" />
+      <:tab id="automock" label="Auto-mock and staleness" group="Testing" icon="hero-beaker" />
+      <:tab
+        :if={@tab_modes.simulator != :hidden}
+        id="simulator"
+        label="Simulator"
+        group="Testing"
+        icon="hero-play"
+      />
+      <:tab id="variables" label="Variables" group="Testing" icon="hero-variable" />
+      <:tab id="authorization" label="Authorization" group="Testing" icon="hero-finger-print" />
+      <%!-- How releases travel: the environments' order Promote follows,
+              and the repository that carries releases between installations. --%>
+      <:tab
+        :if={@tab_modes.environments != :hidden}
+        id="environments"
+        label="Environments"
+        group={if @tab_modes.releases != :hidden, do: "Releases", else: "Testing"}
+        icon="hero-square-3-stack-3d"
+      />
+      <:tab
+        :if={@tab_modes.releases != :hidden}
+        id="git_repository"
+        label="Git repository"
+        group="Releases"
+        icon="hero-code-bracket-square"
+      />
+      <:tab id="storage" label="Storage" group="Operations" icon="hero-circle-stack" />
+      <:tab id="performance" label="Performance" group="Operations" icon="hero-rocket-launch" />
+      <:tab id="notifications" label="Notifications" group="Operations" icon="hero-bell" />
+      <:tab id="display" label="Display" group="Operations" icon="hero-adjustments-horizontal" />
+      <:tab
+        :if={@tab_modes.assistant != :hidden}
+        id="assistant"
+        label="Settings"
+        group="Assistant"
+        icon="hero-sparkles"
+      />
+      <:tab
+        :if={@tab_modes.assistant != :hidden}
+        id="assistant_conventions"
+        label="Conventions"
+        group="Assistant"
+        icon="hero-book-open"
+      />
+      <:tab
+        :if={@tab_modes.assistant != :hidden}
+        id="assistant_context"
+        label="Context"
+        group="Assistant"
+        icon="hero-document-text"
+      />
+      <:tab
+        :if={@tab_modes.assistant != :hidden}
+        id="assistant_recipes"
+        label="Recipes"
+        group="Assistant"
+        icon="hero-clipboard-document-list"
+      />
+    </.side_nav>
+  </:sections>
   <div phx-hook="PageVisibility" id="page-visibility"></div>
   <%!-- Receives the "download" events pushed by the certificates / SSL verification tabs --%>
   <div phx-hook="Download" id="tenant-show-download-handler" style="display: none;"></div>
@@ -21,7 +141,7 @@
   <div class="mb-6">
     <%= if @is_super_admin and Alternera.Licensing.feature_enabled?(:multi_tenant) do %>
       <nav class="mb-2" aria-label="Breadcrumb" data-palette-section="Navigation">
-        <%!-- Forgets this tenant, so the navbar "Admin" link doesn't drag you
+        <%!-- Forgets this tenant, so the sidebar "Admin" link doesn't drag you
               straight back in after you explicitly asked for the list. --%>
         <%!-- Anchor written out rather than `<.link navigate=>`, whose single
              `{@rest}` spread cannot be diffed apart from the href: the id and
@@ -170,115 +290,10 @@
         on the same line. --%>
   <.no_active_ca_banner active_ca?={@tenant_has_active_ca} class="mb-4" />
 
-  <div class="lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-6">
+  <div>
     <%!-- Environments exist while licensed, Assistant while the assistant
           is licensed, Rate limits while licensed or while stored limits
           still apply. See `tab_modes/1` in the LiveView. --%>
-    <div>
-      <.side_nav id="tenant-nav" active={@active_tab} label="Tenant sections">
-        <:tab id="overview" label="Overview" group="Tenant" />
-        <:tab id="features" label="Features" group="Tenant" />
-        <:tab
-          :if={Alternera.Licensing.feature_enabled?(:multi_tenant)}
-          id="members"
-          label="Members"
-          group="Tenant"
-          count={length(@members)}
-        />
-        <:tab
-          :if={Alternera.Licensing.feature_enabled?(:multi_user)}
-          id="api"
-          label="Member API keys"
-          group="Tenant"
-        />
-        <:tab
-          :if={Alternera.Licensing.feature_enabled?(:version_history)}
-          id="history"
-          label="History"
-          group="Tenant"
-        />
-        <:tab id="settings" label="Settings" group="Proxy" />
-        <:tab id="privacy" label="Privacy" group="Proxy" />
-        <:tab
-          :if={@tab_modes.rate_limits != :hidden}
-          id="rate_limits"
-          label="Rate limits"
-          group="Proxy"
-        />
-        <:tab id="plugins" label="Plugins" group="Proxy" />
-        <:tab
-          id="reverse_sites"
-          label="Sites"
-          group="Reverse proxy"
-        />
-        <:tab id="clients" label="Clients" group="Clients" count={@stats.client_count} />
-        <:tab id="tokens" label="Tokens" group="Clients" />
-        <:tab id="usage_plans" label="Usage plans" group="Clients" />
-        <:tab id="certificates" label="Domain" group="Certificates" />
-        <:tab id="client_certificates" label="Upstream identity" group="Certificates" />
-        <:tab id="ssl_verification" label="Verification" group="Certificates" />
-        <:tab id="key_exchange" label="Key exchange" group="Certificates" />
-        <:tab id="automock" label="Auto-mock and staleness" group="Testing" />
-        <:tab
-          :if={@tab_modes.simulator != :hidden}
-          id="simulator"
-          label="Simulator"
-          group="Testing"
-        />
-        <:tab
-          id="variables"
-          label="Variables"
-          group="Testing"
-        />
-        <:tab
-          id="authorization"
-          label="Authorization"
-          group="Testing"
-        />
-        <%!-- How releases travel: the environments' order Promote follows,
-              and the repository that carries releases between installations. --%>
-        <:tab
-          :if={@tab_modes.environments != :hidden}
-          id="environments"
-          label="Environments"
-          group={if @tab_modes.releases != :hidden, do: "Releases", else: "Testing"}
-        />
-        <:tab
-          :if={@tab_modes.releases != :hidden}
-          id="git_repository"
-          label="Git repository"
-          group="Releases"
-        />
-        <:tab id="storage" label="Storage" group="Operations" />
-        <:tab id="performance" label="Performance" group="Operations" />
-        <:tab id="notifications" label="Notifications" group="Operations" />
-        <:tab id="display" label="Display" group="Operations" />
-        <:tab
-          :if={@tab_modes.assistant != :hidden}
-          id="assistant"
-          label="Settings"
-          group="Assistant"
-        />
-        <:tab
-          :if={@tab_modes.assistant != :hidden}
-          id="assistant_conventions"
-          label="Conventions"
-          group="Assistant"
-        />
-        <:tab
-          :if={@tab_modes.assistant != :hidden}
-          id="assistant_context"
-          label="Context"
-          group="Assistant"
-        />
-        <:tab
-          :if={@tab_modes.assistant != :hidden}
-          id="assistant_recipes"
-          label="Recipes"
-          group="Assistant"
-        />
-      </.side_nav>
-    </div>
 
     <div class="min-w-0">
       <%!-- Tab Content --%>

@@ -201,7 +201,7 @@ defmodule AlterneraWeb.SpecsLive.IndexTest do
   end
 
   describe "navigation" do
-    test "the top bar has Specs, pointing at /specs", ctx do
+    test "the sidebar has Specs, pointing at /specs", ctx do
       {:ok, view, _html} = live(ctx.conn, "/specs")
 
       assert has_element?(

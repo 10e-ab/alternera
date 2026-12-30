@@ -420,7 +420,14 @@ export function commandPaletteData() {
 
           // data-palette-action marks explicitly palette-managed buttons that
           // bypass the visibility check (e.g. the hidden filter toggle button).
-          if (!isVisible(el) && !("paletteAction" in el.dataset)) return false;
+          // The sidebar shows either the main menu or the page's sections,
+          // and is a closed drawer on a phone (`data-palette-collapsed`).
+          if (
+            !isVisible(el) &&
+            !("paletteAction" in el.dataset) &&
+            !el.closest("[data-palette-collapsed]")
+          )
+            return false;
           return !!this._getButtonLabel(el);
         })
         .map((el, i) => {
@@ -456,8 +463,8 @@ export function commandPaletteData() {
           // Same exception as the buttons above: a menu item rendered as a
           // link (pipelines' "Edit") sits in a menu that is hidden until
           // clicked, and would otherwise be the one item the palette dropped.
-          // The header's page links fold into a closed menu below lg
-          // (`data-palette-collapsed`, Layouts.app) and stay listed.
+          // The sidebar's links stay listed while they do not show
+          // (`data-palette-collapsed`, Components.Sidebar).
           if (
             !isVisible(el) &&
             !el.closest("[data-actions-menu]") &&
@@ -1022,7 +1029,7 @@ export function paletteButtonData() {
     },
 
     shortcutLabel() {
-      return this.isMac ? "Command K" : "Control K";
+      return this.isMac ? "⌘K" : "Ctrl K";
     },
   };
 }

@@ -352,11 +352,11 @@ defmodule AlterneraWeb.AlterneraCoreComponents do
   end
 
   # The assistant sidebar's toggle (spec 057) inside every modal: the
-  # navbar's own toggle is under the modal's backdrop. A modal has no
+  # page bar's own toggle is under the modal's backdrop. A modal has no
   # current user, so the button is always rendered and shown by CSS only
-  # where the navbar's toggle exists (`#assistant-toggle`, a super admin
+  # where the page bar's toggle exists (`#assistant-toggle`, a super admin
   # while the assistant is available; assets/css/app.css). It clicks the
-  # navbar's toggle, so the event reaches the page's LiveView, which owns
+  # page bar's toggle, so the event reaches the page's LiveView, which owns
   # the sidebar, from a modal the Workbench (a LiveView of its own,
   # `WorkbenchLive`) draws too.
   attr :id, :string, required: true

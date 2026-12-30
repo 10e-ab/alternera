@@ -29,7 +29,7 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   `FlowParallel`, not offered for an earlier revision).
   With none it is the user's `default_editor_layout` (`FlowParallel.wanted_layout/2`).
   It is one of the app's carried parameters, with `pipeline_tab` below: the page keeps every other
-  page's parameters in its `current_uri`, the navbar carries them all, and
+  page's parameters in its `current_uri`, the sidebar carries them all, and
   a link to a flow takes the current address's `pipeline_layout` and `pipeline_tab`
   (`assets/js/hooks/live_link_urls.js`), so a reload, the next pipeline
   and the way back open the layout last picked. A pick reaches the page
@@ -306,7 +306,7 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
     end
   end
 
-  # The address as the navbar carries it: this page's path with every
+  # The address as the sidebar carries it: this page's path with every
   # parameter it came with, its own and the other pages'.
   @impl true
   def handle_params(params, uri, socket) do

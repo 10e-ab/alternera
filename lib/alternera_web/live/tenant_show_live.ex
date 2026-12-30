@@ -335,7 +335,7 @@ defmodule AlterneraWeb.TenantShowLive do
     # The licence is installation state, not tenant state: a tenant-admin
     # membership must not be able to switch every other tenant to Free mode.
     |> assign(:can_manage_license, Alternera.Licensing.manageable_by?(current_user))
-    # Without the bypass the top bar's Admin link leads here, not to /admin,
+    # Without the bypass the sidebar's Admin link leads here, not to /admin,
     # so this page links to the one Admin tab such a super admin may open (C6).
     |> assign(
       :system_settings_link?,
@@ -647,7 +647,7 @@ defmodule AlterneraWeb.TenantShowLive do
     {active_tab, params, fallback?} = resolve_active_tab(tab_modes, active_tab, params)
 
     # Rebuild rather than taking the raw browser URI, exactly as mount does:
-    # `current_uri` is what the navbar carries to other pages, and it has to
+    # `current_uri` is what the sidebar carries to other pages, and it has to
     # keep this tenant's AdminReturn stamp. Same for `query_string`, which
     # otherwise stayed frozen at its mount-time value across tab switches.
     current_uri =
@@ -1433,7 +1433,7 @@ defmodule AlterneraWeb.TenantShowLive do
 
   defp build_tenant_uri(tenant_id, params) do
     # Filter out routing params (like "id") but keep other query params.
-    # The tenant lives in the path, which the navbar can't carry between pages,
+    # The tenant lives in the path, which the sidebar can't carry between pages,
     # so stamp it into the query too — that is what brings "Admin" back here
     # instead of to the tenant list (see AdminReturn).
     query_params =

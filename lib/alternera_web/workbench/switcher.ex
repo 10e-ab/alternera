@@ -59,7 +59,8 @@ defmodule AlterneraWeb.Workbench.Switcher do
 
   attr :anchor, :map,
     default: nil,
-    doc: "`%{left, top}` in pixels, under the button that opened it; nil for the header's right"
+    doc:
+      "`%{left, top}` in pixels, under the button that opened it, or `%{left, bottom}`, above it; nil for the window's bottom left"
 
   attr :current, :map, default: nil
   attr :saved, :list, required: true, doc: "`Saved.summary()`s, the latest first"
@@ -82,13 +83,13 @@ defmodule AlterneraWeb.Workbench.Switcher do
       phx-click-away="close_switcher"
       phx-window-keydown="close_switcher"
       phx-key="Escape"
-      style={@anchor && "left: #{@anchor.left}px; top: #{@anchor.top}px"}
+      style={@anchor && anchor_style(@anchor)}
       class={[
-        "alternera-card fixed z-[65] w-80 max-w-[calc(100vw-2rem)] overflow-hidden",
-        is_nil(@anchor) && "right-4 top-16"
+        "alternera-card fixed z-[65] flex w-80 max-w-[calc(100vw-2rem)] flex-col overflow-y-auto",
+        is_nil(@anchor) && "left-4 bottom-4 max-h-[calc(100dvh-2rem)]"
       ]}
     >
-      <div class="flex items-center justify-between border-b border-gray-200 px-4 py-2 dark:border-gray-700">
+      <div class="flex shrink-0 items-center justify-between border-b border-gray-200 px-4 py-2 dark:border-gray-700">
         <h2 class="text-sm font-semibold text-gray-900 dark:text-white">Workbenches</h2>
         <button
           type="button"
@@ -101,7 +102,7 @@ defmodule AlterneraWeb.Workbench.Switcher do
         </button>
       </div>
 
-      <ul id="workbench-switcher-list" class="max-h-80 overflow-y-auto py-1" role="list">
+      <ul id="workbench-switcher-list" class="max-h-80 min-h-20 overflow-y-auto py-1" role="list">
         <%!-- A row's click makes that Workbench the active one and opens
              it. Its tick only makes it the active one: the frame stays as
              it was, open or minimised, and what is opened next lands
@@ -164,7 +165,7 @@ defmodule AlterneraWeb.Workbench.Switcher do
         </li>
       </ul>
 
-      <div class="border-t border-gray-200 py-1 dark:border-gray-700">
+      <div class="shrink-0 border-t border-gray-200 py-1 dark:border-gray-700">
         <%= case @mode do %>
           <% {:form, kind} -> %>
             <.form
@@ -316,4 +317,12 @@ defmodule AlterneraWeb.Workbench.Switcher do
   defp form_label(:rename), do: "New name"
   defp form_label(:new), do: "Name of the new Workbench"
   defp form_label(_name), do: "Name"
+
+  # The height ends 1rem from the window's far edge: the list scrolls in
+  # what is left.
+  defp anchor_style(%{left: left, bottom: bottom}),
+    do: "left: #{left}px; bottom: #{bottom}px; max-height: calc(100dvh - #{bottom}px - 1rem)"
+
+  defp anchor_style(%{left: left, top: top}),
+    do: "left: #{left}px; top: #{top}px; max-height: calc(100dvh - #{top}px - 1rem)"
 end

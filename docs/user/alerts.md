@@ -22,7 +22,7 @@ to.
 
 ## The list
 
-[**Alerts**](app:/alerts) in the navigation bar (**G E**) lists the
+[**Alerts**](app:/alerts) in the sidebar (**G E**) lists the
 alerts raised in the time range, newest first. The number beside its name
 is the open alerts nobody has.
 

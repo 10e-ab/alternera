@@ -168,15 +168,15 @@ defmodule AlterneraWeb.Components.SettingsPageComponentsTest do
   end
 
   describe "side_nav" do
-    test "groups the entries, marks the current one and mirrors them in a select" do
+    test "groups the entries and marks the current one; each has an icon and its name as tooltip" do
       assigns = %{}
 
       d =
         doc(~H"""
         <.side_nav id="nav" active="b">
-          <:tab id="a" label="Alpha" group="One" />
-          <:tab id="b" label="Beta" group="One" count={4} />
-          <:tab id="c" label="Gamma" group="Two" />
+          <:tab id="a" label="Alpha" group="One" icon="hero-home" />
+          <:tab id="b" label="Beta" group="One" icon="hero-home" count={4} />
+          <:tab id="c" label="Gamma" group="Two" icon="hero-home" />
         </.side_nav>
         """)
 
@@ -187,10 +187,8 @@ defmodule AlterneraWeb.Components.SettingsPageComponentsTest do
       assert attr(q(d, "#nav-c"), "phx-value-tab") == "c"
       assert text(q(d, "#nav-b")) =~ "4"
 
-      assert attr(q(d, "#nav-select-form"), "phx-change") == "switch_tab"
-      assert Enum.map(q(d, "#nav-select optgroup"), &attr(&1, "label")) == ["One", "Two"]
-      assert attr(q(d, ~s(#nav-select option[value="b"])), "selected") != nil
-      assert text(q(d, ~s(#nav-select option[value="b"]))) == "Beta (4)"
+      assert attr(q(d, "#nav-c"), "title") == "Gamma"
+      assert count(d, "#nav-c .hero-home") == 1
     end
   end
 

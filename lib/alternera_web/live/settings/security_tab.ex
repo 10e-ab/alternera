@@ -14,7 +14,7 @@ defmodule AlterneraWeb.Settings.SecurityTab do
   address in place of mailing (see `User.Senders.SendEmailChangeConfirmationEmail`)
   — but still RETURNS the pre-confirm struct. This component therefore
   reloads the user, and hands the parent the new address with
-  `{:user_updated, user}` so the navbar and every other tab show it. The
+  `{:user_updated, user}` so the sidebar and every other tab show it. The
   session survives: its token's subject is the user id
   (`AshAuthentication.user_to_subject/1` is built from the primary key), not
   the email.

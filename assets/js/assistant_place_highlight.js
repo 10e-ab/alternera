@@ -11,13 +11,13 @@
 // server renders them, so a class there would blink off. The box follows
 // scrolling and resizing (the window's, the element's and the page's) only
 // while it shows, cut to what the element's
-// scrolling ancestors let through, and kept off the navbar and the
+// scrolling ancestors let through, and kept off the page bar and the
 // assistant's panel. Nothing goes to the server.
 
 import { onPlace, placeElement } from "./assistant_place.js";
 
 const SIDEBAR = "#assistant-sidebar";
-const HEADER = "body > header, header.sticky";
+const HEADER = "#page-bar";
 const PAD = 3;
 
 let box = null;
@@ -63,7 +63,7 @@ export function clipRect(rect, { clips = [], top: minTop = 0, right: maxRight = 
 }
 
 // What of `el` can be seen: its rectangle cut by every ancestor that clips
-// its overflow, the navbar and the assistant's panel.
+// its overflow, the page's bar and the assistant's panel.
 function visibleRect(el) {
   const clips = [];
   for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {

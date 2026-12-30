@@ -23,7 +23,7 @@ defmodule AlterneraWeb.Live.Hooks.AssistantHook do
       but text is forwarded to `AlterneraWeb.Components.AssistantSidebar`
       with `send_update/3`.
     * `:assistant_events` (`handle_event`) — the three events the LiveView
-      itself must answer: `"assistant_toggle"` (the navbar button: persists
+      itself must answer: `"assistant_toggle"` (the page bar's button: persists
       `assistant_sidebar_open` and replaces `@current_user`, so the layout
       re-renders open or closed), `"assistant_toggle_tools"` (the sidebar's
       "Show tool calls", persisted as `assistant_show_tools` the same way) and `"assistant_send"` (the sidebar's form,

@@ -14,7 +14,7 @@
  *   G A  → Admin (/admin, or /tenants/:id for tenant admins)
  *   G ,  → /settings
  *   G D  → /docs
- *   G ?  → toggle the assistant sidebar (when its navbar button is shown)
+ *   G ?  → toggle the assistant sidebar (when its button is shown)
  *   G 1–9 → switch to the Nth tab on the current page
  *
  * Cmd+Enter (Ctrl+Enter on Windows and Linux) clicks the [data-run-shortcut]
@@ -153,7 +153,7 @@ export function initKeyboardShortcuts() {
 
       // G + ? → the assistant toggle, when the layout renders it.
       if (e.key === "?") {
-        const toggle = document.querySelector('header button[data-shortcut="G ?"]');
+        const toggle = document.querySelector('button[data-shortcut="G ?"]');
         if (toggle) {
           e.preventDefault();
           toggle.click();

@@ -10,6 +10,55 @@
   current_uri={href(@tenant_query, "/specs")}
   active_section={:specs}
 >
+  <:sections :if={@view} title={@view.spec.name} kind="Spec" icon="hero-clipboard-document-check">
+    <.side_nav
+      id="spec-nav"
+      active={@section}
+      on_select="section"
+      label="Sections of this spec"
+    >
+      <:tab
+        id="landscape"
+        label="Landscape"
+        group=""
+        icon="hero-map"
+        count={length(@view.participants)}
+      />
+      <:tab
+        id="features"
+        label="Features"
+        group=""
+        icon="hero-list-bullet"
+        count={totals(@view.counts).total}
+      />
+      <:tab
+        id="requests"
+        label="Open requests"
+        group=""
+        icon="hero-inbox-arrow-down"
+        count={length(@open_requests)}
+      />
+      <:tab
+        :if={@migrations}
+        id="migrations"
+        label="Migrations"
+        group=""
+        icon="hero-arrows-right-left"
+      />
+      <:tab id="history" label="History" group="" icon="hero-clock" />
+      <:under for="features">
+        <a
+          :for={{feature, index} <- Enum.with_index(@view.features)}
+          id={"spec-nav-feature-#{index}"}
+          href={"#spec-feature-#{index}"}
+          class="flex items-center gap-2 rounded py-1 pl-6 pr-2 text-xs text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-700/50 dark:hover:text-white"
+        >
+          <span class="truncate">{feature.name}</span>
+          <span class="ml-auto whitespace-nowrap tabular-nums">{proven_of(feature)}</span>
+        </a>
+      </:under>
+    </.side_nav>
+  </:sections>
   <div
     :if={@view}
     class="alternera-page"
@@ -78,33 +127,7 @@
     </.page_titlebar>
 
     <% totals = totals(@view.counts) %>
-    <div class="mt-6 lg:grid lg:grid-cols-[290px_minmax(0,1fr)] lg:gap-6">
-      <div>
-        <.side_nav
-          id="spec-nav"
-          active={@section}
-          on_select="section"
-          label="Sections of this spec"
-        >
-          <:tab id="landscape" label="Landscape" group="" count={length(@view.participants)} />
-          <:tab id="features" label="Features" group="" count={totals.total} />
-          <:tab id="requests" label="Open requests" group="" count={length(@open_requests)} />
-          <:tab :if={@migrations} id="migrations" label="Migrations" group="" />
-          <:tab id="history" label="History" group="" />
-          <:under for="features">
-            <a
-              :for={{feature, index} <- Enum.with_index(@view.features)}
-              id={"spec-nav-feature-#{index}"}
-              href={"#spec-feature-#{index}"}
-              class="flex items-center gap-2 rounded py-1 pl-6 pr-2 text-xs text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-700/50 dark:hover:text-white"
-            >
-              <span class="truncate">{feature.name}</span>
-              <span class="ml-auto whitespace-nowrap tabular-nums">{proven_of(feature)}</span>
-            </a>
-          </:under>
-        </.side_nav>
-      </div>
-
+    <div class="mt-6">
       <%!-- The main column measures itself as on a request's page, so the
            rail goes under the section when it is narrow (the assistant
            open beside it) instead of lying over it. --%>

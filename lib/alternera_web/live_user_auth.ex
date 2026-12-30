@@ -82,7 +82,7 @@ defmodule AlterneraWeb.LiveUserAuth do
     # ONE membership read per mount. Every tenant question below is answered
     # from this list: whether a `?tenant_id=` context is allowed, whether the
     # stored default is still a live membership, which tenant to re-home to
-    # when it is not, and what the navbar's switcher lists. Before this the
+    # when it is not, and what the sidebar's switcher lists. Before this the
     # resolution path and the `:user_tenants` preload each ran their own read,
     # because the first runs before the assign exists.
     #
@@ -239,7 +239,7 @@ defmodule AlterneraWeb.LiveUserAuth do
     # Save as test on a pipeline execution, wherever one is drawn.
     socket = SaveExecutionTestHook.attach(socket)
 
-    # The header's environment picker: the tab's `?environment=`, checked
+    # The sidebar's environment picker: the tab's `?environment=`, checked
     # against the tenant's environments (licensed only).
     socket = AlterneraWeb.EnvironmentPicker.mount(socket, params)
 
@@ -781,7 +781,7 @@ defmodule AlterneraWeb.LiveUserAuth do
         # off their own tenant for good. This mount gets no tenant instead, as
         # an explicit nil rather than an absent assign: `effective_tenant_id/1`
         # keys its fallback on the assign being ABSENT, so only the nil makes
-        # the refusal stick. nil is also the value the navbar's tenant switcher
+        # the refusal stick. nil is also the value the sidebar's tenant switcher
         # already guards for (`offer_default_action?`), where an absent assign
         # is merely the untested path. The next mount that reads the tenant
         # restores it untouched.

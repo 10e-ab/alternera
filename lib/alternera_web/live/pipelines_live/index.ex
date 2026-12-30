@@ -5412,7 +5412,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   end
 
   # A link from the list to a pipeline's flow (`PipelinesLive.Flow`) carries
-  # the list's query string, so the flow's way back and the navbar keep the
+  # the list's query string, so the flow's way back and the sidebar keep the
   # list's view mode, sort, filters and tab. `pipeline_executions` stays
   # behind: it is the list's modal, not the flow's.
   defp flow_link_path(current_uri, path) do

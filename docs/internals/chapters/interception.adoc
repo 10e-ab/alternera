@@ -8332,7 +8332,7 @@ now. `ReleaseApi` answers these as `POST …/:id/promote`,
 `promote_pipeline_release`, `roll_back_pipeline_release` and
 `list_environments` call them.
 
-`AlterneraWeb.EnvironmentPicker` is the header's picker: `LiveUserAuth`
+`AlterneraWeb.EnvironmentPicker` is the sidebar's picker: `LiveUserAuth`
 mounts it on every signed-in page, with or without the licence. It offers
 `EnvironmentTag.stages/2` (every environment with the licence, the
 built-in Saved one alone without it), and for a tenant with any it

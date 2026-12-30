@@ -2254,4 +2254,17 @@ defmodule AlterneraWeb.RequestLive.Show do
     </form>
     """
   end
+
+  # What Check request asks about (`Builder.asked_sections/2`), for the page
+  # and for its entry in the sidebar.
+  defp check_context(systems, counts, sources, spec_marks, scenario_view, requester_builds?) do
+    %{
+      systems: systems,
+      counts: counts,
+      sources: sources,
+      spec_marks: spec_marks,
+      scenario_view: scenario_view,
+      requester_builds: requester_builds?
+    }
+  end
 end

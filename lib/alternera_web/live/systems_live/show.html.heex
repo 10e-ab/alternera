@@ -10,6 +10,71 @@
   current_uri={href(@tenant_query, "/systems")}
   active_section={:systems}
 >
+  <:sections :if={@system} title={@system.name} kind="System" icon="hero-server-stack">
+    <.side_nav
+      id="system-tabs"
+      active={@tab}
+      on_select="tab"
+      label="Sections of this system"
+    >
+      <:tab id="about" label="Overview" group="About" icon="hero-home" mark={prose_mark(@system)} />
+      <:tab id="connected" label="How it is connected" group="About" icon="hero-link" />
+      <:tab
+        id="people"
+        label="Who to talk to"
+        group="About"
+        icon="hero-user-group"
+        count={length(talk_to(@system, @people, @people_access))}
+        mark={people_mark(@system)}
+      />
+      <:tab
+        id="connections"
+        label="Connections"
+        group="Use"
+        icon="hero-arrows-right-left"
+        count={
+          length(flows(@system, @links, @overview)) + length(sign_in_rows(@links)) +
+            length(other_rows(@links))
+        }
+      />
+      <:tab id="traffic" label="Traffic" group="Use" icon="hero-signal" />
+      <:tab
+        id="requests"
+        label="Requests"
+        group="Work"
+        icon="hero-inbox-arrow-down"
+        count={length(@requests)}
+      />
+      <:tab
+        id="tasks"
+        label="Tasks"
+        group="Work"
+        icon="hero-clipboard-document-check"
+        count={@task_count}
+      />
+      <:tab
+        id="alerts"
+        label="Alerts"
+        group="Work"
+        icon="hero-bell"
+        count={length(@system_alerts)}
+      />
+      <:tab
+        id="conversation"
+        label="Conversation"
+        group="Context"
+        icon="hero-chat-bubble-left-right"
+        count={@counts.messages}
+      />
+      <:tab
+        id="documents"
+        label="Documents"
+        group="Context"
+        icon="hero-document-text"
+        count={@counts.documents}
+      />
+    </.side_nav>
+  </:sections>
   <div :if={@system} class="alternera-page" id="system-page">
     <.page_crumbs items={[{"Systems", href(@tenant_query, "/systems")}, {@system.name, nil}]} />
     <.page_titlebar
@@ -164,45 +229,7 @@
     <%!-- The page's sections down the left, grouped as on a request's
          page: what the system is, what uses it, the work on it, the talk. --%>
     <% talk = talk_to(@system, @people, @people_access) %>
-    <div class="lg:grid lg:grid-cols-[290px_minmax(0,1fr)] lg:gap-6">
-      <div>
-        <.side_nav
-          id="system-tabs"
-          active={@tab}
-          on_select="tab"
-          label="Sections of this system"
-        >
-          <:tab id="about" label="Overview" group="About" mark={prose_mark(@system)} />
-          <:tab id="connected" label="How it is connected" group="About" />
-          <:tab
-            id="people"
-            label="Who to talk to"
-            group="About"
-            count={length(talk)}
-            mark={people_mark(@system)}
-          />
-          <:tab
-            id="connections"
-            label="Connections"
-            group="Use"
-            count={
-              length(flows(@system, @links, @overview)) + length(sign_in_rows(@links)) +
-                length(other_rows(@links))
-            }
-          />
-          <:tab id="traffic" label="Traffic" group="Use" />
-          <:tab id="requests" label="Requests" group="Work" count={length(@requests)} />
-          <:tab id="tasks" label="Tasks" group="Work" count={@task_count} />
-          <:tab id="alerts" label="Alerts" group="Work" count={length(@system_alerts)} />
-          <:tab
-            id="conversation"
-            label="Conversation"
-            group="Context"
-            count={@counts.messages}
-          />
-          <:tab id="documents" label="Documents" group="Context" count={@counts.documents} />
-        </.side_nav>
-      </div>
+    <div>
       <%!-- The main column measures itself as on a request's page, so the
            right-hand column goes under the section when it is narrow. --%>
       <div class="alternera-request-main">

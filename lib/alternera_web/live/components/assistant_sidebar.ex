@@ -1129,7 +1129,7 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
     <aside
       id="assistant-sidebar"
       class={[
-        "fixed right-0 top-14 bottom-0 z-30 w-full sm:w-[28rem] flex-col",
+        "fixed right-0 top-[var(--alternera-page-bar)] sm:top-0 bottom-0 z-30 w-full sm:w-[28rem] flex-col",
         "bg-white dark:bg-gray-900 border-l border-gray-200 dark:border-gray-700 shadow-lg",
         if(@open?, do: "flex", else: "hidden")
       ]}

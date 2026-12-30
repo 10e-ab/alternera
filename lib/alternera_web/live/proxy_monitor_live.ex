@@ -197,7 +197,7 @@ defmodule AlterneraWeb.ProxyMonitorLive do
       end)
 
     # Always assign url_params and current_uri early so later apply_* functions have access to the latest params
-    # and the navbar links are always up-to-date with the current URL params including tenant_id
+    # and the sidebar links are always up-to-date with the current URL params including tenant_id
     current_uri = build_current_uri(url_params)
 
     socket =
@@ -910,7 +910,7 @@ defmodule AlterneraWeb.ProxyMonitorLive do
 
   # Clicking the tab that is already open changes nothing, unless it clears a
   # connection selection below. Patching anyway pushed a duplicate history
-  # entry, so Back had to be pressed twice, and re-rendered the navbar for it.
+  # entry, so Back had to be pressed twice, and re-rendered the sidebar for it.
   @impl true
   def handle_event("switch_tab", %{"tab" => tab}, socket) do
     if tab == socket.assigns.active_tab and
@@ -1331,13 +1331,13 @@ defmodule AlterneraWeb.ProxyMonitorLive do
   # Delegate memory formatting to shared helper
   defp format_memory(bytes), do: FormatHelpers.format_bytes(bytes)
 
-  # The navbar memory readout is off unless :show_navbar_memory is set, and the
+  # The page bar's memory readout is off unless :show_navbar_memory is set, and the
   # layout renders nothing for it when it is off — but handing it the number
   # anyway is NOT free. `Layouts.app` is a function component, so its assigns
   # map is rebuilt from the call-site attrs on every invocation; every nav href
   # and class it derives in its own body (monitor_query, current_path, …) hits
   # the "key absent" branch of Phoenix.Component.assign/3 and is marked changed.
-  # One changing attr therefore re-renders the WHOLE navbar — measured at 4.2 KB
+  # One changing attr therefore re-renders the WHOLE sidebar — measured at 4.2 KB
   # per health tick, every 5s, for a readout nobody can see. Every other LiveView
   # skips its memory timer entirely when the flag is off; the monitor's health
   # tick has to run regardless, so it drops the value here instead.

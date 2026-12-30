@@ -64,6 +64,16 @@
         setTextWidth(localStorage.getItem("alternera:text-width"));
         window.addEventListener("storage", (e) => e.key === "alternera:text-width" && setTextWidth(e.newValue));
         window.addEventListener("alternera:set-text-width", (e) => setTextWidth(e.target.dataset.textWidth));
+
+        // Whether the sidebar is folded (Components.Sidebar, the AppSidebar
+        // hook): set before first paint, so the page does not jump.
+        const setSidebar = (value) => {
+          if (value === "folded") document.documentElement.setAttribute("data-sidebar", value);
+          else document.documentElement.removeAttribute("data-sidebar");
+        };
+
+        setSidebar(localStorage.getItem("alternera:sidebar"));
+        window.addEventListener("storage", (e) => e.key === "alternera:sidebar" && setSidebar(e.newValue));
       })();
     </script>
     <script nonce={assigns[:csp_nonce]}>

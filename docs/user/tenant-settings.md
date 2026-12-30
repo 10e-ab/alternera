@@ -14,7 +14,7 @@ page and its settings groups; the field-by-field tables are on the
 ## The tenant page
 
 The [tenant page](app:/tenants/{tenant}), `/tenants/<id>`, is what the
-navbar's **Admin** link opens. It opens for a member whose membership
+sidebar's **Admin** link opens. It opens for a member whose membership
 carries the `tenant_admin` role and is not disabled; anyone else lands
 on the monitor with "You don't have permission to access this tenant
 page". An installation without the `multi_tenant` gate has one tenant,
@@ -66,12 +66,11 @@ or reverse sites; clients, the built-in Saved environment and all
 recorded traffic go with it. With
 the `multi_tenant` feature **← Back to Tenants** returns to the admin
 page's [Tenants](app:/admin?admin_tab=tenants) tab, and while you are
-here the navbar's **Admin** link comes back to this tenant.
+here the sidebar's **Admin** link comes back to this tenant.
 
 ### The tabs
 
-The page's sections are listed down its left side, in groups; on a
-phone they are a drop-down above the content. Each has a
+The page's sections are listed in the sidebar, in groups. Each has a
 `?tenants_tab=` id, so a link opens it:
 
 | Group | Entry | id | Shown when |
@@ -135,7 +134,7 @@ have shows why
 ("Not licensed", "Off for this installation") in place of a switch.
 
 A feature that is off is off everywhere in the tenant: its entry leaves
-the top bar, its pages say that it is turned off, its API routes and downloads answer
+the sidebar, its pages say that it is turned off, its API routes and downloads answer
 404, the assistant and other MCP clients lose its tools, and its
 background work stops. **Nothing is deleted.** Turning it on again
 restores what was there.

@@ -133,44 +133,52 @@ explains how to set one up.
 
 ## Finding your way
 
-### The navigation bar
+### The sidebar
 
-The bar at the top of every page has the sections on the left and
-where you are, the tools and you on the right. Every control in it is
-the same height, on one line.
+The sidebar down the left side is on every page. From the top:
 
-After the logo come the sections, each with its name:
-[**Live**](app:/monitor) (the monitor), [**Search**](app:/search),
-[**Tests**](app:/tests), [**Pipelines**](app:/pipelines),
-[**Alerts**](app:/alerts) with the number of open alerts nobody has,
-[**Systems**](app:/systems), [**Specs**](app:/specs), what everything
-does today with the requests and tasks beside it, **Resources** (with the `resources` gate and a
-resource package in the build), and the Observatory when it is on.
-Between 1024 and 1280 pixels **Systems**, **Specs** and **Resources**
-move into **More**, and the Observatory does below 1536 pixels.
-**Alerts** never does. Below 1024 pixels, on a tablet or a phone, the
-sections fold into a menu button (three lines), which lists each of
-them; **Escape** or a click beside the menu closes it.
-
-On the right, in order:
-
-* One compact chip says where you are: the
-  [tenant](#the-tenant-switcher) (with the `multi_tenant` gate) and,
-  on the pages that have one, the environment
+* One chip says where you are: the [tenant](#the-tenant-switcher) (with
+  the `multi_tenant` gate) and, on the pages that have one, the
+  environment
   ([Saved and Live](variables-and-auth-profiles.md#saved-and-live)),
   **Any** when the page shows every environment. Each half opens its own
-  menu. A long name is cut short when the window is narrow; on a phone
-  the chip shows the tenant's icon and the environment's colour.
-* The tools: the command palette button, the **Workbench** button
-  ([the Workbench](#the-workbench); not on a phone) and the
-  **Assistant** button for a super admin while the assistant is
-  available ([who sees it](assistant.md#who-sees-it)).
-* You: [**Settings**](app:/settings) and **Admin**, with their names
-  from 1280 pixels and as icons below; **help** (the question mark), which opens this guide; and your
-  **initials**, which open a menu with who is signed in, the theme
-  (light, dark or following the system) and **Sign out**. On a phone
-  **Settings**, **Admin** and help are rows of the menu button's list
-  instead.
+  menu.
+* **Search or jump to…** opens [the command
+  palette](#the-command-palette).
+* The sections, in groups. **Traffic:** [**Live**](app:/monitor) (the
+  monitor) and [**Search**](app:/search). **Build:**
+  [**Pipelines**](app:/pipelines), [**Tests**](app:/tests),
+  [**Migrations**](app:/migrations) and **Resources** (with the
+  `resources` gate and a resource package in the build).
+  **Landscape:** [**Systems**](app:/systems) and
+  [**Specs**](app:/specs), what everything does today with the requests
+  and tasks beside it. **Operations:** [**Alerts**](app:/alerts) with the
+  number of open alerts nobody has, and the Observatory when it is on. A
+  section whose feature is off for the tenant is left out.
+* At the foot, always in view: the **Workbench**
+  ([the Workbench](#the-workbench)) with its number of tabs,
+  [**Settings**](app:/settings), **Admin**, **Docs**, which opens this
+  guide, and your name, which opens a menu with who is signed in, the
+  theme (light, dark or following the system), the text width and **Sign
+  out**.
+
+**Fold sidebar**, the last row, narrows the sidebar to a strip of icons;
+point at one to read its name. The tenant shows as its initials and the
+environment by its colour and name. The same button unfolds it. The choice is
+kept in this browser. The sidebar folds by itself in a window narrower
+than 1100 pixels, or than 1440 while the assistant is open beside the
+page.
+
+A page with sections of its own, such as [**Settings**](app:/settings),
+the tenant page, a system, a spec or a request, lists them in the
+sidebar in place of the menu above. **Main menu** at their top shows that
+menu again, and **Back to …** returns to the page's sections.
+
+A bar over the page names the section you are in and holds the
+**Assistant** button, for a super admin while the assistant is available
+([who sees it](assistant.md#who-sees-it)). On a phone the bar also has a
+**Menu** button (three lines), which opens the sidebar over the page;
+**Escape** or a tap beside it closes it.
 
 **Admin** opens your current [tenant's page](app:/tenants/{tenant}) (its
 pages need a tenant admin), or the [Admin page](app:/admin) for a super
@@ -182,7 +190,7 @@ browser tab follows you from page to page.
 
 ### The tenant switcher [pro]
 
-With the `multi_tenant` gate on, the chip at the left of the bar names
+With the `multi_tenant` gate on, the chip at the top of the sidebar names
 the current tenant (**Select Tenant** when there is none) and lists every
 enabled membership with its role. Picking one reloads the page with
 `?tenant_id=` set, so the choice belongs to that browser tab: two tabs
@@ -207,9 +215,9 @@ enabled membership at the next page load.
 
 ### The command palette
 
-**Command K** (**Control K** elsewhere), or the search button on the
-right of the navigation bar, opens a palette that fuzzy-searches
-everything visible on the current page: links, buttons, fields,
+**Command K** (**Control K** elsewhere), or **Search or jump to…** in
+the sidebar, opens a palette that fuzzy-searches
+everything visible on the current page and the sidebar's entries: links, buttons, fields,
 checkboxes and table rows. Results are grouped by where they come from:
 **Navigation**, **Actions** and **Filters** first, then the page's own
 regions, such as a table, a settings group or **Docs**. Type to filter,
@@ -227,7 +235,7 @@ the list:
 While a dialog is open, such as the Workbench or a page's own dialog,
 the palette lists what that dialog holds first, under its own sections
 (a Workbench tab's heading, a split pane's heading before its sections),
-and leaves out the page underneath it, apart from the navigation bar.
+and leaves out the page underneath it, apart from the sidebar.
 **Switch Workbench: <name>** opens another of your
 [named Workbenches](workbench.md#named-workbenches), or **Scratch**, from
 anywhere.
@@ -259,7 +267,7 @@ from [**Live**](app:/monitor), [**Search**](app:/search),
 [**Tests**](app:/tests) or [**Pipelines**](app:/pipelines) adds a tab,
 and the page behind stays as it was. **Minimise** or **Escape** hides
 the tabs without closing them, and the **Workbench** button in the
-navigation bar brings them back. The tabs can be split into panes and
+sidebar brings them back. The tabs can be split into panes and
 kept under a name to come back to later;
 [The Workbench](workbench.md) describes all of it.
 

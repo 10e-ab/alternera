@@ -13,6 +13,33 @@
   navbar_hibernating={@woke_from_hibernation}
   persistent_notifications={@persistent_notifications}
 >
+  <:sections title="Settings" icon="hero-cog-6-tooth">
+    <.side_nav id="settings-nav" active={@active_tab} label="Settings sections">
+      <:tab id="preferences" label="Preferences" group="You" icon="hero-adjustments-horizontal" />
+      <:tab
+        :if={"assistant" in @shown_pages}
+        id="assistant"
+        label="Assistant"
+        group="You"
+        icon="hero-sparkles"
+      />
+      <:tab
+        :if={"email" in @shown_pages}
+        id="email"
+        label="Email address"
+        group="Sign-in"
+        icon="hero-envelope"
+      />
+      <:tab id="password" label="Password" group="Sign-in" icon="hero-lock-closed" />
+      <:tab id="api" label="Your API keys" group="Sign-in" icon="hero-key" />
+      <:tab
+        id="certificates"
+        label="Certificates to install"
+        group="Your machines"
+        icon="hero-document-check"
+      />
+    </.side_nav>
+  </:sections>
   <div phx-hook="PageVisibility" id="page-visibility"></div>
   <div class="mb-6">
     <h1 class="text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
@@ -49,18 +76,8 @@
     </.stat_line>
   </div>
 
-  <div class="lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-6">
+  <div>
     <%!-- Which pages show: SettingsLive's moduledoc. --%>
-    <div>
-      <.side_nav id="settings-nav" active={@active_tab} label="Settings sections">
-        <:tab id="preferences" label="Preferences" group="You" />
-        <:tab :if={"assistant" in @shown_pages} id="assistant" label="Assistant" group="You" />
-        <:tab :if={"email" in @shown_pages} id="email" label="Email address" group="Sign-in" />
-        <:tab id="password" label="Password" group="Sign-in" />
-        <:tab id="api" label="Your API keys" group="Sign-in" />
-        <:tab id="certificates" label="Certificates to install" group="Your machines" />
-      </.side_nav>
-    </div>
 
     <div class="min-w-0 space-y-6">
       <.live_component

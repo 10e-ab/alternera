@@ -138,7 +138,7 @@ switch off on the Admin Assistant page to keep the assistant away everywhere.
 ## Tenant settings
 
 A tenant administrator sets up the assistant for the tenant in the
-**Assistant** group of the tenant page's side navigation. Its
+**Assistant** group of the tenant page's sections. Its
 [**Settings**](app:/tenants/{tenant}?tenants_tab=assistant) page holds
 the assistant's card. It edits in place, like the tenant's other settings
 pages: a changed field is marked, and the bar at the foot of the card
@@ -490,7 +490,7 @@ settings in an export (see [Export and import](import-export.md)).
 
 ## A conversation
 
-Open the sidebar with the **Assistant** button in the navigation bar, or
+Open the sidebar with the **Assistant** button in the page's bar, or
 the one beside the close button of any dialog, such as the pipeline
 editor; it stays open across pages until you close it. On a wide screen
 an open dialog makes room for the sidebar beside it. Type a message and

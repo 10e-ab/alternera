@@ -1706,7 +1706,7 @@ client outside the browser cannot set a picture this way.
 === The sidebar
 
 The sidebar is `AlterneraWeb.Components.AssistantSidebar`, a
-LiveComponent rendered by `Layouts.app` with a toggle in the navbar
+LiveComponent rendered by `Layouts.app` with a toggle in the page's bar
 (shortcut `G ?`) for a user `Access.offered?/2` admits in their current
 tenant. `LiveUserAuth` calls `Live.Hooks.AssistantHook.attach/1` on every
 authenticated mount; for anyone else it does nothing, so a page whose user
@@ -1960,25 +1960,26 @@ the innermost crumb, else the Workbench tab. The outline is one fixed box,
 `.alternera-place-highlight` at `z-index: 55` (over the modals, under the
 sidebar lifted to 60), with no pointer events, laid on the element's
 rectangle padded by 3 pixels and cut by `clipRect/2` to every ancestor that
-clips its overflow, to below the navbar and to left of the open sidebar;
+clips its overflow, to below the page's bar and to left of the open sidebar;
 less than 4 pixels either way hides it. Nothing is written on the element,
 as a LiveView patch puts its attributes back. The box follows scroll,
 window resizes and a `ResizeObserver` on the element and the body only
 while it shows.
 
-The sidebar is a fixed panel under the header at `z-30`, below the
+The sidebar is a fixed panel at the window's right edge (under the page's bar on a
+phone, where it takes the whole width) at `z-30`, below the
 modals' `z-50`. Every `alternera_modal` carries its own **Assistant**
-button beside the close button, since the navbar's is under the modal's
-backdrop: it sends the navbar's `assistant_toggle`, untargeted, to the
+button beside the close button, since the bar's is under the modal's
+backdrop: it sends the bar's `assistant_toggle`, untargeted, to the
 page's LiveView, and as a modal has no current user it is rendered hidden
-and shown by `assets/css/app.css` only where the navbar's
+and shown by `assets/css/app.css` only where the bar's
 `#assistant-toggle` exists. While a modal is open the same file lifts the
 open sidebar to `z-index: 60`, so a permission card can be answered with
 the pipeline editor open; the command palette's panel (`#palette-panel`),
 a modal dialog that is always in the page, does not count, or the
-sidebar would cover the header's menus on every page. From the `lg`
+panel would cover the bar's button on every page. From the `lg`
 breakpoint up the same file ends the modal's panel area (its scrolling `fixed inset-0 z-10` layer) at the
-sidebar's left edge; the backdrop keeps the full width, so the navbar dims
+sidebar's left edge; the backdrop keeps the full width, so the page's bar dims
 evenly. Below `lg` the sidebar lies over the dialog. The toast region
 (`#toast-region`, built in `app.js`) is `z-[70]`, over both.
 

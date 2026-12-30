@@ -13,6 +13,81 @@
   navbar_hibernating={@woke_from_hibernation}
   persistent_notifications={@persistent_notifications}
 >
+  <:sections title="Admin" icon="hero-shield-check">
+    <.side_nav id="admin-nav" active={@active_tab} label="Admin sections">
+      <:tab
+        :if={"tenants" in @shown_pages}
+        id="tenants"
+        label="Tenants"
+        group="People"
+        icon="hero-building-office"
+      />
+      <:tab
+        :if={"users" in @shown_pages}
+        id="users"
+        label="Users"
+        group="People"
+        icon="hero-users"
+      />
+      <:tab
+        :if={"trusted_roots" in @shown_pages}
+        id="trusted_roots"
+        label="Trusted roots"
+        group="Security"
+        icon="hero-shield-check"
+      />
+      <:tab
+        :if={"allowed_addresses" in @shown_pages}
+        id="allowed_addresses"
+        label="Allowed addresses"
+        group="Security"
+        icon="hero-globe-alt"
+      />
+      <:tab
+        :if={"email" in @shown_pages}
+        id="email"
+        label="Email"
+        group="Services"
+        icon="hero-envelope"
+      />
+      <:tab
+        :if={"assistant" in @shown_pages}
+        id="assistant"
+        label="Assistant"
+        group="Services"
+        icon="hero-sparkles"
+      />
+      <:tab
+        :if={"notifications" in @shown_pages}
+        id="notifications"
+        label="Notifications"
+        group="Installation"
+        icon="hero-bell"
+        count={if @installation_notifications != [], do: length(@installation_notifications)}
+      />
+      <:tab
+        :if={"plugins" in @shown_pages}
+        id="plugins"
+        label="Plugins"
+        group="Installation"
+        icon="hero-puzzle-piece"
+      />
+      <:tab
+        :if={"resource_packages" in @shown_pages}
+        id="resource_packages"
+        label="Resource packages"
+        group="Installation"
+        icon="hero-cube"
+      />
+      <:tab
+        :if={"license" in @shown_pages}
+        id="license"
+        label="License"
+        group="Installation"
+        icon="hero-identification"
+      />
+    </.side_nav>
+  </:sections>
   <div phx-hook="PageVisibility" id="page-visibility"></div>
   <.list_header
     title="Admin"
@@ -62,43 +137,8 @@
     </:action>
   </.list_header>
 
-  <div class="lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-6">
+  <div>
     <%!-- Which pages show: AdminLive's moduledoc (Gating). --%>
-    <div>
-      <.side_nav id="admin-nav" active={@active_tab} label="Admin sections">
-        <:tab :if={"tenants" in @shown_pages} id="tenants" label="Tenants" group="People" />
-        <:tab :if={"users" in @shown_pages} id="users" label="Users" group="People" />
-        <:tab
-          :if={"trusted_roots" in @shown_pages}
-          id="trusted_roots"
-          label="Trusted roots"
-          group="Security"
-        />
-        <:tab
-          :if={"allowed_addresses" in @shown_pages}
-          id="allowed_addresses"
-          label="Allowed addresses"
-          group="Security"
-        />
-        <:tab :if={"email" in @shown_pages} id="email" label="Email" group="Services" />
-        <:tab :if={"assistant" in @shown_pages} id="assistant" label="Assistant" group="Services" />
-        <:tab
-          :if={"notifications" in @shown_pages}
-          id="notifications"
-          label="Notifications"
-          group="Installation"
-          count={if @installation_notifications != [], do: length(@installation_notifications)}
-        />
-        <:tab :if={"plugins" in @shown_pages} id="plugins" label="Plugins" group="Installation" />
-        <:tab
-          :if={"resource_packages" in @shown_pages}
-          id="resource_packages"
-          label="Resource packages"
-          group="Installation"
-        />
-        <:tab :if={"license" in @shown_pages} id="license" label="License" group="Installation" />
-      </.side_nav>
-    </div>
 
     <div class="min-w-0">
       <%!-- Users Tab --%>

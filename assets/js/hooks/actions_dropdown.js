@@ -82,6 +82,8 @@ export default {
 
     this.onKeydown = (event) => {
       if (event.key !== "Escape" || !this.isOpen()) return;
+      // Used here: what the menu sits in (the phone's drawer) stays open.
+      event.preventDefault();
       this.close();
       // Escape without returning focus strands a keyboard user on a hidden
       // element; the trigger is where they were before they opened it.

@@ -188,7 +188,7 @@ says so and shows no figures rather than zeros.
 
 The name and the line under it are edited in place: click, type, and the
 page saves when you leave the field and shows **Saved**. The page's
-sections are listed down the left, as on a request's page, in four groups:
+sections are listed in the sidebar, as on a request's page, in four groups:
 **About** (**Overview**, **How it is connected**, **Who to talk to**),
 **Use** (**Connections**, **Traffic**), **Work** (**Requests**, **Tasks**,
 **Alerts**) and **Context** (**Conversation**, **Documents**), each with

@@ -112,6 +112,34 @@
 /* Use the data attribute for dark mode  */
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
+/* The sidebar (Components.Sidebar) as a strip of icons: folded by the user
+ * (`data-sidebar` on <html>, root.html.heex), or by itself where the page
+ * would have too little room, which is wider while the Assistant is open
+ * beside it. Below 48rem it is a drawer, never folded. */
+@custom-variant folded {
+  @media (width >= 48rem) {
+    html[data-sidebar="folded"] & {
+      @slot;
+    }
+  }
+  @media (48rem <= width < 68.75rem) {
+    .alternera-shell & {
+      @slot;
+    }
+  }
+  @media (48rem <= width < 90rem) {
+    .alternera-shell[data-assistant] & {
+      @slot;
+    }
+  }
+}
+
+/* The height of the bar over a page (`#page-bar`): what sticks under it, or
+ * starts there, takes it from here. */
+:root {
+  --alternera-page-bar: 3rem;
+}
+
 /* Make LiveView wrapper divs transparent for layout */
 [data-phx-session], [data-phx-teleported-src] { display: contents }
 
@@ -173,38 +201,20 @@
     @apply absolute right-0 mt-2 z-50 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black divide-y divide-gray-100 dark:divide-gray-700;
   }
 
-  /* A link, tool or menu trigger in the header (Layouts.app): a section's
-   * name, More, the palette, Workbench and Assistant buttons, the bell,
-   * help and the avatar. `-active` marks the page's section or the menu
-   * that holds it, and `aria-pressed="true"` the open Assistant;
-   * `alternera-nav-icon` is one holding only an icon, a square, and
-   * `alternera-nav-compact` one that is a square below xl (Settings, Admin).
-   * Every control of the bar is h-8, so all sit on one centre line. */
+  /* A button of the page's bar (the Assistant's). `aria-pressed="true"`
+   * marks the open Assistant. */
   .alternera-nav-link {
     @apply relative inline-flex items-center h-8 px-2 rounded-md text-sm font-medium whitespace-nowrap text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500;
   }
-  .alternera-nav-link.alternera-nav-link-active,
   .alternera-nav-link[aria-pressed="true"] {
     @apply bg-blue-50 text-blue-700 hover:bg-blue-100 hover:text-blue-800 dark:bg-blue-900/40 dark:text-blue-200 dark:hover:bg-blue-900/60 dark:hover:text-blue-100;
   }
-  .alternera-nav-icon {
-    @apply w-8 px-0 justify-center;
-  }
-  .alternera-nav-compact {
-    @apply max-xl:w-8 max-xl:px-0 max-xl:justify-center;
-  }
-
-  /* A thin rule between the header's groups. */
-  .alternera-header-sep {
-    @apply w-px h-5 shrink-0 bg-gray-200 dark:bg-gray-700;
-  }
-
-  /* A key hint beside a header tool (the palette's Command K). */
+  /* A key hint beside a sidebar tool (the palette's Command K). */
   .alternera-kbd {
     @apply px-1.5 rounded border border-gray-200 text-[11px] font-mono font-normal text-gray-500 dark:border-gray-600 dark:text-gray-300;
   }
 
-  /* A count after a header link's name (the open alerts on Alerts). */
+  /* A count after a sidebar link's name (the open alerts on Alerts). */
   .alternera-nav-count {
     @apply ml-1.5 min-w-5 h-5 px-1.5 rounded-full text-xs leading-5 font-semibold text-center bg-red-600 text-white;
   }
@@ -214,16 +224,31 @@
     @apply inline-grid place-items-center w-6 h-6 rounded-full text-[11px] font-semibold bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-100;
   }
 
-  /* The tenant and environment pickers, drawn as one compact outlined
-   * chip: two buttons of h-8 inside a 1px border, so the chip is h-8 too.
-   * It is the one part of the bar that gives way when a long tenant or
-   * environment name meets a narrow window: it shrinks and the names
-   * truncate. */
+  /* The tenant and environment pickers, drawn as one outlined chip. Long
+   * names truncate. Folded, the two stand under each other: the tenant's
+   * initials, and the environment's dot over its name in small text. */
   .alternera-header-context {
-    @apply flex items-center h-8 min-w-0 rounded-md border border-gray-200 dark:border-gray-600;
+    @apply flex items-center h-8 mx-2.5 mb-2 min-w-0 rounded-md border border-gray-200 dark:border-gray-600;
+    @variant folded {
+      @apply h-auto mx-auto w-9 flex-col;
+    }
   }
   .alternera-header-context-btn {
-    @apply flex items-center min-w-0 max-w-full h-[30px] px-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-200 dark:hover:text-white dark:hover:bg-gray-700;
+    @apply flex items-center min-w-0 max-w-full h-[30px] px-2 rounded-md text-sm font-medium text-gray-700 hover:text-gray-900 hover:bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-gray-200 dark:hover:text-white dark:hover:bg-gray-700;
+    @variant folded {
+      @apply w-[34px] px-0 justify-center;
+    }
+  }
+  .alternera-header-context-name {
+    @variant folded {
+      @apply max-w-full text-[10px] leading-3;
+      text-overflow: clip;
+    }
+  }
+  #environment-picker .alternera-header-context-btn {
+    @variant folded {
+      @apply h-auto flex-col gap-0.5 py-1;
+    }
   }
 
   /* The avatar menu's theme picker marks the theme in use, as the theme
@@ -236,27 +261,151 @@
     @apply bg-blue-600 text-white dark:bg-blue-500;
   }
 
-  /* The header's section links (Layouts.app, `#main-nav-links`). From lg
-   * they sit in the bar; below it they fold into the menu the Menu button
-   * opens (`data-open`): the `.alternera-menu-panel` look, under the bar
-   * (the sticky header is the containing block), one full-width row per
-   * link. */
-  .alternera-nav-links {
-    @apply flex items-center gap-1;
+  /* The frame of a signed-in page (Layouts.app): the sidebar, then the page
+   * under its bar. */
+  .alternera-shell {
+    @apply flex items-stretch min-h-dvh;
   }
-  @media (width < 64rem) {
-    .alternera-nav-links {
-      @apply hidden;
+  .alternera-page-bar {
+    @apply sticky top-0 z-[35] flex items-center gap-3 px-4 sm:px-6 lg:px-8 bg-white border-b border-gray-200 dark:bg-gray-800 dark:border-gray-700;
+    height: var(--alternera-page-bar);
+  }
+  .alternera-page-bar-section {
+    display: none;
+    @variant folded {
+      display: block;
     }
-    .alternera-nav-links[data-open] {
-      @apply absolute left-4 top-full mt-1 z-50 w-56 flex flex-col items-stretch gap-0 py-1 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black/5 dark:ring-gray-700;
+  }
+  .alternera-page-bar-section:not(:empty)::before {
+    content: "/";
+    @apply mr-3 text-gray-400 dark:text-gray-500;
+  }
+
+  /* The sidebar (Components.Sidebar): a head, a foot, and between them the
+   * one part that scrolls. In a short window (a phone on its side, a zoomed
+   * browser) the foot scrolls with it, or the menu would be left one row. */
+  .alternera-sidebar {
+    @apply sticky top-0 z-40 flex flex-col shrink-0 self-start w-58 h-dvh bg-white border-r border-gray-200 dark:bg-gray-800 dark:border-gray-700;
+    @variant folded {
+      @apply w-14;
     }
-    .alternera-nav-links > a {
-      @apply rounded-none px-4 py-2;
+  }
+  .alternera-sidebar-head {
+    @apply flex items-center shrink-0 px-4 mb-2.5 border-b border-gray-200 dark:border-gray-700;
+    height: var(--alternera-page-bar);
+    @variant folded {
+      @apply px-0 justify-center;
+    }
+  }
+  .alternera-sidebar-search {
+    @apply flex items-center gap-2 shrink-0 h-8 mx-2.5 mb-1 px-2 rounded-md border border-gray-200 bg-gray-50 text-sm text-gray-600 hover:bg-gray-100 hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-gray-600 dark:bg-gray-900/40 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-white;
+    @variant folded {
+      @apply w-9 mx-auto px-0 justify-center;
+    }
+  }
+  .alternera-sidebar-body {
+    @apply relative flex flex-col flex-1 min-h-0;
+    scrollbar-width: thin;
+  }
+  /* `relative`: the names that folding hides (`sr-only`, absolute) are
+   * clipped here instead of making the page itself taller. */
+  .alternera-sidebar-scroll {
+    @apply relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-2.5 pt-1 pb-3;
+    scrollbar-width: thin;
+  }
+  .alternera-sidebar-foot {
+    @apply shrink-0 px-2.5 py-2 border-t border-gray-200 dark:border-gray-700;
+  }
+  @media (height < 36rem) {
+    .alternera-sidebar-body {
+      @apply overflow-y-auto overflow-x-hidden;
+    }
+    .alternera-sidebar-scroll {
+      @apply flex-none overflow-visible;
+    }
+  }
+  /* One of the two shows: the page's sections, or the main menu when the
+   * page has none or its Main menu row was pressed (`data-menu`). */
+  .alternera-sidebar[data-view="sections"]:not([data-menu]) .alternera-sidebar-menu,
+  .alternera-sidebar[data-menu] .alternera-sidebar-sections {
+    display: none;
+  }
+  .alternera-sidebar-title {
+    @apply px-2 pt-2 pb-2.5 mb-1 border-b border-gray-200 dark:border-gray-700;
+    @variant folded {
+      @apply flex justify-center px-0 text-gray-900 dark:text-white;
+    }
+  }
+  /* Named groups; folded, a thin rule stands for each name but the first's. */
+  .alternera-sidebar-group > h2 {
+    @apply mt-3 mb-1 px-2 text-[11px] leading-4 font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-300;
+    @variant folded {
+      @apply sr-only;
+    }
+  }
+  .alternera-sidebar-group + .alternera-sidebar-group {
+    @variant folded {
+      @apply mt-2 pt-2 border-t border-gray-200 dark:border-gray-700;
+    }
+  }
+  /* A row of the sidebar: a link, a section of the page, a tool of the foot.
+   * The current one is marked by a bar at its edge as well as by colour. */
+  .alternera-sidebar-link {
+    @apply relative flex items-center gap-2.5 h-8 my-px px-2 rounded-md text-left text-sm font-medium whitespace-nowrap text-gray-700 hover:text-gray-900 hover:bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700;
+    @variant folded {
+      @apply px-0 justify-center;
+    }
+  }
+  .alternera-sidebar-link[aria-current="page"] {
+    @apply bg-blue-50 text-blue-700 hover:bg-blue-100 hover:text-blue-800 dark:bg-blue-900/40 dark:text-blue-200 dark:hover:bg-blue-900/60 dark:hover:text-blue-100;
+    box-shadow: inset 3px 0 0 var(--color-blue-500);
+  }
+  .alternera-sidebar-count {
+    @variant folded {
+      @apply absolute -top-1 -right-1 ml-0 min-w-4 h-4 px-1 text-[10px] leading-4;
+    }
+  }
+  /* A section's count, on its icon's corner while folded. */
+  .alternera-sidebar-badge {
+    @variant folded {
+      @apply absolute -top-0.5 -right-0.5 ml-0 min-w-4 h-3.5 px-1 rounded-full bg-gray-200 text-center text-[10px] leading-[0.875rem] text-gray-800 dark:bg-gray-600 dark:text-gray-100;
+    }
+  }
+  /* Folded by the width, there is nothing to unfold. */
+  .alternera-sidebar .alternera-sidebar-fold {
+    @media (width < 68.75rem) {
+      display: none;
+    }
+  }
+  @media (width < 90rem) {
+    .alternera-shell[data-assistant] .alternera-sidebar-fold {
+      display: none;
     }
   }
 
-  /* The header's Workbench switcher button (Layouts.app): hidden until the
+  /* Below 48rem: a drawer over the page, opened by the bar's Menu button. */
+  .alternera-sidebar-backdrop {
+    display: none;
+  }
+  @media (width < 48rem) {
+    .alternera-sidebar {
+      @apply fixed inset-y-0 left-0 w-72 max-w-[85vw] shadow-xl;
+      visibility: hidden;
+      transform: translateX(-100%);
+    }
+    .alternera-sidebar[data-open] {
+      visibility: visible;
+      transform: none;
+    }
+    html[data-sidebar-drawer] .alternera-sidebar-backdrop {
+      @apply block fixed inset-0 z-40 bg-black/50;
+    }
+    html[data-sidebar-drawer] {
+      overflow: hidden;
+    }
+  }
+
+  /* The sidebar's Workbench button (Components.Sidebar): hidden until the
    * Workbench hook is on the page and marks <html> (workbench.js). Here,
    * not a `hidden` utility on the button, which would win over the shown
    * state; specific enough to win over `.alternera-btn`'s display. */
@@ -494,19 +643,6 @@
 
   .alternera-chip:has(:checked) .alternera-chip-mark {
     @apply inline-block;
-  }
-
-  /* An entry of a page's grouped side navigation (the tenant page): the
-   * current one is marked by `aria-current="page"`, with a blue edge and
-   * bold text beside the lighter fill. */
-  /* An entry of `<.side_nav>`, drawn like the user guide's page list: the
-   * current one is the blue pill (`alternera-pill-blue`'s colours). */
-  .alternera-sidenav-item {
-    @apply flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm text-gray-700 hover:bg-gray-100 hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-white;
-  }
-
-  .alternera-sidenav-item[aria-current="page"] {
-    @apply bg-blue-100 font-medium text-blue-800 dark:bg-blue-900/30 dark:text-blue-300;
   }
 
   /* The Pause/Resume, Refresh and Clear buttons of a filter panel's action
@@ -966,13 +1102,13 @@
    * row, so the orientation is one attribute. The hook pans and zooms
    * `.alternera-flow-world` with a transform. */
   .alternera-flow {
-    --alternera-flow-head-top: 3.5rem;
+    --alternera-flow-head-top: var(--alternera-page-bar);
     display: flow-root;
     overflow: clip;
     container: alternera-flow / inline-size;
   }
   /* The rows above the tab's content (mode, controls, Preview bar, edit
-   * bar, test bar) stick: under the app header (h-14) on the page, at the
+   * bar, test bar) stick: under the page's bar on the page, at the
    * top edge of the Workbench's scroller there (minus its top padding, pt-4
    * in the modal, pt-3 in a split pane, which sticky would otherwise leave
    * as a gap that content scrolls through; a split pane is inside the

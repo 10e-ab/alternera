@@ -152,7 +152,7 @@ Clients are managed on the tenant's
   API path written `/api/json/tenants/{tenant}/…` reads with the reader's
   tenant id (a resource package's generated reference does this); with
   no tenant the placeholder stays. A tenant chosen for the browser tab
-  (`?tenant_id=`) is added to every app link, as the navbar does.
+  (`?tenant_id=`) is added to every app link, as the sidebar does.
 - Link where it helps the reader get there: the first mention of a screen
   in a section, and every "open the X tab". Not every noun.
 - Only LiveView pages, with their own tab parameter: `/monitor`
