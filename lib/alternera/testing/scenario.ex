@@ -288,7 +288,9 @@ defmodule Alternera.Testing.Scenario do
     end
 
     has_many :executions, Alternera.Testing.ScenarioExecution do
-      public? true
+      # Not public: `fields[scenario]` would read it through the primary
+      # `:read`, unmasked.
+      public? false
       description "All executions of this scenario"
     end
   end

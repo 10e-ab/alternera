@@ -55,6 +55,7 @@ defmodule Alternera.Pipelines.ApiDefinitions.Access do
   alias Alternera.Pipelines.ApiDefinitions.SourceText
   alias Alternera.Pipelines.Runner.Error
   alias Alternera.Pipelines.YamlSource
+  alias Alternera.Proxy.Streaming.H1Grammar
   alias Alternera.RegexCache
 
   @scheme "alternera"
@@ -123,15 +124,23 @@ defmodule Alternera.Pipelines.ApiDefinitions.Access do
   """
   @spec entry(map(), [String.t()]) :: entry()
   def entry(definition, hosts) do
+    # Paths as `decide/2` reads a request's: an escaped unreserved
+    # character is that character.
     %{
       id: to_string(definition.id),
       name: definition.name,
       hosts: hosts,
-      base_path: definition.base_path,
+      base_path: definition.base_path && H1Grammar.normalize_target(definition.base_path),
       operations:
         definition.document
         |> Operations.list()
-        |> Enum.map(&%{method: &1.method, path: &1.path, requires: requirements(&1.security)}),
+        |> Enum.map(
+          &%{
+            method: &1.method,
+            path: H1Grammar.normalize_target(&1.path),
+            requires: requirements(&1.security)
+          }
+        ),
       holders: Map.get(definition, :scope_holders) || %{}
     }
   end
@@ -297,7 +306,10 @@ defmodule Alternera.Pipelines.ApiDefinitions.Access do
   """
   @spec decide([entry()], map()) :: :pass | {:granted, entry()} | {:refuse, Error.t()}
   def decide(entries, request) do
-    path = request |> Map.get(:path) |> path_only()
+    # Escaped unreserved characters decoded (`%73hop` is `shop`, RFC 3986
+    # §6.2.2.2): the reverse door has done it, the forward door forwards
+    # what its client wrote, and the decision must be one at both.
+    path = request |> Map.get(:path) |> path_only() |> H1Grammar.normalize_target()
 
     case hosted(entries, request) do
       [] ->
@@ -312,11 +324,41 @@ defmodule Alternera.Pipelines.ApiDefinitions.Access do
                "which an upstream may read as another path"
            )}
         else
-          case under(hosted, path) do
-            nil -> :pass
-            {entry, below} -> check(entry, below, request)
+          case {under(hosted, path), under(hosted, without_parameters(path))} do
+            {nil, nil} ->
+              :pass
+
+            {{entry, below}, {entry, _below}} ->
+              check(entry, below, request)
+
+            {_as_written, {entry, _below}} ->
+              {:refuse,
+               forbidden(
+                 entry,
+                 "#{path} has path parameters (';') in the base path, without which " <>
+                   "it is under #{entry.base_path}"
+               )}
+
+            {{entry, below}, nil} ->
+              check(entry, below, request)
           end
         end
+    end
+  end
+
+  # `path` as a server that drops path parameters reads it (Tomcat, Jetty
+  # and what runs on them): each segment up to its first `;`,
+  # written or escaped (a server may decode first). No segment is only
+  # parameters here: `unsafe_path?/1` refused that.
+  @semicolons [";", "%3B", "%3b"]
+
+  defp without_parameters(path) do
+    if String.contains?(path, @semicolons) do
+      path
+      |> String.split("/")
+      |> Enum.map_join("/", &hd(:binary.split(&1, @semicolons)))
+    else
+      path
     end
   end
 
@@ -373,8 +415,9 @@ defmodule Alternera.Pipelines.ApiDefinitions.Access do
   @doc """
   Whether `path` has a segment an upstream may read as another path: `.`
   or `..` (also percent-encoded, also with path parameters: `..;x`), an
-  empty one but the last, or one that decodes to a slash or a backslash,
-  or does not decode.
+  empty one but the last, one that is only path parameters (`;x`, empty
+  for a server that drops them), or one that decodes to a slash or a
+  backslash, or does not decode.
   """
   @spec unsafe_path?(String.t()) :: boolean()
   def unsafe_path?(path) do
@@ -402,8 +445,10 @@ defmodule Alternera.Pipelines.ApiDefinitions.Access do
       true
     else
       decoded = URI.decode(segment)
-      [bare | _params] = :binary.split(decoded, ";")
-      bare in [".", ".."] or String.contains?(decoded, ["/", "\\"])
+      [bare | params] = :binary.split(decoded, ";")
+
+      bare in [".", ".."] or (bare == "" and params != []) or
+        String.contains?(decoded, ["/", "\\"])
     end
   end
 
@@ -417,10 +462,29 @@ defmodule Alternera.Pipelines.ApiDefinitions.Access do
       :preflight ->
         :pass
 
+      %{} = operation ->
+        case other_reading(entry.operations, operation, method, path) do
+          nil ->
+            require_of(entry, operation, request)
+
+          other ->
+            {:refuse,
+             forbidden(
+               entry,
+               "#{method} #{path} is #{operation.method} #{operation.path} as written, and " <>
+                 "#{other.method} #{other.path} for an upstream that drops path parameters " <>
+                 "(';') or ignores case"
+             )}
+        end
+    end
+  end
+
+  defp require_of(entry, operation, request) do
+    case operation do
       %{requires: :open} ->
         :pass
 
-      %{requires: lists} = operation ->
+      %{requires: lists} ->
         auth_info = Map.get(request, :auth_info)
         held = held(entry.holders, auth_info)
 
@@ -464,6 +528,30 @@ defmodule Alternera.Pipelines.ApiDefinitions.Access do
       method == "OPTIONS" and at_path != [] -> :preflight
       true -> nil
     end
+  end
+
+  # An operation that `path` is for only when it is read without its path
+  # parameters and without regard to case, and that asks for something else
+  # than `matched`, the one it is for as written; or nil. The check matches
+  # as written, so `/users/export;v=1` and `/users/EXPORT` are
+  # `/users/{id}`, and so is `/users/exportall` where the document has
+  # `/users/exportAll`; a server that reads them as the literal serves that
+  # operation, and the request must not get there on what `/users/{id}`
+  # asks for. A looser reading that brings in no such operation (an id with
+  # a matrix parameter, an id in capitals) changes nothing.
+  defp other_reading(operations, matched, method, path) do
+    loose = path |> without_parameters() |> String.downcase()
+
+    Enum.find(operations, fn operation ->
+      operation.requires != matched.requires and
+        not at?(operation, method, path) and
+        at?(%{operation | path: String.downcase(operation.path)}, method, loose)
+    end)
+  end
+
+  defp at?(operation, method, path) do
+    (operation.method == method or (method == "HEAD" and operation.method == "GET")) and
+      PathTemplate.match(trim(path), operation.path) != :no_match
   end
 
   defp needs(lists), do: Enum.map_join(lists, " or ", &need/1)

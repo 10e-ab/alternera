@@ -803,8 +803,8 @@ monospace so a masked value is recognisable. Masking changes only what
 is shown: the exchange is stored in full. WebSocket message payloads are
 masked the same way on the
 [**WebSocket Messages**](app:/monitor?monitor_tab=websocket_messages)
-tab. A binary body is never masked, for anyone: the patterns are written
-for text.
+tab. A binary body is downloaded as it was recorded, for anyone: the
+patterns are written for text.
 
 **Allow filtering on masked data**
 ([tenant settings](tenant-settings.md#masking)) decides whether a search

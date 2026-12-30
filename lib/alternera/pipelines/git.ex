@@ -51,6 +51,12 @@ defmodule Alternera.Pipelines.Git do
   alias Alternera.SsrfProtection
   alias Alternera.Vault
 
+  # What a git command may print, what it may write to one file, and the
+  # memory `ls-remote` may take: the far end decides how much there is.
+  @max_output_bytes 16 * 1024 * 1024
+  @max_file_bytes 1024 * 1024 * 1024
+  @ls_remote_memory_kb 1024 * 1024
+
   @default_timeout_ms 30_000
   @default_protocols ~w(ssh https)
   @message_max_bytes 1_000
@@ -286,6 +292,10 @@ defmodule Alternera.Pipelines.Git do
 
     * `:timeout_ms` — the deadline (default #{@default_timeout_ms})
     * `:cd` — the directory to run in (default the run's own directory)
+    * `:max_output_bytes` — the most the program may print (default
+      #{div(@max_output_bytes, 1024 * 1024)} MB), past which it is stopped
+    * `:max_file_bytes` — the most it may write to one file, a fetched pack
+      among them (default #{div(@max_file_bytes, 1024 * 1024)} MB)
   """
   @spec run(connection(), [String.t()], keyword()) ::
           {:ok, binary(), String.t() | nil} | {:error, String.t()}
@@ -461,7 +471,7 @@ defmodule Alternera.Pipelines.Git do
   `{:ok, %{commit: nil, files: [], …}}` when the branch does not exist,
   or `{:error, message}`.
   """
-  @spec read_branch(connection(), String.t()) ::
+  @spec read_branch(connection(), String.t(), keyword()) ::
           {:ok,
            %{
              commit: String.t() | nil,
@@ -469,9 +479,11 @@ defmodule Alternera.Pipelines.Git do
              known_hosts: String.t() | nil
            }}
           | {:error, String.t()}
-  def read_branch(connection, branch) do
+  def read_branch(connection, branch, opts \\ []) do
+    limit = Keyword.get(opts, :limit_bytes, @read_limit_bytes)
+
     if branch_name?(branch) do
-      case session(connection, &read_attempt(&1, connection, "refs/heads/" <> branch)) do
+      case session(connection, &read_attempt(&1, connection, "refs/heads/" <> branch, limit)) do
         {:ok, read, known_hosts} -> {:ok, Map.put(read, :known_hosts, known_hosts)}
         {:error, message} -> {:error, message}
       end
@@ -480,15 +492,18 @@ defmodule Alternera.Pipelines.Git do
     end
   end
 
-  defp read_attempt(%{dir: dir, git: git}, connection, ref) do
+  defp read_attempt(%{dir: dir, git: git}, connection, ref, limit) do
     repo = Path.join(dir, "repo")
 
     with {:ok, _output} <- git.(["init", "-q", repo], []),
-         {:ok, commit} when is_binary(commit) <- check_out(git, repo, connection.repository, ref),
+         {:ok, commit} when is_binary(commit) <- fetch_tip(git, repo, connection.repository, ref),
          {:ok, listing} <-
-           git.(["ls-tree", "-r", "-z", "--full-tree", "HEAD", "--" | @release_paths], cd: repo),
-         {:ok, paths} <- release_blobs(listing),
-         {:ok, files} <- read_files(repo, paths) do
+           git.(["ls-tree", "-r", "-l", "-z", "--full-tree", "HEAD", "--" | @release_paths],
+             cd: repo
+           ),
+         {:ok, paths} <- release_blobs(listing, limit),
+         :ok <- write_out(git, repo, paths),
+         {:ok, files} <- read_files(repo, paths, limit) do
       {:ok, %{commit: commit, files: files}}
     else
       {:ok, nil} -> {:ok, %{commit: nil, files: []}}
@@ -496,16 +511,29 @@ defmodule Alternera.Pipelines.Git do
     end
   end
 
-  # `<mode> <type> <sha>\t<path>` per entry, NUL-separated: a regular file
+  # Only the release's files, once their sizes are known: a small pack can
+  # hold a branch of any size, one large file under thousands of names.
+  defp write_out(_git, _repo, []), do: :ok
+
+  defp write_out(git, repo, paths) do
+    tops = paths |> Enum.map(&hd(Path.split(&1))) |> Enum.uniq()
+
+    with {:ok, _output} <- git.(["checkout", "-q", "HEAD", "--" | tops], cd: repo), do: :ok
+  end
+
+  # `<mode> <type> <sha> <size>\t<path>` per entry, NUL-separated: a regular file
   # (100644, 100755) is read; a link (120000) or a submodule (160000) on
   # a release path is refused, as following one would read outside it.
-  defp release_blobs(listing) do
+  defp release_blobs(listing, limit) do
     listing
     |> String.split(<<0>>, trim: true)
-    |> Enum.reduce_while({:ok, []}, fn entry, {:ok, paths} ->
+    |> Enum.reduce_while({:ok, [], 0}, fn entry, {:ok, paths, size} ->
       case entry |> String.split("\t", parts: 2) |> parse_entry() do
-        {:file, path} ->
-          {:cont, {:ok, [path | paths]}}
+        {:file, _path, bytes} when size + bytes > limit ->
+          {:halt, too_large(limit)}
+
+        {:file, path, bytes} ->
+          {:cont, {:ok, [path | paths], size + bytes}}
 
         {:other, path} ->
           Logger.warning("A release on git holds #{inspect(path)}, which is not a plain file")
@@ -513,32 +541,38 @@ defmodule Alternera.Pipelines.Git do
       end
     end)
     |> case do
-      {:ok, paths} -> {:ok, Enum.sort(paths)}
+      {:ok, paths, _size} -> {:ok, Enum.sort(paths)}
       error -> error
     end
   end
 
   defp parse_entry([head, path]) do
-    case String.split(head, " ") do
-      [mode, "blob", _sha] when mode in ["100644", "100755"] -> {:file, path}
-      _link_or_submodule -> {:other, path}
+    case String.split(head) do
+      [mode, "blob", _sha, size] when mode in ["100644", "100755"] ->
+        {:file, path, String.to_integer(size)}
+
+      _link_or_submodule ->
+        {:other, path}
     end
   end
 
-  defp read_files(repo, paths) do
+  defp too_large(limit) do
+    Logger.warning("A release on git is over #{limit} bytes; not read")
+    {:error, "The release is over #{div(limit, 1024 * 1024)} MB."}
+  end
+
+  defp read_files(repo, paths, limit) do
     paths
     |> Enum.reduce_while({:ok, [], 0}, fn path, {:ok, files, size} ->
       target = Path.join(repo, path)
 
       with {:ok, %File.Stat{type: :regular, size: bytes}} <- File.lstat(target),
-           true <- size + bytes <= @read_limit_bytes || :too_large,
+           true <- size + bytes <= limit || :too_large,
            {:ok, data} <- File.read(target) do
         {:cont, {:ok, [{path, data} | files], size + bytes}}
       else
         :too_large ->
-          Logger.warning("A release on git is over #{@read_limit_bytes} bytes; not read")
-
-          {:halt, {:error, "The release is over #{div(@read_limit_bytes, 1024 * 1024)} MB."}}
+          {:halt, too_large(limit)}
 
         other ->
           Logger.error("Could not read #{path} of a release from git: #{inspect(other)}")
@@ -564,14 +598,12 @@ defmodule Alternera.Pipelines.Git do
     ref = "refs/heads/" <> branch
 
     with {:ok, _output} <- git.(["init", "-q", repo], []),
-         {:ok, base} <- check_out(git, repo, connection.repository, ref),
+         {:ok, base} <- fetch_tip(git, repo, connection.repository, ref),
          :ok <- expected_base(write, base),
          :ok <- place(repo, files),
-         # `--force`: a `.gitignore` on the branch must not leave a release
-         # file out; a fresh checkout holds no ignored file of its own.
-         {:ok, _output} <- git.(["add", "-A", "--force"], cd: repo),
-         {:ok, status} <- git.(["status", "--porcelain"], cd: repo) do
-      if status == "" and base do
+         {:ok, tree} <- index(git, repo, base, files),
+         {:ok, before} <- tree_of(git, repo, base) do
+      if tree == before do
         {:ok, %{commit: base, changed: false}}
       else
         with {:ok, _output} <-
@@ -639,13 +671,41 @@ defmodule Alternera.Pipelines.Git do
     end
   end
 
-  # The branch's newest commit checked out alone, answered as the base; nil
-  # when the branch does not exist yet.
-  defp check_out(git, repo, repository, ref) do
+  # The branch's files as the index holds them, the release's paths taken
+  # out and put in anew; answers the tree they make. Nothing else of the
+  # branch is on disk, and `git status` would call it deleted.
+  defp index(git, repo, base, files) do
+    tops = files |> Enum.map(&hd(Path.split(elem(&1, 0)))) |> Enum.uniq()
+    clear = ["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--" | @release_paths]
+
+    with {:ok, _output} <- if(base, do: git.(clear, cd: repo), else: {:ok, ""}),
+         # `--force`: a `.gitignore` on the branch must not leave a release
+         # file out.
+         {:ok, _output} <-
+           if(tops == [], do: {:ok, ""}, else: git.(["add", "--force", "--" | tops], cd: repo)),
+         {:ok, tree} <- git.(["write-tree"], cd: repo) do
+      {:ok, String.trim(tree)}
+    end
+  end
+
+  defp tree_of(_git, _repo, nil), do: {:ok, nil}
+
+  defp tree_of(git, repo, _base) do
+    with {:ok, tree} <- git.(["rev-parse", "HEAD^{tree}"], cd: repo), do: {:ok, String.trim(tree)}
+  end
+
+  @doc false
+  # The branch's newest commit fetched alone into `repo` and read into its
+  # index, answered as the base; nil when the branch does not exist yet. No
+  # file of it is written out: what a branch holds, and how large it is once
+  # unpacked, is for whoever writes to it to say.
+  def fetch_tip(git, repo, repository, ref) do
     with {:ok, head} when is_binary(head) <- remote_head(git, repository, ref),
          {:ok, _output} <-
            git.(["fetch", "-q", "--depth", "1", "--no-tags", repository, ref], cd: repo),
-         {:ok, _output} <- git.(["checkout", "-q", "--detach", "FETCH_HEAD"], cd: repo),
+         {:ok, _output} <-
+           git.(["update-ref", "--no-deref", "HEAD", "FETCH_HEAD^{commit}"], cd: repo),
+         {:ok, _output} <- git.(["read-tree", "HEAD"], cd: repo),
          {:ok, sha} <- git.(["rev-parse", "HEAD"], cd: repo) do
       {:ok, String.trim(sha)}
     end
@@ -848,6 +908,9 @@ defmodule Alternera.Pipelines.Git do
 
   defp failure_message(_output, :timeout), do: "git did not finish in time and was stopped."
 
+  defp failure_message(_output, {:too_much, bytes}),
+    do: "git answered with more than #{bytes} bytes and was stopped."
+
   defp failure_message(output, status) do
     case output |> String.trim() |> truncate() do
       "" -> "git exited with status #{status}."
@@ -906,6 +969,12 @@ defmodule Alternera.Pipelines.Git do
     end
   end
 
+  # The shell sets the limits and becomes git (`exec`), so the process id is
+  # git's. `ulimit -f` counts blocks of 512 bytes. A limit the system does not
+  # know (macOS has none on memory) is left out.
+  @limited ~s(ulimit -f "$1" 2>/dev/null; [ "$2" = 0 ] || ulimit -v "$2" 2>/dev/null; ) <>
+             ~s(shift 2; exec "$0" "$@")
+
   # `System.cmd/3` waits for as long as the program runs; `ssh` to a host
   # that answers nothing waits a long time.
   defp cmd(args, env, opts) do
@@ -915,34 +984,49 @@ defmodule Alternera.Pipelines.Git do
     if executable do
       port =
         Port.open(
-          {:spawn_executable, executable},
+          {:spawn_executable, "/bin/sh"},
           [
             :binary,
             :exit_status,
             :hide,
             :stderr_to_stdout,
-            {:args, args},
+            {:args, ["-c", @limited, executable] ++ limits(args, opts) ++ args},
             {:cd, Keyword.fetch!(opts, :cd)},
             {:env, Enum.map(env, &port_env/1)}
           ]
         )
 
-      collect(port, [], System.monotonic_time(:millisecond) + timeout_ms, timeout_ms)
+      max = Keyword.get(opts, :max_output_bytes, @max_output_bytes)
+      collect(port, {[], max, max}, System.monotonic_time(:millisecond) + timeout_ms, timeout_ms)
     else
       Logger.error("git is not installed on this machine")
       {"git is not installed on this machine.", 127}
     end
   end
 
+  defp limits(args, opts) do
+    blocks = opts |> Keyword.get(:max_file_bytes, @max_file_bytes) |> div(512)
+    # git keeps every branch the far end names in memory before it prints
+    # one. Its other commands start threads, each with address space of its
+    # own, so the limit is for this one.
+    memory_kb = if "ls-remote" in args, do: @ls_remote_memory_kb, else: 0
+    [Integer.to_string(blocks), Integer.to_string(memory_kb)]
+  end
+
   defp port_env({name, false}), do: {String.to_charlist(name), false}
   defp port_env({name, value}), do: {String.to_charlist(name), String.to_charlist(value)}
 
-  defp collect(port, acc, deadline, timeout_ms) do
+  defp collect(port, {acc, left, max}, deadline, timeout_ms) do
     remaining = max(deadline - System.monotonic_time(:millisecond), 0)
 
     receive do
+      {^port, {:data, chunk}} when byte_size(chunk) > left ->
+        kill(port)
+        Logger.error("git printed more than #{max} bytes; the process was killed")
+        {IO.iodata_to_binary(acc), {:too_much, max}}
+
       {^port, {:data, chunk}} ->
-        collect(port, [acc | [chunk]], deadline, timeout_ms)
+        collect(port, {[acc | [chunk]], left - byte_size(chunk), max}, deadline, timeout_ms)
 
       {^port, {:exit_status, status}} ->
         {IO.iodata_to_binary(acc), status}

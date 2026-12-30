@@ -7,8 +7,8 @@ defmodule Alternera.Testing.Simulator.Loader do
   The window is never loaded whole. The loader reads the clients' requests
   in the order of their time, a page at a time, and goes no further than
   the lookahead (`Simulator.Limits.lookahead/0`): the requests due within
-  the next minute of the run, at most 1,000 of them and 256 MiB of request
-  bodies in one delivery. The sender asks for more when it
+  the next minute of the run, at most 1,000 of them, each copy a Volume makes
+  counted, and 256 MiB of request bodies in one delivery. The sender asks for more when it
   runs low (`more/1`) and gets `{:loaded, loader, items, done?}`.
 
   ## The times
@@ -182,6 +182,8 @@ defmodule Alternera.Testing.Simulator.Loader do
        pass: 0,
        cursor: nil,
        buffer: [],
+       # The request whose copies did not all fit in the last delivery.
+       part: nil,
        exhausted?: false,
        done?: false,
        wanted?: false,
@@ -239,6 +241,21 @@ defmodule Alternera.Testing.Simulator.Loader do
     %{state | timer: Process.send_after(self(), :horizon, ms)}
   end
 
+  # The copies left of a request, before anything after it.
+  defp take(%{part: %{} = part} = state, limits, taken, count, bytes) do
+    room = limits.requests - count
+
+    if room <= 0 or bytes > limits.bytes do
+      {taken, state}
+    else
+      copies = min(part.copies - part.from, room)
+      piece = Map.put(part, :upto, part.from + copies)
+      left = if piece.upto < part.copies, do: %{part | from: piece.upto}
+      size = if part.from == 0, do: size(part.request), else: 0
+      take(%{state | part: left}, limits, [piece | taken], count + copies, bytes + size)
+    end
+  end
+
   defp take(state, limits, taken, count, bytes) do
     state = fill(state)
 
@@ -257,13 +274,23 @@ defmodule Alternera.Testing.Simulator.Loader do
               [] -> max(state.window_us, request.offset_us)
             end
 
-          take(
-            %{state | buffer: rest},
-            limits,
-            [{request, state.pass, until} | taken],
-            count + 1,
-            bytes + size(request)
-          )
+          row = row_of(state.rows, state.rest, request, state.variables)
+          {copies, state} = copies(state, row)
+
+          part =
+            if copies > 0,
+              do: %{
+                request: request,
+                row: row,
+                pass: state.pass,
+                until: until,
+                copies: copies,
+                from: 0
+              }
+
+          # One the Volume leaves out was read all the same.
+          count = if part, do: count, else: count + 1
+          take(%{state | buffer: rest, part: part}, limits, taken, count, bytes)
         end
     end
   end
@@ -330,58 +357,55 @@ defmodule Alternera.Testing.Simulator.Loader do
     %{state | wanted?: false}
   end
 
-  # The copies of one recorded request that fall in this share.
-  defp scheduled({request, pass, until}, {items, flows, state}) do
-    row = row_of(state.rows, state.rest, request, state.variables)
-    {copies, state} = copies(state, row)
-    problem = problem(request, row)
+  # The copies of one recorded request, or the piece of them this delivery
+  # has room for, that fall in this share.
+  defp scheduled(piece, {items, flows, state}) do
+    %{request: request, row: row, pass: pass, until: until, copies: copies} = piece
+    # Every share reads the whole window, and the first one counts what none
+    # of them sends.
+    if problem = problem(request, row) do
+      left_out = piece.upto - piece.from
 
-    cond do
-      copies == 0 ->
-        {items, flows, state}
+      if elem(state.share, 0) == 0,
+        do: count(state, row.id, [{:left_out, left_out}, {{:problem, problem}, left_out}])
 
-      # Every share reads the whole window, and the first one counts what
-      # none of them sends.
-      problem ->
-        if elem(state.share, 0) == 0,
-          do: count(state, row.id, [{:left_out, copies}, {{:problem, problem}, copies}])
+      {items, flows, state}
+    else
+      {index, shares} = state.share
+      gap = max(until - request.offset_us, 0) / copies
+      body = body(request)
+      headers = header_list(request.request_headers)
 
-        {items, flows, state}
-
-      true ->
-        {index, shares} = state.share
-        gap = max(until - request.offset_us, 0) / copies
-        body = body(request)
-
-        mine =
-          for copy <- 0..(copies - 1), rem(state.number + copy, shares) == index do
-            %{
-              at: round(due(state, request.offset_us + copy * gap, pass)),
-              row_id: row.id,
-              compiled: row.compiled,
-              direction: request.direction,
-              source: request.id,
-              # Its place among the copies, for the requests that depend on
-              # each other (`Simulator.Links`).
-              copy: "#{pass}.#{copy}",
-              request: %{
-                method: request.method,
-                url: request.url,
-                headers: header_list(request.request_headers),
-                body: body
-              }
+      mine =
+        for copy <- piece.from..(piece.upto - 1), rem(state.number + copy, shares) == index do
+          %{
+            at: round(due(state, request.offset_us + copy * gap, pass)),
+            # The sender has the row's pipeline (`Sender`): a message would
+            # copy it once for each item.
+            row_id: row.id,
+            direction: request.direction,
+            source: request.id,
+            # Its place among the copies, for the requests that depend on
+            # each other (`Simulator.Links`).
+            copy: "#{pass}.#{copy}",
+            request: %{
+              method: request.method,
+              url: request.url,
+              headers: headers,
+              body: body
             }
-          end
-
-        state = %{state | number: state.number + copies}
-
-        if mine == [] do
-          {items, flows, state}
-        else
-          planned(state, row.id, request, length(mine))
-          last = mine |> List.last() |> Map.fetch!(:at)
-          {Enum.reverse(mine) ++ items, [{request.id, last} | flows], state}
+          }
         end
+
+      state = if piece.upto == copies, do: %{state | number: state.number + copies}, else: state
+
+      if mine == [] do
+        {items, flows, state}
+      else
+        planned(state, row.id, request, length(mine))
+        last = mine |> List.last() |> Map.fetch!(:at)
+        {Enum.reverse(mine) ++ items, [{request.id, last} | flows], state}
+      end
     end
   end
 

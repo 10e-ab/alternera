@@ -351,7 +351,25 @@ answer the password lookup or the user's allowed networks
 reason, at the streaming front door (`authenticate_for_streaming/2`'s
 `:unchecked`), the per-request path, h2c and `CONNECT` over TLS alike.
 Counted, a client's tenth request during a database outage blocked it for
-a minute after the database came back.
+a minute after the database came back. The relay channel treats the reason
+the same way. A username that PostgreSQL takes in no text value (a NUL
+byte, invalid UTF-8) is refused as a wrong one without the lookup, whose
+error would pass for an outage.
+
+Counting refusals does not bound guesses that arrive together: each reads
+"not blocked" while the first is still being verified. So the
+authenticator verifies a password that is not in its cache inside
+`AuthRateLimiter.check_password/2`, which gives a source (an IPv6 one by
+its /64) as many places as it has failures left before its block, and at
+least one. The rest wait in order, up to 30 seconds, and those still
+waiting when the source is blocked get `{:error, :rate_limited}`, answered
+429 (h2c falls back to HTTP/1.1 for it) and not counted. They wait instead
+of being refused at once because many clients may share an address and sign
+in together with good passwords; one whose password another connection
+verified meanwhile takes it from the cache. A place is given back when the
+verification ends, or its process does, which is just before the refusal
+is counted, so a burst may get a few guesses past the threshold but never
+twice it.
 
 A blocked source does not get a credential verified. When the complete
 head carries `Proxy-Authorization` and the source is over the threshold,

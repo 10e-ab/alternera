@@ -560,6 +560,168 @@ defmodule Alternera.Testing.TestExecutorCredentialRedactionTest do
     end
   end
 
+  describe "a spy that compares with a secret variable" do
+    # A secret variable is shown to no role. A developer may still name it
+    # in a spy, which resolves `{{NAME}}` for plain and secret variables
+    # alike; what the spy then reports goes to the client, the execution
+    # row, the Tests pages and the log, and holds the reference only.
+    @variable_secret "erp-t0ken-9f3a7c21"
+
+    setup do
+      tenant = create_tenant()
+      developer = create_user()
+      create_membership(developer, tenant, "developer")
+
+      for {key, value, secret?} <- [
+            {"ERP_TOKEN", @variable_secret, true},
+            {"REGION", "eu-north", false}
+          ] do
+        Alternera.Testing.Variable
+        |> Ash.Changeset.for_create(
+          :create,
+          %{key: key, value: value, is_secret: secret?, is_global: true},
+          tenant: tenant.id
+        )
+        |> Ash.create!(tenant: tenant.id, authorize?: false)
+      end
+
+      on_exit(fn -> TestMatcher.invalidate_for_tenant(tenant.id) end)
+      {:ok, tenant: tenant, developer: developer}
+    end
+
+    defp secret_spy(tenant, developer) do
+      Test
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: tenant.id,
+          name: "spy with a secret",
+          type: :spy,
+          enabled: true,
+          status_code: 200,
+          host_pattern: "echo.example.com",
+          # `exists` compares no value: the condition matches every request
+          # that has the header, whatever its `value` resolves to.
+          conditions: %{
+            "0" => %{
+              "type" => "header",
+              "name" => "accept",
+              "operator" => "exists",
+              "value" => "{{ERP_TOKEN}}"
+            }
+          },
+          assertions: %{
+            "combinator" => "and",
+            "enabled" => true,
+            "not" => false,
+            "groups" => [],
+            "assertions" => [
+              %{
+                "id" => "a-status",
+                "type" => "status_code",
+                "operator" => "equals",
+                "enabled" => true,
+                "value" => "{{ERP_TOKEN}}"
+              },
+              %{
+                "id" => "a-header",
+                "type" => "response_header",
+                "operator" => "equals",
+                "enabled" => true,
+                "header_name" => "content-type",
+                "value" => "{{ERP_TOKEN}}"
+              },
+              %{
+                "id" => "a-plain",
+                "type" => "response_header",
+                "operator" => "equals",
+                "enabled" => true,
+                "header_name" => "content-type",
+                "value" => "{{REGION}}"
+              }
+            ]
+          }
+        },
+        tenant: tenant.id,
+        actor: developer
+      )
+      |> Ash.create!(tenant: tenant.id)
+    end
+
+    defp echo_request do
+      %{
+        method: "GET",
+        url: "http://echo.example.com:80/x",
+        host: "echo.example.com",
+        path: "/x",
+        query_string: "",
+        query_params: %{},
+        scheme: "http",
+        port: 80,
+        client_ip: "127.0.0.1",
+        headers: %{"accept" => "*/*", "host" => "echo.example.com"},
+        body: ""
+      }
+    end
+
+    test "the client, the row, a masked viewer and the log get the reference only", ctx do
+      spy = secret_spy(ctx.tenant, ctx.developer)
+
+      assert {:spy_and_continue, info} =
+               TestExecutor.execute_spy(spy, echo_request(), ctx.tenant.id)
+
+      spy_info = Map.put(info, :pipeline_request, echo_request())
+
+      {{status, results}, log} =
+        with_executor_logs(fn -> SpyInjection.evaluate(spy_info, @response_head, 1_000, "{}") end)
+
+      assert status == :failure
+
+      # The response header the client that made the request receives.
+      lines = SpyInjection.build_header_lines(spy_info, status, results, nil)
+      {_name, reason} = List.keyfind(lines, "alternera-test-failure-reason", 0)
+      refute reason =~ @variable_secret
+      assert reason =~ "secret variable"
+      # A plain variable's value is still part of the reason.
+      assert reason =~ "eu-north"
+
+      spy_test_info =
+        %{spy_result: nil}
+        |> H1PoolForwarder.stash_spy_result(spy_info, status, results)
+        |> H1PoolForwarder.build_spy_test_info()
+
+      assert HttpExchangeRecorder.create_test_execution_from_result(%{
+               test_executed: true,
+               spy_test_info: spy_test_info,
+               headers: %{},
+               exchange_id: Ecto.UUID.generate(),
+               tenant_id: ctx.tenant.id
+             })
+
+      row = stored(spy.id)
+      refute dump(row) =~ @variable_secret
+
+      by_id = assertions_by_id(row.assertion_results)
+      assert by_id["a-status"]["expected"] == "{{ERP_TOKEN}}"
+      assert by_id["a-status"]["reason"] =~ "secret variable"
+      assert by_id["a-plain"]["expected"] == "eu-north"
+
+      refute log =~ @variable_secret
+    end
+
+    test "the conditions a request matched are recorded without the secret", ctx do
+      spy = secret_spy(ctx.tenant, ctx.developer)
+      TestMatcher.invalidate_for_tenant(ctx.tenant.id)
+
+      assert {:ok, matched, context} =
+               TestMatcher.find_matching_test(echo_request(), ctx.tenant.id)
+
+      assert matched.id == spy.id
+      refute dump(context) =~ @variable_secret
+      assert %{matched_conditions: %{header: %{expected: "{{ERP_TOKEN}}"}}} = context
+    end
+  end
+
   describe "what is withheld" do
     test "is everything the result does not list as its own, at any depth" do
       results = %{

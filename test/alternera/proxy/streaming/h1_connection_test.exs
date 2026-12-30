@@ -297,7 +297,17 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionTest do
             "HTTP/1.1 2000 OK",
             "HTTP/1.1 20 OK",
             "HTTP/1.1 200x OK",
-            "HTTP/1.1 +20 OK"
+            "HTTP/1.1 +20 OK",
+            # A client that ends a line at a bare LF reads the rest of these
+            # as header lines, which this side never saw.
+            "HTTP/1.1 200 OK\nTransfer-Encoding: chunked",
+            "HTTP/1.1 200\nTransfer-Encoding: chunked",
+            "HTTP/1.1 200 OK\rX: y",
+            "HTTP/1.1 200 O\0K",
+            "HTTP/1.1\nX: y 200 OK",
+            "HTTP/1.1junk 200 OK",
+            "HTTP/2 200 OK",
+            "HTTP/9.9 200 OK"
           ] do
         {conn, peer} = loopback_pair_with_conn()
         :ok = :gen_tcp.send(peer, status_line <> "\r\nContent-Length: 0\r\n\r\n")
@@ -305,6 +315,23 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionTest do
         assert {:error, :invalid_status_line, %H1Connection{}} =
                  H1Connection.recv_response_head(conn, 1_000),
                "accepted #{inspect(status_line)}"
+      end
+    end
+
+    test "a status line without a reason, with a tab or in Latin-1 is accepted" do
+      for {line, status} <- [
+            {"HTTP/1.1 200", 200},
+            {"HTTP/1.1 200 ", 200},
+            {"HTTP/1.0 404 Not Found", 404},
+            {"HTTP/1.1 200 All\tgood", 200},
+            {"HTTP/1.1 200 D\xE9j\xE0 vu", 200}
+          ] do
+        {conn, peer} = loopback_pair_with_conn()
+        :ok = :gen_tcp.send(peer, line <> "\r\nContent-Length: 0\r\n\r\n")
+
+        assert {:ok, ^status, _headers, _raw, _conn} =
+                 H1Connection.recv_response_head(conn, 1_000),
+               "refused #{inspect(line)}"
       end
     end
 

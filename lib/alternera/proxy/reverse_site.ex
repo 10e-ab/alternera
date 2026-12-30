@@ -55,6 +55,7 @@ defmodule Alternera.Proxy.ReverseSite do
     UpstreamHostAllowed
   }
 
+  alias Alternera.Pipelines.Changes.ClearCacheAfterSiteChange
   alias Alternera.Pipelines.Validations.SiteInMigration
   alias Alternera.Proxy.SiteCache.RefreshChange
   alias Alternera.Settings.Defaults
@@ -209,6 +210,7 @@ defmodule Alternera.Proxy.ReverseSite do
       change {EnforceSiteLimit, []}
       change {EnforceCertificateReference, []}
       change {ManageHostnames, []}
+      change ClearCacheAfterSiteChange
       change {RefreshChange, []}
 
       change {BroadcastClientLimitsChanged,
@@ -273,6 +275,7 @@ defmodule Alternera.Proxy.ReverseSite do
 
       change {EnforceCertificateReference, []}
       change {ManageHostnames, []}
+      change ClearCacheAfterSiteChange
       change {RefreshChange, []}
 
       change {BroadcastClientLimitsChanged,
@@ -301,6 +304,7 @@ defmodule Alternera.Proxy.ReverseSite do
 
       validate SiteInMigration
 
+      change ClearCacheAfterSiteChange
       change {RefreshChange, []}
       change {BroadcastClientLimitsChanged, []}
     end

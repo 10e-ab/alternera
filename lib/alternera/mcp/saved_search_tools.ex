@@ -589,8 +589,8 @@ defmodule Alternera.Mcp.SavedSearchTools do
   defp format_rows(rows, "ssl_errors", _scope),
     do: %{certificate_errors: Enum.map(rows, &ObservabilityTools.format_certificate_error/1)}
 
-  defp format_rows(rows, "pipeline_executions", _scope),
-    do: %{executions: Enum.map(rows, &PipelinesTools.format_execution/1)}
+  defp format_rows(rows, "pipeline_executions", scope),
+    do: %{executions: Enum.map(rows, &PipelinesTools.format_execution(&1, scope))}
 
   # -- shared --
 

@@ -191,7 +191,9 @@ defmodule Alternera.Pipelines.CompiledModule do
     end
 
     attribute :source_code, :string do
-      public? true
+      # Not public: it holds the steps' settings as literals. The Pipelines
+      # page gives it to who may compile.
+      public? false
       description "Optional source code for debugging"
     end
 

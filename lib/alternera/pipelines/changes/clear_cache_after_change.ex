@@ -55,17 +55,20 @@ defmodule Alternera.Pipelines.Changes.ClearCacheAfterChange do
   @doc """
   Clears the tenant's pipelines on every node, and tells its open pages,
   for a change that went past the actions: what a release or the tenant's
-  release control moved. Call it after the commit.
+  release control moved, or a write to a reverse site
+  (`ClearCacheAfterSiteChange`, `reason` `:reverse_site_changed`),
+  whose hostnames the tenant's API access table holds. Call it after the
+  commit. `reason` is the clear's, for its telemetry event.
   """
-  @spec announce(String.t()) :: :ok
-  def announce(tenant_id) when is_binary(tenant_id) do
+  @spec announce(String.t(), atom()) :: :ok
+  def announce(tenant_id, reason \\ :pipeline_released) when is_binary(tenant_id) do
     Phoenix.PubSub.broadcast(
       Alternera.PubSub,
       "pipelines:changes",
       {:pipeline_changed, tenant_id, node()}
     )
 
-    Pipelines.Cache.clear(tenant_id, :pipeline_released)
+    Pipelines.Cache.clear(tenant_id, reason)
 
     case Phoenix.PubSub.broadcast(
            Alternera.PubSub,

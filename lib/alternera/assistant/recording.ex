@@ -93,17 +93,16 @@ defmodule Alternera.Assistant.Recording do
 
   defp through_proxy(config, tenant_id) do
     req_options = Map.get(config, :req_options, [])
-    connect = Keyword.get(req_options, :connect_options, [])
 
     base_url =
-      case Keyword.get(connect, :hostname) do
+      case Keyword.get(req_options, :server_name) do
         name when is_binary(name) -> with_host(config.base_url, name)
         _none -> config.base_url
       end
 
     req_options =
       req_options
-      |> Keyword.delete(:connect_options)
+      |> Keyword.delete(:server_name)
       |> Keyword.put(:alternera_record, tenant_id)
 
     %{config | base_url: base_url}

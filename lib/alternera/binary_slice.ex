@@ -45,6 +45,23 @@ defmodule Alternera.BinarySlice do
   end
 
   @doc """
+  `bin` without the start of a UTF-8 character its last bytes hold, for
+  text that was cut at a byte. Returned as it is when it is valid, or not
+  text at all.
+  """
+  @spec whole_characters(binary()) :: binary()
+  def whole_characters(bin) when is_binary(bin) do
+    if String.valid?(bin) do
+      bin
+    else
+      Enum.find_value(1..min(3, byte_size(bin)), bin, fn cut ->
+        prefix = binary_part(bin, 0, byte_size(bin) - cut)
+        if String.valid?(prefix), do: prefix
+      end)
+    end
+  end
+
+  @doc """
   `bin` with any sharing broken, so retaining it retains nothing else.
 
   A no-op for a binary that already owns its bytes, which `binary_part/3`

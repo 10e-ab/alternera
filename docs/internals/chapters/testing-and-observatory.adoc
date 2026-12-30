@@ -1225,7 +1225,16 @@ goes out late: its lateness is counted, no request is skipped to catch up,
 and what is left when the time is out counts as not sent. A run sends at most
 1,000 requests a second (`max_per_second`), and a request waits 30 seconds
 for its answer (`request_timeout_ms`), all three under
-`config :alternera, :simulator`. The run is split into shares, every
+`config :alternera, :simulator`.
+
+At most three runs of a tenant go at once in the cluster
+(`max_runs_per_tenant`) and ten on a node (`max_runs`), since every request of
+a run costs the node a connection, its pipelines and a recorded exchange, and
+simulated requests are outside the usage plans. `Run` counts the heads in
+`Registry` and opens the run under one `:global` lock, taken after the
+simulation's own, so that starts at the same moment do not all find room.
+
+The run is split into shares, every
 `count`-th request each: one share, sent from the run's own node, or one for
 each <<simulator-load-nodes,load node>>. The connection limit is a sender's,
 so a run with load nodes has 500 for each.
@@ -1297,7 +1306,11 @@ the order of their time (`Kept.clients/3`, by `(offset_us, id)` after a
 cursor) and goes no further than the lookahead: the requests due within the
 next 60 seconds of the run (`lookahead_ms`), 1,000 a delivery
 (`lookahead_requests`), at most 256 MiB of request bodies
-(`lookahead_bytes`). A page carries bodies up to 64 KiB; a larger one is
+(`lookahead_bytes`). Each copy a Volume makes counts as one of the 1,000: a
+request with more copies than there is room for is handed over in pieces, the
+rest of it first in the next delivery. An item names its row and does not
+carry the row's compiled pipeline, which the sender has: a message copies
+what it carries once for each item. A page carries bodies up to 64 KiB; a larger one is
 read when its request is handed over. A request recorded `offset` into the window is due
 `(pass × window + offset) / playback_speed` after the start. The first send
 row whose host and conditions match decides its Volume and pipeline, else
@@ -1374,7 +1387,12 @@ debug level, since a recorded answer may be one the steps do not take.
 * `remember/6` keeps `{:ok, value}`, or `:failed` for nil, under the copy,
   the name and the recorded value. A value over 65,536 bytes of the external
   term format is `store_value_too_large`, and a run's values over
-  67,108,864 bytes together `store_full`.
+  67,108,864 bytes together `store_full`. The `:maker` entries count too, 128
+  bytes and their name and recorded value each. A key with a name over 256
+  bytes or a recorded value over 8,192 is no key (`Links.parse/1`). Up to 500
+  connections write at once, so a value is replaced only while the entry has
+  the size that was reckoned with (`:ets.select_replace/2`), else the write
+  starts over: the count stays what the table holds.
 * `recall/5` gives the copy's value. Without one it goes by the maker's
   entry for the copy: `:wait` while pending, `:failed` when failed. Then the
   same for the pass's first copy, for a read with more copies than its
@@ -1573,7 +1591,9 @@ as Request does, and is left to the rules.
 
 A run ends when its time is out and the last answers are in, when somebody
 stops it or deletes the simulation (seen at the next write of the result,
-within five seconds), or by itself: when more than `stop_at_failed_percent` of the last
+within five seconds), when who started it may no longer run it or the tenant
+is disabled (`Simulator.may_go_on/1`, asked every 60 seconds,
+`check_starter_s`; what cannot be read then ends nothing), or by itself: when more than `stop_at_failed_percent` of the last
 ten seconds' requests failed (at least 20 of them), when the simulator is
 turned off, when its last share is lost (see <<simulator-load-nodes>>), or
 when a proxy node joins the cluster, which would take the run's

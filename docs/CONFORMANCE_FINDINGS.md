@@ -3357,5 +3357,6 @@ So the absence of findings below is not evidence of their absence:
   of the response, which is how [F9](#f9)–[F11](#f11) surfaced, but
   neither suite drives an **upstream that answers malformed** — what we
   forward to a client when the origin sends a bad chunked body, a bad
-  status line or an impossible `Content-Length` is still unmeasured by
-  anything.
+  status line or an impossible `Content-Length` is measured by no suite.
+  The proxy's own tests cover the response head
+  (`h1_connection_test.exs`, `websocket_upgrade_test.exs`).

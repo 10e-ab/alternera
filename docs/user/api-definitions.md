@@ -804,14 +804,25 @@ another definition at that host covers it.
   path the document lists passes (a browser's preflight carries no
   credentials). Any other request is answered `403 Forbidden`. The base
   path is matched in any case (`/SHOP/users` is under `/shop`), the
-  operation's path as written. The host is read as the site reads it,
-  its case and a trailing dot ignored (`shop.example.com.` is
-  `shop.example.com`).
+  operation's path as written. An escaped letter, digit, `-`, `.`, `_`
+  or `~` is read as the character (`/%73hop` is `/shop`). The host is
+  read as the site reads it, its case and a trailing dot ignored
+  (`shop.example.com.` is `shop.example.com`).
+- A spelling that some servers read as a more specific operation is
+  answered `403 Forbidden`. With `/users/{id}` and `/users/export` in
+  the document, `/users/export;v=1` and `/users/EXPORT` match
+  `/users/{id}` as written, but a server that drops path parameters (the
+  part of a segment from its `;`) or ignores case serves
+  `/users/export`. It is refused only where the two ask for different
+  scopes. `/users/7;v=1` and `/users/Ada` are for no other
+  operation and are checked as `/users/{id}`. Path parameters on the
+  base path (`/shop;x/users`) are answered `403 Forbidden` too.
 - A path an upstream could read as another path is answered
   `403 Forbidden` at any of the definition's hosts: one with a `.` or
   `..` segment (also with a `;` after it, `..;x`, which some servers
-  read as `..`), an empty segment (`//`), a segment that decodes to `/`
-  or `\`, or a `%` that starts no escape. A trailing slash is allowed.
+  read as `..`), an empty segment (`//`), a segment that is only path
+  parameters (`/;x/`), a segment that decodes to `/` or `\`, or a `%`
+  that starts no escape. A trailing slash is allowed.
 - An operation whose security asks for nothing (no `security`, an empty
   list, or `{}`) is open to anyone.
 - A requirement that names a scheme with no scopes, such as

@@ -1100,12 +1100,16 @@ runs `DataRedactor.redact_prefix/4` over every payload once, text or
 binary, in `redact_payload/4`, with the request patterns for a message
 from the client and the response patterns for one from the upstream,
 before the `payload_preview` prefix
-is cut and before `store_payload/4` chooses inline or file storage, so the
+is cut and before `store_payload/5` chooses inline or file storage, so the
 preview, the inline text or binary and a spilled file all hold the
 redacted form and no size ceiling exempts them. The patterns are
-byte-mode regexes, so they apply to a payload that is not printable (a
-SignalR message ending in 0x1E, a capture prefix cut inside a multi-byte
-character) as to any other. A payload longer than the inline threshold
+byte-mode regexes, so they apply to a payload that is not text as to any
+other. A text frame is stored in `payload_text` whatever control
+characters it holds (SignalR ends every message with 0x1E), and one of
+which only the start is kept is cut back to a whole character
+(`BinarySlice.whole_characters/1`); `payload_binary` holds a text frame
+PostgreSQL's text cannot (a NUL, bytes that are not UTF-8) and a binary
+frame that is not printable. A payload longer than the inline threshold
 arrives with as much again after the part to keep (`:keep` in the capture's
 `meta`): the patterns are matched over both, a match that starts before
 the cut is replaced whole and ends what is kept, and the rest is dropped.
@@ -1113,8 +1117,8 @@ A match that ends past the second half is not seen when its pattern needs
 what comes last in it. Masking is applied when a payload is
 shown, never when it is written: the messages tab's `prepare_row/2` and
 `fetch_payload/3` (`Live.Shared.WebSocketMessageLoader`) run `DataMasker.mask_body/2` over
-`payload_preview` and `payload_text` for every row it streams, expands or
-copies, and the MCP `search_websocket_messages` tool masks the preview it
+`payload_preview`, `payload_text` and `payload_binary` for every row it streams,
+expands or copies, and the MCP `search_websocket_messages` tool masks the preview it
 returns. The row's `is_masked` flag is never set by the recorder and is
 always false. Body redaction is therefore complete for HTTP bodies up to
 the ceiling, absent above it, and, but for the match past the second half,
@@ -1257,7 +1261,13 @@ The surfaces and where each applies the scope:
   deliberately do not, themselves. `:api_get` also carries
   `DefaultTrafficWindow`, because a named read of a partitioned table has
   to be bounded (`RequireTimeRange`) and the route's id filter is only
-  there when the route is the caller;
+  there when the route is the caller. A relationship named in `fields[...]`
+  is read by the related resource's primary `:read`, which masks nothing,
+  so no resource with a JSON:API has a public relationship to one that
+  holds recorded values; nor are a message's `payload_binary` and
+  `payload_file_path` public;
+* the MCP tools `list_pipeline_executions` and `run_saved_search` mask an
+  execution's summary (`StepVars.mask_summary/2`);
 * the monitor and the search page render every value masked, for every
   viewer, so stream rows, the collapse caches and the search result
   caches only ever hold the masked form. `Live.Shared.MaskingReveal`
@@ -1321,7 +1331,17 @@ patterns; `target_url` and the query string of a URL condition as
 `conditions` and `assertions`, nested groups included; and
 `source_exchange_snapshot`. The JSON:API (`:api_read`, `:api_get`,
 through `Testing.Preparations.MaskApiResults`) and the MCP test tools
-return that form. `list_test_executions` masks each execution's
+return that form. A JSON:API write answers with the record it wrote, which
+no read has masked: the router marks the request
+(`Testing.Changes.MaskApiResult.context/0`, set in
+`AshJsonApiRouter.call/2`), and that change, last on `Test`'s create,
+update and destroy, masks the answer after the commit. The version
+history serves neither the versioned test (`version_source` is hidden)
+nor filters and sorts on what it stored, and a compiled mock's
+`source_code`, which holds the recorded answer, is not public, nor is a
+compiled pipeline's. A scenario execution's `step_results` hold what each
+request step's exchange held: `Testing.ScenarioMasking` masks them for the
+JSON:API's reads and the MCP tools. `list_test_executions` masks each execution's
 `matched_conditions`, `assertion_results` and `failure_reason` with
 `Testing.TestDisplayMasking`, as the pages do; the JSON:API's
 `test-executions` serve only the public fields, the id, `tenant_id` and

@@ -48,6 +48,15 @@ Pipelines name a secret by its kind, `{{secret.NAME}}`, and refuse a
 plain `{{NAME}}` that names a secret; mocks, spies and auth profiles
 resolve a secret through `{{NAME}}`.
 
+A mock, spy or probe that compares with a secret reports the reference
+and never the value. A failed assertion says "Assertion failed; the
+compared value is a secret variable" and shows what it expected as you
+wrote it (`Bearer {{API_KEY}}`), without the value the response held; a
+passed one keeps no details. A matched condition is recorded the same
+way. This holds for the `alternera-test-failure-reason` header, the
+execution, the Tests pages, the API and the log. Plain variables are
+shown resolved, as before.
+
 ### Saved and Live
 
 Every tenant can send a request to one of two places without setting

@@ -1123,7 +1123,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
       case BodyStorage.store_body(
              redacted_body,
              content_type,
-             record_id,
+             "#{record_id}-request",
              tenant_id,
              encoding,
              prepared_request.url,
@@ -1439,7 +1439,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
       case BodyStorage.store_body(
              redacted_body,
              content_type,
-             storage_context.record_id,
+             "#{storage_context.record_id}-response",
              storage_context.tenant_id,
              encoding,
              storage_context.url,
@@ -1468,7 +1468,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
     case BodyStorage.store_body(
            error_body,
            content_type,
-           record_id,
+           "#{record_id}-response",
            tenant_id,
            nil,
            url,

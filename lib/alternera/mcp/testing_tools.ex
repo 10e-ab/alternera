@@ -19,6 +19,7 @@ defmodule Alternera.Mcp.TestingTools do
   alias Alternera.Testing.Scenario
   alias Alternera.Testing.ScenarioExecution
   alias Alternera.Testing.ScenarioExecutor
+  alias Alternera.Testing.ScenarioMasking
   alias Alternera.Testing.Test
   alias Alternera.Testing.TestDisplayMasking
   alias Alternera.Testing.TestDocument
@@ -1150,7 +1151,7 @@ defmodule Alternera.Mcp.TestingTools do
                      actor: actor
                    ) do
                 {:ok, execution} ->
-                  {:ok, format_scenario_execution(execution)}
+                  {:ok, format_scenario_execution(execution, actor)}
 
                 {:error, error} ->
                   ErrorLog.log("execute scenario", error)
@@ -1212,7 +1213,7 @@ defmodule Alternera.Mcp.TestingTools do
 
           case Ash.read(query, read_opts) do
             {:ok, executions} ->
-              results = Enum.map(executions, &format_scenario_execution/1)
+              results = Enum.map(executions, &format_scenario_execution(&1, actor))
               {:ok, %{executions: results, count: length(results)}}
 
             {:error, error} ->
@@ -1680,7 +1681,12 @@ defmodule Alternera.Mcp.TestingTools do
     }
   end
 
-  defp format_scenario_execution(execution) do
+  # The steps hold recorded values: masked for the caller, by the tenant of
+  # the execution (a list without a tenant spans several).
+  defp format_scenario_execution(execution, actor) do
+    scope = MaskingAccess.scope(actor, execution.tenant_id)
+    execution = ScenarioMasking.mask(execution, scope)
+
     %{
       id: execution.id,
       scenario_id: execution.scenario_id,

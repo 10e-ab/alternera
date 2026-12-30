@@ -707,7 +707,9 @@ defmodule Alternera.BodyStorage do
     extension = content_type_to_extension(content_type)
 
     # Format: <record_id>_<endpoint>.<extension>
-    # The record_id ensures uniqueness, endpoint provides context
+    # The record_id ensures uniqueness, endpoint provides context. It names
+    # one file: an exchange's body is stored under `<exchange>-request` or
+    # `<exchange>-response`, since both may have the same extension.
     filename = "#{record_id}_#{endpoint}#{extension}"
     Path.join(dir, filename)
   end

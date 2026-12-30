@@ -397,7 +397,9 @@ defmodule Alternera.Proxy.WebSocketSession do
       source_attribute :id
       destination_attribute :session_id
       description "Messages sent through this WebSocket session"
-      public? true
+      # Not public: `fields[websocket_session]=messages` would embed the
+      # payloads through the messages' primary read, unmasked.
+      public? false
     end
   end
 

@@ -221,4 +221,47 @@ defmodule Alternera.Testing.Simulator.LinksTest do
     assert Links.held(run) == 0
     assert Links.recall(run, "0.0", "order", 100, 50) == :none
   end
+
+  describe "the limit on what a run holds" do
+    test "a name or a recorded value of any length is no key", %{run: run} do
+      place = Links.place(run, "0.0", "create", 5, "declare")
+
+      assert {:ok, _place, _recorded} = Links.parse(Links.key(place, "order", 100))
+      assert Links.parse(Links.key(place, String.duplicate("n", 1_000), 100)) == :error
+      assert Links.parse(Links.key(place, "order", String.duplicate("r", 100_000))) == :error
+    end
+
+    test "what a request says it makes counts", %{run: run} do
+      recorded = String.duplicate("r", 8_000)
+
+      results =
+        for n <- 1..9_000, do: Links.declare(run, "create", "n#{n}", recorded)
+
+      assert hd(results) == :ok
+      assert List.last(results) == {:error, :store_full}
+      # Said again it takes no more room, and is still taken.
+      assert Links.declare(run, "create", "n1", recorded) == :ok
+      assert Links.held(run) < 9_000
+    end
+
+    test "writes of one value at once leave the count at what is held", %{run: run} do
+      large = String.duplicate("x", 60_000)
+
+      1..20
+      |> Task.async_stream(
+        fn _task ->
+          for n <- 1..500 do
+            value = if rem(n, 2) == 0, do: large, else: 1
+            Links.remember(run, "0.0", nil, "order", 1, value)
+          end
+        end,
+        timeout: 60_000
+      )
+      |> Stream.run()
+
+      :ok = Links.remember(run, "0.0", nil, "order", 1, 1)
+      [{_key, _kept, size}] = :ets.lookup(:simulator_links, {run, :value, "0.0", "order", "1"})
+      assert :ets.lookup_element(:simulator_links, {run, :bytes}, 2) == size
+    end
+  end
 end

@@ -310,7 +310,9 @@ defmodule Alternera.Assistant.AccessTest do
 
       assert {:ok, config} = Backends.api_config("openai_api", {:tenant, tenant.id})
       assert config.base_url == "http://127.0.0.1:11434/v1"
-      assert config.req_options == [connect_options: [hostname: "localhost"]]
+      # Not `:connect_options`: Req starts a pool that never ends for each
+      # value of those.
+      assert config.req_options == [server_name: "localhost"]
     end
   end
 

@@ -269,6 +269,12 @@ over the API. Only a super admin may change whether a tenant is
 disabled: a `disabled` attribute from anyone else answers `403`,
 whichever way it points.
 
+### Masked values
+
+Recorded values are [masked](recording.md#masking) in every answer,
+that of a write included, unless the key may see them
+([who that is](recording.md#who-sees-the-recorded-values)).
+
 ### Gated resources
 
 Resources of a gated feature answer `403` without it: writes to

@@ -686,11 +686,22 @@ up when it is called. Only IPv4 addresses are dialed, as for a reverse
 site, so an IPv6 address is refused when saved and a name with no IPv4
 address when called. `Backends.api_config/2` then dials the
 address it checked: the URL's host is replaced by that address and the
-name goes to Mint as `connect_options: [hostname: name]` (the `Host`
-header, SNI and certificate verification), carried to `Req` through the
-config's `:req_options`. The Anthropic API always goes to its own address
+name is carried in the config's `:req_options` as `server_name: name` (the
+`Host` header, SNI and certificate verification). `Agent.Sse` turns it into
+`Agent.PinnedCall`, a `Req` adapter that dials over a connection of the
+call's own. `Req` takes a name of its own as `connect_options:
+[hostname: name]`, but starts a connection pool for each new value of
+those and never stops one, so every name a tenant typed stayed for the
+node's life. The Anthropic API always goes to its own address
 for a tenant. The installation's own backends are configured by a super
 admin and are not checked this way.
+
+*How much of an answer is read.* The server is the tenant's choice and the
+memory is the node's, so `Agent.Sse` stops at a bound, direct or through
+the proxy: 4 MiB for one event that has not ended, 128 MiB for a whole
+stream, and 8 MiB and 30 seconds for a model list. Past it the call ends in
+`{:error, {:too_large, bytes}}`, which the turn and **Fetch models** tell
+in words. No compressed answer is unpacked.
 
 *A turn on a model API.* `ConversationServer` starts `Turn.Api` instead of
 `Turn`. It sends the server the same messages (`{:init, …}`, batched

@@ -170,7 +170,11 @@ defmodule Alternera.SystemTest.Bootstrap do
       false ->
         # Generate a unique node name for this test run
         node_name = :"system_test_#{:rand.uniform(100_000)}@127.0.0.1"
-        cookie = :alternera_secret
+        cookie = String.to_atom(System.get_env("PROXY_COOKIE") || "alternera_secret")
+
+        # A node started here takes no flag from a command line, and would
+        # listen on every interface with a cookie this repository prints.
+        Application.put_env(:kernel, :inet_dist_use_interface, {127, 0, 0, 1})
 
         case Node.start(node_name, :longnames) do
           {:ok, _pid} ->

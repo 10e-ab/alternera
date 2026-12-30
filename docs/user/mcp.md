@@ -153,8 +153,8 @@ from the UI or from an assistant. A pipeline or test version also keeps
 the key's name, and an editor open on that document names the key under
 **Saved outside this editor**.
 
-The traffic and test tools, `preview_pipeline` and
-`preview_editing_draft` return [masked](recording.md#masking) values
+The traffic and test tools, `list_pipeline_executions`,
+`preview_pipeline` and `preview_editing_draft` return [masked](recording.md#masking) values
 masked unless the key may see them
 ([who that is](recording.md#who-sees-the-recorded-values)).
 

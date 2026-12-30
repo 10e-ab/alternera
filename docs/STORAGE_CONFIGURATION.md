@@ -90,7 +90,7 @@ If not configured, the following defaults are used:
   domain is listed in the tenant's large-payload file storage setting;
   otherwise the stored body is truncated at the threshold
 - Recorded traffic is organized by tenant and date:
-  - HTTP bodies: `tenants/<tenant_id>/YYYY/MM/DD/<record_id>_<endpoint>.<ext>`
+  - HTTP bodies: `tenants/<tenant_id>/YYYY/MM/DD/<record_id>-<request|response>_<endpoint>.<ext>`
   - WebSocket payloads: `tenants/<tenant_id>/ws/YYYY/MM/DD/<message_id>_<endpoint>.dat`
   - Legacy layout still swept on cleanup: `<tenant_id>/{http,websocket}/<period>/`
 - Mock response bodies live at `<tenant_id>/mock_response_*.bin`. They are

@@ -67,6 +67,8 @@ defmodule Alternera.Proxy.Preparations.MaskApiResults do
     message
     |> mask_field(:payload_preview, &DataMasker.mask_body(&1, scope))
     |> mask_field(:payload_text, &DataMasker.mask_body(&1, scope))
+    # Private today, masked all the same, as the trailers are.
+    |> mask_field(:payload_binary, &DataMasker.mask_body(&1, scope))
   end
 
   defp mask_record(%WebSocketSession{} = session, scope) do

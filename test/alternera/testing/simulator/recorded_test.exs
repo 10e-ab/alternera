@@ -20,6 +20,7 @@ defmodule Alternera.Testing.Simulator.RecordedTest do
   alias Alternera.Testing.Simulator
   alias Alternera.Testing.Simulator.Answers
   alias Alternera.Testing.Simulator.Kept
+  alias Alternera.Testing.Simulator.Loader
   alias Alternera.Testing.Simulator.Outline
   alias Alternera.Testing.Simulator.Recording
   alias Alternera.Testing.Simulator.Registry, as: Runs
@@ -832,6 +833,68 @@ defmodule Alternera.Testing.Simulator.RecordedTest do
       done?.() -> :ok
       attempts == 0 -> flunk("it did not happen")
       true -> Process.sleep(20) && await(done?, attempts - 1)
+    end
+  end
+
+  describe "a delivery of the loader" do
+    setup do
+      previous = Application.get_env(:alternera, :simulator)
+      Application.put_env(:alternera, :simulator, lookahead_requests: 10)
+
+      on_exit(fn ->
+        if previous,
+          do: Application.put_env(:alternera, :simulator, previous),
+          else: Application.delete_env(:alternera, :simulator)
+      end)
+    end
+
+    defp deliveries(loader, taken \\ []) do
+      Loader.more(loader)
+      assert_receive {:loaded, ^loader, items, done?}, 5_000
+      if done?, do: Enum.reverse(taken), else: deliveries(loader, [items | taken])
+    end
+
+    # A Volume of 10,000 made one of 1,000 requests ten million.
+    test "counts the copies a Volume makes, and loses none", ctx do
+      simulation = simulation(ctx, %{})
+
+      requests =
+        for n <- 1..4 do
+          kept(simulation, %{client: true, by_pipeline: false, offset_us: n * 1_000})
+        end
+
+      :ok = Kept.insert(requests)
+
+      plan = %{
+        run_id: Ecto.UUID.generate(),
+        simulation_id: simulation.id,
+        recorded: %{
+          rows: [],
+          rest: %{id: Loader.rest(), volume: 25.0, compiled: nil},
+          variables: %{},
+          window_us: 1_000_000,
+          speed: 1.0,
+          repeat: 1
+        }
+      }
+
+      {:ok, loader} =
+        Loader.start_link(%{
+          plan: plan,
+          share: {0, 1},
+          sender: self(),
+          start_us: System.monotonic_time(:microsecond)
+        })
+
+      deliveries = deliveries(loader)
+      assert Enum.all?(deliveries, &(length(&1) <= 10))
+
+      items = List.flatten(deliveries)
+      assert length(items) == 100
+      assert items == Enum.sort_by(items, & &1.at)
+
+      for {_source, copies} <- Enum.group_by(items, & &1.source, & &1.copy),
+          do: assert(copies == for(n <- 0..24, do: "0.#{n}"))
     end
   end
 end

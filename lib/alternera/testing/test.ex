@@ -209,6 +209,9 @@ defmodule Alternera.Testing.Test do
 
       # Its live-editing draft goes with it.
       change {Alternera.Pipelines.Changes.DiscardEditingDraft, kind: :test}
+
+      # Last: what the JSON:API answers with. See the module.
+      change Alternera.Testing.Changes.MaskApiResult
     end
 
     create :create do
@@ -264,6 +267,9 @@ defmodule Alternera.Testing.Test do
              end)
 
       change {Alternera.Testing.Changes.BroadcastTestChange, []}
+
+      # Last: what the JSON:API answers with. See the module.
+      change Alternera.Testing.Changes.MaskApiResult
     end
 
     update :update do
@@ -340,6 +346,9 @@ defmodule Alternera.Testing.Test do
              end)
 
       change {Alternera.Testing.Changes.BroadcastTestChange, []}
+
+      # Last: what the JSON:API answers with. See the module.
+      change Alternera.Testing.Changes.MaskApiResult
     end
 
     read :list_by_priority do
@@ -470,6 +479,9 @@ defmodule Alternera.Testing.Test do
              end)
 
       change {Alternera.Testing.Changes.BroadcastTestChange, []}
+
+      # Last: what the JSON:API answers with. See the module.
+      change Alternera.Testing.Changes.MaskApiResult
     end
 
     # Housekeeping writes: the staleness scan's own bookkeeping and the badge
@@ -1390,7 +1402,10 @@ defmodule Alternera.Testing.Test do
     end
 
     has_many :update_candidates, Alternera.Testing.TestUpdateCandidate do
-      public? true
+      # Not public: a candidate's diff is recorded traffic, and a public
+      # relationship can be named in the JSON:API's `fields[test]`, which
+      # reads it through the primary `:read`, unmasked.
+      public? false
       description "Available update candidates for this test"
     end
   end

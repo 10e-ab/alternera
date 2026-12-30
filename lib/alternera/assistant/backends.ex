@@ -573,8 +573,8 @@ defmodule Alternera.Assistant.Backends do
   checked as a reverse site's upstream is
   (`SsrfProtection.resolve_reverse_upstream/3`, the installation's SSRF
   allowlist applying) and dialed at the address that was checked:
-  `:base_url` names that address and `:req_options` carries the name for
-  the `Host` header, SNI and certificate verification.
+  `:base_url` names that address and `:req_options` carries the name
+  (`:server_name`, `Agent.PinnedCall`) for the `Host` header, SNI and certificate verification.
 
   `{:error, {:base_url, reason}}` (logged) when the address is refused or
   does not resolve.
@@ -614,7 +614,7 @@ defmodule Alternera.Assistant.Backends do
   end
 
   # The URL with its host replaced by the address the check passed, and the
-  # name kept for Mint's `:hostname`. An address in the URL is checked as
+  # name kept for the call (`Agent.PinnedCall`). An address in the URL is checked as
   # it stands. The check answers IPv4 addresses only, so a name with none
   # is `:no_address` (`TenantConfig.check_base_url/1` refuses an IPv6
   # address when it is saved).
@@ -625,7 +625,7 @@ defmodule Alternera.Assistant.Backends do
              allowlist: SsrfProtection.allowlist()
            ) do
       ip = address |> :inet.ntoa() |> to_string()
-      {:ok, URI.to_string(%{uri | host: ip}), [connect_options: [hostname: name]]}
+      {:ok, URI.to_string(%{uri | host: ip}), [server_name: name]}
     else
       {:ok, []} -> {:error, :no_address}
       {:error, reason} -> {:error, reason}

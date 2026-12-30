@@ -25,6 +25,7 @@ defmodule Alternera.Pipelines.Store.Writer do
 
   use GenServer
 
+  alias Alternera.BinarySlice
   alias Alternera.Pipelines.Store.Ops
   alias Alternera.Pipelines.Store.Table
   alias Alternera.Plugin.Body
@@ -374,6 +375,20 @@ defmodule Alternera.Pipelines.Store.Writer do
   @doc false
   def entry_file(%{value: value}), do: value_file(value)
 
+  # `value` with no binary cut from a larger one: a header value is a slice
+  # of the head it was read in, and stored so it keeps the whole head in
+  # memory, which the byte count does not see.
+  defp detached(value) when is_binary(value), do: BinarySlice.detach(value)
+  defp detached([head | tail]), do: [detached(head) | detached(tail)]
+
+  defp detached(value) when is_tuple(value),
+    do: value |> Tuple.to_list() |> detached() |> List.to_tuple()
+
+  defp detached(value) when is_map(value),
+    do: value |> :maps.to_list() |> detached() |> :maps.from_list()
+
+  defp detached(value), do: value
+
   @doc """
   The entry of `value` under the store key `{tenant, store_ref,
   stored_key}`, measured: what a write inserts (its `written_at` is set
@@ -381,6 +396,7 @@ defmodule Alternera.Pipelines.Store.Writer do
   """
   @spec entry(tuple(), String.t(), atom(), term()) :: map()
   def entry({_tenant, _ref, stored_key}, readable, kind, value) do
+    value = detached(value)
     bytes = :erlang.external_size(value) + byte_size(stored_key)
 
     disk_bytes =

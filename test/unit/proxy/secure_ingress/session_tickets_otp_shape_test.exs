@@ -92,7 +92,10 @@ defmodule Alternera.Proxy.SecureIngress.SessionTicketsOtpShapeTest do
         tracker,
         :sha256,
         :crypto.strong_rand_bytes(48),
-        MtlsFixtures.fixtures().client.cert_der
+        MtlsFixtures.fixtures().client.cert_der,
+        # The server name, and whether it chose the certificate (OTP 29.2).
+        "ingress.example",
+        false
       )
 
     refute ticket == :no_ticket, "tracker degraded to no_ticket — is it running?"

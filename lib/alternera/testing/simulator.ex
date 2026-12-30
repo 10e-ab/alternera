@@ -17,6 +17,8 @@ defmodule Alternera.Testing.Simulator do
 
   require Logger
 
+  alias Alternera.Accounts.Tenant
+  alias Alternera.Accounts.User
   alias Alternera.SystemActor
   alias Alternera.TenantFeatures
   alias Alternera.Testing.Simulation
@@ -70,6 +72,51 @@ defmodule Alternera.Testing.Simulator do
     if Ash.can?({simulation, :update}, actor, tenant: simulation.tenant_id),
       do: :ok,
       else: {:error, ["You may not run simulations in this tenant."]}
+  end
+
+  @doc """
+  Whether a run that is going may go on: its tenant is not disabled, and who
+  started it may still run the simulation. What cannot be read now ends
+  nothing.
+  """
+  @spec may_go_on(map()) :: :ok | {:ended, String.t()}
+  def may_go_on(%{tenant_id: tenant_id} = plan) do
+    system = SystemActor.new()
+
+    with {:ok, %{disabled: false}} <- Ash.get(Tenant, tenant_id, actor: system),
+         {:ok, simulation} <-
+           Ash.get(Simulation, plan.simulation_id, actor: system, tenant: tenant_id) do
+      starter_may(simulation, plan.started_by_id, system)
+    else
+      {:ok, %{disabled: true}} ->
+        {:ended, "The tenant was disabled."}
+
+      # A deleted simulation ends its run at the next write of the result.
+      {:error, error} ->
+        Logger.warning("[Simulator] run #{plan.run_id} was not checked: #{inspect(error)}")
+        :ok
+    end
+  end
+
+  # Started by no user.
+  defp starter_may(_simulation, nil, _system), do: :ok
+
+  defp starter_may(simulation, user_id, system) do
+    with {:ok, %{disabled: false} = user} <- Ash.get(User, user_id, actor: system),
+         {:ok, true} <-
+           Ash.can({simulation, :update}, user, tenant: simulation.tenant_id, maybe_is: false) do
+      :ok
+    else
+      {:error, %Ash.Error.Invalid{}} ->
+        {:ended, "Who started the run is no longer a user."}
+
+      {:error, error} ->
+        Logger.warning("[Simulator] who started a run was not checked: #{inspect(error)}")
+        :ok
+
+      _disabled_or_refused ->
+        {:ended, "Who started the run may no longer run simulations in this tenant."}
+    end
   end
 
   defp start_run(plan) do

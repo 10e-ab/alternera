@@ -83,6 +83,46 @@ defmodule Alternera.Proxy.WebSocketRecorderRedactionTest do
     end
   end
 
+  # Masking on display works on the text columns: a text frame filed as
+  # binary was shown whole to a reader who sees the tenant's values masked.
+  describe "a text frame is stored as text" do
+    test "whatever control characters it holds", %{ctx: ctx, db_id: db_id} do
+      payload = ~s({"type":1,"card": "4111"}\x1E)
+      :ok = WebSocketRecorder.record_message(ctx, :client_to_server, :text, payload)
+
+      row = await_stored(db_id)
+      assert row.payload_text == payload
+      assert row.payload_binary == nil
+      assert row.payload_preview == payload
+    end
+
+    test "cut on a whole character when only its start is kept", %{ctx: ctx, db_id: db_id} do
+      :ok =
+        WebSocketRecorder.record_message(ctx, :client_to_server, :text, "åä\xC3", %{
+          truncated?: true,
+          total_size: 900
+        })
+
+      row = await_stored(db_id)
+      assert row.payload_text == "åä"
+      assert row.is_truncated
+      assert row.payload_size == 900
+    end
+
+    test "but not one PostgreSQL cannot hold as text, nor a binary frame", %{
+      ctx: ctx,
+      db_id: db_id
+    } do
+      :ok = WebSocketRecorder.record_message(ctx, :client_to_server, :text, "a\0b")
+      assert %{payload_text: nil, payload_binary: "a\0b"} = await_stored(db_id)
+    end
+
+    test "a binary frame of control characters stays binary", %{ctx: ctx, db_id: db_id} do
+      :ok = WebSocketRecorder.record_message(ctx, :client_to_server, :binary, <<8, 1>>)
+      assert %{payload_text: nil, payload_binary: <<8, 1>>} = await_stored(db_id)
+    end
+  end
+
   test "masking patterns never reach storage", %{ctx: ctx, db_id: db_id} do
     payload = ~s({"card": "4111"})
 

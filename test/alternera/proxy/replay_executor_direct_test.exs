@@ -11,7 +11,11 @@ defmodule Alternera.Proxy.ReplayExecutorDirectTest do
 
   alias Alternera.Proxy.ReplayExecutor
 
-  setup do
+  @ok "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+
+  setup context do
+    answer = Map.get(context, :answer, @ok)
+
     {:ok, listener} =
       :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
 
@@ -23,7 +27,7 @@ defmodule Alternera.Proxy.ReplayExecutorDirectTest do
         {:ok, sock} ->
           {:ok, request} = :gen_tcp.recv(sock, 0, 5_000)
           send(test, {:upstream_request, request})
-          :gen_tcp.send(sock, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+          :gen_tcp.send(sock, answer)
           :gen_tcp.close(sock)
 
         {:error, _} ->
@@ -163,6 +167,22 @@ defmodule Alternera.Proxy.ReplayExecutorDirectTest do
 
     assert message ==
              "Upstream error: the response body is larger than 1 bytes and was not read further"
+  end
+
+  @interim "HTTP/1.1 103 Early Hints\r\nx-hint: 1\r\n\r\n"
+
+  @tag answer: @interim <> @interim <> @ok
+  test "interim responses leave nothing in the answer", ctx do
+    assert {:ok, %{status: 200, headers: headers, body: "ok"}} =
+             ReplayExecutor.replay(attrs(ctx.port), timeout: 5_000)
+
+    assert Enum.map(headers, &elem(&1, 0)) == ["content-length"]
+  end
+
+  @tag answer: String.duplicate(@interim, 9) <> @ok
+  test "an origin that keeps sending them ends the replay", ctx do
+    assert {:error, "Upstream error: too many interim responses"} =
+             ReplayExecutor.replay(attrs(ctx.port), timeout: 5_000)
   end
 
   test "an upstream the guard refuses is not dialed", ctx do

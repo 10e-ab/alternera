@@ -12,6 +12,7 @@ defmodule Alternera.Mcp.MaskedUrlsTest do
 
   alias Alternera.DataMasker
   alias Alternera.Mcp.ObservabilityTools
+  alias Alternera.Mcp.PipelinesTools
   alias Alternera.Mcp.ProxyTools
   alias Alternera.Proxy.WebSocketSession
   alias Alternera.SettingsCache
@@ -160,6 +161,87 @@ defmodule Alternera.Mcp.MaskedUrlsTest do
       SettingsCache.update_tenant_settings_sync(t.id, %{t | allow_filter_on_masked_data: true})
 
       assert [_] = executions(t, %{url: @secret})
+    end
+  end
+
+  # The summary holds what the steps saw. The execution view masks each
+  # value as it draws it; the MCP tools handed the stored summary over.
+  describe "an execution's summary" do
+    @bearer "Bearer hdr-5ecret"
+
+    setup %{tenant: t} do
+      headers = %{"authorization" => @bearer, "accept" => "text/plain"}
+      set = %{"in" => "request_headers", "name" => "authorization"}
+
+      step = %{
+        "name" => "Call",
+        "call_request" => %{"url" => "https://a.test/x?token=#{@secret}", "headers" => headers},
+        "vars" => %{"authorization" => @bearer, "copied" => @bearer, "plain" => "kept"},
+        "summary" => %{"header_vars" => %{"copied" => "authorization"}},
+        "outputs" => %{"headers" => headers, "status" => 200},
+        "written" => [%{"at" => set, "old" => nil, "new" => @bearer}],
+        "error" => %{
+          "type" => "http",
+          "request" => %{"query" => %{"token" => @secret}},
+          "response" => %{"headers" => headers, "body" => "ok"}
+        },
+        "response" => %{"vars" => %{"authorization" => @bearer}}
+      }
+
+      summary = %{
+        "steps" => [step, %{"name" => "Run", "calls" => [step]}],
+        "called_by" => %{
+          "calls" => 1,
+          "inputs" => %{"authorization" => @bearer},
+          "request" => %{"headers" => headers}
+        }
+      }
+
+      Alternera.Pipelines.PipelineExecution
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: t.id,
+        pipeline_id: Ecto.UUID.generate(),
+        exchange_id: Ecto.UUID.generate(),
+        method: "GET",
+        original_url: "https://a.test/x",
+        transformed_url: "https://a.test/x",
+        conditions_matched: true,
+        success: true,
+        summary: summary
+      })
+      |> Ash.create!(authorize?: false, tenant: t.id)
+
+      {:ok, summary: summary}
+    end
+
+    test "is masked for a reader who sees the tenant's values masked", %{tenant: t} do
+      assert {:ok, %{executions: [%{summary: shown}]}} =
+               run(PipelinesTools, :list_pipeline_executions, %{hours: 1}, t)
+
+      refute inspect(shown, limit: :infinity) =~ "5ecret"
+
+      assert [%{"vars" => vars, "written" => [written], "outputs" => outputs}, _run] =
+               shown["steps"]
+
+      assert vars == %{"authorization" => @mask, "copied" => @mask, "plain" => "kept"}
+      assert %{"old" => nil, "new" => @mask} = written
+
+      assert outputs == %{
+               "headers" => %{"authorization" => @mask, "accept" => "text/plain"},
+               "status" => 200
+             }
+    end
+
+    test "is as stored for a tenant admin", %{tenant: t, summary: summary} do
+      actor = TestHelpers.member_with_key(t, :tenant_admin)
+
+      assert {:ok, %{executions: [%{summary: ^summary}]}} =
+               PipelinesTools
+               |> Ash.ActionInput.for_action(:list_pipeline_executions, %{hours: 1},
+                 actor: actor,
+                 tenant: t.id
+               )
+               |> Ash.run_action()
     end
   end
 end

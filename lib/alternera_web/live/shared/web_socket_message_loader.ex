@@ -44,8 +44,9 @@ defmodule AlterneraWeb.Live.Shared.WebSocketMessageLoader do
   by the tenant.
   Masking happens here and never in storage: the recorder redacts, the
   pages mask (docs/internals/chapters/recording.adoc, "Masking").
-  `payload_binary` is left alone, as `DataMasker.get_displayable_body_content/3`
-  leaves HTTP binary bodies alone.
+  `payload_binary` is masked like the text: the patterns match bytes, and
+  a message recorded before text frames with control characters were stored
+  as text is there.
 
   ## Errors
 
@@ -121,7 +122,7 @@ defmodule AlterneraWeb.Live.Shared.WebSocketMessageLoader do
   defp mask_session_for_display(message, _tenant_id), do: message
 
   defp mask_payload_for_display(message, tenant_id) do
-    Enum.reduce([:payload_preview, :payload_text], message, fn key, acc ->
+    Enum.reduce([:payload_preview, :payload_text, :payload_binary], message, fn key, acc ->
       case Map.get(acc, key) do
         text when is_binary(text) -> Map.put(acc, key, DataMasker.mask_body(text, tenant_id))
         _ -> acc
@@ -215,7 +216,7 @@ defmodule AlterneraWeb.Live.Shared.WebSocketMessageLoader do
   Reads as the system actor: the button lives inside a details panel the
   current user has already been allowed to load. Returns `payload_text`,
   else the base64 of `payload_binary`, else `payload_preview` (or `""`),
-  the text forms masked under `scope`.
+  each masked under `scope`.
   """
   @spec fetch_payload(String.t(), String.t()) :: {:ok, String.t()} | {:error, term()}
   def fetch_payload(id, tenant_id), do: fetch_payload(id, tenant_id, tenant_id)
@@ -237,9 +238,14 @@ defmodule AlterneraWeb.Live.Shared.WebSocketMessageLoader do
       {:ok, message} ->
         payload =
           cond do
-            message.payload_text -> DataMasker.mask_body(message.payload_text, scope)
-            message.payload_binary -> Base.encode64(message.payload_binary)
-            true -> DataMasker.mask_body(message.payload_preview || "", scope)
+            message.payload_text ->
+              DataMasker.mask_body(message.payload_text, scope)
+
+            message.payload_binary ->
+              message.payload_binary |> DataMasker.mask_body(scope) |> Base.encode64()
+
+            true ->
+              DataMasker.mask_body(message.payload_preview || "", scope)
           end
 
         {:ok, payload}

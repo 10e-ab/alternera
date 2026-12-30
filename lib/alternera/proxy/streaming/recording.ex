@@ -943,7 +943,9 @@ defmodule Alternera.Proxy.Streaming.Recording do
       on_overflow: config.on_overflow,
       threshold: config.threshold,
       tenant_id: config.tenant_id,
-      record_id: acc.record_id,
+      # Names the file: its side, so that a request and a response body of
+      # one type are two files, and an id of its own without the exchange's.
+      record_id: "#{acc.record_id || Uniq.UUID.uuid7()}-#{direction}",
       url: config.url || acc.request_url,
       content_type: content_type,
       max_size: Map.get(config, :max_size)

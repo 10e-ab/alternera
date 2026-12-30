@@ -180,7 +180,7 @@ defmodule Alternera.Proxy.Authenticator do
 
     case get_proxy_authorization(headers) do
       nil -> handle_ip_auth_result(ip_auth_result, headers)
-      _presented -> authenticate_presented_credential(headers, ip_auth_result)
+      _presented -> authenticate_presented_credential(headers, ip_auth_result, client_ip)
     end
   end
 
@@ -200,8 +200,8 @@ defmodule Alternera.Proxy.Authenticator do
   #     than Basic): refused. Falling back to the address would hand a
   #     client that mistyped its credential to whoever registered its
   #     address.
-  defp authenticate_presented_credential(headers, ip_auth_result) do
-    case try_basic_auth(headers) do
+  defp authenticate_presented_credential(headers, ip_auth_result, client_ip) do
+    case try_basic_auth(headers, client_ip) do
       {:ok, client_id, _tenant_id, _display_name, _mock_version, _spy_version, _methods, _match} =
           credential ->
         case ip_auth_result do
@@ -332,14 +332,15 @@ defmodule Alternera.Proxy.Authenticator do
   end
 
   defp handle_ip_auth_result(ip_auth_result, headers) do
-    basic_auth_result = try_basic_auth(headers)
+    # No credential was presented: nothing is verified, so no address.
+    basic_auth_result = try_basic_auth(headers, nil)
     handle_basic_only_auth(basic_auth_result, ip_auth_result)
   end
 
-  defp try_basic_auth(headers) do
+  defp try_basic_auth(headers, client_ip) do
     case get_proxy_authorization(headers) do
       nil -> {:error, :no_auth_header}
-      auth_header -> authenticate_with_header(auth_header)
+      auth_header -> authenticate_with_header(auth_header, client_ip)
     end
   end
 
@@ -382,10 +383,14 @@ defmodule Alternera.Proxy.Authenticator do
     )
 
     # A credential the proxy could not look up keeps saying so, so that the
-    # refusal is not counted against the address (`AuthRateLimiter.record_failure/2`).
+    # refusal is not counted against the address (`AuthRateLimiter.record_failure/2`),
+    # and so does one it did not look at (`AuthRateLimiter.check_password/2`).
     case basic_auth_result do
-      {:error, :authentication_unavailable} = unavailable -> unavailable
-      _refused -> {:error, :authentication_failed}
+      {:error, reason} = unchecked when reason in [:authentication_unavailable, :rate_limited] ->
+        unchecked
+
+      _refused ->
+        {:error, :authentication_failed}
     end
   end
 
@@ -438,10 +443,11 @@ defmodule Alternera.Proxy.Authenticator do
 
   Credential verification itself still requires `:password` to be one of
   the user's methods (a user without the password method has no usable
-  password).
+  password). `client_ip` is the address the password came from, whose
+  checks are held to its failures left (`AuthRateLimiter.check_password/2`).
   """
-  def resolve_password_credentials(headers) do
-    case try_basic_auth(headers) do
+  def resolve_password_credentials(headers, client_ip) do
+    case try_basic_auth(headers, client_ip) do
       {:ok, client_id, _tenant_id, _display_name, _mock_version, _spy_version, _methods, _match} ->
         {:ok, client_id}
 
@@ -462,11 +468,11 @@ defmodule Alternera.Proxy.Authenticator do
   presented credential the same way, before the address, but applies the
   policy itself and has no place for the channel's own refusals.
 
-  Like `resolve_password_credentials/1`, verification requires `:password`
+  Like `resolve_password_credentials/2`, verification requires `:password`
   among the user's methods (a user without it has no usable password).
   """
-  def resolve_credential_identity(headers) do
-    case try_basic_auth(headers) do
+  def resolve_credential_identity(headers, client_ip) do
+    case try_basic_auth(headers, client_ip) do
       {:ok, client_id, tenant_id, display_name, mock_version, spy_version, methods, match} ->
         {:ok,
          %{
@@ -581,10 +587,10 @@ defmodule Alternera.Proxy.Authenticator do
   defp loopback?({0, 0, 0, 0, 0, 0, 0, 1}), do: true
   defp loopback?(_), do: false
 
-  defp authenticate_with_header(auth_header) do
+  defp authenticate_with_header(auth_header, client_ip) do
     with {:ok, credentials} <- parse_basic_auth(auth_header),
          {:ok, client_id, tenant_id, display_name, mock_version, spy_version, methods, match} <-
-           verify_credentials(credentials) do
+           verify_credentials(credentials, client_ip) do
       {:ok, client_id, tenant_id, display_name, mock_version, spy_version, methods, match}
     else
       error -> error
@@ -613,10 +619,21 @@ defmodule Alternera.Proxy.Authenticator do
     end
   end
 
-  defp verify_credentials({username, password}) do
+  defp verify_credentials({username, password} = credentials, client_ip) do
     # Check cache first
     cache_key = {username, hash_for_cache(password)}
 
+    with :miss <- verify_from_cache(username, cache_key) do
+      AuthRateLimiter.check_password(client_ip, fn ->
+        # Another connection may have verified the same password while this
+        # one waited its turn.
+        with :miss <- verify_from_cache(username, cache_key),
+             do: verify_uncached(credentials, cache_key)
+      end)
+    end
+  end
+
+  defp verify_from_cache(username, cache_key) do
     case check_cache(cache_key) do
       {:ok, client_id, tenant_id, display_name, mock_version, spy_version, methods, match} ->
         # The cache holds the (expensive) Bcrypt verification, never the
@@ -653,23 +670,26 @@ defmodule Alternera.Proxy.Authenticator do
         end
 
       :miss ->
-        Logger.debug("✗ Auth cache MISS for username: #{inspect(username)} - querying database")
-        # Cache miss, verify against database
-        case verify_from_database(username, password) do
-          {:ok, client_id, tenant_id, display_name, mock_version, spy_version, methods, match} ->
-            # Update cache
-            update_cache(
-              cache_key,
-              {client_id, tenant_id, display_name, mock_version, spy_version, methods, match}
-            )
+        :miss
+    end
+  end
 
-            Logger.debug("✓ Cached credentials for username: #{inspect(username)}")
+  defp verify_uncached({username, password}, cache_key) do
+    Logger.debug("✗ Auth cache MISS for username: #{inspect(username)} - querying database")
 
-            {:ok, client_id, tenant_id, display_name, mock_version, spy_version, methods, match}
+    case verify_from_database(username, password) do
+      {:ok, client_id, tenant_id, display_name, mock_version, spy_version, methods, match} ->
+        update_cache(
+          cache_key,
+          {client_id, tenant_id, display_name, mock_version, spy_version, methods, match}
+        )
 
-          error ->
-            error
-        end
+        Logger.debug("✓ Cached credentials for username: #{inspect(username)}")
+
+        {:ok, client_id, tenant_id, display_name, mock_version, spy_version, methods, match}
+
+      error ->
+        error
     end
   end
 
@@ -721,6 +741,19 @@ defmodule Alternera.Proxy.Authenticator do
   end
 
   defp verify_from_database(username, password) do
+    # Bytes PostgreSQL takes in no text value are nobody's username. Looked
+    # up, they fail the query, and the refusal passes for an outage, which
+    # is not counted against the address.
+    if String.valid?(username) and not String.contains?(username, "\0") do
+      look_up_and_verify(username, password)
+    else
+      Bcrypt.no_user_verify()
+      Logger.warning("No active client found with username: #{inspect(username)}")
+      {:error, :invalid_credentials}
+    end
+  end
+
+  defp look_up_and_verify(username, password) do
     require Ash.Query
 
     # Looks the user up by username, with two extra gates folded into the

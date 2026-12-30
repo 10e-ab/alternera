@@ -107,6 +107,8 @@ defmodule Alternera.Testing.Simulator.Sender do
       rows: Map.new(plan.rows, &{&1.id, &1}),
       due: Map.new(plan.rows, &{&1.id, index}),
       loader: loader(plan, share, start),
+      # The pipelines of the rows whose requests the loader hands over.
+      compiled: compiled(plan.recorded),
       # The loaded requests, in the order they are due.
       queue: :queue.new(),
       queued: 0,
@@ -152,6 +154,11 @@ defmodule Alternera.Testing.Simulator.Sender do
     pid
   end
 
+  defp compiled(nil), do: %{}
+
+  defp compiled(%{rows: rows, rest: rest}),
+    do: Map.new([rest | rows], &{&1.id, &1.compiled})
+
   defp ask(%{loader: nil} = state), do: %{state | loaded_all?: true}
 
   defp ask(%{asked?: false, loaded_all?: false, queued: queued} = state)
@@ -174,6 +181,7 @@ defmodule Alternera.Testing.Simulator.Sender do
     if behind > 0,
       do: count_run(state.run_id, :loader, :behind, [{:requests, behind}])
 
+    items = for item <- items, do: Map.put(item, :compiled, state.compiled[item.row_id])
     expect(state, items)
     queue = Enum.reduce(items, state.queue, &:queue.in/2)
 

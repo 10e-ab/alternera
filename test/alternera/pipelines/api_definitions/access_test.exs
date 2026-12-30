@@ -50,6 +50,26 @@ defmodule Alternera.Pipelines.ApiDefinitions.AccessTest do
   defp client(id, groups \\ [], scopes \\ []),
     do: %{client_id: id, groups: groups, scopes: scopes}
 
+  # An API of two GETs, each asking for its own scopes.
+  defp two_operations(path, scopes, other_path, other_scopes) do
+    get = &%{"get" => %{"security" => [%{"oauth" => &1}]}}
+
+    Access.entry(
+      %{
+        id: "api-2",
+        name: "two",
+        base_path: nil,
+        document: %{
+          "openapi" => "3.0.3",
+          "info" => %{"title" => "Two", "version" => "1"},
+          "paths" => %{path => get.(scopes), other_path => get.(other_scopes)}
+        },
+        scope_holders: %{}
+      },
+      ["api.example.com"]
+    )
+  end
+
   describe "requirements/1" do
     test "any one requirement is enough; one asking for nothing opens it" do
       assert Access.requirements([%{"a" => ["x"]}, %{"b" => ["y", "z"]}]) == [["x"], ["y", "z"]]
@@ -249,7 +269,11 @@ defmodule Alternera.Pipelines.ApiDefinitions.AccessTest do
             "/shop/users/%zz",
             "/shop/users/..;",
             "/shop/users/..;x/admin",
-            "/shop/users/%2e%2e;jsessionid=1"
+            "/shop/users/%2e%2e;jsessionid=1",
+            # Only path parameters: an empty segment for a server that drops them.
+            "/shop/users/;id=7",
+            "/;x/shop/users",
+            "/shop/;/users"
           ] do
         assert {:refuse, %{type: "forbidden", status: 403}} =
                  Access.decide([entry()], request("GET", path, reader)),
@@ -269,6 +293,141 @@ defmodule Alternera.Pipelines.ApiDefinitions.AccessTest do
 
       assert {:refuse, %{type: "forbidden"}} =
                Access.decide([entry()], request("GET", "/Shop/Users", client(@admin)))
+    end
+
+    test "a spelling an upstream may read as a more specific operation is refused" do
+      # `/users/me` is open and `/users/{id}` asks for admin. A server that
+      # drops path parameters (`;v=1`) or ignores case serves the literal;
+      # the check must not grant the request under the template instead.
+      admin = client(@admin, [], ["admin"])
+
+      for path <- ["/shop/users/me;v=1", "/shop/users/me;", "/shop/users/ME", "/shop/users/Me;x"] do
+        assert {:refuse, %{type: "forbidden", status: 403}} =
+                 Access.decide([entry()], request("GET", path, admin)),
+               path
+      end
+
+      # Path parameters and case that bring in no other operation are the
+      # client's to send: an id with a matrix parameter, an id in capitals.
+      for path <- ["/shop/users/7;v=1", "/shop/users/Ada", "/shop/users/7;a=1;b=2"] do
+        assert {:granted, _} = Access.decide([entry()], request("GET", path, admin)), path
+      end
+
+      # A method the literal lacks: no other operation either way.
+      assert {:granted, _} = Access.decide([entry()], request("DELETE", "/shop/users/ME", admin))
+
+      # HEAD is the GET: `/users/me` for a server that ignores case.
+      assert {:refuse, %{status: 403}} =
+               Access.decide([entry()], request("HEAD", "/shop/users/ME", admin))
+    end
+
+    test "a looser reading that brings in an operation of the same shape is refused too" do
+      # `/a/C/b` is `/a/{x}/b` as written; ignoring case it is `/a/c/{y}` as well.
+      entry =
+        Access.entry(
+          %{
+            id: "api-2",
+            name: "two",
+            base_path: nil,
+            document: %{
+              "openapi" => "3.0.3",
+              "info" => %{"title" => "Two", "version" => "1"},
+              "paths" => %{
+                "/a/{x}/b" => %{"get" => %{"security" => [%{"oauth" => ["read"]}]}},
+                "/a/c/{y}" => %{"get" => %{"security" => [%{"oauth" => ["admin"]}]}}
+              },
+              "components" => %{
+                "securitySchemes" => %{"oauth" => %{"type" => "oauth2", "flows" => %{}}}
+              }
+            },
+            scope_holders: %{}
+          },
+          ["api.example.com"]
+        )
+
+      reader = client(@monitor, [], ["read"])
+      assert {:granted, _} = Access.decide([entry], request("GET", "/a/d/b", reader))
+      assert {:refuse, %{status: 403}} = Access.decide([entry], request("GET", "/a/C/b", reader))
+    end
+
+    test "a documented path in capitals is found by a request in lower case" do
+      # `/users/exportall` is `/users/{id}` as written; a server that ignores
+      # case serves `/users/exportAll`, which asks for more.
+      entry =
+        two_operations("/users/{id}", ["read"], "/users/exportAll", ["admin"])
+
+      reader = client(@monitor, [], ["read"])
+      assert {:granted, _} = Access.decide([entry], request("GET", "/users/7", reader))
+
+      for path <- ["/users/exportall", "/users/EXPORTALL", "/users/exportall;v=1"] do
+        assert {:refuse, %{status: 403}} = Access.decide([entry], request("GET", path, reader)),
+               path
+      end
+
+      # Two operations that ask for the same are one to the check.
+      same = two_operations("/users/{id}", ["read"], "/users/exportAll", ["read"])
+      assert {:granted, _} = Access.decide([same], request("GET", "/users/exportall", reader))
+    end
+
+    test "an escaped semicolon starts path parameters too" do
+      entry = two_operations("/users/{id}", ["read"], "/users/export", ["admin"])
+      reader = client(@monitor, [], ["read"])
+
+      for path <- ["/users/export%3Bv=1", "/users/export%3b"] do
+        assert {:refuse, %{status: 403}} = Access.decide([entry], request("GET", path, reader)),
+               path
+      end
+
+      assert {:granted, _} = Access.decide([entry], request("GET", "/users/a%3Bb", reader))
+      assert {:refuse, _} = Access.decide([entry()], request("GET", "/shop%3Bx/users"))
+    end
+
+    test "a base path or operation saved with an escaped character is still matched" do
+      entry =
+        Access.entry(
+          %{
+            id: "api-3",
+            name: "cafe",
+            base_path: "/caf%65",
+            document: %{
+              "openapi" => "3.0.3",
+              "info" => %{"title" => "Cafe", "version" => "1"},
+              "paths" => %{"/m%65nu" => %{"get" => %{"security" => [%{"oauth" => ["read"]}]}}}
+            },
+            scope_holders: %{}
+          },
+          ["api.example.com"]
+        )
+
+      for path <- ["/cafe/menu", "/caf%65/m%65nu"] do
+        assert {:refuse, %{type: "unauthenticated"}} =
+                 Access.decide([entry], request("GET", path)),
+               path
+      end
+    end
+
+    test "an escaped unreserved character is read as the character" do
+      # RFC 3986 makes `%6De` and `me` one path; the forward door forwards
+      # what its client wrote, so the check decodes for itself.
+      assert Access.decide([entry()], request("GET", "/shop/users/%6De")) == :pass
+
+      assert {:refuse, %{type: "unauthenticated"}} =
+               Access.decide([entry()], request("GET", "/%73hop/users"))
+
+      assert {:refuse, %{type: "unauthenticated"}} =
+               Access.decide([entry()], request("GET", "/sho%70/users/7"))
+    end
+
+    test "path parameters on the base path do not take a request out of the API" do
+      for path <- ["/shop;x/users", "/shop;/users/7", "/SHOP;jsessionid=1/admin"] do
+        assert {:refuse, %{type: "forbidden", status: 403}} =
+                 Access.decide([entry()], request("GET", path)),
+               path
+      end
+
+      # Outside the base path either way: not the API's.
+      assert Access.decide([entry()], request("GET", "/other;x/users")) == :pass
+      assert Access.decide([entry()], request("GET", "/shopping;x/users")) == :pass
     end
 
     test "a method the literal path lacks falls to the template that has it" do

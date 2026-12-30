@@ -13,7 +13,8 @@ defmodule Alternera.Testing.Simulator.Run do
   The run ends when:
 
     * its time is out and the last answers are in: `:finished`
-    * somebody stopped it, or deleted its simulation: `:stopped`
+    * somebody stopped it, or deleted its simulation, or who started it may
+      no longer run it, or its tenant was disabled: `:stopped`
     * more than `stop_at_failed_percent` of the last ten seconds' requests
       failed, the simulator was turned off, or a node joined the cluster that
       does not know the run: `:failing`
@@ -31,7 +32,8 @@ defmodule Alternera.Testing.Simulator.Run do
   `Simulator.sweep_interrupted/0`.
 
   One run of a simulation goes at a time, in the whole cluster: a run opens
-  under a lock every node takes part in, and only when no node has one.
+  under a lock every node takes part in, and only when no node has one. So
+  many runs go at once for a tenant and on a node (`Simulator.Limits.max_runs/0`).
   """
 
   use GenServer, restart: :temporary
@@ -59,6 +61,7 @@ defmodule Alternera.Testing.Simulator.Run do
   # cut off.
   @settle_ms 500
   @lock_retries 5
+  @limits_retries 10
   # How far ahead the senders on load nodes start, so that each has its share
   # before the moment, and a little more for each node.
   @start_ahead_ms 1_000
@@ -164,11 +167,38 @@ defmodule Alternera.Testing.Simulator.Run do
     lock = {{__MODULE__, plan.simulation_id}, self()}
 
     start = fn ->
-      if Runs.going?(plan.simulation_id), do: {:refused, already_running()}, else: open.()
+      if Runs.going?(plan.simulation_id),
+        do: {:refused, already_running()},
+        else: within_limits(plan, open)
     end
 
     case :global.trans(lock, start, Runs.nodes(), @lock_retries) do
       :aborted -> {:refused, already_running()}
+      result -> result
+    end
+  end
+
+  # Counted and opened under one lock of the cluster's, taken after the
+  # simulation's own, so that starts at once do not all find room.
+  defp within_limits(plan, open) do
+    start = fn ->
+      max = Limits.max_runs()
+
+      cond do
+        length(Runs.active(plan.tenant_id)) >= max.tenant ->
+          {:refused,
+           "This tenant has #{max.tenant} runs going, the most at once. Stop one first."}
+
+        Runs.owned(node()) >= max.node ->
+          {:refused, "This proxy has #{max.node} runs going, the most at once. Try again later."}
+
+        true ->
+          open.()
+      end
+    end
+
+    case :global.trans({{__MODULE__, :limits}, self()}, start, Runs.nodes(), @limits_retries) do
+      :aborted -> {:refused, "Other runs are starting. Try again."}
       result -> result
     end
   end
@@ -241,6 +271,9 @@ defmodule Alternera.Testing.Simulator.Run do
       TenantFeatures.off?(state.plan.tenant_id, :simulator) ->
         end_run(state, :failing, "The simulator was turned off for this tenant.")
 
+      reason = rem(state.ticks, Limits.check_starter_s()) == 0 && ended_right(state.plan) ->
+        end_run(state, :stopped, reason)
+
       failing != nil and failing > state.plan.stop_at_failed_percent ->
         end_run(state, :failing, "#{round(failing)}% of the last ten seconds' requests failed.")
 
@@ -297,6 +330,16 @@ defmodule Alternera.Testing.Simulator.Run do
   end
 
   def handle_info({:EXIT, _pid, _reason}, state), do: {:noreply, state}
+
+  # Nobody watches a run that goes on for a day: it ends with the right of
+  # who started it, or with its tenant. Nil when both stand, or cannot be
+  # read now.
+  defp ended_right(plan) do
+    case Simulator.may_go_on(plan) do
+      :ok -> nil
+      {:ended, reason} -> reason
+    end
+  end
 
   # A share that ends before its time: what it had left of the steady rows
   # is counted as not sent, in the second it was lost.

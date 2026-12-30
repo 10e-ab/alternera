@@ -656,7 +656,11 @@ Refresh is periodic (`cache_refresh_ms`, default 30 seconds) and
 synchronous on writes: the Ash resources run
 `SiteCache.RefreshChange` as a change hook, so the local node is coherent
 before a create or update returns. Other nodes pick the change up on their
-next periodic tick; see <<multi-instance>>. A reload inserts the new rows
+next periodic tick; see <<multi-instance>>. A site's create, update and
+destroy also clear the tenant's pipelines cache, on every node at once
+(`Pipelines.Changes.ClearCacheAfterSiteChange`): the API access table
+there holds the site's hostnames, and must have a new one before any
+node's door serves it. A reload inserts the new rows
 and then deletes the keys that are no longer among them, so a lookup never
 meets an empty table.
 

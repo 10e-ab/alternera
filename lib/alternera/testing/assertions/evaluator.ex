@@ -70,6 +70,11 @@ defmodule Alternera.Testing.Assertions.Evaluator do
     "step_output" => Assertions.StepSpyAssertion
   }
 
+  # The fields of an assertion in which `{{VARIABLE}}` is resolved.
+  @substituted_fields ["value", "expected_value", "pattern", "header_name", "contains"]
+
+  @secret_reason "Assertion failed; the compared value is a secret variable"
+
   @doc "The assertion types an expectation may have."
   @spec types() :: [String.t()]
   def types, do: Map.keys(@evaluators)
@@ -93,6 +98,10 @@ defmodule Alternera.Testing.Assertions.Evaluator do
   ## Options
 
   - `:variables` - A map of variables for `{{VARIABLE}}` substitution in assertion values
+  - `:secret_keys` - The names in `:variables` that are secret
+    (`VariableSubstitutor.load_variables_with_secrets/2`). An assertion that
+    takes one compares with its value and reports the reference: see
+    `evaluate_single_assertion/5`.
   - `:global_ignore_fields` - Tenant-wide JSON paths dropped from both sides of
     every body `equals` assertion (see `Alternera.Testing.Assertions.IgnoreFields`).
     Folded into the structure up front, so nothing below this function needs to
@@ -114,6 +123,7 @@ defmodule Alternera.Testing.Assertions.Evaluator do
   def evaluate(assertions_structure, request, response, opts) when is_map(assertions_structure) do
     start_time = System.monotonic_time(:microsecond)
     variables = Keyword.get(opts, :variables, %{})
+    secret_keys = Keyword.get(opts, :secret_keys, [])
 
     structure =
       IgnoreFields.apply_global(
@@ -121,7 +131,7 @@ defmodule Alternera.Testing.Assertions.Evaluator do
         Keyword.get(opts, :global_ignore_fields, [])
       )
 
-    result = evaluate_group(structure, request, response, variables)
+    result = evaluate_group(structure, request, response, variables, secret_keys)
 
     evaluation_duration = System.monotonic_time(:microsecond) - start_time
 
@@ -170,7 +180,7 @@ defmodule Alternera.Testing.Assertions.Evaluator do
 
   Returns `{:ok, result}` if the group passes, `{:error, result}` if it fails.
   """
-  def evaluate_group(group, request, response, variables \\ %{}) do
+  def evaluate_group(group, request, response, variables \\ %{}, secret_keys \\ []) do
     combinator = Map.get(group, "combinator", "and")
     not_flag = Map.get(group, "not", false)
     enabled = Map.get(group, "enabled", true)
@@ -182,7 +192,7 @@ defmodule Alternera.Testing.Assertions.Evaluator do
         group
         |> Map.get("assertions", [])
         |> Enum.map(fn assertion ->
-          evaluate_single_assertion(assertion, request, response, variables)
+          evaluate_single_assertion(assertion, request, response, variables, secret_keys)
         end)
 
       # Evaluate all nested groups recursively
@@ -190,7 +200,7 @@ defmodule Alternera.Testing.Assertions.Evaluator do
         group
         |> Map.get("groups", [])
         |> Enum.map(fn nested_group ->
-          evaluate_group(nested_group, request, response, variables)
+          evaluate_group(nested_group, request, response, variables, secret_keys)
         end)
 
       # Combine assertion and group results
@@ -288,8 +298,24 @@ defmodule Alternera.Testing.Assertions.Evaluator do
   Evaluates a single assertion.
 
   Returns `{:ok, result}` if the assertion passes, `{:error, result}` if it fails.
+
+  An assertion that takes the value of a variable named in `secret_keys`
+  is judged on the value and reports none of it: the result goes to the
+  client in `alternera-test-failure-reason`, into the execution row, onto
+  the Tests pages and into the log, and a secret variable is shown to no
+  role. A failure says `@secret_reason`, with `expected` the assertion's
+  own text and the secret left as its reference (`Bearer {{TOKEN}}`), and
+  no `actual`; a pass keeps no `details`, which would hold the value it
+  equals. The evaluator's own reason is dropped whole and not searched for
+  the value: it may quote it cut short, case-folded or JSON-encoded.
   """
-  def evaluate_single_assertion(assertion, request, response, variables \\ %{}) do
+  def evaluate_single_assertion(
+        assertion,
+        request,
+        response,
+        variables \\ %{},
+        secret_keys \\ []
+      ) do
     type = Map.get(assertion, "type")
     enabled = Map.get(assertion, "enabled", true)
     assertion_id = Map.get(assertion, "id")
@@ -297,6 +323,11 @@ defmodule Alternera.Testing.Assertions.Evaluator do
 
     # Substitute variables in assertion values
     substituted_assertion = substitute_assertion_variables(assertion, variables)
+
+    # The assertion as it may be shown: plain variables resolved, a secret
+    # one left as its reference. It differs exactly when a secret was taken.
+    shown_assertion = shown_assertion(assertion, substituted_assertion, variables, secret_keys)
+    secret? = shown_assertion != substituted_assertion
 
     # Skip disabled assertions (treat as passing)
     if enabled do
@@ -313,7 +344,22 @@ defmodule Alternera.Testing.Assertions.Evaluator do
                description: description,
                enabled: true,
                passed: true,
-               details: details
+               details: if(secret?, do: %{}, else: details)
+             }}
+
+          {:error, _reason} when secret? ->
+            {:error,
+             %{
+               type: :assertion,
+               assertion_type: type,
+               assertion_id: assertion_id,
+               description: description,
+               enabled: true,
+               passed: false,
+               reason: @secret_reason,
+               expected: compared_text(shown_assertion),
+               actual: nil,
+               operator: Map.get(assertion, "operator")
              }}
 
           {:error, reason} ->
@@ -378,12 +424,21 @@ defmodule Alternera.Testing.Assertions.Evaluator do
   end
 
   defp substitute_assertion_variables(assertion, variables) do
-    assertion
-    |> maybe_substitute_field("value", variables)
-    |> maybe_substitute_field("expected_value", variables)
-    |> maybe_substitute_field("pattern", variables)
-    |> maybe_substitute_field("header_name", variables)
-    |> maybe_substitute_field("contains", variables)
+    Enum.reduce(@substituted_fields, assertion, &maybe_substitute_field(&2, &1, variables))
+  end
+
+  defp shown_assertion(_assertion, substituted, _variables, []), do: substituted
+
+  defp shown_assertion(assertion, _substituted, variables, secret_keys),
+    do: substitute_assertion_variables(assertion, Map.drop(variables, secret_keys))
+
+  # What a failed assertion says it compared with, in the order
+  # `extract_expected_actual/2` reads it.
+  defp compared_text(shown_assertion) do
+    Enum.find_value(
+      ["value", "expected_value", "pattern", "contains"],
+      &Map.get(shown_assertion, &1)
+    )
   end
 
   defp maybe_substitute_field(assertion, field, variables) do

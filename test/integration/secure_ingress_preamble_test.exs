@@ -25,6 +25,7 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
   alias Alternera.Proxy.Authenticator
   alias Alternera.Proxy.AuthRateLimiter
   alias Alternera.Proxy.Streaming.H2HpackCodecPair
+  alias Alternera.Settings.Defaults
   alias Alternera.Test.MtlsFixtures
   alias Alternera.TrafficRepo
 
@@ -766,6 +767,42 @@ defmodule Alternera.Integration.SecureIngressPreambleTest do
       assert AuthRateLimiter.get_failure_count("127.0.0.1") == failures_at_block,
              ":rate_limited is the limiter refusing — re-recording it would " <>
                "extend the block indefinitely"
+    end
+
+    test "a channel whose IP is blocked while its password waits is told apart", ctx do
+      # Every place to verify a password from this address is taken
+      # (`AuthRateLimiter.check_password/2`), so the channel's waits.
+      test = self()
+
+      holders =
+        for _ <- 1..Defaults.failed_auth_max_attempts() do
+          spawn_link(fn ->
+            AuthRateLimiter.check_password("127.0.0.1", fn ->
+              send(test, :holding)
+              receive do: (:go -> :ok)
+            end)
+          end)
+        end
+
+      for _ <- holders, do: assert_receive(:holding, 5_000)
+
+      ref =
+        :telemetry_test.attach_event_handlers(test, [[:alternera, :secure_ingress, :preamble]])
+
+      on_exit(fn -> :telemetry.detach(ref) end)
+
+      sock =
+        rpsr_connect!(ctx.port, identity: :client, auth: {ctx.client.username, ctx.password})
+
+      assert {:error, :timeout} = :ssl.recv(sock, 0, 300)
+      for _ <- 1..12, do: AuthRateLimiter.record_failure("127.0.0.1")
+      Enum.each(holders, &send(&1, :go))
+
+      assert {:error, :closed} = :ssl.recv(sock, 0, 5_000)
+
+      assert_receive {[:alternera, :secure_ingress, :preamble], ^ref, _,
+                      %{result: :refused, reason: :rate_limited}},
+                     5_000
     end
 
     test "a blocked IP with NO credential is still admitted", ctx do

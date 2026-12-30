@@ -3580,12 +3580,11 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     DataMasker.get_displayable_body_content(record, tenant_id, body_type)
   end
 
-  # The text forms are masked as the WebSocket tabs mask them; a binary
-  # payload cannot be.
+  # Masked as the WebSocket tabs mask them.
   defp get_websocket_payload(record, scope) do
     cond do
       record.payload_text -> DataMasker.mask_body(record.payload_text, scope)
-      record.payload_binary -> record.payload_binary
+      record.payload_binary -> DataMasker.mask_body(record.payload_binary, scope)
       true -> DataMasker.mask_body(record.payload_preview || "", scope)
     end
   end

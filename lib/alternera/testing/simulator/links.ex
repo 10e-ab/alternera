@@ -53,6 +53,11 @@ defmodule Alternera.Testing.Simulator.Links do
   # One value, and all of a run's, in bytes of the external term format.
   @max_value_bytes 65_536
   @max_run_bytes 67_108_864
+  # A name, and a recorded value, which may be a token.
+  @max_name_bytes 256
+  @max_recorded_bytes 8_192
+  # What the table holds of an entry beside its name and values.
+  @entry_bytes 128
 
   @type copy :: String.t()
   @type recalled :: {:ok, term()} | :failed | :wait | :none
@@ -102,11 +107,15 @@ defmodule Alternera.Testing.Simulator.Links do
   @spec key(String.t(), String.t(), term()) :: String.t()
   def key(place, name, recorded), do: Enum.join([place, name, to_string(recorded)], "|")
 
-  @doc "A store key taken apart, or `:error` for one whose place this node did not sign."
+  @doc """
+  A store key taken apart, or `:error` for one whose place this node did not
+  sign, or whose name or recorded value is longer than one the run keeps.
+  """
   @spec parse(term()) :: {:ok, place(), String.t()} | :error
   def parse(key) when is_binary(key) do
     with [run_id, copy, source, due, mode, signature, name, recorded]
-         when run_id != "" and name != "" <- String.split(key, "|", parts: 8),
+         when run_id != "" and name != "" and byte_size(name) <= @max_name_bytes and
+                byte_size(recorded) <= @max_recorded_bytes <- String.split(key, "|", parts: 8),
          true <- signed?(Enum.join([run_id, copy, source, due, mode], "|"), signature),
          {due, ""} <- Integer.parse(due) do
       source = if source == "", do: nil, else: source
@@ -164,11 +173,49 @@ defmodule Alternera.Testing.Simulator.Links do
   @spec claim(String.t(), String.t()) :: boolean()
   def claim(run_id, source), do: :ets.insert_new(@table, {{run_id, :makes, source}, :asked})
 
-  @doc "Says that `source` makes the value of `name` for `recorded`."
-  @spec declare(String.t(), String.t(), String.t(), term()) :: :ok
+  @doc """
+  Says that `source` makes the value of `name` for `recorded`. It counts
+  against the run's limit as a value does: a script says it, as often as it
+  likes.
+  """
+  @spec declare(String.t(), String.t(), String.t(), term()) :: :ok | {:error, :store_full}
   def declare(run_id, source, name, recorded) do
-    :ets.insert(@table, {{run_id, :maker, name, to_string(recorded)}, source})
-    :ok
+    recorded = to_string(recorded)
+    key = {run_id, :maker, name, recorded}
+    bytes = byte_size(name) + byte_size(recorded) + @entry_bytes
+
+    cond do
+      :ets.update_element(@table, key, {2, source}) ->
+        :ok
+
+      not reserve(run_id, bytes) ->
+        {:error, :store_full}
+
+      # Another connection said it meanwhile.
+      not :ets.insert_new(@table, {key, source}) ->
+        give_back(run_id, bytes)
+        :ok
+
+      true ->
+        :ok
+    end
+  end
+
+  # Takes `bytes` of the run's room, or none of it.
+  defp reserve(run_id, bytes) do
+    counter = {run_id, :bytes}
+
+    if :ets.update_counter(@table, counter, bytes, {counter, 0}) > @max_run_bytes do
+      give_back(run_id, bytes)
+      false
+    else
+      true
+    end
+  end
+
+  defp give_back(run_id, bytes) do
+    counter = {run_id, :bytes}
+    :ets.update_counter(@table, counter, -bytes, {counter, 0})
   end
 
   @doc "Says that all `source` makes has been declared."
@@ -192,32 +239,45 @@ defmodule Alternera.Testing.Simulator.Links do
     key = {run_id, :value, copy, name, recorded}
     bytes = :erlang.external_size(value) + byte_size(name) + byte_size(recorded)
 
-    # A value written again takes the room of the new one only: the entry
-    # keeps its size, which is given back here.
+    kept = if is_nil(value), do: :failed, else: {:ok, value}
+
+    with :ok <- if(bytes > @max_value_bytes, do: {:error, :store_value_too_large}, else: :ok),
+         :ok <- keep(run_id, {key, kept, bytes}) do
+      if source, do: declare(run_id, source, name, recorded), else: :ok
+    end
+  end
+
+  # A value written again takes the room of the new one only: the entry
+  # keeps its size. Connections write one value at once, so the entry is
+  # replaced only while it has the size that was reckoned with; else the
+  # count would drift from what is held.
+  defp keep(run_id, {key, kept, bytes} = entry) do
     before =
       case :ets.lookup(@table, key) do
         [{_key, _kept, size}] -> size
-        [] -> 0
+        [] -> nil
       end
 
-    added = bytes - before
+    added = bytes - (before || 0)
 
     cond do
-      bytes > @max_value_bytes ->
-        {:error, :store_value_too_large}
-
-      :ets.update_counter(@table, {run_id, :bytes}, added, {{run_id, :bytes}, 0}) >
-          @max_run_bytes ->
-        # A refused value takes no room.
-        :ets.update_counter(@table, {run_id, :bytes}, -added)
+      added > 0 and not reserve(run_id, added) ->
         {:error, :store_full}
 
-      true ->
-        kept = if is_nil(value), do: :failed, else: {:ok, value}
-        :ets.insert(@table, {key, kept, bytes})
-        if source, do: declare(run_id, source, name, recorded)
+      replaced?(entry, before) ->
+        if added < 0, do: give_back(run_id, -added)
         :ok
+
+      true ->
+        if added > 0, do: give_back(run_id, added)
+        keep(run_id, {key, kept, bytes})
     end
+  end
+
+  defp replaced?(entry, nil), do: :ets.insert_new(@table, entry)
+
+  defp replaced?({key, _kept, _bytes} = entry, before) do
+    :ets.select_replace(@table, [{{key, :_, before}, [], [{:const, entry}]}]) == 1
   end
 
   @doc """

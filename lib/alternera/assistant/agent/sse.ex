@@ -12,17 +12,24 @@ defmodule Alternera.Assistant.Agent.Sse do
   are not followed, so the key never goes to another host.
 
   `req_options` are added to the request's own: a tenant's model server is
-  dialed at a checked address and named through
-  `connect_options: [hostname: ...]` (`Assistant.Backends.api_config/2`).
+  dialed at a checked address and named with `server_name: name`
+  (`Assistant.Backends.api_config/2`), over a connection of the call's own
+  (`Agent.PinnedCall`).
   With `alternera_record: tenant_id` (`Assistant.Recording.route/2`) the
   call goes through the proxy's forward door instead
   (`Proxy.InternalHttpClient.stream/7`), attributed to that tenant and
   marked as the assistant's own (`Alternera.AssistantTraffic`), and
   is recorded there as an exchange.
+
+  An answer is read up to a bound, since a tenant chooses the server and
+  the memory is the node's: one event, the whole stream, and a model list
+  each have a most, past which the call ends in `{:error, {:too_large,
+  bytes}}`. No compressed answer is asked for or unpacked.
   """
 
   require Logger
 
+  alias Alternera.Assistant.Agent.PinnedCall
   alias Alternera.Proxy.InternalHttpClient
 
   # A turn's model call streams, so the wait is for the next chunk, not the
@@ -33,6 +40,19 @@ defmodule Alternera.Assistant.Agent.Sse do
   # connection. The answer's head waits `@receive_timeout_ms`, as each
   # chunk does.
   @connect_timeout_ms 60_000
+
+  # One event with no end yet. A real one is a few hundred bytes; a server
+  # that sends a tool call's arguments as one event may need far more.
+  @max_event_bytes 4 * 1024 * 1024
+
+  # A whole streamed answer: some 400 bytes an output token at most, for
+  # more tokens than any model answers with in a turn.
+  @max_stream_bytes 128 * 1024 * 1024
+
+  # A provider's model list, and how long it may take in all: the settings
+  # page waits for it.
+  @max_list_bytes 8 * 1024 * 1024
+  @list_timeout_ms 30_000
 
   @spec post(
           String.t(),
@@ -58,14 +78,16 @@ defmodule Alternera.Assistant.Agent.Sse do
     into = fn {:data, chunk}, {req, resp} ->
       resp =
         if resp.status in 200..299 do
-          state = Req.Response.get_private(resp, :sse, %{buffer: "", acc: acc})
-          {buffer, acc} = feed(state.buffer, chunk, state.acc, handle)
-          Req.Response.put_private(resp, :sse, %{buffer: buffer, acc: acc})
+          state = Req.Response.get_private(resp, :sse, new_state(acc))
+          Req.Response.put_private(resp, :sse, fed(state, chunk, handle))
         else
           Req.Response.update_private(resp, :error_body, cap(chunk), &cap(&1 <> chunk))
         end
 
-      {:cont, {req, resp}}
+      case Req.Response.get_private(resp, :sse) do
+        %{too_large: bytes} when is_integer(bytes) -> {:halt, {req, resp}}
+        _state -> {:cont, {req, resp}}
+      end
     end
 
     case Req.post(
@@ -78,14 +100,10 @@ defmodule Alternera.Assistant.Agent.Sse do
              # A redirect could carry the key to another host.
              redirect: false,
              receive_timeout: @receive_timeout_ms
-           ] ++ req_options
+           ] ++ dialed(req_options)
          ) do
       {:ok, %Req.Response{status: status} = resp} when status in 200..299 ->
-        %{buffer: buffer, acc: acc} =
-          Req.Response.get_private(resp, :sse, %{buffer: "", acc: acc})
-
-        {_rest, acc} = feed(buffer, "\n\n", acc, handle)
-        {:ok, acc}
+        resp |> Req.Response.get_private(:sse, new_state(acc)) |> finish(handle)
 
       {:ok, %Req.Response{status: status} = resp} ->
         body = Req.Response.get_private(resp, :error_body, "")
@@ -112,14 +130,16 @@ defmodule Alternera.Assistant.Agent.Sse do
 
     handle_chunk = fn
       status, chunk, state when status in 200..299 ->
-        {buffer, acc} = feed(state.buffer, chunk, state.acc, handle)
-        %{state | buffer: buffer, acc: acc}
+        case fed(state, chunk, handle) do
+          %{too_large: bytes} when is_integer(bytes) -> {:halt, {:too_large, bytes}}
+          state -> state
+        end
 
       _status, chunk, state ->
         %{state | error_body: cap(state.error_body <> chunk)}
     end
 
-    state = %{buffer: "", acc: acc, error_body: ""}
+    state = acc |> new_state() |> Map.put(:error_body, "")
 
     case InternalHttpClient.stream("POST", url, headers, Jason.encode!(body), state, handle_chunk,
            tenant_id: tenant_id,
@@ -127,9 +147,8 @@ defmodule Alternera.Assistant.Agent.Sse do
            timeout: @connect_timeout_ms,
            receive_timeout: @receive_timeout_ms
          ) do
-      {:ok, status, _headers, %{buffer: buffer, acc: acc}} when status in 200..299 ->
-        {_rest, acc} = feed(buffer, "\n\n", acc, handle)
-        {:ok, acc}
+      {:ok, status, _headers, state} when status in 200..299 ->
+        finish(state, handle)
 
       {:ok, status, _headers, %{error_body: body}} ->
         Logger.error(
@@ -139,6 +158,9 @@ defmodule Alternera.Assistant.Agent.Sse do
 
         {:error, {:http, status, body}}
 
+      {:error, {:response_failed, {:too_large, bytes}}} ->
+        too_large(bytes)
+
       {:error, error} ->
         Logger.error(
           "[Assistant] model API not reached through the proxy: " <>
@@ -146,6 +168,41 @@ defmodule Alternera.Assistant.Agent.Sse do
         )
 
         {:error, {:unreachable, error}}
+    end
+  end
+
+  defp new_state(acc), do: %{buffer: "", acc: acc, total: 0, too_large: nil}
+
+  # A chunk more of the stream, or the bound it passed.
+  defp fed(%{total: total} = state, chunk, handle) do
+    total = total + byte_size(chunk)
+
+    if total > @max_stream_bytes do
+      %{state | too_large: @max_stream_bytes}
+    else
+      {buffer, acc} = feed(state.buffer, chunk, state.acc, handle)
+      too_large = if byte_size(buffer) > @max_event_bytes, do: @max_event_bytes
+      %{state | buffer: buffer, acc: acc, total: total, too_large: too_large}
+    end
+  end
+
+  defp finish(%{too_large: bytes}, _handle) when is_integer(bytes), do: too_large(bytes)
+
+  defp finish(%{buffer: buffer, acc: acc}, handle) do
+    {_rest, acc} = feed(buffer, "\n\n", acc, handle)
+    {:ok, acc}
+  end
+
+  defp too_large(bytes) do
+    Logger.error("[Assistant] model API answer given up on: more than #{bytes} bytes")
+    {:error, {:too_large, bytes}}
+  end
+
+  # `:server_name` as the adapter that dials the URL's address by it.
+  defp dialed(req_options) do
+    case Keyword.pop(req_options, :server_name) do
+      {nil, req_options} -> req_options
+      {name, req_options} -> PinnedCall.options(name) ++ req_options
     end
   end
 
@@ -158,6 +215,24 @@ defmodule Alternera.Assistant.Agent.Sse do
   @spec get_model_ids(String.t(), [{String.t(), String.t()}], keyword()) ::
           {:ok, [String.t()]} | {:error, term()}
   def get_model_ids(url, headers, opts) do
+    deadline = System.monotonic_time(:millisecond) + @list_timeout_ms
+
+    into = fn {:data, chunk}, {req, resp} ->
+      body = resp.body <> chunk
+
+      cond do
+        byte_size(body) > @max_list_bytes ->
+          {:halt, {req, Req.Response.put_private(resp, :gave_up, {:too_large, @max_list_bytes})}}
+
+        System.monotonic_time(:millisecond) > deadline ->
+          timeout = {:unreachable, Req.TransportError.exception(reason: :timeout)}
+          {:halt, {req, Req.Response.put_private(resp, :gave_up, timeout)}}
+
+        true ->
+          {:cont, {req, %{resp | body: body}}}
+      end
+    end
+
     case Req.get(
            url,
            [
@@ -165,24 +240,36 @@ defmodule Alternera.Assistant.Agent.Sse do
              params: Keyword.get(opts, :params, []),
              retry: false,
              redirect: false,
+             into: into,
+             # Read as it comes, bounded, and decoded in `listed/1`.
+             decode_body: false,
              receive_timeout: 15_000
-           ] ++ Keyword.get(opts, :req_options, [])
+           ] ++ dialed(Keyword.get(opts, :req_options, []))
          ) do
-      {:ok, %Req.Response{status: 200, body: %{"data" => models}}} when is_list(models) ->
-        {:ok, for(%{"id" => id} <- models, is_binary(id), do: id)}
+      {:ok, %Req.Response{private: %{gave_up: reason}}} ->
+        Logger.error("[Assistant] model list given up on: #{inspect(reason)}")
+        {:error, reason}
 
-      {:ok, %Req.Response{status: status, body: body}} ->
-        body = if is_binary(body), do: body, else: inspect(body)
+      {:ok, %Req.Response{} = resp} ->
+        listed(resp)
 
+      {:error, error} ->
+        Logger.error("[Assistant] model list not reached: #{inspect(error)}")
+        {:error, {:unreachable, error}}
+    end
+  end
+
+  defp listed(%Req.Response{status: status, body: body}) do
+    with 200 <- status,
+         {:ok, %{"data" => models}} when is_list(models) <- Jason.decode(body) do
+      {:ok, for(%{"id" => id} <- models, is_binary(id), do: id)}
+    else
+      _not_a_list ->
         Logger.error(
           "[Assistant] model list answered HTTP #{status}: #{String.slice(body, 0, 500)}"
         )
 
         {:error, {:http, status, cap(body)}}
-
-      {:error, error} ->
-        Logger.error("[Assistant] model list not reached: #{inspect(error)}")
-        {:error, {:unreachable, error}}
     end
   end
 

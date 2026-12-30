@@ -780,11 +780,19 @@ defmodule Alternera.Proxy.WebSocketRecorder do
     # Generate a unique message ID for file storage (before we create the DB record)
     message_id = Uniq.UUID.uuid7()
 
+    msg_type_string = to_string(message_type)
+    text? = msg_type_string == "text"
+
+    # The capture keeps a prefix by bytes, which can end inside a character.
+    payload =
+      if text? and capture_truncated? and is_binary(payload),
+        do: BinarySlice.whole_characters(payload),
+        else: payload
+
     {payload_attrs, storage_truncated?} =
-      store_payload(payload, session.tenant_id, session.upstream_url, message_id)
+      store_payload(payload, text?, session.tenant_id, session.upstream_url, message_id)
 
     now = DateTime.utc_now()
-    msg_type_string = to_string(message_type)
     opcode = opcode_for_message_type(msg_type_string)
 
     # Build message attributes for buffer
@@ -797,7 +805,7 @@ defmodule Alternera.Proxy.WebSocketRecorder do
           direction: to_string(direction),
           message_type: msg_type_string,
           payload_size: total_size,
-          payload_preview: generate_preview(payload),
+          payload_preview: generate_preview(payload, text?),
           sequence_number: sequence,
           is_truncated: capture_truncated? or storage_truncated?,
           timestamp: now,
@@ -1205,8 +1213,8 @@ defmodule Alternera.Proxy.WebSocketRecorder do
   defp dump_uuid(nil), do: nil
   defp dump_uuid(uuid) when is_binary(uuid), do: Ecto.UUID.dump!(uuid)
 
-  defp generate_preview(payload) when is_binary(payload) do
-    if String.printable?(payload) do
+  defp generate_preview(payload, text?) when is_binary(payload) do
+    if storable_text?(payload, text?) do
       # `String.slice/3` counts graphemes, not bytes, so it stays — but its
       # result is a sub-binary of `payload`, and this preview is parked in the
       # `:websocket_message_buffer` ETS row and broadcast into the messages
@@ -1218,7 +1226,17 @@ defmodule Alternera.Proxy.WebSocketRecorder do
     end
   end
 
-  defp generate_preview(_), do: nil
+  defp generate_preview(_, _text?), do: nil
+
+  # Whether a payload is kept in the text columns, which is where the
+  # tenant's masking and the search look. A text frame is, whatever control
+  # characters it holds (SignalR ends every message with 0x1E), unless
+  # PostgreSQL's text cannot hold it: a NUL, or bytes that are not UTF-8.
+  # A binary frame is only when it reads as text.
+  defp storable_text?(payload, true),
+    do: String.valid?(payload) and not String.contains?(payload, <<0>>)
+
+  defp storable_text?(payload, false), do: String.printable?(payload)
 
   # The handshake as the session row stores it: the request headers, the
   # query parameters and the URL's query redacted by the tenant's lists,
@@ -1264,7 +1282,8 @@ defmodule Alternera.Proxy.WebSocketRecorder do
   # Store payload based on size and settings.
   # For large payloads from domains in save_large_payload_to_file_domains, stores to file.
   # Otherwise, stores inline (truncating if necessary).
-  defp store_payload(payload, tenant_id, upstream_url, message_id) when is_binary(payload) do
+  defp store_payload(payload, text?, tenant_id, upstream_url, message_id)
+       when is_binary(payload) do
     payload_size = byte_size(payload)
 
     cond do
@@ -1282,28 +1301,30 @@ defmodule Alternera.Proxy.WebSocketRecorder do
         )
 
         truncated = binary_part(payload, 0, truncate_size)
-        store_inline(truncated, true)
+        store_inline(truncated, text?, true)
 
       # Small payloads: store inline
       payload_size < inline_threshold() ->
-        store_inline(payload, false)
+        store_inline(payload, text?, false)
 
       # Large payloads: check if domain should use file storage
       should_store_to_file?(upstream_url, tenant_id) ->
-        store_to_file(payload, tenant_id, upstream_url, message_id, payload_size)
+        store_to_file(payload, text?, tenant_id, upstream_url, message_id, payload_size)
 
       # Large payload from non-listed domain - truncate to inline threshold
       true ->
         truncated = binary_part(payload, 0, inline_threshold())
-        store_inline(truncated, true)
+        store_inline(truncated, text?, true)
     end
   end
 
-  defp store_payload(_, _, _, _), do: {%{payload_storage_type: "inline_text"}, false}
+  defp store_payload(_, _, _, _, _), do: {%{payload_storage_type: "inline_text"}, false}
 
   # Store payload inline in database
-  defp store_inline(payload, is_truncated) do
-    if String.printable?(payload) do
+  defp store_inline(payload, text?, is_truncated) do
+    payload = if text? and is_truncated, do: BinarySlice.whole_characters(payload), else: payload
+
+    if storable_text?(payload, text?) do
       {%{payload_text: payload, payload_storage_type: "inline_text"}, is_truncated}
     else
       {%{payload_binary: payload, payload_storage_type: "inline_binary"}, is_truncated}
@@ -1311,7 +1332,7 @@ defmodule Alternera.Proxy.WebSocketRecorder do
   end
 
   # Store payload to file on disk
-  defp store_to_file(payload, tenant_id, upstream_url, message_id, payload_size) do
+  defp store_to_file(payload, text?, tenant_id, upstream_url, message_id, payload_size) do
     # Ensure storage directory exists
     case BodyStorage.ensure_storage_dir() do
       :ok ->
@@ -1342,7 +1363,7 @@ defmodule Alternera.Proxy.WebSocketRecorder do
                 truncated =
                   binary_part(payload, 0, min(byte_size(payload), inline_threshold()))
 
-                store_inline(truncated, true)
+                store_inline(truncated, text?, true)
             end
 
           {:error, reason} ->
@@ -1354,7 +1375,7 @@ defmodule Alternera.Proxy.WebSocketRecorder do
             truncated =
               binary_part(payload, 0, min(byte_size(payload), inline_threshold()))
 
-            store_inline(truncated, true)
+            store_inline(truncated, text?, true)
         end
 
       {:error, reason} ->
@@ -1362,7 +1383,7 @@ defmodule Alternera.Proxy.WebSocketRecorder do
 
         # Fall back to truncated inline storage
         truncated = binary_part(payload, 0, min(byte_size(payload), inline_threshold()))
-        store_inline(truncated, true)
+        store_inline(truncated, text?, true)
     end
   end
 

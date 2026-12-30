@@ -420,7 +420,7 @@ defmodule Alternera.Proxy.Http2Handler do
 
   # `auth_match: :all` with `:password`: the request must carry credentials
   # resolving to the SAME client the certificate identified (029 contract
-  # §8). Uses `resolve_password_credentials/1`, NOT `authenticate/2` — the
+  # §8). Uses `resolve_password_credentials/2`, NOT `authenticate/2` — the
   # full policy evaluation cannot see the certificate and would wrongly
   # re-fail the already-satisfied `:client_cert` method.
   defp password_owed_and_unmet?(opts, proxy_auth) do
@@ -438,9 +438,9 @@ defmodule Alternera.Proxy.Http2Handler do
         if AuthRateLimiter.blocked?(client_ip) do
           true
         else
-          case Authenticator.resolve_password_credentials(%{
-                 "proxy-authorization" => proxy_auth
-               }) do
+          headers = %{"proxy-authorization" => proxy_auth}
+
+          case Authenticator.resolve_password_credentials(headers, client_ip) do
             {:ok, ^user_id} ->
               false
 

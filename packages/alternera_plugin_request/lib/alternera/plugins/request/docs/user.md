@@ -136,7 +136,7 @@ is read and dropped.
 The response may be up to 16 MiB (a larger one fails the step with
 `response_too_large`, and **Retry** does not send it again). A whole-body To takes up to the pipeline's
 [body limit](pipelines.md#body-size) instead when that is larger, with
-no limit for 0; a JSON path or a variable To stays at 16 MiB, since its
+the instance's ceiling for 0; a JSON path or a variable To stays at 16 MiB, since its
 response is read into memory. A response over the tenant's
 [spool threshold](pipelines.md#body-size) is written to disk as it
 arrives, like a held body. A whole-body To takes it from there, so the
@@ -412,7 +412,9 @@ A service may compress its answer although the step asks for none. A
 `gzip` or `deflate` body is decoded before anything reads it, and its
 `Content-Encoding` dropped; any other coding fails the step with
 `unsupported_encoding`, as does a body that does not decode, or one that
-decodes to more than the step can hold.
+decodes to more than the step can hold: the most its response may be
+(above), and 16 MiB for a small answer where the step runs before the body
+is read.
 
 ## When the step runs
 

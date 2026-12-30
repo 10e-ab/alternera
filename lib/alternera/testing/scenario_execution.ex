@@ -24,10 +24,16 @@ defmodule Alternera.Testing.ScenarioExecution do
   json_api do
     type "scenario_execution"
 
+    # A masked value must not be found by filtering or sorting on it.
+    derive_filter? false
+    derive_sort? false
+
     routes do
       base "/tenants/:tenant_id/scenario-executions"
-      index :api_read
-      get :read
+      # `derive_sort? false` above does not reach the route: ash_json_api reads
+      # the resource option under the key `:derive_sort`, so it is set here too.
+      index :api_read, derive_sort?: false
+      get :api_get
     end
   end
 
@@ -36,6 +42,12 @@ defmodule Alternera.Testing.ScenarioExecution do
 
     read :api_read do
       pagination offset?: true, default_limit: 100, max_page_size: 1000
+      prepare Alternera.Testing.Preparations.MaskApiScenarioExecutions
+    end
+
+    read :api_get do
+      description "One execution, masked for a caller who may not see recorded values."
+      prepare Alternera.Testing.Preparations.MaskApiScenarioExecutions
     end
 
     create :create do

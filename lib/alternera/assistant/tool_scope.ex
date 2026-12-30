@@ -738,6 +738,9 @@ defmodule Alternera.Assistant.ToolScope do
       :set_tenant_root_trusted,
       :set_tenant_trust_options,
       :unblock_certificate_for_tenant,
+      # Blocking narrows it, but an intermediate's or a root's fingerprint
+      # stops the tenant's calls to every host under it
+      :block_certificate_for_tenant,
       # A client certificate that may then authenticate to the proxy
       :create_proxy_client_cert,
       :upload_server_certificate,
@@ -761,9 +764,18 @@ defmodule Alternera.Assistant.ToolScope do
     # Real outbound calls from the proxy's position on the network, whose
     # answer goes back to the agent: the agent can set their target without
     # a card, so these ask before anything is sent.
+    # And what ends in a mail to someone: an alert or a message goes, in the
+    # agent's words, to the people with a part in the system it is about,
+    # and a person's address and parts say who that is.
     outbound: [
       :run_scenario,
-      :run_pipeline_step
+      :run_pipeline_step,
+      :raise_alert,
+      :update_alert,
+      :add_message,
+      :create_person,
+      :update_person,
+      :set_person_part
     ]
   ]
 
@@ -824,8 +836,9 @@ defmodule Alternera.Assistant.ToolScope do
   every delete, every update of the tenant's settings, the tools that
   change trust or routing (certificates and CAs, reverse sites, the active
   compiled pipelines, auth profiles and their tokens), every pipeline,
-  test and variable write that takes effect on live traffic, and the tools
-  that send a real request from the proxy. A delete cannot be
+  test and variable write that takes effect on live traffic, the tools
+  that send a real request from the proxy, and those that end in a mail to
+  someone. A delete cannot be
   taken back; the others change how the tenant's traffic is handled or
   whom it trusts, or reach other hosts from the proxy's position on the
   network. Recorded traffic the agent reads could try to talk it into any
@@ -838,7 +851,7 @@ defmodule Alternera.Assistant.ToolScope do
   @doc """
   `needs_card/0` in its groups, in order: `:writes` (saves that go live),
   `:deletes`, `:settings` (the tenant's settings), `:trust` (trust, access
-  and routing) and `:outbound` (requests sent from the proxy). Each card
+  and routing) and `:outbound` (requests sent from the proxy, and what mails someone). Each card
   tool is in exactly one. `Alternera.Assistant.AutoApprove` lets a
   group run without a card.
   """

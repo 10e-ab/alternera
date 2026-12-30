@@ -688,6 +688,7 @@ defmodule AlterneraWeb.TenantShow.AssistantSection do
   defp fetch_error(:no_key), do: "no API key is saved"
   defp fetch_error({:http, status, _body}), do: "the provider answered HTTP #{status}"
   defp fetch_error({:unreachable, _error}), do: "the provider could not be reached"
+  defp fetch_error({:too_large, _bytes}), do: "the provider's list is too long to read"
   defp fetch_error({:base_url, reason}), do: "the base URL " <> base_url_error(reason)
 
   defp fetch_error({:openai_api_key, :reenter}),

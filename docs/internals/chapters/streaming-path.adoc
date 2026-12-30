@@ -456,7 +456,12 @@ and measured: wrapping each connection in a GenServer costs five to seven
 call round-trips per request, about 17% of throughput.
 The response head is relayed to the client as the upstream wrote it, so
 a head this side would have to read leniently is not relayed at all and
-the exchange ends in a 502. The status has to be three digits. Every field
+the exchange ends in a 502. The status line has to be `HTTP/1.` and one
+digit, a space, three digits, and an optional reason
+(`H1Grammar.status_line/1`), with no control character but a tab in the
+reason: this side ends a line at CRLF only, so after `200 OK` and a bare LF
+it saw nothing where a more lenient client reads a header line, a
+`Transfer-Encoding` for instance. Every field
 line has to pass `Http1Head.invalid_field_line?/1`, the request side's
 rule: a colon, a token before it with no whitespace, no control character
 in the value. That refuses a folded line, which this side reads as a
@@ -1715,6 +1720,9 @@ retry. The pool is not used because the pool contract requires a drained,
 reusable socket at the end of a transaction, and a hijacked socket is
 neither. One outbound connection per WebSocket session is the inherent
 shape of the protocol.
+Either head is relayed as received, so it has to have a status line
+`H1Grammar.status_line/1` accepts and no control character but a tab in a
+field line; otherwise the upstream is closed and the client gets a 502.
 
 `WebSocketRelay` then copies bytes in both directions without decoding
 frames, preserving masking keys, `permessage-deflate` state, fragmentation
@@ -1881,8 +1889,11 @@ the metrics tab show the limit, the bytes held and the open holds.
 `HeldDiskBudget` bounds the bytes of held bodies on disk the same way:
 every `Proxy.BodySpool` file claims its bytes as it grows (`grow/3`):
 at the spill what the file then holds, after that what the next write
-will make it hold, before the write; the body's declared length at once
-when it is known, else `step_bytes/0` (4 MiB) at a time. Only the spill
+will make it hold, before the write: `step_bytes/0` (4 MiB) at a time, or
+what is left of the body's declared length when that is less. A declared
+length is not claimed at once, since its sender need not send it: a few
+stalled uploads that each declared 1 GiB would hold the budget of every
+tenant. Only the spill
 writes before it claims (the file has no name before it), at most the
 spool threshold and one chunk. A claim past the limit fails the
 spool (<<body-hold>>): a body the steps read is not held ("held-disk

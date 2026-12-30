@@ -66,7 +66,7 @@ defmodule Alternera.Testing.ProbeExecutor do
           substituted_test,
           tenant_id,
           environment_id,
-          variables,
+          {variables, secret_keys},
           variables_used,
           triggered_by,
           actor,
@@ -93,7 +93,7 @@ defmodule Alternera.Testing.ProbeExecutor do
          substituted_test,
          tenant_id,
          environment_id,
-         variables,
+         variables_and_secrets,
          variables_used,
          triggered_by,
          actor,
@@ -118,7 +118,7 @@ defmodule Alternera.Testing.ProbeExecutor do
           authed_test,
           tenant_id,
           environment_id,
-          variables,
+          variables_and_secrets,
           variables_used,
           triggered_by,
           actor,
@@ -146,7 +146,7 @@ defmodule Alternera.Testing.ProbeExecutor do
          substituted_test,
          tenant_id,
          environment_id,
-         variables,
+         variables_and_secrets,
          variables_used,
          triggered_by,
          actor,
@@ -172,7 +172,7 @@ defmodule Alternera.Testing.ProbeExecutor do
     {execution_result, assertion_results, failure_reason, response_snapshot} =
       case result do
         {:ok, response} ->
-          evaluate_response(original_test, response, variables, tenant_id)
+          evaluate_response(original_test, response, variables_and_secrets, tenant_id)
 
         {:error, :timeout, message} ->
           {:timeout, %{}, message, %{}}
@@ -326,7 +326,7 @@ defmodule Alternera.Testing.ProbeExecutor do
     end
   end
 
-  defp evaluate_response(test, response, variables, tenant_id) do
+  defp evaluate_response(test, response, {variables, secret_keys}, tenant_id) do
     # Build response map for evaluator
     # Keys must match what assertions expect:
     # - :status (StatusCodeAssertion)
@@ -351,6 +351,8 @@ defmodule Alternera.Testing.ProbeExecutor do
     {result, details} =
       Evaluator.evaluate(assertions, %{}, response_map,
         variables: variables,
+        # An assertion that takes a secret reports its reference only.
+        secret_keys: secret_keys,
         global_ignore_fields: TestExecutor.tenant_assertion_ignore_patterns(tenant_id)
       )
 

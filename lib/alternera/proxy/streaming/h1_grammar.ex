@@ -362,6 +362,36 @@ defmodule Alternera.Proxy.Streaming.H1Grammar do
   defp ipv6_chars?(_), do: false
 
   @doc """
+  The status and version (`"1.1"`) of an upstream's status line, given
+  without its CRLF, or `:error` when it is not one we may relay.
+
+  `"HTTP/1." DIGIT SP 3DIGIT [SP reason]` (RFC 9112 §4), a missing reason
+  accepted because servers send it. The line goes to the client as it was
+  received, so the reason is held to what a field value is
+  (`control_char?/1`): a client that ends a line at a bare LF reads what
+  follows one as header lines, which nothing here saw, and
+  `Transfer-Encoding: chunked` hidden there splits the framing.
+  """
+  @spec status_line(binary()) :: {:ok, 100..999, binary()} | :error
+  def status_line(<<"HTTP/1.", minor, " ", a, b, c, rest::binary>>)
+      when minor in ?0..?9 and a in ?0..?9 and b in ?0..?9 and c in ?0..?9 do
+    if (rest == "" or binary_part(rest, 0, 1) == " ") and not control_char?(rest),
+      do: {:ok, (a - ?0) * 100 + (b - ?0) * 10 + (c - ?0), <<"1.", minor>>},
+      else: :error
+  end
+
+  def status_line(_line), do: :error
+
+  @doc """
+  Whether `text` holds a C0 control other than HTAB, or DEL: bytes no field
+  value and no reason phrase may have. obs-text (`0x80`-`0xFF`) is legal.
+  """
+  @spec control_char?(binary()) :: boolean()
+  def control_char?(<<>>), do: false
+  def control_char?(<<c, _rest::binary>>) when (c < 0x20 and c != 0x09) or c == 0x7F, do: true
+  def control_char?(<<_c, rest::binary>>), do: control_char?(rest)
+
+  @doc """
   Returns the `HTTP-version` token of a raw request line, or `nil`.
 
   `nil` means the line has no third whitespace-delimited component at all —

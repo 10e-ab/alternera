@@ -11,7 +11,10 @@ defmodule Alternera.Plugins.RequestEncodingTest do
 
   import ExUnit.CaptureLog
 
+  alias Alternera.BodyStorage
   alias Alternera.Pipelines.Runner
+  alias Alternera.Plugin.Body
+  alias Alternera.Proxy.HeldDiskBudget
 
   defmodule StubCall do
     @moduledoc false
@@ -164,5 +167,75 @@ defmodule Alternera.Plugins.RequestEncodingTest do
     assert answer.body == @json
     names = Enum.map(answer.headers, fn {name, _} -> String.downcase(name) end)
     refute "content-encoding" in names
+  end
+
+  describe "a small body that unpacks into a large one" do
+    alias Alternera.Plugins.Request.ContentCoding
+
+    @unpacked 32 * 1024 * 1024
+
+    defp bomb,
+      do: %{
+        headers: [{"content-encoding", "gzip"}],
+        body: {:inline, :zlib.gzip(:binary.copy(<<0>>, @unpacked))}
+      }
+
+    test "goes to a file of the step's own where the phase has one" do
+      spool = [
+        exchange_id: Uniq.UUID.uuid7(),
+        side: "response",
+        threshold: 1_048_576,
+        tenant_id: nil,
+        url: "http://h/x",
+        content_type: nil
+      ]
+
+      assert {:ok, %{body: {:file, path, @unpacked} = body, headers: []}} =
+               ContentCoding.decode(bomb(), 2 * @unpacked, spool)
+
+      # The name the runner knows a step's own file by, to remove it.
+      assert BodyStorage.edited_file?(path)
+      Body.release(body)
+
+      # As `ForwardCall` gives a small answer: bare bytes.
+      bare = Map.update!(bomb(), :body, fn {:inline, bytes} -> bytes end)
+
+      assert {:ok, %{body: {:file, _, @unpacked} = body}} =
+               ContentCoding.decode(bare, 2 * @unpacked, spool)
+
+      Body.release(body)
+
+      small = %{bare | body: :zlib.gzip("small")}
+      assert {:ok, %{body: "small"}} = ContentCoding.decode(small, @unpacked, spool)
+
+      raw = %{headers: [{"content-encoding", "deflate"}], body: :zlib.zip("raw deflate")}
+      assert {:ok, %{body: "raw deflate"}} = ContentCoding.decode(raw, @unpacked, spool)
+
+      cut = Map.update!(bare, :body, &binary_part(&1, 0, byte_size(&1) - 9))
+      assert {:error, "unsupported_encoding", _} = ContentCoding.decode(cut, 2 * @unpacked, spool)
+
+      assert {:error, "unsupported_encoding", _message} =
+               ContentCoding.decode(bomb(), 1_000_000, spool)
+
+      left = Path.join(Path.dirname(path), "*#{spool[:exchange_id]}*")
+      assert Path.wildcard(left) == []
+
+      refute File.exists?(path)
+    end
+
+    test "is refused past what is held in memory where it has none" do
+      assert {:error, "unsupported_encoding", message} =
+               ContentCoding.decode(bomb(), 2 * @unpacked, nil)
+
+      assert message =~ "16777216"
+    end
+  end
+
+  test "a pipeline with no body limit tells its steps the instance's" do
+    assert Runner.step_body_max_bytes(%{body_max_bytes: 0}) ==
+             HeldDiskBudget.body_max_bytes()
+
+    assert Runner.step_body_max_bytes(%{body_max_bytes: 5}) == 5
+    assert Runner.step_body_max_bytes(%{}) == nil
   end
 end
