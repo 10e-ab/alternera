@@ -1174,11 +1174,9 @@ one write to that client too: the codec opens its holder streams with
 `batch_events: true`, and the holder then sends an owner with `DATA` on
 more than one such stream in a read a single `{:h2_streams, events}`
 message, in the order the streams first had `DATA` in it. The codec handles
-the events one by one as ever, keeps the frames they produce (`cork`),
-writes them together when the last is handled, and then acknowledges all of
-them to the holder in one cast (`ack_recv_many/2`). A read that carries
-`DATA` for one of an owner's streams arrives as the ordinary
-`{:h2_stream, ref, event}`.
+the events one by one as ever and keeps the frames they produce for a
+joined write (<<h2-joined-writes>>). A read that carries `DATA` for one of
+an owner's streams arrives as the ordinary `{:h2_stream, ref, event}`.
 
 Two app settings, both `true` by default and read when a connection or a
 holder starts, exist to measure the old path against this one
@@ -1260,6 +1258,40 @@ while the stream is tracked, since its bookkeeping goes with its entry;
 A peer that honours flow control cannot trip either check, because a
 `WINDOW_UPDATE` is added to the window when it is written, which is never
 later than the peer can see it.
+
+[[h2-joined-writes]]
+Both sides join what they write. On TLS a write is a call to the
+connection's sender process (`:tls_sender`), and the writer waits for its
+answer. With a write per frame a busy holder spent over 40% of its time
+waiting, with messages queued behind it and the machine mostly idle, so one
+upstream connection carried about half of what it can.
+
+* The holder queues every frame (`queue_frame/2`) and writes the queue when
+its mailbox is empty: at the end of the callback, ahead of a call's reply,
+when nothing waits, and otherwise on the zero timeout the callback returns
+with. So a frame never waits for traffic that may not come, and a request
+on its own is written at once. While messages keep coming the
+queue is written at 64 frames, before it passes 64 KiB, or when 64 messages
+have been handled since its first frame: a connection busy with downloads
+reads many messages that queue nothing. An owner's
+`{:data_sent, n}` report goes out after the write that carried its bytes.
+An orderly stop writes the queue before the socket is closed; a crash does
+not, since the state `terminate/2` then gets is from before the callback
+that failed and its queue may have been written.
+* The codec keeps frames only while it handles upstream events
+(`{:h2_stream, _, _}` and `{:h2_streams, _}`), from one such event to the
+next (`cork`). It writes them when no message waits, at the same limits
+(64 upstream events in place of 64 messages), before it handles any other
+message, and before a pipeline phase the loop itself waits for: a request
+may dial an upstream or run a pipeline, and a response that is ready must
+not wait for that. The holder is then sent one acknowledgement for all of it
+(`ack_recv_many/2`). When a handler crashes, the frames that earlier events
+left are still written, unless the handler wrote to the client itself, which
+took them along.
+
+The order on the wire is the order the frames were made in, which HPACK
+depends on. A write that fails is logged, and the socket's close event ends
+the connection.
 
 Every write has a bound. The holder's upstream socket is dialled with a
 30-second `send_timeout` and `send_timeout_close`, and the codec sets the

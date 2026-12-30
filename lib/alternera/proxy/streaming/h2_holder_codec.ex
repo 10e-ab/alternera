@@ -257,6 +257,14 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # response queues").
   @min_send_progress_bytes 16_384
 
+  # What is kept for one write to the client (`send_inbound/2`).
+  # `@max_cork_events` is how many upstream events may be handled while a
+  # frame waits, the one that sent it included: most of them send nothing when
+  # the client's window is shut.
+  @max_cork_frames 64
+  @max_cork_events 64
+  @max_cork_bytes H2FlowControl.max_write_bytes()
+
   @doc """
   Run the codec for one inbound H2 connection. Blocks until the
   connection closes (inbound socket close, GOAWAY drain, or
@@ -434,7 +442,22 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     do: handle_holder_stream_event(state, ref, event)
 
   @doc false
-  def test_handle_holder_streams(state, events), do: handle_holder_streams(state, events)
+  def test_handle_holder_streams(state, events),
+    do: state |> cork() |> handle_holder_streams(events) |> uncork()
+
+  @doc false
+  # One turn of the main loop on the caller's own mailbox: the state it goes
+  # on with, or ends with.
+  def test_step(state) do
+    case step(state) do
+      {:cont, state} -> state
+      {:halt, {:exit, state, _reason}} -> state
+    end
+  end
+
+  @doc false
+  def test_start_phase(state, sid, phase, continue),
+    do: start_phase(state, sid, nil, "a test phase", phase, continue)
 
   @doc false
   def test_merge_data_frames(frames), do: merge_data_frames(frames, true)
@@ -691,11 +714,17 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       client_settings: %{},
       close_initiator: nil,
       goaway_error_code: nil,
-      # Frames kept for one write while a `{:h2_streams, _}` message is
-      # handled (`send_inbound/2`), and the acks that follow that write; nil
-      # outside of that.
+      # Frames kept for one write while upstream events are handled
+      # (`send_inbound/2`), how many and their bytes, and the acks that follow
+      # that write; nil outside of that.
       cork: nil,
+      cork_frames: 0,
+      cork_bytes: 0,
+      cork_events: 0,
       cork_acks: %{},
+      # Writes to the client so far. A counter and not a field, because
+      # `step/2` asks after a crash, when what the handler returned is gone.
+      inbound_writes: :counters.new(1, []),
       # The `:h2_read_batching` app setting, as it stood when the connection
       # started: `merge_data_frames/2` and the holder's `:batch_events`.
       read_batching?: Application.get_env(:alternera, :h2_read_batching, true),
@@ -922,7 +951,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
   ## ── main loop ──────────────────────────────────────────────────────────
 
-  defp loop(%{open?: false} = state), do: state
+  defp loop(%{open?: false} = state), do: uncork(state)
 
   defp loop(state) do
     # The recursive `loop/1` call MUST stay here, outside `step/1`'s `try`, so
@@ -941,10 +970,12 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # exception would unwind to `handle_connection/2`'s `catch`, which only sees
   # the pre-loop state (`streams: %{}`) and would leak every in-flight
   # StreamBudget claim.
-  defp step(state) do
+  defp step(state), do: step(state, :counters.get(state.inbound_writes, 1))
+
+  defp step(state, writes_before) do
     receive do
       {tag, sock, data} when sock == state.inbound_socket and tag in [:tcp, :ssl] ->
-        state = feed_inbound(state, data)
+        state = state |> uncork() |> feed_inbound(data)
 
         # Re-armed once per delivery, which on TLS is an `:ssl.setopts/2` call
         # into the socket's gen_statem for every record received.
@@ -962,51 +993,51 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
       {tag, sock} when sock == state.inbound_socket and tag in [:tcp_closed, :ssl_closed] ->
         Logger.debug("[H2HolderCodec] inbound closed")
-        {:cont, close(state, :inbound_closed)}
+        {:cont, state |> drop_cork() |> close(:inbound_closed)}
 
       {tag, sock, reason}
       when sock == state.inbound_socket and tag in [:tcp_error, :ssl_error] ->
         Logger.debug("[H2HolderCodec] inbound transport error: #{inspect(reason)}")
-        {:cont, close(state, {:inbound_error, reason})}
+        {:cont, state |> drop_cork() |> close({:inbound_error, reason})}
 
       {:h2_stream, ref, event} ->
-        {:cont, handle_holder_stream_event(state, ref, event)}
+        {:cont, state |> cork() |> handle_holder_stream_event(ref, event) |> uncork_if_full()}
 
       {:h2_streams, events} ->
-        {:cont, handle_holder_streams(state, events)}
+        {:cont, state |> cork() |> handle_holder_streams(events) |> uncork_if_full()}
 
       {:pipeline_decision, sid, token, outcome} ->
-        {:cont, decision_result(state, sid, token, outcome)}
+        {:cont, state |> uncork() |> decision_result(sid, token, outcome)}
 
       {:decision_timeout, sid, token} ->
-        {:cont, decision_timeout(state, sid, token)}
+        {:cont, state |> uncork() |> decision_timeout(sid, token)}
 
       {:DOWN, mref, :process, pid, reason} when is_map_key(state.decision_monitors, mref) ->
-        {:cont, decision_down(state, mref, pid, reason)}
+        {:cont, state |> uncork() |> decision_down(mref, pid, reason)}
 
       {:pipeline_task, token, result} ->
-        {:cont, phase_answered(state, token, result)}
+        {:cont, state |> uncork() |> phase_answered(token, result)}
 
       {:DOWN, mref, :process, pid, reason} when is_map_key(state.phase_monitors, mref) ->
-        {:cont, phase_down(state, mref, pid, reason)}
+        {:cont, state |> uncork() |> phase_down(mref, pid, reason)}
 
       {:mock_executed, sid, token, outcome} ->
-        {:cont, mock_executed(state, sid, token, outcome)}
+        {:cont, state |> uncork() |> mock_executed(sid, token, outcome)}
 
       {:mock_overdue, sid, token} ->
-        {:cont, mock_overdue(state, sid, token)}
+        {:cont, state |> uncork() |> mock_overdue(sid, token)}
 
       {:auth_renewal, sid, token, result} ->
-        {:cont, renewal_result(state, sid, token, result)}
+        {:cont, state |> uncork() |> renewal_result(sid, token, result)}
 
       {:h2_holder, holder_pid, holder_event} ->
-        {:cont, handle_holder_event(state, holder_pid, holder_event)}
+        {:cont, state |> uncork() |> handle_holder_event(holder_pid, holder_event)}
 
       {:DOWN, _mref, :process, pid, reason} when is_map_key(state.holder_monitors, pid) ->
         # W8.6: a monitored holder died without its orderly `{:closed, _}`
         # (brutal kill / crash). Same scoped abort as the closed event —
         # only ITS streams are RST'd; the rest of the connection lives.
-        state = %{state | holder_monitors: Map.delete(state.holder_monitors, pid)}
+        state = %{uncork(state) | holder_monitors: Map.delete(state.holder_monitors, pid)}
         {:cont, handle_holder_event(state, pid, {:closed, {:holder_down, reason}})}
 
       {:EXIT, pid, reason} ->
@@ -1052,32 +1083,32 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
             # connection-tracked — so `{:EXIT, _, :timeout}` is exclusively the
             # reaper.
             Logger.info("[H2HolderCodec] inbound connection reaped by stale-connection sweep")
-            {:cont, close(state, :stale_timeout)}
+            {:cont, state |> uncork() |> close(:stale_timeout)}
 
           true ->
             # An unexpected linked-process death (translator crash, holder link
             # death). Halt with the LIVE state so `handle_connection/2` releases
             # StreamBudget + emits recordings for every in-flight stream.
-            {:halt, {:exit, state, reason}}
+            {:halt, {:exit, uncork(state), reason}}
         end
 
       {:translator, ref, event} ->
-        {:cont, handle_translator_event(state, ref, event)}
+        {:cont, state |> uncork() |> handle_translator_event(ref, event)}
 
       {:body_floor_check, sid, token} ->
-        {:cont, check_body_floor(state, sid, token)}
+        {:cont, state |> uncork() |> check_body_floor(sid, token)}
 
       {:response_head_timeout, sid, token} ->
-        {:cont, response_head_timeout(state, sid, token)}
+        {:cont, state |> uncork() |> response_head_timeout(sid, token)}
 
       {:send_stall_check, sid} ->
-        {:cont, check_send_stall(state, sid)}
+        {:cont, state |> uncork() |> check_send_stall(sid)}
 
       {:stream_budget_update, per_connection} ->
         # StreamBudget AIMD governor re-advertised this tenant's per-connection
         # stream ceiling (broadcast on every budget change). Update our
         # SETTINGS_MAX_CONCURRENT_STREAMS so the client throttles new streams.
-        {:cont, apply_stream_budget_update(state, per_connection)}
+        {:cont, state |> uncork() |> apply_stream_budget_update(per_connection)}
 
       :graceful_shutdown ->
         # ConnectionTracker's phase-1 drain signal (proxy shutdown; target
@@ -1092,16 +1123,17 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
             "draining #{map_size(state.streams)} in-flight stream(s)"
         )
 
-        state = send_inbound_goaway(state, @h2_no_error)
+        state = state |> uncork() |> send_inbound_goaway(@h2_no_error)
         state = %{state | inbound_goaway?: true}
 
         if map_size(state.streams) == 0 do
-          {:cont, close(state, :graceful_shutdown)}
+          {:cont, state |> uncork() |> close(:graceful_shutdown)}
         else
           {:cont, state}
         end
     after
-      state.idle_timeout_ms -> {:cont, idle(state)}
+      receive_timeout(state) ->
+        {:cont, if(is_list(state.cork), do: uncork(state), else: idle(state))}
     end
   catch
     kind, reason ->
@@ -1113,8 +1145,21 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
           Exception.format(kind, reason, __STACKTRACE__)
       )
 
-      {:halt, {:exit, state, {kind, reason}}}
+      {:halt, {:exit, write_corked_before(state, writes_before), {kind, reason}}}
   end
+
+  # `state` is from before the handler that crashed. Frames corked by then
+  # belong to events that were handled in full, and end responses already
+  # recorded as sent: they are written, unless the handler wrote, which took
+  # them along (`send_inbound/2`).
+  defp write_corked_before(state, writes_before) do
+    if :counters.get(state.inbound_writes, 1) == writes_before, do: uncork(state), else: state
+  end
+
+  # With frames kept for the client, not at all: they are written as soon as
+  # no message waits.
+  defp receive_timeout(%{cork: cork}) when is_list(cork), do: 0
+  defp receive_timeout(state), do: state.idle_timeout_ms
 
   # A delayed mock, a pipeline decision or a response-side phase in its task
   # sends nothing while it waits, and the client is owed its answer;
@@ -2104,7 +2149,8 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # window for the stream bounds the queue as it bounds a slow client's; a
   # bridge translator is paused past `@bridge_pause_high_water` as for its
   # send queue. With `@max_pending_phases` phases pending, a phase runs as
-  # it did before, in a task the loop waits for (`PhaseTask.phase/3`).
+  # it did before, in a task the loop waits for (`PhaseTask.phase/3`), once
+  # what other streams have ready for the client is written.
   #
   # The request side's phases before the upstream is dialled go the same
   # way: the rules again on a held body (`apply_pipelines_to_held_stream/5`),
@@ -2149,6 +2195,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       }
     else
       false ->
+        state = write_corked(state)
         continue.(state, settle.(PhaseTask.run(phase, label)))
 
       {:error, reason} ->
@@ -2157,6 +2204,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
             "waiting for it in the loop"
         )
 
+        state = write_corked(state)
         continue.(state, settle.(PhaseTask.run(phase, label)))
     end
   end
@@ -12817,14 +12865,11 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # length is counted, and is replayed through here (`replay_phase_queue/3`).
   # What one upstream read carried for several of our streams
   # (`H2ConnectionHolder`'s `:batch_events`): handled stream by stream as
-  # ever, with the frames this produces for the client kept (`cork`) and
-  # written together when all of them are handled.
+  # ever, with the frames this produces for the client kept (`cork/1`).
   defp handle_holder_streams(state, events) do
-    events
-    |> Enum.reduce(%{state | cork: [], cork_acks: %{}}, fn {ref, event}, state ->
+    Enum.reduce(events, state, fn {ref, event}, state ->
       handle_holder_stream_event(state, ref, event)
     end)
-    |> uncork()
   end
 
   defp handle_holder_stream_event(state, ref, event) do
@@ -15123,33 +15168,85 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
   ## ── inbound send helpers ───────────────────────────────────────────────
 
-  # While several streams' events of one upstream read are handled
-  # (`{:h2_streams, _}` in `step/1`), frames are kept in `cork` and written
-  # by `uncork/1` in one write: a read that carries DATA for eight streams
-  # is then one write to the client, not eight. Nothing else is handled in
-  # between, so the order on the wire is the order of the calls. A caller
-  # that drops the state this returns would drop its frame while the cork
-  # is in: every sender on the response path threads it.
-  defp send_inbound(%{cork: cork} = state, frame) when is_list(cork),
-    do: %{state | cork: [cork, frame]}
+  # While upstream events are handled (`{:h2_stream, _, _}` and
+  # `{:h2_streams, _}` in `step/1`), frames are kept in `cork` and written by
+  # `uncork/1` in one write: a TLS write is a call to the connection's sender
+  # process that this process waits for, and a response is at least two
+  # frames in two events.
+  #
+  # The cork stays in from one upstream event to the next. It is written when
+  # no message waits (`receive_timeout/1`), at @max_cork_frames frames or
+  # @max_cork_events events, before any other message is handled, and before
+  # a phase the loop waits for (`start_phase/7`): a request may dial, or run
+  # a pipeline, and a response that is ready must not wait for that. Outside
+  # of it a frame is written at once.
+  #
+  # Nothing passes @max_cork_bytes in one write unless it came as one: the
+  # send timeout bounds one write (see `H2FlowControl.max_write_bytes/0`).
+  #
+  # The order on the wire is the order of the calls. A caller that drops the
+  # state this returns would drop its frame while the cork is in: every
+  # sender on the response path threads it.
+  defp send_inbound(%{cork: cork} = state, frame) when is_list(cork) do
+    bytes = IO.iodata_length(frame)
+
+    state =
+      if state.cork_bytes > 0 and state.cork_bytes + bytes > @max_cork_bytes,
+        do: state |> write_inbound(cork) |> empty_cork(),
+        else: state
+
+    %{
+      state
+      | cork: [state.cork, frame],
+        cork_frames: state.cork_frames + 1,
+        cork_bytes: state.cork_bytes + bytes
+    }
+  end
 
   defp send_inbound(state, frame), do: write_inbound(state, frame)
 
+  defp cork(%{cork: nil} = state), do: empty_cork(state)
+  defp cork(state), do: state
+
+  defp empty_cork(state),
+    do: %{state | cork: [], cork_frames: 0, cork_bytes: 0, cork_events: 0}
+
+  # After each upstream event: the frames and bytes kept, and the events
+  # handled since the first of them.
+  defp uncork_if_full(%{cork_frames: 0} = state), do: state
+
+  defp uncork_if_full(%{cork_frames: frames, cork_bytes: bytes, cork_events: events} = state)
+       when frames >= @max_cork_frames or bytes >= @max_cork_bytes or
+              events + 1 >= @max_cork_events,
+       do: uncork(state)
+
+  defp uncork_if_full(state), do: %{state | cork_events: state.cork_events + 1}
+
+  # What is kept is written, and the cork stays in if it was.
+  defp write_corked(%{cork: nil} = state), do: state
+  defp write_corked(state), do: state |> uncork() |> cork()
+
+  defp uncork(%{cork: nil} = state), do: state
+
   defp uncork(%{cork: cork, cork_acks: acks} = state) do
-    state = %{state | cork: nil, cork_acks: %{}}
     state = if cork == [], do: state, else: write_inbound(state, cork)
 
     Enum.each(acks, fn {holder, stream_acks} ->
       H2ConnectionHolder.ack_recv_many(holder, stream_acks)
     end)
 
-    state
+    %{state | cork: nil, cork_frames: 0, cork_bytes: 0, cork_events: 0, cork_acks: %{}}
   end
+
+  # The client is gone: there is nobody to write to. The acks go with the
+  # frames, since closing gives up every stream they are for.
+  defp drop_cork(state), do: %{empty_cork(state) | cork: nil, cork_acks: %{}}
 
   defp write_inbound(state, frame) do
     # Outbound frames are liveness too (a long streaming response with a
     # quiet client must not be reaped mid-transfer). Per-second deduplicated.
     touch_tracker_activity()
+    :counters.add(state.inbound_writes, 1, 1)
 
     case do_send(state.inbound_socket, state.inbound_transport, frame) do
       :ok ->

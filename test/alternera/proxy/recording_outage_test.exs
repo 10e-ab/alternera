@@ -13,6 +13,7 @@ defmodule Alternera.Proxy.RecordingOutageTest do
   alias Alternera.Monitoring.SystemNotifications
   alias Alternera.Proxy.RecordingOutage
   alias Alternera.Proxy.RecordingRetry
+  alias Alternera.Proxy.RecordingTasks
 
   @away %DBConnection.ConnectionError{message: "tcp connect: connection refused"}
 
@@ -65,6 +66,20 @@ defmodule Alternera.Proxy.RecordingOutageTest do
     assert duration_ms >= 5 and duration_ms < 5_000
     refute RecordingOutage.down?()
     assert RecordingOutage.database_up() == :already_up
+  end
+
+  test "holding the buffers waits for a writer that has none" do
+    test = self()
+
+    {:ok, _pid} =
+      RecordingTasks.start(fn ->
+        Process.sleep(100)
+        RecordingOutage.database_up()
+        send(test, :written)
+      end)
+
+    Alternera.RecordingBuffers.suspend()
+    assert_received :written
   end
 
   test "the shared insert flips the flag", %{} do
