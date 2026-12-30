@@ -929,11 +929,24 @@ request whose head and body reach the proxy separately goes upstream as two
 writes, and with Nagle's algorithm on the second waits for the origin's
 delayed ACK of the first (42 ms per request against a Linux origin, 2 ms
 with `nodelay`). The client side inherits `nodelay` from the listener.
+It also sets the driver's `buffer`, the most one read takes, to 64 KiB. The
+default is 1,460 bytes on Linux and 9,216 on macOS, and since each read is a
+write of its own to the client, a large response went out in many small
+ones: on an 18-core Mac the larger buffer gave about 70% more requests a
+second with 48 KB responses and 85% more with 256 KB, and changed nothing
+for small ones. The setting is installation-wide,
+`ALTERNERA_OUTBOUND_TUNNEL_READ_BUFFER_BYTES` (`:tunnel_read_buffer_bytes`
+under `:outbound`, at least 1,460), and applies to tunnels dialled after it
+changes. The client side has its buffer from the listener's `recbuf`; the
+dial leaves `recbuf` alone, since setting it turns Linux's receive
+autotuning off.
 
 That relay is one process, not three. The loop is transport-generic, so the
 same code carries a CONNECT tunnel established on the TLS leg, and both
-sockets run in `{:active, 100}` with byte counts as plain integer
-accumulators. A process per direction plus a supervisor costs measurable
+sockets run in `{:active, N}` with byte counts as plain integer
+accumulators. N is 100 for the client's socket and 16 for the upstream's:
+while the relay is blocked sending to a client that reads slowly, up to N
+upstream reads wait in its mailbox, 1 MiB with the default `buffer`. A process per direction plus a supervisor costs measurable
 throughput to scheduler contention at a few thousand concurrent tunnels.
 Every data clause also refreshes the connection's `ConnectionTracker`
 row: a tunnel that never touched it would be hard-killed by the stale

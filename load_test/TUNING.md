@@ -105,6 +105,7 @@ All parameters can be set via environment variables or in `config/runtime.exs`.
 | `ALTERNERA_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS` | 10000 | Idle connection timeout |
 | `ALTERNERA_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS` | 100 | Max concurrent HTTP/2 streams per connection |
 | `ALTERNERA_OUTBOUND_RESPONSE_TIMEOUT_MS` | 30000 | Wait for upstream server to respond |
+| `ALTERNERA_OUTBOUND_TUNNEL_READ_BUFFER_BYTES` | 65536 | Most one read off a passthrough tunnel's upstream socket takes (at least 1460) |
 
 ### Database Pools
 

@@ -80,6 +80,92 @@ defmodule Alternera.Proxy.ConnectDialPassthroughTest do
     :gen_tcp.close(listener)
   end
 
+  # Without a `buffer` a large response is read, and sent on, in small pieces
+  # (see the comment at dial_passthrough/3).
+  test "one read of the default dial takes up to 64 KiB, or what the setting says" do
+    outbound = Application.get_env(:alternera, :outbound)
+
+    on_exit(fn ->
+      if outbound,
+        do: Application.put_env(:alternera, :outbound, outbound),
+        else: Application.delete_env(:alternera, :outbound)
+    end)
+
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listener)
+
+    assert {:ok, upstream} = Connect.dial_passthrough("127.0.0.1", port)
+    assert {:ok, [buffer: 65_536]} = :inet.getopts(upstream, [:buffer])
+    :gen_tcp.close(upstream)
+
+    Application.put_env(
+      :alternera,
+      :outbound,
+      Keyword.put(outbound || [], :tunnel_read_buffer_bytes, 20_000)
+    )
+
+    assert {:ok, upstream} = Connect.dial_passthrough("127.0.0.1", port)
+    assert {:ok, [buffer: 20_000]} = :inet.getopts(upstream, [:buffer])
+
+    :gen_tcp.close(upstream)
+    :gen_tcp.close(listener)
+  end
+
+  # The relay is blocked in its send to the client while the upstream's reads
+  # queue in its mailbox, so the reads it lets through at a time bound what a
+  # slow client makes it hold.
+  test "a client that does not read makes its tunnel hold about 1 MiB, and gets every byte" do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listener)
+    test = self()
+
+    relay =
+      spawn_link(fn ->
+        {:ok, client} = :gen_tcp.accept(listener, 5_000)
+        {:ok, upstream} = Connect.dial_passthrough("127.0.0.1", port)
+        send(test, :dialed)
+        Connect.tunnel_data(client, upstream, nil, nil, nil)
+      end)
+
+    {:ok, client} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false])
+    assert_receive :dialed, 5_000
+    {:ok, origin} = :gen_tcp.accept(listener, 5_000)
+
+    size = 32 * 1024 * 1024
+
+    sender =
+      Task.async(fn ->
+        :ok = :gen_tcp.send(origin, :binary.copy("x", size))
+        :gen_tcp.close(origin)
+      end)
+
+    held = settled_bytes(relay)
+    assert held > 0
+    assert held <= 16 * 65_536
+
+    assert byte_size(read_to_close(client, [])) == size
+    Task.await(sender)
+    :gen_tcp.close(listener)
+  end
+
+  # What waits in the relay's mailbox, once it has not changed for 200 ms.
+  defp settled_bytes(relay, last \\ -1, tries \\ 50) do
+    Process.sleep(200)
+    {:messages, messages} = Process.info(relay, :messages)
+    held = Enum.sum(for {:tcp, _socket, data} <- messages, do: byte_size(data))
+
+    if (held > 0 and held == last) or tries == 0,
+      do: held,
+      else: settled_bytes(relay, held, tries - 1)
+  end
+
+  defp read_to_close(socket, acc) do
+    case :gen_tcp.recv(socket, 0, 5_000) do
+      {:ok, data} -> read_to_close(socket, [acc | data])
+      {:error, :closed} -> IO.iodata_to_binary(acc)
+    end
+  end
+
   test "a dial failure is tagged separately from an SSRF refusal" do
     {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
     {:ok, dead_port} = :inet.port(listener)

@@ -396,7 +396,37 @@ defmodule Alternera.Proxy.Connect do
   # macOS ACKs at once, so neither a Mac nor a same-box load test shows it.
   # The client side needs nothing here: accepted sockets inherit `nodelay`
   # from the listener.
+  #
+  # `buffer` (`read_buffer_bytes/0`): the most one read takes, 1,460 bytes by
+  # default on Linux and 9,216 on macOS, and the relay sends each read on as
+  # a write of its own. Measured 2026-12-30 on an 18-core Mac, 64 kept-alive
+  # tunnels to one origin: 48 KB responses 25k -> 43k requests/s, 256 KB
+  # 6.4k -> 11.8k, small ones and uploads unchanged. 256 KB of buffer gave no
+  # more than 64 KB, and 900 open tunnels took no more memory. Not measured
+  # on Linux. The client's side has a buffer already, from the listener's
+  # `recbuf`. `sndbuf` and `recbuf` stay unset here: an explicit receive
+  # buffer turns Linux receive autotuning off.
   @passthrough_socket_opts [:binary, active: false, packet: :raw, nodelay: true]
+
+  @default_read_buffer_bytes 65_536
+
+  # Reads a tunnel's socket may deliver before it is armed again
+  # (`tunnel_data/5`). While the relay is blocked sending to a client that
+  # reads slowly, that many upstream reads queue in its mailbox: 16 of 64 KiB
+  # are 1 MiB per tunnel, where 100 would be 6.4 MB. Throughput is the same.
+  @client_active_reads 100
+  @upstream_active_reads 16
+
+  defp passthrough_socket_opts,
+    do: @passthrough_socket_opts ++ [buffer: read_buffer_bytes()]
+
+  # Installation-wide (`ALTERNERA_OUTBOUND_TUNNEL_READ_BUFFER_BYTES`), read at
+  # every dial.
+  defp read_buffer_bytes do
+    :alternera
+    |> Application.get_env(:outbound, [])
+    |> Keyword.get(:tunnel_read_buffer_bytes, @default_read_buffer_bytes)
+  end
 
   @doc """
   Dial a blind passthrough tunnel's target: the SSRF allowlist check and the
@@ -417,8 +447,9 @@ defmodule Alternera.Proxy.Connect do
   A refusal is logged here (once, at error level, with the client IP); the
   caller owns the wire answer and the inbound-row close. Options:
   `:label` (log prefix), `:client_ip`, `:socket_opts` (default
-  `[:binary, active: false, packet: :raw, nodelay: true]`), `:timeout`
-  (default 30 s).
+  `[:binary, active: false, packet: :raw, nodelay: true]` and a `buffer` of
+  `ALTERNERA_OUTBOUND_TUNNEL_READ_BUFFER_BYTES`, 65,536 unless set),
+  `:timeout` (default 30 s).
   """
   @spec dial_passthrough(String.t(), :inet.port_number(), keyword()) ::
           {:ok, :gen_tcp.socket()}
@@ -468,7 +499,7 @@ defmodule Alternera.Proxy.Connect do
 
     case SsrfProtection.resolve_connection(host, port, allowlist: allowlist) do
       {:ok, targets} ->
-        socket_opts = Keyword.get(opts, :socket_opts, @passthrough_socket_opts)
+        socket_opts = Keyword.get_lazy(opts, :socket_opts, &passthrough_socket_opts/0)
         timeout = Keyword.get(opts, :timeout, 30_000)
 
         # The addresses the check passed, not the name: a second lookup
@@ -2413,8 +2444,8 @@ defmodule Alternera.Proxy.Connect do
         ) :: :ok | :timeout
   def tunnel_data(client_socket, upstream_socket, tenant_id, host, inbound_id) do
     # Both sockets already controlled by self() — no transfer needed.
-    tunnel_set_active(client_socket)
-    tunnel_set_active(upstream_socket)
+    tunnel_set_active(client_socket, @client_active_reads)
+    tunnel_set_active(upstream_socket, @upstream_active_reads)
 
     tunnel_timeout = ProxyHelpers.get_inbound_timeout(:tunnel_idle_timeout_ms, 600_000)
 
@@ -2451,11 +2482,11 @@ defmodule Alternera.Proxy.Connect do
     if reason == :timeout, do: :timeout, else: :ok
   end
 
-  # Enable active mode on a socket (TCP or SSL)
-  defp tunnel_set_active(socket) do
+  # Enable active mode on a socket (TCP or SSL) for `reads` messages
+  defp tunnel_set_active(socket, reads) do
     case socket do
-      s when is_tuple(s) and elem(s, 0) == :sslsocket -> :ssl.setopts(s, [{:active, 100}])
-      s when is_port(s) -> :inet.setopts(s, [{:active, 100}])
+      s when is_tuple(s) and elem(s, 0) == :sslsocket -> :ssl.setopts(s, [{:active, reads}])
+      s when is_port(s) -> :inet.setopts(s, [{:active, reads}])
     end
   end
 
@@ -2509,11 +2540,11 @@ defmodule Alternera.Proxy.Connect do
 
       # Re-enable active mode when either socket goes passive (TCP)
       {:tcp_passive, ^client} ->
-        :inet.setopts(client, [{:active, 100}])
+        :inet.setopts(client, [{:active, @client_active_reads}])
         unified_tunnel_loop(client, upstream, timeout, bytes_sent, bytes_recv)
 
       {:tcp_passive, ^upstream} ->
-        :inet.setopts(upstream, [{:active, 100}])
+        :inet.setopts(upstream, [{:active, @upstream_active_reads}])
         unified_tunnel_loop(client, upstream, timeout, bytes_sent, bytes_recv)
 
       # Connection closed (TCP)
@@ -2561,11 +2592,11 @@ defmodule Alternera.Proxy.Connect do
 
       # Re-enable active mode when either socket goes passive (SSL)
       {:ssl_passive, ^client} ->
-        :ssl.setopts(client, [{:active, 100}])
+        :ssl.setopts(client, [{:active, @client_active_reads}])
         unified_tunnel_loop(client, upstream, timeout, bytes_sent, bytes_recv)
 
       {:ssl_passive, ^upstream} ->
-        :ssl.setopts(upstream, [{:active, 100}])
+        :ssl.setopts(upstream, [{:active, @upstream_active_reads}])
         unified_tunnel_loop(client, upstream, timeout, bytes_sent, bytes_recv)
 
       # Connection closed (SSL)

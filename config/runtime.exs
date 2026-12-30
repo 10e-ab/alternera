@@ -719,6 +719,8 @@ if inbound_overrides != [], do: config(:alternera, :inbound, inbound_overrides)
 # ALTERNERA_OUTBOUND_HTTP2_BUSY_THRESHOLD: Threshold (0.0-1.0) for busy connection
 # ALTERNERA_OUTBOUND_HTTP2_IDLE_TIMEOUT_MS: Idle close for an upstream HTTP/2 connection
 # ALTERNERA_OUTBOUND_RESPONSE_TIMEOUT_MS: Wait for upstream server to respond
+# ALTERNERA_OUTBOUND_TUNNEL_READ_BUFFER_BYTES: Most one read off a passthrough
+#   tunnel's upstream socket takes (default 65536, at least 1460)
 outbound_overrides =
   [
     # The least a tenant's own `http1_pool_timeout_ms` may be: this value is
@@ -743,6 +745,9 @@ outbound_overrides =
     ),
     if(val = env_int.("ALTERNERA_OUTBOUND_HTTP2_IDLE_TIMEOUT_MS"),
       do: {:http2_idle_timeout_ms, val}
+    ),
+    if(val = env_int_min.("ALTERNERA_OUTBOUND_TUNNEL_READ_BUFFER_BYTES", 1_460),
+      do: {:tunnel_read_buffer_bytes, val}
     ),
     # Support both old and new env var names for backward compatibility.
     # env_int returns nil when unset, so || chains to the fallback var.
