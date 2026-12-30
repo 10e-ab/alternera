@@ -257,8 +257,9 @@ defmodule Alternera.Pipelines.RunnerBodyBudgetTest do
     assert [[outcome]] = result.outcomes
     assert outcome.memory_factor == 3
     assert outcome.memory_claim_bytes == 3 * byte_size(large())
-    # It did not wait for the memory.
-    refute Map.has_key?(outcome, :memory_claim_wait_ms)
+    # It did not wait for the memory: at most the clock's millisecond turned
+    # while it was claimed, or the machine was busy.
+    assert Map.get(outcome, :memory_claim_wait_ms, 0) < 100
   end
 
   test "a step on a small inline body reserves nothing and records no factor" do

@@ -288,7 +288,7 @@ defmodule Alternera.ExportImport.ImportedByTest do
           :alerts,
           :alert_entries
         ],
-        do: assert({group, %{created: 0, updated: 0, unchanged: 1}} = {group, results[group]})
+        do: assert(%{created: 0, updated: 0, unchanged: 1} = results[group], "#{group}")
   end
 
   test "another admin's words are recorded by the admin who imports them", ctx do
