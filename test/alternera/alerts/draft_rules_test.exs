@@ -15,6 +15,7 @@ defmodule Alternera.Alerts.DraftRulesTest do
   import Alternera.SpecsFixtures
 
   alias Alternera.Accounts.ApiKey
+  alias Alternera.Accounts.MemberName
   alias Alternera.Alerts.DraftRule
   alias Alternera.Alerts.DraftRules
   alias Alternera.Alerts.Live
@@ -354,7 +355,7 @@ defmodule Alternera.Alerts.DraftRulesTest do
       assert_receive {:rules_changed, ^tenant_id}
       assert live(ctx).amount == 9
       assert %{name: "New", created_by: by} = live(ctx, ctx.new)
-      assert by == to_string(ctx.admin.email)
+      assert by == MemberName.shown(ctx.admin)
       assert rows(ctx) == []
     end
 

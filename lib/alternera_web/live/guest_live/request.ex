@@ -22,6 +22,7 @@ defmodule AlterneraWeb.GuestLive.Request do
 
   require Logger
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.ErrorMessage
   alias Alternera.Intakes.Flow
   alias Alternera.Intakes.FlowPath
@@ -526,8 +527,7 @@ defmodule AlterneraWeb.GuestLive.Request do
       else: Flow.color(request.status)
   end
 
-  defp name_of(%{name: name}) when is_binary(name) and name != "", do: name
-  defp name_of(%{email: email}), do: to_string(email)
+  defp name_of(user), do: MemberName.shown(user)
 
   defp yes_day(%{"at" => at}) when is_binary(at) do
     case DateTime.from_iso8601(at) do

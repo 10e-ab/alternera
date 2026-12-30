@@ -359,11 +359,43 @@ A system's and a request's conversation can receive mail
 Their addresses are `<system key>.<tenant slug>@<domain>` and
 `req-<eight hex digits>.<tenant slug>@<domain>`, under
 `ALTERNERA_MAIL_DOMAIN`. Point the domain's mail at a mail server that hands
-each message on, as it was received, to `POST /api/mail/inbound` with the
-header `Alternera-Mail-Secret: <ALTERNERA_MAIL_INBOUND_SECRET>`; most mail
-servers can pipe a message to a command such as `curl --data-binary @-`.
-The endpoint answers 202 when the mail was added, 422 when no recipient
-names anything here, 401 on a wrong secret and 503 when no secret is set.
+each message on, as it was received, to `POST /api/mail/inbound` with three
+headers:
+
+| Header | Value |
+|---|---|
+| `Alternera-Mail-Secret` | The value of `ALTERNERA_MAIL_INBOUND_SECRET` |
+| `Alternera-Mail-Recipient` | The address the server took the mail for: the envelope recipient (`RCPT TO`), not the message's `To:` line. Several are separated by commas, or sent as several headers |
+| `Alternera-Mail-Dmarc` | The server's DMARC verdict on the message: `pass`, or anything else |
+
+All three are required. A message's own `To:` and `From:` lines are written
+by whoever sent it, so only the mail server can say where a mail was sent
+and whether its sender is real. Only a verdict of `pass` is taken: a domain
+that publishes no DMARC policy gives `none`, and its mail is refused.
+
+Most mail servers can pipe a message to a command. The mail server needs a
+DMARC check that runs before it (most mail filters have one), and passes
+its verdict and the envelope recipient on:
+
+```bash
+curl --fail --data-binary @- \
+  -H "Content-Type: message/rfc822" \
+  -H "Alternera-Mail-Secret: $MAIL_SECRET" \
+  -H "Alternera-Mail-Recipient: $RECIPIENT" \
+  -H "Alternera-Mail-Dmarc: $DMARC_VERDICT" \
+  https://alternera.example.com/api/mail/inbound
+```
+
+Take the verdict from the filter itself. When you read it from an
+`Authentication-Results` header of the message, use only the one your own
+server added, and have the server remove any that arrive with its name: a
+sender can write that header too.
+
+The endpoint answers 202 when the mail was added; 422 when it was refused:
+DMARC did not pass, no recipient names anything here, the mail does not
+name exactly one sender, it is an automatic reply, or it cannot be read;
+400 when a header is missing; 401 on a wrong secret and 503 when no secret
+is set. The log has a warning with the reason for each refusal.
 
 ## Health endpoints
 

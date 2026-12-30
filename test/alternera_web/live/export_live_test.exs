@@ -279,13 +279,14 @@ defmodule AlterneraWeb.ExportLiveTest do
       assert has_element?(view, "input[name='groups[]'][value='clients']")
     end
 
-    test "the Clients group is not offered to a member who may not read clients",
-         %{conn: conn} = ctx do
-      viewer = MaskingFixtures.member(ctx.tenant, "log_viewer")
-      {:ok, view, _html} = conn |> log_in_user(viewer) |> live("/export")
+    test "a log viewer is sent to Import, which offers no way back", %{conn: conn} = ctx do
+      conn = log_in_user(conn, MaskingFixtures.member(ctx.tenant, "log_viewer"))
 
-      assert has_element?(view, "#export-group-environments-pick")
-      refute has_element?(view, "#export-group-clients-pick")
+      assert {:error, {:live_redirect, %{to: "/import", flash: flash}}} = live(conn, "/export")
+      assert flash["error"] =~ "needs the developer or tenant admin role"
+
+      {:ok, view, _html} = live(conn, "/import")
+      refute has_element?(view, "#import-export-link")
     end
 
     test "the Trusted issuers group is offered to a tenant admin alone", %{conn: conn} = ctx do

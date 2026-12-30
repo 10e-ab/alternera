@@ -13,6 +13,7 @@ defmodule Alternera.Landscape.Systems do
 
   require Ash.Query
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.HostPattern
   alias Alternera.Landscape.DismissedHost
   alias Alternera.Landscape.ExternalSystem
@@ -275,7 +276,7 @@ defmodule Alternera.Landscape.Systems do
     |> Ash.read(authorize?: false, tenant: system.tenant_id)
     |> case do
       {:ok, [%{user: %{} = user} = version]} ->
-        {user.name || to_string(user.email), version.version_inserted_at}
+        {MemberName.shown(user), version.version_inserted_at}
 
       {:ok, _none} ->
         nil

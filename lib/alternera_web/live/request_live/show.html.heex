@@ -112,7 +112,7 @@
         >
           Decline
         </button>
-        <.actions_menu id="request-actions" palette_scope="Request">
+        <.actions_menu :if={@can_build} id="request-actions" palette_scope="Request">
           <:group>
             <a
               id="request-markdown"
@@ -123,7 +123,7 @@
               Download as Markdown
             </a>
           </:group>
-          <:group :if={@can_build and Alternera.Intakes.Flow.next(@request.status) != []}>
+          <:group :if={Alternera.Intakes.Flow.next(@request.status) != []}>
             <button
               :for={
                 to <-
@@ -138,7 +138,7 @@
               Mark as {String.downcase(Alternera.Intakes.Flow.label(to))}
             </button>
           </:group>
-          <:group :if={@can_build}>
+          <:group>
             <button
               type="button"
               id="delete-request"

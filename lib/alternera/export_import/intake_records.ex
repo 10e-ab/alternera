@@ -113,6 +113,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
   alias Alternera.Changes.Transaction
   alias Alternera.ErrorMessage
   alias Alternera.ExportImport.FlowDocs
+  alias Alternera.ExportImport.ImportedBy
   alias Alternera.ExportImport.RequestSpecs
   alias Alternera.Intakes.Flow
   alias Alternera.Intakes.Form
@@ -122,6 +123,8 @@ defmodule Alternera.ExportImport.IntakeRecords do
   alias Alternera.Intakes.IntakeType
   alias Alternera.Intakes.IntakeTypeVersion
   alias Alternera.Intakes.Links
+  alias Alternera.Intakes.Submissions
+  alias Alternera.Intakes.Versions
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Specs.ScenarioRows
   alias Alternera.Testing.PipelineTest
@@ -498,18 +501,20 @@ defmodule Alternera.ExportImport.IntakeRecords do
   file's conversation messages, which a request's answers and revisions
   may name (`link_messages/6`).
   """
-  @spec preview([map()], [map()], String.t(), atom(), [map()]) ::
+  @spec preview([map()], [map()], String.t(), atom(), [map()], term()) ::
           {map(), [map()], [String.t()], [String.t()]}
-  def preview(types, requests, tenant_id, mode, messages \\ [])
-  def preview([], [], _tenant_id, _mode, _messages), do: {%{}, [], [], []}
+  def preview(types, requests, tenant_id, mode, messages \\ [], actor \\ nil)
+  def preview([], [], _tenant_id, _mode, _messages, _actor), do: {%{}, [], [], []}
 
-  def preview(types, requests, tenant_id, mode, messages) do
+  def preview(types, requests, tenant_id, mode, messages, actor) do
+    by = ImportedBy.of(actor, tenant_id)
+
     with {:ok, stored_types} <- stored_types(tenant_id),
          {:ok, stored_intakes} <- stored_intakes(tenant_id) do
-      type_plan = Enum.map(types, &{&1, plan_type(&1, stored_types, mode)})
-      known = known_versions(stored_types, types)
+      type_plan = Enum.map(types, &{&1, plan_type(&1, stored_types, mode, by)})
+      known = known_versions(stored_types, if(ImportedBy.builds?(by), do: types, else: []))
       stored_intakes = matched(stored_intakes, stored_types, types, requests)
-      intake_plan = plan_intakes(requests, known, stored_intakes, tenant_id, mode, messages)
+      intake_plan = plan_intakes(requests, known, stored_intakes, tenant_id, mode, messages, by)
 
       summary = %{
         request_types: count(type_plan),
@@ -549,6 +554,17 @@ defmodule Alternera.ExportImport.IntakeRecords do
             "version #{version.number} here and is added as version #{number}"
         end
 
+      left_alone = Enum.count(intake_plan, &match?({_doc, {:skipped, _request}}, &1))
+
+      warnings =
+        warnings ++
+          ImportedBy.types_left_out(types, by) ++
+          ImportedBy.changed_in_part(
+            Enum.count(intake_plan, &match?({_doc, {:update, _request}}, &1)),
+            "requests",
+            by
+          ) ++ ImportedBy.left_alone(left_alone, "requests")
+
       {summary, changes, errors, warnings}
     else
       {:error, message} -> {%{}, [], [message], []}
@@ -559,7 +575,11 @@ defmodule Alternera.ExportImport.IntakeRecords do
     %{
       create: Enum.count(plan, &match?({_, {:create, _}}, &1)),
       update: Enum.count(plan, &match?({_, {:update, _}}, &1)),
-      skip: Enum.count(plan, &match?({_, {action, _}} when action in [:skip, :unchanged], &1))
+      skip:
+        Enum.count(
+          plan,
+          &match?({_, {action, _}} when action in [:skip, :skipped, :unchanged], &1)
+        )
     }
   end
 
@@ -577,16 +597,19 @@ defmodule Alternera.ExportImport.IntakeRecords do
   @doc """
   `apply/5` that also answers the ids, here, of the requests it created
   or updated: the ones `link_messages/6` may write on. `messages` are the
-  file's conversation messages (see `preview/5`).
+  file's conversation messages (see `preview/5`), and `actor` who
+  imports: what of the file is written is as far as they may
+  (`ImportedBy`).
   """
-  @spec apply_written(map(), [map()], [map()], String.t(), atom(), [map()]) ::
+  @spec apply_written(map(), [map()], [map()], String.t(), atom(), [map()], term()) ::
           {map(), MapSet.t(String.t())}
-  def apply_written(results, types, requests, tenant_id, mode, messages \\ []) do
+  def apply_written(results, types, requests, tenant_id, mode, messages \\ [], actor \\ nil) do
     results = Map.merge(empty_results(), results)
+    by = ImportedBy.of(actor, tenant_id)
 
     results
-    |> apply_types(types, tenant_id, mode)
-    |> apply_intakes(requests, types, tenant_id, mode, messages)
+    |> apply_types(types, tenant_id, mode, by)
+    |> apply_intakes(requests, types, tenant_id, mode, messages, by)
   end
 
   @doc """
@@ -840,15 +863,15 @@ defmodule Alternera.ExportImport.IntakeRecords do
     end
   end
 
-  defp apply_types(results, [], _tenant_id, _mode), do: results
+  defp apply_types(results, [], _tenant_id, _mode, _by), do: results
 
-  defp apply_types(results, types, tenant_id, mode) do
+  defp apply_types(results, types, tenant_id, mode, by) do
     case stored_types(tenant_id) do
       {:ok, stored} ->
         Enum.reduce(types, results, fn doc, acc ->
           name = to_string(doc["key"])
 
-          case plan_type(doc, stored, mode) do
+          case plan_type(doc, stored, mode, by) do
             {:create, _} ->
               written(acc, :request_types, :created, name, create_type(doc, tenant_id))
 
@@ -877,10 +900,10 @@ defmodule Alternera.ExportImport.IntakeRecords do
     end
   end
 
-  defp apply_intakes(results, [], _types, _tenant_id, _mode, _messages),
+  defp apply_intakes(results, [], _types, _tenant_id, _mode, _messages, _by),
     do: {results, MapSet.new()}
 
-  defp apply_intakes(results, requests, types, tenant_id, mode, messages) do
+  defp apply_intakes(results, requests, types, tenant_id, mode, messages, by) do
     with {:ok, stored_types} <- stored_types(tenant_id),
          {:ok, stored_intakes} <- stored_intakes(tenant_id) do
       # The types are written: each version of the file is one of the
@@ -888,14 +911,16 @@ defmodule Alternera.ExportImport.IntakeRecords do
       known = stored_types |> known_versions(types) |> Map.reject(&(elem(&1, 1) == :in_file))
       stored_intakes = matched(stored_intakes, stored_types, types, requests)
       users = member_ids(tenant_id)
-      plan = plan_intakes(requests, known, stored_intakes, tenant_id, mode, messages)
+      plan = plan_intakes(requests, known, stored_intakes, tenant_id, mode, messages, by)
 
       # The new requests first: a link to another request of the file
       # follows it to the id it was given here.
       {results, made} =
         Enum.reduce(plan, {results, %{}}, fn
           {doc, {:create, version_id}}, {acc, made} ->
-            case create_intake(doc, version_id, tenant_id, users) do
+            doc = ImportedBy.request(doc, by)
+
+            case create_intake(doc, version_id, tenant_id, users, by) do
               {:ok, intake} ->
                 {bump(acc, :requests, :created), Map.put(made, doc["id"], {intake, doc})}
 
@@ -907,6 +932,13 @@ defmodule Alternera.ExportImport.IntakeRecords do
           {_doc, {:unchanged, _}}, {acc, made} ->
             {bump(acc, :requests, :unchanged), made}
 
+          {doc, {:skipped, _}}, {acc, made} ->
+            Logger.warning(
+              "Import: request #{doc["title"]} left as it is: the importer may not change what differs"
+            )
+
+            {bump(acc, :requests, :skipped), made}
+
           {doc, {:refused, reason}}, {acc, made} ->
             {refused(acc, :requests, to_string(doc["title"]), reason), made}
 
@@ -916,7 +948,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
 
       ids =
         for {doc, {action, %Intake{id: id}}} <- plan,
-            action in [:update, :unchanged],
+            action in [:update, :unchanged, :skipped],
             into: Map.new(made, fn {source_id, {intake, _doc}} -> {source_id, intake.id} end),
             do: {doc["id"], id}
 
@@ -934,10 +966,16 @@ defmodule Alternera.ExportImport.IntakeRecords do
       created = MapSet.new(made, fn {_source_id, {intake, _doc}} -> intake.id end)
 
       Enum.reduce(plan, {results, created}, fn
+        {doc, {:update, stored}}, {acc, written} when by != nil and not by.restores? ->
+          # Not `written`: the messages and the spec a request names are
+          # not what a person edits on it.
+          result = edit_intake(stored, by_hand(stored, doc, known, tenant_id, by), tenant_id, by)
+          {written(acc, :requests, :updated, to_string(doc["title"]), result), written}
+
         {doc, {:update, stored}}, {acc, written} ->
           name = to_string(doc["title"])
           version_id = Map.fetch!(known, {doc["type"], doc["version"]})
-          result = update_intake(stored, doc, version_id, tenant_id, users, ids)
+          result = update_intake(stored, doc, version_id, tenant_id, users, ids, by)
 
           {written(acc, :requests, :updated, name, result), put_written(written, result)}
 
@@ -994,6 +1032,10 @@ defmodule Alternera.ExportImport.IntakeRecords do
   # a version, or, `attrs?`, its name, description, current version or
   # archived state are set from the file), `{:unchanged, type}`,
   # `{:skip, nil}` or `{:refused, reason}`.
+  defp plan_type(doc, stored, mode, by) do
+    if ImportedBy.builds?(by), do: plan_type(doc, stored, mode), else: {:skip, nil}
+  end
+
   defp plan_type(doc, stored, mode) do
     with {:ok, versions} <- file_versions(doc) do
       case stored_type(doc, stored) do
@@ -1363,13 +1405,14 @@ defmodule Alternera.ExportImport.IntakeRecords do
   # Each document with what the import does with it: `{:create, version
   # id}`, `{:update, the stored request}` (it differs from what the
   # import would write), `{:unchanged, the stored request or nil}` or
-  # `{:refused, reason}`. Under Create only a request the tenant has is
+  # `{:refused, reason}`. An update the importer may not make is
+  # `{:skipped, the stored request}`. Under Create only a request the tenant has is
   # unchanged whatever the file says. A request that holds what the file
   # says but for a message the import would name on it (`links?/3`: the
   # file names a message of the file or of the tenant where the request
   # names none of the tenant's) is an update, so that the count says what
   # is written.
-  defp plan_intakes(requests, known, stored, tenant_id, mode, messages) do
+  defp plan_intakes(requests, known, stored, tenant_id, mode, messages, by) do
     plan = Enum.map(requests, &{&1, plan_intake(&1, known, stored)})
 
     if mode == :create_only do
@@ -1392,12 +1435,133 @@ defmodule Alternera.ExportImport.IntakeRecords do
           {doc,
            doc
            |> compare_intake(Map.get(records, id), known, users, ids, tenant_id)
-           |> differs_by_message(doc, nameable)}
+           |> differs_by_message(doc, nameable)
+           |> may_update(doc, known, tenant_id, by)}
 
         other ->
           other
       end)
     end
+  end
+
+  defp may_update({:update, stored} = update, doc, known, tenant_id, by) do
+    if ImportedBy.restores?(by) or by_hand(stored, doc, known, tenant_id, by) != {%{}, %{}},
+      do: update,
+      else: {:skipped, stored}
+  end
+
+  defp may_update(plan, _doc, _known, _tenant_id, _by), do: plan
+
+  @planned [:estimate, :analysis, :decisions, :handover_draft]
+
+  # What the file changes on a request the tenant has that the importer may
+  # change by hand: `{values, plan}`, the values by `Intakes.Versions`' keys
+  # (a part or an answer) and the builder's fields. Nothing where the file
+  # follows another version of the type: only a restore moves a request to it.
+  defp by_hand(stored, doc, known, tenant_id, by) do
+    with id when id == stored.intake_type_version_id <-
+           Map.get(known, {doc["type"], doc["version"]}),
+         {:ok, version} <- Ash.get(IntakeTypeVersion, id, system(tenant_id)),
+         {:ok, attrs} <- intake_attrs(doc, version, tenant_id, %{}) do
+      write = if stored.version >= 1, do: :apply_version, else: :edit
+
+      {
+        if(ImportedBy.may?(by, stored, write), do: own_values(stored, attrs, version), else: %{}),
+        if(ImportedBy.may?(by, stored, :plan),
+          do:
+            for(
+              key <- @planned,
+              not same?(Map.get(stored, key), attrs[key]),
+              into: %{},
+              do: {key, attrs[key]}
+            ),
+          else: %{}
+        )
+      }
+    else
+      {:error, error} ->
+        Logger.error("Import: could not compare request #{stored.id}: #{inspect(error)}")
+        {%{}, %{}}
+
+      _another_version ->
+        {%{}, %{}}
+    end
+  end
+
+  defp own_values(stored, attrs, version) do
+    parts =
+      for {key, field} <- Versions.parts(),
+          not same_by_hand?(field, stored, attrs[field]),
+          into: %{},
+          do: {key, part(field, stored, attrs[field])}
+
+    for %{"key" => key} <- version.fields,
+        not same_answer?(Map.get(stored.answers || %{}, key), Map.get(attrs.answers, key)),
+        into: parts,
+        do: {key, Map.get(attrs.answers, key)}
+  end
+
+  # A scenario's mark of the build it landed in is the build's.
+  defp same_by_hand?(:scenario_changes, stored, wanted) do
+    bare = fn rows ->
+      for row <- List.wrap(rows), do: Map.drop(row, ["scenario_id", "landed_build"])
+    end
+
+    same?(bare.(stored.scenario_changes), bare.(wanted))
+  end
+
+  defp same_by_hand?(field, stored, wanted), do: same_field?(field, stored, wanted)
+
+  # Rows as an editor sends them: the ids of flows and data are the
+  # tenant's, and a scenario keeps the spec's scenario it names here.
+  defp part(field, _stored, rows) when field in [:flows, :data_rows], do: without_ids(rows)
+
+  defp part(:scenario_changes, stored, rows) do
+    named =
+      for %{"scenario_id" => id} = row <- stored.scenario_changes || [],
+          into: %{},
+          do: {row["id"], id}
+
+    for row <- rows do
+      case Map.get(named, row["id"]) do
+        nil -> row
+        id -> Map.put(row, "scenario_id", id)
+      end
+    end
+  end
+
+  defp part(_field, _stored, value), do: value
+
+  # A request changed as the importer would by hand: a draft directly, a
+  # submitted one as its next version. The mail a new version sends is why
+  # it is written last.
+  defp edit_intake(stored, {values, plan}, tenant_id, by) do
+    transaction(fn ->
+      with {:ok, intake} <-
+             if(plan == %{}, do: {:ok, stored}, else: Submissions.plan(stored, by.actor, plan)),
+           :ok <- imported(intake, by, system(tenant_id)),
+           {:ok, intake} <- write_values(intake, values, by.actor),
+           do: intake
+    end)
+  end
+
+  defp write_values(intake, values, _actor) when values == %{}, do: {:ok, intake}
+
+  defp write_values(%Intake{version: version} = intake, values, actor) when version >= 1 do
+    with {:ok, %{intake: intake}} <-
+           Versions.write(intake, actor, values, why: "Imported from a file"),
+         do: {:ok, intake}
+  end
+
+  defp write_values(intake, values, actor) do
+    {parts, answers} = Map.split(values, Map.keys(Versions.parts()))
+
+    attrs =
+      parts
+      |> Map.new(fn {key, value} -> {Versions.parts()[key], value} end)
+      |> Map.put(:answers, Map.merge(intake.answers || %{}, answers))
+
+    Ash.update(intake, attrs, action: :edit, actor: actor, tenant: intake.tenant_id)
   end
 
   # What `link_messages/6` will resolve a message of the file with, before
@@ -1477,7 +1641,12 @@ defmodule Alternera.ExportImport.IntakeRecords do
          true <- Enum.all?(attrs, fn {key, value} -> same_field?(key, stored, value) end),
          true <- RequestSpecs.same?(stored, doc, tenant_id),
          {:ok, events} <- events_attrs(stored, doc["events"] || [], users),
-         true <- same_rows?(stored.events, events, &{norm(&1.inserted_at), norm(&1.kind)}),
+         true <-
+           same_rows?(
+             without_imports(stored.events),
+             without_imports(events),
+             &{norm(&1.inserted_at), norm(&1.kind)}
+           ),
          versions =
            stored
            |> Map.put(:version, attrs.version)
@@ -1495,6 +1664,9 @@ defmodule Alternera.ExportImport.IntakeRecords do
       _differs_or_unreadable -> false
     end
   end
+
+  # The history without who imported the request: the tenant's own.
+  defp without_imports(events), do: Enum.reject(events, &(&1.kind == :imported))
 
   # The stored rows and the rows the import would write, each in the
   # same order, hold the same in every field the import writes.
@@ -1590,7 +1762,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
   defp plan_intake(_doc, _known, _stored),
     do: {:refused, "it has no title, type or version number"}
 
-  defp create_intake(doc, version_id, tenant_id, users) do
+  defp create_intake(doc, version_id, tenant_id, users, by) do
     opts = system(tenant_id)
 
     transaction(fn ->
@@ -1608,6 +1780,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
              )
              |> Ash.create(),
            :ok <- create_events(intake, doc["events"] || [], users, opts),
+           :ok <- imported(intake, by, opts),
            :ok <- create_versions(intake, doc, users, tenant_id, opts) do
         warn_draft(intake, doc["draft_change"])
         intake
@@ -1617,8 +1790,9 @@ defmodule Alternera.ExportImport.IntakeRecords do
 
   # A request the tenant has, rewritten from the file: its fields, then
   # its history entries, revisions and links, the tenant's deleted and
-  # the file's written, all in one transaction.
-  defp update_intake(stored, doc, version_id, tenant_id, users, ids) do
+  # the file's written, all in one transaction. The entries that say who
+  # imported it stay, and gain this import's.
+  defp update_intake(stored, doc, version_id, tenant_id, users, ids, by) do
     opts = system(tenant_id)
 
     transaction(fn ->
@@ -1633,16 +1807,29 @@ defmodule Alternera.ExportImport.IntakeRecords do
                |> Map.put(:answer_sources, kept_sources(stored, attrs.answers))
              )
              |> Ash.update(),
-           :ok <- delete_all(stored.events, opts),
+           :ok <- delete_all(without_imports(stored.events), opts),
            :ok <- delete_all(stored.versions, opts),
            :ok <- delete_all(stored.links, Keyword.put(opts, :context, %{import: true})),
-           :ok <- create_events(intake, doc["events"] || [], users, opts),
+           :ok <- create_events(intake, file_history(doc), users, opts),
+           :ok <- imported(intake, by, opts),
            :ok <- create_versions(intake, doc, users, tenant_id, opts),
            :ok <- create_links(intake, doc["links"] || [], ids, tenant_id, users) do
         warn_draft(intake, doc["draft_change"])
         intake
       end
     end)
+  end
+
+  # An update keeps the tenant's own entries on imports, not the file's.
+  defp file_history(doc),
+    do: doc["events"] |> List.wrap() |> Enum.reject(&(&1["kind"] == "imported"))
+
+  # The entry of the request's history that says who imported it.
+  defp imported(_intake, nil, _opts), do: :ok
+
+  defp imported(intake, by, opts) do
+    attrs = %{intake_id: intake.id, kind: :imported, actor_id: by.id}
+    with {:ok, _event} <- Ash.create(IntakeEvent, attrs, opts), do: :ok
   end
 
   defp force(changeset, attrs) do

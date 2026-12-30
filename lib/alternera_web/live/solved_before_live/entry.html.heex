@@ -154,7 +154,7 @@
         />
       </span>
       <span :if={@entry.checked_at}>
-        Checked by <strong>{if @entry.checked_by, do: to_string(@entry.checked_by.email), else: "someone"}</strong>, {Calendar.strftime(
+        Checked by <strong>{if @entry.checked_by, do: MemberName.shown(@entry.checked_by), else: "someone"}</strong>, {Calendar.strftime(
           @entry.checked_at,
           "%-d %b"
         )}

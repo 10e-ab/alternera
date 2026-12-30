@@ -34,7 +34,9 @@ defmodule Alternera.Proxy.Streaming.PathSelectorTest do
       handler_id,
       @telemetry_event,
       fn event, measurements, metadata, _config ->
-        send(test_pid, {:telemetry, event, measurements, metadata})
+        # The handler runs in the process that decided: another async
+        # test's decisions are not this one's.
+        if self() == test_pid, do: send(test_pid, {:telemetry, event, measurements, metadata})
       end,
       nil
     )

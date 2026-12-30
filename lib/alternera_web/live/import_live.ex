@@ -5,6 +5,7 @@ defmodule AlterneraWeb.ImportLive do
 
   alias Alternera.Accounts.EffectiveRole
   alias Alternera.ExportImport.Importer
+  alias Alternera.ExportImport.Picks
   alias Alternera.Pipelines.VariableManifest
   alias AlterneraWeb.Components.VariableManifestForm
   alias AlterneraWeb.Components.VersionDiff
@@ -88,6 +89,7 @@ defmodule AlterneraWeb.ImportLive do
       |> assign(:page_title, "Import")
       |> assign(:current_scope, current_user)
       |> assign(:step, :upload)
+      |> assign(:can_export, false)
       |> assign(:preview, nil)
       |> assign(:import_mode, "create_only")
       |> assign(:include_tests, true)
@@ -168,6 +170,7 @@ defmodule AlterneraWeb.ImportLive do
          socket
          |> assign(:import_tenant_id, tenant.id)
          |> assign(:import_tenant_name, tenant.name)
+         |> assign(:can_export, Picks.may_export?(user, tenant.id, memberships))
          |> assign_pipeline_import_access(user, tenant.id, memberships)
          |> assign_test_import_access(user, tenant.id, memberships)
          |> assign_resource_import_access(user, tenant.id, memberships)}
@@ -330,6 +333,7 @@ defmodule AlterneraWeb.ImportLive do
             </p>
           </div>
           <.link
+            :if={@can_export}
             id="import-export-link"
             data-palette-section="Actions"
             navigate={~p"/export"}
@@ -1776,10 +1780,11 @@ defmodule AlterneraWeb.ImportLive do
   end
 
   # Request types, the requests with their conversations and tasks, and
-  # the alerts: the importer writes them as the system actor, so no role
-  # is checked here either. The alert rules need a tenant admin, which the
-  # importer checks: the preview warns and counts them skipped. So it is
-  # for the specs, which need a tenant admin or a developer.
+  # the alerts: the importer writes what the user may write by hand
+  # (`ExportImport.ImportedBy`), and the preview warns of the rest and
+  # counts it skipped, so no role is checked here either. So it is for the
+  # alert rules, which need a tenant admin, and the specs, which need a
+  # tenant admin or a developer.
   def handle_event("toggle_include", %{"group" => group}, socket)
       when group in @work_include_values do
     {key, _value, _label, _hint, _groups} = List.keyfind(@work_includes, group, 1)

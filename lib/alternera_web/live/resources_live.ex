@@ -65,6 +65,7 @@ defmodule AlterneraWeb.ResourcesLive do
   import AlterneraWeb.Search.TableLayoutComponents,
     only: [columns_button: 1, columns_modal: 1, save_columns_button: 1]
 
+  alias Alternera.ExportImport.Picks
   alias Alternera.Resource.Info
   alias Alternera.Resource.UI.ActionRunner
   alias Alternera.Resource.UI.Actions, as: UIActions
@@ -142,6 +143,10 @@ defmodule AlterneraWeb.ResourcesLive do
      |> assign(:availability, Alternera.Resources.availability())
      |> assign(:licensed, Alternera.Resources.available?())
      |> assign(:can_write, can_write?(user, tenant_id))
+     |> assign(
+       :can_export,
+       Picks.may_export?(user, tenant_id, socket.assigns[:mount_memberships])
+     )
      |> assign(:groups, [])
      |> assign(:entry, nil)
      |> assign(:records_reload, nil)

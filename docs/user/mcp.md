@@ -128,7 +128,7 @@ The full list, with every argument, is generated from the code on
 | Trusted roots, tenant     | `get_tenant_trust`, `set_tenant_root_trusted`, `set_tenant_trust_options`, `block_certificate_for_tenant`, `unblock_certificate_for_tenant` | Reads any role; writes `tenant_admin` |
 | Installation admin        | `search_users`, `create_user`, `list_tenants`, `create_tenant`, `delete_tenant`, `list_trusted_roots`, `block_certificate`, `apply_trusted_roots_update` | `super_admin`                                |
 
-`log_viewer` reads; `developer` also writes tests, pipeline tests,
+`log_viewer` reads; `developer` also exports, and writes tests, pipeline tests,
 variables, pipelines and what belongs to them (releases, recipes,
 schemas, triggers, stores, API definitions and their examples), systems,
 requests and tasks; `tenant_admin` also changes the tenant's

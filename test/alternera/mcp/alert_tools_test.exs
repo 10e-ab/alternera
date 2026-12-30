@@ -8,6 +8,7 @@ defmodule Alternera.Mcp.AlertToolsTest do
 
   use Alternera.DataCase, async: true
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Landscape.Systems
   alias Alternera.Mcp.AlertTools
   alias Alternera.TestHelpers
@@ -69,7 +70,7 @@ defmodule Alternera.Mcp.AlertToolsTest do
                ctx
              )
 
-    assert has_it == to_string(ctx.actor.email)
+    assert has_it == MemberName.shown(ctx.actor)
     assert quiet
 
     assert {:ok, %{state: :over, ended_how: "Closed by hand: restarted"}} =

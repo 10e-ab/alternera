@@ -83,6 +83,7 @@
                 back to the user's stored default, so a tab switched to another
                 tenant would silently download the wrong tenant's pipelines. --%>
           <.link
+            :if={@can_write_pipelines}
             id="pipelines-export-link"
             navigate={~p"/export?select=pipelines&tenant_id=#{@tenant_id}"}
             class="alternera-btn alternera-btn-secondary alternera-btn-sm"

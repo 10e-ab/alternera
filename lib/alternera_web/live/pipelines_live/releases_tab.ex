@@ -48,6 +48,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
   alias Alternera.Alerts.Settings, as: AlertSettings
   alias Alternera.ErrorMessage
   alias Alternera.ExportImport.Exporter
+  alias Alternera.ExportImport.Picks
   alias Alternera.ExportImport.ReleaseDirectory
   alias Alternera.Intakes.ReleaseGate
   alias Alternera.Licensing
@@ -838,6 +839,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
                       </:group>
                     </.actions_menu>
                     <.actions_menu
+                      :if={@can_write}
                       id={"release-export-menu-#{release.id}"}
                       palette_scope={Releases.label(release)}
                       class="relative inline-block"
@@ -1511,11 +1513,19 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
     %{tenant_id: tenant_id, current_user: user} = socket.assigns
     scope = MaskingAccess.scope(user, tenant_id)
 
-    with {:ok, release} <- Releases.get(tenant_id, id, user),
+    with true <- Picks.may_export?(user, tenant_id),
+         {:ok, release} <- Releases.get(tenant_id, id, user),
          {:ok, exported} <- Exporter.export_release(release, scope),
          {:ok, download} <- download(exported, release, params["layout"]) do
       {:noreply, push_event(socket, "download", download)}
     else
+      false ->
+        Logger.warning(
+          "Refused to export release #{id} of tenant #{tenant_id} (user #{user && user.id})"
+        )
+
+        {:noreply, notify_error(socket, Picks.export_refusal())}
+
       {:error, _logged} ->
         {:noreply, notify_error(socket, "The release could not be exported")}
     end

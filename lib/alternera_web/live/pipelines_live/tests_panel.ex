@@ -97,6 +97,7 @@ defmodule AlterneraWeb.PipelinesLive.TestsPanel do
 
   require Ash.Query
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Accounts.User
   alias Alternera.DataMasker
   alias Alternera.MaskingAccess
@@ -688,7 +689,7 @@ defmodule AlterneraWeb.PipelinesLive.TestsPanel do
     end
   end
 
-  # Who saved each version: its paper-trail actor, by name or email.
+  # Who saved each version: its paper-trail actor, by name.
   defp version_authors(ids, socket) do
     tenant_id = socket.assigns.tenant_id
 
@@ -699,7 +700,7 @@ defmodule AlterneraWeb.PipelinesLive.TestsPanel do
            |> Ash.read(tenant: tenant_id, authorize?: false),
          user_ids = versions |> Enum.map(& &1.user_id) |> Enum.reject(&is_nil/1),
          {:ok, users} <- read_users(user_ids) do
-      names = Map.new(users, &{&1.id, &1.name || to_string(&1.email)})
+      names = Map.new(users, &{&1.id, MemberName.shown(&1)})
       Map.new(versions, &{&1.id, %{saved_by: names[&1.user_id]}})
     else
       {:error, error} ->

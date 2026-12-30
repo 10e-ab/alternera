@@ -74,6 +74,7 @@ defmodule Alternera.ExportImport.AlertRecords do
   require Logger
 
   alias Alternera.Accounts.{Client, EffectiveRole, User, UserTenantMembership}
+  alias Alternera.ExportImport.ImportedBy
 
   alias Alternera.Alerts.{
     About,
@@ -474,6 +475,20 @@ defmodule Alternera.ExportImport.AlertRecords do
               text <- refusal(action) ++ warnings,
               do: "#{namer.(doc)}: #{text}"
 
+      edited = Enum.count(entry_plan, &match?({_doc, {:update, _}, _warnings}, &1))
+
+      warnings =
+        warnings ++ ImportedBy.changed_in_part(edited, "Solved before entries", ctx.by)
+
+      warnings =
+        for {what, plan} <- [{"alerts", alert_plan}, {"Solved before entries", entry_plan}],
+            text <-
+              plan
+              |> Enum.count(&match?({_doc, {:skipped, _id}, _warnings}, &1))
+              |> ImportedBy.left_alone(what),
+            into: warnings,
+            do: text
+
       summary =
         %{}
         |> put_summary(:alerts, alert_plan)
@@ -489,7 +504,7 @@ defmodule Alternera.ExportImport.AlertRecords do
   defp refusal({:refused, reason}), do: [reason]
   defp refusal(_plan), do: []
 
-  defp planned_id({:unchanged, id}, _file_id), do: id
+  defp planned_id({action, id}, _file_id) when action in [:unchanged, :skipped], do: id
   defp planned_id({:update, {stored, _attrs, _events}}, _file_id), do: stored.id
   defp planned_id({:create, _attrs}, file_id), do: file_id
   defp planned_id(_plan, _file_id), do: nil
@@ -562,6 +577,7 @@ defmodule Alternera.ExportImport.AlertRecords do
          tenant_id: tenant_id,
          mode: Keyword.get(opts, :mode, :create_only),
          may_rules?: may_rules?(Keyword.get(opts, :actor), tenant_id),
+         by: ImportedBy.of(Keyword.get(opts, :actor), tenant_id),
          members: members,
          systems:
            systems
@@ -772,9 +788,9 @@ defmodule Alternera.ExportImport.AlertRecords do
   end
 
   defp apply_alert({:create, attrs}, doc, warnings, {acc, ids}, ctx) do
-    {events, _left_out} = file_events(doc)
+    {events, _left_out} = doc |> ImportedBy.alert(ctx.by) |> file_events()
 
-    case create(doc["number"], attrs, events, ctx.tenant_id) do
+    case create(doc["number"], attrs, events ++ ImportedBy.alert_event(ctx.by), ctx.tenant_id) do
       {:ok, alert} ->
         acc = acc |> count(:alerts, :created) |> warn(:alerts, name(doc), warnings)
         {acc, put_id(ids, doc["id"], alert.id)}
@@ -788,7 +804,7 @@ defmodule Alternera.ExportImport.AlertRecords do
   defp apply_alert({:update, {stored, attrs, events}}, doc, warnings, {acc, ids}, ctx) do
     ids = put_id(ids, doc["id"], stored.id)
 
-    case update(stored, attrs, events, ctx.tenant_id) do
+    case update(stored, attrs, events ++ ImportedBy.alert_event(ctx.by), ctx.tenant_id) do
       {:ok, _alert} ->
         {acc |> count(:alerts, :updated) |> warn(:alerts, name(doc), warnings), ids}
 
@@ -801,6 +817,11 @@ defmodule Alternera.ExportImport.AlertRecords do
   defp apply_alert({:unchanged, id}, doc, warnings, {acc, ids}, _ctx) do
     {acc |> count(:alerts, :unchanged) |> warn(:alerts, name(doc), warnings),
      put_id(ids, doc["id"], id)}
+  end
+
+  defp apply_alert({:skipped, id}, doc, _warnings, {acc, ids}, _ctx) do
+    Logger.warning("Import: #{name(doc)} left as it is: the importer is no tenant admin")
+    {count(acc, :alerts, :skipped), put_id(ids, doc["id"], id)}
   end
 
   defp apply_alert({:refused, reason}, doc, _warnings, {acc, ids}, _ctx),
@@ -828,6 +849,9 @@ defmodule Alternera.ExportImport.AlertRecords do
   end
 
   defp apply_entry({:create, attrs}, doc, warnings, acc, ctx) do
+    history = ImportedBy.entry_history(attrs[:history], ctx.by, doc_moment(doc))
+    attrs = Map.put(attrs, :history, history || [])
+
     case create_entry(doc, attrs, ctx.tenant_id) do
       {:ok, _entry} ->
         acc
@@ -841,11 +865,22 @@ defmodule Alternera.ExportImport.AlertRecords do
   end
 
   defp apply_entry({:update, {stored, attrs, _events}}, doc, warnings, acc, ctx) do
-    case Ash.update(stored, attrs,
-           action: :import_update,
-           actor: SystemActor.new(),
-           tenant: ctx.tenant_id
-         ) do
+    # The entry holds the newer of the two from here on.
+    written = latest([entry_moment(stored), doc_moment(doc)])
+
+    {action, actor} =
+      if ImportedBy.restores?(ctx.by),
+        do: {:import_update, SystemActor.new()},
+        else: {:edit, ctx.by.actor}
+
+    attrs =
+      Map.put(
+        attrs,
+        :history,
+        ImportedBy.entry_history(attrs[:history] || stored.history, ctx.by, written)
+      )
+
+    case Ash.update(stored, attrs, action: action, actor: actor, tenant: ctx.tenant_id) do
       {:ok, _entry} ->
         acc
         |> count(:alert_entries, :updated)
@@ -860,6 +895,14 @@ defmodule Alternera.ExportImport.AlertRecords do
   defp apply_entry({:unchanged, _id}, doc, warnings, acc, _ctx),
     do:
       acc |> count(:alert_entries, :unchanged) |> warn(:alert_entries, entry_name(doc), warnings)
+
+  defp apply_entry({:skipped, _id}, doc, _warnings, acc, _ctx) do
+    Logger.warning(
+      "Import: #{entry_name(doc)} left as it is: the importer may not change what differs"
+    )
+
+    count(acc, :alert_entries, :skipped)
+  end
 
   defp apply_entry({:refused, reason}, doc, _warnings, acc, _ctx),
     do: refuse(acc, :alert_entries, entry_name(doc), reason)
@@ -1183,7 +1226,8 @@ defmodule Alternera.ExportImport.AlertRecords do
   # Each document with what the import does with it and what it warns of:
   # `{doc, plan, warnings}`, the plan `{:create, attrs}`, `{:update, …}`,
   # `{:unchanged, id}`, `{:refused, reason}` or, for a rule the importer
-  # may not change, `{:skipped, :role}`. Under Create only a record the
+  # may not change, `{:skipped, :role}`, for an alert or an entry that
+  # differs `{:skipped, id}` (`ImportedBy`). Under Create only a record the
   # tenant has is `:unchanged` whatever the file says.
 
   # The alerts' events are read only when a mode compares them.
@@ -1215,23 +1259,37 @@ defmodule Alternera.ExportImport.AlertRecords do
         case Map.get(targets.existing, doc["id"]) ||
                Map.get(targets.existing, {first_ref(from.about), key, doc["opened_at"]}) do
           nil ->
-            {attrs, warnings} = create_attrs(doc, from, own_ids, ctx)
+            {attrs, warnings} =
+              doc |> ImportedBy.alert(ctx.by) |> create_attrs(from, own_ids, ctx)
+
             {doc, {:create, attrs}, about_warnings ++ warnings ++ event_warnings}
 
           stored when ctx.mode == :create_only ->
             {doc, {:unchanged, stored.id}, []}
 
           stored ->
-            {attrs, warnings} = update_attrs(doc, stored, ctx)
-            events = missing_events(events, stored)
-
-            if events == [] and same?(stored, attrs),
-              do: {doc, {:unchanged, stored.id}, event_warnings},
-              else: {doc, {:update, {stored, attrs, events}}, warnings ++ event_warnings}
+            stored_alert_plan(doc, stored, missing_events(events, stored), event_warnings, ctx)
         end
 
       {:refused, reason} ->
         {doc, {:refused, reason}, []}
+    end
+  end
+
+  # What the import does with an alert the tenant has: `events` are the
+  # file's that it lacks.
+  defp stored_alert_plan(doc, stored, events, event_warnings, ctx) do
+    {attrs, warnings} = update_attrs(doc, stored, ctx)
+
+    cond do
+      events == [] and same?(stored, attrs) ->
+        {doc, {:unchanged, stored.id}, event_warnings}
+
+      ImportedBy.restores?(ctx.by) ->
+        {doc, {:update, {stored, attrs, events}}, warnings ++ event_warnings}
+
+      true ->
+        {doc, {:skipped, stored.id}, []}
     end
   end
 
@@ -1457,7 +1515,9 @@ defmodule Alternera.ExportImport.AlertRecords do
     case Map.get(targets.existing, doc["id"]) ||
            Map.get(targets.existing, {system_here(system), doc["title"]}) do
       nil ->
-        {attrs, warnings} = entry_attrs(doc, system_here(system), nil, uses, alert_ids, ctx)
+        own = ImportedBy.entry(doc, ctx.by)
+        uses = if ImportedBy.restores?(ctx.by), do: uses
+        {attrs, warnings} = entry_attrs(own, system_here(system), nil, uses, alert_ids, ctx)
 
         {doc, {:create, Map.reject(attrs, fn {_k, v} -> is_nil(v) end)},
          lost_system(system, "it comes in with no system") ++ warnings ++ use_warnings}
@@ -1468,10 +1528,32 @@ defmodule Alternera.ExportImport.AlertRecords do
       stored ->
         {attrs, warnings} = entry_update(doc, system, stored, uses, alert_ids, ctx)
 
-        if same?(stored, attrs),
-          do: {doc, {:unchanged, stored.id}, use_warnings},
-          else: {doc, {:update, {stored, attrs, []}}, warnings ++ use_warnings}
+        cond do
+          same?(stored, attrs) ->
+            {doc, {:unchanged, stored.id}, use_warnings}
+
+          ImportedBy.restores?(ctx.by) ->
+            {doc, {:update, {stored, attrs, []}}, warnings ++ use_warnings}
+
+          own = by_hand(stored, attrs, ctx.by) ->
+            {doc, {:update, {stored, own, []}}, warnings}
+
+          true ->
+            {doc, {:skipped, stored.id}, []}
+        end
     end
+  end
+
+  # What of an update the importer may write by hand: the entry's words, its
+  # system and where it shows, or nil. An entry newer here than in the file
+  # has none (`entry_update/6`).
+  defp by_hand(stored, attrs, by) do
+    changed =
+      attrs
+      |> Map.take([:title, :summary, :system_id, :shows_on, :over_when | Entry.sections()])
+      |> Map.reject(fn {key, value} -> norm(Map.get(stored, key)) == norm(value) end)
+
+    if changed != %{} and ImportedBy.may?(by, stored, :edit), do: changed
   end
 
   # The system an entry names: the tenant's (`{:ok, id}`), one that is
@@ -1517,14 +1599,17 @@ defmodule Alternera.ExportImport.AlertRecords do
   # checked or last written (its history) later than the file's was.
   defp entry_newer?(doc, stored) do
     (stored.state == :published and doc["state"] != "published") or
-      later?(
-        entry_moment(stored.checked_at, stored.history),
-        entry_moment(parse_time(doc["checked_at"]), list_of_maps(doc["history"]) || [])
-      )
+      later?(entry_moment(stored), doc_moment(doc))
   end
 
-  defp entry_moment(checked_at, history),
-    do: latest([checked_at | Enum.map(history, &parse_time(&1["at"]))])
+  defp entry_moment(entry), do: ImportedBy.entry_moment(entry.checked_at, entry.history || [])
+
+  defp doc_moment(doc),
+    do:
+      ImportedBy.entry_moment(
+        parse_time(doc["checked_at"]),
+        list_of_maps(doc["history"]) || []
+      )
 
   # What an import writes on an entry, with the file's uses as the
   # tenant's (`uses/2`). With the entry the tenant has (`stored`), its

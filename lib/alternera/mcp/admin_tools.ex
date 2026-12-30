@@ -11,6 +11,8 @@ defmodule Alternera.Mcp.AdminTools do
   alias Alternera.Accounts.Client
   alias Alternera.Accounts.ClientApiKey
   alias Alternera.Accounts.ClientJwtSubject
+  alias Alternera.Accounts.EffectiveRole
+  alias Alternera.Accounts.MemberName
   alias Alternera.Accounts.TrustedIssuer
   alias Alternera.Accounts.User
   alias Alternera.Accounts.UserTenantMembership
@@ -357,7 +359,9 @@ defmodule Alternera.Mcp.AdminTools do
       description """
       List clients for the current tenant.
 
-      Returns clients with their display names, auth modes, and activity status.
+      A tenant admin and a developer get each client's settings: how it signs
+      in, its groups, scopes, networks, sites and usage plan. Any other member
+      gets its id, name and whether it is active.
       """
 
       argument :active, :boolean do
@@ -372,9 +376,15 @@ defmodule Alternera.Mcp.AdminTools do
 
       run fn input, context ->
         try do
-          {_actor, tenant_id, opts} = extract_context(context)
+          {actor, tenant_id, opts} = extract_context(context)
 
           import Ash.Query
+
+          # The roles `Client`'s own read policy admits.
+          format =
+            if reads?(actor, tenant_id, [:tenant_admin, :developer]),
+              do: &format_client/1,
+              else: &Map.take(&1, [:id, :display_name, :active])
 
           query =
             Client
@@ -390,7 +400,7 @@ defmodule Alternera.Mcp.AdminTools do
 
           case Ash.read(query, opts) do
             {:ok, users} ->
-              {:ok, %{clients: Enum.map(users, &format_client/1), count: length(users)}}
+              {:ok, %{clients: Enum.map(users, format), count: length(users)}}
 
             {:error, error} ->
               ErrorLog.log("list clients", error)
@@ -1561,17 +1571,29 @@ defmodule Alternera.Mcp.AdminTools do
     # --- Tenant Members ---
 
     action :list_tenant_members, :map do
-      description "List members of the current tenant with their roles."
+      description """
+      List members of the current tenant. A tenant admin gets each member's
+      address, role, and whether it is disabled or sees unmasked values. Any
+      other member gets the user id and name of the members who are not
+      disabled.
+      """
 
       run fn _input, context ->
         try do
-          {_actor, tenant_id, opts} = extract_context(context)
+          {actor, tenant_id, opts} = extract_context(context)
 
           import Ash.Query
 
+          admin? = reads?(actor, tenant_id, [:tenant_admin])
+
+          format =
+            if admin?,
+              do: &format_membership/1,
+              else: &%{user_id: &1.user_id, user_name: member_name(&1.user)}
+
           query =
             UserTenantMembership
-            |> filter(tenant_id == ^tenant_id)
+            |> filter(tenant_id == ^tenant_id and (^admin? or disabled == false))
             |> load([:user])
             |> sort(joined_at: :asc)
 
@@ -1579,7 +1601,7 @@ defmodule Alternera.Mcp.AdminTools do
             {:ok, members} ->
               {:ok,
                %{
-                 members: Enum.map(members, &format_membership/1),
+                 members: Enum.map(members, format),
                  count: length(members)
                }}
 
@@ -2393,7 +2415,7 @@ defmodule Alternera.Mcp.AdminTools do
       authorize_if always()
     end
 
-    # Read: any authenticated role
+    # Read: any authenticated role. What a role gets of each is the action's.
     policy action([
              :list_clients,
              :list_tenant_members
@@ -2495,6 +2517,14 @@ defmodule Alternera.Mcp.AdminTools do
     opts = [actor: actor, tenant: tenant_id, authorize?: false]
     {actor, tenant_id, opts}
   end
+
+  # Whether the caller's role reads a record whole (the tools read past the
+  # resources' policies).
+  defp reads?(%{system: true}, _tenant_id, _roles), do: true
+  defp reads?(actor, tenant_id, roles), do: EffectiveRole.one_of?(actor, tenant_id, roles)
+
+  defp member_name(%{id: _} = user), do: MemberName.shown(user)
+  defp member_name(_none), do: nil
 
   # Ash.get needs error?: false to return {:ok, nil} instead of {:error, NotFound}.
   # This option is invalid for Ash.read/Ash.destroy, so only use for Ash.get calls.

@@ -16,6 +16,7 @@ defmodule Alternera.Alerts.Book do
   require Ash.Query
   require Logger
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Alerts.{About, Alert, AlertEvent, Mail, Rules}
   alias Alternera.Landscape.{ExternalSystem, People, PersonMail}
   alias Alternera.Repo
@@ -316,14 +317,14 @@ defmodule Alternera.Alerts.Book do
     table = if kind == "pipeline", do: "pipelines_versions", else: "api_definitions_versions"
 
     sql = """
-    SELECT DISTINCT u.id, coalesce(nullif(u.name, ''), u.email::text)
+    SELECT DISTINCT u.id, u.name
     FROM #{table} v JOIN users u ON u.id = v.user_id
     WHERE v.version_source_id = $1
     """
 
     with {:ok, uuid} <- Ecto.UUID.dump(id),
          {:ok, %{rows: rows}} <- Repo.query(sql, [uuid]) do
-      Enum.map(rows, fn [user_id, name] -> user_told(Ecto.UUID.load!(user_id), name, why) end)
+      Enum.map(rows, fn [user_id, name] -> user_told(user_id, name, why) end)
     else
       :error ->
         []
@@ -341,7 +342,7 @@ defmodule Alternera.Alerts.Book do
   # nobody else is.
   defp admins(tenant_id) do
     sql = """
-    SELECT u.id, coalesce(nullif(u.name, ''), u.email::text)
+    SELECT u.id, u.name
     FROM user_tenant_memberships m JOIN users u ON u.id = m.user_id
     WHERE m.tenant_id = $1 AND m.role = 'tenant_admin' AND m.disabled = false
     """
@@ -349,7 +350,7 @@ defmodule Alternera.Alerts.Book do
     case Repo.query(sql, [Ecto.UUID.dump!(tenant_id)]) do
       {:ok, %{rows: rows}} ->
         Enum.map(rows, fn [user_id, name] ->
-          user_told(Ecto.UUID.load!(user_id), name, "Admin of Alternera")
+          user_told(user_id, name, "Admin of Alternera")
         end)
 
       {:error, error} ->
@@ -358,14 +359,18 @@ defmodule Alternera.Alerts.Book do
     end
   end
 
-  defp user_told(user_id, name, why),
-    do: %{
-      "name" => name,
+  # A user's row (a raw id and a name) as one who is told.
+  defp user_told(raw_id, name, why) do
+    id = Ecto.UUID.load!(raw_id)
+
+    %{
+      "name" => MemberName.shown(%{id: id, name: name}),
       "why" => why,
       "how" => "In Alternera",
       "person_id" => nil,
-      "user_id" => user_id
+      "user_id" => id
     }
+  end
 
   defp also(_tenant_id, ids) when ids in [nil, []], do: []
 
@@ -634,7 +639,7 @@ defmodule Alternera.Alerts.Book do
   @doc "Takes the alert for `user` (nil gives it back: nobody has it)."
   def take(%Alert{} = alert, actor, user) do
     text =
-      if user, do: "#{user.email} has it.", else: "#{who(actor)} gave it back: nobody has it now."
+      if user, do: "#{who(user)} has it.", else: "#{who(actor)} gave it back: nobody has it now."
 
     with {:ok, alert} <-
            Ash.update(alert, %{holder_id: user && user.id},
@@ -696,7 +701,7 @@ defmodule Alternera.Alerts.Book do
     end
   end
 
-  defp who(%{email: email}) when not is_nil(email), do: to_string(email)
+  defp who(%{email: email} = user) when not is_nil(email), do: MemberName.shown(user)
   defp who(_actor), do: "Alternera"
 
   # ── pubsub ──────────────────────────────────────────────────────────

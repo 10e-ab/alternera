@@ -66,6 +66,7 @@ defmodule Alternera.ExportImport.WorkRecords do
   alias Alternera.Changes.Transaction
   alias Alternera.Conversations.Message
   alias Alternera.ErrorMessage
+  alias Alternera.ExportImport.ImportedBy
   alias Alternera.Intakes.Intake
   alias Alternera.Intakes.IntakeVersion
   alias Alternera.Landscape.ExternalSystem
@@ -336,7 +337,8 @@ defmodule Alternera.ExportImport.WorkRecords do
   got yet is an update, as apply, which writes the alerts first, makes it.
 
   `opts`: `:mode` (default `:create_only`) and `:requests`, the tenant's
-  request for each request of the file (`IntakeRecords.request_ids/2`).
+  request for each request of the file (`IntakeRecords.request_ids/2`),
+  and `:actor`, who imports (`ImportedBy`).
   """
   @spec preview([map()], String.t(), map(), keyword()) :: {map(), [map()], [String.t()]}
   def preview(tasks, tenant_id, file, opts \\ [])
@@ -345,39 +347,48 @@ defmodule Alternera.ExportImport.WorkRecords do
   def preview(tasks, tenant_id, file, opts) do
     mode = Keyword.get(opts, :mode, :create_only)
 
-    with {:ok, targets} <- targets(tenant_id, mode, Keyword.get(opts, :requests, %{})),
-         {:ok, users} <- users(tasks) do
-      targets = add_file_subjects(targets, file)
-      plan = plan_all(tasks, targets, users, mode)
+    case targets(tenant_id, mode, opts) do
+      {:ok, targets} ->
+        users = targets.members
+        targets = add_file_subjects(targets, file)
+        plan = plan_all(tasks, targets, users, mode)
 
-      changes =
-        for {doc, plan} <- plan,
-            action = elem(plan, 0),
-            action in [:create, :update],
-            do: %{
-              resource_type: "task",
-              name: doc["title"],
-              action: action,
-              diff: %{},
-              errors: []
-            }
+        changes =
+          for {doc, plan} <- plan,
+              action = elem(plan, 0),
+              action in [:create, :update],
+              do: %{
+                resource_type: "task",
+                name: doc["title"],
+                action: action,
+                diff: %{},
+                errors: []
+              }
 
-      errors = for {doc, {:refused, reason}} <- plan, do: "#{name(doc)}: #{reason}"
+        left_alone = Enum.count(plan, &match?({_doc, {:skipped, _id}}, &1))
 
-      summary = %{
-        work_tasks: %{
-          create: Enum.count(plan, &match?({_, {:create, _}}, &1)),
-          update: Enum.count(plan, &match?({_, {:update, _}}, &1)),
-          skip:
-            Enum.count(
-              plan,
-              &match?({_, {action, _}} when action in [:unchanged, :refused], &1)
-            )
+        errors =
+          for({doc, {:refused, reason}} <- plan, do: "#{name(doc)}: #{reason}") ++
+            ImportedBy.changed_in_part(
+              Enum.count(plan, &match?({_doc, {:update, _task}}, &1)),
+              "tasks",
+              targets.by
+            ) ++ ImportedBy.left_alone(left_alone, "tasks")
+
+        summary = %{
+          work_tasks: %{
+            create: Enum.count(plan, &match?({_, {:create, _}}, &1)),
+            update: Enum.count(plan, &match?({_, {:update, _}}, &1)),
+            skip:
+              Enum.count(
+                plan,
+                &match?({_, {action, _}} when action in [:unchanged, :skipped, :refused], &1)
+              )
+          }
         }
-      }
 
-      {summary, changes, errors}
-    else
+        {summary, changes, errors}
+
       {:error, message} ->
         {%{}, [], [message]}
     end
@@ -488,57 +499,64 @@ defmodule Alternera.ExportImport.WorkRecords do
     results = Map.merge(Map.new(@groups, &{&1, @empty_group}), results)
     mode = Keyword.get(opts, :mode, :create_only)
 
-    with {:ok, targets} <- targets(tenant_id, mode, Keyword.get(opts, :requests, %{})),
-         {:ok, users} <- users(tasks) do
-      # `ids` maps a task's id in the file to its id here; `written` keeps
-      # the new and the updated tasks with what they wait on, set once all
-      # are written.
-      {results, ids, written} =
-        tasks
-        |> plan_all(targets, users, mode)
-        |> Enum.reduce({results, %{}, []}, fn {doc, plan}, {acc, ids, written} ->
-          case plan do
-            {:create, from} ->
-              case create(doc, from, targets, users, tenant_id) do
-                {:ok, task} ->
-                  {update_in(acc, [:work_tasks, :created], &(&1 + 1)),
-                   Map.put(ids, doc["id"], task.id), [{task, doc} | written]}
+    case targets(tenant_id, mode, opts) do
+      {:ok, targets} ->
+        # `ids` maps a task's id in the file to its id here; `written` keeps
+        # the new and the updated tasks with what they wait on, set once all
+        # are written.
+        {results, ids, written} =
+          tasks
+          |> plan_all(targets, targets.members, mode)
+          |> Enum.reduce({results, %{}, []}, &write(&1, &2, targets, tenant_id))
 
-                {:error, error} ->
-                  Logger.error("Import: could not write #{name(doc)}: #{inspect(error)}")
-                  {refuse(acc, name(doc), ErrorMessage.human(error)), ids, written}
-              end
+        Enum.reduce(written, results, &wait_on(&1, &2, ids, tenant_id))
 
-            {:update, stored} ->
-              case update(stored, doc, targets, users, tenant_id) do
-                {:ok, task} ->
-                  {update_in(acc, [:work_tasks, :updated], &(&1 + 1)),
-                   Map.put(ids, doc["id"], task.id), [{task, doc} | written]}
-
-                {:error, error} ->
-                  Logger.error("Import: could not update #{name(doc)}: #{inspect(error)}")
-
-                  {refuse(acc, name(doc), ErrorMessage.human(error)),
-                   Map.put(ids, doc["id"], stored.id), written}
-              end
-
-            {:unchanged, id} ->
-              {update_in(acc, [:work_tasks, :unchanged], &(&1 + 1)), Map.put(ids, doc["id"], id),
-               written}
-
-            {:refused, reason} ->
-              {refuse(acc, name(doc), reason), ids, written}
-          end
-        end)
-
-      Enum.reduce(written, results, &wait_on(&1, &2, ids, tenant_id))
-    else
       {:error, message} ->
         results
         |> update_in([:work_tasks, :failed], &(&1 + length(tasks)))
         |> update_in([:work_tasks, :errors], &(&1 ++ [message]))
     end
   end
+
+  # One planned task written: the results, the ids and the written tasks after it.
+  defp write({doc, {:create, from}}, {acc, ids, written}, targets, tenant_id) do
+    case create(doc, from, targets, targets.members, tenant_id) do
+      {:ok, task} ->
+        {count(acc, :created), Map.put(ids, doc["id"], task.id), [{task, doc} | written]}
+
+      {:error, error} ->
+        Logger.error("Import: could not write #{name(doc)}: #{inspect(error)}")
+        {refuse(acc, name(doc), ErrorMessage.human(error)), ids, written}
+    end
+  end
+
+  defp write({doc, {:update, stored}}, {acc, ids, written}, targets, tenant_id) do
+    ids = Map.put(ids, doc["id"], stored.id)
+
+    write = if ImportedBy.restores?(targets.by), do: &update/5, else: &edit/5
+
+    case write.(stored, doc, targets, targets.members, tenant_id) do
+      {:ok, task} ->
+        {count(acc, :updated), ids, [{task, doc} | written]}
+
+      {:error, error} ->
+        Logger.error("Import: could not update #{name(doc)}: #{inspect(error)}")
+        {refuse(acc, name(doc), ErrorMessage.human(error)), ids, written}
+    end
+  end
+
+  defp write({doc, {:unchanged, id}}, {acc, ids, written}, _targets, _tenant_id),
+    do: {count(acc, :unchanged), Map.put(ids, doc["id"], id), written}
+
+  defp write({doc, {:skipped, id}}, {acc, ids, written}, _targets, _tenant_id) do
+    Logger.warning("Import: #{name(doc)} left as it is: the importer may not change what differs")
+    {count(acc, :skipped), Map.put(ids, doc["id"], id), written}
+  end
+
+  defp write({doc, {:refused, reason}}, {acc, ids, written}, _targets, _tenant_id),
+    do: {refuse(acc, name(doc), reason), ids, written}
+
+  defp count(results, key), do: update_in(results, [:work_tasks, key], &(&1 + 1))
 
   # A task of the file gets the ids here of the tasks it waits on; one
   # the import did not write (refused) is left out.
@@ -579,46 +597,14 @@ defmodule Alternera.ExportImport.WorkRecords do
     |> update_in([:work_tasks, :errors], &(&1 ++ ["#{name}: #{reason}"]))
   end
 
-  defp users(tasks) do
-    wanted =
-      tasks
-      |> Enum.flat_map(fn doc ->
-        [
-          get_in(doc, ["assignee", "user"]),
-          doc["created_by"]
-          | Enum.map(
-              List.wrap(doc["time"]) ++ List.wrap(doc["activity"]) ++ List.wrap(doc["comments"]),
-              & &1["user"]
-            )
-        ]
-      end)
-      |> Enum.filter(&is_binary/1)
-      |> Enum.map(&String.downcase/1)
-      |> Enum.uniq()
-
-    if wanted == [] do
-      {:ok, %{}}
-    else
-      User
-      |> Ash.Query.filter(fragment("lower(?::text)", email) in ^wanted)
-      |> Ash.Query.select([:id, :email])
-      |> Ash.read(authorize?: false)
-      |> case do
-        {:ok, users} ->
-          {:ok, Map.new(users, &{String.downcase(to_string(&1.email)), &1.id})}
-
-        {:error, error} ->
-          Logger.error("Import: failed to read the users of tasks: #{inspect(error)}")
-          {:error, "the users the tasks name could not be read"}
-      end
-    end
-  end
-
+  # A person a task names is a member of the tenant, or nobody: an address
+  # of someone elsewhere in the installation finds no one.
   defp user(users, email) when is_binary(email), do: Map.get(users, String.downcase(email))
   defp user(_users, _email), do: nil
 
   defp create(doc, from, targets, users, tenant_id) do
     opts = [action: :import, actor: Alternera.SystemActor.new(), tenant: tenant_id]
+    doc = ImportedBy.task(doc, targets.by)
     assignee = doc["assignee"] || %{}
 
     attrs =
@@ -647,7 +633,8 @@ defmodule Alternera.ExportImport.WorkRecords do
       with {:ok, task} <- Ash.create(Task, attrs, opts),
            :ok <- time_entries(task, doc["time"], users, opts, MapSet.new()),
            :ok <- activity(task, doc["activity"], users, opts, %{}),
-           :ok <- comments(task, doc["comments"], users, tenant_id, %{}),
+           :ok <- comments(task, doc["comments"], targets, tenant_id, %{}),
+           :ok <- imported(task, targets.by, opts),
            do: task
     end)
   end
@@ -668,9 +655,88 @@ defmodule Alternera.ExportImport.WorkRecords do
            :ok <- time_entries(task, doc["time"], users, import_opts, time_keys(stored)),
            :ok <- activity(task, doc["activity"], users, import_opts, entry_keys(stored)),
            :ok <-
-             comments(task, doc["comments"], users, tenant_id, comment_keys(stored, targets)),
+             comments(task, doc["comments"], targets, tenant_id, comment_keys(stored, targets)),
+           :ok <- imported(task, targets.by, import_opts),
            do: task
     end)
+  end
+
+  # A task the tenant has, changed as the importer would by hand: what it
+  # says and its state, through the task's own actions. Its recorded time,
+  # activity and comments are the people's here.
+  defp edit(stored, doc, targets, users, tenant_id) do
+    {fields, state} = by_hand(stored, doc, targets, users)
+    actor = targets.by.actor
+
+    Transaction.run([Task, Message], fn ->
+      with {:ok, task} <-
+             if(fields == %{}, do: {:ok, stored}, else: Tasks.edit(stored, actor, fields)),
+           {:ok, task} <- set_state(task, state, actor),
+           :ok <-
+             imported(task, targets.by,
+               action: :import,
+               actor: Alternera.SystemActor.new(),
+               tenant: tenant_id
+             ),
+           do: task
+    end)
+  end
+
+  defp set_state(task, nil, _actor), do: {:ok, task}
+  defp set_state(task, {state, result}, actor), do: Tasks.set_state(task, actor, state, result)
+
+  @by_hand [
+    :title,
+    :notes,
+    :priority,
+    :estimate_minutes,
+    :steps,
+    :for_assistant,
+    :assignee_user_id,
+    :assignee_person_id,
+    :due_on
+  ]
+
+  # `{fields, state}`: what the file changes of what a person edits on a
+  # task, and `{state, result}` or nil.
+  defp by_hand(stored, doc, targets, users) do
+    attrs = update_attrs(stored, doc, targets, users)
+    differs? = fn key -> norm(Map.get(stored, key)) != norm(attrs[key]) end
+    fields = for key <- @by_hand, differs?.(key), into: %{}, do: {key, attrs[key]}
+
+    # One given to someone else is no longer given to who had it.
+    fields =
+      if Enum.any?(
+           [:for_assistant, :assignee_user_id, :assignee_person_id],
+           &is_map_key(fields, &1)
+         ),
+         do:
+           Map.merge(
+             fields,
+             Map.take(attrs, [:for_assistant, :assignee_user_id, :assignee_person_id])
+           ),
+         else: fields
+
+    state =
+      if differs?.(:state) or (attrs.result not in [nil, ""] and differs?.(:result)),
+        do: {attrs.state, attrs.result}
+
+    {fields, state}
+  end
+
+  # The line of the task's activity that says who imported it.
+  defp imported(_task, nil, _opts), do: :ok
+
+  defp imported(task, by, opts) do
+    attrs = %{
+      task_id: task.id,
+      kind: :added,
+      text: "imported it from a file",
+      author_name: by.name,
+      user_id: by.id
+    }
+
+    with {:ok, _entry} <- Ash.create(TaskEntry, attrs, opts), do: :ok
   end
 
   # What an update writes on a task: a field the file leaves out is
@@ -803,7 +869,7 @@ defmodule Alternera.ExportImport.WorkRecords do
   # file's order: a reply finds its comment through the id it was given
   # here. A task with no request or system has no conversation for them.
   # `have`: the comments the task already has, by `comment_key/1`.
-  defp comments(task, docs, users, tenant_id, have) do
+  defp comments(task, docs, targets, tenant_id, have) do
     case {Tasks.home(task), List.wrap(docs)} do
       {_home, []} ->
         :ok
@@ -823,11 +889,12 @@ defmodule Alternera.ExportImport.WorkRecords do
               kind: :note,
               body: doc["text"],
               author_name: doc["by"] || "Someone",
-              author_user_id: user(users, doc["user"]),
+              author_user_id: user(targets.members, doc["user"]),
               reply_to_id: Map.get(ids, doc["reply_to"]),
               said_at: parse_time(doc["said_at"]),
               inserted_at: parse_time(doc["added"])
             }
+            |> ImportedBy.message(targets.by)
             |> Map.reject(fn {_k, v} -> is_nil(v) end)
 
           with nil <- Map.get(have, comment_key(doc)),
@@ -886,9 +953,9 @@ defmodule Alternera.ExportImport.WorkRecords do
 
   # ---- Plans -------------------------------------------------------------------
 
-  # `file_requests`: the tenant's request for each request of the file.
+  # `opts[:requests]`: the tenant's request for each request of the file.
   # The tasks' comments are read only when a mode compares them.
-  defp targets(tenant_id, mode, file_requests) do
+  defp targets(tenant_id, mode, opts) do
     with {:ok, requests} <-
            read(Ash.Query.load(Intake, intake_type: [:key]), tenant_id, "requests"),
          {:ok, systems} <- read(ExternalSystem, tenant_id, "systems"),
@@ -904,7 +971,8 @@ defmodule Alternera.ExportImport.WorkRecords do
          alert_ids: MapSet.new(alerts, & &1.id),
          alerts: Enum.group_by(alerts, &{&1.key, instant(&1.opened_at)}, & &1.id),
          members: members,
-         file_requests: file_requests,
+         by: ImportedBy.of(Keyword.get(opts, :actor), tenant_id),
+         file_requests: Keyword.get(opts, :requests, %{}),
          request_ids: MapSet.new(requests, & &1.id),
          request_keys:
            Map.new(requests, &{{&1.intake_type.key, &1.title, time(&1.submitted_at)}, &1.id}),
@@ -949,7 +1017,8 @@ defmodule Alternera.ExportImport.WorkRecords do
   end
 
   # Each task of the file with what the import does with it: `{:create,
-  # origin}`, `{:update, the stored task}`, `{:unchanged, id}` or
+  # origin}`, `{:update, the stored task}`, `{:skipped, id}` (it differs,
+  # and the importer may not change it), `{:unchanged, id}` or
   # `{:refused, reason}`. What a task waits on is compared once every
   # task of the file is matched.
   defp plan_all(tasks, targets, users, mode) do
@@ -962,14 +1031,30 @@ defmodule Alternera.ExportImport.WorkRecords do
       {doc, {:unchanged, id}} when mode != :create_only ->
         stored = Map.fetch!(targets.existing, id)
 
-        if Enum.sort(waits_on(doc, ids)) == Enum.sort(stored.waits_on_ids || []) and
-             length(List.wrap(doc["waits_on"])) == length(stored.waits_on_ids || []),
-           do: {doc, {:unchanged, id}},
-           else: {doc, {:update, stored}}
+        if same_waits?(stored, doc, ids),
+          do: {doc, {:unchanged, id}},
+          else: {doc, {:update, stored}}
 
       other ->
         other
     end)
+    |> Enum.map(fn
+      {doc, {:update, stored}} = planned ->
+        if ImportedBy.restores?(targets.by) or
+             ((by_hand(stored, doc, targets, users) != {%{}, nil} or
+                 not same_waits?(stored, doc, ids)) and
+                ImportedBy.may?(targets.by, stored, :edit)),
+           do: planned,
+           else: {doc, {:skipped, stored.id}}
+
+      other ->
+        other
+    end)
+  end
+
+  defp same_waits?(stored, doc, ids) do
+    Enum.sort(waits_on(doc, ids)) == Enum.sort(stored.waits_on_ids || []) and
+      length(List.wrap(doc["waits_on"])) == length(stored.waits_on_ids || [])
   end
 
   defp planned_id({:unchanged, id}), do: id

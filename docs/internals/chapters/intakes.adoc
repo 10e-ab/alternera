@@ -200,7 +200,7 @@ stale save (`Validations.ExpectedUpdatedAt`, with
 
 `Changes.RecordEvent` and `Changes.RecordLinkEvent` write the history in
 the same transaction as the change; events are created only that way. An
-`IntakeEvent` has one of eleven kinds (`IntakeEvent.kinds/0`): `:created`,
+`IntakeEvent` has one of twelve kinds (`IntakeEvent.kinds/0`): `:created`,
 `:status`, `:answers_changed`, `:assigned`, `:linked`, `:unlinked`,
 `:estimated` and `:estimate_changed` (the builder's estimate, written by
 `:plan`: `details` is the estimate, or `%{"from", "to"}`; see <<work>>),
@@ -210,7 +210,9 @@ and `:confirmed` (the requester's word on what was built, written by
 `:confirm`: `details` holds the built revision), and `:tests_agreed`
 (a person's word on scenarios' tests, written by `:agree_tests`:
 `details` holds the scenarios' sentences and, for a word in the
-requester's place, `in_place_of`; <<intakes-test-agreements>>). The kind is an atom
+requester's place, `in_place_of`; <<intakes-test-agreements>>), and `:imported`
+(who imported the request from a file, written by the import on each
+create and update). The kind is an atom
 checked by the attribute, not by the database. `Intakes.Markdown.describe/3`
 says each in words, for the page's History and the Markdown download.
 

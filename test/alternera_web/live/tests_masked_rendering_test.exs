@@ -224,6 +224,29 @@ defmodule AlterneraWeb.TestsMaskedRenderingTest do
     end
   end
 
+  describe "the compiled source, for a log viewer who sees the values" do
+    test "is not offered, and refused when asked for", ctx do
+      viewer = Alternera.MaskingFixtures.member(ctx.tenant, "log_viewer")
+
+      Alternera.Accounts.UserTenantMembership
+      |> Ash.get!(%{user_id: viewer.id, tenant_id: ctx.tenant.id}, authorize?: false)
+      |> Ash.Changeset.for_update(:update, %{view_unmasked: true},
+        actor: ctx.admin,
+        authorize?: false
+      )
+      |> Ash.update!()
+
+      {:ok, view, _html} = live(log_in_user(ctx.conn, viewer), "/tests?tests_view=table")
+      refute has_element?(view, "#download-source-mock")
+      refute has_element?(view, "#tests-export-link")
+
+      render_click(view, "download_source", %{"version" => "1", "type" => "mock"})
+      assert_push_event(view, "notification", %{type: "error", message: message})
+      assert message =~ "needs the developer"
+      refute_push_event(view, "download", %{}, 50)
+    end
+  end
+
   describe "execution details" do
     test "are masked for a developer in the execution's tab", ctx do
       execution = failed_execution(ctx)

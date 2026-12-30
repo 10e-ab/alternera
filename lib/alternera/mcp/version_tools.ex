@@ -551,7 +551,7 @@ defmodule Alternera.Mcp.VersionTools do
       authorize_if always()
     end
 
-    # Reads (history, diffs, exports, archive validation): any tenant role.
+    # Reads (history, diffs, archive validation): any tenant role.
     policy action([
              :list_test_versions,
              :list_pipeline_versions,
@@ -559,14 +559,14 @@ defmodule Alternera.Mcp.VersionTools do
              :list_api_definition_versions,
              :list_settings_versions,
              :compare_versions,
-             :export_test,
-             :export_pipeline,
-             :export_record,
-             :export_settings,
-             :export_all,
              :import_validate
            ]) do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
+    end
+
+    # A log viewer reads and takes no copy away (`Picks.may_export?/2`).
+    policy action([:export_test, :export_pipeline, :export_record, :export_settings, :export_all]) do
+      authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
     end
 
     # The only write: applying an import. The importer writes each record
@@ -574,6 +574,8 @@ defmodule Alternera.Mcp.VersionTools do
     # writes what a developer may (pipelines, schemas, API definitions,
     # systems, tests, variables) and reports the rest (settings,
     # environments, reverse sites, people, resource records) as refused.
+    # The requests, conversations, tasks and alerts are written as far as
+    # the caller may by hand (`ExportImport.ImportedBy`).
     policy action([:import_apply]) do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer]}
     end

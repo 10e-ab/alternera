@@ -17,6 +17,7 @@ defmodule AlterneraWeb.WorkbenchApiDefinitionReleasesTest do
   import Alternera.TestHelpers
   import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Pipelines.ApiDefinition
   alias Alternera.Pipelines.ApiDefinitions.Versions
   alias Alternera.Pipelines.Schema
@@ -116,7 +117,7 @@ defmodule AlterneraWeb.WorkbenchApiDefinitionReleasesTest do
     assert has_element?(
              view,
              "#p0-api-definition-release-by-#{release.id}",
-             to_string(ctx.user.email)
+             MemberName.shown(ctx.user)
            )
 
     assert has_element?(view, "#p0-api-definition-release-deps-#{release.id}", "none")

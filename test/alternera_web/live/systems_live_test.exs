@@ -851,6 +851,9 @@ defmodule AlterneraWeb.SystemsLiveTest do
 
       assert has_element?(view, "#system-what-it-is.alternera-md em", "books")
       refute has_element?(view, "#system-what-it-is[phx-hook]")
+
+      list = open(log_in_user(build_conn(), viewer), "/systems")
+      refute has_element?(list, "#systems-export-link")
     end
 
     test "Rename changes the name and the key, warns of what still says them and moves the page",
@@ -1213,7 +1216,7 @@ defmodule AlterneraWeb.SystemsLiveTest do
     view = open(conn, "/systems")
     assert has_element?(view, "#system-row-#{erp.id}")
     assert has_element?(view, "#unnamed-cdn\\.example")
-    assert has_element?(view, "#systems-export-link")
+    refute has_element?(view, "#systems-export-link")
     refute has_element?(view, "#systems-import-link")
     refute has_element?(view, "#new-system")
     refute has_element?(view, "#unnamed-cdn\\.example button")

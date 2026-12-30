@@ -107,7 +107,9 @@ sent, and its attachments go to **Documents**, each saying which mail it came
 with.
 
 - The sender is matched to a person in [People](people.md) by mail
-  address.
+  address. Anyone can put any name on a mail, so a person in People and a
+  member show under the name they have here, and anyone else with their
+  address after the name.
 - When you forward a mail you received, it shows as the original
   sender's, **forwarded by** you.
 - Every address on the mail that nobody in People has shows on the People
@@ -115,7 +117,11 @@ with.
 
 Whoever runs the installation sets the domain the addresses are under and
 connects the mail server ([Receiving mail](installing.md#receiving-mail)).
-A mail whose recipients name no system or request here is refused.
+A mail is refused when it was not sent to a system's or a request's
+address here, when its sender cannot be verified (DMARC), and when it is an
+automatic reply such as an out-of-office message. A mail that only names an
+address here in its **To** or **Cc** line, without being sent to it, is not
+added there.
 
 ## Documents
 

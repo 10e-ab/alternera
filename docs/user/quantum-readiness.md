@@ -99,4 +99,5 @@ would refuse.
 
 ## Who can do what
 
-Everyone who can open Systems can read this view and export it.
+Everyone who can open Systems can read this view; exporting it needs the
+`developer` or `tenant_admin` role.

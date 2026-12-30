@@ -423,7 +423,7 @@ admin alone switches release control, which is a setting of the tenant:
 | `POST …/:id/promote` | Makes a release live in the next environment after the furthest one it is live in, skipping those that follow saves, the default one last; answers the release with `environment` (`id`, `name`; `id` null for the default one) | A tenant admin or a developer; release control for the default environment |
 | `POST …/:id/rollback` with an `environment_id` | Goes back to a release in that environment, to the set it served there when it was last made live in it | A tenant admin or a developer; the `environments` gate |
 | `POST …/:id/rollback` without one | Goes back to a release in the default environment, as a new release with its set | A tenant admin or a developer; release control on |
-| `GET …/:id/export` | The file as YAML, masked for the caller | A member |
+| `GET …/:id/export` | The file as YAML, masked for the caller | A tenant admin or a developer |
 | `DELETE …/:id` | Deletes a ready release | A tenant admin or a developer |
 | `GET …/environments` | The environments in the order promotion follows, with what each runs (below) | A member |
 | `POST …/control` | Takes `release_control` and switches it as the tab's switch does; answers it and the active release | A tenant admin: the switch is a tenant setting |
@@ -553,7 +553,8 @@ leave the OpenAPI document, unlike the gated resources above, which answer
 
 ### Export and import
 
-A few controllers sit beside the JSON:API and take the same key:
+A few controllers sit beside the JSON:API and take the same key, which
+needs the `developer` role or above to export:
 `/api/tenants/:tenant_id/export`, `/export/selection` for records you
 choose, one record's `/<kind>/:id/export` (by id or name), and
 `/import/validate`, `/import/apply` and `/import/groups`; see

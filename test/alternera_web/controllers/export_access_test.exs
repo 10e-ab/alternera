@@ -57,6 +57,48 @@ defmodule AlterneraWeb.ExportAccessTest do
     assert %{"error" => "You do not have access to this tenant"} = json_response(conn, 403)
   end
 
+  describe "a log viewer" do
+    setup ctx do
+      viewer = create_user(%{current_tenant_id: ctx.other.id})
+      create_membership(viewer, ctx.home, "log_viewer")
+      %{viewer: viewer}
+    end
+
+    test "downloads nothing from the browser", ctx do
+      id = Ash.UUID.generate()
+      conn = log_in_user(ctx.conn, ctx.viewer)
+
+      for path <- ~w(all tests pipelines settings) ++ ["tests/#{id}", "pipelines/#{id}"] do
+        refused = get(conn, "/export/#{path}?tenant_id=#{ctx.home.id}")
+        assert redirected_to(refused) == "/tests"
+        assert Phoenix.Flash.get(refused.assigns.flash, :error) =~ "needs the developer"
+      end
+
+      refused = post(conn, "/export/selection?tenant_id=#{ctx.home.id}", %{"settings" => ["x"]})
+      assert redirected_to(refused) == "/tests"
+    end
+
+    test "gets nothing over the API, nor does a developer's log_viewer key", ctx do
+      developer = create_user()
+      create_membership(developer, ctx.home, "developer")
+      id = Ash.UUID.generate()
+
+      for user <- [ctx.viewer, developer],
+          path <-
+            ~w(export tests/export pipelines/export settings/export) ++
+              ["systems/#{id}/export", "people/#{id}/export"] do
+        key = create_api_key(user, ctx.home, %{role: :log_viewer})
+
+        refused =
+          build_conn()
+          |> put_req_header("authorization", "Bearer #{key.__metadata__[:plaintext_api_key]}")
+          |> get("/api/tenants/#{ctx.home.id}/#{path}")
+
+        assert %{"error" => "Exporting needs" <> _} = json_response(refused, 403)
+      end
+    end
+  end
+
   test "an API export without a key answers 401", %{conn: conn, home: home} do
     conn = get(conn, "/api/tenants/#{home.id}/export")
     assert conn.status == 401

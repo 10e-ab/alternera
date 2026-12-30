@@ -18,6 +18,7 @@ defmodule Alternera.Plugins.PluginFiles do
   require Ash.Query
   require Logger
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Pipelines.PluginFile
   alias Alternera.Repo
   alias Alternera.SystemActor
@@ -182,7 +183,7 @@ defmodule Alternera.Plugins.PluginFiles do
     PluginFile
     |> Ash.Query.filter(plugin_id == ^plugin_id)
     |> Ash.Query.select([:digest, :size, :meta, :inserted_at, :uploaded_by_id])
-    |> Ash.Query.load(uploaded_by: [:email])
+    |> Ash.Query.load(uploaded_by: [:name, :email])
     |> Ash.Query.sort(inserted_at: :desc)
     |> Ash.read(actor: SystemActor.new(), tenant: tenant_id)
     |> case do
@@ -240,7 +241,7 @@ defmodule Alternera.Plugins.PluginFiles do
       |> Ash.Query.select(fields)
       |> Ash.Query.limit(1)
       |> then(fn query ->
-        if what == :info, do: Ash.Query.load(query, uploaded_by: [:email]), else: query
+        if what == :info, do: Ash.Query.load(query, uploaded_by: [:name, :email]), else: query
       end)
 
     # No tenant: the file by digest alone (`Files.any_bytes/2`).
@@ -274,6 +275,6 @@ defmodule Alternera.Plugins.PluginFiles do
     }
   end
 
-  defp uploaded_by(%{email: email}), do: to_string(email)
+  defp uploaded_by(%{email: _} = user), do: MemberName.shown(user)
   defp uploaded_by(_none), do: nil
 end

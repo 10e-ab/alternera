@@ -245,12 +245,14 @@ defmodule AlterneraWeb.ExportSelectionApiTest do
   end
 
   test "a group the role may not read is refused", ctx do
-    viewer = api(ctx.source, :log_viewer)
+    developer = api(ctx.source, :developer)
 
-    for group <- ~w(clients trusted_issuers) do
-      assert viewer |> select(ctx.source, %{"groups" => [group]}) |> json_response(403)
+    assert developer
+           |> select(ctx.source, %{"groups" => ["trusted_issuers"]})
+           |> json_response(403)
+
+    for group <- ~w(clients environments) do
+      assert developer |> select(ctx.source, %{"groups" => [group]}) |> response(200)
     end
-
-    assert viewer |> select(ctx.source, %{"groups" => ["environments"]}) |> response(200)
   end
 end

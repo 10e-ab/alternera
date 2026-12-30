@@ -16,6 +16,7 @@ defmodule AlterneraWeb.GuestLive.System do
 
   require Logger
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Intakes.Flow
   alias Alternera.Landscape.{Calls, Overview, Systems}
   alias AlterneraWeb.GuestLive.{Home, Scope}
@@ -267,6 +268,6 @@ defmodule AlterneraWeb.GuestLive.System do
   @doc false
   def asked_by(%{requester_id: id}, %{id: id}), do: "You"
   def asked_by(%{requester: %{name: name}}, _user) when is_binary(name) and name != "", do: name
-  def asked_by(%{requester: %{email: email}}, _user), do: to_string(email)
+  def asked_by(%{requester: %{email: _} = user}, _user), do: MemberName.shown(user)
   def asked_by(_request, _user), do: "-"
 end

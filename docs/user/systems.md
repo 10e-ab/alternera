@@ -67,8 +67,8 @@ to [**People**](people.md), who has a say about the systems, and to
 classical key exchange; the **Systems** and **People** tabs say how many
 there are. **Export** and **Import** beside the title open the
 [export and import](import-export.md) pages for the tenant, where systems
-and people travel with the rest; **Import** is offered to a tenant admin
-or a developer.
+and people travel with the rest; both are offered to a tenant admin or a
+developer.
 
 One filter above the views narrows all three:
 

@@ -139,6 +139,20 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
     refute has_element?(view, "#release-#{ready.id}")
   end
 
+  test "a log viewer sees the release and cannot export it", ctx do
+    {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+    {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, name: "Later")
+    viewer = Alternera.MaskingFixtures.member(ctx.tenant, "log_viewer")
+    view = open(log_in_user(build_conn(), viewer))
+
+    assert has_element?(view, "#release-status-#{ready.id}")
+    refute has_element?(view, "#release-export-#{ready.id}")
+    refute has_element?(view, "#pipelines-export-link")
+
+    view |> with_target("#pipelines-releases-tab") |> render_click("export", %{"id" => ready.id})
+    refute_push_event(view, "download", %{}, 50)
+  end
+
   describe "Make live in…" do
     setup ctx do
       on_exit(fn -> Alternera.Licensing.delete_test_override(:features) end)

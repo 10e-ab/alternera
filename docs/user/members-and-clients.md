@@ -26,8 +26,8 @@ are three, each including the one before it:
 
 | Role           | Label             | In short                                                        |
 |----------------|-------------------|-----------------------------------------------------------------|
-| `log_viewer`   | **Log Viewer**    | Reads recorded traffic, pipelines, tests and the lists          |
-| `developer`   | **Developer**    | Also writes tests, variables, pipelines and what belongs to them (releases, API definitions, schemas, triggers, stores), systems, and anyone's requests and tasks |
+| `log_viewer`   | **Log Viewer**    | Reads recorded traffic, pipelines, tests and the lists; exports nothing |
+| `developer`   | **Developer**    | Also exports, and writes tests, variables, pipelines and what belongs to them (releases, API definitions, schemas, triggers, stores), systems, and anyone's requests and tasks |
 | `tenant_admin` | **Administrator** | Also the tenant page: settings, environments, members, clients, certificates; and people |
 
 A role is held in two places. A **membership** gives a user account its
@@ -69,15 +69,17 @@ roles; a dash means the surface does not offer it.
 | Create, edit, reorder and delete environments | `tenant_admin` | `tenant_admin` | —              |
 | Read auth profiles                           | `tenant_admin`  | —              | Any            |
 | Create, edit and delete auth profiles        | `tenant_admin`  | —              | `tenant_admin` |
-| List clients                             | `tenant_admin`  | `developer`   | Any            |
+| List clients: name and whether active    | `tenant_admin`  | `developer`   | Any            |
+| Read the rest of a client                | `tenant_admin`  | `developer`   | `developer`   |
 | Edit a client, regenerate its password   | `tenant_admin`  | `developer`   | `tenant_admin` |
 | Create and delete clients                | `tenant_admin`  | —              | `tenant_admin` |
 | Read tenant settings                         | `tenant_admin`  | Any            | Any            |
 | Change tenant settings                       | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
-| List members                                 | `tenant_admin`  | `tenant_admin`; anyone reads their own membership | Any |
+| List members: name and id                    | `tenant_admin`  | `tenant_admin`; anyone reads their own membership | Any |
+| Read a member's address, role and state      | `tenant_admin`  | `tenant_admin`; anyone reads their own membership | `tenant_admin` |
 | Add members, change a role, remove           | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
 | Create, activate and delete certificates     | `tenant_admin`  | `tenant_admin` | `tenant_admin` |
-| Export pipelines, tests and settings         | Any             | Any            | Any            |
+| Export anything                              | `developer`    | `developer`   | `developer`   |
 | Apply an import                              | What each imported resource demands | What each imported resource demands | `developer`, then what each imported resource demands |
 | Acknowledge a notification                   | Any             | Any            | `tenant_admin` |
 | Trigger a data cleanup                       | `tenant_admin`  | —              | `tenant_admin` |
@@ -254,7 +256,16 @@ The MCP tools `list_tenant_members`, `add_tenant_member` (a user id and
 a role — it never creates an account or sends an invitation),
 `update_member_role` (role and disabled flag) and `remove_tenant_member`
 follow the same gate, except that listing is open to every role and
-never gated.
+never gated. What the list says depends on who asks: a tenant admin gets
+each member's address, role and whether they are disabled, and everyone
+else the names and ids of the members who are not disabled.
+
+Where a request, a task, an alert or a message names a member, it shows
+their name. A member who has given none shows as **Member** and the last
+four characters of their id; only a tenant admin sees the address
+instead, in the lists that offer one. Naming a member by address, to give
+them a task over MCP for instance, works for a tenant admin; anyone else
+names them by id or name.
 
 ## Clients
 
@@ -585,7 +596,8 @@ request carries no `Authorization` header or key header at all; see
 The MCP tools `list_clients`, `create_client`,
 `update_client`, `regenerate_client` and `delete_client` do
 the same; a minted password comes back once in the tool's response and
-is never listed.
+is never listed. `list_clients` gives a log viewer each client's name and
+whether it is active, and nothing else.
 
 ### Limiting where a client may call from
 

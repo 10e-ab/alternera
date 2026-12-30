@@ -8,6 +8,7 @@ defmodule Alternera.Pipelines.DraftTokens do
   require Ash.Query
   require Logger
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Accounts.User
   alias Alternera.Pipelines.DraftToken
   alias Alternera.Proxy.ReverseSite
@@ -68,11 +69,11 @@ defmodule Alternera.Pipelines.DraftTokens do
 
     User
     |> Ash.Query.filter(id in ^ids)
-    |> Ash.Query.select([:id, :name, :email])
+    |> Ash.Query.select([:id, :name])
     |> Ash.read(authorize?: false)
     |> case do
       {:ok, users} ->
-        Map.new(users, &{&1.id, &1.name || to_string(&1.email)})
+        Map.new(users, &{&1.id, MemberName.shown(&1)})
 
       {:error, error} ->
         Logger.error("The owners of draft tokens were not read: #{inspect(error)}")

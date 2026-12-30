@@ -19,6 +19,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
   require Logger
 
   alias Alternera.Accounts.EffectiveRole
+  alias Alternera.Accounts.MemberName
   alias Alternera.Changes.Meta
   alias Alternera.Editing.Document
   alias Alternera.Editing.Session
@@ -828,7 +829,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowState do
     end
   end
 
-  defp version_author(%{user: %{email: email}}) when not is_nil(email), do: to_string(email)
+  defp version_author(%{user: %{email: email} = user}) when not is_nil(email),
+    do: MemberName.shown(user)
 
   defp version_author(%{api_key_name: name}) when is_binary(name) and name != "",
     do: "API key #{name}"

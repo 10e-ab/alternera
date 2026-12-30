@@ -7,6 +7,7 @@ defmodule Alternera.Mcp.PipelineTestsToolsTest do
   """
   use Alternera.DataCase, async: true
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.ListFixtures
   alias Alternera.MaskingFixtures
   alias Alternera.Mcp.PipelinesTools
@@ -65,7 +66,7 @@ defmodule Alternera.Mcp.PipelineTestsToolsTest do
       })
 
     {:ok, test} = PipelineTests.save_from_exchange(exchange.id, pipeline.id, admin, tenant.id)
-    %{tenant: tenant, pipeline: pipeline, saved: test}
+    %{tenant: tenant, admin: admin, pipeline: pipeline, saved: test}
   end
 
   defp run(tool, args, ctx, role) do
@@ -74,6 +75,22 @@ defmodule Alternera.Mcp.PipelineTestsToolsTest do
     PipelinesTools
     |> Ash.ActionInput.for_action(tool, args, actor: actor, tenant: ctx.tenant.id)
     |> Ash.run_action()
+  end
+
+  test "the history names who saved a version by no address", ctx do
+    Repo.query!("UPDATE users SET name = NULL WHERE id = $1", [Ecto.UUID.dump!(ctx.admin.id)])
+
+    ctx.pipeline
+    |> Ash.Changeset.for_update(:update, %{description: "Again"}, actor: ctx.admin)
+    |> Ash.update!(tenant: ctx.tenant.id)
+
+    {:ok, _run} =
+      run(:run_pipeline_tests, %{scope: %{"test_id" => ctx.saved.id}}, ctx, :developer)
+
+    {:ok, history} = run(:pipeline_test_history, %{id: ctx.saved.id}, ctx, :log_viewer)
+
+    assert inspect(history) =~ MemberName.shown(%{id: ctx.admin.id})
+    refute inspect(history) =~ to_string(ctx.admin.email)
   end
 
   test "every tool names the route it equals, in the action and in what clients are listed" do

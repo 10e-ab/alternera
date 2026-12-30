@@ -4,6 +4,7 @@ defmodule Alternera.Testing.TestExpectedUpdatedAtTest do
   """
   use Alternera.DataCase, async: true
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.SystemActor
   alias Alternera.TestHelpers
   alias Alternera.Testing.Errors.StaleTest
@@ -66,8 +67,7 @@ defmodule Alternera.Testing.TestExpectedUpdatedAtTest do
     assert {:error, %Ash.Error.Invalid{errors: [error]}} =
              update_test(test, t, %{name: "x", expected_updated_at: stale})
 
-    # The name first; the email only for a user without one.
-    assert error.by == if(user.name in [nil, ""], do: to_string(user.email), else: user.name)
+    assert error.by == MemberName.shown(user)
   end
 
   test "without it nothing is checked", %{tenant: t, rec: test} do

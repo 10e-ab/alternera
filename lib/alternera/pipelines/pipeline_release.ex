@@ -274,13 +274,16 @@ defmodule Alternera.Pipelines.PipelineRelease do
       authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
 
-    # The API's reads: a member of the tenant. The export is masked for it.
-    policy action([:api_list, :api_get, :api_export, :api_environments]) do
+    # The API's reads: a member of the tenant.
+    policy action([:api_list, :api_get, :api_environments]) do
       authorize_if {Alternera.Checks.ActorTenantMembership,
                     roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
+    # The writes, and the export (`ExportImport.Picks.may_export?/2`), which
+    # is masked for whom it is.
     policy action([
+             :api_export,
              :api_create,
              :api_activate,
              :api_promote,

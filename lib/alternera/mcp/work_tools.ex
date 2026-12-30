@@ -32,6 +32,7 @@ defmodule Alternera.Mcp.WorkTools do
   require Logger
 
   alias Alternera.Accounts.ApiKey
+  alias Alternera.Accounts.MemberName
   alias Alternera.Changes.Transaction
   alias Alternera.ErrorMessage
   alias Alternera.Intakes.Drafts
@@ -519,26 +520,35 @@ defmodule Alternera.Mcp.WorkTools do
   defp assignee(tenant_id, actor, name) do
     wanted = String.downcase(String.trim(name))
 
-    case Enum.find(Submissions.members(tenant_id), &(String.downcase(&1.name) == wanted)) ||
-           member_by_email(tenant_id, wanted) do
+    addresses? = MemberName.may_see_addresses?(actor, tenant_id)
+
+    # By address only for whoever may see the addresses: for anyone else the
+    # answer would tell whether an address is a member's.
+    case Enum.find(Submissions.members(tenant_id, actor), &(String.downcase(&1.name) == wanted)) ||
+           (addresses? && member_by_email(tenant_id, wanted)) || nil do
       %{id: user_id} ->
         {:ok, %{assignee_user_id: user_id}}
 
       nil ->
-        case People.get(tenant_id, actor, name) do
-          {:ok, %{user_id: user_id}} when is_binary(user_id) ->
-            {:ok, %{assignee_user_id: user_id}}
+        assigned_person(tenant_id, actor, name, addresses?)
+    end
+  end
 
-          {:ok, %{id: id}} ->
-            {:ok, %{assignee_person_id: id}}
+  defp assigned_person(tenant_id, actor, name, addresses?) do
+    case People.get(tenant_id, actor, name) do
+      {:ok, %{user_id: user_id}} when is_binary(user_id) ->
+        {:ok, %{assignee_user_id: user_id}}
 
-          {:ok, nil} ->
-            {:error,
-             "Nobody called #{name}: give a member's email or name, a person in People, or \"assistant\""}
+      {:ok, %{id: id}} ->
+        {:ok, %{assignee_person_id: id}}
 
-          error ->
-            error
-        end
+      {:ok, nil} ->
+        {:error,
+         "Nobody called #{name}: give a member's #{if addresses?, do: "email or "}name, " <>
+           "a person in People, or \"assistant\""}
+
+      error ->
+        error
     end
   end
 

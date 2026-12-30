@@ -2073,14 +2073,14 @@ defmodule Alternera.Mcp.PipelinesTools do
              :check_pipeline_text,
              :list_recipes,
              :list_pipeline_releases,
-             :export_pipeline_release,
              :list_environments
            ]) do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
-    # Write operations: tenant_admin or developer
+    # Write operations, and a release's export: tenant_admin or developer
     policy action([
+             :export_pipeline_release,
              :create_pipeline_release,
              :activate_pipeline_release,
              :promote_pipeline_release,

@@ -11,6 +11,7 @@ defmodule Alternera.Pipelines.Changes.StampRequestDraft do
   import Ash.Expr, only: [expr: 1]
 
   alias Alternera.Accounts.ApiKey
+  alias Alternera.Accounts.MemberName
   alias Alternera.Checks.ActorRoles
 
   @impl true
@@ -39,9 +40,7 @@ defmodule Alternera.Pipelines.Changes.StampRequestDraft do
     end
   end
 
-  defp person(actor) do
-    [actor && Map.get(actor, :name), actor && Map.get(actor, :email)]
-    |> Enum.map(&(&1 && to_string(&1)))
-    |> Enum.find("someone", &(&1 not in [nil, ""]))
-  end
+  defp person(%{email: email} = user) when not is_nil(email), do: MemberName.shown(user)
+  defp person(%{name: name}) when is_binary(name) and name != "", do: name
+  defp person(_actor), do: "someone"
 end

@@ -17,6 +17,7 @@ defmodule Alternera.Mcp.PeopleTools do
 
   require Logger
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.ErrorMessage
   alias Alternera.Landscape.People
   alias Alternera.Landscape.Person
@@ -61,7 +62,9 @@ defmodule Alternera.Mcp.PeopleTools do
           case People.list(tenant_id, actor) do
             {:ok, people} ->
               access = People.access(tenant_id, people)
-              {:ok, %{people: Enum.map(people, &format(&1, access)), count: length(people)}}
+
+              {:ok,
+               %{people: Enum.map(people, &format(&1, access, actor)), count: length(people)}}
 
             {:error, error} ->
               failed("list people", error)
@@ -81,7 +84,7 @@ defmodule Alternera.Mcp.PeopleTools do
       run fn input, context ->
         with_context(context, "get_person", fn tenant_id, actor ->
           case fetch(tenant_id, actor, input.arguments.person) do
-            {:ok, person} -> {:ok, format(person, People.access(tenant_id, [person]))}
+            {:ok, person} -> {:ok, format(person, People.access(tenant_id, [person]), actor)}
             {:error, message} when is_binary(message) -> {:error, message}
             {:error, error} -> failed("read the person", error)
           end
@@ -121,7 +124,7 @@ defmodule Alternera.Mcp.PeopleTools do
             |> Map.reject(fn {_key, value} -> is_nil(value) end)
 
           case People.create(tenant_id, actor, attrs) do
-            {:ok, person} -> {:ok, format(person, People.access(tenant_id, [person]))}
+            {:ok, person} -> {:ok, format(person, People.access(tenant_id, [person]), actor)}
             {:error, error} -> failed("add the person", error)
           end
         end)
@@ -172,7 +175,7 @@ defmodule Alternera.Mcp.PeopleTools do
 
           with {:ok, person} <- fetch(tenant_id, actor, args.person),
                {:ok, updated} <- People.update(person, actor, attrs) do
-            {:ok, format(updated, People.access(tenant_id, [updated]))}
+            {:ok, format(updated, People.access(tenant_id, [updated]), actor)}
           else
             {:error, message} when is_binary(message) -> {:error, message}
             {:error, error} -> failed("update the person", error)
@@ -229,7 +232,7 @@ defmodule Alternera.Mcp.PeopleTools do
                {:ok, system} <- fetch_system(tenant_id, actor, args.system),
                {:ok, _role} <- People.set_part(person, system, actor, part),
                {:ok, person} <- fetch(tenant_id, actor, person.id) do
-            {:ok, format(person, People.access(tenant_id, [person]))}
+            {:ok, format(person, People.access(tenant_id, [person]), actor)}
           else
             {:error, message} when is_binary(message) -> {:error, message}
             {:error, error} -> failed("set the part", error)
@@ -296,12 +299,17 @@ defmodule Alternera.Mcp.PeopleTools do
     end
   end
 
-  defp format(person, access) do
+  # The login by name; a tenant admin sees the address of one without.
+  defp format(person, access, actor) do
     person
     |> Map.take([:id | Person.fields()] ++ [:inserted_at, :updated_at])
     |> Map.drop([:stands_in_id, :user_id])
     |> Map.put(:stands_in, person.stands_in && person.stands_in.name)
-    |> Map.put(:login, person.user && to_string(person.user.email))
+    |> Map.put(
+      :login,
+      person.user &&
+        MemberName.shown(person.user, MemberName.may_see_addresses?(actor, person.tenant_id))
+    )
     |> Map.put(:access, Map.get(access, person.id, :none))
     |> Map.put(
       :parts,

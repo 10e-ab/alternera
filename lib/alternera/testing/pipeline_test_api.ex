@@ -29,6 +29,7 @@ defmodule Alternera.Testing.PipelineTestApi do
   require Logger
 
   alias Alternera.Accounts.ApiKey
+  alias Alternera.Accounts.MemberName
   alias Alternera.Accounts.User
   alias Alternera.DataMasker
   alias Alternera.Licensing
@@ -395,7 +396,7 @@ defmodule Alternera.Testing.PipelineTestApi do
            User
            |> Ash.Query.filter(id in ^user_ids)
            |> Ash.read(authorize?: false) do
-      names = Map.new(users, &{&1.id, &1.name || to_string(&1.email)})
+      names = Map.new(users, &{&1.id, MemberName.shown(&1)})
       Map.new(versions, &{&1.id, names[&1.user_id]})
     else
       false ->

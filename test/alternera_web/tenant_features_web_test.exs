@@ -45,7 +45,7 @@ defmodule AlterneraWeb.TenantFeaturesWebTest do
   setup %{conn: conn} do
     tenant = create_tenant()
     user = create_user(%{current_tenant_id: tenant.id})
-    key = create_api_key(user, tenant)
+    key = create_api_key(user, tenant, %{role: :developer})
 
     api =
       conn

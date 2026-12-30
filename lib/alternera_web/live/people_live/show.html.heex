@@ -332,7 +332,7 @@
               <div class="alternera-card p-4 alternera-login" id="person-login">
                 <div class="grow">
                   <b>{name} logs in</b>
-                  <span>As {@person.user.email}. {if @access == :admin,
+                  <span>As {MemberName.shown(@person.user, @can_admin)}. {if @access == :admin,
                     do: "A tenant admin: builds for every system.",
                     else: "What the login shows follows from the parts below."}</span>
                 </div>

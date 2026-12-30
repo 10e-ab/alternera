@@ -352,9 +352,18 @@ defmodule AlterneraWeb.JsonApi.PipelineReleasesApiTest do
       assert ready.state == "ready"
 
       assert {:ok, %{yaml: yaml}} =
-               run(:export_pipeline_release, %{id: ready.id}, ctx, :log_viewer)
+               run(:export_pipeline_release, %{id: ready.id}, ctx, :developer)
 
       assert yaml =~ "Released"
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               run(:export_pipeline_release, %{id: ready.id}, ctx, :log_viewer)
+
+      export =
+        &(build_conn() |> key_conn(ctx.tenant, &1) |> get("#{base(ctx)}/#{ready.id}/export"))
+
+      assert export.(:developer).status == 200
+      assert export.(:log_viewer).status == 403
 
       assert {:ok, %{state: "active"}} = run(:activate_pipeline_release, %{id: ready.id}, ctx)
 

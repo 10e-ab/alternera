@@ -22,11 +22,15 @@ defmodule Alternera.Mcp.VersionToolsPolicyTest do
        version_b_id: Ecto.UUID.generate(),
        resource_type: "test"
      }},
+    {:import_validate, %{data: Base.encode64("not-an-archive")}}
+  ]
+
+  @exports [
     {:export_test, %{test_id: Ecto.UUID.generate()}},
     {:export_pipeline, %{pipeline_id: Ecto.UUID.generate()}},
+    {:export_record, %{kind: "systems", record: "erp"}},
     {:export_settings, %{}},
-    {:export_all, %{}},
-    {:import_validate, %{data: Base.encode64("not-an-archive")}}
+    {:export_all, %{}}
   ]
 
   @write {:import_apply, %{data: Base.encode64("not-an-archive"), mode: "skip"}}
@@ -77,6 +81,18 @@ defmodule Alternera.Mcp.VersionToolsPolicyTest do
     end
   end
 
+  test "exports are for a tenant_admin, a developer and super_admin", %{tenant: tenant} do
+    for {action, args} <- @exports do
+      for role <- [:tenant_admin, :developer, :super_admin] do
+        result = run(action, args, tenant, actor(tenant, role))
+        refute forbidden?(result), "#{action} forbidden for #{role}: #{inspect(result)}"
+      end
+
+      assert forbidden?(run(action, args, tenant, actor(tenant, :log_viewer))),
+             "#{action} must be forbidden for log_viewer"
+    end
+  end
+
   test "import_apply is for a tenant_admin, a developer and super_admin", %{tenant: tenant} do
     {action, args} = @write
 
@@ -90,7 +106,7 @@ defmodule Alternera.Mcp.VersionToolsPolicyTest do
   end
 
   test "an unknown role and a missing actor are forbidden everywhere", %{tenant: tenant} do
-    for {action, args} <- [@write | @reads] do
+    for {action, args} <- [@write | @reads ++ @exports] do
       assert forbidden?(run(action, args, tenant, actor(tenant, :nobody))),
              "#{action} must be forbidden for an unknown role"
 
@@ -100,7 +116,7 @@ defmodule Alternera.Mcp.VersionToolsPolicyTest do
   end
 
   test "the system actor bypasses the role check", %{tenant: tenant} do
-    for {action, args} <- [@write | @reads] do
+    for {action, args} <- [@write | @reads ++ @exports] do
       refute forbidden?(run(action, args, tenant, Alternera.SystemActor.new())),
              "#{action} must not be forbidden for the system actor"
     end

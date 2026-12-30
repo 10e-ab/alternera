@@ -22,6 +22,7 @@ defmodule Alternera.Testing.Validations.ExpectedUpdatedAt do
   require Ash.Query
   require Logger
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Testing.Errors.StaleTest
 
   @impl true
@@ -63,7 +64,7 @@ defmodule Alternera.Testing.Validations.ExpectedUpdatedAt do
 
     case Ash.read(query, authorize?: false, tenant: tenant) do
       {:ok, [%{user: %{} = user}]} ->
-        display_name(user)
+        MemberName.shown(user)
 
       {:ok, _} ->
         "someone"
@@ -73,11 +74,5 @@ defmodule Alternera.Testing.Validations.ExpectedUpdatedAt do
 
         "someone"
     end
-  end
-
-  defp display_name(user) do
-    [Map.get(user, :name), Map.get(user, :email)]
-    |> Enum.map(&(&1 && to_string(&1)))
-    |> Enum.find("someone", &(&1 not in [nil, ""]))
   end
 end

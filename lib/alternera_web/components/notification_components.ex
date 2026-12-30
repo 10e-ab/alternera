@@ -12,6 +12,8 @@ defmodule AlterneraWeb.Components.NotificationComponents do
   import AlterneraWeb.Components.Icon, only: [icon: 1]
   import AlterneraWeb.CoreComponents, only: [recovered_badge: 1]
 
+  alias Alternera.Accounts.MemberName
+
   @doc """
   One notification: severity icon, title, severity and category badges, the
   recovered and acknowledged pills, the message, its timestamps, an optional
@@ -85,7 +87,7 @@ defmodule AlterneraWeb.Components.NotificationComponents do
             <span>
               Acknowledged {format_datetime(@notification.acknowledged_at, @timezone)}
               <%= if @notification.acknowledged_by do %>
-                by {@notification.acknowledged_by.email}
+                by {MemberName.shown(@notification.acknowledged_by)}
               <% end %>
             </span>
           <% end %>

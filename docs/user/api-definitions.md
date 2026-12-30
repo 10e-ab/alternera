@@ -775,7 +775,8 @@ longer has is kept and listed under **Examples no longer in the file**.
 An example whose operation, parameter, status or media type the new
 document no longer has is kept too, but left out of what is written.
 
-**Download** writes the saved document out as a YAML file that stands on
+**Download** (for a `developer` or `tenant_admin`) writes the saved
+document out as a YAML file that stands on
 its own: each schema's text goes back under `components.schemas`, with
 its comments, and the references to it point there again. Each example
 goes back under its key, on the parameters, request body and responses

@@ -213,6 +213,15 @@ defmodule AlterneraWeb.QuantumReadinessLiveTest do
     assert [%{"host" => "old.example"}] = content |> Base.decode64!() |> Jason.decode!()
   end
 
+  test "a log viewer reads the inventory and cannot export it", ctx do
+    viewer = Alternera.MaskingFixtures.member(ctx.tenant, "log_viewer")
+    view = open(log_in_user(build_conn(), viewer))
+    refute has_element?(view, "#inventory-export")
+
+    assert render_hook(view, "export", %{"format" => "csv"}) =~ "needs the developer"
+    refute_push_event(view, "download", %{}, 50)
+  end
+
   test "an export in a format it does not offer is refused, not a crash", ctx do
     # The test env logs nothing; the shared helper raises the module's level
     # for as long as any async file needs it.

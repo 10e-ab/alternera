@@ -117,6 +117,34 @@ defmodule Alternera.ExportImport.Picks do
   end
 
   @doc """
+  Whether `actor` may export anything of the tenant: a tenant admin or a
+  developer (or the system). A log viewer reads the tenant and takes no
+  copy of it away. Every way out asks this: the Export page and its
+  downloads, the API's exports, a release's file, a resource's CSV, a
+  request as Markdown, the compiled tests' source and the key exchange
+  inventory; the MCP tools' policies hold the same roles. Reading one
+  recorded body or one attached file is reading, not exporting.
+
+  `memberships` are those a mount has read already (`EffectiveRole.fetch/3`).
+  """
+  @spec may_export?(term(), String.t() | nil, [struct()] | nil) :: boolean()
+  def may_export?(actor, tenant_id, memberships \\ nil)
+  def may_export?(%{system: true}, _tenant_id, _memberships), do: true
+  def may_export?(_actor, nil, _memberships), do: false
+
+  def may_export?(actor, tenant_id, memberships) do
+    # A failed read is logged by `EffectiveRole` and answers no.
+    case EffectiveRole.fetch(actor, tenant_id, memberships) do
+      {:ok, role} -> role in [:super_admin, :tenant_admin, :developer]
+      {:error, _reason} -> false
+    end
+  end
+
+  @doc "What someone who `may_export?/2` not is told."
+  @spec export_refusal() :: String.t()
+  def export_refusal, do: "Exporting needs the developer or tenant admin role"
+
+  @doc """
   Whether `actor` may export the clients: `TenantResources.export/2` reads
   without policies, and their own read policy (`Accounts.Client`) admits a
   tenant admin or a developer.

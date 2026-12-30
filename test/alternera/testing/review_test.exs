@@ -410,9 +410,9 @@ defmodule Alternera.Testing.ReviewTest do
       assert_receive {:review_decided, %{verdict: :ignore_rule, item: "failure:" <> _}}
     end
 
-    test "actor_name falls back to email then someone" do
+    test "actor_name never names the address, and nobody is someone" do
       assert Review.actor_name(%{name: "Anna", email: "a@x"}) == "Anna"
-      assert Review.actor_name(%{email: "a@x"}) == "a@x"
+      assert Review.actor_name(%{email: "a@x"}) == "A member"
       assert Review.actor_name(nil) == "someone"
     end
   end

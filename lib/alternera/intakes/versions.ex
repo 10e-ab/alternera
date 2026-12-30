@@ -52,6 +52,7 @@ defmodule Alternera.Intakes.Versions do
   require Logger
 
   alias Alternera.Accounts.ApiKey
+  alias Alternera.Accounts.MemberName
   alias Alternera.Checks.ActorRoles
   alias Alternera.Intakes.Intake
   alias Alternera.Intakes.IntakeTypeVersion
@@ -898,7 +899,7 @@ defmodule Alternera.Intakes.Versions do
         name
 
       %{email: email} when not is_nil(email) ->
-        to_string(email)
+        MemberName.shown(actor)
 
       _ ->
         case ApiKey.from_actor(actor) do

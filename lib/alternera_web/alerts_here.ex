@@ -35,6 +35,7 @@ defmodule AlterneraWeb.AlertsHere do
 
   require Logger
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Alerts.{About, Book, DraftRules, Preview, Rules, Settings, SolvedBefore}
   alias Alternera.CallCounts
   alias Alternera.Landscape.{Matcher, Systems}
@@ -1510,17 +1511,17 @@ defmodule AlterneraWeb.AlertsHere do
     parts |> Enum.reject(&(&1 in [nil, ""])) |> Enum.join(" · ")
   end
 
-  defp holder_words(%{holder: %{email: email}}, user) do
-    if to_string(email) == to_string(user && user.email),
+  defp holder_words(%{holder: %{id: id} = holder}, user) do
+    if user && user.id == id,
       do: "You have it",
-      else: "#{email} has it"
+      else: "#{MemberName.shown(holder)} has it"
   end
 
   defp holder_words(_alert, _user), do: "Nobody has it"
 
   # Who has an alert, for a table's column.
-  defp holder_name(%{holder: %{email: email}}, user) do
-    if to_string(email) == to_string(user && user.email), do: "You", else: to_string(email)
+  defp holder_name(%{holder: %{id: id} = holder}, user) do
+    if user && user.id == id, do: "You", else: MemberName.shown(holder)
   end
 
   defp holder_name(_alert, _user), do: "Nobody"

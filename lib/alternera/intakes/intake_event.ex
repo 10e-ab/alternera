@@ -5,8 +5,8 @@ defmodule Alternera.Intakes.IntakeEvent do
   it), had answers changed after it left draft (`details` holds each
   changed answer's before and after), was assigned, gained or lost a
   link, was estimated by its builder (`details` holds the estimate, or it
-  before and after a change), or was confirmed by its requester once
-  built.
+  before and after a change), was confirmed by its requester once built,
+  or was brought in or up to date by an import (`ExportImport.ImportedBy`).
 
   Written only by the intake's and the link's own actions
   (`Changes.RecordEvent`, `IntakeLink`), as the system actor, so the
@@ -34,7 +34,8 @@ defmodule Alternera.Intakes.IntakeEvent do
     :estimate_changed,
     :estimate_accepted,
     :confirmed,
-    :tests_agreed
+    :tests_agreed,
+    :imported
   ]
 
   @doc "The kinds of entry."

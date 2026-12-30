@@ -116,12 +116,12 @@ defmodule AlterneraWeb.ImportResourcesApiTest do
     assert Enum.any?(names, &String.starts_with?(&1, "variables/"))
   end
 
-  # Clients are readable by a tenant admin or developer only
-  # (`Accounts.Client`), so neither export hands them to a log viewer.
-  test "both exports leave the clients out for a log viewer", ctx do
+  # Clients are readable by a tenant admin or developer
+  # (`Accounts.Client`), the two roles that export.
+  test "both exports carry the clients for each role that exports", ctx do
     create_client(ctx.source, %{display_name: "billing"})
 
-    for {role, expected} <- [tenant_admin: 1, developer: 1, log_viewer: 0] do
+    for {role, expected} <- [tenant_admin: 1, developer: 1] do
       actor = member_with_key(ctx.source, role)
 
       assert {:ok, %{data: data, tenant_resources: %{clients: ^expected}}} =

@@ -4,6 +4,7 @@ defmodule Alternera.Pipelines.ExpectedUpdatedAtTest do
   """
   use Alternera.DataCase, async: true
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Pipelines.Pipeline
   alias Alternera.SystemActor
   alias Alternera.TestHelpers
@@ -66,8 +67,7 @@ defmodule Alternera.Pipelines.ExpectedUpdatedAtTest do
     assert {:error, %Ash.Error.Invalid{errors: [error]}} =
              update_pipeline(pipeline, t, %{name: "x", expected_updated_at: stale})
 
-    # The name first; the email only for a user without one.
-    assert error.by == if(user.name in [nil, ""], do: to_string(user.email), else: user.name)
+    assert error.by == MemberName.shown(user)
   end
 
   test "without it nothing is checked", %{tenant: t, pipeline: p} do

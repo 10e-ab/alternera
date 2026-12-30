@@ -12,6 +12,7 @@ defmodule AlterneraWeb.RequestLiveTest do
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Types
   alias Alternera.Intakes.Versions
@@ -662,7 +663,7 @@ defmodule AlterneraWeb.RequestLiveTest do
 
     edit!(view, %{assignee_id: ctx.admin.id})
     assert reload(ctx, request).assignee_id == ctx.admin.id
-    assert has_element?(view, "#request-builder", to_string(ctx.admin.email))
+    assert has_element?(view, "#request-builder", MemberName.shown(ctx.admin))
 
     view |> element("#request-tabs button[phx-value-tab=result]") |> render_click()
     assert has_element?(view, "#request-history", "Approved")
@@ -816,6 +817,12 @@ defmodule AlterneraWeb.RequestLiveTest do
     {:ok, view, _html} = live(conn, "/requests/#{request.id}?tab=conversation")
     assert has_element?(view, "span#message-task-#{comment.id}", "On task: Get a key")
     refute has_element?(view, "a#message-task-#{comment.id}")
+
+    # A log viewer reads the request and exports nothing.
+    refute has_element?(view, "#request-markdown")
+    refused = get(conn, "/requests/#{request.id}/markdown")
+    assert response(refused, 403) =~ "needs the developer"
+    refute refused.resp_body =~ request.title
   end
 
   test "the missing list names the tab each answer is on", ctx do

@@ -412,10 +412,12 @@ defmodule Alternera.Pipelines.RunnerPlanBodyTest do
     test "finish reports the time the step spent on the body" do
       pipelines = [pipeline(1, %{on_receive: [step(Filter, "f", %{chunk_ms: 5})]})]
 
+      # Before the plan: the filter's start is part of the step's time.
+      started = System.monotonic_time()
+
       {:stream, %{filters: filters, outcomes: outcomes}} =
         Runner.plan_body(pipelines, :request_body, Runner.exchange(nil))
 
-      started = System.monotonic_time()
       {_first, filters} = Runner.stream_start(filters)
       {_out, filters} = Runner.stream_chunk(filters, "ab")
       waiting = System.monotonic_time()

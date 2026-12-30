@@ -14,6 +14,7 @@ defmodule AlterneraWeb.SolvedBeforeLive do
 
   import AlterneraWeb.Components.ListTabs, only: [list_tabs: 1]
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Alerts.{Book, SolvedBefore}
   alias AlterneraWeb.AlertsLive
 
@@ -333,7 +334,7 @@ defmodule AlterneraWeb.SolvedBeforeLive do
   defp checked(%{checked_at: nil}), do: "-"
 
   defp checked(entry) do
-    who = if entry.checked_by, do: to_string(entry.checked_by.email), else: "Someone"
+    who = if entry.checked_by, do: MemberName.shown(entry.checked_by), else: "Someone"
     "#{who}, #{Calendar.strftime(entry.checked_at, "%-d %b")}"
   end
 

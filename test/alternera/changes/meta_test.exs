@@ -13,10 +13,10 @@ defmodule Alternera.Changes.MetaTest do
   alias Alternera.Testing.Test
 
   describe "actor_name/1" do
-    test "a person by name, else email" do
+    test "a person by name, never by their address" do
       assert Meta.actor_name(%{name: "Anna", email: "a@x"}) == "Anna"
-      assert Meta.actor_name(%{name: "", email: "a@x"}) == "a@x"
-      assert Meta.actor_name(%{email: "a@x"}) == "a@x"
+      assert Meta.actor_name(%{id: "user-1a2b", name: "", email: "a@x"}) == "Member 1a2b"
+      assert Meta.actor_name(%{email: "a@x"}) == "A member"
     end
 
     test "the assistant's conversation key reads Assistant for <person>" do
