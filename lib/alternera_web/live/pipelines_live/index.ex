@@ -4746,13 +4746,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
             phx-click="show_compile_modal"
             data-palette-action
             disabled={@compiling || @enabled_pipelines_count == 0}
-            class={[
-              "inline-flex items-center px-4 py-2 text-sm font-medium rounded-md shadow-sm",
-              if(@compiling || @enabled_pipelines_count == 0,
-                do: "bg-gray-300 text-gray-500 cursor-not-allowed",
-                else: "bg-green-700 text-white hover:bg-green-800"
-              )
-            ]}
+            class="alternera-btn alternera-btn-success"
           >
             <%= if @compiling do %>
               <svg
@@ -4807,7 +4801,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
                 phx-click="set_active_version"
                 data-palette-action
                 phx-value-version={if @selected_version, do: to_string(@selected_version), else: ""}
-                class="inline-flex items-center px-3 py-2 border border-green-300 dark:border-green-600 text-sm leading-4 font-medium rounded-md text-green-700 dark:text-green-300 bg-white dark:bg-gray-700 hover:bg-green-50 dark:hover:bg-green-900/20 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500"
+                class="alternera-btn alternera-btn-outline"
                 title={
                   if @selected_version,
                     do: "Activate Version #{@selected_version}",

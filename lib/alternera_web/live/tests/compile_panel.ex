@@ -221,13 +221,7 @@ defmodule AlterneraWeb.Tests.CompilePanel do
         phx-click={@compile_event}
         data-palette-action
         disabled={@compiling}
-        class={[
-          "inline-flex items-center justify-center gap-2 w-40 px-3 py-2 text-sm font-medium rounded-md shadow-sm transition-colors shrink-0",
-          if(@compiling,
-            do: "bg-gray-300 dark:bg-gray-600 text-gray-500 dark:text-gray-300 cursor-wait",
-            else: "bg-green-700 hover:bg-green-800 text-white"
-          )
-        ]}
+        class="alternera-btn alternera-btn-success w-40 shrink-0 gap-2"
       >
         <%= if @compiling do %>
           <.icon name="hero-arrow-path" class="w-4 h-4 animate-spin" /> Compiling...
@@ -274,7 +268,7 @@ defmodule AlterneraWeb.Tests.CompilePanel do
             data-palette-action
             phx-value-version={if @selected_version, do: to_string(@selected_version), else: ""}
             phx-value-type={@type_str}
-            class="inline-flex items-center px-3 py-2 border border-green-300 dark:border-green-600 text-sm leading-4 font-medium rounded-md text-green-700 dark:text-green-300 bg-white dark:bg-gray-700 hover:bg-green-50 dark:hover:bg-green-900/20 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500"
+            class="alternera-btn alternera-btn-outline"
             title={
               if @selected_version,
                 do: "Activate #{@type_str} Version #{@selected_version}",
