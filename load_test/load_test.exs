@@ -834,7 +834,16 @@ defmodule LoadTest.Scenarios do
   end
 
   # Passthrough scenarios test traffic that bypasses recording
-  # These use the same scenarios as regular HTTP/HTTPS but traffic is not recorded
+  # The connection counts are the HTTP/HTTPS ones, but traffic is not recorded.
+  #
+  # Every connection sends 100 requests, one at a time. It was 5 to 50, and 10
+  # at Peak and Overload, which then ended in 0.3 to 1 s, much of it opening
+  # the 1000 connections: 22k req/s, against 32-36k with 100 requests each
+  # (http_passthrough, 18-core Mac, 2026-12-30). A client waits for each
+  # answer, and the mock sleeps about 24 ms per request on average, so N
+  # connections cannot pass N / 0.024 req/s: Light, Medium and Heavy read
+  # that ceiling (about 410, 1000 and 4000), with and without the proxy.
+  # Compare latency there, and throughput at Peak.
   #
   # Overload is 1000, not more: every load-test client connects from the one
   # address that identifies the Load Test tenant, and the proxy refuses a
@@ -844,26 +853,26 @@ defmodule LoadTest.Scenarios do
   # passthrough. That stayed hidden while macOS capped the listen queue at
   # kern.ipc.somaxconn = 128 (scripts/setup_somaxconn.sh raises it): the
   # queue overflow throttled the burst to ~200 connections at a time, below
-  # the limit. Overload now repeats Peak (1000 concurrent, 10,000 requests);
+  # the limit. Overload now repeats Peak (1000 concurrent, 100,000 requests);
   # it stays as the scenario the OL% column reads, the same top step the HTTP
   # scenarios use.
   def for_protocol(:http_passthrough) do
     [
-      {"Light load", 10, 100, 10},
-      {"Medium load", 25, 500, 10},
-      {"Heavy load", 100, 5000, 50},
-      {"Peak load", 1000, 10_000, 100},
-      {"Overload", 1000, 10_000, 100}
+      {"Light load", 10, 1000, 10},
+      {"Medium load", 25, 2500, 10},
+      {"Heavy load", 100, 10_000, 50},
+      {"Peak load", 1000, 100_000, 100},
+      {"Overload", 1000, 100_000, 100}
     ]
   end
 
   def for_protocol(:https_passthrough) do
     [
-      {"Light load", 10, 100, 10},
-      {"Medium load", 25, 500, 25},
-      {"Heavy load", 100, 5000, 50},
-      {"Peak load", 1000, 10_000, 100},
-      {"Overload", 1000, 10_000, 100}
+      {"Light load", 10, 1000, 10},
+      {"Medium load", 25, 2500, 25},
+      {"Heavy load", 100, 10_000, 50},
+      {"Peak load", 1000, 100_000, 100},
+      {"Overload", 1000, 100_000, 100}
     ]
   end
 
