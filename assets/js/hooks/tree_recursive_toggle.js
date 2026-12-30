@@ -114,7 +114,10 @@ export default {
 
       if (!node || !this.el.contains(node)) return;
 
-      const title = modifierHints()[node.dataset.treeNode];
+      // A group's button lies over its name, which may be cut short: the
+      // name comes first in its title (`data-tree-name`), then the hint.
+      const hint = modifierHints()[node.dataset.treeNode];
+      const title = [node.dataset.treeName, hint].filter(Boolean).join("\n");
       if (title && node.title !== title) node.title = title;
     };
 

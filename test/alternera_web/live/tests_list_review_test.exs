@@ -283,8 +283,8 @@ defmodule AlterneraWeb.TestsListReviewTest do
 
       # Nothing was left to show: no review position, no diff, no end panel.
       html = render(view)
-      refute html =~ "1 of 2"
-      refute html =~ "2 of 2"
+      refute has_element?(view, "#diff-review-modal", "1 of 2")
+      refute has_element?(view, "#diff-review-modal", "2 of 2")
       refute html =~ "remaining"
       refute html =~ "All updates handled"
 

@@ -100,13 +100,16 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   import AlterneraWeb.Components.DetailPanel, only: [detail_actions: 1]
   import AlterneraWeb.Components.EnabledSwitch, only: [switch_button: 1]
 
+  import AlterneraWeb.Components.ListToolbar
+
   import AlterneraWeb.Components.ListView,
     only: [
       view_toggle: 1,
       label_filter_chips: 1,
       active_label_filters: 1,
       tree_leaf_row: 1,
-      group_action_button: 1,
+      group_menu_item: 1,
+      group_enable_items: 1,
       group_enabled_switch: 1
     ]
 
@@ -238,7 +241,6 @@ defmodule AlterneraWeb.PipelinesLive.Index do
       # Filter and pagination assigns
       |> assign(:filters, initial_filters)
       |> assign(:active_filter_count, 0)
-      |> assign(:filters_collapsed, false)
       |> assign(:current_page, 1)
       |> assign(:per_page, @page_size)
       |> assign(:total_pages, 0)
@@ -259,6 +261,11 @@ defmodule AlterneraWeb.PipelinesLive.Index do
       |> assign(:group_by_keys_initialized, false)
       |> assign(:available_label_keys, [])
       |> assign(:labels_tree, [])
+      # The tree narrowed to what needs attention (`:failing`, `:updates`),
+      # and what was open before it was.
+      |> assign(:show_only, nil)
+      |> assign(:expanded_before_only, nil)
+      |> assign(:leaves_shown, %{})
       |> assign(:labels_view_pipelines, [])
       |> assign(:labels_expanded, MapSet.new())
       |> assign(:label_filters, %{})
@@ -315,9 +322,6 @@ defmodule AlterneraWeb.PipelinesLive.Index do
     sort_field = parse_sort_field(params["sort_by"])
     sort_direction = parse_sort_direction(params["sort_dir"])
 
-    # Parse filters_collapsed from URL params
-    filters_collapsed = params["pipelines_filters_collapsed"] == "true"
-
     # Parse tree view params from URL (only override assigns when params are present)
     view_mode = if params["pipelines_view"] == "table", do: :table, else: :labels
 
@@ -335,7 +339,6 @@ defmodule AlterneraWeb.PipelinesLive.Index do
       |> assign(:apis_open_definition, params["api_definition"])
       |> assign(:sort_field, sort_field)
       |> assign(:sort_direction, sort_direction)
-      |> assign(:filters_collapsed, filters_collapsed)
       |> assign(:view_mode, view_mode)
       |> assign_list_params(params)
       |> maybe_assign_from_param(
@@ -1000,36 +1003,35 @@ defmodule AlterneraWeb.PipelinesLive.Index do
     {:noreply, assign(socket, :list_refreshing, true)}
   end
 
-  def handle_event("toggle_filters", _params, socket) do
-    new_collapsed = !socket.assigns.filters_collapsed
+  # The next leaves of a long level (`AlterneraExpandableTree.entries/6`).
+  def handle_event("show_more_leaves", %{"path" => path}, socket),
+    do: {:noreply, show_more_leaves(socket, path)}
 
-    # Build URL with new collapsed state
-    current_uri = socket.assigns.current_uri
-    base_path = "/pipelines"
+  # The tree narrowed to what fails or has updates, with every group on the
+  # way to it open: see `TestsListTab`'s.
+  def handle_event("show_only", %{"kind" => kind} = params, socket) do
+    socket = socket |> assign(:show_only, parse_only(kind)) |> build_labels_tree()
 
-    # Parse existing query params
-    query_params =
-      case URI.parse(current_uri) do
-        %URI{query: nil} -> %{}
-        %URI{query: query} -> URI.decode_query(query)
-      end
+    case {socket.assigns.show_only, socket.assigns.expanded_before_only} do
+      {nil, _before} ->
+        {:noreply, widened(socket)}
 
-    # Update or remove the collapsed param
-    query_params =
-      if new_collapsed do
-        Map.put(query_params, "pipelines_filters_collapsed", "true")
-      else
-        Map.delete(query_params, "pipelines_filters_collapsed")
-      end
+      {_only, before} ->
+        expanded = socket.assigns.labels_expanded
+        root = params["path"]
 
-    new_uri =
-      if map_size(query_params) > 0 do
-        base_path <> "?" <> URI.encode_query(query_params)
-      else
-        base_path
-      end
+        opened =
+          for path <- AlterneraExpandableTree.group_paths(socket.assigns.labels_tree),
+              root == nil or TreePaths.overlap?(path, root),
+              into: expanded,
+              do: path
 
-    {:noreply, push_patch(socket, to: new_uri, replace: true)}
+        {:noreply,
+         socket
+         |> assign(:expanded_before_only, before || expanded)
+         |> put_expanded(opened)
+         |> push_view_state_to_url()}
+    end
   end
 
   # Tree view / labels event handlers
@@ -1051,10 +1053,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
       if key in group_by_keys do
         socket
       else
-        socket
-        |> assign(:group_by_keys, group_by_keys ++ [key])
-        |> assign(:group_by_keys_initialized, true)
-        |> build_labels_tree()
+        regroup(socket, group_by_keys ++ [key])
       end
 
     {:noreply, push_view_state_to_url(socket)}
@@ -1064,10 +1063,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
     group_by_keys = List.delete(socket.assigns.group_by_keys, key)
 
     socket =
-      socket
-      |> assign(:group_by_keys, group_by_keys)
-      |> assign(:group_by_keys_initialized, true)
-      |> build_labels_tree()
+      regroup(socket, group_by_keys)
 
     {:noreply, push_view_state_to_url(socket)}
   end
@@ -1081,10 +1077,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
     keys = List.insert_at(keys, to_idx, item)
 
     socket =
-      socket
-      |> assign(:group_by_keys, keys)
-      |> assign(:group_by_keys_initialized, true)
-      |> build_labels_tree()
+      regroup(socket, keys)
 
     {:noreply, push_view_state_to_url(socket)}
   end
@@ -1098,10 +1091,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
       {:noreply, socket}
     else
       socket =
-        socket
-        |> assign(:group_by_keys, socket.assigns.group_by_keys ++ [key])
-        |> assign(:group_by_keys_initialized, true)
-        |> build_labels_tree()
+        regroup(socket, socket.assigns.group_by_keys ++ [key])
 
       {:noreply, push_view_state_to_url(socket)}
     end
@@ -1128,7 +1118,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   # Toolbar button — the keyboard-reachable way to clear the tree, and the only
   # thing that drops `pipelines_expanded` from the URL in one step.
   def handle_event("collapse_all_labels_nodes", _params, socket) do
-    socket = assign(socket, :labels_expanded, MapSet.new())
+    socket = put_expanded(socket, MapSet.new())
     {:noreply, push_view_state_to_url(socket)}
   end
 
@@ -1142,7 +1132,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
         MapSet.union(labels_expanded, MapSet.new([path | missing_chain_paths(socket, path)]))
       end
 
-    socket = assign(socket, :labels_expanded, labels_expanded)
+    socket = put_expanded(socket, labels_expanded)
     {:noreply, push_view_state_to_url(socket)}
   end
 
@@ -1193,7 +1183,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
         MapSet.put(labels_expanded, path)
       end
 
-    socket = assign(socket, :labels_expanded, labels_expanded)
+    socket = put_expanded(socket, labels_expanded)
     {:noreply, push_view_state_to_url(socket)}
   end
 
@@ -1827,6 +1817,9 @@ defmodule AlterneraWeb.PipelinesLive.Index do
       do: {:noreply, maybe_load_view(socket)},
       else: {:noreply, socket}
   end
+
+  # What is open changed while the tree was built (`widened/1`).
+  def handle_info(:push_view_state, socket), do: {:noreply, push_view_state_to_url(socket)}
 
   # The Refresh button's read. A tab switch can get in ahead of it; the other
   # tabs do not show the list, and showing it again reads it anyway.
@@ -2474,7 +2467,81 @@ defmodule AlterneraWeb.PipelinesLive.Index do
         build_tree_level(pipelines, group_by_keys, [])
       end
 
-    assign(socket, :labels_tree, tree)
+    narrow_tree(socket, tree)
+  end
+
+  # `show_only`: the tree keeps the pipelines whose tests need attention.
+  # With none left it shows everything again rather than an empty tree.
+  defp narrow_tree(%{assigns: %{show_only: nil}} = socket, tree),
+    do: assign(socket, :labels_tree, tree)
+
+  defp narrow_tree(%{assigns: %{show_only: only, pipeline_test_status: status}} = socket, tree) do
+    count = if only == :failing, do: &TestStatus.failing/1, else: &TestStatus.updates/1
+
+    case AlterneraExpandableTree.prune(tree, &(count.(status[to_string(&1.id)]) > 0)) do
+      [] -> socket |> assign(:show_only, nil) |> assign(:labels_tree, tree) |> widened()
+      narrowed -> assign(socket, :labels_tree, narrowed)
+    end
+  end
+
+  # The whole tree again, as `TestsListTab`'s. The address follows in a
+  # message of its own: the tree is also built while `handle_params/3` runs.
+  defp widened(socket) do
+    before = socket.assigns.expanded_before_only
+    socket = socket |> assign(:expanded_before_only, nil) |> ListChanges.reset_off_page()
+
+    if before do
+      send(self(), :push_view_state)
+      put_expanded(socket, before)
+    else
+      socket
+    end
+  end
+
+  # As `TestsListTab`'s: a path is a position, which another grouping gives
+  # to another group.
+  defp regroup(socket, keys) do
+    socket =
+      socket
+      |> assign(:group_by_keys, keys)
+      |> assign(:group_by_keys_initialized, true)
+      |> build_labels_tree()
+
+    socket =
+      if socket.assigns.show_only do
+        opened = MapSet.new(AlterneraExpandableTree.group_paths(socket.assigns.labels_tree))
+        socket |> assign(:expanded_before_only, MapSet.new()) |> put_expanded(opened)
+      else
+        socket
+      end
+
+    assign(socket, :leaves_shown, %{})
+  end
+
+  defp show_more_leaves(socket, path) do
+    %{leaves_shown: shown, labels_tree: tree, labels_expanded: expanded} = socket.assigns
+
+    assign(
+      socket,
+      :leaves_shown,
+      AlterneraExpandableTree.show_more(shown, tree, expanded, path)
+    )
+  end
+
+  defp put_expanded(socket, expanded) do
+    %{leaves_shown: shown, labels_tree: tree, labels_expanded: before} = socket.assigns
+
+    assign(socket,
+      labels_expanded: expanded,
+      leaves_shown: AlterneraExpandableTree.keep_shown(shown, tree, before, expanded)
+    )
+  end
+
+  defp tree_leaves(tree) do
+    Enum.reduce(tree, 0, fn
+      {:group, group}, count -> count + group.count
+      _leaf, count -> count + 1
+    end)
   end
 
   defp build_tree_level(pipelines, [], path) do
@@ -2652,7 +2719,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
 
   defp apply_expanded(socket, expanded) do
     socket
-    |> assign(:labels_expanded, expanded)
+    |> put_expanded(expanded)
     |> push_view_state_to_url()
   end
 
@@ -2855,6 +2922,8 @@ defmodule AlterneraWeb.PipelinesLive.Index do
     default: nil,
     doc: "the send icon's popover open (`ReplayPicker.t()`), handed to its leaf as its state"
 
+  attr :leaves_shown, :map, default: %{}, doc: "`AlterneraExpandableTree.show_more/2`"
+
   # The marks go into each leaf's state, not into `ctx`: every renderer reads
   # the context, so a mark there would re-send the whole tree; a leaf's state
   # changes only for the leaf it marks.
@@ -2888,7 +2957,8 @@ defmodule AlterneraWeb.PipelinesLive.Index do
                   do: @replay_picker
                 )
             }
-          end
+          end,
+          @leaves_shown
         )
       }
       renderer={__MODULE__}
@@ -2899,96 +2969,125 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   end
 
   @doc false
+  def tree_node_status(assigns) do
+    ~H"""
+    <.tree_cell>
+      <.attention_count
+        id={"pipelines-tree-node-tests-#{@node.group.path}"}
+        kind={:failing}
+        count={@node.tests_failing}
+        path={@node.group.path}
+        title="Tests failing in their latest stored run, in the pipelines of this group"
+        data-failing={@node.tests_failing}
+      />
+    </.tree_cell>
+    <.tree_cell>
+      <.attention_count
+        id={"pipelines-tree-node-updates-#{@node.group.path}"}
+        kind={:updates}
+        count={@node.tests_updates}
+        path={@node.group.path}
+        title="Tests with pending updates to their saved answers, in the pipelines of this group"
+        data-updates={@node.tests_updates}
+      />
+    </.tree_cell>
+    """
+  end
+
+  @doc false
   def tree_node_actions(assigns) do
     ~H"""
-    <%!-- In the order of a pipeline row's buttons: the tests first, then
-         the on/off switch, Delete all last. --%>
-    <%!-- Not gated on the write role: whoever may open the editor may run
-         the tests, which stores results and changes nothing else. --%>
-    <.group_action_button
-      event="node_run_pipeline_tests"
-      path={@node.group.path}
-      icon="hero-check-badge"
-      running={@node.tests_running?}
-      disabled={@node.tests_running?}
-      dimmed={@node.tests_running?}
-      id={"pipelines-tree-node-run-tests-#{@node.group.path}"}
-      aria_label={"Run the tests of the pipelines in group #{@node.group.key}: #{@node.group.value}"}
-      title="Run tests: the tests of the pipelines in this group, stored"
-      class="text-sky-600 hover:text-sky-800 dark:text-sky-400 dark:hover:text-sky-300"
-    />
-    <.group_action_button
-      :if={@ctx[:can_write_tests?]}
-      event="node_schedule_open"
-      path={@node.group.path}
-      icon="hero-clock"
-      running={false}
-      disabled={false}
-      dimmed={false}
-      id={"pipelines-tree-node-schedule-#{@node.group.path}"}
-      aria_label={"Schedule the tests of the pipelines in group #{@node.group.key}: #{@node.group.value}"}
-      title="Schedule tests…"
-      class="text-sky-600 hover:text-sky-800 dark:text-sky-400 dark:hover:text-sky-300"
-    />
-    <.group_action_button
-      :if={@ctx[:can_write_tests?] and @node.tests_failing > 0}
-      event="node_review_test_failures"
-      path={@node.group.path}
-      icon="hero-clipboard-document-check"
-      running={false}
-      disabled={false}
-      dimmed={false}
-      id={"pipelines-tree-node-review-#{@node.group.path}"}
-      aria_label={"Review the failing tests of the pipelines in group #{@node.group.key}: #{@node.group.value}"}
-      title="Review failures"
-      class="text-orange-600 hover:text-orange-800 dark:text-orange-400 dark:hover:text-orange-300"
-    />
-    <.group_action_button
-      :if={@ctx[:can_write_tests?] and @node.tests_updates > 0}
-      event="node_review_test_updates"
-      path={@node.group.path}
-      icon="hero-arrow-path-rounded-square"
-      running={false}
-      disabled={false}
-      dimmed={false}
-      id={"pipelines-tree-node-review-updates-#{@node.group.path}"}
-      aria_label={"Review the updates to the saved answers of the tests in group #{@node.group.key}: #{@node.group.value}"}
-      title="Review updates"
-      class="text-amber-600 hover:text-amber-800 dark:text-amber-400 dark:hover:text-amber-300"
-    />
-    <.group_enabled_switch
-      id={"pipelines-tree-node-enabled-#{@node.group.path}"}
-      node={@node}
-      noun="pipelines"
-      enable_event="node_enable_pipelines"
-      disable_event="node_disable_pipelines"
-      can_write={@ctx.can_write?}
-    />
-    <.group_action_button
-      :if={@ctx.can_write?}
-      event="node_delete_pipelines"
-      path={@node.group.path}
-      icon="hero-trash"
-      running={"delete" in @node.running}
-      disabled={@node.busy?}
-      dimmed={@node.busy?}
-      data-confirm={"Delete all #{@node.group.count} pipelines under #{@node.group.key}: #{@node.group.value}? This cannot be undone."}
-      aria_label={"Delete all pipelines in group #{@node.group.key}: #{@node.group.value}"}
-      title="Delete all pipelines in this group"
-      class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
-    />
+    <.tree_cell>
+      <.group_enabled_switch
+        id={"pipelines-tree-node-enabled-#{@node.group.path}"}
+        node={@node}
+        noun="pipelines"
+        enable_event="node_enable_pipelines"
+        disable_event="node_disable_pipelines"
+        can_write={@ctx.can_write?}
+      />
+    </.tree_cell>
+    <div class="flex items-center justify-end">
+      <.actions_menu
+        id={"pipelines-tree-node-menu-#{@node.group.path}"}
+        palette_scope={"#{@node.group.key}: #{@node.group.value}"}
+        trigger_class="alternera-icon-btn"
+        width="w-64"
+      >
+        <:trigger>
+          <.icon name="hero-ellipsis-vertical" class="h-4 w-4" />
+          <span class="sr-only">Actions for group {@node.group.key}: {@node.group.value}</span>
+        </:trigger>
+        <:group>
+          <%!-- Not gated on the write role: whoever may open the editor may run
+               the tests, which stores results and changes nothing else. --%>
+          <.group_menu_item
+            id={"pipelines-tree-node-run-tests-#{@node.group.path}"}
+            event="node_run_pipeline_tests"
+            path={@node.group.path}
+            icon="hero-check-badge"
+            running={@node.tests_running?}
+            disabled={@node.tests_running?}
+            title="Run the tests of the pipelines in this group, and store the results"
+          >
+            Run tests
+          </.group_menu_item>
+          <.group_menu_item
+            :if={@ctx[:can_write_tests?]}
+            id={"pipelines-tree-node-schedule-#{@node.group.path}"}
+            event="node_schedule_open"
+            path={@node.group.path}
+            icon="hero-clock"
+          >
+            Schedule tests…
+          </.group_menu_item>
+          <.group_menu_item
+            :if={@ctx[:can_write_tests?] and @node.tests_failing > 0}
+            id={"pipelines-tree-node-review-#{@node.group.path}"}
+            event="node_review_test_failures"
+            path={@node.group.path}
+            icon="hero-x-circle"
+          >
+            Review {@node.tests_failing} failure{if @node.tests_failing == 1, do: "", else: "s"}
+          </.group_menu_item>
+          <.group_menu_item
+            :if={@ctx[:can_write_tests?] and @node.tests_updates > 0}
+            id={"pipelines-tree-node-review-updates-#{@node.group.path}"}
+            event="node_review_test_updates"
+            path={@node.group.path}
+            icon="hero-clipboard-document-check"
+          >
+            Review {@node.tests_updates} update{if @node.tests_updates == 1, do: "", else: "s"}
+          </.group_menu_item>
+          <.group_enable_items
+            :if={@ctx.can_write?}
+            node={@node}
+            enable_event="node_enable_pipelines"
+            disable_event="node_disable_pipelines"
+          />
+        </:group>
+        <:group :if={@ctx.can_write?}>
+          <.group_menu_item
+            event="node_delete_pipelines"
+            path={@node.group.path}
+            icon="hero-trash"
+            running={"delete" in @node.running}
+            disabled={@node.busy?}
+            danger
+            data-confirm={"Delete all #{@node.group.count} pipelines under #{@node.group.key}: #{@node.group.value}? This cannot be undone."}
+          >
+            Delete all {@node.group.count} pipelines
+          </.group_menu_item>
+        </:group>
+      </.actions_menu>
+    </div>
     """
   end
 
   @doc false
   def tree_node_badges(assigns) do
     ~H"""
-    <TestStatus.node_badge
-      path={@node.group.path}
-      failing={@node.tests_failing}
-      updates={@node.tests_updates}
-      running={@node.tests_running?}
-    />
+    <TestStatus.node_running path={@node.group.path} running={@node.tests_running?} />
     <span
       :if={@node[:schedule]}
       id={"pipelines-tree-node-scheduled-#{@node.group.path}"}
@@ -3036,7 +3135,6 @@ defmodule AlterneraWeb.PipelinesLive.Index do
         </span>
       </:tag>
       <:badges>
-        <TestStatus.pipeline_status id={"pipeline-tree-tests-#{@item.id}"} status={@state[:tests]} />
         <span
           :if={draft = @ctx[:drafts][to_string(@item.id)]}
           id={"pipeline-tree-draft-#{@item.id}"}
@@ -3132,56 +3230,22 @@ defmodule AlterneraWeb.PipelinesLive.Index do
           <.icon name="hero-arrow-right" class="w-2.5 h-2.5 mr-0.5" />Continue
         </span>
       </:badges>
-      <:actions>
-        <%!-- The order of the expanded row's buttons: Edit, Send a request,
-             Match tester, the on/off switch, Delete. --%>
-        <%!-- The pipeline: its flow, in edit mode for a member who may edit
-             it, as a Workbench tab
-             (`Workbench.PipelineFlowItem`). --%>
-        <.link
-          id={"pipeline-tree-pipeline-#{@item.id}"}
-          navigate={FlowComponents.flow_path(@item.id, nil, edit: @ctx.can_write?)}
-          data-workbench-open={FlowComponents.workbench_key(@item.id, nil, edit: @ctx.can_write?)}
-          class="alternera-icon-btn text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
-          title={if @ctx.can_write?, do: "Edit pipeline", else: "Pipeline"}
-          aria-label={"#{if @ctx.can_write?, do: "Edit pipeline", else: "Pipeline"}: #{@item.name}"}
-        >
-          <.icon
-            name={if @ctx.can_write?, do: "hero-pencil", else: "hero-rectangle-group"}
-            class="h-4 w-4"
+      <:status>
+        <.tree_cell>
+          <TestStatus.pipeline_status
+            id={"pipeline-tree-tests-#{@item.id}"}
+            status={@state[:tests]}
+            with_updates={false}
           />
-        </.link>
-        <%!-- What can be sent, read on the click (`ReplayPicker`). --%>
-        <span
-          :if={@ctx[:can_write_tests?] and not Private.private?(@item)}
-          class="relative inline-flex"
-        >
-          <button
-            id={"pipeline-tree-replay-#{@item.id}"}
-            type="button"
-            phx-click="replay_picker_open"
-            phx-value-id={@item.id}
-            class="alternera-icon-btn text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
-            title="Send a request"
-            aria-label={"Send a request: #{@item.name}"}
-          >
-            <.icon name="hero-paper-airplane" class="h-4 w-4" />
-          </button>
-          <ReplayPicker.popover
-            :if={@state[:replay_picker]}
-            picker={@state[:replay_picker]}
-            current_user={@ctx.current_user}
+        </.tree_cell>
+        <.tree_cell>
+          <TestStatus.pipeline_updates
+            id={"pipeline-tree-tests-#{@item.id}"}
+            status={@state[:tests]}
           />
-        </span>
-        <button
-          phx-click="test_pipeline"
-          phx-value-id={@item.id}
-          class="alternera-icon-btn text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
-          title="Match tester"
-          aria-label={"Match tester: #{@item.name}"}
-        >
-          <.icon name="hero-beaker" class="h-4 w-4" />
-        </button>
+        </.tree_cell>
+      </:status>
+      <:switch>
         <.switch_button
           id={"pipeline-tree-toggle-#{@item.id}"}
           checked={@item.enabled}
@@ -3192,18 +3256,74 @@ defmodule AlterneraWeb.PipelinesLive.Index do
           palette_label={"#{if @item.enabled, do: "Disable", else: "Enable"} pipeline: #{@item.name}"}
           title={if @item.enabled, do: "On", else: "Off"}
         />
-        <button
-          :if={@ctx.can_write?}
-          id={"pipeline-tree-delete-#{@item.id}"}
-          phx-click="delete"
-          phx-value-id={@item.id}
-          data-confirm="Are you sure you want to delete this pipeline?"
-          class="alternera-icon-btn text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-900/20"
-          title="Delete"
-          aria-label={"Delete pipeline: #{@item.name}"}
+      </:switch>
+      <:actions>
+        <%!-- The pipeline: its flow, in edit mode for a member who may edit
+             it, as a Workbench tab
+             (`Workbench.PipelineFlowItem`). --%>
+        <.link
+          id={"pipeline-tree-pipeline-#{@item.id}"}
+          navigate={FlowComponents.flow_path(@item.id, nil, edit: @ctx.can_write?)}
+          data-workbench-open={FlowComponents.workbench_key(@item.id, nil, edit: @ctx.can_write?)}
+          class="alternera-icon-btn"
+          title={if @ctx.can_write?, do: "Edit pipeline", else: "Pipeline"}
+          aria-label={"#{if @ctx.can_write?, do: "Edit pipeline", else: "Pipeline"}: #{@item.name}"}
         >
-          <.icon name="hero-trash" class="h-4 w-4" />
-        </button>
+          <.icon
+            name={if @ctx.can_write?, do: "hero-pencil", else: "hero-rectangle-group"}
+            class="h-4 w-4"
+          />
+        </.link>
+        <span class="relative inline-flex">
+          <.actions_menu
+            id={"pipeline-tree-menu-#{@item.id}"}
+            palette_scope={@item.name}
+            trigger_class="alternera-icon-btn"
+          >
+            <:trigger>
+              <.icon name="hero-ellipsis-vertical" class="h-4 w-4" />
+              <span class="sr-only">Actions: {@item.name}</span>
+            </:trigger>
+            <:group>
+              <%!-- What can be sent, read on the click (`ReplayPicker`). --%>
+              <button
+                :if={@ctx[:can_write_tests?] and not Private.private?(@item)}
+                id={"pipeline-tree-replay-#{@item.id}"}
+                type="button"
+                phx-click="replay_picker_open"
+                phx-value-id={@item.id}
+                class="alternera-menu-item gap-2"
+              >
+                <.icon name="hero-paper-airplane" class="h-4 w-4" /> <span>Send a request…</span>
+              </button>
+              <button
+                type="button"
+                phx-click="test_pipeline"
+                phx-value-id={@item.id}
+                class="alternera-menu-item gap-2"
+              >
+                <.icon name="hero-beaker" class="h-4 w-4" /> <span>Match tester</span>
+              </button>
+            </:group>
+            <:group :if={@ctx.can_write?}>
+              <button
+                id={"pipeline-tree-delete-#{@item.id}"}
+                type="button"
+                phx-click="delete"
+                phx-value-id={@item.id}
+                data-confirm="Are you sure you want to delete this pipeline?"
+                class="alternera-menu-item alternera-menu-item-danger gap-2"
+              >
+                <.icon name="hero-trash" class="h-4 w-4" /> <span>Delete</span>
+              </button>
+            </:group>
+          </.actions_menu>
+          <ReplayPicker.popover
+            :if={@state[:replay_picker]}
+            picker={@state[:replay_picker]}
+            current_user={@ctx.current_user}
+          />
+        </span>
       </:actions>
       <.pipeline_details
         pipeline={@item}
@@ -4159,11 +4279,17 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   end
 
   # The live list (spec 061, `ListChanges`). What the page shows: the table's
-  # page, or every pipeline in the tree.
-  defp on_page_pipeline_ids(socket) do
-    case socket.assigns.view_mode do
-      :labels -> MapSet.new(socket.assigns.labels_view_pipelines, &to_string(&1.id))
-      _ -> socket.assigns.page_pipeline_ids
+  # page, or every pipeline in the tree, which Show only may have narrowed.
+  defp on_page_pipeline_ids(%{assigns: assigns}) do
+    case assigns do
+      %{view_mode: :labels, show_only: nil} ->
+        MapSet.new(assigns.labels_view_pipelines, &to_string(&1.id))
+
+      %{view_mode: :labels} ->
+        MapSet.new(AlterneraExpandableTree.leaf_ids(assigns.labels_tree))
+
+      _ ->
+        assigns.page_pipeline_ids
     end
   end
 
@@ -4177,6 +4303,10 @@ defmodule AlterneraWeb.PipelinesLive.Index do
 
   defp failing_tests(statuses) do
     statuses |> Map.values() |> Enum.map(&TestStatus.failing/1) |> Enum.sum()
+  end
+
+  defp updates_in(statuses) do
+    statuses |> Map.values() |> Enum.map(&TestStatus.updates/1) |> Enum.sum()
   end
 
   # Stored pipeline tests (spec 067 FR-033). The table's rows read
@@ -4197,9 +4327,14 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   # A run finished: the tree's status is read again in place; the table's
   # rows are a stream, so its page is read again.
   defp refresh_test_status(%{assigns: %{view_mode: :labels}} = socket),
-    do: load_test_status(socket, socket.assigns.labels_view_pipelines)
+    do: socket |> load_test_status(socket.assigns.labels_view_pipelines) |> rebuild_narrowed()
 
   defp refresh_test_status(socket), do: load_pipelines(socket)
+
+  # A tree narrowed by the tests' status follows it; the whole tree does not
+  # depend on it.
+  defp rebuild_narrowed(%{assigns: %{show_only: nil}} = socket), do: socket
+  defp rebuild_narrowed(socket), do: build_labels_tree(socket)
 
   # Runs off the LiveView process, under the task supervisor and unlinked,
   # so neither a long run nor a crash reaches the page. `key` is what shows
@@ -4594,9 +4729,8 @@ defmodule AlterneraWeb.PipelinesLive.Index do
       id="compilation-status-bar"
       data-palette-section="Actions"
       data-licensed={to_string(@licensed)}
-      class="alternera-card mb-4"
     >
-      <div class="p-4">
+      <div class="py-3">
         <p
           :if={!@licensed}
           id="compiled-pipelines-lapsed-notice"
@@ -4610,14 +4744,9 @@ defmodule AlterneraWeb.PipelinesLive.Index do
             :if={@licensed}
             id="compile-pipelines-button"
             phx-click="show_compile_modal"
+            data-palette-action
             disabled={@compiling || @enabled_pipelines_count == 0}
-            class={[
-              "inline-flex items-center px-4 py-2 text-sm font-medium rounded-md shadow-sm",
-              if(@compiling || @enabled_pipelines_count == 0,
-                do: "bg-gray-300 text-gray-500 cursor-not-allowed",
-                else: "bg-green-700 text-white hover:bg-green-800"
-              )
-            ]}
+            class="alternera-btn alternera-btn-success"
           >
             <%= if @compiling do %>
               <svg
@@ -4670,8 +4799,9 @@ defmodule AlterneraWeb.PipelinesLive.Index do
                 type="button"
                 id="activate-version-button"
                 phx-click="set_active_version"
+                data-palette-action
                 phx-value-version={if @selected_version, do: to_string(@selected_version), else: ""}
-                class="inline-flex items-center px-3 py-2 border border-green-300 dark:border-green-600 text-sm leading-4 font-medium rounded-md text-green-700 dark:text-green-300 bg-white dark:bg-gray-700 hover:bg-green-50 dark:hover:bg-green-900/20 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500"
+                class="alternera-btn alternera-btn-outline"
                 title={
                   if @selected_version,
                     do: "Activate Version #{@selected_version}",
@@ -4728,6 +4858,51 @@ defmodule AlterneraWeb.PipelinesLive.Index do
     </div>
     """
   end
+
+  attr :active_version, :integer, default: nil
+  attr :compiling, :boolean, required: true
+  attr :licensed, :boolean, default: true
+  attr :compilation_status, :map, default: nil
+  attr :pipelines_changed, :boolean, default: false
+
+  # The active version in short, on the toolbar's button that opens the
+  # compile controls, with the one thing about it that must not wait for them.
+  def compilation_summary(assigns) do
+    ~H"""
+    <.icon name="hero-cpu-chip" class="h-3.5 w-3.5" />
+    <span>
+      Compiled
+      <b class="font-semibold">
+        {if @active_version, do: "version #{@active_version}", else: "none, interpreted"}
+      </b>
+    </span>
+    <span
+      :if={note = compilation_note(@compiling, @licensed, @compilation_status, @pipelines_changed)}
+      id="pipelines-compile-note"
+      class={["alternera-pill alternera-pill-round", elem(note, 0)]}
+    >
+      {elem(note, 1)}
+    </span>
+    """
+  end
+
+  defp compilation_note(compiling, licensed, status, changed) do
+    cond do
+      compiling -> {"alternera-pill-yellow", "Compiling"}
+      not licensed -> {"alternera-pill-amber", "Not licensed"}
+      status && status.status == "failed" -> {"alternera-pill-orange", "Last compile failed"}
+      needs_recompile?(status) -> {"alternera-pill-orange", "Recompile needed"}
+      changed -> {"alternera-pill-orange", "Pipelines changed"}
+      true -> nil
+    end
+  end
+
+  # The active version was compiled under other matching semantics: the
+  # evaluator refuses it and runs interpreted until a recompile.
+  defp needs_recompile?(nil), do: false
+
+  defp needs_recompile?(status),
+    do: NeedsRecompile.needs_recompile?(status.active_version, status.semantics_version)
 
   attr :compiling, :boolean, required: true
   attr :selected_version, :integer, default: nil
@@ -4828,13 +5003,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
           <.icon name="hero-exclamation-circle" class="h-3 w-3 mr-1" /> Pipelines changed
         </span>
       <% end %>
-      <%!-- The active version was compiled under other matching semantics:
-            the evaluator refuses it and runs interpreted until a recompile. --%>
-      <%= if !@compiling && @compilation_status &&
-               NeedsRecompile.needs_recompile?(
-                 @compilation_status.active_version,
-                 @compilation_status.semantics_version
-               ) do %>
+      <%= if !@compiling && needs_recompile?(@compilation_status) do %>
         <span
           id="pipelines-recompile-needed"
           class="alternera-pill alternera-pill-round alternera-pill-orange"

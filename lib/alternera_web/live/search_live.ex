@@ -53,6 +53,11 @@ defmodule AlterneraWeb.SearchLive do
   import AlterneraWeb.NotificationHelpers
 
   import AlterneraWeb.Components.TimelineChart
+
+  import AlterneraWeb.Components.AlterneraExpandableTree,
+    only: [tree_card: 1, group_name: 1, indent: 1]
+
+  import AlterneraWeb.Components.ListToolbar, only: [organize_by: 1]
   import AlterneraWeb.Components.ListView, only: [view_toggle: 1]
   import AlterneraWeb.AlterneraEmptyState, only: [alternera_empty_state: 1]
 
@@ -7094,11 +7099,8 @@ defmodule AlterneraWeb.SearchLive do
     <%= for entry <- @entries do %>
       <%= case entry do %>
         <% {:group, group, is_expanded, children} -> %>
-          <div class={[
-            "rounded-lg",
-            @depth == 0 &&
-              "bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm"
-          ]}>
+          <div>
+            <%!-- The whole row is the button: it holds nothing else to press. --%>
             <button
               type="button"
               id={"search-tree-group-toggle-#{tree_dom_path(group.path)}"}
@@ -7107,29 +7109,26 @@ defmodule AlterneraWeb.SearchLive do
               data-tree-node="group"
               aria-label={"#{if is_expanded, do: "Collapse", else: "Expand"} group: #{Enum.join(@trail ++ ["#{group.key}: #{group.value}"], " › ")}"}
               aria-expanded={to_string(is_expanded)}
-              class={[
-                "w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded-lg transition-colors",
-                @depth == 0 && "text-sm font-semibold",
-                @depth > 0 && "text-sm"
-              ]}
-              style={"padding-left: #{@depth * 20 + 12}px"}
+              class={["alternera-tree-row w-full text-left", @depth == 0 && "alternera-tree-root"]}
             >
-              <.disclosure_chevron open={is_expanded} class="text-gray-400" />
-              <span class="text-gray-900 dark:text-white truncate font-mono min-w-0">{group.value}</span>
-              <span class="ml-auto inline-flex items-center gap-2 flex-shrink-0">
+              <span class="flex min-w-0 items-center gap-2" style={indent(@depth)}>
+                <.disclosure_chevron open={is_expanded} class="text-gray-400" />
+                <.group_name key={group.key} value={to_string(group.value)} mono />
+              </span>
+              <span class="alternera-tree-number">
                 <span
                   :if={group.error_count > 0}
-                  class="alternera-pill alternera-pill-round alternera-pill-red search-tree-error-count"
+                  class="alternera-pill alternera-pill-orange gap-1 px-1.5"
                   title={"#{group.error_count} error response(s) (status >= 400)"}
                 >
-                  {group.error_count}
+                  <.icon name="hero-x-circle" class="h-3 w-3" /><span class="search-tree-error-count">{group.error_count}</span>
                 </span>
-                <span
-                  class="alternera-pill alternera-pill-round alternera-pill-gray search-tree-count"
-                  title={"#{group.count} exchange(s) in this group"}
-                >
-                  {group.count}
-                </span>
+              </span>
+              <span
+                class="alternera-tree-number search-tree-count"
+                title={"#{group.count} exchange(s) in this group"}
+              >
+                {group.count}
               </span>
             </button>
             <%!-- A component per expanded group, not a recursive call: see
@@ -7167,8 +7166,8 @@ defmodule AlterneraWeb.SearchLive do
               data-tree-node="leaf"
               aria-label={"#{if is_exchange_expanded, do: "Collapse", else: "Expand"}: #{AlterneraWeb.Components.AlterneraExpandableTable.datetime_cell_text(Map.get(exchange, @target.timestamp_field()), @timezone)}"}
               aria-expanded={to_string(is_exchange_expanded)}
-              class="w-full flex items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded-md transition-colors"
-              style={"padding-left: #{@depth * 20 + 12}px"}
+              class="w-full flex items-center gap-2 pr-3 py-1.5 text-left text-sm hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
+              style={indent(@depth)}
             >
               <.disclosure_chevron open={is_exchange_expanded} class="text-gray-400" />
               <.target_component
@@ -7181,8 +7180,8 @@ defmodule AlterneraWeb.SearchLive do
             <div
               :if={is_exchange_expanded && details}
               id={"search-tree-exchange-details-#{exchange.id}"}
-              class="mb-2"
-              style={"margin-left: #{@depth * 20 + 20}px"}
+              class="mb-2 mr-3"
+              style={"margin-left: #{@depth * 16 + 20}px"}
             >
               <.target_component
                 target={@target}

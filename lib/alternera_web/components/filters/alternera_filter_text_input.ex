@@ -68,6 +68,13 @@ defmodule AlterneraWeb.Filters.AlterneraFilterTextInput do
     text, so a part of a value is a filter too
     """
 
+  attr :compact, :boolean,
+    default: false,
+    doc:
+      "one line in a toolbar (`ListToolbar`): the label is for a screen reader only, so the " <>
+        "placeholder or the first option says what the field is, and an active filter shows " <>
+        "on the field's border"
+
   attr :rest, :global, doc: "Additional HTML attributes"
 
   def alternera_filter_text_input(assigns) do
@@ -77,7 +84,7 @@ defmodule AlterneraWeb.Filters.AlterneraFilterTextInput do
       <label
         for={@id || id_from_name(@name)}
         class={[
-          "block text-sm font-medium mb-2",
+          if(@compact, do: "sr-only", else: "block text-sm font-medium mb-2"),
           if(active?(@value, @default),
             do: "text-amber-700 dark:text-amber-400",
             else: "text-gray-700 dark:text-gray-300"
@@ -99,7 +106,11 @@ defmodule AlterneraWeb.Filters.AlterneraFilterTextInput do
           list={@suggestions != [] && (@id || id_from_name(@name)) <> "-suggestions"}
           autocomplete={@suggestions != [] && "off"}
           class={[
-            "alternera-input w-full h-[38px] text-sm",
+            if(@compact,
+              do: "alternera-input-sm w-full",
+              else: "alternera-input w-full h-[38px] text-sm"
+            ),
+            @compact && active?(@value, @default) && "border-amber-500 dark:border-amber-500",
             @error && "alternera-input-error"
           ]}
           {@rest}

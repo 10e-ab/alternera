@@ -61,6 +61,14 @@ defmodule AlterneraWeb.PipelinesLive.NodeBulkActionsTest do
     Ash.get(Pipeline, id, tenant: tenant_id, authorize?: false)
   end
 
+  # Enable and Disable stand on the group's switch and in its menu.
+  defp click_node_action(view, event)
+       when event in ["node_enable_pipelines", "node_disable_pipelines"] do
+    view
+    |> element("#pipelines-tree-node-enabled-0[phx-click='#{event}']")
+    |> render_click()
+  end
+
   defp click_node_action(view, event) do
     view
     |> element("button[phx-click='#{event}'][phx-value-path='0']")
@@ -103,6 +111,17 @@ defmodule AlterneraWeb.PipelinesLive.NodeBulkActionsTest do
     render_click(view, "node_disable_pipelines", %{"path" => "0"})
     assert_push_event(view, "notification", %{type: "info", message: info}, @notify_timeout)
     assert info == "All pipelines already disabled"
+  end
+
+  test "a half-on group is turned off from its menu", %{conn: conn} = ctx do
+    {:ok, view, _html} = live(conn, "/pipelines")
+
+    view
+    |> element("#pipelines-tree-node-menu-0 [phx-click=node_disable_pipelines]")
+    |> render_click()
+
+    assert_push_event(view, "notification", %{type: "success"}, @notify_timeout)
+    assert {:ok, %{enabled: false}} = reload_pipeline(ctx.enabled_pipeline.id, ctx.tenant.id)
   end
 
   test "node delete-all deletes every pipeline in the group", %{conn: conn} = ctx do

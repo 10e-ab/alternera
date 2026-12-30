@@ -2,8 +2,8 @@ defmodule AlterneraWeb.Components.ListView do
   @moduledoc """
   The pieces the Pipelines list and the Tests list share, and the Tree/Table
   toggle Search shares with them: the view toggle, a record's label chips,
-  the bar of active label filters, the shell of a tree leaf row and the
-  bulk buttons on a tree group.
+  the bar of active label filters, the shell of a tree leaf row, and a tree
+  group's switch and menu items.
 
   Every event goes to `target` when one is given (the Tests list is a live
   component) and to the LiveView otherwise; a `nil` target leaves
@@ -15,6 +15,7 @@ defmodule AlterneraWeb.Components.ListView do
   import AlterneraWeb.Components.Disclosure, only: [disclosure_chevron: 1]
   import AlterneraWeb.Components.ListChangeChip, only: [change_dot: 1]
   import AlterneraWeb.Components.EnabledSwitch, only: [switch_button: 1]
+  import AlterneraWeb.Components.AlterneraExpandableTree, only: [indent: 1]
 
   @doc """
   The Tree/Table toggle group. `mode` is the current view; `tree_mode` is
@@ -37,7 +38,6 @@ defmodule AlterneraWeb.Components.ListView do
     <%!-- One box, so that a row that wraps on a narrow window keeps the
          label beside its buttons. --%>
     <div class="inline-flex items-center gap-2">
-      <span class="text-xs text-gray-600 dark:text-gray-300">View:</span>
       <div role="group" aria-label="View" class="alternera-segmented">
         <button
           type="button"
@@ -150,15 +150,16 @@ defmodule AlterneraWeb.Components.ListView do
 
   @doc """
   The shell of a tree leaf (a `tree_leaf/1` renderer for
-  `AlterneraExpandableTree`): the clickable row with its chevron,
-  name line, description and action buttons, and the expanded details panel
-  under it.
+  `AlterneraExpandableTree`), on the columns of its card: the clickable row
+  with its chevron, name line and description, its status cells, its switch
+  and its actions, and the expanded details panel under it.
 
   A click on the row sends `toggle_tree_expand` with `phx-value-path`; extra
   `phx-value-*` attributes ride along on the row. The `:tag` slot goes before
-  the name, `:badges` after its change dot, `:actions` in the right-hand
-  cluster (whose clicks stop at `noop`), and the inner block is the expanded
-  panel's content.
+  the name, `:badges` after its change dot, `:status` gives the cells before
+  the count's column (one `tree_cell/1` each), `:switch` and `:actions` the
+  two after it (whose clicks stop at `noop`), and the inner block is the
+  expanded panel's content.
 
   `main-row-content` with `data-row-id`, `data-expanded` and
   `data-expand-label` is what the command palette reads to offer the row as
@@ -183,19 +184,19 @@ defmodule AlterneraWeb.Components.ListView do
 
   attr :change_mark, :any, default: nil
   attr :target, :any, default: nil
-  attr :actions_class, :any, default: nil, doc: "extra classes on the action cluster"
   attr :rest, :global, doc: "extra `phx-value-*` attributes for the row's click"
 
   slot :tag
   slot :badges
+  slot :status
+  slot :switch
   slot :actions
   slot :inner_block
 
   def tree_leaf_row(assigns) do
     ~H"""
     <div
-      class="main-row-content flex flex-wrap sm:flex-nowrap items-center justify-between gap-y-1 px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded transition-colors cursor-pointer"
-      style={"padding-left: #{@depth * 20 + 12}px"}
+      class="main-row-content alternera-tree-row cursor-pointer"
       phx-click="toggle_tree_expand"
       phx-target={@target}
       phx-value-path={@path}
@@ -207,7 +208,7 @@ defmodule AlterneraWeb.Components.ListView do
       data-muted={@muted && "true"}
       {@rest}
     >
-      <div class="flex items-center gap-2 min-w-0 grow shrink basis-full sm:basis-0">
+      <div class="flex min-w-0 items-center gap-2 py-1" style={indent(@depth)}>
         <%!-- The row is a mouse-only div; this button makes it expandable
              from the keyboard, its click bubbling to the row's phx-click. The
              palette already offers the row itself, hence data-palette-exclude. --%>
@@ -223,7 +224,7 @@ defmodule AlterneraWeb.Components.ListView do
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2">
             {render_slot(@tag)}
-            <span class="text-sm text-gray-900 dark:text-white truncate">
+            <span class="text-sm text-gray-900 dark:text-white truncate" title={@name}>
               {@name}
             </span>
             <.change_dot id={to_string(@item_id)} mark={@change_mark} />
@@ -231,28 +232,26 @@ defmodule AlterneraWeb.Components.ListView do
           </div>
           <div
             :if={@description && @description != ""}
-            class="text-xs text-gray-500 dark:text-gray-300 truncate"
+            class="alternera-tree-wide text-xs text-gray-500 dark:text-gray-300 truncate"
             title={@description}
           >
             {@description}
           </div>
         </div>
       </div>
-      <div
-        class={[
-          "flex items-center gap-3 sm:gap-2 basis-full justify-end sm:basis-auto sm:justify-start",
-          @actions_class
-        ]}
-        phx-click="noop"
-        phx-target={@target}
-      >
+      {render_slot(@status)}
+      <span></span>
+      <div class="flex items-center" phx-click="noop" phx-target={@target}>
+        {render_slot(@switch)}
+      </div>
+      <div class="flex items-center justify-end" phx-click="noop" phx-target={@target}>
         {render_slot(@actions)}
       </div>
     </div>
     <div
       :if={@expanded}
-      class="px-4 py-3 bg-gray-50 dark:bg-gray-800/50 rounded-b-lg mb-1 border-l-2 border-blue-400"
-      style={"margin-left: #{@depth * 20 + 12}px"}
+      class="mb-2 mr-3 rounded-r-lg border-l-2 border-blue-400 bg-gray-50 px-4 py-3 dark:bg-gray-900/40"
+      style={"margin-left: #{@depth * 16 + 20}px"}
     >
       {render_slot(@inner_block)}
     </div>
@@ -260,25 +259,22 @@ defmodule AlterneraWeb.Components.ListView do
   end
 
   @doc """
-  One bulk action on a tree group (enable, disable, delete, …): an icon
-  button sending `event` with the group's `phx-value-path`. `running` swaps
-  the icon for a spinning arrow (or, with `swap_icon={false}`, spins the
-  icon itself); `dimmed` greys it out without disabling it.
+  One action in a tree group's menu (`<.actions_menu>`): an item sending
+  `event` with the group's `phx-value-path`. `running` swaps the icon for a
+  spinning arrow; `danger` is for the one that deletes, last in the menu.
   """
   attr :event, :string, required: true
   attr :path, :string, required: true
   attr :icon, :string, required: true
-  attr :aria_label, :string, required: true
-  attr :title, :string, required: true
-  attr :class, :any, required: true, doc: "the colour classes"
+  attr :title, :string, default: nil, doc: "what it does, where its words do not say it all"
   attr :target, :any, default: nil
   attr :disabled, :boolean, default: false
-  attr :dimmed, :boolean, default: false
   attr :running, :boolean, default: false
-  attr :swap_icon, :boolean, default: true, doc: "show `hero-arrow-path` while running"
+  attr :danger, :boolean, default: false
   attr :rest, :global, include: ~w(data-confirm)
+  slot :inner_block, required: true
 
-  def group_action_button(assigns) do
+  def group_menu_item(assigns) do
     ~H"""
     <button
       type="button"
@@ -286,21 +282,59 @@ defmodule AlterneraWeb.Components.ListView do
       phx-target={@target}
       phx-value-path={@path}
       disabled={@disabled}
-      aria-label={@aria_label}
       title={@title}
-      class={["inline-flex items-center", @class, @dimmed && "cursor-default opacity-60"]}
+      class={[
+        "alternera-menu-item gap-2 disabled:cursor-default disabled:opacity-60",
+        @danger && "alternera-menu-item-danger"
+      ]}
       {@rest}
     >
       <.icon
-        name={if @running and @swap_icon, do: "hero-arrow-path", else: @icon}
-        class={["h-4 w-4", @running && "animate-spin"]}
+        name={if @running, do: "hero-arrow-path", else: @icon}
+        class={["h-4 w-4 shrink-0", @running && "animate-spin"]}
       />
+      <span>{render_slot(@inner_block)}</span>
     </button>
     """
   end
 
   @doc """
-  A tree group's on/off switch, among its bulk actions: on when every leaf
+  The Enable all and Disable all of a tree group's menu, each while some leaf
+  is not so already. The switch beside the menu turns a half-on group on;
+  only the menu can turn it off.
+  """
+  attr :node, :map, required: true
+  attr :enable_event, :string, required: true
+  attr :disable_event, :string, required: true
+  attr :target, :any, default: nil
+
+  def group_enable_items(assigns) do
+    ~H"""
+    <.group_menu_item
+      :if={@node.enabled_count < @node.total_count}
+      event={@enable_event}
+      target={@target}
+      path={@node.group.path}
+      icon="hero-check-circle"
+      disabled={@node.busy?}
+    >
+      Enable all
+    </.group_menu_item>
+    <.group_menu_item
+      :if={@node.enabled_count > 0}
+      event={@disable_event}
+      target={@target}
+      path={@node.group.path}
+      icon="hero-no-symbol"
+      disabled={@node.busy?}
+    >
+      Disable all
+    </.group_menu_item>
+    """
+  end
+
+  @doc """
+  A tree group's on/off switch: on when every leaf
   under the group is enabled, its knob halfway along the off track
   (`data-mixed`) when only some are. A click sends `enable_event`, or
   `disable_event` once all are on, with the group's `phx-value-path`.

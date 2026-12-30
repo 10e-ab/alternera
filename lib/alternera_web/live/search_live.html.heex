@@ -154,100 +154,65 @@
     <% end %>
 
     <%!-- View Mode Toggle & Organize By (tree mode) --%>
-    <div class="flex items-center justify-between mb-3" data-palette-section="View">
+    <div
+      class="flex flex-wrap items-center justify-between gap-2 mb-3"
+      data-palette-section="View"
+    >
       <%!-- Group-by key selector (tree view only) --%>
       <div :if={@view_mode == :tree} class="flex items-center gap-2 flex-wrap">
-        <span class="text-sm text-gray-500 dark:text-gray-300">Organize by:</span>
-        <div id="search-group-by-keys" phx-hook="SortableGroupBy" class="flex items-center gap-2">
-          <div
-            :for={key <- @tree_group_keys}
-            class={[
-              "group-key-pill inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-full bg-blue-600 text-white",
-              length(@tree_group_keys) > 1 && "drag-handle cursor-grab"
-            ]}
+        <.organize_by
+          id="search-group-by-keys"
+          form_id="search-add-group-key-form"
+          keys={@tree_group_keys}
+          unused={Enum.reject(@target.tree_dimensions(), &(&1 in @tree_group_keys))}
+          add_event="add_group_key"
+          remove_id_prefix="search-remove-group-key-"
+          collapse_event="collapse_all_tree_nodes"
+          collapse_id="search-tree-collapse-all"
+          can_collapse={MapSet.size(@tree_expanded) > 0}
+        >
+          <form
+            id="search-tree-sort-form"
+            phx-change="set_tree_sort"
+            class="inline-flex items-center gap-1.5"
           >
-            <.icon
-              :if={length(@tree_group_keys) > 1}
-              name="hero-bars-2"
-              class="w-3 h-3 opacity-60"
-            />
-            {key}
-            <button
-              type="button"
-              id={"search-remove-group-key-#{key}"}
-              phx-click="remove_group_key"
-              phx-value-key={key}
-              class="hover:bg-blue-800 rounded-full p-0.5 cursor-pointer"
-              title={"Remove grouping by #{key}"}
-            >
-              <.icon name="hero-x-mark" class="w-3 h-3" />
-            </button>
-          </div>
-        </div>
-        <% unused_keys =
-          Enum.reject(@target.tree_dimensions(), fn k -> k in @tree_group_keys end) %>
-        <%= if unused_keys != [] do %>
-          <form id="search-add-group-key-form" phx-change="add_group_key" class="inline">
+            <span class="text-xs text-gray-500 dark:text-gray-300">Sort page by:</span>
             <select
-              name="key"
-              aria-label="Add a grouping level"
+              name="sort"
+              aria-label="Sort page by"
               class="alternera-input-xs"
             >
-              <option value="">+ Add level</option>
-              <option :for={key <- unused_keys} value={key}>{key}</option>
+              <option
+                :for={{sort, label} <- @target.tree_sorts()}
+                value={sort}
+                selected={@tree_sort == sort}
+              >
+                {label}
+              </option>
             </select>
-          </form>
-        <% end %>
-        <form
-          id="search-tree-sort-form"
-          phx-change="set_tree_sort"
-          class="inline-flex items-center gap-1.5 ml-2"
-        >
-          <span class="text-xs text-gray-500 dark:text-gray-300">Sort page by:</span>
-          <select
-            name="sort"
-            aria-label="Sort page by"
-            class="alternera-input-xs"
-          >
-            <option
-              :for={{sort, label} <- @target.tree_sorts()}
-              value={sort}
-              selected={@tree_sort == sort}
-            >
-              {label}
-            </option>
-          </select>
-          <button
-            type="button"
-            id="search-tree-sort-dir"
-            phx-click="toggle_tree_sort_dir"
-            title={
-              if @tree_sort_dir == :asc,
-                do: "Ascending — click for descending",
-                else: "Descending — click for ascending"
-            }
-            class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-          >
-            <.icon
-              name={
-                if(@tree_sort_dir == :asc, do: "hero-bars-arrow-up", else: "hero-bars-arrow-down")
+            <button
+              type="button"
+              id="search-tree-sort-dir"
+              phx-click="toggle_tree_sort_dir"
+              title={
+                if @tree_sort_dir == :asc,
+                  do: "Ascending — click for descending",
+                  else: "Descending — click for ascending"
               }
-              class="w-3.5 h-3.5"
-            />
-          </button>
-        </form>
-        <%!-- Keyboard-reachable counterpart to Alt-clicking a chevron. Hidden
-             when nothing is expanded so it never offers a no-op. --%>
-        <button
-          :if={MapSet.size(@tree_expanded) > 0}
-          type="button"
-          id="search-tree-collapse-all"
-          phx-click="collapse_all_tree_nodes"
-          title="Collapse every group in the tree"
-          class="alternera-btn alternera-btn-secondary alternera-btn-xs gap-1"
-        >
-          <.icon name="hero-chevron-double-up" class="w-3.5 h-3.5" /> Collapse all
-        </button>
+              class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+            >
+              <.icon
+                name={
+                  if(@tree_sort_dir == :asc,
+                    do: "hero-bars-arrow-up",
+                    else: "hero-bars-arrow-down"
+                  )
+                }
+                class="w-3.5 h-3.5"
+              />
+            </button>
+          </form>
+        </.organize_by>
       </div>
       <%!-- Table view: the Columns button, where the tree has its grouping. --%>
       <div :if={@view_mode != :tree} class="flex items-center gap-2">
@@ -283,7 +248,7 @@
       phx-hook="CollapseLabelContainer"
       data-collapsed-groups={Enum.join(@details_collapsed_groups, " ")}
     >
-      <div id="search-tree" phx-hook="TreeRecursiveToggle" class="space-y-1">
+      <div id="search-tree" phx-hook="TreeRecursiveToggle">
         <%= if @tree_nodes == [] do %>
           <.alternera_empty_state
             variant="card"
@@ -292,31 +257,40 @@
             description="Run a search to populate the tree view."
           />
         <% else %>
-          <.search_tree_nodes
-            target={@target}
-            entries={
-              tree_entries(
-                @tree_nodes,
-                @tree_expanded,
-                @tree_expanded_exchanges,
-                @tree_exchange_details,
-                @current_uri
-              )
+          <.tree_card
+            layout="search"
+            title={
+              if(@tree_group_keys == [], do: "Exchange", else: Enum.join(@tree_group_keys, " › "))
             }
-            depth={0}
-            timezone={@timezone}
-            masking_enabled={@masking_enabled}
-            peek={if(@masking_permitted, do: %{target: nil, values: @peeked})}
-            mask_headers={@mask_headers}
-            mask_query_params={@mask_query_params}
-            tenant_id={@current_tenant_id}
-            recording_mode={@recording_mode}
-            probes_enabled={@probes_enabled}
-            can_create_test={@can_create_test}
-            can_create_pipeline={@can_create_pipeline}
-            operator={@operator}
-            search_mode={@search_mode}
-          />
+          >
+            <:col class="text-right">Errors</:col>
+            <:col class="text-right">Exchanges</:col>
+            <.search_tree_nodes
+              target={@target}
+              entries={
+                tree_entries(
+                  @tree_nodes,
+                  @tree_expanded,
+                  @tree_expanded_exchanges,
+                  @tree_exchange_details,
+                  @current_uri
+                )
+              }
+              depth={0}
+              timezone={@timezone}
+              masking_enabled={@masking_enabled}
+              peek={if(@masking_permitted, do: %{target: nil, values: @peeked})}
+              mask_headers={@mask_headers}
+              mask_query_params={@mask_query_params}
+              tenant_id={@current_tenant_id}
+              recording_mode={@recording_mode}
+              probes_enabled={@probes_enabled}
+              can_create_test={@can_create_test}
+              can_create_pipeline={@can_create_pipeline}
+              operator={@operator}
+              search_mode={@search_mode}
+            />
+          </.tree_card>
         <% end %>
       </div>
 

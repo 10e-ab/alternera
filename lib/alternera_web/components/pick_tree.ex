@@ -19,6 +19,8 @@ defmodule AlterneraWeb.Components.PickTree do
 
   use AlterneraWeb, :html
 
+  import AlterneraWeb.Components.AlterneraExpandableTree, only: [group_name: 1]
+
   @type value_fun :: (term(), String.t() -> String.t() | nil)
   @type group :: %{
           key: String.t(),
@@ -250,15 +252,8 @@ defmodule AlterneraWeb.Components.PickTree do
           class="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-left"
         >
           <.disclosure_chevron open={@open} size={:sm} class="text-gray-400" />
-          <span class="text-xs text-gray-500 dark:text-gray-400">{@group.key}</span>
-          <span class={[
-            "font-medium",
-            if(@group.missing?,
-              do: "italic text-gray-500 dark:text-gray-400",
-              else: "text-gray-900 dark:text-gray-100"
-            )
-          ]}>
-            {@group.value}
+          <span class="flex min-w-0 items-center gap-2 text-sm font-medium">
+            <.group_name key={@group.key} value={@group.value} missing={@group.missing?} />
           </span>
           <span class="text-xs text-gray-500 dark:text-gray-400">{length(@group.items)}</span>
           <span class="flex-1"></span>

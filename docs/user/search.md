@@ -793,8 +793,8 @@ list. Hosts are lower-cased and an exchange without one files under
 **Method**, **Status**, **Pipeline match** or **Pipeline execution**
 (ascending by default).
 
-A group header shows its value, a red badge counting responses of 400
-and up, and the total in grey; a last-level group with a single exchange
+A group row shows the key and its value, then under **Errors** how many
+responses were 400 and up, and under **Exchanges** the total; a last-level group with a single exchange
 is drawn as the row itself. A row shows the timestamp, method, status,
 URL without its query string and response time, and expands into the
 same detail view as the table, fetched again each time it is opened.

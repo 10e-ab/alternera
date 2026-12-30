@@ -48,6 +48,9 @@ defmodule AlterneraWeb.TestsLiveRecompileNeededTest do
     {:ok, view, _html} = live(conn, "/tests")
 
     assert has_element?(view, "#tests-recompile-needed", "Recompile needed")
+    # Said on the button too: the panel it opens is closed at first.
+    assert has_element?(view, "#tests-compile", "Mocks version 1")
+    assert has_element?(view, "#tests-compile", "Recompile needed")
 
     assert has_element?(
              view,

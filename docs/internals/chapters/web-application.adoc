@@ -203,7 +203,7 @@ another page, sort, filter, grouping or view.
 
 *Marks.* A stream row renders its dot as a literal span from
 `@change_marks`; a tree leaf gets its mark as its own leaf state
-(`AlterneraExpandableTree.entries/5`), never through the shared `ctx`,
+(`AlterneraExpandableTree.entries/6`), never through the shared `ctx`,
 which every renderer reads. `apply_batch/3` pushes `"list:pulse"` with
 the marked ids and, in the tree, each one's group paths deepest first
 (`tree_paths/2`); the `ListChangeMarks` hook pulses each drawn
@@ -2588,7 +2588,15 @@ probability is
 around one in a billion. `Shared.TreePaths` writes down once the
 dot-joined path arithmetic that the tests, pipelines and search trees share,
 so "collapse everything beneath this node" is a prefix operation
-over a set. Search's tree mode groups in memory over the current page of
+over a set. On the tests and pipelines pages **Show only** (`show_only`)
+prunes the built tree to the leaves that fail or have updates
+(`AlterneraExpandableTree.prune/2`), which keeps every path, and assigns
+the pruned tree as the page's tree, so a group's counts and bulk actions
+act on what is shown; it is an assign and not in the URL. A level draws its first 50 leaves,
+always including an expanded one, and `show_more_leaves` adds 50 to what
+is drawn; a leaf that closes keeps its level as long as it was
+(`keep_shown/4`). With nothing left to narrow to, `show_only` ends by
+itself, and what was open before is open again. Search's tree mode groups in memory over the current page of
 up to a thousand rows.
 
 === The Workbench

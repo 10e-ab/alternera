@@ -278,12 +278,12 @@ defmodule AlterneraWeb.PipelinesLive.LiveListChangesTest do
       refute has_element?(view, "#pipelines-refresh .animate-spin")
     end
 
-    test "the collapsed panel keeps Refresh and New Pipeline", ctx do
-      {:ok, view, _html} = live(ctx.conn, @table <> "&pipelines_filters_collapsed=true")
+    test "stands beside the filters, and New Pipeline in the page header", ctx do
+      {:ok, view, _html} = live(ctx.conn, @table)
 
+      assert has_element?(view, "#pipelines-filter-form")
       assert has_element?(view, "#pipelines-refresh")
       assert has_element?(view, "#new-pipeline-link")
-      refute has_element?(view, "#pipelines-filter-form")
     end
   end
 end

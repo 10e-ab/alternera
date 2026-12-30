@@ -41,6 +41,7 @@ defmodule AlterneraWeb.Tests.TestsListTab do
   alias AlterneraWeb.PipelinesLive.EditingPresence
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraWeb.Tests.BodyPathSuggestions
+  alias AlterneraWeb.Tests.CompilePanel
   alias AlterneraWeb.TestWriteAccess
   alias AlterneraWeb.Workbench
 
@@ -54,9 +55,12 @@ defmodule AlterneraWeb.Tests.TestsListTab do
       label_filter_chips: 1,
       active_label_filters: 1,
       tree_leaf_row: 1,
-      group_action_button: 1,
+      group_menu_item: 1,
+      group_enable_items: 1,
       group_enabled_switch: 1
     ]
+
+  import AlterneraWeb.Components.ListToolbar
 
   import AlterneraWeb.AlterneraEmptyState, only: [alternera_empty_state: 1]
   import Alternera.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
@@ -97,7 +101,7 @@ defmodule AlterneraWeb.Tests.TestsListTab do
      |> assign(:page_test_ids, MapSet.new())
      |> assign(:filters, %{"enabled" => "all", "priority" => "all", "name" => ""})
      |> assign(:active_filter_count, 0)
-     |> assign(:filters_collapsed, false)
+     |> assign(:compile, nil)
      |> assign(:expanded_rows, MapSet.new())
      |> assign(:test_executions, %{})
      # Opened "Dismissed changes" sections, by test id: `{:ok, candidates}`
@@ -157,6 +161,11 @@ defmodule AlterneraWeb.Tests.TestsListTab do
      |> assign(:group_by_keys_initialized, false)
      |> assign(:available_label_keys, [])
      |> assign(:labels_tree, [])
+     # The tree narrowed to what needs attention (`:failing`, `:updates`),
+     # and what was open before it was.
+     |> assign(:show_only, nil)
+     |> assign(:expanded_before_only, nil)
+     |> assign(:leaves_shown, %{})
      |> assign(:labels_view_tests, [])
      |> assign(:labels_expanded, MapSet.new())
      |> assign(:selected_execution, nil)
@@ -337,6 +346,7 @@ defmodule AlterneraWeb.Tests.TestsListTab do
     # gates the create controls and the row menu's Run Probe: both need the
     # same role.
     |> assign(:can_create_test, assigns[:can_create_test] == true)
+    |> assign(:compile, assigns[:compile] || nil)
     |> assign_is_tenant_admin(assigns[:tenant_admin], current_user, tenant_id)
     |> assign_masking_scope(current_user, tenant_id, assigns[:masking_permitted])
   end
@@ -556,8 +566,13 @@ defmodule AlterneraWeb.Tests.TestsListTab do
   end
 
   defp apply_expanded(socket, expanded) do
+    %{leaves_shown: shown, labels_tree: tree, labels_expanded: before} = socket.assigns
     send(self(), {:tests_list_tab_expanded_changed, expanded})
-    assign(socket, :labels_expanded, expanded)
+
+    assign(socket,
+      labels_expanded: expanded,
+      leaves_shown: AlterneraExpandableTree.keep_shown(shown, tree, before, expanded)
+    )
   end
 
   # A group acts on its own subtree. A LEAF has nothing below it, so it acts on
@@ -718,7 +733,6 @@ defmodule AlterneraWeb.Tests.TestsListTab do
     # Read once at init, so the short ids the URL carries are still short here;
     # sync_expanded_rows resolves them against the first page it loads.
     |> assign(:expanded_rows, ExpansionIds.parse(params[@row_expanded_param]))
-    |> assign(:filters_collapsed, params["tests_filters_collapsed"] == "true")
     |> assign(:sort_field, parse_sort_field(params["tests_sort"]))
     |> assign(:sort_direction, parse_sort_direction(params["tests_sort_dir"]))
     |> assign(:label_filters, decode_label_filters(params["tests_labels"]))
@@ -965,10 +979,34 @@ defmodule AlterneraWeb.Tests.TestsListTab do
     {:noreply, socket}
   end
 
-  defp do_handle_event("toggle_filters", _params, socket) do
-    new_collapsed = !socket.assigns.filters_collapsed
-    send(self(), {:tests_list_tab_filters_collapsed, new_collapsed})
-    {:noreply, assign(socket, :filters_collapsed, new_collapsed)}
+  # The next leaves of a long level (`AlterneraExpandableTree.entries/6`).
+  defp do_handle_event("show_more_leaves", %{"path" => path}, socket),
+    do: {:noreply, show_more_leaves(socket, path)}
+
+  # The tree narrowed to what fails or has updates, with every group on the
+  # way to it open: all of them from the strip, those under `path` from a
+  # group's count. Back to all, the groups are as they were.
+  defp do_handle_event("show_only", %{"kind" => kind} = params, socket) do
+    only = parse_only(kind)
+    socket = socket |> assign(:show_only, only) |> build_labels_tree()
+
+    case {socket.assigns.show_only, socket.assigns.expanded_before_only} do
+      {nil, _before} ->
+        {:noreply, widened(socket)}
+
+      {_only, before} ->
+        expanded = socket.assigns.labels_expanded
+        root = params["path"]
+
+        opened =
+          for path <- AlterneraExpandableTree.group_paths(socket.assigns.labels_tree),
+              root == nil or TreePaths.overlap?(path, root),
+              into: expanded,
+              do: path
+
+        {:noreply,
+         socket |> assign(:expanded_before_only, before || expanded) |> apply_expanded(opened)}
+    end
   end
 
   defp do_handle_event("sort", %{"field" => field, "direction" => direction}, socket) do
@@ -1089,10 +1127,7 @@ defmodule AlterneraWeb.Tests.TestsListTab do
       if key in group_by_keys do
         socket
       else
-        socket
-        |> assign(:group_by_keys, group_by_keys ++ [key])
-        |> assign(:group_by_keys_initialized, true)
-        |> build_labels_tree()
+        regroup(socket, group_by_keys ++ [key])
       end
 
     notify_group_by_changed(socket)
@@ -1103,10 +1138,7 @@ defmodule AlterneraWeb.Tests.TestsListTab do
     group_by_keys = List.delete(socket.assigns.group_by_keys, key)
 
     socket =
-      socket
-      |> assign(:group_by_keys, group_by_keys)
-      |> assign(:group_by_keys_initialized, true)
-      |> build_labels_tree()
+      regroup(socket, group_by_keys)
 
     notify_group_by_changed(socket)
     {:noreply, socket}
@@ -1121,10 +1153,7 @@ defmodule AlterneraWeb.Tests.TestsListTab do
     keys = List.insert_at(keys, to_idx, item)
 
     socket =
-      socket
-      |> assign(:group_by_keys, keys)
-      |> assign(:group_by_keys_initialized, true)
-      |> build_labels_tree()
+      regroup(socket, keys)
 
     notify_group_by_changed(socket)
     {:noreply, socket}
@@ -1139,10 +1168,7 @@ defmodule AlterneraWeb.Tests.TestsListTab do
       {:noreply, socket}
     else
       socket =
-        socket
-        |> assign(:group_by_keys, socket.assigns.group_by_keys ++ [key])
-        |> assign(:group_by_keys_initialized, true)
-        |> build_labels_tree()
+        regroup(socket, socket.assigns.group_by_keys ++ [key])
 
       notify_group_by_changed(socket)
       {:noreply, socket}
@@ -1190,15 +1216,11 @@ defmodule AlterneraWeb.Tests.TestsListTab do
   # from the URL entirely, since TestsLive deletes the key on an empty set.
   defp do_handle_event("collapse_all_labels_nodes", _params, socket) do
     tree = socket.assigns[:labels_tree] || []
-    labels_expanded = MapSet.new()
 
-    socket =
-      socket
-      |> drop_test_execution_cache(collect_subtree_test_ids(tree))
-      |> assign(:labels_expanded, labels_expanded)
-
-    send(self(), {:tests_list_tab_expanded_changed, labels_expanded})
-    {:noreply, socket}
+    {:noreply,
+     socket
+     |> drop_test_execution_cache(collect_subtree_test_ids(tree))
+     |> apply_expanded(MapSet.new())}
   end
 
   defp do_handle_event("toggle_labels_node", %{"path" => path}, socket) do
@@ -1212,8 +1234,7 @@ defmodule AlterneraWeb.Tests.TestsListTab do
         {MapSet.union(labels_expanded, MapSet.new([path | paths])), leaf_test}
       end
 
-    socket = assign(socket, :labels_expanded, labels_expanded)
-    send(self(), {:tests_list_tab_expanded_changed, labels_expanded})
+    socket = apply_expanded(socket, labels_expanded)
 
     socket =
       case leaf_test do
@@ -1235,8 +1256,7 @@ defmodule AlterneraWeb.Tests.TestsListTab do
         do: MapSet.put(labels_expanded, path),
         else: MapSet.delete(labels_expanded, path)
 
-    socket = assign(socket, :labels_expanded, labels_expanded)
-    send(self(), {:tests_list_tab_expanded_changed, labels_expanded})
+    socket = apply_expanded(socket, labels_expanded)
 
     socket =
       if is_expanding do
@@ -3353,12 +3373,9 @@ defmodule AlterneraWeb.Tests.TestsListTab do
               if t.id == test_id, do: updated_test, else: t
             end)
 
-          update_fn = fn t -> if t.id == test_id, do: updated_test, else: t end
-          tree = update_tree_test(socket.assigns[:labels_tree] || [], update_fn)
-
           socket
           |> assign(:labels_view_tests, updated_tests)
-          |> assign(:labels_tree, tree)
+          |> put_tree_test(updated_test)
           |> sync_review_scopes(updated_test)
 
         _ ->
@@ -3368,6 +3385,15 @@ defmodule AlterneraWeb.Tests.TestsListTab do
       socket
     end
   end
+
+  # A narrowed tree is built again: the test may no longer be one it shows.
+  defp put_tree_test(%{assigns: %{show_only: nil}} = socket, test) do
+    update_fn = fn t -> if t.id == test.id, do: test, else: t end
+    tree = update_tree_test(socket.assigns[:labels_tree] || [], update_fn)
+    assign(socket, :labels_tree, tree)
+  end
+
+  defp put_tree_test(socket, _test), do: build_labels_tree(socket)
 
   defp restream_test_into_list(socket, test_id) do
     tenant_id = socket.assigns.tenant_id
@@ -3443,11 +3469,18 @@ defmodule AlterneraWeb.Tests.TestsListTab do
     )
   end
 
-  # What the tab shows: the table's page, or every test in the tree.
-  defp on_page_test_ids(socket) do
-    case socket.assigns.view_mode do
-      :labels -> MapSet.new(socket.assigns.labels_view_tests, &to_string(&1.id))
-      _ -> socket.assigns.page_test_ids
+  # What the tab shows: the table's page, or every test in the tree, which
+  # Show only may have narrowed.
+  defp on_page_test_ids(%{assigns: assigns}) do
+    case assigns do
+      %{view_mode: :labels, show_only: nil} ->
+        MapSet.new(assigns.labels_view_tests, &to_string(&1.id))
+
+      %{view_mode: :labels} ->
+        MapSet.new(AlterneraExpandableTree.leaf_ids(assigns.labels_tree))
+
+      _ ->
+        assigns.page_test_ids
     end
   end
 
@@ -3934,7 +3967,84 @@ defmodule AlterneraWeb.Tests.TestsListTab do
         build_tree_level(tests, group_by_keys, [])
       end
 
-    assign(socket, :labels_tree, tree)
+    narrow_tree(socket, tree)
+  end
+
+  # `show_only`: the tree keeps the leaves that need attention. With none
+  # left (the last one was fixed) it shows everything again rather than an
+  # empty tree.
+  defp narrow_tree(%{assigns: %{show_only: nil}} = socket, tree),
+    do: assign(socket, :labels_tree, tree)
+
+  defp narrow_tree(%{assigns: %{show_only: only}} = socket, tree) do
+    keep? = if only == :failing, do: &failing?/1, else: &(&1.update_available == true)
+
+    case AlterneraExpandableTree.prune(tree, keep?) do
+      [] ->
+        socket |> assign(:show_only, nil) |> assign(:labels_tree, tree) |> widened()
+
+      narrowed ->
+        assign(socket, :labels_tree, narrowed)
+    end
+  end
+
+  # The whole tree again, after Show all or when nothing was left to narrow
+  # to: what was open before is open, its test rows loaded where closing them
+  # meanwhile dropped their executions, and the "not on this page" chip,
+  # which was about the narrowed tree, starts afresh.
+  defp widened(socket) do
+    before = socket.assigns.expanded_before_only
+    socket = socket |> assign(:expanded_before_only, nil) |> ListChanges.reset_off_page()
+
+    if before,
+      do: Enum.reduce(before, apply_expanded(socket, before), &load_restored_path/2),
+      else: socket
+  end
+
+  defp load_restored_path(path, socket) do
+    test_id = find_test_id_for_path(socket.assigns.labels_tree, path)
+
+    if test_id && not Map.has_key?(socket.assigns.test_executions, test_id),
+      do: load_expanded_test(socket, test_id),
+      else: socket
+  end
+
+  # A path is a position, so another grouping gives it to another group. A
+  # narrowed tree is opened anew down to what it shows, and Show all then
+  # finds every group closed.
+  defp regroup(socket, keys) do
+    socket =
+      socket
+      |> assign(:group_by_keys, keys)
+      |> assign(:group_by_keys_initialized, true)
+      |> build_labels_tree()
+
+    socket =
+      if socket.assigns.show_only do
+        opened = MapSet.new(AlterneraExpandableTree.group_paths(socket.assigns.labels_tree))
+        socket |> assign(:expanded_before_only, MapSet.new()) |> apply_expanded(opened)
+      else
+        socket
+      end
+
+    assign(socket, :leaves_shown, %{})
+  end
+
+  defp show_more_leaves(socket, path) do
+    %{leaves_shown: shown, labels_tree: tree, labels_expanded: expanded} = socket.assigns
+
+    assign(
+      socket,
+      :leaves_shown,
+      AlterneraExpandableTree.show_more(shown, tree, expanded, path)
+    )
+  end
+
+  defp count_leaves(tree) do
+    Enum.reduce(tree, 0, fn
+      {:group, group}, count -> count + group.count
+      _leaf, count -> count + 1
+    end)
   end
 
   defp build_tree_level(tests, [], path) do
@@ -4399,6 +4509,7 @@ defmodule AlterneraWeb.Tests.TestsListTab do
   attr :test_drafts, :map, default: %{}
   attr :change_marks, :map, default: %{}
   attr :update_counts, :map, default: %{}, doc: "pending updates by test id"
+  attr :leaves_shown, :map, default: %{}, doc: "`AlterneraExpandableTree.show_more/2`"
 
   def labels_tree_nodes(assigns) do
     ~H"""
@@ -4412,7 +4523,8 @@ defmodule AlterneraWeb.Tests.TestsListTab do
           @test_executions,
           @dismissed_changes,
           @change_marks,
-          @update_counts
+          @update_counts,
+          @leaves_shown
         )
       }
       renderer={__MODULE__}
@@ -4443,7 +4555,8 @@ defmodule AlterneraWeb.Tests.TestsListTab do
          test_executions,
          dismissed_changes,
          change_marks,
-         update_counts
+         update_counts,
+         leaves_shown
        ) do
     AlterneraExpandableTree.entries(
       nodes,
@@ -4464,108 +4577,131 @@ defmodule AlterneraWeb.Tests.TestsListTab do
           # shared ctx, so a mark re-sends only its leaf.
           change_mark: change_marks[to_string(test.id)]
         }
-      end
+      end,
+      leaves_shown
     )
   end
+
+  # What the name column holds: the levels, then the records.
+  defp tree_title([], noun), do: noun
+  defp tree_title(keys, _noun), do: Enum.join(keys, " › ")
 
   defp unused_group_keys(available_keys, group_by_keys),
     do: Enum.reject(available_keys, &(&1 in group_by_keys))
 
   @doc false
-  def tree_node_actions(assigns) do
+  def tree_node_badges(assigns), do: ~H""
+
+  @doc false
+  def tree_node_status(assigns) do
     ~H"""
-    <.group_action_button
-      :if={
-        Alternera.Licensing.feature_enabled?(:test_staleness) and
-          @node.updates > 0
-      }
-      event="node_review_updates"
-      target={@ctx.myself}
-      path={@node.group.path}
-      icon="hero-clipboard-document-check"
-      aria_label={"Review updates in group #{@node.group.key}: #{@node.group.value}"}
-      title="Review the pending updates in this group"
-      class="text-amber-600 hover:text-amber-800 dark:text-amber-400 dark:hover:text-amber-300"
-    />
-    <.group_action_button
-      :if={@node.failures > 0}
-      event="node_review_failures"
-      target={@ctx.myself}
-      path={@node.group.path}
-      icon="hero-x-circle"
-      aria_label={"Review failures in group #{@node.group.key}: #{@node.group.value}"}
-      title="Review the failing mocks in this group"
-      class="text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
-    />
-    <.group_action_button
-      :if={@ctx.mock_staleness}
-      event="node_check_staleness"
-      target={@ctx.myself}
-      path={@node.group.path}
-      icon="hero-arrow-path-rounded-square"
-      running={"staleness" in @node.running}
-      swap_icon={false}
-      disabled={@node.busy?}
-      dimmed={@node.busy?}
-      aria_label={"Check staleness for all tests in group #{@node.group.key}: #{@node.group.value}"}
-      title="Check staleness for all tests in this group"
-      class="text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
-    />
-    <.group_enabled_switch
-      id={"tests-tree-node-enabled-#{@node.group.path}"}
-      node={@node}
-      noun="tests"
-      enable_event="node_enable_tests"
-      disable_event="node_disable_tests"
-      target={@ctx.myself}
-    />
-    <.group_action_button
-      event="node_delete_tests"
-      target={@ctx.myself}
-      path={@node.group.path}
-      icon="hero-trash"
-      running={"delete" in @node.running}
-      disabled={@node.busy?}
-      dimmed={@node.busy?}
-      data-confirm={"Delete all #{@node.group.count} tests under #{@node.group.key}: #{@node.group.value}? This cannot be undone."}
-      aria_label={"Delete all tests in group #{@node.group.key}: #{@node.group.value}"}
-      title="Delete all tests in this group"
-      class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
-    />
+    <.tree_cell>
+      <.attention_count
+        kind={:failing}
+        count={@node.failures}
+        path={@node.group.path}
+        title={"#{@node.failures} mock(s) in this group are failing"}
+        target={@ctx.myself}
+      />
+    </.tree_cell>
+    <.tree_cell>
+      <.attention_count
+        kind={:updates}
+        count={@node.updates}
+        path={@node.group.path}
+        title={"#{@node.updates} update(s) to review in this group"}
+        target={@ctx.myself}
+      />
+    </.tree_cell>
     """
   end
 
   @doc false
-  def tree_node_badges(assigns) do
+  def tree_node_actions(assigns) do
     ~H"""
-    <span
-      :if={@node.failures > 0}
-      phx-click="toggle_labels_node"
-      phx-target={@ctx.myself}
-      phx-value-path={@node.group.path}
-      class="alternera-pill alternera-pill-round alternera-pill-red gap-1 px-1.5 cursor-pointer hover:bg-red-200 dark:hover:bg-red-900/50"
-      title={"#{@node.failures} mock(s) in this group are failing"}
-    >
-      <.icon name="hero-x-circle" class="w-3 h-3" />{@node.failures}
-    </span>
-    <span
-      :if={@node.updates > 0}
-      phx-click="toggle_labels_node"
-      phx-target={@ctx.myself}
-      phx-value-path={@node.group.path}
-      class="alternera-pill alternera-pill-round alternera-pill-amber gap-1 px-1.5 cursor-pointer hover:bg-amber-200 dark:hover:bg-amber-900/50"
-      title={"#{@node.updates} update(s) to review in this group"}
-    >
-      <.icon name="hero-exclamation-circle" class="w-3 h-3" />{@node.updates}
-    </span>
+    <.tree_cell>
+      <.group_enabled_switch
+        id={"tests-tree-node-enabled-#{@node.group.path}"}
+        node={@node}
+        noun="tests"
+        enable_event="node_enable_tests"
+        disable_event="node_disable_tests"
+        target={@ctx.myself}
+      />
+    </.tree_cell>
+    <div class="flex items-center justify-end">
+      <.actions_menu
+        id={"tests-tree-node-menu-#{@node.group.path}"}
+        palette_scope={"#{@node.group.key}: #{@node.group.value}"}
+        trigger_class="alternera-icon-btn"
+        width="w-64"
+      >
+        <:trigger>
+          <.icon name="hero-ellipsis-vertical" class="h-4 w-4" />
+          <span class="sr-only">Actions for group {@node.group.key}: {@node.group.value}</span>
+        </:trigger>
+        <:group>
+          <.group_menu_item
+            :if={@node.failures > 0}
+            event="node_review_failures"
+            target={@ctx.myself}
+            path={@node.group.path}
+            icon="hero-x-circle"
+          >
+            Review {@node.failures} failure{if @node.failures == 1, do: "", else: "s"}
+          </.group_menu_item>
+          <.group_menu_item
+            :if={
+              @node.updates > 0 and
+                Alternera.Licensing.feature_enabled?(:test_staleness)
+            }
+            event="node_review_updates"
+            target={@ctx.myself}
+            path={@node.group.path}
+            icon="hero-clipboard-document-check"
+          >
+            Review {@node.updates} update{if @node.updates == 1, do: "", else: "s"}
+          </.group_menu_item>
+          <.group_menu_item
+            :if={@ctx.mock_staleness}
+            event="node_check_staleness"
+            target={@ctx.myself}
+            path={@node.group.path}
+            icon="hero-arrow-path-rounded-square"
+            running={"staleness" in @node.running}
+            disabled={@node.busy?}
+          >
+            Check staleness of all
+          </.group_menu_item>
+          <.group_enable_items
+            node={@node}
+            enable_event="node_enable_tests"
+            disable_event="node_disable_tests"
+            target={@ctx.myself}
+          />
+        </:group>
+        <:group>
+          <.group_menu_item
+            event="node_delete_tests"
+            target={@ctx.myself}
+            path={@node.group.path}
+            icon="hero-trash"
+            running={"delete" in @node.running}
+            disabled={@node.busy?}
+            danger
+            data-confirm={"Delete all #{@node.group.count} tests under #{@node.group.key}: #{@node.group.value}? This cannot be undone."}
+          >
+            Delete all {@node.group.count} tests
+          </.group_menu_item>
+        </:group>
+      </.actions_menu>
+    </div>
     """
   end
 
   @doc false
   def tree_leaf(assigns) do
     ~H"""
-    <%!-- pl-3 on the actions keeps the first one clear of a long, truncated
-         URL, which otherwise runs straight into the icon. --%>
     <.tree_leaf_row
       path={@path}
       depth={@depth}
@@ -4578,7 +4714,6 @@ defmodule AlterneraWeb.Tests.TestsListTab do
       muted={!@item.enabled}
       change_mark={@state[:change_mark]}
       target={@ctx.myself}
-      actions_class="pl-3"
       phx-value-test-id={@item.id}
     >
       <:tag>
@@ -4608,52 +4743,46 @@ defmodule AlterneraWeb.Tests.TestsListTab do
         >
           Draft
         </span>
-        <%= if @item.update_available do %>
-          <span
-            class="alternera-pill alternera-pill-round alternera-pill-yellow flex-shrink-0 font-semibold"
-            title="Update available - newer exchange found"
-          >
-            <.icon name="hero-exclamation-circle" class="w-3 h-3 mr-0.5" />Update
-          </span>
-        <% end %>
-        <%= if @item.enabled and @item.last_execution_result in [:error, :failure] do %>
+        <span
+          :if={@item.match_count && @item.match_count > 0}
+          class="alternera-tree-wide text-xs text-gray-600 dark:text-gray-300 tabular-nums flex-shrink-0"
+        >
+          {@item.match_count} executions
+        </span>
+      </:badges>
+      <:status>
+        <.tree_cell>
           <button
+            :if={failing?(@item)}
             type="button"
             phx-click="show_latest_execution"
             phx-target={@ctx.myself}
             phx-value-test-id={@item.id}
             aria-label={"View latest execution: #{@item.name}"}
             class={[
-              "flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-semibold rounded-full cursor-pointer hover:opacity-80",
-              @item.last_execution_result == :error &&
-                "alternera-pill-red",
-              @item.last_execution_result == :failure &&
-                "alternera-pill-orange"
+              "alternera-pill cursor-pointer gap-1 px-1.5 hover:opacity-80",
+              if(@item.last_execution_result == :error,
+                do: "alternera-pill-fuchsia",
+                else: "alternera-pill-orange"
+              )
             ]}
             title="View latest execution details"
           >
-            <.icon name="hero-x-circle" class="w-3 h-3 mr-0.5" />
+            <.icon name="hero-x-circle" class="w-3 h-3" />
             {if @item.last_execution_result == :error, do: "Error", else: "Failed"}
           </button>
-        <% end %>
-        <span
-          :if={@item.match_count && @item.match_count > 0}
-          class="text-xs text-gray-600 dark:text-gray-300 tabular-nums flex-shrink-0"
-        >
-          {@item.match_count} executions
-        </span>
-      </:badges>
-      <:actions>
-        <button
-          phx-click="edit_test"
-          phx-target={@ctx.myself}
-          phx-value-test-id={@item.id}
-          aria-label={"Edit test: #{@item.name}"}
-          class="text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
-          title="Edit"
-        >
-          <.icon name="hero-pencil" class="h-4 w-4" />
-        </button>
+        </.tree_cell>
+        <.tree_cell>
+          <span
+            :if={@item.update_available}
+            class="alternera-pill alternera-pill-yellow gap-1 px-1.5"
+            title="Update available - newer exchange found"
+          >
+            <.icon name="hero-exclamation-circle" class="w-3 h-3" />Update
+          </span>
+        </.tree_cell>
+      </:status>
+      <:switch>
         <.switch_button
           id={"test-tree-toggle-#{@item.id}"}
           checked={@item.enabled}
@@ -4664,60 +4793,81 @@ defmodule AlterneraWeb.Tests.TestsListTab do
           palette_label={"#{if @item.enabled, do: "Disable", else: "Enable"} test: #{@item.name || "Unnamed Test"}"}
           title={if @item.enabled, do: "On", else: "Off"}
         />
+      </:switch>
+      <:actions>
         <button
-          :if={Alternera.Licensing.feature_enabled?(:version_history)}
-          phx-click="show_history"
+          type="button"
+          phx-click="edit_test"
           phx-target={@ctx.myself}
           phx-value-test-id={@item.id}
-          aria-label={"Version history: #{@item.name}"}
-          title="Version history"
-          class="text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
+          aria-label={"Edit test: #{@item.name}"}
+          class="alternera-icon-btn"
+          title="Edit"
         >
-          <.icon name="hero-clock" class="h-4 w-4" />
+          <.icon name="hero-pencil" class="h-4 w-4" />
         </button>
-        <button
-          :if={@item.type == :mock and @ctx.mock_staleness}
-          phx-click="check_staleness"
-          phx-target={@ctx.myself}
-          phx-value-test-id={@item.id}
-          aria-label={"Check staleness: #{@item.name}"}
-          disabled={@state.staleness_checking?}
-          class={[
-            "text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300",
-            @state.staleness_checking? && "cursor-default opacity-60"
-          ]}
-          title="Check staleness"
+        <.actions_menu
+          id={"test-tree-menu-#{@item.id}"}
+          palette_scope={@item.name || "Unnamed Test"}
+          trigger_class="alternera-icon-btn"
         >
-          <.icon
-            name="hero-arrow-path-rounded-square"
-            class={[
-              "h-4 w-4",
-              @state.staleness_checking? && "animate-spin"
-            ]}
-          />
-        </button>
-        <button
-          :if={@ctx.scenarios_enabled}
-          phx-click="show_add_to_scenario"
-          phx-target={@ctx.myself}
-          phx-value-test-id={@item.id}
-          aria-label={"Add to scenario: #{@item.name}"}
-          title="Add to scenario"
-          class="text-purple-600 hover:text-purple-900 dark:text-purple-400 dark:hover:text-purple-300"
-        >
-          <.icon name="hero-plus-circle" class="h-4 w-4" />
-        </button>
-        <button
-          phx-click="delete_test"
-          phx-target={@ctx.myself}
-          phx-value-test-id={@item.id}
-          data-confirm="Are you sure you want to delete this test?"
-          aria-label={"Delete test: #{@item.name}"}
-          class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
-          title="Delete"
-        >
-          <.icon name="hero-trash" class="h-4 w-4" />
-        </button>
+          <:trigger>
+            <.icon name="hero-ellipsis-vertical" class="h-4 w-4" />
+            <span class="sr-only">Actions: {@item.name || "Unnamed Test"}</span>
+          </:trigger>
+          <:group :if={
+            Alternera.Licensing.feature_enabled?(:version_history) or
+              (@item.type == :mock and @ctx.mock_staleness) or @ctx.scenarios_enabled
+          }>
+            <button
+              :if={Alternera.Licensing.feature_enabled?(:version_history)}
+              type="button"
+              phx-click="show_history"
+              phx-target={@ctx.myself}
+              phx-value-test-id={@item.id}
+              class="alternera-menu-item gap-2"
+            >
+              <.icon name="hero-clock" class="h-4 w-4" /> <span>Version history</span>
+            </button>
+            <button
+              :if={@item.type == :mock and @ctx.mock_staleness}
+              type="button"
+              phx-click="check_staleness"
+              phx-target={@ctx.myself}
+              phx-value-test-id={@item.id}
+              disabled={@state.staleness_checking?}
+              class="alternera-menu-item gap-2 disabled:opacity-60"
+            >
+              <.icon
+                name="hero-arrow-path-rounded-square"
+                class={["h-4 w-4", @state.staleness_checking? && "animate-spin"]}
+              />
+              <span>Check staleness</span>
+            </button>
+            <button
+              :if={@ctx.scenarios_enabled}
+              type="button"
+              phx-click="show_add_to_scenario"
+              phx-target={@ctx.myself}
+              phx-value-test-id={@item.id}
+              class="alternera-menu-item gap-2"
+            >
+              <.icon name="hero-plus-circle" class="h-4 w-4" /> <span>Add to scenario</span>
+            </button>
+          </:group>
+          <:group>
+            <button
+              type="button"
+              phx-click="delete_test"
+              phx-target={@ctx.myself}
+              phx-value-test-id={@item.id}
+              data-confirm="Are you sure you want to delete this test?"
+              class="alternera-menu-item alternera-menu-item-danger gap-2"
+            >
+              <.icon name="hero-trash" class="h-4 w-4" /> <span>Delete</span>
+            </button>
+          </:group>
+        </.actions_menu>
       </:actions>
       <.test_details
         test={@item}

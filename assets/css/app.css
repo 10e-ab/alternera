@@ -700,6 +700,78 @@
     @apply rounded-lg border border-gray-300 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800;
   }
 
+  /* A tree list (`AlterneraExpandableTree.tree_card/1`: Tests, Pipelines,
+   * Search, Resources): one card, a header row, and every group and leaf on
+   * the same columns, so a count, a pill or a switch is read straight down.
+   * The first column is the name and takes what is left; the others are
+   * `--alternera-tree-columns`, set per list and narrowed by the width of the
+   * list itself (the Assistant beside it narrows it as a small window
+   * does). A phone has no columns. */
+  .alternera-tree {
+    container: alternera-tree / inline-size;
+  }
+
+  .alternera-tree-body { --alternera-tree-columns: 4rem; }
+  .alternera-tree-tests { --alternera-tree-columns: 7.5rem 7rem 4rem 2.25rem 4rem; }
+  .alternera-tree-pipelines { --alternera-tree-columns: 13rem 9rem 5rem 2.25rem 4rem; }
+  .alternera-tree-search { --alternera-tree-columns: 6rem 6rem; }
+  .alternera-tree-resources { --alternera-tree-columns: 5rem 5rem; }
+
+  @container alternera-tree (width < 64rem) {
+    .alternera-tree-pipelines { --alternera-tree-columns: 8rem 7rem 5rem 2.25rem 4rem; }
+    .alternera-tree-wide { display: none; }
+  }
+
+  @container alternera-tree (width < 48rem) {
+    .alternera-tree-tests { --alternera-tree-columns: 5.75rem 6rem 2.25rem 2.25rem 3.75rem; }
+    .alternera-tree-pipelines { --alternera-tree-columns: 6rem 6rem 2.25rem 2.25rem 3.75rem; }
+  }
+
+  .alternera-tree-row {
+    @apply relative grid items-center gap-x-2 pr-3 text-sm transition-colors;
+    grid-template-columns: minmax(0, 1fr) var(--alternera-tree-columns);
+    min-height: 2.25rem;
+  }
+
+  .alternera-tree-row:not(.alternera-tree-head):hover {
+    @apply bg-gray-50 dark:bg-gray-700/50;
+  }
+
+  .alternera-tree-head {
+    @apply min-h-8 rounded-t-lg border-b border-gray-300 bg-gray-50 pl-3 text-xs font-medium uppercase tracking-wider text-gray-600 dark:border-gray-700 dark:bg-gray-900/40 dark:text-gray-300;
+  }
+
+  .alternera-tree-root { @apply font-semibold; }
+  .alternera-tree-root:not(:first-child) { @apply border-t border-gray-200 dark:border-gray-700; }
+
+  /* A group's toggle covers its whole row; what else can be pressed there
+   * is positioned and later in the document, so it lies over it. */
+  .alternera-tree-toggle::after { @apply absolute inset-0; content: ""; }
+  .alternera-tree-toggle ~ * { @apply relative; }
+
+  .alternera-tree-key {
+    @apply shrink-0 rounded border border-gray-300 px-1 text-[11px] font-normal leading-4 text-gray-600 dark:border-gray-600 dark:text-gray-300;
+  }
+
+  .alternera-tree-cell { @apply flex min-w-0 flex-wrap items-center gap-1 py-1 font-normal; }
+  .alternera-tree-cell > * { @apply relative; }
+  .alternera-tree-number { @apply text-right text-xs font-normal tabular-nums text-gray-600 dark:text-gray-300; }
+
+  /* No room for columns: a row is one line, its cells to the right, and
+   * they wrap under the name only where they do not fit beside it. */
+  @container alternera-tree (width < 34rem) {
+    .alternera-tree-row { @apply flex flex-wrap justify-end gap-x-1.5 gap-y-0; }
+    .alternera-tree-row > :first-child { flex: 1 1 10rem; }
+    .alternera-tree-row > :last-child:not(:first-child) { @apply min-w-13; }
+    .alternera-tree-cell:not(:has(*)) { display: none; }
+    .alternera-tree-head { display: none; }
+  }
+
+  /* A list's toolbar: the filters on one line, what the list is grouped by
+   * and shown as on the next (`Components.ListToolbar`). */
+  .alternera-toolbar { @apply mb-3 flex flex-col divide-y divide-gray-200 px-3 dark:divide-gray-700; }
+  .alternera-toolbar-row { @apply flex flex-wrap items-center gap-2 py-2.5; }
+
   /* A card of stacked rows (settings switches, a list of operations),
    * each ruled off from the one above in the card's own border colour. */
   .alternera-card-rows {
