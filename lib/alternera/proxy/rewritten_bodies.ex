@@ -20,6 +20,7 @@ defmodule Alternera.Proxy.RewrittenBodies do
   alias Alternera.Plugin.Body
   alias Alternera.Settings
   alias Alternera.Settings.Defaults
+  alias Alternera.StorageUsage
 
   @doc """
   Stores the rewritten bodies of one exchange (`%{side => %{body:,
@@ -34,8 +35,12 @@ defmodule Alternera.Proxy.RewrittenBodies do
     whose `size` is over its body's holds only the start already (a
     streamed body's as-sent spool, cut at that limit as it was written):
     it is stored the same way, with that whole size.
+  * A body over the inline threshold that the tenant's limit on body files
+    or the disk has no room for (`StorageUsage.room/2`) keeps its start,
+    with `"reason" => "storage_full"`.
   * A body within the inline threshold is kept whole: inline when it is
-    text, otherwise as a file.
+    text, otherwise as a file (base64-encoded inline when there is no room
+    for one).
   * A larger body for a host on the tenant's
     `save_large_payload_to_file_domains` is a file in the exchange's own
     date directory (`BodyStorage.generate_file_path/4`, id
@@ -67,14 +72,14 @@ defmodule Alternera.Proxy.RewrittenBodies do
     alone when absent);
   * `:large_body_recording` — `:spill_to_file` or `:truncate`, deciding
     ahead of the tenant's file-storage list
-    (`BodyStorage.overflow_strategy_for/3`).
+    (`BodyStorage.recording_strategy_for/3`).
   """
   @spec store(map(), String.t(), String.t() | nil, String.t() | nil, keyword()) :: map()
   def store(bodies, record_id, tenant_id, url, opts \\ []) do
     url = url || ""
 
     to_file? =
-      BodyStorage.overflow_strategy_for(url, tenant_id, %{
+      BodyStorage.recording_strategy_for(url, tenant_id, %{
         directives: overflow_directive(Keyword.get(opts, :large_body_recording))
       }) == :spill_to_file
 
@@ -111,15 +116,40 @@ defmodule Alternera.Proxy.RewrittenBodies do
         |> store_prefix(size, content_type, where)
         |> with_reason("over_size_limit")
 
-      size > BodyStorage.inline_threshold() and not where.to_file? ->
-        store_prefix(held, size, content_type, where)
-
-      Body.file?(held) ->
-        store_file(held, size, content_type, where)
+      size > BodyStorage.inline_threshold() ->
+        store_large(held, size, content_type, where)
 
       true ->
-        store_whole(Body.read(held), content_type, where)
+        keep(held, size, content_type, where)
     end
+  end
+
+  # Over the inline threshold: a file, for a listed host with room for it.
+  defp store_large(held, size, content_type, where) do
+    cond do
+      not where.to_file? ->
+        store_prefix(held, size, content_type, where)
+
+      StorageUsage.room(where.tenant_id, size) != :ok ->
+        held
+        |> store_prefix(size, content_type, where)
+        |> with_reason("storage_full")
+
+      true ->
+        keep(held, size, content_type, where)
+    end
+  end
+
+  # A small body is kept whole in the row when there is no room for a file.
+  defp keep(held, size, content_type, where) do
+    no_file? =
+      size <= BodyStorage.inline_threshold() and StorageUsage.room(where.tenant_id, size) != :ok
+
+    where = Map.put(where, :no_file?, no_file?)
+
+    if Body.file?(held),
+      do: store_file(held, size, content_type, where),
+      else: store_whole(Body.read(held), content_type, where)
   end
 
   # A held file kept whole: renamed into place, or read and redacted under
@@ -127,7 +157,7 @@ defmodule Alternera.Proxy.RewrittenBodies do
   # its file.
   defp store_file(held, size, content_type, where) do
     cond do
-      not DataRedactor.Scope.active?(where.scope, where.side) ->
+      not where.no_file? and not DataRedactor.Scope.active?(where.scope, where.side) ->
         rename(held, content_type, where)
 
       size > Defaults.max_decompressed_body_bytes() ->
@@ -199,25 +229,35 @@ defmodule Alternera.Proxy.RewrittenBodies do
     body = DataRedactor.redact_body(body, where.scope, where.side)
     base = %{"size" => byte_size(body), "content_type" => content_type}
 
-    if byte_size(body) <= BodyStorage.inline_threshold() and String.valid?(body) do
-      Map.merge(base, %{"storage_type" => "inline_text", "text" => body})
-    else
-      path =
-        BodyStorage.generate_file_path(
-          where.file_id,
-          where.tenant_id,
-          where.url,
-          content_type || ""
-        )
+    cond do
+      byte_size(body) <= BodyStorage.inline_threshold() and String.valid?(body) ->
+        Map.merge(base, %{"storage_type" => "inline_text", "text" => body})
 
-      case File.write(path, body) do
-        :ok ->
-          Map.merge(base, %{"storage_type" => "file", "file_path" => path})
+      where.no_file? ->
+        Map.merge(base, %{"storage_type" => "inline_binary", "base64" => Base.encode64(body)})
 
-        {:error, reason} ->
-          Logger.error("Failed to store a rewritten body at #{path}: #{inspect(reason)}")
-          Map.put(base, "storage_type", "capture_failed")
-      end
+      true ->
+        write_whole(body, base, content_type, where)
+    end
+  end
+
+  defp write_whole(body, base, content_type, where) do
+    path =
+      BodyStorage.generate_file_path(
+        where.file_id,
+        where.tenant_id,
+        where.url,
+        content_type || ""
+      )
+
+    case File.write(path, body) do
+      :ok ->
+        StorageUsage.add(where.tenant_id, byte_size(body))
+        Map.merge(base, %{"storage_type" => "file", "file_path" => path})
+
+      {:error, reason} ->
+        Logger.error("Failed to store a rewritten body at #{path}: #{inspect(reason)}")
+        Map.put(base, "storage_type", "capture_failed")
     end
   end
 
@@ -234,6 +274,7 @@ defmodule Alternera.Proxy.RewrittenBodies do
 
     case File.rename(source, target) do
       :ok ->
+        StorageUsage.add(where.tenant_id, size)
         Map.merge(base, %{"storage_type" => "file", "file_path" => target})
 
       {:error, reason} ->
@@ -384,6 +425,9 @@ defmodule Alternera.Proxy.RewrittenBodies do
 
       %{"truncated" => true, "reason" => "too_large_to_redact"} ->
         "it is too large for body redaction"
+
+      %{"truncated" => true, "reason" => "storage_full"} ->
+        "the tenant's limit on stored body files, or the disk's, is reached"
 
       %{"truncated" => true} ->
         "its host is not on the tenant's large-payload file storage list"

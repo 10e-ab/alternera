@@ -923,8 +923,7 @@ defmodule Alternera.Mcp.ProxyTools do
              BodyEgress.decompress(body_content, body_fields, scope),
            {body_content, masked?} = BodyEgress.mask_text(body_content, body_fields, scope),
            :ok <- export_has_room(tenant_id, byte_size(body_content)),
-           :ok <- ensure_directory_exists(file_path),
-           :ok <- write_body_file(file_path, body_content, body_type, body_fields.body_size) do
+           :ok <- write_new_file(file_path, body_content, body_type, body_fields.body_size) do
         {:ok,
          build_save_success_result(shown_path, body_fields, body_content, masked?, decompressed?)}
       end
@@ -969,6 +968,9 @@ defmodule Alternera.Mcp.ProxyTools do
     )
   end
 
+  @export_max_segments 4
+  @export_max_segment_bytes 200
+
   # `save_to_file` comes from the MCP client, so it is untrusted: an absolute
   # path or a `../` escape would let a caller overwrite any file the node can
   # write (API key files, seeds, config). Confine it to the tenant's folder
@@ -980,7 +982,13 @@ defmodule Alternera.Mcp.ProxyTools do
 
     case Path.safe_relative(requested_path, root) do
       {:ok, relative} when relative not in ["", "."] ->
-        {:ok, Path.join(root, relative), Path.join(tenant_id, relative)}
+        if short_enough?(relative) do
+          {:ok, Path.join(root, relative), Path.join(tenant_id, relative)}
+        else
+          {:error,
+           "save_to_file may have #{@export_max_segments} parts between slashes at most, " <>
+             "each #{@export_max_segment_bytes} bytes at most"}
+        end
 
       _escape_or_empty ->
         Logger.error("Refusing MCP body export outside #{root}: #{inspect(requested_path)}")
@@ -991,10 +999,19 @@ defmodule Alternera.Mcp.ProxyTools do
     end
   end
 
-  # How much one tenant's folder of the export directory may hold. Nothing
-  # sweeps the folder while the tenant exists (its deletion removes it):
-  # whoever runs the installation removes exports, and
-  # until then a full folder refuses further saves instead of filling the
+  # Before anything is created: a name the file system refuses would leave
+  # the folders above it, and each folder takes an inode of the volume.
+  defp short_enough?(relative) do
+    segments = Path.split(relative)
+
+    length(segments) <= @export_max_segments and
+      Enum.all?(segments, &(byte_size(&1) <= @export_max_segment_bytes))
+  end
+
+  # How much one tenant's folder of the export directory may hold, a folder
+  # in it counted as a file. Nothing sweeps the folder while the tenant
+  # exists (its deletion removes it): whoever runs the installation removes
+  # exports, and until then a full folder refuses further saves instead of filling the
   # volume it shares with body storage.
   @export_max_files 500
   @export_max_bytes 1_073_741_824
@@ -1029,7 +1046,7 @@ defmodule Alternera.Mcp.ProxyTools do
     end
   end
 
-  # `{files, bytes}` under `dir`, links not followed.
+  # `{files, bytes}` under `dir`, links not followed; a folder is a file too.
   defp export_usage(dir) do
     case File.ls(dir) do
       {:ok, names} ->
@@ -1039,7 +1056,7 @@ defmodule Alternera.Mcp.ProxyTools do
           case File.lstat(path) do
             {:ok, %File.Stat{type: :directory}} ->
               {more_files, more_bytes} = export_usage(path)
-              {files + more_files, bytes + more_bytes}
+              {files + 1 + more_files, bytes + more_bytes}
 
             {:ok, %File.Stat{size: size}} ->
               {files + 1, bytes + size}
@@ -1087,6 +1104,29 @@ defmodule Alternera.Mcp.ProxyTools do
         Logger.error("Failed to retrieve body: #{inspect(reason)}")
         {:error, "Failed to retrieve body content"}
     end
+  end
+
+  # Leaves no folder behind when the file is not written.
+  defp write_new_file(file_path, body_content, body_type, body_size) do
+    missing = missing_folders(Path.dirname(file_path))
+
+    with :ok <- ensure_directory_exists(file_path),
+         :ok <- write_body_file(file_path, body_content, body_type, body_size) do
+      :ok
+    else
+      {:error, message} ->
+        # The deepest first. One another save has written to is not empty,
+        # which `rmdir` refuses.
+        Enum.each(missing, &File.rmdir/1)
+        {:error, message}
+    end
+  end
+
+  # The folders to `dir` that are not there yet, the deepest first.
+  defp missing_folders(dir) do
+    if File.exists?(dir) or Path.dirname(dir) == dir,
+      do: [],
+      else: [dir | missing_folders(Path.dirname(dir))]
   end
 
   defp ensure_directory_exists(file_path) do

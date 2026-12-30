@@ -1263,8 +1263,10 @@ own, so a token a mock issued never reaches ordinary traffic.
 
 `Recording.copy/4` sets a window on a simulation (`recorded_from`,
 `recorded_to`; it must have ended and is at most 24 hours long) and copies
-it in a task under `Simulator.Tasks`: the recordings themselves are dropped
-by retention, so a simulation keeps what it plays. The task reads the
+it in a task under `Simulator.Tasks`, so what a simulation plays does not
+change as recordings go. The copy follows the same retention: the data
+cleanup removes one whose window ended before the oldest partition of HTTP
+exchanges the tenant keeps (`Recording.expire/2`). One window is copied at a time per tenant. The task reads the
 tenant's `http_exchanges` of the window by id, 500 at a time, leaves out
 `CONNECT` and every exchange a simulation run made, and writes one row of
 `Testing.SimulationExchange` (table `simulation_exchanges`) for each: the
@@ -1278,8 +1280,9 @@ is `redacted` (the fields are listed in `redacted`), an upgrade is
 recorded size already says so. The rows of a page are inserted in batches
 of at most 32 MiB of bodies, so a page of large bodies is never in memory
 whole. A copy holds at most 2,000,000
-exchanges (`max_kept_exchanges`); a larger window fails, and nothing of it
-is kept. The simulation's `recording` map holds the status (`copying`,
+exchanges (`max_kept_exchanges`), and what is left of the tenant's limit on
+simulation copies (<<storage-limits>>), counted as the bodies and heads
+read; a larger window fails, and nothing of it is kept. The simulation's `recording` map holds the status (`copying`,
 `ready`, `failed`), the counts and the copying node; progress is broadcast
 (`Recording.subscribe/1`), not written. A copy whose node stopped is marked
 failed by the sweep that marks interrupted runs. The rows go with their

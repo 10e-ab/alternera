@@ -8,7 +8,8 @@ defmodule Alternera.Workers.DataCleanupWorker do
   NOTE: http_exchanges cleanup is now handled by PartitionCleanupWorker
   which drops entire partitions instantly. This worker handles the
   non-partitioned leftovers: acknowledged notifications, the
-  scenario executions past the retention of test executions, old compiled
+  scenario executions past the retention of test executions, the recorded
+  windows simulations keep past the retention of HTTP exchanges, old compiled
   pipeline/mock/spy module versions (`Alternera.CompiledVersionPruner`,
   bounded by the tenant's `compiled_versions_to_keep`) and the versions of
   deleted pipelines, mocks and spies that the tenant's retention has
@@ -63,6 +64,7 @@ defmodule Alternera.Workers.DataCleanupWorker do
   alias Alternera.Telemetry.PipelineMetricSnapshot
   alias Alternera.Telemetry.SystemMetricSnapshot
   alias Alternera.Testing.ScenarioExecution
+  alias Alternera.Testing.Simulator.Recording
   alias Alternera.Workers.PartitionCleanupWorker
 
   @doc """
@@ -373,6 +375,7 @@ defmodule Alternera.Workers.DataCleanupWorker do
     with {:ok, stats} <- cleanup_old_notifications(tenant, stats),
          {:ok, stats} <- prune_pipeline_metric_snapshots(tenant, stats),
          {:ok, stats} <- prune_scenario_executions(tenant, stats),
+         {:ok, stats} <- expire_simulation_copies(tenant, stats),
          {:ok, stats} <- prune_compiled_versions(tenant, stats),
          {:ok, stats} <- recover_environment_compiles(tenant, stats),
          {:ok, stats} <- recover_git_writes(tenant, stats),
@@ -441,6 +444,26 @@ defmodule Alternera.Workers.DataCleanupWorker do
       )
 
     {:ok, Map.put(stats, :scenario_executions_deleted, deleted)}
+  end
+
+  # The recorded windows simulations keep are copies of HTTP exchanges, so
+  # they go when those do: with the partition the window ended in. A
+  # retention of 0 keeps both, and so does a disabled tenant.
+  defp expire_simulation_copies(%{http_exchanges_retention: 0}, stats),
+    do: {:ok, Map.put(stats, :simulation_copies_deleted, 0)}
+
+  defp expire_simulation_copies(%{disabled: true}, stats),
+    do: {:ok, Map.put(stats, :simulation_copies_deleted, 0)}
+
+  defp expire_simulation_copies(tenant, stats) do
+    interval = Tenant.effective_partition_interval(tenant)
+    cutoff = Period.retention_cutoff(tenant.http_exchanges_retention, interval)
+    # A partition is dropped once it ends on or before the cutoff, so the
+    # first one kept is the cutoff's own.
+    first_kept = Period.from_date(interval, cutoff).start_date
+    cutoff_at = DateTime.new!(first_kept, ~T[00:00:00], "Etc/UTC")
+
+    {:ok, Map.put(stats, :simulation_copies_deleted, Recording.expire(tenant.id, cutoff_at))}
   end
 
   # Generic batched deletion helper

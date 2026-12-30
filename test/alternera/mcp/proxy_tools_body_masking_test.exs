@@ -227,11 +227,33 @@ defmodule Alternera.Mcp.ProxyToolsBodyMaskingTest do
       refute File.exists?(Path.join(export_dir(), "shared-name.txt"))
     end
 
+    test "a save that fails leaves no folder, and a deep or long path is refused", %{
+      tenant: tenant,
+      exchange: exchange
+    } do
+      root = Path.join(export_dir(), tenant.id)
+
+      for path <- ["d1/" <> String.duplicate("x", 300), "a/b/c/d/e.txt"] do
+        assert {:error, error} = save(tenant, exchange, path)
+        assert Exception.message(error) =~ "4 parts"
+      end
+
+      refute File.exists?(root)
+
+      # The name is taken by a folder, so the write fails after its own
+      # folders are made; the one that was there stays.
+      assert {:ok, _} = save(tenant, exchange, "kept/1.txt")
+      assert {:error, _} = save(tenant, exchange, "kept/1.txt/new/2.txt")
+      assert File.ls!(root) == ["kept"]
+      assert File.ls!(Path.join(root, "kept")) == ["1.txt"]
+    end
+
     test "a full folder refuses further saves, by files and by bytes", %{
       tenant: tenant,
       exchange: exchange
     } do
-      Application.put_env(:alternera, :mcp_export_limits, max_files: 2)
+      # A folder counts as a file.
+      Application.put_env(:alternera, :mcp_export_limits, max_files: 4)
       assert {:ok, _} = save(tenant, exchange, "a/1.txt")
       assert {:ok, _} = save(tenant, exchange, "b/2.txt")
       assert {:error, error} = save(tenant, exchange, "c/3.txt")

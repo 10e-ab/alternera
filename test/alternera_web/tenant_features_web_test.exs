@@ -17,7 +17,7 @@ defmodule AlterneraWeb.TenantFeaturesWebTest do
 
   # Of no feature: what the installation, the clients and the recording need.
   @no_feature_segments ~w(admin-status async auth-profiles basic connection-quota masking
-    monitor pool protocol rate-limits recording retention reverse-proxy storage testing certificate-errors certificates
+    monitor pool protocol rate-limits recording retention reverse-proxy storage storage-limits testing certificate-errors certificates
     client-api-keys client-jwt-subjects client-usage clients environments export http-exchanges
     import inbound-connections members memberships metrics notifications outbound-connections
     passthrough-stats proxy-client-certificates reverse-sites saved-searches server-certificates

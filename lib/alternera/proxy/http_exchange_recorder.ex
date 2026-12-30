@@ -1332,7 +1332,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   defp realize_staged_body(_), do: :capture_failed
 
   defp delete_staged_body(path) do
-    case File.rm(path) do
+    case BodyStorage.remove_counted(path) do
       :ok ->
         :ok
 

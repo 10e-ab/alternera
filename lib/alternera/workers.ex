@@ -12,6 +12,7 @@ defmodule Alternera.Workers do
       Alternera.{
         Assistant,
         CompiledVersionPruner,
+        Conversations,
         DeletedVersionPruner,
         Intakes,
         Landscape,

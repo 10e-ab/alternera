@@ -27,6 +27,7 @@ defmodule Alternera.Proxy.WebSocketRecorder do
   alias Alternera.RateLimiting.RateLimitChecker
   alias Alternera.Settings
   alias Alternera.Settings.Defaults
+  alias Alternera.StorageUsage
   alias Alternera.TextCheck
   alias Alternera.TrafficRepo
 
@@ -1309,7 +1310,9 @@ defmodule Alternera.Proxy.WebSocketRecorder do
         store_inline(payload, text?, false)
 
       # Large payloads: check if domain should use file storage
-      should_store_to_file?(upstream_url, tenant_id) ->
+      # and that the tenant and the disk have room for it
+      should_store_to_file?(upstream_url, tenant_id) and
+          StorageUsage.claim(tenant_id, payload_size) == :ok ->
         store_to_file(payload, text?, tenant_id, upstream_url, message_id, payload_size)
 
       # Large payload from non-listed domain - truncate to inline threshold
@@ -1360,6 +1363,8 @@ defmodule Alternera.Proxy.WebSocketRecorder do
                   "[WebSocketRecorder] Failed to write payload to file #{file_path}: #{inspect(reason)}"
                 )
 
+                StorageUsage.release(tenant_id, payload_size)
+
                 # Fall back to truncated inline storage
                 truncated =
                   binary_part(payload, 0, min(byte_size(payload), inline_threshold()))
@@ -1372,6 +1377,8 @@ defmodule Alternera.Proxy.WebSocketRecorder do
               "[WebSocketRecorder] Failed to create directory #{dir}: #{inspect(reason)}"
             )
 
+            StorageUsage.release(tenant_id, payload_size)
+
             # Fall back to truncated inline storage
             truncated =
               binary_part(payload, 0, min(byte_size(payload), inline_threshold()))
@@ -1381,6 +1388,7 @@ defmodule Alternera.Proxy.WebSocketRecorder do
 
       {:error, reason} ->
         Logger.error("[WebSocketRecorder] Failed to ensure storage directory: #{inspect(reason)}")
+        StorageUsage.release(tenant_id, payload_size)
 
         # Fall back to truncated inline storage
         truncated = binary_part(payload, 0, min(byte_size(payload), inline_threshold()))

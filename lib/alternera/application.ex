@@ -246,6 +246,9 @@ defmodule Alternera.Application do
       # Which node watches which live stream; ClusterRelay joins it.
       ClusterRelay.pg_child_spec(),
       {Phoenix.PubSub, name: Alternera.PubSub},
+      # The body files each tenant has on disk and the disk's free space,
+      # which every writer of a recorded body asks. Ahead of the listeners.
+      Alternera.StorageUsage,
       # Mints the leaf for every intercepted CONNECT, for every tenant. Its
       # cache table is created above by `CertificateManager.init/0` and owned
       # by this process, so a restart of the manager keeps the cached leaves.

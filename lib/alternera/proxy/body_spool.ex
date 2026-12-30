@@ -186,7 +186,8 @@ defmodule Alternera.Proxy.BodySpool do
         url: Keyword.get(opts, :url) || "",
         content_type: Keyword.get(opts, :content_type) || "application/octet-stream",
         max_size: Keyword.get(opts, :max_size),
-        file_mode: 0o600
+        file_mode: 0o600,
+        counted: false
       )
 
     %__MODULE__{

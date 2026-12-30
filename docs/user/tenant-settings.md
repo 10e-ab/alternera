@@ -405,7 +405,8 @@ The **Large payload file storage** card on the
 patterns, in the same syntax, whose bodies above the inline threshold
 (64 KB unless the installation sets
 `ALTERNERA_BODY_INLINE_THRESHOLD_BYTES`) are written to files
-instead of being truncated at that size. A pipeline's
+instead of being truncated at that size, while the tenant is within its
+[storage limit](storage-and-retention.md#storage-limits). A pipeline's
 [Configuration step](pipelines.md#the-configuration-plugin) can replace
 the list for the exchanges it matches (**Large bodies**), and can turn
 recording off for them (**Record exchange**).

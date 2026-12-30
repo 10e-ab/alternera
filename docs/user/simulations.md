@@ -48,8 +48,10 @@ must have ended and is 24 hours at most. The page follows the copy and says
 when it is ready: how many requests from clients the window holds, and how many
 calls they led to.
 
-The simulation keeps a copy of its own, so it can be run after the recordings
-themselves are deleted. Requests that a simulation's run made are never
+The simulation keeps a copy of its own, which goes when recordings of its age
+do: once the window is older than the tenant's retention of HTTP exchanges.
+One window is copied at a time, and a window that does not fit in the tenant's
+[storage limit](storage-and-retention.md#storage-limits) is not copied. Requests that a simulation's run made are never
 copied. **Choose another window** replaces the copy, and **Remove the window**
 deletes it. Neither can be done while the simulation runs.
 

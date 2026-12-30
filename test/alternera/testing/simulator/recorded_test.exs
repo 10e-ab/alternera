@@ -252,6 +252,47 @@ defmodule Alternera.Testing.Simulator.RecordedTest do
       assert Kept.clients(simulation.id, nil, 10) == []
     end
 
+    test "that passes the tenant's limit fails, keeps nothing and leaves the others", ctx do
+      window = record(ctx, ["/a", "/b", "/c"])
+      {first, recording} = copied(ctx, simulation(ctx, %{}), window)
+      assert recording["bytes"] > 900
+      assert Kept.tenant_bytes(ctx.tenant.id) == recording["bytes"]
+
+      # The copy runs in a process of the application's.
+      limits = Application.get_env(:alternera, :storage_limits)
+      on_exit(fn -> Application.put_env(:alternera, :storage_limits, limits) end)
+
+      Application.put_env(
+        :alternera,
+        :storage_limits,
+        Keyword.put(limits, :simulation_copies_max_bytes, recording["bytes"] + 100)
+      )
+
+      second = simulation(ctx, %{})
+      id = second.id
+      :ok = Recording.subscribe(id)
+      {from, to} = window
+      {:ok, _} = Recording.copy(second, from, to, ctx.developer)
+      assert_receive {:simulation_recording, ^id, %{"status" => "failed"} = failed}, 10_000
+      assert failed["error"] =~ "does not fit"
+      assert %{"requests" => 0, "calls" => 0} = Kept.counts(id)
+      assert %{"requests" => 3} = Kept.counts(first.id)
+    end
+
+    test "goes when recordings of its age do", ctx do
+      {simulation, _} = copied(ctx, simulation(ctx, %{}), record(ctx, ["/a"]))
+      ended = simulation.recorded_to
+
+      assert Recording.expire(ctx.tenant.id, ended) == 0
+      assert %{"requests" => 1} = Kept.counts(simulation.id)
+
+      assert Recording.expire(ctx.tenant.id, DateTime.add(ended, 1)) == 1
+      assert %{"requests" => 0} = Kept.counts(simulation.id)
+      simulation = Ash.reload!(simulation, authorize?: false)
+      refute Recording.ready?(simulation)
+      assert simulation.recording["error"] =~ "older than"
+    end
+
     test "is refused for a window that has not ended, and while it is copied", ctx do
       simulation = simulation(ctx, %{})
       now = DateTime.utc_now()

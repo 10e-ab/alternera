@@ -298,6 +298,37 @@ defmodule Alternera.Integration.DataCleanupTest do
       assert count.() == 0
     end
 
+    # A copy goes with the partition its window ended in, not before.
+    test "removes a simulation's recorded window when its recordings go" do
+      tenant =
+        Tenant
+        |> Ash.Changeset.for_create(:create, %{name: "Windows", http_exchanges_retention: 1})
+        |> Ash.create!(authorize?: false)
+
+      Ash.Seed.seed!(Alternera.Testing.Simulation, %{tenant_id: tenant.id, name: "Window"})
+      # The first day of the oldest week that is kept.
+      kept = Date.utc_today() |> Date.add(-7) |> Date.beginning_of_week()
+      job = %Oban.Job{args: %{"tenant_id" => tenant.id, "manual_trigger" => true}}
+
+      ended = fn date ->
+        Alternera.Repo.query!(
+          "update simulations set recording = jsonb_build_object('status', 'ready'), recorded_from = $2, " <>
+            "recorded_to = $2 where tenant_id = $1",
+          [Ecto.UUID.dump!(tenant.id), DateTime.new!(date, ~T[12:00:00])]
+        )
+      end
+
+      ended.(kept)
+      assert {:ok, %{simulation_copies_deleted: 0}} = DataCleanupWorker.perform(job)
+
+      ended.(Date.add(kept, -1))
+      disabled = Ash.Seed.update!(tenant, %{disabled: true})
+      assert {:ok, %{simulation_copies_deleted: 0}} = DataCleanupWorker.perform(job)
+
+      Ash.Seed.update!(disabled, %{disabled: false})
+      assert {:ok, %{simulation_copies_deleted: 1}} = DataCleanupWorker.perform(job)
+    end
+
     test "keeps every pipeline_metric_snapshot when the retention is 0 (forever)" do
       tenant =
         Tenant

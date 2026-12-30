@@ -33,8 +33,10 @@ defmodule Alternera.LogLevelHelpers do
   """
   def raise_module_level(module, level) do
     ref = make_ref()
-    Agent.update(__MODULE__, &hold(&1, module, ref, level))
-    on_exit(fn -> Agent.update(__MODULE__, &release(&1, module, ref)) end)
+    # No timeout of its own: the logger's server is slow on a busy machine, and
+    # the test's own timeout bounds the wait.
+    Agent.update(__MODULE__, &hold(&1, module, ref, level), :infinity)
+    on_exit(fn -> Agent.update(__MODULE__, &release(&1, module, ref), :infinity) end)
   end
 
   defp hold(holders, module, ref, level) do

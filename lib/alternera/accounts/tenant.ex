@@ -189,6 +189,16 @@ defmodule Alternera.Accounts.Tenant do
     :websocket_max_body_size_bytes
   ]
 
+  # How much the tenant may store (`Alternera.StorageLimits`): a super
+  # admin's to set, so outside `@tenant_settings_fields` and the field
+  # groups. The export, the import and the MCP settings tools, which a
+  # tenant admin may use, leave them out.
+  @storage_limit_fields [
+    :recorded_files_max_bytes,
+    :documents_max_bytes,
+    :simulation_copies_max_bytes
+  ]
+
   @monitor_fields [
     :monitor_max_scan_rows,
     :search_sort_row_threshold
@@ -303,6 +313,7 @@ defmodule Alternera.Accounts.Tenant do
       patch :update_rate_limits, route: "/:id/rate-limits"
       patch :update_pool_settings, route: "/:id/pool"
       patch :update_storage_settings, route: "/:id/storage"
+      patch :update_storage_limits, route: "/:id/storage-limits"
       patch :update_connection_quota, route: "/:id/connection-quota"
       patch :update_monitor, route: "/:id/monitor"
       patch :update_testing, route: "/:id/testing"
@@ -512,6 +523,12 @@ defmodule Alternera.Accounts.Tenant do
       description "Update body storage and buffer tuning settings"
     end
 
+    update :update_storage_limits do
+      accept @storage_limit_fields
+      require_atomic? false
+      description "Update how much the tenant may store (super admins only)"
+    end
+
     update :update_connection_quota do
       accept @connection_quota_fields
       require_atomic? false
@@ -689,6 +706,21 @@ defmodule Alternera.Accounts.Tenant do
     # up. A policy of its own: `changing_attributes/1` with two attributes is
     # true only when both change.
     policy [action_type(:update), changing_attributes([:slug])] do
+      forbid_if always()
+    end
+
+    # What a tenant may store is measured against a disk and a database it
+    # shares with the others, so its own admins cannot raise it. One policy
+    # each, as for the slug.
+    policy [action_type(:update), changing_attributes([:recorded_files_max_bytes])] do
+      forbid_if always()
+    end
+
+    policy [action_type(:update), changing_attributes([:documents_max_bytes])] do
+      forbid_if always()
+    end
+
+    policy [action_type(:update), changing_attributes([:simulation_copies_max_bytes])] do
       forbid_if always()
     end
 
@@ -1608,6 +1640,27 @@ defmodule Alternera.Accounts.Tenant do
       allow_nil? true
       public? true
       constraints min: 0, max: 524_288_000
+    end
+
+    attribute :recorded_files_max_bytes, :integer do
+      description "Most bytes of body files the tenant may have on disk: recorded bodies, WebSocket messages and mocks' body files (empty = installation default of 50 GB, 0 = no limit). When it is reached, traffic is still recorded, with large bodies cut short. Super admins only."
+      allow_nil? true
+      public? true
+      constraints min: 0
+    end
+
+    attribute :documents_max_bytes, :integer do
+      description "Most bytes of uploaded documents the tenant may have (empty = installation default of 5 GB, 0 = no limit). When it is reached, an upload is refused. Super admins only."
+      allow_nil? true
+      public? true
+      constraints min: 0
+    end
+
+    attribute :simulation_copies_max_bytes, :integer do
+      description "Most bytes of recorded windows the tenant's simulations may keep (empty = installation default of 5 GB, 0 = no limit). When it is reached, no new window is copied. Super admins only."
+      allow_nil? true
+      public? true
+      constraints min: 0
     end
 
     # WebSocket limits

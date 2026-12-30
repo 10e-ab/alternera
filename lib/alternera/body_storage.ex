@@ -16,6 +16,7 @@ defmodule Alternera.BodyStorage do
   alias Alternera.HostPattern
   alias Alternera.LogSafe
   alias Alternera.Settings.Defaults
+  alias Alternera.StorageUsage
   alias Alternera.TextCheck
 
   # Falls back to Defaults when HttpProxyServer hasn't started yet (e.g. in tests).
@@ -260,7 +261,9 @@ defmodule Alternera.BodyStorage do
         )
 
       # Large payload - check if domain is allowed to store to file
-      should_store_to_file?(url, tenant) ->
+      # and that the tenant and the disk have room for it
+      should_store_to_file?(url, tenant) and
+          StorageUsage.claim(tenant_id, byte_size(body_to_store)) == :ok ->
         store_to_file(
           body_to_store,
           content_type,
@@ -420,12 +423,143 @@ defmodule Alternera.BodyStorage do
         end
       end)
 
+    StorageUsage.measure(tenant_id)
+
     if error do
       Logger.error("Failed to cleanup files for tenant #{tenant_id}: #{inspect(error)}")
       {:error, error}
     else
       Logger.info("Cleaned up stored body files for tenant #{tenant_id}")
       :ok
+    end
+  end
+
+  @doc """
+  The bytes of every body file the tenant has: what `get_tenant_storage_stats/1`
+  counts and its mocks' body files. A file with several names (a mock's body
+  linked to the recording it came from) counts once. The files of bodies held
+  while a pipeline's steps run and a response cache's copies do not count:
+  they have limits of their own, and are gone soon.
+  """
+  @spec tenant_file_bytes(String.t()) :: non_neg_integer()
+  def tenant_file_bytes(tenant_id) do
+    case Ecto.UUID.cast(tenant_id) do
+      {:ok, id} ->
+        {bytes, _linked} =
+          Enum.reduce(
+            [Path.join([storage_dir(), "tenants", id]), Path.join(storage_dir(), id)],
+            {0, MapSet.new()},
+            &add_file_bytes/2
+          )
+
+        bytes
+
+      :error ->
+        0
+    end
+  end
+
+  defp add_file_bytes(path, {bytes, linked} = acc) do
+    case File.lstat(path) do
+      {:ok, %File.Stat{type: :directory}} ->
+        case File.ls(path) do
+          {:ok, names} ->
+            names
+            |> Enum.reject(&(&1 == "cache" or held_file?(&1)))
+            |> Enum.reduce(acc, &add_file_bytes(Path.join(path, &1), &2))
+
+          {:error, reason} ->
+            not_measured(path, reason)
+            acc
+        end
+
+      {:ok, %File.Stat{type: :regular, links: links, size: size} = stat} when links > 1 ->
+        file = {stat.major_device, stat.inode}
+
+        if MapSet.member?(linked, file),
+          do: acc,
+          else: {bytes + size, MapSet.put(linked, file)}
+
+      {:ok, %File.Stat{type: :regular, size: size}} ->
+        {bytes + size, linked}
+
+      {:ok, _other} ->
+        acc
+
+      {:error, reason} ->
+        not_measured(path, reason)
+        acc
+    end
+  end
+
+  # Gone since it was listed, or the tenant has no such directory.
+  defp not_measured(_path, :enoent), do: :ok
+
+  defp not_measured(path, reason),
+    do: Logger.warning("[BodyStorage] #{path} was not measured: #{inspect(reason)}")
+
+  @doc "The ids of the tenants that have a directory in the body storage."
+  @spec tenant_ids_with_files() :: [String.t()]
+  def tenant_ids_with_files do
+    [Path.join(storage_dir(), "tenants"), storage_dir()]
+    |> Enum.flat_map(fn dir ->
+      case File.ls(dir) do
+        {:ok, names} ->
+          names
+
+        {:error, reason} ->
+          not_measured(dir, reason)
+          []
+      end
+    end)
+    |> Enum.filter(&match?({:ok, _id}, Ecto.UUID.cast(&1)))
+    |> Enum.uniq()
+  end
+
+  @doc """
+  The free bytes of the disk that holds the body storage directory, or why
+  they cannot be told.
+  """
+  @spec free_bytes() :: {:ok, non_neg_integer()} | {:error, term()}
+  def free_bytes do
+    root = storage_root()
+
+    with :ok <- File.mkdir_p(root),
+         # Kibibytes, for the file system holding the path.
+         [{_id, _total_kib, available_kib, _capacity} | _] when is_integer(available_kib) <-
+           :disksup.get_disk_info(String.to_charlist(root)) do
+      {:ok, available_kib * 1024}
+    else
+      {:error, reason} -> {:error, {root, reason}}
+      other -> {:error, {root, other}}
+    end
+  catch
+    kind, reason -> {:error, {kind, reason}}
+  end
+
+  @doc """
+  Removes a recorded body file whose bytes were counted when it was written
+  (`StorageUsage.claim/2`), and takes them off the count of the tenant whose
+  directory it is in.
+  """
+  @spec remove_counted(String.t()) :: :ok | {:error, File.posix()}
+  def remove_counted(path) do
+    size =
+      case File.stat(path) do
+        {:ok, %File.Stat{size: size}} -> size
+        {:error, _reason} -> 0
+      end
+
+    with :ok <- File.rm(path), do: StorageUsage.release(tenant_of(path), size)
+  end
+
+  defp tenant_of(path) do
+    with ["tenants", id | _rest] <-
+           path |> Path.expand() |> Path.relative_to(storage_root()) |> Path.split(),
+         {:ok, tenant_id} <- Ecto.UUID.cast(id) do
+      tenant_id
+    else
+      _none -> nil
     end
   end
 
@@ -609,7 +743,10 @@ defmodule Alternera.BodyStorage do
 
       {:ok, result}
     else
-      {:error, reason} -> {:error, reason}
+      {:error, reason} ->
+        # `store_body/10` claimed them.
+        StorageUsage.release(tenant_id, byte_size(body))
+        {:error, reason}
     end
   end
 
@@ -860,42 +997,51 @@ defmodule Alternera.BodyStorage do
   end
 
   @doc """
-  Decides the overflow strategy for a body whose recording-buffer crosses
-  the inline threshold, given the request URL and tenant id. Returns
-  `:spill_to_file` if the URL's host matches a pattern in the tenant's
-  `save_large_payload_to_file_domains`, otherwise `:truncate`.
+  What a recording does with a body that crosses the inline threshold, given
+  the request URL and tenant id: `recording_strategy_for/3`, and `:truncate`
+  in place of `:spill_to_file` when the tenant's limit on body files is
+  reached or the disk is low (`StorageUsage.room/2`). Decided before the body
+  starts, so that a compressed one that will be cut is decompressed as it is
+  captured (`Streaming.Recording`); one that outgrows the room while it is
+  written stops there (`Proxy.BodyTee`).
 
-  Used by `Alternera.Proxy.BodyTee.init/1` callers in the byte-faithful
-  paths so they consume the same allowlist as the legacy parse-reserialize
-  path. tenant_id may be nil — returns `:truncate` in that case.
+  Every codec decides it here. tenant_id may be nil: `:truncate`.
   """
-  @spec overflow_strategy_for(String.t(), String.t() | nil) :: :spill_to_file | :truncate
-  def overflow_strategy_for(_url, nil), do: :truncate
+  @spec overflow_strategy_for(String.t(), String.t() | nil, map() | nil) ::
+          :spill_to_file | :truncate
+  def overflow_strategy_for(url, tenant_id, metadata \\ nil) do
+    with :spill_to_file <- recording_strategy_for(url, tenant_id, metadata),
+         # What a spill claims first: a full tenant has less than that left.
+         {:error, _full} <- StorageUsage.room(tenant_id, inline_threshold() + 1) do
+      :truncate
+    else
+      :ok -> :spill_to_file
+      :truncate -> :truncate
+    end
+  end
 
-  def overflow_strategy_for(url, tenant_id) when is_binary(url) and is_binary(tenant_id) do
+  @doc """
+  What the settings say of a large body: a Configuration step's
+  `large_body_recording` (the `directives` of the exchange's
+  `ExchangeMetadata`, merged from the matched pipelines) when one set it,
+  else `:spill_to_file` if the URL's host matches a pattern in the tenant's
+  `save_large_payload_to_file_domains`, otherwise `:truncate`.
+  """
+  @spec recording_strategy_for(String.t(), String.t() | nil, map() | nil) ::
+          :spill_to_file | :truncate
+  def recording_strategy_for(_url, nil, _metadata), do: :truncate
+
+  def recording_strategy_for(_url, _tenant_id, %{directives: %{large_body_recording: strategy}})
+      when strategy in [:spill_to_file, :truncate],
+      do: strategy
+
+  def recording_strategy_for(url, tenant_id, _metadata)
+      when is_binary(url) and is_binary(tenant_id) do
     patterns = Alternera.Settings.get_save_large_payload_to_file_domains(tenant_id)
     if matches_any_pattern?(url, patterns), do: :spill_to_file, else: :truncate
   end
 
-  def overflow_strategy_for(_, _), do: :truncate
-
-  @doc """
-  The overflow strategy for one exchange: a Configuration step's
-  `large_body_recording` (the `directives` of the exchange's
-  `ExchangeMetadata`, merged from the matched pipelines) when one set it,
-  else the tenant's domain list
-  (`overflow_strategy_for/2`). Every codec decides it here.
-  """
-  @spec overflow_strategy_for(String.t(), String.t() | nil, map() | nil) ::
-          :spill_to_file | :truncate
-  def overflow_strategy_for(_url, nil, _metadata), do: :truncate
-
-  def overflow_strategy_for(_url, _tenant_id, %{directives: %{large_body_recording: strategy}})
-      when strategy in [:spill_to_file, :truncate],
-      do: strategy
-
-  def overflow_strategy_for(url, tenant_id, _metadata),
-    do: overflow_strategy_for(url, tenant_id)
+  def recording_strategy_for(_url, _tenant_id, _metadata), do: :truncate
 
   defp matches_any_pattern?(_url, []), do: false
   defp matches_any_pattern?(_url, nil), do: false

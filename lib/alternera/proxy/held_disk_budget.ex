@@ -284,38 +284,23 @@ defmodule Alternera.Proxy.HeldDiskBudget do
   defp configured_limit,
     do: default_limit_bytes(configured: setting(:held_disk_budget_bytes), free: free_bytes())
 
-  defp setting(key) do
-    proxy = Application.get_env(:alternera, :proxy, [])
-    defaults = Application.get_env(:alternera, :proxy_defaults, [])
-    Keyword.get(proxy, key, Keyword.get(defaults, key))
-  end
-
-  # `:disksup` reports kibibytes for the file system holding the path.
   defp free_bytes do
-    root = BodyStorage.storage_root()
+    case BodyStorage.free_bytes() do
+      {:ok, bytes} ->
+        bytes
 
-    with {:error, reason} <- File.mkdir_p(root) do
-      Logger.warning("[HeldDiskBudget] cannot create #{root}: #{inspect(reason)}")
-    end
-
-    case :disksup.get_disk_info(String.to_charlist(root)) do
-      [{_id, _total_kib, available_kib, _capacity} | _] when is_integer(available_kib) ->
-        available_kib * 1024
-
-      other ->
+      {:error, reason} ->
         Logger.warning(
-          "[HeldDiskBudget] free space of #{root} unknown (#{inspect(other)}); the budget is off"
+          "[HeldDiskBudget] free space unknown (#{inspect(reason)}); the budget is off"
         )
 
         nil
     end
-  catch
-    kind, reason ->
-      Logger.warning(
-        "[HeldDiskBudget] free space unknown (#{inspect(kind)} #{inspect(reason)}); " <>
-          "the budget is off"
-      )
+  end
 
-      nil
+  defp setting(key) do
+    proxy = Application.get_env(:alternera, :proxy, [])
+    defaults = Application.get_env(:alternera, :proxy_defaults, [])
+    Keyword.get(proxy, key, Keyword.get(defaults, key))
   end
 end

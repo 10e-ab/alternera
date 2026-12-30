@@ -2572,7 +2572,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
   defp read_body_storage(_), do: <<>>
 
   defp drop_staging_file(%{storage_type: :file, file_path: path}) when is_binary(path) do
-    _ = File.rm(path)
+    _ = BodyStorage.remove_counted(path)
     :ok
   end
 

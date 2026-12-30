@@ -32,6 +32,28 @@ tenant's catch-all partition — those rows are safe but retention never
 expires them, and the banner lists the affected tables with an
 estimated count.
 
+### Storage limits
+
+**Storage Limits** shows what the tenant stores of three kinds, against
+the most it may store:
+
+| Kind | Default limit | When it is full |
+|---|---|---|
+| **Recorded body files** (mocks' body files included) | 50 GB | Traffic flows and is recorded as before, but a large body is cut short and its record marked truncated. A mock whose body needs a file is not saved |
+| **Uploaded documents** | 5 GB | New uploads are refused. One request, system or person also takes 200 files at most |
+| **Simulations' recorded windows** | 5 GB | A window that does not fit is not copied |
+
+Nothing stored is deleted because a limit is reached. To make room, lower
+the retention and run the cleanup, take hosts off **Large payload file
+storage**, delete documents, or remove a simulation's window. The tenant's
+admins get a [notification](system-notifications.md) when a kind passes
+80 % of its limit, and another when the limit is reached.
+
+A super admin changes a tenant's limits with **Edit**, in GB: empty is the
+installation's default and `0` is no limit. The installation's defaults are
+[environment variables](installing.md#storage). The server also keeps 5 GB
+of the disk free: below that, large bodies are cut short in every tenant.
+
 ### Running cleanup by hand
 
 **Manual Cleanup** has **Run Cleanup Now**, which applies the retention
@@ -43,7 +65,8 @@ than 30 days; and prunes compiled pipeline, mock and spy versions past the
 **Compiled versions to keep** setting, keeping the active version, the
 version each [environment](variables-and-auth-profiles.md#compiled-environments)
 runs and any a client is pinned to; environments' versions are
-counted apart from Live's. It also compiles again any environment whose
+counted apart from Live's. It removes simulations' recorded windows that
+are older than the retention of HTTP exchanges. It also compiles again any environment whose
 compile did not finish. When it finishes, the page says what it removed
 and reloads the figures, or says what failed. A click while a
 cleanup is still waiting or running starts no second one and says so.
@@ -64,7 +87,8 @@ Stored Body Files?**, and **Delete All Body Files** deletes every HTTP and
 WebSocket body file of the tenant, whatever its age; mock bodies are not
 touched. It removes files only — the exchange rows stay, with their body
 pointers dangling — and it cannot be undone. To remove old data instead,
-lower the retention and use **Run Cleanup Now**. This card's own **Refresh Stats** re-reads the file figures.
+lower the retention and use **Run Cleanup Now**. This card's own **Refresh Stats** counts the files again,
+for **Storage Limits** too.
 
 ### Reading the database figures
 
@@ -173,8 +197,8 @@ values.
 
 ### The cleanup worker
 
-Expiry is time-based only: there is no cap on how much a tenant
-stores. It is done by the partition cleanup worker, which runs every
+Expiry is time-based only: a [limit](#storage-limits) stops new data and
+deletes nothing. It is done by the partition cleanup worker, which runs every
 three hours over every enabled tenant, and on each tenant only when its
 cleanup interval has elapsed since the worker's last completed run for
 it (so a cadence below three hours is effectively three). For every

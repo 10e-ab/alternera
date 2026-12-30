@@ -1143,7 +1143,11 @@ defmodule Alternera.SettingsCache do
   defp storage_tuning_settings(tenant) do
     %{
       body_max_size_bytes: tenant.body_max_size_bytes,
-      websocket_max_body_size_bytes: tenant.websocket_max_body_size_bytes
+      websocket_max_body_size_bytes: tenant.websocket_max_body_size_bytes,
+      # What the tenant may store (`StorageLimits.max_bytes/2`)
+      recorded_files_max_bytes: tenant.recorded_files_max_bytes,
+      documents_max_bytes: tenant.documents_max_bytes,
+      simulation_copies_max_bytes: tenant.simulation_copies_max_bytes
     }
   end
 

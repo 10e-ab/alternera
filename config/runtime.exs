@@ -492,6 +492,9 @@ if config_env() != :test do
          # Run the node's own health check and raise operator notifications for
          # whatever is down or degraded — /health only reports when asked.
          {"*/5 * * * *", Alternera.Workers.HealthCheckWorker},
+         # Tell a tenant that comes near a limit on what it stores, and the
+         # operators when the body storage disk is almost full.
+         {"*/15 * * * *", Alternera.Workers.StorageLimitChecker},
          # The morning summary and reminders to people (PersonMail): hourly,
          # so that the mail time zone decides when 07:00 is.
          {"0 * * * *", Alternera.Workers.MorningMailWorker},
@@ -805,6 +808,23 @@ body_storage_overrides =
 if body_storage_overrides != [] do
   existing = Application.get_env(:alternera, :proxy_defaults, [])
   config :alternera, :proxy_defaults, Keyword.merge(existing, body_storage_overrides)
+end
+
+# What a tenant may store and the disk space to keep free
+# (`Alternera.StorageLimits`); 0 is no limit.
+storage_limit_overrides =
+  for {env_var, key} <- [
+        {"ALTERNERA_STORAGE_RECORDED_FILES_MAX_BYTES", :recorded_files_max_bytes},
+        {"ALTERNERA_STORAGE_DOCUMENTS_MAX_BYTES", :documents_max_bytes},
+        {"ALTERNERA_STORAGE_SIMULATION_COPIES_MAX_BYTES", :simulation_copies_max_bytes},
+        {"ALTERNERA_STORAGE_DOCUMENTS_PER_SUBJECT", :documents_per_subject},
+        {"ALTERNERA_STORAGE_MIN_FREE_DISK_BYTES", :min_free_disk_bytes}
+      ],
+      val = env_int_min.(env_var, 0),
+      do: {key, val}
+
+if storage_limit_overrides != [] do
+  config :alternera, :storage_limits, storage_limit_overrides
 end
 
 # Cache TTL overrides

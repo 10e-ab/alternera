@@ -98,6 +98,7 @@ defmodule Alternera.Conversations.Document do
       change {Alternera.Intakes.Changes.SetActorUser, attribute: :author_user_id}
       change Changes.DocumentAuthor
       change Changes.MeasureData
+      change Changes.WithinDocumentLimits
       validate Validations.OneSubject
       validate {Alternera.Changes.InTenant, @in_tenant}
     end
@@ -147,6 +148,7 @@ defmodule Alternera.Conversations.Document do
       ]
 
       change Changes.MeasureData
+      change Changes.WithinDocumentLimits
       validate Validations.OneSubject
     end
 
@@ -168,6 +170,7 @@ defmodule Alternera.Conversations.Document do
 
       require_atomic? false
       change Changes.MeasureData
+      change Changes.WithinDocumentLimits
     end
 
     update :edit_page do

@@ -27,7 +27,12 @@ A document has a `kind` (`:file`, `:page`, `:generated`), a `name`, a
 `media_type` and:
 
 * a file's bytes in `data` (`select_by_default?: false`, so a list never
-  reads them) with their `size`, at most `Document.max_bytes/0`, 10 MB;
+  reads them) with their `size`, at most `Document.max_bytes/0`, 10 MB, and
+  within the tenant's limit on uploaded documents and the 200 files of one
+  subject (`Changes.WithinDocumentLimits`, <<storage-limits>>): counted in
+  the write's transaction under an advisory lock per tenant, so two uploads
+  at once cannot both take the last room. An import is held to both, but a
+  file it brought before is no new one;
 * a page's Markdown in `body`, and `drafted` while the assistant's text is
   untouched;
 * a generated document's source in `generated_from` (only `"brief"`,

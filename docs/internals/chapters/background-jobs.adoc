@@ -68,7 +68,10 @@ pinned to it (<<boot-and-supervision>>).
   `pipeline_metric_snapshots` past its performance-metrics retention, its
   `scenario_executions` past its test-executions retention (a plain table
   whose step results hold recorded requests; 0 keeps them) and
-  its old compiled module versions, compiles again the environment sets whose compile was
+  its old compiled module versions, removes the recorded windows of
+  simulations that ended before the oldest HTTP exchanges partition its
+  retention keeps (`Simulator.Recording.expire/2`; a retention of 0 and a
+  disabled tenant keep them), compiles again the environment sets whose compile was
   left undone (`EnvironmentCompiles.recover/1`, <<interception>>), removes the expired versions of deleted pipelines,
   mocks and spies (`DeletedVersionPruner`, <<interception>>), then removes
   the uploaded step files (`plugin_files`) nothing refers to any more and
@@ -122,6 +125,13 @@ pinned to it (<<boot-and-supervision>>).
 | Runs the health self-check and raises or clears notifications; `DOWN`
   raises at once, `DEGRADED` only after two consecutive observations
   (<<observability>>).
+
+| `Workers.StorageLimitChecker`
+| every 15 minutes
+| Per tenant and kind of stored data (`Workers.StorageReport`,
+  <<storage-limits>>), a notification with a warning from 80 % of the limit
+  and an error from 99 %, resolved below 80 %; one for the installation
+  while the disk has less free space than is to be kept.
 
 | `Resources.TenantSweeper`
 | 02:41 daily, and once at boot

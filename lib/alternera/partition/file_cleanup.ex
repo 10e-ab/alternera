@@ -29,6 +29,7 @@ defmodule Alternera.Partition.FileCleanup do
   alias Alternera.BodyStorage
   alias Alternera.Partition.Naming
   alias Alternera.Partition.Period
+  alias Alternera.StorageUsage
 
   # Date-tree subdirectory per table type (nil = directly under the tenant
   # directory). Table types absent from this map store no body files.
@@ -235,6 +236,8 @@ defmodule Alternera.Partition.FileCleanup do
         "Deleted #{table_type} body files for tenant #{tenant_id} " <>
           "#{Period.name_suffix(period)}: #{count} day director#{if count == 1, do: "y", else: "ies"}"
       )
+
+      StorageUsage.measure_soon(tenant_id)
     end
 
     if error, do: {:error, error}, else: :ok

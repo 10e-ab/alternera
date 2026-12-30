@@ -130,7 +130,9 @@ the name with its kind, **Where it came from**, when it was added, and where
 else it shows.
 
 - **Add a file**, or drop files on the box under the list, uploads them as
-  they are, up to 10 MB each and five at a time. The name opens a download.
+  they are, up to 10 MB each and five at a time; one request, system or
+  person takes 200 files, and the tenant has a
+  [storage limit](storage-and-retention.md#storage-limits). The name opens a download.
 - **Write a page** adds a page and opens it: a decision, a note for whoever
   comes next, an example. Its name and its text are edited in place and
   saved as you leave them; the text is Markdown (see [Writing in

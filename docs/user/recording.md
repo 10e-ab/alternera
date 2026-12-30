@@ -347,6 +347,10 @@ creates or updates a mock (the `ALTERNERA-TEST-*` headers, see
 [mocks](mocks.md)) keeps its whole response body whatever the limit,
 because the mock is built from it.
 
+A large body is also cut short while the tenant has reached its
+[storage limit](storage-and-retention.md#storage-limits) or the server's
+disk is almost full.
+
 ## Exchange detail
 
 Clicking a row expands it into a **Request** and a **Response** column.

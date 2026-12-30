@@ -2,7 +2,7 @@ defmodule Alternera.Testing.Simulator.Recording do
   @moduledoc """
   Makes a simulation's kept copy of a recorded window
   (`Testing.SimulationExchange`): what a run plays when the recordings
-  themselves have long been deleted.
+  themselves go, until it is as old as they were (`expire/2`).
 
   `copy/4` sets the window on the simulation and starts the copy in a task of
   the simulator's. The task reads the tenant's exchanges of the window in the
@@ -23,8 +23,17 @@ defmodule Alternera.Testing.Simulator.Recording do
     * an answer that is missing, cut or lost: the call cannot be answered
       from the recording.
 
-  Exchanges a simulation run made are never copied. One copy of a simulation
-  goes at a time, and none while it runs.
+  Exchanges a simulation run made are never copied. One copy goes at a time in
+  a tenant, and none of a simulation while it runs.
+
+  ## How much, and for how long
+
+  A tenant's copies together take at most its limit
+  (`StorageLimits.max_bytes(tenant_id, :simulation_copies)`). The copy that
+  would pass it fails and keeps nothing; the ones there are stay. A copy goes
+  when the recordings of its window do: `expire/2`, from the data cleanup,
+  deletes the ones whose window ended before the oldest partition of HTTP
+  exchanges the tenant's retention keeps.
   """
 
   require Ash.Query
@@ -36,6 +45,7 @@ defmodule Alternera.Testing.Simulator.Recording do
   alias Alternera.Proxy.HttpExchange
   alias Alternera.Proxy.OriginalRequest
   alias Alternera.Proxy.RecordedBody
+  alias Alternera.StorageLimits
   alias Alternera.SystemActor
   alias Alternera.TenantFeatures
   alias Alternera.Testing.Simulation
@@ -141,6 +151,36 @@ defmodule Alternera.Testing.Simulator.Recording do
   defp topic(simulation_id), do: "simulation_recording:#{simulation_id}"
 
   @doc """
+  Deletes the kept copies of the tenant's windows that ended before `cutoff`,
+  but for one that a run is playing, and says so on their simulations. Returns
+  how many.
+  """
+  @spec expire(String.t(), DateTime.t()) :: non_neg_integer()
+  def expire(tenant_id, %DateTime{} = cutoff) do
+    Simulation
+    |> Ash.Query.filter(recorded_to < ^cutoff)
+    |> Ash.read(actor: SystemActor.new(), tenant: tenant_id)
+    |> case do
+      {:ok, simulations} ->
+        expired = Enum.filter(simulations, &(ready?(&1) and not Runs.going?(&1.id)))
+
+        Enum.each(expired, fn simulation ->
+          Kept.delete(simulation.id)
+          failed(simulation, "The window is older than the tenant keeps recorded traffic.")
+        end)
+
+        length(expired)
+
+      {:error, error} ->
+        Logger.error(
+          "[Simulator] the old windows of tenant #{tenant_id} were not read: #{inspect(error)}"
+        )
+
+        0
+    end
+  end
+
+  @doc """
   Marks the copies whose task is gone as failed: their node stopped. Called
   every minute, with the runs' sweep (`Simulator.sweep_interrupted/0`).
   """
@@ -224,9 +264,19 @@ defmodule Alternera.Testing.Simulator.Recording do
       copying?(simulation) ->
         {:error, ["Its window is being copied already."]}
 
+      # Two at once would each find the room the other is about to take.
+      another_copying?(simulation) ->
+        {:error, ["Another simulation's window is being copied. Try again when it is done."]}
+
       true ->
         :ok
     end
+  end
+
+  defp another_copying?(simulation) do
+    Simulation
+    |> Ash.Query.filter(id != ^simulation.id and fragment("?->>'status' = 'copying'", recording))
+    |> Ash.exists?(actor: SystemActor.new(), tenant: simulation.tenant_id)
   end
 
   # -- the copy ----------------------------------------------------------------
@@ -243,13 +293,12 @@ defmodule Alternera.Testing.Simulator.Recording do
   defp copy_window(simulation) do
     Kept.delete(simulation.id)
     headers = %{sequence: lower(simulation.sequence_header), correlation: correlation(simulation)}
-    copied = pages(simulation, headers, nil, 0, 0)
 
-    case copied do
-      {:ok, _count} ->
+    case pages(simulation, headers, nil, %{count: 0, bytes: 0, room: room(simulation)}, 0) do
+      {:ok, %{bytes: bytes}} ->
         Kept.link(simulation.id)
         counts = Kept.counts(simulation.id)
-        done(simulation, Map.put(counts, "status", "ready"))
+        done(simulation, Map.merge(counts, %{"status" => "ready", "bytes" => bytes}))
 
       {:error, message} ->
         Kept.delete(simulation.id)
@@ -266,27 +315,45 @@ defmodule Alternera.Testing.Simulator.Recording do
       failed(simulation, "The copy failed. The error log says why.")
   end
 
-  defp pages(simulation, headers, cursor, count, page_number) do
+  # The bytes this copy may take, nil for no limit. Its own old rows are
+  # deleted by now, and its `recording` says nothing of them.
+  defp room(%{tenant_id: tenant_id}) do
+    case StorageLimits.max_bytes(tenant_id, :simulation_copies) do
+      0 -> nil
+      limit -> max(limit - Kept.tenant_bytes(tenant_id), 0)
+    end
+  end
+
+  defp pages(simulation, headers, cursor, kept, page_number) do
     case page(simulation, cursor) do
       {:ok, []} ->
-        {:ok, count}
+        {:ok, kept}
 
       {:ok, exchanges} ->
-        count = count + insert(exchanges, simulation, headers)
+        {count, bytes} = insert(exchanges, simulation, headers)
+        kept = %{kept | count: kept.count + count, bytes: kept.bytes + bytes}
 
         cond do
-          count > Limits.max_kept_exchanges() ->
+          # nil is above any number.
+          kept.bytes > kept.room ->
+            {:error,
+             "The tenant's simulations may keep " <>
+               "#{StorageLimits.said(StorageLimits.max_bytes(simulation.tenant_id, :simulation_copies))} of " <>
+               "recorded traffic in all, and this window does not fit. Choose a shorter one, " <>
+               "or remove another simulation's window."}
+
+          kept.count > Limits.max_kept_exchanges() ->
             {:error,
              "The window holds more than #{Limits.max_kept_exchanges()} exchanges. Choose a shorter one."}
 
           length(exchanges) < @page ->
-            {:ok, count}
+            {:ok, kept}
 
           true ->
             if rem(page_number, @progress_every) == 0,
-              do: progress(simulation, Map.put(simulation.recording, "copied", count))
+              do: progress(simulation, Map.put(simulation.recording, "copied", kept.count))
 
-            pages(simulation, headers, List.last(exchanges).id, count, page_number + 1)
+            pages(simulation, headers, List.last(exchanges).id, kept, page_number + 1)
         end
 
       {:error, error} ->
@@ -298,26 +365,27 @@ defmodule Alternera.Testing.Simulator.Recording do
   # A page's rows are made and inserted a batch at a time, so that the
   # bodies of a batch, not of the page, are in memory together.
   defp insert(exchanges, simulation, headers) do
-    {batch, _bytes, count} =
-      Enum.reduce(exchanges, {[], 0, 0}, fn exchange, {batch, bytes, count} ->
+    {batch, _bytes, count, total} =
+      Enum.reduce(exchanges, {[], 0, 0, 0}, fn exchange, {batch, bytes, count, total} ->
         case row(exchange, simulation, headers) do
           [] ->
-            {batch, bytes, count}
+            {batch, bytes, count, total}
 
           [row] ->
             bytes = bytes + body_bytes(row)
+            total = total + Kept.bytes([row])
 
             if bytes >= @batch_bytes do
               Kept.insert(Enum.reverse([row | batch]))
-              {[], 0, count + 1}
+              {[], 0, count + 1, total}
             else
-              {[row | batch], bytes, count + 1}
+              {[row | batch], bytes, count + 1, total}
             end
         end
       end)
 
     Kept.insert(Enum.reverse(batch))
-    count
+    {count, total}
   end
 
   defp body_bytes(row),
