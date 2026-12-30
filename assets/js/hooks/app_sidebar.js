@@ -8,9 +8,12 @@
 //   #app-sidebar[data-open]       the drawer is open
 //   #page-sections[data-list-folded]  the section's list shows its current
 //                                 entry only. Kept in localStorage by title.
+//   [data-sidebar-scroll][data-sliding]  the two are changing places, and
+//   [data-leaving]                       the one that goes is still drawn
 //
 // A live navigation draws the sidebar anew, so where its menu was scrolled to
-// is kept here and put back.
+// is kept here and put back, and so is which of the two showed: a page picked
+// in the main menu slides its own sections in over it.
 
 const KEY = "alternera:sidebar";
 // The titles of the lists folded to their current entry, a JSON array.
@@ -18,7 +21,11 @@ const LISTS = "alternera:sidebar-lists";
 // From this width up the sidebar is no drawer (app.css).
 const WIDE = "(width >= 48rem)";
 const LEAVE = ["sidebar:close", "palette:open", "palette:open-with-prefix"];
+// The slide between the main menu and a page's sections.
+const SLIDE = { duration: 240, easing: "cubic-bezier(.2,.7,.2,1)" };
+const STILL = "(prefers-reduced-motion: reduce)";
 const scrolled = {};
+let shown = null;
 
 export const folded = () => document.documentElement.dataset.sidebar === "folded";
 
@@ -115,7 +122,15 @@ export default {
     });
 
     this.sync();
-    this.restoreScroll();
+    if (shown === "menu" && this.view() === "sections") {
+      // Never painted: the menu as it was left, to slide from.
+      this.el.dataset.menu = "";
+      this.restoreScroll();
+      this.show(false);
+    } else {
+      this.restoreScroll();
+      shown = this.view();
+    }
   },
 
   updated() {
@@ -123,6 +138,7 @@ export default {
   },
 
   destroyed() {
+    this.endSlide();
     document.removeEventListener("click", this.onDocumentClick);
     document.removeEventListener("keydown", this.onKeydown);
     for (const type of LEAVE) window.removeEventListener(type, this.onLeave, true);
@@ -152,9 +168,7 @@ export default {
   },
 
   showMenu(menu) {
-    if (menu) this.el.dataset.menu = "";
-    else delete this.el.dataset.menu;
-    this.restoreScroll();
+    this.show(menu);
     // The row that was pressed is gone: the keyboard goes on from the one that
     // leads back.
     const next = menu
@@ -163,6 +177,94 @@ export default {
         )
       : this.el.querySelector("#sidebar-main-menu");
     if (next) next.focus({ preventScroll: true });
+  },
+
+  show(menu) {
+    this.endSlide();
+    const was = this.view();
+    const leaving = this.level(was);
+    const from = leaving && leaving.getBoundingClientRect();
+    if (menu) this.el.dataset.menu = "";
+    else delete this.el.dataset.menu;
+    this.restoreScroll();
+    shown = this.view();
+    if (from && this.view() !== was) this.slide(leaving, from);
+  },
+
+  level(view) {
+    return this.el.querySelector(view === "menu" ? "#main-nav-links" : "#page-sections");
+  },
+
+  // The sections lie over the menu: they come in from the right and leave
+  // the same way, while the menu moves a third as far and fades. Everything
+  // else is in its final state before this starts. What an animation can hold
+  // still (place and size) is in its keyframes and not in a style attribute,
+  // which a patch in the middle of the slide would take off.
+  slide(leaving, from) {
+    if (document.hidden || window.matchMedia(STILL).matches) return;
+    const arriving = this.level(this.view());
+    if (!arriving) return;
+    this.js().ignoreAttributes(this.list, ["data-sliding"]);
+    for (const el of [leaving, arriving]) {
+      this.js().ignoreAttributes(el, ["data-leaving", "inert"]);
+    }
+    this.list.dataset.sliding = "";
+    leaving.dataset.leaving = "";
+    leaving.inert = true;
+
+    // Where it was on the screen, also when the two are scrolled differently.
+    const origin = leaving.getBoundingClientRect();
+    const sections = this.level("sections");
+    const menu = this.level("menu");
+    // The sections reach the end of the list, or a longer menu shows below
+    // them; the one that leaves ends there, or the list would scroll for it.
+    const end = this.list.getBoundingClientRect().bottom;
+    const held = {
+      top: `${from.top - origin.top}px`,
+      width: `${from.width}px`,
+      maxHeight: `${Math.max(0, end - from.top)}px`,
+    };
+    // The list's own padding comes below the one that arrives.
+    const covered =
+      sections === leaving
+        ? end - from.top
+        : end -
+          parseFloat(getComputedStyle(this.list).paddingBottom) -
+          sections.getBoundingClientRect().top;
+    const cover = { minHeight: `${Math.max(0, covered)}px` };
+
+    const over = [{ transform: "translateX(calc(100% + 0.625rem))" }, { transform: "none" }];
+    const under = [
+      { transform: "translateX(-33%)", opacity: 0 },
+      { transform: "none", opacity: 1 },
+    ];
+    const run = (el, frames) => el.animate(frames, { ...SLIDE, fill: "both" });
+    const move = (el, frames) => run(el, el === leaving ? [...frames].reverse() : frames);
+    const hold = (el, still) => run(el, [still, still]);
+    // Moved and held apart: a place or a size in the same animation takes the
+    // movement off the compositor, and a new page is busy while this runs.
+    this.sliding = [
+      move(sections, over),
+      move(menu, under),
+      hold(sections, cover),
+      hold(leaving, held),
+    ];
+    this.sliding[0].onfinish = () => this.endSlide();
+  },
+
+  endSlide() {
+    if (!this.sliding) return;
+    for (const animation of this.sliding) {
+      animation.onfinish = null;
+      animation.cancel();
+    }
+    this.sliding = null;
+    delete this.list.dataset.sliding;
+    for (const el of [this.level("menu"), this.level("sections")]) {
+      if (!el) continue;
+      delete el.dataset.leaving;
+      el.inert = false;
+    }
   },
 
   restoreScroll() {

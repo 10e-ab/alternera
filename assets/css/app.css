@@ -456,6 +456,27 @@
   .alternera-sidebar[data-menu] .alternera-sidebar-sections {
     display: none;
   }
+  /* While they change places (slide() in app_sidebar.js) both show, the
+   * sections over the menu; the shadow is their background out to the
+   * sidebar's edges. */
+  .alternera-sidebar[data-view] [data-sliding] > [data-leaving] {
+    @apply block absolute top-0 left-2.5 overflow-clip pointer-events-none;
+  }
+  @media (height < 36rem) {
+    .alternera-sidebar-scroll[data-sliding] {
+      overflow: clip;
+    }
+  }
+  .alternera-sidebar [data-sliding] > .alternera-sidebar-sections {
+    @apply z-1 bg-white dark:bg-gray-800;
+    box-shadow: 0 0 0 0.625rem var(--color-white);
+    @variant dark {
+      box-shadow: 0 0 0 0.625rem var(--color-gray-800);
+    }
+  }
+  .alternera-sidebar [data-sliding] > .alternera-sidebar-sections:not([data-leaving]) {
+    @apply relative;
+  }
   .alternera-sidebar-title {
     @apply px-2 pt-2 pb-2.5 mb-1 border-b border-gray-200 dark:border-gray-700;
     /* Folded, a rule under the ways back; the page's bar has the name. */

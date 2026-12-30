@@ -4596,7 +4596,13 @@ request, a person, an alert, a "Solved before" entry, a pipeline). Both lists ar
 says which one the page asks for, and the `AppSidebar` hook sets
 `data-menu` when the **Main menu** row was pressed. A press on the menu's
 current entry removes it again and does not navigate, so the page keeps its
-unsaved edits; a `G` shortcut or the palette still follows that link. The list that does not
+unsaved edits; a `G` shortcut or the palette still follows that link.
+The two change places with a 240 ms slide (`slide()` in
+`app_sidebar.js`), at once under `prefers-reduced-motion`: the attribute,
+the scroll position and the focus are set first, and the list that goes is
+drawn a little longer by `data-leaving`. A page picked in the main menu
+does the same when it is mounted: the hook keeps in the module which of
+the two showed, and starts from the menu. The list that does not
 show carries `data-palette-collapsed`, by which the command palette and
 the `G` shortcuts still use its links.
 
