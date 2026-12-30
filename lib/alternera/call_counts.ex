@@ -38,6 +38,13 @@ defmodule Alternera.CallCounts do
       4xx answers an API the tenant publishes gave a client (`refused` is
       401, 403 and 429), for the rule "A client is refused". Kept in memory
       only.
+    * `{{:u, tenant, minute, shard, slot}, n, subject}`: the HTTPS tunnels passed
+      through because the proxy could not make a certificate for the host
+      (`count_uninspected/3`), with the subject of the last one, for the rule
+      "HTTPS could not be inspected". The client picks the hostname, so the
+      rows are bounded: a subject falls in one of 16 slots (`@slots`), and a
+      few hosts each have a row of their own while many share. Kept in
+      memory only.
     * `{{:p, tenant, rule, pipeline}, minute}`: the last minute a pipeline
       took part in a call that met an own rule, so its alert is about it.
 
@@ -59,6 +66,7 @@ defmodule Alternera.CallCounts do
   @max_bucket 47
   @max_hosts 1_000
   @refused [401, 403, 429]
+  @slots 16
 
   @typedoc """
   A tenant's index: the host index; the own rules by system id, by
@@ -125,6 +133,31 @@ defmodule Alternera.CallCounts do
     error ->
       Logger.error(
         "Counting a call of tenant #{tenant_id} failed: " <>
+          Exception.format(:error, error, __STACKTRACE__)
+      )
+
+      :ok
+  end
+
+  @doc """
+  Counts one `CONNECT` tunnel to `host` and `port` that should have been
+  inspected and was passed through, since no certificate could be made. Not
+  for a tenant without a CA, whose traffic is not meant to be inspected.
+  Never raises.
+  """
+  def count_uninspected(tenant_id, host, port) when is_binary(tenant_id) and is_binary(host) do
+    live = live(tenant_id)
+    host = HeaderUtils.lower_value(host)
+    subject = (live && system_for(live.index, host, port)) || {:host, host}
+    slot = :erlang.phash2(subject, @slots)
+    key = {:u, tenant_id, minute_now(), :erlang.system_info(:scheduler_id), slot}
+    :ets.update_counter(@table, key, {2, 1}, {key, 0, subject})
+    :ets.update_element(@table, key, {3, subject})
+    :ok
+  rescue
+    error ->
+      Logger.error(
+        "Counting an uninspected tunnel of tenant #{tenant_id} failed: " <>
           Exception.format(:error, error, __STACKTRACE__)
       )
 
@@ -545,6 +578,7 @@ defmodule Alternera.CallCounts do
        [{:is_binary, :"$1"}, {:<, :"$2", minute}], [true]},
       {{{:h, :_, :_, :"$1", :_, :_}, :_}, [{:<, :"$1", minute}], [true]},
       {{{:c, :_, :_, :_, :"$1", :_}, :_, :_, :_}, [{:<, :"$1", minute}], [true]},
+      {{{:u, :_, :"$1", :_, :_}, :_, :_}, [{:<, :"$1", minute}], [true]},
       {{{:p, :_, :_, :_}, :"$1"}, [{:<, :"$1", minute}], [true]}
     ])
   end
@@ -571,6 +605,21 @@ defmodule Alternera.CallCounts do
     ])
     |> Enum.reduce(%{}, fn {key, {a, b, c}}, acc ->
       Map.update(acc, key, {a, b, c}, fn {x, y, z} -> {x + a, y + b, z + c} end)
+    end)
+  end
+
+  @doc """
+  This node's tunnels passed through for want of a certificate from `since`
+  (a minute) on: `%{{subject, minute} => n}`. A row counts all its tunnels
+  on the last one's subject.
+  """
+  def uninspected(tenant_id, since) do
+    :ets.select(@table, [
+      {{{:u, tenant_id, :"$1", :_, :_}, :"$2", :"$3"}, [{:>=, :"$1", since}],
+       [{{:"$3", :"$1", :"$2"}}]}
+    ])
+    |> Enum.reduce(%{}, fn {subject, minute, n}, acc ->
+      Map.update(acc, {subject, minute}, n, &(&1 + n))
     end)
   end
 

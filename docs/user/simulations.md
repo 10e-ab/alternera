@@ -147,8 +147,10 @@ with its error. An answer larger than 1 MB is not read: its After section
 does not run, and the requests that recall its values are skipped. A
 remembered value may be 64 KB at most, and a run's values 64 MB together.
 A script that has read a store marked secret cannot remember anything,
-because a recalled value is not kept secret. The After section is a run of
-its own: the variables the Before section set are not there.
+because a recalled value is not kept secret; `store.put` has no such
+check ([secret stores](caching-and-store.md#secret-stores)). The After
+section is a run of its own: the variables the Before section set are not
+there.
 
 Saved requests at a steady rate have no copies and no recorded answer: they
 share one set of remembered values, `recorded` is nil, and a `recall` never
@@ -261,8 +263,10 @@ they were due.
 The slowest 5% is the time that 95 of 100 requests were faster than. The times
 are rounded up, by a fifth at most.
 
-A run ends by itself when its time is out, when too many requests fail, or when
-the simulator is turned off. The page then says why. Its setup and
+A run ends by itself when its time is out, when too many requests fail, when
+the simulator is turned off, or when the one who started it may no longer run
+simulations in the tenant. A tenant can have three runs going at once, and a
+proxy ten. The page then says why. Its setup and
 result are kept with the simulation, under **Runs**, until the simulation is
 deleted.
 

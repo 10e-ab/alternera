@@ -406,6 +406,8 @@ defmodule Alternera.Intakes.Markdown do
 
   def describe(%{kind: :confirmed}, _labels, _members), do: "confirmed that it works as asked"
 
+  def describe(%{kind: :imported}, _labels, _members), do: "imported it from a file"
+
   # An imported entry holds whatever its file had.
   def describe(%{kind: :tests_agreed, details: details}, _labels, _members) do
     of = details["in_place_of"]

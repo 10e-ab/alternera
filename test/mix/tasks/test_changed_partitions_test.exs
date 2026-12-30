@@ -124,4 +124,18 @@ defmodule Mix.Tasks.Test.Changed.PartitionsTest do
     assert length(groups) == 5
     refute [] in groups
   end
+
+  # Lines of options that each may be the last made the pattern try every
+  # way to divide them, and Elixir 1.20.5 raises where it gives up.
+  @tag :tmp_dir
+  test "a serial file with many `use` lines inside it is read to its end", %{tmp_dir: dir} do
+    path = Path.join(dir, "nested_test.exs")
+
+    nested =
+      String.duplicate(~s(    use Some.Plugin,\n      id: "a",\n      name: "b"\n), 2_000)
+
+    File.write!(path, "defmodule T do\n  use ExUnit.Case, async: false\n" <> nested <> "end\n")
+
+    assert Partitions.serial?(path)
+  end
 end

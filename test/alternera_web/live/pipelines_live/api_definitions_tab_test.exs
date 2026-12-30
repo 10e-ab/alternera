@@ -18,6 +18,7 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTabTest do
   import Alternera.TestHelpers
   import Alternera.ReverseProxyTestHelpers, only: [create_reverse_site!: 2]
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Pipelines.ApiDefinition
   alias Alternera.Pipelines.ApiDefinitions.Versions
   alias Alternera.Pipelines.ApiExample
@@ -448,7 +449,7 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTabTest do
     assert has_element?(
              view,
              "#pipelines-api-details-released-#{definition.id}",
-             to_string(ctx.user.email)
+             MemberName.shown(ctx.user)
            )
   end
 

@@ -40,6 +40,9 @@ defmodule AlterneraWeb.JsonApi.TrafficMaskingTest do
     viewer = TestHelpers.create_user(%{})
     TestHelpers.create_membership(viewer, tenant, "log_viewer")
 
+    developer = TestHelpers.create_user(%{})
+    TestHelpers.create_membership(developer, tenant, "developer")
+
     exchange =
       HttpExchange
       |> Ash.Changeset.for_create(:create, %{
@@ -102,6 +105,7 @@ defmodule AlterneraWeb.JsonApi.TrafficMaskingTest do
       admin: admin,
       admin_membership: membership,
       viewer: viewer,
+      developer: developer,
       exchange: exchange,
       session: session,
       message: message,
@@ -442,6 +446,197 @@ defmodule AlterneraWeb.JsonApi.TrafficMaskingTest do
         version_attrs(authed_conn(ctx.conn, ctx.admin, :tenant_admin), ctx.tenant)
 
       assert Jason.encode!(listed) =~ @bearer
+    end
+  end
+
+  # ash_json_api serialises the record a create, update or destroy returns,
+  # and a relationship named in `fields[...]` through the related resource's
+  # primary read. Neither is the masked API read, so each answered with the
+  # stored values.
+  describe "a write's answer to a key that reads masked" do
+    defp stored_test(id, tenant) do
+      Ash.get!(Test, id, authorize?: false, tenant: tenant.id)
+    end
+
+    defp test_payload(attributes),
+      do: Jason.encode!(%{data: %{type: "test", attributes: attributes}})
+
+    test "a test made from an exchange is answered masked, and stored whole", ctx do
+      conn = authed_conn(ctx.conn, ctx.developer, :developer)
+
+      created =
+        conn
+        |> post(
+          "/api/json/tenants/#{ctx.tenant.id}/tests/from-exchange",
+          test_payload(%{exchange_id: ctx.exchange.id, type: "spy"})
+        )
+        |> json_response(201)
+
+      refute Jason.encode!(created) =~ @bearer
+      refute Jason.encode!(created) =~ @secret
+
+      stored = stored_test(created["data"]["id"], ctx.tenant)
+      assert stored.request_headers["authorization"] == @bearer
+    end
+
+    test "an update is answered masked, and what is stored is not", ctx do
+      conn = authed_conn(ctx.conn, ctx.developer, :developer)
+
+      updated =
+        conn
+        |> patch(
+          "/api/json/tenants/#{ctx.tenant.id}/tests/#{ctx.test_record.id}",
+          Jason.encode!(%{
+            data: %{
+              type: "test",
+              id: ctx.test_record.id,
+              attributes: %{description: "only this"}
+            }
+          })
+        )
+        |> json_response(200)
+
+      assert updated["data"]["attributes"]["description"] == "only this"
+      refute Jason.encode!(updated) =~ @bearer
+      refute Jason.encode!(updated) =~ @secret
+
+      stored = stored_test(ctx.test_record.id, ctx.tenant)
+      assert stored.response_headers["authorization"] == @bearer
+      assert stored.response_text_body =~ @secret
+    end
+
+    test "a create stores the values sent, whatever it answers", ctx do
+      conn = authed_conn(ctx.conn, ctx.developer, :developer)
+
+      created =
+        conn
+        |> post(
+          "/api/json/tenants/#{ctx.tenant.id}/tests",
+          test_payload(%{
+            tenant_id: ctx.tenant.id,
+            name: "made over the API",
+            type: "mock",
+            status_code: 200,
+            response_headers: %{"authorization" => "Bearer mine"},
+            response_text_body: "plain"
+          })
+        )
+        |> json_response(201)
+
+      stored = stored_test(created["data"]["id"], ctx.tenant)
+      assert stored.response_headers["authorization"] == "Bearer mine"
+    end
+
+    test "a delete is answered masked", ctx do
+      conn = authed_conn(ctx.conn, ctx.developer, :developer)
+
+      deleted = delete(conn, "/api/json/tenants/#{ctx.tenant.id}/tests/#{ctx.test_record.id}")
+
+      assert deleted.status in [200, 204]
+      refute deleted.resp_body =~ @bearer
+      refute deleted.resp_body =~ @secret
+    end
+
+    test "a tenant-admin key is answered with the stored values", ctx do
+      conn = authed_conn(ctx.conn, ctx.admin, :tenant_admin)
+
+      created =
+        conn
+        |> post(
+          "/api/json/tenants/#{ctx.tenant.id}/tests/from-exchange",
+          test_payload(%{exchange_id: ctx.exchange.id, type: "spy"})
+        )
+        |> json_response(201)
+
+      assert Jason.encode!(created) =~ @bearer
+
+      updated =
+        conn
+        |> patch(
+          "/api/json/tenants/#{ctx.tenant.id}/tests/#{ctx.test_record.id}",
+          Jason.encode!(%{
+            data: %{type: "test", id: ctx.test_record.id, attributes: %{description: "x"}}
+          })
+        )
+        |> json_response(200)
+
+      assert Jason.encode!(updated) =~ @bearer
+    end
+  end
+
+  describe "a relationship named in fields" do
+    test "one that leads to recorded values cannot be named", ctx do
+      base = "/api/json/tenants/#{ctx.tenant.id}"
+
+      for {user, role} <- [{ctx.viewer, :log_viewer}, {ctx.admin, :tenant_admin}],
+          conn = authed_conn(ctx.conn, user, role),
+          path <- [
+            "/websocket-messages?fields[websocket_message]=session",
+            "/websocket-messages?fields[websocket_message]=payload_binary",
+            "/websocket-messages/#{ctx.message.id}?fields[websocket_message]=payload_file_path",
+            "/websocket-sessions?fields[websocket_session]=messages",
+            "/tests?fields[test]=update_candidates",
+            "/tests/#{ctx.test_record.id}?fields[test]=update_candidates",
+            "/spec-scenario-tests?fields[spec_scenario_test]=pipeline_test",
+            "/test-versions?fields[test-version]=version_source"
+          ] do
+        answer = get(conn, base <> path)
+        assert answer.status == 400, "#{role} #{path}: #{answer.status}"
+        refute answer.resp_body =~ @ws_secret
+      end
+    end
+
+    # A masked route is masked by its own read; a public relationship is
+    # read by the other resource's primary one. Keep any that leads to a
+    # resource holding recorded values off the API's resources.
+    test "no resource with a JSON:API has a public one to recorded values" do
+      recorded = [
+        Alternera.Proxy.HttpExchange,
+        Alternera.Proxy.WebSocketSession,
+        Alternera.Proxy.WebSocketMessage,
+        Alternera.Testing.Test,
+        Alternera.Testing.TestUpdateCandidate,
+        Alternera.Testing.PipelineTest,
+        Alternera.Testing.CompiledTestModule,
+        Alternera.Testing.ScenarioExecution
+      ]
+
+      leaks =
+        for domain <- Application.fetch_env!(:alternera, :ash_domains),
+            resource <- Ash.Domain.Info.resources(domain),
+            AshJsonApi.Resource in Spark.extensions(resource),
+            AshJsonApi.Resource.Info.routes(resource, [domain])
+            |> Enum.any?(&(Ash.Resource.Info.action(resource, &1.action).type != :action)),
+            relationship <- Ash.Resource.Info.public_relationships(resource),
+            relationship.destination in recorded,
+            AshJsonApi.Resource.Info.show_field?(resource, relationship.name),
+            do: {resource, relationship.name}
+
+      assert leaks == []
+    end
+  end
+
+  describe "compiled modules" do
+    test "the source, which holds the mocks' answers and the steps' settings, is not served" do
+      for resource <- [Alternera.Testing.CompiledTestModule, Alternera.Pipelines.CompiledModule] do
+        refute Ash.Resource.Info.attribute(resource, :source_code).public?, inspect(resource)
+      end
+    end
+  end
+
+  describe "test versions, filtered" do
+    # The filter ran in SQL on the stored `changes`, before the masking:
+    # which rows came back told a masked reader whether a guess was right.
+    test "a log-viewer key cannot filter or sort on the stored changes", ctx do
+      conn = authed_conn(ctx.conn, ctx.viewer, :log_viewer)
+      base = "/api/json/tenants/#{ctx.tenant.id}/test-versions"
+
+      path = "?filter[changes][at_path][]=response_text_body&filter[changes][contains]="
+      hit = get(conn, base <> path <> @secret)
+      miss = get(conn, base <> path <> "not-the-secret")
+
+      assert hit.status == miss.status
+      assert Jason.decode!(hit.resp_body)["data"] == Jason.decode!(miss.resp_body)["data"]
     end
   end
 end

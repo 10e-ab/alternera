@@ -87,13 +87,23 @@ defmodule Alternera.Proxy.SecureIngress.SessionTicketsOtpShapeTest do
     # Mint a ticket exactly as tls_server_connection_1_3 does post-handshake:
     # anything but a #new_session_ticket{} means the stateless_with_cert mode
     # no longer works the way the ingress relies on.
-    ticket =
-      :tls_server_session_ticket.new(
-        tracker,
-        :sha256,
-        :crypto.strong_rand_bytes(48),
-        MtlsFixtures.fixtures().client.cert_der
-      )
+    # `ssl` makes the call itself, so either arity serves the ingress: OTP
+    # 29.2 added the server name, and whether it chose the certificate.
+    args = [
+      tracker,
+      :sha256,
+      :crypto.strong_rand_bytes(48),
+      MtlsFixtures.fixtures().client.cert_der
+    ]
+
+    Code.ensure_loaded!(:tls_server_session_ticket)
+
+    args =
+      if function_exported?(:tls_server_session_ticket, :new, 6),
+        do: args ++ ["ingress.example", false],
+        else: args
+
+    ticket = apply(:tls_server_session_ticket, :new, args)
 
     refute ticket == :no_ticket, "tracker degraded to no_ticket — is it running?"
     assert is_tuple(ticket) and elem(ticket, 0) == :new_session_ticket

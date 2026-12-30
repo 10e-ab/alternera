@@ -154,6 +154,7 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
   import AlterneraWeb.AlterneraEmptyState
   import AlterneraWeb.PipelinesLive.ApiDefinitionComponents
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Accounts.User
   alias Alternera.Pipelines.ApiDefinitionRelease
   alias Alternera.Pipelines.ApiDefinitions
@@ -803,7 +804,7 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
     end
   end
 
-  # The emails of the users who made `releases`, by user id.
+  # The names of the users who made `releases`, by user id.
   defp released_by(releases) do
     case releases |> Enum.map(& &1.released_by_id) |> Enum.reject(&is_nil/1) |> Enum.uniq() do
       [] ->
@@ -812,11 +813,11 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
       ids ->
         User
         |> Ash.Query.filter(id in ^ids)
-        |> Ash.Query.select([:id, :email])
+        |> Ash.Query.select([:id, :name])
         |> Ash.read(authorize?: false)
         |> case do
           {:ok, users} ->
-            Map.new(users, &{&1.id, to_string(&1.email)})
+            Map.new(users, &{&1.id, MemberName.shown(&1)})
 
           {:error, error} ->
             Logger.error(

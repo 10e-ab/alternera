@@ -1478,7 +1478,29 @@ session must stick to one node.
   `requests: true`, as `/export/all` and the MCP `export_all` always do
   (the Export page passes it with `only:` for the requests ticked), users
   by email. The importer writes them last,
-  as the system actor, after the pipelines and API definitions their
+  as the system actor through the `:import` actions, but only what
+  `ExportImport.ImportedBy` lets the importing actor write of them: these
+  actions recreate a record past its policies, so the rule those policies
+  hold is asked there, for requests, messages, files, tasks, alerts and
+  Solved before entries alike. A tenant admin restores
+  (`restores?/1`): the document as it is, and an update of what the
+  tenant has. Anyone else adds: `request/2`, `task/2`, `alert/2` and
+  `entry/2` rewrite a new record's document as the importer's own, without
+  the states, words and history of others. Of a stored request, task or
+  Solved before entry they get what they may change by hand (`may?/3` asks
+  the record's own policy), written as them through its ordinary actions:
+  a request through `:edit` or, once submitted, `Versions.write/4`, and
+  `:plan` for the estimate, analysis, decisions and handover; a task
+  through `Tasks.edit/3` and `Tasks.set_state/4`; an entry through `:edit`.
+  A record where none of that differs, and every message, file and alert
+  that differs, is planned as `{:skipped, record}`, counted as skipped and
+  warned of in the preview. Request types, plans and links need a tenant
+  admin or developer (`builds?/1`). Every record written says who
+  imported it (an `:imported` `IntakeEvent`, an `:added` task entry, a
+  `:note` alert event, a line in an entry's history), and the comparison
+  with the stored record leaves those marks out, so an import repeated
+  is unchanged. `ImportedBy.of/2` is `nil` for no actor and the system
+  actor, and the file is then written as it is. They come after the pipelines and API definitions their
   answers and links name; a request's systems travel by key and find
   the target's system of that key, or are left out, and so do the
   systems its flows name (`from`, `to`, `comes_through`, `goes_through`).
@@ -1808,6 +1830,16 @@ session must stick to one node.
   writes the path's tenant with `authorize?: false`. A membership check
   is not enough here — it is the key's binding that confines it, whatever
   its owner's other memberships say.
+  Exporting asks for a role on top: `ExportImport.Picks.may_export?/2`
+  passes a tenant admin, a developer and the system actor, and a log viewer
+  exports nothing. `ExportController` asks it through the plug's `export:
+  true` (a 403, or a flash and `/tests` in the browser). `ExportLive`,
+  `ResourceExportController`, `IntakeMarkdownController`, the Releases
+  tab, the compiled tests' source and the key exchange inventory ask it
+  themselves; the MCP export tools and `PipelineRelease`'s `:api_export`
+  hold the same roles in their policies, and an API definition's Download
+  asks for its write role, which is the same two. Saving one recorded body
+  or one document counts as reading.
   The importer's preview is computed for one `import_mode` and carries
   it back as `mode`: `create_only` counts a matching record in `skip`
   whatever the file says about it (the page's tile reads Skipped there,

@@ -118,6 +118,7 @@ defmodule Alternera.Editing.Session do
   require Ash.Query
 
   alias Alternera.Accounts.ApiKey
+  alias Alternera.Accounts.MemberName
   alias Alternera.Editing.Access, as: EditingAccess
   alias Alternera.Editing.Draft
   alias Alternera.Editing.DraftDiff
@@ -2284,7 +2285,7 @@ defmodule Alternera.Editing.Session do
   end
 
   defp person_name(%{name: name}) when is_binary(name) and name != "", do: name
-  defp person_name(%{email: email}) when not is_nil(email), do: to_string(email)
+  defp person_name(%{email: email} = user) when not is_nil(email), do: MemberName.shown(user)
   defp person_name(_actor), do: "someone"
 
   defp actor_id(%{id: id}), do: id

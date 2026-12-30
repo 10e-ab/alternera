@@ -30,6 +30,7 @@ defmodule AlterneraWeb.AshJsonApiRouter do
 
   require Logger
 
+  alias Alternera.Testing.Changes.MaskApiResult
   alias AlterneraWeb.Plugs.McpNormalizeInput
   alias AlterneraWeb.TenantAccess
 
@@ -66,6 +67,10 @@ defmodule AlterneraWeb.AshJsonApiRouter do
         else
           conn
         end
+
+      # Marks the actions this request runs as the JSON:API's, so a write's
+      # answer is masked as a read's is (`Testing.Changes.MaskApiResult`).
+      conn = Ash.PlugHelpers.set_context(conn, MaskApiResult.context())
 
       # Call the parent implementation
       super(conn, opts)

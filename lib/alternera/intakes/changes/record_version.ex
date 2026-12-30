@@ -32,6 +32,7 @@ defmodule Alternera.Intakes.Changes.RecordVersion do
   require Ash.Query
   require Logger
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Checks.ActorRoles
   alias Alternera.Intakes.IntakeVersion
   alias Alternera.Intakes.Versions
@@ -279,7 +280,7 @@ defmodule Alternera.Intakes.Changes.RecordVersion do
     case actor do
       %{system: true} -> "Alternera"
       %{name: name} when is_binary(name) and name != "" -> name
-      %{email: email} when not is_nil(email) -> to_string(email)
+      %{email: email} when not is_nil(email) -> MemberName.shown(actor)
       _ -> nil
     end
   end

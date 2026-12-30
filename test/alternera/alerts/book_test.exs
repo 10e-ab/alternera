@@ -10,6 +10,7 @@ defmodule Alternera.Alerts.BookTest do
 
   import Alternera.TestHelpers
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Alerts.About
   alias Alternera.Alerts.Book
   alias Alternera.Landscape.People
@@ -113,7 +114,9 @@ defmodule Alternera.Alerts.BookTest do
     {:ok, alert} = Book.get(ctx.tenant.id, ctx.admin, alert.id)
 
     assert Enum.map(alert.events, & &1.kind) == [:raised, :taken, :quiet, :over, :reopened]
-    assert Enum.find(alert.events, &(&1.kind == :quiet)).text =~ to_string(ctx.admin.email)
+
+    assert Enum.find(alert.events, &(&1.kind == :quiet)).text =~
+             MemberName.shown(ctx.admin)
   end
 
   test "an unknown alert is not found, by number or by id", ctx do

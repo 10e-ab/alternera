@@ -78,7 +78,8 @@ alternera --context test export -O acme.zip
 alternera --context prod import acme.zip --mode update_existing --secrets prod.secrets
 ```
 
-`export` writes the tenant's **Export all** archive: the configuration,
+`export`, which needs a `developer` or `tenant_admin` key as every export
+does, writes the tenant's **Export all** archive: the configuration,
 and the requests with their tasks and conversations, specs, systems,
 people and alerts ([what the files hold](import-export.md#what-the-files-hold)).
 `import` shows the installation's own preview, asks, and applies:

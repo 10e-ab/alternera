@@ -571,7 +571,7 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
           []
       end
 
-    assign(socket, members: Submissions.members(tenant_id), people: people)
+    assign(socket, members: Submissions.members(tenant_id, user), people: people)
   end
 
   defp can_edit?(task, user, can_admin),

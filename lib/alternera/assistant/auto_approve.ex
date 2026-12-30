@@ -38,7 +38,7 @@ defmodule Alternera.Assistant.AutoApprove do
     deletes: "Deletes",
     settings: "Tenant settings",
     trust: "Trust, access and routing",
-    outbound: "Requests sent from the proxy"
+    outbound: "Requests and messages sent from the proxy"
   ]
 
   @groups Keyword.keys(@labels)

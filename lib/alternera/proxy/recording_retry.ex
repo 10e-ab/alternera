@@ -61,6 +61,7 @@ defmodule Alternera.Proxy.RecordingRetry do
 
   alias Alternera.Proxy.RecordingOutage
   alias Alternera.Proxy.RecordingRetry.PoolExitError
+  alias Alternera.Proxy.Representable
   alias Alternera.TrafficRepo
 
   @type classification :: :retriable | :poison
@@ -181,6 +182,10 @@ defmodule Alternera.Proxy.RecordingRetry do
   Bulk insert with error classification. Returns `{:ok, count}` or
   `{:error, :retriable | :poison, exception}`. Never raises.
 
+  Rows refused as poison are tried once more with the bytes a jsonb column
+  cannot hold escaped (`Alternera.Proxy.Representable`), so `:poison` comes
+  back only for a row that still cannot be stored.
+
   `:repo` overrides the repo to write through (default `TrafficRepo`). Writers
   reached from an unlinked `Task` use it for the `:traffic_repo` app-env
   indirection, which tests point at the sandboxed main `Repo` so the write is
@@ -191,6 +196,29 @@ defmodule Alternera.Proxy.RecordingRetry do
   def insert_classified(pg_table, db_records, opts \\ []) do
     repo = Keyword.get(opts, :repo, TrafficRepo)
 
+    with {:error, :poison, e} = refused <- insert_once(repo, pg_table, db_records) do
+      # Refused for good. Bytes that a jsonb column cannot hold (not UTF-8, or
+      # NUL) are the one refusal that can be mended without changing what the
+      # row says: `Representable` writes them as `\\xHH` and the rows are
+      # tried once more. A request must not be able to keep itself out of the
+      # record by carrying such a byte. The normal path pays nothing, and a
+      # batch with nothing to mend is not tried again.
+      case repair(db_records) do
+        :unchanged ->
+          refused
+
+        {:repaired, repaired, count} ->
+          Logger.warning(
+            "[RecordingRetry] #{count} #{pg_table} row(s) hold bytes that cannot be stored " <>
+              "(#{Exception.message(e)}); recording them with those bytes escaped as \\xHH"
+          )
+
+          insert_once(repo, pg_table, repaired)
+      end
+    end
+  end
+
+  defp insert_once(repo, pg_table, db_records) do
     {count, _} = repo.insert_all(pg_table, db_records, on_conflict: :nothing)
     RecordingOutage.database_up()
     {:ok, count}
@@ -200,6 +228,18 @@ defmodule Alternera.Proxy.RecordingRetry do
     # A pool checkout that timed out or a pool that is not running. Keeps its
     # own type so `known_transient?/1` can exempt it from the retry budget.
     :exit, reason -> {:error, :retriable, %PoolExitError{reason: reason}} |> note_outage()
+  end
+
+  defp repair(db_records) do
+    {repaired, count} =
+      Enum.map_reduce(db_records, 0, fn db_record, count ->
+        case Representable.record(db_record) do
+          :unchanged -> {db_record, count}
+          {:repaired, repaired, _fields} -> {repaired, count + 1}
+        end
+      end)
+
+    if count == 0, do: :unchanged, else: {:repaired, repaired, count}
   end
 
   # A known-transient failure is the database being away (or too slow to
@@ -447,8 +487,24 @@ defmodule Alternera.Proxy.RecordingRetry do
   # that is not valid UTF-8 raises here, not at the server. Elixir's `JSON`
   # (`Alternera.PostgrexTypes`) raises the bare `:json` error; Jason's
   # is kept for a direct caller of Jason.
-  def classify(%ErlangError{original: {:invalid_byte, _}}), do: :poison
+  #
+  # Every reason the encoder gives is about the term, and the same term fails
+  # the same way on every attempt: `:unexpected_end` for a value that stops
+  # inside a UTF-8 sequence ("caf\xE9"), `{:unexpected_sequence, _}`,
+  # `{:unsupported_type, _}`. Only `{:invalid_byte, _}` was listed here, and
+  # one request with `?q=caf%E9` then kept its whole batch, every tenant's
+  # rows in it, from landing for the retry window.
+  def classify(%ErlangError{original: :unexpected_end}), do: :poison
+
+  def classify(%ErlangError{original: {reason, _}})
+      when reason in [:invalid_byte, :unexpected_sequence, :unsupported_type],
+      do: :poison
+
   def classify(%Jason.EncodeError{}), do: :poison
+  # A term the encoder has no implementation for (a tuple, a pid, a struct
+  # without one) inside a jsonb field. It raises this, not the `:json` error
+  # above, and as an unknown exception it kept its batch for the retry window.
+  def classify(%Protocol.UndefinedError{}), do: :poison
 
   def classify(%Postgrex.Error{postgres: %{pg_code: <<class::binary-size(2)>> <> _}})
       when class in ~w(08 40 53 57 58 XX),

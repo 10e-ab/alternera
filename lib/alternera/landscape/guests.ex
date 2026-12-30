@@ -14,6 +14,7 @@ defmodule Alternera.Landscape.Guests do
   require Logger
 
   alias Alternera.Accounts.{GuestLogin, GuestLogins}
+  alias Alternera.Accounts.MemberName
   alias Alternera.Landscape.{People, Person, PersonMail}
 
   @order [:decides, :looks_after, :is_told, :outside_contact]
@@ -294,6 +295,5 @@ defmodule Alternera.Landscape.Guests do
     end
   end
 
-  defp name_of(%{name: name}) when is_binary(name) and name != "", do: name
-  defp name_of(%{email: email}), do: to_string(email)
+  defp name_of(user), do: MemberName.shown(user)
 end

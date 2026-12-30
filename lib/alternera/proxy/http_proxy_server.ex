@@ -1179,7 +1179,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
   # connection's traffic; a mismatch answers 407 and closes (the streaming
   # path's existing unauthenticated behavior — per-request credential
   # mixing on a kept-alive connection is not a thing the streaming path
-  # supports). Uses resolve_password_credentials/1, NOT authenticate/2:
+  # supports). Uses resolve_password_credentials/2, NOT authenticate/2:
   # the full policy evaluation cannot see certs and would wrongly re-fail
   # the already-satisfied :client_cert method.
   defp tls_leg_require_password(ssl_socket, data, inbound_id, client_ip, entry, method) do
@@ -1255,7 +1255,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
       {:refuse,
        "request credentials from blocked IP #{client_ip} not checked (rate limited) — 429"}
     else
-      case Authenticator.resolve_password_credentials(headers) do
+      case Authenticator.resolve_password_credentials(headers, client_ip) do
         {:ok, user_id} when user_id == entry.client_id ->
           :ok
 
@@ -2590,6 +2590,19 @@ defmodule Alternera.Proxy.HttpProxyServer do
 
             ProxyHelpers.close_socket(socket)
         end
+
+      # Blocked while this password waited to be checked
+      # (`AuthRateLimiter.check_password/2`).
+      {:error, :rate_limited} ->
+        Logger.warning("Request from blocked IP #{request_data.client_ip} (rate limited)")
+
+        ProxyHelpers.send_error_response(
+          socket,
+          429,
+          "Too Many Requests - Please try again later"
+        )
+
+        ProxyHelpers.close_socket(socket)
 
       {:error, reason} ->
         Logger.warning(

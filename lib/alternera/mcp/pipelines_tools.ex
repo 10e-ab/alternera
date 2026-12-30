@@ -28,6 +28,7 @@ defmodule Alternera.Mcp.PipelinesTools do
   alias Alternera.Assistant.Folders
   alias Alternera.Assistant.IntakeLinks
   alias Alternera.Assistant.RequestWork
+  alias Alternera.MaskingAccess
   alias Alternera.Mcp.DraftGuard
   alias Alternera.Mcp.ErrorLog
   alias Alternera.Mcp.PipelineGuide
@@ -40,6 +41,7 @@ defmodule Alternera.Mcp.PipelinesTools do
   alias Alternera.Pipelines.Catalogue
   alias Alternera.Pipelines.ReleaseApi
   alias Alternera.Pipelines.Responses
+  alias Alternera.Pipelines.StepVars
   alias Alternera.Proxy.TrafficQuery
   alias Alternera.Testing.PipelineTestApi
 
@@ -1631,7 +1633,8 @@ defmodule Alternera.Mcp.PipelinesTools do
 
           case Ash.read(query, read_opts) do
             {:ok, executions} ->
-              results = Enum.map(executions, &format_execution/1)
+              scope = MaskingAccess.scope(actor, tenant_id)
+              results = Enum.map(executions, &format_execution(&1, scope))
               {:ok, %{executions: results, count: length(results)}}
 
             {:error, error} ->
@@ -2070,14 +2073,14 @@ defmodule Alternera.Mcp.PipelinesTools do
              :check_pipeline_text,
              :list_recipes,
              :list_pipeline_releases,
-             :export_pipeline_release,
              :list_environments
            ]) do
       authorize_if {Alternera.Checks.ApiKeyRole, roles: [:tenant_admin, :developer, :log_viewer]}
     end
 
-    # Write operations: tenant_admin or developer
+    # Write operations, and a release's export: tenant_admin or developer
     policy action([
+             :export_pipeline_release,
              :create_pipeline_release,
              :activate_pipeline_release,
              :promote_pipeline_release,
@@ -2539,10 +2542,14 @@ defmodule Alternera.Mcp.PipelinesTools do
   An execution as the pipeline tools return it, and the saved-search tools
   for a `pipeline_executions` search. `step_time_us` is the pipeline's own
   steps' time, `execution_time_us` the whole cascade's engine window;
-  `response_time_us` and `status_code` are the exchange's.
+  `response_time_us` and `status_code` are the exchange's. The summary
+  holds the headers, variables and bodies the steps saw, so it is masked
+  under `scope` (`StepVars.mask_summary/2`); the read masked the URLs. The
+  mask is put on here and not on the read, because a pipeline's preview
+  reads the same records and runs on their values.
   """
-  @spec format_execution(map()) :: map()
-  def format_execution(execution) do
+  @spec format_execution(map(), Alternera.DataMasker.scope()) :: map()
+  def format_execution(execution, scope) do
     %{
       id: execution.id,
       pipeline_id: execution.pipeline_id,
@@ -2553,7 +2560,7 @@ defmodule Alternera.Mcp.PipelinesTools do
       original_url: execution.original_url,
       transformed_url: execution.transformed_url,
       conditions_matched: execution.conditions_matched,
-      summary: execution.summary,
+      summary: StepVars.mask_summary(execution.summary, scope),
       execution_time_us: execution.execution_time_us,
       step_time_us: Map.get(execution, :step_time_us),
       response_time_us: Map.get(execution, :response_time_us),

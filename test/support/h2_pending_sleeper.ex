@@ -4,8 +4,8 @@ defmodule Alternera.H2PendingSleeper do
   (`Proxy.Streaming.H2PendingDecisionTest`): it tells the test it is
   running (`{:sleeping, pid}`) and waits for its `:release`, or
   `sleep_ms/0` when no release comes. A test waits on the event, not on a
-  guess at how long the step takes, and a step left to run out still
-  outlasts a 50 or 100 ms timeout by far.
+  guess at how long the step takes. The wait is long enough that a loaded
+  machine does not run it out before the test has let the step go.
 
   The test it reports to is the one that set `:h2_pending_decision_gate`
   with `ScopedEnv.put_test_override/2`: the step runs in a task whose
@@ -21,7 +21,7 @@ defmodule Alternera.H2PendingSleeper do
 
   alias Alternera.Plugin.Location
 
-  @sleep_ms 1_000
+  @sleep_ms 10_000
 
   @doc "How long the step waits when the test does not release it first."
   def sleep_ms, do: @sleep_ms

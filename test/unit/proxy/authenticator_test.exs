@@ -532,7 +532,7 @@ defmodule Alternera.Proxy.AuthenticatorTest do
                Authenticator.authenticate(headers, "203.0.113.99")
     end
 
-    test "resolve_password_credentials/1 resolves identity without policy evaluation", %{
+    test "resolve_password_credentials/2 resolves identity without policy evaluation", %{
       tenant: tenant
     } do
       # The cert-leg extras check uses this to satisfy the :password member
@@ -552,10 +552,10 @@ defmodule Alternera.Proxy.AuthenticatorTest do
       assert {:error, :authentication_failed} = Authenticator.authenticate(headers)
 
       # ...but bare credential resolution succeeds.
-      assert {:ok, user_id} = Authenticator.resolve_password_credentials(headers)
+      assert {:ok, user_id} = Authenticator.resolve_password_credentials(headers, "203.0.113.99")
       assert user_id == client.id
 
-      assert {:error, _} = Authenticator.resolve_password_credentials(%{})
+      assert {:error, _} = Authenticator.resolve_password_credentials(%{}, "203.0.113.99")
     end
 
     test "ip_matches_user?/2 checks the allowlist for exactly that user", %{tenant: tenant} do

@@ -32,6 +32,7 @@
             back to the user's stored default, so a tab switched to another
             tenant would silently download the wrong tenant's tests. --%>
       <.link
+        :if={@can_create_test}
         id="tests-export-link"
         navigate={~p"/export?select=tests&tenant_id=#{@tenant_id}"}
         class="alternera-btn alternera-btn-secondary alternera-btn-sm"
@@ -194,7 +195,7 @@
             %{
               licensed: @compiled_tests_licensed,
               writable: @can_create_test,
-              source_download: @masking_permitted,
+              source_download: @masking_permitted and @can_create_test,
               compiling: @compiling,
               status: @compilation_status,
               active_versions: @active_versions,

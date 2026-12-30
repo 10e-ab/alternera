@@ -24,6 +24,7 @@ defmodule Alternera.SSL.TrustStoreApi do
 
   require Logger
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Licensing
   alias Alternera.SSL.{MozillaRemovedRoots, RootCertificate, TrustStore}
   alias Ash.Error.Changes.InvalidArgument
@@ -567,7 +568,7 @@ defmodule Alternera.SSL.TrustStoreApi do
     }
   end
 
-  defp who(%{actor: %{email: email}}) when not is_nil(email), do: to_string(email)
+  defp who(%{actor: %{email: email} = user}) when not is_nil(email), do: MemberName.shown(user)
   defp who(_context), do: nil
 
   # `TrustStore`'s reads answer `:error`, logged there.

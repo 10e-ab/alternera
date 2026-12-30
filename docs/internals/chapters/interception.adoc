@@ -3116,7 +3116,16 @@ The hosts are the definition's, or its reverse site's hostnames
 under `{tenant_id, :api_access, served}`, which `Cache.clear/2` drops
 with the tenant's pipelines (a definition saved, a release activated, a
 site saved), and copied under `{tenant_id, :api_access_served, served}`,
-which it spares. A read first puts a claim under
+which it spares. A site's write clears through
+`Pipelines.Changes.ClearCacheAfterSiteChange`, on the site's create,
+update and destroy: after the commit it calls
+`ClearCacheAfterChange.announce/2` (reason `:reverse_site_changed`),
+which clears this node and tells the others. The table holds a site's
+hostnames as they were when it was built and has no lifetime, and the
+door serves a new hostname as soon as the site is saved, so a hostname
+the table lacked would be checked by no API. The change is listed before
+`SiteCache.RefreshChange`: that refresh is a call which exits when it
+times out, and a clear after it would then not run. A read first puts a claim under
 `{tenant_id, :api_access, {:claim, served}}`, which `Cache.clear/2`
 deletes before the tables; the table it read is stored stamped with the
 claim, and a lookup counts it only while that claim still stands
@@ -3133,22 +3142,41 @@ the request's (an exact name, or `*.suffix`; `Access.request_host/1`
 reads the request's as `Proxy.SiteCache.Matcher.normalize/1` reads it
 for the site: port, case and a trailing dot dropped, so a host the
 reverse door routes to the site is the API's too); a request to none
-passes untouched. At such a host `Access.decide/2`
+passes untouched. At such a host `Access.decide/2` reads the path with
+its escaped unreserved characters decoded (`H1Grammar.normalize_target/1`:
+the reverse door has done so already, the forward door forwards what its
+client wrote, and `/%73hop` must be `/shop` at both); `Access.entry/2`
+puts the definition's base path and operation paths in the same form. It
 first refuses 403 `forbidden` a path an upstream could read as another
 (`unsafe_path?/1`: a `.` or `..` segment, percent-encoded too, or
 before a `;` (`..;x`, which Tomcat, Jetty and Spring read as `..`), an empty
-segment but the last, a segment that decodes to `/` or `\`, a `%` that
+segment but the last, a segment that is only path parameters (`;x`), a segment that decodes to `/` or `\`, a `%` that
 starts no escape), since the check matches the path as sent and an
 upstream that normalizes it would serve another. It then picks the
 entry whose base path the path is under, its case ignored
 (`strip_folded/2`), the longest when several are; a path under none
-passes. For that one it finds the operation: the templates that match
+passes. The same is asked of the path without its path parameters
+(`without_parameters/1`: each segment up to its first `;`, written or
+escaped as `%3B`, as Tomcat and Jetty read it), and a path
+that is under another entry that way, or under one only that way
+(`/shop;x/users`), is refused 403. For that one it finds the operation: the templates that match
 the path below the base path (`PathTemplate.match/2`) and have the
 method, the one with the fewest parameters first (`/users/me` before
 `/users/{id}`, `DELETE /users/{id}` for a `/users/me` with no DELETE),
 a `HEAD` falling back to the `GET`. An `OPTIONS` at a path some
 operation has passes (a browser's preflight carries no credentials).
-No operation is 403 `forbidden`. What the operation requires is its
+No operation is 403 `forbidden`. So is a spelling that is for another
+operation once its path parameters are dropped and case is ignored
+(`other_reading/4`: an operation with the method whose template the
+path does not match as written and matches read that way, the template's
+case ignored too, and that requires something else than the one matched):
+with
+`/users/{id}` and `/users/export`, `/users/export;v=1` and
+`/users/EXPORT` match the template as written while an upstream that
+reads them the other way serves the literal, so they are refused, and
+so is `/users/exportall` where the document writes `/users/exportAll`;
+`/users/7;v=1` brings in no other operation and is checked as
+`/users/{id}`. What the operation requires is its
 `security` (`Operations.list/1`: the operation's, else the document's)
 read by `Access.requirements/1`: any one requirement object is enough,
 each needing every scope it names. A requirement that names a scheme
@@ -5295,7 +5323,13 @@ step entry and phase entry with the tenant's header redaction
 (`redact_summary/3`), and `PipelineExecutionComponents.step_outcomes/1`
 shows the variables after a step's last phase that wrote them, masked by
 the tenant's header masking (`shown/4`, under `vars_scope`) or as the
-preview already masked them (`Preview.mask/2`). A value whose shown
+preview already masked them (`Preview.mask/2`). The MCP tools that hand a
+stored summary over whole (`list_pipeline_executions`, `run_saved_search`
+over pipeline executions) pass it through `mask_summary/2`, the same walk
+as `redact_summary/3` with the masking lists in place of the redaction
+ones; the read itself masks only the URLs
+(`Preparations.MaskExecutionUrls`), because a pipeline's preview reads
+the same rows and runs on their values. A value whose shown
 text is a JSON object or array, or XML that `XmlFormatter.prettify_xml/1`
 accepts, is folded under its name, kind and size and pretty-printed
 when opened (JSON in its own key order); any other value, a mask marker
@@ -8450,12 +8484,13 @@ never the email) in `source`.
 that is not relative under `release.yaml`, `pipelines/`, `schemas/`,
 `api_definitions/` or `files/`. In one session it runs `git init`, `git
 ls-remote <repository> refs/heads/<branch>` and, when the branch exists,
-`git fetch --depth 1 --no-tags` of it and `git checkout --detach
-FETCH_HEAD`; deletes those five paths, writes the files, `git add -A
+`git fetch --depth 1 --no-tags` of it, with `HEAD` and the index set to
+what it fetched (`fetch_tip/4`) and no file written out. It takes those five
+paths out of the index (`git rm --cached`), writes the files, `git add
 --force` (a `.gitignore` on the branch must not leave a release file
 out),
-and answers the base commit with `changed: false` when `git status
---porcelain` is empty. Otherwise it commits with `GIT_AUTHOR_*` and
+and answers the base commit with `changed: false` when `git write-tree`
+gives the tree of the base. Otherwise it commits with `GIT_AUTHOR_*` and
 `GIT_COMMITTER_*` set to the given name (`Alternera` when it holds no
 letter or digit, as git refuses some such names) and
 `release@alternera.invalid`, the message `Release <version> <name> from
@@ -8554,10 +8589,15 @@ environment runs saves) or an environment here other than the built-in
 Saved one follows saves (`saves_environments/1` reads them with `NOT
 builtin`: Saved shows what is saved, and an import is a save), and read
 again on each poll until neither holds. Otherwise `Git.read_branch/2` fetches it
-(`--depth 1`, checked out detached) and reads the files `git ls-tree -r
+(`--depth 1`) and reads the files `git ls-tree -r -l
 -z` lists under the five release paths: a mode other than `100644` or
-`100755` (a link, a submodule) refuses the read, each file is
-`File.lstat/1`-checked as regular, and past 256 MB the read is refused.
+`100755` (a link, a submodule) refuses the read, as do sizes over 256 MB
+together. Only then are the release's paths checked out, never the rest of
+the branch, and each file is `File.lstat/1`-checked as regular. What the
+far end sends is its owner's choice, so every git command is also stopped
+past 16 MB of output, may write no file over 1 GB (`ulimit -f`, a fetched
+pack among them), and `ls-remote`, which keeps every branch it is told of
+in memory, has 1 GB of address space (`ulimit -v`, not on macOS).
 A release whose files hash (SHA-256 over path, size and bytes) as the
 row's `digest` is `skipped`: the commit changed only files beside it.
 
@@ -10275,8 +10315,8 @@ memory that is larger than the spool threshold out to a file of its own
 as the step ends (`settle_body/4`, after the step's writes and
 `within_cap/3`),
 under the side `<side>-edited-N` (`N` from `System.unique_integer/1`, so
-each edit has its own file), claiming its whole size from the disk
-budget at once (`:declared`). It does so only for a body that goes on
+each edit has its own file), claiming its size from the disk budget as it
+is written (`:declared`). It does so only for a body that goes on
 as the step left it (`goes_on?/2`): within the phase's cap, or past it
 in a pipeline that warns, and within `HeldDiskBudget.body_max_bytes/0`;
 a body past the cap that a bypassing or refusing pipeline drops stays in
@@ -11453,6 +11493,8 @@ exchange's `:direction`, and `:reverse` in `:proxy` mode dials the reverse
 listener on loopback for the URL's scheme, carrying the replay's trace as a
 `traceparent`, where the forward door takes it in the `InternalAuth` token;
 there the tenant's recording decides and `:record_exchange` does not apply.
+The headers of interim (1xx) responses are left out of the answer, and a
+ninth ends the replay with an error.
 `Components.ReplayModal` then runs `Pipelines.ReplayRun.find/5` off the LiveView process: the
 exchange and its executions reach the database by two buffers after the
 response, so it polls the trace for up to 3 seconds, every 150 ms, for the
@@ -13268,7 +13310,38 @@ environment in the public ETS table `:variable_substitutor_cache`, which
 and environment delete, on every node (below). A read that fails is
 logged and not cached: the caller runs without variables once and the
 next one asks again, where a cached empty map would stand until the next
-write. `AuthProfile` binds a host pattern to a
+write.
+
+A mock or a spy resolves `{{NAME}}` for plain and secret variables alike,
+and what it then reports leaves the proxy: a spy's failure reasons go to
+the client in `alternera-test-failure-reason`, and the assertion results
+and the matched conditions are stored with the execution, shown on the
+Tests pages and partly logged. A secret variable is shown to no role, so
+the two places that build those reports take the secret names
+(`VariableSubstitutor.load_variables_with_secrets/2`) with the values.
+Each substitutes a second time with the secret names left out; the two
+results differ exactly when a secret went in, and the second is what may
+be shown. `Assertions.Evaluator.evaluate_single_assertion/5` (the
+`secret_keys:` option of `evaluate/4`, which `TestExecutor` and
+`ProbeExecutor` pass) judges such an assertion on the value and reports a
+fixed reason, "Assertion failed; the compared value is a secret
+variable", `expected` as the assertion's own text with the reference
+left in it (`Bearer {{TOKEN}}`) and no `actual`; a pass keeps empty
+`details`. The assertion module's reason is dropped whole and not
+searched for the value, since a module may quote it cut short,
+case-folded or JSON-encoded. `Matching.evaluate_with_details/4`
+(`TestMatcher.evaluate_test_conditions/2`) does the same for a matched
+condition: the names it gives (`name`, `operator`, `json_path`, `xpath`)
+are kept, what it expected becomes its own text, and what the request
+held becomes `Matching.secret_marker/0`, because where the two are equal
+it is the secret. A condition is recorded only when it matched, but an
+`exists` condition matches without comparing its `value`, which was
+recorded as substituted. The verdict itself still tells whoever writes
+the test whether a value they chose equals the secret. The tests editor's
+condition preview substitutes the same map and renders the verdict and
+what the linked request held, never what the condition expected.
+
+`AuthProfile` binds a host pattern to a
 grant (OAuth2 client credentials, password, refresh token, or a static
 token); at send time `AuthHostMatcher` finds the best profile for the
 target URL, `AuthTokenCache` ensures a valid token, and `AuthHeaderWriter`

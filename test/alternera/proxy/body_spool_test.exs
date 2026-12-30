@@ -372,11 +372,30 @@ defmodule Alternera.Proxy.BodySpoolTest do
       assert %{held_bytes: 0, files: 0} = HeldDiskBudget.stats(budget)
     end
 
-    test "a declared length is claimed whole at the spill", %{budget: budget} do
-      spool =
-        open(disk_budget: budget, declared: 6_000_000) |> feed_all([:binary.copy("x", 2000)])
+    # The sender says the length and need not send it: claimed whole, a few
+    # stalled bodies took the budget of every tenant.
+    test "a declared length is claimed a step at a time", %{budget: budget} do
+      step = HeldDiskBudget.step_bytes()
 
-      assert %{held_bytes: 6_000_000} = HeldDiskBudget.stats(budget)
+      spools =
+        for _ <- 1..2,
+            do:
+              open(disk_budget: budget, declared: 1024 * 1024 * 1024)
+              |> feed_all([:binary.copy("x", 2000)])
+
+      assert HeldDiskBudget.stats(budget).held_bytes == 2 * step
+      Enum.each(spools, &BodySpool.discard/1)
+    end
+
+    test "the last step of a declared length is what is left of it", %{budget: budget} do
+      step = HeldDiskBudget.step_bytes()
+      declared = step + 1_000
+
+      spool =
+        open(disk_budget: budget, declared: declared)
+        |> feed_all([:binary.copy("x", step), :binary.copy("x", 1_000)])
+
+      assert HeldDiskBudget.stats(budget).held_bytes == declared
       BodySpool.discard(spool)
     end
 

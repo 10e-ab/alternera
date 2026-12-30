@@ -1368,7 +1368,8 @@ defmodule Alternera.Plugins.Request do
 
   # The most of the response body the call reads. A whole-body target
   # becomes the body the exchange holds (spooled past the threshold), so
-  # the step's pipeline's body limit raises it (0: no limit); a JSON path
+  # the step's pipeline's body limit raises it (the application's ceiling
+  # when the pipeline sets none, never without end); a JSON path
   # or a variable is read whole into memory, so it stays at
   # `Outbound.max_response_bytes/0` (16 MiB), as does a pipeline
   # without a limit or with a smaller one.
@@ -1378,7 +1379,6 @@ defmodule Alternera.Plugins.Request do
     default = Outbound.max_response_bytes()
 
     case {whole_body?(target), Map.get(context, :body_max_bytes)} do
-      {true, 0} -> :infinity
       {true, limit} when is_integer(limit) -> max(limit, default)
       _ -> default
     end
@@ -1566,7 +1566,7 @@ defmodule Alternera.Plugins.Request do
   defp settle(%{status: status} = response, request, opts, context, deadline, at, calls) do
     cond do
       success?(status, opts.success_statuses) ->
-        {decoded(response, opts), calls}
+        {decoded(response, opts, context), calls}
 
       status in @redirect_statuses and opts.follow_redirects ->
         release_body(response)
@@ -1581,8 +1581,10 @@ defmodule Alternera.Plugins.Request do
 
   # The step's result decoded (`Request.ContentCoding`): a coding it cannot
   # decode fails the step `unsupported_encoding`, logged, and the body goes.
-  defp decoded(response, opts) do
-    case ContentCoding.decode(response, Map.get(opts, :response_cap, :infinity)) do
+  defp decoded(response, opts, context) do
+    cap = Map.get(opts, :response_cap) || Outbound.max_response_bytes()
+
+    case ContentCoding.decode(response, cap, Map.get(context, :body_spool)) do
       {:ok, response} ->
         {:ok, response}
 

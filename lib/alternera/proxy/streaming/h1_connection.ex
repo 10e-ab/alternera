@@ -1655,18 +1655,10 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
     end
   end
 
-  # status-code = 3DIGIT (RFC 9112 §4). `Integer.parse/1` read `2000`,
-  # `200x` and `+20` as codes of its own choosing, while the client received
-  # the line as it was written.
+  # The line is relayed as the upstream wrote it, so one a client could
+  # read another way is refused (`H1Grammar.status_line/1`).
   defp parse_status_line(line) do
-    case String.split(line, " ", parts: 3) do
-      ["HTTP/" <> version, <<a, b, c>> = code | _]
-      when a in ?0..?9 and b in ?0..?9 and c in ?0..?9 ->
-        {:ok, String.to_integer(code), version}
-
-      _ ->
-        {:error, :invalid_status_line}
-    end
+    with :error <- H1Grammar.status_line(line), do: {:error, :invalid_status_line}
   end
 
   # W8.7: connection disposition of a response head, per RFC 9112 §9.3/§9.6.

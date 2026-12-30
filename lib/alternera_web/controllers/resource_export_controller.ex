@@ -5,8 +5,8 @@ defmodule AlterneraWeb.ResourceExportController do
 
   Session authenticated (`:browser_authenticated`). The tenant is the
   `tenant_id` parameter (the page's per-tab tenant) or the user's current
-  one; the download needs the `:resources` licence and the read role in
-  that tenant (`Resources.Host.role_allows?/3`, or the system actor). An
+  one; the download needs the `:resources` licence and a role that may
+  export from that tenant (`ExportImport.Picks.may_export?/2`). An
   unknown resource is a 404, a refusal a 403.
   """
 
@@ -14,7 +14,7 @@ defmodule AlterneraWeb.ResourceExportController do
 
   require Logger
 
-  alias Alternera.Resources.Host
+  alias Alternera.ExportImport.Picks
   alias Alternera.Resources.Records
   alias Alternera.Resources.Registry
 
@@ -24,7 +24,7 @@ defmodule AlterneraWeb.ResourceExportController do
 
     with {:entry, %{} = entry} <- {:entry, Registry.get(name)},
          :ok <- licensed(),
-         :ok <- may_read(user, tenant_id),
+         :ok <- may_export(user, tenant_id),
          {:ok, csv} <- Records.export_csv(entry, %{tenant_id: tenant_id, actor: user}) do
       conn
       |> put_resp_content_type("text/csv")
@@ -58,17 +58,16 @@ defmodule AlterneraWeb.ResourceExportController do
   defp licensed,
     do: if(Alternera.Resources.available?(), do: :ok, else: {:error, :unlicensed})
 
-  defp may_read(_user, nil), do: {:error, :forbidden}
+  defp may_export(_user, nil), do: {:error, :forbidden}
 
-  defp may_read(user, tenant_id) do
-    if match?({:ok, _}, Ecto.UUID.cast(tenant_id)) and
-         (Host.system_actor?(user) or Host.role_allows?(user, tenant_id, :read)),
-       do: :ok,
-       else: {:error, :forbidden}
+  defp may_export(user, tenant_id) do
+    if match?({:ok, _}, Ecto.UUID.cast(tenant_id)) and Picks.may_export?(user, tenant_id),
+      do: :ok,
+      else: {:error, :forbidden}
   end
 
   defp refusal(:unlicensed), do: "Licensing does not cover resources for this installation."
-  defp refusal(:forbidden), do: "You may not read this tenant's resources."
+  defp refusal(:forbidden), do: Picks.export_refusal() <> "."
 
   defp present(value) when is_binary(value) and value != "", do: value
   defp present(_value), do: nil

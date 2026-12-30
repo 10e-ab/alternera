@@ -1248,12 +1248,6 @@ defmodule Alternera.Testing.TestMatcher do
     operator = Map.get(condition, "operator", "equals")
     raw_actual = build_url_from_request(request, operator)
 
-    Logger.debug("[TestMatcher.extract_condition_details] URL condition:")
-
-    Logger.debug(
-      "  Raw pattern: #{inspect(pattern)}, Raw actual: #{inspect(raw_actual)}, Operator: #{inspect(operator)}"
-    )
-
     normalized_actual = ConditionEvaluator.normalize_url(raw_actual)
     normalized_pattern = ConditionEvaluator.normalize_url(pattern)
 
@@ -1264,10 +1258,6 @@ defmodule Alternera.Testing.TestMatcher do
       else
         {normalized_actual, normalized_pattern}
       end
-
-    Logger.debug(
-      "  Final pattern: #{inspect(final_pattern)}, Final actual: #{inspect(final_actual)}"
-    )
 
     %{type: "url", expected: String.trim(final_pattern), actual: final_actual}
   end
@@ -1619,10 +1609,18 @@ defmodule Alternera.Testing.TestMatcher do
       # No conditions means it doesn't match (unless matched by header)
       :no_match
     else
-      # Load variables for this test's environment (if configured)
-      variables = load_test_variables(test)
+      # Load variables for this test's environment (if configured). The
+      # secret ones are named so that the details kept with the execution
+      # hold none of their values (`Matching.evaluate_with_details/4`).
+      {variables, secret_keys} = load_test_variables(test)
       enabled = ConditionEvaluator.enabled_conditions(conditions)
-      ConditionEvaluator.evaluate_conditions_with_details(enabled, request, variables)
+
+      ConditionEvaluator.evaluate_conditions_with_details(
+        enabled,
+        request,
+        variables,
+        secret_keys
+      )
     end
   end
 
@@ -1632,9 +1630,9 @@ defmodule Alternera.Testing.TestMatcher do
     environment_id = Map.get(test, :environment_id)
 
     if tenant_id do
-      VariableSubstitutor.load_variables(tenant_id, environment_id)
+      VariableSubstitutor.load_variables_with_secrets(tenant_id, environment_id)
     else
-      %{}
+      {%{}, []}
     end
   end
 end

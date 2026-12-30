@@ -172,6 +172,7 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
   require Ash.Query
   require Logger
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Accounts.User
   alias Alternera.Mcp.DriftFixes
   alias Alternera.Pipelines.ApiDefinition
@@ -749,7 +750,7 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
   defp changes_since_newest([newest | _older], attrs), do: Versions.changes_since(newest, attrs)
   defp changes_since_newest(_none, _attrs), do: []
 
-  # The emails of the users who made `releases`, by user id.
+  # The names of the users who made `releases`, by user id.
   defp released_by(releases) when is_list(releases) do
     case releases |> Enum.map(& &1.released_by_id) |> Enum.reject(&is_nil/1) |> Enum.uniq() do
       [] ->
@@ -758,11 +759,11 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
       ids ->
         User
         |> Ash.Query.filter(id in ^ids)
-        |> Ash.Query.select([:id, :email])
+        |> Ash.Query.select([:id, :name])
         |> Ash.read(authorize?: false)
         |> case do
           {:ok, users} ->
-            Map.new(users, &{&1.id, to_string(&1.email)})
+            Map.new(users, &{&1.id, MemberName.shown(&1)})
 
           {:error, error} ->
             Logger.error(
@@ -1662,37 +1663,9 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
     with_write(socket, "re-import an API definition", &reimport/1)
   end
 
+  # The definition's export, by the role that exports (a writer's).
   def handle_event("download", _params, socket) do
-    state = socket.assigns.state
-    definition = state.definition
-
-    case ApiDefinitions.whole_source(definition) do
-      {:ok, {yaml, missing}} ->
-        socket =
-          push_event(socket, "download", %{
-            filename: file_name(definition.name),
-            content: Base.encode64(yaml),
-            content_type: "application/yaml"
-          })
-
-        effects =
-          if missing == [],
-            do: [],
-            else: [
-              {:notify, :warning,
-               "Schemas not found, left as registry references: " <> Enum.join(missing, ", ")}
-            ]
-
-        push_state(socket, state, effects)
-
-      :error ->
-        Logger.error(
-          "#{@log} API definition #{definition.id} not written out for download: its " <>
-            "schemas could not be read"
-        )
-
-        push_state(socket, state, [{:notify, :error, "The document could not be written out."}])
-    end
+    with_write(socket, "download an API definition", &download/1)
   end
 
   # ---- Fix drifts (`ApiDefinitionFixWizard`) ----
@@ -2144,6 +2117,39 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
         :examples_compiled,
         :docs_version
       ])
+
+  defp download(socket) do
+    state = socket.assigns.state
+    definition = state.definition
+
+    case ApiDefinitions.whole_source(definition) do
+      {:ok, {yaml, missing}} ->
+        socket =
+          push_event(socket, "download", %{
+            filename: file_name(definition.name),
+            content: Base.encode64(yaml),
+            content_type: "application/yaml"
+          })
+
+        effects =
+          if missing == [],
+            do: [],
+            else: [
+              {:notify, :warning,
+               "Schemas not found, left as registry references: " <> Enum.join(missing, ", ")}
+            ]
+
+        push_state(socket, state, effects)
+
+      :error ->
+        Logger.error(
+          "#{@log} API definition #{definition.id} not written out for download: its " <>
+            "schemas could not be read"
+        )
+
+        push_state(socket, state, [{:notify, :error, "The document could not be written out."}])
+    end
+  end
 
   defp with_write(socket, action, fun) do
     %{state: state, current_user: user} = socket.assigns
@@ -5203,6 +5209,7 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
         </.form>
         <span class="flex-1"></span>
         <button
+          :if={@state.can_write?}
           type="button"
           id={@dom_prefix <> "api-definition-download-button"}
           phx-click="download"

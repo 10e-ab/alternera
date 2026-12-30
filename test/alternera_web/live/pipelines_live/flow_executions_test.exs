@@ -14,6 +14,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionsTest do
   import Phoenix.LiveViewTest
   import AlterneraWeb.FlowExecutionsHelpers
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Repo
   alias AlterneraWeb.PipelinesLive.FlowParallel
   alias AlterneraWeb.PipelinesLive.FlowState
@@ -341,7 +342,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionsTest do
              "Revision #{saved.revision} · saved"
            )
 
-    assert has_element?(view, "#pipeline-flow-saved-revision", "by #{user.email}")
+    assert has_element?(view, "#pipeline-flow-saved-revision", "by #{MemberName.shown(user)}")
     refute has_element?(view, "#pipeline-flow-preview-revision-gap")
 
     {:ok, view, _html} = live(conn, ~p"/pipelines/#{saved}/flow?exchange=#{older.id}")

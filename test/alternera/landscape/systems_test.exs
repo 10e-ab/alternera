@@ -11,6 +11,7 @@ defmodule Alternera.Landscape.SystemsTest do
 
   require Ash.Query
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Landscape.ExternalSystem
   alias Alternera.Landscape.Links
   alias Alternera.Landscape.Matcher
@@ -74,7 +75,7 @@ defmodule Alternera.Landscape.SystemsTest do
       system = system!(ctx, "erp", [])
       {:ok, system} = Systems.update(system, ctx.admin, %{what_it_is: "The ledger."})
       assert {who, %DateTime{}} = Systems.last_change(system)
-      assert who in [ctx.admin.name, to_string(ctx.admin.email)]
+      assert who == MemberName.shown(ctx.admin)
     end
 
     test "the key is unique in the tenant", ctx do

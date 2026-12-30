@@ -20,6 +20,7 @@ defmodule Alternera.Landscape.People do
   require Logger
 
   alias Alternera.Accounts.GuestLogins
+  alias Alternera.Accounts.MemberName
   alias Alternera.Accounts.UserTenantMembership
   alias Alternera.Landscape.ClientPart
   alias Alternera.Landscape.ExternalSystem
@@ -349,7 +350,7 @@ defmodule Alternera.Landscape.People do
     |> Ash.read(authorize?: false, tenant: person.tenant_id)
     |> case do
       {:ok, [%{actor: %{} = user} = version]} ->
-        {user.name || to_string(user.email), version.version_inserted_at}
+        {MemberName.shown(user), version.version_inserted_at}
 
       {:ok, _none} ->
         nil

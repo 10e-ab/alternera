@@ -8,6 +8,7 @@ defmodule Alternera.Mcp.AlertToolsTest do
 
   use Alternera.DataCase, async: true
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Landscape.Systems
   alias Alternera.Mcp.AlertTools
   alias Alternera.TestHelpers
@@ -69,7 +70,7 @@ defmodule Alternera.Mcp.AlertToolsTest do
                ctx
              )
 
-    assert has_it == to_string(ctx.actor.email)
+    assert has_it == MemberName.shown(ctx.actor)
     assert quiet
 
     assert {:ok, %{state: :over, ended_how: "Closed by hand: restarted"}} =
@@ -81,7 +82,7 @@ defmodule Alternera.Mcp.AlertToolsTest do
 
   test "the rules are read, their numbers changed, a system made to differ and put back", ctx do
     assert {:ok, %{rules: rules}} = run(:alert_rules, %{}, ctx)
-    assert length(rules) == 8
+    assert length(rules) == 9
 
     assert {:ok, %{rules: rules}} =
              run(:alert_rules, %{rule: "slow", settings: %{"times" => 4}, urgency: "high"}, ctx)

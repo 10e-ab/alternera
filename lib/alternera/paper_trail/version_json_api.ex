@@ -72,10 +72,18 @@ defmodule Alternera.PaperTrail.VersionJsonApi do
       json_api do
         type unquote(type)
         default_fields unquote(@version_fields)
+        # `fields[…]=version_source` would embed the record itself through
+        # its primary read, which masks nothing.
+        hide_fields [:version_source]
+        # A filter or a sort runs in SQL on the stored `changes`, before
+        # they are masked: which versions came back would tell a masked
+        # reader whether a value contains what they guessed.
+        derive_filter? false
+        derive_sort? false
 
         routes do
           base unquote(base)
-          index :api_read
+          index :api_read, derive_sort?: false
           get :api_get
         end
       end

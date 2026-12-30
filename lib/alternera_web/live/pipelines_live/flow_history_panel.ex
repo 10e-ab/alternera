@@ -19,6 +19,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryPanel do
 
   import AlterneraWeb.Components.HelpLink, only: [help_link: 1]
 
+  alias Alternera.Accounts.MemberName
   alias AlterneraWeb.AlertRuleChanges
   alias AlterneraWeb.Components.VersionDiff
   alias AlterneraWeb.Components.VersionList
@@ -324,7 +325,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowHistoryPanel do
               </.link>
             </span>
             <span :if={link.how == :by_hand} class="block text-gray-500 dark:text-gray-400">
-              Linked by {(link.linked_by && link.linked_by.email) || "someone"}
+              Linked by {if(link.linked_by, do: MemberName.shown(link.linked_by), else: "someone")}
             </span>
           </div>
           <button

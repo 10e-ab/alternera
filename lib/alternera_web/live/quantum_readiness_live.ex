@@ -19,6 +19,7 @@ defmodule AlterneraWeb.QuantumReadinessLive do
 
   require Logger
 
+  alias Alternera.ExportImport.Picks
   alias Alternera.Landscape.KeyExchangeInventory, as: Inventory
   alias Alternera.Landscape.Overview
   alias Alternera.Landscape.People
@@ -57,6 +58,10 @@ defmodule AlterneraWeb.QuantumReadinessLive do
      |> assign(:list_error, nil)
      |> assign(:inventory, :loading)
      |> assign(:filters, Map.put(@empty_filters, "find", find_param(params)))
+     |> assign(
+       :can_export,
+       Picks.may_export?(user, tenant_id, socket.assigns[:mount_memberships])
+     )
      |> assign(
        :can_admin,
        SystemsComponents.can_admin?(user, tenant_id, socket.assigns[:mount_memberships])
@@ -187,7 +192,17 @@ defmodule AlterneraWeb.QuantumReadinessLive do
     do: {:noreply, socket |> load_registry() |> read_inventory()}
 
   def handle_event("export", %{"format" => format}, socket) when format in ~w(csv json) do
-    case socket.assigns.inventory do
+    %{current_user: user, tenant_id: tenant_id, inventory: inventory} = socket.assigns
+
+    case Picks.may_export?(user, tenant_id) && inventory do
+      false ->
+        Logger.warning(
+          "Quantum readiness: export of tenant #{inspect(tenant_id)} refused for user " <>
+            inspect(user && user.id)
+        )
+
+        {:noreply, put_flash(socket, :error, Picks.export_refusal())}
+
       {:ok, inventory} ->
         format = String.to_existing_atom(format)
         entries = keep(inventory.entries, socket.assigns.filters)

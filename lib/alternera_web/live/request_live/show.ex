@@ -1784,7 +1784,7 @@ defmodule AlterneraWeb.RequestLive.Show do
 
   # Read once for the page.
   defp load_members(%{assigns: %{members: nil, tenant_id: tenant_id}} = socket),
-    do: assign(socket, :members, Submissions.members(tenant_id))
+    do: assign(socket, :members, Submissions.members(tenant_id, socket.assigns.current_user))
 
   defp load_members(socket), do: socket
 

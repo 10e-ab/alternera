@@ -190,11 +190,15 @@ defmodule AlterneraWeb.GuestClientTest do
     assert html =~ ~r/\d{1,2} \w{3} \d{2}:\d{2} UTC/
   end
 
-  test "a key log line names a person by name and keeps an address as written" do
-    entry = %{who: %{name: nil, email: "admin@example.com"}, what: :made, name: "checkout"}
+  test "a key log line names a person by name and never by their address" do
+    entry = %{
+      who: %{id: "user-1a2b", name: nil, email: "admin@example.com"},
+      what: :made,
+      name: "checkout"
+    }
 
     assert Client.log_line(entry, %{id: "me"}) =~
-             ~r/^admin@example\.com made/
+             ~r/^Member 1a2b made/
 
     named = %{entry | who: %{name: "Tom Baker", email: "tom@example.com"}}
     assert Client.log_line(named, %{id: "me"}) =~ ~r/^Tom Baker made/

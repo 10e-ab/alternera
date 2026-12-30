@@ -275,9 +275,10 @@ defmodule Alternera.Proxy.WebSocketMessage do
       public? true
     end
 
+    # Not public: bytes that are not UTF-8 cannot be a JSON:API value, and
+    # masking is written for text.
     attribute :payload_binary, :binary do
       description "Full binary payload (for binary messages stored inline)"
-      public? true
     end
 
     attribute :payload_storage_type, :string do
@@ -286,9 +287,9 @@ defmodule Alternera.Proxy.WebSocketMessage do
       public? true
     end
 
+    # Not public: a path on the server, to a file no masking is applied to.
     attribute :payload_file_path, :string do
       description "File path for large payloads stored as files"
-      public? true
     end
 
     attribute :is_truncated, :boolean do
@@ -343,7 +344,10 @@ defmodule Alternera.Proxy.WebSocketMessage do
       allow_nil? false
       source_attribute :session_id
       description "The WebSocket session this message belongs to"
-      public? true
+      # Not public: `fields[websocket_message]=session` would embed the
+      # session's URL through its primary read, unmasked.
+      public? false
+      attribute_public? true
     end
 
     # Bound to the existing `tenant_id` attribute above (denormalized from

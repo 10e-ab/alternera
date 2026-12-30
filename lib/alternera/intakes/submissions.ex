@@ -22,6 +22,7 @@ defmodule Alternera.Intakes.Submissions do
 
   require Ash.Query
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Intakes.Answers
   alias Alternera.Intakes.Estimate
   alias Alternera.Intakes.Flow
@@ -454,10 +455,14 @@ defmodule Alternera.Intakes.Submissions do
 
   @doc """
   The tenant's members with an enabled membership, for the assignee picker
-  and the requester filter: `[%{id:, name:, role:}]` by name.
+  and the requester filter: `[%{id:, name:, role:}]` by name. A member
+  without a name goes by their address where `viewer` may see it, else by
+  `MemberName.shown/1`. The role is for the server's own checks, not to show.
   """
-  @spec members(String.t()) :: [map()]
-  def members(tenant_id) do
+  @spec members(String.t(), term()) :: [map()]
+  def members(tenant_id, viewer \\ nil) do
+    addresses? = MemberName.may_see_addresses?(viewer, tenant_id)
+
     Alternera.Accounts.UserTenantMembership
     |> Ash.Query.filter(tenant_id == ^tenant_id and disabled == false)
     |> Ash.Query.load(:user)
@@ -466,7 +471,9 @@ defmodule Alternera.Intakes.Submissions do
       {:ok, memberships} ->
         memberships
         |> Enum.reject(&is_nil(&1.user))
-        |> Enum.map(&%{id: &1.user.id, name: user_name(&1.user), role: &1.role})
+        |> Enum.map(
+          &%{id: &1.user.id, name: MemberName.shown(&1.user, addresses?), role: &1.role}
+        )
         |> Enum.sort_by(&String.downcase(&1.name))
 
       {:error, error} ->
@@ -476,15 +483,9 @@ defmodule Alternera.Intakes.Submissions do
     end
   end
 
-  @doc "How a user is named on an intake."
+  @doc "How a user is named on an intake: never by their address (`MemberName`)."
   def user_name(nil), do: "—"
-
-  def user_name(user) do
-    case Map.get(user, :name) do
-      name when is_binary(name) and name != "" -> name
-      _ -> to_string(Map.get(user, :email) || Map.get(user, :id))
-    end
-  end
+  def user_name(user), do: MemberName.shown(user)
 
   @doc "Deletes an intake (its requester's draft, or any as a tenant admin or a developer)."
   @spec delete(Intake.t(), term()) :: :ok | {:error, term()}

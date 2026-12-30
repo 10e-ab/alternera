@@ -20,6 +20,7 @@ defmodule AlterneraWeb.SimulationRunLive do
   import AlterneraWeb.SimulationRunLive.Chart, only: [chart: 1]
   import AlterneraWeb.Tests.SimulationParts
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Testing.Simulation
   alias Alternera.Testing.SimulationRun
   alias Alternera.Testing.Simulator
@@ -258,7 +259,7 @@ defmodule AlterneraWeb.SimulationRunLive do
 
   defp event("toggle", _params, socket), do: {:noreply, socket}
 
-  defp person(user), do: user.name || to_string(user.email)
+  defp person(user), do: MemberName.shown(user)
 
   # ---- Drawing -------------------------------------------------------------
 

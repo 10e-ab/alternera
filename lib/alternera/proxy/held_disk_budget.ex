@@ -16,8 +16,8 @@ defmodule Alternera.Proxy.HeldDiskBudget do
   space of the body storage directory when the instance starts
   (`default_limit_bytes/1`). 0 turns it off. Every spool file
   (`Proxy.BodySpool`) claims the bytes it writes as it grows (`grow/2`):
-  the body's declared length at once when the spool knows it, else 4 MiB
-  at a time (`step_bytes/0`).
+  4 MiB at a time (`step_bytes/0`), or what is left of the body's declared
+  length when that is less.
   A claim that does not fit fails the spool: a held body is then not held
   (`Unheld.disk_budget/0`: a request refused for it is answered 503 with
   `Retry-After`, a response 502), and a spool that keeps a body for the

@@ -9,6 +9,7 @@ defmodule Alternera.Specs.HistoryTest do
 
   import Alternera.SpecsFixtures
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Landscape.Systems
   alias Alternera.Specs.Library
   alias Alternera.TestHelpers
@@ -77,7 +78,7 @@ defmodule Alternera.Specs.HistoryTest do
     test "starts with the spec being created, by the one who did", ctx do
       assert [entry] = history!(ctx)
       assert kinds(entry) == [:spec_created]
-      assert entry.who in [ctx.admin.name, to_string(ctx.admin.email)]
+      assert entry.who == MemberName.shown(ctx.admin)
       refute entry.undoable?
     end
 

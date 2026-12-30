@@ -46,6 +46,7 @@ defmodule Alternera.Alerts.DraftRules do
   require Logger
 
   alias Alternera.Accounts.ApiKey
+  alias Alternera.Accounts.MemberName
   alias Alternera.Alerts.DraftRule
   alias Alternera.Alerts.Live
   alias Alternera.Alerts.OwnRule
@@ -650,7 +651,7 @@ defmodule Alternera.Alerts.DraftRules do
     end
   end
 
-  defp who(%{email: email}) when not is_nil(email), do: to_string(email)
+  defp who(%{email: email} = user) when not is_nil(email), do: MemberName.shown(user)
   defp who(_actor), do: "Alternera"
 
   # ── going live ──────────────────────────────────────────────────────────

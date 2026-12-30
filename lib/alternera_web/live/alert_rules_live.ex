@@ -1366,6 +1366,19 @@ defmodule AlterneraWeb.AlertRulesLive do
     """
   end
 
+  defp sentence_for(%{rule: %{id: "not_inspected"}} = assigns) do
+    ~H"""
+    <span>No certificate could be made for at least</span><.num f={@f} key="count" /><span>HTTPS connections in</span><.num
+      f={@f}
+      key="window"
+    /><span>minutes</span><span :if={not @compact}>. It is over after</span><.num
+      :if={not @compact}
+      f={@f}
+      key="over_after"
+    /><span :if={not @compact}>minutes without one.</span>
+    """
+  end
+
   defp sentence_for(assigns) do
     ~H"""
     <span>{hd(@rule.fields) |> elem(0) |> String.capitalize()}:</span><.num

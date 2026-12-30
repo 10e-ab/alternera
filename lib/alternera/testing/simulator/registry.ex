@@ -133,6 +133,14 @@ defmodule Alternera.Testing.Simulator.Registry do
     ArgumentError -> []
   end
 
+  @doc "How many runs that are going belong to `node`."
+  @spec owned(node()) :: non_neg_integer()
+  def owned(node) do
+    :ets.select_count(@runs, [{{{:_, :head}, %{owner: node, over_at: nil}}, [], [true]}])
+  rescue
+    ArgumentError -> 0
+  end
+
   @doc "Whether a run of the simulation is going, on this node or another."
   @spec going?(String.t()) :: boolean()
   def going?(simulation_id) do

@@ -48,6 +48,15 @@ Pipelines name a secret by its kind, `{{secret.NAME}}`, and refuse a
 plain `{{NAME}}` that names a secret; mocks, spies and auth profiles
 resolve a secret through `{{NAME}}`.
 
+A mock, spy or probe that compares with a secret reports the reference
+and never the value. A failed assertion says "Assertion failed; the
+compared value is a secret variable" and shows what it expected as you
+wrote it (`Bearer {{API_KEY}}`), without the value the response held; a
+passed one keeps no details. A matched condition is recorded the same
+way. This holds for the `alternera-test-failure-reason` header, the
+execution, the Tests pages, the API and the log. Plain variables are
+shown resolved, as before.
+
 ### Saved and Live
 
 Every tenant can send a request to one of two places without setting
@@ -542,6 +551,11 @@ A secret a pipeline step sends is recorded as its reference, never its
 value, in the exchange, the pipeline's executions and everything else
 that shows them; see
 [what a recording shows](pipelines.md#tenant-variables-and-secrets).
+
+This hides a secret from view, not from the people who write pipelines:
+anyone who may write a pipeline can have a step send a secret to a server
+of their own and read it there. See
+[what a Developer does not see](members-and-clients.md#what-a-developer-does-not-see).
 
 Resolved variables are cached in memory per tenant and environment. The
 cache is dropped on every instance on any variable create, update or

@@ -22,7 +22,7 @@
               switched to another tenant does not export or import the wrong
               one. --%>
         <.link
-          :if={@tenant_id}
+          :if={@tenant_id && @can_build}
           id="systems-export-link"
           navigate={~p"/export?tenant_id=#{@tenant_id}"}
           class="alternera-btn alternera-btn-secondary alternera-btn-sm"

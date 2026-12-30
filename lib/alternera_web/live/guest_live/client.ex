@@ -28,6 +28,7 @@ defmodule AlterneraWeb.GuestLive.Client do
   require Logger
 
   alias Alternera.Accounts.{ClientApiKey, ClientKeys}
+  alias Alternera.Accounts.MemberName
   alias Alternera.Proxy.ClientUse
   alias Alternera.SystemActor
   alias AlterneraWeb.GuestLive.Scope
@@ -672,7 +673,7 @@ defmodule AlterneraWeb.GuestLive.Client do
 
   defp who(%{id: id}, %{id: id}), do: "you"
   defp who(%{name: name}, _me) when is_binary(name) and name != "", do: name
-  defp who(%{email: email}, _me) when not is_nil(email), do: to_string(email)
+  defp who(%{email: email} = user, _me) when not is_nil(email), do: MemberName.shown(user)
   defp who(_user, _me), do: "someone"
 
   @doc """

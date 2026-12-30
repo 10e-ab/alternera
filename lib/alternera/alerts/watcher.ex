@@ -47,6 +47,12 @@ defmodule Alternera.Alerts.Watcher do
       `minutes` minutes after a time it was due (the next time after its
       last run started, or after it was last changed). About its
       pipeline. It ends when a run starts.
+    * `not_inspected`: at least `count` HTTPS tunnels over the last `window`
+      minutes were passed through because no certificate could be made for
+      the host (`CallCounts.uninspected/2`). One alert for the tenant, about
+      up to #{5} of the hosts: what stops a certificate usually stops them
+      all, and the client picks the hostname, so an alert per host could be
+      made to fill the list.
     * own rules (`Alerts.OwnRule`): their matched calls and hits over
       their window, per place for a system, a host or all traffic, summed
       over every place for an API, a client or a pipeline. An alert is
@@ -54,7 +60,8 @@ defmodule Alternera.Alerts.Watcher do
       (`CallCounts.rule_pipelines/2`).
 
   An open alert is found again by its key and the first thing it is
-  about (the place, the client, the trigger's pipeline).
+  about (the place, the client, the trigger's pipeline); the one of
+  `not_inspected` by its key alone.
 
   A raised alert is kept current without an event while its condition
   lasts and says "raised again" at most every #{15} minutes. It ends
@@ -83,6 +90,8 @@ defmodule Alternera.Alerts.Watcher do
   @again_every 15 * 60
   @history_every 5 * 60
   @span 60
+  # How many hosts the alert about uninspected HTTPS names.
+  @max_hosts_named 5
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
@@ -164,7 +173,8 @@ defmodule Alternera.Alerts.Watcher do
   (`{counts, histograms}` as `CallCounts.rows/2` gives them, instead of
   asking the nodes), `history` (`%{usual: %{system => histogram}, quiet:
   %{system => {last_call, active_days}}}`, instead of reading it), and
-  `refusals` (as `CallCounts.refusals/2` gives them), `schedules` (as
+  `refusals` (as `CallCounts.refusals/2` gives them), `uninspected` (as
+  `CallCounts.uninspected/2` gives them), `schedules` (as
   `read_schedules/1` gives them), `pipelines` (`%{rule_id => [pipeline_id]}`)
   and `cache` (what the last call returned). Returns `{results, cache}`,
   results `{rule, place_key, :raised | :again | :ended}`, `place_key` a
@@ -189,6 +199,12 @@ defmodule Alternera.Alerts.Watcher do
           refusals:
             Keyword.get_lazy(opts, :refusals, fn ->
               gather_refusals(tenant_id, now_minute - @span)
+            end),
+          uninspected:
+            Keyword.get_lazy(opts, :uninspected, fn ->
+              multicall(:uninspected, [tenant_id, now_minute - @span], %{}, fn a, b ->
+                Map.merge(a, b, fn _k, x, y -> x + y end)
+              end)
             end),
           schedules:
             Keyword.get_lazy(opts, :schedules, fn -> schedules_if_watched(tenant_id, entry) end),
@@ -489,7 +505,7 @@ defmodule Alternera.Alerts.Watcher do
     watched =
       for rule <- entry.rules,
           rule.watched,
-          rule.id not in ["client_refused", "schedule"],
+          rule.id not in ["client_refused", "schedule", "not_inspected"],
           place <- places do
         key = "watch:" <> rule.id
 
@@ -508,6 +524,7 @@ defmodule Alternera.Alerts.Watcher do
     watched ++
       refused(by_id["client_refused"], entry, figures.refusals, now_minute) ++
       schedules(by_id["schedule"], figures.schedules, now) ++
+      not_inspected(by_id["not_inspected"], entry, figures.uninspected, now_minute) ++
       own(tenant_id, entry, places, figures, now_minute)
   end
 
@@ -659,6 +676,70 @@ defmodule Alternera.Alerts.Watcher do
   end
 
   defp schedules(_rule, _schedules, _now), do: []
+
+  # "HTTPS could not be inspected": one verdict for the tenant, about the
+  # hosts with the most tunnels. Without any it is about nothing, until
+  # `with_first/2` gives it what the open alert is about.
+  defp not_inspected(%{watched: true} = rule, entry, uninspected, now_minute) do
+    n = rule.numbers
+    from = now_minute - n["window"] + 1
+
+    by_subject =
+      for {{subject, minute}, count} <- uninspected,
+          minute >= from,
+          Settings.for_system(rule, subject) != :not_watched,
+          reduce: %{} do
+        acc -> Map.update(acc, subject, count, &(&1 + count))
+      end
+
+    about =
+      by_subject
+      |> Enum.sort_by(fn {subject, count} -> {-count, subject} end)
+      |> Enum.take(@max_hosts_named)
+      |> Enum.map(fn {subject, _count} -> subject_thing(entry, subject) end)
+
+    place = %{subject: :any, name: "HTTPS", key: "https", system?: false, about: about}
+    count = by_subject |> Map.values() |> Enum.sum()
+
+    cond do
+      not rule.enabled ->
+        [{"watch:not_inspected", place, nil, :off}]
+
+      count >= n["count"] ->
+        connections = if count == 1, do: "1 HTTPS connection", else: "#{count} HTTPS connections"
+
+        [
+          {:breach,
+           %{
+             "title" => "HTTPS could not be inspected",
+             "summary" =>
+               "#{connections} in the last #{n["window"]} minutes went through unread, because " <>
+                 "the proxy could not make a certificate for the host. Hosts: " <>
+                 "#{Enum.map_join(about, ", ", & &1["name"])}#{if map_size(by_subject) > length(about), do: " and more"}. No rule, pipeline or recording saw what they carried. The server's " <>
+                 "error log says why.",
+             "closes_when" => "Closes by itself after #{n["over_after"]} minutes without it",
+             "data" => %{"count" => count},
+             "detail" => connections,
+             "again_text" => "Still not inspected: #{connections} in #{n["window"]} minutes."
+           }}
+          |> with_key("watch:not_inspected", place, rule)
+        ]
+
+      true ->
+        [with_key(:clear, "watch:not_inspected", place, rule)]
+    end
+  end
+
+  defp not_inspected(_rule, _entry, _uninspected, _now_minute), do: []
+
+  defp subject_thing(_entry, {:host, host}), do: About.host(host)
+
+  defp subject_thing(entry, system_id) do
+    case Enum.find(entry.systems, &(&1.id == system_id)) do
+      nil -> About.thing("system", system_id, nil)
+      system -> About.system(system)
+    end
+  end
 
   defp own_key(rule), do: "watch:own:" <> rule.id
 
@@ -898,6 +979,7 @@ defmodule Alternera.Alerts.Watcher do
     if Enum.any?(verdicts, &match?({_, _, _, :breach, _}, &1)) or Map.get(entry, :open?, true) do
       case Book.open_watched(tenant_id) do
         {:ok, open} ->
+          verdicts = Enum.flat_map(verdicts, &with_first(&1, open))
           open = Map.new(open, &{{&1.key, first_ref(&1)}, &1})
 
           {results, spoken} =
@@ -932,6 +1014,23 @@ defmodule Alternera.Alerts.Watcher do
       {[], entry}
     end
   end
+
+  # The tenant's one `not_inspected` alert is the open one, whichever hosts it
+  # is about now: the verdict takes over what that is about, and with none
+  # open and nothing to be about there is no verdict.
+  defp with_first(verdict, open) when elem(verdict, 0) == "watch:not_inspected" do
+    place = elem(verdict, 1)
+
+    about =
+      case Enum.find(open, &(&1.key == "watch:not_inspected")) do
+        nil -> place.about
+        alert -> Enum.take(About.distinct(alert.about ++ place.about), @max_hosts_named)
+      end
+
+    if about == [], do: [], else: [put_elem(verdict, 1, %{place | about: about})]
+  end
+
+  defp with_first(verdict, _open), do: [verdict]
 
   defp first_ref(%{about: [first | _]}), do: About.ref(first)
   defp first_ref(_alert), do: nil

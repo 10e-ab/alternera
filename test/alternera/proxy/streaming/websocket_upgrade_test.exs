@@ -362,6 +362,24 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgradeTest do
       assert {:error, :closed} = upstream_after
     end
 
+    test "a head a client could read another way is not relayed", ctx do
+      {result, client_got, upstream_after} =
+        answer_upgrade(ctx, "HTTP/1.1 403 No\nX-Hidden: 1\r\nContent-Length: 0\r\n\r\n")
+
+      assert {:error, {:upstream_recv, :invalid_response_head}} = result
+      assert client_got =~ ~r/\AHTTP\/1\.1 5\d\d/
+      refute client_got =~ "X-Hidden"
+      assert {:error, :closed} = upstream_after
+    end
+
+    test "nor one with a control character in a field", ctx do
+      {result, client_got, _upstream_after} =
+        answer_upgrade(ctx, "HTTP/1.1 403 No\r\nX-A: 1\nX-Hidden: 1\r\n\r\n")
+
+      assert {:error, {:upstream_recv, :invalid_response_head}} = result
+      refute client_got =~ "X-Hidden"
+    end
+
     test "a 101 without Sec-WebSocket-Accept is answered 502", ctx do
       {result, client_got, _upstream_after} =
         answer_upgrade(

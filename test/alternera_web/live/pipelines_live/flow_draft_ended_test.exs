@@ -10,6 +10,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowDraftEndedTest do
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Editing.Session
   alias Alternera.Editing.Sessions
   alias Alternera.MaskingFixtures
@@ -110,7 +111,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowDraftEndedTest do
 
       {path, flash} = assert_redirect(view)
       assert path == "/pipelines/#{id}/flow?pipeline_layout=vertical"
-      assert flash["info"] =~ "created by #{admin.name || admin.email}"
+      assert flash["info"] =~ "created by #{MemberName.shown(admin)}"
       assert [_one] = pipelines(tenant)
     end
 
@@ -247,7 +248,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowDraftEndedTest do
       assert "pipeline-flow:#{id}" in tab_keys(view)
       refute key in tab_keys(view)
       assert_push_event(view, "notification", %{message: message})
-      assert message =~ "created by #{admin.name || admin.email}"
+      assert message =~ "created by #{MemberName.shown(admin)}"
 
       tab = :sys.get_state(view.pid).socket.assigns.tabs.tabs |> Enum.find(&(&1.key =~ id))
       assert tab.state.editing?

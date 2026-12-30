@@ -67,8 +67,10 @@ defmodule Alternera.Proxy.SecureIngress.SessionTickets do
   OTP gap. It gets the same replica with these differences:
 
     * **One tracker per site.** A tracker's key is what encrypts its
-      tickets, and OTP's ticket has no place for a server name, so the only
-      way to keep a ticket on the site that issued it is a key per site. A
+      tickets, so a key per site keeps a ticket on the site that issued it.
+      OTP's ticket carries the server name since 29.2, but OTP compares it
+      only where an `sni_fun` chose the certificate, and never when the
+      client sends no name; the key holds for every connection. A
       ticket offered to another site, of the same tenant or another, does
       not decrypt there and the client gets a full handshake.
     * The tracker goes onto the connection before `:ssl` reads the hello,

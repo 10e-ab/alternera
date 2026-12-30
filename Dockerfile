@@ -7,9 +7,9 @@
 # This file is based on these images:
 #
 #   - https://hub.docker.com/r/hexpm/elixir/tags - for the build image
-#   - https://hub.docker.com/_/debian/tags?name=trixie-20261027-slim - for the release image
+#   - https://hub.docker.com/_/debian/tags?name=trixie-20261218-slim - for the release image
 #   - https://pkgs.org/ - resource for finding needed packages
-#   - Ex: docker.io/hexpm/elixir:1.20.4-erlang-29.1.2-debian-trixie-20261027-slim
+#   - Ex: docker.io/hexpm/elixir:1.20.5-erlang-29.2.1-debian-trixie-20261218-slim
 #
 # DEBIAN_VERSION is trixie, not bookworm, for OpenSSL: bookworm ships 3.0,
 # whose `crypto:supports()` reports NO KEMs, so `ssl:groups(:default)` has no
@@ -17,9 +17,9 @@
 # exchange (CONFORMANCE_FINDINGS.md F28 — testssl `FS_KEMs`). Trixie ships
 # OpenSSL 3.5, which has ML-KEM. Builder and runner must move together: the
 # release links the runner image's libcrypto at run time.
-ARG ELIXIR_VERSION=1.20.4
-ARG OTP_VERSION=29.1.2
-ARG DEBIAN_VERSION=trixie-20261027-slim
+ARG ELIXIR_VERSION=1.20.5
+ARG OTP_VERSION=29.2.1
+ARG DEBIAN_VERSION=trixie-20261218-slim
 
 ARG BUILDER_IMAGE="docker.io/hexpm/elixir:${ELIXIR_VERSION}-erlang-${OTP_VERSION}-debian-${DEBIAN_VERSION}"
 ARG RUNNER_IMAGE="docker.io/debian:${DEBIAN_VERSION}"

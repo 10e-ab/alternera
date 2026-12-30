@@ -22,6 +22,7 @@ defmodule Alternera.Intakes.Mail do
   require Ash.Query
   require Logger
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Intakes.{Intake, Owners}
   alias Alternera.Landscape.{Person, PersonMail, SystemRole}
   alias Alternera.MailAddresses
@@ -160,7 +161,7 @@ defmodule Alternera.Intakes.Mail do
 
   defp requester_words(intake) do
     case Ash.load(intake, :requester, actor: SystemActor.new(), tenant: intake.tenant_id) do
-      {:ok, %{requester: %{} = user}} -> user.name || to_string(user.email)
+      {:ok, %{requester: %{} = user}} -> MemberName.shown(user)
       _ -> "Someone"
     end
   end

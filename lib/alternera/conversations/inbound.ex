@@ -1,8 +1,9 @@
 defmodule Alternera.Conversations.Inbound do
   @moduledoc """
-  Mail forwarded to Alternera (plan 072 phase 8). `receive_mail/1` takes a
-  raw message (RFC 5322, as a mail server hands it on), finds the systems
-  and requests its recipients name (`Alternera.MailAddresses`), and for
+  Mail forwarded to Alternera (plan 072 phase 8). `receive_mail/2` takes a
+  raw message (RFC 5322, as a mail server hands it on) and the addresses
+  the mail server took it for, finds the systems and requests those name
+  (`Alternera.MailAddresses`), and for
   each one adds the mail to that subject's conversation as a message of
   kind `:mail` and its attachments to its documents, tied to the message.
 
@@ -10,9 +11,22 @@ defmodule Alternera.Conversations.Inbound do
   the text holds a forwarded mail (a `From:` line after a "Forwarded" or
   "Original Message" marker), the author is that mail's sender and the
   member is `forwarded_by`. The author is matched to a person in People by
-  address. Every address on the mail that nobody in People has, and that
+  address. The name on a mail is its sender's to choose, so a person and a
+  member are shown under the name they have here, and anyone else with their
+  address after the name. Every address on the mail that nobody in People has, and that
   is not a member's or Alternera's own, is counted as seen
   (`SeenAddress`), unless it was ignored.
+
+  Anyone can write anything in a message, its To and From included. So the
+  recipients are the envelope's, which only the mail server knows, and no
+  header of the message adds one; and the sender counts because the caller
+  has checked that the mail server found the `From:` domain authentic
+  (`MailInboundController`). A mail that does not name exactly one sender
+  is refused with `{:error, :no_sender}`, since what was checked could be
+  another than the one shown (the address is read before encoded words are
+  decoded, as the mail server reads it), and an automatic reply (RFC 3834) with
+  `{:error, :automatic_reply}`: it answers a mail Alternera sent, and
+  would be answered by another.
 
   A mail whose recipients name nothing here is refused with
   `{:error, :no_recipient}`; one that cannot be read with
@@ -22,6 +36,7 @@ defmodule Alternera.Conversations.Inbound do
   require Ash.Query
   require Logger
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Conversations.{SeenAddress, Threads}
   alias Alternera.Landscape.{People, Systems}
   alias Alternera.MailAddresses
@@ -31,32 +46,58 @@ defmodule Alternera.Conversations.Inbound do
   @automatic ~r/^(no-?reply|do-?not-?reply|notifications?|mailer-daemon|postmaster|bounces?|alerts?|system)[@+._-]/i
 
   @doc """
-  Receives one mail. Answers `{:ok, [%{tenant_id, subject, message}]}`, one
-  for each system or request it was added to.
+  Receives one mail for `recipients`, the addresses of its envelope.
+  Answers `{:ok, [%{tenant_id, subject, message}]}`, one for each system or
+  request it was added to. A refusal is logged with its reason.
   """
-  def receive_mail(raw) when is_binary(raw) do
+  @spec receive_mail(binary(), [String.t()]) ::
+          {:ok, [map()]}
+          | {:error, :no_recipient | :no_sender | :automatic_reply | :unreadable}
+  def receive_mail(raw, recipients) when is_binary(raw) and is_list(recipients) do
     with {:ok, mail} <- read(raw),
-         [_ | _] = targets <- targets(mail) do
+         :ok <- one_sender(mail),
+         :ok <- no_reply(mail),
+         [_ | _] = targets <- targets(recipients) do
       {:ok, Enum.flat_map(targets, &deliver(&1, mail))}
     else
       [] ->
-        Logger.warning(
-          "Inbound mail: no recipient names a system or request here (#{inspect(recipients_of(raw))})"
-        )
+        refuse(:no_recipient, "no recipient names a system or request here", recipients)
 
-        {:error, :no_recipient}
+      {:error, :no_sender} ->
+        refuse(:no_sender, "it does not name one sender", recipients)
 
-      {:error, reason} ->
-        {:error, reason}
+      {:error, :automatic_reply} ->
+        refuse(:automatic_reply, "it is an automatic reply", recipients)
+
+      # Logged by `read/1`.
+      {:error, :unreadable} ->
+        {:error, :unreadable}
     end
   end
 
-  defp recipients_of(raw) do
-    case read(raw) do
-      {:ok, mail} -> mail.recipients
-      _ -> []
-    end
+  defp refuse(reason, words, recipients) do
+    Logger.warning("Inbound mail refused: #{words} (for #{inspect(recipients)})")
+    {:error, reason}
   end
+
+  # One address and nothing that another reader could take for it: DMARC was
+  # checked on the one the mail server read.
+  defp one_sender(%{senders: [%{address: address} = one]}) do
+    if Regex.match?(~r/^[^\s<>()\[\]\\,;:"@]+@[^\s<>()\[\]\\,;:"@?=]+$/, address) and
+         not other_address?(one),
+       do: :ok,
+       else: {:error, :no_sender}
+  end
+
+  defp one_sender(_mail), do: {:error, :no_sender}
+
+  # `a@one.example <b@two.example>`: an address where the name goes, out of
+  # quotes, is one to some readers.
+  defp other_address?(%{bare: bare, address: address}),
+    do: String.contains?(bare, "@") and String.downcase(bare) != address
+
+  defp no_reply(%{auto_submitted: "auto-replied" <> _}), do: {:error, :automatic_reply}
+  defp no_reply(_mail), do: :ok
 
   # --- Reading the mail ---------------------------------------------
 
@@ -66,25 +107,23 @@ defmodule Alternera.Conversations.Inbound do
     # read as Latin-1 instead (`utf8/1`).
     {type, subtype, headers, params, body} = :mimemail.decode(raw, encoding: :none)
 
-    headers =
-      Enum.map(headers, fn {name, value} -> {String.downcase(name), decode_words(value)} end)
+    # Addresses are read from the headers as they came: an encoded word is
+    # text, and what it holds is never an address (RFC 2047, section 5).
+    raw = Enum.map(headers, fn {name, value} -> {String.downcase(name), raw_text(value)} end)
+    headers = Enum.map(raw, fn {name, value} -> {name, decode_words(value)} end)
 
     {text, html, attachments} = parts({type, subtype, headers, params, body})
 
+    senders = raw |> all_headers("from") |> Enum.flat_map(&addresses/1)
+
     {:ok,
      %{
-       from: header(headers, "from") |> addresses() |> List.first(),
-       to: addresses(header(headers, "to")),
-       cc: addresses(header(headers, "cc")),
-       recipients:
-         ["to", "cc", "delivered-to", "x-original-to", "envelope-to"]
-         |> Enum.flat_map(
-           &(headers
-             |> all_headers(&1)
-             |> Enum.flat_map(fn value -> addresses(value) end))
-         )
-         |> Enum.map(& &1.address)
-         |> Enum.uniq(),
+       from: List.first(senders),
+       senders: senders,
+       auto_submitted:
+         headers |> header("auto-submitted") |> to_string() |> String.trim() |> String.downcase(),
+       to: addresses(header(raw, "to")),
+       cc: addresses(header(raw, "cc")),
        subject: header(headers, "subject"),
        date: parse_date(header(headers, "date")),
        text: text || html_to_text(html) || "",
@@ -106,6 +145,9 @@ defmodule Alternera.Conversations.Inbound do
       nil -> nil
     end
   end
+
+  defp raw_text(value) when is_binary(value), do: utf8(value)
+  defp raw_text(value), do: value
 
   defp all_headers(headers, name), do: for({^name, value} <- headers, do: value)
 
@@ -210,11 +252,14 @@ defmodule Alternera.Conversations.Inbound do
     value
     |> split_list()
     |> Enum.flat_map(fn part ->
-      case Regex.run(~r/^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/, part) do
-        [_, name, address] ->
+      case Regex.run(~r/^\s*("?)([^"<]*?)"?\s*<([^>]+)>\s*$/, part) do
+        [_, quote, name, address] ->
+          name = String.trim(name)
+
           [
             %{
-              name: blank_to_nil(String.trim(name)),
+              name: display_name(name),
+              bare: if(quote == "", do: name, else: ""),
               address: String.downcase(String.trim(address))
             }
           ]
@@ -223,10 +268,20 @@ defmodule Alternera.Conversations.Inbound do
           trimmed = String.trim(part)
 
           if String.contains?(trimmed, "@"),
-            do: [%{name: nil, address: String.downcase(trimmed)}],
+            do: [%{name: nil, bare: "", address: String.downcase(trimmed)}],
             else: []
       end
     end)
+  end
+
+  # A name as it reads: its encoded words decoded, without what would make
+  # it look like an address of its own.
+  defp display_name(name) do
+    name
+    |> decode_words()
+    |> String.replace(~r/[<>\p{Cc}]/u, "")
+    |> String.trim()
+    |> blank_to_nil()
   end
 
   # A comma inside quotes is part of a name.
@@ -298,8 +353,8 @@ defmodule Alternera.Conversations.Inbound do
 
   # --- Where it goes -------------------------------------------------
 
-  defp targets(mail) do
-    mail.recipients
+  defp targets(recipients) do
+    recipients
     |> Enum.map(&MailAddresses.parse/1)
     |> Enum.flat_map(fn
       {:ok, slug, subject} -> resolve(slug, subject)
@@ -360,16 +415,18 @@ defmodule Alternera.Conversations.Inbound do
 
   defp deliver({tenant_id, subject}, mail) do
     actor = SystemActor.new()
-    members = member_addresses(tenant_id)
+    members = members_by_address(tenant_id)
     people = people_by_address(tenant_id)
     {author, forwarded_by} = author(mail, members)
+    person = Map.get(people, author.address)
+    known = person || Map.get(members, author.address)
 
     attrs = %{
       kind: :mail,
       subject: mail.subject && String.slice(mail.subject, 0, 300),
       body: String.slice(mail.text, 0, 100_000),
-      author_name: author_name(author),
-      author_person_id: people |> Map.get(author && author.address) |> then(&(&1 && &1.id)),
+      author_name: author_name(author, known),
+      author_person_id: person && person.id,
       said_at: mail.date || DateTime.utc_now(),
       forwarded_by: forwarded_by
     }
@@ -410,11 +467,9 @@ defmodule Alternera.Conversations.Inbound do
     end
   end
 
-  defp author(%{from: nil}, _members), do: {nil, nil}
-
   defp author(%{from: from} = mail, members) do
-    case {MapSet.member?(members, from.address), forwarded_from(mail.text)} do
-      {true, %{} = original} -> {original, from.name || from.address}
+    case {Map.get(members, from.address), forwarded_from(mail.text)} do
+      {%{} = member, %{} = original} -> {original, String.slice(member.name, 0, 200)}
       _ -> {from, nil}
     end
   end
@@ -435,25 +490,32 @@ defmodule Alternera.Conversations.Inbound do
     end
   end
 
-  defp author_name(nil), do: "Someone"
-  defp author_name(%{name: name}) when is_binary(name), do: name
-  defp author_name(%{address: address}), do: address
+  # Whom the address is known to be, by the name they have here.
+  defp author_name(_author, %{name: name}), do: String.slice(name, 0, 200)
 
-  defp member_addresses(tenant_id) do
+  defp author_name(%{name: name, address: address}, nil) when is_binary(name),
+    do: "#{String.slice(name, 0, 80)} <#{String.slice(address, 0, 110)}>"
+
+  defp author_name(%{address: address}, nil), do: String.slice(address, 0, 200)
+
+  # The tenant's members as `%{name}` by lower-cased address.
+  defp members_by_address(tenant_id) do
     %{rows: rows} =
       Alternera.Repo.query!(
-        "SELECT lower(u.email::text) FROM users u JOIN user_tenant_memberships m ON m.user_id = u.id WHERE m.tenant_id = $1 AND m.role <> 'guest'",
+        "SELECT lower(u.email::text), u.id, u.name FROM users u JOIN user_tenant_memberships m ON m.user_id = u.id WHERE m.tenant_id = $1 AND m.role <> 'guest'",
         [Ecto.UUID.dump!(tenant_id)]
       )
 
-    MapSet.new(rows, fn [email] -> email end)
+    Map.new(rows, fn [email, id, name] ->
+      {email, %{name: MemberName.shown(%{id: Ecto.UUID.load!(id), name: name})}}
+    end)
   rescue
     error ->
       Logger.error(
         "Inbound mail: reading the members of #{tenant_id} failed: #{Exception.message(error)}"
       )
 
-      MapSet.new()
+      %{}
   end
 
   defp people_by_address(tenant_id) do
@@ -475,10 +537,9 @@ defmodule Alternera.Conversations.Inbound do
     domain = MailAddresses.domain()
 
     [author, mail.from | mail.to ++ mail.cc]
-    |> Enum.reject(&is_nil/1)
     |> Enum.uniq_by(& &1.address)
     |> Enum.reject(fn %{address: address} ->
-      MapSet.member?(members, address) or Map.has_key?(people, address) or
+      Map.has_key?(members, address) or Map.has_key?(people, address) or
         (domain && String.ends_with?(address, "@" <> domain))
     end)
     |> Enum.each(&count_seen(tenant_id, &1, mail))

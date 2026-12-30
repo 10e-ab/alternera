@@ -72,6 +72,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
   alias Alternera.Proxy.ReverseHeaders
   alias Alternera.Proxy.Simulated
   alias Alternera.Proxy.Streaming.H1ChunkedDecoder
+  alias Alternera.Proxy.Streaming.H1Grammar
   alias Alternera.Proxy.Streaming.H1PoolForwarder
   alias Alternera.Proxy.Streaming.HeaderFold
   alias Alternera.Proxy.Streaming.Recording
@@ -1643,8 +1644,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
           {pos, 4} ->
             head = binary_part(acc, 0, pos + 4)
             rest = binary_part(acc, pos + 4, byte_size(acc) - pos - 4)
-            status = parse_status(head)
-            {:ok, head, rest, status}
+            with {:ok, status} <- parse_status(head), do: {:ok, head, rest, status}
 
           :nomatch ->
             if byte_size(acc) > @max_response_head_bytes do
@@ -1662,19 +1662,18 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
   defp do_recv(sock, :tcp, len, timeout), do: :gen_tcp.recv(sock, len, timeout)
   defp do_recv(sock, :tls, len, timeout), do: :ssl.recv(sock, len, timeout)
 
+  # The head goes to the client as it was received, so one it could read
+  # another way is refused, as on the H1 path. Folded field lines are
+  # taken here (`parse_response_headers/1`), so of a field line only the
+  # control characters are checked.
   defp parse_status(head_bytes) do
-    case head_bytes do
-      <<"HTTP/", _major::binary-size(1), ".", _minor::binary-size(1), " ", rest::binary>> ->
-        case rest do
-          <<a, b, c, _::binary>> when a in ?0..?9 and b in ?0..?9 and c in ?0..?9 ->
-            (a - ?0) * 100 + (b - ?0) * 10 + (c - ?0)
+    [status_line | lines] = :binary.split(head_bytes, HeaderUtils.crlf(), [:global])
 
-          _ ->
-            0
-        end
-
-      _ ->
-        0
+    with {:ok, status, _version} <- H1Grammar.status_line(status_line),
+         false <- Enum.any?(lines, &H1Grammar.control_char?/1) do
+      {:ok, status}
+    else
+      _refused -> {:error, {:upstream_recv, :invalid_response_head}}
     end
   end
 

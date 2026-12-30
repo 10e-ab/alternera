@@ -272,17 +272,11 @@ defmodule Alternera.Proxy.Streaming.Http1Head do
   def invalid_field_line?(line) do
     case :binary.split(line, HeaderUtils.colon()) do
       [_no_colon] -> true
-      [raw_name, raw_value] -> not token?(raw_name) or control_char_in_value?(raw_value)
+      [raw_name, raw_value] -> not token?(raw_name) or H1Grammar.control_char?(raw_value)
     end
   end
 
   defdelegate token?(bin), to: Alternera.Proxy.Streaming.H1Grammar
-
-  # HTAB (0x09) is legal inside a field value; every other C0 control, and
-  # DEL, is not.
-  defp control_char_in_value?(value) do
-    for(<<c <- value>>, (c < 0x20 and c != 0x09) or c == 0x7F, do: c) != []
-  end
 
   @doc """
   True when the request line carries an `HTTP/x.y` version token.

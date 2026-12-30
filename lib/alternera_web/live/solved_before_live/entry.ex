@@ -21,6 +21,7 @@ defmodule AlterneraWeb.SolvedBeforeLive.Entry do
 
   import AlterneraWeb.Components.RecordPage
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Alerts.{Book, Entry, SolvedBefore}
   alias Alternera.Landscape.{People, Systems}
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
@@ -290,7 +291,7 @@ defmodule AlterneraWeb.SolvedBeforeLive.Entry do
     end
   end
 
-  defp who(socket), do: to_string(socket.assigns.current_user.email)
+  defp who(socket), do: MemberName.shown(socket.assigns.current_user)
 
   defp entry_path(socket, query) do
     SystemsComponents.href(

@@ -767,41 +767,45 @@ defmodule Alternera.Assistant.Turn.Api do
         call(spec, client, use)
 
       true ->
-        request = %{
-          tool_name: @prefix <> use.name,
-          input: use.input,
-          tool_use_id: use.id,
-          user_id: spec.user_id
-        }
+        ask_and_call(spec, client, use)
+    end
+  end
 
-        case Permissions.ask(spec.conversation_id, request) do
-          {:ok, :allowed} ->
-            call(spec, client, use)
+  defp ask_and_call(spec, client, use) do
+    request = %{
+      tool_name: @prefix <> use.name,
+      input: use.input,
+      tool_use_id: use.id,
+      user_id: spec.user_id
+    }
 
-          {:ok, :denied} ->
-            tool_result(use, "Denied in the assistant sidebar", true)
+    case Permissions.ask(spec.conversation_id, request) do
+      {:ok, :allowed} ->
+        call(spec, client, use)
 
-          {:ok, {:refused, message}} ->
-            tool_result(use, message, true)
+      {:ok, :denied} ->
+        tool_result(use, "Denied in the assistant sidebar", true)
 
-          {:ok, :timed_out} ->
-            tool_result(
-              use,
-              "No answer in the assistant sidebar within #{Permissions.timeout_minutes()} minutes",
-              true
-            )
+      {:ok, {:refused, message}} ->
+        tool_result(use, message, true)
 
-          {:error, reason} ->
-            Logger.error(
-              "[Assistant] conversation #{spec.conversation_id}: the card for #{use.name} failed: #{inspect(reason)}"
-            )
+      {:ok, :timed_out} ->
+        tool_result(
+          use,
+          "No answer in the assistant sidebar within #{Permissions.timeout_minutes()} minutes",
+          true
+        )
 
-            tool_result(
-              use,
-              "The assistant sidebar could not ask the user, so the tool was not run",
-              true
-            )
-        end
+      {:error, reason} ->
+        Logger.error(
+          "[Assistant] conversation #{spec.conversation_id}: the card for #{use.name} failed: #{inspect(reason)}"
+        )
+
+        tool_result(
+          use,
+          "The assistant sidebar could not ask the user, so the tool was not run",
+          true
+        )
     end
   end
 
@@ -925,6 +929,9 @@ defmodule Alternera.Assistant.Turn.Api do
     do: "the model API sent nothing for 10 minutes, so the turn was ended"
 
   defp describe({:unreachable, _error}), do: "the model API could not be reached"
+
+  defp describe({:too_large, bytes}),
+    do: "the model API sent more than #{div(bytes, 1024 * 1024)} MB and was not read further"
 
   defp describe({:stream, :cut_off}),
     do: "the model API reported an error: the answer ended before it was complete"

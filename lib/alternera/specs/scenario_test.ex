@@ -36,6 +36,8 @@ defmodule Alternera.Specs.ScenarioTest do
 
   json_api do
     type "spec_scenario_test"
+    derive_filter? false
+    derive_sort? false
 
     # The reads; what changes one is in the MCP tools' module, which has a
     # route per operation (`Alternera.Mcp.ApiRoutes`).
@@ -131,7 +133,10 @@ defmodule Alternera.Specs.ScenarioTest do
 
     belongs_to :pipeline_test, Alternera.Testing.PipelineTest do
       allow_nil? false
-      public? true
+      # Not public: the JSON:API's `fields[spec_scenario_test]` would embed
+      # the test's recorded input through its unmasked primary read.
+      public? false
+      attribute_public? true
       attribute_writable? true
     end
   end

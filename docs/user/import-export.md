@@ -172,10 +172,9 @@ this": untick what you want to leave out or keep as it is.
   additions and history, and an event, use or addition written only on
   the target stays. An entry keeps its system when the file names none
   or one the target lacks. A watched rule's systems that differ become
-  the file's: one the file does not list is removed. Anyone who can open the page can
-  import these, but for the alert rules, which only a tenant admin
-  changes: for anyone else the preview warns that they are left out and
-  counts them as skipped. **Results** has a card for each
+  the file's: one the file does not list is removed. What of these an
+  import writes follows
+  [who runs it](#requests-tasks-messages-and-alerts). **Results** has a card for each
   kind with what was created, updated, left unchanged, skipped or
   refused, and why, and lists what came in without something it named.
 
@@ -290,9 +289,21 @@ files your system adds (`.DS_Store`, `__MACOSX`) are ignored.
 
 ## Exporting
 
-Every export is a browser download authenticated by your session, and
-any member of the tenant may take one (a member who may not see recorded
-values gets [a masked export](#a-masked-export)).
+Exporting needs the `developer` or `tenant_admin` role
+([roles](members-and-clients.md#what-each-role-may-do)). A `log_viewer`
+reads the tenant and exports nothing of it: the **Export** buttons are not
+shown to them, and the pages, the API and the MCP tools refuse with
+"Exporting needs the developer or tenant admin role" or `403`. That goes
+for every file on this page, and for a [release](pipelines.md#releases), a
+[resource's CSV](resources.md#importing-and-exporting-csv), a
+[request as Markdown](requests.md#what-the-assistant-reads), an
+[API definition](api-definitions.md)'s **Download** and the
+[quantum readiness](quantum-readiness.md#export) inventory. A log viewer
+can still save one recorded body or one attached file they are reading.
+
+An export from the web application is a download authenticated by your
+session. Someone who may not see recorded values gets
+[a masked export](#a-masked-export).
 
 ### Choosing what to export
 
@@ -382,7 +393,8 @@ do not have access to this tenant".
 API keys reach the same exports, and more, under
 `/api/tenants/:tenant_id` ([API keys](api.md#api-keys)); a tenant the
 key's owner may not act in answers `403` "You do not have access to this
-tenant":
+tenant", and so does a `log_viewer` key, with "Exporting needs the
+developer or tenant admin role":
 
 | Route | Answers |
 |-------|---------|
@@ -637,6 +649,36 @@ this tenant". The writes need the roles the resources demand:
   **Resources** checkbox is unticked and disabled, marked "(needs the
   tenant admin role)".
 
+#### Requests, tasks, messages and alerts
+
+Anyone who can open the page can import these, and an import does what
+its importer may do by hand:
+
+- An **Administrator** restores. A new record comes in as the file has it,
+  with its status, history and who did what, and one the target has is
+  brought up to the file.
+- **Anyone else** adds. A new record comes in as their own: a request of
+  theirs, a draft or just submitted, with no assignee, yeses, builds or
+  history; a task they added, with only their own recorded time and
+  activity; an alert they raised; a Solved before entry they wrote and,
+  when published, checked. Of a request, a task or a Solved before entry
+  the target has, they change what they may edit on its page: what a
+  request says and its plan, what a task says and its state, an entry's
+  text, system and where it shows. A submitted request gets a new version
+  in their name. Its history, status, yeses and what other people said stay
+  as they are, and the preview says so. A record that differs only in
+  those, one they may not edit, and any message, file or alert that differs
+  is left as it is, counted as skipped, and the preview warns of it.
+- Request types, and a request's plan and links, need Developer or
+  Administrator; alert rules need Administrator. For anyone else they are
+  left out with a warning.
+
+A file can be written by hand, so nothing in it is taken as somebody's own
+word. A message by someone other than the importer shows as **Recorded by**
+the importer, a document as "(imported by …)" after its author, and a
+request, a task, an alert and a Solved before entry say in their history
+who imported them.
+
 Over the API an import by a key without the test role counts each test
 as failed; MCP's `import_apply` needs Developer or Administrator. Below
 Developer, the preview leaves the file's clients out (with a warning), the
@@ -847,7 +889,9 @@ the reason.
 
 A [request](requests.md) with its tasks, conversation and documents is
 a record of work, and the file carries all of it, so both update modes
-treat it alike: one the target already has is brought up to the file.
+treat it alike: one the target already has is brought up to the file when
+an Administrator imports it, and as far as they may edit it when
+[anyone else](#requests-tasks-messages-and-alerts) does.
 The request's fields, answers, flows, plan and status are written from
 the file, and its history, revisions and links are replaced by the
 file's, so a change made on the target since the last import is

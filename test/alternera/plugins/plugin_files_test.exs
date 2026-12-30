@@ -7,6 +7,7 @@ defmodule Alternera.Plugins.PluginFilesTest do
   """
   use Alternera.DataCase, async: true
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Pipelines.Validation
   alias Alternera.Plugin.Provisional.Files
   alias Alternera.TestHelpers
@@ -32,10 +33,10 @@ defmodule Alternera.Plugins.PluginFilesTest do
 
     assert {:ok, %{new?: false}} = Files.put(tenant, @plugin, "abc", %{}, uploaded_by: admin)
 
-    assert {:ok, %{size: 3, meta: %{"k" => 1}, uploaded_by: email}} =
+    assert {:ok, %{size: 3, meta: %{"k" => 1}, uploaded_by: uploader}} =
              Files.info(tenant, @plugin, digest)
 
-    assert email =~ "@test.com"
+    assert uploader == MemberName.shown(%{id: admin})
     assert {:ok, "abc"} = Files.bytes(tenant, @plugin, digest)
     assert {:ok, "abc"} = Files.any_bytes(@plugin, digest)
 

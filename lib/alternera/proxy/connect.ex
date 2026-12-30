@@ -15,6 +15,7 @@ defmodule Alternera.Proxy.Connect do
   entry, to avoid a `Connect` -> `HttpProxyServer` module cycle).
   """
   require Logger
+  alias Alternera.CallCounts
   alias Alternera.HeaderUtils
   alias Alternera.Proxy.BridgePolicy
   alias Alternera.Proxy.CertificateError
@@ -827,6 +828,8 @@ defmodule Alternera.Proxy.Connect do
               host: host,
               reason: passthrough_reason(reason)
             })
+
+            count_uninspected(reason, tenant_id, host, port)
           end
 
           handle_passthrough_connect(socket, host, port, user_id, auth_info, request_data)
@@ -859,6 +862,16 @@ defmodule Alternera.Proxy.Connect do
 
     ProxyHelpers.close_socket(socket)
   end
+
+  @doc """
+  Counts a tunnel passed through because `mitm_certificate_for/2` answered
+  `reason`, for the alert "HTTPS could not be inspected"
+  (`Alternera.CallCounts`). Not where the tenant has no CA.
+  """
+  def count_uninspected(:no_active_ca, _tenant_id, _host, _port), do: :ok
+
+  def count_uninspected(_reason, tenant_id, host, port),
+    do: CallCounts.count_uninspected(tenant_id, host, port)
 
   # `:no_active_ca` is the configured CA-removal behavior (tenant hasn't
   # installed/activated a CA yet) — not an error. Log it quietly so it doesn't

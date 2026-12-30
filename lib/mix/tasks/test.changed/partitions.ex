@@ -60,8 +60,8 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
   @tls_port_base 24_000
   @port_slots 300
   # `use SomeCase, async: true`, the options on one line or continued on
-  # the indented lines that follow.
-  @async_use ~r/^[ \t]*use[ \t]+[\w.]+,(?:[^\n]*\n[ \t]+)*?[^\n]*?\basync:\s*true/m
+  # the next while a line ends in a comma.
+  @async_use ~r/^[ \t]*use[ \t]+[\w.]++(?:[^\n]*,[ \t]*\n)*[^\n]*?\basync:\s*true/m
   @ports_per_slot 10
 
   @doc """
@@ -219,8 +219,8 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
 
   @doc false
   # Serial unless its `use …Case` options say `async: true`, as ExUnit's
-  # default is. Only the options count (on the `use` line or the indented
-  # lines after it): a doc or comment that mentions `async: true` does not
+  # default is. Only the options count (on the `use` line, or the lines
+  # after it while each ends in a comma): a doc or comment that mentions `async: true` does not
   # make a serial file async.
   def serial?(path), do: not String.match?(File.read!(path), @async_use)
 

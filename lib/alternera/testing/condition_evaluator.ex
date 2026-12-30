@@ -57,12 +57,12 @@ defmodule Alternera.Testing.ConditionEvaluator do
   defp load_variables(_none), do: %{}
 
   @doc """
-  `Alternera.Matching.evaluate_with_details/3` in the shape
+  `Alternera.Matching.evaluate_with_details/4` in the shape
   `Testing.TestMatcher` and the tests editor read: `{:match, details}` or
   `:no_match`.
   """
-  def evaluate_conditions_with_details(conditions, request, variables) do
-    case Matching.evaluate_with_details(conditions, request, variables) do
+  def evaluate_conditions_with_details(conditions, request, variables, secret_keys \\ []) do
+    case Matching.evaluate_with_details(conditions, request, variables, secret_keys) do
       {:match, details} -> {:match, details}
       {:no_match, _details} -> :no_match
     end

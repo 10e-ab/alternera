@@ -44,6 +44,7 @@ defmodule Alternera.Mcp.AlertTools do
   require Logger
 
   alias Alternera.Accounts.ApiKey
+  alias Alternera.Accounts.MemberName
   alias Alternera.Alerts.{About, Book, DraftRules, Entry, Rules, Settings, SolvedBefore}
   alias Alternera.Assistant.RequestWork
   alias Alternera.ErrorMessage
@@ -589,7 +590,7 @@ defmodule Alternera.Mcp.AlertTools do
 
   defp summary_without_loads(alert), do: summary(%{alert | holder: nil})
 
-  defp holder(%{holder: %{email: email}}), do: to_string(email)
+  defp holder(%{holder: %{email: _} = holder}), do: MemberName.shown(holder)
   defp holder(_alert), do: nil
 
   # The assistant raises as the assistant; a key or a person as that person.

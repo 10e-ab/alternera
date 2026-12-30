@@ -9,6 +9,7 @@ defmodule AlterneraWeb.TestsLive do
   require Ash.Query
   import AlterneraWeb.NotificationHelpers
   alias Alternera.Accounts.TenantRole
+  alias Alternera.ExportImport.Picks
   alias Alternera.Features
   alias Alternera.MaskingAccess
   alias Alternera.Policies.SuperAdminCheck
@@ -1382,7 +1383,8 @@ defmodule AlterneraWeb.TestsLive do
   # The compiled source holds what the tests hold — response headers and
   # bodies, the values conditions match on — as code, where nothing can be
   # masked. It is for a viewer who may see those values; the button is not
-  # sent to anyone else, and the permission is read again here.
+  # sent to anyone else, and the permission is read again here. It is an
+  # export too, so a log viewer who sees the values does not get it.
   def handle_event("download_source", %{"version" => version_str, "type" => type_str}, socket) do
     user = socket.assigns.current_user
     tenant_id = socket.assigns.tenant_id
@@ -1404,6 +1406,14 @@ defmodule AlterneraWeb.TestsLive do
            "The compiled source holds the tests' stored values, which you are not " <>
              "allowed to see in this tenant"
          )}
+
+      not Picks.may_export?(user, tenant_id) ->
+        Logger.warning(
+          "[TestsLive] Refused download_source: user #{inspect(user && Map.get(user, :id))} " <>
+            "may not export from tenant #{inspect(tenant_id)}"
+        )
+
+        {:noreply, notify_error(socket, Picks.export_refusal())}
 
       true ->
         download_compiled_source(

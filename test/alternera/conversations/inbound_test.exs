@@ -10,6 +10,7 @@ defmodule Alternera.Conversations.InboundTest do
 
   import Alternera.TestHelpers
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Conversations.{Inbound, Threads}
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Types
@@ -57,7 +58,7 @@ defmodule Alternera.Conversations.InboundTest do
         "From Monday the API needs a key."
       )
 
-    assert {:ok, [%{subject: {:system, id}, message: message}]} = Inbound.receive_mail(raw)
+    assert {:ok, [%{subject: {:system, id}, message: message}]} = Inbound.receive_mail(raw, [to])
     assert id == ctx.erp.id
     assert message.kind == :mail
     assert message.author_person_id == ctx.sam.id
@@ -77,7 +78,7 @@ defmodule Alternera.Conversations.InboundTest do
     refute jo.automatic
     assert Enum.find(seen, & &1.automatic)
 
-    {:ok, _} = Inbound.receive_mail(raw)
+    {:ok, _} = Inbound.receive_mail(raw, [to])
     {:ok, seen} = Inbound.seen(ctx.tenant.id, ctx.admin)
     assert Enum.find(seen, &(to_string(&1.address) == "j.park@carrier.example.net")).count == 2
 
@@ -123,10 +124,10 @@ defmodule Alternera.Conversations.InboundTest do
     --b1--\r
     """
 
-    assert {:ok, [%{subject: {:intake, _}, message: message}]} = Inbound.receive_mail(raw)
+    assert {:ok, [%{subject: {:intake, _}, message: message}]} = Inbound.receive_mail(raw, [to])
     assert message.author_name == "Sam Cole"
     assert message.author_person_id == ctx.sam.id
-    assert message.forwarded_by == "Admin"
+    assert message.forwarded_by == MemberName.shown(ctx.admin)
 
     {:ok, documents} = Threads.documents(ctx.tenant.id, ctx.admin, {:intake, request.id})
     assert [%{name: "api.pdf", message_id: message_id}] = documents
@@ -135,10 +136,108 @@ defmodule Alternera.Conversations.InboundTest do
 
   test "a mail naming nothing here is refused", _ctx do
     assert {:error, :no_recipient} =
-             Inbound.receive_mail(mail("nobody.nowhere@mail.test", "a@b.example", "x", "y"))
+             Inbound.receive_mail(
+               mail("nobody.nowhere@mail.test", "a@b.example", "x", "y"),
+               ["nobody.nowhere@mail.test"]
+             )
   end
 
-  test "the endpoint needs the secret", %{conn: conn} = ctx do
+  test "only the envelope says where a mail goes, whatever its headers name", ctx do
+    other = create_tenant()
+    other_admin = create_user(%{current_tenant_id: other.id})
+    {:ok, sap} = Systems.create(other.id, other_admin, %{key: "sap", name: "SAP"})
+    here = MailAddresses.for_system(ctx.tenant.id, ctx.erp)
+    there = MailAddresses.for_system(other.id, sap)
+
+    raw =
+      mail(
+        "#{here}, #{there}",
+        "sam@example.com",
+        "Hello",
+        "Hi",
+        "X-Original-To: #{there}\r\nDelivered-To: #{there}\r\nEnvelope-To: #{there}\r\n"
+      )
+
+    assert {:ok, [%{tenant_id: tenant_id}]} = Inbound.receive_mail(raw, [here])
+    assert tenant_id == ctx.tenant.id
+    assert {:ok, []} = Threads.messages(other.id, other_admin, {:system, sap.id})
+  end
+
+  test "a stranger who takes a known name is shown with their address", ctx do
+    to = MailAddresses.for_system(ctx.tenant.id, ctx.erp)
+    raw = mail(to, "Sam Cole <x@evil.example>", "Pay", "Now")
+
+    assert {:ok, [%{message: message}]} = Inbound.receive_mail(raw, [to])
+    assert message.author_name == "Sam Cole <x@evil.example>"
+    assert message.author_person_id == nil
+  end
+
+  test "an encoded name is decoded and never read as an address", ctx do
+    to = MailAddresses.for_system(ctx.tenant.id, ctx.erp)
+
+    for {from, shown} <- [
+          {"=?utf-8?Q?Ren=C3=A9e?= <r@new.example>", "Ren\u00E9e <r@new.example>"},
+          {"=?utf-8?Q?sam=40example.com=2C?= <x@evil.example>",
+           "sam@example.com, <x@evil.example>"},
+          {"=?utf-8?Q?Sam_=3Csam=40example.com=3E?= <x@evil.example>",
+           "Sam sam@example.com <x@evil.example>"}
+        ] do
+      assert {:ok, [%{message: message}]} = Inbound.receive_mail(mail(to, from, "x", "y"), [to])
+      assert message.author_name == shown
+      assert message.author_person_id == nil
+    end
+  end
+
+  test "whoever is known here is shown by the name they have here", ctx do
+    to = MailAddresses.for_system(ctx.tenant.id, ctx.erp)
+
+    author = fn from, body ->
+      {:ok, [%{message: message}]} = Inbound.receive_mail(mail(to, from, "x", body), [to])
+      message
+    end
+
+    assert author.("Boss Admin <sam@example.com>", "y").author_name == "Sam Cole"
+
+    member = create_user(%{name: "Dana Field", email: "dana-#{ctx.tenant.slug}@a.test"})
+    create_membership(member, ctx.tenant, "developer")
+    assert author.("Boss Admin <#{member.email}>", "y").author_name == "Dana Field"
+
+    forward =
+      "---------- Forwarded message ---------\r\nFrom: Big Boss <sam@example.com>\r\n\r\nHi"
+
+    message = author.("Boss Admin <#{member.email}>", forward)
+    assert message.author_name == "Sam Cole"
+    assert message.forwarded_by == "Dana Field"
+  end
+
+  test "a mail that does not name one sender is refused", ctx do
+    to = MailAddresses.for_system(ctx.tenant.id, ctx.erp)
+
+    for from <- [
+          "sam@example.com, x@evil.example",
+          "x@evil.example\r\nFrom: sam@example.com",
+          # An address in an encoded word is none: DMARC was not checked on it.
+          "x@evil.example =?utf-8?Q?<sam@example.com>?=",
+          "=?utf-8?Q?sam=40example.com?=",
+          "x@evil.example <sam@example.com>",
+          "x@evil.example (sam@example.com)",
+          "nobody"
+        ] do
+      assert {:error, :no_sender} = Inbound.receive_mail(mail(to, from, "x", "y"), [to])
+    end
+
+    assert {:ok, []} = Threads.messages(ctx.tenant.id, ctx.admin, {:system, ctx.erp.id})
+  end
+
+  test "an automatic reply is refused, an automatic notice is not", ctx do
+    to = MailAddresses.for_system(ctx.tenant.id, ctx.erp)
+    auto = &mail(to, "sam@example.com", "Away", "Back Monday", "Auto-Submitted: #{&1}\r\n")
+
+    assert {:error, :automatic_reply} = Inbound.receive_mail(auto.("Auto-Replied"), [to])
+    assert {:ok, [_]} = Inbound.receive_mail(auto.("auto-generated"), [to])
+  end
+
+  test "the endpoint needs the secret, the envelope and a DMARC pass", %{conn: conn} = ctx do
     to = MailAddresses.for_system(ctx.tenant.id, ctx.erp)
     raw = mail(to, "sam@example.com", "Hello", "Hi")
 
@@ -153,12 +252,41 @@ defmodule Alternera.Conversations.InboundTest do
            |> post("/api/mail/inbound", raw)
            |> json_response(401)
 
+    post_mail = fn headers ->
+      Enum.reduce(
+        [{"alternera-mail-secret", "test-mail-secret"} | headers],
+        put_req_header(build_conn(), "content-type", "message/rfc822"),
+        fn {name, value}, conn -> put_req_header(conn, name, value) end
+      )
+      |> post("/api/mail/inbound", raw)
+    end
+
+    recipient = {"alternera-mail-recipient", to}
+
+    # Nothing else logs from this module, so the level is this test's alone.
+    Logger.put_module_level(AlterneraWeb.MailInboundController, :warning)
+    on_exit(fn -> Logger.delete_module_level(AlterneraWeb.MailInboundController) end)
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert %{"error" => "The header Alternera-Mail-Recipient is missing."} =
+                 json_response(post_mail.([{"alternera-mail-dmarc", "pass"}]), 400)
+
+        assert %{"error" => "The header Alternera-Mail-Dmarc is missing."} =
+                 json_response(post_mail.([recipient]), 400)
+
+        for verdict <- ["fail", "none", "", "pass, fail"] do
+          assert %{"error" => "The sender could not be verified" <> _} =
+                   json_response(post_mail.([recipient, {"alternera-mail-dmarc", verdict}]), 422)
+        end
+      end)
+
+    assert log =~ "no Alternera-Mail-Recipient header"
+    assert log =~ ~s(its DMARC verdict is "none", not pass)
+    assert {:ok, []} = Threads.messages(ctx.tenant.id, ctx.admin, {:system, ctx.erp.id})
+
     assert %{"added_to" => [%{"kind" => "system"}]} =
-             build_conn()
-             |> put_req_header("content-type", "message/rfc822")
-             |> put_req_header("alternera-mail-secret", "test-mail-secret")
-             |> post("/api/mail/inbound", raw)
-             |> json_response(202)
+             json_response(post_mail.([recipient, {"alternera-mail-dmarc", "Pass"}]), 202)
   end
 
   test "encoded words in headers are decoded" do

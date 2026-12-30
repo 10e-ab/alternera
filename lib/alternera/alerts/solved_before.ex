@@ -21,6 +21,7 @@ defmodule Alternera.Alerts.SolvedBefore do
   require Ash.Query
   require Logger
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Alerts.{About, Alert, Book, Entry, Rules}
   alias Alternera.Repo
 
@@ -484,7 +485,7 @@ defmodule Alternera.Alerts.SolvedBefore do
     end)
   end
 
-  defp who(%{email: email}) when not is_nil(email), do: to_string(email)
+  defp who(%{email: email} = user) when not is_nil(email), do: MemberName.shown(user)
   defp who(_actor), do: "Alternera"
 
   defp logged({:ok, _} = ok, _what), do: ok

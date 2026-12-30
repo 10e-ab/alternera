@@ -1217,8 +1217,11 @@ defmodule Alternera.Testing.TestExecutor do
 
     response_with_body = with_body_fields(response_with_time)
 
-    # Load variables for assertion substitution
-    variables = VariableSubstitutor.load_variables(tenant_id, test.environment_id)
+    # Load variables for assertion substitution. The secret ones are named:
+    # an assertion that takes one reports its reference, never its value
+    # (`Evaluator.evaluate_single_assertion/5`).
+    {variables, secret_keys} =
+      VariableSubstitutor.load_variables_with_secrets(tenant_id, test.environment_id)
 
     # Evaluate all assertions using the Evaluator (with variable substitution)
     {status, assertion_results} =
@@ -1230,6 +1233,7 @@ defmodule Alternera.Testing.TestExecutor do
         request,
         response_with_body,
         variables: variables,
+        secret_keys: secret_keys,
         global_ignore_fields: tenant_assertion_ignore_patterns(tenant_id)
       )
 

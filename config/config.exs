@@ -601,6 +601,7 @@ config :alternera,
     mask_headers: [
       "authorization",
       "cookie",
+      "set-cookie",
       "x-api-key",
       "x-auth-token",
       "api-key",

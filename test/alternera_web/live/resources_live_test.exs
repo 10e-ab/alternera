@@ -8,6 +8,7 @@ defmodule AlterneraWeb.ResourcesLiveTest do
 
   require Ash.Query
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Licensing
   alias Alternera.Resources.Records
   alias Alternera.Resources.Registry
@@ -633,7 +634,7 @@ defmodule AlterneraWeb.ResourcesLiveTest do
       assert has_element?(view, "#version-#{latest.id}", "Updated")
       assert has_element?(view, "#version-#{first.id}", "Created")
       assert has_element?(view, "#version-#{latest.id}", "Swedish krona")
-      assert has_element?(view, "#version-#{latest.id}", ctx.actor.email |> to_string())
+      assert has_element?(view, "#version-#{latest.id}", MemberName.shown(ctx.actor))
 
       view |> element("#version-select-#{latest.id}") |> render_click()
       view |> element("#version-select-#{first.id}") |> render_click()
@@ -1092,6 +1093,7 @@ defmodule AlterneraWeb.ResourcesLiveTest do
 
       conn = log_in_user(build_conn(), viewer)
       {:ok, view, _html} = live(conn, @vat_codes)
+      refute has_element?(view, "#resource-export")
       refute has_element?(view, "#record-details-ui-deactivate-#{vat.id}")
       refute has_element?(view, "#resource-run-matching-activate")
 
@@ -1135,7 +1137,7 @@ defmodule AlterneraWeb.ResourcesLiveTest do
 
       assert codes(view) == ["SEK"]
       assert has_element?(view, "#record-details-history-#{sek.id}")
-      assert has_element?(view, "#resource-export")
+      refute has_element?(view, "#resource-export")
       refute has_element?(view, "#resource-new-record")
       refute has_element?(view, "#resource-import")
       refute has_element?(view, "#record-edit-#{sek.id}")

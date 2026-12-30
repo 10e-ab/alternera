@@ -95,6 +95,28 @@ defmodule Alternera.Proxy.SiteCacheTest do
       assert {:ok, @exact_entry} = SiteCache.match("norm.sitecache-test.example.")
     end
 
+    test "a name longer than a DNS name is :no_match without a suffix walk" do
+      seed([{{:wildcard, "sitecache-test.example"}, @wild_entry}])
+
+      # 64,000 dots cost 32 seconds here: the name is the client's SNI or Host.
+      for name <- [
+            String.duplicate(".", 64_000) <> "x.sitecache-test.example",
+            String.duplicate("a.", 200) <> "sitecache-test.example",
+            String.to_charlist(String.duplicate("a.", 200) <> "sitecache-test.example")
+          ] do
+        {micros, result} = :timer.tc(fn -> SiteCache.match(name) end)
+        assert result == :no_match
+        assert micros < 50_000
+      end
+
+      # The longest name DNS allows still matches, with or without the root dot.
+      longest = String.duplicate("a.", 113) <> "aa.x.sitecache-test.example"
+      assert byte_size(longest) == 253
+      assert {:ok, @wild_entry} = SiteCache.match(longest)
+      assert {:ok, @wild_entry} = SiteCache.match(longest <> ".")
+      assert {:ok, @wild_entry} = SiteCache.match("a..sitecache-test.example")
+    end
+
     test "unknown host and nil are :no_match" do
       assert :no_match = SiteCache.match("nobody.sitecache-test.example")
       assert :no_match = SiteCache.match(nil)

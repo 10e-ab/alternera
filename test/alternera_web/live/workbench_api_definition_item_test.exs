@@ -1375,6 +1375,11 @@ defmodule AlterneraWeb.WorkbenchApiDefinitionItemTest do
     select_view(view, "document")
     assert has_element?(view, "#p0-api-definition-document-text[data-read-only=true]")
     refute has_element?(view, "#p0-api-definition-reimport-form")
+    refute has_element?(view, "#p0-api-definition-download-button")
+
+    key = ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id)
+    view |> with_target("#" <> Workbench.item_dom_id(key)) |> render_click("download", %{})
+    refute_push_event(view, "download", %{}, 50)
   end
 
   # The API section sits in the flow's Pipeline panel, which the Pipeline

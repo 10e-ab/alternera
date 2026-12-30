@@ -5431,13 +5431,24 @@ defmodule Alternera.Pipelines.Runner do
     end
   end
 
+  # What a step is told of its pipeline's body limit. 0 holds up to the
+  # instance's ceiling: a step told 0 would read an answer without end.
+  @doc false
+  @spec step_body_max_bytes(map()) :: pos_integer() | nil
+  def step_body_max_bytes(pipeline) do
+    case Map.get(pipeline, :body_max_bytes) do
+      0 -> HeldDiskBudget.body_max_bytes()
+      limit -> limit
+    end
+  end
+
   defp run_step_ready(step, context, frame, timeout_ms, time_left_ms, dry_run?) do
     context =
       context
       |> Map.merge(%{
         time_left_ms: time_left_ms,
         call_depth: Map.get(frame.ex, :call_depth, 0),
-        body_max_bytes: Map.get(frame.pipeline, :body_max_bytes),
+        body_max_bytes: step_body_max_bytes(frame.pipeline),
         error: frame.ex.error,
         call_pipeline: call_handler(step, frame),
         provisional?: provisional?(frame),

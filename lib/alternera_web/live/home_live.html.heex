@@ -151,7 +151,7 @@
                   {without_alerts(s, @uses.alerts)}
                 <% [alert | _] -> %>
                   {length(open)} open {if length(open) == 1, do: "alert", else: "alerts"}: {alert.title}{if alert.holder,
-                    do: " · #{alert.holder.email} has it"}
+                    do: " · #{MemberName.shown(alert.holder)} has it"}
               <% end %>
             </div>
           </.link>

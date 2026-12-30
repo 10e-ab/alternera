@@ -45,6 +45,7 @@ defmodule Alternera.Specs.History do
 
   require Ash.Query
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Accounts.User
   alias Alternera.Specs.Link
   alias Alternera.Specs.Scenario
@@ -167,17 +168,14 @@ defmodule Alternera.Specs.History do
       ids ->
         User
         |> Ash.Query.filter(id in ^ids)
-        |> Ash.Query.select([:id, :name, :email])
+        |> Ash.Query.select([:id, :name])
         |> Ash.read(authorize?: false)
         |> case do
-          {:ok, users} -> {:ok, Map.new(users, &{&1.id, person(&1)})}
+          {:ok, users} -> {:ok, Map.new(users, &{&1.id, MemberName.shown(&1)})}
           {:error, error} -> {:error, error}
         end
     end
   end
-
-  defp person(%{name: name}) when is_binary(name) and name != "", do: name
-  defp person(%{email: email}), do: to_string(email)
 
   defp target_names(tenant_id, link_rows, spec_rows) do
     flows = Enum.flat_map(spec_rows, &(get(&1.changes, :flows) || []))

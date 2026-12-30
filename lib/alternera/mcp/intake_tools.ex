@@ -34,6 +34,7 @@ defmodule Alternera.Mcp.IntakeTools do
   require Logger
 
   alias Alternera.Accounts.ApiKey
+  alias Alternera.Accounts.MemberName
   alias Alternera.Conversations.Requests
   alias Alternera.ErrorMessage
   alias Alternera.Intakes.Answers
@@ -236,7 +237,9 @@ defmodule Alternera.Mcp.IntakeTools do
       argument :status, :string, description: Enum.join(Flow.statuses(), ", ")
       argument :type, :string, description: "Type id or key"
       argument :requester, :string, description: "User id, email or me"
-      argument :assignee, :string, description: "User id, email, me or none"
+
+      argument :assignee, :string, description: "User id, name, me or none (admins: email)"
+
       argument :system, :string, description: "System id or key"
       argument :search, :string, description: "Text in the title or answers"
 
@@ -523,7 +526,8 @@ defmodule Alternera.Mcp.IntakeTools do
       description "Assign a request's builder, or unassign."
 
       argument :request, :string, allow_nil?: false, description: "Request id"
-      argument :assignee, :string, description: "User id, email, name, me or none"
+
+      argument :assignee, :string, description: "User id, name, me or none (admins: email)"
 
       run fn input, context ->
         with_context(context, "assign_request", fn tenant_id, actor ->
@@ -789,7 +793,9 @@ defmodule Alternera.Mcp.IntakeTools do
     end
   end
 
-  defp find_user(tenant_id, _actor, value) do
+  # By address only for whoever may see the addresses (`MemberName`).
+  defp find_user(tenant_id, actor, value) do
+    addresses? = MemberName.may_see_addresses?(actor, tenant_id)
     wanted = value |> String.trim() |> String.downcase()
 
     Alternera.Accounts.UserTenantMembership
@@ -802,7 +808,7 @@ defmodule Alternera.Mcp.IntakeTools do
 
         found =
           Enum.find(users, &(&1.id == value)) ||
-            Enum.find(users, &(String.downcase(to_string(&1.email)) == wanted)) ||
+            Enum.find(users, &(addresses? and String.downcase(to_string(&1.email)) == wanted)) ||
             Enum.find(users, &(String.downcase(Submissions.user_name(&1)) == wanted))
 
         if found, do: {:ok, found.id}, else: {:error, "No member of the tenant is #{value}"}

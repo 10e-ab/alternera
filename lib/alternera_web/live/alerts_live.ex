@@ -32,6 +32,7 @@ defmodule AlterneraWeb.AlertsLive do
 
   import AlterneraWeb.Components.ListTabs, only: [list_tabs: 1]
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Alerts.{About, Book, Rules, Settings, SolvedBefore}
   alias Alternera.Intakes.Submissions
   alias Alternera.Landscape.Systems
@@ -327,7 +328,7 @@ defmodule AlterneraWeb.AlertsLive do
     if id != user.id and Enum.any?(alerts, &(&1.holder_id == id)) do
       nil
     else
-      member = Enum.find(Submissions.members(tenant_id), &(&1.id == id))
+      member = Enum.find(Submissions.members(tenant_id, user), &(&1.id == id))
       {if(member, do: member.name, else: "Someone no longer here"), id}
     end
   end
@@ -420,7 +421,7 @@ defmodule AlterneraWeb.AlertsLive do
           alert.title,
           alert.summary,
           alert.raised_by,
-          alert.holder && to_string(alert.holder.email),
+          alert.holder && MemberName.shown(alert.holder),
           Book.label(alert),
           raiser_label(alert)
           | Enum.flat_map(alert.about, &[&1["name"], About.kind_word(&1["kind"])])
@@ -500,7 +501,7 @@ defmodule AlterneraWeb.AlertsLive do
     others =
       alerts
       |> Enum.filter(&(&1.holder && &1.holder_id != user.id))
-      |> Enum.map(&{to_string(&1.holder.email), &1.holder_id})
+      |> Enum.map(&{MemberName.shown(&1.holder), &1.holder_id})
       |> Enum.uniq()
       |> Enum.sort()
 
@@ -701,9 +702,8 @@ defmodule AlterneraWeb.AlertsLive do
   defp lasted(%{state: :over} = alert), do: Book.say_duration(Book.lasted(alert))
   defp lasted(alert), do: Book.say_duration(Book.lasted(alert)) <> " so far"
 
-  defp holder(%{holder: %{email: email}}, user) do
-    if to_string(email) == to_string(user.email), do: "You", else: to_string(email)
-  end
+  defp holder(%{holder: %{id: id, email: _} = holder}, user),
+    do: if(id == user.id, do: "You", else: MemberName.shown(holder))
 
   defp holder(_alert, _user), do: nil
 

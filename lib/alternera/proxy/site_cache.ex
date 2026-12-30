@@ -147,10 +147,16 @@ defmodule Alternera.Proxy.SiteCache do
   and a wildcard never matches its own apex. Normalization (downcase,
   trailing-dot strip, charlist input) via `Matcher.normalize/1`; callers
   strip the port.
+
+  A name longer than a DNS name can be (253 bytes, 254 with the root dot) is
+  `:no_match` before anything is done with it: the name is the client's
+  (SNI, `Host`, `:authority`), and a 64,000-byte one made of dots cost 32
+  seconds of CPU in the suffix walk.
   """
   @spec match(String.t() | charlist() | nil) :: {:ok, entry()} | :no_match
   def match(hostname) do
-    with true <- table_exists?(@vhosts_table),
+    with false <- longer_than_a_dns_name?(hostname),
+         true <- table_exists?(@vhosts_table),
          host when is_binary(host) <- Matcher.normalize(hostname) do
       case :ets.lookup(@vhosts_table, host) do
         [{^host, entry}] -> {:ok, entry}
@@ -160,6 +166,17 @@ defmodule Alternera.Proxy.SiteCache do
       _ -> :no_match
     end
   end
+
+  @max_hostname_bytes 254
+
+  defp longer_than_a_dns_name?(hostname) when is_binary(hostname),
+    do: byte_size(hostname) > @max_hostname_bytes
+
+  # `length/1` would walk a whole charlist; this stops one past the limit.
+  defp longer_than_a_dns_name?(hostname) when is_list(hostname),
+    do: match?([_ | _], Enum.drop(hostname, @max_hostname_bytes))
+
+  defp longer_than_a_dns_name?(_other), do: false
 
   @doc """
   The entry of `site`, whose `:hostnames` are loaded, for a request to `host`,
@@ -677,21 +694,18 @@ defmodule Alternera.Proxy.SiteCache do
   # Walks suffixes of the (normalized) host by stripping one leading label
   # at a time, so the FIRST wildcard row found is the longest suffix — and
   # the apex itself is never tried (a wildcard never matches its apex).
+  # Each suffix is a sub-binary of the host (no join, no copy), so the walk
+  # is linear in the host's length.
   defp wildcard_lookup(host) do
-    case String.split(host, ".") do
-      [_single_label] -> :no_match
-      [_first | rest] -> try_wildcard_suffixes(rest)
-    end
-  end
+    case :binary.split(host, ".") do
+      [_single_label] ->
+        :no_match
 
-  defp try_wildcard_suffixes([]), do: :no_match
-
-  defp try_wildcard_suffixes([_ | shorter] = labels) do
-    suffix = Enum.join(labels, ".")
-
-    case :ets.lookup(@vhosts_table, {:wildcard, suffix}) do
-      [{{:wildcard, ^suffix}, entry}] -> {:ok, entry}
-      [] -> try_wildcard_suffixes(shorter)
+      [_first, suffix] ->
+        case :ets.lookup(@vhosts_table, {:wildcard, suffix}) do
+          [{{:wildcard, ^suffix}, entry}] -> {:ok, entry}
+          [] -> wildcard_lookup(suffix)
+        end
     end
   end
 

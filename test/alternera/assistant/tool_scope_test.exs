@@ -106,6 +106,24 @@ defmodule Alternera.Assistant.ToolScopeTest do
     assert :get_review_item in ToolScope.traffic_tools()
   end
 
+  # Text the agent read may ask for these: each can put words of the
+  # agent's in a mail, name who gets it, or stop the tenant's TLS.
+  test "a tool that ends in a mail to someone asks first, each time" do
+    for tool <- [
+          :raise_alert,
+          :update_alert,
+          :add_message,
+          :create_person,
+          :update_person,
+          :set_person_part
+        ] do
+      assert ToolScope.card_group(tool) == :outbound, "#{tool} runs without a card"
+      refute tool in ToolScope.pre_approved()
+    end
+
+    assert ToolScope.card_group(:block_certificate_for_tenant) == :trust
+  end
+
   test "a tool nobody classified is not offered to a conversation key, at any level" do
     for level <- [:config_only, :masked, :unmasked] do
       assert ToolScope.narrow([:brand_new_tool, :list_pipelines], %{conversation_id: "c"}, level) ==

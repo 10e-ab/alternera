@@ -533,6 +533,9 @@ can assert without reading the dashboard:
 `alternera-test-executed: true`, `-type: spy`, `-id` (the test's
 own id, not the value the client sent), `-result: success | failure`,
 `-seq` if the request carried one, and `-failure-reason` on a failure.
+The reason of an assertion that compares with a
+[secret variable](variables-and-auth-profiles.md#where-a-reference-is-resolved)
+names the variable, not its value.
 A mock adds `Alternera-Test-Executed`, `-Id`, `-Type`, `-Name`,
 `-Executed-At`, `-Seq` when the request carried one, `-Delay-Ms` when a
 delay is configured, `-Queue-Ms` and `-Over-Limit` when its

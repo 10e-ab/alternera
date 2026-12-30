@@ -20,6 +20,7 @@ defmodule Alternera.Plugins.RequestTest do
   alias Alternera.Pipelines.Runner.Result
   alias Alternera.Plugin.CallAdapter
   alias Alternera.Plugins.Request
+  alias Alternera.Proxy.HeldDiskBudget
   alias Alternera.ScopedEnv
 
   defmodule StubCall do
@@ -755,9 +756,12 @@ defmodule Alternera.Plugins.RequestTest do
       Keyword.fetch!(opts, :cap)
     end
 
-    test "a whole-body target takes the pipeline's limit, none for 0" do
+    test "a whole-body target takes the pipeline's limit, the instance's ceiling for 0" do
       body = %{"in" => "request_body"}
-      assert cap_for(body, %{body_max_bytes: 0}) == :infinity
+
+      assert cap_for(body, %{body_max_bytes: 0}) ==
+               HeldDiskBudget.body_max_bytes()
+
       assert cap_for(body, %{body_max_bytes: 64 * 1024 * 1024}) == 64 * 1024 * 1024
     end
 

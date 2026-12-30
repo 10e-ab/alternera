@@ -196,6 +196,19 @@ defmodule Alternera.Integration.SecureIngressInterceptionTest do
       close_inner(sock, inner)
     end
 
+    test "a leaf that cannot be made is passed through and counted for the alert", ctx do
+      [ca_key] = Path.wildcard("priv/ssl/tenants/#{ctx.tenant.id}/certificates/cert-*/ca-key.pem")
+      File.write!(ca_key, "not a key")
+
+      {sock, inner} = tunnel_and_inner_connect!(ctx.port, ctx.origin.port)
+      assert {:ok, peer_der} = :ssl.peercert(inner)
+      assert peer_der == ctx.origin_cert_der
+
+      since = Alternera.CallCounts.minute_now() - 5
+      assert [1] = ctx.tenant.id |> Alternera.CallCounts.uninspected(since) |> Map.values()
+      close_inner(sock, inner)
+    end
+
     test "a failed inner handshake closes the tunnel instead of silently stripping TLS", ctx do
       assert {:ok, sock} =
                MtlsFixtures.mtls_client(ctx.port, identity: :client, alpn: ["http/1.1"])

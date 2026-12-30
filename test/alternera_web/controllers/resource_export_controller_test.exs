@@ -51,6 +51,14 @@ defmodule AlterneraWeb.ResourceExportControllerTest do
     refute conn.resp_body =~ "SEK"
   end
 
+  test "a log viewer of the tenant is refused", %{tenant: tenant} do
+    viewer = Alternera.MaskingFixtures.member(tenant, "log_viewer")
+    conn = build_conn() |> log_in_user(viewer) |> get(@path)
+
+    assert conn.status == 403
+    refute conn.resp_body =~ "SEK"
+  end
+
   test "is refused without the licence", %{conn: conn} do
     features = Map.new(Licensing.configured_features())
     Licensing.put_test_override(:features, Map.put(features, :resources, false))

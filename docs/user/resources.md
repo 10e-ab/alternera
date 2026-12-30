@@ -171,7 +171,7 @@ another resource's record holds that record's key, not its internal id.
 A text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return
 is written with a leading `'` so a spreadsheet shows it as text rather
 than running it as a formula; importing the file takes the `'` off
-again.
+again. It needs the `developer` or `tenant_admin` role.
 
 **Import CSV** reads a `.csv` file of at most 5 MB with the same header
 (the `id` column is ignored, and a column may be left out). Before anything is saved, a preview

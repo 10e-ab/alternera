@@ -71,17 +71,26 @@ defmodule Alternera.Proxy.DirectWriterNeverDropTest do
     test "a poison row is reported as lost instead of retried forever", ctx do
       log =
         capture_log(fn ->
-          # A key that is not valid UTF-8 in a jsonb column: the JSON encoder
-          # raises client-side, before the server ever sees the row, so no
-          # retry could change the outcome (F8, docs/CONFORMANCE_FINDINGS.md).
-          attrs = execution_attrs(ctx, %{assertion_results: %{"broken\x85" => true}})
+          # A text column that is not valid UTF-8: the server refuses it on
+          # every attempt, and only a jsonb field is mended
+          # (`Representable`), so no retry could change the outcome.
+          attrs = execution_attrs(ctx, %{failure_reason: "broken\x85"})
 
-          assert {:error, %ErlangError{original: {:invalid_byte, 0x85}}} =
+          assert {:error, %Postgrex.Error{postgres: %{pg_code: "22021"}}} =
                    TestExecutionRecorder.create(attrs)
         end)
 
       assert log =~ "test execution insert was permanently rejected"
       assert log =~ "not recorded"
+    end
+
+    test "bytes a jsonb column cannot hold are recorded escaped", ctx do
+      # F8's shape (docs/CONFORMANCE_FINDINGS.md): the JSON encoder raises
+      # client-side. It cost the row before.
+      attrs = execution_attrs(ctx, %{assertion_results: %{"broken\x85" => "caf\xE9"}})
+
+      assert {:ok, id} = TestExecutionRecorder.create(attrs)
+      assert test_execution_count(id) == 1
     end
 
     test "a record that cannot even be built is reported, not raised", ctx do
@@ -140,7 +149,8 @@ defmodule Alternera.Proxy.DirectWriterNeverDropTest do
     end
 
     test "rows that can never be written are reported as lost", ctx do
-      poison = matching_pipeline(ctx.pipeline, %{summary: %{"broken\x85" => true}})
+      # A text column, which nothing mends; a jsonb one would be escaped.
+      poison = matching_pipeline(ctx.pipeline, %{error_message: "broken\x85"})
 
       log =
         capture_log(fn ->

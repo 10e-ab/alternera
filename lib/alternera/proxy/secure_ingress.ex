@@ -716,7 +716,7 @@ defmodule Alternera.Proxy.SecureIngress do
   # MUST be valid and resolve to the SAME client (D5 — a wrong
   # credential is misconfiguration evidence even when nothing is owed);
   # when the entry's :all policy owes :password, it is REQUIRED.
-  defp resolve_channel_state(%{entry: entry} = identity, fields, _client_ip) do
+  defp resolve_channel_state(%{entry: entry} = identity, fields, client_ip) do
     case fields.auth do
       nil ->
         if :password in required_extras(entry) do
@@ -727,7 +727,7 @@ defmodule Alternera.Proxy.SecureIngress do
 
       {scheme, credential} ->
         with :ok <- require_basic_scheme(scheme),
-             {:ok, user_id} <- resolve_channel_credential(credential),
+             {:ok, user_id} <- resolve_channel_credential(credential, client_ip),
              :ok <- require_same_user(user_id, entry.client_id) do
           {:ok,
            identity
@@ -779,32 +779,39 @@ defmodule Alternera.Proxy.SecureIngress do
   defp require_basic_scheme("basic"), do: :ok
   defp require_basic_scheme(_scheme), do: {:error, :unsupported_auth_scheme}
 
-  defp resolve_channel_credential(credential) do
-    case Authenticator.resolve_password_credentials(%{
-           "proxy-authorization" => "Basic " <> credential
-         }) do
+  defp resolve_channel_credential(credential, client_ip) do
+    headers = %{"proxy-authorization" => "Basic " <> credential}
+
+    case Authenticator.resolve_password_credentials(headers, client_ip) do
       {:ok, user_id} -> {:ok, user_id}
-      {:error, _reason} -> {:error, :invalid_channel_credential}
+      {:error, reason} -> {:error, channel_refusal(reason)}
     end
   end
 
   defp require_same_user(user_id, user_id), do: :ok
   defp require_same_user(_resolved, _entry), do: {:error, :channel_credential_user_mismatch}
 
+  # A password that was not checked is not a wrong one: neither counts
+  # against the relay's address (`preamble_auth_refusal?/1`).
+  defp channel_refusal(reason) when reason in [:authentication_unavailable, :rate_limited],
+    do: reason
+
+  defp channel_refusal(_reason), do: :invalid_channel_credential
+
   defp resolve_password_channel(credential, client_ip) do
-    case Authenticator.resolve_credential_identity(%{
-           "proxy-authorization" => "Basic " <> credential
-         }) do
+    headers = %{"proxy-authorization" => "Basic " <> credential}
+
+    case Authenticator.resolve_credential_identity(headers, client_ip) do
       {:ok, resolved} ->
         with {:ok, _auth_info} = ok <- enforce_certless_policy(resolved, client_ip),
              :ok <- within_client_networks(resolved.client_id, client_ip) do
           ok
         end
 
-      {:error, _reason} ->
+      {:error, reason} ->
         # Never fall back to "the IP matched some other user" — that silent
         # identity switch is exactly the trap D13 closes.
-        {:error, :invalid_channel_credential}
+        {:error, channel_refusal(reason)}
     end
   end
 
@@ -1015,6 +1022,8 @@ defmodule Alternera.Proxy.SecureIngress do
   # node cannot evaluate the user's policy. Refuse, shout, do not punish
   # the relay's address for it.
   defp preamble_auth_refusal?({:unsupported_auth_method, _method}), do: false
+  # The database did not answer the password lookup (logged there).
+  defp preamble_auth_refusal?(:authentication_unavailable), do: false
   # The client's allowed networks could not be read: nothing was found wrong
   # with the credential or the address (logged in `within_client_networks/2`).
   defp preamble_auth_refusal?(:networks_unavailable), do: false
@@ -1410,11 +1419,11 @@ defmodule Alternera.Proxy.SecureIngress do
     # the request-scoped :password member is checked here — the CONNECT's
     # own headers must carry credentials resolving to the SAME user, UNLESS
     # the rpsr/1 channel preamble already satisfied it (feature 030, D4.2).
-    # `resolve_password_credentials/1` deliberately skips the full
+    # `resolve_password_credentials/2` deliberately skips the full
     # authenticate/2 policy: authenticate/2 cannot see certs, so it would
     # wrongly re-fail the already-satisfied :client_cert method.
     if :password in required_extras(entry) and not Map.get(pre_auth, :password_satisfied, false) do
-      case Authenticator.resolve_password_credentials(headers) do
+      case Authenticator.resolve_password_credentials(headers, client_ip) do
         {:ok, user_id} when user_id == entry.client_id ->
           # The row was recorded unattributed at handshake (credentials
           # still owed) — the stamp below completes it, mirroring
@@ -1492,8 +1501,15 @@ defmodule Alternera.Proxy.SecureIngress do
     reason = with {:error, reason} <- result, do: reason
     AuthRateLimiter.record_failure(client_ip, reason)
 
-    _ = :ssl.send(ssl_socket, Authenticator.build_auth_required_response())
-    ProxyHelpers.close_connection(ssl_socket, recorded_id, :unauthenticated)
+    # `:rate_limited`: the address was blocked while this password waited to
+    # be checked (`AuthRateLimiter.check_password/2`).
+    {answer, close_reason} =
+      if reason == :rate_limited,
+        do: {"HTTP/1.1 429 Too Many Requests\r\n\r\n", :rate_limited},
+        else: {Authenticator.build_auth_required_response(), :unauthenticated}
+
+    _ = :ssl.send(ssl_socket, answer)
+    ProxyHelpers.close_connection(ssl_socket, recorded_id, close_reason)
     {:error, :unauthenticated}
   end
 
@@ -1589,7 +1605,7 @@ defmodule Alternera.Proxy.SecureIngress do
         mocked_island(ssl_socket, host, port, leftover, ctx, test_id)
 
       _other ->
-        case interception_certificate(ctx, host) do
+        case interception_certificate(ctx, host, port) do
           {:ok, cert_file, key_file} ->
             intercept_and_dispatch(ssl_socket, host, port, leftover, ctx, cert_file, key_file)
 
@@ -1672,7 +1688,7 @@ defmodule Alternera.Proxy.SecureIngress do
     ]
   end
 
-  defp interception_certificate(ctx, host) do
+  defp interception_certificate(ctx, host, port) do
     if Connect.should_intercept_connect?(ctx.tenant_id, host, ctx.auth_info) do
       case Connect.mitm_certificate_for(host, ctx.tenant_id) do
         {:ok, cert_file, key_file} ->
@@ -1694,6 +1710,7 @@ defmodule Alternera.Proxy.SecureIngress do
               "#{inspect(reason)} — falling back to passthrough"
           )
 
+          Connect.count_uninspected(reason, ctx.tenant_id, host, port)
           :passthrough
       end
     else

@@ -3,6 +3,9 @@ defmodule Alternera.Proxy.AuthRateLimiter do
   # readable after its definition.
   @blocked_lookups_per_second 5
 
+  # How long a password waits to be checked (`check_password/2`).
+  @place_timeout_ms :timer.seconds(30)
+
   @moduledoc """
   Rate limiter for failed authentication attempts.
 
@@ -162,15 +165,73 @@ defmodule Alternera.Proxy.AuthRateLimiter do
   end
 
   @doc """
+  Runs `fun`, which verifies a password presented from `client_ip`, once
+  the address has a place: `fun`'s result, or without running it
+  `{:error, :rate_limited}` when the address was blocked meanwhile and
+  `{:error, :authentication_unavailable}` when no place came up in
+  #{div(@place_timeout_ms, 1000)} seconds.
+
+  `blocked?/1` before a check and `record_failure/1` after it do not bound
+  guesses that arrive together: all of them read "not blocked" while the
+  first is still being verified. So an address (an IPv6 one by its /64) has
+  as many places as it has failures left before its block, and at least
+  one; the others wait, and all still waiting are refused when it is
+  blocked. They wait rather than being refused at once because many
+  clients may share an address and sign in together with good passwords. A
+  place is given back before its caller has counted the refusal, so a
+  burst can get a few guesses past the limit, never twice it.
+
+  `fun` runs in the calling process; one that dies gives its place back.
+  Without an address, or without the limiter's process, it runs at once.
+  """
+  @spec check_password(tuple() | binary() | nil, (-> result)) ::
+          result | {:error, :rate_limited | :authentication_unavailable}
+        when result: term()
+  def check_password(nil, fun), do: fun.()
+
+  def check_password(client_ip, fun) do
+    place = make_ref()
+
+    case take_place(place, counting_keys(client_ip)) do
+      :ok ->
+        try do
+          if blocked?(client_ip), do: {:error, :rate_limited}, else: fun.()
+        after
+          GenServer.cast(__MODULE__, {:give_place, place})
+        end
+
+      {:error, _reason} = refused ->
+        refused
+    end
+  end
+
+  defp take_place(place, keys) do
+    GenServer.call(__MODULE__, {:take_place, place, keys}, @place_timeout_ms)
+  catch
+    :exit, {:timeout, _call} ->
+      GenServer.cast(__MODULE__, {:give_place, place})
+      Logger.warning("[AuthRateLimiter] no password check came free for #{hd(keys)}")
+      {:error, :authentication_unavailable}
+
+    :exit, reason ->
+      Logger.error("[AuthRateLimiter] password check not limited: #{inspect(reason)}")
+      :ok
+  end
+
+  @doc """
   Records the refusal of `client_ip` for `reason` as `record_failure/1`
   does, unless the proxy could not check the credential
   (`:authentication_unavailable`: a lookup the database did not answer).
   That is not the caller's failure, as `Proxy.ReverseSignIn` does not count
   it at the reverse door, and counting it would block a client for an
-  outage of the proxy's own.
+  outage of the proxy's own. Nor is a password that was not looked at
+  (`:rate_limited`, `check_password/2`) counted.
   """
   @spec record_failure(tuple() | binary(), term()) :: :ok | {:blocked, non_neg_integer()}
-  def record_failure(_client_ip, :authentication_unavailable), do: :ok
+  def record_failure(_client_ip, reason)
+      when reason in [:authentication_unavailable, :rate_limited],
+      do: :ok
+
   def record_failure(client_ip, _reason), do: record_failure(client_ip)
 
   @doc """
@@ -436,14 +497,123 @@ defmodule Alternera.Proxy.AuthRateLimiter do
       "[AuthRateLimiter] Started with max_attempts=#{max_attempts}, block_duration=#{block_duration}ms"
     )
 
-    {:ok, %{}}
+    # `waiting`: key => queue of `{place, from, keys}`; `held`: place =>
+    # `{key, monitor}`; `monitors`: monitor => place; `counts`: key => how
+    # many of its places are held (`check_password/2`).
+    {:ok, %{waiting: %{}, held: %{}, monitors: %{}, counts: %{}}}
   end
+
+  @impl true
+  def handle_call({:take_place, place, keys}, from, state) do
+    # The widest key, so that the addresses of one /64 share its places.
+    key = List.last(keys)
+    queue = Map.get(state.waiting, key, :queue.new())
+    waiting = Map.put(state.waiting, key, :queue.in({place, from, keys}, queue))
+    {:noreply, serve(%{state | waiting: waiting}, key)}
+  end
+
+  @impl true
+  def handle_cast({:give_place, place}, state), do: {:noreply, give_back(state, place)}
 
   @impl true
   def handle_info(:cleanup, state) do
     cleanup_expired_entries()
     schedule_cleanup()
     {:noreply, state}
+  end
+
+  def handle_info({:DOWN, monitor, :process, _pid, _reason}, state) do
+    case state.monitors do
+      %{^monitor => place} -> {:noreply, give_back(state, place)}
+      _given_back -> {:noreply, state}
+    end
+  end
+
+  # Gives the head of `key`'s queue a place, or refuses it when it is
+  # blocked, until one has to wait.
+  defp serve(state, key) do
+    queue = Map.get(state.waiting, key, :queue.new())
+
+    case :queue.out(queue) do
+      {:empty, _queue} ->
+        %{state | waiting: Map.delete(state.waiting, key)}
+
+      {{:value, {place, {pid, _tag} = from, keys}}, rest} ->
+        now = System.monotonic_time(:millisecond)
+        served = %{state | waiting: Map.put(state.waiting, key, rest)}
+
+        cond do
+          Enum.any?(keys, &(remaining_ms(&1, now) > 0)) ->
+            GenServer.reply(from, {:error, :rate_limited})
+            serve(served, key)
+
+          Map.get(state.counts, key, 0) < places(keys) ->
+            monitor = Process.monitor(pid)
+            GenServer.reply(from, :ok)
+
+            serve(
+              %{
+                served
+                | held: Map.put(state.held, place, {key, monitor}),
+                  monitors: Map.put(state.monitors, monitor, place),
+                  counts: Map.update(state.counts, key, 1, &(&1 + 1))
+              },
+              key
+            )
+
+          true ->
+            state
+        end
+    end
+  end
+
+  # The failures left before the first of `keys` is blocked. A count whose
+  # block has ended starts over with the next failure.
+  defp places(keys) do
+    max_attempts =
+      :persistent_term.get({__MODULE__, :max_attempts}, Defaults.failed_auth_max_attempts())
+
+    failures =
+      keys
+      |> Enum.map(fn key ->
+        case lookup_ip(key) do
+          {count, _first_failure, nil} -> count
+          _none_or_ended -> 0
+        end
+      end)
+      |> Enum.max()
+
+    max(max_attempts - failures, 1)
+  end
+
+  # A place held is freed for the next in line; one still waited for (its
+  # caller gave up) leaves the queue.
+  defp give_back(state, place) do
+    case Map.pop(state.held, place) do
+      {{key, monitor}, held} ->
+        Process.demonitor(monitor, [:flush])
+
+        counts =
+          case Map.fetch!(state.counts, key) do
+            1 -> Map.delete(state.counts, key)
+            count -> Map.put(state.counts, key, count - 1)
+          end
+
+        serve(
+          %{state | held: held, monitors: Map.delete(state.monitors, monitor), counts: counts},
+          key
+        )
+
+      {nil, _held} ->
+        waiting =
+          state.waiting
+          |> Map.new(fn {key, queue} ->
+            {key, :queue.filter(fn {waited, _from, _keys} -> waited != place end, queue)}
+          end)
+          |> Map.reject(fn {_key, queue} -> :queue.is_empty(queue) end)
+
+        %{state | waiting: waiting}
+    end
   end
 
   # Private functions

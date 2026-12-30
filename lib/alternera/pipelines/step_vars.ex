@@ -95,6 +95,29 @@ defmodule Alternera.Pipelines.StepVars do
 
   def redact_summary(summary, _tenant_id, _marks), do: summary
 
+  @doc """
+  A stored execution summary (string keys, or atom keys before it is
+  stored) as a reader under `scope` (`Alternera.MaskingAccess.scope/3`) is
+  given it: every value `redact_summary/3` would redact at recording,
+  masked by the tenant's masking lists instead, and unchanged for
+  `:unmasked`. For an answer that hands the summary over whole, as the MCP
+  tools do; a view masks each value where it draws it (`shown/4`,
+  `shown_change/5`).
+  """
+  @spec mask_summary(map() | nil, DataMasker.scope()) :: map() | nil
+  def mask_summary(summary, :unmasked), do: summary
+  def mask_summary(nil, _scope), do: nil
+
+  def mask_summary(%{} = summary, scope) do
+    rules = {:mask, scope}
+    marks = header_marks(summary)
+
+    summary
+    |> update_list(:steps, &redact_entry(&1, rules, marks))
+    |> redact_error(rules, marks)
+    |> update_present(:called_by, &redact_called_by(&1, rules, marks))
+  end
+
   # A call step's entry holds the called pipeline's entries (`calls`), and a
   # later phase's entry may too: their variables are redacted alike.
   defp redact_entry(%{} = entry, tenant_id, marks) do
@@ -111,20 +134,12 @@ defmodule Alternera.Pipelines.StepVars do
       |> redact_changes(tenant_id, marks)
 
     Enum.reduce(@phases, entry, fn phase, acc ->
-      case Map.get(acc, phase) do
-        %{} = phase_entry ->
-          Map.put(
-            acc,
-            phase,
-            phase_entry
-            |> redact_vars(tenant_id, marks)
-            |> redact_outputs(tenant_id)
-            |> redact_calls(tenant_id, marks)
-          )
-
-        _ ->
-          acc
-      end
+      update_present(acc, phase, fn phase_entry ->
+        phase_entry
+        |> redact_vars(tenant_id, marks)
+        |> redact_outputs(tenant_id)
+        |> redact_calls(tenant_id, marks)
+      end)
     end)
   end
 
@@ -134,40 +149,40 @@ defmodule Alternera.Pipelines.StepVars do
   # location's kind is, a header by its name, a query parameter by its name,
   # a URL's query by the tenant's query parameters, a variable as a
   # variable (its header mark included).
-  defp redact_changes(%{written: changes} = entry, tenant_id, marks) when is_list(changes),
-    do: %{entry | written: Enum.map(changes, &redact_change(&1, tenant_id, marks))}
+  defp redact_changes(entry, tenant_id, marks),
+    do: update_list(entry, :written, &redact_change(&1, tenant_id, marks))
 
-  defp redact_changes(entry, _tenant_id, _marks), do: entry
-
-  defp redact_change(%{at: at} = change, tenant_id, marks) do
+  defp redact_change(%{} = change, tenant_id, marks) do
+    at = Map.get(change, held_key(change, :at))
     redact = &redact_change_value(&1, at, tenant_id, marks)
-    %{change | old: redact.(change.old), new: redact.(change.new)}
+
+    change
+    |> update_present_value(:old, redact)
+    |> update_present_value(:new, redact)
   end
 
   defp redact_change(change, _tenant_id, _marks), do: change
 
-  defp redact_change_value(nil, _at, _tenant_id, _marks), do: nil
-
   defp redact_change_value(value, %{"in" => kind, "name" => name}, tenant_id, _marks)
        when kind in ["request_headers", "response_headers"] and is_binary(name),
-       do: Map.fetch!(DataRedactor.redact_headers(%{name => value}, tenant_id), name)
+       do: Map.fetch!(hide_headers(%{name => value}, tenant_id), name)
 
   defp redact_change_value(value, %{"in" => "query", "name" => name}, tenant_id, _marks)
        when is_binary(name),
-       do: Map.fetch!(DataRedactor.redact_query_params(%{name => value}, tenant_id), name)
+       do: Map.fetch!(hide_query_params(%{name => value}, tenant_id), name)
 
   defp redact_change_value(value, %{"in" => "url", "name" => "query"}, tenant_id, _marks)
        when is_binary(value) do
     "http://x/?"
     |> Kernel.<>(value)
-    |> DataRedactor.redact_url_query(tenant_id)
+    |> hide_url_query(tenant_id)
     |> String.split("?", parts: 2)
     |> List.last()
   end
 
   defp redact_change_value(value, %{"in" => "url"} = at, tenant_id, _marks)
        when is_binary(value) and not is_map_key(at, "name"),
-       do: DataRedactor.redact_url_query(value, tenant_id)
+       do: hide_url_query(value, tenant_id)
 
   defp redact_change_value(value, %{"in" => "vars", "name" => name}, tenant_id, marks),
     do: Map.fetch!(redact_vars_map(%{name => value}, tenant_id, marks), name)
@@ -183,29 +198,21 @@ defmodule Alternera.Pipelines.StepVars do
 
   defp redact_change_value(value, _at, _tenant_id, _marks), do: value
 
-  defp redact_calls(%{calls: calls} = entry, tenant_id, marks) when is_list(calls),
-    do: %{entry | calls: Enum.map(calls, &redact_entry(&1, tenant_id, marks))}
+  defp redact_calls(entry, tenant_id, marks),
+    do: update_list(entry, :calls, &redact_entry(&1, tenant_id, marks))
 
-  defp redact_calls(entry, _tenant_id, _marks), do: entry
-
-  defp redact_vars(%{vars: %{} = vars} = entry, tenant_id, marks),
-    do: %{entry | vars: redact_vars_map(vars, tenant_id, marks)}
-
-  defp redact_vars(entry, _tenant_id, _marks), do: entry
+  defp redact_vars(entry, tenant_id, marks),
+    do: update_present(entry, :vars, &redact_vars_map(&1, tenant_id, marks))
 
   # The inputs a Call step gave the pipeline it called (spec 059): values
   # like variables, redacted alike.
-  defp redact_inputs(%{inputs: %{} = inputs} = entry, tenant_id, marks),
-    do: %{entry | inputs: redact_vars_map(inputs, tenant_id, marks)}
-
-  defp redact_inputs(entry, _tenant_id, _marks), do: entry
+  defp redact_inputs(entry, tenant_id, marks),
+    do: update_present(entry, :inputs, &redact_vars_map(&1, tenant_id, marks))
 
   # The context a step wrote (spec 063 C13): values like variables,
   # redacted alike, by the context names' own marks.
-  defp redact_context(%{context: %{} = context} = entry, tenant_id, marks),
-    do: %{entry | context: redact_vars_map(context, tenant_id, context_marks(marks))}
-
-  defp redact_context(entry, _tenant_id, _marks), do: entry
+  defp redact_context(entry, tenant_id, marks),
+    do: update_present(entry, :context, &redact_vars_map(&1, tenant_id, context_marks(marks)))
 
   # A called pipeline's row (`CalledExecutions`): the inputs it was given
   # as a Call step's, the request and context it found as that step's.
@@ -221,8 +228,8 @@ defmodule Alternera.Pipelines.StepVars do
     entry
     |> update_present(request_key, fn request ->
       request
-      |> update_present(:headers, &DataRedactor.redact_headers(&1, tenant_id))
-      |> update_present_value(:url, &DataRedactor.redact_url_query(&1, tenant_id))
+      |> update_present(:headers, &hide_headers(&1, tenant_id))
+      |> update_present_value(:url, &hide_url_query(&1, tenant_id))
     end)
     |> update_present(context_key, &redact_vars_map(&1, tenant_id, context_marks(marks)))
   end
@@ -231,8 +238,8 @@ defmodule Alternera.Pipelines.StepVars do
   # each redacted by its own name, and its `body` is a body, redacted by the
   # tenant's body patterns as the exchange's own is (a cut one in its head);
   # the other outputs are values, not headers, whatever they are called.
-  defp redact_outputs(%{outputs: %{} = outputs} = entry, tenant_id) do
-    outputs =
+  defp redact_outputs(entry, tenant_id) do
+    update_present(entry, :outputs, fn outputs ->
       entry
       |> output_marks()
       |> Enum.reduce(secret_outputs(outputs, entry), fn {name, mark}, acc ->
@@ -240,11 +247,8 @@ defmodule Alternera.Pipelines.StepVars do
       end)
       |> update_present_value("headers", &redact_output_headers(&1, tenant_id))
       |> update_present_value("body", &redact_output_body(&1, tenant_id))
-
-    %{entry | outputs: outputs}
+    end)
   end
-
-  defp redact_outputs(entry, _tenant_id), do: entry
 
   @doc """
   A step's entry (an outcome as the runner leaves it) with its `outputs`
@@ -275,12 +279,35 @@ defmodule Alternera.Pipelines.StepVars do
 
   def output_marks(_entry), do: %{}
 
-  defp secret_outputs(outputs, %{summary: %{secret_outputs: true}}),
-    do: update_present_value(outputs, "value", fn _value -> @secret_value end)
+  defp secret_outputs(outputs, entry) do
+    with %{} = summary <- Map.get(entry, held_key(entry, :summary)),
+         true <- Map.get(summary, held_key(summary, :secret_outputs)) do
+      update_present_value(outputs, "value", fn _value -> @secret_value end)
+    else
+      _not_secret -> outputs
+    end
+  end
 
-  defp secret_outputs(outputs, _entry), do: outputs
+  # A summary built by the runner has atom keys, one read back from the
+  # database string keys (`mask_summary/2`).
+  defp held_key(map, key) when is_atom(key) do
+    if is_map_key(map, key), do: key, else: Atom.to_string(key)
+  end
+
+  defp held_key(_map, key), do: key
+
+  defp update_list(map, key, fun) do
+    key = held_key(map, key)
+
+    case Map.get(map, key) do
+      list when is_list(list) -> Map.put(map, key, Enum.map(list, fun))
+      _ -> map
+    end
+  end
 
   defp update_present_value(map, key, fun) do
+    key = held_key(map, key)
+
     case Map.fetch(map, key) do
       {:ok, value} when not is_nil(value) -> Map.put(map, key, fun.(value))
       _absent -> map
@@ -288,13 +315,13 @@ defmodule Alternera.Pipelines.StepVars do
   end
 
   defp redact_output_headers(%{} = headers, tenant_id),
-    do: DataRedactor.redact_headers(headers, tenant_id)
+    do: hide_headers(headers, tenant_id)
 
   defp redact_output_headers(headers, _tenant_id), do: headers
 
   defp redact_output_body(body, tenant_id) do
     if cut?(body),
-      do: Map.put(body, "head", DataRedactor.redact_body(body["head"], tenant_id)),
+      do: Map.put(body, "head", hide_body(body["head"], tenant_id)),
       else: redact_error_body(body, tenant_id)
   end
 
@@ -304,19 +331,18 @@ defmodule Alternera.Pipelines.StepVars do
   # as the exchange's own would be: the query by the tenant's query
   # parameters, the headers as headers, the body by its body patterns, and
   # a body over `recorded_bytes/0` cut like a variable.
-  defp redact_error(%{error: %{} = error} = entry, tenant_id, marks) do
-    error =
+  defp redact_error(entry, tenant_id, marks) do
+    update_present(entry, :error, fn error ->
       error
       |> update_present(:outputs, &redact_vars_map(&1, tenant_id, marks))
       |> update_present(:request, &redact_error_request(&1, tenant_id))
       |> update_present(:response, &redact_error_response(&1, tenant_id))
-
-    %{entry | error: error}
+    end)
   end
 
-  defp redact_error(entry, _tenant_id, _marks), do: entry
-
   defp update_present(map, key, fun) do
+    key = held_key(map, key)
+
     case Map.get(map, key) do
       %{} = value -> Map.put(map, key, fun.(value))
       _ -> map
@@ -325,7 +351,7 @@ defmodule Alternera.Pipelines.StepVars do
 
   defp redact_error_request(request, tenant_id) do
     case Map.get(request, "query") do
-      %{} = query -> Map.put(request, "query", DataRedactor.redact_query_params(query, tenant_id))
+      %{} = query -> Map.put(request, "query", hide_query_params(query, tenant_id))
       _ -> request
     end
   end
@@ -334,7 +360,7 @@ defmodule Alternera.Pipelines.StepVars do
     response =
       case Map.get(response, "headers") do
         %{} = headers ->
-          Map.put(response, "headers", DataRedactor.redact_headers(headers, tenant_id))
+          Map.put(response, "headers", hide_headers(headers, tenant_id))
 
         _ ->
           response
@@ -350,7 +376,7 @@ defmodule Alternera.Pipelines.StepVars do
   # changed it leaves that text.
   defp redact_error_body(body, tenant_id) do
     text = text(body)
-    redacted = DataRedactor.redact_body(text, tenant_id)
+    redacted = hide_body(text, tenant_id)
     if redacted == text, do: body, else: redacted
   end
 
@@ -369,7 +395,7 @@ defmodule Alternera.Pipelines.StepVars do
       {name, value} ->
         {name, redact_marked(value, Map.get(marks, to_string(name)), tenant_id)}
     end)
-    |> DataRedactor.redact_headers(tenant_id)
+    |> hide_headers(tenant_id)
   end
 
   @doc """
@@ -401,18 +427,40 @@ defmodule Alternera.Pipelines.StepVars do
   defp redact_marked(%{} = value, "*", tenant_id) do
     value
     |> Map.new(fn {name, inner} -> {name, redact_marked(inner, "*", tenant_id)} end)
-    |> DataRedactor.redact_headers(tenant_id)
+    |> hide_headers(tenant_id)
   end
 
   defp redact_marked(value, header, tenant_id) when is_binary(header) and header != "*",
-    do: Map.fetch!(DataRedactor.redact_headers(%{header => value}, tenant_id), header)
+    do: Map.fetch!(hide_headers(%{header => value}, tenant_id), header)
 
   defp redact_marked(value, _mark, _tenant_id), do: value
 
   # The whole entry is walked: its own summary and those of its later
   # phases and called pipelines (a URL appears under `url` only there).
   defp redact_summary_urls(entry, tenant_id),
-    do: DataRedactor.redact_url_queries(entry, tenant_id)
+    do: hide_url_queries(entry, tenant_id)
+
+  # What the walk above puts in a value's place: the redaction of a record
+  # being written, or, under `{:mask, scope}` (`mask_summary/2`), the mask
+  # of a record being shown.
+  defp hide_headers(headers, {:mask, scope}), do: DataMasker.mask_headers(headers, scope)
+  defp hide_headers(headers, tenant_id), do: DataRedactor.redact_headers(headers, tenant_id)
+
+  defp hide_query_params(params, {:mask, scope}), do: DataMasker.mask_query_params(params, scope)
+
+  defp hide_query_params(params, tenant_id),
+    do: DataRedactor.redact_query_params(params, tenant_id)
+
+  defp hide_url_query(url, {:mask, scope}), do: DataMasker.mask_url_query(url, scope)
+  defp hide_url_query(url, tenant_id), do: DataRedactor.redact_url_query(url, tenant_id)
+
+  defp hide_body(body, {:mask, scope}), do: DataMasker.mask_body(body, scope)
+  defp hide_body(body, tenant_id), do: DataRedactor.redact_body(body, tenant_id)
+
+  defp hide_url_queries(term, {:mask, scope}),
+    do: DataRedactor.map_urls(term, &DataMasker.mask_url_query(&1, scope))
+
+  defp hide_url_queries(term, tenant_id), do: DataRedactor.redact_url_queries(term, tenant_id)
 
   @doc """
   One value of a step's Changes record (`Pipelines.Runner`) as a viewer is

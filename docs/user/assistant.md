@@ -803,13 +803,16 @@ try to talk it into any of them:
 - saving a recipe, which later conversations in the tenant copy;
 - running a pipeline step (a real request from the proxy, whose answer
   the agent reads);
+- what sends a mail to someone, or decides who gets it: raising or
+  changing an alert, writing a message on a system or a request, and
+  adding or changing a person or the part they have in a system;
 - every delete, clearing a store and deleting one of its entries among
   them;
 - every change to the tenant's settings, a store's settings among them;
 - these changes to what the tenant trusts or how its traffic is routed:
   - certificates and CAs: adding, uploading, generating, activating,
-    deactivating, and registering a client certificate that may sign in
-    to the proxy;
+    deactivating, blocking and unblocking, and registering a client
+    certificate that may sign in to the proxy;
   - reverse sites, the active compiled pipelines and the release
     control;
   - auth profiles: creating or changing one, or its token;
@@ -835,7 +838,8 @@ agent may take without a card, on every backend:
   and their tokens, clients' API keys and token subjects, trusted
   issuers and usage plans, resetting a client's usage and rotating the
   signing key;
-- **Requests sent from the proxy**: running a pipeline step.
+- **Requests and messages sent from the proxy**: running a pipeline
+  step, alerts, messages, and changes to the people who are told.
 
 None is picked until you pick it, and only the kinds the current
 tenant's administrators allow are offered (see

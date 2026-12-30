@@ -131,6 +131,7 @@
               <.icon name="hero-arrow-up-tray" class="w-4 h-4 mr-1" /> Import CSV
             </.alternera_button>
             <.link
+              :if={@can_export}
               id="resource-export"
               href={href(@tenant_query, "/resources/#{@entry.name}/export.csv")}
               class="alternera-btn alternera-btn-secondary alternera-btn-sm"

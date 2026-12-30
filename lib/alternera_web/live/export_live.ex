@@ -85,17 +85,19 @@ defmodule AlterneraWeb.ExportLive do
     user = socket.assigns.current_user
     tenant_id = params["tenant_id"] || user.current_tenant_id
 
-    case LiveUserAuth.resolve_tenant_from_params(%{"tenant_id" => tenant_id}, user) do
-      {:ok, tenant} ->
-        {:noreply,
-         socket
-         |> assign(:export_tenant_id, tenant.id)
-         |> assign(:export_tenant_name, tenant.name)
-         |> load(tenant, user, params["select"])}
-
-      {:error, reason} ->
+    with {:ok, tenant} <-
+           LiveUserAuth.resolve_tenant_from_params(%{"tenant_id" => tenant_id}, user),
+         {:may_export, true} <- {:may_export, Picks.may_export?(user, tenant.id)} do
+      {:noreply,
+       socket
+       |> assign(:export_tenant_id, tenant.id)
+       |> assign(:export_tenant_name, tenant.name)
+       |> load(tenant, user, params["select"])}
+    else
+      {refused, reason} when refused in [:error, :may_export] ->
         message =
           case reason do
+            false -> Picks.export_refusal()
             :no_access -> "You do not have access to this tenant"
             :disabled -> "This tenant is disabled"
             :not_found -> "Tenant not found"

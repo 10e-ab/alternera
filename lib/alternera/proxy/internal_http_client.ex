@@ -92,7 +92,7 @@ defmodule Alternera.Proxy.InternalHttpClient do
               [header()],
               binary() | nil,
               acc,
-              (pos_integer(), binary(), acc -> acc),
+              (pos_integer(), binary(), acc -> acc | {:halt, term()}),
               keyword()
             ) :: {:ok, pos_integer(), [header()], acc} | {:error, error()}
             when acc: term()
@@ -159,6 +159,9 @@ defmodule Alternera.Proxy.InternalHttpClient do
   response head and for each next chunk of the body (default the
   `:timeout`).
 
+  `handle` ends the call with `{:halt, reason}` in place of an accumulator:
+  `{:error, {:response_failed, reason}}`.
+
   Returns `{:ok, status, headers, acc}` once the response ends, or
   `{:error, reason}` (see `format_error/1`).
   """
@@ -168,7 +171,7 @@ defmodule Alternera.Proxy.InternalHttpClient do
           [header()],
           binary() | nil,
           acc,
-          (pos_integer(), binary(), acc -> acc),
+          (pos_integer(), binary(), acc -> acc | {:halt, term()}),
           keyword()
         ) :: {:ok, pos_integer(), [header()], acc} | {:error, error()}
         when acc: term()
@@ -254,12 +257,18 @@ defmodule Alternera.Proxy.InternalHttpClient do
       {:status, ^ref, status} ->
         stream_responses(rest, ref, handle, %{state | status: status})
 
+      # An interim response's headers are not the answer's.
+      {:headers, ^ref, _headers} when state.status in 100..199 ->
+        stream_responses(rest, ref, handle, state)
+
       {:headers, ^ref, headers} ->
         stream_responses(rest, ref, handle, %{state | headers: state.headers ++ headers})
 
       {:data, ^ref, data} ->
-        acc = handle.(state.status, data, state.acc)
-        stream_responses(rest, ref, handle, %{state | acc: acc})
+        case handle.(state.status, data, state.acc) do
+          {:halt, reason} -> {:error, reason}
+          acc -> stream_responses(rest, ref, handle, %{state | acc: acc})
+        end
 
       {:done, ^ref} ->
         {:done, state}

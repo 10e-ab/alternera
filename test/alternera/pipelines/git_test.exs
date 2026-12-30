@@ -210,4 +210,79 @@ defmodule Alternera.Pipelines.GitTest do
 
     output
   end
+
+  describe "what the far end sends" do
+    # What a repository holds is its owner's choice, and the memory and the
+    # disk are the installation's.
+    setup %{tmp_dir: dir} do
+      work = Path.join(dir, "theirs")
+      File.mkdir_p!(Path.join(work, "pipelines"))
+      git!(dir, ["init", "-q", "-b", "main", work])
+      File.write!(Path.join(work, "release.yaml"), "a: 1\n")
+      File.write!(Path.join(work, "pipelines/p.yaml"), "b: 2\n")
+      File.write!(Path.join(work, "README.md"), "theirs\n")
+      File.mkdir_p!(Path.join(work, "docs"))
+      File.write!(Path.join(work, "docs/large.bin"), :crypto.strong_rand_bytes(3_000_000))
+      git!(work, ["add", "-A"])
+      git!(work, ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one"])
+      bare = Path.join(dir, "far.git")
+      git!(dir, ["clone", "-q", "--bare", work, bare])
+      %{far: %{repository: "file://" <> bare, auth: :none}, bare: bare}
+    end
+
+    test "a command's output is read up to a limit", %{far: far} do
+      assert {:error, message} =
+               Git.run(far, ["ls-remote", "--heads", far.repository], max_output_bytes: 20)
+
+      assert message =~ "more than"
+    end
+
+    test "a file git writes has a limit", %{far: far} do
+      Git.session(far, fn %{dir: dir, git: git} ->
+        repo = Path.join(dir, "r")
+        {:ok, _} = git.(["init", "-q", repo], [])
+        fetch = ["fetch", "-q", "--depth", "1", far.repository, "refs/heads/main"]
+
+        assert {:error, _message} = git.(fetch, cd: repo, max_file_bytes: 1_000_000)
+        assert {:ok, _output} = git.(fetch, cd: repo)
+        {:ok, nil}
+      end)
+    end
+
+    test "only the release's files are written to disk", %{far: far} do
+      parent = self()
+
+      Git.session(far, fn %{dir: dir, git: git} ->
+        repo = Path.join(dir, "r")
+        {:ok, _} = git.(["init", "-q", repo], [])
+        {:ok, _sha} = Git.fetch_tip(git, repo, far.repository, "refs/heads/main")
+        send(parent, {:held, File.ls!(repo)})
+        {:ok, nil}
+      end)
+
+      assert_received {:held, [".git"]}
+      assert {:ok, %{files: files}} = Git.read_branch(far, "main")
+      assert files == [{"pipelines/p.yaml", "b: 2\n"}, {"release.yaml", "a: 1\n"}]
+    end
+
+    test "a release over the limit is refused by the sizes git lists", %{far: far} do
+      assert {:error, message} = Git.read_branch(far, "main", limit_bytes: 8)
+      assert message =~ "The release is over"
+    end
+
+    test "a release written beside other files leaves them as they were", %{far: far, bare: bare} do
+      files = [{"release.yaml", "a: 2\n"}, {"schemas/s.json", "{}"}]
+      commit = %{message: "Release", author: "Ann"}
+
+      assert {:ok, %{changed: true, commit: sha}} = Git.write_branch(far, "main", files, commit)
+      assert {:ok, %{changed: false, commit: ^sha}} = Git.write_branch(far, "main", files, commit)
+
+      {listing, 0} = System.cmd("git", ["-C", bare, "ls-tree", "-r", "--name-only", "main"])
+
+      assert String.split(listing, "\n", trim: true) ==
+               ["README.md", "docs/large.bin", "release.yaml", "schemas/s.json"]
+
+      assert {:ok, %{changed: true}} = Git.write_branch(far, "new/one", files, commit)
+    end
+  end
 end

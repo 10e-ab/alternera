@@ -61,6 +61,17 @@ defmodule AlterneraWeb.AlertRulesLiveTest do
     assert %{enabled: false} = rule(ctx, "quiet")
   end
 
+  test "the rule for uninspected HTTPS holds all its numbers and is of low urgency", ctx do
+    {:ok, view, _html} = live(ctx.conn, ~p"/alerts/rules")
+    view |> element("#rule-not_inspected") |> render_click()
+
+    for key <- ~w(count window over_after),
+        do: assert(has_element?(view, "#rule-sentence-not_inspected input[name='rule[#{key}]']"))
+
+    assert view |> element("#rule-not_inspected") |> render() =~ "at least 1 HTTPS connection"
+    assert view |> element("#rule-not_inspected") |> render() =~ "Low"
+  end
+
   test "a system differs from the rest and goes back to the same", ctx do
     {:ok, view, _html} = live(ctx.conn, "/alerts/rules")
     view |> element("#rule-failing") |> render_click()

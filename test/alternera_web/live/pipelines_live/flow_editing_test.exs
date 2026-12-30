@@ -309,11 +309,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditingTest do
       save_elsewhere(ctx, "Saved by an agent")
       settle(view)
 
-      # Named by the address as written, with no capital forced on it.
+      # Someone without a name is never named by their address.
       assert has_element?(
                view,
                "#{flow}-edit-inline-notice",
-               ~r/other-editor-\d+@example\.com saved this pipeline: this is the saved/
+               ~r/Member \w{4} saved this pipeline: this is the saved/
              )
 
       assert has_element?(view, "#{flow}-edit-changes", "No unsaved changes")
@@ -350,7 +350,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditingTest do
       assert has_element?(
                view,
                "#{flow}-edit-diverged",
-               ~r/other-editor-\d+@example\.com saved this pipeline after/
+               ~r/Member \w{4} saved this pipeline after/
              )
 
       assert has_element?(view, "#{flow}-edit-diverged-take-theirs")

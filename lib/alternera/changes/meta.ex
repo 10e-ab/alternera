@@ -27,6 +27,7 @@ defmodule Alternera.Changes.Meta do
   """
 
   alias Alternera.Accounts.ApiKey
+  alias Alternera.Accounts.MemberName
   alias Alternera.SystemActor
 
   @enforce_keys [:action, :via, :at]
@@ -68,7 +69,7 @@ defmodule Alternera.Changes.Meta do
   @doc """
   The name a write is shown under. The assistant's conversation key reads
   "Assistant for <person>", any other named API key is its name, a person is
-  shown by name, else email. nil for no actor, the system actor, or an actor
+  shown by name (`MemberName`). nil for no actor, the system actor, or an actor
   with neither.
   """
   @spec actor_name(term()) :: String.t() | nil
@@ -113,6 +114,6 @@ defmodule Alternera.Changes.Meta do
   defp origin(_), do: nil
 
   defp person_name(%{name: name}) when is_binary(name) and name != "", do: name
-  defp person_name(%{email: email}) when not is_nil(email), do: to_string(email)
+  defp person_name(%{email: email} = user) when not is_nil(email), do: MemberName.shown(user)
   defp person_name(_actor), do: nil
 end

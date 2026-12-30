@@ -38,9 +38,9 @@ defmodule Alternera.Proxy.BodySpool do
 
   Its file claims its bytes from the instance's disk budget
   (`Proxy.HeldDiskBudget.grow/3`) as it grows: at the spill what the file
-  holds then, else before each write what it will hold, the body's
-  declared length (`:declared`) at once when it is known, else a step at a
-  time. Only the spill writes before it claims, at most the spill
+  holds then, else before each write what it will hold, a step at a time or
+  what is left of the body's declared length (`:declared`) when that is
+  less. Only the spill writes before it claims, at most the spill
   threshold and one chunk, since the file has no name before it. A claim
   that does not fit fails a spool the steps read with `{:error,
   :disk_budget, recovered}`, the file removed as for a failed write; a
@@ -327,17 +327,17 @@ defmodule Alternera.Proxy.BodySpool do
 
   defp claim_ahead(spool, _bytes), do: {:ok, spool}
 
-  # Claims up to `need` bytes: a step past what is claimed when the length
-  # is unknown, all of a declared one at once and no more: a small
-  # declared body claims its own size, not a step.
+  # Claims up to `need` bytes: a step past what is claimed, or what is left
+  # of a declared length when that is less, so a small declared body claims
+  # its own size. Never a declared length at once: the sender says it, and
+  # may send none of it while the claim keeps other bodies out.
   defp claim_to(%__MODULE__{claimed: claimed} = spool, need) when need <= claimed,
     do: {:ok, spool}
 
   defp claim_to(%__MODULE__{tee: tee} = spool, need) do
-    want =
-      if spool.declared,
-        do: max(need, spool.declared) - spool.claimed,
-        else: max(need - spool.claimed, HeldDiskBudget.step_bytes())
+    step = HeldDiskBudget.step_bytes()
+    ahead = if spool.declared, do: min(step, spool.declared - spool.claimed), else: step
+    want = max(need - spool.claimed, ahead)
 
     case HeldDiskBudget.grow(tee.file_path, want, spool.disk_budget) do
       :ok -> {:ok, %{spool | claimed: spool.claimed + want}}

@@ -21,6 +21,10 @@ defmodule AlterneraWeb.Plugs.AuthorizeTenant do
       a flash. API requests, and a request with no actor at all, always get
       JSON.
 
+    * `:export` — `true` where the request exports: it then also needs a
+      role that may (`Alternera.ExportImport.Picks.may_export?/2`), which a
+      log viewer's is not.
+
   "Browser request" means the request negotiated HTML, which is what the
   pipelines already encode: `:browser_authenticated` accepts only `html`,
   `:tenant_api` only `json`. That is a wider net than the `_browser` action
@@ -36,6 +40,7 @@ defmodule AlterneraWeb.Plugs.AuthorizeTenant do
 
   require Logger
 
+  alias Alternera.ExportImport.Picks
   alias AlterneraWeb.TenantAccess
 
   @impl Plug
@@ -46,7 +51,8 @@ defmodule AlterneraWeb.Plugs.AuthorizeTenant do
     with {:ok, actor} <- fetch_actor(conn),
          {:ok, tenant_id} <- fetch_tenant_id(conn, actor),
          :ok <- TenantAccess.allows?(actor, tenant_id),
-         :ok <- TenantAccess.tenant_enabled(tenant_id, request(conn)) do
+         :ok <- TenantAccess.tenant_enabled(tenant_id, request(conn)),
+         :ok <- may_export(conn, actor, tenant_id, opts) do
       conn
     else
       {:error, reason} -> deny(conn, reason, opts)
@@ -78,6 +84,19 @@ defmodule AlterneraWeb.Plugs.AuthorizeTenant do
     end
   end
 
+  defp may_export(conn, actor, tenant_id, opts) do
+    if Keyword.get(opts, :export, false) and not Picks.may_export?(actor, tenant_id) do
+      Logger.warning(
+        "Refused #{request(conn)}: #{inspect(Map.get(actor, :id))} may not export from " <>
+          "tenant #{tenant_id}"
+      )
+
+      {:error, :may_not_export}
+    else
+      :ok
+    end
+  end
+
   defp request(conn), do: "#{conn.method} #{conn.request_path}"
 
   defp deny(conn, reason, opts) do
@@ -102,6 +121,7 @@ defmodule AlterneraWeb.Plugs.AuthorizeTenant do
   defp response_for(:tenant_disabled), do: {:forbidden, "This tenant is disabled"}
   defp response_for(:tenant_not_found), do: {:not_found, "Tenant not found"}
   defp response_for(:tenant_unreadable), do: {:forbidden, "Tenant could not be verified"}
+  defp response_for(:may_not_export), do: {:forbidden, Picks.export_refusal()}
   defp response_for(_forbidden), do: {:forbidden, "You do not have access to this tenant"}
 
   # A request with no actor is JSON either way: the browser routes sit behind

@@ -17,6 +17,7 @@ defmodule AlterneraWeb.ResourcesLive.History do
   require Ash.Query
   require Logger
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Accounts.User
   alias Alternera.Resources.Records
   alias Alternera.Resources.Registry
@@ -126,11 +127,11 @@ defmodule AlterneraWeb.ResourcesLive.History do
       ids ->
         User
         |> Ash.Query.filter(id in ^ids)
-        |> Ash.Query.select([:id, :email, :name])
+        |> Ash.Query.select([:id, :name])
         |> Ash.read(authorize?: false)
         |> case do
           {:ok, users} ->
-            Map.new(users, &{&1.id, user_label(&1)})
+            Map.new(users, &{&1.id, MemberName.shown(&1)})
 
           {:error, error} ->
             Logger.error("Could not read the users of resource versions: #{inspect(error)}")
@@ -138,11 +139,6 @@ defmodule AlterneraWeb.ResourcesLive.History do
         end
     end
   end
-
-  defp user_label(%{name: name, email: email}) when is_binary(name) and name != "",
-    do: "#{name} (#{email})"
-
-  defp user_label(%{email: email}), do: to_string(email)
 
   @doc "Who made `version`, by `labels`."
   @spec actor(struct(), map()) :: String.t()

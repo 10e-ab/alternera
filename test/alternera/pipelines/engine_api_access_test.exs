@@ -12,6 +12,7 @@ defmodule Alternera.Pipelines.EngineApiAccessTest do
 
   import Alternera.TestHelpers
   import Alternera.PipelineFactory
+  import Alternera.ReverseProxyTestHelpers
 
   alias Alternera.Pipelines
   alias Alternera.Pipelines.ApiDefinition
@@ -236,6 +237,82 @@ defmodule Alternera.Pipelines.EngineApiAccessTest do
 
     assert %{type: "forbidden"} =
              refusal(ctx.tenant, request("shop.local", "GET", "/shop/health", monitor()))
+  end
+
+  describe "an API on a reverse site" do
+    setup ctx do
+      n = System.unique_integer([:positive])
+      old = "api-#{n}.shop.test"
+      site = create_reverse_site!(ctx.tenant, hostname: old, upstream_port: 9)
+
+      {:ok, on_site} =
+        ApiDefinition.create(
+          %{
+            tenant_id: ctx.tenant.id,
+            name: "Users",
+            namespace: "users",
+            reverse_site_id: site.id,
+            access_check: true,
+            scope_holders: %{"users:admin" => %{"groups" => ["admins"]}},
+            document: %{
+              "openapi" => "3.1.0",
+              "info" => %{"title" => "Users", "version" => "1"},
+              "paths" => %{
+                "/users/{id}" => %{"delete" => %{"security" => [%{"oauth" => ["users:admin"]}]}}
+              },
+              "components" => %{"securitySchemes" => %{"oauth" => %{"type" => "oauth2"}}}
+            }
+          },
+          actor: ctx.user,
+          tenant: ctx.tenant.id
+        )
+
+      {:ok, site: site, on_site: on_site, old: old, new: "api2-#{n}.shop.test"}
+    end
+
+    defp save_site!(site, attrs, ctx) do
+      site
+      |> Ash.Changeset.for_update(:update, attrs, actor: ctx.user, tenant: ctx.tenant.id)
+      |> Ash.update!()
+    end
+
+    # The door serves a hostname the moment the site is saved with it, so
+    # the API must check it from that moment too: the table holds the
+    # site's hostnames as they were when it was built.
+    test "a hostname added to the site is checked on the next request", ctx do
+      assert %{status: 401} = refusal(ctx.tenant, request(ctx.old, "DELETE", "/users/7"))
+
+      save_site!(ctx.site, %{hostnames: [ctx.old, ctx.new]}, ctx)
+
+      assert %{status: 401} = refusal(ctx.tenant, request(ctx.new, "DELETE", "/users/7"))
+      assert %{status: 401} = refusal(ctx.tenant, request(ctx.old, "DELETE", "/users/7"))
+    end
+
+    test "a site moved to another hostname is checked there, and no longer at the old one",
+         ctx do
+      assert %{status: 401} = refusal(ctx.tenant, request(ctx.old, "DELETE", "/users/7"))
+
+      save_site!(ctx.site, %{hostnames: [ctx.new]}, ctx)
+
+      assert %{status: 401} = refusal(ctx.tenant, request(ctx.new, "DELETE", "/users/7"))
+
+      assert {:ok, tracked, []} =
+               Pipelines.Engine.apply_pipelines(
+                 request(ctx.old, "DELETE", "/users/7"),
+                 ctx.tenant.id
+               )
+
+      refute tracked.pipeline_evaluation_mode == :api_access
+    end
+
+    test "a deleted site's hostnames are the API's no longer", ctx do
+      assert %{status: 401} = refusal(ctx.tenant, request(ctx.old, "DELETE", "/users/7"))
+
+      Ash.destroy!(ctx.site, actor: ctx.user, tenant: ctx.tenant.id)
+
+      assert {:ok, entries} = AccessTable.entries(ctx.tenant.id, :live)
+      assert %{hosts: []} = Enum.find(entries, &(&1.name == "Users"))
+    end
   end
 
   test "a clear takes a read's claim with the table, so a read across it keeps nothing", ctx do

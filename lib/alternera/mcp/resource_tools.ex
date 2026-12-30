@@ -27,6 +27,7 @@ defmodule Alternera.Mcp.ResourceTools do
     authorizers: [Ash.Policy.Authorizer],
     fragments: [Alternera.Mcp.ApiRoutes]
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Mcp.ErrorLog
   alias Alternera.Resource.Info, as: ResourceSdkInfo
   alias Alternera.Resource.Verifiers.Expose
@@ -680,11 +681,11 @@ defmodule Alternera.Mcp.ResourceTools do
       ids ->
         Alternera.Accounts.User
         |> Ash.Query.filter(id in ^ids)
-        |> Ash.Query.select([:id, :email])
+        |> Ash.Query.select([:id, :name])
         |> Ash.read(authorize?: false)
         |> case do
           {:ok, users} ->
-            Map.new(users, &{&1.id, to_string(&1.email)})
+            Map.new(users, &{&1.id, MemberName.shown(&1)})
 
           {:error, error} ->
             Logger.error(

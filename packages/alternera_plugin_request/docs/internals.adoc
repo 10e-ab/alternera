@@ -180,3 +180,13 @@ exchange's outbound pipeline time (xref:index.adoc#recording[Recording]). A fail
 `outbound_us` on its error, which `Runner.fail_step/4` moves onto the
 failed outcome's summary.
 
+An answer in `gzip` or `deflate` is decoded before anything reads it
+(`ContentCoding.decode/3`), to at most what the call itself may read
+(`response_cap/2`): 16 MiB, or for a whole-body target the pipeline's body
+limit when that is larger. The runner gives a step the instance's ceiling
+(`held_body_max_bytes`) as that limit when the pipeline's is 0, so there is
+always one. In a phase that spools bodies the decoded bytes go to a spool of
+the step's own (`Plugin.Host.open_body_spool/2`), 64 KiB in memory and the
+rest in a file that claims its disk as it grows; a full disk budget fails the
+step `unavailable`. In another phase an answer in memory is decoded in memory,
+to at most 16 MiB, and a spooled one into a file beside it.

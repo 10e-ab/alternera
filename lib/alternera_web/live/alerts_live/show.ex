@@ -21,6 +21,7 @@ defmodule AlterneraWeb.AlertsLive.Show do
 
   import AlterneraWeb.Components.RecordPage
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Alerts.{About, Book, RecentCalls, SolvedBefore}
   alias Alternera.Landscape.{Links, People, Systems}
   alias Alternera.Work.Tasks
@@ -331,9 +332,8 @@ defmodule AlterneraWeb.AlertsLive.Show do
   defp raised_by(%{raised_by: by}) when is_binary(by), do: {"", by}
   defp raised_by(_alert), do: {"", "hand"}
 
-  defp holder_name(%{holder: %{email: email}}, user) do
-    if to_string(email) == to_string(user.email), do: "You", else: to_string(email)
-  end
+  defp holder_name(%{holder: %{id: id, email: _} = holder}, user),
+    do: if(id == user.id, do: "You", else: MemberName.shown(holder))
 
   defp holder_name(_alert, _user), do: nil
 
@@ -496,7 +496,7 @@ defmodule AlterneraWeb.AlertsLive.Show do
       if(used > 0, do: "Helped #{helped} of #{used} times"),
       last && "last on #{last["opened_at"] |> parse_at() |> day()}",
       last && over_in(alerts_before, last["alert_id"]),
-      entry.checked_by && "checked by #{entry.checked_by.email}"
+      entry.checked_by && "checked by #{MemberName.shown(entry.checked_by)}"
     ]
     |> Enum.reject(&(&1 in [nil, false]))
     |> Enum.join(" · ")

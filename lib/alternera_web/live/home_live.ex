@@ -22,6 +22,7 @@ defmodule AlterneraWeb.HomeLive do
 
   require Logger
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Alerts.{About, Book}
   alias Alternera.Conversations.Threads
   alias Alternera.Intakes.{Owners, Submissions}

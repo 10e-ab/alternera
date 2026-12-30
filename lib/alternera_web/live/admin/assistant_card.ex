@@ -776,6 +776,7 @@ defmodule AlterneraWeb.Admin.AssistantCard do
   defp fetch_error(:no_key), do: "no API key is set"
   defp fetch_error({:http, status, _body}), do: "the provider answered HTTP #{status}"
   defp fetch_error({:unreachable, _error}), do: "the provider could not be reached"
+  defp fetch_error({:too_large, _bytes}), do: "the provider's list is too long to read"
   defp fetch_error(other), do: inspect(other)
 
   defp models_placeholder("claude_code"), do: "opus, sonnet"

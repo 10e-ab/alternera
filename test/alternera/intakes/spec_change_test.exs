@@ -10,6 +10,7 @@ defmodule Alternera.Intakes.SpecChangeTest do
 
   import Alternera.SpecsFixtures
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Intakes.SpecChange
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Types
@@ -405,7 +406,7 @@ defmodule Alternera.Intakes.SpecChangeTest do
              }
 
       assert History.reason_words(entry) == "from the request Quotations from the web shop"
-      assert entry.who in [ctx.admin.name, to_string(ctx.admin.email)]
+      assert entry.who == MemberName.shown(ctx.admin)
       assert [%{kind: :flow_added, after: "Third"}] = entry.changes
     end
 

@@ -15,6 +15,7 @@ defmodule Alternera.Alerts.Settings do
   require Ash.Query
   require Logger
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Alerts.{Live, OwnRule, Rules, WatchRule, WatchRuleSystem}
 
   @own_fields ~w(name environment_id scope system_id ref ref_name made_by conditions compare amount unit answer status slower_ms
@@ -368,7 +369,7 @@ defmodule Alternera.Alerts.Settings do
 
   defp blank(value), do: value
 
-  defp who(%{email: email}) when not is_nil(email), do: to_string(email)
+  defp who(%{email: email} = user) when not is_nil(email), do: MemberName.shown(user)
   defp who(_actor), do: "Alternera"
 
   defp changed({:error, _} = result, _tenant_id), do: result

@@ -583,7 +583,7 @@ one is under [Building with the assistant](work.md#building-with-the-assistant).
 **What the assistant reads** shows the request as one Markdown brief, the
 same text an agent gets from the `get_request` tool with `format: "brief"`
 (see [MCP](mcp.md)) and **Download as Markdown** in the actions menu
-saves. It starts with the facts (type, status, the spec the request
+saves, for a `developer` or `tenant_admin`. It starts with the facts (type, status, the spec the request
 changes when it names one, requester, builder, dates), then the answers under the three tabs, `## The request`,
 `## Landscape` and `## Technical details`, each with its short
 answers as `key: value` lines and its long answers as sections, then

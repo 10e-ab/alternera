@@ -703,4 +703,76 @@ defmodule Alternera.Testing.Simulator.RunTest do
     {conn, status, body, headers} = H2TestClient.read_response(conn, sid)
     {status, headers, body, conn}
   end
+
+  describe "how many runs go at once" do
+    setup do
+      previous = Application.get_env(:alternera, :simulator)
+
+      on_exit(fn ->
+        if previous,
+          do: Application.put_env(:alternera, :simulator, previous),
+          else: Application.delete_env(:alternera, :simulator)
+      end)
+    end
+
+    defp quiet(ctx) do
+      saved = saved_request(ctx, "http://sent.example/ping")
+      row = send_row(saved, %{"rate" => 1, "per" => "hour"})
+      %{duration_seconds: 60, send_rows: [row], rest_mock_ids: [mock(ctx).id]}
+    end
+
+    test "is limited for a tenant, and for a node", ctx do
+      Application.put_env(:alternera, :simulator, max_runs_per_tenant: 1)
+      run = start_run!(ctx, quiet(ctx))
+
+      second = simulation(ctx, Map.put(quiet(ctx), :name, "Second"))
+      assert {:error, [message]} = Simulator.start(second, ctx.developer)
+      assert message =~ "tenant"
+
+      other = simulating(%{})
+      Application.put_env(:alternera, :simulator, max_runs_per_tenant: 5, max_runs: 1)
+      theirs = simulation(other, quiet(other))
+      assert {:error, [message]} = Simulator.start(theirs, other.developer)
+      assert message =~ "proxy"
+
+      Application.put_env(:alternera, :simulator, max_runs_per_tenant: 1, max_runs: 2)
+      assert {:ok, their_run} = Simulator.start(theirs, other.developer)
+      :ok = Simulator.stop(their_run, "the test")
+
+      :ok = Simulator.stop(run, "the test")
+      assert {:ok, again} = Simulator.start(second, ctx.developer)
+      :ok = Simulator.stop(again, "the test")
+    end
+
+    test "a run ends when who started it may no longer run it", ctx do
+      Application.put_env(:alternera, :simulator, check_starter_s: 1)
+      run = start_run!(ctx, quiet(ctx))
+      assert Runs.going?(run.simulation_id)
+
+      Alternera.Accounts.UserTenantMembership
+      |> Ash.Query.for_read(:read, %{}, authorize?: false)
+      |> Ash.read!(authorize?: false, tenant: ctx.tenant.id)
+      |> Enum.filter(&(&1.user_id == ctx.developer.id))
+      |> Enum.each(fn membership ->
+        membership
+        |> Ash.Changeset.for_update(:update, %{}, authorize?: false)
+        |> Ash.Changeset.force_change_attribute(:role, :log_viewer)
+        |> Ash.update!(authorize?: false)
+      end)
+
+      ended = await_row(run)
+      assert ended.status == :stopped
+      assert ended.stop_reason =~ "may no longer"
+    end
+
+    defp await_row(run, attempts \\ 80) do
+      run = Ash.reload!(run, authorize?: false)
+
+      cond do
+        run.status != :running -> run
+        attempts == 0 -> flunk("the run goes on")
+        true -> Process.sleep(100) && await_row(run, attempts - 1)
+      end
+    end
+  end
 end

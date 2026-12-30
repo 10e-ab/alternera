@@ -29,7 +29,7 @@ defmodule Alternera.Alerts.SettingsTest do
 
   test "the rules start with Alternera's numbers; a change keeps only what differs", ctx do
     {:ok, rules} = Settings.rules(ctx.tenant.id, ctx.admin)
-    assert length(rules) == 8
+    assert length(rules) == 9
     assert %{enabled: true, changed: [], numbers: %{"share" => 20}} = rule(ctx, "failing")
 
     {:ok, _} =

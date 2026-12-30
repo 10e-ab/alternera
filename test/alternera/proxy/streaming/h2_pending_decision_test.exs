@@ -135,7 +135,7 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
   end
 
   test "a step past its timeout is stopped with its task and the stream answered", ctx do
-    # The step sleeps 1 s under a 50 ms timeout, with a policy of
+    # The step sleeps 10 s under a 50 ms timeout, with a policy of
     # `continue` that cannot apply: the decision's process is killed and
     # the stream answered as a pipeline failure, without the whole sleep.
     watch_kills(ctx.tenant.id)
@@ -375,7 +375,7 @@ defmodule Alternera.Proxy.Streaming.H2PendingDecisionTest do
     conn = send_head(conn, 1, post_headers(ctx.authority, "/slow") ++ [{"content-length", "4"}])
     # The decision on the head takes its time under the default bound and
     # lands; the body's pass, started at END_STREAM, gets 100 ms and is left
-    # to run out its 1 s.
+    # to run out its 10 s.
     release_and_await_end(await_sleeper())
     Alternera.ScopedEnv.put_test_override(:pipeline_decision_timeout_ms, 100)
     started = System.monotonic_time(:millisecond)

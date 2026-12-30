@@ -10,9 +10,11 @@ defmodule Alternera.Pipelines.DraftTokenTest do
   import Alternera.DraftTokenFixtures, except: [make: 3]
   import Alternera.SpecsFixtures, only: [member: 2]
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.Accounts.UserTenantMembership
   alias Alternera.Intakes.Submissions
   alias Alternera.Pipelines.DraftToken
+  alias Alternera.Pipelines.DraftTokens
   alias Alternera.Proxy.AuthRateLimiter
   alias Alternera.Proxy.DraftCall
   alias Alternera.TestHelpers
@@ -151,6 +153,16 @@ defmodule Alternera.Pipelines.DraftTokenTest do
       assert {:refuse, %{status: 403, reason: reason}} = check(ctx, token)
       assert reason =~ "release control is off"
     end
+  end
+
+  test "the list names an owner without a name by no address", ctx do
+    {:ok, _token, _record} = make(ctx, ctx.developer)
+    Repo.query!("UPDATE users SET name = NULL WHERE id = $1", [Ecto.UUID.dump!(ctx.developer.id)])
+
+    assert {:ok, [%{owner: owner}]} =
+             DraftTokens.for_request(ctx.tenant.id, ctx.request.id, ctx.admin)
+
+    assert owner == MemberName.shown(%{id: ctx.developer.id})
   end
 
   describe "who may" do

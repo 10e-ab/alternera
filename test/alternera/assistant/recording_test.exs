@@ -100,12 +100,12 @@ defmodule Alternera.Assistant.RecordingTest do
           @config
           | base_url: "http://192.0.2.10:11434/v1"
         }
-        |> Map.put(:req_options, connect_options: [hostname: "models.example.test"])
+        |> Map.put(:req_options, server_name: "models.example.test")
 
       routed = Recording.route(pinned, ctx.tenant.id)
 
       assert routed.base_url == "http://models.example.test:11434/v1"
-      refute Keyword.has_key?(routed.req_options, :connect_options)
+      refute Keyword.has_key?(routed.req_options, :server_name)
     end
 
     test "goes direct when the tenant does not verify the model API's certificate", _ctx do

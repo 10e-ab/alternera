@@ -34,7 +34,13 @@ defmodule Alternera.Pipelines.SecretValueCallSitesTest do
         "the hook's implementation; it only passes it on",
       "lib/alternera/testing/variable_substitutor.ex" =>
         "mocks and probes substitute variables into what the proxy sends; the definition",
-      "lib/alternera/testing/probe_executor.ex" => "a probe's outbound request"
+      "lib/alternera/testing/probe_executor.ex" => "a probe's outbound request",
+      "lib/alternera/testing/test_executor.ex" =>
+        "a test's assertions compare with the variables they name; it asks which are secret " <>
+          "so that a result reports the reference and never the value",
+      "lib/alternera/testing/test_matcher.ex" =>
+        "a mock's or spy's conditions compare with the variables they name; it asks which " <>
+          "are secret so that the details kept with the execution hold none of their values"
     }
   }
 

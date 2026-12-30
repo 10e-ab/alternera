@@ -61,6 +61,8 @@ defmodule Alternera.ExportImport.WorkImportTest do
 
     {:ok, comment} = Tasks.comment(key, source_admin, "Ask for the test tenant first.")
     sam_login = admin(source)
+    # A task names a person of the target only when they are a member there.
+    TestHelpers.create_membership(sam_login, target, "developer")
     {:ok, _} = Tasks.comment(key, sam_login, "It is ready.", comment.id)
 
     {:ok, _} =

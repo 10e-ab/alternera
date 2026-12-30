@@ -78,7 +78,7 @@ defmodule Alternera.Testing.Review do
   @doc """
   The name a review decision is shown under. An agent is named after its API
   key, the assistant's conversation key reads "Assistant for <person>", a
-  person is shown by name, else email, else "someone". The rule is
+  member is shown by name (`MemberName`), nobody as "someone". The rule is
   `Changes.Meta.actor_name/1`'s, so the review log and the lists' change
   marks name an actor the same way.
   """

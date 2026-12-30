@@ -387,7 +387,10 @@ so `WorkRecords.apply/4` sets what each
 new or updated task waits on once all are written, through the ids they
 were given or matched to, and a reply finds its comment the same way. A
 task the tenant has is left under Create only and brought up to the file
-under the other modes (<<programmatic-surfaces>>). A task also carries
+under the other modes when a tenant admin imports; anyone else who may edit
+the task changes what it says and its state (<<programmatic-surfaces>>). The people a task names (who does it, who
+added it, whose time and activity) are looked up among the target's
+members only. A task also carries
 `created_by` (an email; written as `created_by_id` when a member of the
 target has it, `WorkRecords.creator/2`), `request_version`,
 `request_change` (the request's revision by number, or a coming change

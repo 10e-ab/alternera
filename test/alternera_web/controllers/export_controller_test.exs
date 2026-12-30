@@ -17,7 +17,7 @@ defmodule AlterneraWeb.ExportControllerTest do
     tenant = create_tenant()
     user = create_user(%{})
     create_membership(user, tenant, "tenant_admin")
-    key = create_api_key(user, tenant)
+    key = create_api_key(user, tenant, %{role: :developer})
 
     conn =
       conn
@@ -384,14 +384,6 @@ defmodule AlterneraWeb.ExportControllerTest do
       assert (contents.tenant_resources[:trusted_issuers] || []) == []
       assert [client] = contents.tenant_resources.clients
       refute Map.has_key?(client, "jwt_subjects")
-    end
-
-    test "the clients are left out for an actor who may not read them", ctx do
-      viewer = MaskingFixtures.member(ctx.tenant, "log_viewer")
-      contents = select(viewer, ctx.tenant, %{"groups" => ["clients", "environments"]})
-
-      assert (contents.tenant_resources[:clients] || []) == []
-      assert [_saved] = contents.tenant_resources.environments
     end
   end
 end

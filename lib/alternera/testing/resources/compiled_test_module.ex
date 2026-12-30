@@ -207,7 +207,9 @@ defmodule Alternera.Testing.CompiledTestModule do
     end
 
     attribute :source_code, :string do
-      public? true
+      # Not public: it holds every mock's response headers and body as
+      # literals, and the Tests page shows it to an unmasked reader only.
+      public? false
       description "Optional source code for debugging"
     end
 

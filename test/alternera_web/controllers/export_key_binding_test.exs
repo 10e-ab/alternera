@@ -17,7 +17,7 @@ defmodule AlterneraWeb.ExportKeyBindingTest do
     # A user who belongs to BOTH tenants, holding a key bound to one of them.
     user = create_user(%{current_tenant_id: home.id})
     create_membership(user, other, "tenant_admin")
-    key = create_api_key(user, home)
+    key = create_api_key(user, home, %{role: :developer})
 
     conn = put_req_header(conn, "authorization", "Bearer #{key.__metadata__[:plaintext_api_key]}")
 

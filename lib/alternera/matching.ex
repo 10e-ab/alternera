@@ -31,6 +31,11 @@ defmodule Alternera.Matching do
 
   @variable_fields ["value", "pattern", "expected_value"]
 
+  # Keys of a matched condition's details that repeat what the condition
+  # names and resolve no variable.
+  @named_detail_keys [:name, :field, :operator, :json_path, :xpath, :type, :matched]
+  @secret_marker "[a secret variable's value]"
+
   @doc """
   The version of the matching rules. A compiled module records the version
   it was built under; one built under another version is not used. Bump it
@@ -183,22 +188,74 @@ defmodule Alternera.Matching do
   the details of each match: `{:match, details}`, or `{:no_match, details}`
   at the first condition that does not hold, with the details of the
   conditions before it. `variables` is substituted as in `all?/3`.
+
+  The details are kept with a test's execution and shown, so a condition
+  that takes the value of a variable named in `secret_keys` matches on the
+  value and records none of it: what it expected is the condition's own
+  text with the secret left as its reference (`Bearer {{TOKEN}}`), and
+  what the request held is `secret_marker/0`, because where the two are
+  equal it is the secret. The names a condition gives (`name`, `operator`,
+  `json_path`, `xpath`) are kept; they resolve no variable.
   """
-  @spec evaluate_with_details([map()], map(), map()) ::
+  @spec evaluate_with_details([map()], map(), map(), [String.t()]) ::
           {:match, map()} | {:no_match, map()}
-  def evaluate_with_details(conditions, request, variables)
-      when is_list(conditions) and is_map(variables) do
+  def evaluate_with_details(conditions, request, variables, secret_keys \\ [])
+      when is_list(conditions) and is_map(variables) and is_list(secret_keys) do
+    plain = if secret_keys == [], do: variables, else: Map.drop(variables, secret_keys)
+
     result =
       Enum.reduce_while(conditions, %{}, fn condition, acc ->
-        case condition |> substitute_variables(variables) |> Conditions.evaluate(request) do
-          {:match, details} -> {:cont, Map.merge(acc, details)}
-          :no_match -> {:halt, {:no_match, acc}}
+        substituted = substitute_variables(condition, variables)
+
+        case Conditions.evaluate(substituted, request) do
+          {:match, details} ->
+            {:cont, Map.merge(acc, shown_details(details, condition, substituted, plain))}
+
+          :no_match ->
+            {:halt, {:no_match, acc}}
         end
       end)
 
     case result do
       {:no_match, details} -> {:no_match, details}
       details -> {:match, details}
+    end
+  end
+
+  @doc "What stands for the request's value in a secret condition's details."
+  @spec secret_marker() :: String.t()
+  def secret_marker, do: @secret_marker
+
+  # The details of a matched condition as they may be kept: its own, or,
+  # when a secret variable went into it, without anything compared.
+  defp shown_details(details, condition, substituted, plain) do
+    shown = substitute_variables(condition, plain)
+
+    if shown == substituted do
+      details
+    else
+      Map.new(details, fn
+        {kind, %{} = detail} -> {kind, withhold_compared(detail, shown)}
+        pair -> pair
+      end)
+    end
+  end
+
+  defp withhold_compared(detail, shown) do
+    expected = Enum.find_value(@variable_fields, &text(shown, &1))
+
+    Map.new(detail, fn
+      {key, value} when key in @named_detail_keys -> {key, value}
+      {:actual, _value} -> {:actual, @secret_marker}
+      {:pattern, _value} -> {:pattern, text(shown, "pattern") || expected}
+      {key, _value} -> {key, expected}
+    end)
+  end
+
+  defp text(condition, field) do
+    case Map.get(condition, field) do
+      value when is_binary(value) -> value
+      _other -> nil
     end
   end
 

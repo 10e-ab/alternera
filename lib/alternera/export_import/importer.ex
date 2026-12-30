@@ -1686,7 +1686,8 @@ defmodule Alternera.ExportImport.Importer do
           work(parsed, :requests, opts),
           tenant_id,
           mode,
-          work(parsed, :conversation_messages, opts)
+          work(parsed, :conversation_messages, opts),
+          actor
         )
 
       # Last: a conversation is on a request, a system or a person.
@@ -1694,6 +1695,7 @@ defmodule Alternera.ExportImport.Importer do
       # request it is here, created or matched.
       work_opts = [
         mode: mode,
+        actor: actor,
         requests:
           IntakeRecords.request_ids(
             work(parsed, :requests, opts),
@@ -2973,13 +2975,15 @@ defmodule Alternera.ExportImport.Importer do
         work(parsed, :requests, opts),
         tenant_id,
         mode,
-        work(parsed, :conversation_messages, opts)
+        work(parsed, :conversation_messages, opts),
+        opts[:actor]
       )
 
     # The requests of the file the tenant already has, by the file's id:
     # what is on them is compared with what the tenant holds.
     work_opts = [
       mode: mode,
+      actor: opts[:actor],
       requests:
         IntakeRecords.request_ids(
           work(parsed, :requests, opts),

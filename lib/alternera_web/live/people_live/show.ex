@@ -38,6 +38,7 @@ defmodule AlterneraWeb.PeopleLive.Show do
   import AlterneraWeb.PeopleLive.Components
 
   alias Alternera.Accounts.{GuestLogins, UserTenantMembership}
+  alias Alternera.Accounts.MemberName
   alias Alternera.Conversations.Threads
   alias Alternera.ErrorMessage
   alias Alternera.Landscape.Guests

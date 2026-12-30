@@ -23,7 +23,8 @@ defmodule AlterneraWeb.ExportController do
   alias Alternera.Pipelines.Schema
   alias Alternera.Testing.Test, as: TestResource
 
-  plug AlterneraWeb.Plugs.AuthorizeTenant, browser_redirect: "/tests"
+  # Every action exports, so a log viewer reaches none of them.
+  plug AlterneraWeb.Plugs.AuthorizeTenant, browser_redirect: "/tests", export: true
 
   # API-authenticated actions (tenant API key auth handled by pipeline)
 

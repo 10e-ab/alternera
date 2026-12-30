@@ -13,6 +13,7 @@ defmodule Alternera.Pipelines.Store.ResponseFillTest do
   alias Alternera.Pipelines.Store
   alias Alternera.Pipelines.Store.Flight
   alias Alternera.Pipelines.Store.ResponseFill
+  alias Alternera.Pipelines.Store.Writer
   alias Alternera.Plugin.Body
   alias Alternera.Proxy.HeldBytesBudget
 
@@ -189,4 +190,26 @@ defmodule Alternera.Pipelines.Store.ResponseFillTest do
     assert :ok = ResponseFill.store(f, Map.merge(@head, %{body: {:inline, "held"}, trailers: []}))
     assert {:ok, %{value: %{"body" => "held"}}} = Store.lookup(t, f.ref, f.key)
   end
+
+  # A header value cut from the head it came in keeps the whole head, which
+  # the store's byte count does not see.
+  test "a stored value keeps nothing but itself", %{tenant: tenant} do
+    head = String.duplicate("h", 64 * 1024)
+    slice = binary_part(head, 10, 100)
+    ref = {:private, "p", "1", "rc"}
+
+    for {key, value} <- [
+          {"headers", %{"headers" => [["x-long", slice]], "trailers" => [[slice, "v"]]}},
+          {"map", %{slice => {slice, [slice]}}}
+        ] do
+      entry = Writer.entry({tenant, ref, key}, key, :value, value)
+      assert entry.value == value
+      assert Enum.all?(binaries(entry.value), &(:binary.referenced_byte_size(&1) < 1_000))
+    end
+  end
+
+  defp binaries(value) when is_binary(value), do: [value]
+  defp binaries(value) when is_tuple(value), do: value |> Tuple.to_list() |> binaries()
+  defp binaries(value) when is_map(value), do: value |> Map.to_list() |> binaries()
+  defp binaries(value) when is_list(value), do: Enum.flat_map(value, &binaries/1)
 end

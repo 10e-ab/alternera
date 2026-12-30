@@ -155,6 +155,68 @@ defmodule Alternera.Proxy.Streaming.RecordingDeferredRealizationTest do
     refute File.exists?(staging_path)
   end
 
+  # Named by the exchange alone, the response's file took the request's
+  # place: the record of what was sent held what came back.
+  for {name, redact?} <- [{"as captured", false}, {"redacted", true}] do
+    test "a request and a response body of one type are two files, #{name}" do
+      tenant =
+        create_tenant(%{
+          redaction_enabled: unquote(redact?),
+          redact_body_patterns: [~s("password":"[^"]*")],
+          save_large_payload_to_file_domains: ["upstream.test"]
+        })
+
+      SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+      size = Alternera.BodyStorage.inline_threshold() + 100
+      sent = ~s({"side":"sent","pad":"#{String.duplicate("Q", size)}"})
+      answered = ~s({"side":"answered","pad":"#{String.duplicate("R", size + 50)}"})
+
+      acc =
+        Recording.start_stream(
+          request_headers: [
+            {":method", "POST"},
+            {":scheme", "https"},
+            {":authority", "upstream.test"},
+            {":path", "/upload"},
+            {"content-type", "application/json"}
+          ],
+          record_id: Uniq.UUID.uuid7(),
+          on_overflow: :spill_to_file,
+          threshold: @threshold,
+          tenant_id: tenant.id,
+          url: "https://upstream.test/upload",
+          request_content_type: "application/json"
+        )
+        |> Recording.capture_request_data(sent)
+        |> Recording.capture_response_headers([
+          {":status", "200"},
+          {"content-type", "application/json"}
+        ])
+        |> Recording.capture_response_data(answered)
+
+      assert {:ok, view} =
+               Recording.emit(acc, %{
+                 tenant_id: tenant.id,
+                 client_ip: "127.0.0.1",
+                 client_protocol: "HTTP/1.1"
+               })
+
+      assert {:ok, _row} = wait_for_persisted_body(view.id)
+
+      assert {:ok, %{rows: [[request_path, response_path]]}} =
+               TrafficRepo.query(
+                 "SELECT request_body_file_path, response_body_file_path FROM http_exchanges WHERE id = $1",
+                 [Ecto.UUID.dump!(view.id)]
+               )
+
+      on_exit(fn -> Enum.each([request_path, response_path], &(&1 && File.rm(&1))) end)
+
+      assert File.read!(request_path) == sent
+      assert File.read!(response_path) == answered
+    end
+  end
+
   test "uncompressed spilled body without redaction passes storage through untouched",
        %{tenant: tenant} do
     # No content-encoding, no body redaction → no recorder pipeline needed;

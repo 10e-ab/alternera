@@ -69,6 +69,8 @@ defmodule Alternera.Proxy.ReplayExecutor do
   # Generous default — replays can hit slow upstreams, and the user can abort
   # from the modal at any time (the LiveComponent cancels the async task).
   @default_timeout 120_000
+  # As many as the HTTP/2 client takes ahead of the final head.
+  @max_interim_responses 8
 
   # Known HTTP methods (RFC 9110 + RFC 5789).
   @known_methods ~w(GET HEAD POST PUT DELETE OPTIONS TRACE PATCH)
@@ -618,7 +620,7 @@ defmodule Alternera.Proxy.ReplayExecutor do
     case Mint.HTTP.request(conn, method, path, headers, body) do
       {:ok, conn, ref} ->
         deadline = System.monotonic_time(:millisecond) + timeout
-        acc = ResponseBodyLimit.new(%{status: nil, headers: []}, max_body_bytes)
+        acc = ResponseBodyLimit.new(%{status: nil, headers: [], interim: 0}, max_body_bytes)
         recv_loop(conn, ref, deadline, acc)
 
       {:error, _conn, reason} ->
@@ -656,6 +658,12 @@ defmodule Alternera.Proxy.ReplayExecutor do
       {:status, ^ref, status} ->
         apply_responses(rest, ref, %{acc | status: status})
 
+      # An interim response (100, 103) is not the answer: its headers are
+      # dropped, and only so many are read, since each may be as large as a
+      # head can be and nothing else bounds their number.
+      {:headers, ^ref, _headers} when acc.status in 100..199 ->
+        with {:ok, acc} <- interim(acc), do: apply_responses(rest, ref, acc)
+
       {:headers, ^ref, headers} ->
         apply_responses(rest, ref, %{acc | headers: acc.headers ++ headers})
 
@@ -681,6 +689,11 @@ defmodule Alternera.Proxy.ReplayExecutor do
         apply_responses(rest, ref, acc)
     end
   end
+
+  defp interim(%{interim: read} = acc) when read < @max_interim_responses,
+    do: {:ok, %{acc | interim: read + 1}}
+
+  defp interim(_acc), do: {:error, "Upstream error: too many interim responses"}
 
   defp finalize(acc) do
     %{
