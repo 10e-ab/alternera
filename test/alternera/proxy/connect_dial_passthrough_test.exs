@@ -139,8 +139,7 @@ defmodule Alternera.Proxy.ConnectDialPassthroughTest do
         :gen_tcp.close(origin)
       end)
 
-    held = settled_bytes(relay)
-    assert held > 0
+    assert {:blocked, held} = settled(relay)
     assert held <= 16 * 65_536
 
     assert byte_size(read_to_close(client, [])) == size
@@ -148,15 +147,23 @@ defmodule Alternera.Proxy.ConnectDialPassthroughTest do
     :gen_tcp.close(listener)
   end
 
-  # What waits in the relay's mailbox, once it has not changed for 200 ms.
-  defp settled_bytes(relay, last \\ -1, tries \\ 50) do
+  # What waits in the relay's mailbox once the relay is blocked in a send and
+  # the mailbox has not changed for 200 ms. That can be nothing: the send that
+  # blocks may be of the last read the relay let through.
+  defp settled(relay, last \\ nil, tries \\ 50) do
     Process.sleep(200)
-    {:messages, messages} = Process.info(relay, :messages)
+
+    [messages: messages, current_stacktrace: stack] =
+      Process.info(relay, [:messages, :current_stacktrace])
+
+    sending? = Enum.any?(stack, &match?({:prim_inet, :send, _arity, _location}, &1))
     held = Enum.sum(for {:tcp, _socket, data} <- messages, do: byte_size(data))
 
-    if (held > 0 and held == last) or tries == 0,
-      do: held,
-      else: settled_bytes(relay, held, tries - 1)
+    cond do
+      sending? and held == last -> {:blocked, held}
+      tries == 0 -> {:never_settled, held, stack}
+      true -> settled(relay, if(sending?, do: held), tries - 1)
+    end
   end
 
   defp read_to_close(socket, acc) do
