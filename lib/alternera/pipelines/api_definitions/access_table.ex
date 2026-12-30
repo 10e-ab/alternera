@@ -86,6 +86,12 @@ defmodule Alternera.Pipelines.ApiDefinitions.AccessTable do
   # read (a save, a release) deleted the claim, and a table read before it
   # must never be seen after it, however late it is stored. No window: the
   # check is on every lookup, not once at the store.
+  #
+  # Reads that overlap share the standing claim. When each put its own over
+  # the last, a table was stale as soon as another read had started, so after
+  # a clear under load every request read the database and none ever counted.
+  # Sharing is as safe: a clear after a read took the claim deletes it, and
+  # the next claim is a new one.
   defp kept(tenant_id, served) do
     key = {tenant_id, :api_access, served}
     claim_key = {tenant_id, :api_access, {:claim, served}}
@@ -99,9 +105,18 @@ defmodule Alternera.Pipelines.ApiDefinitions.AccessTable do
   end
 
   defp claim(tenant_id, served) do
+    key = {tenant_id, :api_access, {:claim, served}}
     claim = make_ref()
-    :ets.insert(@table, {{tenant_id, :api_access, {:claim, served}}, claim})
-    claim
+
+    if :ets.insert_new(@table, {key, claim}) do
+      claim
+    else
+      case :ets.lookup(@table, key) do
+        [{^key, standing}] -> standing
+        # A clear took it in between.
+        [] -> claim(tenant_id, served)
+      end
+    end
   end
 
   # The last served copy is the fallback for a failed read: kept only for

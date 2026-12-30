@@ -3130,7 +3130,12 @@ times out, and a clear after it would then not run. A read first puts a claim un
 deletes before the tables; the table it read is stored stamped with the
 claim, and a lookup counts it only while that claim still stands
 (`kept/2`), so a table read before a save is never seen after the save's
-clear, however late it is stored. The copy is written only for a read
+clear, however late it is stored. A read that finds a claim standing uses
+it instead of putting its own over it: requests that miss together after a
+clear all store under one claim, and the first table stored serves the
+rest. With a claim each, every new read made the table just stored stale,
+and under load the table was read from the database for every request until
+the traffic let up. The copy is written only for a read
 no clear overtook. A read that fails (logged) answers
 with the copy, and
 with none the request is refused 503 `pipelines_unavailable`, since

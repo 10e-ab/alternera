@@ -339,6 +339,102 @@ defmodule Alternera.Pipelines.EngineApiAccessTest do
     assert {:ok, [%{name: "Shop"}]} = AccessTable.entries(ctx.tenant.id, served)
   end
 
+  describe "reads that overlap" do
+    # A process that calls `paused_read/2` stops once its query has answered,
+    # before it stores the table, until it is sent `:store`.
+    setup do
+      test = self()
+      handler = {__MODULE__, make_ref()}
+
+      :telemetry.attach(
+        handler,
+        [:alternera, :repo, :query],
+        fn _event, _measurements, %{query: query}, _config ->
+          if query =~ "api_definitions" do
+            send(test, {:queried, self()})
+
+            if Process.delete(:pause_read) do
+              send(test, {:paused, self()})
+
+              receive do
+                :store -> :ok
+              after
+                10_000 -> raise "never told to store"
+              end
+            end
+          end
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+    end
+
+    defp paused_read(tenant_id, served) do
+      task =
+        Task.async(fn ->
+          Process.put(:pause_read, true)
+          AccessTable.entries(tenant_id, served)
+        end)
+
+      pid = task.pid
+      assert_receive {:paused, ^pid}, 5_000
+      task
+    end
+
+    defp store(task) do
+      send(task.pid, :store)
+      Task.await(task)
+    end
+
+    # Each read used to put its own claim over the one standing: the table of
+    # the read that stored last then never counted, and under load every
+    # request read the database.
+    test "store under one claim, so the next lookup reads no database", ctx do
+      first = paused_read(ctx.tenant.id, :saved)
+      second = paused_read(ctx.tenant.id, :saved)
+
+      # The first to start stores while the second is still reading.
+      assert {:ok, [%{name: "Shop"}]} = store(first)
+      reader = self()
+      flush_queried()
+      assert {:ok, [%{name: "Shop"}]} = AccessTable.entries(ctx.tenant.id, :saved)
+      refute_received {:queried, ^reader}
+
+      assert {:ok, [%{name: "Shop"}]} = store(second)
+      flush_queried()
+      assert {:ok, [%{name: "Shop"}]} = AccessTable.entries(ctx.tenant.id, :saved)
+      refute_received {:queried, ^reader}
+    end
+
+    test "never bring back what a save during them replaced", ctx do
+      first = paused_read(ctx.tenant.id, :saved)
+      second = paused_read(ctx.tenant.id, :saved)
+
+      {:ok, _} =
+        ApiDefinition.update(ctx.definition, %{name: "Shop renamed"},
+          actor: ctx.user,
+          tenant: ctx.tenant.id
+        )
+
+      # Read before the save, stored after it, with no newer read under way...
+      assert {:ok, [%{name: "Shop"}]} = store(first)
+      assert {:ok, [%{name: "Shop renamed"}]} = AccessTable.entries(ctx.tenant.id, :saved)
+
+      # ... and over the newer table.
+      assert {:ok, [%{name: "Shop"}]} = store(second)
+      assert {:ok, [%{name: "Shop renamed"}]} = AccessTable.entries(ctx.tenant.id, :saved)
+    end
+
+    defp flush_queried do
+      receive do
+        {:queried, _pid} -> flush_queried()
+      after
+        0 -> :ok
+      end
+    end
+  end
+
   test "switched off, nothing is checked", ctx do
     {:ok, _} =
       ApiDefinition.update(ctx.definition, %{access_check: false},
