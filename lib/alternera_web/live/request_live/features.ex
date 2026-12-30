@@ -38,9 +38,18 @@ defmodule AlterneraWeb.RequestLive.Features do
 
   # ── what the page asks ─────────────────────────────────────────────
 
-  @doc "The side menu's count: how many scenario changes a build would still write, in words; nil for none."
+  @doc "The side menu's count: how many scenario changes a build would still write; nil for none."
   @spec nav_count(struct()) :: String.t() | nil
   def nav_count(request) do
+    case ScenarioChanges.summary(request).pending do
+      0 -> nil
+      count -> "#{count} changed"
+    end
+  end
+
+  @doc "`nav_count/1` in full, for its tooltip and a screen reader."
+  @spec nav_count_label(struct()) :: String.t() | nil
+  def nav_count_label(request) do
     case ScenarioChanges.summary(request).pending do
       0 -> nil
       1 -> "1 scenario changed"

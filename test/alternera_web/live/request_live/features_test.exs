@@ -124,7 +124,8 @@ defmodule AlterneraWeb.RequestLive.FeaturesTest do
     view = features(ctx)
 
     assert has_element?(view, "#request-tabs button[aria-current=page]", "Features")
-    assert has_element?(view, "#request-tabs-features", "3 scenarios changed")
+    assert has_element?(view, "#request-tabs-features [aria-hidden]", "3 changed")
+    assert has_element?(view, ~s(#request-tabs-features [title="3 scenarios changed"]))
 
     assert has_element?(
              view,
@@ -425,7 +426,7 @@ defmodule AlterneraWeb.RequestLive.FeaturesTest do
     # Written, each says since which build, and nothing is left to write.
     reminder = row(ctx, "A reminder is sent after a week")
     assert has_element?(view, "#request-scenario-landed-#{reminder["id"]}", "since build 1")
-    refute has_element?(view, "#request-tabs-features", "scenarios changed")
+    refute has_element?(view, "#request-tabs-features", "changed")
     refute has_element?(view, "#request-build")
   end
 

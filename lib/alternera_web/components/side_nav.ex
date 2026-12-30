@@ -12,10 +12,12 @@ defmodule AlterneraWeb.Components.SideNav do
   group `""`, a short list that needs no heading); an `<:under for=…>` is
   drawn under its entry while that entry is the current one (a spec's
   features under "Features"); `count`, when
-  not nil, shows beside the label. A pick sends `on_select` (default
-  `switch_tab`) with the entry's id as `tab` (`phx-value-tab`), so the page
-  decides whether to go, and can ask first while a form holds unsaved
-  changes.
+  not nil, shows beside the label, and `count_label` says it in full in its
+  tooltip and to a screen reader. A row is one line: the "changed" pill of
+  an entry with `changed` takes the count's place, and the count is then in
+  the pill's tooltip. A pick sends `on_select` (default `switch_tab`) with
+  the entry's id as `tab` (`phx-value-tab`), so the page decides whether to
+  go, and can ask first while a form holds unsaved changes.
 
   ## Example
 
@@ -47,7 +49,10 @@ defmodule AlterneraWeb.Components.SideNav do
     attr :label, :string, required: true
     attr :group, :string, required: true
     attr :icon, :string, required: true, doc: "stands for the entry in the folded sidebar"
-    attr :count, :any, doc: "a count shown beside the label; nil shows none"
+    attr :count, :any, doc: "a count shown beside the label, kept short; nil shows none"
+
+    attr :count_label, :string,
+      doc: "the count in full words, for its tooltip and a screen reader; default the count"
 
     attr :mark, :atom,
       doc:
@@ -122,9 +127,12 @@ defmodule AlterneraWeb.Components.SideNav do
                 :if={tab[:changed]}
                 id={@id <> "-" <> tab.id <> "-changed"}
                 class="alternera-pill alternera-pill-round alternera-pill-blue ml-auto shrink-0 folded:sr-only"
-                title={"#{tab.changed} changed this"}
+                title={
+                  "#{tab.changed} changed this" <>
+                    if(tab[:count], do: " (#{count_label(tab)})", else: "")
+                }
               >
-                changed
+                changed<span :if={tab[:count]} class="sr-only">, {count_label(tab)}</span>
               </span>
               <span
                 :for={{pill, index} <- Enum.with_index(tab[:pills] || [])}
@@ -138,7 +146,7 @@ defmodule AlterneraWeb.Components.SideNav do
                 {"#{pill.count} "}<span class="ml-1 folded:sr-only">{pill.word}</span>
               </span>
               <span
-                :if={tab[:count]}
+                :if={tab[:count] && !tab[:changed]}
                 class={[
                   "ml-auto min-w-0 shrink-[9999] truncate text-xs tabular-nums text-gray-600 dark:text-gray-300",
                   if(is_integer(tab.count) and tab.count > 0,
@@ -146,9 +154,13 @@ defmodule AlterneraWeb.Components.SideNav do
                     else: "folded:sr-only"
                   )
                 ]}
-                title={is_binary(tab.count) && tab.count}
+                title={tab[:count_label] || (is_binary(tab.count) && tab.count)}
               >
-                {tab.count}
+                <%= if tab[:count_label] do %>
+                  <span aria-hidden="true">{tab.count}</span><span class="sr-only">{tab.count_label}</span>
+                <% else %>
+                  {tab.count}
+                <% end %>
               </span>
             </button>
             <%= for under <- @under, under.for == tab.id and tab.id == @active do %>
@@ -168,6 +180,8 @@ defmodule AlterneraWeb.Components.SideNav do
 
   defp tooltip(%{about: about, label: label}) when is_binary(about), do: "#{label}: #{about}"
   defp tooltip(%{label: label}), do: label
+
+  defp count_label(tab), do: tab[:count_label] || to_string(tab.count)
 
   defp chunk_groups(tabs) do
     tabs
