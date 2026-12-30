@@ -16,6 +16,11 @@ defmodule Alternera.Testing.MigrationComparison do
   because the newest requests happen not to have it: a finding is `:fixed` only
   when a request that had it was compared again and had it no longer. What was
   accepted or ignored stays so, found or not.
+
+  A request the pipeline answers with an error status where the other platform
+  gave none, and a step that failed, is a finding with the outcome `:failed`. A
+  request whose recording has no backend call for a pipeline that makes one is not
+  compared (`FlowComparison.calls_unrecorded?/1`).
   """
 
   require Ash.Query
@@ -63,7 +68,7 @@ defmodule Alternera.Testing.MigrationComparison do
       first = ids(handled)
       then_ids = ids(copied) -- first
       total = length(first) + length(then_ids)
-      base = [actor: actor, tenant: tenant]
+      base = [actor: actor, tenant: tenant, need_calls: true]
 
       results =
         FlowComparison.results(first, set.pipeline, set.pipelines, [
@@ -192,7 +197,10 @@ defmodule Alternera.Testing.MigrationComparison do
     end
   end
 
-  @doc "What the unit's comparisons found, the most frequent first."
+  @doc """
+  What the unit's comparisons found: failures first, then what differs in the
+  answer to the client, then the rest, each the most frequent first.
+  """
   @spec findings(MigrationUnit.t(), term()) :: {:ok, [MigrationFinding.t()]} | {:error, term()}
   def findings(unit, actor) do
     MigrationFinding
@@ -200,13 +208,17 @@ defmodule Alternera.Testing.MigrationComparison do
     |> Ash.read(actor: actor, tenant: unit.tenant_id)
     |> case do
       {:ok, findings} ->
-        {:ok, Enum.sort_by(findings, &{-length(&1.exchange_ids), &1.key})}
+        {:ok, Enum.sort_by(findings, &{rank(&1), -length(&1.exchange_ids), &1.key})}
 
       {:error, error} ->
         Logger.error("The findings of migration #{unit.id} were not read: #{inspect(error)}")
         {:error, error}
     end
   end
+
+  defp rank(%{outcome: :failed}), do: 0
+  defp rank(%{where: "answer"}), do: 1
+  defp rank(_finding), do: 2
 
   # The requests of each open finding.
   defp again(findings) do
@@ -223,36 +235,46 @@ defmodule Alternera.Testing.MigrationComparison do
   def current?(%{last_seen_at: at}, site), do: DateTime.compare(at, site.compared_at) != :lt
 
   @doc """
-  How the last comparison counts at `site` with what was decided since: a request is
-  `different` while one of its findings is open. An open finding that the last
-  comparison had no request to ask about does not count.
+  How the last comparison counts at `site` with what was decided since. A request is
+  `different` while one of its findings is open, `decided` when it has findings
+  and all are accepted or ignored, and `same` only without any. `failing` are those,
+  of either kind, on which the pipeline fails. A finding that the last comparison had
+  no request to ask about does not count.
   """
   @spec counts(MigrationSite.t(), [MigrationFinding.t()]) :: %{
           same: non_neg_integer(),
           different: non_neg_integer(),
+          decided: non_neg_integer(),
+          failing: non_neg_integer(),
           not_compared: non_neg_integer()
         }
   def counts(site, findings) do
-    here = MapSet.new(site.compared_ids)
     not_compared = MapSet.new(site.not_compared_ids)
+    compared = site.compared_ids |> MapSet.new() |> MapSet.difference(not_compared)
 
-    different =
-      for %{status: :open, outcome: outcome, exchange_ids: ids} = finding <- findings,
-          outcome != :not_compared,
-          current?(finding, site),
-          id <- ids,
-          id in here,
-          id not in not_compared,
-          into: MapSet.new(),
-          do: id
+    found =
+      Enum.filter(
+        findings,
+        &(&1.status != :fixed and &1.outcome != :not_compared and current?(&1, site))
+      )
 
-    different = MapSet.size(different)
-    not_compared = MapSet.size(not_compared)
+    with_one = fn findings ->
+      findings
+      |> Enum.flat_map(& &1.exchange_ids)
+      |> MapSet.new()
+      |> MapSet.intersection(compared)
+      |> MapSet.size()
+    end
+
+    any = with_one.(found)
+    different = found |> Enum.filter(&(&1.status == :open)) |> with_one.()
 
     %{
-      same: MapSet.size(here) - different - not_compared,
+      same: MapSet.size(compared) - any,
       different: different,
-      not_compared: not_compared
+      decided: any - different,
+      failing: found |> Enum.filter(&(&1.outcome == :failed)) |> with_one.(),
+      not_compared: MapSet.size(not_compared)
     }
   end
 
@@ -267,7 +289,7 @@ defmodule Alternera.Testing.MigrationComparison do
   def examples(unit, findings, actor) do
     wanted =
       for %{exchange_ids: [id | _], where: where} = finding <- findings,
-          where != "copy",
+          where not in ~w(copy recording),
           do: {id, finding}
 
     ids = wanted |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
@@ -279,6 +301,7 @@ defmodule Alternera.Testing.MigrationComparison do
               FlowComparison.results(ids, set.pipeline, set.pipelines,
                 actor: actor,
                 tenant: tenant,
+                need_calls: true,
                 # Compared before, so its flow had ended.
                 quiet_seconds: 0
               ),
@@ -384,10 +407,10 @@ defmodule Alternera.Testing.MigrationComparison do
       %{
         unit_id: unit.id,
         key: key(finding),
-        outcome: finding.outcome,
+        outcome: outcome(finding),
         where: to_string(finding.where),
         part: finding.part,
-        name: finding.name,
+        name: name(finding),
         exchange_ids: Enum.sort(Enum.uniq(finding.ids ++ still), :desc),
         last_seen_at: at
       },
@@ -396,6 +419,18 @@ defmodule Alternera.Testing.MigrationComparison do
     )
     |> Ash.create()
   end
+
+  defp outcome(%{where: :answer, part: "Status", old: old, new: new, outcome: outcome}) do
+    if error?(new) and class(new) > class(old), do: :failed, else: outcome
+  end
+
+  defp outcome(%{outcome: outcome}), do: outcome
+
+  defp error?(status), do: class(status) >= 4
+  defp class(status), do: div(String.to_integer(status), 100)
+
+  defp name(%{where: :answer, part: "Status", old: old, new: new}), do: "#{old} → #{new}"
+  defp name(%{name: name}), do: name
 
   # A finding known from before: found again, or gone from requests that had it.
   defp settle(known, found, compared) do

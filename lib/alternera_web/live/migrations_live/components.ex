@@ -192,21 +192,58 @@ defmodule AlterneraWeb.MigrationsLive.Components do
   def compared_words(%{site: %{compared_at: nil}}), do: "Not compared"
   def compared_words(%{compared: 0}), do: "No requests to compare"
 
-  def compared_words(%{compared: total, counts: %{different: 0, not_compared: 0}}),
-    do: "All #{number(total)} the same"
-
-  def compared_words(%{compared: total, counts: %{different: 0, not_compared: left}}),
-    do: "#{number(left)} of #{number(total)} not compared"
-
-  def compared_words(%{compared: total, counts: %{different: different}}),
+  def compared_words(%{compared: total, counts: %{different: different}}) when different > 0,
     do: "#{number(different)} of #{number(total)} differ"
 
-  @doc "`compared_words/1`'s badge colour: a difference is orange, all the same is sky."
+  def compared_words(%{compared: total, counts: %{failing: failing}}) when failing > 0,
+    do: "#{number(failing)} of #{number(total)} fail, all reviewed"
+
+  def compared_words(%{compared: total, counts: %{not_compared: left}}) when left > 0,
+    do: "#{number(left)} of #{number(total)} not compared"
+
+  def compared_words(%{compared: total, counts: %{decided: decided}}) when decided > 0,
+    do: "#{number(decided)} of #{number(total)} differ, all reviewed"
+
+  def compared_words(%{compared: total}), do: "All #{number(total)} the same"
+
+  @doc """
+  `compared_words/1`'s badge colour: sky only when all are the same, orange while a
+  difference is open or the new pipeline fails.
+  """
   @spec compared_colour(map()) :: String.t()
   def compared_colour(%{compared: 0}), do: "gray"
-  def compared_colour(%{counts: %{different: 0, not_compared: 0}}), do: "sky"
-  def compared_colour(%{counts: %{different: 0}}), do: "gray"
-  def compared_colour(_place), do: "orange"
+
+  def compared_colour(%{counts: %{different: different, failing: failing}})
+      when different > 0 or failing > 0,
+      do: "orange"
+
+  def compared_colour(%{counts: %{decided: 0, not_compared: 0}}), do: "sky"
+  def compared_colour(_place), do: "gray"
+
+  @doc "Whether the last comparison of a place had requests and could compare none of them."
+  @spec none_compared?(map()) :: boolean()
+  def none_compared?(%{compared: total, counts: %{not_compared: left}}),
+    do: total > 0 and left == total
+
+  @doc """
+  What to know of a comparison before the switch, as sentences: that nothing was
+  compared, or on how many requests the pipeline fails and how many were left out.
+  """
+  @spec before_switch(map()) :: [String.t()]
+  def before_switch(%{site: %{compared_at: nil}, name: name}),
+    do: ["Nothing was compared in #{name}."]
+
+  def before_switch(%{compared: 0, name: name}), do: ["Nothing was compared in #{name}."]
+
+  def before_switch(%{compared: total, counts: counts}) do
+    of = "of #{requests(total)}"
+
+    [
+      counts.failing > 0 && "The new pipeline fails on #{number(counts.failing)} #{of}.",
+      counts.not_compared > 0 && "#{number(counts.not_compared)} #{of} could not be compared."
+    ]
+    |> Enum.filter(& &1)
+  end
 
   attr :place, :any, required: true, doc: "the migration's place in one environment, or nil"
 
@@ -260,17 +297,19 @@ defmodule AlterneraWeb.MigrationsLive.Components do
       %{site: %{answers: :new}, name: name} ->
         {"Mark #{name} as done", "sky"}
 
-      _old when open > 0 ->
-        {"#{number(open)} to review", "orange"}
-
-      _old when unit.compared_at == nil ->
-        {"Can be compared", "gray"}
-
-      %{compared: 0, name: name} ->
-        {"Not compared in #{name}", "gray"}
-
       old ->
-        {"Ready to switch #{old.name}", "sky"}
+        next_at_old(old, unit, open)
+    end
+  end
+
+  defp next_at_old(%{name: name} = place, unit, open) do
+    cond do
+      none_compared?(place) -> {"Not compared in #{name}", "gray"}
+      open > 0 -> {"#{number(open)} to review", "orange"}
+      place.counts.failing > 0 -> {"Fails in #{name}, reviewed", "orange"}
+      unit.compared_at == nil -> {"Can be compared", "gray"}
+      place.compared == 0 -> {"Not compared in #{name}", "gray"}
+      true -> {"Ready to switch #{name}", "sky"}
     end
   end
 
@@ -367,6 +406,11 @@ defmodule AlterneraWeb.MigrationsLive.Components do
 
   def recorded_words({count, more?}),
     do: "#{number(count)}#{if more?, do: "+"} requests recorded"
+
+  @doc "`1 request`, `2 requests`."
+  @spec requests(non_neg_integer()) :: String.t()
+  def requests(1), do: "1 request"
+  def requests(count), do: "#{number(count)} requests"
 
   @doc "A count with its thousands apart."
   @spec number(non_neg_integer()) :: String.t()

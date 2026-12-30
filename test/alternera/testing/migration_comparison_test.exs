@@ -61,13 +61,13 @@ defmodule Alternera.Testing.MigrationComparisonTest do
     end
   end
 
-  defp answer(state) do
+  defp answer(state, status \\ 200) do
     [
       %{
         "id" => "answer",
         "plugin" => "respond",
         "settings" => %{
-          "status" => 200,
+          "status" => status,
           "content_type" => "application/json",
           "body" => ~s({"state":"#{state}"})
         }
@@ -118,10 +118,12 @@ defmodule Alternera.Testing.MigrationComparisonTest do
     |> Ash.update!()
   end
 
-  defp rewrite!(ctx, state) do
+  defp rewrite!(ctx, state), do: implement!(ctx, answer(state))
+
+  defp implement!(ctx, implementation) do
     Pipeline
     |> Ash.get!(ctx.pipeline.id, authorize?: false, tenant: ctx.tenant.id)
-    |> Ash.Changeset.for_update(:update, %{implementation: answer(state)}, authorize?: false)
+    |> Ash.Changeset.for_update(:update, %{implementation: implementation}, authorize?: false)
     |> Ash.update!()
   end
 
@@ -182,7 +184,7 @@ defmodule Alternera.Testing.MigrationComparisonTest do
     {site, [finding], counts} = run!(ctx)
     assert Enum.sort(site.compared_ids) == Enum.sort([same.id, old.id])
     assert site.compared_at
-    assert counts == %{same: 1, different: 1, not_compared: 0}
+    assert counts == %{same: 1, different: 1, decided: 0, failing: 0, not_compared: 0}
     assert %{status: :open, where: "answer", part: "Body", name: "$.state"} = finding
     assert finding.exchange_ids == [old.id]
     refute same.id in finding.exchange_ids
@@ -236,15 +238,86 @@ defmodule Alternera.Testing.MigrationComparisonTest do
     assert %{old: ^mask, new: ^mask} = examples[finding.id]
   end
 
-  test "a decision stays through the next comparison, and its requests count as same", ctx do
+  test "a decision stays through the next comparison, and its requests count as decided", ctx do
     request(ctx, 100, %{state: "OLD"})
     {_site, [finding], %{different: 1}} = run!(ctx)
 
     decided = decide!(ctx, finding, :accepted)
     assert decided.decided_by_name == "Developer"
 
-    assert {_site, [%{status: :accepted}], %{same: 1, different: 0}} = run!(ctx)
+    assert {_site, [%{status: :accepted}], %{same: 0, different: 0, decided: 1}} = run!(ctx)
     assert %{status: :open} = decide!(ctx, decided, :open)
+  end
+
+  test "a worse status is a failure, and accepting one does not cover another", ctx do
+    first = request(ctx, 100, %{state: "NEW"})
+    implement!(ctx, answer("NEW", 502))
+    {_site, [finding], %{different: 1, failing: 1}} = run!(ctx)
+    assert %{part: "Status", name: "200 → 502", outcome: :failed} = finding
+
+    decide!(ctx, finding, :accepted)
+    assert {_site, [_accepted], %{different: 0, decided: 1, failing: 1}} = run!(ctx)
+
+    implement!(ctx, answer("NEW", 400))
+    {_site, findings, %{different: 1}} = run!(ctx)
+    assert %{status: :open, exchange_ids: [id]} = Enum.find(findings, &(&1.name == "200 → 400"))
+    assert id == first.id
+
+    # A better one is a difference like any other.
+    request(ctx, 50, %{}, %{status_code: 500})
+    implement!(ctx, answer("NEW"))
+    {_site, findings, _counts} = run!(ctx)
+    assert %{outcome: :different} = Enum.find(findings, &(&1.name == "500 → 200"))
+  end
+
+  test "failures come first, then what the client gets", ctx do
+    for ago <- [100, 200], do: request(ctx, ago, %{state: "OLD"})
+    request(ctx, 300, %{state: "NEW"}, %{status_code: 201})
+    request(ctx, 400, %{state: "NEW"}, %{status_code: 500})
+    implement!(ctx, answer("NEW"))
+    {_site, findings, _counts} = run!(ctx)
+    assert List.first(findings).name == "$.state"
+
+    implement!(ctx, answer("NEW", 404))
+    {_site, findings, _counts} = run!(ctx)
+    outcomes = for %{status: :open, outcome: outcome} <- findings, do: outcome
+    assert outcomes == Enum.sort_by(outcomes, &(&1 != :failed))
+    assert List.first(outcomes) == :failed
+  end
+
+  test "a request without recorded backend calls is not compared with a pipeline that calls",
+       ctx do
+    request(ctx, 100, %{state: "OLD"})
+    client = create_client(ctx.tenant, %{pipelines_may_act_as: true})
+
+    implement!(ctx, [
+      %{
+        "id" => "stock",
+        "plugin" => "request",
+        "settings" => %{
+          "method" => "GET",
+          "url" => "https://stock.example.com/items",
+          "as_client_id" => client.id,
+          "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "stock"}}]
+        }
+      }
+      | answer("NEW")
+    ])
+
+    {_site, [finding], counts} = run!(ctx)
+    assert %{where: "recording", outcome: :not_compared} = finding
+    assert %{same: 0, different: 0, not_compared: 1} = counts
+
+    # With a recorded call, one the pipeline should not make is its difference.
+    request(ctx, 99, %{}, %{
+      correlation_id: "order-100",
+      direction: :forward,
+      reverse_site_id: nil,
+      url: "https://prices.example.com/items"
+    })
+
+    {_site, findings, %{different: 1, not_compared: 0}} = run!(ctx)
+    assert Enum.any?(findings, &(&1.where == "step" and &1.outcome == :failed))
   end
 
   test "what the pipeline no longer does is fixed, and open again when it is back", ctx do
