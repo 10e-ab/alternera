@@ -420,6 +420,9 @@ defmodule Alternera.Testing.MigrationComparison do
     |> Ash.create()
   end
 
+  # A status that differs has both sides, each an integer as text: `FlowDiff`
+  # compares statuses only when both exchanges were answered, and otherwise
+  # gives a gap, whose outcome is `:not_compared`.
   defp outcome(%{where: :answer, part: "Status", outcome: :different, old: old, new: new}) do
     if error?(new) and class(new) > class(old), do: :failed, else: :different
   end

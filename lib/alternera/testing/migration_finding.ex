@@ -12,7 +12,8 @@ defmodule Alternera.Testing.MigrationFinding do
   `key` names it without its values (`Testing.Difference`), so it is the same
   finding in the next comparison. The values themselves are recorded traffic
   and are not kept here, where they would outlive it and be masked for one
-  viewer, but for the two statuses of an answer, which are in `key` and `name`: `MigrationComparison.examples/3` runs one of `exchange_ids` again.
+  viewer, but for the two statuses of an answer, which are in `key` and
+  `name`: `MigrationComparison.examples/3` runs one of `exchange_ids` again.
   """
 
   use Ash.Resource,

@@ -95,6 +95,7 @@ defmodule Alternera.Testing.FlowComparison do
       run: [{:tenant, tenant} | Keyword.take(opts, [:quiet_seconds])]
     )
     |> Enum.map(fn
+      # Only `unrecorded/0` makes a finding with this `where`.
       %{findings: [%{where: :recording}]} = result -> %{result | outcome: :not_compared}
       result -> %{result | reason: shown_reason(result.reason, tenant.id, scope)}
     end)
