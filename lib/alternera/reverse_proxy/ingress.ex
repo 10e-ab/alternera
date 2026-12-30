@@ -44,6 +44,7 @@ defmodule Alternera.ReverseProxy.Ingress do
 
   require Logger
 
+  alias Alternera.LogSafe
   alias Alternera.Proxy.ConnectionAdmission
   alias Alternera.Proxy.ConnectionRecorder
   alias Alternera.Proxy.ConnectionTracker
@@ -289,7 +290,7 @@ defmodule Alternera.ReverseProxy.Ingress do
     cond do
       not ascii_request_target?(parsed.path) ->
         {:refuse, 400, :invalid_request_target,
-         "non-ASCII or control byte in request target #{inspect(parsed.path)} " <>
+         "non-ASCII or control byte in request target #{inspect(LogSafe.url(parsed.path))} " <>
            "(client=#{client_ip}) — RFC 9112 §3.1"}
 
       bad_field = Enum.find(parsed.headers, &invalid_field?/1) ->
@@ -310,7 +311,7 @@ defmodule Alternera.ReverseProxy.Ingress do
       not H1Grammar.served_request_target?(H1Grammar.request_target(parsed.raw_request_line)) ->
         {:refuse, 400, :invalid_request_target,
          "request target in a form this door does not serve " <>
-           "(#{inspect(H1Grammar.request_target(parsed.raw_request_line))} client=#{client_ip}) — " <>
+           "(#{logged_target(parsed)} client=#{client_ip}) — " <>
            "origin-form, `*` or http(s) absolute-form only"}
 
       # F9: see `H1Grammar.ambiguous_path?/1`, which the forwarder runs too,
@@ -319,7 +320,7 @@ defmodule Alternera.ReverseProxy.Ingress do
       H1Grammar.ambiguous_path?(H1Grammar.request_target(parsed.raw_request_line)) ->
         {:refuse, 400, :invalid_request_target,
          "request target with a path an upstream may read as another " <>
-           "(#{inspect(H1Grammar.request_target(parsed.raw_request_line))} client=#{client_ip}) — " <>
+           "(#{logged_target(parsed)} client=#{client_ip}) — " <>
            "a dot segment, a fragment, a backslash, %5C or %00"}
 
       true ->
@@ -782,6 +783,10 @@ defmodule Alternera.ReverseProxy.Ingress do
         end
     end
   end
+
+  # A request target as a log line names it.
+  defp logged_target(parsed),
+    do: parsed.raw_request_line |> H1Grammar.request_target() |> LogSafe.url() |> inspect()
 
   # ── Refusal responses (FR-027: always logged) ────────────────────────
 

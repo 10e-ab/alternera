@@ -151,6 +151,7 @@ defmodule Alternera.Assistant.ConversationServer do
   alias Alternera.Assistant.Turn
   alias Alternera.Editing.Kind
   alias Alternera.Editing.ParticipantToken
+  alias Alternera.LogSafe
   alias Alternera.Pipelines.RecipeIndex
   alias Alternera.Settings
   alias Alternera.SystemActor
@@ -435,6 +436,16 @@ defmodule Alternera.Assistant.ConversationServer do
 
         {:stop, {:not_loaded, error}}
     end
+  end
+
+  # A crash report and `:sys.get_status/1` print the state: without the
+  # conversation's key.
+  @impl true
+  def format_status(status) do
+    LogSafe.status(status, fn
+      %{plaintext: key} = state when is_binary(key) -> %{state | plaintext: LogSafe.redacted()}
+      state -> state
+    end)
   end
 
   @impl true

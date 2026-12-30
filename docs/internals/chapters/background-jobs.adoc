@@ -65,7 +65,9 @@ pinned to it (<<boot-and-supervision>>).
   assistant conversations unused for the installation's retention period
   (<<assistant>>), then enqueues one job per tenant. The per-tenant job deletes acknowledged and
   recovered notifications older than 30 days, prunes the tenant's
-  `pipeline_metric_snapshots` past its performance-metrics retention and
+  `pipeline_metric_snapshots` past its performance-metrics retention, its
+  `scenario_executions` past its test-executions retention (a plain table
+  whose step results hold recorded requests; 0 keeps them) and
   its old compiled module versions, compiles again the environment sets whose compile was
   left undone (`EnvironmentCompiles.recover/1`, <<interception>>), removes the expired versions of deleted pipelines,
   mocks and spies (`DeletedVersionPruner`, <<interception>>), then removes
@@ -485,8 +487,10 @@ rejects). An Async step's run
 (`async_caller/3`, `on_error: false`) keeps the rule of a call.
 
 The answer is read up to 1 048 576 bytes. A status of 400 or more is a
-failed run whose error keeps the first 500 bytes of the body; an empty body
-is an empty run; anything else is done.
+failed run whose error keeps the first 500 characters of the body,
+redacted and masked by the tenant's rules before the cut, because every
+member reads a trigger's runs; with `record_runs` off it keeps the status
+alone. An empty body is an empty run; anything else is done.
 
 With `record_runs` off the call carries `record_exchange: false` in its
 `auth_info`, which stops the exchange row, its live broadcast and its

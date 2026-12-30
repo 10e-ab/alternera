@@ -256,7 +256,8 @@ The filter card above the list narrows what is shown. **URL**, **Body**,
 **More filters**. While they are folded, each one that is set shows as a
 chip, and the chip's **×** removes it. Whether they are folded is kept
 in the URL. An exchange must satisfy every field you fill in. In the
-text fields a bar separates alternatives, so `shop|api` matches either.
+text fields a bar separates alternatives, so `shop|api` matches either;
+a field searches for its first 100.
 Text fields apply 300 ms after you stop typing; checkboxes, selects and
 **Clear** apply at once. The label of a field with a value turns amber.
 
@@ -817,8 +818,8 @@ tab. A new tenant starts with the installation's default lists, which
 hide the usual credentials: among the headers `Authorization`, `Cookie`,
 `Set-Cookie` and the common API key headers. A session cookie is thus
 hidden both where the server hands it out and where the client sends it.
-A binary body is downloaded as it was recorded, for anyone: the
-patterns are written for text.
+A body is masked whatever its content type says, a binary one
+included: its bytes stay as recorded unless a pattern matches in them.
 
 **Allow filtering on masked data**
 ([tenant settings](tenant-settings.md#masking)) decides whether a search

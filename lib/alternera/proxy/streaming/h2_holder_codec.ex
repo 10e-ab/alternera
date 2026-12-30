@@ -27,6 +27,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
   alias Alternera.BodyStorage
   alias Alternera.HeaderUtils
+  alias Alternera.LogSafe
   alias Alternera.Proxy.Interceptors.PipelineHook
   alias Alternera.Proxy.Interceptors.TestHook
   alias Alternera.SSL.ClientIdentityStore
@@ -1595,7 +1596,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
 
     Logger.warning(
       "[H2HolderCodec] refusing stream #{sid} on reverse site #{state.reverse.site_id}: " <>
-        "path #{inspect(path, printable_limit: 200)} an upstream may read as another " <>
+        "path #{inspect(LogSafe.url(path), printable_limit: 200)} an upstream may read as another " <>
         "(a dot segment, a fragment, a backslash, %5C or %00): 400"
     )
 
@@ -11729,7 +11730,8 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     method = find_pseudo(decoded_headers, ":method")
 
     Logger.info(
-      "[H2HolderCodec] no pipeline answered #{method} #{find_pseudo(decoded_headers, ":path")} " <>
+      "[H2HolderCodec] no pipeline answered #{method} " <>
+        "#{LogSafe.url(find_pseudo(decoded_headers, ":path"))} " <>
         "on answer-only reverse site #{site_id}: 404"
     )
 

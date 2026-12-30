@@ -20,7 +20,6 @@ defmodule Alternera.BodyEgress do
 
   require Logger
 
-  alias Alternera.BodyStorage
   alias Alternera.Compression
   alias Alternera.DataMasker
   alias Alternera.HeaderUtils
@@ -115,17 +114,15 @@ defmodule Alternera.BodyEgress do
 
   @doc """
   `content` masked by the body patterns of `scope`: `{content, masked?}`,
-  where `masked?` says the masking changed something. A binary body is
-  returned as it is.
+  where `masked?` says the masking changed something. Every body is masked,
+  whatever its content type says: that is the peer's word, and a login form
+  is `multipart/form-data`. The patterns match bytes, so an image passes
+  unchanged unless one of them matches in it.
   """
   @spec mask_text(binary(), body_fields(), DataMasker.scope()) :: {binary(), boolean()}
-  def mask_text(body_content, body_fields, scope) do
-    if BodyStorage.is_binary_content?(body_content, body_fields.content_type || "") do
-      {body_content, false}
-    else
-      masked = DataMasker.mask_body(body_content, scope)
-      {masked, masked != body_content}
-    end
+  def mask_text(body_content, _body_fields, scope) do
+    masked = DataMasker.mask_body(body_content, scope)
+    {masked, masked != body_content}
   end
 
   # The stored bytes are compressed at rest only when the exchange carries a

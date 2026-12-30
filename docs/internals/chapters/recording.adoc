@@ -683,7 +683,8 @@ writing out rather than reading back. It is refused to a role below
 `developer` (`EffectiveRole.one_of?/3`) and to the assistant's
 conversation key, never writes over an existing file (`:exclusive`), and a
 tenant's folder holds at most 500 files and 1 GiB
-(`:mcp_export_limits`), since nothing sweeps it.
+(`:mcp_export_limits`), since nothing sweeps it while the tenant exists.
+Deleting the tenant removes the folder.
 
 One function decides where a body lives: `BodyStorage.date_dir/3`. Every
 writer uses it, HTTP and WebSocket alike, and so does
@@ -1312,8 +1313,10 @@ The surfaces and where each applies the scope:
   the MCP body tools share: `decompress/3` inflates a body stored
   compressed, since patterns match nothing in compressed bytes while the
   values stay recoverable, and refuses when that fails and the scope has
-  body patterns; `mask_text/3` then masks a text body. A binary body
-  passes as stored;
+  body patterns; `mask_text/3` then masks the body, whatever its content
+  type says. The type is the peer's word, and a login form is
+  `multipart/form-data`; an image passes unchanged because no pattern
+  matches in it;
 * `DataMasker.get_displayable_body_content/3` masks a text body stored in
   a file whole and cuts the 1 KB preview from the masked form, because a
   masked span may straddle the cut. A body shown as binary is masked the

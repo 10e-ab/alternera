@@ -46,10 +46,15 @@ defmodule Alternera.Search.QueryValidator do
   @condition_keys ~w(field operator value enabled id)
   @list_operators ["in", "not_in"]
   @max_depth 8
+  @max_conditions 100
 
   @doc "How many levels of groups may nest below the root group."
   @spec max_depth() :: pos_integer()
   def max_depth, do: @max_depth
+
+  @doc "How many conditions a query may have in all its groups together."
+  @spec max_conditions() :: pos_integer()
+  def max_conditions, do: @max_conditions
 
   @doc """
   Validates `query` against `catalogue` (a `Alternera.Search.FieldCatalogue`)
@@ -59,11 +64,37 @@ defmodule Alternera.Search.QueryValidator do
   def validate(query, catalogue) do
     fields = catalogue.supported_fields()
 
-    case validate_group(stringify(query), "", fields, 0) do
-      {normalised, []} -> {:ok, normalised}
+    with {normalised, []} <- validate_group(stringify(query), "", fields, 0),
+         :ok <- check_size(normalised) do
+      {:ok, normalised}
+    else
+      {:error, message} -> {:error, [message]}
       {_normalised, errors} -> {:error, Enum.reverse(errors)}
     end
   end
+
+  @doc """
+  Whether `query` has at most `max_conditions/0` conditions, those switched
+  off included. Takes any tree, checked or not.
+  """
+  @spec check_size(map()) :: :ok | {:error, String.t()}
+  def check_size(query) do
+    case count_conditions(query) do
+      count when count <= @max_conditions ->
+        :ok
+
+      count ->
+        {:error,
+         "the query has #{count} conditions, more than the #{@max_conditions} it may have"}
+    end
+  end
+
+  defp count_conditions(%{} = group) do
+    length(List.wrap(group["conditions"])) +
+      (group["groups"] |> List.wrap() |> Enum.sum_by(&count_conditions/1))
+  end
+
+  defp count_conditions(_not_a_group), do: 0
 
   @doc """
   What `describe_search_fields` tells a client about the value of one

@@ -344,7 +344,9 @@ new tab) or a page in Alternera (`/systems/…`). Other addresses are shown
 as the text that was written. Pictures are shown as their Markdown, and
 HTML in the text as the text it is. A Mermaid diagram is drawn in the
 page's light or dark theme, as in this guide; another kind of Mermaid
-diagram, or one that cannot be drawn, shows as its code. Pasted text goes in as plain text.
+diagram, or one that cannot be drawn, shows as its code. So does one
+with HTML in it other than `<br>`, with `@{…}` settings on a node, or with
+a `%%{…}%%` directive. Pasted text goes in as plain text.
 
 What is stored is the text as written, so the brief, the Markdown
 download and the changes of a request show the same

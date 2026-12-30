@@ -42,6 +42,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   require Logger
 
   alias Alternera.HeaderUtils
+  alias Alternera.LogSafe
   alias Plug.Conn.Status
 
   alias Alternera.BodyStorage
@@ -7326,7 +7327,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # does not run: no pipeline answered.
   defp serve_no_upstream(state, parsed) do
     Logger.info(
-      "[H1PoolForwarder] no pipeline answered #{parsed.method} #{recorded_path(parsed)} " <>
+      "[H1PoolForwarder] no pipeline answered #{parsed.method} #{LogSafe.url(recorded_path(parsed))} " <>
         "on answer-only reverse site #{inspect(reverse_site_id(state))}: 404"
     )
 

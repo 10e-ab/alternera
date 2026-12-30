@@ -28,6 +28,8 @@ defmodule Alternera.Testing.ExecutionRedaction do
   until it is listed here.
   """
 
+  alias Alternera.LogSafe
+
   @marker "[redacted: the request carries credentials]"
 
   # A failure reason is written by the assertion module and quotes what it
@@ -123,16 +125,7 @@ defmodule Alternera.Testing.ExecutionRedaction do
     do: Exception.format(:error, exception, stacktrace)
 
   def format_crash(exception, stacktrace, true) do
-    frames =
-      Enum.map(stacktrace, fn
-        {module, function, args, location} when is_list(args) ->
-          {module, function, length(args), location}
-
-        frame ->
-          frame
-      end)
-
-    "** (#{inspect(exception.__struct__)}) #{@marker}\n" <> Exception.format_stacktrace(frames)
+    "** (#{inspect(exception.__struct__)}) #{@marker}\n" <> LogSafe.stacktrace(stacktrace)
   end
 
   defp marked?(snapshot),

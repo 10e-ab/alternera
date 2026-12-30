@@ -28,6 +28,11 @@ defmodule AlterneraWeb.Security.CspHeadersTest do
              "CSP should prevent clickjacking with frame-ancestors"
     end
 
+    # A picture in a text somebody else wrote would tell its host who read it.
+    test "a page loads no picture from another host", %{conn: conn} do
+      assert conn |> get(~p"/sign-in") |> directive("img-src") =~ ~r/\bdata: blob:\z/
+    end
+
     # Inline scripts run only with the request's nonce: an injected <script>
     # or on* attribute does not. Alpine runs on its CSP build, so nothing
     # needs eval either.

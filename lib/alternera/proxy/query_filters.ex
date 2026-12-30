@@ -8,11 +8,18 @@ defmodule Alternera.Proxy.QueryFilters do
   import Ash.Query
   import Ash.Expr
 
+  require Logger
+
   alias Alternera.MaskedSearch
   alias Alternera.Proxy.TraceContext
 
+  # Each term of a text filter is a scan of its own, masked and unmasked
+  # (`MaskedSearch`), so their number is bounded.
+  @max_or_terms 100
+
   @doc """
-  Parse OR-separated search terms.
+  Parse OR-separated search terms: a repeated one once, and at most
+  #{@max_or_terms} of them (more is logged).
 
   ## Examples
 
@@ -27,6 +34,23 @@ defmodule Alternera.Proxy.QueryFilters do
     |> String.split("|")
     |> Enum.map(&String.trim/1)
     |> Enum.reject(&(&1 == ""))
+    |> Enum.uniq()
+    |> cap_terms()
+  end
+
+  defp cap_terms(terms) do
+    case Enum.split(terms, @max_or_terms) do
+      {terms, []} ->
+        terms
+
+      {terms, more} ->
+        Logger.warning(
+          "A filter names #{length(terms) + length(more)} alternatives: only the first " <>
+            "#{@max_or_terms} are searched for"
+        )
+
+        terms
+    end
   end
 
   @doc """

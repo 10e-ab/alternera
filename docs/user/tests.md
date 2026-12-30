@@ -870,9 +870,8 @@ stored body and unlocks it for editing. In the read-only views — the
 tests list, execution details, update review and version history — such
 a member sees the stored values.
 
-Two things are not hidden: a binary body cannot be masked, and a mock
-serves its stored response to every client whose request matches, which
-is what it is for.
+One thing is not hidden: a mock serves its stored response to every
+client whose request matches, which is what it is for.
 
 ### Diff ignore rules
 

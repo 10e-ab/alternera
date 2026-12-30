@@ -735,6 +735,15 @@ Rotation and compression are the handlers' own; the directory, the sizes
 and the file counts are environment-tunable, and
 `LOG_ROTATION_ENABLED=false` turns file logging off entirely.
 
+The logs are neither masked nor redacted, so a line does not quote what the
+recorder would hide. `LogSafe.url/1` names a URL or a request target without
+its query string, `LogSafe.stacktrace/1` and `LogSafe.crash/3` print each call
+of a stacktrace by its arity in place of its arguments, and a process that
+holds a credential or traffic (`ConversationServer`, `Assistant.Turn`,
+`IntrospectionCache`, `H2ConnectionHolder`) has a `format_status/1` over
+`LogSafe.status/2`, so that its crash report and `:sys.get_status/1` show the
+state without it. An exception's own message is kept.
+
 Five metadata keys make a line traceable: `request_id`, `con_id`,
 `ten_id`, `exch_id` and `trace_id`. The accept worker stamps `con_id`
 when it takes a connection and the tenant is added once resolved, so

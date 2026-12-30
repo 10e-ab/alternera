@@ -6,7 +6,7 @@ defmodule AlterneraWeb.MarkdownTest do
   defp prose(text), do: text |> Markdown.prose() |> Phoenix.HTML.safe_to_string()
 
   test "a mermaid block is drawn by the guide's hook; another type stays code" do
-    html = prose("```mermaid\nflowchart LR\n  A[\"<b>x</b>\"] --> B\n```")
+    html = prose("```mermaid\nflowchart LR\n  A[\"x<br/>y\"] <--> B\n```")
     doc = LazyHTML.from_fragment(html)
 
     assert [pre] = doc |> LazyHTML.query("pre.mermaid[phx-hook=MermaidDiagram]") |> Enum.to_list()
@@ -14,16 +14,29 @@ defmodule AlterneraWeb.MarkdownTest do
     assert [id] = LazyHTML.attribute(pre, "id")
     assert String.starts_with?(id, "mermaid-")
     # The source is the element's text, escaped: no markup gets in.
-    assert LazyHTML.text(pre) =~ "<b>x</b>"
-    assert doc |> LazyHTML.query("pre b") |> Enum.empty?()
+    assert LazyHTML.text(pre) =~ "x<br/>y"
+    assert doc |> LazyHTML.query("pre br") |> Enum.empty?()
     # The same text keeps its id, so a re-render leaves the diagram drawn.
-    assert html == prose("```mermaid\nflowchart LR\n  A[\"<b>x</b>\"] --> B\n```")
+    assert html == prose("```mermaid\nflowchart LR\n  A[\"x<br/>y\"] <--> B\n```")
 
     assert prose("```mermaid\npie\n  \"a\" : 1\n```") =~ "<pre><code>pie"
 
     # Only prose draws: the assistant's answers keep it as code.
     refute Markdown.to_html("```mermaid\nflowchart LR\n```", [])
            |> Phoenix.HTML.safe_to_string() =~ "MermaidDiagram"
+  end
+
+  test "a diagram that would draw markup or fetch a picture stays code" do
+    for node <- [
+          ~S(A["<img src='https://x.example/p.gif'>"] --> B),
+          ~S(A["<a href='https://x.example'>Approve</a>"] --> B),
+          ~S(A@{ img: "https://x.example/p.png" } --> B),
+          ~S(%%{init: {"themeCSS": "x"}}%%)
+        ] do
+      html = prose("```mermaid\nflowchart LR\n  #{node}\n```")
+      refute html =~ "MermaidDiagram", node
+      assert html =~ "<pre><code>flowchart LR"
+    end
   end
 
   test "nothing written is nothing shown" do

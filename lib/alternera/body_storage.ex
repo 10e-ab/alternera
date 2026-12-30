@@ -14,6 +14,7 @@ defmodule Alternera.BodyStorage do
   alias Alternera.ContentTypeDetector
   alias Alternera.HeaderUtils
   alias Alternera.HostPattern
+  alias Alternera.LogSafe
   alias Alternera.Settings.Defaults
   alias Alternera.TextCheck
 
@@ -930,7 +931,7 @@ defmodule Alternera.BodyStorage do
 
     # Debug logging to trace file storage decision
     Logger.debug(
-      "[BodyStorage] should_store_to_file? url=#{url}, domains=#{inspect(domains)}, result=#{result}"
+      "[BodyStorage] should_store_to_file? url=#{LogSafe.url(url)}, domains=#{inspect(domains)}, result=#{result}"
     )
 
     result

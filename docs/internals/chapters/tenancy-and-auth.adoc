@@ -1982,7 +1982,9 @@ would hold `ACCESS EXCLUSIVE` on all twelve global traffic parents until
 commit and could exhaust `max_locks_per_transaction` — every other tenant's
 traffic would stall behind one deletion; rows in the default partitions
 deleted), notifications, compiled modules, version rows,
-body files and pending jobs. The tables no foreign key ties to the tenant
+body files, the files its members saved over MCP, the history and stderr
+files of the assistant conversations in it
+(`Assistant.Changes.ForgetConversationsOnTenantDestroy`) and pending jobs. The tables no foreign key ties to the tenant
 (`@unlinked_purge_tables`: the paper-trail versions,
 `pipeline_metric_snapshots`, `alert_call_minutes`) and the tenant's own
 versions are purged in the same transaction but after the tenant row is

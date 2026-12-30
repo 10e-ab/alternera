@@ -153,7 +153,7 @@ have no variable of their own: their default is
 `RETENTION_DEFAULT_WEEKS`.
 
 The pipeline test runs and
-results follow **Test Executions**. Changing the
+results, and the runs of scenarios, follow **Test Executions**. Changing the
 interval converts the retention numbers approximately (×7 between days
 and weeks, ×30 between days and months); `0` stays `0`, and a value
 past the new bound stays past it, so review every box before saving.

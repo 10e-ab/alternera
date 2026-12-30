@@ -290,8 +290,19 @@ defmodule Alternera.Assistant.Conversations do
   def ids_of_user(user_id) do
     require Ash.Query
 
-    Conversation
-    |> Ash.Query.filter(user_id == ^user_id)
+    Conversation |> Ash.Query.filter(user_id == ^user_id) |> ids("user #{user_id}")
+  end
+
+  @doc "`ids_of_user/1` for the conversations held in a tenant, read before it is deleted."
+  @spec ids_of_tenant(String.t()) :: [String.t()]
+  def ids_of_tenant(tenant_id) do
+    require Ash.Query
+
+    Conversation |> Ash.Query.filter(tenant_id == ^tenant_id) |> ids("tenant #{tenant_id}")
+  end
+
+  defp ids(query, whose) do
+    query
     |> Ash.Query.select([:id])
     |> Ash.read(actor: SystemActor.new())
     |> case do
@@ -299,7 +310,7 @@ defmodule Alternera.Assistant.Conversations do
         Enum.map(conversations, & &1.id)
 
       {:error, error} ->
-        Logger.error("Assistant conversations of user #{user_id} not read: #{inspect(error)}")
+        Logger.error("Assistant conversations of #{whose} not read: #{inspect(error)}")
         []
     end
   end
@@ -319,20 +330,19 @@ defmodule Alternera.Assistant.Conversations do
   end
 
   # The messages an API backend kept for the conversation, tool results
-  # included (`Paths.history_dir/1`). A failure is logged; the conversation
+  # included (`Paths.history_dir/1`), and what an agent program printed to
+  # its stderr, which may quote them. A failure is logged; the conversation
   # is already gone.
   defp remove_history(conversation_id) do
-    case File.rm_rf(Paths.history_dir(conversation_id)) do
-      {:ok, _removed} ->
-        :ok
-
-      {:error, reason, path} ->
+    for path <- [Paths.history_dir(conversation_id), Paths.stderr_path(conversation_id)] do
+      with {:error, reason, failed} <- File.rm_rf(path) do
         Logger.error(
-          "Assistant conversation #{conversation_id}: history #{path} not removed: #{inspect(reason)}"
+          "Assistant conversation #{conversation_id}: #{failed} not removed: #{inspect(reason)}"
         )
-
-        :ok
+      end
     end
+
+    :ok
   end
 
   defp stop_server(conversation_id) do

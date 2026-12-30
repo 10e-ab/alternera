@@ -720,7 +720,7 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
   defp host_match?(_execution, []), do: true
 
   defp host_match?(execution, terms) do
-    value = String.downcase(execution.original_url || "")
+    value = String.downcase(QueryBuilder.url_path(execution.original_url))
     Enum.any?(terms, fn term -> String.contains?(value, String.downcase(term)) end)
   end
 
@@ -749,7 +749,7 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
   defp path_match?(_execution, []), do: true
 
   defp path_match?(execution, terms) do
-    value = String.downcase(execution.original_url || "")
+    value = String.downcase(QueryBuilder.url_path(execution.original_url))
     Enum.any?(terms, fn term -> String.contains?(value, String.downcase(term)) end)
   end
 
@@ -1219,7 +1219,7 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
   defp apply_host_filter(query, ""), do: query
 
   defp apply_host_filter(query, host) do
-    QueryBuilder.apply_or_ilike_filter(query, QueryBuilder.parse_or_terms(host), :original_url)
+    apply_url_filter(query, host)
   end
 
   defp apply_exchange_id_filter(query, nil), do: query
@@ -1242,7 +1242,17 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
   defp apply_path_filter(query, ""), do: query
 
   defp apply_path_filter(query, path) do
-    QueryBuilder.apply_or_ilike_filter(query, QueryBuilder.parse_or_terms(path), :original_url)
+    apply_url_filter(query, path)
+  end
+
+  # On the URL without its query string, whose values the rows show masked:
+  # a filter that read them would tell a guess right from wrong.
+  defp apply_url_filter(query, terms) do
+    QueryBuilder.apply_url_path_filter(
+      query,
+      QueryBuilder.parse_or_terms(terms),
+      Ash.Expr.ref(:original_url)
+    )
   end
 
   # Time range helpers

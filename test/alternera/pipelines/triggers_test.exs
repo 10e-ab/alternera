@@ -324,6 +324,36 @@ defmodule Alternera.Pipelines.TriggersTest do
       assert error =~ "deadline"
     end
 
+    # Every member reads a trigger's runs, whoever may see the recorded
+    # answer unmasked.
+    test "keeps a failed run's answer masked, and only its status when nothing is recorded",
+         ctx do
+      tenant =
+        ctx.tenant
+        |> Ash.Changeset.for_update(:update, %{
+          mask_body_patterns: ["password=[^&]*"]
+        })
+        |> Ash.update!(authorize?: false)
+
+      Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+      refuse = %{
+        "id" => "refuse",
+        "plugin" => "respond",
+        "settings" => %{"status" => 422, "body" => "refused: user=ann&password=s3cret"}
+      }
+
+      pipeline = callee(ctx, [refuse])
+
+      assert %{outcome: :failed, error: "422 refused: user=ann&" <> masked} =
+               Run.run(trigger!(ctx, pipeline))
+
+      refute masked =~ "s3cret"
+
+      assert %{outcome: :failed, error: "422"} =
+               Run.run(trigger!(ctx, pipeline, %{record_runs: false}))
+    end
+
     test "records nothing with record_runs off", ctx do
       trigger = trigger!(ctx, callee(ctx, [return_step("x")]), %{record_runs: false})
 

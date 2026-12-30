@@ -10,6 +10,7 @@ defmodule Alternera.Accounts.TenantDestroyTest do
   alias Alternera.Accounts.Errors.TenantHasDependents
   alias Alternera.Accounts.Tenant
   alias Alternera.Accounts.TenantDeletion
+  alias Alternera.Assistant.Paths
   alias Alternera.Partition.FileCleanup
   alias Alternera.Partition.Manager
   alias Alternera.Partition.Naming
@@ -137,6 +138,31 @@ defmodule Alternera.Accounts.TenantDestroyTest do
     refute File.dir?(Path.join([tmp, "tenants", tenant.id]))
 
     assert Alternera.ObanRepo.get!(Oban.Job, job.id).state == "cancelled"
+  end
+
+  # The rows go with the purge; what the database does not know of is files.
+  test "removes the assistant's files and the tenant's saved bodies", %{admin: admin} do
+    tenant = create_tenant() |> disable!()
+
+    conversation =
+      Ash.Seed.seed!(Alternera.Assistant.Conversation, %{
+        tenant_id: tenant.id,
+        user_id: admin.id,
+        backend: "anthropic_api"
+      })
+
+    history = Paths.history_dir(conversation.id)
+    export = FileCleanup.mcp_export_dir(tenant.id)
+
+    for dir <- [history, export] do
+      File.mkdir_p!(dir)
+      File.write!(Path.join(dir, "x.json"), "kept")
+      on_exit(fn -> File.rm_rf(dir) end)
+    end
+
+    assert :ok = Ash.destroy(tenant, actor: admin)
+    refute File.exists?(history)
+    refute File.exists?(export)
   end
 
   test "leaves no row in any purged table", %{admin: admin} do

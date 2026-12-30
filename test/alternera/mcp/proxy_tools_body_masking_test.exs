@@ -5,15 +5,16 @@ defmodule Alternera.Mcp.ProxyToolsBodyMaskingTest do
 
   Headers/query params were already masked on the MCP surface, but bodies were
   returned raw regardless of the tenant's `mask_body_patterns` — a recorded
-  token-endpoint exchange handed out the real client_secret/access_token. Text
-  bodies must now be masked per tenant patterns before leaving the server;
-  binary bodies stay best-effort (unmasked), matching the UI's hex preview.
+  token-endpoint exchange handed out the real client_secret/access_token.
+  Every body is masked per tenant patterns before leaving the server, one
+  whose content type says it is binary included.
   """
 
   # SettingsCache is global state — keep this file sync.
   use Alternera.DataCase, async: false
 
   import Alternera.TestHelpers
+  import Alternera.ListFixtures, only: [create_http_exchange: 2]
 
   alias Alternera.Accounts.ApiKey
   alias Alternera.Mcp.ProxyTools
@@ -110,6 +111,33 @@ defmodule Alternera.Mcp.ProxyToolsBodyMaskingTest do
 
     refute response_content =~ @token
     assert response_content =~ "expires_in"
+  end
+
+  # The type is the peer's word: a login form is multipart, and JSON may
+  # come as octet-stream. It decides the encoding, not the masking.
+  for type <- ["multipart/form-data; boundary=x", "application/octet-stream"] do
+    test "get_http_exchange_body masks a #{type} body", %{tenant: tenant} do
+      exchange =
+        create_http_exchange(tenant, %{
+          method: "POST",
+          request_storage_type: :inline_text,
+          request_text_body: "--x client_secret=#{@secret} --x",
+          request_body_size: byte_size("--x client_secret=#{@secret} --x"),
+          request_content_type: unquote(type)
+        })
+
+      args = %{exchange_id: exchange.id, body_type: "request"}
+
+      assert {:ok, %{content: content, encoding: "base64"}} =
+               run(:get_http_exchange_body, args, tenant)
+
+      refute Base.decode64!(content) =~ @secret
+
+      assert {:ok, %{content: content}} =
+               run(:get_http_exchange_body, args, tenant, :tenant_admin)
+
+      assert Base.decode64!(content) =~ @secret
+    end
   end
 
   test "save_to_file writes the masked body", %{tenant: tenant, exchange: exchange} do

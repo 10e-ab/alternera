@@ -372,6 +372,7 @@ defmodule Alternera.Accounts.Tenant do
       change Alternera.Accounts.Changes.CascadeTenantDeletion
       # After the commit: resource tables have no FK and may be on another database.
       change Alternera.Accounts.Changes.DeleteTenantResources
+      change Alternera.Assistant.Changes.ForgetConversationsOnTenantDestroy
     end
 
     read :api_read do

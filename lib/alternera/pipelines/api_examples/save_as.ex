@@ -272,7 +272,7 @@ defmodule Alternera.Pipelines.ApiExamples.SaveAs do
   rescue
     # A malformed escape: no query to take, as no value of it could be read.
     ArgumentError ->
-      Logger.warning("#{@log} a query that does not decode: #{inspect(query)}")
+      Logger.warning("#{@log} a query of #{byte_size(query)} bytes does not decode")
       []
   end
 end

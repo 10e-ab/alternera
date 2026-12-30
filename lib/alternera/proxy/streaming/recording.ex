@@ -75,6 +75,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
   alias Alternera.DataRedactor
   alias Alternera.HeaderUtils
   alias Alternera.HttpUtils
+  alias Alternera.LogSafe
   alias Alternera.Plugin.Body
   alias Alternera.Plugin.Provisional.Source
   alias Alternera.Proxy.BodyTee
@@ -1189,7 +1190,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
       e ->
         Logger.error(
           "[Streaming.Recording] failed to record exchange: #{inspect(e)}\n" <>
-            Exception.format_stacktrace(__STACKTRACE__),
+            LogSafe.stacktrace(__STACKTRACE__),
           exch_id: acc.record_id,
           trace_id: log_trace(acc, ctx)
         )

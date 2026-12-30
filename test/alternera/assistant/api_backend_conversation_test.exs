@@ -542,9 +542,12 @@ defmodule Alternera.Assistant.ApiBackendConversationTest do
 
     dir = Paths.history_dir(conversation.id)
     assert [_file] = File.ls!(dir)
+    stderr = Paths.stderr_path(conversation.id)
+    File.write!(stderr, "what the agent program printed")
 
     :ok = Conversations.delete(conversation.id, ctx.admin)
     refute File.exists?(dir)
+    refute File.exists?(stderr)
   end
 
   test "a user's delete forgets their conversations: server stopped, history removed", ctx do

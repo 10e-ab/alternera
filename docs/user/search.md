@@ -589,7 +589,8 @@ toggle that negates the whole group.
 Group** extend a group, conditions can be dragged between groups and
 reordered within one, and the checkbox on a condition or a nested group
 switches it off without removing it: it stays in the tree, dimmed, and
-is ignored.
+is ignored. A search has at most 100 conditions in all its groups, the
+switched-off ones included.
 
 | Field                                   | Operators and value                                  |
 |-----------------------------------------|------------------------------------------------------|

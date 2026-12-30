@@ -8,7 +8,8 @@ defmodule Alternera.Assistant.Paths do
   * `stdin_path/1` — one turn's prompt line, `<assistant_dir>/turns/<turn_id>.json`,
     removed when the turn ends.
   * `stderr_path/1` — the agent's stderr, appended per conversation to
-    `<log_dir>/assistant/<conversation_id>.stderr.log`.
+    `<log_dir>/assistant/<conversation_id>.stderr.log`; it goes with the
+    conversation, like the history below.
   * `history_dir/1` — a conversation on an API backend
     (`Alternera.Assistant.Turn.Api`): its messages, one JSON file per
     agent session, `<assistant_dir>/history/<conversation_id>/<session_id>.json`.

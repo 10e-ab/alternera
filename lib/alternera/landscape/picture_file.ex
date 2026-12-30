@@ -226,10 +226,47 @@ defmodule Alternera.Landscape.PictureFile do
 
   defp open(rest, out, stack, _seen, name, attrs, self_closing?) do
     kept = name in @svg_elements and kept_all?(stack)
-    out = if kept, do: [open_tag(name, attrs, stack == [], self_closing?) | out], else: out
-    stack = if self_closing?, do: stack, else: [{name, kept} | stack]
-    walk(rest, out, stack, true)
+
+    if name == "style" and kept and not self_closing? do
+      style(rest, "", [open_tag(name, attrs, false, false) | out], stack)
+    else
+      out = if kept, do: [open_tag(name, attrs, stack == [], self_closing?) | out], else: out
+      stack = if self_closing?, do: stack, else: [{name, kept} | stack]
+      walk(rest, out, stack, true)
+    end
   end
+
+  # A style's text is every text and CDATA piece up to its closing tag, put
+  # together as a parser puts them: a comment inside a word (`@imp<!-- -->ort`)
+  # leaves the word. It is checked once, whole, its entities decoded
+  # (`&#64;import` is `@import`), and written out from that decoded text,
+  # escaped again, so what is kept is exactly what was checked.
+  defp style("", _css, _out, _stack),
+    do: {:error, "is not complete: an element is not closed"}
+
+  defp style(text, css, out, stack) do
+    case Regex.run(@token, text, capture: :all) do
+      nil ->
+        {:error, "could not be read as SVG"}
+
+      [whole | groups] ->
+        rest = binary_part(text, byte_size(whole), byte_size(text) - byte_size(whole))
+        style_token(token(whole, groups), rest, css, out, stack)
+    end
+  end
+
+  defp style_token(:skip, rest, css, out, stack), do: style(rest, css, out, stack)
+
+  defp style_token({:text, piece}, rest, css, out, stack),
+    do: style(rest, css <> unescape(piece), out, stack)
+
+  defp style_token({:close, "style"}, rest, css, out, stack) do
+    out = if safe_css?(css), do: [escape_text(css) | out], else: out
+    walk(rest, ["</style>" | out], stack, true)
+  end
+
+  defp style_token(_tag, _rest, _css, _out, _stack),
+    do: {:error, "has an element inside a <style>"}
 
   defp open_tag(name, attrs, root?, self_closing?),
     do: ["<", name, clean_attributes(name, attrs, root?), if(self_closing?, do: "/>", else: ">")]
@@ -239,14 +276,6 @@ defmodule Alternera.Landscape.PictureFile do
   # in constant time: a deeply nested file costs no more per tag.
   defp kept_all?([]), do: true
   defp kept_all?([{_name, kept} | _]), do: kept
-
-  # A style's text is checked as a parser reads it, its entities decoded
-  # (`&#64;import` is `@import`), and written out from that decoded text,
-  # escaped again, so what is kept is exactly what was checked.
-  defp text_out(out, [{"style", true} | _] = stack, body) do
-    css = unescape(body)
-    if kept_all?(stack) and safe_css?(css), do: [escape_text(css) | out], else: out
-  end
 
   defp text_out(out, stack, body) do
     if stack != [] and kept_all?(stack), do: [body | out], else: out

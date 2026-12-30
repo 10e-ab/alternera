@@ -67,6 +67,7 @@ defmodule Alternera.Intakes.Intake do
 
   alias Alternera.Intakes.Changes
   alias Alternera.Intakes.Flow
+  alias Alternera.Intakes.Preparations
   alias Alternera.Intakes.Validations
 
   postgres do
@@ -106,7 +107,7 @@ defmodule Alternera.Intakes.Intake do
     routes do
       base "/tenants/:tenant_id/requests"
       index :api_read
-      get :read
+      get :api_get
     end
   end
 
@@ -122,7 +123,13 @@ defmodule Alternera.Intakes.Intake do
 
       prepare build(sort: [inserted_at: :desc, id: :desc])
       prepare {Alternera.Preparations.UpdatedSince, field: :changed_at}
+      prepare Preparations.HidePlan
       pagination offset?: true, countable: true, default_limit: 100, max_page_size: 1000
+    end
+
+    read :api_get do
+      description "One request, its plan empty for a caller who does not build it."
+      prepare Preparations.HidePlan
     end
 
     create :start do
@@ -631,6 +638,10 @@ defmodule Alternera.Intakes.Intake do
     attribute :handover_draft, :string do
       allow_nil? true
       public? true
+      # The builder's to read (`Preparations.HidePlan`), so nothing to
+      # filter or sort on.
+      filterable? false
+      sortable? false
       constraints max_length: 20_000
 
       description "The hand-over message to the requester as it is being written, in Markdown, by the builder or the assistant (plan_request's handover); sent and emptied by Hand over."
@@ -639,6 +650,10 @@ defmodule Alternera.Intakes.Intake do
     attribute :analysis, :string do
       allow_nil? true
       public? true
+      # The builder's to read (`Preparations.HidePlan`), so nothing to
+      # filter or sort on.
+      filterable? false
+      sortable? false
       constraints max_length: 20_000
 
       description "What was found before the plan, in Markdown: how the pipelines work today, what recorded traffic shows, and what is unclear. The builder's or the assistant's (plan_request)."
@@ -647,6 +662,10 @@ defmodule Alternera.Intakes.Intake do
     attribute :decisions, :string do
       allow_nil? true
       public? true
+      # The builder's to read (`Preparations.HidePlan`), so nothing to
+      # filter or sort on.
+      filterable? false
+      sortable? false
       constraints max_length: 20_000
 
       description "The plan, as prose: what changes where, what stays, and what was agreed (`Intakes.Plan`)."

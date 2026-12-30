@@ -1571,7 +1571,8 @@ defmodule Alternera.Pipelines.Preview do
   rescue
     error ->
       Logger.warning(
-        "Preview: query string #{inspect(query)} could not be decoded: #{inspect(error)}"
+        "Preview: a query string of #{byte_size(query)} bytes could not be decoded: " <>
+          inspect(error.__struct__)
       )
 
       %{}

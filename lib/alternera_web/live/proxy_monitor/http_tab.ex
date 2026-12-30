@@ -2540,7 +2540,16 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
 
   # Convert map to string for text searching (similar to how Postgres casts to text)
   defp map_to_search_string(nil), do: ""
-  defp map_to_search_string(map) when is_map(map), do: Jason.encode!(map)
+
+  # A value that is not UTF-8 has no JSON: the filter then reads the map as
+  # `inspect/1` writes it, and the row does not take the view down.
+  defp map_to_search_string(map) when is_map(map) do
+    case Jason.encode(map) do
+      {:ok, json} -> json
+      {:error, _not_text} -> inspect(map, limit: :infinity, printable_limit: :infinity)
+    end
+  end
+
   defp map_to_search_string(_other), do: ""
 
   defp parse_integer(""), do: nil

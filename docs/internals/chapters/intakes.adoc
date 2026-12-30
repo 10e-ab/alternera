@@ -886,6 +886,13 @@ assistant's draft there (`Builder.handover_prompt/1` asks for it), and
 the page shows it after the turn's `:conversation_changed` reload; a
 build sends it and empties it.
 
+The plan (`analysis`, `decisions`, `handover_draft`) is for whoever builds
+the request, `Intakes.Builder.builder?/2`: its assignee, a tenant admin or a
+developer. The page and the MCP tools ask it, and the JSON:API reads,
+`:api_read` and `:api_get`, empty the three for everybody else
+(`Preparations.HidePlan`); none of them can be filtered or sorted on. The
+primary `:read` stays whole, because what writes a request reads it there.
+
 **Edit** in the title bar (`RequestLive.EditDialog`) holds the request's
 particulars: `assignee_id`, `title`, `description` and the answers
 `desired_date` and `priority` (`Intakes.Particulars.keys/0`). The type and

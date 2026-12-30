@@ -28,6 +28,7 @@ defmodule Alternera.Alerts.RecentCalls do
 
   require Logger
 
+  alias Alternera.DataMasker
   alias Alternera.Landscape.Matcher
   alias Alternera.Partition.UUIDv7
   alias Alternera.Repo
@@ -63,11 +64,18 @@ defmodule Alternera.Alerts.RecentCalls do
 
   @doc """
   Reads the calls to `system_id` (given to it by `matcher`) for an alert
-  that opened at `opened_at` and ended at `ended_at` (nil while open).
+  that opened at `opened_at` and ended at `ended_at` (nil while open), the
+  last answer masked for a reader of `scope` (`MaskingAccess.scope/2`).
   """
-  @spec read(String.t(), Matcher.t(), String.t(), DateTime.t(), DateTime.t() | nil) ::
-          {:ok, t()} | {:error, term()}
-  def read(tenant_id, %Matcher{} = matcher, system_id, opened_at, ended_at) do
+  @spec read(
+          String.t(),
+          Matcher.t(),
+          String.t(),
+          DateTime.t(),
+          DateTime.t() | nil,
+          DataMasker.scope()
+        ) :: {:ok, t()} | {:error, term()}
+  def read(tenant_id, %Matcher{} = matcher, system_id, opened_at, ended_at, scope) do
     to = ended_at || DateTime.utc_now()
 
     from =
@@ -124,7 +132,7 @@ defmodule Alternera.Alerts.RecentCalls do
              refused: series |> Enum.map(&elem(&1, 2)) |> Enum.sum(),
              refused_since: owned |> Enum.map(&Enum.at(&1, 2)) |> Enum.sum(),
              flows: flows(Enum.filter(flow_rows, &owned?(&1, places))),
-             last_refused: last_rows |> Enum.find(&owned?(&1, places)) |> last_call()
+             last_refused: last_rows |> Enum.find(&owned?(&1, places)) |> last_call(scope)
            })}
         end
       end
@@ -201,8 +209,7 @@ defmodule Alternera.Alerts.RecentCalls do
     """
     select #{@host_sql} as host, #{@port_sql} as port, id, requested_at, method,
            coalesce(forwarded_url, url), status_code, response_time_us,
-           case when response_storage_type = 'inline_text'
-                then left(response_text_body, #{@body_chars}) end
+           case when response_storage_type = 'inline_text' then response_text_body end
     from http_exchanges
     where #{window_where()} and #{@refused_sql} and #{@host_sql} = any($4)
     order by id desc
@@ -210,9 +217,9 @@ defmodule Alternera.Alerts.RecentCalls do
     """
   end
 
-  defp last_call(nil), do: nil
+  defp last_call(nil, _scope), do: nil
 
-  defp last_call([_host, _port, id, at, method, url, status, time_us, body]) do
+  defp last_call([_host, _port, id, at, method, url, status, time_us, body], scope) do
     %{
       id: Ecto.UUID.load!(id),
       at: utc(at),
@@ -220,7 +227,8 @@ defmodule Alternera.Alerts.RecentCalls do
       url: url |> to_string() |> :binary.split("?") |> hd(),
       status: status,
       time_ms: time_us && round(time_us / 1000),
-      body: body
+      # Masked whole, then cut: a masked value may straddle the cut.
+      body: body && body |> DataMasker.mask_body(scope) |> String.slice(0, @body_chars)
     }
   end
 

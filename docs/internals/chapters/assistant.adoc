@@ -131,7 +131,8 @@ its child's stdin and keep reading its stdout, so the prompt, one
 turn stops), and stderr goes to a per-conversation file
 (`<log_dir>/assistant/<conversation>.stderr.log`) so it never interleaves
 with the JSON on stdout. The turn notes the file's size when it starts and
-reads what it added, the last 20 lines, when the agent fails.
+reads what it added, the last 20 lines, when the agent fails. The file goes
+with the conversation, as an API backend's history does.
 
 The arguments (`Agent.Claude.argv/1`) are checked against the real CLI
 by `scripts/assistant_spike.sh`:

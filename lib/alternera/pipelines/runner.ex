@@ -143,6 +143,7 @@ defmodule Alternera.Pipelines.Runner do
 
   alias Alternera.BodyStorage
   alias Alternera.HeaderUtils
+  alias Alternera.LogSafe
   alias Alternera.Pipelines.Access
   alias Alternera.Pipelines.AsyncRun
   alias Alternera.Pipelines.AsyncRuns
@@ -10968,7 +10969,7 @@ defmodule Alternera.Pipelines.Runner do
       "Pipeline #{inspect(identity.pipeline_name)} (#{identity.pipeline_id}) step " <>
         "#{Prepare.label(identity.path, identity.step_id, identity.plugin)} crashed in " <>
         "#{identity.phase} for exchange #{identity.exchange_id || "unknown"}:\n" <>
-        Exception.format(kind, reason, stacktrace),
+        LogSafe.crash(kind, reason, stacktrace),
       exch_id: identity.exchange_id,
       trace_id: Map.get(identity, :trace_id)
     )

@@ -65,7 +65,10 @@ run and the time of each past run, is in your own time zone (set in your
 user settings), whatever zone the trigger's cron is read in; the
 **Last run** and **When** headings name that zone. A
 trigger's last runs, with the error of each failed one, are kept even
-when its runs are not recorded. **Run now** starts one run at once, also
+when its runs are not recorded. The error is the start of the run's
+answer, redacted and masked by the tenant's
+[privacy](recording.md#masking) rules; for a trigger that does not record
+its runs it is only the status. **Run now** starts one run at once, also
 of a trigger that is off, so you can try a trigger before switching it
 on; its timing stays off. Its run counts toward the failures in a row
 as any other does: one that works clears them. A second **Run now** while

@@ -592,8 +592,6 @@ defmodule Alternera.Testing.SimilarityMatcher do
   defp classify_exchanges(exchanges, :none), do: {exchanges, []}
 
   defp classify_exchanges(exchanges, {:literal, normalized_url, template}) do
-    log_first_exchange_comparison(exchanges, normalized_url)
-
     {identity, drift} =
       Enum.reduce(exchanges, {[], []}, fn exchange, {identity, drift} ->
         cond do
@@ -728,17 +726,6 @@ defmodule Alternera.Testing.SimilarityMatcher do
       |> Enum.split(newest_count)
 
     newest ++ Enum.take_random(rest, limit - newest_count)
-  end
-
-  defp log_first_exchange_comparison([], _normalized_test_url), do: :ok
-
-  defp log_first_exchange_comparison([first | _], normalized_test_url) do
-    normalized_exchange_url = normalize_url_for_comparison(first.url)
-    matches = normalized_exchange_url == normalized_test_url
-
-    Logger.info("[SimilarityMatcher] Sample exchange URL: #{inspect(first.url)}")
-    Logger.info("[SimilarityMatcher] Normalized: #{inspect(normalized_exchange_url)}")
-    Logger.info("[SimilarityMatcher] Matches: #{matches}")
   end
 
   defp score_exchanges(exchanges, test, weights) do

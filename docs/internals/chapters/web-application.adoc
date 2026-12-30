@@ -4875,3 +4875,10 @@ edition shows from a visually hidden list in `Layouts.app`, because the
 palette's scanner skips its own element. Mermaid renders in the browser from a second esbuild
 entry (`assets/js/docs.js`, ESM with code splitting) that the
 `MermaidDiagram` hook loads as a module only on pages with a diagram.
+A diagram in prose somebody wrote is drawn by the same hook, but one with
+HTML other than `<br>`, a node's `@{...}` settings or a `%%{...}%%` directive
+stays code (`Markdown.plain_diagram?/1`): Mermaid draws those as markup of
+the page, a link or a picture. For what still gets through, the
+Content-Security-Policy's `img-src` allows only the app's own origin, `data:`
+and `blob:`, so no page fetches a picture that would tell another host who
+read it.

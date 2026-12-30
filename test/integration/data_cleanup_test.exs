@@ -10,6 +10,8 @@ defmodule Alternera.Integration.DataCleanupTest do
 
   use Alternera.DataCase
 
+  import Alternera.TenantDeletionFixtures, only: [seed_purged!: 2]
+
   alias Alternera.Accounts.Tenant
   alias Alternera.Monitoring.CleanupStats
   alias Alternera.Settings.Defaults
@@ -271,6 +273,31 @@ defmodule Alternera.Integration.DataCleanupTest do
       refute stale in ids
     end
 
+    # Their step results hold recorded requests and responses, and no
+    # partition drops them.
+    test "prunes scenario executions past the retention of test executions" do
+      tenant =
+        Tenant
+        |> Ash.Changeset.for_create(:create, %{name: "Scenarios", test_executions_retention: 2})
+        |> Ash.create!(authorize?: false)
+
+      seed_purged!("scenario_executions", tenant.id)
+      count = fn -> count_rows("scenario_executions", tenant.id) end
+
+      job = %Oban.Job{args: %{"tenant_id" => tenant.id, "manual_trigger" => true}}
+      assert {:ok, %{scenario_executions_deleted: 0}} = DataCleanupWorker.perform(job)
+      assert count.() == 1
+
+      Alternera.Repo.query!(
+        "update scenario_executions set execution_result = 'success', " <>
+          "inserted_at = now() - interval '20 days' where tenant_id = $1",
+        [Ecto.UUID.dump!(tenant.id)]
+      )
+
+      assert {:ok, %{scenario_executions_deleted: 1}} = DataCleanupWorker.perform(job)
+      assert count.() == 0
+    end
+
     test "keeps every pipeline_metric_snapshot when the retention is 0 (forever)" do
       tenant =
         Tenant
@@ -347,5 +374,14 @@ defmodule Alternera.Integration.DataCleanupTest do
 
       snapshot.id
     end
+  end
+
+  defp count_rows(table, tenant_id) do
+    %{rows: [[count]]} =
+      Alternera.Repo.query!("select count(*) from #{table} where tenant_id = $1", [
+        Ecto.UUID.dump!(tenant_id)
+      ])
+
+    count
   end
 end

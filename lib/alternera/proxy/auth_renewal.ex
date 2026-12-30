@@ -1,5 +1,6 @@
 defmodule Alternera.Proxy.AuthRenewal do
   alias Alternera.HeaderUtils
+  alias Alternera.LogSafe
   alias Alternera.Proxy.Interceptors.TestHook
 
   @moduledoc """
@@ -185,7 +186,10 @@ defmodule Alternera.Proxy.AuthRenewal do
   @doc "The request went out again with the renewed token."
   @spec resent(String.t() | nil, entry() | %{url: String.t()}) :: :ok
   def resent(tenant_id, %{url: url}) do
-    Logger.info("[AuthRenewal] #{url} answered 401: renewed the token, sent once more")
+    Logger.info(
+      "[AuthRenewal] #{LogSafe.url(url)} answered 401: renewed the token, sent once more"
+    )
+
     emit(tenant_id, :renewed)
   end
 
@@ -195,7 +199,7 @@ defmodule Alternera.Proxy.AuthRenewal do
   """
   @spec not_resent(String.t() | nil, entry() | %{url: String.t()}, String.t()) :: :ok
   def not_resent(tenant_id, %{url: url}, reason) do
-    Logger.warning("[AuthRenewal] #{url} answered 401 and #{reason}")
+    Logger.warning("[AuthRenewal] #{LogSafe.url(url)} answered 401 and #{reason}")
     emit(tenant_id, :failed)
   end
 
@@ -207,7 +211,7 @@ defmodule Alternera.Proxy.AuthRenewal do
   @spec unrenewable(String.t() | nil, entry() | %{url: String.t()}, String.t()) :: :ok
   def unrenewable(tenant_id, %{url: url}, reason) do
     Logger.warning(
-      "[AuthRenewal] #{url} answered 401 to the Authorize step's token and the request " <>
+      "[AuthRenewal] #{LogSafe.url(url)} answered 401 to the Authorize step's token and the request " <>
         "cannot be sent again (#{reason}); the token was not renewed, the client gets the 401"
     )
 
