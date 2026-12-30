@@ -883,17 +883,20 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
   # the difference (https Heavy with POST bodies: 32 ms median, 26.4k
   # reductions per request, either way).
   #
-  # `sndbuf`/`recbuf` (256 KB, the other two ignored options) and `buffer`
-  # were tried on the TCP dial the same day and NOT kept. A bare `:ssl.recv`
-  # loop gains from a 256 KB `buffer` (1.2 -> 1.8 GB/s, 26% fewer
-  # reductions, with a read length of 0 and of 64 KB alike), and `recbuf`
-  # only helps by raising `buffer` with it. Through the proxy it bought
-  # nothing, with the option confirmed on the live upstream sockets: 50 MB
-  # downloads, 3 replicates, 10,698,870 ± 4,128 reductions per request
-  # before and 10,707,230 ± 5,266 after; 1,244 vs 1,262 MB/s. Why the bare
-  # loop's gain does not carry over is not known. An explicit SO_RCVBUF
-  # would also turn Linux receive autotuning off and clamp the window to
-  # `net.core.rmem_max`.
+  # `buffer` (`read_buffer_bytes/0`): the most one read off the socket
+  # delivers, 1,460 bytes by default on Linux and 9,216 on macOS. `:ssl`
+  # reads its TCP socket in active mode, so with the default a 16 KiB TLS
+  # record reached the connection process in two to twelve messages. Measured
+  # 2026-12-30 on an 18-core Mac, 64 client connections, HTTPS both legs, no
+  # pipeline, recording paused: 256 KB responses went from 6.7k to 10.0k
+  # requests a second, 1 MB from 2.1k to 3.0k, 48 KB from 21.6k to 30.3k.
+  # Small responses, plain HTTP and a single connection did not change, which
+  # is why a trial with 50 MB downloads on 2026-09-19 found no gain. On the
+  # 4-core Linux dev box a bare `:ssl` relay doubled (256 KB, 1.6k to 3.3k),
+  # but the whole proxy, recording on, gained about 5%. It is
+  # the driver's user-space buffer only: `sndbuf` and `recbuf` are left
+  # alone, because an explicit SO_RCVBUF turns Linux receive autotuning off
+  # and clamps the window to `net.core.rmem_max`.
   @tcp_connect_opts [
     :binary,
     {:active, false},
@@ -902,10 +905,22 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
     {:nodelay, true}
   ]
 
+  @default_read_buffer_bytes 65_536
+
+  defp tcp_connect_opts, do: [{:buffer, read_buffer_bytes()} | @tcp_connect_opts]
+
+  # Installation-wide (`ALTERNERA_OUTBOUND_HTTP1_READ_BUFFER_BYTES`), read at
+  # every dial.
+  defp read_buffer_bytes do
+    :alternera
+    |> Application.get_env(:outbound, [])
+    |> Keyword.get(:http1_read_buffer_bytes, @default_read_buffer_bytes)
+  end
+
   defp connect_tcp(targets, port, timeout) do
     started = System.monotonic_time(:microsecond)
 
-    case SsrfProtection.connect_tcp(targets, port, @tcp_connect_opts, timeout) do
+    case SsrfProtection.connect_tcp(targets, port, tcp_connect_opts(), timeout) do
       {:ok, socket} ->
         {:ok, socket, :tcp, System.monotonic_time(:microsecond) - started, <<>>}
 
@@ -1232,7 +1247,7 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
         # tcp_connect_duration_us. SNI, mode, and verification are all
         # explicit in `opts`; the transport options are NOT in there — the
         # upgrade ignores them, so they ride on the TCP dial
-        # (see @tcp_connect_opts).
+        # (see tcp_connect_opts/0).
         #
         # Only the TLS upgrade runs inside the connect gate: the gate bounds
         # pressure on OTP's singleton tls_connection_sup, which plain TCP
@@ -1241,7 +1256,7 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
         # or TLS failure the TCP socket is closed, never leaked.
         started = System.monotonic_time(:microsecond)
 
-        case SsrfProtection.connect_tcp(targets, port, @tcp_connect_opts, timeout) do
+        case SsrfProtection.connect_tcp(targets, port, tcp_connect_opts(), timeout) do
           {:ok, tcp_socket} ->
             tcp_us = System.monotonic_time(:microsecond) - started
 

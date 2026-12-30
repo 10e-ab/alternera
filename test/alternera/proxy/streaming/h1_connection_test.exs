@@ -766,7 +766,7 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionTest do
   # off a dialed socket. `reverse_trusted?` skips the SSRF guard, which
   # refuses loopback.
   describe "upstream socket options" do
-    test "a plain dial has Nagle off" do
+    test "a plain dial has Nagle off and reads 64 KiB at a time" do
       {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
       {:ok, port} = :inet.port(listener)
       on_exit(fn -> :gen_tcp.close(listener) end)
@@ -776,12 +776,13 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionTest do
 
       assert {:ok, conn} = H1Connection.connect(conn)
 
-      assert {:ok, [nodelay: true]} = :inet.getopts(conn.socket, [:nodelay])
+      assert {:ok, [nodelay: true, buffer: 65_536]} =
+               :inet.getopts(conn.socket, [:nodelay, :buffer])
 
       H1Connection.close(conn)
     end
 
-    test "a TLS dial keeps Nagle off through the upgrade" do
+    test "a TLS dial keeps Nagle off and the read buffer through the upgrade" do
       srv = MtlsFixtures.mtls_server(client_auth: :none)
       on_exit(srv.stop)
 
@@ -797,7 +798,8 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionTest do
       assert {:ok, conn} = H1Connection.connect(conn)
       assert conn.transport == :tls
 
-      assert {:ok, [nodelay: true]} = :ssl.getopts(conn.socket, [:nodelay])
+      assert {:ok, opts} = :ssl.getopts(conn.socket, [:nodelay, :buffer])
+      assert Enum.sort(opts) == [buffer: 65_536, nodelay: true]
 
       H1Connection.close(conn)
     end

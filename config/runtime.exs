@@ -712,6 +712,8 @@ if inbound_overrides != [], do: config(:alternera, :inbound, inbound_overrides)
 # Environment variables:
 # ALTERNERA_OUTBOUND_HTTP1_POOL_TIMEOUT_MS: Timeout to acquire connection from pool
 # ALTERNERA_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS: HTTP/1.1 idle connection timeout
+# ALTERNERA_OUTBOUND_HTTP1_READ_BUFFER_BYTES: Most one read off an upstream HTTP/1.1
+#   socket delivers (default 65536, at least 1460)
 # ALTERNERA_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS_FALLBACK: Fallback if server doesn't advertise
 # ALTERNERA_OUTBOUND_HTTP2_MAX_CONNECTIONS_PER_HOST: Max HTTP/2 connections per host
 # ALTERNERA_OUTBOUND_HTTP2_BUSY_THRESHOLD: Threshold (0.0-1.0) for busy connection
@@ -726,6 +728,9 @@ outbound_overrides =
     ),
     if(val = env_int.("ALTERNERA_OUTBOUND_HTTP1_IDLE_TIMEOUT_MS"),
       do: {:http1_idle_timeout_ms, val}
+    ),
+    if(val = env_int_min.("ALTERNERA_OUTBOUND_HTTP1_READ_BUFFER_BYTES", 1_460),
+      do: {:http1_read_buffer_bytes, val}
     ),
     if(val = env_int.("ALTERNERA_OUTBOUND_HTTP2_MAX_CONCURRENT_STREAMS_FALLBACK"),
       do: {:http2_max_concurrent_streams_fallback, val}

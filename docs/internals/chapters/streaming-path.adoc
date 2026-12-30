@@ -612,10 +612,19 @@ the first step, and the plain dial uses the same option list. A request is
 a head write followed by body writes, and with Nagle's algorithm on, a
 short body write waits for the peer's delayed ACK of the head: against a
 Linux peer that measured 42 ms per small-bodied POST, and 30 to 40 µs
-with `nodelay`. The kernel's `sndbuf` and `recbuf` are left at their
+with `nodelay`. The dial also sets the driver's `buffer`, the most one
+read delivers, to 64 KiB. The default is 1,460 bytes on Linux and 9,216 on
+macOS, and `:ssl` reads its TCP socket in active mode, so a 16 KiB TLS
+record used to reach the connection process in several messages. With many
+concurrent responses of 48 KB and up over HTTPS, the larger buffer gave 40
+to 50% more requests a second on an 18-core Mac and about 5% on a 4-core
+Linux machine, where other work is the limit; small responses, plain HTTP
+and a single connection did not change. The setting is installation-wide,
+`ALTERNERA_OUTBOUND_HTTP1_READ_BUFFER_BYTES` (`:http1_read_buffer_bytes`
+under `:outbound`, at least 1,460), and applies to connections dialled
+after it changes. The kernel's `sndbuf` and `recbuf` are left at their
 defaults: on Linux an explicit receive buffer switches receive autotuning
-off, and a larger read buffer measured no gain through the proxy. Eager
-dialling, connecting
+off. Eager dialling, connecting
 workers at pool-init time so checkout always hands out a warm socket, sits
 behind `:h1_eager_dial`, which ships off; with the flag off the dialer
 fleet is not even started (<<boot-and-supervision>>).
