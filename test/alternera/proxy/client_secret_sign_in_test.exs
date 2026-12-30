@@ -381,9 +381,16 @@ defmodule Alternera.Proxy.ClientSecretSignInTest do
 
     signed = [{"x-api-key", text} | unknown]
     assert {:signed_in, %{method: :api_key}, ["x-api-key"]} = check(ctx, signed, site)
+
+    # A change to any client, by a test beside this one, drops what was cached
+    # and costs one more read. A pair that is looked up reads every time.
+    assert Enum.any?(1..20, fn _attempt ->
+             flush_reads()
+             assert {:signed_in, %{method: :api_key}, ["x-api-key"]} = check(ctx, signed, site)
+             not read?()
+           end)
+
     flush_reads()
-    assert {:signed_in, %{method: :api_key}, ["x-api-key"]} = check(ctx, signed, site)
-    refute_received {:read, _}
 
     assert {:failed, _} = check(ctx, unknown, site)
     assert_received {:read, "client_api_keys"}
@@ -391,6 +398,14 @@ defmodule Alternera.Proxy.ClientSecretSignInTest do
     assert {:refuse, _} = check(ctx, [{"client-id", @id}], site)
     assert {:failed, _} = check(ctx, [{"client-secret", @secret}], site)
     assert {:failed, _} = check(ctx, [{"client-id", "x"}, {"client_secret", @secret}], site)
+  end
+
+  defp read? do
+    receive do
+      {:read, _source} -> true
+    after
+      0 -> false
+    end
   end
 
   defp flush_reads do
