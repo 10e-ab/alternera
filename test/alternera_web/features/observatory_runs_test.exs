@@ -228,11 +228,11 @@ defmodule AlterneraWeb.Features.ObservatoryRunsTest do
 
       # The clamped page is what a later patch carries, not the 9.
       session
-      |> click_button("Collapse runs filters")
+      |> click_button("More filters")
       |> assert_url(@page,
         query_params: %{
           "filter_protocol" => "https",
-          "filters_collapsed" => "true",
+          "filters_collapsed" => "false",
           "page" => "2"
         }
       )

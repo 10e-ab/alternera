@@ -1,90 +1,23 @@
 <div>
-  <div class="flex justify-end">
-    <.help_link topic={:tests_executions} />
-  </div>
-  <%!-- Filter Panel (collapsible) --%>
   <.alternera_filter_panel
     id="executions-filter-form"
-    collapsed={@filters_collapsed}
     active_filter_count={@active_filter_count}
     displayed_count={@displayed_count}
     total_count={@total_count}
     item_type="executions"
     filter_description="Filter executions by result, type, and test name"
-    toggle_event="toggle_filters"
     clear_event="clear_filters"
     filter_event="filter_change"
     target={@myself}
     filter_errors={@filter_errors}
     paused={@paused}
     pause_event="toggle_pause"
+    pause_id="test-executions-pause"
+    pending_updates={@pending_updates}
     refresh_event="refresh"
+    refresh_id="test-executions-refresh"
   >
-    <:action>
-      <span
-        :if={@paused && @pending_updates > 0}
-        class="px-2 py-1 text-xs bg-amber-700 text-white rounded-full animate-pulse whitespace-nowrap"
-      >
-        {@pending_updates} pending
-      </span>
-      <.pause_button
-        id="test-executions-pause"
-        paused={@paused}
-        phx-click="toggle_pause"
-        phx-target={@myself}
-      />
-      <.refresh_button
-        id="test-executions-refresh"
-        disabled={map_size(@filter_errors) > 0}
-        phx-click="refresh"
-        phx-target={@myself}
-      />
-    </:action>
-    <:collapsed_extra>
-      <form id="executions-time-range-form" phx-change="change_time_range" phx-target={@myself}>
-        <.range_select
-          compact
-          id="executions-time-range-compact"
-          name="time_range"
-          range={@time_range}
-          anchor={@time_anchor}
-          date_from={@date_from}
-          date_to={@date_to}
-          timezone={@timezone}
-          step_target={@myself}
-        />
-      </form>
-      <form
-        :if={@time_range == :custom}
-        id="executions-date-range-form"
-        phx-change="change_date_range"
-        phx-target={@myself}
-        class="flex items-center gap-2"
-      >
-        <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">From</label>
-        <input
-          aria-label="From"
-          type="datetime-local"
-          name="date_from"
-          value={@date_from}
-          class={[
-            "alternera-input-xs",
-            Map.get(@filter_errors, :date_from) && "alternera-input-error"
-          ]}
-        />
-        <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">To</label>
-        <input
-          aria-label="To"
-          type="datetime-local"
-          name="date_to"
-          value={@date_to}
-          class={[
-            "alternera-input-xs",
-            Map.get(@filter_errors, :date_to) && "alternera-input-error"
-          ]}
-        />
-      </form>
-    </:collapsed_extra>
+    <:help><.help_link topic={:tests_executions} /></:help>
     <%!-- Test Name Filter --%>
     <div>
       <.alternera_filter_text_input

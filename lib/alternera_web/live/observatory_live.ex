@@ -126,7 +126,7 @@ defmodule AlterneraWeb.ObservatoryLive do
     "trend_profile" => "",
     "trend_mode" => "",
     "trends_collapsed" => "true",
-    "filters_collapsed" => "false",
+    "filters_collapsed" => "true",
     "filter_status" => "",
     "filter_payload" => "",
     "filter_protocol" => "",
@@ -221,7 +221,7 @@ defmodule AlterneraWeb.ObservatoryLive do
          active_tab: "load",
          # Filters
          filters: filters,
-         filters_collapsed: false,
+         filters_collapsed: true,
          active_filter_count: 0,
          filter_errors: %{},
          # Pagination
@@ -3133,51 +3133,7 @@ defmodule AlterneraWeb.ObservatoryLive do
           clear_event="clear_filters"
           filter_event="update_filters"
           filter_errors={@filter_errors}
-          grid_class="grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6"
         >
-          <:collapsed_extra>
-            <form id="observatory-time-range-form" phx-change="change_time_range">
-              <.range_select
-                compact
-                id="observatory-time-range-compact"
-                name="time_range"
-                range={@time_range}
-                anchor={@time_anchor}
-                date_from={@date_from}
-                date_to={@date_to}
-                timezone={@timezone}
-              />
-            </form>
-            <form
-              :if={@time_range == "custom"}
-              id="observatory-date-range-form"
-              phx-change="change_date_range"
-              class="flex items-center gap-2"
-            >
-              <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">From</label>
-              <input
-                aria-label="From"
-                type="datetime-local"
-                name="date_from"
-                value={@date_from}
-                class={[
-                  "alternera-input-xs",
-                  Map.get(@filter_errors, :date_from) && "alternera-input-error"
-                ]}
-              />
-              <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">To</label>
-              <input
-                aria-label="To"
-                type="datetime-local"
-                name="date_to"
-                value={@date_to}
-                class={[
-                  "alternera-input-xs",
-                  Map.get(@filter_errors, :date_to) && "alternera-input-error"
-                ]}
-              />
-            </form>
-          </:collapsed_extra>
           <.alternera_filter_select
             label="Status"
             name="filters[status]"
@@ -3208,8 +3164,9 @@ defmodule AlterneraWeb.ObservatoryLive do
             placeholder="Paste a run id"
             phx-debounce="300"
           />
-          <.alternera_filter_select
+          <:more
             :if={@active_tab == "load"}
+            type="select"
             label="Size"
             name="filters[payload]"
             value={@filters["payload"]}
@@ -3218,8 +3175,9 @@ defmodule AlterneraWeb.ObservatoryLive do
                 Enum.map(@valid_payloads, &{String.capitalize(&1), &1})
             }
           />
-          <.alternera_filter_select
+          <:more
             :if={@active_tab == "load"}
+            type="select"
             label="Protocol"
             name="filters[protocol]"
             value={@filters["protocol"]}
@@ -3228,22 +3186,25 @@ defmodule AlterneraWeb.ObservatoryLive do
                 Enum.map(@load_test_protocols, fn p -> {p, p} end)
             }
           />
-          <.alternera_filter_select
+          <:more
             :if={@active_tab == "load"}
+            type="select"
             label="Door"
             name="filters[door]"
             value={@filters["door"]}
             options={[{"Any Door", ""}] ++ Enum.map(@pipeline_doors, &{&1, &1})}
           />
-          <.alternera_filter_select
+          <:more
             :if={@active_tab == "load"}
+            type="select"
             label="Pipeline"
             name="filters[profile]"
             value={@filters["profile"]}
             options={[{"Any Pipeline", ""}] ++ Enum.map(@pipeline_profiles, &{&1, &1})}
           />
-          <.alternera_filter_select
+          <:more
             :if={@active_tab == "load"}
+            type="select"
             label="Mode"
             name="filters[mode]"
             value={@filters["mode"]}

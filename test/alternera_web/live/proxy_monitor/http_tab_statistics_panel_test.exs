@@ -146,7 +146,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
   defp card_value?(view, card, value) do
     has_element?(
       view,
-      "#http-stat-#{card} .text-2xl",
+      "#http-stat-#{card} [data-part=value]",
       Regex.compile!("\\A\\s*#{Regex.escape(value)}\\s*\\z")
     )
   end
@@ -436,43 +436,6 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
       assert card_value?(view, "requests", "2")
       refute has_element?(view, @loading)
     end
-
-    test "from before a collapsed list load does not stand in for the read on reopening", %{
-      conn: conn,
-      tenant: tenant
-    } do
-      seed(tenant)
-
-      view = open_monitor(conn)
-      assert statistics_reads(view) == 1
-
-      handler = hold_statistics_reads()
-
-      send_stats_tick(view, later_ms())
-      assert_receive {:statistics_held, task}, 1_000
-
-      view |> element(@toggle_panel) |> render_click()
-      assert_eventually(fn -> refute has_element?(view, "#http-stat-requests") end)
-
-      # Recorded, then loaded with the list while collapsed: the read in
-      # flight predates it.
-      create_http_exchange(tenant, %{status_code: 500})
-      view |> element("button[phx-click='refresh']") |> render_click()
-      render(view)
-
-      :telemetry.detach(handler)
-      release(task)
-      render(view)
-
-      # Whatever it brought, the list has been loaded since: opening the
-      # panel reads again.
-      view |> element(@toggle_panel) |> render_click()
-
-      assert_eventually(fn ->
-        render_async(view, @read_wait)
-        assert card_value?(view, "requests", "5")
-      end)
-    end
   end
 
   describe "a read that fails" do
@@ -651,14 +614,18 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
       assert card_value?(view, "requests", "3")
     end
 
-    test "reads nothing while the panel is collapsed", %{conn: conn, tenant: tenant} do
+    test "reads the figures of a collapsed panel too", %{conn: conn, tenant: tenant} do
       seed(tenant)
 
       view = open_monitor(conn, "/monitor?monitor_tab=http&stats_collapsed=true")
+      assert statistics_reads(view) == 1
 
+      create_http_exchange(tenant, %{status_code: 200})
       send_stats_tick(view, later_ms())
+      render_async(view, @read_wait)
 
-      assert statistics_reads(view) == 0
+      assert statistics_reads(view) == 1
+      assert card_value?(view, "requests", "5")
     end
 
     test "reads nothing while paused", %{conn: conn, tenant: tenant} do
@@ -753,24 +720,6 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
       assert card_value?(view, "requests", "22")
     end
 
-    test "does not turn a collapsed panel's figures stale", %{conn: conn} do
-      view = open_monitor(conn)
-
-      assert card_value?(view, "requests", "22")
-      assert statistics_reads(view) == 1
-
-      view |> element(@toggle_panel) |> render_click()
-      assert_eventually(fn -> refute has_element?(view, "#http-stat-requests") end)
-
-      go_to_page(view, 2)
-
-      # Nothing about the figures changed, so opening the panel reads nothing.
-      view |> element(@toggle_panel) |> render_click()
-      assert_eventually(fn -> assert card_value?(view, "requests", "22") end)
-
-      assert statistics_reads(view) == 0
-    end
-
     test "reads when the last read failed", %{conn: conn} do
       view = open_monitor(conn)
 
@@ -820,32 +769,16 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
   end
 
   describe "a collapsed panel" do
-    test "reads nothing until it is opened", %{conn: conn, tenant: tenant} do
+    test "shows the same figures on one line", %{conn: conn, tenant: tenant} do
       seed(tenant)
 
       view = open_monitor(conn, "/monitor?monitor_tab=http&stats_collapsed=true")
 
-      refute has_element?(view, "#http-stat-requests")
-
-      # A reload while collapsed does not read them either.
-      view |> element("button[phx-click='refresh']") |> render_click()
-      render(view)
-
-      assert statistics_reads(view) == 0
-
-      view |> element(@toggle_panel) |> render_click()
-
-      assert_eventually(fn ->
-        render_async(view, @read_wait)
-        assert card_value?(view, "requests", "4")
-      end)
-
+      assert has_element?(view, ".alternera-stats-line #http-stat-requests")
+      assert card_value?(view, "requests", "4")
       assert card_value?(view, "errors", "50.0%")
       assert card_value?(view, "avg-response", "2.0 ms")
       assert card_value?(view, "data", "1.0 KB")
-
-      # Read once, by opening the panel: this is also what shows the count
-      # above would have seen a read, had there been one.
       assert statistics_reads(view) == 1
     end
 
@@ -861,10 +794,11 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
       assert statistics_reads(view) == 1
 
       view |> element(@toggle_panel) |> render_click()
-      assert_eventually(fn -> refute has_element?(view, "#http-stat-requests") end)
+      assert_eventually(fn -> assert has_element?(view, ".alternera-stats-line") end)
 
       view |> element(@toggle_panel) |> render_click()
-      assert_eventually(fn -> assert card_value?(view, "requests", "4") end)
+      assert_eventually(fn -> refute has_element?(view, ".alternera-stats-line") end)
+      assert card_value?(view, "requests", "4")
 
       assert statistics_reads(view) == 0
     end

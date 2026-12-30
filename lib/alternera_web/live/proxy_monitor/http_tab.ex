@@ -182,7 +182,6 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
      # yet, or the last read failed.
      |> assign(:http_stats, nil)
      |> assign(:http_stats_cap_limit, nil)
-     |> assign(:http_stats_stale, false)
      # A read is in flight, and since when (monotonic ms).
      |> assign(:http_stats_loading, false)
      |> assign(:http_stats_started_at, nil)
@@ -389,7 +388,6 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
       |> drop_simulation_filter()
       |> sync_viewer_params(assigns)
       |> reload_for_masking(reload?)
-      |> load_skipped_http_stats()
 
     {:ok, socket}
   end
@@ -408,36 +406,19 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     end
   end
 
-  # A list load while the statistics panel was collapsed skipped the figures.
-  # The parent passes `stats_collapsed` down with every render, so the first
-  # update after the panel is opened lands here and starts a read, over the
-  # window the list would use now. The list itself is not reloaded.
-  defp load_skipped_http_stats(
-         %{assigns: %{http_stats_stale: true, stats_collapsed: false}} = socket
-       ) do
-    if socket.assigns.tenant_id && map_size(socket.assigns.filter_errors) == 0 do
-      reload_http_stats(socket)
-    else
-      socket
-    end
-  end
-
-  defp load_skipped_http_stats(socket), do: socket
-
   # The re-read on the parent's stats tick, which arrives every 5s while this
   # tab is the active one and the browser tab is visible: the figures are read
   # again once StatsRefresh.due?/3 finds them old enough. Nothing else is
   # reloaded: the list, its scan-cap notice and its loading state stay as
   # they are.
   #
-  # Not while the panel is collapsed (nothing to show, and the stale flag
-  # covers the reopening), not while paused (the window is frozen, so the
-  # figures cannot change) and not while a read is already in flight.
+  # Not while paused (the window is frozen, so the figures cannot change) and
+  # not while a read is already in flight. A collapsed panel shows the figures
+  # on its one line, so it is read like an open one.
   defp refresh_http_stats(
          %{
            assigns: %{
              initialized: true,
-             stats_collapsed: false,
              paused: false,
              http_stats_loading: false
            }
@@ -490,7 +471,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     |> assign(:operator, BlockedAddressNote.operator?(assigns[:current_user]))
     |> assign(:timezone, assigns[:timezone] || "UTC")
     |> assign(:stats_collapsed, assigns[:stats_collapsed] || false)
-    |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
+    |> assign(:filters_collapsed, Map.get(assigns, :filters_collapsed, true))
     |> assign(:return_to, assigns[:return_to])
     |> assign(:recording_mode, assigns[:recording_mode] || :record_all)
     |> assign_new(:probes_enabled, fn -> Alternera.Features.probes_enabled?() end)
@@ -1360,18 +1341,6 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   # The "Correlation" chip's remove button, likewise.
   def handle_event("remove_correlation_filter", _params, socket) do
     filters = Map.put(socket.assigns.filters, "correlation_id", "")
-
-    socket =
-      socket
-      |> assign(:filter_ref, nil)
-      |> apply_filters_immediately(filters)
-
-    {:noreply, socket}
-  end
-
-  # The "Simulation run" chip's remove button, likewise.
-  def handle_event("remove_simulation_filter", _params, socket) do
-    filters = Map.put(socket.assigns.filters, "simulation", "")
 
     socket =
       socket
@@ -2790,30 +2759,27 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
 
   # The statistics panel's figures, read over the rows the list is showing:
   # the same query, before sort and paging. A read is started with every list
-  # load that can change them (`:read`), when the panel is opened
-  # (load_skipped_http_stats/1) and on the parent's stats tick once they are
-  # old enough (refresh_http_stats/2). Live rows never change them.
+  # load that can change them (`:read`) and on the parent's stats tick once
+  # they are old enough (refresh_http_stats/2). Live rows never change them.
   #
   # The list load does not wait for the read: it runs in a task
   # (start_http_stats_read/2) and the cards keep what they show until it
   # lands.
   #
-  # A page turn loads the list with `:keep`: the figures cover every page, so
-  # they are left exactly as they are, the stale flag and the read times
-  # included, and neither the aggregate nor its scan-cap lookup runs. The one
-  # exception is an open panel with nothing to keep and no read on its way,
-  # because the figures were never read or the last read failed; that reads
-  # them like any other load.
+  # A page turn loads the list with `:keep`: the figures cover every page,
+  # so they are left exactly as they are, the read times included, and
+  # neither the aggregate nor its scan-cap lookup runs. The one exception is
+  # a panel with nothing to keep and no read on its way, because the figures
+  # were never read or the last read failed; that reads them like any other
+  # load.
   #
-  # A `:read` starts nothing while the panel is collapsed
-  # (load_skipped_http_stats/1 catches up when it opens), and nothing when
-  # the list itself failed: the figures would run the same filters into the
-  # same timeout. Both also drop a read still in flight, which was started
-  # for what the list showed before.
+  # A `:read` starts nothing when the list itself failed: the figures would
+  # run the same filters into the same timeout. It also drops a read still in
+  # flight, which was started for what the list showed before.
   defp load_http_stats(socket, error_message, window, :keep) do
     assigns = socket.assigns
 
-    if not assigns.stats_collapsed and not assigns.http_stats_loading and
+    if not assigns.http_stats_loading and
          (is_nil(assigns.http_stats_read_at) or is_nil(assigns.http_stats)) do
       load_http_stats(socket, error_message, window, :read)
     else
@@ -2821,17 +2787,10 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     end
   end
 
-  defp load_http_stats(%{assigns: %{stats_collapsed: true}} = socket, _error, _window, :read) do
-    socket
-    |> assign(:http_stats_stale, true)
-    |> drop_http_stats_read()
-  end
-
   defp load_http_stats(socket, error_message, _window, :read) when is_binary(error_message) do
     socket
     |> assign(:http_stats, nil)
     |> assign(:http_stats_cap_limit, nil)
-    |> assign(:http_stats_stale, false)
     |> drop_http_stats_read()
   end
 
@@ -2878,7 +2837,6 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
       pdict = SettingsCache.instance_pdict_entries()
 
       socket
-      |> assign(:http_stats_stale, false)
       |> assign(:http_stats_loading, true)
       |> assign(:http_stats_started_at, System.monotonic_time(:millisecond))
       |> start_async(:http_stats, fn ->
@@ -3292,7 +3250,6 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   end
 
   # Delegate scan cap helpers to shared module
-  defp format_scan_cap_time(dt, timezone), do: ScanCap.format_scan_cap_time(dt, timezone)
   defp search_url_from_current_uri(uri), do: ScanCap.search_url_from_current_uri(uri)
 
   defp load_http_exchanges(from_date, to_date, filters, current_user, opts) do

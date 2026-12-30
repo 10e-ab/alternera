@@ -66,7 +66,6 @@ defmodule AlterneraWeb.Admin.TenantsTab do
       |> assign(:show_add_tenant_modal, false)
       |> assign(:tenant_form, %{"name" => ""})
       |> assign(:tenant_error, nil)
-      |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
       |> assign(:current_page, assigns[:tenant_page] || 1)
       |> assign(:url_page, assigns[:tenant_page] || 1)
       |> assign(:per_page, @page_size)
@@ -128,13 +127,6 @@ defmodule AlterneraWeb.Admin.TenantsTab do
   @impl true
   def handle_event("clear_tenant_filters", _params, socket) do
     do_search_tenants("", socket)
-  end
-
-  @impl true
-  def handle_event("toggle_filters", _params, socket) do
-    new_collapsed = !socket.assigns.filters_collapsed
-    send(self(), {:update_tenant_filters_collapsed, new_collapsed})
-    {:noreply, assign(socket, :filters_collapsed, new_collapsed)}
   end
 
   # One event for previous/next/goto, like every other paginated table. The

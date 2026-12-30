@@ -170,8 +170,7 @@ Messages** type, described in
 The [**Connections**](app:/monitor?monitor_tab=connections) tab has two
 sub-tabs. **Inbound** lists connections from clients to the proxy;
 **Outbound** lists connections from the proxy to upstreams.
-The sub-tab buttons sit in the filter panel's header and stay there
-whether the panel is expanded or collapsed. Expanded rows are remembered
+The sub-tab buttons sit at the top of the filter card. Expanded rows are remembered
 per sub-tab; the page is not, and switching sub-tab starts the other list
 on page 1. A filter both sub-tabs offer carries over when you switch.
 The **Connection Statistics** panel shows **Active** connections (green,
@@ -400,8 +399,7 @@ whether the client sent it or the proxy raised it.
 
 Filters: **Host**, **Error Message**, **Inbound Conn ID** (a full id) and
 **Direction** (**All**, **Upstream** or **Client**). They apply as you
-type, without the 300 ms wait. On this tab the filter panel's collapsed
-state is not kept in the URL.
+type, without the 300 ms wait.
 
 An expanded row shows **Error Details** (the **Error ID** with a copy
 button, **Occurred At**, the copyable host and port, the **Full Error

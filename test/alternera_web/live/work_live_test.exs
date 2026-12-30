@@ -264,18 +264,12 @@ defmodule AlterneraWeb.WorkLiveTest do
     refute has_element?(view, "#request-row-#{orders.id}")
   end
 
-  test "New request stays when the filter is folded; the table scrolls sideways", ctx do
+  test "New request sits in the title bar; the table scrolls sideways", ctx do
     {:ok, view, _html} = live(ctx.conn, "/work")
     assert has_element?(view, ".overflow-x-auto > #work-requests")
-
-    view
-    |> element("button[phx-click=toggle_filters][data-palette-exclude]")
-    |> render_click()
-
-    assert assert_patch(view) =~ "work_filters_collapsed=true"
-    refute has_element?(view, "#work-filters")
-    assert has_element?(view, "#new-request")
-    assert has_element?(view, "#work-refresh")
+    assert has_element?(view, "#new-request.alternera-btn-primary")
+    refute has_element?(view, "#work-filters #new-request")
+    assert has_element?(view, "#work-filters #work-refresh")
   end
 
   test "an error reading the tasks stays while the requests are read again", ctx do

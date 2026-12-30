@@ -62,7 +62,7 @@ defmodule AlterneraWeb.Filters.RangeSelect do
     assigns = assigns |> normalize_anchor() |> assign_labels()
 
     ~H"""
-    <div class={@class}>
+    <div class={[!@compact && "alternera-filter-range", @class]}>
       <label
         :if={!@compact}
         for={@id}

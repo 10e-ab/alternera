@@ -1,9 +1,18 @@
 <div id="scenarios-tab">
-  <div class="flex justify-end"></div>
+  <div class="mb-4 flex justify-end" data-palette-section="Actions">
+    <.alternera_button
+      id="new-scenario"
+      variant="primary"
+      phx-click="new_scenario"
+      phx-target={@myself}
+      data-palette-action
+    >
+      <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Scenario
+    </.alternera_button>
+  </div>
   <%!-- Filter Panel --%>
   <.alternera_filter_panel
     id="scenarios-filter-form"
-    collapsed={@filters_collapsed}
     active_filter_count={
       Enum.count([@filter_enabled != "all", @filter_scheduled != "all", @search_term != ""], & &1)
     }
@@ -11,11 +20,9 @@
     total_count={@total_count}
     item_type="scenarios"
     filter_description="Filter scenarios by name, status, and schedule"
-    toggle_event="toggle_filters"
     clear_event="clear_filters"
     filter_event="update_filters"
     target={@myself}
-    grid_class="grid-cols-1 sm:grid-cols-3"
   >
     <%!-- Search --%>
     <div class="sm:col-span-1">
@@ -57,17 +64,6 @@
         ]}
       />
     </div>
-
-    <:action>
-      <button
-        type="button"
-        phx-click="new_scenario"
-        phx-target={@myself}
-        class="alternera-btn alternera-btn-primary h-[38px]"
-      >
-        <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Scenario
-      </button>
-    </:action>
   </.alternera_filter_panel>
 
   <%!-- Scenarios Table --%>

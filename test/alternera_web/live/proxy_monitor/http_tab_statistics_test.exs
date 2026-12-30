@@ -3,6 +3,8 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabStatisticsTest do
 
   import Alternera.TestHelpers
   import Alternera.ListFixtures
+  import AlterneraWeb.AlterneraStatCard, only: [alternera_stat_card: 1]
+  import Phoenix.LiveViewTest, only: [render_component: 2]
 
   alias Alternera.Partition.UUIDv7
   alias Alternera.Proxy.HttpExchange
@@ -136,10 +138,24 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabStatisticsTest do
       stats = %{no_traffic() | requests: 1_234}
 
       assert HttpTabStatistics.requests_card(stats, nil) ==
-               %{value: "1.2K", unit: "in the selected range"}
+               %{value: "1.2K", unit: "in the selected range", unit_on_line: false}
 
       assert HttpTabStatistics.requests_card(stats, 1_000) ==
-               %{value: "1.2K", unit: "in the newest 1.0K rows"}
+               %{value: "1.2K", unit: "in the newest 1.0K rows", unit_on_line: true}
+    end
+
+    test "only a capped count keeps its unit on the collapsed line" do
+      stats = %{no_traffic() | requests: 1_234}
+
+      card = fn cap_limit ->
+        render_component(
+          &alternera_stat_card/1,
+          Map.put(HttpTabStatistics.requests_card(stats, cap_limit), :label, "Requests")
+        )
+      end
+
+      assert card.(1_000) =~ "data-on-line"
+      refute card.(nil) =~ "data-on-line"
     end
 
     test "errors_card/1 turns amber once anything failed" do

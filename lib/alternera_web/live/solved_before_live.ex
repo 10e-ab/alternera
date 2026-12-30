@@ -16,13 +16,9 @@ defmodule AlterneraWeb.SolvedBeforeLive do
 
   alias Alternera.Alerts.{Book, SolvedBefore}
   alias AlterneraWeb.AlertsLive
-  alias AlterneraWeb.CollapsedParams
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
   on_mount AlterneraWeb.Components.ListTabs
-
-  # The filter panel, collapsed, is in the address.
-  @collapsed [filters_collapsed: "solved_before_filters_collapsed"]
 
   @impl true
   def mount(_params, _session, socket) do
@@ -42,21 +38,16 @@ defmodule AlterneraWeb.SolvedBeforeLive do
      |> assign(:alerts, [])
      |> assign(:list_error, nil)
      |> assign(:tab_counts, %{alerts: nil, rules: nil, entries: nil})
-     |> assign(:filters_collapsed, false)
      |> assign(:query, "")}
   end
 
   @impl true
-  # A panel collapsed or opened patches the address too: the entries are
-  # read again only when the search changed.
-  def handle_params(params, uri, socket) do
+  # The entries are read again only when the search changed.
+  def handle_params(params, _uri, socket) do
     query = params["q"] || ""
     reload? = socket.assigns[:loaded_for] != {query}
 
-    socket =
-      socket
-      |> assign(:query, query)
-      |> CollapsedParams.assign_from(params, uri, @collapsed)
+    socket = assign(socket, :query, query)
 
     {:noreply, if(reload?, do: socket |> assign(:loaded_for, {query}) |> load(), else: socket)}
   end
@@ -96,20 +87,9 @@ defmodule AlterneraWeb.SolvedBeforeLive do
   def handle_event("clear_filters", _params, socket),
     do: {:noreply, push_patch(socket, to: page_path(socket, %{}))}
 
-  def handle_event("toggle_filters", _params, socket),
-    do:
-      {:noreply,
-       CollapsedParams.toggle(socket, :filters_collapsed, "solved_before_filters_collapsed")}
-
   def handle_event("refresh", _params, socket), do: {:noreply, load(socket)}
 
-  defp page_path(socket, query),
-    do:
-      href(
-        socket.assigns.tenant_query,
-        "/alerts/kb",
-        Map.merge(query, CollapsedParams.query(socket.assigns, @collapsed))
-      )
+  defp page_path(socket, query), do: href(socket.assigns.tenant_query, "/alerts/kb", query)
 
   defp href(tenant_query, path, extra \\ %{}) do
     case Map.merge(tenant_query, extra) do
@@ -151,25 +131,21 @@ defmodule AlterneraWeb.SolvedBeforeLive do
       active_section={:alerts}
     >
       <div class="alternera-page" id="kb-page">
-        <div class="mb-4 flex flex-wrap justify-between items-start gap-3">
-          <div>
-            <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
-              Solved before <.help_link topic={:solved_before} />
-            </h1>
-            <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
-              What went wrong, why, and what ended it. Written by the assistant when an alert is over, checked by a person, and shown first the next time.
-            </p>
-          </div>
-          <div class="flex flex-wrap items-center gap-2" data-palette-section="Actions">
+        <.list_header
+          title="Solved before"
+          topic={:solved_before}
+          subtitle="What went wrong, why, and what ended it. Written by the assistant when an alert is over, checked by a person, and shown first the next time."
+        >
+          <:action>
             <.link
               id="kb-write"
-              class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+              class="alternera-btn alternera-btn-primary"
               navigate={href(@tenant_query, "/alerts/kb/new")}
             >
-              <.icon name="hero-pencil-square" class="w-3.5 h-3.5 mr-1" /> Write an entry
+              <.icon name="hero-pencil-square" class="w-4 h-4 mr-1" /> Write an entry
             </.link>
-          </div>
-        </div>
+          </:action>
+        </.list_header>
 
         <.list_tabs id="alerts-tabs" active={href(@tenant_query, "/alerts/kb")}>
           <:tab path={href(@tenant_query, "/alerts")} label="Alerts" count={@tab_counts.alerts} />
@@ -185,7 +161,7 @@ defmodule AlterneraWeb.SolvedBeforeLive do
           />
         </.list_tabs>
 
-        <.callout :if={@list_error} kind={:error} id="kb-error">{@list_error}</.callout>
+        <.callout :if={@list_error} kind={:error} id="kb-error" class="mb-4">{@list_error}</.callout>
 
         <div class="alternera-alert-figures alternera-kb-figures" id="kb-figures">
           <div :for={{label, value} <- @figures} class="alternera-card">
@@ -195,18 +171,13 @@ defmodule AlterneraWeb.SolvedBeforeLive do
 
         <.alternera_filter_panel
           id="kb-filters"
-          collapsed={@filters_collapsed}
           active_filter_count={if @query == "", do: 0, else: 1}
-          displayed_count={length(@published)}
-          total_count={Enum.count(@entries, &(&1.state == :published))}
           item_type="entries"
           filter_description="Find an entry by the problem it describes"
-          toggle_event="toggle_filters"
           clear_event="clear_filters"
           filter_event="find"
           refresh_event="refresh"
-          grid_class="grid-cols-1"
-          class="mb-4"
+          refresh_id="kb-refresh"
         >
           <.alternera_filter_text_input
             label="Search"
@@ -216,9 +187,6 @@ defmodule AlterneraWeb.SolvedBeforeLive do
             placeholder={"Describe the problem: \"the ERP refuses calls\", \"price list missing\", an error text …"}
             phx-debounce="250"
           />
-          <:action>
-            <.refresh_button id="kb-refresh" phx-click="refresh" />
-          </:action>
         </.alternera_filter_panel>
 
         <section :if={@drafts != []} id="kb-drafts" class="mb-6">
@@ -263,6 +231,13 @@ defmodule AlterneraWeb.SolvedBeforeLive do
 
         <section id="kb-entries">
           <h2 class="alternera-section-title">Entries</h2>
+          <%!-- Here, not under the filters: the drafts stand between. --%>
+          <.list_line
+            id="kb-line"
+            displayed_count={length(@published)}
+            total_count={Enum.count(@entries, &(&1.state == :published))}
+            item_type="entries"
+          />
           <div class="alternera-card" style="overflow-x:auto">
             <table class="alternera-table" id="kb-table">
               <thead>

@@ -197,8 +197,13 @@ defmodule Alternera.Assistant.ConversationServerTest do
   # Stop (or the ceiling, a crash) ends the agent and what it left running:
   # the user is told which background agent went with it.
   test "a turn stopped with a background agent running says it was stopped", ctx do
+    # Held before its first result line, so the agent's own end, which comes
+    # after it, cannot arrive before the stop does.
     server =
-      open(ctx, "background_task", turn_opts: [batch_ms: 20, grace_ms: 500, exit_wait_ms: 200])
+      open(ctx, "background_task",
+        hold: FakeAgent.hold(),
+        turn_opts: [batch_ms: 20, grace_ms: 500, exit_wait_ms: 200]
+      )
 
     assert :ok = ConversationServer.send_message(server, "hello", ctx.admin)
     assert_receive {:assistant, _, {:background, turn_id, [_task]}}, 5_000

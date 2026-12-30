@@ -54,11 +54,8 @@ defmodule AlterneraWeb.SystemsLive do
   import AlterneraWeb.Components.ListTabs, only: [list_tabs: 1]
 
   @days 7
-  # The filter panel and the unnamed hosts, collapsed, are in the address.
-  @collapsed [
-    filters_collapsed: "systems_filters_collapsed",
-    unnamed_collapsed: "systems_unnamed_collapsed"
-  ]
+  # The unnamed hosts, collapsed, are in the address.
+  @collapsed [unnamed_collapsed: "systems_unnamed_collapsed"]
   @write_events ~w(new_system save_system add_to_existing add_host ignore_host restore_host)
 
   @impl true
@@ -90,7 +87,6 @@ defmodule AlterneraWeb.SystemsLive do
      |> assign(:show_as, "table")
      |> assign(:detailed, true)
      |> assign(:filters, Filter.empty())
-     |> assign(:filters_collapsed, false)
      |> assign(:open_groups, MapSet.new())
      |> assign(:map_selected, nil)
      |> assign(:ignored_open, false)
@@ -201,10 +197,6 @@ defmodule AlterneraWeb.SystemsLive do
 
   def handle_event("clear_filters", _params, socket),
     do: {:noreply, patch(socket, socket.assigns.show_as, Filter.empty())}
-
-  def handle_event("toggle_filters", _params, socket),
-    do:
-      {:noreply, CollapsedParams.toggle(socket, :filters_collapsed, "systems_filters_collapsed")}
 
   def handle_event("refresh", _params, socket), do: {:noreply, read_overview(socket)}
 

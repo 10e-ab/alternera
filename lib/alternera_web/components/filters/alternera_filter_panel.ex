@@ -1,79 +1,79 @@
 defmodule AlterneraWeb.Filters.AlterneraFilterPanel do
   @moduledoc """
-  Reusable collapsible filter panel component.
+  The filter card of a list page, and the list line under it.
 
-  This component provides a consistent UI for filter sections with:
-  - Collapsible/expandable state
-  - Active filter count badge
-  - Result count display
-  - Clear filters button
-  - Form wrapper for filter inputs
+  The card's first row is always on show: the page's most used fields (the
+  inner block), then Clear, Pause and Refresh, in that order and always at
+  its right end. At least three filters stand there, the time range not
+  counted, before any folds. A page with more fields than fit there puts the rest in
+  `<:more>` slots, one per field: they fold under "More filters", and each
+  one that is set shows as a chip while they are folded. `collapsed` is
+  whether they are folded; the page owns it and flips it on `toggle_event`.
+
+  The folded fields stay in the form, hidden: a page's change handler
+  replaces its filters with what the form posts.
+
+  A new row is not a filter: the button that makes one goes in the page's
+  header (`AlterneraWeb.Components.ListPage.list_header/1`).
 
   ## Examples
 
-      # Basic usage with filter inputs
       <.alternera_filter_panel
-        id="tests-filters"
-        collapsed={@filters_collapsed}
+        id="systems-filters"
         active_filter_count={@active_filter_count}
         displayed_count={@displayed_count}
         total_count={@total_count}
-        item_type="tests"
-        filter_description="Filter tests by name, status, and priority"
-        toggle_event="toggle_filters"
+        item_type="systems"
         clear_event="clear_filters"
-        filter_event="update_filters"
-        target={@myself}
+        filter_event="filters"
+        refresh_event="refresh"
       >
-        <.alternera_filter_text_input
-          label="Search"
-          name="filters[name]"
-          value={@filters["name"] || ""}
-          placeholder="Search..."
-        />
-        <.alternera_filter_select
-          label="Status"
-          name="filters[status]"
-          value={@filters["status"]}
-          options={[{"All", "all"}, {"Active", "active"}]}
-        />
+        <.alternera_filter_text_input label="Search" name="filters[find]" value={@find} />
+        <:list_right>…the view switch…</:list_right>
       </.alternera_filter_panel>
 
-      # With custom actions
-      <.alternera_filter_panel
-        id="monitor-filters"
-        collapsed={@filters_collapsed}
-        active_filter_count={@active_filter_count}
-        displayed_count={@displayed_count}
-        total_count={@total_count}
-        item_type="requests"
-        toggle_event="toggle_filters"
-        clear_event="clear_filters"
-        filter_event="filter_change"
-        target={@myself}
-      >
-        <%!-- Filter inputs --%>
-        <:action>
-          <button type="button" phx-click="refresh">Refresh</button>
-        </:action>
+      # With fields under "More filters"
+      <.alternera_filter_panel id="filter-form" collapsed={@filters_collapsed} …>
+        <.alternera_filter_text_input label="URL" name="filters[url]" value={@filters["url"]} />
+        <:more
+          type="select"
+          label="Upstream"
+          name="filters[upstream]"
+          value={@filters["upstream"]}
+          options={@upstreams}
+        />
       </.alternera_filter_panel>
   """
   use Phoenix.Component
 
+  import AlterneraWeb.Components.Disclosure, only: [disclosure_chevron: 1]
+
   import AlterneraWeb.Components.FilterActions,
     only: [clear_filters_button: 1, pause_button: 1, refresh_button: 1]
 
-  import AlterneraWeb.Components.Disclosure, only: [collapse_toggle: 1]
+  import AlterneraWeb.Components.Icon, only: [icon: 1]
+  import AlterneraWeb.Components.ListPage, only: [list_line: 1]
+  import AlterneraWeb.Filters.AlterneraFilterSelect, only: [alternera_filter_select: 1]
+  import AlterneraWeb.Filters.AlterneraFilterTextInput, only: [alternera_filter_text_input: 1]
+  import AlterneraWeb.Filters.FilterField, only: [active?: 2]
+
+  alias Phoenix.LiveView.JS
 
   attr :id, :string, required: true, doc: "Unique ID for the filter form"
-  attr :collapsed, :boolean, default: false, doc: "Whether the filter panel is collapsed"
+
+  attr :collapsed, :boolean,
+    default: true,
+    doc: "Whether the `more` fields are folded; without `more` it does nothing"
 
   attr :active_filter_count, :integer,
     default: 0,
-    doc: "Number of active filters for badge display"
+    doc: "Number of active filters: Clear is disabled at 0"
 
-  attr :displayed_count, :integer, default: 0, doc: "Number of items currently displayed"
-  attr :total_count, :integer, default: 0, doc: "Total number of items"
+  attr :displayed_count, :integer,
+    default: nil,
+    doc: "Number of items on show; nil leaves the list line to the page (`list_line/1`)"
+
+  attr :total_count, :integer, default: nil, doc: "Total number of items"
 
   attr :item_type, :string,
     default: "items",
@@ -81,11 +81,11 @@ defmodule AlterneraWeb.Filters.AlterneraFilterPanel do
 
   attr :filter_description, :string,
     default: nil,
-    doc: "Description shown in expanded header (e.g., 'Filter tests by name and status')"
+    doc: "What the card filters by, as the form's accessible name"
 
   attr :toggle_event, :string,
     default: "toggle_filters",
-    doc: "Event name for toggling collapse/expand"
+    doc: "Event name for folding and unfolding the `more` fields"
 
   attr :clear_event, :string,
     default: "clear_filters",
@@ -101,188 +101,253 @@ defmodule AlterneraWeb.Filters.AlterneraFilterPanel do
     default: nil,
     doc: "phx-target for events (e.g., @myself for LiveComponents)"
 
-  attr :grid_class, :string,
-    default: "grid-cols-1 sm:grid-cols-2 md:grid-cols-4",
-    doc: "Grid classes for filter layout"
-
-  attr :class, :string, default: "", doc: "Additional CSS classes for the container"
+  attr :class, :string, default: "", doc: "Additional CSS classes for the card"
 
   attr :palette_section, :string,
     default: "Filters",
     doc: "Section name shown in the Focus/Jump palette for inputs inside this panel"
 
   attr :paused, :boolean, default: false, doc: "Whether updates are paused"
-  attr :pause_event, :string, default: nil, doc: "Event name for toggle pause"
+  attr :pause_event, :string, default: nil, doc: "Event name for toggle pause; nil draws no Pause"
+  attr :pause_id, :string, default: nil
+
+  attr :pending_updates, :integer,
+    default: 0,
+    doc: "Rows that came while paused, named on the list line"
 
   attr :refresh_event, :string,
     default: nil,
-    doc: "Event name for refresh (renders icon-only refresh in collapsed view)"
+    doc: "Event name for refresh; nil draws no Refresh"
 
+  attr :refresh_id, :string, default: nil
   attr :loading, :boolean, default: false, doc: "Whether data is currently loading"
 
   attr :filter_errors, :map,
     default: %{},
-    doc: "Validation errors map — disables the refresh button in collapsed view when non-empty"
+    doc: "Validation errors: Refresh is disabled while there are any"
 
-  slot :inner_block, required: true, doc: "Filter input components"
-  slot :action, doc: "Custom action buttons (shown next to clear button in expanded view only)"
+  slot :inner_block, required: true, doc: "The fields always on show"
 
-  slot :collapsed_extra,
-    doc:
-      "Optional controls rendered on the right side of the collapsed bar (e.g. a compact time range select)."
+  slot :more,
+    doc: "One field under More filters. The panel draws it; an inner block is drawn instead" do
+    attr :label, :string, required: true, doc: "the field's label, repeated on its chip"
+    attr :name, :string, required: true, doc: "the control's name, which the chip's × clears"
+    attr :value, :any, doc: "what is set: a string or, for checkboxes, a list"
+    attr :type, :string, doc: "text (the default), number or select"
+    attr :default, :string, doc: "the value that does not count as set"
+    attr :options, :list, doc: "a select's options, which also name the value on the chip"
+    attr :placeholder, :string
+    attr :min, :string
+    attr :error, :string
+    attr :id, :string
+  end
 
-  slot :footer_extra,
-    doc:
-      "Optional controls rendered below the filter grid, right-aligned (inside the form). Use for time range + date pickers."
+  slot :hidden_fields, doc: "Hidden inputs the form must carry"
+  slot :tabs, doc: "A tab row at the top of the card, when each tab has fields of its own"
+  slot :chips, doc: "Chips of filters with no field here (`filter_chip/1`)"
+  slot :help, doc: "A help link, before the buttons"
+  slot :action, doc: "The page's own buttons, between Clear and Pause"
+  slot :notice, doc: "A note between the card and the list line (`scan_cap_note/1`)"
+  slot :list_note, doc: "What the list line says after the count"
+  slot :list_right, doc: "The list line's right side: the view switch"
 
   def alternera_filter_panel(assigns) do
     ~H"""
     <div
+      id={"#{@id}-card"}
       data-palette-section={@palette_section}
-      class={[
-        "alternera-card mb-6 transition-all",
-        if(@collapsed, do: "px-3 py-1.5", else: "p-4"),
-        @class
-      ]}
+      class={["alternera-card alternera-filter-card", @class]}
     >
-      <%!-- Always-present palette toggle: label reflects current state so the palette
-           always discovers the correct action regardless of scan timing. The visual
-           buttons below are excluded from the palette to avoid duplicates. --%>
-      <button
-        type="button"
-        phx-click={@toggle_event}
-        phx-target={@target}
-        data-palette-section="Actions"
-        data-palette-action
-        aria-expanded={to_string(!@collapsed)}
-        aria-label={
-          if @collapsed,
-            do: "Expand #{@item_type} filters",
-            else: "Collapse #{@item_type} filters"
-        }
-        tabindex="-1"
-        aria-hidden="true"
-        class="absolute opacity-0 pointer-events-none w-0 h-0 overflow-hidden"
-      >
-        {if @collapsed, do: "Expand #{@item_type} filters", else: "Collapse #{@item_type} filters"}
-      </button>
-
-      <%!-- Collapsed, the bar wraps instead of squeezing: below `sm` the
-           toggle and the actions share the first line and the extra controls
-           and the count take a line of their own; from `sm` up it is one line
-           in source order, wrapping only when it has to. --%>
-      <div class={[
-        "flex items-center gap-2",
-        @collapsed && "flex-wrap gap-y-2",
-        !@collapsed && "mb-4"
-      ]}>
-        <.collapse_toggle
-          collapsed={@collapsed}
-          title="Filters"
-          count={@active_filter_count}
-          subtitle={@filter_description || "Filter #{@item_type}"}
-          phx-click={@toggle_event}
-          phx-target={@target}
-          data-palette-expand-filters={@collapsed}
-          data-palette-exclude
-          data-palette-section="Actions"
-          class={["flex-1", if(@collapsed, do: "shrink-0", else: "min-w-0")]}
-        />
-        <div
-          :if={@collapsed}
-          class="max-sm:order-last basis-full sm:basis-auto flex flex-wrap items-center gap-2 min-w-0"
-        >
-          <%!-- Optional collapsed controls (e.g. time range select) --%>
-          {render_slot(@collapsed_extra)}
-          <%!-- Item count --%>
-          <span class="text-sm text-gray-500 dark:text-gray-300 whitespace-nowrap">
-            <%!-- Keep the count text in place during reloads so the row doesn't shift. --%>
-            <%= if @loading && (@displayed_count || 0) == 0 do %>
-              Loading...
-            <% else %>
-              Showing {@displayed_count}<span :if={is_integer(@total_count) and @total_count > 0}> of {@total_count}</span> {@item_type}
-            <% end %>
-          </span>
-        </div>
-        <%!-- Collapsed action buttons. Pages pass their full-size action
-             buttons (`alternera-filter-btn`'s min-w-[90px], text hidden below `sm`);
-             on a phone the icon-only buttons drop that minimum so they fit
-             beside the toggle. --%>
-        <div
-          :if={@collapsed}
-          data-palette-section="Actions"
-          class="flex items-center gap-2 max-sm:[&_button]:min-w-0"
-        >
-          <%!-- Clear button --%>
-          <.clear_filters_button
-            disabled={@active_filter_count == 0}
-            compact
-            phx-click={@clear_event}
-            phx-target={@target}
-          />
-          <%!-- Pause button in collapsed view --%>
-          <.pause_button
-            :if={@pause_event}
-            paused={@paused}
-            compact
-            phx-click={@pause_event}
-            phx-target={@target}
-          />
-          <%!-- Refresh button in collapsed view --%>
-          <.refresh_button
-            :if={@refresh_event}
-            disabled={map_size(@filter_errors) > 0}
-            loading={@loading}
-            compact
-            phx-click={@refresh_event}
-            phx-target={@target}
-          />
-          <%!-- Action buttons in collapsed view (skip when pause/refresh attrs are used to avoid duplicates) --%>
-          <%= if is_nil(@pause_event) and is_nil(@refresh_event) do %>
-            {render_slot(@action)}
-          <% end %>
-        </div>
-      </div>
-
+      <div :if={@tabs != []} class="alternera-filter-tabs">{render_slot(@tabs)}</div>
       <%!-- A plain <form>, not <.form>: without an action `form/1` renders only
            its attributes, fused into one dynamic that is re-sent whenever
            anything inside the form changes (every filter change, every
            keystroke in a text filter). `phx-submit` too: without it Enter in
            a text field submits the form natively and reloads the page. --%>
       <form
-        :if={!@collapsed}
         phx-change={@filter_event}
         phx-submit={@filter_event}
         phx-target={@target}
         id={@id}
+        aria-label={@filter_description || "Filter #{@item_type}"}
       >
-        <div class={["grid gap-4 items-end", @grid_class]}>
-          {render_slot(@inner_block)}
-        </div>
-
-        <div :if={@footer_extra != []} class="mt-3 flex justify-end gap-4 items-end">
-          {render_slot(@footer_extra)}
-        </div>
-
-        <div class="mt-4 flex flex-wrap justify-between items-center gap-2">
-          <div class="text-sm text-gray-600 dark:text-gray-300">
-            <%= if @loading && (@displayed_count || 0) == 0 do %>
-              Loading...
-            <% else %>
-              Showing {@displayed_count}<span :if={is_integer(@total_count) and @total_count > 0}> of {@total_count}</span> {@item_type}
-            <% end %>
-          </div>
-          <div data-palette-section="Actions" class="flex items-center gap-2">
+        {render_slot(@hidden_fields)}
+        <div class="alternera-filter-row">
+          <div class="alternera-filter-fields">{render_slot(@inner_block)}</div>
+          <div data-palette-section="Actions" class="alternera-filter-actions">
+            {render_slot(@help)}
             <.clear_filters_button
               disabled={@active_filter_count == 0}
               phx-click={@clear_event}
               phx-target={@target}
             />
             {render_slot(@action)}
+            <.pause_button
+              :if={@pause_event}
+              id={@pause_id}
+              paused={@paused}
+              phx-click={@pause_event}
+              phx-target={@target}
+            />
+            <.refresh_button
+              :if={@refresh_event}
+              id={@refresh_id}
+              disabled={map_size(@filter_errors) > 0}
+              loading={@loading}
+              phx-click={@refresh_event}
+              phx-target={@target}
+            />
           </div>
         </div>
+
+        <div :if={@more != []} class="alternera-filter-more-line">
+          <button
+            type="button"
+            id={"#{@id}-more-toggle"}
+            class="alternera-filter-more-toggle"
+            aria-expanded={to_string(!@collapsed)}
+            aria-controls={"#{@id}-more"}
+            phx-click={@toggle_event}
+            phx-target={@target}
+            data-palette-section="Actions"
+            data-palette-expand-filters={@collapsed}
+          >
+            <.disclosure_chevron open={!@collapsed} size={:sm} /> More filters
+            <span class="alternera-filter-more-count">{length(@more)}</span>
+          </button>
+          <%= if @collapsed do %>
+            <.filter_chip
+              :for={field <- @more}
+              :if={set?(field)}
+              id={"#{@id}-chip-#{slug(field.label)}"}
+              label={field.label}
+              value={shown(field)}
+              error={field[:error]}
+              on_remove={
+                JS.dispatch("alternera:clear-filter", to: "##{@id}", detail: %{name: field.name})
+              }
+            />
+          <% end %>
+          {render_slot(@chips)}
+        </div>
+        <div
+          :if={@more != []}
+          id={"#{@id}-more"}
+          class={["alternera-filter-more", @collapsed && "hidden"]}
+        >
+          <.more_field :for={field <- @more} field={field} />
+        </div>
       </form>
+      <div :if={@more == [] and @chips != []} class="alternera-filter-more-line">
+        {render_slot(@chips)}
+      </div>
     </div>
+    {render_slot(@notice)}
+    <.list_line
+      :if={@displayed_count}
+      id={"#{@id}-line"}
+      displayed_count={@displayed_count}
+      total_count={@total_count}
+      item_type={@item_type}
+      loading={@loading}
+      pending={if @paused, do: @pending_updates, else: 0}
+    >
+      <:note>{render_slot(@list_note)}</:note>
+      <:right :if={@list_right != []}>{render_slot(@list_right)}</:right>
+    </.list_line>
     """
   end
+
+  attr :field, :map, required: true
+
+  defp more_field(assigns) do
+    ~H"""
+    <%= cond do %>
+      <% @field.inner_block -> %>
+        {render_slot(@field)}
+      <% @field[:type] == "select" -> %>
+        <.alternera_filter_select
+          label={@field.label}
+          name={@field.name}
+          value={@field[:value]}
+          default={@field[:default] || ""}
+          options={@field.options}
+          id={@field[:id]}
+        />
+      <% true -> %>
+        <.alternera_filter_text_input
+          label={@field.label}
+          name={@field.name}
+          value={@field[:value]}
+          type={@field[:type] || "text"}
+          default={@field[:default] || ""}
+          placeholder={@field[:placeholder] || ""}
+          min={@field[:min]}
+          error={@field[:error]}
+          id={@field[:id]}
+        />
+    <% end %>
+    """
+  end
+
+  @doc """
+  A set filter as a chip, with an × that removes it. `patch` makes the × a
+  link to the address without the filter, `on_remove` a button.
+  """
+  attr :id, :string, required: true
+  attr :label, :string, required: true
+  attr :value, :string, default: nil
+  attr :title, :string, default: nil
+  attr :mono, :boolean, default: false, doc: "the value is an id"
+  attr :error, :string, default: nil
+  attr :error_id, :string, default: nil
+  attr :remove_id, :string, default: nil
+  attr :patch, :string, default: nil
+  attr :on_remove, :any, default: nil
+  attr :target, :any, default: nil
+
+  def filter_chip(assigns) do
+    ~H"""
+    <span id={@id} class="alternera-filter-chip" title={@title}>
+      <span class="truncate">
+        {@label}<span :if={@value}>:</span>
+        <span :if={@value} class={@mono && "font-mono"}>{@value}</span>
+      </span>
+      <span :if={@error} id={@error_id} class="text-red-600 dark:text-red-400">({@error})</span>
+      <.link :if={@patch} id={@remove_id} patch={@patch} aria-label={remove_label(@label, @value)}>
+        <.icon name="hero-x-mark-mini" class="w-3.5 h-3.5" />
+      </.link>
+      <button
+        :if={is_nil(@patch)}
+        type="button"
+        id={@remove_id}
+        phx-click={@on_remove}
+        phx-target={@target}
+        aria-label={remove_label(@label, @value)}
+      >
+        <.icon name="hero-x-mark-mini" class="w-3.5 h-3.5" />
+      </button>
+    </span>
+    """
+  end
+
+  defp remove_label(label, nil), do: "Remove the #{label} filter"
+  defp remove_label(label, value), do: "Remove the filter #{label}: #{value}"
+
+  defp set?(%{value: list} = field) when is_list(list), do: list != [] or field[:error] != nil
+  defp set?(field), do: active?(field[:value], field[:default] || "") or field[:error] != nil
+
+  defp shown(%{value: list}) when is_list(list), do: Enum.join(list, ", ")
+
+  defp shown(field) do
+    value = to_string(field[:value])
+
+    Enum.find_value(field[:options] || [], value, fn
+      {label, ^value} -> label
+      _option -> nil
+    end)
+  end
+
+  defp slug(label),
+    do: label |> String.downcase() |> String.replace(~r/[^a-z0-9]+/, "-") |> String.trim("-")
 end

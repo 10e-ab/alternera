@@ -145,35 +145,17 @@ defmodule AlterneraWeb.SystemsLiveTest do
     assert has_element?(view, "#system-card-#{shop.id}")
   end
 
-  test "New system stays when the filter is folded; the table scrolls sideways", ctx do
+  test "the table scrolls sideways", ctx do
     system!(ctx, "erp", [])
     view = open(ctx.conn, "/systems")
     assert has_element?(view, ".overflow-x-auto > #system-table")
-
-    view
-    |> element("button[phx-click=toggle_filters][data-palette-exclude]")
-    |> render_click()
-
-    assert assert_patch(view) =~ "systems_filters_collapsed=true"
-    refute has_element?(view, "#systems-filters")
-    assert has_element?(view, "#new-system")
-    assert has_element?(view, "#systems-refresh")
   end
 
-  test "the folded filter and unnamed hosts are read from the address", ctx do
+  test "the folded unnamed hosts are read from the address", ctx do
     system!(ctx, "erp", [])
 
-    view =
-      open(ctx.conn, "/systems?systems_filters_collapsed=true&systems_unnamed_collapsed=true")
-
-    refute has_element?(view, "#systems-filters")
+    view = open(ctx.conn, "/systems?systems_unnamed_collapsed=true")
     refute has_element?(view, "#unnamed-body")
-
-    # Opening the filter keeps the unnamed hosts folded.
-    view |> element("button[phx-click=toggle_filters][data-palette-exclude]") |> render_click()
-    path = assert_patch(view)
-    refute path =~ "systems_filters_collapsed"
-    assert path =~ "systems_unnamed_collapsed=true"
   end
 
   test "the tab strip switches to People and Quantum readiness", ctx do
@@ -196,13 +178,14 @@ defmodule AlterneraWeb.SystemsLiveTest do
              |> render_click()
   end
 
-  test "the title bar offers Export and Import, and New system sits in the filter", ctx do
+  test "the title bar offers Export, Import and New system", ctx do
     view = open(ctx.conn, "/systems")
     tenant_id = ctx.tenant.id
 
     assert has_element?(view, ~s(#systems-export-link[href="/export?tenant_id=#{tenant_id}"]))
     assert has_element?(view, ~s(#systems-import-link[href="/import?tenant_id=#{tenant_id}"]))
-    assert has_element?(view, "#systems-filters #new-system", "New system")
+    assert has_element?(view, "#new-system.alternera-btn-primary", "New system")
+    refute has_element?(view, "#systems-filters #new-system")
 
     view |> element("#new-system") |> render_click()
     assert has_element?(view, "#system-form")

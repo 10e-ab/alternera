@@ -63,7 +63,7 @@ defmodule AlterneraWeb.ProxyMonitor.WsSessionsTabStatsTickTest do
   defp card_value?(view, card, value) do
     has_element?(
       view,
-      "#ws-stat-#{card} .text-2xl",
+      "#ws-stat-#{card} [data-part=value]",
       Regex.compile!("\\A\\s*#{Regex.escape(value)}\\s*\\z")
     )
   end
@@ -126,21 +126,20 @@ defmodule AlterneraWeb.ProxyMonitor.WsSessionsTabStatsTickTest do
     refute_received {:statistics_read, ^view_pid}
   end
 
-  test "a tick reads nothing while the panel is collapsed", %{conn: conn, tenant: tenant} do
+  test "a tick reads the figures of a collapsed panel too", %{conn: conn, tenant: tenant} do
     {:ok, view, _html} = live(conn, @tab <> "&stats_collapsed=true")
     render_async(view, 5_000)
     view_pid = view.pid
 
-    # This tab reads its statistics with the list whether or not the panel
-    # is open; only the tick is held back.
-    refute has_element?(view, "#ws-stat-total")
+    # Collapsed, the panel shows them on one line.
+    assert has_element?(view, ".alternera-stats-line #ws-stat-total")
     assert_received {:statistics_read, ^view_pid}
 
     create_ws_session(tenant)
 
     send_stats_tick(view, later_ms())
 
-    refute_received {:statistics_read, ^view_pid}
+    assert_received {:statistics_read, ^view_pid}
   end
 
   test "a tick reads nothing while paused", %{conn: conn, tenant: tenant} do

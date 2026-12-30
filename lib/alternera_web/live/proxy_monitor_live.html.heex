@@ -30,29 +30,24 @@
        what it reads here from a tenant that does not let it read traffic. --%>
   <div id="monitor-container" data-place-private>
     <%!-- Header Section --%>
-    <div class="mb-4">
-      <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
-        Live Monitor <.help_link topic={:monitor} />
-        <span
-          :if={@paused}
-          class="ml-2 text-sm font-normal text-amber-700 dark:text-amber-400"
-        >
-          (Paused)
-        </span>
-      </h1>
-      <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
-        <%= if @paused do %>
-          Updates paused - Click Resume to continue monitoring
-        <% else %>
-          Real-time monitoring of proxy requests and responses
-        <% end %>
-      </p>
-    </div>
+    <.list_header
+      title="Live Monitor"
+      topic={:monitor}
+      subtitle={
+        if @paused,
+          do: "Updates paused - Click Resume to continue monitoring",
+          else: "Real-time monitoring of proxy requests and responses"
+      }
+    >
+      <:note :if={@paused}>
+        <span class="ml-2 text-sm font-normal text-amber-700 dark:text-amber-400">(Paused)</span>
+      </:note>
+    </.list_header>
 
     <%!-- Tab Navigation --%>
     <div
       data-palette-section="Navigation"
-      class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6"
+      class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-4 px-6"
     >
       <.alternera_tabs
         id="monitor-tabs"

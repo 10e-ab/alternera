@@ -62,7 +62,7 @@ in** (with how many there are). **Clear** puts both back. The filter
 is in the page's address, so a link opens the same list, with the panel
 folded if it was.
 
-**New person**, in the filter's row of buttons, asks for the name, whether it is a person or a team, what
+**New person**, in the page's title bar, asks for the name, whether it is a person or a team, what
 they do, where they work, a mail address and whether they are outside the
 company, and opens the new page. Names are unique in the tenant.
 

@@ -81,217 +81,101 @@ defmodule AlterneraWeb.Components.PassthroughHostsTable do
   attr :new_hosts_count, :integer, default: 0
   attr :recording_mode, :atom, default: :record_all
   attr :timezone, :string, default: "UTC"
-  attr :filters_collapsed, :boolean, default: false
   attr :filter_errors, :map, default: %{}
   attr :target, :any, default: nil
 
+  slot :help, doc: "The help link in the filter card's row"
+
   def passthrough_hosts_table(assigns) do
     ~H"""
-    <%!-- Filter Panel --%>
-    <div
-      data-palette-section="Filters"
-      class={[
-        "alternera-card transition-all",
-        if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
-      ]}
+    <% counted? = @hosts_data != nil and @hosts_data.total_count > 0 %>
+    <.alternera_filter_panel
+      id="passthrough-hosts-filter-form"
+      active_filter_count={active_filter_count(@hosts_data)}
+      displayed_count={
+        if counted?,
+          do: min(@hosts_data.page * @hosts_data.per_page, @hosts_data.total_count),
+          else: 0
+      }
+      total_count={if counted?, do: @hosts_data.total_count}
+      item_type="hosts"
+      filter_description="Filter passthrough hosts"
+      clear_event="clear_passthrough_filters"
+      filter_event="filter_hosts"
+      target={@target}
+      paused={@paused}
+      pause_event="toggle_pause"
+      pending_updates={@pending_updates}
+      refresh_event="refresh"
+      loading={@loading}
+      filter_errors={@filter_errors}
     >
-      <%!-- Collapsed State --%>
-      <% active_filter_count =
-        Enum.count(
-          [
-            Map.get(@hosts_data || %{}, :host_filter, "") != "",
-            Map.get(@hosts_data || %{}, :protocol_filter, "") != "",
-            Map.get(@hosts_data || %{}, :reason_filter, "") != ""
-          ],
-          & &1
-        ) %>
-      <%!-- Collapsed, the bar wraps instead of squeezing the toggle: below
-           `sm` the time range and the count take a line of their own. --%>
-      <div class={[
-        "flex items-center gap-2",
-        @filters_collapsed && "flex-wrap gap-y-2",
-        !@filters_collapsed && "mb-4"
-      ]}>
-        <.collapse_toggle
-          collapsed={@filters_collapsed}
-          title="Filters"
-          count={active_filter_count}
-          subtitle="Filter passthrough hosts"
-          phx-click="toggle_filters"
-          phx-target={@target}
-          data-palette-section="Actions"
-          data-palette-expand-filters={@filters_collapsed}
-          class={["flex-1", if(@filters_collapsed, do: "shrink-0", else: "min-w-0")]}
-        />
-        <div
-          :if={@filters_collapsed}
-          class="max-sm:order-last basis-full sm:basis-auto flex flex-wrap items-center gap-2 min-w-0"
-        >
-          <%!-- Time Range Select --%>
-          <form
-            id="passthrough-time-range-form"
-            phx-change="change_time_range"
-            phx-target={@target}
-          >
-            <.range_select
-              compact
-              id="passthrough-time-range-compact"
-              name="time_range"
-              range={@time_range}
-              anchor={@time_anchor}
-              date_from={@date_from}
-              date_to={@date_to}
-              timezone={@timezone}
-            />
-          </form>
-          <%!-- Item count --%>
-          <span
-            :if={@hosts_data && @hosts_data.total_count > 0}
-            class="text-sm text-gray-500 dark:text-gray-300 whitespace-nowrap"
-          >
-            Showing {min(@hosts_data.page * @hosts_data.per_page, @hosts_data.total_count)} of {@hosts_data.total_count} hosts
-          </span>
-        </div>
-        <%!-- Clear button --%>
-        <.clear_filters_button
-          :if={@filters_collapsed}
-          disabled={active_filter_count == 0}
-          compact
-          phx-click="clear_passthrough_filters"
-          phx-target={@target}
-        />
-        <%!-- Pause button --%>
-        <.pause_button
-          :if={@filters_collapsed}
-          paused={@paused}
-          compact
-          phx-click="toggle_pause"
-          phx-target={@target}
-        />
-        <%!-- Refresh button --%>
-        <.refresh_button
-          :if={@filters_collapsed}
-          compact
-          phx-click="refresh"
-          phx-target={@target}
-        />
-      </div>
-
-      <form
-        :if={!@filters_collapsed}
-        id="passthrough-hosts-filter-form"
-        phx-change="filter_hosts"
+      <.alternera_filter_text_input
+        label="Host"
+        name="host_filter"
+        value={Map.get(@hosts_data || %{}, :host_filter, "")}
+        placeholder="google|api"
+        id="host-filter"
+        phx-debounce="300"
+      />
+      <.alternera_filter_select
+        label="Type"
+        name="protocol_filter"
+        value={Map.get(@hosts_data || %{}, :protocol_filter, "")}
+        options={[
+          {"All", ""},
+          {"HTTPS", "https"},
+          {"HTTP", "http"},
+          {"Fallback", "fallback"}
+        ]}
+        id="protocol-filter"
+      />
+      <.alternera_filter_select
+        label="Reason"
+        name="reason_filter"
+        value={Map.get(@hosts_data || %{}, :reason_filter, "")}
+        options={[
+          {"All", ""},
+          {"Rate Limited", "rate_limited_http"},
+          {"Normal", "normal"}
+        ]}
+        id="reason-filter"
+      />
+      <.range_select
+        id="time-range"
+        name="time_range"
+        range={@time_range}
+        anchor={@time_anchor}
+        date_from={@date_from}
+        date_to={@date_to}
+        timezone={@timezone}
+        phx-change="change_time_range"
         phx-target={@target}
-      >
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          <%!-- Host Filter --%>
-          <.alternera_filter_text_input
-            label="Host"
-            name="host_filter"
-            value={Map.get(@hosts_data || %{}, :host_filter, "")}
-            placeholder="google|api"
-            id="host-filter"
-            phx-debounce="300"
-          />
-          <%!-- Protocol Filter --%>
-          <.alternera_filter_select
-            label="Type"
-            name="protocol_filter"
-            value={Map.get(@hosts_data || %{}, :protocol_filter, "")}
-            options={[
-              {"All", ""},
-              {"HTTPS", "https"},
-              {"HTTP", "http"},
-              {"Fallback", "fallback"}
-            ]}
-            id="protocol-filter"
-          />
-          <%!-- Reason Filter --%>
-          <.alternera_filter_select
-            label="Reason"
-            name="reason_filter"
-            value={Map.get(@hosts_data || %{}, :reason_filter, "")}
-            options={[
-              {"All", ""},
-              {"Rate Limited", "rate_limited_http"},
-              {"Normal", "normal"}
-            ]}
-            id="reason-filter"
-          />
-          <%!-- Time Range Filter --%>
-          <.range_select
-            id="time-range"
-            name="time_range"
-            range={@time_range}
-            anchor={@time_anchor}
-            date_from={@date_from}
-            date_to={@date_to}
-            timezone={@timezone}
-            phx-change="change_time_range"
-            phx-target={@target}
-          />
-          <%!-- Custom Date Range Inputs --%>
-          <.alternera_filter_text_input
-            :if={@time_range == :custom or @time_range == "custom"}
-            label="From"
-            name="date_from"
-            type="datetime-local"
-            value={@date_from}
-            id="passthrough-date-from"
-            error={Map.get(@filter_errors, :date_from)}
-            phx-change="change_passthrough_date_range"
-            phx-target={@target}
-          />
-          <.alternera_filter_text_input
-            :if={@time_range == :custom or @time_range == "custom"}
-            label="To"
-            name="date_to"
-            type="datetime-local"
-            value={@date_to}
-            id="passthrough-date-to"
-            error={Map.get(@filter_errors, :date_to)}
-            phx-change="change_passthrough_date_range"
-            phx-target={@target}
-          />
-        </div>
-
-        <%!-- Filter Actions --%>
-        <.alternera_filter_action_bar
-          pending_updates={@pending_updates}
-          show_pending={@paused && @pending_updates > 0}
-          show_default_buttons={false}
-          justify="between"
-          class="mt-4"
-        >
-          <:left_content>
-            <%= if @hosts_data && @hosts_data.total_count > 0 do %>
-              Showing {min(@hosts_data.page * @hosts_data.per_page, @hosts_data.total_count)} of {@hosts_data.total_count} hosts
-            <% end %>
-          </:left_content>
-          <:action>
-            <% has_filters =
-              Map.get(@hosts_data || %{}, :host_filter, "") != "" ||
-                Map.get(@hosts_data || %{}, :protocol_filter, "") != "" ||
-                Map.get(@hosts_data || %{}, :reason_filter, "") != "" %>
-            <.clear_filters_button
-              disabled={!has_filters}
-              phx-click="clear_passthrough_filters"
-              phx-target={@target}
-            />
-          </:action>
-          <:action>
-            <.pause_button paused={@paused} phx-click="toggle_pause" phx-target={@target} />
-          </:action>
-          <:action>
-            <.refresh_button
-              disabled={map_size(@filter_errors) > 0}
-              phx-click="refresh"
-              phx-target={@target}
-            />
-          </:action>
-        </.alternera_filter_action_bar>
-      </form>
-    </div>
+      />
+      <.alternera_filter_text_input
+        :if={@time_range == :custom or @time_range == "custom"}
+        label="From"
+        name="date_from"
+        type="datetime-local"
+        value={@date_from}
+        id="passthrough-date-from"
+        error={Map.get(@filter_errors, :date_from)}
+        phx-change="change_passthrough_date_range"
+        phx-target={@target}
+      />
+      <.alternera_filter_text_input
+        :if={@time_range == :custom or @time_range == "custom"}
+        label="To"
+        name="date_to"
+        type="datetime-local"
+        value={@date_to}
+        id="passthrough-date-to"
+        error={Map.get(@filter_errors, :date_to)}
+        phx-change="change_passthrough_date_range"
+        phx-target={@target}
+      />
+      <:help>{render_slot(@help)}</:help>
+    </.alternera_filter_panel>
 
     <%!-- Loading state --%>
     <div
@@ -416,6 +300,12 @@ defmodule AlterneraWeb.Components.PassthroughHostsTable do
   end
 
   # Helper functions
+
+  defp active_filter_count(hosts_data) do
+    Enum.count([:host_filter, :protocol_filter, :reason_filter], fn key ->
+      Map.get(hosts_data || %{}, key, "") != ""
+    end)
+  end
 
   defp type_badge_class(:https_passthrough),
     do: "alternera-pill alternera-pill-green"

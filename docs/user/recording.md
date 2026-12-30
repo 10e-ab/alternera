@@ -42,7 +42,8 @@ current tenant's traffic only.
 The **HTTP Statistics** panel at the top of the
 [HTTP](app:/monitor?monitor_tab=http) tab summarises the exchanges the
 list below it covers: the same time range and filters. Its chevron
-collapses it, and the collapsed state is kept in the URL.
+collapses it to one line with the same figures, and the collapsed state
+is kept in the URL.
 
 | Card | Shows |
 |------|-------|
@@ -56,7 +57,7 @@ when there is nothing to compute; a share too small to print reads
 "<0.1%". On a busy tenant the cards cover the newest **Max scan rows**
 exchanges of the range rather than all of it (see
 [Monitor and search](tenant-settings.md#monitor-and-search)), and the
-line under **Requests** says so.
+line under **Requests** says so, also while the panel is collapsed.
 
 #### How the cards refresh
 
@@ -75,13 +76,12 @@ Between reads the list keeps moving and the cards do not, so they can be
 up to 30 seconds behind. A slow read is repeated less often: the next
 waits at least ten times as long as the last one took, so a five-second
 read comes back every 50 seconds. While the monitor is paused the cards
-stay frozen with the list; while the panel is collapsed nothing is read,
-and opening it brings them up to date.
+stay frozen with the list.
 
 The [WebSocket Statistics](monitor-tabs.md#websocket-sessions) and
 [Connection Statistics](monitor-tabs.md#connections) panels refresh the
 same way, except that they are read with every list load (a page change
-and a collapsed panel included) and the list waits for the read.
+included) and the list waits for the read.
 
 ## The HTTP tab
 
@@ -162,7 +162,7 @@ paused (a tab switch, a reconnect, a page change) stays bounded to that
 instant. It applies to every monitor tab, the page title gains
 **(Paused)**, and rows still **Pending** at that moment are removed,
 since their responses would arrive after the cut. While paused, the
-expanded filter panel counts the updates waiting. **Resume** clears the
+line above the list counts the updates waiting. **Resume** clears the
 pause; **Refresh** re-runs the current query and returns to page 1.
 
 A hidden browser tab always pauses, silently, and refreshes page 1 when
@@ -250,11 +250,15 @@ was kept, has no upstream value and matches only **All**.
 
 ## Filtering exchanges
 
-The **Filters** panel above the list narrows what is shown. An exchange
-must satisfy every field you fill in. In the text fields a bar separates
-alternatives, so `shop|api` matches either. Text fields apply 300 ms
-after you stop typing; checkboxes, selects and **Clear Filters** apply at
-once. The label of a field with a value turns amber.
+The filter card above the list narrows what is shown. **URL**, **Body**,
+**Status** and **Time Range** are always there, with **Clear**,
+**Pause** and **Refresh** at the right; the other fields fold under
+**More filters**. While they are folded, each one that is set shows as a
+chip, and the chip's **×** removes it. Whether they are folded is kept
+in the URL. An exchange must satisfy every field you fill in. In the
+text fields a bar separates alternatives, so `shop|api` matches either.
+Text fields apply 300 ms after you stop typing; checkboxes, selects and
+**Clear** apply at once. The label of a field with a value turns amber.
 
 | Field                | Matches                                                             |
 |----------------------|---------------------------------------------------------------------|
@@ -277,9 +281,7 @@ once. The label of a field with a value turns amber.
 | **Time Range**       | A rolling range from **Last 1 minute** to **Last 30 days** (default **Last 1 hour**), **Today**, **This week** or **This month**, or **Custom** with **From Date** and **To Date**, pre-filled with the last ten hours; both are required and From must precede To. The ‹ › buttons beside it step to the window before or after |
 
 A field that does not parse shows its error and disables **Refresh**
-("Fix validation errors first"). The collapsed panel's badge counts the
-active filters, and its header keeps the time range, the row count and
-the **Clear**, **Pause** and **Refresh** icons. Filters apply to the live
+("Fix validation errors first"). Filters apply to the live
 stream too, so a filtered view keeps filling with matching exchanges
 only. Live matching on **Body** uses the first kilobyte of each body and
 skips pending rows; press **Refresh** for a full search. A query that
@@ -673,7 +675,7 @@ exchange whose pipeline made it:
   tab listing those calls under a **Calls of** chip, with no other
   filter, in the exchange's tenant, on a **Custom** range from the minute
   before the exchange to a day after it, so an old exchange's calls are
-  there too. The chip's **×** removes the filter (**Clear Filters** does
+  there too. The chip's **×** removes the filter (**Clear** does
   too); the tab you came from stays as it was.
 
 The chip's filter is the monitor's `parent_exchange_id` parameter, so

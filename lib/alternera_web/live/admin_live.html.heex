@@ -14,13 +14,11 @@
   persistent_notifications={@persistent_notifications}
 >
   <div phx-hook="PageVisibility" id="page-visibility"></div>
-  <div class="mb-6">
-    <h1 class="text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
-      Admin <.help_link topic={:admin} />
-    </h1>
-    <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
-      Settings for the whole installation; each tenant has its own page
-    </p>
+  <.list_header
+    title="Admin"
+    topic={:admin}
+    subtitle="Settings for the whole installation; each tenant has its own page"
+  >
     <%!-- The counts as ways to their pages. A System-only visit (see the
          LiveView's moduledoc) has none of those pages, so no counts. --%>
     <.stat_line :if={not @system_only?} id="admin-stats" class="mt-1">
@@ -39,7 +37,30 @@
         License: {AlterneraWeb.Components.LicenseCard.state_label(@license_status.state)}
       </:item>
     </.stat_line>
-  </div>
+    <%!-- The dialogs these open are the tabs' own, so the click goes to them. --%>
+    <:action>
+      <.alternera_button
+        :if={@active_tab == "tenants" and "tenants" in @shown_pages}
+        id="new-tenant"
+        variant="primary"
+        phx-click="show_create_tenant_modal"
+        phx-target="#admin-tenants"
+        data-palette-action
+      >
+        <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Tenant
+      </.alternera_button>
+      <.alternera_button
+        :if={@active_tab == "users" and "users" in @shown_pages and @multi_user?}
+        id="new-user"
+        variant="primary"
+        phx-click="show_create_user_modal"
+        phx-target="#admin-users"
+        data-palette-action
+      >
+        <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New User
+      </.alternera_button>
+    </:action>
+  </.list_header>
 
   <div class="lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-6">
     <%!-- Which pages show: AdminLive's moduledoc (Gating). --%>
@@ -92,7 +113,6 @@
           user_sort_field={@user_sort_field}
           user_sort_direction={@user_sort_direction}
           user_page={@user_page}
-          filters_collapsed={@user_filters_collapsed}
         />
       <% end %>
 
@@ -108,7 +128,6 @@
           tenant_sort_field={@tenant_sort_field}
           tenant_sort_direction={@tenant_sort_direction}
           tenant_page={@tenant_page}
-          filters_collapsed={@tenant_filters_collapsed}
         />
       <% end %>
 

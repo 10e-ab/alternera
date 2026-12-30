@@ -218,7 +218,6 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketTab do
       |> assign(:current_user, assigns[:current_user])
       |> assign(:timezone, assigns[:timezone] || "UTC")
       |> assign(:stats_collapsed, assigns[:stats_collapsed] || false)
-      |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
       # Parent tracks paused and pending_updates globally
       |> assign(:paused, assigns[:initial_paused] || false)
       |> assign(:paused_at, assigns[:paused_at])
@@ -341,11 +340,6 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketTab do
       {:redraw, socket, %{row_id: row_id}} -> {:noreply, redraw_row(socket, row_id)}
       {socket, _ref} -> {:noreply, socket}
     end
-  end
-
-  def handle_event("toggle_filters", _params, socket) do
-    notify_parent({:toggle_filters, nil})
-    {:noreply, socket}
   end
 
   def handle_event("toggle_stats", _params, socket) do
@@ -1058,11 +1052,10 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketTab do
   # The re-read on the parent's stats tick (every 5s while this tab is the
   # active one and the browser tab is visible): the statistics, and nothing
   # else, are read again once StatsRefresh.due?/3 finds them old enough, over
-  # the window a list load would use now. Not while the panel is collapsed,
-  # and not while paused, when the window is frozen and the statistics
-  # cannot change.
+  # the window a list load would use now. Not while paused, when the window
+  # is frozen and the statistics cannot change.
   defp refresh_session_stats(
-         %{assigns: %{initialized: true, stats_collapsed: false, paused: false}} = socket,
+         %{assigns: %{initialized: true, paused: false}} = socket,
          now_ms
        ) do
     assigns = socket.assigns

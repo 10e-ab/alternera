@@ -43,6 +43,10 @@ defmodule AlterneraWeb.AlterneraStatCard do
   attr :value, :any, default: nil, doc: "Metric value to display"
   attr :unit, :string, required: true, doc: "Unit or description"
 
+  attr :unit_on_line, :boolean,
+    default: false,
+    doc: "Keep the unit on a collapsed panel's line, where it is otherwise left out"
+
   attr :color, :string,
     default: "default",
     values: ~w(default red amber green blue),
@@ -59,24 +63,17 @@ defmodule AlterneraWeb.AlterneraStatCard do
     <div
       id={@id}
       title={@tooltip}
-      class={[
-        "bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4",
-        @class
-      ]}
+      class={["alternera-stat-card", @class]}
     >
-      <div class="text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider mb-1">
-        {@label}
-      </div>
-      <div class={["text-2xl font-bold", value_color_class(@color)]}>
+      <div data-part="label">{@label}</div>
+      <div data-part="value" class={value_color_class(@color)}>
         <%= if @value do %>
           {@value}
         <% else %>
           {render_slot(@inner_block)}
         <% end %>
       </div>
-      <div class="text-xs text-gray-600 dark:text-gray-300">
-        {@unit}
-      </div>
+      <div data-part="unit" data-on-line={@unit_on_line}>{@unit}</div>
     </div>
     """
   end

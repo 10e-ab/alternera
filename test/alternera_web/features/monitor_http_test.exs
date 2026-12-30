@@ -26,7 +26,7 @@ defmodule AlterneraWeb.Features.MonitorHttpTest do
     "monitor_tab" => "http",
     "time_range" => "60",
     "stats_collapsed" => "false",
-    "monitor_filters_collapsed" => "false"
+    "monitor_filters_collapsed" => "true"
   }
 
   setup %{conn: conn} do

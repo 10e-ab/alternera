@@ -1,18 +1,15 @@
-<div>
+<div id="admin-tenants">
   <%!-- Search Box --%>
   <.alternera_filter_panel
     id="tenants-filter-form"
-    collapsed={@filters_collapsed}
     active_filter_count={if @tenant_search != "", do: 1, else: 0}
     displayed_count={@displayed_count}
     total_count={@total_count}
     item_type="tenants"
     filter_description="Search tenants by name"
-    toggle_event="toggle_filters"
     clear_event="clear_tenant_filters"
     filter_event="search_tenants"
     target={@myself}
-    grid_class="grid-cols-1"
   >
     <.alternera_filter_text_input
       label="Search Tenants"
@@ -24,23 +21,7 @@
       phx-debounce="300"
     />
 
-    <:action>
-      <%!-- In the panel, not a row above it, so that the panel lines up
-      with the side navigation. --%>
-      <.help_link topic={:admin_tenants} />
-      <.alternera_button
-        type="button"
-        variant="primary"
-        class="h-[38px]"
-        phx-click="show_create_tenant_modal"
-        phx-target={@myself}
-      >
-        <.icon name="hero-plus" class="w-4 h-4" />
-        <span class="hidden sm:inline ml-1">
-          New Tenant
-        </span>
-      </.alternera_button>
-    </:action>
+    <:help><.help_link topic={:admin_tenants} /></:help>
   </.alternera_filter_panel>
 
   <%!-- Tenants Table --%>

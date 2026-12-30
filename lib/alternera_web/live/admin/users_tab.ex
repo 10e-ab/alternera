@@ -75,7 +75,6 @@ defmodule AlterneraWeb.Admin.UsersTab do
         "password_confirmation" => ""
       })
       |> assign(:user_error, nil)
-      |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
       |> assign(:current_page, assigns[:user_page] || 1)
       |> assign(:url_page, assigns[:user_page] || 1)
       |> assign(:per_page, @page_size)
@@ -155,13 +154,6 @@ defmodule AlterneraWeb.Admin.UsersTab do
       |> notify_page_changed()
 
     {:noreply, socket}
-  end
-
-  @impl true
-  def handle_event("toggle_filters", _params, socket) do
-    new_collapsed = !socket.assigns.filters_collapsed
-    send(self(), {:update_user_filters_collapsed, new_collapsed})
-    {:noreply, assign(socket, :filters_collapsed, new_collapsed)}
   end
 
   @impl true

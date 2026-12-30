@@ -85,11 +85,10 @@ One filter above the views narrows all three:
   pipeline** for the calls some pipeline handled, or **No pipeline** for
   those none did. It offers the names as you type.
 
-It says how many systems it shows of all of them; **Clear** empties it,
-**Refresh** reads the figures again, and it folds on its header (the
-address keeps it folded, as it keeps the hosts below folded). For a
-tenant admin or a developer, **New system** beside **Refresh** opens the
-form for a new one: name, key, kind, stage, importance, a description and its endpoints,
+**Clear** empties it and **Refresh** reads the figures again. The line
+below it says how many systems are shown of all of them, and holds the
+**View** switch. For a tenant admin or a developer, **New system** in the
+page's title bar opens the form for a new one: name, key, kind, stage, importance, a description and its endpoints,
 one per line. When the name or key you type is one a system already has,
 the form says so and offers to add the endpoints to that system instead of
 making a second one; the endpoints it already has are left out. Change the

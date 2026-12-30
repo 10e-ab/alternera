@@ -26,21 +26,25 @@ defmodule AlterneraWeb.Components.PassthroughStatsComponent do
   attr :recording_mode, :atom, default: :record_all
   attr :timezone, :string, default: "UTC"
   attr :stats_collapsed, :boolean, required: true
-  attr :filters_collapsed, :boolean, default: false
   attr :filter_errors, :map, default: %{}
   attr :target, :any, default: nil
 
+  slot :help, doc: "The help link in the filter card's row"
+
   def passthrough_stats_component(assigns) do
     ~H"""
-    <div class="space-y-6">
+    <div>
       <%!-- Statistics Cards --%>
       <.statistics_panel
         id="passthrough_stats"
         title="Passthrough Traffic Statistics"
         subtitle="Monitor HTTPS passthrough, HTTP passthrough, fallback, and rate limited traffic"
         collapsed={@stats_collapsed}
-        grid_cols="4"
       >
+        <:figure label="HTTPS passthrough">{format_number(@stats.intentional.connections)}</:figure>
+        <:figure label="HTTP passthrough">{format_number(@stats.http.requests)}</:figure>
+        <:figure label="HTTPS fallback">{format_number(@stats.fallback.count)}</:figure>
+        <:figure label="Rate limited">{format_number(get_rate_limited_count(@stats))}</:figure>
         <:stat>
           <.passthrough_stat_card
             title="HTTPS Passthrough"
@@ -157,10 +161,11 @@ defmodule AlterneraWeb.Components.PassthroughStatsComponent do
         new_hosts_count={@new_hosts_count}
         recording_mode={@recording_mode}
         timezone={@timezone}
-        filters_collapsed={@filters_collapsed}
         filter_errors={@filter_errors}
         target={@target}
-      />
+      >
+        <:help>{render_slot(@help)}</:help>
+      </.passthrough_hosts_table>
     </div>
     """
   end

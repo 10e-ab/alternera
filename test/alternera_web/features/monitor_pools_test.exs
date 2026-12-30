@@ -30,7 +30,7 @@ defmodule AlterneraWeb.Features.MonitorPoolsTest do
     "monitor_tab" => "metrics",
     "time_range" => "60",
     "stats_collapsed" => "false",
-    "monitor_filters_collapsed" => "false"
+    "monitor_filters_collapsed" => "true"
   }
   @by_host %{"pools_sort" => "host", "pools_sort_dir" => "asc"}
   # The sortable headers. The cells under them carry the same `data-col-id`.

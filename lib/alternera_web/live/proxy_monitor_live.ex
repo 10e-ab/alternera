@@ -151,7 +151,7 @@ defmodule AlterneraWeb.ProxyMonitorLive do
     stats_collapsed_changed = new_stats_collapsed != socket.assigns.stats_collapsed
 
     # Check for collapsed filters parameter change
-    new_filters_collapsed = parse_bool_param(Map.get(params, "monitor_filters_collapsed"))
+    new_filters_collapsed = params["monitor_filters_collapsed"] != "false"
     filters_collapsed_changed = new_filters_collapsed != socket.assigns.filters_collapsed
 
     # Collapsed detail groups in expanded rows (e.g. "client,transport")
@@ -1311,7 +1311,7 @@ defmodule AlterneraWeb.ProxyMonitorLive do
 
   defp parse_details_collapsed(_), do: []
 
-  # Parse a boolean toggle from URL params (collapsed panels)
+  # Parse a boolean toggle from URL params (the statistics panel)
   defp parse_bool_param(nil), do: false
   defp parse_bool_param(""), do: false
   defp parse_bool_param("true"), do: true
@@ -1595,7 +1595,7 @@ defmodule AlterneraWeb.ProxyMonitorLive do
     date_to = Map.get(params, "date_to", "")
     active_tab = Map.get(params, "monitor_tab", "http")
     stats_collapsed = parse_bool_param(Map.get(params, "stats_collapsed"))
-    filters_collapsed = parse_bool_param(Map.get(params, "monitor_filters_collapsed"))
+    filters_collapsed = params["monitor_filters_collapsed"] != "false"
     paused_at = FrozenWindow.parse(params)
     metric_timeline_graph = Map.get(params, "metric_timeline_graph", "response_time")
     metric_timeline_node = Map.get(params, "metric_timeline_node", "")

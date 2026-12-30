@@ -75,7 +75,7 @@ Click a row to open [the user's page](#a-users-page).
 
 ### Creating a user
 
-**New User** needs the `multi_user` feature. It asks for **Email
+**New User**, in the page's title bar, needs the `multi_user` feature. It asks for **Email
 Address**, **Name (Optional)**, **Password** (at least 8 characters) and
 **Confirm Password**, and the account can sign in with that password at
 once. When [email is enabled](#email) it also gets a **Confirm your

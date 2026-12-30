@@ -45,7 +45,7 @@ defmodule AlterneraWeb.SpecsLive.Components do
     ~H"""
     <div
       data-palette-section="Navigation"
-      class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6"
+      class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-4 px-6"
     >
       <.alternera_tabs
         id="work-tabs"

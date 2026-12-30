@@ -66,7 +66,7 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
      |> assign(:pipelines_active_filter_count, 0)
      |> assign(:loading, false)
      |> assign(:filter_errors, %{})
-     |> assign(:filters_collapsed, false)
+     |> assign(:filters_collapsed, true)
      |> assign(:expanded_rows, MapSet.new())
      |> assign(:loaded_rows, [])
      # Per expanded execution id, what the pipelines changed on its exchange

@@ -185,6 +185,7 @@ defmodule AlterneraWeb do
       import AlterneraWeb.Filters.AlterneraFilterPanel
       # Contextual help links into the user guide (/docs)
       import AlterneraWeb.Components.HelpLink, only: [help_link: 1]
+      import AlterneraWeb.Components.ListPage
       # Formatting helpers
       import AlterneraWeb.CoreComponents,
         only: [format_integer: 1, no_active_ca_banner: 1, recovered_badge: 1]

@@ -531,6 +531,138 @@
     @apply bg-gray-300 text-gray-500 opacity-100 shadow-none dark:bg-gray-700 dark:text-gray-300;
   }
 
+  /* List pages (`AlterneraFilterPanel`, `ListPage`, `StatisticsPanel`): the
+   * filter card's fields take the width the buttons leave and wrap by the
+   * room there is, not by the window, since the assistant's panel narrows the
+   * page. No container query here: its containment would trap a popover
+   * opened from the card under the table that follows. */
+  .alternera-filter-card {
+    @apply mb-4 px-4 py-3;
+  }
+
+  .alternera-filter-tabs {
+    @apply -mx-4 -mt-3 mb-3 flex items-end border-b border-gray-200 px-4 dark:border-gray-700;
+  }
+
+  .alternera-filter-row {
+    @apply flex flex-wrap items-end gap-4;
+  }
+
+  .alternera-filter-fields {
+    @apply flex min-w-0 flex-wrap items-end gap-x-4 gap-y-3;
+    flex: 1 1 min(420px, 100%);
+  }
+
+  .alternera-filter-fields > * {
+    flex: 1 1 130px;
+    min-width: 0;
+  }
+
+  /* A time range says "Last 1 hour": the room goes to the fields one types in. */
+  .alternera-filter-fields > .alternera-filter-range,
+  .alternera-filter-fields > div:has(> .alternera-filter-range) {
+    flex: 0 1 280px;
+  }
+
+  .alternera-filter-fields > :has(input[type="datetime-local"]) {
+    flex: 0 1 210px;
+  }
+
+  .alternera-filter-actions {
+    @apply ml-auto flex flex-wrap items-center justify-end gap-2;
+  }
+
+  .alternera-filter-more-line {
+    @apply mt-3 flex flex-wrap items-center gap-2;
+  }
+
+  .alternera-filter-more-toggle {
+    @apply inline-flex items-center gap-1.5 rounded text-sm font-medium text-gray-700 hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-gray-300 dark:hover:text-white;
+  }
+
+  .alternera-filter-more-count {
+    @apply rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-700 dark:bg-gray-700 dark:text-gray-200;
+  }
+
+  .alternera-filter-more {
+    @apply mt-3 grid items-end gap-x-4 gap-y-3 border-t border-gray-200 pt-3 dark:border-gray-700;
+    grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr));
+  }
+
+  .alternera-list-line {
+    @apply mb-2 flex min-h-[30px] flex-wrap items-center justify-between gap-2;
+  }
+
+  .alternera-list-count {
+    @apply flex flex-wrap items-center gap-x-2 text-sm text-gray-600 dark:text-gray-300;
+  }
+
+  .alternera-list-pending {
+    @apply font-semibold text-amber-700 dark:text-amber-400;
+  }
+
+  .alternera-stats-panel {
+    @apply mb-4 px-4 py-3;
+  }
+
+  .alternera-stats-alerts {
+    @apply space-y-2;
+  }
+
+  .alternera-stats-alerts:has(> *) {
+    @apply mt-3;
+  }
+
+  /* `<.alternera_stat_card>`. Its look is here, not in utilities, so that the
+   * collapsed line below can take it off again. */
+  .alternera-stat-card {
+    @apply rounded-lg border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-700;
+  }
+
+  .alternera-stat-card [data-part="label"] {
+    @apply mb-1 text-xs font-medium uppercase tracking-wider text-gray-500 dark:text-gray-300;
+  }
+
+  .alternera-stat-card [data-part="value"] {
+    @apply text-2xl font-bold;
+  }
+
+  .alternera-stat-card [data-part="unit"] {
+    @apply text-xs text-gray-600 dark:text-gray-300;
+  }
+
+  /* As many tiles in a row as the panel has room for, which beside the
+   * assistant is fewer than the window has. */
+  .alternera-stats-tiles {
+    @apply grid gap-4;
+    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  }
+
+  .alternera-stats-line {
+    @apply flex flex-wrap items-baseline gap-x-5 gap-y-1;
+  }
+
+  .alternera-stats-line .alternera-stat-card {
+    @apply flex items-baseline gap-1.5 border-0 bg-transparent p-0 dark:bg-transparent;
+  }
+
+  .alternera-stats-line [data-part="label"] {
+    @apply mb-0 text-sm font-normal normal-case tracking-normal text-gray-600 dark:text-gray-300;
+  }
+
+  .alternera-stats-line [data-part="value"] {
+    @apply text-sm font-semibold;
+  }
+
+  .alternera-stats-line [data-part="unit"] {
+    @apply hidden;
+  }
+
+  /* A figure that is wrong without its unit, such as a capped count. */
+  .alternera-stats-line [data-part="unit"][data-on-line] {
+    @apply mt-0 block text-sm text-gray-600 dark:text-gray-300;
+  }
+
   /* Disclosure chevrons and collapsible panel toggles
    * (`AlterneraWeb.Components.Disclosure`). The chevron points right and
    * turns down while it carries `data-open`, so a toggle changes one short
@@ -3490,8 +3622,9 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
   /* A list's filters, each a chip that lets go */
   .alternera-filter-chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
   .alternera-filter-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--alternera-page-accent); background: var(--alternera-page-accent-soft, var(--alternera-page-soft)); color: var(--alternera-page-text); border-radius: 999px; padding: 2px 6px 2px 10px; font-size: 12.5px; }
-  .alternera-filter-chip a { display: inline-flex; color: var(--alternera-page-muted); border-radius: 999px; }
-  .alternera-filter-chip a:hover { color: var(--alternera-page-text); }
+  .alternera-filter-chip { max-width: 100%; min-width: 0; }
+  .alternera-filter-chip a, .alternera-filter-chip button { display: inline-flex; flex-shrink: 0; color: var(--alternera-page-muted); border-radius: 999px; }
+  .alternera-filter-chip a:hover, .alternera-filter-chip button:hover { color: var(--alternera-page-text); }
   .alternera-alerts-row[data-state="open"] td:first-child { box-shadow: inset 3px 0 0 #ea580c; }
   .alternera-alerts-row[data-state="over"] td:first-child { box-shadow: inset 3px 0 0 var(--alternera-page-line-strong); }
   /* What raises alerts: a rule opened to change its numbers */

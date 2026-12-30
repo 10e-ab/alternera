@@ -236,7 +236,7 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketMessagesTab do
       |> assign(:tenant_id, assigns.tenant_id)
       |> assign(:current_user, assigns[:current_user])
       |> assign(:timezone, assigns[:timezone] || "UTC")
-      |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
+      |> assign(:filters_collapsed, Map.get(assigns, :filters_collapsed, true))
       # Parent tracks paused and pending_updates globally
       |> assign(:paused, assigns[:initial_paused] || false)
       |> assign(:paused_at, assigns[:paused_at])

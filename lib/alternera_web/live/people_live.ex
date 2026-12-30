@@ -23,7 +23,6 @@ defmodule AlterneraWeb.PeopleLive do
   alias Alternera.Landscape.Person
   alias Alternera.Landscape.Systems
   alias Alternera.Work.Waiting
-  alias AlterneraWeb.CollapsedParams
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
@@ -32,8 +31,6 @@ defmodule AlterneraWeb.PeopleLive do
   import AlterneraWeb.Components.ListTabs, only: [list_tabs: 1]
 
   @write_events ~w(new_person save_person add_seen ignore_seen)
-  # The filter panel, collapsed, is in the address.
-  @collapsed [filters_collapsed: "people_filters_collapsed"]
 
   @impl true
   def mount(_params, _session, socket) do
@@ -62,7 +59,6 @@ defmodule AlterneraWeb.PeopleLive do
      |> assign(:list_error, nil)
      |> assign(:who, "all")
      |> assign(:find, "")
-     |> assign(:filters_collapsed, false)
      |> assign(:modal, nil)
      |> assign(:person_form, person_form())
      |> assign(:form_error, nil)
@@ -70,14 +66,11 @@ defmodule AlterneraWeb.PeopleLive do
   end
 
   @impl true
-  def handle_params(params, uri, socket) do
+  def handle_params(params, _uri, socket) do
     who = if params["who"] in ~w(in out login), do: params["who"], else: "all"
     find = if is_binary(params["find"]), do: params["find"], else: ""
 
-    {:noreply,
-     socket
-     |> assign(who: who, find: find)
-     |> CollapsedParams.assign_from(params, uri, @collapsed)}
+    {:noreply, assign(socket, who: who, find: find)}
   end
 
   @impl true
@@ -86,9 +79,6 @@ defmodule AlterneraWeb.PeopleLive do
     do: {:noreply, patch(socket, filters["find"] || "", filters["who"] || "all")}
 
   def handle_event("clear_filters", _params, socket), do: {:noreply, patch(socket, "", "all")}
-
-  def handle_event("toggle_filters", _params, socket),
-    do: {:noreply, CollapsedParams.toggle(socket, :filters_collapsed, "people_filters_collapsed")}
 
   def handle_event("close_modal", _params, socket),
     do: {:noreply, assign(socket, modal: nil, form_error: nil)}
@@ -236,12 +226,12 @@ defmodule AlterneraWeb.PeopleLive do
   end
 
   defp patch(socket, find, who) do
-    params =
+    query =
       for {key, value} <- [{"find", find}, {"who", who}],
           value not in ["", "all"],
+          into: %{},
           do: {key, value}
 
-    query = Map.merge(Map.new(params), CollapsedParams.query(socket.assigns, @collapsed))
     push_patch(socket, to: SystemsComponents.href(socket.assigns.tenant_query, "/people", query))
   end
 

@@ -1,7 +1,4 @@
-<div id="passthrough-tab" class="space-y-6">
-  <div class="flex justify-end -mb-4">
-    <.help_link topic={:monitor_passthrough} />
-  </div>
+<div id="passthrough-tab">
   <.passthrough_stats_component
     stats={@passthrough_stats}
     tenant_id={@tenant_id}
@@ -19,10 +16,11 @@
     new_hosts_count={@new_hosts_count}
     timezone={@timezone}
     stats_collapsed={@stats_collapsed}
-    filters_collapsed={@filters_collapsed}
     filter_errors={@filter_errors}
     target={@myself}
-  />
+  >
+    <:help><.help_link topic={:monitor_passthrough} /></:help>
+  </.passthrough_stats_component>
   <%!-- Record Host where a `*.` entry covers the host: removing it records
        every other host below it too, so the removal waits for this. --%>
   <.alternera_modal

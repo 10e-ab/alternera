@@ -64,7 +64,6 @@ defmodule AlterneraWeb.Tests.ExecutionsTab do
        "type" => "all",
        "test_name" => ""
      })
-     |> assign(:filters_collapsed, false)
      |> assign(:active_filter_count, 0)
      |> assign(:filter_errors, %{})
      |> assign(:time_range, 60)
@@ -251,7 +250,6 @@ defmodule AlterneraWeb.Tests.ExecutionsTab do
     |> assign(:date_from, date_from)
     |> assign(:date_to, date_to)
     |> assign(:filter_errors, filter_errors)
-    |> assign(:filters_collapsed, params["tests_filters_collapsed"] == "true")
     # Read once at init, so the short ids the URL carries are still short here;
     # sync_expanded_rows resolves them against the first page it loads.
     |> assign(:expanded_rows, ExpansionIds.parse(params[@expanded_param]))
@@ -624,10 +622,6 @@ defmodule AlterneraWeb.Tests.ExecutionsTab do
 
   def handle_event("change_date_range", %{"date_to" => date_to}, socket) do
     handle_date_range_change(socket, socket.assigns.date_from, date_to)
-  end
-
-  def handle_event("toggle_filters", _params, socket) do
-    {:noreply, assign(socket, :filters_collapsed, !socket.assigns.filters_collapsed)}
   end
 
   def handle_event("toggle_pause", _params, socket) do

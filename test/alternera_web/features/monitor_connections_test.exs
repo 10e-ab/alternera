@@ -25,7 +25,7 @@ defmodule AlterneraWeb.Features.MonitorConnectionsTest do
     "monitor_tab" => "connections",
     "time_range" => "60",
     "stats_collapsed" => "false",
-    "monitor_filters_collapsed" => "false"
+    "monitor_filters_collapsed" => "true"
   }
 
   setup %{conn: conn} do

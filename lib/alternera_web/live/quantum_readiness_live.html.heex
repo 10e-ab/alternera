@@ -12,16 +12,12 @@
 >
   <div id="quantum-readiness-page">
     <div phx-hook="Download" id="quantum-readiness-download" style="display: none;"></div>
-    <div class="mb-4 flex flex-wrap justify-between items-start gap-3">
-      <div>
-        <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
-          Quantum readiness <.help_link topic={:quantum_readiness} />
-        </h1>
-        <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
-          Which systems and hosts still agree a classical key exchange, the one a future quantum computer could break, read from the connections the proxy recorded.
-        </p>
-      </div>
-      <div class="flex flex-wrap items-center gap-2" data-palette-section="Actions">
+    <.list_header
+      title="Quantum readiness"
+      topic={:quantum_readiness}
+      subtitle="Which systems and hosts still agree a classical key exchange, the one a future quantum computer could break, read from the connections the proxy recorded."
+    >
+      <:action>
         <.actions_menu
           id="inventory-export"
           palette_scope="Quantum readiness"
@@ -55,8 +51,8 @@
             </button>
           </:group>
         </.actions_menu>
-      </div>
-    </div>
+      </:action>
+    </.list_header>
 
     <.list_tabs
       id="systems-tabs"
@@ -191,19 +187,16 @@
     <% kept = keep(all, @filters) %>
     <.alternera_filter_panel
       id="quantum-filters"
-      collapsed={@filters_collapsed}
       active_filter_count={filter_count(@filters)}
       displayed_count={length(kept)}
       total_count={length(all)}
       item_type="rows"
       filter_description="Filter by system or host, direction and key exchange"
-      toggle_event="toggle_filters"
       clear_event="clear_filters"
       filter_event="filters"
-      refresh_event="refresh"
       loading={@inventory == :loading}
-      grid_class="grid-cols-1 sm:grid-cols-2 lg:grid-cols-4"
-      class="mb-4"
+      refresh_event="refresh"
+      refresh_id="quantum-refresh"
     >
       <.alternera_filter_text_input
         label="Search"
@@ -239,13 +232,6 @@
         prompt="All"
         options={[{"Named", "named"}, {"Not named yet", "unnamed"}]}
       />
-      <:action>
-        <.refresh_button
-          id="quantum-refresh"
-          phx-click="refresh"
-          loading={@inventory == :loading}
-        />
-      </:action>
     </.alternera_filter_panel>
 
     <%= cond do %>

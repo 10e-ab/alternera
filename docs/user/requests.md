@@ -23,7 +23,7 @@ answers, **Whose** keeps **Mine**, **Everyone's** or what is **Waiting
 for me**, and **State**, **Type**, **System** and **Wanted by** (overdue,
 in the next 7 or 30 days, or no date) pick the rest. The filter stays in
 the page's address, so a filtered list can be bookmarked or shared.
-**New request** sits with the filter's buttons. Requests are part of
+**New request** sits in the page's title bar. Requests are part of
 every installation, the free one included.
 
 ## Starting a request

@@ -61,7 +61,6 @@ defmodule AlterneraWeb.Tests.SimulationsTab do
      socket
      |> assign(
        find: "",
-       filters_collapsed: false,
        load_error: nil,
        total: 0,
        shown: 0,
@@ -86,9 +85,6 @@ defmodule AlterneraWeb.Tests.SimulationsTab do
   end
 
   @impl true
-  def handle_event("toggle_filters", _params, socket),
-    do: {:noreply, update(socket, :filters_collapsed, &(!&1))}
-
   def handle_event("filter_change", params, socket) do
     find = if is_binary(params["find"]), do: params["find"], else: ""
     {:noreply, socket |> assign(:find, find) |> load()}
@@ -458,21 +454,17 @@ defmodule AlterneraWeb.Tests.SimulationsTab do
 
         <.alternera_filter_panel
           id="simulations-filter-form"
-          collapsed={@filters_collapsed}
           active_filter_count={if(String.trim(@find) == "", do: 0, else: 1)}
           displayed_count={@shown}
           total_count={@total}
           item_type="simulations"
           filter_description="Filter simulations by name"
-          toggle_event="toggle_filters"
           clear_event="clear_filters"
           filter_event="filter_change"
           refresh_event="refresh"
+          refresh_id="simulations-refresh"
           target={@myself}
         >
-          <:action>
-            <.refresh_button id="simulations-refresh" phx-click="refresh" phx-target={@myself} />
-          </:action>
           <.alternera_filter_text_input
             id="simulations-find"
             label="Search"
