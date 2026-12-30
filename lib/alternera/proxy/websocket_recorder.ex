@@ -27,6 +27,7 @@ defmodule Alternera.Proxy.WebSocketRecorder do
   alias Alternera.RateLimiting.RateLimitChecker
   alias Alternera.Settings
   alias Alternera.Settings.Defaults
+  alias Alternera.TextCheck
   alias Alternera.TrafficRepo
 
   use GenServer
@@ -1234,9 +1235,9 @@ defmodule Alternera.Proxy.WebSocketRecorder do
   # PostgreSQL's text cannot hold it: a NUL, or bytes that are not UTF-8.
   # A binary frame is only when it reads as text.
   defp storable_text?(payload, true),
-    do: String.valid?(payload) and not String.contains?(payload, <<0>>)
+    do: TextCheck.utf8?(payload) and not String.contains?(payload, <<0>>)
 
-  defp storable_text?(payload, false), do: String.printable?(payload)
+  defp storable_text?(payload, false), do: TextCheck.printable?(payload)
 
   # The handshake as the session row stores it: the request headers, the
   # query parameters and the URL's query redacted by the tenant's lists,

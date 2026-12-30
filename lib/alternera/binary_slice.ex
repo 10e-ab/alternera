@@ -51,12 +51,12 @@ defmodule Alternera.BinarySlice do
   """
   @spec whole_characters(binary()) :: binary()
   def whole_characters(bin) when is_binary(bin) do
-    if String.valid?(bin) do
+    if Alternera.TextCheck.utf8?(bin) do
       bin
     else
       Enum.find_value(1..min(3, byte_size(bin)), bin, fn cut ->
         prefix = binary_part(bin, 0, byte_size(bin) - cut)
-        if String.valid?(prefix), do: prefix
+        if Alternera.TextCheck.utf8?(prefix), do: prefix
       end)
     end
   end

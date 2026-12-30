@@ -15,6 +15,7 @@ defmodule Alternera.BodyStorage do
   alias Alternera.HeaderUtils
   alias Alternera.HostPattern
   alias Alternera.Settings.Defaults
+  alias Alternera.TextCheck
 
   # Falls back to Defaults when HttpProxyServer hasn't started yet (e.g. in tests).
   # HttpProxyServer.init/1 caches this value into persistent_term for zero-cost hot-path reads.
@@ -521,7 +522,7 @@ defmodule Alternera.BodyStorage do
           :inline_binary
 
         # Check for invalid UTF-8 (would cause database errors)
-        not String.valid?(body) ->
+        not TextCheck.utf8?(body) ->
           :inline_binary
 
         # Check if it's binary content by type or content inspection

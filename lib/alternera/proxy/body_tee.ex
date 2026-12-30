@@ -68,6 +68,7 @@ defmodule Alternera.Proxy.BodyTee do
 
   alias Alternera.BodyStorage
   alias Alternera.HeaderUtils
+  alias Alternera.TextCheck
 
   @type on_overflow :: :spill_to_file | :truncate | :discard
 
@@ -607,7 +608,7 @@ defmodule Alternera.Proxy.BodyTee do
   defp detect_inline_storage_type(body) when is_binary(body) do
     cond do
       String.contains?(body, <<0>>) -> :inline_binary
-      String.printable?(body) -> :inline_text
+      TextCheck.printable?(body) -> :inline_text
       true -> :inline_binary
     end
   end
