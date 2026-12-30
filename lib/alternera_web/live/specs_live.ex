@@ -9,7 +9,9 @@ defmodule AlterneraWeb.SpecsLive do
   their roles, how many scenarios it has and how many of them are proven,
   and how many pipelines carry it out. The find box (`?q=`, kept in the
   address) narrows the list in memory by name, summary, system and the
-  sentences of the scenarios.
+  sentences of the scenarios. So do the sidebar's quick filters (`?show=`):
+  **Failing**, the specs with a scenario whose test fails, and **Not
+  proven**, those with a scenario no test proves, the failing ones too.
 
   **New spec** is offered to who may edit specs (a tenant admin or a
   developer, `SpecsLive.Components.can_edit?/3`); every member reads.
@@ -20,12 +22,16 @@ defmodule AlterneraWeb.SpecsLive do
   require Logger
 
   import AlterneraWeb.AlterneraEmptyState
+  import AlterneraWeb.Components.QuickFilters
   import AlterneraWeb.SpecsLive.Components
 
   alias Alternera.Specs.Library
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
+
+  # The quick filters, as `show` in the address.
+  @views %{"failing" => :failing, "not_proven" => :not_proven}
 
   @impl true
   def mount(_params, _session, socket) do
@@ -47,6 +53,7 @@ defmodule AlterneraWeb.SpecsLive do
      # Who works anyone's requests and tasks, for the Work counts.
      |> assign(:can_build, SystemsComponents.can_build?(user, tenant_id, memberships))
      |> assign(:q, "")
+     |> assign(:show_only, nil)
      |> assign(:specs, [])
      |> assign(:texts, %{})
      |> assign(:work_counts, %{requests: nil, tasks: nil})
@@ -60,7 +67,7 @@ defmodule AlterneraWeb.SpecsLive do
   @impl true
   def handle_params(params, _uri, socket) do
     q = if is_binary(params["q"]), do: params["q"], else: ""
-    {:noreply, assign(socket, :q, q)}
+    {:noreply, assign(socket, q: q, show_only: @views[params["show"]])}
   end
 
   @impl true
@@ -70,9 +77,14 @@ defmodule AlterneraWeb.SpecsLive do
     do: {:noreply, push_navigate(socket, to: tab_path(socket.assigns.tenant_query, tab))}
 
   def handle_event("filters", %{"filters" => filters}, socket),
-    do: {:noreply, patch(socket, Map.get(filters, "q", ""))}
+    do: {:noreply, patch(socket, Map.get(filters, "q", ""), socket.assigns.show_only)}
 
-  def handle_event("clear_filters", _params, socket), do: {:noreply, patch(socket, "")}
+  # The panel's Clear empties the panel; the quick filter is the sidebar's.
+  def handle_event("clear_filters", _params, socket),
+    do: {:noreply, patch(socket, "", socket.assigns.show_only)}
+
+  def handle_event("show_only", %{"kind" => kind}, socket),
+    do: {:noreply, patch(socket, socket.assigns.q, @views[kind])}
 
   def handle_event("refresh", _params, socket), do: {:noreply, load(socket)}
 
@@ -142,8 +154,9 @@ defmodule AlterneraWeb.SpecsLive do
     |> Enum.reject(&(&1 == ""))
   end
 
-  defp patch(socket, q) do
+  defp patch(socket, q, only) do
     query = if String.trim(q) == "", do: %{}, else: %{"q" => q}
+    query = if only, do: Map.put(query, "show", to_string(only)), else: query
     push_patch(socket, to: SystemsComponents.href(socket.assigns.tenant_query, "/specs", query))
   end
 
@@ -172,6 +185,15 @@ defmodule AlterneraWeb.SpecsLive do
     end
   end
 
+  defp in_view?(_row, nil), do: true
+  defp in_view?(row, :failing), do: Map.get(row.counts, :failing, 0) > 0
+  defp in_view?(row, :not_proven), do: totals(row.counts).not_proven > 0
+
+  # How many of the specs the find box leaves a quick filter keeps; nil when
+  # they could not be read.
+  defp view_count(_found, _view, error) when error != nil, do: nil
+  defp view_count(found, view, _none), do: Enum.count(found, &in_view?(&1, view))
+
   defp found?(haystack, words), do: Enum.all?(words, &String.contains?(haystack, &1))
 
   defp haystack(row, texts) do
@@ -185,6 +207,8 @@ defmodule AlterneraWeb.SpecsLive do
 
   @impl true
   def render(assigns) do
+    assigns = assign(assigns, :found, keep(assigns.specs, assigns.texts, assigns.q))
+
     ~H"""
     <Layouts.app
       page={:list}
@@ -205,13 +229,42 @@ defmodule AlterneraWeb.SpecsLive do
       <:lede>
         <p>What everything does today, in plain sentences, and which of them tests prove.</p>
       </:lede>
-      <:sections title="Specs">
+      <:sections title="Specs" foldable>
         <.section_tabs
           active="specs"
           specs={if @list_error, do: nil, else: length(@specs)}
           requests={@work_counts.requests}
           tasks={@work_counts.tasks}
         />
+        <.quick_filters
+          id="specs-quick"
+          label="Show specs"
+          active={to_string(@show_only || :all)}
+        >
+          <:filter
+            id="all"
+            label="All specs"
+            icon="hero-list-bullet"
+            count={view_count(@found, nil, @list_error)}
+          />
+          <:filter
+            id="failing"
+            label="Failing"
+            icon="hero-x-circle"
+            tone={:failing}
+            about="specs with a scenario whose test fails"
+            count={view_count(@found, :failing, @list_error)}
+            disabled={view_count(@found, :failing, @list_error) == 0}
+          />
+          <:filter
+            id="not_proven"
+            label="Not proven"
+            icon="hero-question-mark-circle"
+            about="specs with a scenario that no passing test proves"
+            count={view_count(@found, :not_proven, @list_error)}
+            disabled={view_count(@found, :not_proven, @list_error) == 0}
+          />
+        </.quick_filters>
       </:sections>
       <:actions :if={@can_edit}>
         <button
@@ -227,7 +280,7 @@ defmodule AlterneraWeb.SpecsLive do
         </button>
       </:actions>
       <div id="specs-page">
-        <% kept = keep(@specs, @texts, @q) %>
+        <% kept = Enum.filter(@found, &in_view?(&1, @show_only)) %>
         <.alternera_filter_panel
           id="specs-filters"
           active_filter_count={if String.trim(@q) == "", do: 0, else: 1}
@@ -274,6 +327,12 @@ defmodule AlterneraWeb.SpecsLive do
                 </.alternera_button>
               </:action>
             </.alternera_empty_state>
+          <% kept == [] and @found != [] -> %>
+            <.quick_filter_empty id="specs-none-left">
+              {if @show_only == :failing,
+                do: "No spec has a failing scenario.",
+                else: "No spec has a scenario that is not proven."}
+            </.quick_filter_empty>
           <% kept == [] -> %>
             <div
               id="specs-no-match"

@@ -463,6 +463,30 @@
       @apply p-0 mt-1.5 mb-2;
     }
   }
+  /* A title that folds its list: what is left is the current entry, so the
+   * quick filters move up. The strip of icons has no title and shows all. */
+  .alternera-sidebar-list-fold {
+    @apply flex w-full items-center justify-between gap-2 rounded-t-md py-2 text-left text-sm font-semibold text-gray-900 hover:bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 dark:text-white dark:hover:bg-gray-700;
+    @variant folded {
+      @apply h-0 overflow-hidden rounded-none pointer-events-none;
+      & > * {
+        display: none;
+      }
+    }
+  }
+  .alternera-sidebar-list-fold[aria-expanded="true"] .alternera-chevron {
+    @apply rotate-90;
+  }
+  .alternera-sidebar-sections[data-list-folded] nav li:not(:has([aria-current="page"])) {
+    display: none;
+    @variant folded {
+      display: list-item;
+    }
+  }
+  /* The list's quick filters, under a rule. */
+  .alternera-quick-filters {
+    @apply mt-2 border-t border-gray-200 pt-2 dark:border-gray-700;
+  }
   /* Named groups; folded, a thin rule stands for each name but the first's. */
   .alternera-sidebar-group > h2 {
     @apply mt-3 mb-1 px-2 text-[11px] leading-4 font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-300;
@@ -483,7 +507,11 @@
       @apply px-0 justify-center;
     }
   }
-  .alternera-sidebar-link[aria-current="page"] {
+  .alternera-sidebar-link:disabled {
+    @apply cursor-not-allowed opacity-60 hover:bg-transparent dark:hover:bg-transparent;
+  }
+  .alternera-sidebar-link[aria-current="page"],
+  .alternera-sidebar-link[aria-pressed="true"] {
     @apply bg-blue-50 text-blue-700 hover:bg-blue-100 hover:text-blue-800 dark:bg-blue-900/40 dark:text-blue-200 dark:hover:bg-blue-900/60 dark:hover:text-blue-100;
     box-shadow: inset 3px 0 0 var(--color-blue-500);
   }

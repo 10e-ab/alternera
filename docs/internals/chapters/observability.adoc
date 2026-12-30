@@ -980,6 +980,9 @@ is the only one that keeps its figures across a page change, since they do
 not depend on the page and the tick keeps them current; the other two tabs
 read with every list load.
 
+The same task counts the rows for the sidebar's quick filters
+(`load_counts/2`), over the query without its Status filter.
+
 The HTTP read is also the only asynchronous one, because it is the only one
 large enough to matter: the list load starts it with `start_async` under the
 name `:http_stats` and carries on, and `handle_async/3` assigns the figures

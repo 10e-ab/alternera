@@ -1299,4 +1299,38 @@ defmodule AlterneraWeb.SystemsLiveTest do
     html = render_component(&Components.traffic_error/1, id: "traffic-error")
     assert html =~ "The traffic could not be read"
   end
+
+  test "the sidebar's quick filters set State and Owner", ctx do
+    erp = system!(ctx, "erp", ["api.erp.example"])
+    crm = system!(ctx, "crm", ["api.crm.example"])
+
+    {:ok, _, :new} =
+      Book.raise_alert(ctx.tenant.id, [About.system(erp)], SystemActor.new(), %{
+        "title" => "Orders are not reaching the ERP",
+        "raised_by_kind" => :watch,
+        "rule" => "orders"
+      })
+
+    view = open(ctx.conn, "/systems")
+
+    for {kind, count} <- [all: 2, warn: 1, quiet: 1, no_owner: 2],
+        do: assert(has_element?(view, "#systems-quick-#{kind} .tabular-nums", "#{count}"))
+
+    view |> element("#systems-quick-warn") |> render_click()
+    assert_patch(view, "/systems?state=warn")
+    assert has_element?(view, "#systems-quick-warn[aria-pressed=true]")
+    assert has_element?(view, "#system-row-#{erp.id}")
+    refute has_element?(view, "#system-row-#{crm.id}")
+
+    view |> element("#systems-quick-no_owner") |> render_click()
+    assert_patch(view, "/systems?owner=none")
+    assert has_element?(view, "#systems-quick-no_owner[aria-pressed=true]")
+
+    # The panel's other filters stay, and narrow the counts.
+    view = open(ctx.conn, "/systems?find=crm")
+    assert has_element?(view, "#systems-quick-warn[disabled]")
+    view |> element("#systems-quick-quiet") |> render_click()
+    assert_patch(view, "/systems?find=crm&state=quiet")
+    assert has_element?(view, "#system-row-#{crm.id}")
+  end
 end

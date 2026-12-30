@@ -3248,10 +3248,18 @@ how its tests fared, its switch and a pencil to edit it. Its ⋮ menu has
 [replaying](replay.md#replaying-from-a-pipeline)), **Match tester** (see
 [the match tester](#the-match-tester)) and **Delete**.
 
+The sidebar has quick filters under the section's lists: **All
+pipelines**, **Failing** (a test failed), **Updates to review**,
+**Drafts** (unsaved changes) and **Disabled**. Each says how many
+pipelines it leaves within the filters above the list, narrows the tree
+or the table to them, and is kept in the address. One with nothing to
+show is dimmed.
+
 **Needs attention**, over the list while a test fails or has updates,
-says how many. **Show only** with **N failing** or **N updates** narrows
-the tree to the pipelines of those tests and opens the groups on the way
-to them; a group's own count does the same for that group. While the
+says how many tests. **Show only** with **N failing** or **N updates** narrows
+the list to the pipelines of those tests, as **Failing** and **Updates to
+review** in the sidebar do, and in the tree opens the groups on the way to
+them; a group's own count does the same for that group. While the
 tree is narrowed, a group's counts, switch and **Delete all** are about
 the pipelines shown. **Show all** brings the rest back, with the groups
 open as they were; so does fixing the last one.
@@ -3265,7 +3273,7 @@ one and **Clear all** removes them all.
 **Pattern**, **Priority**, **On** (the pipeline's on/off switch),
 **Pivot** and **Tests** (the latest [stored
 run](pipeline-tests.md#stored-runs) of its tests); narrow windows drop
-columns. The pencil at a row's right end opens the pipeline's flow
+columns, and with a column per environment the table scrolls sideways. The pencil at a row's right end opens the pipeline's flow
 without expanding the row. Under the name, one badge per step names
 the step id and the plugin in step order, such as **rewrite-1 ·
 Rewrite**; hovering it shows the plugin's one-line summary of the
@@ -5277,6 +5285,11 @@ run**; expanded, its **Starting exchange** opens the exchange whose step
 started it. The other filters narrow the choice shown, and **Clear**
 resets them all, **Started by** to **All**. An exchange ID filter lists
 that exchange's executions whatever **Started by** says.
+
+The sidebar has two quick filters, **All executions** and **Failed**,
+which set **Status**. Their counts cover the time range and the other
+filters, up to the tenant's **Max scan rows** (pointing at one says so),
+and follow new executions within a few seconds.
 
 ### Checking that a pipeline fired
 

@@ -88,10 +88,17 @@ Its ⋮ menu has **Version history** (gated by `version_history`),
 **Check staleness** (mocks) and **Delete**. A narrow list leaves out the
 execution count and the description.
 
+The sidebar has quick filters under the section's lists: **All tests**,
+**Failing** (the latest run failed), **Updates to review**, **Drafts**
+(unsaved changes) and **Disabled**. Each says how many tests it leaves
+within the filters above the list, narrows the tree or the table to them,
+and is kept in the address. One with nothing to show is dimmed.
+
 **Needs attention**, over the list while something fails or has updates,
-says how much. **Show only** with **N failing** or **N updates** narrows
-the tree to those tests and opens the groups on the way to them; a
-group's own count does the same for that group. While the tree is
+says how much; in the table, on the page shown. **Show only** with **N
+failing** or **N updates** narrows the list as **Failing** and **Updates to
+review** in the sidebar do, and in the tree opens the groups on the way to
+those tests; a group's own count does the same for that group. While the tree is
 narrowed, a group's counts and actions are about the tests shown.
 **Show all** brings the rest back, with the groups open as they were; so
 does fixing the last one.
@@ -1004,6 +1011,11 @@ expanded rows are kept in the URL, so a reload or a shared link shows
 the same executions; they are the tab's own and do not change the tests
 list's filters. A filter, time range or **Clear** goes back to page 1,
 and a page past the end shows the last one.
+
+The sidebar has quick filters that set **Result**: **All executions**,
+**Failed** (an assertion did not hold), **Errors** and **Timed out**, each
+with how many executions it leaves within the time range and the other
+filters.
 
 | Column       | Meaning                                                                         |
 |--------------|---------------------------------------------------------------------------------|

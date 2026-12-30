@@ -6,6 +6,7 @@ defmodule AlterneraWeb.Tests.ExecutionsTab do
 
   use AlterneraWeb, :live_component
   require Logger
+  require Ash.Expr
   require Ash.Query
   import AlterneraWeb.Components.ExecutionModeBadge
   import AlterneraWeb.NotificationHelpers
@@ -20,6 +21,7 @@ defmodule AlterneraWeb.Tests.ExecutionsTab do
   alias AlterneraWeb.ProxyMonitor.FilterHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.{DatetimeHelpers, FormatHelpers}
   alias AlterneraWeb.Workbench
+  alias Ash.Query.Aggregate
 
   @page_size 50
 
@@ -50,6 +52,9 @@ defmodule AlterneraWeb.Tests.ExecutionsTab do
      socket
      |> assign(:initialized, false)
      |> assign(:total_count, 0)
+     # How many executions each result has within the other filters (`all`
+     # in all), told to the page for its quick filters.
+     |> assign(:result_counts, %{})
      |> assign(:displayed_count, 0)
      |> assign(:current_page, 1)
      |> assign(:per_page, @page_size)
@@ -105,6 +110,10 @@ defmodule AlterneraWeb.Tests.ExecutionsTab do
         {:ok, socket}
     end
   end
+
+  # A quick filter in the page's sidebar, which is the Result filter.
+  def update(%{show_only: kind}, socket),
+    do: {:ok, put_filters(socket, Map.put(socket.assigns.filters, "result", kind))}
 
   def update(%{expand_row: row_id}, socket) do
     expanded_rows = MapSet.put(socket.assigns.expanded_rows, row_id)
@@ -338,8 +347,15 @@ defmodule AlterneraWeb.Tests.ExecutionsTab do
         |> apply_execution_filters(filters)
         |> filter_by_time_range(from_date, to_date)
 
-      # Get total count and paginated results
-      {:ok, total_count} = Ash.count(query, actor: current_user, tenant: tenant_id)
+      # One count per result, the list's own total among them
+      {:ok, result_counts} =
+        TestExecution
+        |> apply_execution_filters(Map.put(filters, "result", "all"))
+        |> filter_by_time_range(from_date, to_date)
+        |> Ash.aggregate(result_aggregates(), actor: current_user, tenant: tenant_id)
+
+      result_counts = Map.new(result_counts, fn {name, n} -> {to_string(name), n || 0} end)
+      total_count = result_counts[filters["result"]] || result_counts["all"]
       total_pages = max(1, ceil(total_count / per_page))
 
       # The page can come from the URL, so it may point past the end once
@@ -364,6 +380,7 @@ defmodule AlterneraWeb.Tests.ExecutionsTab do
       socket
       |> assign(:current_page, page)
       |> assign(:total_count, total_count)
+      |> put_result_counts(result_counts)
       |> assign(:displayed_count, length(executions))
       |> assign(:total_pages, total_pages)
       |> stream(:executions, executions, reset: true)
@@ -372,6 +389,24 @@ defmodule AlterneraWeb.Tests.ExecutionsTab do
         Logger.error("Failed to load executions: #{inspect(e)}")
         socket
     end
+  end
+
+  defp result_aggregates do
+    [
+      Aggregate.new!(TestExecution, :all, :count, [])
+      | for result <- [:success, :failure, :error, :timeout] do
+          Aggregate.new!(TestExecution, result, :count,
+            query: [filter: Ash.Expr.expr(execution_result == ^result)]
+          )
+        end
+    ]
+  end
+
+  defp put_result_counts(socket, counts) do
+    if counts != socket.assigns.result_counts,
+      do: send(self(), {:executions_tab, {:result_counts, counts}})
+
+    assign(socket, :result_counts, counts)
   end
 
   # Keeps `expanded_rows` to the ids actually on the page and publishes the
@@ -520,31 +555,13 @@ defmodule AlterneraWeb.Tests.ExecutionsTab do
       "test_name" => params["test_name"] || ""
     }
 
-    active_count = count_active_filters(filters)
-
-    socket =
-      socket
-      |> assign(:filters, filters)
-      |> assign(:active_filter_count, active_count)
-      |> assign(:current_page, 1)
-      |> load_executions()
-      |> notify_url_params_change()
-
-    {:noreply, socket}
+    {:noreply, put_filters(socket, filters)}
   end
 
   def handle_event("clear_filters", _params, socket) do
     filters = %{"result" => "all", "type" => "all", "test_name" => ""}
 
-    socket =
-      socket
-      |> assign(:filters, filters)
-      |> assign(:active_filter_count, 0)
-      |> assign(:current_page, 1)
-      |> load_executions()
-      |> notify_url_params_change()
-
-    {:noreply, socket}
+    {:noreply, put_filters(socket, filters)}
   end
 
   def handle_event("change_time_range", %{"time_range" => "custom"}, socket) do
@@ -769,6 +786,15 @@ defmodule AlterneraWeb.Tests.ExecutionsTab do
 
   # Helper functions
 
+  defp put_filters(socket, filters) do
+    socket
+    |> assign(:filters, filters)
+    |> assign(:active_filter_count, count_active_filters(filters))
+    |> assign(:current_page, 1)
+    |> load_executions()
+    |> notify_url_params_change()
+  end
+
   # Batched real-time execution handling (StreamBuffer, forwarded by parent)
 
   defp process_execution_batch(socket, batch) do
@@ -828,6 +854,8 @@ defmodule AlterneraWeb.Tests.ExecutionsTab do
   end
 
   defp handle_live_execution(socket, execution, bounds) do
+    socket = count_live_result(socket, execution, bounds)
+
     cond do
       socket.assigns.paused ->
         assign(socket, :pending_updates, socket.assigns.pending_updates + 1)
@@ -845,6 +873,21 @@ defmodule AlterneraWeb.Tests.ExecutionsTab do
       true ->
         # Not on page 1 - just increment the new executions counter
         assign(socket, :new_executions_count, socket.assigns.new_executions_count + 1)
+    end
+  end
+
+  # One more of its result, when the other filters let it through.
+  defp count_live_result(%{assigns: %{paused: true}} = socket, _execution, _bounds), do: socket
+
+  defp count_live_result(socket, execution, bounds) do
+    filters = Map.put(socket.assigns.filters, "result", "all")
+
+    if execution_passes_filters?(execution, filters, bounds) do
+      add = &Map.update(&2, &1, 1, fn n -> n + 1 end)
+      result = to_string(execution.execution_result)
+      put_result_counts(socket, add.(result, add.("all", socket.assigns.result_counts)))
+    else
+      socket
     end
   end
 

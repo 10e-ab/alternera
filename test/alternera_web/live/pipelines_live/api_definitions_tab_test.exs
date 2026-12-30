@@ -1378,4 +1378,60 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTabTest do
     _ = render(view)
     assert has_element?(view, "#pipelines-api-#{definition.id}")
   end
+
+  test "the sidebar's quick filters: drifting, and unreleased changes", ctx do
+    shop = definition!(ctx)
+
+    calm =
+      definition!(ctx, %{
+        name: "Calm",
+        namespace: "calm",
+        hosts: ["calm.example.com"],
+        document: %{
+          "openapi" => "3.1.0",
+          "info" => %{"title" => "Calm", "version" => "1"},
+          "paths" => %{}
+        }
+      })
+
+    {:ok, _release} = Versions.release(ctx.tenant.id, calm.id, "1.0.0", actor: ctx.user)
+
+    {:ok, calm} =
+      ApiDefinition.make_active(calm, "1.0.0", actor: ctx.user, tenant: ctx.tenant.id)
+
+    {:ok, _saved} =
+      ApiDefinition.update(calm, %{document: put_in(calm.document, ["info", "title"], "Calmer")},
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    {:ok, view, _html} = live(ctx.conn, @tab_path)
+    render_async(view)
+    _ = render(view)
+
+    for {kind, count} <- [all: 2, drifting: 1, changed: 1],
+        do: assert(has_element?(view, "#apis-quick-#{kind} .tabular-nums", "#{count}"))
+
+    view |> element("#apis-quick-drifting") |> render_click()
+    assert assert_patch(view) =~ "apis_show=drifting"
+    assert has_element?(view, "#apis-quick-drifting[aria-pressed=true]")
+    assert has_element?(view, "#pipelines-api-#{shop.id}")
+    refute has_element?(view, "#pipelines-api-#{calm.id}")
+
+    view |> element("#apis-quick-changed") |> render_click()
+    assert assert_patch(view) =~ "apis_show=changed"
+    assert has_element?(view, "#pipelines-api-#{calm.id}")
+    refute has_element?(view, "#pipelines-api-#{shop.id}")
+  end
+
+  test "a quick filter that leaves no API says so", ctx do
+    definition = definition!(ctx)
+    {:ok, view, _html} = live(ctx.conn, @tab_path <> "&apis_show=changed")
+    render_async(view)
+    _ = render(view)
+    assert has_element?(view, "#pipelines-apis-none-left", "No API changed since its release.")
+
+    view |> element("#pipelines-apis-none-left button") |> render_click()
+    assert has_element?(view, "#pipelines-api-#{definition.id}")
+  end
 end

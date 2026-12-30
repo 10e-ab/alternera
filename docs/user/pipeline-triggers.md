@@ -72,6 +72,12 @@ as any other does: one that works clears them. A second **Run now** while
 that run is going is refused. **Run now** and **Edit** are also buttons
 in a trigger's expanded row.
 
+The sidebar has quick filters: **All triggers**, **Failing** and **Off**,
+each with how many triggers it leaves. **Failing** keeps the triggers
+that are on and whose last run failed or, for a source trigger, whose
+source fails or whose messages are being retried. The one in use is kept
+in the address.
+
 A trigger starts switched off. Switching it on starts it on one of the
 proxy's instances within a few seconds.
 

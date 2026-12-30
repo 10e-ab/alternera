@@ -245,7 +245,7 @@ defmodule AlterneraWeb.WorkLiveTest do
     {:ok, task} =
       Tasks.add(ctx.tenant.id, ctx.admin, %{title: "Map it", assignee_user_id: ctx.admin.id})
 
-    {:ok, view, _html} = live(ctx.conn, "/work?state=open&type=#{ctx.integration.id}")
+    {:ok, view, _html} = live(ctx.conn, "/work?state=submitted&type=#{ctx.integration.id}")
     view |> element("#work-tabs button[phx-value-tab=tasks]") |> render_click()
     assert_patch(view, "/work?list=tasks")
     assert has_element?(view, "#task-#{task.id}")
@@ -261,7 +261,7 @@ defmodule AlterneraWeb.WorkLiveTest do
     assert has_element?(view, "#request-row-#{request.id}")
 
     # A link with a state of the other tab.
-    {:ok, view, _html} = live(ctx.conn, "/work?list=tasks&state=open")
+    {:ok, view, _html} = live(ctx.conn, "/work?list=tasks&state=submitted")
     assert has_element?(view, "#task-#{task.id}")
   end
 
@@ -298,5 +298,77 @@ defmodule AlterneraWeb.WorkLiveTest do
 
     view |> element("#work-refresh") |> render_click()
     refute has_element?(view, "#work-load-error")
+  end
+
+  describe "the sidebar's quick filters" do
+    defp quick(view, kind), do: element(view, "#work-quick-#{kind}")
+    defp in_use?(view, kind), do: has_element?(view, "#work-quick-#{kind}[aria-pressed=true]")
+
+    defp count?(view, kind, n),
+      do: has_element?(view, "#work-quick-#{kind} .tabular-nums", "#{n}")
+
+    test "Requests: waiting for me, open and overdue, counted within the other filters", ctx do
+      late = %{answers: %{"desired_date" => Date.to_iso8601(Date.add(Date.utc_today(), -3))}}
+      draft = request!(ctx, ctx.integration, "Orders to the ERP")
+      theirs = ctx |> request!(ctx.integration, "Stock levels", ctx.other, late) |> submit!()
+      request!(ctx, ctx.consumer, "A draft of theirs", ctx.other)
+
+      {:ok, view, _html} = live(ctx.conn, "/work?whose=everyone")
+      assert in_use?(view, "all")
+      assert has_element?(view, "#work-quick-all", "All requests")
+      assert count?(view, "all", 3)
+      assert count?(view, "waiting", 2)
+      assert count?(view, "open", 3)
+      assert count?(view, "overdue", 1)
+
+      view |> quick("overdue") |> render_click()
+      assert_patch(view, "/work?wanted=overdue&whose=everyone")
+      assert in_use?(view, "overdue")
+      assert has_element?(view, "#request-row-#{theirs.id}")
+      refute has_element?(view, "#request-row-#{draft.id}")
+      # What a pick leaves out still counts for the others.
+      assert count?(view, "all", 3)
+
+      view |> quick("waiting") |> render_click()
+      assert_patch(view, "/work?whose=waiting")
+      assert in_use?(view, "waiting")
+      assert has_element?(view, "#request-row-#{draft.id}")
+
+      # The panel's own filters narrow every count, and stay.
+      {:ok, view, _html} = live(ctx.conn, "/work?whose=everyone&q=stock")
+      assert count?(view, "all", 1)
+      view |> quick("open") |> render_click()
+      assert_patch(view, "/work?q=stock&state=open&whose=everyone")
+    end
+
+    test "Tasks: open, overdue and waiting; a state none of them says marks none", ctx do
+      add = fn title, attrs ->
+        attrs = Map.merge(%{title: title, assignee_user_id: ctx.admin.id}, attrs)
+        {:ok, task} = Tasks.add(ctx.tenant.id, ctx.admin, attrs)
+        task
+      end
+
+      late = add.("Map the fields", %{due_on: Date.add(Date.utc_today(), -1)})
+      other = add.("Get a key", %{})
+
+      {:ok, view, _html} = live(ctx.conn, "/work?list=tasks")
+      assert has_element?(view, "#work-quick-all", "All of mine")
+      assert count?(view, "all", 2)
+      assert count?(view, "open", 2)
+      assert count?(view, "overdue", 1)
+      assert has_element?(view, "#work-quick-waiting[disabled]")
+
+      view |> quick("overdue") |> render_click()
+      assert_patch(view, "/work?list=tasks&wanted=overdue")
+      assert has_element?(view, "#task-#{late.id}")
+      refute has_element?(view, "#task-#{other.id}")
+
+      view |> quick("open") |> render_click()
+      assert_patch(view, "/work?list=tasks&state=open")
+      assert has_element?(view, "#task-#{other.id}")
+
+      {:ok, view, _html} = live(ctx.conn, "/work?list=tasks&state=working")
+      refute has_element?(view, "#work-quick [aria-pressed=true]")
+    end
   end
 end

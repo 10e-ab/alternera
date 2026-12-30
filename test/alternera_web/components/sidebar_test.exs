@@ -81,7 +81,7 @@ defmodule AlterneraWeb.SidebarTest do
 
   test "a section's lists take the main menu's place, numbered for G 1–9", %{conn: conn} do
     for {path, title, id, current} <- [
-          {"/monitor", "Live", "monitor-tabs", "HTTP"},
+          {"/monitor", "Traffic type", "monitor-tabs", "HTTP"},
           {"/search", "Search", "search-type-tabs", "HTTP"},
           {"/pipelines", "Pipelines", "pipelines-tabs", "Pipelines"},
           {"/tests", "Tests", "tests-tabs", "Mocks & Spies"},

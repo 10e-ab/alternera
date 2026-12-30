@@ -220,6 +220,10 @@ defmodule AlterneraWeb.Layouts do
     place of the main menu, with a row back to it.
     """ do
     attr :title, :string, required: true, doc: "what the sections belong to"
+
+    attr :foldable, :boolean,
+      doc: "the title folds the list to its current entry: a list with quick filters under it"
+
     attr :kind, :string, doc: "what that is, over the title (Spec, System)"
   end
 

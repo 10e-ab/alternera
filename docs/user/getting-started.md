@@ -175,7 +175,10 @@ for example, which **G 1** to **G 9** open. A page with sections of its own,
 such as [**Settings**](app:/settings), the tenant page, a system, a spec or
 a request, lists them there too. **Main menu** at the top of the list shows
 the menu again without leaving the page, and the menu's highlighted entry
-brings the page's list back. A page that is one of a list
+brings the page's list back. Under that list many pages have quick filters,
+such as **Failing** in [**Pipelines**](app:/pipelines) or **Open** in
+[**Alerts**](app:/alerts), each with how many rows it leaves. The list's
+heading folds it to the one you are in, which this browser remembers. A page that is one of a list
 also has a row that leaves it for that list: **Back to Systems** on a
 system's page, **Back to Users** on a user's.
 

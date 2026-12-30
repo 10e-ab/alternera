@@ -220,6 +220,36 @@ defmodule AlterneraWeb.SystemsLive.Filter do
   # (deleted since), as `options/2` shows it.
   defp name(names, id), do: Map.get(names, id, "A pipeline")
 
+  # ── the quick filters ───────────────────────────────────────────────
+
+  @quick ~w(all warn quiet no_owner)
+
+  @doc "The sidebar's quick filters: the whole list, two states and No owner."
+  def quick_kinds, do: @quick
+
+  @doc """
+  The filters with a quick filter chosen, which sets State and Owner. An
+  owner picked by name stays, except under No owner.
+  """
+  def quick(filters, "no_owner"), do: Map.merge(filters, %{"state" => "", "owner" => "none"})
+
+  def quick(filters, kind) do
+    owner = if filters["owner"] == "none", do: "", else: filters["owner"]
+    state = if kind in ["warn", "quiet"], do: kind, else: ""
+    Map.merge(filters, %{"state" => state, "owner" => owner})
+  end
+
+  @doc """
+  How many entries each quick filter leaves, within the other filters. The
+  states have no count until the traffic is read.
+  """
+  def quick_counts(entries, filters, overview) do
+    for kind <- @quick, into: %{} do
+      known? = kind not in ["warn", "quiet"] or match?({:ok, _figures}, overview)
+      {kind, if(known?, do: entries |> keep(quick(filters, kind), overview) |> length())}
+    end
+  end
+
   # ── choices ─────────────────────────────────────────────────────────
 
   @doc "The filters' choices: kinds, owners, and the pipelines the calls went through."

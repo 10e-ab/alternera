@@ -19,7 +19,7 @@
       The systems your integrations connect: what each one is, who owns it, what runs against it and how it is doing.
     </p>
   </:lede>
-  <:sections title="Systems">
+  <:sections title="Systems" foldable>
     <.list_tabs id="systems-tabs" active={href(@tenant_query, "/systems")}>
       <:tab
         path={href(@tenant_query, "/systems")}
@@ -39,6 +39,43 @@
         icon="hero-lock-closed"
       />
     </.list_tabs>
+    <% counts =
+      if @list_error,
+        do: %{},
+        else:
+          @systems
+          |> Filter.entries(@overview, @open_alerts)
+          |> Filter.quick_counts(@filters, @overview) %>
+    <.quick_filters
+      id="systems-quick"
+      label="Show systems"
+      active={in_use(@filters, Filter.quick_kinds(), &Filter.quick/2)}
+    >
+      <:filter id="all" label="All systems" icon="hero-list-bullet" count={counts["all"]} />
+      <:filter
+        id="warn"
+        label="Something to look at"
+        icon="hero-exclamation-circle"
+        tone={:failing}
+        about="systems with an open alert or many failed calls"
+        count={counts["warn"]}
+        disabled={counts["warn"] == 0}
+      />
+      <:filter
+        id="quiet"
+        label="No calls in 7 days"
+        icon="hero-moon"
+        count={counts["quiet"]}
+        disabled={counts["quiet"] == 0}
+      />
+      <:filter
+        id="no_owner"
+        label="No owner"
+        icon="hero-user-minus"
+        count={counts["no_owner"]}
+        disabled={counts["no_owner"] == 0}
+      />
+    </.quick_filters>
   </:sections>
   <%!-- Systems and people travel in the Export all archive and the
         Import page; the tenant is named, as on Pipelines, so a tab

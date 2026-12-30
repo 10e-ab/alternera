@@ -48,6 +48,12 @@ systems and their roles, and the sentences of its scenarios; a spec is
 kept when it holds every word typed. The search stays in the page's
 address.
 
+The sidebar has quick filters under the section's tabs: **All specs**,
+**Failing** (a scenario's test fails) and **Not proven** (a scenario is
+not proven, for whatever reason, so the failing ones too). Each says how
+many specs it leaves of those the search finds, and is kept in the
+address. One with nothing to show is dimmed.
+
 **New spec** asks for the name, the summary and the features, one on each
 line. Features can be added later.
 

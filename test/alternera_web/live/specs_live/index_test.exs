@@ -242,4 +242,42 @@ defmodule AlterneraWeb.SpecsLive.IndexTest do
       assert_redirect(view, "/specs")
     end
   end
+
+  test "the sidebar's quick filters: failing and not proven", ctx do
+    pipeline = pipeline!(ctx.tenant, "quotations-to-erp")
+
+    for {name, outcome} <- [{"Proven", :passed}, {"Broken", :failed}, {"Untested", nil}] do
+      spec = spec!(ctx, name)
+      scenario = scenario!(ctx, spec, "#{name} works")
+
+      if outcome do
+        {:ok, _} = Library.link(ctx.tenant.id, ctx.admin, spec.id, :pipeline, pipeline.id)
+        test = pipeline_test!(pipeline, "#{name} works")
+        {:ok, _} = Library.link_test(ctx.tenant.id, ctx.admin, scenario.id, test.id)
+        result!(test, outcome)
+      end
+    end
+
+    {:ok, view, _html} = live(ctx.conn, "/specs")
+
+    for {kind, count} <- [all: 3, failing: 1, not_proven: 2],
+        do: assert(has_element?(view, "#specs-quick-#{kind} .tabular-nums", "#{count}"))
+
+    view |> element("#specs-quick-failing") |> render_click()
+    assert_patch(view, "/specs?show=failing")
+    assert has_element?(view, "#specs-quick-failing[aria-pressed=true]")
+    assert has_element?(view, "#specs-list", "Broken")
+    refute has_element?(view, "#specs-list", "Untested")
+
+    # The search narrows the counts and keeps the pick, which then says it
+    # leaves nothing.
+    view |> form("#specs-filters", %{"filters" => %{"q" => "untested"}}) |> render_change()
+    assert_patch(view, "/specs?q=untested&show=failing")
+    assert has_element?(view, "#specs-quick-not_proven .tabular-nums", "1")
+    assert has_element?(view, "#specs-none-left", "No spec has a failing scenario.")
+
+    view |> element("#specs-none-left button") |> render_click()
+    assert_patch(view, "/specs?q=untested")
+    assert has_element?(view, "#specs-list", "Untested")
+  end
 end

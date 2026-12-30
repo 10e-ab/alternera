@@ -74,7 +74,7 @@ Click a row to open [the user's page](#a-users-page).
 
 ### Creating a user
 
-**New User**, in the page's title bar, needs the `multi_user` feature. It asks for **Email
+**New user**, in the page's title bar, needs the `multi_user` feature. It asks for **Email
 Address**, **Name (Optional)**, **Password** (at least 8 characters) and
 **Confirm Password**, and the account can sign in with that password at
 once. When [email is enabled](#email) it also gets a **Confirm your
@@ -310,7 +310,7 @@ There are two ways to bring in someone who has no account, and both end
 with a membership in a tenant:
 
 - **Create the account, then add it.** A super admin creates the user
-  with **New User** ([creating a user](#creating-a-user), `multi_user`)
+  with **New user** ([creating a user](#creating-a-user), `multi_user`)
   and sets the password; a tenant admin then adds the address with
   **Add Member** on the tenant's **Members** page
   (`multi_tenant`). Use this when you hand the password over yourself.

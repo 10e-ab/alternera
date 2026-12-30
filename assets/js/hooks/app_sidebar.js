@@ -6,11 +6,15 @@
 //                                 and set before first paint (root.html.heex).
 //   #app-sidebar[data-menu]       a page with sections shows the main menu
 //   #app-sidebar[data-open]       the drawer is open
+//   #page-sections[data-list-folded]  the section's list shows its current
+//                                 entry only. Kept in localStorage by title.
 //
 // A live navigation draws the sidebar anew, so where its menu was scrolled to
 // is kept here and put back.
 
 const KEY = "alternera:sidebar";
+// The titles of the lists folded to their current entry, a JSON array.
+const LISTS = "alternera:sidebar-lists";
 // From this width up the sidebar is no drawer (app.css).
 const WIDE = "(width >= 48rem)";
 const LEAVE = ["sidebar:close", "palette:open", "palette:open-with-prefix"];
@@ -26,6 +30,15 @@ export function setFolded(value) {
     else window.localStorage.removeItem(KEY);
   } catch (_e) {
     // Folded until the next reload only.
+  }
+}
+
+function foldedLists() {
+  try {
+    const lists = JSON.parse(window.localStorage.getItem(LISTS) || "[]");
+    return Array.isArray(lists) ? lists : [];
+  } catch (_e) {
+    return [];
   }
 }
 
@@ -48,13 +61,14 @@ export default {
       const view = event.target.closest("[data-sidebar-view]");
       if (view) return this.showMenu(view.dataset.sidebarView === "menu");
       if (event.target.closest("[data-sidebar-fold]")) return setFolded(!folded());
+      if (event.target.closest("[data-sidebar-list-fold]")) return this.foldList();
       if (this.isHere(event)) {
         event.preventDefault();
         event.stopPropagation();
         return this.showMenu(false);
       }
       // A pick in the drawer closes it; a menu's trigger opens its menu there.
-      if (event.target.closest("a[href], [phx-value-tab]")) this.close();
+      if (event.target.closest("a[href], [phx-value-tab], [phx-value-kind]")) this.close();
     };
     this.el.addEventListener("click", this.onClick);
 
@@ -164,10 +178,33 @@ export default {
     }
   },
 
+  foldList() {
+    const sections = this.el.querySelector("#page-sections");
+    const title = this.el.querySelector("[data-sidebar-list-fold]").dataset.sidebarListFold;
+    const fold = !("listFolded" in sections.dataset);
+    this.markList(fold);
+    try {
+      const others = foldedLists().filter((list) => list !== title);
+      window.localStorage.setItem(LISTS, JSON.stringify(fold ? [...others, title] : others));
+    } catch (_e) {
+      // Folded until the page is left only.
+    }
+  },
+
+  markList(fold) {
+    const button = this.el.querySelector("[data-sidebar-list-fold]");
+    this.el.querySelector("#page-sections").toggleAttribute("data-list-folded", fold);
+    button.title = fold ? "Show the whole list" : "Show only the current one";
+    button.setAttribute("aria-expanded", String(!fold));
+  },
+
   // What the fold button does next, and the current section's name in the
   // page's bar, where it shows while the sidebar is folded or a drawer. Not
   // when the page has that name itself (People).
   sync() {
+    // A patch puts the server's attributes back: folded is known here only.
+    const list = this.el.querySelector("[data-sidebar-list-fold]");
+    if (list) this.markList(foldedLists().includes(list.dataset.sidebarListFold));
     if (this.fold) {
       this.fold.title = folded() ? "Unfold the sidebar" : "Fold the sidebar";
       this.fold.setAttribute("aria-expanded", String(!folded()));

@@ -12,7 +12,9 @@ defmodule AlterneraWeb.Components.Sidebar do
   `sections` slot: Live's lists, Settings, a tenant, a spec), those in its place, under a
   row back to the main menu. That row only flips which of the two shows
   (`data-menu` on `#app-sidebar`), in the browser; the next page opens on
-  its own sections again.
+  its own sections again. A list with quick filters under it
+  (`Components.QuickFilters`) folds to its current entry by its title
+  (`foldable` on the slot).
 
   Folded, the sidebar is a strip of icons, each with its name as the
   browser's tooltip. Folding is the user's choice, kept in this browser like
@@ -107,7 +109,22 @@ defmodule AlterneraWeb.Components.Sidebar do
               <span class="folded:sr-only">Main menu</span>
             </button>
             <.back_row back={parent(@heading)} id="sidebar-back" />
-            <div class="alternera-sidebar-title" title={section.title}>
+            <%!-- Folded or not is the browser's (the hook): it keeps
+                 `aria-expanded` and the title right. --%>
+            <button
+              :if={section[:foldable]}
+              type="button"
+              id="sidebar-list-fold"
+              class="alternera-sidebar-title alternera-sidebar-list-fold"
+              data-sidebar-list-fold={section.title}
+              aria-expanded="true"
+              title="Show only the current one"
+              data-palette-exclude
+            >
+              <span class="min-w-0 truncate">{section.title}</span>
+              <.disclosure_chevron size={:sm} spin={false} />
+            </button>
+            <div :if={!section[:foldable]} class="alternera-sidebar-title" title={section.title}>
               <div class="folded:sr-only">
                 <span :if={section[:kind]} class="block text-xs text-gray-500 dark:text-gray-400">
                   {section.kind}

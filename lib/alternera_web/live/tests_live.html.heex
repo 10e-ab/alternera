@@ -20,7 +20,7 @@
   <:lede>
     <p>Manage test mocks and assertions for API testing</p>
   </:lede>
-  <:sections title="Tests">
+  <:sections title="Tests" foldable>
     <.side_nav numbered label="Tests" id="tests-tabs" active={@active_tab} on_select="select_tab">
       <:tab id="mocks_spies" label="Mocks & Spies" group="" icon="hero-beaker" />
       <:tab :if={@probes_enabled} id="probes" label="Probes" group="" icon="hero-signal" />
@@ -47,6 +47,89 @@
         icon="hero-cube-transparent"
       />
     </.side_nav>
+    <.quick_filters
+      :if={@active_tab in ["mocks_spies", "probes"]}
+      id="tests-quick"
+      label="Show tests"
+      active={view_in_use(@test_views, @active_tab)}
+    >
+      <:filter
+        id="all"
+        label={if(@active_tab == "probes", do: "All probes", else: "All tests")}
+        icon="hero-list-bullet"
+        count={view_count(@test_views, @active_tab, :all)}
+      />
+      <:filter
+        id="failing"
+        label="Failing"
+        icon="hero-x-circle"
+        tone={:failing}
+        about="tests whose latest run failed"
+        count={view_count(@test_views, @active_tab, :failing)}
+        disabled={view_count(@test_views, @active_tab, :failing) == 0}
+      />
+      <:filter
+        id="updates"
+        label="Updates to review"
+        icon="hero-exclamation-circle"
+        tone={:updates}
+        about="tests whose saved answer newer traffic changes"
+        count={view_count(@test_views, @active_tab, :updates)}
+        disabled={view_count(@test_views, @active_tab, :updates) == 0}
+      />
+      <:filter
+        id="drafts"
+        label="Drafts"
+        icon="hero-pencil-square"
+        about="tests with unsaved changes"
+        count={view_count(@test_views, @active_tab, :drafts)}
+        disabled={view_count(@test_views, @active_tab, :drafts) == 0}
+      />
+      <:filter
+        id="disabled"
+        label="Disabled"
+        icon="hero-no-symbol"
+        about="tests that are switched off"
+        count={view_count(@test_views, @active_tab, :disabled)}
+        disabled={view_count(@test_views, @active_tab, :disabled) == 0}
+      />
+    </.quick_filters>
+    <.quick_filters
+      :if={@active_tab == "executions"}
+      id="test-executions-quick"
+      label="Show executions"
+      active={@url_params["tests_result"] || "all"}
+    >
+      <:filter
+        id="all"
+        label="All executions"
+        icon="hero-list-bullet"
+        count={@result_counts["all"]}
+      />
+      <:filter
+        id="failure"
+        label="Failed"
+        icon="hero-x-circle"
+        tone={:failing}
+        about="executions with an assertion that failed"
+        count={@result_counts["failure"]}
+      />
+      <:filter
+        id="error"
+        label="Errors"
+        icon="hero-exclamation-circle"
+        tone={:error}
+        about="executions that could not be carried out"
+        count={@result_counts["error"]}
+      />
+      <:filter
+        id="timeout"
+        label="Timed out"
+        icon="hero-clock"
+        about="executions that took too long"
+        count={@result_counts["timeout"]}
+      />
+    </.quick_filters>
   </:sections>
   <%!-- The tenant is named explicitly: without it Export and Import fall
         back to the user's stored default, so a tab switched to another

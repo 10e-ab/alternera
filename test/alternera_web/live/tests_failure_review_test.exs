@@ -1121,7 +1121,7 @@ defmodule AlterneraWeb.TestsFailureReviewTest do
       end)
     end
 
-    test "the table counts its own rows after Show only", %{conn: conn, tenant: tenant} do
+    test "the table is narrowed too after Show only", %{conn: conn, tenant: tenant} do
       failing = create_mock(tenant, "Broken", %{labels: %{"env" => "prod"}})
       create_mock(tenant, "Healthy", %{labels: %{"env" => "prod"}})
       record_execution(tenant, failing, :failure)
@@ -1131,6 +1131,8 @@ defmodule AlterneraWeb.TestsFailureReviewTest do
       assert render(view) =~ "Showing 1 of 2 tests"
 
       view |> element("button[phx-click=switch_view][phx-value-mode=table]") |> render_click()
+      assert render(view) =~ "Showing 1 of 1 tests"
+      view |> element("#tests-attention-all") |> render_click()
       assert render(view) =~ "Showing 2 of 2 tests"
     end
 

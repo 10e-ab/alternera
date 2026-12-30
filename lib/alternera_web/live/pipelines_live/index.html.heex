@@ -21,7 +21,7 @@
     <:lede :if={@tenant_id}>
       <p>Configure how requests are matched and transformed</p>
     </:lede>
-    <:sections :if={@tenant_id} title="Pipelines">
+    <:sections :if={@tenant_id} title="Pipelines" foldable>
       <.side_nav
         numbered
         label="Pipelines"
@@ -42,6 +42,135 @@
           icon="hero-tag"
         />
       </.side_nav>
+      <.quick_filters
+        :if={@active_tab == "pipelines"}
+        id="pipelines-quick"
+        label="Show pipelines"
+        active={to_string(@show_only || :all)}
+      >
+        <:filter
+          id="all"
+          label="All pipelines"
+          icon="hero-list-bullet"
+          count={view_count(@pipeline_views, :all)}
+        />
+        <:filter
+          id="failing"
+          label="Failing"
+          icon="hero-x-circle"
+          tone={:failing}
+          about="pipelines with a test that failed"
+          count={view_count(@pipeline_views, :failing)}
+          disabled={view_count(@pipeline_views, :failing) == 0}
+        />
+        <:filter
+          id="updates"
+          label="Updates to review"
+          icon="hero-exclamation-circle"
+          tone={:updates}
+          about="pipelines whose tests' saved answers newer traffic changes"
+          count={view_count(@pipeline_views, :updates)}
+          disabled={view_count(@pipeline_views, :updates) == 0}
+        />
+        <:filter
+          id="drafts"
+          label="Drafts"
+          icon="hero-pencil-square"
+          about="pipelines with unsaved changes"
+          count={view_count(@pipeline_views, :drafts)}
+          disabled={view_count(@pipeline_views, :drafts) == 0}
+        />
+        <:filter
+          id="disabled"
+          label="Disabled"
+          icon="hero-no-symbol"
+          about="pipelines that are switched off"
+          count={view_count(@pipeline_views, :disabled)}
+          disabled={view_count(@pipeline_views, :disabled) == 0}
+        />
+      </.quick_filters>
+      <.quick_filters
+        :if={@active_tab == "executions"}
+        id="executions-quick"
+        label="Show executions"
+        active={@exec_filters["status"]}
+      >
+        <:filter
+          id="all"
+          label="All executions"
+          icon="hero-list-bullet"
+          about={counted_rows(@tab_views["executions"])}
+          count={@tab_views["executions"][:all]}
+        />
+        <:filter
+          id="error"
+          label="Failed"
+          icon="hero-x-circle"
+          tone={:failing}
+          about={counted_rows(@tab_views["executions"])}
+          count={@tab_views["executions"][:error]}
+        />
+      </.quick_filters>
+      <.quick_filters
+        :if={@active_tab == "triggers"}
+        id="triggers-quick"
+        label="Show triggers"
+        active={to_string(@tab_show_only["triggers"] || :all)}
+      >
+        <:filter
+          id="all"
+          label="All triggers"
+          icon="hero-list-bullet"
+          count={@tab_views["triggers"][:all]}
+        />
+        <:filter
+          id="failing"
+          label="Failing"
+          icon="hero-x-circle"
+          tone={:failing}
+          about="a source that fails or a message it retries, or a schedule whose last run failed"
+          count={@tab_views["triggers"][:failing]}
+          disabled={@tab_views["triggers"][:failing] == 0}
+        />
+        <:filter
+          id="off"
+          label="Off"
+          icon="hero-no-symbol"
+          about="triggers that are switched off"
+          count={@tab_views["triggers"][:off]}
+          disabled={@tab_views["triggers"][:off] == 0}
+        />
+      </.quick_filters>
+      <.quick_filters
+        :if={@active_tab == "apis"}
+        id="apis-quick"
+        label="Show APIs"
+        active={to_string(@tab_show_only["apis"] || :all)}
+      >
+        <:filter
+          id="all"
+          label="All APIs"
+          icon="hero-list-bullet"
+          count={@tab_views["apis"][:all]}
+        />
+        <:filter
+          id="drifting"
+          label="Drifting"
+          icon="hero-arrows-right-left"
+          tone={:failing}
+          about="APIs whose definition and pipelines disagree"
+          count={@tab_views["apis"][:drifting]}
+          disabled={@tab_views["apis"][:drifting] == 0}
+        />
+        <:filter
+          id="changed"
+          label="Unreleased changes"
+          icon="hero-pencil-square"
+          about="APIs whose draft differs from the active version"
+          count={@tab_views["apis"][:changed]}
+          disabled={@tab_views["apis"][:changed] == 0}
+        />
+      </.quick_filters>
     </:sections>
     <:actions :if={@tenant_id}>
       <%!-- The failure review of every pipeline's tests whose latest
@@ -276,18 +405,17 @@
           </:below>
         </.list_toolbar>
 
-        <%!-- The counts are the page's, as Show only narrows the page's tree;
+        <%!-- The counts are the page's, as a tree group's are;
              the reviews are every pipeline's, so the strip also stands while
              updates wait on a pipeline the page does not show. --%>
         <.attention_strip
           id="pipelines-attention"
           failing={failing_tests(@pipeline_test_status)}
           updates={updates_in(@pipeline_test_status)}
-          only={if(@view_mode == :labels, do: @show_only)}
+          only={if(@show_only in [:failing, :updates], do: @show_only)}
           waiting={
             @pipelines_tree_ctx[:can_write_tests?] == true and @pipeline_tests_with_updates > 0
           }
-          can_narrow={@view_mode == :labels}
         >
           <button
             :if={
@@ -396,6 +524,7 @@
           <div :if={@view_mode == :table} data-palette-section="Pipelines">
             <.alternera_expandable_table
               id="pipelines-table"
+              min_width={table_min_width(@environment_columns)}
               rows={@streams.pipelines}
               row_id={fn pipeline -> pipeline.id end}
               row_label={fn pipeline -> pipeline.name end}
@@ -871,6 +1000,7 @@
         :if={@active_tab == "triggers"}
         module={AlterneraWeb.PipelinesLive.TriggersTab}
         id="pipelines-triggers-tab-component"
+        show_only={@tab_show_only["triggers"]}
         tenant_id={@tenant_id}
         current_user={@current_user}
         environment_picker={assigns[:environment_picker]}
@@ -884,6 +1014,7 @@
         :if={@active_tab == "apis"}
         module={AlterneraWeb.PipelinesLive.ApiDefinitionsTab}
         id="pipelines-apis-tab-component"
+        show_only={@tab_show_only["apis"]}
         tenant_id={@tenant_id}
         generate_host={@apis_generate_host}
         generate_pipeline={@apis_generate_pipeline}

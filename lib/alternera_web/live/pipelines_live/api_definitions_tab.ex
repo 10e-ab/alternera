@@ -152,6 +152,7 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
   require Ash.Query
 
   import AlterneraWeb.AlterneraEmptyState
+  import AlterneraWeb.Components.QuickFilters, only: [quick_filter_empty: 1]
   import AlterneraWeb.PipelinesLive.ApiDefinitionComponents
 
   alias Alternera.Accounts.MemberName
@@ -220,6 +221,10 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
      # by its id: `:pending` until the `:api_versions` task brings them,
      # `:unknown` when they could not be read.
      |> assign(:api_versions, :pending)
+     # The page's quick filter (`:drifting`, `:changed` or nil) and what
+     # `publish_views/1` last told the page.
+     |> assign(:show_only, nil)
+     |> assign(:published_views, nil)
      |> assign(:release_control?, false)
      |> assign(:loose_schemas, [])
      |> assign(:sites, [])
@@ -281,6 +286,7 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
       |> assign(:write_access, access)
       |> assign(:can_write, PipelineWriteAccess.granted?(access))
       |> assign(:tenant_id, assigns.tenant_id)
+      |> assign(:show_only, Map.get(assigns, :show_only))
       |> assign(:history?, Alternera.Licensing.feature_enabled?(:version_history))
 
     socket =
@@ -612,6 +618,7 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
       |> assign(:loose_schemas, [])
       |> assign(:sites, [])
       |> forget_gone()
+      |> publish_views()
 
   defp load(socket) do
     %{tenant_id: tenant_id, current_user: user} = socket.assigns
@@ -641,7 +648,44 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
     |> load_releases()
     |> load_drifts()
     |> reload_details()
+    |> publish_views()
   end
+
+  # How many definitions each quick filter leaves, for the page's sidebar;
+  # nil while a definition's drift, or the versions, are still being read.
+  defp publish_views(socket) do
+    %{definitions: definitions, drifts: drifts, api_versions: versions} = socket.assigns
+    count = fn view -> Enum.count(definitions, &in_view?(&1, socket.assigns, view)) end
+    drifts_read? = Enum.all?(definitions, &(ApiDefinitionDrifts.get(drifts, &1.id) != nil))
+
+    views = %{
+      all: length(definitions),
+      drifting: if(drifts_read?, do: count.(:drifting)),
+      changed: if(is_map(versions), do: count.(:changed))
+    }
+
+    if views != socket.assigns.published_views, do: send(self(), {:tab_views, "apis", views})
+
+    assign(socket, :published_views, views)
+  end
+
+  defp in_view?(_definition, _assigns, nil), do: true
+
+  defp in_view?(definition, assigns, :drifting),
+    do:
+      match?(
+        {:ok, %{drifting: n}} when n > 0,
+        ApiDefinitionDrifts.get(assigns.drifts, definition.id)
+      )
+
+  defp in_view?(definition, assigns, :changed),
+    do: match?(%{draft_changed: true}, api_versions(assigns.api_versions, definition.id))
+
+  # What the table says when the quick filter leaves nothing.
+  defp none_left(:drifting, nil), do: "The drift is still being read."
+  defp none_left(:drifting, _count), do: "No API is drifting."
+  defp none_left(:changed, nil), do: "Which APIs changed since their release is not known."
+  defp none_left(:changed, _count), do: "No API changed since its release."
 
   # What is kept per definition, less the definitions that are gone. What
   # is kept of the others shows until it is read again.
@@ -1135,12 +1179,13 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
 
   # The list's Draft, Active and Live versions.
   def handle_async(:api_versions, {:ok, {:ok, rows}}, socket),
-    do: {:noreply, assign(socket, :api_versions, Map.new(rows, &{&1.id, &1}))}
+    do:
+      {:noreply, socket |> assign(:api_versions, Map.new(rows, &{&1.id, &1})) |> publish_views()}
 
   # Logged by `overview/1`.
   def handle_async(:api_versions, {:ok, :error}, socket) do
     Logger.warning("#{@log} API versions of tenant #{socket.assigns.tenant_id} not shown")
-    {:noreply, assign(socket, :api_versions, :unknown)}
+    {:noreply, socket |> assign(:api_versions, :unknown) |> publish_views()}
   end
 
   def handle_async(:api_versions, {:exit, reason}, socket) do
@@ -1148,7 +1193,7 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
       "#{@log} API versions of tenant #{socket.assigns.tenant_id} stopped: #{inspect(reason)}"
     )
 
-    {:noreply, assign(socket, :api_versions, :unknown)}
+    {:noreply, socket |> assign(:api_versions, :unknown) |> publish_views()}
   end
 
   # The list's releases.
@@ -1172,9 +1217,11 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
   # (`ApiDefinitionDrifts.put/5`).
   def handle_async(:drifts, {:ok, results}, socket) do
     {:noreply,
-     Enum.reduce(results, socket, fn {id, drift, basis}, socket ->
+     results
+     |> Enum.reduce(socket, fn {id, drift, basis}, socket ->
        put_drift(socket, id, drift, basis)
-     end)}
+     end)
+     |> publish_views()}
   end
 
   def handle_async(:drifts, {:exit, reason}, socket) do
@@ -1185,7 +1232,10 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
       "#{@log} drift of the API definitions of tenant #{tenant_id} stopped: #{inspect(reason)}"
     )
 
-    {:noreply, assign(socket, :drifts, ApiDefinitionDrifts.fail(drifts, definitions, sites))}
+    {:noreply,
+     socket
+     |> assign(:drifts, ApiDefinitionDrifts.fail(drifts, definitions, sites))
+     |> publish_views()}
   end
 
   # An opened row's examples and, when it read one, its drift, which
@@ -1681,6 +1731,9 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
 
   @impl true
   def render(assigns) do
+    shown = Enum.filter(assigns.definitions, &in_view?(&1, assigns, assigns.show_only))
+    assigns = assign(assigns, :shown, shown)
+
     ~H"""
     <div id="pipelines-apis-tab" class="w-full space-y-6" data-palette-section="APIs">
       <div class="flex justify-between items-start gap-4">
@@ -1851,13 +1904,16 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
           </div>
         </div>
       <% else %>
+        <.quick_filter_empty :if={@shown == []} id="pipelines-apis-none-left">
+          {none_left(@show_only, @published_views[@show_only])}
+        </.quick_filter_empty>
         <%!-- As the Tests table: sortable columns, a row opening its
              details in place, Edit in the row's gutter. A list, not a
              stream: a tenant has a handful of definitions. --%>
-        <div id="pipelines-apis-card" data-palette-section="APIs">
+        <div :if={@shown != []} id="pipelines-apis-card" data-palette-section="APIs">
           <.alternera_expandable_table
             id="pipelines-apis-table"
-            rows={sorted_definitions(@definitions, @sort_field, @sort_direction)}
+            rows={sorted_definitions(@shown, @sort_field, @sort_direction)}
             row_id={& &1.id}
             row_label={& &1.name}
             timezone={@timezone}

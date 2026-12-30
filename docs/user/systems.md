@@ -85,6 +85,11 @@ One filter above the views narrows all three:
   pipeline** for the calls some pipeline handled, or **No pipeline** for
   those none did. It offers the names as you type.
 
+The sidebar has quick filters for the same list, each with how many
+systems it leaves within the other filters: **All systems**, **Something
+to look at**, **No calls in 7 days** and **No owner**. They set **State**
+and **Owner**; the two states have no number until the traffic is read.
+
 **Clear** empties it and **Refresh** reads the figures again. The line
 below it says how many systems are shown of all of them, and holds the
 **View** switch. For a tenant admin or a developer, **New system** in the

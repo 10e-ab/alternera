@@ -7,6 +7,7 @@ defmodule AlterneraWeb.ProxyMonitorLive do
   use AlterneraWeb, :live_view
   use AlterneraWeb.PaletteAction
 
+  import AlterneraWeb.Components.QuickFilters, only: [counted_rows: 1, quick_filters: 1]
   import AlterneraWeb.Components.SideNav, only: [side_nav: 1]
   require Logger
 
@@ -510,6 +511,28 @@ defmodule AlterneraWeb.ProxyMonitorLive do
     {:noreply, socket}
   end
 
+  # What the sidebar's quick filters say, from the HTTP tab. Under load the
+  # requests in progress change with every batch, so the page takes the
+  # newest once a second.
+  def handle_info({:http_tab, {:quick_counts, counts}}, socket) do
+    if socket.assigns.quick_counts_held? do
+      {:noreply, assign(socket, :next_quick_counts, counts)}
+    else
+      Process.send_after(self(), :show_quick_counts, 1_000)
+      {:noreply, assign(socket, quick_counts: counts, quick_counts_held?: true)}
+    end
+  end
+
+  def handle_info(:show_quick_counts, %{assigns: %{next_quick_counts: nil}} = socket),
+    do: {:noreply, assign(socket, :quick_counts_held?, false)}
+
+  def handle_info(:show_quick_counts, socket) do
+    Process.send_after(self(), :show_quick_counts, 1_000)
+
+    {:noreply,
+     assign(socket, quick_counts: socket.assigns.next_quick_counts, next_quick_counts: nil)}
+  end
+
   # Consolidated toggle handlers - all tabs use the same toggle logic
   @toggle_events [:toggle_filters, :toggle_stats]
 
@@ -928,6 +951,25 @@ defmodule AlterneraWeb.ProxyMonitorLive do
 
       {:noreply, push_patch(socket, to: build_monitor_path_with_tab(socket, tab))}
     end
+  end
+
+  # A quick filter of the HTTP list is its Status filter, so the tab applies
+  # it as it does one typed, and writes the address.
+  @quick_statuses %{
+    "all" => "",
+    "client_errors" => "4xx",
+    "server_errors" => "5xx",
+    "in_progress" => "pending"
+  }
+
+  def handle_event("show_only", %{"kind" => kind}, socket)
+      when is_map_key(@quick_statuses, kind) do
+    send_update(AlterneraWeb.ProxyMonitor.HttpTab,
+      id: "http-tab",
+      show_status: @quick_statuses[kind]
+    )
+
+    {:noreply, socket}
   end
 
   @palette_events ~w[switch_tab switch_connections_subtab toggle_pause toggle_stats_panel
@@ -1681,6 +1723,7 @@ defmodule AlterneraWeb.ProxyMonitorLive do
     |> assign(:url_params, mount_params.url_params)
     |> assign_new(:return_to, fn -> mount_params.current_uri end)
     |> assign(:filters, mount_params.filters)
+    |> assign(quick_counts: %{}, next_quick_counts: nil, quick_counts_held?: false)
     |> assign_pause(mount_params.paused_at)
     |> assign(:auto_paused, false)
     |> assign(:pending_updates, 0)
@@ -2098,5 +2141,11 @@ defmodule AlterneraWeb.ProxyMonitorLive do
       Logger.info("[ProxyMonitor] LiveView connected (first mount)")
       false
     end
+  end
+
+  # The quick filter the Status filter stands for; another status is none.
+  defp quick_filter(status) do
+    status = String.trim(status || "")
+    Enum.find_value(@quick_statuses, "", fn {kind, term} -> if term == status, do: kind end)
   end
 end

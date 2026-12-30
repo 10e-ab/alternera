@@ -161,10 +161,13 @@ defmodule AlterneraWeb.Tests.TestsListTab do
      |> assign(:group_by_keys_initialized, false)
      |> assign(:available_label_keys, [])
      |> assign(:labels_tree, [])
-     # The tree narrowed to what needs attention (`:failing`, `:updates`),
-     # and what was open before it was.
+     # The quick filter in use (a key of `@views`; nil: every test), what was
+     # open in the tree before it was picked, the tests of each filter
+     # (`assign_views/2`; nil until read) and what the page was last told.
      |> assign(:show_only, nil)
      |> assign(:expanded_before_only, nil)
+     |> assign(:test_views, nil)
+     |> assign(:views_published, nil)
      |> assign(:leaves_shown, %{})
      |> assign(:labels_view_tests, [])
      |> assign(:labels_expanded, MapSet.new())
@@ -214,6 +217,12 @@ defmodule AlterneraWeb.Tests.TestsListTab do
     if socket.assigns.list_loading,
       do: {:ok, load_tests(socket)},
       else: {:ok, socket}
+  end
+
+  # A quick filter picked in the sidebar, forwarded by TestsLive.
+  def update(%{show_only: kind}, socket) do
+    {:noreply, socket} = do_handle_event("show_only", %{"kind" => kind}, socket)
+    {:ok, socket}
   end
 
   def update(assigns, socket) do
@@ -727,6 +736,7 @@ defmodule AlterneraWeb.Tests.TestsListTab do
     |> assign(:filters, filters)
     |> assign(:active_filter_count, count_active_filters(filters))
     |> assign(:view_mode, if(params["tests_view"] == "table", do: :table, else: :labels))
+    |> assign(:show_only, parse_view(params["tests_show"]))
     |> assign(:group_by_keys, parse_comma_list(params["tests_group_by"]))
     |> assign(:group_by_keys_initialized, group_by_initialized?)
     |> assign(:labels_expanded, parse_comma_set(params["tests_expanded"]))
@@ -983,30 +993,30 @@ defmodule AlterneraWeb.Tests.TestsListTab do
   defp do_handle_event("show_more_leaves", %{"path" => path}, socket),
     do: {:noreply, show_more_leaves(socket, path)}
 
-  # The tree narrowed to what fails or has updates, with every group on the
-  # way to it open: all of them from the strip, those under `path` from a
-  # group's count. Back to all, the groups are as they were.
+  # The list narrowed to one kind of test (`assign_views/2`), from the
+  # sidebar's quick filters, the strip over the list or a group's count. The
+  # table's page is read again; the tree is narrowed as it stands, with every
+  # group on the way to what is left open: all of them, or those under `path`
+  # from a group's count. Back to all, the groups are as they were.
+  defp do_handle_event(
+         "show_only",
+         %{"kind" => kind},
+         %{assigns: %{view_mode: :table}} = socket
+       ) do
+    {:noreply,
+     socket
+     |> assign(show_only: parse_view(kind), expanded_before_only: nil, current_page: 1)
+     |> ListChanges.reset_off_page()
+     |> load_tests()
+     |> notify_page_changed()}
+  end
+
   defp do_handle_event("show_only", %{"kind" => kind} = params, socket) do
-    only = parse_only(kind)
-    socket = socket |> assign(:show_only, only) |> build_labels_tree()
+    socket = socket |> assign(:show_only, parse_view(kind)) |> build_labels_tree()
 
-    case {socket.assigns.show_only, socket.assigns.expanded_before_only} do
-      {nil, _before} ->
-        {:noreply, widened(socket)}
-
-      {_only, before} ->
-        expanded = socket.assigns.labels_expanded
-        root = params["path"]
-
-        opened =
-          for path <- AlterneraExpandableTree.group_paths(socket.assigns.labels_tree),
-              root == nil or TreePaths.overlap?(path, root),
-              into: expanded,
-              do: path
-
-        {:noreply,
-         socket |> assign(:expanded_before_only, before || expanded) |> apply_expanded(opened)}
-    end
+    if socket.assigns.show_only,
+      do: {:noreply, open_narrowed(socket, params["path"])},
+      else: {:noreply, widened(socket)}
   end
 
   defp do_handle_event("sort", %{"field" => field, "direction" => direction}, socket) do
@@ -1113,6 +1123,7 @@ defmodule AlterneraWeb.Tests.TestsListTab do
       socket
       |> assign(:view_mode, view_mode)
       |> maybe_load_labels_view()
+      |> open_picked_in_table()
 
     send(self(), {:tests_list_tab_view_mode_changed, view_mode})
     notify_group_by_changed(socket)
@@ -3375,8 +3386,8 @@ defmodule AlterneraWeb.Tests.TestsListTab do
 
           socket
           |> assign(:labels_view_tests, updated_tests)
-          |> put_tree_test(updated_test)
           |> sync_review_scopes(updated_test)
+          |> put_tree_test(updated_test)
 
         _ ->
           socket |> load_labels_view_tests() |> build_labels_tree()
@@ -3556,22 +3567,17 @@ defmodule AlterneraWeb.Tests.TestsListTab do
 
     label_filters = socket.assigns.label_filters
 
-    base_query =
+    filtered_query =
       Test
       |> apply_query_filters(filters)
       |> filter_by_test_type(test_type)
       |> maybe_filter_by_labels(label_filters)
 
-    total_count =
-      case Ash.count(base_query, actor: current_user, tenant: tenant_id) do
-        {:ok, count} ->
-          count
+    socket =
+      socket |> assign_views(read_view_rows(filtered_query, socket)) |> drop_empty_view()
 
-        {:error, error} ->
-          Logger.error("Failed to count tests: #{inspect(error)}")
-          0
-      end
-
+    base_query = in_view(filtered_query, socket.assigns)
+    total_count = view_size(socket.assigns)
     total_pages = if total_count > 0, do: ceil(total_count / per_page), else: 1
 
     # The page can come from the URL, so it may point past the end after tests
@@ -3908,6 +3914,7 @@ defmodule AlterneraWeb.Tests.TestsListTab do
     |> assign(:total_count, length(tests))
     |> assign_updates_scope(tests)
     |> assign_failures_scope(tests)
+    |> assign_views(tests)
   end
 
   defp load_tree_test_with_candidates(socket, test_id) do
@@ -3970,23 +3977,153 @@ defmodule AlterneraWeb.Tests.TestsListTab do
     narrow_tree(socket, tree)
   end
 
-  # `show_only`: the tree keeps the leaves that need attention. With none
-  # left (the last one was fixed) it shows everything again rather than an
-  # empty tree.
-  defp narrow_tree(%{assigns: %{show_only: nil}} = socket, tree),
-    do: assign(socket, :labels_tree, tree)
+  # The quick filters by their name in the address and in `show_only`.
+  @views %{
+    "failing" => :failing,
+    "updates" => :updates,
+    "drafts" => :drafts,
+    "disabled" => :disabled
+  }
 
-  defp narrow_tree(%{assigns: %{show_only: only}} = socket, tree) do
-    keep? = if only == :failing, do: &failing?/1, else: &(&1.update_available == true)
+  defp parse_view(kind), do: @views[kind]
 
-    case AlterneraExpandableTree.prune(tree, keep?) do
-      [] ->
-        socket |> assign(:show_only, nil) |> assign(:labels_tree, tree) |> widened()
+  # The tests of each quick filter, by id, among all that match the other
+  # filters: the latest run failed, an update waits, unsaved edits, switched
+  # off.
+  defp assign_views(socket, tests) do
+    empty = Map.new([:all | Map.values(@views)], &{&1, MapSet.new()})
+    drafts = socket.assigns.test_drafts
 
-      narrowed ->
-        assign(socket, :labels_tree, narrowed)
+    views =
+      Enum.reduce(tests, empty, fn test, views ->
+        put_in_views(views, test, drafts)
+      end)
+
+    socket |> assign(:test_views, views) |> publish_views()
+  end
+
+  defp put_in_views(views, test, drafts) do
+    id = to_string(test.id)
+
+    Map.new(views, fn {view, ids} ->
+      if view == :all or in_view?(view, test, drafts),
+        do: {view, MapSet.put(ids, id)},
+        else: {view, MapSet.delete(ids, id)}
+    end)
+  end
+
+  defp in_view?(:failing, test, _drafts), do: failing?(test)
+  defp in_view?(:updates, test, _drafts), do: test.update_available == true
+  defp in_view?(:drafts, test, drafts), do: Map.has_key?(drafts, to_string(test.id))
+  defp in_view?(:disabled, test, _drafts), do: test.enabled == false
+
+  # A test read again on its own is counted where it now belongs, if it is
+  # one the counts are about.
+  defp sync_views(%{assigns: %{test_views: %{all: all} = views}} = socket, test) do
+    if MapSet.member?(all, to_string(test.id)),
+      do:
+        socket
+        |> assign(:test_views, put_in_views(views, test, socket.assigns.test_drafts))
+        |> publish_views(),
+      else: socket
+  end
+
+  defp sync_views(socket, _test), do: socket
+
+  # The page draws the quick filters, so it is told their counts and which
+  # one is in use, when either changed.
+  defp publish_views(%{assigns: %{test_views: nil}} = socket), do: socket
+
+  defp publish_views(%{assigns: %{test_views: views, show_only: only}} = socket) do
+    published = {Map.new(views, fn {view, ids} -> {view, MapSet.size(ids)} end), only}
+
+    if published != socket.assigns.views_published do
+      {counts, only} = published
+      send(self(), {:tests_list_tab_views_changed, socket.assigns.id, counts, only})
+    end
+
+    assign(socket, :views_published, published)
+  end
+
+  # What the table needs of every matching test, not just the page's, to
+  # count the quick filters.
+  defp read_view_rows(query, socket) do
+    query
+    |> Ash.Query.select([:id, :enabled, :update_available])
+    |> Ash.Query.load(:last_execution_result)
+    |> Ash.read(actor: socket.assigns.current_user, tenant: socket.assigns.tenant_id)
+    |> case do
+      {:ok, rows} ->
+        rows
+
+      {:error, error} ->
+        Logger.error("[TestsListTab] Failed to count tests: #{inspect(error)}")
+        []
     end
   end
+
+  # A quick filter with no test left is taken off rather than show nothing.
+  defp drop_empty_view(%{assigns: %{show_only: nil}} = socket), do: socket
+
+  defp drop_empty_view(%{assigns: %{show_only: only, test_views: views}} = socket) do
+    if MapSet.size(views[only]) == 0,
+      do: socket |> assign(:show_only, nil) |> publish_views(),
+      else: socket
+  end
+
+  defp in_view(query, %{show_only: nil}), do: query
+
+  defp in_view(query, %{show_only: only, test_views: views}) do
+    ids = MapSet.to_list(views[only])
+    Ash.Query.filter(query, id in ^ids)
+  end
+
+  defp view_size(%{show_only: only, test_views: views}), do: MapSet.size(views[only || :all])
+
+  # `show_only`: the tree keeps the tests of that quick filter. With none
+  # left (the last one was fixed) it shows everything again rather than an
+  # empty tree.
+  defp narrow_tree(%{assigns: %{show_only: only, test_views: views}} = socket, tree)
+       when is_nil(only) or is_nil(views),
+       do: socket |> assign(:labels_tree, tree) |> publish_views()
+
+  defp narrow_tree(%{assigns: %{show_only: only, test_views: views}} = socket, tree) do
+    case AlterneraExpandableTree.prune(tree, &MapSet.member?(views[only], to_string(&1.id))) do
+      [] ->
+        socket
+        |> assign(:show_only, nil)
+        |> assign(:labels_tree, tree)
+        |> publish_views()
+        |> widened()
+
+      narrowed ->
+        socket |> assign(:labels_tree, narrowed) |> publish_views()
+    end
+  end
+
+  # Opens the narrowed tree's groups, or those on `root`'s path, and keeps
+  # what was open before the first pick for Show all.
+  defp open_narrowed(socket, root) do
+    %{labels_expanded: expanded, expanded_before_only: before} = socket.assigns
+
+    opened =
+      for path <- AlterneraExpandableTree.group_paths(socket.assigns.labels_tree),
+          root == nil or TreePaths.overlap?(path, root),
+          into: expanded,
+          do: path
+
+    socket |> assign(:expanded_before_only, before || expanded) |> apply_expanded(opened)
+  end
+
+  # A quick filter picked in the table opens the way to its tests when the
+  # tree comes up.
+  defp open_picked_in_table(
+         %{assigns: %{view_mode: :labels, show_only: only, expanded_before_only: nil}} = socket
+       )
+       when only != nil,
+       do: open_narrowed(socket, nil)
+
+  defp open_picked_in_table(socket), do: socket
 
   # The whole tree again, after Show all or when nothing was left to narrow
   # to: what was open before is open, its test rows loaded where closing them
@@ -7458,6 +7595,7 @@ defmodule AlterneraWeb.Tests.TestsListTab do
     socket
     |> sync_updates_scope(test)
     |> sync_review_scope(:failing_test_ids, :failing_count, test, failing?(test))
+    |> sync_views(test)
   end
 
   # A row in the updates scope may have gained or lost a candidate. Its

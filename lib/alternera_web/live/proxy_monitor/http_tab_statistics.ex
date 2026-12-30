@@ -33,6 +33,13 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabStatistics do
           bytes: non_neg_integer()
         }
 
+  @typedoc "The sidebar's quick filters: how many rows each one leaves."
+  @type counts :: %{
+          all: non_neg_integer(),
+          client_errors: non_neg_integer(),
+          server_errors: non_neg_integer()
+        }
+
   @typedoc "Attributes spread onto an `alternera_stat_card`."
   @type card :: %{
           required(:value) => String.t(),
@@ -73,6 +80,32 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabStatistics do
            avg_response_us: to_float(result.avg_response_us),
            bytes: to_integer(result.request_bytes) + to_integer(result.response_bytes)
          }}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  @doc """
+  How many rows of `query` each quick filter leaves: all, 4xx, 5xx (no upper
+  bound, as the Status filter's). `query` is the list's without its Status
+  filter, which is what the quick filters set.
+  """
+  @spec load_counts(Ash.Query.t(), keyword()) :: {:ok, counts()} | {:error, term()}
+  def load_counts(query, opts) do
+    aggregates = [
+      Aggregate.new!(HttpExchange, :all, :count, []),
+      Aggregate.new!(HttpExchange, :client_errors, :count,
+        query: [filter: Ash.Expr.expr(status_code >= 400 and status_code < 500)]
+      ),
+      Aggregate.new!(HttpExchange, :server_errors, :count,
+        query: [filter: Ash.Expr.expr(status_code >= 500)]
+      )
+    ]
+
+    case Ash.aggregate(query, aggregates, Keyword.put_new(opts, :timeout, 5_000)) do
+      {:ok, result} ->
+        {:ok, Map.new([:all, :client_errors, :server_errors], &{&1, to_integer(result[&1])})}
 
       {:error, reason} ->
         {:error, reason}

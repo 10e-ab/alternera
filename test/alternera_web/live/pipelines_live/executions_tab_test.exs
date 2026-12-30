@@ -415,4 +415,35 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTabTest do
 
     assert has_element?(view, "#pipeline-executions-stream [data-row-id='#{scheduled.id}']")
   end
+
+  describe "the sidebar's quick filters" do
+    test "Failed sets the Status filter; both are counted within the others", ctx do
+      pipeline = insert_pipeline(%{tenant_id: ctx.tenant.id, name: "Orders"})
+      base = %{tenant_id: ctx.tenant.id, pipeline_id: pipeline.id}
+      ok = insert_pipeline_execution(Map.put(base, :success, true))
+      failed = insert_pipeline_execution(Map.put(base, :success, false))
+
+      {:ok, view, _html} = live(ctx.conn, "/pipelines?pipelines_tab=executions")
+      render_async(view, 5_000)
+      _ = render(view)
+
+      assert has_element?(view, "#executions-quick-all[aria-pressed=true]")
+      assert has_element?(view, "#executions-quick-all .tabular-nums", "2")
+      assert has_element?(view, "#executions-quick-error .tabular-nums", "1")
+
+      view |> element("#executions-quick-error") |> render_click()
+      assert assert_patch(view) =~ "pipelines_status=error"
+      render_async(view, 5_000)
+      _ = render(view)
+
+      assert has_element?(view, "#executions-quick-error[aria-pressed=true]")
+      assert has_element?(view, "#pipeline-executions-tab [data-row-id='#{failed.id}']")
+      refute has_element?(view, "#pipeline-executions-tab [data-row-id='#{ok.id}']")
+      assert has_element?(view, "#executions-quick-all .tabular-nums", "2")
+
+      view |> element("#executions-quick-all") |> render_click()
+      refute assert_patch(view) =~ "pipelines_status"
+      assert has_element?(view, "#pipeline-executions-tab [data-row-id='#{ok.id}']")
+    end
+  end
 end

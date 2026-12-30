@@ -18,7 +18,8 @@ defmodule AlterneraWeb.WorkLive.Filter do
       `"everyone"`, or `"waiting"` (requests waiting for you, as
       `waiting/2` groups them; on the Tasks tab it is `"mine"`);
     * `state`, a request status or `"open"` (not yet built or declined, or
-      built and changed since), or a task state;
+      built and changed since), or a task state, or `"open"` for the tasks
+      not done;
     * `type`, a request type's id (requests only);
     * `system`, a system's id: one the request names, or the task's;
     * `wanted`, the request's desired date or the task's due date:
@@ -41,6 +42,7 @@ defmodule AlterneraWeb.WorkLive.Filter do
   }
 
   @task_states [
+    {"Open", "open"},
     {"Not started", "not_started"},
     {"Working", "working"},
     {"Waiting", "waiting"},
@@ -93,6 +95,30 @@ defmodule AlterneraWeb.WorkLive.Filter do
   @doc "How many filters hold something other than their default."
   def count(filters),
     do: Enum.count(filters, fn {key, value} -> value != Map.fetch!(@empty, key) end)
+
+  # ── the quick filters ───────────────────────────────────────────────
+
+  @doc "The sidebar's quick filters of a tab, the whole list first."
+  def quick_kinds("tasks"), do: ~w(all open overdue waiting)
+  def quick_kinds(_requests), do: ~w(all waiting open overdue)
+
+  @doc """
+  The filters of the tab `list` with a quick filter chosen, which sets State
+  and Wanted by (Due), and on Requests **Waiting for me** also Whose. Whose
+  otherwise stays, Waiting for me falling back to Mine.
+  """
+  def quick(filters, kind, list) do
+    mine_or_all = if filters["whose"] == "waiting", do: "mine", else: filters["whose"]
+    base = Map.merge(filters, %{"whose" => mine_or_all, "state" => "", "wanted" => ""})
+
+    case {kind, list} do
+      {"open", _list} -> %{base | "state" => "open"}
+      {"overdue", _list} -> %{base | "wanted" => "overdue"}
+      {"waiting", "tasks"} -> %{base | "state" => "waiting"}
+      {"waiting", _requests} -> %{base | "whose" => "waiting"}
+      _all -> base
+    end
+  end
 
   # ── requests ────────────────────────────────────────────────────────
 
@@ -181,11 +207,15 @@ defmodule AlterneraWeb.WorkLive.Filter do
 
     Enum.filter(tasks, fn task ->
       whose_task?(task, filters["whose"], user) and task_found?(task, needle) and
-        (filters["state"] == "" or Atom.to_string(task.state) == filters["state"]) and
+        task_state?(task.state, filters["state"]) and
         (filters["system"] == "" or to_string(task.system_id) == filters["system"]) and
         wanted?(task.due_on, task.state != :done, filters["wanted"], today)
     end)
   end
+
+  defp task_state?(_state, ""), do: true
+  defp task_state?(state, "open"), do: state != :done
+  defp task_state?(state, wanted), do: Atom.to_string(state) == wanted
 
   defp whose_task?(_task, "everyone", _user), do: true
 

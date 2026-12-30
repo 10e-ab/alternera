@@ -49,6 +49,11 @@ The filter below it narrows the list:
 - **Who has it**: **Anyone**, **Me**, **Nobody**, or a person who has
   one.
 
+The sidebar has quick filters for the same list: **All alerts**, **Open**,
+**Nobody has it** and **Mine**, the last two of the open ones. They set
+**State** and **Who has it**, and each says how many alerts it leaves
+within the time range and the other filters.
+
 It says how many alerts it shows of those in the time range; **Clear**
 puts every field back and **Refresh** reads the alerts again. Everything
 on the page follows the list: the figures, the graphs and the table.

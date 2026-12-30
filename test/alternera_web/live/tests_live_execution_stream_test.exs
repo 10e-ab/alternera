@@ -3,6 +3,7 @@ defmodule AlterneraWeb.TestsLiveExecutionStreamTest do
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
+  alias Alternera.StreamTypes
   alias Alternera.Testing.Test
   alias Alternera.Testing.TestExecution
 
@@ -168,5 +169,41 @@ defmodule AlterneraWeb.TestsLiveExecutionStreamTest do
 
       wait_until(view, &(&1 =~ "Review 1 update"))
     end
+  end
+
+  test "the sidebar's quick filters on Executions set the Result filter, live counts included",
+       ctx do
+    test = create_mock(ctx.tenant)
+    ok = record_execution(ctx.tenant, test, :success)
+    failed = record_execution(ctx.tenant, test, :failure)
+    record_execution(ctx.tenant, test, :timeout)
+
+    {:ok, view, _html} = live(ctx.conn, "/tests?tests_tab=executions")
+
+    count? = &has_element?(view, "#test-executions-quick-#{&1} .tabular-nums", "#{&2}")
+    assert count?.("all", 3)
+    assert count?.("failure", 1)
+    assert count?.("error", 0)
+    assert count?.("timeout", 1)
+
+    view |> element("#test-executions-quick-failure") |> render_click()
+    assert assert_patch(view) =~ "tests_result=failure"
+    assert has_element?(view, "#test-executions-quick-failure[aria-pressed=true]")
+    assert has_element?(view, "#test-executions-table [data-row-id='#{failed.id}']")
+    refute has_element?(view, "#test-executions-table [data-row-id='#{ok.id}']")
+    assert count?.("all", 3)
+
+    late = record_execution(ctx.tenant, test, :error)
+
+    send(
+      view.pid,
+      {:stream_batch, StreamTypes.test_executions(ctx.tenant.id),
+       %{messages: [{:test_execution, late}], count: 1, timestamp: 0, dropped: 0}}
+    )
+
+    assert_eventually(fn ->
+      assert count?.("error", 1)
+      assert count?.("all", 4)
+    end)
   end
 end

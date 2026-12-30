@@ -2627,10 +2627,12 @@ around one in a billion. `Shared.TreePaths` writes down once the
 dot-joined path arithmetic that the tests, pipelines and search trees share,
 so "collapse everything beneath this node" is a prefix operation
 over a set. On the tests and pipelines pages **Show only** (`show_only`)
-prunes the built tree to the leaves that fail or have updates
+prunes the built tree to the leaves that fail, have updates, are drafts or
+are disabled
 (`AlterneraExpandableTree.prune/2`), which keeps every path, and assigns
 the pruned tree as the page's tree, so a group's counts and bulk actions
-act on what is shown; it is an assign and not in the URL. A level draws its first 50 leaves,
+act on what is shown. The address keeps it as `tests_show` and
+`pipelines_show`. A level draws its first 50 leaves,
 always including an expanded one, and `show_more_leaves` adds 50 to what
 is drawn; a leaf that closes keeps its level as long as it was
 (`keep_shown/4`). With nothing left to narrow to, `show_only` ends by
@@ -4603,6 +4605,49 @@ Sessions, Pipelines' Executions and Stores. Where each list is a LiveView
 of its own (Systems, People and Quantum readiness; the three of Alerts) the
 slot holds `<.list_tabs>`, a `<.side_nav>` whose picks navigate. `numbered`
 on it gives its entries to the `G 1` to `G 9` shortcuts.
+
+Under such a list stand its quick filters (`Components.QuickFilters`, on
+Live's HTTP tab, Pipelines' Pipelines, Executions, Triggers and APIs,
+Tests' Mocks & Spies, Probes and Executions, Specs, Requests, Tasks,
+Alerts and Systems): filters of the page, so a pick is
+a `show_only` event and the one in use has `aria-pressed`. On Pipelines
+`assign_views/3` holds the ids of each, over every pipeline the other
+filters leave; the tree is pruned to them and the table's query limited to
+them. On Tests `TestsListTab` does the same in `assign_views/2` and is the
+one that knows: the page forwards a pick to it with `send_update/2`, and it
+answers with `:tests_list_tab_views_changed`, the counts and the filter in
+use, whenever either changes. On Live a pick sets the tab's Status filter, and the counts are
+`HttpTabStatistics.load_counts/2`, read in the statistics' task over the
+list's query without that filter. **In progress** is the status `pending`,
+which no recorded row has: the tab keeps the requests it announced and has
+not seen end (`in_flight`, at most 1,000), puts them back after each load
+and drops those the statistics' task finds recorded. The page redraws the
+counts at most once a second.
+
+Where the panel over the list has the same filters, a pick sets those, and
+the one in use is worked out from them (`QuickFilters.in_use/3`): the one
+whose pick would change nothing, or none. `SystemsLive.Filter.quick/2`,
+`WorkLive.Filter.quick/3` and `AlertsLive` each say what a pick sets, and
+count the list with each pick applied; Requests does so in the database,
+with one `Submissions.count/3` per filter. On the two Executions tabs the
+component sets its own Status or Result filter and tells the page the
+counts. Tests' come from one aggregate per load, which also gives the
+list's total, and a live execution adds one. Pipelines' list has no
+total, so its counts are a task of their own (`load_counts/1`) over the
+newest rows up to the tenant's scan limit, read with every load and at
+most every 5 seconds while executions arrive.
+
+Triggers, APIs and Specs have no such field. The pick is in the address
+(`triggers_show`, `apis_show`, and `show` on Specs) and narrows the list
+in memory; `TriggersTab` and `ApiDefinitionsTab` get it as `show_only` and
+send the page `{:tab_views, tab, counts}` when a count changes, nil while
+the drifts or the versions are being read. One in use that leaves nothing
+says so in the list's place (`quick_filter_empty/1`).
+
+`foldable` on the slot makes the list's title a button that leaves only the
+current entry. The hook keeps the folded lists' titles in
+`localStorage["alternera:sidebar-lists"]` and puts `data-list-folded` on
+`#page-sections` again after each patch.
 
 Folded, the sidebar is 3.5rem wide instead of 14.5rem. The `folded`
 variant in `app.css` holds all three causes: `data-sidebar="folded"` on

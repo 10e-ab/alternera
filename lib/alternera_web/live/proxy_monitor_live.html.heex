@@ -27,7 +27,7 @@
         else: "Real-time monitoring of proxy requests and responses"}
     </p>
   </:lede>
-  <:sections title="Live">
+  <:sections title="Traffic type" foldable>
     <.side_nav numbered label="Live" id="monitor-tabs" active={@active_tab} on_select="switch_tab">
       <:tab id="http" label="HTTP" group="" icon="hero-globe-alt" />
       <:tab id="websocket" label="WebSocket Sessions" group="" icon="hero-bolt" />
@@ -48,6 +48,43 @@
         icon="hero-chart-bar"
       />
     </.side_nav>
+    <.quick_filters
+      :if={@active_tab == "http"}
+      id="monitor-quick"
+      label="Show exchanges"
+      active={quick_filter(@filters["status"])}
+    >
+      <:filter
+        id="all"
+        label="All exchanges"
+        icon="hero-list-bullet"
+        about={counted_rows(@quick_counts)}
+        count={@quick_counts[:all]}
+      />
+      <:filter
+        id="client_errors"
+        label="Client errors (4xx)"
+        icon="hero-x-circle"
+        tone={:failing}
+        about={counted_rows(@quick_counts)}
+        count={@quick_counts[:client_errors]}
+      />
+      <:filter
+        id="server_errors"
+        label="Server errors (5xx)"
+        icon="hero-exclamation-circle"
+        tone={:error}
+        about={counted_rows(@quick_counts)}
+        count={@quick_counts[:server_errors]}
+      />
+      <:filter
+        id="in_progress"
+        label="In progress"
+        icon="hero-clock"
+        about="requests waiting for their answer now"
+        count={@quick_counts[:in_progress]}
+      />
+    </.quick_filters>
   </:sections>
   <div phx-hook="Download" id="download-handler" style="display: none;"></div>
   <%!-- No Notification hook here: Layouts.app already mounts one

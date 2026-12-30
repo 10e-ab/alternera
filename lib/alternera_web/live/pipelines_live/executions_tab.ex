@@ -22,6 +22,7 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
   alias Alternera.Proxy.RecordedClient
   alias Alternera.Proxy.TrafficQuery
   alias Alternera.Search.QueryBuilder
+  alias Alternera.SettingsCache
   alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.Components.ExchangeChanges
   alias AlterneraWeb.Live.Shared.ExpansionIds
@@ -30,11 +31,16 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
   alias AlterneraWeb.ProxyMonitor.PaginationHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.ScanCap
+  alias Ash.Query.Aggregate
 
   import AlterneraWeb.Components.PipelineExecutionComponents,
     only: [pipeline_executions_table: 1]
 
   @page_size 20
+
+  # The quick filters' counts are read again this long after a live
+  # execution, at most once in that time.
+  @recount_ms 5_000
 
   # URL param carrying this tab's expanded rows, so an expanded execution
   # survives tab switches, navigation away and back, and reloads. Published to
@@ -77,6 +83,7 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
      |> assign(:date_to, "")
      |> assign(:scan_capped_from, nil)
      |> assign(:scan_cap_limit, nil)
+     |> assign(:recount_scheduled, false)
      # The tenant's environments, for the Environment filter and the rows'
      # Environment line, read once per tenant (`assign_environments/1`).
      |> assign(:environments, [])
@@ -102,6 +109,15 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
     notify_row_expansion(expanded_rows)
     {:ok, assign(socket, :expanded_rows, expanded_rows)}
   end
+
+  # A quick filter in the page's sidebar, which is the Status filter.
+  def update(%{show_only: kind}, socket) do
+    status = if kind == "error", do: "error", else: "all"
+    {:ok, put_filters(socket, Map.put(socket.assigns.pipelines_filters, "status", status))}
+  end
+
+  def update(%{recount: true}, socket),
+    do: {:ok, socket |> assign(:recount_scheduled, false) |> load_counts()}
 
   def update(%{clear_filters: true}, socket) do
     {:ok, do_clear_pipelines_filters(socket)}
@@ -294,24 +310,7 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
       "environment" => EnvironmentTag.sanitize_filter(Map.get(filters, "environment", ""))
     }
 
-    active_count = count_active_filters(normalized_filters)
-
-    # Notify the parent for URL sync before loading: the load republishes the
-    # page, and sending the filters first puts them and the dropped page into
-    # one patch instead of two.
-    notify_parent(
-      {:url_params_changed,
-       normalized_filters |> filters_to_url_params() |> Map.put(@page_param, "")}
-    )
-
-    socket =
-      socket
-      |> assign(:pipelines_filters, normalized_filters)
-      |> assign(:pipelines_active_filter_count, active_count)
-      |> assign(:pipelines_page, 1)
-      |> load_pipeline_executions()
-
-    {:noreply, socket}
+    {:noreply, put_filters(socket, normalized_filters)}
   end
 
   def handle_event("clear_executions_filters", _params, socket) do
@@ -415,7 +414,39 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
     {:noreply, socket}
   end
 
+  # The quick filters' counts (`load_counts/1`), for the page's sidebar.
+  @impl true
+  def handle_async(:counts, {:ok, counts}, socket) do
+    send(self(), {:tab_views, "executions", counts})
+    {:noreply, socket}
+  end
+
+  def handle_async(:counts, {:exit, reason}, socket) do
+    Logger.error(
+      "Counting the pipeline executions of tenant #{socket.assigns.tenant_id} stopped: " <>
+        inspect(reason)
+    )
+
+    send(self(), {:tab_views, "executions", %{}})
+    {:noreply, socket}
+  end
+
   # Private functions
+
+  defp put_filters(socket, filters) do
+    # Notify the parent for URL sync before loading: the load republishes the
+    # page, and sending the filters first puts them and the dropped page into
+    # one patch instead of two.
+    notify_parent(
+      {:url_params_changed, filters |> filters_to_url_params() |> Map.put(@page_param, "")}
+    )
+
+    socket
+    |> assign(:pipelines_filters, filters)
+    |> assign(:pipelines_active_filter_count, count_active_filters(filters))
+    |> assign(:pipelines_page, 1)
+    |> load_pipeline_executions()
+  end
 
   # The "Started by" select's value: one of its four options, else the one
   # the list already shows (a collapsed panel posts no select, a stale client
@@ -548,7 +579,9 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
         update(socket, :pending_updates, &(&1 + length(executions)))
 
       socket.assigns.pipelines_page != 1 ->
-        update(socket, :new_executions_count, &(&1 + length(executions)))
+        socket
+        |> update(:new_executions_count, &(&1 + length(executions)))
+        |> schedule_recount()
 
       true ->
         bounds = DatetimeHelpers.id_bounds(effective_date_range(socket))
@@ -557,6 +590,7 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
         |> Enum.take(-@page_size)
         |> with_pipelines(socket)
         |> Enum.reduce(socket, &insert_live_execution(&2, &1, bounds))
+        |> schedule_recount()
     end
   end
 
@@ -940,6 +974,73 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
     |> assign(:scan_capped_from, scan_capped_from)
     |> assign(:scan_cap_limit, scan_cap_limit)
     |> stream(:pipeline_executions, executions, reset: true)
+    |> load_counts()
+  end
+
+  # How many executions each quick filter leaves, within the filters other
+  # than Status. The list itself has no total: this reads only the newest
+  # rows, up to the tenant's scan limit, in a task the list does not wait for.
+  defp load_counts(%{assigns: %{tenant_id: tenant_id, current_user: user}} = socket)
+       when is_nil(tenant_id) or is_nil(user),
+       do: socket
+
+  defp load_counts(socket) do
+    if connected?(socket) do
+      %{tenant_id: tenant_id, current_user: user, pipelines_filters: filters} = socket.assigns
+      window = effective_date_range(socket)
+      # The task's closure holds what the query needs, not the socket.
+      scope = %{assigns: Map.take(socket.assigns, [:tenant_id, :paused_at])}
+      pdict = SettingsCache.instance_pdict_entries()
+
+      start_async(socket, :counts, fn ->
+        Enum.each(pdict, fn {key, value} -> Process.put(key, value) end)
+        fetch_counts(scope, window, Map.put(filters, "status", "all"), tenant_id, user)
+      end)
+    else
+      socket
+    end
+  end
+
+  defp fetch_counts(scope, {from_date, to_date}, filters, tenant_id, user) do
+    {from_date, _capped_from, cap_limit} =
+      ScanCap.maybe_tighten_date_range(
+        from_date,
+        to_date,
+        [table: "pipeline_executions", active_filter_count: 1],
+        tenant_id
+      )
+
+    {from_id, to_id} = DatetimeHelpers.id_bounds({from_date, to_date})
+
+    aggregates = [
+      Aggregate.new!(PipelineExecution, :all, :count, []),
+      Aggregate.new!(PipelineExecution, :error, :count,
+        query: [filter: Ash.Expr.expr(success == false)]
+      )
+    ]
+
+    scope
+    |> window_query(from_id, to_id)
+    |> apply_filters(filters)
+    |> Ash.aggregate(aggregates, actor: user, tenant: tenant_id, timeout: 5_000)
+    |> case do
+      {:ok, counts} ->
+        %{all: counts.all || 0, error: counts.error || 0, cap_limit: cap_limit}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to count the pipeline executions of tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        %{}
+    end
+  end
+
+  defp schedule_recount(%{assigns: %{recount_scheduled: true}} = socket), do: socket
+
+  defp schedule_recount(socket) do
+    send_update_after(socket.assigns.myself, %{recount: true}, @recount_ms)
+    assign(socket, :recount_scheduled, true)
   end
 
   defp load_pipeline_list(socket, opts) do
