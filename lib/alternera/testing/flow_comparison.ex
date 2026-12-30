@@ -65,7 +65,9 @@ defmodule Alternera.Testing.FlowComparison do
   @doc """
   Runs the exchanges `ids` through `pipeline` and answers `FlowBatch.run/4`'s
   results, their findings as `findings/4`'s. Options: `many/4`'s but `:limit`,
-  and `:quiet_seconds`, `Proxy.ExchangeFlow.fetch/2`'s.
+  `:quiet_seconds`, `Proxy.ExchangeFlow.fetch/2`'s, and `:need_calls`: with true, a
+  request that `calls_unrecorded?/1` is `:not_compared`, with that as its one
+  finding.
   """
   @spec results([String.t()], map(), [map()], keyword()) :: [FlowBatch.result()]
   def results(ids, pipeline, pipelines, opts) do
@@ -73,19 +75,56 @@ defmodule Alternera.Testing.FlowComparison do
     tell = Keyword.get(opts, :progress, fn _done, _total -> :ok end)
     stored = Enum.map(pipelines, &PipelineTests.stored_form/1)
     scope = Keyword.get(opts, :scope, tenant.id)
+    need_calls? = Keyword.get(opts, :need_calls, false)
     total = length(ids)
     tell.(0, total)
+
+    summarise = fn run ->
+      if need_calls? and calls_unrecorded?(run),
+        do: [unrecorded()],
+        else: findings(run, stored, tenant.id, scope)
+    end
 
     ids
     |> FlowBatch.run(PipelineTests.stored_form(pipeline), stored,
       actor: actor,
       tenant: tenant.id,
       describe: &request(&1, tenant.id, scope),
-      summarise: &findings(&1, stored, tenant.id, scope),
+      summarise: summarise,
       progress: &tell.(&1, total),
       run: [{:tenant, tenant} | Keyword.take(opts, [:quiet_seconds])]
     )
-    |> Enum.map(&%{&1 | reason: shown_reason(&1.reason, tenant.id, scope)})
+    |> Enum.map(fn
+      # Only `unrecorded/0` makes a finding with this `where`.
+      %{findings: [%{where: :recording}]} = result -> %{result | outcome: :not_compared}
+      result -> %{result | reason: shown_reason(result.reason, tenant.id, scope)}
+    end)
+  end
+
+  @doc """
+  Whether `run` made a backend call where the recording has none at all: nothing
+  could answer it, so what the pipeline did after it says nothing about the
+  pipeline. It is so when only the client's side of the old platform passes
+  through the proxy.
+  """
+  @spec calls_unrecorded?(FlowRun.t()) :: boolean()
+  def calls_unrecorded?(%{old: %{calls: []}, new: %{calls: calls}}),
+    do: Enum.any?(calls, &(&1.answered_by == nil))
+
+  def calls_unrecorded?(_run), do: false
+
+  defp unrecorded do
+    %{
+      key: "recording|calls",
+      where: :recording,
+      part: "Backend calls",
+      name: nil,
+      old: nil,
+      new: nil,
+      diff: nil,
+      outcome: :not_compared,
+      note: nil
+    }
   end
 
   # What stopped a run may quote what it read.

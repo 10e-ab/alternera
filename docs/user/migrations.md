@@ -73,9 +73,17 @@ Turn on **Compare** in the environments whose requests you want to compare. The
 comparison runs the pipeline on up to 100 of the newest recorded requests of each
 with the recorded backend answers, as in
 [comparing many requests](flow-comparison.md#comparing-many-requests), so
-nothing is sent to the backends. What has to be recorded is the same. **Compare
-again** runs it once more. Requests that the old platform did not answer, such as
+nothing is sent to the backends. **Compare again** runs it once more. Requests that the old platform did not answer, such as
 one refused at the site's sign-in, are left out.
+
+The old platform's own backend calls have to be
+[recorded](flow-comparison.md#what-has-to-be-recorded) too, because they answer the
+calls the pipeline makes. A request without any recorded backend call is **not
+compared** when the pipeline makes one, and the list says **The recording has no
+backend calls**. It is so when only the clients' requests pass through here and the
+old platform calls its backends directly. It says nothing about whether the
+pipeline is right, and while no request can be compared the migration is not shown
+as ready to switch.
 
 Each difference is listed once. It names the environments it comes from, each
 with how many of the requests compared there have it, as in **Test: 3 of 9
@@ -87,7 +95,19 @@ environments:
 - **Ignore from now on** when the difference does not matter.
 - A difference that a later comparison no longer finds moves to **Fixed**.
 
-A request counts as different for as long as one of its differences is open.
+Failures are listed first: a step that failed, and an answer whose status became an
+error, such as **Status 200 → 502**. **Accept the failure** and **Ignore the
+failure** ask once more, because clients would get it. Each pair of statuses is a
+difference of its own, so an accepted 200 → 502 does not cover a 200 → 400.
+
+The card of an environment says how its last comparison came out:
+
+- **3 of 9 differ** while one of the differences of those requests is open.
+- **3 of 9 differ, all reviewed** when all of them are accepted or ignored.
+- **3 of 9 fail, all reviewed** when the new pipeline fails on them. The list of
+  migrations and the dialog that switches say so too.
+- **3 of 9 not compared** when those could not be compared.
+- **All 9 the same** only when no difference was found.
 
 ## Keep checking
 

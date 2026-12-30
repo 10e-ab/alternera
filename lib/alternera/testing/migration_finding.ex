@@ -12,7 +12,8 @@ defmodule Alternera.Testing.MigrationFinding do
   `key` names it without its values (`Testing.Difference`), so it is the same
   finding in the next comparison. The values themselves are recorded traffic
   and are not kept here, where they would outlive it and be masked for one
-  viewer: `MigrationComparison.examples/3` runs one of `exchange_ids` again.
+  viewer, but for the two statuses of an answer, which are in `key` and
+  `name`: `MigrationComparison.examples/3` runs one of `exchange_ids` again.
   """
 
   use Ash.Resource,
@@ -127,7 +128,7 @@ defmodule Alternera.Testing.MigrationFinding do
       allow_nil? false
       public? true
 
-      description "answer, order, step, copy (the old platform was asked and gave nothing to compare), or the call's method, host and path."
+      description "answer, order, step, copy (the old platform was asked and gave nothing to compare), recording (it has none of the backend calls the pipeline's could be answered from), or the call's method, host and path."
     end
 
     attribute :part, :string, allow_nil?: false, public?: true

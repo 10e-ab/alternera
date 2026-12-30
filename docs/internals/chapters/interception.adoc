@@ -7698,6 +7698,17 @@ with itself. So are requests the old platform did not answer, by the recorded
 `upstream` (`OldPlatform.handled?/1`): a refusal, a mock, another pipeline's answer,
 or an upstream that failed.
 
+A run in which the pipeline makes a backend call and the recording has none at all
+is not compared (`FlowComparison.calls_unrecorded?/1`, asked for with
+`need_calls`): the call has no answer, so the failure after it is not the
+pipeline's. Its one finding has `where` `recording`. The key of a status difference
+has both statuses, so each pair is decided by itself. A status that becomes a 4xx or
+5xx of a higher class than the old one is stored with the outcome `failed`, as a failed
+step is; the page asks again before such a finding is accepted or ignored.
+`MigrationComparison.counts/2` counts requests as `same` only without a finding,
+`decided` when all of theirs are accepted or ignored, and `failing` whatever was decided,
+which the screens go on saying.
+
 A `PipelineRelease` row is one release: `number`, per tenant, and
 `selection`, the pipeline ids and revisions it holds, pinned when it is
 made. `Releases.create/3` makes a ready one (the `:prepare` action): nothing

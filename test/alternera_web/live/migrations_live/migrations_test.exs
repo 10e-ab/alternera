@@ -66,6 +66,17 @@ defmodule AlterneraWeb.MigrationsLive.MigrationsTest do
     |> Ash.create!()
   end
 
+  defp answers!(ctx, status) do
+    [step] = ctx.pipeline.implementation
+    implement!(ctx, [put_in(step, ["settings", "status"], status)])
+  end
+
+  defp implement!(ctx, implementation) do
+    ctx.pipeline
+    |> Ash.Changeset.for_update(:update, %{implementation: implementation}, authorize?: false)
+    |> Ash.update!(tenant: ctx.tenant.id)
+  end
+
   defp spec!(ctx) do
     {:ok, spec} =
       Library.create(ctx.tenant.id, ctx.actor, %{name: "Webshop orders", features: ["Orders"]})
@@ -280,7 +291,8 @@ defmodule AlterneraWeb.MigrationsLive.MigrationsTest do
     assert has_element?(view, "#migration-next", "Review the difference below.")
 
     view |> element("button", "Accept the new way") |> render_click()
-    assert has_element?(view, "#migration-in-live", "All 1 the same")
+    assert has_element?(view, "#migration-in-live", "1 of 1 differ, all reviewed")
+    refute has_element?(view, "#migration-in-live", "the same")
     view |> element("#migration-propose-last") |> render_click()
     assert has_element?(view, "#migration-propose-dialog", "Webshop orders")
     view |> form("#migration-propose-form", text: "The state is NEW.") |> render_submit()
@@ -304,6 +316,64 @@ defmodule AlterneraWeb.MigrationsLive.MigrationsTest do
     assert has_element?(view, "#spec-migrations-table", request.title)
     {:ok, view, _html} = live(ctx.conn, ~p"/requests/#{request.id}?tab=migrations")
     assert has_element?(view, "#request-migrations-table", "Orders")
+  end
+
+  test "a failure is accepted only in its dialog, and is still said after it", ctx do
+    request!(ctx)
+    answers!(ctx, 502)
+    unit = unit!(ctx)
+    {:ok, view, _html} = live(ctx.conn, ~p"/migrations/#{unit.id}")
+    view |> element("#migration-compare-live") |> render_click()
+    render_async(view, 10_000)
+    assert has_element?(view, "#migration-differences", "Status 200 → 502")
+
+    view |> element("button", "Accept the failure…") |> render_click()
+    assert has_element?(view, "#migration-failure-dialog", "Live (default): 1 of 1 request")
+    assert has_element?(view, "#migration-in-live", "1 of 1 differ")
+    refute has_element?(view, "#migration-in-live", "reviewed")
+
+    view |> element("#migration-failure-confirm") |> render_click()
+    refute has_element?(view, "#migration-failure-dialog")
+    assert has_element?(view, "#migration-in-live", "1 of 1 fail, all reviewed")
+    assert has_element?(view, "#migration-next", "The new pipeline fails on 1 of 1 request.")
+    view |> element("#migration-switch-live") |> render_click()
+    assert has_element?(view, "#migration-switch-facts", "fails on 1 of 1 request")
+
+    {:ok, view, _html} = live(ctx.conn, ~p"/migrations")
+    assert has_element?(view, "#migrations-table", "Fails in Live (default), reviewed")
+    refute has_element?(view, "#migrations-table", "Ready to switch")
+  end
+
+  test "a site without recorded backend calls is never ready to switch", ctx do
+    request!(ctx)
+    client = create_client(ctx.tenant, %{pipelines_may_act_as: true})
+
+    call = %{
+      "id" => "stock",
+      "plugin" => "request",
+      "settings" => %{
+        "method" => "GET",
+        "url" => "https://stock.example.com/items",
+        "as_client_id" => client.id,
+        "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "stock"}}]
+      }
+    }
+
+    implement!(ctx, [call | ctx.pipeline.implementation])
+    unit = unit!(ctx)
+    {:ok, view, _html} = live(ctx.conn, ~p"/migrations/#{unit.id}")
+    view |> element("#migration-compare-live") |> render_click()
+    render_async(view, 10_000)
+
+    assert has_element?(view, "#migration-in-live", "1 of 1 not compared")
+    assert has_element?(view, "#migration-differences", "The recording has no backend calls")
+    refute has_element?(view, "#migration-differences button", "Accept the")
+    assert has_element?(view, "#migration-next", "No request in Live (default)")
+
+    view |> element("button", "Ignore from now on") |> render_click()
+    assert has_element?(view, "#migration-next", "could be compared")
+    {:ok, view, _html} = live(ctx.conn, ~p"/migrations")
+    assert has_element?(view, "#migrations-table", "Not compared in Live (default)")
   end
 
   test "a difference says which environments it comes from, and one can be chosen", ctx do

@@ -323,28 +323,15 @@ defmodule AlterneraWeb.MigrationsLive.Show do
 
   defp write_event("compare", _params, socket), do: {:noreply, compare(socket)}
 
-  defp write_event("decide", %{"id" => id, "status" => status}, socket) do
-    %{unit: unit, current_user: user} = socket.assigns
+  # A failure is not decided in passing: the dialog says what it is first.
+  defp write_event("decide", %{"id" => id, "status" => status} = params, socket) do
+    failure =
+      status in ~w(accepted ignored) and params["confirmed"] != "true" and
+        Enum.find(socket.assigns.findings, &(&1.id == id and &1.outcome == :failed))
 
-    with %{} = finding <- Enum.find(socket.assigns.findings, &(&1.id == id)),
-         :ok <- MigrationProposal.withdraw(unit, finding, user),
-         {:ok, %MigrationFinding{} = finding} <-
-           finding
-           |> Ash.Changeset.for_update(:decide, %{status: status}, opts(socket))
-           |> Ash.update() do
-      last = if finding.status == :open, do: nil, else: finding
-      {:noreply, socket |> assign(:last, last) |> reload() |> look()}
-    else
-      nil ->
-        {:noreply, socket}
-
-      {:error, message} when is_binary(message) ->
-        {:noreply, put_flash(socket, :error, message)}
-
-      {:error, error} ->
-        Logger.warning("The difference #{id} was not decided: #{ErrorMessage.detailed(error)}")
-        {:noreply, put_flash(socket, :error, ErrorMessage.human(error))}
-    end
+    if failure,
+      do: {:noreply, assign(socket, dialog: {:failure, failure, status}, dialog_error: nil)},
+      else: decide(id, status, assign(socket, :dialog, nil))
   end
 
   defp write_event("ask_propose", %{"id" => id}, socket) do
@@ -376,6 +363,30 @@ defmodule AlterneraWeb.MigrationsLive.Show do
   end
 
   defp write_event("propose", _params, socket), do: {:noreply, socket}
+
+  defp decide(id, status, socket) do
+    %{unit: unit, current_user: user} = socket.assigns
+
+    with %{} = finding <- Enum.find(socket.assigns.findings, &(&1.id == id)),
+         :ok <- MigrationProposal.withdraw(unit, finding, user),
+         {:ok, %MigrationFinding{} = finding} <-
+           finding
+           |> Ash.Changeset.for_update(:decide, %{status: status}, opts(socket))
+           |> Ash.update() do
+      last = if finding.status == :open, do: nil, else: finding
+      {:noreply, socket |> assign(:last, last) |> reload() |> look()}
+    else
+      nil ->
+        {:noreply, socket}
+
+      {:error, message} when is_binary(message) ->
+        {:noreply, put_flash(socket, :error, message)}
+
+      {:error, error} ->
+        Logger.warning("The difference #{id} was not decided: #{ErrorMessage.detailed(error)}")
+        {:noreply, put_flash(socket, :error, ErrorMessage.human(error))}
+    end
+  end
 
   defp place(socket, id), do: Enum.find(socket.assigns.row.places, &(&1.site.id == id))
 
@@ -575,6 +586,13 @@ defmodule AlterneraWeb.MigrationsLive.Show do
         error={@dialog_error}
       />
 
+      <.failure_dialog
+        :if={match?({:failure, _finding, _status}, @dialog)}
+        finding={elem(@dialog, 1)}
+        status={elem(@dialog, 2)}
+        places={@row.places}
+      />
+
       <.propose_dialog
         :if={match?({:propose, _finding}, @dialog)}
         finding={elem(@dialog, 1)}
@@ -622,12 +640,18 @@ defmodule AlterneraWeb.MigrationsLive.Show do
   end
 
   defp next_step(%{unit: unit, places: places, open: open}) do
-    case left(places) do
+    place = left(places)
+
+    case place do
       nil ->
         "Nothing. This migration is done."
 
       %{site: %{answers: :new, compare: compare?}, name: name} when open == 0 or not compare? ->
         "Mark #{name} as done once you no longer need the old platform there."
+
+      %{site: %{answers: :old}, compared: total, counts: %{not_compared: total}} when total > 0 ->
+        "No request in #{place.name} could be compared, so nothing says yet " <>
+          "whether the new pipeline is right."
 
       _place when open == 1 ->
         "Review the difference below."
@@ -641,8 +665,8 @@ defmodule AlterneraWeb.MigrationsLive.Show do
       %{compared: 0} = place ->
         not_compared(place)
 
-      place ->
-        "Switch #{place.name} to the new pipeline."
+      _ready ->
+        Enum.join(["Switch #{place.name} to the new pipeline." | before_switch(place)], " ")
     end
   end
 
@@ -836,7 +860,11 @@ defmodule AlterneraWeb.MigrationsLive.Show do
   attr :error, :any, required: true
 
   defp switch_dialog(assigns) do
-    assigns = assign(assigns, :new?, assigns.place.site.answers == :new)
+    assigns =
+      assign(assigns,
+        new?: assigns.place.site.answers == :new,
+        facts: before_switch(assigns.place)
+      )
 
     ~H"""
     <.alternera_modal
@@ -848,6 +876,14 @@ defmodule AlterneraWeb.MigrationsLive.Show do
       <:body>
         <.callout :if={@error} kind={:error} id="migration-switch-error" class="mb-4">
           {@error}
+        </.callout>
+        <.callout
+          :if={!@new? and @facts != []}
+          kind={:warning}
+          id="migration-switch-facts"
+          class="mb-4"
+        >
+          {Enum.join(@facts, " ")}
         </.callout>
         <p class="text-sm text-gray-700 dark:text-gray-200">
           <%= if @new? do %>
@@ -865,6 +901,55 @@ defmodule AlterneraWeb.MigrationsLive.Show do
         <.alternera_button variant="secondary" phx-click="close_dialog">Cancel</.alternera_button>
         <.alternera_button id="migration-switch-confirm" variant="primary" phx-click="switch">
           Switch
+        </.alternera_button>
+      </:actions>
+    </.alternera_modal>
+    """
+  end
+
+  attr :finding, :map, required: true
+  attr :status, :string, required: true
+  attr :places, :list, required: true
+
+  defp failure_dialog(assigns) do
+    assigns =
+      assign(assigns,
+        verb: if(assigns.status == "accepted", do: "Accept", else: "Ignore"),
+        seen_in: seen_in(assigns.finding, assigns.places)
+      )
+
+    ~H"""
+    <.alternera_modal
+      id="migration-failure-dialog"
+      show
+      title={"#{@verb} that the new pipeline fails?"}
+      on_cancel="close_dialog"
+    >
+      <:body>
+        <p class="break-words text-sm font-semibold text-gray-900 dark:text-white">
+          {title(@finding)}
+        </p>
+        <ul class="mb-4 text-sm text-gray-700 dark:text-gray-200">
+          <li :for={%{place: place, ids: ids} <- @seen_in}>
+            {place.name}: {number(length(ids))} of {requests(place.compared)}
+          </li>
+        </ul>
+        <p class="text-sm text-gray-700 dark:text-gray-200">
+          Do this only when clients are meant to get it. The migration goes on saying that the new pipeline fails on these
+          requests.
+        </p>
+      </:body>
+      <:actions>
+        <.alternera_button variant="secondary" phx-click="close_dialog">Cancel</.alternera_button>
+        <.alternera_button
+          id="migration-failure-confirm"
+          variant="danger"
+          phx-click="decide"
+          phx-value-id={@finding.id}
+          phx-value-status={@status}
+          phx-value-confirmed="true"
+        >
+          {@verb} the failure
         </.alternera_button>
       </:actions>
     </.alternera_modal>
@@ -1121,26 +1206,26 @@ defmodule AlterneraWeb.MigrationsLive.Show do
       </div>
       <div class="mt-1 break-words text-gray-700 dark:text-gray-200">
         <span class={
-          @finding.where not in ~w(answer order step copy) && "break-all font-mono text-xs"
+          @finding.where not in ~w(answer order step copy recording) && "break-all font-mono text-xs"
         }>
           {where(@finding)}
         </span>
       </div>
       <.values
-        :if={@finding.status != :fixed and @finding.where != "copy" and @can_write}
+        :if={@finding.status != :fixed and @finding.where not in ~w(copy recording) and @can_write}
         example={@example}
       />
       <div class="mt-3 flex flex-wrap items-center gap-2">
         <%= if @can_write and @finding.status == :open do %>
           <button
-            :if={@finding.where != "copy"}
+            :if={@finding.where not in ~w(copy recording)}
             type="button"
             class="alternera-btn alternera-btn-secondary alternera-btn-sm"
             phx-click="decide"
             phx-value-id={@finding.id}
             phx-value-status="accepted"
           >
-            Accept the new way
+            {if @finding.outcome == :failed, do: "Accept the failure…", else: "Accept the new way"}
           </button>
           <button
             type="button"
@@ -1149,7 +1234,7 @@ defmodule AlterneraWeb.MigrationsLive.Show do
             phx-value-id={@finding.id}
             phx-value-status="ignored"
           >
-            Ignore from now on
+            {if @finding.outcome == :failed, do: "Ignore the failure…", else: "Ignore from now on"}
           </button>
           <span
             :if={length(@places) > 1}
@@ -1254,6 +1339,8 @@ defmodule AlterneraWeb.MigrationsLive.Show do
   defp title(%{where: "step", outcome: :failed, part: part}), do: "The step #{part} failed"
   defp title(%{where: "step", part: part}), do: "The step #{part} was not run"
   defp title(%{where: "copy"}), do: "The old platform could not be asked"
+  defp title(%{where: "recording"}), do: "The recording has no backend calls"
+  defp title(%{where: "answer", part: "Status", name: "" <> statuses}), do: "Status #{statuses}"
   defp title(%{where: "order"}), do: "The calls come in another order"
   defp title(%{part: "Call"}), do: "Only one side makes this call"
   defp title(%{part: part, name: nil}), do: "#{part} differs"
@@ -1262,11 +1349,14 @@ defmodule AlterneraWeb.MigrationsLive.Show do
   defp where(%{where: "answer"}), do: "Answer to the client"
   defp where(%{where: "order"}), do: "Backend calls"
   defp where(%{where: "copy", part: why}), do: why
+
+  defp where(%{where: "recording"}),
+    do:
+      "The new pipeline calls a backend, and no call of the old platform is recorded to answer it from. " <>
+        "This says nothing about whether the pipeline is right."
+
   defp where(%{where: "step"}), do: "New pipeline"
   defp where(%{where: where}), do: where
-
-  defp requests(1), do: "1 request"
-  defp requests(count), do: "#{number(count)} requests"
 
   # A difference the last comparison did not find keeps its requests from before.
   defp seen(%{last_seen_at: at, exchange_ids: [_one]}, %{compared_at: at}, _timezone),
