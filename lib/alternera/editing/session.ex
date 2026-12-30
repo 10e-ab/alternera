@@ -104,8 +104,10 @@ defmodule Alternera.Editing.Session do
   edits simply follows the stored document.
 
   The session stops `idle_ms` (default ten minutes, `:editing_idle_ms` in
-  the application environment) after its last participant left. The draft row
-  stays, except a new document's, which nobody could find again.
+  the application environment) after its last participant left, unless a
+  process that can still open it holds it (`hold/1`, the Workbench for a tab
+  not drawn). The draft row stays, except a new document's, which nobody
+  could find again.
 
   A new pipeline's draft created or discarded ends for good: how goes in
   `Editing.EndedDrafts` before anyone hears of it, so its key can never be
@@ -196,6 +198,8 @@ defmodule Alternera.Editing.Session do
     :ops_history,
     :rate_per_s,
     :poll_timer,
+    # The processes that hold the session open (`hold/1`), by monitor.
+    holders: %{},
     seed: %{},
     # What a new document's changes are measured against: `seed` unless
     # the opener gave another (`base_seed`), as for a pipeline seeded from
@@ -326,6 +330,19 @@ defmodule Alternera.Editing.Session do
   @spec discard(pid(), String.t()) :: :ok | {:error, term()}
   def discard(session, participant_id),
     do: GenServer.call(session, {:discard, participant_id}, @call_timeout)
+
+  @doc """
+  Keeps the session, and so a new document's draft, while the calling
+  process lives, without being a participant: a Workbench tab that is open
+  but not drawn has left, and is the only way back to that draft. Once per
+  process, until `release/1` or its exit.
+  """
+  @spec hold(pid()) :: :ok
+  def hold(session), do: GenServer.call(session, :hold, @call_timeout)
+
+  @doc "Lets go of what `hold/1` held: without participants the session idles out again."
+  @spec release(pid()) :: :ok
+  def release(session), do: GenServer.cast(session, {:release, self()})
 
   @doc "Leaves the session."
   @spec leave(pid(), String.t()) :: :ok
@@ -603,6 +620,15 @@ defmodule Alternera.Editing.Session do
     end
   end
 
+  def handle_call(:hold, {pid, _tag}, state) do
+    if pid in Map.values(state.holders) do
+      {:reply, :ok, state}
+    else
+      holders = Map.put(state.holders, Process.monitor(pid), pid)
+      {:reply, :ok, cancel_idle(%{state | holders: holders})}
+    end
+  end
+
   def handle_call({:leave, participant_id}, _from, state) do
     state = drop_participant(state, participant_id)
     {:reply, :ok, schedule_idle(state)}
@@ -670,6 +696,12 @@ defmodule Alternera.Editing.Session do
   @impl true
   # Casts: the observer (a LiveView mounting, a Workbench tab drawn) never
   # waits on a session busy with something else.
+  def handle_cast({:release, pid}, state) do
+    {released, holders} = Enum.split_with(state.holders, fn {_ref, holder} -> holder == pid end)
+    for {ref, _pid} <- released, do: Process.demonitor(ref, [:flush])
+    {:noreply, schedule_idle(%{state | holders: Map.new(holders)})}
+  end
+
   def handle_cast({:observe, pid}, state) do
     if Enum.any?(state.observers, fn {_ref, observer} -> observer == pid end) do
       {:noreply, state}
@@ -728,6 +760,10 @@ defmodule Alternera.Editing.Session do
   end
 
   @impl true
+  def handle_info({:DOWN, ref, :process, _pid, _reason}, %{holders: holders} = state)
+      when is_map_key(holders, ref),
+      do: {:noreply, schedule_idle(%{state | holders: Map.delete(holders, ref)})}
+
   def handle_info({:DOWN, ref, :process, _pid, _reason}, state) do
     case Enum.find(state.participants, fn {_id, participant} -> participant.ref == ref end) do
       {participant_id, _participant} ->
@@ -762,7 +798,7 @@ defmodule Alternera.Editing.Session do
   # editor is gone (its key is random), so the draft goes with the session.
   def handle_info(:idle_stop, state) do
     cond do
-      state.participants != %{} ->
+      state.participants != %{} or state.holders != %{} ->
         {:noreply, state}
 
       new_document?(state) ->
@@ -2154,7 +2190,8 @@ defmodule Alternera.Editing.Session do
     end
   end
 
-  defp schedule_idle(%{participants: participants} = state) when participants == %{} do
+  defp schedule_idle(%{participants: participants, holders: holders} = state)
+       when participants == %{} and holders == %{} do
     state = cancel_idle(state)
     %{state | idle_timer: Process.send_after(self(), :idle_stop, state.idle_ms)}
   end

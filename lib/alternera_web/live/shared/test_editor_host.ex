@@ -52,6 +52,7 @@ defmodule AlterneraWeb.Live.Shared.TestEditorHost do
     * `{:session, editor_id, pid, client_id}` — the editor `editor_id`
       joined this editing session; the host leaves it once that editor is
       no longer shown;
+    * `:no_session` — the editor shown could join none and edits without;
     * `{:forward, key, message}` — a message of the editing session `key`
       for the editor shown (`send_update` with `editing_message:` and
       `editing_key:`);
@@ -71,6 +72,7 @@ defmodule AlterneraWeb.Live.Shared.TestEditorHost do
   @type effect ::
           :none
           | {:session, term(), pid(), String.t()}
+          | :no_session
           | {:forward, term(), term()}
           | {:discarded, String.t()}
           | {:kept_open, map()}
@@ -291,6 +293,8 @@ defmodule AlterneraWeb.Live.Shared.TestEditorHost do
 
   def message({:test_editor_session, editor_id, pid, client_id}, state),
     do: {{:session, editor_id, pid, client_id}, state}
+
+  def message({:test_editor_no_session}, state), do: {:no_session, state}
 
   def message({:editing, key, message}, state), do: {{:forward, key, message}, state}
 

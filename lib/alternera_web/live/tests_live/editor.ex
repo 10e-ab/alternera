@@ -1891,12 +1891,18 @@ defmodule AlterneraWeb.TestsLive.Editor do
             inspect(error)
         )
 
-        assign(socket, :editing, nil)
+        without_session(socket)
     end
   catch
     :exit, reason ->
       Logger.error("TestsLive.Editor: the editing session did not answer: #{inspect(reason)}")
-      assign(socket, :editing, nil)
+      without_session(socket)
+  end
+
+  # The host hears it: these edits are in no draft.
+  defp without_session(socket) do
+    notify_host(socket, {:test_editor_no_session})
+    assign(socket, :editing, nil)
   end
 
   # Joins in `mode`. Without the `:collaborative_editing` gate a session
