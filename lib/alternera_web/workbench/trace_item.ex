@@ -28,8 +28,7 @@ defmodule AlterneraWeb.Workbench.TraceItem do
   (`pipeline_executions_show`), which the monitor's modal hides: Show opens
   the flow of the member's innermost pipeline, and All steps the member's
   pipeline executions, as a tab after this one, as a member's test execution
-  Show does (all are `data-workbench-open` links the hook catches; an All
-  steps click it did not catch arrives here as `show_pipeline_executions`).
+  Show does (all are `Components.ItemLink`s).
 
   Peeked values live in this component and go with it: switching tabs draws
   every value masked again.
@@ -58,6 +57,9 @@ defmodule AlterneraWeb.Workbench.TraceItem do
 
   @impl AlterneraWeb.Workbench.Item
   def valid_id?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
+
+  @impl AlterneraWeb.Workbench.Item
+  def path(id), do: {"/exchanges/#{id}/trace", []}
 
   @impl AlterneraWeb.Workbench.Item
   def load(id, %{current_user: user, tenant_id: tenant_id}) do
@@ -118,6 +120,7 @@ defmodule AlterneraWeb.Workbench.TraceItem do
       |> assign(:tenant_id, tab.tenant_id)
       |> assign(:timezone, assigns[:timezone] || "UTC")
       |> assign(:return_to, assigns[:return_to] || ~p"/monitor")
+      |> assign(:pane, assigns[:pane] || 0)
       |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))
 
     {:ok,
@@ -129,7 +132,7 @@ defmodule AlterneraWeb.Workbench.TraceItem do
     ~H"""
     <%!-- data-place-private: recorded traffic (assets/js/assistant_place.js). --%>
     <div
-      id={AlterneraWeb.Workbench.item_dom_id(@key)}
+      id={Workbench.item_dom_id(@key, @pane)}
       data-workbench-item={@key}
       data-place-private
     >
@@ -203,21 +206,6 @@ defmodule AlterneraWeb.Workbench.TraceItem do
         Logger.warning("[#{@log}] show_trace with a malformed trace: #{inspect(trace)}")
         {:noreply, socket}
     end
-  end
-
-  # A member's All steps that the hook did not catch: a tab
-  # of their own, after this one, in this tab's tenant.
-  def handle_event("show_pipeline_executions", %{"exchange-id" => id}, socket) do
-    if TraceMembers.member?(socket.assigns.modal, id) do
-      send(self(), {:workbench_open, "pipeline-executions:" <> id, socket.assigns.tenant_id})
-    else
-      Logger.warning(
-        "[#{@log}] show_pipeline_executions for #{inspect(id)}, which is not a member of " <>
-          "trace #{inspect(socket.assigns.modal[:trace_hex])}; ignored"
-      )
-    end
-
-    {:noreply, socket}
   end
 
   # What an open member's details send (peeking, a body's controls, the

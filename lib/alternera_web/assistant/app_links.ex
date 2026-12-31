@@ -299,7 +299,7 @@ defmodule AlterneraWeb.Assistant.AppLinks do
       {PipelinesLive.Index, :index} => ~w(pipelines_row_expanded),
       {PipelinesLive.Flow, :show} => ~w(step),
       {TestsLive, :index} => ~w(tests_row_expanded),
-      {TestsLive, :edit} => [],
+      {AlterneraWeb.ItemLive, :test} => [],
       {TestsLive, :history} => [],
       {TenantShowLive, :show} => ~w(group),
       # A page of the user guide; its heading goes in the fragment, see

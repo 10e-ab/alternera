@@ -4,6 +4,7 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
   Used by the Executions tab on the Pipelines page.
   """
   use Phoenix.Component
+  import AlterneraWeb.Components.ItemLink, only: [item_link: 1]
   import AlterneraWeb.Components.Duration, only: [format_us: 1, format_ms: 1]
   use Gettext, backend: AlterneraWeb.Gettext
 
@@ -624,23 +625,18 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
             <.details_field :if={loaded?(@execution.pipeline)} label="Pipeline Name">
               <%!-- The pipeline's flow, previewing this exchange in a Workbench
                     tab. --%>
-              <.link
-                data-workbench-open={
+              <.item_link
+                item={
                   FlowComponents.workbench_key(@execution.pipeline.id, @execution.exchange_id,
-                    tab: :executions
-                  )
-                }
-                navigate={
-                  FlowComponents.flow_path(@execution.pipeline.id, @execution.exchange_id,
-                    tenant_id: @execution.pipeline.tenant_id,
                     tab: :executions
                   )
                 }
                 class="text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
                 data-no-expand
+                tenant_id={@execution.pipeline.tenant_id}
               >
                 {@execution.pipeline.name}
-              </.link>
+              </.item_link>
             </.details_field>
 
             <.details_field
@@ -1119,45 +1115,38 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
       id={"pipeline-execution-actions-#{@execution.id}"}
       class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700 flex items-center gap-3"
     >
-      <.link
+      <.item_link
         :if={@execution.exchange_id}
-        navigate={"/search?exchange_id=#{@execution.exchange_id}"}
-        data-workbench-open={"exchange:#{@execution.exchange_id}"}
+        item={"exchange:#{@execution.exchange_id}"}
         data-no-expand
         class="alternera-btn alternera-btn-outline"
       >
         <span class="hero-arrow-top-right-on-square w-4 h-4 mr-2" /> View Exchange
-      </.link>
+      </.item_link>
       <%!-- An inline Async scope's run: the exchange whose step started it. --%>
-      <.link
+      <.item_link
         :if={starting_exchange_id(@execution)}
         id={"pipeline-execution-started-by-#{@execution.id}"}
-        navigate={"/search?exchange_id=#{starting_exchange_id(@execution)}"}
-        data-workbench-open={"exchange:#{starting_exchange_id(@execution)}"}
+        item={"exchange:#{starting_exchange_id(@execution)}"}
         data-no-expand
         title={async_run_title(@execution)}
         class="alternera-btn alternera-btn-outline"
       >
         <span class="hero-arrow-uturn-left w-4 h-4 mr-2" /> Starting exchange
-      </.link>
-      <.link
+      </.item_link>
+      <.item_link
         :if={loaded?(@execution.pipeline)}
-        navigate={
-          FlowComponents.flow_path(@execution.pipeline.id, @execution.exchange_id,
-            tenant_id: @execution.pipeline.tenant_id,
-            tab: :executions
-          )
-        }
-        data-workbench-open={
+        item={
           FlowComponents.workbench_key(@execution.pipeline.id, @execution.exchange_id,
             tab: :executions
           )
         }
         data-no-expand
         class="alternera-btn alternera-btn-outline"
+        tenant_id={@execution.pipeline.tenant_id}
       >
         <span class="hero-rectangle-group w-4 h-4 mr-2" /> View pipeline
-      </.link>
+      </.item_link>
       <.save_test_button execution={@execution} class="alternera-btn alternera-btn-outline">
         <span class="hero-document-plus w-4 h-4 mr-2" /> Save as test
       </.save_test_button>
@@ -1288,16 +1277,6 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
     """
   end
 
-  # Search on the execution's exchange, in the execution's tenant.
-  defp exchange_search_href(execution) do
-    query =
-      %{"exchange_id" => execution.exchange_id, "tenant_id" => Map.get(execution, :tenant_id)}
-      |> Enum.reject(fn {_key, value} -> value in [nil, ""] end)
-      |> URI.encode_query()
-
-    "/search?" <> query
-  end
-
   @doc """
   The execution whose pipeline the modal's View pipeline opens: the
   innermost pipeline of the cascade that still exists, the one that most
@@ -1382,7 +1361,7 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
         </span>
       </div>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-x-6">
-        <%!-- Show: the exchange as a Workbench tab (`data-workbench-open`);
+        <%!-- Show: the exchange as a Workbench tab (`item_link`);
              the link itself is Search on the exchange. --%>
         <.details_field
           :if={@execution.exchange_id}
@@ -1393,15 +1372,15 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
           copy
         >
           <p class="text-sm text-gray-600 dark:text-gray-300 font-mono">{@execution.exchange_id}</p>
-          <.link
+          <.item_link
             id={"#{@id_prefix}pipeline-executions-exchange-show"}
-            navigate={exchange_search_href(@execution)}
-            data-workbench-open={"exchange:#{@execution.exchange_id}"}
+            tenant_id={Map.get(@execution, :tenant_id)}
+            item={"exchange:#{@execution.exchange_id}"}
             title="Show this exchange"
             class="alternera-btn alternera-btn-outline alternera-btn-xs shrink-0"
           >
             Show
-          </.link>
+          </.item_link>
         </.details_field>
         <.details_field
           :if={@execution.request_id}
@@ -1556,26 +1535,21 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
           </.save_test_button>
           <%!-- The pipeline: its flow, where it is edited, previewing this
              exchange, in a Workbench tab (`Workbench.PipelineFlowItem`). --%>
-          <.link
+          <.item_link
             :if={loaded?(@execution.pipeline)}
             id={"#{@dom}-pipeline"}
-            data-workbench-open={
+            item={
               FlowComponents.workbench_key(@execution.pipeline.id, @execution.exchange_id,
-                tab: :executions
-              )
-            }
-            navigate={
-              FlowComponents.flow_path(@execution.pipeline.id, @execution.exchange_id,
-                tenant_id: @execution.pipeline.tenant_id,
                 tab: :executions
               )
             }
             title="The pipeline, previewing this exchange"
             aria-label={"Pipeline #{@execution.pipeline.name}"}
             class="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
+            tenant_id={@execution.pipeline.tenant_id}
           >
             <.icon name="hero-rectangle-group" class="w-3.5 h-3.5" /> Pipeline
-          </.link>
+          </.item_link>
         </span>
       </header>
 
@@ -2294,25 +2268,20 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
           </span>
           <%!-- The called pipeline: its flow, previewing this exchange.
                A literal span rather than <.icon>: a stream row. --%>
-          <.link
+          <.item_link
             :if={row.called && called_exists?(row.called, @call_links)}
             id={"#{@id}-#{row.position}-called-pipeline"}
-            data-workbench-open={
+            item={
               FlowComponents.workbench_key(row.called.id, @call_links.exchange_id, tab: :executions)
-            }
-            navigate={
-              FlowComponents.flow_path(row.called.id, @call_links.exchange_id,
-                tenant_id: @call_links.tenant_id,
-                tab: :executions
-              )
             }
             data-no-expand
             title="The called pipeline, previewing this exchange"
             aria-label={"Pipeline #{called_name(row.called, @call_links)}"}
             class="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
+            tenant_id={@call_links.tenant_id}
           >
             <span class="hero-rectangle-group w-3.5 h-3.5" /> Pipeline
-          </.link>
+          </.item_link>
           <%!-- The run an Async step started, an exchange of its own.
                A literal span rather than <.icon>: a stream row. --%>
           <.link

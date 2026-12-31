@@ -71,9 +71,6 @@ defmodule AlterneraWeb.WorkbenchTestEditorOpenersTest do
         do: DynamicSupervisor.terminate_child(Alternera.Editing.SessionSupervisor, pid)
   end
 
-  defp params(path),
-    do: path |> URI.parse() |> Map.get(:query) |> Kernel.||("") |> URI.decode_query()
-
   defp new_key(exchange, type),
     do: "test:new?" <> URI.encode_query(%{"from_exchange" => exchange.id, "type" => type})
 
@@ -136,36 +133,6 @@ defmodule AlterneraWeb.WorkbenchTestEditorOpenersTest do
 
       view |> element("#new-test-menu-spy") |> render_click()
       assert_push_event(view, "workbench:open", %{item: "test:new?type=spy"})
-      refute has_element?(view, "#p0-test-editor-form")
-    end
-
-    test "/tests/:id/edit opens the tab and shows the list with its parameters",
-         %{conn: conn} = ctx do
-      {:ok, view, _html} =
-        live(conn, "/tests/#{ctx.mock.id}/edit?tests_name=Opened&return_to=%2Fmonitor")
-
-      item = "test:#{ctx.mock.id}"
-      assert_push_event(view, "workbench:open", %{item: ^item})
-
-      path = assert_patch(view)
-      assert URI.parse(path).path == "/tests"
-      assert params(path)["tests_name"] == "Opened"
-      refute Map.has_key?(params(path), "return_to")
-      refute has_element?(view, "#p0-test-editor-form")
-    end
-
-    test "/tests/new opens a new test's tab with its seed and shows the list",
-         %{conn: conn} = ctx do
-      {:ok, view, _html} =
-        live(conn, "/tests/new?type=spy&from_exchange=#{ctx.exchange.id}&return_to=%2Fmonitor")
-
-      item = new_key(ctx.exchange, "spy")
-      assert_push_event(view, "workbench:open", %{item: ^item})
-
-      path = assert_patch(view)
-      assert URI.parse(path).path == "/tests"
-      refute Map.has_key?(params(path), "from_exchange")
-      refute Map.has_key?(params(path), "type")
       refute has_element?(view, "#p0-test-editor-form")
     end
 

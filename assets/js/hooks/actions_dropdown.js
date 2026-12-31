@@ -95,6 +95,8 @@ export default {
     };
 
     this.el.addEventListener("click", this.onClick);
+    // A link the Workbench opened as a tab, whose click never gets here.
+    this.el.addEventListener("workbench:taken", () => this.close());
     this.el.addEventListener("keydown", this.onKeydown);
 
     // A fixed menu is placed against the viewport once, as it opens: a

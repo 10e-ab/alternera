@@ -492,10 +492,10 @@ defmodule AlterneraWeb.WorkbenchFlowCompareTest do
     view = mount_workbench(ctx.conn)
 
     open(view, "exchange:#{exchange.id}")
-    assert has_element?(view, "button[data-workbench-open='flow-compare:#{exchange.id}']")
+    assert has_element?(view, "a[data-workbench-open='flow-compare:#{exchange.id}']")
 
     open(view, "exchange:#{call.id}")
-    refute has_element?(view, "button[data-workbench-open='flow-compare:#{call.id}']")
+    refute has_element?(view, "[data-workbench-open='flow-compare:#{call.id}']")
   end
 
   test "its keys are an exchange's id, with a pipeline's after it" do
@@ -650,5 +650,48 @@ defmodule AlterneraWeb.WorkbenchFlowCompareTest do
     log = capture_log(fn -> open(view, "flow-compare-many:#{pipeline.id}:#{exchange.id}") end)
     assert log =~ "may not"
     refute has_element?(view, "#p0-flow-batch")
+  end
+
+  # -- As a page (ItemLive) -----------------------------------------------------
+
+  test "the page compares, and its address follows the pipeline picked", ctx do
+    exchange = flow(ctx.tenant)
+    pipeline(ctx, "A")
+    chosen = pipeline(ctx, "B")
+
+    {:ok, view, _html} = live(ctx.conn, Workbench.item_path("flow-compare:#{exchange.id}"))
+    refute has_element?(view, "#page-flow-compare-summary")
+
+    view
+    |> element("#page-flow-compare-pick")
+    |> render_change(%{"pipeline_id" => chosen.id})
+
+    settled(view)
+    assert has_element?(view, "#page-flow-compare-summary[data-result=same]", "Same answer")
+
+    path = Workbench.item_path("flow-compare:#{exchange.id}:#{chosen.id}", ctx.tenant.id)
+    assert_patch(view, path)
+
+    {:ok, again, _html} = live(ctx.conn, path)
+    settled(again)
+    assert has_element?(again, "#page-flow-compare-summary[data-result=same]")
+    # The pipeline compared with is the page's own: no link of the menu's has it.
+    refute has_element?(again, "nav a[href*='pipeline=']")
+  end
+
+  test "the page of many requests runs them once it is connected", ctx do
+    exchange = flow(ctx.tenant)
+    pipeline = pipeline(ctx, "Customer")
+    path = Workbench.item_path("flow-compare-many:#{pipeline.id}:#{exchange.id}")
+
+    # The dead render starts no run: the button waits for the connected one.
+    html = ctx.conn |> get(path) |> html_response(200)
+    assert html =~ "workbench-flow-batch-run-page"
+
+    {:ok, view, _html} = live(ctx.conn, path)
+
+    assert_eventually(fn ->
+      assert has_element?(view, "#workbench-flow-batch-run-page:not([disabled])")
+    end)
   end
 end

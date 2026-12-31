@@ -818,28 +818,6 @@ defmodule AlterneraWeb.WorkbenchReplayItemTest do
   end
 
   describe "the pages' ways in" do
-    test "the Monitor's Replay", %{conn: conn} = ctx do
-      {:ok, view, _html} = live(conn, ~p"/monitor?monitor_tab=http")
-      expected = key(ctx.exchange)
-
-      view
-      |> with_target("#http-tab")
-      |> render_click("replay_exchange", %{"request_id" => ctx.exchange.id})
-
-      assert_push_event(view, "workbench:open", %{item: ^expected})
-      refute has_element?(view, "#monitor-replay-modal")
-    end
-
-    test "Search's Replay", %{conn: conn} = ctx do
-      {:ok, view, _html} = live(conn, ~p"/search")
-      expected = key(ctx.exchange)
-
-      render_click(view, "replay_exchange", %{"request_id" => ctx.exchange.id})
-
-      assert_push_event(view, "workbench:open", %{item: ^expected})
-      refute has_element?(view, "#search-replay-modal")
-    end
-
     test "the flow page's Send request", %{conn: conn} = ctx do
       pipeline = pipeline(ctx.tenant, %{host_pattern: "wbreplay-new.example.test"})
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_tab=executions")
@@ -855,10 +833,11 @@ defmodule AlterneraWeb.WorkbenchReplayItemTest do
     test "the exchange tab's Replay", %{conn: conn} = ctx do
       view = mount_workbench(conn)
       open(view, "exchange:#{ctx.exchange.id}")
-      view |> element("#workbench-exchange-replay") |> render_click()
-      render(view)
 
-      assert tab_keys(view) == ["exchange:#{ctx.exchange.id}", key(ctx.exchange)]
+      assert has_element?(
+               view,
+               ~s(a#workbench-exchange-replay[data-workbench-open="#{key(ctx.exchange)}"])
+             )
     end
 
     test "the flow tab's Send request", %{conn: conn} = ctx do

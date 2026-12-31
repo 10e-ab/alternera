@@ -333,7 +333,7 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTabTest do
 
     assert view
            |> element("#pipeline-execution-started-by-#{run.id}")
-           |> render() =~ "/search?exchange_id=#{starting}"
+           |> render() =~ "/exchanges/#{starting}"
   end
 
   test "a consumed message's run is marked, and expanded shows its message and verdict", %{

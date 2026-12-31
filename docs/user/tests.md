@@ -586,7 +586,8 @@ response without the header is left alone.
 ## The test editor
 
 The [editor](app:/tests/new) opens as a tab in the
-[Workbench](workbench.md), headed **Create New
+[Workbench](workbench.md), or as a page with
+[No Workbench](workbench.md#no-workbench) chosen, headed **Create New
 Mock**, **Edit Spy**, and so on, with **Save** and **Close** at the
 bottom. **Save** keeps the editor open: a new test is created and the
 editor stays on it, with a toast whose **Edit mock** / **Edit spy** link

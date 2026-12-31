@@ -34,7 +34,6 @@ defmodule AlterneraWeb.RequestLive.Drafts do
   alias AlterneraWeb.DraftUpToDate
   alias AlterneraWeb.PipelinesLive.FlowComponents
   alias AlterneraWeb.PipelinesLive.FlowRequestDraft
-  alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
   attr :request, :map, required: true
   attr :drafts, :list, required: true, doc: "`Intakes.Drafts.for_request/2`"
@@ -96,16 +95,13 @@ defmodule AlterneraWeb.RequestLive.Drafts do
             </p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
-            <.link
+            <.item_link
               id={"request-draft-#{entry.draft.id}-open"}
               class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-              navigate={editor_path(@tenant_query, @request.id, entry.pipeline.id)}
-              data-workbench-open={
-                FlowComponents.workbench_key(entry.pipeline.id, nil, request_draft: @request.id)
-              }
+              item={FlowComponents.workbench_key(entry.pipeline.id, nil, request_draft: @request.id)}
             >
               Open the draft
-            </.link>
+            </.item_link>
             <DraftUpToDate.button
               :if={@writes and entry.behind > 0}
               id={"request-draft-#{entry.draft.id}-up-to-date"}
@@ -421,14 +417,6 @@ defmodule AlterneraWeb.RequestLive.Drafts do
 
   defp take_words([]), do: "Create a draft"
   defp take_words(_drafts), do: "Create another draft"
-
-  @doc "The page of request `request_id`'s draft of a pipeline."
-  @spec editor_path(map(), String.t(), String.t()) :: String.t()
-  def editor_path(tenant_query, request_id, pipeline_id) do
-    SystemsComponents.href(tenant_query, FlowComponents.flow_path(pipeline_id), %{
-      "request_draft" => request_id
-    })
-  end
 
   defp link_prompt(request) do
     "Link a pipeline to request #{request.id} (#{request.title}) with link_request. " <>

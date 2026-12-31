@@ -123,18 +123,15 @@ defmodule AlterneraWeb.Workbench.PipelineTestEditorView do
         </.form>
         <span class="text-sm text-gray-600 dark:text-gray-300">
           of
-          <button
+          <.item_link
             :if={@owner_link}
-            type="button"
             id={@dom_prefix <> "pte-owner"}
-            data-workbench-open={
-              AlterneraWeb.PipelinesLive.FlowComponents.workbench_key(to_string(@owner.id))
-            }
+            item={AlterneraWeb.PipelinesLive.FlowComponents.workbench_key(to_string(@owner.id))}
             title="Open the pipeline's flow in the Workbench"
             class="font-medium text-blue-600 hover:underline dark:text-blue-400"
           >
             {@owner.name}
-          </button>
+          </.item_link>
           <span :if={not @owner_link} id={@dom_prefix <> "pte-owner-name"}>{@owner.name}</span>
         </span>
         <div class="flex items-center gap-1.5">

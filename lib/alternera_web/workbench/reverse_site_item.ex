@@ -104,6 +104,12 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
   defp uuid?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
 
   @impl Workbench.Item
+  def path(id) do
+    {tenant_id, site_id} = parse_id(id)
+    {"/reverse-sites/#{site_id}", tenant_id: tenant_id}
+  end
+
+  @impl Workbench.Item
   def load(id, %{current_user: current_user}) do
     {tenant_id, site_id} = parse_id(id)
 
@@ -162,7 +168,7 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
   """
   attr :state, :map, required: true
   attr :target, :string, required: true
-  attr :pane, :integer, required: true
+  attr :pane, :any, required: true, doc: "the pane it is in (`Workbench.pane_id/2`)"
 
   @impl Workbench.Item
   def actions(assigns) do
@@ -270,6 +276,7 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
     {:ok,
      socket
      |> assign(:key, tab.key)
+     |> assign(:pane, assigns[:pane] || 0)
      |> assign(:state, tab.state)
      |> assign(:current_user, current_user)
      |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0) <> "reverse-site-")}
@@ -462,7 +469,7 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
     assigns = assign(assigns, :sections, sections(assigns.state))
 
     ~H"""
-    <div id={Workbench.item_dom_id(@key)} data-workbench-item={@key} class="text-sm">
+    <div id={Workbench.item_dom_id(@key, @pane)} data-workbench-item={@key} class="text-sm">
       <form
         id={@dom_prefix <> "form"}
         phx-change="change"

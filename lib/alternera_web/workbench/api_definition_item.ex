@@ -266,6 +266,12 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
   defp uuid?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
 
   @impl Workbench.Item
+  def path(id) do
+    {tenant_id, definition_id} = parse_id(id)
+    {"/pipelines/apis/#{definition_id}", tenant_id: tenant_id}
+  end
+
+  @impl Workbench.Item
   def load(id, %{current_user: user}) do
     {tenant_id, definition_id} = parse_id(id)
 
@@ -542,7 +548,7 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
   """
   attr :state, :map, required: true
   attr :target, :string, required: true
-  attr :pane, :integer, required: true
+  attr :pane, :any, required: true, doc: "the pane it is in (`Workbench.pane_id/2`)"
 
   @impl Workbench.Item
   def actions(assigns) do
@@ -975,6 +981,7 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
     {:ok,
      socket
      |> assign(:key, tab.key)
+     |> assign(:pane, assigns[:pane] || 0)
      |> assign(:state, tab.state)
      |> assign(:fix_running, fix_running?(socket, tab.state))
      |> assign(:current_user, current_user)
@@ -1027,38 +1034,6 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
     do: push_state(socket, %{socket.assigns.state | view: view})
 
   # New schema: a new schema's tab with this definition's namespace fixed.
-  def handle_event("new_schema", _params, socket) do
-    state = socket.assigns.state
-
-    with_write(socket, "create a schema", fn socket ->
-      key = SchemaItem.key(state.tenant_id, {:new, state.definition.namespace})
-      send(self(), {:workbench_open, key, state.tenant_id})
-      {:noreply, socket}
-    end)
-  end
-
-  # A row of the Schemas sub-tab: the schema's own tab.
-  def handle_event("open_schema", %{"id" => id}, socket) do
-    state = socket.assigns.state
-
-    case find_schema(state, id) do
-      nil ->
-        Logger.warning(
-          "#{@log} no schema #{inspect(id)} under #{state.definition.namespace} to open"
-        )
-
-        {:noreply, socket}
-
-      schema ->
-        send(
-          self(),
-          {:workbench_open, SchemaItem.key(state.tenant_id, schema.id), state.tenant_id}
-        )
-
-        {:noreply, socket}
-    end
-  end
-
   # Delete asks first (`data-confirm`); the resource refuses it while
   # anything refers to the schema, and the refusal shows above the list.
   def handle_event("delete_schema", %{"id" => id}, socket) do
@@ -3091,7 +3066,7 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
          all the height it may have, as for a schema, and the column below
          hands what the rows above leave to the code editor. --%>
     <div
-      id={Workbench.item_dom_id(@key)}
+      id={Workbench.item_dom_id(@key, @pane)}
       data-workbench-item={@key}
       data-schema-fill={@state.view == "document"}
       class="flex min-h-full flex-col gap-3 text-sm"
@@ -3334,16 +3309,14 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
           Schemas under <span class="font-mono">{@state.definition.namespace}/</span>
           <.help_link topic={:api_definition_schemas} />
         </h3>
-        <button
+        <.item_link
           :if={@state.can_write?}
-          type="button"
+          item={SchemaItem.key(@state.tenant_id, {:new, @state.definition.namespace})}
           id={@dom_prefix <> "api-definition-schemas-new"}
-          phx-click="new_schema"
-          phx-target={@myself}
           class="alternera-btn alternera-btn-primary alternera-btn-xs"
         >
           <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> New schema
-        </button>
+        </.item_link>
       </div>
       <p class="text-xs text-gray-500 dark:text-gray-300">
         A Validate JSON step refers to one as <code class="font-mono">{SchemaForm.ref_text(@state.definition.namespace <> "/<name>")}</code>.
@@ -3407,17 +3380,14 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
                   id={@dom_prefix <> "api-definition-schema-#{schema.id}"}
                 >
                   <td class="whitespace-nowrap">
-                    <button
-                      type="button"
+                    <.item_link
+                      item={SchemaItem.key(@state.tenant_id, schema.id)}
                       id={@dom_prefix <> "api-definition-schema-open-#{schema.id}"}
-                      phx-click="open_schema"
-                      phx-value-id={schema.id}
-                      phx-target={@myself}
                       title={"Open #{schema.name}"}
                       class="font-mono text-blue-700 dark:text-blue-300 hover:underline"
                     >
                       {SchemaForm.short_name(schema.name)}
-                    </button>
+                    </.item_link>
                   </td>
                   <td class="min-w-[10rem] text-gray-700 dark:text-gray-200">
                     {schema.description}
@@ -3444,15 +3414,14 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
                     <div class="flex justify-end gap-2">
                       <%!-- The schema's versions (`Workbench.SchemaHistoryItem`),
                          for everyone who may read the schema. --%>
-                      <button
+                      <.item_link
                         :if={@history?}
-                        type="button"
                         id={@dom_prefix <> "api-definition-schema-history-#{schema.id}"}
-                        data-workbench-open={SchemaHistoryItem.key(@state.tenant_id, schema.id)}
+                        item={SchemaHistoryItem.key(@state.tenant_id, schema.id)}
                         class="alternera-btn alternera-btn-secondary alternera-btn-xs"
                       >
                         History
-                      </button>
+                      </.item_link>
                       <button
                         :if={@state.can_write?}
                         type="button"
@@ -3768,13 +3737,12 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
               <span class="font-mono">{item.operation}</span>
               <code class="font-mono">{item.key}</code>
               <span class="text-gray-600 dark:text-gray-300">
-                from <.link
-                  navigate={"/search?exchange_id=#{item.exchange_id}"}
-                  data-workbench-open={"exchange:#{item.exchange_id}"}
+                from <.item_link
+                  item={"exchange:#{item.exchange_id}"}
                   data-place={"exchange:#{item.exchange_id}"}
                   title="Open the exchange"
                   class="text-blue-700 underline decoration-dotted underline-offset-2 hover:decoration-solid dark:text-blue-300"
-                >{exchange_time(item.requested_at, @timezone)}</.link>, {if(item.fits,
+                >{exchange_time(item.requested_at, @timezone)}</.item_link>, {if(item.fits,
                   do: "fits its schemas",
                   else: "does not fit its schemas"
                 )}<span :if={item.left_out != []}>; leaves out {Enum.join(item.left_out, ", ")}</span>
@@ -3895,10 +3863,9 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
           </td>
           <td :if={@operation?} class="whitespace-nowrap font-mono">{row.example.operation}</td>
           <td class="whitespace-nowrap">
-            <button
-              type="button"
+            <.item_link
               id={@id <> "-open-#{row.example.id}"}
-              data-workbench-open={ExampleItem.key(@tenant_id, row.example.id)}
+              item={ExampleItem.key(@tenant_id, row.example.id)}
               title={
                 if(row.summary in [nil, ""],
                   do: "Open #{row.example.key}",
@@ -3908,7 +3875,7 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
               class="font-mono text-blue-700 dark:text-blue-300 hover:underline"
             >
               {row.example.key}
-            </button>
+            </.item_link>
           </td>
           <td class="hidden xl:table-cell min-w-[10rem] text-gray-700 dark:text-gray-200">
             {row.summary}
@@ -3920,15 +3887,14 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
           </td>
           <td class="whitespace-nowrap text-right">
             <div class="flex items-center justify-end gap-2">
-              <button
+              <.item_link
                 :if={row.missing == []}
-                type="button"
                 id={@id <> "-try-#{row.example.id}"}
-                data-workbench-open={ReplayItem.key_for(%{example: %{example_id: row.example.id}})}
+                item={ReplayItem.key_for(%{example: %{example_id: row.example.id}})}
                 class="alternera-btn alternera-btn-secondary alternera-btn-xs"
               >
                 Try
-              </button>
+              </.item_link>
               <button
                 :if={@can_write?}
                 type="button"
@@ -4939,9 +4905,8 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
       {@lead}
       <%= for {example, n} <- Enum.with_index(@examples) do %>
         <span :if={n > 0}>, </span>
-        <.link
-          navigate={"/search?exchange_id=#{example.id}"}
-          data-workbench-open={"exchange:#{example.id}"}
+        <.item_link
+          item={"exchange:#{example.id}"}
           data-place={"exchange:#{example.id}"}
           title={"Open " <> @what}
           class="text-blue-700 underline decoration-dotted underline-offset-2 hover:decoration-solid dark:text-blue-300"
@@ -4950,7 +4915,7 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionItem do
             name="hero-arrow-top-right-on-square"
             class="ml-0.5 h-3 w-3 align-[-1px]"
           />
-        </.link>
+        </.item_link>
       <% end %>
       <span :if={@total && @total > length(@examples)}>
         and {@total - length(@examples)} more

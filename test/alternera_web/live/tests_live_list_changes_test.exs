@@ -90,10 +90,9 @@ defmodule AlterneraWeb.TestsLiveListChangesTest do
       assert has_element?(view, "#tests-off-page-toggle", "1 changed — not on this page")
     end)
 
-    # The link keeps the list's params (view, filters, a per-tab tenant).
     assert has_element?(
              view,
-             ~s(#tests-off-page-item-#{beta.id} a[href^="/tests/#{beta.id}/edit?"][href*="tests_view=table"])
+             ~s(#tests-off-page-item-#{beta.id} a[href="/tests/#{beta.id}/edit"][data-workbench-open="test:#{beta.id}"])
            )
 
     view

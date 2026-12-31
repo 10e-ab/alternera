@@ -13,6 +13,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Heading do
 
   use Phoenix.Component
 
+  import AlterneraWeb.Components.ItemLink, only: [item_link: 1]
   import AlterneraWeb.Components.Callout, only: [callout: 1]
   import AlterneraWeb.Components.HelpLink, only: [help_link: 1]
   import AlterneraWeb.Components.Icon, only: [icon: 1]
@@ -92,16 +93,15 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Heading do
          not in it. A Workbench tab after this one
          (`Workbench.PipelineFlowItem`); its
          Preview shows the exchange this editor previews. --%>
-      <.link
+      <.item_link
         :if={@pipeline.id && not @embedded}
         id={@dom_prefix <> "pipeline-editor-flow"}
-        navigate={FlowComponents.flow_path(@pipeline.id, @preview_exchange_id)}
-        data-workbench-open={FlowComponents.workbench_key(@pipeline.id, @preview_exchange_id)}
+        item={FlowComponents.workbench_key(@pipeline.id, @preview_exchange_id)}
         class="alternera-btn alternera-btn-secondary alternera-btn-xs"
         title="The saved pipeline as a flow diagram"
       >
         <.icon name="hero-rectangle-group" class="w-3.5 h-3.5 mr-1" /> Flow
-      </.link>
+      </.item_link>
       <%!-- The draft's note, in the heading's line: empty (its
          placeholder) until the draft has changes, so another participant's
          first change never moves anything; the discard question

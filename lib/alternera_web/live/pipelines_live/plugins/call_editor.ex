@@ -999,15 +999,14 @@ defmodule AlterneraWeb.PipelinesLive.Plugins.CallEditor do
             <%!-- The called pipeline's flow, previewing the exchange this
                  editor previews: a Workbench tab after this one, which
                  stays open; this one's unsaved changes wait in its draft. --%>
-            <.link
+            <.item_link
               :if={@selected && @known?}
               id={"#{@prefix}-pipeline-edit"}
-              navigate={FlowComponents.flow_path(to_string(@selected), @exchange_id)}
-              data-workbench-open={FlowComponents.workbench_key(to_string(@selected), @exchange_id)}
+              item={FlowComponents.workbench_key(to_string(@selected), @exchange_id)}
               class="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
             >
               <.icon name="hero-pencil" class="h-3.5 w-3.5" /> Edit
-            </.link>
+            </.item_link>
           </div>
           <select
             id={"#{@prefix}-pipeline"}

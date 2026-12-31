@@ -4,6 +4,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   Used by both ProxyMonitorLive and SearchLive to maintain consistency.
   """
   use Phoenix.Component
+  import AlterneraWeb.Components.ItemLink, only: [item_link: 1]
   import AlterneraWeb.Components.Duration, only: [format_us: 1, format_us: 2]
   import AlterneraWeb.Components.OutsideMark, only: [outside_mark: 1]
   use Gettext, backend: AlterneraWeb.Gettext
@@ -43,6 +44,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   alias AlterneraWeb.PipelinesLive.FlowComponents
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraWeb.Workbench.FlowCompareItem
+  alias AlterneraWeb.Workbench.ReplayItem
   alias Phoenix.HTML.Safe
   alias Phoenix.LiveView.JS
   import AlterneraWeb.Components.Icon, only: [icon: 1]
@@ -147,12 +149,9 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
               stream rows, where every dynamic is sent again per row. They are
               addressed through the dropdown's id and their phx-click. --%>
       <:group>
-        <button
+        <.item_link
           :if={@show_replay && @can_create_test && replayable_exchange?(@exchange)}
-          type="button"
-          phx-click="replay_exchange"
-          phx-value-request_id={@exchange.id}
-          phx-target={@target}
+          item={ReplayItem.key_for(%{exchange_id: @exchange.id})}
           class="alternera-menu-item"
         >
           <.icon
@@ -160,7 +159,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
             class="w-4 h-4 mr-2 text-blue-600 dark:text-blue-400"
           />
           <span>Replay</span>
-        </button>
+        </.item_link>
 
         <%!-- A 1xx (a WebSocket handshake's 101) is no answer a mock can
                 serve (`TestFromExchange.mockable_status?/1`). --%>
@@ -250,15 +249,14 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
 
         <%!-- What a pipeline would have done with this request, its backend
                 calls answered from the recording (`Workbench.FlowCompareItem`). --%>
-        <button
+        <.item_link
           :if={@can_create_pipeline && FlowCompareItem.offered?(@exchange)}
-          type="button"
-          data-workbench-open={"flow-compare:#{@exchange.id}"}
+          item={"flow-compare:#{@exchange.id}"}
           class="alternera-menu-item"
         >
           <.icon name="hero-scale" class="w-4 h-4 mr-2 text-purple-600 dark:text-purple-400" />
           <span>Compare with a pipeline</span>
-        </button>
+        </.item_link>
       </:group>
 
       <%!-- Both modes name the item after what it does to the host,
@@ -1771,41 +1769,30 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
           </div>
           <%!-- Show: the innermost pipeline that still exists, on Executions
                 with this exchange's execution picked. A click opens a
-                Workbench tab (`data-workbench-open`). --%>
-          <.link
+                Workbench tab (`item_link`). --%>
+          <.item_link
             :if={(@page_actions or @pipeline_executions_show) && @flow_pipeline}
             id={"#{@dom_id_prefix}show-pipeline-flow-#{@exchange.id}"}
-            data-workbench-open={
-              FlowComponents.workbench_key(@flow_pipeline.id, @exchange.id, tab: :executions)
-            }
-            navigate={
-              FlowComponents.flow_path(@flow_pipeline.id, @exchange.id,
-                tenant_id: Map.get(@flow_pipeline, :tenant_id),
-                tab: :executions
-              )
-            }
+            item={FlowComponents.workbench_key(@flow_pipeline.id, @exchange.id, tab: :executions)}
             data-no-expand
             class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
+            tenant_id={Map.get(@flow_pipeline, :tenant_id)}
           >
             <.icon name="hero-eye" class="w-3 h-3 mr-0.5" /> Show
-          </.link>
+          </.item_link>
           <%!-- The cascade with each pipeline's steps and the reasons for
                 the skipped ones: All steps beside Show, or Show itself when
                 no pipeline of the cascade exists any more. --%>
-          <button
+          <.item_link
             :if={@page_actions or @pipeline_executions_show}
-            type="button"
             id={"#{@dom_id_prefix}show-pipeline-executions-#{@exchange.id}"}
-            data-workbench-open={"pipeline-executions:#{@exchange.id}"}
-            phx-click="show_pipeline_executions"
-            phx-value-exchange-id={@exchange.id}
-            phx-target={@target}
+            item={"pipeline-executions:#{@exchange.id}"}
             data-no-expand
             class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
           >
             <.icon :if={!@flow_pipeline} name="hero-eye" class="w-3 h-3 mr-0.5" />
             {steps_link_label(@flow_pipeline)}
-          </button>
+          </.item_link>
         </div>
         <%!-- This view lists no steps; All steps opens them, each skipped
               entry with its reason. --%>
@@ -1897,28 +1884,22 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
                       previewing this exchange, in a Workbench tab. A deleted one has no such tab to land
                       on: its flow at the revision the exchange recorded,
                       drawn from its versions. Neither: nothing to open. --%>
-                <.link
+                <.item_link
                   :if={applied_pipeline_flow(pipeline_info, @exchange)}
                   id={"#{@dom_id_prefix}show-pipeline-#{applied_pipeline_id(pipeline_info)}-#{@exchange.id}"}
-                  data-workbench-open={
+                  item={
                     FlowComponents.workbench_key(
                       applied_pipeline_id(pipeline_info),
                       @exchange.id,
                       applied_pipeline_flow(pipeline_info, @exchange)
                     )
                   }
-                  navigate={
-                    FlowComponents.flow_path(
-                      applied_pipeline_id(pipeline_info),
-                      @exchange.id,
-                      applied_pipeline_flow(pipeline_info, @exchange)
-                    )
-                  }
+                  tenant_id={applied_pipeline_flow(pipeline_info, @exchange)[:tenant_id]}
                   title={applied_pipeline_show_title(pipeline_info)}
                   class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
                 >
                   <.icon name="hero-eye" class="w-3 h-3 mr-0.5" /> Show
-                </.link>
+                </.item_link>
               </div>
             </div>
           </li>
@@ -3739,12 +3720,6 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
     <%= if @test_executed && @test_id && is_binary(@test_id) do %>
       <%= if @test do %>
         <%!-- Live view with full details --%>
-        <% execution_link =
-          if @test_execution,
-            do:
-              "/tests?execution_id=#{@test_execution.id}" <>
-                if(@return_to, do: "&return_to=#{URI.encode_www_form(@return_to)}", else: ""),
-            else: build_edit_link("/tests/#{@test_id}/edit", @return_to) %>
         <%!-- What the badge opens in the Workbench, when it is on: the
              execution, else the test's editor (`AlterneraWeb.Workbench`). --%>
         <% workbench_item =
@@ -3755,11 +3730,10 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
           <%!-- Test with execution result --%>
           <div class="flex flex-col gap-0.5 text-xs">
             <%!-- A click opens the execution as a Workbench tab
-                  (`data-workbench-open`). --%>
-            <.link
-              navigate={execution_link}
+                  (`item_link`). --%>
+            <.item_link
               data-no-expand="true"
-              data-workbench-open={"test-execution:#{@test_execution.id}"}
+              item={"test-execution:#{@test_execution.id}"}
               phx-click={%JS{}}
               class={[
                 "inline-flex items-center px-2 py-0.5 rounded-full font-medium transition-colors",
@@ -3772,16 +3746,15 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
                 class="w-3 h-3 mr-1"
               />
               {String.capitalize(to_string(@kind))}
-            </.link>
+            </.item_link>
           </div>
         <% else %>
           <%!-- Test with assertion failure but no execution loaded --%>
           <%= if @test_assertion_failed do %>
             <div class="flex flex-col gap-0.5 text-xs">
-              <.link
-                navigate={execution_link}
+              <.item_link
                 data-no-expand="true"
-                data-workbench-open={workbench_item}
+                item={workbench_item}
                 phx-click={%JS{}}
                 class={[
                   "inline-flex items-center px-2 py-0.5 rounded-full font-medium transition-colors",
@@ -3791,7 +3764,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
               >
                 <.icon name={test_result_badge_icon(@kind, :failure)} class="w-3 h-3 mr-1" />
                 {String.capitalize(to_string(@kind))}
-              </.link>
+              </.item_link>
             </div>
           <% else %>
             <%!-- No execution loaded yet: a fresh row usually streams in
@@ -3799,10 +3772,9 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
                  assertions failed, so a row without the flag passed; it gets
                  the same green pill the loaded execution gives it later. --%>
             <div class="flex flex-col gap-0.5 text-xs">
-              <.link
-                navigate={execution_link}
+              <.item_link
                 data-no-expand="true"
-                data-workbench-open={workbench_item}
+                item={workbench_item}
                 phx-click={%JS{}}
                 class={[
                   "inline-flex items-center px-2 py-0.5 rounded-full font-medium transition-colors",
@@ -3812,7 +3784,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
               >
                 <.icon name={test_result_badge_icon(@kind, :success)} class="w-3 h-3 mr-1" />
                 {String.capitalize(to_string(@kind))}
-              </.link>
+              </.item_link>
             </div>
           <% end %>
         <% end %>
@@ -4105,16 +4077,15 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
             size={:sm}
           />
           <%!-- A click opens the editor as a Workbench tab
-                (`data-workbench-open`). --%>
-          <.link
+                (`item_link`). --%>
+          <.item_link
             id={"#{@dom_id_prefix}edit-test-#{@test.id}"}
-            navigate={build_edit_link("/tests/#{@test.id}/edit", @return_to)}
             data-return-to-current
-            data-workbench-open={"test:#{@test.id}"}
+            item={"test:#{@test.id}"}
             class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
           >
             <.icon name="hero-pencil" class="w-3 h-3 mr-0.5" /> Edit
-          </.link>
+          </.item_link>
         </div>
       </div>
       <%= if @test_execution do %>
@@ -4130,15 +4101,13 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
               title="Copy execution ID to clipboard"
               size={:sm}
             />
-            <.link
+            <.item_link
               id={"#{@dom_id_prefix}show-test-execution-#{@test_execution.id}"}
-              navigate={"/tests?execution_id=#{@test_execution.id}" <> if(@return_to, do: "&return_to=#{URI.encode_www_form(@return_to)}", else: "")}
-              data-return-to-current
-              data-workbench-open={"test-execution:#{@test_execution.id}"}
+              item={"test-execution:#{@test_execution.id}"}
               class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
             >
               <.icon name="hero-eye" class="w-3 h-3 mr-0.5" /> Show
-            </.link>
+            </.item_link>
           </div>
         </div>
       <% end %>
@@ -4266,7 +4235,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   made calls, opening the Monitor's HTTP tab filtered to them in a new
   browser tab (`exchange_calls_path/3`). `call_count` is read when the row is
   expanded (`Alternera.Proxy.ExchangeCalls`), never per table row. A
-  plain link with no `data-workbench-open`: the page it leaves stays as it
+  plain link and no `item_link`: the page it leaves stays as it
   was, and the Workbench's hook has nothing to catch.
   """
   attr :exchange_id, :string, required: true
@@ -4436,19 +4405,18 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
         >
           {@count} {if @count == 1, do: "exchange", else: "exchanges"}
         </span>
-        <button
+        <.item_link
           :if={@count > 1}
-          type="button"
           id={"exchange-trace-show-#{@exchange_id}"}
           data-no-expand
           title="Show this trace's exchanges"
-          data-workbench-open={"trace:#{@exchange_id}"}
+          item={"trace:#{@exchange_id}"}
           class="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
         >
           <%!-- A literal span rather than <.icon>: this renders inside a
                 stream row, where a static class is shared across the diff. --%>
           <span class="hero-share w-3 h-3" /> Show trace
-        </button>
+        </.item_link>
       </div>
     </div>
     """
@@ -4760,15 +4728,6 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   defp clamp(value, low, high), do: value |> max(low) |> min(high)
 
   defp percent(value), do: :erlang.float_to_binary(value * 1.0, decimals: 2)
-
-  # Helper function to build edit links with return_to parameter
-  defp build_edit_link(base_path, nil), do: base_path
-
-  defp build_edit_link(base_path, return_to) when is_binary(return_to) do
-    "#{base_path}?return_to=#{URI.encode_www_form(return_to)}"
-  end
-
-  defp build_edit_link(base_path, _), do: base_path
 
   defp format_assertion_value(value) when is_map(value) or is_list(value) do
     case Jason.encode(value, pretty: true) do

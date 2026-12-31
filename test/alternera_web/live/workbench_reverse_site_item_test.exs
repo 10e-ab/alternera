@@ -386,15 +386,11 @@ defmodule AlterneraWeb.WorkbenchReverseSiteItemTest do
 
     assert_eventually(fn -> assert has_element?(view, "#edit-site-#{site.id}") end)
 
-    # No Workbench runs beside a page under test: the open is queued for
-    # the Workbench hook, in the page's tenant's key.
-    view |> element("#edit-site-#{site.id}") |> render_click()
-    assert_push_event(view, "workbench:open", %{item: key})
-    assert key == ReverseSiteItem.key(tenant.id, site.id)
-
-    view |> element("#new-reverse-site") |> render_click()
-    assert_push_event(view, "workbench:open", %{item: new_key})
-    assert new_key == ReverseSiteItem.key(tenant.id, :new)
+    # A link to the site's page, which the Workbench hook opens as a tab.
+    for {link, id} <- [{"#edit-site-#{site.id}", site.id}, {"#new-reverse-site", :new}] do
+      key = ReverseSiteItem.key(tenant.id, id)
+      assert has_element?(view, ~s(a#{link}[data-workbench-open="#{key}"]))
+    end
 
     refute has_element?(view, "#reverse-site-form")
   end

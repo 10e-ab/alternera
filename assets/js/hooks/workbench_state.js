@@ -41,6 +41,7 @@ import { normalizeTop } from "./modal_pin_state.js";
 
 export const STORAGE_KEY = "alternera-workbench";
 export const PIN_STORAGE_KEY = "alternera-workbench-pin";
+export const CHOICE_STORAGE_KEY = "alternera-workbench-choice";
 
 // What the server pushes on every change (`Tabs.to_storage/1`), stamped
 // with the user's id, as stored.
@@ -50,7 +51,30 @@ export function toStored(userId, payload) {
     ...normalizeTabs(payload),
     workbench: normalizeWorkbench(payload && payload.workbench),
     scratch: normalizeScratch(payload && payload.scratch),
+    none: Boolean(payload && payload.none),
   };
+}
+
+// Whether No Workbench is chosen: what this browser tab says (`raw`, its
+// stored copy), else the user's last choice in any (`lastRaw`).
+export function noneChosen(raw, lastRaw, userId) {
+  const own = parseOwn(raw, userId);
+  if (own) return own.none === true;
+  return parseOwn(lastRaw, userId)?.none === true;
+}
+
+// The last choice as stored for the user's next browser tab.
+export function lastChoice(userId, payload) {
+  return { user: String(userId), none: Boolean(payload && payload.none) };
+}
+
+function parseOwn(raw, userId) {
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && String(parsed.user) === String(userId) ? parsed : null;
+  } catch (_e) {
+    return null;
+  }
 }
 
 // The named Workbench shown ({id, name}), or null for Scratch.

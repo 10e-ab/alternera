@@ -509,16 +509,13 @@ defmodule AlterneraWeb.PipelinesLive.ReplayPicker do
         >
           New request
         </.alternera_button>
-        <.link
+        <.item_link
           id={"#{@id}-all"}
-          navigate={FlowComponents.flow_path(@picker.pipeline.id, nil, executions(@picker))}
-          data-workbench-open={
-            FlowComponents.workbench_key(@picker.pipeline.id, nil, executions(@picker))
-          }
+          item={FlowComponents.workbench_key(@picker.pipeline.id, nil, executions(@picker))}
           class="text-xs text-blue-600 dark:text-blue-400 hover:underline"
         >
           All executions
-        </.link>
+        </.item_link>
       </div>
     </div>
     """

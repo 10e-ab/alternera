@@ -75,6 +75,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   alias Alternera.Testing.PipelineTests
   alias AlterneraWeb.Components.AlterneraExpandableTree
   alias AlterneraWeb.Components.EnvironmentTag
+  alias AlterneraWeb.Components.ItemLink
   alias AlterneraWeb.ListChanges
   alias AlterneraWeb.Live.Hooks.VisibilityHook
   alias AlterneraWeb.Live.Shared.CompiledVersions
@@ -3376,10 +3377,9 @@ defmodule AlterneraWeb.PipelinesLive.Index do
         <%!-- The pipeline: its flow, in edit mode for a member who may edit
              it, as a Workbench tab
              (`Workbench.PipelineFlowItem`). --%>
-        <.link
+        <.item_link
           id={"pipeline-tree-pipeline-#{@item.id}"}
-          navigate={FlowComponents.flow_path(@item.id, nil, edit: @ctx.can_write?)}
-          data-workbench-open={FlowComponents.workbench_key(@item.id, nil, edit: @ctx.can_write?)}
+          item={FlowComponents.workbench_key(@item.id, nil, edit: @ctx.can_write?)}
           class="alternera-icon-btn"
           title={if @ctx.can_write?, do: "Edit pipeline", else: "Pipeline"}
           aria-label={"#{if @ctx.can_write?, do: "Edit pipeline", else: "Pipeline"}: #{@item.name}"}
@@ -3388,7 +3388,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
             name={if @ctx.can_write?, do: "hero-pencil", else: "hero-rectangle-group"}
             class="h-4 w-4"
           />
-        </.link>
+        </.item_link>
         <span class="relative inline-flex">
           <.actions_menu
             id={"pipeline-tree-menu-#{@item.id}"}
@@ -3595,13 +3595,15 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   end
 
   defp flow_action(id, can_write) do
+    item = FlowComponents.workbench_key(id, nil, edit: can_write)
+
     %{
       key: "flow",
       label: if(can_write, do: "Edit", else: "View pipeline"),
       icon: if(can_write, do: "hero-pencil", else: "hero-rectangle-group"),
       tone: :primary,
-      navigate: FlowComponents.flow_path(id, nil, edit: can_write),
-      attrs: ["data-workbench-open": FlowComponents.workbench_key(id, nil, edit: can_write)]
+      navigate: Workbench.item_path(item),
+      attrs: ItemLink.open_attrs(item)
     }
   end
 

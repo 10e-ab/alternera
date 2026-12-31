@@ -143,4 +143,25 @@ defmodule AlterneraWeb.WorkbenchSchemaHistoryItemTest do
 
     refute has_element?(view, "button[phx-click='restore_version']")
   end
+
+  test "the page restores a version and says so", ctx do
+    create = create_version(ctx)
+    key = SchemaHistoryItem.key(ctx.tenant.id, ctx.schema.id)
+    path = Workbench.item_path(key)
+
+    assert path == "/pipelines/schemas/#{ctx.schema.id}/history?tenant_id=#{ctx.tenant.id}"
+    {:ok, view, _html} = live(ctx.conn, path)
+    assert has_element?(view, "#item-page #page-wb-schema-history-#{ctx.schema.id}")
+
+    view
+    |> element("button[phx-click='toggle_expand'][phx-value-version-id='#{create.id}']")
+    |> render_click()
+
+    view
+    |> element("button[phx-click='restore_version'][phx-value-version-id='#{create.id}']")
+    |> render_click()
+
+    assert render(view) =~ "Schema orders/Order restored"
+    assert Ash.get!(Schema, ctx.schema.id, tenant: ctx.tenant.id, authorize?: false).body == @v1
+  end
 end

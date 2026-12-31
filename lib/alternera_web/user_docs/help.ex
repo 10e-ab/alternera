@@ -90,6 +90,8 @@ defmodule AlterneraWeb.UserDocs.Help do
     api_definition_docs: {"api-definitions", "docs"},
     # The Docs page (`PipelinesLive.ApiDocsLive`) and the Docs tab.
     api_docs_page: {"api-definitions", "the-docs-page"},
+    # An item of the Workbench as a page (`ItemLive`).
+    item_page: {"workbench", "an-item-as-a-page"},
     # Its Releases sub-tab.
     api_definition_releases: {"api-definitions", "releases"},
     import_export: {"import-export", nil},

@@ -102,6 +102,8 @@ defmodule AlterneraWeb.Workbench.ExampleItem do
     with {:ok, found} <- SaveAs.find(tenant_id, user, request) do
       key = key(tenant_id, {:new, found.definition.id, found.operation})
 
+      # The tab is sent what to fill in with, so it has to be there.
+      # credo:disable-for-next-line Alternera.Credo.Check.ItemLink
       with :ok <- Workbench.open(socket, key),
            :ok <-
              Workbench.send_item(socket, key, {:fill_from_exchange, found.body, found.left_out}) do
@@ -145,6 +147,18 @@ defmodule AlterneraWeb.Workbench.ExampleItem do
   end
 
   defp uuid?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
+
+  @impl Workbench.Item
+  def path(id) do
+    case parse_id(id) do
+      {tenant_id, {:new, definition_id, operation}} ->
+        {"/pipelines/examples/new",
+         definition: definition_id, operation: operation, tenant_id: tenant_id}
+
+      {tenant_id, example_id} ->
+        {"/pipelines/examples/#{example_id}", tenant_id: tenant_id}
+    end
+  end
 
   @impl Workbench.Item
   def load(id, %{current_user: user}) do
@@ -274,7 +288,7 @@ defmodule AlterneraWeb.Workbench.ExampleItem do
   """
   attr :state, :map, required: true
   attr :target, :string, required: true
-  attr :pane, :integer, required: true
+  attr :pane, :any, required: true, doc: "the pane it is in (`Workbench.pane_id/2`)"
 
   @impl Workbench.Item
   def actions(assigns) do
@@ -322,22 +336,21 @@ defmodule AlterneraWeb.Workbench.ExampleItem do
     >
       <%!-- Try sends the saved example: with unsaved changes it would
            send something other than what the tab shows. --%>
-      <.alternera_button
+      <.item_link
         :if={@state.example}
         id={@id_prefix <> "-try"}
-        variant="secondary"
         disabled={@dirty?}
-        data-workbench-open={ReplayItem.key_for(%{example: %{example_id: @state.example.id}})}
+        item={ReplayItem.key_for(%{example: %{example_id: @state.example.id}})}
         title={
           if(@dirty?,
             do: "Save first: Try sends the saved example",
             else: "Send this example's request in a Replay tab"
           )
         }
-        class="w-full sm:w-auto"
+        class="alternera-btn alternera-btn-secondary w-full sm:w-auto"
       >
         <.icon name="hero-paper-airplane" class="mr-1 h-4 w-4" /> Try
-      </.alternera_button>
+      </.item_link>
       <.alternera_button
         :if={@state.example && @state.can_write?}
         id={@id_prefix <> "-delete"}
@@ -467,6 +480,7 @@ defmodule AlterneraWeb.Workbench.ExampleItem do
     {:ok,
      socket
      |> assign(:key, tab.key)
+     |> assign(:pane, assigns[:pane] || 0)
      |> assign(:state, tab.state)
      |> assign(:current_user, current_user)
      |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))}
@@ -686,7 +700,7 @@ defmodule AlterneraWeb.Workbench.ExampleItem do
          have, as for a schema, and the column below hands what the lines
          above leave to the code editor. --%>
     <div
-      id={Workbench.item_dom_id(@key)}
+      id={Workbench.item_dom_id(@key, @pane)}
       data-workbench-item={@key}
       data-example-fill
       class="flex min-h-full flex-col text-sm"
@@ -708,14 +722,13 @@ defmodule AlterneraWeb.Workbench.ExampleItem do
               {@state.operation}
             </span>
             <span class="text-gray-500 dark:text-gray-300">in</span>
-            <button
-              type="button"
+            <.item_link
               id={@dom_prefix <> "api-example-definition"}
-              data-workbench-open={ApiDefinitionItem.key(@state.tenant_id, @state.definition.id)}
+              item={ApiDefinitionItem.key(@state.tenant_id, @state.definition.id)}
               class="text-blue-700 dark:text-blue-300 hover:underline"
             >
               {@state.definition.name}
-            </button>
+            </.item_link>
             <.help_link topic={:api_definition_examples} />
           </p>
           <%= if @state.example do %>

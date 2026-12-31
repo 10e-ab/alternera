@@ -72,7 +72,7 @@ defmodule AlterneraWeb.PipelinesLive.TestsPanel do
   `"pipeline-test:<id>"`) and **New test** in the heading opens a new test
   of this pipeline there (`"pipeline-test:new?pipeline=<id>"`); New test
   is left out for a member who sees recorded values masked. Both are
-  `data-workbench-open` buttons the Workbench's hook catches.
+  `Components.ItemLink`s.
 
   The editor delegates `events/0` here (`handle_event/3`) and the
   `:tests` async result (`handle_async/3`). The panel's events are let
@@ -88,6 +88,7 @@ defmodule AlterneraWeb.PipelinesLive.TestsPanel do
   require Logger
 
   import Phoenix.LiveView, only: [start_async: 3, send_update_after: 3]
+  import AlterneraWeb.Components.ItemLink, only: [item_link: 1]
   import AlterneraWeb.AlterneraCoreComponents, only: [alternera_detail_list: 1]
   import AlterneraWeb.Components.Callout, only: [callout: 1]
   import AlterneraWeb.Components.Disclosure, only: [disclosure_chevron: 1]
@@ -1144,19 +1145,17 @@ defmodule AlterneraWeb.PipelinesLive.TestsPanel do
               class={["w-3.5 h-3.5 mr-1", @saving && "animate-spin"]}
             /> Run and save
           </button>
-          <%!-- `data-workbench-open`: the Workbench's hook opens the
-                pipeline test editor as a tab (`Workbench.PipelineTestEditorItem`).
+          <%!-- The pipeline test editor, as a tab (`Workbench.PipelineTestEditorItem`).
                 A viewer who sees recorded values masked edits nothing. --%>
-          <button
+          <.item_link
             :if={@can_write and not @masked and @pipeline_id != nil}
-            type="button"
             id={@dom_prefix <> "pipeline-tests-new"}
-            data-workbench-open={"pipeline-test:new?" <> URI.encode_query(%{"pipeline" => @pipeline_id})}
+            item={"pipeline-test:new?" <> URI.encode_query(%{"pipeline" => @pipeline_id})}
             title="Write a test of this pipeline by hand"
             class="alternera-btn alternera-btn-outline alternera-btn-xs"
           >
             <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> New test
-          </button>
+          </.item_link>
           <button
             type="button"
             id={@dom_prefix <> "pipeline-tests-run-all"}
@@ -1417,17 +1416,16 @@ defmodule AlterneraWeb.PipelinesLive.TestsPanel do
           >
             Accept new result
           </button>
-          <button
+          <.item_link
             :if={@can_write}
-            type="button"
             id={"#{@dom_id}-edit"}
-            data-workbench-open={"pipeline-test:#{@test.id}"}
+            item={"pipeline-test:#{@test.id}"}
             title="Edit the test"
             aria-label="Edit the test"
             class="alternera-icon-btn"
           >
             <.icon name="hero-pencil-square" class="w-4 h-4" />
-          </button>
+          </.item_link>
           <button
             :if={@can_write}
             type="button"

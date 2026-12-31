@@ -26,6 +26,7 @@ import { pluginHooks } from "./plugin_hooks";
 import { rowLabel } from "./row_label";
 import TimelineChart from "./hooks/timeline_chart";
 import UnsavedGuard, { allowLiveReload } from "./hooks/unsaved_guard";
+import LeaveGuard from "./hooks/leave_guard";
 import FitPeriodLabel from "./hooks/fit_period_label";
 import ReplayLayout from "./hooks/replay_layout";
 import ReplaySend from "./hooks/replay_send";
@@ -1298,10 +1299,11 @@ const NotificationHook = {
     // grows, as live-editing changes do); `persist` keeps it until it is
     // dismissed, by its ✕ or by "notification-dismiss" {id}; `action`
     // {label, selector} adds a button that scrolls to an element of the
-    // page and flashes it (AlterneraWeb.EditingFeedback).
+    // page and flashes it (AlterneraWeb.EditingFeedback); `link_item` is the
+    // key of the item the link opens, as `<.item_link>`'s.
     this.handleEvent("notification", (payload) => {
       if (typeof payload.message === "string") notePushedToast(payload.message);
-      this.showNotification(payload.type, payload.message, payload.persist === true, payload.link, payload.link_text, payload.duration, payload.id, payload.action);
+      this.showNotification(payload.type, payload.message, payload.persist === true, payload.link, payload.link_text, payload.duration, payload.id, payload.action, payload.link_item);
     });
 
     this.handleEvent("notification-dismiss", ({ id }) => {
@@ -1404,7 +1406,7 @@ const NotificationHook = {
     this.pushEvent("lv:clear-flash", {});
   },
 
-  showNotification(type, message, persist = false, link = null, linkText = null, duration = 5000, id = null, action = null) {
+  showNotification(type, message, persist = false, link = null, linkText = null, duration = 5000, id = null, action = null, linkItem = null) {
     // A toast with this id already up is replaced where it is, without
     // sliding in again.
     const previous = id ? findToast(id) : null;
@@ -1446,7 +1448,7 @@ const NotificationHook = {
     // Build link HTML if provided (with escaped content)
     const linkHtml = safeLink && safeLinkText ? `
       <div class="mt-2">
-        <a href="${escapeHtml(safeLink).replace(/"/g, '&quot;').replace(/'/g, '&#39;')}" class="inline-flex items-center text-sm font-medium text-white underline hover:no-underline">
+        <a href="${escapeHtml(safeLink).replace(/"/g, '&quot;').replace(/'/g, '&#39;')}"${linkItem ? ` data-workbench-open="${escapeHtml(linkItem)}"` : ""} class="inline-flex items-center text-sm font-medium text-white underline hover:no-underline">
           ${safeLinkText}
           <svg class="w-3 h-3 ml-1" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
@@ -2326,6 +2328,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     PictureExport,
     PictureSetting,
     UnsavedGuard: UnsavedGuard,
+    LeaveGuard,
     ModalFocus: ModalFocus,
     Workbench: Workbench,
     WorkbenchSplit: WorkbenchSplit,
@@ -2527,7 +2530,12 @@ function scrollToWhenDrawn(selector, flash) {
 let assistantRefreshHeld = false;
 
 function assistantRefresh() {
-  if (document.querySelector('[phx-hook="UnsavedGuard"]:not([data-reload-only])')) return;
+  if (
+    document.querySelector(
+      '[phx-hook="UnsavedGuard"]:not([data-reload-only]), [phx-hook="LeaveGuard"]',
+    )
+  )
+    return;
   if (document.querySelector("#assistant-sidebar [data-attachment-entry]")) {
     assistantRefreshHeld = true;
     return;

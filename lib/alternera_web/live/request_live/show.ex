@@ -1918,20 +1918,10 @@ defmodule AlterneraWeb.RequestLive.Show do
   defp refresh_proof(socket),
     do: socket |> assign(:scenario_view, nil) |> assign_built() |> assign_features()
 
-  # As the link of its row: in the Workbench when the page has one, else on
-  # its own page.
+  # As the link of its row.
   defp open_draft(socket, request_id, pipeline_id) do
     key = FlowComponents.workbench_key(pipeline_id, nil, request_draft: request_id)
-
-    case Workbench.open(socket, key) do
-      :ok ->
-        socket
-
-      {:error, :not_running} ->
-        push_navigate(socket,
-          to: DraftsSection.editor_path(socket.assigns.tenant_query, request_id, pipeline_id)
-        )
-    end
+    Workbench.open_or_queue(socket, key)
   end
 
   defp shown_draft(drafts, id),

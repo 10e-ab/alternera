@@ -57,8 +57,9 @@ defmodule AlterneraWeb.PageTypesTest do
     guide: [Web.DocsLive]
   }
 
-  # A resource's own page is a record, the list of them a list.
-  @either [Web.ResourcesLive]
+  # A resource's own page is a record, the list of them a list. An item's
+  # page is a record, or a workspace when the item is edited in it.
+  @either [Web.ItemLive, Web.ResourcesLive]
 
   # Drawn without the frame.
   @frameless [Web.ChangePasswordLive, Web.SetupLive, Web.SignInLive]

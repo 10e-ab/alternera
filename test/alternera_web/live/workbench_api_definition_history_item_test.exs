@@ -232,4 +232,16 @@ defmodule AlterneraWeb.WorkbenchApiDefinitionHistoryItemTest do
     refute has_element?(view, "button[phx-click='restore_version']")
     refute has_element?(view, "button[phx-click='restore_schema']")
   end
+
+  test "has a page of its own", ctx do
+    key = ApiDefinitionHistoryItem.key(ctx.tenant.id, ctx.definition.id)
+    {:ok, view, _html} = live(ctx.conn, Workbench.item_path(key))
+
+    assert has_element?(view, "#item-page-title", "History · Orders")
+
+    assert has_element?(
+             view,
+             "#item-page #page-wb-api-definition-history-#{ctx.definition.id}"
+           )
+  end
 end

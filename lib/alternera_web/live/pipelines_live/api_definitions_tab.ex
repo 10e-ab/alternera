@@ -2088,14 +2088,13 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionsTab do
             <tbody>
               <tr :for={schema <- @loose_schemas} id={"pipelines-apis-loose-schema-#{schema.id}"}>
                 <td class="whitespace-nowrap">
-                  <button
-                    type="button"
+                  <.item_link
                     id={"pipelines-apis-loose-schema-open-#{schema.id}"}
-                    data-workbench-open={SchemaItem.key(@tenant_id, schema.id)}
+                    item={SchemaItem.key(@tenant_id, schema.id)}
                     class="font-mono text-blue-700 dark:text-blue-300 hover:underline"
                   >
                     {schema.name}
-                  </button>
+                  </.item_link>
                 </td>
                 <td class="min-w-[12rem] text-gray-700 dark:text-gray-200">
                   {schema.description}

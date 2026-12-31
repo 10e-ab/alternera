@@ -302,7 +302,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorOpenedExchangeTest do
 
       assert has_element?(
                view,
-               "#{header}-last-match-link[href='/search?exchange_id=#{newer.id}']"
+               "#{header}-last-match-link[href='/exchanges/#{newer.id}']"
              )
 
       assert has_element?(view, "#pipeline-preview-option-last[data-exchange-id='#{newer.id}']")

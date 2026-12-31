@@ -51,15 +51,20 @@ defmodule AlterneraWeb.Workbench do
   with `?arg=<value>` (`Workbench.ResourceUiItem`).
   Two ways in:
 
-    * **a link** marked `data-workbench-open="trace:<id>"`: the `Workbench`
-      hook (assets/js/hooks/workbench.js) catches the click before
-      LiveView does and pushes it to the Workbench. Without a Workbench on
-      the page the element does what it did before.
-    * **the server**: `open/2` from any LiveView or LiveComponent of the
+    * **a link**, `<.item_link item="trace:<id>">`
+      (`AlterneraWeb.Components.ItemLink`): the `Workbench` hook
+      (assets/js/hooks/workbench.js) catches the click before LiveView
+      does and pushes it to the Workbench. Without a Workbench on the page
+      it is a link to the item's page (`item_path/2`).
+    * **the server**: `open_or_queue/3` from any LiveView or LiveComponent of the
       page. Every LiveView of a browser tab shares one websocket, and the
       Workbench registers in `AlterneraWeb.WorkbenchRegistry` under that
       socket's transport pid, so the page finds its own Workbench by its own
       `transport_pid/1`.
+
+  The user can choose No Workbench (`AlterneraWeb.WorkbenchLive`): the same
+  requests then open the item's page (`item_path/2`), and the hook leaves a
+  link's click to the link.
 
   The tab's tenant is the page's tenant at the time it opened, except for an
   item whose key names its tenant (`open/3` with `tenant: :key`).
@@ -93,6 +98,9 @@ defmodule AlterneraWeb.Workbench do
 
   @registry AlterneraWeb.WorkbenchRegistry
 
+  @typedoc "Where an item is drawn: a pane of the Workbench, or its own page (`Workbench.Host`)."
+  @type place :: non_neg_integer() | :page
+
   @doc "The registry the Workbenches register in."
   @spec registry() :: atom()
   def registry, do: @registry
@@ -115,21 +123,52 @@ defmodule AlterneraWeb.Workbench do
   def parse_key(_key), do: :error
 
   @doc """
+  The address of the item `key` names, in `tenant_id` (nil: the user's
+  current tenant), or nil for an item that has no page (`Item.path/1`) and
+  for a key that names none. An item with its tenant in the key is
+  addressed in that one.
+  """
+  @spec item_path(String.t(), String.t() | nil) :: String.t() | nil
+  def item_path(key, tenant_id \\ nil) do
+    with {:ok, {module, id}} <- parse_key(key),
+         {path, query} <- module.path(id) do
+      query = for {name, value} <- query, value != nil, do: {to_string(name), value}
+
+      query =
+        if tenant_id && not List.keymember?(query, "tenant_id", 0),
+          do: query ++ [{"tenant_id", tenant_id}],
+          else: query
+
+      if query == [], do: path, else: path <> "?" <> URI.encode_query(query)
+    else
+      _no_page -> nil
+    end
+  end
+
+  @doc """
   The DOM id of the item `key` renders. One per tab: two tabs' components
   under one id are taken for one element by the client, which then keeps
-  the first tab's body when the user switches to the second.
+  the first tab's body when the user switches to the second. An item is in
+  one pane at a time, so the pane is not in it; its own page is, since the
+  item can be in a tab over that page.
   """
-  @spec item_dom_id(String.t()) :: String.t()
-  def item_dom_id(key), do: "workbench-item-" <> String.replace(key, ~r/[^A-Za-z0-9_-]/, "-")
+  @spec item_dom_id(String.t(), place()) :: String.t()
+  def item_dom_id(key, pane \\ 0)
+  def item_dom_id(key, :page), do: "page-" <> item_dom_id(key)
+
+  def item_dom_id(key, _pane),
+    do: "workbench-item-" <> String.replace(key, ~r/[^A-Za-z0-9_-]/, "-")
 
   @doc """
   The DOM id `id` for an element of a tab's footer (`Item.actions/1`) in
   pane `pane`: `id` itself in the first pane (and with one pane), with
   `-pane-<n>` after it in another, so the footers of two tabs of a kind,
-  one in each pane, have ids of their own.
+  one in each pane, have ids of their own. On the item's own page (`:page`,
+  `AlterneraWeb.ItemLive`) it is `-page`.
   """
-  @spec pane_id(String.t(), non_neg_integer()) :: String.t()
+  @spec pane_id(String.t(), place()) :: String.t()
   def pane_id(id, 0), do: id
+  def pane_id(id, :page), do: "#{id}-page"
   def pane_id(id, pane), do: "#{id}-pane-#{pane}"
 
   @doc """
@@ -139,8 +178,10 @@ defmodule AlterneraWeb.Workbench do
   ids of the page under the Workbench, which has the same editor without a
   prefix. The item hands it down to the components it draws (their
   `dom_prefix` attribute); the hooks inside find their elements under it.
+  On the item's own page it is `"page-"`.
   """
-  @spec dom_prefix(non_neg_integer()) :: String.t()
+  @spec dom_prefix(place()) :: String.t()
+  def dom_prefix(:page), do: "page-"
   def dom_prefix(pane) when is_integer(pane) and pane >= 0, do: "p#{pane}-"
 
   @doc """
@@ -220,8 +261,8 @@ defmodule AlterneraWeb.Workbench do
   Hands `message` to the tab `key` of the Workbench of the page that owns
   `socket` (`{:workbench_item, key, message}`), from the page or from
   inside the Workbench alike. Sent after `open/3` of the same key, it
-  reaches the tab that open made. `{:error, :not_running}` without a
-  Workbench.
+  reaches the tab that open made, or with No Workbench chosen its page
+  (`take_handoff/2`). `{:error, :not_running}` without a Workbench.
   """
   @spec send_item(Phoenix.LiveView.Socket.t(), String.t(), term()) ::
           :ok | {:error, :not_running}
@@ -234,6 +275,19 @@ defmodule AlterneraWeb.Workbench do
       :error ->
         {:error, :not_running}
     end
+  end
+
+  @doc """
+  An item's page, just mounted, asks for what was sent to the item while it
+  opened (`send_item/3`): it comes as `{:workbench_item, key, message}`.
+  Nothing comes when nothing waits.
+  """
+  @spec take_handoff(Phoenix.LiveView.Socket.t(), String.t()) :: :ok
+  def take_handoff(socket, key) do
+    with {:ok, pid} <- lookup(Phoenix.LiveView.transport_pid(socket)),
+         do: send(pid, {:workbench_handoff, key, self()})
+
+    :ok
   end
 
   @doc """
@@ -297,6 +351,10 @@ defmodule AlterneraWeb.Workbench do
     if minimise?, do: send(self(), :workbench_minimise)
     push_event(socket, "workbench:navigate", %{href: href})
   end
+
+  @doc "The item types: what a key can start with."
+  @spec types() :: [String.t()]
+  def types, do: Map.keys(item_types())
 
   # The item types, by the type in their keys.
   defp item_types,

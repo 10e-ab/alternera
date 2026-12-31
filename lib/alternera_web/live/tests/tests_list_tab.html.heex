@@ -121,7 +121,7 @@
       id="tests-off-page"
       changes={@off_page_changes}
       noun="test"
-      href={&edit_test_path(@url_params, &1)}
+      item={&("test:" <> &1)}
       dismiss="dismiss_off_page_changes"
       target={@myself}
     />
@@ -672,13 +672,12 @@
           <.icon name="hero-pencil" class="w-4 h-4 mr-1.5" /> Edit Test
         </button>
         <%= if @selected_execution.http_exchange_id do %>
-          <.link
-            navigate={"/search?exchange_id=#{@selected_execution.http_exchange_id}"}
-            data-workbench-open={"exchange:#{@selected_execution.http_exchange_id}"}
+          <.item_link
+            item={"exchange:#{@selected_execution.http_exchange_id}"}
             class="alternera-btn alternera-btn-primary w-full sm:ml-3 sm:w-auto"
           >
             <.icon name="hero-arrow-top-right-on-square" class="w-4 h-4 mr-1.5" /> View Exchange
-          </.link>
+          </.item_link>
         <% end %>
       <% end %>
     </:actions>
@@ -1094,14 +1093,13 @@
                    of retention: the link is how an operator inspects the
                    evidence behind the finding. --%>
               <div class="mt-3 pt-3 border-t border-purple-200 dark:border-purple-800">
-                <.link
-                  navigate={"/search?exchange_id=#{@diff_candidate.exchange_id}"}
-                  data-workbench-open={"exchange:#{@diff_candidate.exchange_id}"}
+                <.item_link
+                  item={"exchange:#{@diff_candidate.exchange_id}"}
                   class="inline-flex items-center gap-1 text-xs text-blue-600 dark:text-blue-400 hover:underline"
                 >
                   <.icon name="hero-arrow-top-right-on-square" class="w-3.5 h-3.5" />
                   View a representative exchange
-                </.link>
+                </.item_link>
               </div>
             </div>
           <% end %>

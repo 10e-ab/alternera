@@ -737,19 +737,13 @@
                 <%= case store.pipeline_name do %>
                   <% {:live, name} -> %>
                     <%!-- A click opens the flow as a Workbench tab
-                         (`data-workbench-open`). --%>
-                    <.link
+                         (`item_link`). --%>
+                    <.item_link
                       id={"pipelines-stores-private-row-#{store.pipeline_id}-#{store.version}-#{store.container_id}-edit"}
-                      data-workbench-open={
-                        FlowComponents.workbench_key(to_string(store.pipeline_id))
-                      }
-                      navigate={
-                        FlowComponents.flow_path(to_string(store.pipeline_id), nil,
-                          tenant_id: @tenant_id
-                        )
-                      }
+                      item={FlowComponents.workbench_key(to_string(store.pipeline_id))}
                       class="text-indigo-600 dark:text-indigo-400 hover:underline"
-                    >{name}</.link>
+                      tenant_id={@tenant_id}
+                    >{name}</.item_link>
                   <% {:deleted, name} -> %>
                     <span>{name}</span>
                     <span class="text-gray-500 dark:text-gray-400">(deleted)</span>

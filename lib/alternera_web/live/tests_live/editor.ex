@@ -8233,16 +8233,15 @@ defmodule AlterneraWeb.TestsLive.Editor do
             text={Map.get(@test, :created_from_request_id)}
             title="Copy exchange ID"
           />
-          <%!-- The exchange opens as a tab beside the editor's (`data-workbench-open`). --%>
-          <button
-            type="button"
+          <%!-- The exchange opens as a tab beside the editor's (`item_link`). --%>
+          <.item_link
             id={@dom_prefix <> "test-linked-exchange-show"}
-            data-workbench-open={"exchange:#{Map.get(@test, :created_from_request_id)}"}
+            item={"exchange:#{Map.get(@test, :created_from_request_id)}"}
             title="Show this exchange in a Workbench tab"
             class="alternera-btn alternera-btn-outline alternera-btn-xs shrink-0"
           >
             Show
-          </button>
+          </.item_link>
         </div>
       <% else %>
         <p class="text-sm text-gray-500 dark:text-gray-300 mb-2">

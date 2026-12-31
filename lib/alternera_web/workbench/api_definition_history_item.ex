@@ -74,6 +74,12 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionHistoryItem do
   defp uuid?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
 
   @impl Workbench.Item
+  def path(id) do
+    {tenant_id, definition_id} = parse_id(id)
+    {"/pipelines/apis/#{definition_id}/history", tenant_id: tenant_id}
+  end
+
+  @impl Workbench.Item
   def load(id, %{current_user: user}) do
     {tenant_id, definition_id} = parse_id(id)
 
@@ -145,21 +151,21 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionHistoryItem do
 
   attr :state, :map, required: true
   attr :target, :string, required: true
+  attr :pane, :any, required: true, doc: "the pane it is in (`Workbench.pane_id/2`)"
 
   @impl Workbench.Item
   # Called by the Workbench with a plain map, not through HEEx, so it
   # cannot `assign/3`.
   def actions(assigns) do
     ~H"""
-    <button
+    <.item_link
       :if={@state.can_restore?}
-      type="button"
-      id="workbench-api-definition-history-edit"
-      data-workbench-open={ApiDefinitionItem.key(@state.tenant_id, @state.definition_id)}
+      id={Workbench.pane_id("workbench-api-definition-history-edit", @pane)}
+      item={ApiDefinitionItem.key(@state.tenant_id, @state.definition_id)}
       class="alternera-btn alternera-btn-primary w-full sm:w-auto"
     >
       Edit
-    </button>
+    </.item_link>
     """
   end
 
@@ -176,6 +182,7 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionHistoryItem do
      socket
      |> assign(:key, tab.key)
      |> assign(:state, tab.state)
+     |> assign(:pane, assigns[:pane] || 0)
      |> assign(:embedded, Map.get(assigns, :embedded, false))
      |> assign(:current_user, assigns.current_user)}
   end
@@ -186,12 +193,15 @@ defmodule AlterneraWeb.Workbench.ApiDefinitionHistoryItem do
     <%!-- Embedded in the editor, it is not a Workbench tab: no
          data-workbench-item, which the assistant's place reads. --%>
     <div
-      id={if(@embedded, do: @key <> "-embedded", else: Workbench.item_dom_id(@key))}
+      id={if(@embedded, do: @key <> "-embedded", else: Workbench.item_dom_id(@key, @pane))}
       data-workbench-item={if(@embedded, do: nil, else: @key)}
     >
       <.live_component
         module={AlterneraWeb.Components.VersionHistory}
-        id={"wb-api-definition-history-#{@state.definition_id}" <> if(@embedded, do: "-embedded", else: "")}
+        id={
+          if(@pane == :page, do: "page-", else: "") <>
+            "wb-api-definition-history-#{@state.definition_id}" <> if(@embedded, do: "-embedded", else: "")
+        }
         version_module={Alternera.Pipelines.ApiDefinition.Version}
         resource_id={@state.definition_id}
         tenant_id={@state.tenant_id}

@@ -1012,7 +1012,7 @@ defmodule AlterneraWeb.ResourcesLiveTest do
              )
     end
 
-    test "opening a Workbench item before the Workbench is there says so", %{conn: conn} do
+    test "opening a Workbench item before the Workbench is there waits for it", %{conn: conn} do
       {:ok, view, _html} = live(conn, @units <> "?view=bases")
 
       send(
@@ -1021,10 +1021,7 @@ defmodule AlterneraWeb.ResourcesLiveTest do
          {:open, {:workbench, :converter, "KG"}}}
       )
 
-      assert_push_event(view, "notification", %{
-        type: "error",
-        message: "The Workbench is not open yet; reload the page and try again"
-      })
+      assert_push_event(view, "workbench:open", %{item: "resource-ui:" <> _converter})
     end
 
     test "a cell that raises shows the generated text instead, logged" do

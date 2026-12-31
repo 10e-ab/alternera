@@ -69,7 +69,6 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
 
   import AlterneraWeb.Components.ZoneSuffix, only: [zone_suffix: 1]
-  alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.TriggerItem
 
   @log "[PipelinesLive.TriggersTab]"
@@ -192,19 +191,6 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
 
   def handle_event("dismiss_error", _params, socket), do: {:noreply, assign(socket, :error, nil)}
 
-  def handle_event("new_trigger", %{"kind" => kind}, socket)
-      when kind in ["schedule", "source"] do
-    with_write(socket, "create a trigger", fn socket ->
-      open_editor(socket, {:new, String.to_existing_atom(kind)})
-    end)
-  end
-
-  def handle_event("edit_trigger", %{"id" => id}, socket) do
-    with_write(socket, "edit a trigger", fn socket ->
-      with_trigger(socket, id, fn trigger -> open_editor(socket, trigger.id) end)
-    end)
-  end
-
   def handle_event("toggle_enabled", %{"id" => id}, socket) do
     with_write(socket, "switch a trigger on or off", fn socket ->
       with_trigger(socket, id, &set_enabled(socket, &1, not &1.enabled))
@@ -249,11 +235,6 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
       trigger ->
         fun.(trigger)
     end
-  end
-
-  defp open_editor(socket, trigger_id) do
-    key = TriggerItem.key(socket.assigns.tenant_id, trigger_id)
-    Workbench.open_or_queue(socket, key, tenant: :key)
   end
 
   defp set_enabled(socket, trigger, enable?) do
@@ -559,7 +540,7 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
           >
             <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1" /> Refresh
           </button>
-          <.new_menu :if={@can_write} myself={@myself} />
+          <.new_menu :if={@can_write} tenant_id={@tenant_id} />
           <.help_link topic={:pipeline_triggers} />
         </div>
       </div>
@@ -589,26 +570,20 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
           No triggers yet. A trigger runs a pipeline on its own, without a request.
         </p>
         <div :if={@can_write} class="mt-4 flex flex-wrap justify-center gap-2">
-          <.alternera_button
+          <.item_link
+            item={TriggerItem.key(@tenant_id, {:new, :schedule})}
             id="pipelines-triggers-empty-new-schedule"
-            variant="primary"
-            size="sm"
-            phx-click="new_trigger"
-            phx-value-kind="schedule"
-            phx-target={@myself}
+            class="alternera-btn alternera-btn-primary alternera-btn-sm"
           >
             <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> New schedule
-          </.alternera_button>
-          <.alternera_button
+          </.item_link>
+          <.item_link
+            item={TriggerItem.key(@tenant_id, {:new, :source})}
             id="pipelines-triggers-empty-new-source"
-            variant="secondary"
-            size="sm"
-            phx-click="new_trigger"
-            phx-value-kind="source"
-            phx-target={@myself}
+            class="alternera-btn alternera-btn-secondary alternera-btn-sm"
           >
             <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> New source trigger
-          </.alternera_button>
+          </.item_link>
         </div>
       </div>
 
@@ -659,16 +634,15 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
             class="block min-w-0 truncate"
           >
             <%!-- The pipeline's flow opens as a Workbench tab
-                 (`data-workbench-open`), and this page stays. --%>
-            <.link
+                 (`item_link`), and this page stays. --%>
+            <.item_link
               id={"pipelines-trigger-pipeline-#{row.id}"}
-              data-workbench-open={FlowComponents.workbench_key(to_string(row.trigger.pipeline_id))}
-              navigate={~p"/pipelines/#{row.trigger.pipeline_id}/flow"}
+              item={FlowComponents.workbench_key(to_string(row.trigger.pipeline_id))}
               class="text-blue-700 dark:text-blue-300 hover:underline"
               title={row.pipeline_name}
             >
               {row.pipeline_name}
-            </.link>
+            </.item_link>
           </span>
           <span
             :if={!row.pipeline_name}
@@ -819,7 +793,7 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
     end)
   end
 
-  attr :myself, :any, required: true
+  attr :tenant_id, :string, required: true
 
   # New, a menu of the two kinds, as the Tests page offers a mock or a spy.
   defp new_menu(assigns) do
@@ -837,13 +811,10 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
         <.icon name="hero-chevron-down" class="w-3.5 h-3.5 ml-1" />
       </:trigger>
       <:group>
-        <button
-          type="button"
+        <.item_link
+          item={TriggerItem.key(@tenant_id, {:new, :schedule})}
           id="pipelines-triggers-new-schedule"
           data-palette-label="New schedule"
-          phx-click="new_trigger"
-          phx-value-kind="schedule"
-          phx-target={@myself}
           class="alternera-menu-item gap-2"
         >
           <.alternera_badge color={kind_colour(:cron)} class="w-16 justify-center shrink-0">
@@ -855,14 +826,11 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
               By the clock: cron, interval or continuous
             </span>
           </span>
-        </button>
-        <button
-          type="button"
+        </.item_link>
+        <.item_link
+          item={TriggerItem.key(@tenant_id, {:new, :source})}
           id="pipelines-triggers-new-source"
           data-palette-label="New source trigger"
-          phx-click="new_trigger"
-          phx-value-kind="source"
-          phx-target={@myself}
           class="alternera-menu-item gap-2"
         >
           <.alternera_badge color={kind_colour(:source)} class="w-16 justify-center shrink-0">
@@ -874,7 +842,7 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
               Once for each message a queue delivers
             </span>
           </span>
-        </button>
+        </.item_link>
       </:group>
     </.actions_menu>
     """
@@ -896,16 +864,13 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
         <span class="sr-only">Actions for {@trigger.name}</span>
       </:trigger>
       <:group>
-        <button
-          type="button"
+        <.item_link
+          item={TriggerItem.key(@trigger.tenant_id, @trigger.id)}
           id={"pipelines-trigger-edit-#{@trigger.id}"}
-          phx-click="edit_trigger"
-          phx-value-id={@trigger.id}
-          phx-target={@myself}
           class="alternera-menu-item"
         >
           <.icon name="hero-pencil-square" class="w-4 h-4 mr-2" /> <span>Edit</span>
-        </button>
+        </.item_link>
         <button
           :if={@trigger.mode != :source}
           type="button"
@@ -959,16 +924,13 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
         >
           <.icon name="hero-play" class="w-4 h-4 mr-1" /> Run now
         </.alternera_button>
-        <.alternera_button
+        <.item_link
+          item={TriggerItem.key(@trigger.tenant_id, @trigger.id)}
           id={"pipelines-trigger-details-edit-#{@trigger.id}"}
-          variant="secondary"
-          size="sm"
-          phx-click="edit_trigger"
-          phx-value-id={@trigger.id}
-          phx-target={@myself}
+          class="alternera-btn alternera-btn-secondary alternera-btn-sm"
         >
           <.icon name="hero-pencil-square" class="w-4 h-4 mr-1" /> Edit
-        </.alternera_button>
+        </.item_link>
       </div>
       <div :if={@trigger.mode == :source} id={"pipelines-trigger-consumer-#{@trigger.id}"}>
         <.alternera_detail_list layout="grid" cols={4} size="xs" class="mb-3">
@@ -1066,14 +1028,13 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTab do
             <td class="text-right font-mono">{format_ms(run["duration_ms"], "—")}</td>
             <td class="text-orange-700 dark:text-orange-300 break-words">{run["error"]}</td>
             <td>
-              <a
+              <.item_link
                 :if={run["exchange_id"]}
-                href="#"
-                data-workbench-open={"exchange:#{run["exchange_id"]}"}
+                item={"exchange:#{run["exchange_id"]}"}
                 class="text-blue-700 dark:text-blue-300 hover:underline"
               >
                 Open
-              </a>
+              </.item_link>
             </td>
           </tr>
         </tbody>

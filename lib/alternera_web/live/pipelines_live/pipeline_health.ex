@@ -165,15 +165,14 @@ defmodule AlterneraWeb.PipelinesLive.PipelineHealth do
           >
             Recent executions
           </h4>
-          <.link
+          <.item_link
             id={"#{@id}-all-executions"}
-            navigate={FlowComponents.flow_path(@pipeline_id, nil, tab: :executions)}
-            data-workbench-open={FlowComponents.workbench_key(@pipeline_id, nil, tab: :executions)}
+            item={FlowComponents.workbench_key(@pipeline_id, nil, tab: :executions)}
             data-no-expand
             class="text-xs text-indigo-600 hover:text-indigo-800 dark:text-indigo-400 dark:hover:text-indigo-300"
           >
             All executions
-          </.link>
+          </.item_link>
         </div>
         <%= cond do %>
           <% is_nil(@executions) -> %>
@@ -232,15 +231,10 @@ defmodule AlterneraWeb.PipelinesLive.PipelineHealth do
                     {format_us(execution.execution_time_us, "–")}
                   </td>
                   <td class="text-right">
-                    <.link
+                    <.item_link
                       :if={execution.exchange_id}
                       id={"#{@id}-execution-open-#{execution.id}"}
-                      navigate={
-                        FlowComponents.flow_path(@pipeline_id, execution.exchange_id,
-                          tab: :executions
-                        )
-                      }
-                      data-workbench-open={
+                      item={
                         FlowComponents.workbench_key(@pipeline_id, execution.exchange_id,
                           tab: :executions
                         )
@@ -249,7 +243,7 @@ defmodule AlterneraWeb.PipelinesLive.PipelineHealth do
                       class="text-indigo-600 hover:text-indigo-800 dark:text-indigo-400 dark:hover:text-indigo-300"
                     >
                       Open
-                    </.link>
+                    </.item_link>
                   </td>
                 </tr>
               </tbody>

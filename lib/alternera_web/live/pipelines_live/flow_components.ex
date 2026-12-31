@@ -15,8 +15,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   With the wrappers drawn, each wrapper is a frame whose Continue step
   leads into the next one, the pipeline itself innermost, as a request
   passes through them. The links (a Call step's callee, a wrapper, Edit)
-  carry `data-workbench-open`, so a click opens a tab; their `href` is
-  the page.
+  are `Components.ItemLink`s: a click opens a tab, and their address is the
+  page.
   """
 
   use AlterneraWeb, :html
@@ -1203,17 +1203,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
         <span :if={@callers == []} class="text-gray-500 dark:text-gray-400">
           no pipeline: a Call step or a Script's pipeline.call names it by id or name
         </span>
-        <.link
+        <.item_link
           :for={caller <- @callers}
           id={"#{@id}-called-by-#{caller.id}"}
-          navigate={flow_path(caller.id, FlowState.link_exchange(@flow), @flow.details_tab)}
-          data-workbench-open={
-            workbench_key(caller.id, FlowState.link_exchange(@flow), @flow.details_tab)
-          }
+          item={workbench_key(caller.id, FlowState.link_exchange(@flow), @flow.details_tab)}
           class="block truncate text-blue-600 hover:underline dark:text-blue-400"
         >
           ↳ {caller.name}
-        </.link>
+        </.item_link>
       </ClampBox.clamp_box>
     </div>
     """
@@ -1240,17 +1237,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
           data-palette-scope={wrapper.pipeline.name}
         >
           <div class="flex items-center gap-2">
-            <.link
-              navigate={
-                flow_path(wrapper.pipeline.id, FlowState.link_exchange(@flow), @flow.details_tab)
-              }
-              data-workbench-open={
+            <.item_link
+              item={
                 workbench_key(wrapper.pipeline.id, FlowState.link_exchange(@flow), @flow.details_tab)
               }
               class="min-w-0 flex-1 truncate text-blue-600 hover:underline dark:text-blue-400"
             >
               ↰ {wrapper.pipeline.name}
-            </.link>
+            </.item_link>
             <span
               :if={FlowState.wrapper_shown?(@flow, to_string(wrapper.pipeline.id))}
               class="shrink-0 text-gray-500 dark:text-gray-400"
@@ -1298,16 +1292,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
       <span class="alternera-flow-sheet-label">Calls</span>
       <ClampBox.clamp_box id={"#{@id}-calls-box-rows"} label="Calls">
         <div :for={call <- @calls} id={"#{@id}-calls-box-#{call.dom}"} class="flex items-center gap-2">
-          <.link
-            navigate={flow_path(call.pipeline.id, FlowState.link_exchange(@flow), @flow.details_tab)}
-            data-workbench-open={
-              workbench_key(call.pipeline.id, FlowState.link_exchange(@flow), @flow.details_tab)
-            }
+          <.item_link
+            item={workbench_key(call.pipeline.id, FlowState.link_exchange(@flow), @flow.details_tab)}
             class="min-w-0 flex-1 truncate text-blue-600 hover:underline dark:text-blue-400"
             title={"Called from step #{call.step}"}
           >
             ↳ {call.pipeline.name}
-          </.link>
+          </.item_link>
           <span :if={call.open?} class="shrink-0 text-gray-500 dark:text-gray-400">
             on the canvas
           </span>
@@ -1808,14 +1799,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
           <span class="alternera-flow-node-name">{@frame.pipeline.name}</span>
           <span class="alternera-pill alternera-pill-blue">This pipeline</span>
         <% else %>
-          <.link
-            navigate={flow_path(@frame.pipeline.id, @ctx.link_exchange, @ctx.view)}
-            data-workbench-open={workbench_key(@frame.pipeline.id, @ctx.link_exchange, @ctx.view)}
+          <.item_link
+            item={workbench_key(@frame.pipeline.id, @ctx.link_exchange, @ctx.view)}
             class="alternera-flow-node-name hover:underline"
             title="This pipeline's own flow"
           >
             {@frame.pipeline.name}
-          </.link>
+          </.item_link>
           <span class="alternera-pill alternera-pill-gray" title={frame_class_title(@frame.class)}>
             {frame_class_label(@frame.class)}
           </span>
@@ -2292,15 +2282,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
       </button>
       <span class="alternera-flow-node-summary">
         Calls
-        <.link
+        <.item_link
           id={"#{@ctx.id}-callee-#{@node.path}"}
-          navigate={flow_path(@node.calls, @ctx.link_exchange, @ctx.view)}
-          data-workbench-open={workbench_key(@node.calls, @ctx.link_exchange, @ctx.view)}
+          item={workbench_key(@node.calls, @ctx.link_exchange, @ctx.view)}
           class="font-medium text-blue-600 hover:underline dark:text-blue-400"
           title={"Open the flow of " <> @callee}
         >
           {@callee}
-        </.link>
+        </.item_link>
       </span>
       <span :if={@node.note} class="alternera-pill alternera-pill-gray mt-1 self-start">{@node.note}</span>
       <.context_chips node={@node} ctx={@ctx} />
@@ -2889,15 +2878,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
       >
         <%= for {target, index} <- Enum.with_index(@node.script_calls) do %>
           <%= if callee = @ctx.script_called[target] do %>
-            <.link
+            <.item_link
               id={"#{@ctx.id}-script-callee-#{@node.path}-#{index}"}
-              navigate={flow_path(callee.id, @ctx.link_exchange, @ctx.view)}
-              data-workbench-open={workbench_key(callee.id, @ctx.link_exchange, @ctx.view)}
+              item={workbench_key(callee.id, @ctx.link_exchange, @ctx.view)}
               class="font-medium text-blue-600 hover:underline dark:text-blue-400"
               title={"Open the flow of " <> callee.name}
             >
               ↳ {callee.name}
-            </.link>
+            </.item_link>
           <% else %>
             <span class="font-mono">↳ {target}</span>
           <% end %>
@@ -3390,13 +3378,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
         >
           Connect
         </button>
-        <.link
-          navigate={"/search?" <> URI.encode_query(%{"exchange_id" => @preview.exchange_id})}
-          data-workbench-open={"exchange:#{@preview.exchange_id}"}
+        <.item_link
+          item={"exchange:#{@preview.exchange_id}"}
           class="text-blue-600 hover:underline dark:text-blue-400"
         >
           Open exchange
-        </.link>
+        </.item_link>
       </span>
     </div>
     """
@@ -3649,15 +3636,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
         <.alternera_detail_list :if={@node.calls} layout="rows" size="xs">
           <:item label="Calls">
             <%= if name = @called[@node.calls] do %>
-              <.link
-                navigate={flow_path(@node.calls, FlowState.link_exchange(@flow), @flow.details_tab)}
-                data-workbench-open={
-                  workbench_key(@node.calls, FlowState.link_exchange(@flow), @flow.details_tab)
-                }
+              <.item_link
+                item={workbench_key(@node.calls, FlowState.link_exchange(@flow), @flow.details_tab)}
                 class="text-blue-600 hover:underline dark:text-blue-400"
               >
                 {name}
-              </.link>
+              </.item_link>
             <% else %>
               <span class="font-mono">{@node.calls}</span> (not found)
             <% end %>
@@ -3666,15 +3650,12 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
         <.alternera_detail_list :if={@node.script_calls != []} layout="rows" size="xs">
           <:item :for={target <- @node.script_calls} label="Calls">
             <%= if callee = @script_called[target] do %>
-              <.link
-                navigate={flow_path(callee.id, FlowState.link_exchange(@flow), @flow.details_tab)}
-                data-workbench-open={
-                  workbench_key(callee.id, FlowState.link_exchange(@flow), @flow.details_tab)
-                }
+              <.item_link
+                item={workbench_key(callee.id, FlowState.link_exchange(@flow), @flow.details_tab)}
                 class="text-blue-600 hover:underline dark:text-blue-400"
               >
                 {callee.name}
-              </.link>
+              </.item_link>
             <% else %>
               <span class="font-mono">{target}</span> (not found)
             <% end %>
@@ -4608,14 +4589,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
       This is revision {@revision.number} of the pipeline, as it ran<span :if={@revision.saved_at}>
         (saved {LastMatch.absolute_time(@revision.saved_at, @current_user)})</span>.
       <%= if @revision.current do %>
-        It is at revision {@revision.current} now: <.link
+        It is at revision {@revision.current} now: <.item_link
           id={@id <> "-current"}
-          navigate={flow_path(to_string(@pipeline_id))}
-          data-workbench-open={workbench_key(to_string(@pipeline_id))}
+          item={workbench_key(to_string(@pipeline_id))}
           class="font-medium underline"
         >
           show the current pipeline
-        </.link>.
+        </.item_link>.
       <% end %>
       Nothing can be changed here.
     </.callout>
@@ -4647,15 +4627,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
 
   def edit_link(assigns) do
     ~H"""
-    <.link
+    <.item_link
       id={@id}
-      navigate={flow_path(to_string(@pipeline_id), @exchange_id, step: @step_id)}
-      data-workbench-open={workbench_key(to_string(@pipeline_id), @exchange_id, step: @step_id)}
+      item={workbench_key(to_string(@pipeline_id), @exchange_id, step: @step_id)}
       class={@class}
     >
       <.icon name={if @can_write?, do: "hero-pencil", else: "hero-eye"} class="w-4 h-4 mr-1" />
       Open flow
-    </.link>
+    </.item_link>
     """
   end
 end

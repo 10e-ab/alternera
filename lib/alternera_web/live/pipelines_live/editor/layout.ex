@@ -23,6 +23,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Layout do
 
   use Phoenix.Component
 
+  import AlterneraWeb.Components.ItemLink, only: [item_link: 1]
   import AlterneraWeb.Components.CopyButton, only: [copy_button: 1]
   import AlterneraWeb.Components.Icon, only: [icon: 1]
 
@@ -64,16 +65,15 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Layout do
             text={@linked_exchange_id}
             title="Copy exchange ID"
           />
-          <%!-- The exchange opens as a tab beside the editor's (`data-workbench-open`). --%>
-          <button
-            type="button"
+          <%!-- The exchange opens as a tab beside the editor's (`item_link`). --%>
+          <.item_link
             id={@dom_prefix <> "pipeline-linked-exchange-show"}
-            data-workbench-open={"exchange:#{@linked_exchange_id}"}
+            item={"exchange:#{@linked_exchange_id}"}
             title="Show this exchange in a Workbench tab"
             class="alternera-btn alternera-btn-outline alternera-btn-xs shrink-0"
           >
             Show
-          </button>
+          </.item_link>
         </div>
       <% else %>
         <p

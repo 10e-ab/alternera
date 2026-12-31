@@ -327,10 +327,9 @@ defmodule AlterneraWeb.RequestLive.DraftsTest do
 
       view |> element(@create) |> render_click()
       assert [%{pipeline: %{name: "orders-to-erp"}}] = drafts(ctx)
-      {path, _flash} = assert_redirect(view)
-      assert path =~ "/pipelines/#{ctx.pipeline.id}/flow?"
-      assert path =~ "request_draft=#{ctx.request.id}"
-      {:ok, flow, _html} = live(ctx.conn, path)
+      item = "pipeline-flow:#{ctx.pipeline.id}?request_draft=#{ctx.request.id}"
+      assert_push_event(view, "workbench:open", %{item: ^item})
+      {:ok, flow, _html} = live(ctx.conn, AlterneraWeb.Workbench.item_path(item))
       assert has_element?(flow, "#pipeline-flow-request-draft")
     end
 
@@ -580,7 +579,7 @@ defmodule AlterneraWeb.RequestLive.DraftsTest do
 
   test "a flow's pipeline link opens the draft the request holds of it", ctx do
     id = ctx.pipeline.id
-    tenant_query = %{"tenant" => ctx.tenant.id}
+    tenant_query = %{"tenant_id" => ctx.tenant.id}
 
     link = fn drafts ->
       render_component(&Components.flow_table/1,
@@ -598,7 +597,8 @@ defmodule AlterneraWeb.RequestLive.DraftsTest do
     end
 
     [href] = LazyHTML.attribute(link.([]), "href")
-    assert href == "/pipelines/#{id}/flow?tenant=#{ctx.tenant.id}"
+    # A click adds the page's tenant (live_link_urls.js).
+    assert href == "/pipelines/#{id}/flow"
 
     take!(ctx)
     {:ok, drafts} = Drafts.for_request(ctx.request, ctx.admin)
@@ -606,8 +606,7 @@ defmodule AlterneraWeb.RequestLive.DraftsTest do
     uri = URI.parse(href)
     assert uri.path == "/pipelines/#{id}/flow"
 
-    assert URI.decode_query(uri.query) ==
-             %{"request_draft" => ctx.request.id, "tenant" => ctx.tenant.id}
+    assert URI.decode_query(uri.query) == %{"request_draft" => ctx.request.id}
   end
 
   describe "discarding a draft" do

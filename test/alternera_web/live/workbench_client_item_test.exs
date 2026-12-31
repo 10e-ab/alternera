@@ -425,14 +425,10 @@ defmodule AlterneraWeb.WorkbenchClientItemTest do
     refute has_element?(view, "#regenerate-client-#{client.id}")
     refute has_element?(view, "#manage-api-keys-#{client.id}")
 
-    # No Workbench runs beside a page under test: the open is queued for
-    # the Workbench hook, in the page's tenant's key.
-    view |> element("#edit-client-#{client.id}") |> render_click()
-
-    assert_push_event(view, "workbench:open", %{
-      item: "client:" <> _rest = key
-    })
-
-    assert key == ClientItem.key(tenant.id, client.id)
+    # A link to the client's page, which the Workbench hook opens as a tab.
+    for {link, id} <- [{"#edit-client-#{client.id}", client.id}, {"#new-client", :new}] do
+      key = ClientItem.key(tenant.id, id)
+      assert has_element?(view, ~s(a#{link}[data-workbench-open="#{key}"]))
+    end
   end
 end

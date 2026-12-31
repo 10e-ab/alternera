@@ -27,13 +27,18 @@ defmodule AlterneraWeb.Components.PageHeading do
   attr :editable, :boolean, default: false, doc: "the name is edited in place (`InlineEdit`)"
   attr :field, :string, default: "name", doc: "the field an edit saves"
   attr :placeholder, :string, default: "Name"
+
+  attr :private, :boolean,
+    default: false,
+    doc: "the name is recorded traffic (`data-place-private`, assets/js/assistant_place.js)"
+
   slot :inner_block, doc: "after the name: its help link, a state"
 
   # The crumbs' anchors are written out for the reason `Sidebar.nav_link/1`
   # gives: only the href changes with the page's URL.
   def page_heading(assigns) do
     ~H"""
-    <div class="alternera-bar-heading">
+    <div class="alternera-bar-heading" data-place-private={@private}>
       <nav
         :if={@crumbs != []}
         class="alternera-bar-crumbs"

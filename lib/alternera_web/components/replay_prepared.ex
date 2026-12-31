@@ -874,24 +874,22 @@ defmodule AlterneraWeb.Components.ReplayPrepared do
           </select>
         </label>
         <.alternera_badge :if={@picked} id={"#{@id}-private"} color="gray">Private</.alternera_badge>
-        <.link
+        <.item_link
           :if={@picked}
           id={"#{@id}-open"}
-          navigate={FlowComponents.flow_path(@picked.id, nil, edit: true)}
-          data-workbench-open={FlowComponents.workbench_key(@picked.id, nil, edit: true)}
+          item={FlowComponents.workbench_key(@picked.id, nil, edit: true)}
           class="alternera-btn alternera-btn-secondary alternera-btn-xs"
         >
           Open in the pipeline editor
-        </.link>
-        <.link
+        </.item_link>
+        <.item_link
           id={"#{@id}-new"}
-          navigate={FlowComponents.new_flow_path()}
-          data-workbench-open={FlowComponents.new_workbench_key()}
+          item={FlowComponents.new_workbench_key()}
           class="alternera-btn alternera-btn-secondary alternera-btn-xs"
           title="Switch the new pipeline to Private in the editor to pick it here"
         >
           New pipeline
-        </.link>
+        </.item_link>
       </div>
 
       <.callout

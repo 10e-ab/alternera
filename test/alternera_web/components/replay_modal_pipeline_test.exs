@@ -553,7 +553,7 @@ defmodule AlterneraWeb.Components.ReplayModalPipelineTest do
     defp panel(run) do
       render_component(&ReplayModal.run_panel/1,
         run: run,
-        pipeline: %{id: "p1", name: "erp", revision: 15},
+        pipeline: %{id: "0197a5a0-0000-7000-8000-000000000001", name: "erp", revision: 15},
         current_user: nil,
         myself: nil
       )

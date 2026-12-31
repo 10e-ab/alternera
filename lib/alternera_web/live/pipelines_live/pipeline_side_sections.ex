@@ -49,24 +49,22 @@ defmodule AlterneraWeb.PipelinesLive.PipelineSideSections do
       <div class="mb-1 flex items-center justify-between gap-2">
         <h3 class={heading_class()}>Triggers</h3>
         <div :if={@can_write} class="flex items-center gap-2">
-          <button
-            type="button"
+          <.item_link
             id={"#{@prefix}-triggers-add-schedule"}
-            data-workbench-open={TriggerItem.key(@tenant_id, {:new, :schedule, @pipeline_id})}
+            item={TriggerItem.key(@tenant_id, {:new, :schedule, @pipeline_id})}
             title="Run this pipeline on a cron expression, at an interval, or continuously"
             class="alternera-btn alternera-btn-primary alternera-btn-sm"
           >
             <.icon name="hero-plus" class="mr-1 h-3 w-3" /> Schedule
-          </button>
-          <button
-            type="button"
+          </.item_link>
+          <.item_link
             id={"#{@prefix}-triggers-add-source"}
-            data-workbench-open={TriggerItem.key(@tenant_id, {:new, :source, @pipeline_id})}
+            item={TriggerItem.key(@tenant_id, {:new, :source, @pipeline_id})}
             title="Run this pipeline once for each message a queue delivers"
             class="alternera-btn alternera-btn-primary alternera-btn-sm"
           >
             <.icon name="hero-plus" class="mr-1 h-3 w-3" /> Source
-          </button>
+          </.item_link>
         </div>
       </div>
       <p
@@ -78,10 +76,9 @@ defmodule AlterneraWeb.PipelinesLive.PipelineSideSections do
       </p>
       <ul :if={@triggers != []} class="space-y-2 text-xs">
         <li :for={trigger <- @triggers}>
-          <button
-            type="button"
+          <.item_link
             id={"#{@prefix}-trigger-#{trigger.id}"}
-            data-workbench-open={TriggerItem.key(@tenant_id, trigger.id)}
+            item={TriggerItem.key(@tenant_id, trigger.id)}
             title={"Open the trigger #{trigger.name}"}
             class="block w-full text-left"
           >
@@ -111,7 +108,7 @@ defmodule AlterneraWeb.PipelinesLive.PipelineSideSections do
             >
               next {next}
             </span>
-          </button>
+          </.item_link>
         </li>
       </ul>
     </section>

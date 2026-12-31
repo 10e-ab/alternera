@@ -102,7 +102,7 @@ defmodule AlterneraWeb.TestsEditorNewTestTest do
     } do
       set_feature_flag(:probes_enabled, false)
 
-      assert {:error, {:live_redirect, %{to: "/tests", flash: %{"error" => error}}}} =
+      assert {:error, {:live_redirect, %{to: "/tests" <> _, flash: %{"error" => error}}}} =
                live(conn, ~p"/tests/new?type=probe")
 
       assert error =~ "Probes are not enabled"

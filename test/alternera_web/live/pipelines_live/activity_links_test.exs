@@ -117,7 +117,7 @@ defmodule AlterneraWeb.PipelinesLive.ActivityLinksTest do
 
       assert has_element?(
                view,
-               "#{details(pipeline)}-source-link[href='/search?exchange_id=#{exchange.id}']",
+               "#{details(pipeline)}-source-link[href='/exchanges/#{exchange.id}']",
                "View exchange"
              )
 
@@ -133,7 +133,7 @@ defmodule AlterneraWeb.PipelinesLive.ActivityLinksTest do
 
       assert has_element?(
                editor_view,
-               "#{editor(pipeline)}-source-link[href='/search?exchange_id=#{exchange.id}']"
+               "#{editor(pipeline)}-source-link[href='/exchanges/#{exchange.id}']"
              )
     end
 
@@ -201,7 +201,7 @@ defmodule AlterneraWeb.PipelinesLive.ActivityLinksTest do
 
       assert has_element?(
                view,
-               "#{details(pipeline)}-last-match-link[href='/search?exchange_id=#{exchange.id}']",
+               "#{details(pipeline)}-last-match-link[href='/exchanges/#{exchange.id}']",
                "View exchange"
              )
 
@@ -217,7 +217,7 @@ defmodule AlterneraWeb.PipelinesLive.ActivityLinksTest do
 
       assert has_element?(
                editor_view,
-               "#{editor(pipeline)}-last-match-link[href='/search?exchange_id=#{exchange.id}']"
+               "#{editor(pipeline)}-last-match-link[href='/exchanges/#{exchange.id}']"
              )
     end
 

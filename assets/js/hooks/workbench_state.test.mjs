@@ -331,3 +331,13 @@ test("forLoad: a load for a URL of its own minimises, a reload does not", () => 
   assert.equal(S.forLoad(stored, "back_forward").minimised, false);
   assert.equal(S.forLoad(null, "navigate"), null);
 });
+
+test("No Workbench is the browser tab's own choice, else the user's last", () => {
+  const own = (none) => JSON.stringify(S.toStored("u1", { items: [], none }));
+  const last = (none) => JSON.stringify(S.lastChoice("u1", { none }));
+  assert.equal(S.noneChosen(own(true), last(false), "u1"), true);
+  assert.equal(S.noneChosen(own(false), last(true), "u1"), false);
+  assert.equal(S.noneChosen(null, last(true), "u1"), true);
+  assert.equal(S.noneChosen(null, null, "u1"), false);
+  assert.equal(S.noneChosen("{not json", last(true), "u2"), false);
+});

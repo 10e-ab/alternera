@@ -9,13 +9,14 @@ defmodule AlterneraWeb.Components.ListChangeChipTest do
   alias AlterneraWeb.Components.ListChangeChip
 
   @now ~U[2026-10-19 12:00:00Z]
+  @changed "7f0c1f0e-6a6b-4a52-9a53-0f1f3c1d2e4a"
 
   defp chip(changes) do
     render_component(&ListChangeChip.list_change_chip/1,
       id: "tests-off-page",
       changes: changes,
       noun: "test",
-      href: &"/tests/#{&1}/edit",
+      item: &"test:#{&1}",
       dismiss: "dismiss_off_page",
       now: @now
     )
@@ -31,7 +32,7 @@ defmodule AlterneraWeb.Components.ListChangeChipTest do
   test "counts the records, lists them newest first, links the ones that still exist" do
     doc =
       chip(%{
-        "a" => %{
+        @changed => %{
           kind: :changed,
           name: "orders",
           text: "Changed by Bo",
@@ -45,12 +46,12 @@ defmodule AlterneraWeb.Components.ListChangeChipTest do
     assert doc
            |> LazyHTML.query("#tests-off-page-popover li")
            |> Enum.map(&LazyHTML.attribute(&1, "id"))
-           |> List.flatten() == ["tests-off-page-item-a", "tests-off-page-item-b"]
+           |> List.flatten() == ["tests-off-page-item-#{@changed}", "tests-off-page-item-b"]
 
-    # A patch: the editor opens on the same page, which keeps its marks.
+    # An item link: a Workbench tab over this page, or the test's own page.
     assert doc
            |> LazyHTML.query(
-             ~s(#tests-off-page-item-a a[href="/tests/a/edit"][data-phx-link="patch"])
+             ~s(#tests-off-page-item-#{@changed} a[href="/tests/#{@changed}/edit"][data-workbench-open="test:#{@changed}"])
            )
            |> Enum.count() == 1
 
@@ -59,7 +60,7 @@ defmodule AlterneraWeb.Components.ListChangeChipTest do
     assert doc |> LazyHTML.query("#tests-off-page[phx-click-away]") |> Enum.count() == 1
     assert doc |> LazyHTML.query("#tests-off-page-popover[phx-click-away]") |> Enum.count() == 0
 
-    assert text(doc, "#tests-off-page-item-a") =~ "Changed by Bo · 12 s ago"
+    assert text(doc, "#tests-off-page-item-#{@changed}") =~ "Changed by Bo · 12 s ago"
     assert doc |> LazyHTML.query("#tests-off-page-item-b a") |> Enum.count() == 0
     assert text(doc, "#tests-off-page-item-b") =~ "Deleted by Cy · 3 min ago"
 

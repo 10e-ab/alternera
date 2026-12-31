@@ -353,18 +353,15 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestsPanel do
         not count for this pipeline.
       </p>
       <div :for={%{request: request, tests: tests} <- @requests} class="space-y-1">
-        <.link
+        <.item_link
           id={"#{@id}-#{request.id}"}
-          navigate={
-            FlowComponents.flow_path(@pipeline_id, nil, request_draft: request.id, tab: :tests)
-          }
-          data-workbench-open={
+          item={
             FlowComponents.workbench_key(@pipeline_id, nil, request_draft: request.id, tab: :tests)
           }
           class="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
         >
           {request.title}
-        </.link>
+        </.item_link>
         <ul class="space-y-1">
           <li
             :for={{test, saved} <- tests}

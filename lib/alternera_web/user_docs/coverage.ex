@@ -714,6 +714,13 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       "pipelines_live/api_docs_live.ex"
     ),
     page.(
+      :item_page,
+      AlterneraWeb.ItemLive,
+      "/exchanges/:id",
+      :item_page,
+      "item_live.ex"
+    ),
+    page.(
       :pipeline_flow,
       AlterneraWeb.PipelinesLive.Flow,
       "/pipelines/:id/flow",
@@ -737,7 +744,7 @@ defmodule AlterneraWeb.UserDocs.Coverage do
     page.(:tests, AlterneraWeb.TestsLive, "/tests", :tests, "tests_live.html.heex"),
     page.(
       :test_editor,
-      AlterneraWeb.TestsLive,
+      AlterneraWeb.ItemLive,
       "/tests/:id/edit",
       :test_editor,
       "tests_live/editor.html.heex"

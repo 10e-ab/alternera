@@ -26,8 +26,11 @@ as a tab.
 - A thing that is open already is not opened twice: its tab is selected
   where it is.
 - Either way a minimised Workbench comes back on screen.
-- A link such as `/monitor?trace=<id>` or `/tests/<id>/edit` opens its
-  tab and leaves the page at its list.
+- A link such as `/monitor?trace=<id>` opens its tab and leaves the page
+  at its list.
+
+To have these things open as pages of their own instead, choose
+[No Workbench](#no-workbench).
 
 The **Workbench** button in the sidebar shows how many tabs there
 are, with the Workbench's name on a wide window. It opens the list of
@@ -74,6 +77,84 @@ At its foot:
 - **Show in Search** moves the page behind to [Search](app:/search) on
   the exchange and minimises the Workbench.
 - **Replay** opens the [Replay](replay.md) tab.
+
+## An item as a page
+
+What a tab shows has an address of its own, to bookmark or to send to
+somebody who has access to the tenant:
+
+| What | Address |
+|---|---|
+| An exchange | `/exchanges/<exchange id>` |
+| Its trace | `/exchanges/<exchange id>/trace` |
+| Its pipeline executions | `/exchanges/<exchange id>/pipelines` |
+| It [compared with a pipeline](flow-comparison.md) | `/exchanges/<exchange id>/compare`, with `?pipeline=<pipeline id>` for one pipeline |
+| Many requests compared with a pipeline | `/exchanges/<exchange id>/compare-many?pipeline=<pipeline id>` |
+| A [test](tests.md#the-test-editor) | `/tests/<test id>/edit` |
+| A test execution | `/tests/executions/<execution id>` |
+| Two releases compared | `/pipelines/releases/compare?from=<side>&to=<side>`, a side a release's id, `live` or `saved` |
+| A schema's history | `/pipelines/schemas/<schema id>/history` |
+| An API definition's history | `/pipelines/apis/<definition id>/history` |
+| An [API definition](api-definitions.md) | `/pipelines/apis/<definition id>` |
+| A [schema](pipeline-schemas.md) | `/pipelines/schemas/<schema id>` |
+| An example of an API | `/pipelines/examples/<example id>` |
+| A [trigger](pipeline-triggers.md) | `/pipelines/triggers/<trigger id>` |
+| A [pipeline test](pipeline-tests.md) | `/pipelines/tests/<test id>` |
+| A [client](members-and-clients.md) | `/clients/<client id>` |
+| A [reverse site](reverse-proxy.md) | `/reverse-sites/<site id>` |
+| [Replay](replay.md) of an exchange | `/replay/<exchange id>`, with `?pipeline=<pipeline id>` to run a pipeline on it |
+| An item a resource package adds | `/resources/items/<package>/<item>` |
+
+A link to one of these, to a pipeline or to an API's docs
+holds that address: open it in a new browser tab with Cmd-click or
+Ctrl-click, or copy it. A plain click opens a Workbench tab, or the page
+with [No Workbench](#no-workbench) chosen. An address opened by itself
+always shows the page.
+
+The page shows what the tab shows, with the same buttons, in the bar at
+the top instead of at the foot. **Open in Workbench** opens the item as a
+tab too, and is left out with No Workbench chosen. What you open from the
+page, such as an exchange's trace, opens as it does from any other page;
+other sides of a release comparison take the page's
+place. Add `?tenant_id=<tenant id>` to an address for a tenant
+other than your current one.
+
+### Editing on a page
+
+The page of something you edit fills the window. **Save** and
+**Discard** are in a bar at the foot, which says whether you have
+unsaved changes; a pipeline test has them at its top. A new one takes its
+own address once it is saved.
+
+Leaving the page with unsaved changes, by a link or with **Back**, asks
+first:
+
+- **Stay** keeps you on the page.
+- **Discard and leave** throws the changes away.
+- **Save and leave** saves them and goes on. If they cannot be saved you
+  stay on the page, which says why.
+
+An API definition, a saved test and a saved pipeline do not ask: their
+changes are kept in the draft, and are there when you come back. Reloading or closing the browser tab asks in
+the browser's own words. What you change in Replay is not kept, and
+leaving it does not ask, as closing its tab does not. **Open in
+Workbench** waits until your changes are saved or discarded.
+
+## No Workbench
+
+**No Workbench**, first in the list the sidebar's **Workbench** button
+opens, turns tabs off: a trace, a test, an execution or an editor you open
+shows as [its own page](#an-item-as-a-page), and **Back** returns to where
+you were. The button then says **No Workbench**.
+
+- Your tabs are kept: Scratch's until the browser tab closes, a named
+  Workbench's with its name. Click **Scratch** or a named Workbench in the
+  list to bring them back and to open things as tabs again.
+- When a tab has changes that would be lost, it is shown with its question
+  instead. Save or discard them, then choose No Workbench again.
+- The choice is this browser tab's and lasts over a reload. A new browser
+  tab starts with No Workbench if that was your last choice.
+- The command palette has it as **Switch Workbench: No Workbench**.
 
 ## Working with tabs
 

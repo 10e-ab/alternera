@@ -69,6 +69,12 @@ defmodule AlterneraWeb.Workbench.FlowBatchItem do
   end
 
   @impl AlterneraWeb.Workbench.Item
+  def path(id) do
+    {:ok, pipeline_id, exchange_id} = parse_id(id)
+    {"/exchanges/#{exchange_id}/compare-many", pipeline: pipeline_id}
+  end
+
+  @impl AlterneraWeb.Workbench.Item
   def load(id, %{current_user: user, tenant_id: tenant_id}) do
     with {:ok, pipeline_id, exchange_id} <- parse_id(id),
          :granted <- PipelineWriteAccess.check(user, tenant_id),
@@ -158,17 +164,25 @@ defmodule AlterneraWeb.Workbench.FlowBatchItem do
      |> assign(:tenant_id, tab.tenant_id)
      |> assign(:current_user, assigns[:current_user])
      |> assign(:timezone, assigns[:timezone] || "UTC")
+     |> assign(:pane, assigns[:pane] || 0)
      |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))
      |> assign_new(:started, fn -> nil end)
      |> start_run()}
   end
 
   # `started` keeps a redraw with the state from before the start from starting
-  # the run once more.
+  # the run once more. A page's first, dead render starts none: nobody would
+  # hear of it (`FlowCompareItem`'s `start_async/3` sees to that itself).
   defp start_run(
          %{assigns: %{state: %{run: :queued, run_no: no} = state, started: started}} = socket
        )
        when no != started do
+    if connected?(socket), do: start_run(socket, state, no), else: socket
+  end
+
+  defp start_run(socket), do: socket
+
+  defp start_run(socket, state, no) do
     %{current_user: user, tenant_id: tenant_id, key: key} = socket.assigns
     workbench = self()
     send_item = &send(workbench, {:workbench_item, key, &1})
@@ -191,8 +205,6 @@ defmodule AlterneraWeb.Workbench.FlowBatchItem do
 
     socket
   end
-
-  defp start_run(socket), do: socket
 
   # `work` in a task of its own, so that `done` hears of it however it ends.
   defp start_task(work, done) do
@@ -289,7 +301,7 @@ defmodule AlterneraWeb.Workbench.FlowBatchItem do
     ~H"""
     <%!-- data-place-private: recorded traffic (assets/js/assistant_place.js). --%>
     <div
-      id={Workbench.item_dom_id(@key)}
+      id={Workbench.item_dom_id(@key, @pane)}
       data-workbench-item={@key}
       data-flow-compare-fill
       data-place-private
@@ -482,15 +494,17 @@ defmodule AlterneraWeb.Workbench.FlowBatchItem do
   defp where(%{finding: %{where: :step}} = assigns) do
     ~H"""
     Step
-    <a
-      href={~p"/pipelines"}
-      data-workbench-open={
+    <.item_link
+      item={
         FlowComponents.workbench_key(@finding.step.pipeline_id, hd(@finding.ids),
           step: @finding.step.step_id
         )
       }
       class="text-blue-600 hover:underline dark:text-blue-300"
-    >{@finding.step.name}</a> {if(@finding.outcome == :failed, do: "failed", else: "was not run")}
+    >{@finding.step.name}</.item_link> {if(@finding.outcome == :failed,
+      do: "failed",
+      else: "was not run"
+    )}
     """
   end
 
@@ -581,11 +595,10 @@ defmodule AlterneraWeb.Workbench.FlowBatchItem do
 
   defp request_link(assigns) do
     ~H"""
-    <a
-      href={~p"/monitor?monitor_tab=http"}
-      data-workbench-open={FlowCompareItem.workbench_key(@request.id, @state.pipeline_id)}
+    <.item_link
+      item={FlowCompareItem.workbench_key(@request.id, @state.pipeline_id)}
       class="break-all font-mono text-blue-600 hover:underline dark:text-blue-300"
-    >{@request.request.method} {@request.request.path}</a>
+    >{@request.request.method} {@request.request.path}</.item_link>
     <span class="whitespace-nowrap text-gray-500 dark:text-gray-300">
       {FormatHelpers.format_timestamp(@request.request.requested_at, @timezone)}
     </span>

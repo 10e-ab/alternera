@@ -18,6 +18,7 @@ defmodule AlterneraWeb.Components.ListChangeChip do
   use Phoenix.Component
 
   import AlterneraWeb.Components.Icon, only: [icon: 1]
+  import AlterneraWeb.Components.ItemLink, only: [item_link: 1]
 
   alias Phoenix.LiveView.JS
 
@@ -29,9 +30,11 @@ defmodule AlterneraWeb.Components.ListChangeChip do
   attr :changes, :map, required: true
   attr :noun, :string, required: true, doc: ~s|"test" or "pipeline"|
 
-  attr :href, :any,
-    required: true,
-    doc: "record id → the path that opens it, a route of the same LiveView (patched to)"
+  attr :item, :any, required: true, doc: "record id → the key of the item it is (`ItemLink`)"
+
+  attr :path, :any,
+    default: nil,
+    doc: "record id → its address, when it carries more of the page's"
 
   attr :dismiss, :string, required: true, doc: "the event the dismiss button sends"
   attr :target, :any, default: nil, doc: "phx-target of the dismiss event"
@@ -85,15 +88,14 @@ defmodule AlterneraWeb.Components.ListChangeChip do
       >
         <ul class="divide-y divide-gray-100 dark:divide-gray-800 text-sm">
           <li :for={{id, change} <- @entries} id={"#{@id}-item-#{id}"} class="px-3 py-2">
-            <%= if change.kind != :deleted and @href.(id) do %>
-              <%!-- A patch: the editor is a route of the same page, which
-                   keeps its marks and the rest of this chip. --%>
-              <.link
-                patch={@href.(id)}
+            <%= if change.kind != :deleted do %>
+              <.item_link
+                item={@item.(id)}
+                path={@path && @path.(id)}
                 class="font-medium text-blue-600 dark:text-blue-400 hover:underline"
               >
                 {change.name || "Unnamed #{@noun}"}
-              </.link>
+              </.item_link>
             <% else %>
               <span class="font-medium text-gray-500 dark:text-gray-400 line-through">
                 {change.name || "Unnamed #{@noun}"}

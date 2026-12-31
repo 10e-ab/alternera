@@ -68,6 +68,12 @@ defmodule AlterneraWeb.Workbench.FlowCompareItem do
   end
 
   @impl AlterneraWeb.Workbench.Item
+  def path(id) do
+    {:ok, exchange_id, pipeline_id} = parse_id(id)
+    {"/exchanges/#{exchange_id}/compare", pipeline: pipeline_id}
+  end
+
+  @impl AlterneraWeb.Workbench.Item
   def load(id, %{current_user: user, tenant_id: tenant_id}) do
     with {:ok, exchange_id, pipeline_id} <- parse_id(id),
          :granted <- PipelineWriteAccess.check(user, tenant_id),
@@ -187,15 +193,14 @@ defmodule AlterneraWeb.Workbench.FlowCompareItem do
   # Called by the Workbench with a plain map, so it cannot `assign/3`.
   def actions(assigns) do
     ~H"""
-    <a
+    <.item_link
       :if={@state.pipeline_id}
       id={Workbench.pane_id("workbench-flow-compare-many", @pane)}
-      href={~p"/monitor?monitor_tab=http"}
-      data-workbench-open={FlowBatchItem.workbench_key(@state.pipeline_id, @state.exchange_id)}
+      item={FlowBatchItem.workbench_key(@state.pipeline_id, @state.exchange_id)}
       class="alternera-btn alternera-btn-secondary w-full sm:w-auto"
     >
       <.icon name="hero-queue-list" class="w-4 h-4 mr-1.5" /> Compare more requests
-    </a>
+    </.item_link>
     <button
       :if={@state.pipeline_id}
       type="button"
@@ -231,6 +236,7 @@ defmodule AlterneraWeb.Workbench.FlowCompareItem do
      |> assign(:tenant_id, tab.tenant_id)
      |> assign(:current_user, assigns[:current_user])
      |> assign(:timezone, assigns[:timezone] || "UTC")
+     |> assign(:pane, assigns[:pane] || 0)
      |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))
      |> assign_new(:running, fn -> nil end)
      |> start_run()}
@@ -360,7 +366,7 @@ defmodule AlterneraWeb.Workbench.FlowCompareItem do
     ~H"""
     <%!-- data-place-private: recorded traffic (assets/js/assistant_place.js). --%>
     <div
-      id={Workbench.item_dom_id(@key)}
+      id={Workbench.item_dom_id(@key, @pane)}
       data-workbench-item={@key}
       data-flow-compare-fill
       data-place-private
@@ -665,14 +671,11 @@ defmodule AlterneraWeb.Workbench.FlowCompareItem do
   defp step_link(assigns) do
     ~H"""
     <span :if={is_nil(@step[:step_id])}>{@step.name}</span>
-    <a
+    <.item_link
       :if={@step[:step_id]}
-      href={~p"/pipelines"}
-      data-workbench-open={
-        FlowComponents.workbench_key(@step.pipeline_id, @state.exchange_id, step: @step.step_id)
-      }
+      item={FlowComponents.workbench_key(@step.pipeline_id, @state.exchange_id, step: @step.step_id)}
       class="text-blue-600 hover:underline dark:text-blue-300"
-    >{@step.name}</a>
+    >{@step.name}</.item_link>
     """
   end
 

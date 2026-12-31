@@ -207,11 +207,11 @@ package's: `ResourceUiItem.key_for/3`), and a page or resource is a
 anyway** / **Keep open**.
 
 The Resources page offers a package's items under the package on the
-index and a resource's in its toolbar, as buttons with
-`data-workbench-open`. `UI.open(ctx,
-{:workbench, …})` from the page calls `Workbench.open/3` with `tenant:
-:key`, and says "The Workbench is not open yet; reload the page and try
-again" when none runs on the page.
+index and a resource's in its toolbar, as `<.item_link>`
+buttons. `UI.open(ctx,
+{:workbench, …})` from the page calls `Workbench.open_or_queue/3` with
+`tenant: :key`: when no Workbench runs on the page yet, the tab opens once
+one does.
 
 [[resource-ui-kit]]
 === The test kit

@@ -525,7 +525,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTest do
 
       assert has_element?(
                view,
-               "#{prefix}pipeline-preview-output-exchange-lookup[href='/search?exchange_id=#{call_exchange_id}']"
+               "#{prefix}pipeline-preview-output-exchange-lookup[href='/exchanges/#{call_exchange_id}']"
              )
 
       assert has_element?(view, "details#{prefix}pipeline-preview-output-copy-lookup")

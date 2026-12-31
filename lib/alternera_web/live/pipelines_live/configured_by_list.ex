@@ -46,13 +46,12 @@ defmodule AlterneraWeb.PipelinesLive.ConfiguredByList do
           <ul class="space-y-0.5" data-configured-key={row.key}>
             <li :for={entry <- row.entries}>
               <%= if entry.pipeline_id do %>
-                <.link
-                  navigate={FlowComponents.flow_path(to_string(entry.pipeline_id))}
-                  data-workbench-open={FlowComponents.workbench_key(to_string(entry.pipeline_id))}
+                <.item_link
+                  item={FlowComponents.workbench_key(to_string(entry.pipeline_id))}
                   class="text-blue-600 dark:text-blue-400 hover:underline"
                 >
                   {entry.pipeline}
-                </.link>
+                </.item_link>
               <% else %>
                 <span class="text-gray-700 dark:text-gray-200">This pipeline</span>
               <% end %>

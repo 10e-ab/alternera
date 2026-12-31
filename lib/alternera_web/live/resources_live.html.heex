@@ -155,16 +155,15 @@
                   record the search matches. --%>
             <Alternera.Resource.UI.Components.actions ctx={@ui_ctx} on="resource" />
             <%!-- The resource's Workbench items, each opening as a tab. --%>
-            <button
+            <.item_link
               :for={item <- @entry.ui.workbench_items}
-              type="button"
               id={"resource-item-#{item.id}"}
-              data-workbench-open={ResourceUiItem.key(@tenant_id, @entry.name, item.id)}
+              item={ResourceUiItem.key(@tenant_id, @entry.name, item.id)}
               title={item.description}
               class="alternera-btn alternera-btn-secondary alternera-btn-sm"
             >
               <.icon name="hero-rectangle-stack" class="w-4 h-4 mr-1" /> {item.label}
-            </button>
+            </.item_link>
             <Alternera.Resource.UI.Components.button
               :for={
                 action <-

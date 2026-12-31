@@ -57,6 +57,12 @@ defmodule AlterneraWeb.Workbench.SchemaHistoryItem do
   defp uuid?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
 
   @impl Workbench.Item
+  def path(id) do
+    {tenant_id, schema_id} = parse_id(id)
+    {"/pipelines/schemas/#{schema_id}/history", tenant_id: tenant_id}
+  end
+
+  @impl Workbench.Item
   def load(id, %{current_user: user}) do
     {tenant_id, schema_id} = parse_id(id)
 
@@ -122,21 +128,21 @@ defmodule AlterneraWeb.Workbench.SchemaHistoryItem do
 
   attr :state, :map, required: true
   attr :target, :string, required: true
+  attr :pane, :any, required: true, doc: "the pane it is in (`Workbench.pane_id/2`)"
 
   @impl Workbench.Item
   # Called by the Workbench with a plain map, not through HEEx, so it
   # cannot `assign/3`.
   def actions(assigns) do
     ~H"""
-    <button
+    <.item_link
       :if={@state.can_restore?}
-      type="button"
-      id="workbench-schema-history-edit"
-      data-workbench-open={SchemaItem.key(@state.tenant_id, @state.schema_id)}
+      id={Workbench.pane_id("workbench-schema-history-edit", @pane)}
+      item={SchemaItem.key(@state.tenant_id, @state.schema_id)}
       class="alternera-btn alternera-btn-primary w-full sm:w-auto"
     >
       Edit
-    </button>
+    </.item_link>
     """
   end
 
@@ -150,6 +156,7 @@ defmodule AlterneraWeb.Workbench.SchemaHistoryItem do
      socket
      |> assign(:key, tab.key)
      |> assign(:state, tab.state)
+     |> assign(:pane, assigns[:pane] || 0)
      |> assign(:embedded, Map.get(assigns, :embedded, false))
      |> assign(:current_user, assigns.current_user)}
   end
@@ -159,12 +166,15 @@ defmodule AlterneraWeb.Workbench.SchemaHistoryItem do
     ~H"""
     <%!-- Embedded in the schema editor, it is not a Workbench tab. --%>
     <div
-      id={if(@embedded, do: @key <> "-embedded", else: Workbench.item_dom_id(@key))}
+      id={if(@embedded, do: @key <> "-embedded", else: Workbench.item_dom_id(@key, @pane))}
       data-workbench-item={if(@embedded, do: nil, else: @key)}
     >
       <.live_component
         module={AlterneraWeb.Components.VersionHistory}
-        id={"wb-schema-history-#{@state.schema_id}" <> if(@embedded, do: "-embedded", else: "")}
+        id={
+          if(@pane == :page, do: "page-", else: "") <>
+            "wb-schema-history-#{@state.schema_id}" <> if(@embedded, do: "-embedded", else: "")
+        }
         version_module={Alternera.Pipelines.Schema.Version}
         resource_id={@state.schema_id}
         tenant_id={@state.tenant_id}

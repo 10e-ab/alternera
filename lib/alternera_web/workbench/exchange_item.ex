@@ -61,6 +61,9 @@ defmodule AlterneraWeb.Workbench.ExchangeItem do
   def valid_id?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
 
   @impl AlterneraWeb.Workbench.Item
+  def path(id), do: {"/exchanges/#{id}", []}
+
+  @impl AlterneraWeb.Workbench.Item
   def load(id, %{current_user: user, tenant_id: tenant_id}) do
     case ExchangeDetail.load(id, user, tenant_id) do
       {:ok, exchange} ->
@@ -116,16 +119,14 @@ defmodule AlterneraWeb.Workbench.ExchangeItem do
     ~H"""
     <%!-- The footer lays its buttons out right to left: Replay, the
          primary one, ends up in the corner. --%>
-    <button
+    <.item_link
       :if={@state.can_replay?}
-      type="button"
+      item={ReplayItem.key_for(%{exchange_id: @state.exchange.id})}
       id={Workbench.pane_id("workbench-exchange-replay", @pane)}
-      phx-click="replay"
-      phx-target={@target}
       class="alternera-btn alternera-btn-primary w-full sm:w-auto"
     >
       <.icon name="hero-arrow-path-rounded-square" class="w-4 h-4 mr-1.5" /> Replay
-    </button>
+    </.item_link>
     <button
       type="button"
       id={Workbench.pane_id("workbench-exchange-show-in-search", @pane)}
@@ -163,6 +164,7 @@ defmodule AlterneraWeb.Workbench.ExchangeItem do
       |> assign(:tenant_id, tab.tenant_id)
       |> assign(:timezone, assigns[:timezone] || "UTC")
       |> assign(:return_to, assigns[:return_to])
+      |> assign(:pane, assigns[:pane] || 0)
       |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))
 
     {:ok,
@@ -174,7 +176,7 @@ defmodule AlterneraWeb.Workbench.ExchangeItem do
     ~H"""
     <%!-- data-place-private: recorded traffic (assets/js/assistant_place.js). --%>
     <div
-      id={Workbench.item_dom_id(@key)}
+      id={Workbench.item_dom_id(@key, @pane)}
       data-workbench-item={@key}
       data-place-private
       class="text-sm"
@@ -227,37 +229,6 @@ defmodule AlterneraWeb.Workbench.ExchangeItem do
 
   # Replay: a Replay tab after this one, in this tab's tenant, which reads
   # the role again when it opens and on every send.
-  def handle_event("replay", _params, socket) do
-    %{state: state, tenant_id: tenant_id} = socket.assigns
-
-    if state.can_replay? do
-      key = ReplayItem.key_for(%{exchange_id: state.exchange.id})
-      send(self(), {:workbench_open, key, tenant_id})
-    else
-      Logger.warning(
-        "[#{@log}] replay on exchange #{state.exchange.id}, which is not offered " <>
-          "(role or shape); ignored"
-      )
-    end
-
-    {:noreply, socket}
-  end
-
-  # The Pipelines group's All steps that the hook did not catch: a tab of their
-  # own, after this one, in this tab's tenant.
-  def handle_event("show_pipeline_executions", %{"exchange-id" => id}, socket) do
-    if id == socket.assigns.state.exchange.id do
-      send(self(), {:workbench_open, "pipeline-executions:" <> id, socket.assigns.tenant_id})
-    else
-      Logger.warning(
-        "[#{@log}] show_pipeline_executions for #{inspect(id)} on exchange " <>
-          "#{socket.assigns.state.exchange.id}; ignored"
-      )
-    end
-
-    {:noreply, socket}
-  end
-
   # What the details send (peeking, a body's controls, the row menu's
   # create items): `Workbench.ExchangeDetails`, on the exchange in the tab.
   def handle_event(event, params, socket) do

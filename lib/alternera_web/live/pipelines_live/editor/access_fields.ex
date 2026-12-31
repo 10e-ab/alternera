@@ -18,6 +18,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
 
   use Phoenix.Component
 
+  import AlterneraWeb.Components.ItemLink, only: [item_link: 1]
   import AlterneraWeb.Components.Callout, only: [callout: 1]
   import AlterneraWeb.CoreComponents, only: [icon: 1]
 
@@ -241,15 +242,14 @@ defmodule AlterneraWeb.PipelinesLive.Editor.AccessFields do
 
   defp api_link(assigns) do
     ~H"""
-    <button
+    <.item_link
       :if={@tenant_id}
-      type="button"
       id={@id}
-      data-workbench-open={ApiDefinitionItem.key(@tenant_id, @entry.id)}
+      item={ApiDefinitionItem.key(@tenant_id, @entry.id)}
       class="font-medium text-blue-700 hover:underline dark:text-blue-300"
     >
       {@entry.name}
-    </button><span :if={is_nil(@tenant_id)} id={@id} class="font-medium">{@entry.name}</span>
+    </.item_link><span :if={is_nil(@tenant_id)} id={@id} class="font-medium">{@entry.name}</span>
     """
   end
 
