@@ -163,19 +163,33 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
 
   ## ── send: request head + body ────────────────────────────────────────
 
-  @spec send_request_head(t(), iodata(), iodata()) :: {:ok, t()} | {:error, term(), t()}
-  def send_request_head(%__MODULE__{} = conn, request_line, headers) do
+  @doc """
+  Sends the request head and, in the same write, `body`: the start of the
+  request body the caller already has, or nothing.
+
+  One write rather than two because over TLS every write is a call to the
+  connection's sender process, which costs more than encrypting the bytes.
+  Never wait for body bytes to pass here: a client that sends its head first
+  may be waiting for the upstream's answer to it.
+
+  An error means the upstream did not get all of it, so the caller may send
+  the same head and `body` again on another connection.
+  """
+  @spec send_request_head(t(), iodata(), iodata(), binary()) ::
+          {:ok, t()} | {:error, term(), t()}
+  def send_request_head(%__MODULE__{} = conn, request_line, headers, body \\ <<>>) do
     case ensure_connected(conn) do
       {:ok, conn} ->
         req_mode = scan_request_body_mode(headers)
-        payload = IO.iodata_to_binary([request_line, headers])
+        head = IO.iodata_to_binary([request_line, headers])
+        payload = if body == <<>>, do: head, else: [head, body]
 
         case do_send(conn, payload) do
           :ok ->
             {:ok,
              %{
                conn
-               | phase: :request_head_sent,
+               | phase: if(body == <<>>, do: :request_head_sent, else: :request_body),
                  request_body_mode: req_mode,
                  drained?: false,
                  response_body_mode: :none,
@@ -395,6 +409,12 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
     * `opts[:tee]` additionally accepts a 2-arity fold tee:
       `fn bytes, acc -> acc end` — infallible, runs after a successful
       sink write, shares the same accumulator.
+    * `opts[:head]` is the response head, for a socket `inbound`: it is
+      written together with the body bytes that arrived with it, in one
+      write, and alone when there are none, always before the upstream is
+      read again. It is not counted in `total` and the tee does not see it.
+      When that write fails the reason is
+      `{:inbound_send_failed, {:head_unsent, reason}}`.
 
   Returns `{:ok, total, acc, conn} | {:error, reason, acc, conn}` — the
   acc rides back on the error shape too, so callers can record what was
@@ -405,24 +425,37 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
   @spec recv_body_to(t(), term(), acc, keyword()) ::
           {:ok, non_neg_integer(), acc, t()} | {:error, term(), acc, t()}
         when acc: term()
-  def recv_body_to(%__MODULE__{response_body_mode: :none} = conn, _inbound, acc, _opts) do
-    {:ok, 0, acc, %{conn | phase: :response_done, drained?: true}}
+  def recv_body_to(%__MODULE__{} = conn, inbound, acc, opts) do
+    case Keyword.pop(opts, :head) do
+      {nil, opts} -> do_recv_body_to(conn, inbound, acc, opts)
+      {head, opts} -> do_recv_body_to(conn, {:with_head, head, inbound}, acc, opts)
+    end
   end
 
-  def recv_body_to(%__MODULE__{response_body_mode: :content_length} = conn, inbound, acc, opts) do
+  defp do_recv_body_to(%{response_body_mode: :none} = conn, inbound, acc, _opts) do
+    case forward(inbound, <<>>, nil, acc) do
+      {:ok, acc} ->
+        {:ok, 0, acc, %{conn | phase: :response_done, drained?: true}}
+
+      {:error, reason} ->
+        {:error, {:inbound_send_failed, reason}, acc, %{conn | discard?: true, drained?: false}}
+    end
+  end
+
+  defp do_recv_body_to(%{response_body_mode: :content_length} = conn, inbound, acc, opts) do
     timeout = Keyword.get(opts, :timeout_ms, @recv_timeout_default)
     tee = Keyword.get(opts, :tee)
     do_recv_content_length(conn, inbound, tee, acc, timeout)
   end
 
-  def recv_body_to(%__MODULE__{response_body_mode: :chunked} = conn, inbound, acc, opts) do
+  defp do_recv_body_to(%{response_body_mode: :chunked} = conn, inbound, acc, opts) do
     timeout = Keyword.get(opts, :timeout_ms, @recv_timeout_default)
     tee = Keyword.get(opts, :tee)
     unwrap? = Keyword.get(opts, :unwrap_chunked, false)
     do_recv_chunked(conn, inbound, tee, acc, timeout, unwrap?)
   end
 
-  def recv_body_to(%__MODULE__{response_body_mode: :close_delimited} = conn, inbound, acc, opts) do
+  defp do_recv_body_to(%{response_body_mode: :close_delimited} = conn, inbound, acc, opts) do
     timeout = Keyword.get(opts, :timeout_ms, @recv_timeout_default)
     tee = Keyword.get(opts, :tee)
     do_recv_close_delimited(conn, inbound, tee, acc, timeout)
@@ -438,7 +471,7 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
   doesn't know the request method, so `response_body_mode` may say
   `:content_length`/`:chunked` while zero body bytes will ever arrive.
   Callers that skip the body recv for such responses must still mark the
-  conn drained (`send_request_head/3` set `drained?: false`) or
+  conn drained (`send_request_head/4` set `drained?: false`) or
   `confirm_drain/1` refuses the pool check-in.
 
   Does NOT trust the upstream blindly: any bytes the upstream coalesced
@@ -1776,6 +1809,7 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
 
       {forwarded_from_buf, conn, acc} ->
         remaining = conn.response_body_remaining - forwarded_from_buf
+        inbound = past_head(inbound)
 
         case do_recv_cl_loop(conn, inbound, tee, acc, remaining, forwarded_from_buf, timeout) do
           {:ok, total, acc, conn} ->
@@ -1854,7 +1888,7 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
               {:ok, more_bytes} ->
                 feed_chunked(
                   conn,
-                  inbound,
+                  past_head(inbound),
                   tee,
                   acc,
                   new_decoder,
@@ -1872,33 +1906,35 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
         end
 
       {:error, reason} ->
-        {:error, reason, acc, conn}
+        invalid_chunked(conn, inbound, acc, reason)
+    end
+  end
+
+  # A head still to be written goes out first: the status is the upstream's,
+  # and the client sees its body cut off.
+  defp invalid_chunked(conn, inbound, acc, reason) do
+    case forward(inbound, <<>>, nil, acc) do
+      {:ok, acc} -> {:error, reason, acc, conn}
+      {:error, reason} -> {:error, {:inbound_send_failed, reason}, acc, conn}
     end
   end
 
   ## ── close-delimited recv loop ────────────────────────────────────────
 
   defp do_recv_close_delimited(conn, inbound, tee, acc, timeout) do
-    forwarded =
-      case conn.recv_buffer do
-        <<>> ->
-          {:ok, 0, conn, acc}
+    buffered = conn.recv_buffer
 
-        buf ->
-          case forward(inbound, buf, tee, acc) do
-            {:ok, acc} -> {:ok, byte_size(buf), %{conn | recv_buffer: <<>>}, acc}
-            # Same abort-on-dead-client fix as the content-length path: don't
-            # swallow the inbound failure and keep reading from upstream.
-            {:error, reason} -> {:error, reason}
-          end
-      end
-
-    case forwarded do
+    case forward(inbound, buffered, tee, acc) do
+      # Same abort-on-dead-client fix as the content-length path: don't
+      # swallow the inbound failure and keep reading from upstream.
       {:error, reason} ->
         {:error, {:inbound_send_failed, reason}, acc, %{conn | discard?: true, drained?: false}}
 
-      {:ok, bytes_from_buf, conn, acc} ->
-        case do_recv_close_loop(conn, inbound, tee, acc, bytes_from_buf, timeout) do
+      {:ok, acc} ->
+        conn = %{conn | recv_buffer: <<>>}
+        inbound = past_head(inbound)
+
+        case do_recv_close_loop(conn, inbound, tee, acc, byte_size(buffered), timeout) do
           {:ok, total, acc, conn} ->
             {:ok, total, acc, %{conn | phase: :response_done, drained?: true, discard?: true}}
 
@@ -1929,9 +1965,6 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
 
   ## ── shared inbound forwarding ────────────────────────────────────────
 
-  defp forward_buffer_capped(%__MODULE__{recv_buffer: <<>>} = conn, _inbound, _tee, acc, _cap),
-    do: {0, conn, acc}
-
   defp forward_buffer_capped(conn, inbound, tee, acc, cap) do
     take = min(byte_size(conn.recv_buffer), cap)
     to_forward = binary_part(conn.recv_buffer, 0, take)
@@ -1946,6 +1979,19 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
     end
   end
 
+  # The first write of a response whose head is still to be sent
+  # (`recv_body_to/4`'s `:head`); what follows goes to `past_head/1`.
+  defp forward({:with_head, head, inbound}, bytes, tee, acc) do
+    case do_inbound_send(inbound, [head, bytes], acc) do
+      {:ok, acc} when bytes == <<>> -> {:ok, acc}
+      {:ok, acc} -> {:ok, run_tee(tee, bytes, acc)}
+      # All or nothing: the port driver takes a write whole, however little
+      # of it the client reads, and a send timeout is the wait for an earlier
+      # write to drain, before any of this one was taken.
+      {:error, reason} -> {:error, {:head_unsent, reason}}
+    end
+  end
+
   defp forward(_inbound, <<>>, _tee, acc), do: {:ok, acc}
 
   defp forward(inbound, bytes, tee, acc) do
@@ -1954,6 +2000,9 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
       err -> err
     end
   end
+
+  defp past_head({:with_head, _head, inbound}), do: inbound
+  defp past_head(inbound), do: inbound
 
   # The tee is a side-channel observer of forwarded bytes; it runs only
   # after a successful sink write. 1-arity tees are fire-and-forget;

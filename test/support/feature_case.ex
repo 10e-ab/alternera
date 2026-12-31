@@ -42,9 +42,41 @@ defmodule AlterneraWeb.FeatureCase do
       import AlterneraWeb.ListHelpers
 
       setup %{conn: conn} do
+        AlterneraWeb.FeatureCase.record_urls()
         {:ok, conn: PhoenixTest.put_endpoint(conn, AlterneraWeb.Endpoint)}
       end
     end
+  end
+
+  @doc """
+  Sends the test every URL a page it opened handles, for `settle_path/1`.
+
+  A patch message alone can be lost. PhoenixTest looks for one after each
+  action with `assert_patch(view, 0)`, and when that finds none it empties
+  the mailbox of patches before it raises: one that lands between the two is
+  taken, and PhoenixTest reads the raise as "no patch"
+  (`MonitorWsMessagesTest`, 2026-12-31). The page's own `handle_params` runs
+  for the same patch, and nothing else reads this message.
+  """
+  def record_urls do
+    test = self()
+    id = {__MODULE__, test}
+
+    :ok =
+      :telemetry.attach(
+        id,
+        [:phoenix, :live_view, :handle_params, :start],
+        &__MODULE__.forward_url/4,
+        test
+      )
+
+    ExUnit.Callbacks.on_exit(fn -> :telemetry.detach(id) end)
+  end
+
+  @doc false
+  def forward_url(_event, _measurements, %{uri: uri}, test) do
+    # A connected page has the test that opened it as its caller.
+    if test in Process.get(:"$callers", []), do: send(test, {__MODULE__, self(), uri})
   end
 
   @doc """
@@ -107,15 +139,32 @@ defmodule AlterneraWeb.FeatureCase do
       served only after every message already in its mailbox, and the patch
       that message produced reaches the proxy before the proxy serves the
       render that follows, so after both the patch is there to read.
+
+  The URL the page itself last handled (`record_urls/0`) wins over the patch
+  messages, which can be lost.
   """
   def settle_path(%PhoenixTest.Live{view: view} = session) do
     _ = :sys.get_state(view.pid)
     Phoenix.LiveViewTest.render(view)
 
-    case drain_patches(view, nil) do
+    patched = drain_patches(view, nil)
+
+    case drain_urls(view.pid, nil) || patched do
       nil -> session
       path -> %{session | current_path: path}
     end
+  end
+
+  defp drain_urls(pid, last) do
+    receive do
+      {__MODULE__, ^pid, uri} -> drain_urls(pid, uri)
+    after
+      0 -> last && relative(URI.parse(last))
+    end
+  end
+
+  defp relative(%URI{path: path, query: query}) do
+    URI.to_string(%URI{path: path || "/", query: query})
   end
 
   defp drain_patches(view, last) do

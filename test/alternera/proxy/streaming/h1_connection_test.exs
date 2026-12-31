@@ -71,6 +71,12 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionTest do
     {server_sock, client_sock}
   end
 
+  # How many writes the socket has taken.
+  defp writes(sock) do
+    {:ok, [send_cnt: count]} = :inet.getstat(sock, [:send_cnt])
+    count
+  end
+
   defp read_n(sock, n, timeout_ms \\ 1_000) do
     do_read_n(sock, n, <<>>, timeout_ms)
   end
@@ -111,7 +117,7 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionTest do
     end
   end
 
-  describe "send_request_head/3" do
+  describe "send_request_head/4" do
     test "writes request line + headers verbatim to upstream" do
       {conn, peer} = loopback_pair_with_conn()
       request_line = "GET /hello HTTP/1.1\r\n"
@@ -123,6 +129,18 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionTest do
       expected = request_line <> headers
       {:ok, got} = read_n(peer, byte_size(expected))
       assert got == expected
+    end
+
+    test "a body in hand goes out in the head's own write" do
+      {conn, peer} = loopback_pair_with_conn()
+      headers = "Host: x\r\nContent-Length: 5\r\n\r\n"
+
+      assert {:ok, %H1Connection{phase: :request_body}} =
+               H1Connection.send_request_head(conn, "POST /a HTTP/1.1\r\n", headers, "hello")
+
+      expected = "POST /a HTTP/1.1\r\n" <> headers <> "hello"
+      assert {:ok, ^expected} = read_n(peer, byte_size(expected))
+      assert writes(conn.socket) == 1
     end
 
     test "a decoy header VALUE mentioning transfer-encoding does not frame the body as chunked" do
@@ -678,6 +696,203 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionTest do
 
       assert {:error, {:inbound_send_failed, :sink_says_no}, [], _conn} =
                H1Connection.recv_body_to(conn, sink, [], timeout_ms: 1_000)
+    end
+  end
+
+  describe "recv_body_to/4 — the response head with the body (:head)" do
+    # `wire` is what the upstream sends after its head; `rest` what it sends
+    # once the head has been read.
+    defp relay_with_head(framing, wire, rest, opts \\ []) do
+      {conn, peer} = loopback_pair_with_conn()
+      {inbound_server, inbound_client} = inbound_pair()
+
+      :ok = :gen_tcp.send(peer, "HTTP/1.1 200 OK\r\n#{framing}\r\n" <> wire)
+      {:ok, 200, _, raw, conn} = H1Connection.recv_response_head(conn, 1_000)
+      if rest, do: :ok = :gen_tcp.send(peer, rest)
+      if opts[:close], do: :gen_tcp.close(peer)
+
+      tee = fn bytes, acc -> acc <> bytes end
+
+      result =
+        H1Connection.recv_body_to(conn, inbound_server, <<>>,
+          head: raw,
+          tee: tee,
+          timeout_ms: 1_000
+        )
+
+      count = writes(inbound_server)
+      :gen_tcp.close(inbound_server)
+      {result, raw, read_to_end(inbound_client), count}
+    end
+
+    defp read_to_end(sock, acc \\ <<>>) do
+      case :gen_tcp.recv(sock, 0, 1_000) do
+        {:ok, bytes} -> read_to_end(sock, acc <> bytes)
+        {:error, _closed} -> acc
+      end
+    end
+
+    test "content-length: one write, the head outside the total and the tee" do
+      {result, raw, got, count} = relay_with_head("Content-Length: 5\r\n", "hello", nil)
+
+      assert {:ok, 5, "hello", conn} = result
+      assert :ok = H1Connection.confirm_drain(conn)
+      assert got == raw <> "hello"
+      assert count == 1
+    end
+
+    test "content-length: the head is written once when more body follows" do
+      {result, raw, got, count} = relay_with_head("Content-Length: 10\r\n", "hello", "world")
+
+      assert {:ok, 10, "helloworld", _conn} = result
+      assert got == raw <> "helloworld"
+      assert count == 2
+    end
+
+    test "content-length 0: the head goes out, bytes past the body do not" do
+      {result, raw, got, count} = relay_with_head("Content-Length: 0\r\n", "extra", nil)
+
+      assert {:ok, 0, <<>>, conn} = result
+      # Those bytes are no part of this response: the connection is not reused.
+      assert :discard = H1Connection.confirm_drain(conn)
+      assert got == raw
+      assert count == 1
+    end
+
+    test "chunked: one write" do
+      wire = "5\r\nhello\r\n0\r\n\r\n"
+      {result, raw, got, count} = relay_with_head("Transfer-Encoding: chunked\r\n", wire, nil)
+
+      assert {:ok, _, ^wire, _conn} = result
+      assert got == raw <> wire
+      assert count == 1
+    end
+
+    test "chunked: a size line that is not complete does not hold the head" do
+      {result, raw, got, count} =
+        relay_with_head("Transfer-Encoding: chunked\r\n", "5", "\r\nhello\r\n0\r\n\r\n")
+
+      assert {:ok, _, _, _conn} = result
+      assert got == raw <> "5\r\nhello\r\n0\r\n\r\n"
+      assert count == 2
+    end
+
+    test "chunked: a body that is not valid still gets its head" do
+      {result, raw, got, _count} =
+        relay_with_head("Transfer-Encoding: chunked\r\n", "zz\r\n", nil)
+
+      assert {:error, reason, <<>>, _conn} = result
+      refute match?({:inbound_send_failed, _}, reason)
+      assert got == raw
+    end
+
+    test "close-delimited: one write" do
+      {result, raw, got, count} = relay_with_head("", "hello", nil, close: true)
+
+      assert {:ok, 5, "hello", _conn} = result
+      assert got == raw <> "hello"
+      assert count == 1
+    end
+
+    test "a client that is gone is reported as one that never got the head" do
+      {conn, peer} = loopback_pair_with_conn()
+      {inbound_server, _client} = inbound_pair()
+      :gen_tcp.close(inbound_server)
+
+      :ok = :gen_tcp.send(peer, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello")
+      {:ok, 200, _, raw, conn} = H1Connection.recv_response_head(conn, 1_000)
+
+      assert {:error, {:inbound_send_failed, {:head_unsent, :closed}}, <<>>, conn} =
+               H1Connection.recv_body_to(conn, inbound_server, <<>>,
+                 head: raw,
+                 tee: fn bytes, acc -> acc <> bytes end
+               )
+
+      assert {:error, :not_drained} = H1Connection.confirm_drain(conn)
+    end
+
+    # The head and body of a response relayed to a client that reads nothing.
+    defp relay_to_stalled(inbound, size) do
+      {conn, _peer} = loopback_pair_with_conn()
+
+      conn = %{
+        conn
+        | response_body_mode: :content_length,
+          response_body_remaining: size,
+          recv_buffer: :binary.copy("x", size)
+      }
+
+      H1Connection.recv_body_to(conn, inbound, nil, head: "HTTP/1.1 200 OK\r\n\r\n")
+    end
+
+    @stall_bytes 16 * 1024 * 1024
+    @stall_opts [send_timeout: 200, send_timeout_close: true]
+
+    test "a write that times out sent nothing, the head included: TCP" do
+      {inbound_server, inbound_client} = inbound_pair()
+      :ok = :inet.setopts(inbound_server, @stall_opts)
+
+      # Taken whole, though the client reads none of it.
+      assert {:ok, @stall_bytes, nil, _conn} = relay_to_stalled(inbound_server, @stall_bytes)
+
+      # The next response waits behind it, and none of it goes out.
+      assert {:error, {:inbound_send_failed, {:head_unsent, :timeout}}, nil, _conn} =
+               relay_to_stalled(inbound_server, 5)
+
+      got = read_to_end(inbound_client)
+      assert length(:binary.matches(got, "HTTP/1.1 200 OK")) == 1
+    end
+
+    test "a write that times out sent nothing, the head included: TLS" do
+      %{server: server} = MtlsFixtures.fixtures()
+      {tcp_server, tcp_client} = inbound_pair()
+
+      client =
+        Task.async(fn ->
+          receive do: (:connect -> :ok)
+          {:ok, tls} = :ssl.connect(tcp_client, [verify: :verify_none, active: false], 5_000)
+          receive do: (:read -> :ok)
+          read_tls_to_end(tls, [])
+        end)
+
+      :ok = :gen_tcp.controlling_process(tcp_client, client.pid)
+      send(client.pid, :connect)
+
+      {:ok, inbound} =
+        :ssl.handshake(
+          tcp_server,
+          [certs_keys: [%{cert: server.cert_der, key: server.key}], active: false],
+          5_000
+        )
+
+      :ok = :ssl.setopts(inbound, @stall_opts)
+
+      assert {:ok, @stall_bytes, nil, _conn} = relay_to_stalled(inbound, @stall_bytes)
+
+      assert {:error, {:inbound_send_failed, {:head_unsent, :timeout}}, nil, _conn} =
+               relay_to_stalled(inbound, 5)
+
+      send(client.pid, :read)
+      assert length(:binary.matches(Task.await(client), "HTTP/1.1 200 OK")) == 1
+    end
+
+    defp read_tls_to_end(tls, acc) do
+      case :ssl.recv(tls, 0, 2_000) do
+        {:ok, bytes} -> read_tls_to_end(tls, [acc | bytes])
+        {:error, _} -> IO.iodata_to_binary(acc)
+      end
+    end
+
+    test "a response without a body still gets its head" do
+      {conn, peer} = loopback_pair_with_conn()
+      {inbound_server, inbound_client} = inbound_pair()
+      :ok = :gen_tcp.send(peer, "HTTP/1.1 204 No Content\r\n\r\n")
+      {:ok, 204, _, raw, conn} = H1Connection.recv_response_head(conn, 1_000)
+
+      assert {:ok, 0, nil, _conn} =
+               H1Connection.recv_body_to(conn, inbound_server, nil, head: raw)
+
+      assert {:ok, ^raw} = read_n(inbound_client, byte_size(raw))
     end
   end
 

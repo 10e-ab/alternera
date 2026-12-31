@@ -191,4 +191,34 @@ defmodule Alternera.Proxy.Streaming.RequestBodyReceivedTimingTest do
     assert body_received_us <= first_byte_us
     assert body_received_us <= response_time_us
   end
+
+  test "a body that arrives in two pieces is recorded whole" do
+    tenant = create_tenant()
+
+    {upstream_port, _pid} =
+      start_upstream_server("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK")
+
+    {client_sock, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
+
+    # The first piece goes upstream with the head, the second after it.
+    :ok =
+      :gen_tcp.send(
+        client_sock,
+        "POST /submit HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\n" <>
+          "Content-Length: 10\r\nConnection: close\r\n\r\nhello"
+      )
+
+    Process.sleep(50)
+    :ok = :gen_tcp.send(client_sock, "world")
+
+    assert recv_all(client_sock) =~ "HTTP/1.1 200"
+    Task.await(task, 5_000)
+    assert {:ok, _, _, _} = await_recorded_exchange(tenant.id)
+
+    assert %{rows: [[10]]} =
+             TrafficRepo.query!(
+               "SELECT request_body_size FROM http_exchanges WHERE tenant_id = $1",
+               [Ecto.UUID.dump!(tenant.id)]
+             )
+  end
 end

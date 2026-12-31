@@ -5594,7 +5594,7 @@ so the value written is the one the steps resolved in
 (`WireSecrets.scope/1`):
 
 * the H1 pool, in `H1PoolForwarder.do_proxy_exchange/3` just before
-  `H1Connection.send_request_head/3` (`resolve_head/4`: the request line
+  `H1Connection.send_request_head/4` (`resolve_head/4`: the request line
   as a target, the headers block as header values); a retry re-enters
   with the same `parsed` and resolves again;
 * the H1→H2 bridge, in `do_forward_via_bridge/3` before
@@ -6550,7 +6550,7 @@ paces the client.
 
 The door stores the copy where the upstream's body ended cleanly
 (`Recording.finish_cache_fill/1`): on HTTP/1.1 after
-`recv_body_phase/6`'s body, after the streamed path's terminator, after
+`recv_body_phase/7`'s body, after the streamed path's terminator, after
 the overflow leg's terminator, and on the held path before the response
 goes out; on HTTP/2 at the last DATA (`finish_cache_fill/3` on the plain
 and streamed branches and the held flush), at the trailers
@@ -11279,7 +11279,7 @@ Each codec also holds when it cannot stream:
   through the HTTP/2 bridge (`bridging?/2`, the same decision
   `forward_with_bridge_decision/2` takes), whose body feed has no filters.
   Otherwise `put_streamed_request/3` replaces the client's framing headers
-  with `Transfer-Encoding: chunked` and `continue_exchange/4` reads the
+  with `Transfer-Encoding: chunked` and `continue_exchange/5` reads the
   client's body by its own framing (`take_request_bytes/2`, or
   `H1ChunkedDecoder` with `unwrap: true`), each piece through the filters
   as a chunk to the upstream; the client's chunked trailers follow the

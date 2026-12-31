@@ -735,7 +735,7 @@ Neither failure is retried within the request, on either upstream
 protocol, and what prevents it is the shape of the classified error rather
 than a rule about certificates. On the HTTP/1.1 pool path the dial is lazy
 and happens inside the exchange's first
-`H1Connection.send_request_head/3`. `H1PoolForwarder` asks the pool for a
+`H1Connection.send_request_head/4`. `H1PoolForwarder` asks the pool for a
 fresh worker there only for a bare transport error (`:closed`,
 `:tls_closed`, `:enotconn`, `:ehostunreach`, `:epipe`, `:econnreset`) or an
 unclassified `{:tls_alert, _}`; a `{:client_cert_required, _}` or

@@ -849,7 +849,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.H2ToH1Translator do
   #
   # Skipping the recv means `H1Connection.recv_body_to`'s `:none` clause (the
   # thing that sets `drained?: true`) never runs, so per its module contract we
-  # must mark the conn drained ourselves — `send_request_head/3` set
+  # must mark the conn drained ourselves — `send_request_head/4` set
   # `drained?: false`, and an undrained conn makes `confirm_drain/1` return
   # `{:error, :not_drained}`, which `step_finalize/5` maps to `:close`,
   # dropping a healthy keep-alive worker after every HEAD/204/304 exchange.
