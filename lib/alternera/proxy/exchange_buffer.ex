@@ -7,9 +7,9 @@ defmodule Alternera.Proxy.ExchangeBuffer do
   hop on the ingest path, so exchange ingest can never queue behind DB work. This
   GenServer is the FLUSHER: on a short interval it drains the buffer in BOUNDED,
   parallel batches (`flush_concurrency` chunks of `flush_batch_size` rows against
-  the TrafficRepo pool), then drains again immediately while a backlog remains
-  and idles at `flush_interval` once caught up. It never copies the whole table
-  and never blocks ingest. (Same design as `WebSocketMessageBuffer`.)
+  the TrafficRepo pool), each finished chunk making room for the next while a
+  backlog remains, and idles at `flush_interval` once caught up. It never copies
+  the whole table and never blocks ingest.
 
   Never-drop (`docs/design/WS_RECORDER_DROP_RETHINK.md`): a row leaves the buffer table
   only when it is durably inserted or individually quarantined as poison. A
@@ -23,11 +23,12 @@ defmodule Alternera.Proxy.ExchangeBuffer do
   is the connection process about to hand an exchange to the recorder
   (`HttpExchangeRecorder.build_and_record_async/4` and
   `record_exchange_async/4` call `hold_producer/1` before they start the
-  recording task): above `high_water_rows` it waits until a drain pass has
-  brought the table down to `low_water_rows`, so its connection stops
-  reading and the client slows to the rate the database takes rows at.
+  recording task): above `high_water_rows` it waits its turn, and is let go
+  when a finished chunk has made room for it under the mark, so its
+  connection stops reading and the client slows to the rate the database
+  takes rows at.
   The recording task itself is never held: a held task would hold its
-  row's memory just as the table does. The room between the marks is
+  row's memory just as the table does. The room above `low_water_rows` is
   divided per tenant, by the count of buffered rows per tenant kept
   beside the rows (`:exchange_buffer_tenant_rows`). A database outage
   therefore costs memory up to the high mark and traffic after it, for
@@ -35,26 +36,29 @@ defmodule Alternera.Proxy.ExchangeBuffer do
 
   ## Configuration
   - `flush_interval`: ms between drain passes when idle (default: 100)
-  - `flush_batch_size`: rows per `insert_all` round-trip (default: 100)
-  - `flush_concurrency`: concurrent inserts per drain pass (default: 10)
-  - `max_rows_per_tick`: rows drained per pass before yielding (default: 5000)
+  - `flush_batch_size`: most rows per `insert_all` round-trip (default: 500,
+    `EXCHANGE_BUFFER_BATCH_SIZE`); rows with large bodies go fewer at a time,
+    at most 12.5 MiB to a statement
+  - `flush_concurrency`: concurrent inserts (default: 10)
+  - `max_rows_per_tick`: row ids picked at a time (default: 5000)
   - `watchdog_interval`: ms between checks that the drain passes still run
     (default: 5000)
   - `high_water_rows`: depth above which producers are held (default: 100000)
-  - `low_water_rows`: depth at which they are let go (default: 50000)
+  - `low_water_rows`: depth above which a tenant over its share of
+    `high_water_rows` is held (default: 50000)
 
   The two marks are read from `config :alternera, :exchange_buffer`
   each time they are used.
 
   ## The watchdog
 
-  Every drain pass schedules the next (`:flush_tick`), so a pass that never
-  comes stops the chain, and with it every row's way to the database: the
+  Every `:flush_tick` schedules the next, so a tick that never comes stops
+  the chain, and with it every row's way to the database: the
   rows wait in the table, never dropped and never written, and the monitor
   shows them pending for good. That happened once on a dev node with the
   process alive, no restart and nothing logged. An independent interval
-  (`:watchdog`) checks the last pass; when none ran for `stall_after_ms/1`
-  it logs the stall at error level and starts the chain again. Each pass
+  (`:watchdog`) checks the last tick; when none came for `stall_after_ms/1`
+  it logs the stall at error level and starts the chain again. Each tick
   cancels any other pending tick, so a restarted chain never runs beside a
   surviving one.
   """
@@ -83,7 +87,12 @@ defmodule Alternera.Proxy.ExchangeBuffer do
   @retry_interval_ms 1_000
 
   defp default_flush_interval, do: Defaults.exchange_buffer(:flush_interval_ms, 100)
-  defp default_flush_batch_size, do: Defaults.exchange_buffer(:flush_batch_size, 100)
+  defp default_flush_batch_size, do: Defaults.exchange_buffer(:flush_batch_size, 500)
+
+  # The most one statement sends, whatever the batch size: 100 rows with both
+  # bodies at the default inline threshold of 64 KiB. A statement that is too
+  # large for the query timeout would be retried whole and time out again.
+  @max_statement_bytes 100 * 2 * 65_536
 
   # Concurrent bulk-insert chunks per drain pass, across the TrafficRepo pool.
   defp default_flush_concurrency, do: Defaults.exchange_buffer(:flush_concurrency, 10)
@@ -254,7 +263,8 @@ defmodule Alternera.Proxy.ExchangeBuffer do
       flush_timer: schedule_flush(0),
       flushes: 0,
       last_tick_mono: System.monotonic_time(:millisecond),
-      waiters: []
+      waiters: RecordingWatermark.none_held(),
+      pass: nil
     }
 
     {:ok, state}
@@ -267,8 +277,8 @@ defmodule Alternera.Proxy.ExchangeBuffer do
   end
 
   # A producer that is held (`RecordingWatermark.await/5`): answered here
-  # when its reason no longer holds, otherwise by `release_waiters/1` after
-  # the drain pass that ends it.
+  # when there is room, otherwise by `release_waiters/1` after the chunk that
+  # makes it.
   def handle_call({:await_capacity, tenant, reason}, from, state) do
     case RecordingWatermark.await(watermark(), waiters(state), from, tenant, reason) do
       {:reply, :ok, waiters} -> {:reply, :ok, Map.put(state, :waiters, waiters)}
@@ -283,7 +293,7 @@ defmodule Alternera.Proxy.ExchangeBuffer do
     stats = %{
       buffer_size: :ets.info(@buffer_table, :size),
       flushes: state.flushes,
-      held_producers: length(waiters(state)),
+      held_producers: RecordingWatermark.held_count(waiters(state)),
       buffering: true,
       current_rate: 0.0,
       threshold: 0
@@ -292,33 +302,24 @@ defmodule Alternera.Proxy.ExchangeBuffer do
     {:reply, stats, state}
   end
 
+  # A tick starts a pass, or picks up rows that arrived during the one that
+  # is going: with one slow chunk out, nothing else would before it ends.
   @impl true
   def handle_info(:flush_tick, state) do
-    max_rows = Map.get(state.config, :max_rows_per_tick, default_max_rows_per_tick())
-    {drained, state} = drain(state, max_rows)
-    RecordingWatermark.resync_tenant_rows(watermark())
-    state = release_waiters(state)
-
-    emit_buffer_telemetry()
-    # :ets.info/2 returns the atom :undefined if the table is missing, and
-    # `:undefined > 0` is TRUE under Erlang term ordering (atom > integer) —
-    # guard so a missing table falls to the normal idle cadence instead of
-    # pinning the flusher in the retry branch forever.
-    remaining =
-      case :ets.info(@buffer_table, :size) do
-        n when is_integer(n) -> n
-        _ -> 0
-      end
-
-    delay =
-      cond do
-        drained > 0 and remaining > 0 -> 0
-        remaining > 0 -> @retry_interval_ms
-        true -> state.config.flush_interval
-      end
-
-    {:noreply, reschedule(state, delay)}
+    state = if pass(state), do: state, else: start_pass(state)
+    {:noreply, state |> reschedule(state.config.flush_interval) |> continue_pass(1)}
   end
+
+  # A chunk's task has answered, or died: its place goes to the next chunk.
+  def handle_info({ref, _result} = message, state) when is_reference(ref),
+    do: chunk_message(ref, message, state)
+
+  def handle_info({:DOWN, ref, :process, _pid, _reason} = message, state),
+    do: chunk_message(ref, message, state)
+
+  # The tasks are linked to this process, so that they end with it; how one
+  # ended comes as its `:DOWN`.
+  def handle_info({:EXIT, _pid, :normal}, state), do: {:noreply, state}
 
   def handle_info(:watchdog, state) do
     quiet_ms = System.monotonic_time(:millisecond) - Map.get(state, :last_tick_mono, 0)
@@ -339,7 +340,9 @@ defmodule Alternera.Proxy.ExchangeBuffer do
 
   # A message nobody sends this process on purpose (a stray exit from a
   # linked process, a late reply): logged rather than crashing the flusher.
-  def handle_info(message, state) do
+  def handle_info(message, state), do: ignore_message(message, state)
+
+  defp ignore_message(message, state) do
     Logger.warning("[ExchangeBuffer] unexpected message ignored: #{inspect(message, limit: 20)}")
     {:noreply, state}
   end
@@ -375,14 +378,27 @@ defmodule Alternera.Proxy.ExchangeBuffer do
       :error
   end
 
-  # Drain up to `max_rows` from the buffer in bounded parallel batches. This
-  # process only picks the ids; each chunk's task reads its own rows, inserts
-  # them and, once they are durable, deletes them and does their post-insert
-  # work (`flush_chunk/1`). The chunks hold disjoint ids, so no two tasks touch
-  # one row. A failed chunk comes back here with its rows for the salvage
-  # (`RecordingRetry.handle_failed_batch/4`); a crashed one leaves its rows
-  # for the next pass. Rows leave the buffer table ONLY on durable success or
-  # as quarantined poison.
+  # A drain pass: chunks of ids, at most `flush_concurrency` of them in a
+  # task of their own at a time. This process only picks the ids; each
+  # chunk's task reads its own rows, inserts them and, once they are durable,
+  # deletes them and does their post-insert work (`flush_chunk/2`). The
+  # chunks hold disjoint ids, so no two tasks touch one row. A chunk that
+  # fails is salvaged in its task (`RecordingRetry.handle_failed_batch/4`):
+  # row by row it can take seconds, in which this process has other chunks to
+  # start and producers to let go. A crashed chunk leaves its rows for the
+  # next pass. Rows leave the buffer table ONLY on durable success or as
+  # quarantined poison.
+  #
+  # The pass is not waited for: each finished chunk is a message, on which
+  # the next chunk starts and held producers are let go. When every chunk is
+  # taken and rows remain, the pass picks more ids instead of ending, so a
+  # slow chunk keeps no other from starting. (Passes of 5,000 rows used to
+  # end with their slowest chunk, the other connections idle and every
+  # producer held for that long.) While chunks are running it picks only full
+  # ones, so light traffic is not written a few rows at a time; the next tick
+  # takes what is left. A chunk that leaves a row behind stops the picking:
+  # the next pass, after the back-off when nothing was drained, takes that
+  # row again.
   #
   # Why the tasks do the row work: with this process selecting the rows and
   # handing each chunk to its task, every pass copied up to `max_rows_per_tick`
@@ -390,93 +406,189 @@ defmodule Alternera.Proxy.ExchangeBuffer do
   # every row's broadcast and execution enqueue one after another. Sampled
   # 2026-12-01 under a 20,000+ req/s cached GET load, this process was busy
   # half the time doing that alone while the database waited.
-  defp drain(state, max_rows) do
-    case select_ids(max_rows) do
-      [] ->
-        {0, state}
+  defp start_pass(state),
+    do: Map.put(state, :pass, %{chunks: [], running: %{}, drained: 0, refill?: true})
 
-      ids ->
-        concurrency =
-          max(Map.get(state.config, :flush_concurrency, default_flush_concurrency()), 1)
+  # Starts chunks up to the concurrency; ends the pass when none is running
+  # and none is left. `at_least`: the rows worth picking while others run.
+  defp continue_pass(state, at_least \\ nil) do
+    state = state |> refill_pass(at_least || state.config.flush_batch_size) |> start_chunks()
 
-        ids
-        |> Enum.chunk_every(state.config.flush_batch_size)
-        |> Task.async_stream(&flush_chunk/1,
-          max_concurrency: concurrency,
-          ordered: false,
-          timeout: :infinity
-        )
-        |> Enum.reduce({0, state}, fn
-          {:ok, {:flushed, 0}}, acc ->
-            acc
+    if map_size(state.pass.running) == 0, do: end_pass(state), else: state
+  end
 
-          {:ok, {:flushed, count}}, {total, acc} ->
-            {total + count, %{acc | flushes: acc.flushes + 1}}
+  defp refill_pass(%{pass: %{chunks: [], refill?: true} = pass} = state, at_least) do
+    emit_buffer_telemetry()
+    taken = pass.running |> Map.values() |> Enum.concat() |> MapSet.new()
 
-          {:ok, {:failed, batch, class, e}}, {total, acc} ->
-            flushed =
-              RecordingRetry.handle_failed_batch(class, e, retry_rows(batch), retry_ctx(batch))
+    # The rows of running chunks are still in the table: asked for on top,
+    # and left out.
+    ids =
+      (max_rows_per_tick(state) + MapSet.size(taken))
+      |> select_ids()
+      |> Enum.reject(&MapSet.member?(taken, &1))
 
-            {total + flushed, acc}
-
-          {:exit, reason}, {total, acc} ->
-            Logger.error(
-              "[ExchangeBuffer] flush task exited (#{inspect(reason)}); rows kept for retry"
-            )
-
-            emit_error_telemetry(:bulk_insert_retrying)
-            {total, acc}
-        end)
+    if pass.running == %{} or length(ids) >= at_least do
+      chunks = Enum.chunk_every(ids, state.config.flush_batch_size)
+      %{state | pass: %{pass | chunks: chunks}}
+    else
+      state
     end
   end
 
-  # One chunk, in its task: `{:flushed, count}`, or `{:failed, batch, class,
-  # exception}` with the rows still in the table.
-  defp flush_chunk(ids) do
-    case lookup_rows(ids) do
-      [] ->
-        {:flushed, 0}
+  defp refill_pass(state, _at_least), do: state
 
-      batch ->
-        start = System.monotonic_time(:microsecond)
-        db_records = Enum.map(batch, fn {_id, {db_record, _e, _o, _t}} -> db_record end)
+  defp start_chunks(%{pass: %{chunks: [ids | rest], running: running} = pass} = state) do
+    if map_size(running) < flush_concurrency(state) do
+      task = Task.async(fn -> flush_chunk(ids) end)
+      pass = %{pass | chunks: rest, running: Map.put(running, task.ref, ids)}
+      start_chunks(%{state | pass: pass})
+    else
+      state
+    end
+  end
 
-        case RecordingRetry.insert_classified("http_exchanges", db_records) do
-          {:ok, _inserted} ->
-            {:flushed, flushed(batch, System.monotonic_time(:microsecond) - start)}
+  defp start_chunks(state), do: state
 
-          {:error, class, e} ->
-            {:failed, batch, class, e}
+  defp chunk_message(ref, message, state) do
+    case pass(state) do
+      %{running: %{^ref => _ids}} -> {:noreply, state |> finish_chunk(message) |> continue_pass()}
+      _other -> ignore_message(message, state)
+    end
+  end
+
+  defp finish_chunk(state, message) do
+    {ref, count, state} =
+      case message do
+        {ref, {:flushed, count}} when is_reference(ref) ->
+          Process.demonitor(ref, [:flush])
+          {ref, count, %{state | flushes: state.flushes + min(count, 1)}}
+
+        {:DOWN, ref, :process, _pid, reason} ->
+          Logger.error(
+            "[ExchangeBuffer] flush task exited (#{inspect(reason)}); rows kept for retry"
+          )
+
+          emit_error_telemetry(:bulk_insert_retrying)
+          {ref, 0, state}
+      end
+
+    {ids, running} = Map.pop!(state.pass.running, ref)
+    pass = state.pass
+
+    pass = %{
+      pass
+      | running: running,
+        drained: pass.drained + count,
+        refill?: pass.refill? and count == length(ids)
+    }
+
+    release_waiters(%{state | pass: pass})
+  end
+
+  defp end_pass(%{pass: %{drained: drained}} = state) do
+    RecordingWatermark.resync_tenant_rows(watermark())
+    state = release_waiters(%{state | pass: nil})
+    emit_buffer_telemetry()
+
+    delay =
+      cond do
+        buffered_count() == 0 -> state.config.flush_interval
+        drained > 0 -> 0
+        true -> @retry_interval_ms
+      end
+
+    reschedule(state, delay)
+  end
+
+  # One chunk, in its task: `{:flushed, count}` with the rows that are durable
+  # now. One statement, or several for rows with large bodies.
+  defp flush_chunk(ids, flushed \\ 0) do
+    case take_rows(ids) do
+      {[], _none} ->
+        {:flushed, flushed}
+
+      {batch, rest} ->
+        case flush_statement(batch) do
+          {:ok, count} -> flush_chunk(rest, flushed + count)
+          # The database is away or too slow: the rest would wait as long.
+          {:retry, count} -> {:flushed, flushed + count}
         end
     end
   end
 
-  # The chunk's rows that are still there and have the expected `{id,
-  # {db_record, exchange, opts, ts}}` shape: a malformed row must never crash
-  # a flush task or block its batch. Only a chunk's own task deletes its rows,
-  # so every id is still there; the lookup skips a missing one regardless.
-  defp lookup_rows(ids) do
-    for id <- ids,
-        row <- :ets.lookup(@buffer_table, id),
-        match?({_, {_, _, _, _}}, row),
-        do: row
+  defp flush_statement(batch) do
+    start = System.monotonic_time(:microsecond)
+    db_records = Enum.map(batch, fn {_id, {db_record, _e, _o, _t}} -> db_record end)
+
+    case RecordingRetry.insert_classified("http_exchanges", db_records) do
+      {:ok, _inserted} ->
+        {:ok, flushed(batch, System.monotonic_time(:microsecond) - start)}
+
+      {:error, class, e} ->
+        count = RecordingRetry.handle_failed_batch(class, e, retry_rows(batch), retry_ctx(batch))
+        {if(class == :retriable, do: :retry, else: :ok), count}
+    end
+  end
+
+  # The rows of the next statement, up to `@max_statement_bytes` but at least
+  # one, and the ids after them. A row counts only when it is still there and
+  # has the expected `{id, {db_record, exchange, opts, ts}}` shape: a malformed
+  # row must never crash a flush task or block its batch. Only a chunk's own
+  # task deletes its rows, so every id is still there; a missing one is skipped
+  # regardless.
+  defp take_rows(ids) do
+    take_rows(ids, [], 0)
   rescue
     ArgumentError ->
       Logger.error("[ExchangeBuffer] buffer table missing on lookup; chunk skipped")
-      []
+      {[], []}
+  end
+
+  defp take_rows([], batch, _bytes), do: {Enum.reverse(batch), []}
+
+  defp take_rows([id | rest] = ids, batch, bytes) do
+    case :ets.lookup(@buffer_table, id) do
+      [{_id, {db_record, _exchange, _opts, _ts}} = row] ->
+        bytes = bytes + :erlang.external_size(db_record)
+
+        if batch != [] and bytes > @max_statement_bytes,
+          do: {Enum.reverse(batch), ids},
+          else: take_rows(rest, [row | batch], bytes)
+
+      _missing_or_malformed ->
+        take_rows(rest, batch, bytes)
+    end
   end
 
   # Drain repeatedly until a pass makes no progress (buffer empty, or only
-  # transient-failing rows remain). Bounded per pass; used by flush/0 + shutdown.
+  # transient-failing rows remain), waiting for each chunk here; used by
+  # flush/0 + shutdown. A pass that is going is finished first, and says
+  # nothing about the rows that came after it began: whatever it saved, a
+  # pass of its own follows.
   defp drain_until_stalled(state, acc) do
-    {n, state} =
-      drain(state, Map.get(state.config, :max_rows_per_tick, default_max_rows_per_tick()))
+    going? = pass(state) != nil
+    state = if going?, do: state, else: start_pass(state)
+    {n, state} = finish_pass(continue_pass(state), state.pass.drained)
 
-    if n > 0 do
-      drain_until_stalled(state, acc + n)
-    else
-      {acc, state}
+    if n > 0 or going?, do: drain_until_stalled(state, acc + n), else: {acc, state}
+  end
+
+  defp finish_pass(%{pass: nil} = state, drained), do: {drained, state}
+
+  defp finish_pass(%{pass: %{running: running}} = state, _drained) do
+    receive do
+      {ref, _result} = message when is_map_key(running, ref) ->
+        finish_waited(state, message)
+
+      {:DOWN, ref, :process, _pid, _reason} = message when is_map_key(running, ref) ->
+        finish_waited(state, message)
     end
+  end
+
+  defp finish_waited(state, message) do
+    state = finish_chunk(state, message)
+    finish_pass(continue_pass(state), state.pass.drained)
   end
 
   # Up to `max_rows` ids, bounded, never the whole table; the rows stay in it
@@ -562,7 +674,16 @@ defmodule Alternera.Proxy.ExchangeBuffer do
 
   # `Map.get`, as `reschedule/2` reads its field: a flusher whose state
   # predates `waiters` (a code reload under a running node) must not crash.
-  defp waiters(state), do: Map.get(state, :waiters, [])
+  defp waiters(state), do: Map.get(state, :waiters, RecordingWatermark.none_held())
+
+  # The pass that is going, nil between passes.
+  defp pass(state), do: Map.get(state, :pass)
+
+  defp max_rows_per_tick(state),
+    do: Map.get(state.config, :max_rows_per_tick, default_max_rows_per_tick())
+
+  defp flush_concurrency(state),
+    do: max(Map.get(state.config, :flush_concurrency, default_flush_concurrency()), 1)
 
   defp release_waiters(state),
     do: Map.put(state, :waiters, RecordingWatermark.release(watermark(), waiters(state)))

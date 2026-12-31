@@ -427,10 +427,12 @@ config :alternera,
   # what the test suite uses so writes stay on the test's sandbox connection).
   exchange_buffer_enabled: true,
   # Exchange buffer - batches HTTP exchange inserts to reduce DB round-trips
-  # Larger batches = fewer round-trips but more memory and delayed visibility
+  # The batch size is the most one insert takes, not what it waits for: in
+  # light traffic a batch is what has arrived since the last tick.
+  # EXCHANGE_BUFFER_BATCH_SIZE sets it without a rebuild.
   exchange_buffer: [
     flush_interval_ms: 100,
-    flush_batch_size: 100
+    flush_batch_size: 500
   ],
   # Pipeline executions through Pipelines.ExecutionBuffer: batched inserts
   # across exchanges, parked in crash-surviving ETS until durable. Off writes

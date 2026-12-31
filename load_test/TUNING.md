@@ -66,6 +66,32 @@ sudo sysctl -w net.core.somaxconn=1024   # Linux (modern kernels default to 4096
 Restart the proxy after raising it: a listen socket keeps the cap it was
 opened with.
 
+### Postgres Priority (macOS)
+
+A Postgres started by `brew services` runs under launchd at scheduling
+priority 20. The proxy and the load generator, started from a terminal,
+run at 31. While they keep every core busy, Postgres waits for one: the
+same insert of 100 exchange rows took 56 to 68 ms at priority 20 and 5 to
+6 ms at 31, with identical Postgres settings (18-core Mac,
+`https -s 4 -m 5`, 2026-12-31). At 20 the exchange buffer fills to its
+high-water mark and the proxy holds its clients; at 31 it stays under
+3,000 rows. A load run on such a Mac measures this, not the recording path.
+
+Check it (the first column):
+
+```bash
+ps -Ao pri,command | grep '[p]ostgres -D'
+```
+
+Do not lower the load generator to 20 to make room. Postgres then keeps up,
+but the generator gets 2.8 cores instead of 6.5 and becomes the limit:
+16,781 requests a second against 21,031, with the proxy's schedulers 57 %
+busy instead of 86 % (`https -s 4 -m 10`).
+
+For a run that measures the proxy, use a Postgres started from a terminal
+with `pg_ctl -D <data dir> start`. A Linux server does not have this
+problem.
+
 ### Recommended Minimums
 
 | Scenario | File Descriptors | Notes |
@@ -112,7 +138,8 @@ All parameters can be set via environment variables or in `config/runtime.exs`.
 | Environment Variable | Default | Description |
 |---------------------|---------|-------------|
 | `POOL_SIZE` | 10 | Main database pool size |
-| `TRAFFIC_POOL_SIZE` | 5 | Traffic recording pool (async commits) |
+| `TRAFFIC_POOL_SIZE` | 20 | Traffic recording pool (async commits) |
+| `EXCHANGE_BUFFER_BATCH_SIZE` | 500 | Most exchanges one insert saves (1 to 800) |
 
 ## Running Load Tests
 
@@ -204,7 +231,7 @@ The proxy uses two database pools:
 For high traffic volumes:
 ```bash
 export POOL_SIZE=20
-export TRAFFIC_POOL_SIZE=10
+export TRAFFIC_POOL_SIZE=30
 ```
 
 ### Timeout Tuning
@@ -389,6 +416,9 @@ MIX_ENV=prod elixir --detached -S mix phx.server
 ```
 
 ## Troubleshooting
+
+For a slow proxy or a disappointing load run, start with
+[`docs/PERFORMANCE_TROUBLESHOOTING.md`](../docs/PERFORMANCE_TROUBLESHOOTING.md).
 
 ### "Too many open files" Error
 

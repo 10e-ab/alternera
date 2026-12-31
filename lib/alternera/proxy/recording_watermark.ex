@@ -5,27 +5,38 @@ defmodule Alternera.Proxy.RecordingWatermark do
 
   A buffer's table is bounded by holding its producers, not by shedding
   rows (`docs/design/WS_RECORDER_DROP_RETHINK.md` §L4): a producer that finds the
-  table above `high_water` calls the buffer's flusher and waits until a
-  drain pass has brought the table down to `low_water`. Nothing is shed; a
-  row already in the table stays there, and the wait only keeps the
-  producer from producing the next one. The producer is a process on the
-  data plane (a relay, a connection process handing a row to the recorder,
+  table above `high_water` calls the buffer's flusher and waits for its
+  turn. After each batch of rows that has left the table the flusher lets
+  as many producers go as there is room for under the mark, so a buffer at
+  its mark admits rows at the rate the database takes them. Producers of
+  tenants within their share (below) go first, and among equals the longest
+  held. Nothing is shed; a row already in the table stays there, and the
+  wait only keeps the producer from producing the next one. The producer is
+  a process on the data plane (a relay, a connection process handing a row to the recorder,
   the exchange flusher queueing executions), so a held producer slows what
   feeds it: the peers' TCP windows fill, and the clients slow down to the
   rate the database takes rows at. While the database is away nothing
   drains, and the producers stay held until it returns.
 
+  Held producers used to wait until the table was down to `low_water`, all
+  of them together. With the marks at 100,000 and 50,000 rows that was
+  2.6 to 5.6 seconds in which no client got an answer, then a burst that
+  filled the table again; clients with a 5 second timeout gave up. One
+  batch at a time the average wait is well under a second.
+
   The marks are node-wide, since the memory is, and a buffer that counts
   rows per tenant (`tenant_rows`) divides the room between them. A
   tenant's share is `high_water` divided by the tenants that have rows
   buffered. Above low water a producer whose tenant holds more than its
-  share is held, for the reason `:tenant_share`, until the drain has
-  brought the tenant down to half its share or the table down to low
-  water; a producer whose tenant is within its share is held only above
-  high water, for the reason `:high_water`, until low water. So one
-  tenant's flood is held at low water while the other tenants keep
-  recording, and a tenant alone, whose share is the whole high mark, sees
-  the two marks and nothing else. A buffer without a tenant table has the
+  share is held, for the reason `:tenant_share`, until the tenant is
+  under its share again or the table is down to low water; a producer
+  whose tenant is within its share is held only above high water, for the
+  reason `:high_water`, until there is room under it. So one tenant's
+  flood is held from low water while the other tenants keep recording, and
+  a tenant alone, whose share is the whole high mark, sees the two marks
+  and nothing else. When held producers are let go, a tenant that waits
+  counts among those the mark is divided by, rows or not: its first row is
+  what it waits to add. A buffer without a tenant table has the
   two marks only.
 
   While the database is away (`Proxy.RecordingOutage.down?/0`) a producer
@@ -43,8 +54,8 @@ defmodule Alternera.Proxy.RecordingWatermark do
   applies at once), its outage policy as a function of the tenant and the
   kind of row it sheds, the telemetry event a hold emits and its log
   prefix.
-  The flusher keeps the held producers in its state (`await/5`,
-  `release/2`), counts rows per tenant down as they leave its table
+  The flusher keeps the held producers in its state (`none_held/0`,
+  `await/5`, `release/2`), counts rows per tenant down as they leave its table
   (`count_tenant_row/3`) and resets the counts when the table is empty
   (`resync_tenant_rows/1`); the producer counts its row up and holds
   (`hold/2`).
@@ -62,6 +73,16 @@ defmodule Alternera.Proxy.RecordingWatermark do
 
   @typedoc "A held producer: the call to answer, its tenant and its reason."
   @type waiter :: {GenServer.from(), term(), reason()}
+
+  @typedoc """
+  The held producers, newest first, and the episode they belong to: when
+  its first producer was held and how many have been held since, nil when
+  the table has been down to low water with nobody held.
+  """
+  @type held :: %{
+          producers: [waiter()],
+          episode: %{since: integer(), count: pos_integer()} | nil
+        }
 
   @type spec :: %{
           flusher: module(),
@@ -241,52 +262,77 @@ defmodule Alternera.Proxy.RecordingWatermark do
 
   # ── the flusher's side ──────────────────────────────────────────────────
 
+  @doc "What a flusher starts with: no producer held."
+  @spec none_held() :: held()
+  def none_held, do: %{producers: [], episode: nil}
+
+  @doc "How many producers are held now."
+  @spec held_count(held()) :: non_neg_integer()
+  def held_count(held), do: length(held.producers)
+
   @doc """
   A producer's `{:await_capacity, tenant, reason}` call, in the flusher's
-  `handle_call/3`: answered at once when the reason no longer holds, else
-  kept in `waiters` for `release/2` after the drain pass that ends it. The
-  first producer held is logged at warning level with the table's depth
-  and the marks.
-  """
-  @spec await(spec(), [waiter()], GenServer.from(), term(), reason()) ::
-          {:reply, :ok, [waiter()]} | {:noreply, [waiter()]}
-  def await(spec, waiters, from, tenant, reason) do
-    if may_resume?(spec, tenant, reason) do
-      {:reply, :ok, waiters}
-    else
-      if waiters == [] do
-        Logger.warning(
-          "#{spec.label} #{buffer_size(spec)} rows buffered (high-water mark " <>
-            "#{spec.high_water.()}, low #{spec.low_water.()}): holding producers that " <>
-            "record (first held for #{reason}, tenant #{inspect(tenant)})"
-        )
-      end
+  `handle_call/3`: answered at once when there is room and nobody is held
+  before it, else kept in `held` for `release/2`.
 
-      {:noreply, [{from, tenant, reason} | waiters]}
+  The first producer held is logged at warning level with the table's
+  depth and the marks. A table at its mark holds and releases producers
+  many times a second, so that is one episode with one warning, until
+  `release/2` finds the table at low water with nobody held.
+  """
+  @spec await(spec(), held(), GenServer.from(), term(), reason()) ::
+          {:reply, :ok, held()} | {:noreply, held()}
+  def await(spec, held, from, tenant, reason) do
+    # Behind producers already held it takes its turn: they waited longer.
+    if held.producers == [] and room(spec, tenant, reason) > 0 do
+      {:reply, :ok, held}
+    else
+      episode = count_held(spec, held.episode, tenant, reason)
+      {:noreply, %{producers: [{from, tenant, reason} | held.producers], episode: episode}}
     end
   end
 
+  defp count_held(spec, nil, tenant, reason) do
+    Logger.warning(
+      "#{spec.label} #{buffer_size(spec)} rows buffered (high-water mark " <>
+        "#{spec.high_water.()}, low #{spec.low_water.()}): holding producers that " <>
+        "record (first held for #{reason}, tenant #{inspect(tenant)})"
+    )
+
+    %{since: System.monotonic_time(:millisecond), count: 1}
+  end
+
+  defp count_held(_spec, episode, _tenant, _reason), do: %{episode | count: episode.count + 1}
+
   @doc """
-  Answers every held producer whose reason no longer holds and returns
-  the ones still held; the flusher calls it after each drain pass. Logs
-  at info level when the last held producer goes.
+  Answers the held producers there is room for, those of tenants within
+  their share first and then the longest held, and returns the ones still
+  held; the flusher calls it whenever rows have left the table. A producer let go has yet to add its row, so two calls
+  close together can count the same room twice: the table passes its mark
+  by the rows on their way, a few hundred of 100,000 at 20,000 requests a
+  second, and the next calls find less room. Logs at info level when the episode ends: nobody is held
+  and the table is down to low water.
   """
-  @spec release(spec(), [waiter()]) :: [waiter()]
-  def release(_spec, []), do: []
+  @spec release(spec(), held()) :: held()
+  def release(_spec, %{producers: [], episode: nil} = held), do: held
 
-  def release(spec, waiters) do
-    {released, held} =
-      Enum.split_with(waiters, fn {_from, tenant, reason} ->
-        may_resume?(spec, tenant, reason)
-      end)
-
+  def release(spec, held) do
+    {released, producers} = split_producers(spec, held.producers)
     Enum.each(released, fn {from, _tenant, _reason} -> GenServer.reply(from, :ok) end)
 
-    if released != [] and held == [] do
-      Logger.info("#{spec.label} drained to #{buffer_size(spec)} rows: no producer is held")
+    if producers == [] and at_low_water?(spec) do
+      log_episode_end(spec, held.episode)
+      none_held()
+    else
+      %{held | producers: producers}
     end
+  end
 
-    held
+  defp log_episode_end(spec, episode) do
+    Logger.info(
+      "#{spec.label} drained to #{buffer_size(spec)} rows: no producer is held " <>
+        "(#{episode.count} holds in #{System.monotonic_time(:millisecond) - episode.since} ms)"
+    )
   end
 
   @doc """
@@ -315,16 +361,66 @@ defmodule Alternera.Proxy.RecordingWatermark do
     ArgumentError -> :ok
   end
 
-  # When a held producer goes on. Both reasons end at low water. A tenant
-  # held for its share also goes on once it is down at half of it, with the
-  # table under the high mark; the half is what keeps a tenant at the edge
-  # of its share from being held again on its next row.
-  defp may_resume?(spec, _tenant, :high_water), do: at_low_water?(spec)
+  # Which held producers go on, as many as there is room for: each is about
+  # to add one row, so letting them all go for one free place would put the
+  # table past its mark again. First those whose tenant is within its share,
+  # then those the share does not hold back, the longest held first in both
+  # turns. In one turn a flooding tenant would take every free place, being
+  # most of those that wait, and keep the other tenants behind it. The
+  # producers come newest first, and so do those still held.
+  defp split_producers(_spec, []), do: {[], []}
 
-  defp may_resume?(spec, tenant, :tenant_share) do
-    at_low_water?(spec) or
-      (buffer_size(spec) <= spec.high_water.() and
-         tenant_rows(spec, tenant) <= div(tenant_share(spec), 2))
+  defp split_producers(spec, producers) do
+    share = waiting_share(spec, producers)
+    low? = at_low_water?(spec)
+    room = room(spec, nil, :high_water)
+
+    {first, waiting, {room, _rows}} =
+      take_producers(producers, {room, %{}}, fn {_from, tenant, _reason}, {room, rows} ->
+        count = Map.get_lazy(rows, tenant, fn -> tenant_rows(spec, tenant) end)
+
+        if room > 0 and count < share,
+          do: {true, {room - 1, Map.put(rows, tenant, count + 1)}},
+          else: {false, {room, Map.put(rows, tenant, count)}}
+      end)
+
+    {then, held, _room} =
+      take_producers(waiting, room, fn {_from, _tenant, reason}, room ->
+        if room > 0 and (low? or reason == :high_water),
+          do: {true, room - 1},
+          else: {false, room}
+      end)
+
+    {first ++ then, held}
+  end
+
+  # The producers `take?` picks, asked from the longest held on, and the rest
+  # in the order they came in.
+  defp take_producers(producers, acc, take?) do
+    {taken, {left, acc}} =
+      producers
+      |> Enum.reverse()
+      |> Enum.flat_map_reduce({[], acc}, fn producer, {left, acc} ->
+        case take?.(producer, acc) do
+          {true, acc} -> {[producer], {left, acc}}
+          {false, acc} -> {[], {[producer | left], acc}}
+        end
+      end)
+
+    {taken, left, acc}
+  end
+
+  # How many more rows the reason leaves room for: up to the high mark, and
+  # for a tenant held for its share also up to that share, which does not
+  # apply at low water or below.
+  defp room(spec, _tenant, :high_water), do: spec.high_water.() - buffer_size(spec)
+
+  defp room(spec, tenant, :tenant_share) do
+    high_room = room(spec, tenant, :high_water)
+
+    if at_low_water?(spec),
+      do: high_room,
+      else: min(high_room, tenant_share(spec) - tenant_rows(spec, tenant))
   end
 
   defp at_low_water?(spec), do: buffer_size(spec) <= spec.low_water.()
@@ -332,21 +428,37 @@ defmodule Alternera.Proxy.RecordingWatermark do
   # A tenant's share of the high mark: the mark divided by the tenants that
   # have rows buffered. One row per tenant, so the scan is short, and it
   # runs only above low water.
-  defp tenant_share(%{tenant_rows: nil} = spec), do: spec.high_water.()
+  # `more`: tenants to count beside them.
+  defp tenant_share(spec, more \\ 0)
+  defp tenant_share(%{tenant_rows: nil} = spec, _more), do: spec.high_water.()
 
-  defp tenant_share(spec) do
+  defp tenant_share(spec, more) do
     tenants =
       :ets.foldl(
         fn {_tenant, counter}, tenants ->
           if :atomics.get(counter, 1) > 0, do: tenants + 1, else: tenants
         end,
-        0,
+        more,
         spec.tenant_rows
       )
 
     div(spec.high_water.(), max(tenants, 1))
   rescue
     ArgumentError -> spec.high_water.()
+  end
+
+  # The share when producers are let go: a tenant that waits to add its first
+  # row counts too. Without it a flooding tenant alone in the table has the
+  # whole mark for its share, and goes before the one it keeps waiting.
+  defp waiting_share(%{tenant_rows: nil} = spec, _producers), do: tenant_share(spec)
+
+  defp waiting_share(spec, producers) do
+    waiting =
+      producers
+      |> Enum.uniq_by(fn {_from, tenant, _reason} -> tenant end)
+      |> Enum.count(fn {_from, tenant, _reason} -> tenant_rows(spec, tenant) <= 0 end)
+
+    tenant_share(spec, waiting)
   end
 
   defp tenant_rows(%{tenant_rows: nil}, _tenant), do: 0

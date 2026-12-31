@@ -21,14 +21,14 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
   The table is bounded by holding its producers, not by shedding rows
   (`docs/design/WS_RECORDER_DROP_RETHINK.md` §L4, `Proxy.RecordingWatermark`). A
   producer inserts its row and reads the table's size; above
-  `high_water_rows` it calls this process and waits until a drain pass has
-  brought the table down to `low_water_rows`. The producer is the relay
+  `high_water_rows` it calls this process and waits its turn, until a drain
+  pass has made room for it under the mark. The producer is the relay
   process, so a held producer is a relay that has stopped reading its
   sockets, and the peers' TCP windows fill: the clients slow down to the
   rate the database takes rows at. Every queued row is size-bounded before
   it is queued, so the depth is a bound on memory. While the database is
   away nothing drains, and the producers stay held until it returns. The
-  room between the marks is divided per tenant, by the count of buffered
+  room above `low_water_rows` is divided per tenant, by the count of buffered
   rows per tenant this buffer keeps beside its rows (the watermark's
   moduledoc has the rules).
 
@@ -38,7 +38,8 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
   - `flush_concurrency`: concurrent inserts per drain pass (default: 10)
   - `max_rows_per_tick`: rows drained per pass before yielding (default: 5000)
   - `high_water_rows`: depth above which producers are held (default: 200000)
-  - `low_water_rows`: depth at which they are let go (default: 100000)
+  - `low_water_rows`: depth above which a tenant over its share of
+    `high_water_rows` is held (default: 100000)
 
   The two marks are read from `config :alternera,
   :websocket_message_buffer` each time they are used, by the producers as
@@ -183,7 +184,13 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
         "max_rows_per_tick=#{config.max_rows_per_tick}"
     )
 
-    state = %{config: config, flush_timer: schedule_flush(0), flushes: 0, waiters: []}
+    state = %{
+      config: config,
+      flush_timer: schedule_flush(0),
+      flushes: 0,
+      waiters: RecordingWatermark.none_held()
+    }
+
     {:ok, state}
   end
 
@@ -198,7 +205,7 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
     stats = %{
       buffer_size: :ets.info(@buffer_table, :size),
       flushes: state.flushes,
-      held_producers: length(state.waiters)
+      held_producers: RecordingWatermark.held_count(state.waiters)
     }
 
     {:reply, stats, state}
@@ -206,7 +213,7 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
 
   # A producer that is held: `:high_water` because the table is above the
   # high mark, `:tenant_share` because its tenant holds more than its share
-  # above the low mark. It is answered here when the reason no longer holds,
+  # above the low mark. It is answered here when there is room for it,
   # and otherwise by `release_waiters/1` after the drain pass that ends it.
   @impl true
   def handle_call({:await_capacity, tenant, reason}, from, state) do

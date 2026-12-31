@@ -36,10 +36,10 @@ defmodule Alternera.Pipelines.ExecutionBuffer do
   The table is bounded by holding its producers at a watermark
   (`Proxy.RecordingWatermark`, the two node-wide marks and no tenant
   share): `enqueue/1` queues its records and then waits, above
-  `high_water_rows`, until a drain pass has brought the table down to
-  `low_water_rows`. The producer is `ExchangeBuffer`'s flusher, in the
-  drain pass that made the exchange rows durable, so a held producer is
-  an exchange buffer that stops draining, grows to its own high mark and
+  `high_water_rows`, until a drain pass has made room for it under the
+  mark. The producer is the `ExchangeBuffer` flush task that made the
+  exchange rows durable, so with every such task held the exchange buffer
+  stops draining, grows to its own high mark and
   holds the connection processes in turn: the chain ends at the clients.
 
   ## Configuration (`config :alternera, :pipeline_execution_buffer`)
@@ -49,7 +49,8 @@ defmodule Alternera.Pipelines.ExecutionBuffer do
   - `max_rows_per_tick`: rows drained per pass before yielding (default: 5000)
   - `watchdog_interval`: ms between checks that the passes still run (default: 5000)
   - `high_water_rows`: depth above which producers are held (default: 200000)
-  - `low_water_rows`: depth at which they are let go (default: 100000)
+  - `low_water_rows`: depth at which a stretch of holding counts as over, for
+    the log (default: 100000)
   """
 
   use GenServer
@@ -185,7 +186,7 @@ defmodule Alternera.Pipelines.ExecutionBuffer do
        flush_timer: schedule_flush(0),
        flushes: 0,
        last_tick_mono: System.monotonic_time(:millisecond),
-       waiters: []
+       waiters: RecordingWatermark.none_held()
      }}
   end
 
@@ -199,14 +200,14 @@ defmodule Alternera.Pipelines.ExecutionBuffer do
     stats = %{
       buffer_size: buffered_count(),
       flushes: state.flushes,
-      held_producers: length(waiters(state))
+      held_producers: RecordingWatermark.held_count(waiters(state))
     }
 
     {:reply, stats, state}
   end
 
   # A producer that is held (`RecordingWatermark.await/5`): answered here
-  # when its reason no longer holds, otherwise by `release_waiters/1` after
+  # when there is room for it, otherwise by `release_waiters/1` after
   # the drain pass that ends it.
   def handle_call({:await_capacity, tenant, reason}, from, state) do
     case RecordingWatermark.await(watermark(), waiters(state), from, tenant, reason) do
@@ -393,7 +394,7 @@ defmodule Alternera.Pipelines.ExecutionBuffer do
 
   # `Map.get`: a flusher whose state predates `waiters` (a code reload
   # under a running node) must not crash.
-  defp waiters(state), do: Map.get(state, :waiters, [])
+  defp waiters(state), do: Map.get(state, :waiters, RecordingWatermark.none_held())
 
   defp release_waiters(state),
     do: Map.put(state, :waiters, RecordingWatermark.release(watermark(), waiters(state)))

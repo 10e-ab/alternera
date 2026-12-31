@@ -87,6 +87,7 @@ The optional ones an installation most often sets:
 | `SECURE_INGRESS_CERTFILE`, `SECURE_INGRESS_KEYFILE` | unset | The certificate and key for TLS to the forward proxy port; without them the server generates a self-signed one for `SECURE_INGRESS_HOSTNAMES` (default `localhost`) |
 | `SECURE_INGRESS_PLAINTEXT` | `allow` | `deny` refuses unencrypted connections to the forward proxy port |
 | `POOL_SIZE`, `TRAFFIC_POOL_SIZE`, `SEARCH_POOL_SIZE`, `OBAN_POOL_SIZE` | `10`, `20`, `3`, `10` | Database connections per pool. One instance opens their sum; size the database's `max_connections` for it |
+| `EXCHANGE_BUFFER_BATCH_SIZE` | `500` | The most recorded requests one database insert saves, 1 to 800; a value outside that stops the start |
 | `ECTO_IPV6` | off | `true` or `1` reaches the database over IPv6 |
 | `DATABASE_SSL` | off | `true` or `1` connects to the database over TLS, and checks the server's certificate and host name against the host's trusted CAs (see [Encrypting stored data](#encrypting-stored-data)) |
 | `DATABASE_SSL_CACERTFILE` | unset | With `DATABASE_SSL`, a CA bundle to check the server's certificate against instead, for a database whose certificate a private CA signed |
