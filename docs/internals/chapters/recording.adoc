@@ -59,7 +59,7 @@ flowchart TD
     TEE --> REC
     REC -->|"write row"| ETS["ETS buffer table<br/>(owned by RecordingBufferTables)"]
     REC -.->|"buffer off or unavailable:<br/>bounded retry ladder"| DIR["direct insert_all"] --> DB
-    ETS -->|"bounded parallel insert_all"| FL["ExchangeBuffer flusher"]
+    ETS -->|"bounded parallel COPY"| FL["ExchangeBuffer flusher"]
     FL --> DB[("TrafficRepo<br/>http_exchanges partition")]
     FL -->|"after durable insert"| SB
     ETS -.->|"depth sampled every second<br/>(warning only, nothing blocks)"| DEPTH["RecordingBufferDepth"]
@@ -220,9 +220,10 @@ reads the head, the holder codec when a stream's HEADERS arrive, before
 the pipelines run), which is what lets the pending broadcast and the
 completed row be the same row, and what a failing pipeline step and a
 mock's test execution name the exchange by. The id is also
-what makes retries idempotent: every insert runs with `on_conflict: :nothing`,
-so a row that landed before a crash or a partial flush is a no-op on
-replay.
+what makes retries idempotent: every `insert_all` runs with
+`on_conflict: :nothing`, so a row that landed before a crash or a partial
+flush is a no-op on replay, and a batch that `COPY` refuses for such a row
+goes that way (<<recording-copy>>).
 
 The row carries only the columns that hold a value
 (`HttpExchangeRecorder.attrs_to_db_record/3`). A nil is left out unless its
@@ -337,6 +338,42 @@ large bodies in several statements, one after the other, and a row larger
 than the limit alone. A statement too large for the 15 second query timeout
 would count as a transient failure, be retried whole and time out again.
 
+[[recording-copy]]
+=== COPY for the larger batches
+
+A batch of 20 rows or more (`copy_min_rows` under `:exchange_buffer`) is
+written with PostgreSQL's binary `COPY` by `RecordingCopy`; a smaller one, and
+every row of the other recording tables, with `insert_all`. The two store the
+same row. `COPY` is cheaper because the server plans and binds nothing per
+value, and because its statement does not follow the rows: rows that leave out
+different columns give `insert_all` a new statement to prepare for nearly every
+batch. Measured on a Mac with rows of mixed shapes, 500 to a batch and ten
+writers, it took about half the CPU per row in PostgreSQL and in the node, and
+stored twice the rows a second. Its extra round trips (it runs in a
+transaction) are why a small batch does better without it.
+
+`RecordingRetry.insert_classified/3` falls back to `insert_all` where `COPY`
+cannot do the job, and that insert's verdict is the one that counts:
+
+* `COPY` has no `ON CONFLICT`, so one row that is in the table already
+refuses the whole batch. The insert then skips that row and stores the others.
+* A rejected value refuses the batch as well. The insert classifies it, and
+the repair and the row by row salvage follow as for any batch.
+* `COPY` cannot write DEFAULT for one value. `RecordingCopy` reads the columns
+and their constant defaults from the catalog and sends every row with every
+column. `id`, `created_at` and `requested_at` have a default that is computed
+per row; a batch with a row that lacks one goes with the insert.
+
+A refused batch is logged as a warning and costs one failed statement. A lost
+connection is not tried a second time: it is the transient failure it always
+was, and the rows wait in the table. What was read from the catalog is kept in
+`:persistent_term` and dropped when a batch is refused for the shape of the
+table or a row has a column it does not list, so the batches after a migration
+under a running node fall back until it is read again. It is read at most once a
+minute: erasing a persistent term makes every process on the node collect its
+garbage, and a client can cause a refused value with every request. A
+duplicate, or a database out of disk or connections, drops nothing.
+
 === Why the tables are owned elsewhere
 
 A buffer that created its ETS table in its own `init/1` would lose every
@@ -390,7 +427,8 @@ out of the record with `?q=%FF` or a header value in Latin-1; it is
 recorded with `\xFF` where the byte was. The escape is for reading: a
 value that held those four characters literally reads the same. Top-level
 values are not touched (a `bytea` column holds any byte), so a text column
-with such a byte is still quarantined. The normal path pays nothing.
+with such a byte is still quarantined. Nor is `applied_pipeline_ids`, a list
+of raw uuids that the escape would make unstorable. The normal path pays nothing.
 * *Unrecognised*: anything else lands on the retriable path but with a
   bounded age, ten minutes from when the row was buffered, one policy for
   every buffer (`config :alternera, :recording_retry, max_age_ms`).

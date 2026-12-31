@@ -59,6 +59,7 @@ defmodule Alternera.Proxy.RecordingRetry do
 
   require Logger
 
+  alias Alternera.Proxy.RecordingCopy
   alias Alternera.Proxy.RecordingOutage
   alias Alternera.Proxy.RecordingRetry.PoolExitError
   alias Alternera.Proxy.Representable
@@ -190,13 +191,22 @@ defmodule Alternera.Proxy.RecordingRetry do
   reached from an unlinked `Task` use it for the `:traffic_repo` app-env
   indirection, which tests point at the sandboxed main `Repo` so the write is
   visible to the reads asserting on it.
+
+  `:copy_min_rows` lets a batch of at least that many rows go with `COPY`
+  (`Alternera.Proxy.RecordingCopy`), which is cheaper per row but costs more
+  round trips. A batch `COPY` does not take goes with `insert_all`, whose
+  verdict is the one that counts: a row that is already in the table is
+  skipped there, and a rejected one is classified as ever. Only a lost
+  connection is not tried again at once. Without the option every batch goes
+  with `insert_all`.
   """
   @spec insert_classified(String.t(), [map()], keyword()) ::
           {:ok, non_neg_integer()} | {:error, classification(), Exception.t()}
   def insert_classified(pg_table, db_records, opts \\ []) do
     repo = Keyword.get(opts, :repo, TrafficRepo)
+    copy? = length(db_records) >= Keyword.get(opts, :copy_min_rows, :infinity)
 
-    with {:error, :poison, e} = refused <- insert_once(repo, pg_table, db_records) do
+    with {:error, :poison, e} = refused <- insert_once(repo, pg_table, db_records, copy?) do
       # Refused for good. Bytes that a jsonb column cannot hold (not UTF-8, or
       # NUL) are the one refusal that can be mended without changing what the
       # row says: `Representable` writes them as `\\xHH` and the rows are
@@ -213,13 +223,15 @@ defmodule Alternera.Proxy.RecordingRetry do
               "(#{Exception.message(e)}); recording them with those bytes escaped as \\xHH"
           )
 
-          insert_once(repo, pg_table, repaired)
+          insert_once(repo, pg_table, repaired, copy?)
       end
     end
   end
 
-  defp insert_once(repo, pg_table, db_records) do
-    {count, _} = repo.insert_all(pg_table, db_records, on_conflict: :nothing)
+  defp insert_once(repo, pg_table, db_records, copy?) do
+    count =
+      (copy? && copy(repo, pg_table, db_records)) || insert_all(repo, pg_table, db_records)
+
     RecordingOutage.database_up()
     {:ok, count}
   rescue
@@ -228,6 +240,34 @@ defmodule Alternera.Proxy.RecordingRetry do
     # A pool checkout that timed out or a pool that is not running. Keeps its
     # own type so `known_transient?/1` can exempt it from the retry budget.
     :exit, reason -> {:error, :retriable, %PoolExitError{reason: reason}} |> note_outage()
+  end
+
+  defp insert_all(repo, pg_table, db_records) do
+    {count, _} = repo.insert_all(pg_table, db_records, on_conflict: :nothing)
+    count
+  end
+
+  # The rows written, or nil when they are to go with `insert_all`.
+  defp copy(repo, pg_table, db_records) do
+    case RecordingCopy.insert(repo, pg_table, db_records) do
+      {:ok, count} ->
+        count
+
+      :not_written ->
+        nil
+
+      # The database is away: `insert_all` would only wait for it as well.
+      {:error, %DBConnection.ConnectionError{} = e} ->
+        raise e
+
+      {:error, e} ->
+        Logger.warning(
+          "[RecordingRetry] COPY of #{length(db_records)} #{pg_table} row(s) was refused " <>
+            "(#{Exception.message(e)}); inserting them instead"
+        )
+
+        nil
+    end
   end
 
   defp repair(db_records) do

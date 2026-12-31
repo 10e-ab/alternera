@@ -158,6 +158,41 @@ defmodule Alternera.Proxy.ExchangeBufferDrainTest do
     assert Enum.max(counts) <= 2
   end
 
+  test "a batch of twenty goes with COPY, and one of its rows can still be rejected",
+       %{tenant: tenant} do
+    on_quarantine(fn test -> send(test, :quarantined) end)
+    test = self()
+    id = {__MODULE__, make_ref()}
+
+    :telemetry.attach(
+      id,
+      [:alternera, :traffic_repo, :query],
+      fn _event, _measurements, %{query: query}, _config ->
+        if query =~ "COPY", do: send(test, :copied)
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(id) end)
+
+    few = buffer(tenant, 19)
+    start_buffer(flush_batch_size: 50, flush_interval: 60_000)
+    assert {:ok, 19} = ExchangeBuffer.flush()
+    refute_received :copied
+
+    many = buffer(tenant, 20)
+    assert {:ok, 20} = ExchangeBuffer.flush()
+    assert_received :copied
+    assert stored(few ++ many) == 39
+
+    good = buffer(tenant, 24)
+    buffer(tenant, 1, record: %{method: nil})
+    assert {:ok, _count} = ExchangeBuffer.flush()
+    assert_received :quarantined
+    assert stored(good) == 24
+    assert :ets.info(@table, :size) == 0
+  end
+
   # ── helpers ────────────────────────────────────────────────────────────
 
   defp start_buffer(opts),
