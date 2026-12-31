@@ -6,9 +6,12 @@ defmodule Alternera.Proxy.Streaming.PhaseTask do
   phase that hangs ends at the bound (`bound_ms/0`) with an answer instead
   of a held socket (`docs/design/STEP_TIMEOUT_ENFORCEMENT.md`).
 
-  The HTTP/1.1 forwarder runs the request decision and every
-  response-side phase through `phase/3` and waits: its connection process
-  serves one exchange. The HTTP/2 codec serves every stream of a
+  The HTTP/1.1 forwarder runs the request decision (`kept/2`) and every
+  response-side phase (`phase/3`) in one process it keeps for the
+  connection, and waits: its connection process serves one exchange at a
+  time, so the phases of an exchange and of the next ones on the
+  connection share that process, which each phase finds as a task would
+  be (`kept/2`). The HTTP/2 codec serves every stream of a
   connection, so it waits (`run/2`) only for the rules on a body that went
   over its hold and when `H2HolderCodec`'s cap on phases pending is
   reached; otherwise it starts a phase with `start/1` and goes on serving
@@ -137,7 +140,199 @@ defmodule Alternera.Proxy.Streaming.PhaseTask do
   calling process, logged.
   """
   @spec run((-> term()), label()) :: result()
-  def run(fun, label) do
+  def run(fun, label), do: run_in_task(fun, label)
+
+  # The caller's kept process, in its process dictionary: the handle is
+  # this module's own, read and written here only, and a connection
+  # process has no state of its own that reaches every phase's call.
+  @kept_key {__MODULE__, :kept}
+
+  # How long a kept process waits for a phase before it hibernates.
+  @kept_idle_ms 1_000
+
+  @doc """
+  `fun` in the calling process's kept phase process, waited for here as
+  `run/2` waits, with the same answers. For a caller that serves one
+  exchange at a time and waits for each of its phases (the HTTP/1.1
+  connection process): it starts the process at its first phase and uses
+  it for the phases after, on this exchange and the next ones of the
+  connection, so a phase costs two messages and not a process started
+  under a supervisor and its exit.
+
+  Each phase finds the process as a task would be: its process dictionary
+  is put back to what it was at the start, then given the caller's
+  entries and log metadata, as `start/1` gives a task. After a phase the
+  process is kept only if it is as it started (`reusable?/1`) and no
+  step's timeout is about to kill it (`PipelineHook.kill_pending?/0`);
+  otherwise it ends and the next phase starts another, as it does after a
+  phase that raised, a step's timeout that killed it
+  (`Pipelines.StepWatchdog`) and the bound. A kept process collects its
+  garbage after each phase, so it holds nothing of an exchange that is
+  over, and drops any message that comes for it between two phases. It ends with the caller, and after `#{@kept_idle_ms}` ms without
+  a phase it hibernates, so an idle connection holds no heap for it. A
+  process that cannot start leaves the phase to `run/2`.
+  """
+  @spec kept((-> term()), label()) :: result()
+  def kept(fun, label) do
+    case kept_process() do
+      {:ok, %{pid: pid, monitor: monitor}} ->
+        token = make_ref()
+        pdict = SettingsCache.instance_pdict_entries() ++ PipelineHook.decision_pdict_entries()
+        send(pid, {:phase, self(), token, fun, pdict, Logger.metadata()})
+        bound = bound_ms()
+
+        receive do
+          {:phase_done, ^token, result, true} ->
+            result
+
+          {:phase_done, ^token, result, false} ->
+            forget_kept(monitor)
+            result
+
+          {:DOWN, ^monitor, :process, ^pid, reason} ->
+            Process.delete(@kept_key)
+            {:died, pid, reason}
+        after
+          bound ->
+            Process.exit(pid, :kill)
+            forget_kept(monitor)
+            flush_kept(token)
+            log_bound(label, bound)
+            :bound
+        end
+
+      {:error, reason} ->
+        Logger.warning(
+          "could not start a phase process for #{text(label)}: #{inspect(reason)}; " <>
+            "running it in a task"
+        )
+
+        run_in_task(fun, label)
+    end
+  end
+
+  defp kept_process do
+    case Process.get(@kept_key) do
+      %{pid: pid, monitor: monitor} = kept ->
+        if Process.alive?(pid) do
+          {:ok, kept}
+        else
+          forget_kept(monitor)
+          start_kept()
+        end
+
+      nil ->
+        start_kept()
+    end
+  end
+
+  defp start_kept do
+    parent = self()
+
+    start =
+      Task.Supervisor.start_child(supervisor(), fn ->
+        roomy_heap()
+        parent_monitor = Process.monitor(parent)
+
+        kept_loop(%{
+          parent: parent,
+          parent_monitor: parent_monitor,
+          pdict: Process.get(),
+          links: links()
+        })
+      end)
+
+    with {:ok, pid} <- start do
+      kept = %{pid: pid, monitor: Process.monitor(pid)}
+      Process.put(@kept_key, kept)
+      {:ok, kept}
+    end
+  end
+
+  defp forget_kept(monitor) do
+    Process.demonitor(monitor, [:flush])
+    Process.delete(@kept_key)
+    :ok
+  end
+
+  defp flush_kept(token) do
+    receive do
+      {:phase_done, ^token, _result, _keep?} -> :ok
+    after
+      0 -> :ok
+    end
+  end
+
+  defp kept_loop(%{parent: parent, parent_monitor: parent_monitor} = kept) do
+    receive do
+      {:phase, ^parent, token, fun, pdict, metadata} ->
+        Enum.each(pdict, fn {key, value} -> Process.put(key, value) end)
+        Logger.metadata(metadata)
+        result = caught(fun)
+        kill_pending? = PipelineHook.kill_pending?()
+        reset_pdict(kept.pdict)
+        keep? = match?({:ok, _value}, result) and not kill_pending? and reusable?(kept)
+        send(parent, {:phase_done, token, result, keep?})
+        if keep?, do: collected_loop(kept), else: :ok
+
+      {:DOWN, ^parent_monitor, :process, ^parent, _reason} ->
+        :ok
+
+      # Anything else that comes between two phases was meant for a phase
+      # that is over (a timer it left, a late reply): dropped here, so the
+      # next phase starts with the empty mailbox a new task has.
+      _late ->
+        kept_loop(kept)
+    after
+      @kept_idle_ms ->
+        :proc_lib.hibernate(__MODULE__, :kept_loop_awake, [kept])
+    end
+  end
+
+  # The phase's data is garbage by now and nothing of it is on this
+  # function's stack, so a collection gives all of it back, and with it
+  # the bodies it referred to: a task gave them back by ending, and this
+  # process would hold them until its heap filled again, for as long as
+  # the connection keeps sending requests.
+  defp collected_loop(kept) do
+    :erlang.garbage_collect()
+    kept_loop(kept)
+  end
+
+  @doc false
+  # Where a kept process goes on when a message wakes it from hibernation.
+  def kept_loop_awake(kept), do: kept_loop(kept)
+
+  defp reset_pdict(pdict) do
+    _ = :erlang.erase()
+    Enum.each(pdict, fn {key, value} -> Process.put(key, value) end)
+  end
+
+  # Whether the process is as it started, so the next phase finds what a
+  # new task would give it: nothing left in its mailbox, no link, monitor
+  # or exit trapping a step added, nobody but the caller watching it (a
+  # lock, a registration or a pool slot that is given back when its holder
+  # ends would otherwise be held for as long as the connection).
+  defp reusable?(%{parent: parent, parent_monitor: _monitor, links: links}) do
+    [
+      message_queue_len: queued,
+      links: links_now,
+      monitors: monitors,
+      monitored_by: watchers,
+      trap_exit: trap_exit?
+    ] =
+      Process.info(self(), [:message_queue_len, :links, :monitors, :monitored_by, :trap_exit])
+
+    queued == 0 and links_now == links and monitors == [process: parent] and
+      watchers == [parent] and not trap_exit?
+  end
+
+  defp links do
+    {:links, links} = Process.info(self(), :links)
+    links
+  end
+
+  defp run_in_task(fun, label) do
     case start(fun) do
       {:ok, %{pid: pid, monitor: monitor, token: token} = task} ->
         bound = bound_ms()
@@ -179,7 +374,7 @@ defmodule Alternera.Proxy.Streaming.PhaseTask do
 
   @doc """
   A phase on `exchange` (the response head's steps, a held body's, On
-  error for an upstream failure) through `run/2`: `{:ok, result}` is what
+  error for an upstream failure) through `kept/2`: `{:ok, result}` is what
   `phase` returned, or re-raised here when it raised, so the caller's own
   handling applies; `{:stopped, exchange}` the exchange with the stop a
   phase that could not run leaves (a step's timeout killed the task, it
@@ -188,7 +383,7 @@ defmodule Alternera.Proxy.Streaming.PhaseTask do
   """
   @spec phase(PipelineHook.exchange() | nil, label(), (-> term())) ::
           {:ok, term()} | {:stopped, PipelineHook.exchange()}
-  def phase(exchange, label, phase), do: settle(run(phase, label), exchange, label)
+  def phase(exchange, label, phase), do: settle(kept(phase, label), exchange, label)
 
   @doc """
   What a phase's task came back with (`run/2`'s result, or the answer,

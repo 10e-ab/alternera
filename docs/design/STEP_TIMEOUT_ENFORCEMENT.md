@@ -660,7 +660,9 @@ Option A, with these decisions taken while building:
   stream on a `:DOWN` (a verdict, or `crashed` without one) and replays
   the queue as a reply would.
 - **HTTP/1.1** runs the request decision in a task and waits
-  (`decide_in_task/2`), as recommended.
+  (`decide_in_task/2`), as recommended. (Since then the task is one
+  process the connection keeps for all its phases, `PhaseTask.kept/2`;
+  the internals guide has the detail.)
 - **The response side on both doors** runs each phase in a task the
   codec *waits for* (`Streaming.PhaseTask.phase/3`): the response head's
   steps, a held request or response body's steps, and On error for an

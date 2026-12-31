@@ -1844,7 +1844,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   defp upstream_failure_phase(parsed, applied, type, message, status) do
     exchange = meta_of(parsed).exchange
 
-    case phase_in_task(exchange, "On error of exchange #{exchange_id_of(parsed)}", fn ->
+    case phase_in_task(exchange, phase_label("On error", parsed), fn ->
            PipelineHook.upstream_failure(applied, type, message, status, exchange)
          end) do
       {:ok, result} -> result
@@ -2359,7 +2359,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
     case phase_in_task(
            exchange,
-           "the request body steps of exchange #{exchange_id_of(parsed)}",
+           phase_label("the request body steps", parsed),
            rewrite
          ) do
       {:stopped, stopped} ->
@@ -4011,10 +4011,9 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   defp decision_request(state, parsed),
     do: state |> build_pipeline_request(parsed) |> Map.put(:pipeline_owner, self())
 
-  # The decision in a task of its own (`Streaming.PhaseTask`), as the
-  # HTTP/2 codec runs it (`H2HolderCodec.start_decision/5`), so a step that
-  # runs past its timeout is stopped with the task (`Pipelines.StepWatchdog`)
-  # and never with this connection, and a decision that hangs ends at the
+  # The decision in the connection's phase process (`PhaseTask.kept/2`),
+  # not in this one, so a step that runs past its timeout is stopped with
+  # that process (`Pipelines.StepWatchdog`) and never with this connection, and a decision that hangs ends at the
   # bound with an answer instead of a held socket. This process has one
   # request in flight and nothing to serve meanwhile, so it waits.
   #
@@ -4030,7 +4029,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       "[H1PoolForwarder] the pipeline decision of exchange #{inspect(Map.get(request, :id))}"
     end
 
-    case PhaseTask.run(decide, label) do
+    case PhaseTask.kept(decide, label) do
       {:ok, result} ->
         {:ok, result}
 
@@ -4055,10 +4054,9 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  # A response-side phase in a task of its own, for the same reason
-  # (`PhaseTask.phase/3`), labelled for its log lines.
-  defp phase_in_task(exchange, label, phase),
-    do: PhaseTask.phase(exchange, "[H1PoolForwarder] " <> label, phase)
+  # A response-side phase in the same process, for the same reason
+  # (`PhaseTask.phase/3`), labelled for its log lines (`phase_label/2`).
+  defp phase_in_task(exchange, label, phase), do: PhaseTask.phase(exchange, label, phase)
 
   # The task died before it answered: a step's timeout killed it, and the
   # request fails closed naming the step; any other death is logged and
@@ -4673,11 +4671,17 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
     if applied == [],
       do: {:ok, run.()},
-      else:
-        phase_in_task(exchange, "the response steps of exchange #{exchange_id_of(parsed)}", run)
+      else: phase_in_task(exchange, phase_label("the response steps", parsed), run)
   end
 
-  defp exchange_id_of(parsed), do: inspect(Map.get(parsed, :exchange_record_id))
+  # A phase's name for its log lines, as a function: the text is built
+  # (the exchange id inspected) only when the phase fails
+  # (`PhaseTask.label/0`), not for every exchange.
+  defp phase_label(what, parsed) do
+    fn ->
+      "[H1PoolForwarder] #{what} of exchange #{inspect(Map.get(parsed, :exchange_record_id))}"
+    end
+  end
 
   defp apply_response_head(parsed, status, resp_headers, raw_resp_head, new_headers) do
     exchange = exchange_of(parsed)
@@ -12089,7 +12093,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
         case phase_in_task(
                exchange,
-               "the response body steps of exchange #{exchange_id_of(parsed)}",
+               phase_label("the response body steps", parsed),
                rewrite
              ) do
           {:stopped, stopped} ->

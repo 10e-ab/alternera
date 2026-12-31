@@ -38,6 +38,7 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
   @callback max_call_depth() :: pos_integer()
   @callback max_step_timeout_ms() :: pos_integer()
   @callback decision_pdict_entries() :: [{term(), term()}]
+  @callback kill_pending?() :: boolean()
   @callback stopped_decision(pid(), map()) :: {:ok, map()} | :none
   @callback decision_failed(map(), String.t(), String.t()) :: map()
   @callback decision_errored(map()) :: map()
@@ -192,6 +193,14 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
   (`Pipelines.StepWatchdog`), and a test's own engine instance.
   """
   def decision_pdict_entries, do: impl().decision_pdict_entries()
+
+  @doc """
+  Whether a step's timeout is about to kill the calling process for a
+  step that has finished (`Pipelines.StepWatchdog.kill_pending?/0`): a
+  process that runs more than one phase asks after each, and is not used
+  again.
+  """
+  def kill_pending?, do: impl().kill_pending?()
 
   @doc """
   The request a decision task that died answers with, when a step's
