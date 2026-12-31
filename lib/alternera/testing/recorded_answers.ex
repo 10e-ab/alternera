@@ -21,9 +21,9 @@ defmodule Alternera.Testing.RecordedAnswers do
   fails the step as `timeout` or `connection`, whatever status the proxy
   recorded for it, and a redirect the step follows is a call of its own.
 
-  Every call is kept (`calls/1`) as the recording would have kept it: redacted
-  by the tenant's lists, and a secret, which a test run never resolves, as
-  the redaction marker, so the comparison reports it as not compared.
+  Every call is kept (`calls/2`) as the recording would have kept it: redacted
+  by the tenant's lists and the run's Configuration steps, and a secret, which
+  a test run never resolves, as the redaction marker, so the comparison reports it as not compared.
 
   A step that reaches outside in another way than an HTTP call has no
   recorded answer it could take. It fails with `not_replayable`, and
@@ -87,9 +87,30 @@ defmodule Alternera.Testing.RecordedAnswers do
     end)
   end
 
-  @doc "The calls the run made, in order."
-  @spec calls(pid()) :: [call()]
-  def calls(pid), do: Agent.get(pid, &Enum.reverse(&1.calls), :infinity)
+  @doc """
+  The calls the run made, in order, without what `scope` redacts: the run's
+  own, which holds what its Configuration steps add to the tenant's lists.
+  They are known when the run is over, and a recorded call is chosen before
+  (`take/3`), so a call is kept with the tenant's lists applied until then.
+  """
+  @spec calls(pid(), DataRedactor.Scope.t()) :: [call()]
+  def calls(pid, scope) do
+    pid
+    |> Agent.get(&Enum.reverse(&1.calls), :infinity)
+    |> Enum.map(&redacted(&1, scope))
+  end
+
+  defp redacted(call, scope) do
+    Map.merge(call, %{
+      url: DataRedactor.redact_url_query(call.url, scope),
+      request_headers: DataRedactor.redact_headers(call.request_headers, scope),
+      request_text_body: redacted_body(call.request_text_body, scope),
+      request_binary_body: redacted_body(call.request_binary_body, scope)
+    })
+  end
+
+  defp redacted_body(nil, _scope), do: nil
+  defp redacted_body(body, scope), do: DataRedactor.redact_body(body, scope, :request)
 
   @doc "The steps that reached outside in a way no recorded call answers."
   @spec not_replayable(pid()) :: [%{pipeline_id: term(), step_id: term(), plugin: String.t()}]

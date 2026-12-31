@@ -542,6 +542,7 @@ defmodule AlterneraWeb.SimulationRunLive.Result do
   def refusal("simulation_write"), do: "the rule lets nothing through that may change something"
   def refusal("simulation_rate"), do: "the highest rate was reached for too long"
   def refusal("simulation_over"), do: "the run was over"
+  def refusal("simulation_login"), do: "the run’s login was used outside the run"
   def refusal("simulation_no_answer"), do: "nothing answers them"
   def refusal("simulation_no_recording"), do: "the recording has no answer for them"
   def refusal(reason), do: String.replace(reason, "_", " ")

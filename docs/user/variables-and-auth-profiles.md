@@ -516,7 +516,11 @@ another server (another host, port or protocol; creating the variable in
 an environment, or renaming, moving or making it secret, counts as such)
 makes the profile forget its client secret, password, refresh token and
 static token and switches it off. A tenant admin then enters them again
-and switches the profile back on. A change that keeps the server, such as
+and switches the profile back on. **Before you enter a profile's secrets,
+check the value of each variable its Token URL names**, the global one and
+the one in every environment: a developer can change them, and the secrets
+are sent to whatever server they name. That goes for a new profile as well.
+A change that keeps the server, such as
 a new path, and any change by a tenant admin, keep them.
 
 ### Choosing the environment a test uses

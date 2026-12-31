@@ -261,6 +261,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # networks (`serve_source_not_allowed/3`); the H2 holder codec sends the
   # same.
   @source_not_allowed_body "Forbidden"
+  @outside_run_body "This login is good for its simulation run's own requests only."
   @loop_detected_body "Loop Detected"
 
   # Indices into the per-connection `:counters` ref (`state.pool_counters`).
@@ -697,6 +698,10 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
   defp handle_parsed_request(state, parsed) do
     cond do
+      # First of all: an h2c upgrade or a WebSocket handshake is no way round.
+      Simulated.outside_run?(state.auth_info, Map.get(parsed, :simulation)) ->
+        serve_outside_run(state, parsed)
+
       # A request with the WebSocket handshake headers is still a request:
       # any client can add them to a plain GET, and an upstream that does not
       # speak WebSocket answers it as the GET it also is. It therefore goes
@@ -2885,6 +2890,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # (`pump_streamed_request/5`) among them: `forward_transformed/2` holds the
   # request as it was before forwarding.
   defp emit_exchange(acc, ctx, parsed) do
+    tell_redaction(parsed)
     result = Recording.emit(acc, ctx)
     release_held_bodies(parsed)
     result
@@ -5534,6 +5540,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
           # stamped secret references.
           |> Map.put(:metadata, ExchangeMetadata.new(secrets: forward_call_secrets(state)))
           |> put_arrival(state)
+          |> put_redaction_to(state)
 
         {:ok, parsed, %{close_inbound_prefix(forward_call_id_used(state)) | recv_buffer: rest}}
 
@@ -5562,6 +5569,20 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
         Map.put(parsed, :simulation, simulated)
     end
   end
+
+  # A probe asks what the request's pipelines redact, to redact its own copy of
+  # the answer alike (`InternalHttpClient.request/5`'s `:redaction`).
+  defp put_redaction_to(parsed, %{auth_info: %{redaction_to: to}}) when is_reference(to),
+    do: Map.put(parsed, :redaction_to, to)
+
+  defp put_redaction_to(parsed, _state), do: parsed
+
+  # Said once the exchange is over, recorded or not: a host the tenant does not
+  # record has no `emit_exchange/3`.
+  defp tell_redaction(%{redaction_to: to} = parsed),
+    do: send(to, {to, meta_of(parsed).directives})
+
+  defp tell_redaction(_nobody_asks), do: :ok
 
   # A trace the proxy gave the request itself: not one from a client's
   # `traceparent`, nor from a queue message's.
@@ -7458,6 +7479,19 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     serve_sign_in_refusal(state, parsed, 508, [], @loop_detected_body, :loop_detected)
   end
 
+  # A simulation run's login on a request that is none of the run's
+  # (`Simulated.outside_run?/2`): 403, recorded as `proxy_refused` /
+  # `simulation_login`.
+  defp serve_outside_run(state, parsed) do
+    Logger.warning(
+      "[H1PoolForwarder] request refused: it came in on the login of simulation run " <>
+        "#{state.auth_info.run_login} and is none of the run's " <>
+        "(tenant=#{inspect(state.tenant_id)} client=#{inspect(state.client_ip)}) -> 403"
+    )
+
+    serve_sign_in_refusal(state, parsed, 403, [], @outside_run_body, :simulation_login)
+  end
+
   # The 429 of a reverse site that signs clients in, for a request from an
   # address `AuthRateLimiter` blocked at the site after too many credentials
   # that did not sign in, with `Retry-After` until the block ends. Answered
@@ -8945,6 +8979,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
         # No recording links what the exchange held, the translator's link
         # to a rewritten body among it: its files go now.
         emit_passthrough_stats(state, parsed, rec_acc, status || 0)
+        tell_redaction(parsed)
         release_held_bodies(parsed)
       else
         do_emit_bridge_recording(state, parsed, rec_acc, summary, status, failure?, passthrough?)
@@ -13025,6 +13060,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     if passthrough_host?(state, parsed) do
       # No recording links what the exchange held: its files go now.
       emit_passthrough_stats(state, parsed, acc, status_from_acc(acc))
+      tell_redaction(parsed)
       release_held_bodies(parsed)
     else
       do_emit_recording(acc, state, parsed, conn)

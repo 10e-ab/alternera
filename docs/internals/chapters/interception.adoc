@@ -13299,13 +13299,22 @@ client request and can hit mocks. The probe's own `test_executions` row is
 written by `ProbeExecutor`, not `TestExecutionRecorder`: it holds the
 response's status, headers and first 1,000 characters of body, and the
 assertion results. The assertions are evaluated on the real response, then
-`ExecutionScopeRedaction.probe_response/4` applies the tenant's lists,
-to the whole body before it is cut, and the failure reason is built from
+`ExecutionScopeRedaction.probe_response/4` applies the redaction the
+probe's exchange was recorded with, the tenant's lists and what the
+Configuration steps of the pipelines it went through add, to the whole body before it is cut, and the failure reason is built from
 what is left. A scenario's step takes its response fields from that row,
 but its request fields (target URL, headers, query, body) from the test's
 own configuration, as the test itself stores them: those are not
-redacted, since they are what a user wrote, not what traffic carried. A
-Configuration step's lists do not reach the response fields either. A *scenario* (`ScenarioExecutor`)
+redacted, since they are what a user wrote, not what traffic carried.
+
+The steps' lists are known in the door's process, so the probe asks for them:
+its internal token carries a process alias (`InternalHttpClient.request/5`'s
+`:redaction`, `InternalAuth`'s `:redaction_to`), and
+`H1PoolForwarder.tell_redaction/1` sends it the exchange's directives when the
+exchange is over, also for a host the tenant does not record. When none come within five seconds, the execution keeps
+no header value and no body of the answer, and a warning is logged.
+
+A *scenario* (`ScenarioExecutor`)
 sequences steps: enable mocks, run probes, verify that spies fired, wait,
 and always disable what it enabled. Both can run manually, on a cron
 schedule through `Workers.ProbeScheduler` and `Workers.ScenarioScheduler`,
@@ -13852,8 +13861,10 @@ from the recording too. A step that reaches outside but builds no HTTP
 call (a queue, a command, a Camel route) fails with `not_replayable` and is
 listed in the result.
 
-The calls are kept as the recorder would have kept them, redacted by the
-tenant's lists, and a secret, which a test run does not resolve, as the
+The calls and the pipeline's answer are kept as the recorder would have kept
+them, redacted by the tenant's lists and by what the run's Configuration steps
+add (`directives` in `TestRun`'s result, known when the run is over, so a
+recorded call is chosen by what the call really sent), and a secret, which a test run does not resolve, as the
 redaction marker, so `FlowDiff` reports it as a gap. An `authorization`
 header that a live call would get from an auth profile is a gap too, and so
 is the text a dry run of Authorize or Pass client identity writes in place

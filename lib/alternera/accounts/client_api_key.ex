@@ -5,9 +5,10 @@ defmodule Alternera.Accounts.ClientApiKey do
   header the site names.
 
   A key is `alternera_ck_` and 32 random URL-safe characters (24 bytes). The
-  prefix lets a secret scanner recognise a leaked one. Only its SHA-256 is
-  stored (`key_hash`): a key carries 192 random bits, so a fast hash is as
-  safe as a slow one and costs nothing per request. The key itself is in the
+  prefix lets a secret scanner recognise a leaked one. Only a hash is stored
+  (`key_hash`), an HMAC under a key of the server's that is not in the
+  database (`Accounts.ClientKeyHash`), which costs next to nothing per
+  request. The key itself is in the
   create action's metadata (`:plaintext_key`), shown once; `key_hint` keeps
   its first characters so a list can tell keys apart.
 
@@ -18,8 +19,8 @@ defmodule Alternera.Accounts.ClientApiKey do
   may be used in two tenants. Such a pair is presented in two headers and
   signs in at a site that accepts the `:client_secret` method; the secret is
   never shown again, not even once. Its secret was made elsewhere, so it must
-  be at least 16 characters long: the hash is a fast one, and a
-  request from a blocked address may still try it. It cannot be replaced
+  be at least 16 characters long: a request from a blocked address may still
+  try it. It cannot be replaced
   here, only turned off, ended or removed, and only an admin adds one.
 
   A key opens only the reverse door. It signs in while it is active, before
@@ -46,6 +47,8 @@ defmodule Alternera.Accounts.ClientApiKey do
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshPaperTrail.Resource]
+
+  alias Alternera.Accounts.ClientKeyHash
 
   @key_prefix "alternera_ck_"
   @phase_out_days 7
@@ -78,7 +81,13 @@ defmodule Alternera.Accounts.ClientApiKey do
       allow_nil?: true
     )
 
-    ignore_attributes([:inserted_at, :updated_at, :key_hash, :last_used_at])
+    ignore_attributes([
+      :inserted_at,
+      :updated_at,
+      :key_hash,
+      :digest_encrypted,
+      :last_used_at
+    ])
   end
 
   code_interface do
@@ -102,7 +111,7 @@ defmodule Alternera.Accounts.ClientApiKey do
         key = mint()
 
         changeset
-        |> Ash.Changeset.force_change_attribute(:key_hash, hash(key))
+        |> put_hash(ClientKeyHash.digest(key))
         |> Ash.Changeset.force_change_attribute(:key_hint, hint(key))
         |> Ash.Changeset.after_action(fn _changeset, record ->
           metadata = Map.put(record.__metadata__ || %{}, :plaintext_key, key)
@@ -142,7 +151,7 @@ defmodule Alternera.Accounts.ClientApiKey do
 
           true ->
             changeset
-            |> Ash.Changeset.force_change_attribute(:key_hash, pair_hash(tenant_id, id, secret))
+            |> put_hash(pair_digest(tenant_id, id, secret))
             |> Ash.Changeset.force_change_attribute(:key_hint, id)
         end
       end
@@ -273,7 +282,13 @@ defmodule Alternera.Accounts.ClientApiKey do
     attribute :key_hash, :string do
       allow_nil? false
       sensitive? true
-      description "Lower-case hex SHA-256 of the key."
+      description "The key's hash under the server's key (`Accounts.ClientKeyHash`)."
+    end
+
+    attribute :digest_encrypted, :binary do
+      sensitive? true
+
+      description "The key's SHA-256, encrypted, from which its hash is made again when the server's key is replaced."
     end
 
     attribute :key_hint, :string do
@@ -348,21 +363,36 @@ defmodule Alternera.Accounts.ClientApiKey do
 
   def hint(_key), do: nil
 
-  @doc "The stored form of `key`: its lower-case hex SHA-256."
+  @doc "The stored form of `key` (`ClientKeyHash.stored/1`)."
   @spec hash(String.t()) :: String.t()
-  def hash(key) when is_binary(key),
-    do: :crypto.hash(:sha256, key) |> Base.encode16(case: :lower)
+  def hash(key), do: key |> ClientKeyHash.digest() |> ClientKeyHash.stored()
 
-  @doc """
-  The stored form of the existing client ID `id` and `secret` in tenant
-  `tenant_id`: a SHA-256 over all three, each with its length, so no other
-  split of the same text hashes alike.
-  """
+  @doc "Every form `key` may be stored in, `hash/1` first (`ClientKeyHash.candidates/1`)."
+  @spec hashes(String.t()) :: [String.t(), ...]
+  def hashes(key), do: key |> ClientKeyHash.digest() |> ClientKeyHash.candidates()
+
+  @doc "The stored form of the existing client ID `id` and `secret` in tenant `tenant_id`."
   @spec pair_hash(String.t(), String.t(), String.t()) :: String.t()
-  def pair_hash(tenant_id, id, secret) do
+  def pair_hash(tenant_id, id, secret),
+    do: tenant_id |> pair_digest(id, secret) |> ClientKeyHash.stored()
+
+  @doc "Every form such a pair may be stored in, `pair_hash/3` first."
+  @spec pair_hashes(String.t(), String.t(), String.t()) :: [String.t(), ...]
+  def pair_hashes(tenant_id, id, secret),
+    do: tenant_id |> pair_digest(id, secret) |> ClientKeyHash.candidates()
+
+  # Over all three, each with its length, so no other split of the same text
+  # hashes alike.
+  defp pair_digest(tenant_id, id, secret) do
     ["client_secret", tenant_id, id, secret]
     |> Enum.map_join(&"#{byte_size(&1)}:#{&1}")
-    |> hash()
+    |> ClientKeyHash.digest()
+  end
+
+  defp put_hash(changeset, digest) do
+    changeset
+    |> Ash.Changeset.force_change_attribute(:key_hash, ClientKeyHash.stored(digest))
+    |> Ash.Changeset.force_change_attribute(:digest_encrypted, ClientKeyHash.seal(digest))
   end
 
   @doc "The shortest secret `:add_existing` takes."

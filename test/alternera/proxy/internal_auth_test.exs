@@ -70,17 +70,38 @@ defmodule Alternera.Proxy.InternalAuthTest do
       assert :error = InternalAuth.consume(token)
     end
 
-    test "a connection from another machine gets no token but a remote one" do
+    test "a connection from another machine gets no token but one that lists its address" do
       token = InternalAuth.issue("tenant-abc")
-      assert :error = InternalAuth.consume(token, false)
+      assert :error = InternalAuth.consume(token, {10, 0, 0, 9})
       # It was not spent on the wrong connection.
-      assert {:ok, _} = InternalAuth.consume(token, true)
+      assert {:ok, _} = InternalAuth.consume(token)
 
-      remote = InternalAuth.issue("tenant-abc", remote: true, reusable: true)
-      assert {:ok, %{remote: true, tenant_id: "tenant-abc"}} = InternalAuth.consume(remote, false)
-      assert {:ok, _} = InternalAuth.consume(remote)
-      :ok = InternalAuth.revoke(remote)
-      assert :error = InternalAuth.consume(remote, false)
+      login =
+        InternalAuth.issue("tenant-abc",
+          remote: [{10, 0, 0, 9}, {0xFD00, 0, 0, 0, 0, 0, 0, 9}],
+          run_id: "run-1",
+          reusable: true
+        )
+
+      for from <- ["10.0.0.9", {10, 0, 0, 9}, "::ffff:10.0.0.9", "fd00::9", :local] do
+        assert {:ok, %{tenant_id: "tenant-abc", run_id: "run-1"}} =
+                 InternalAuth.consume(login, from)
+      end
+
+      for from <- ["10.0.0.8", {10, 0, 0, 8}, "::ffff:10.0.0.8", "fd00::8", "unknown", nil] do
+        assert :error = InternalAuth.consume(login, from)
+      end
+
+      # A refused address does not take the login from the others.
+      assert {:ok, _} = InternalAuth.consume(login, "10.0.0.9")
+      :ok = InternalAuth.revoke(login)
+      assert :error = InternalAuth.consume(login, "10.0.0.9")
+    end
+
+    test "a single-use token from a listed address is spent there" do
+      token = InternalAuth.issue("tenant-abc", remote: [{10, 0, 0, 9}])
+      assert {:ok, _} = InternalAuth.consume(token, "10.0.0.9")
+      assert :error = InternalAuth.consume(token, "10.0.0.9")
     end
 
     test "distinct issues produce distinct tokens" do

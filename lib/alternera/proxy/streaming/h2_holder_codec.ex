@@ -111,6 +111,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # networks, as the HTTP/1.1 door's.
   @source_not_allowed_body "Forbidden"
   @ambiguous_path_body "Bad Request: a path an upstream may read as another path\n"
+  @outside_run_body "This login is good for its simulation run's own requests only."
   @loop_detected_body "Loop Detected"
 
   # Retry-After for the synthesized 503 on bridge `:pool_full` — pool pressure
@@ -1605,17 +1606,33 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   end
 
   defp dispatch_valid_stream(state, sid, decoded, end_stream?, arrival) do
-    if ExchangeBuffer.refusing?(state.tenant_id) do
-      RecordingOutage.count_shed(state.tenant_id, :refused)
+    cond do
+      # As at the HTTP/1.1 door (`H1PoolForwarder`'s `serve_outside_run/2`).
+      Simulated.outside_run?(state.auth_info, Simulated.of(Map.get(arrival, :auth_info))) ->
+        Logger.warning(
+          "[H2HolderCodec] refusing stream #{sid}: it came in on the login of simulation run " <>
+            "#{state.auth_info.run_login} and is none of the run's: 403"
+        )
 
-      state =
-        send_bridge_refused(state, sid, 503, @outage_refusal_body, [
-          {"retry-after", Integer.to_string(@bridge_retry_after_seconds)}
-        ])
+        refuse_sign_in(state, sid, decoded, end_stream?, arrival, {
+          403,
+          @outside_run_body,
+          [],
+          :simulation_login
+        })
 
-      if end_stream?, do: state, else: send_inbound_rst(state, sid, @h2_no_error)
-    else
-      hop_checked_stream(state, sid, decoded, end_stream?, arrival)
+      ExchangeBuffer.refusing?(state.tenant_id) ->
+        RecordingOutage.count_shed(state.tenant_id, :refused)
+
+        state =
+          send_bridge_refused(state, sid, 503, @outage_refusal_body, [
+            {"retry-after", Integer.to_string(@bridge_retry_after_seconds)}
+          ])
+
+        if end_stream?, do: state, else: send_inbound_rst(state, sid, @h2_no_error)
+
+      true ->
+        hop_checked_stream(state, sid, decoded, end_stream?, arrival)
     end
   end
 

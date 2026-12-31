@@ -68,8 +68,8 @@ settings that the rest of the system reads.
 | `Accounts.ClientApiKey`
 | An API key a client signs in with at a reverse site
   (<<reverse-sign-in>>). `alternera_ck_` and 32 URL-safe characters (24
-  random bytes); only the lower-case hex SHA-256 is stored (`key_hash`,
-  unique across tenants, so a key is found by its hash alone), with the
+  random bytes); only a keyed hash is stored (`key_hash`,
+  <<reverse-client-key-hash>>, unique across tenants, so a key is found by its hash alone), with the
   first 17 characters as `key_hint`. The create action returns the key
   once, in the metadata `:plaintext_key`. A row with `existing_client_id` is
   a client ID and secret from another platform (<<reverse-client-secret>>).

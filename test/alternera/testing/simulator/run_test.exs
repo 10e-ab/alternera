@@ -22,6 +22,8 @@ defmodule Alternera.Testing.Simulator.RunTest do
   alias Alternera.Pipelines.Triggers.MessageRun
   alias Alternera.Proxy.ClientLimits
   alias Alternera.Proxy.ClientLimits.Plans
+  alias Alternera.Proxy.InternalAuth
+  alias Alternera.Proxy.InternalHttpClient
   alias Alternera.Proxy.Simulated
   alias Alternera.SettingsCache
   alias Alternera.SSL.TenantCaProvisioner
@@ -597,6 +599,96 @@ defmodule Alternera.Testing.Simulator.RunTest do
       assert ordinary =~ "/ordinary"
       refute Enum.any?(upstream_requests(ctx.upstream), &(&1 =~ "/write"))
     end
+  end
+
+  # What a load node's login is worth to whoever reads it on the network.
+  describe "a run's login on a request that is none of the run's" do
+    setup ctx do
+      allow_host(ctx, "127.0.0.1")
+      only = %{"host_pattern" => "127.0.0.1", "mock_ids" => [mock(ctx).id]}
+      %{run: open_run(ctx, [rule("m", "mock", only)])}
+    end
+
+    test "HTTP/1.1: is refused and recorded; the run's own goes on", ctx do
+      login = InternalAuth.issue(ctx.tenant.id, reusable: true, run_id: ctx.run.id)
+      other = InternalAuth.issue(ctx.tenant.id, reusable: true, run_id: "another-run")
+      url = ctx.url <> "/with-login"
+      stranger = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+
+      upgrade = [
+        {"connection", "Upgrade, HTTP2-Settings"},
+        {"upgrade", "h2c"},
+        {"http2-settings", "AAMAAABkAAQAAP__"}
+      ]
+
+      websocket = [
+        {"connection", "Upgrade"},
+        {"upgrade", "websocket"},
+        {"sec-websocket-version", "13"},
+        {"sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ=="}
+      ]
+
+      for headers <- [[], [{"traceparent", stranger}], upgrade, websocket] do
+        assert {403, body} = with_login(ctx, login, url, headers)
+        assert body =~ "its simulation run's own requests only"
+      end
+
+      assert {403, _body} = with_login(ctx, other, url, [{"traceparent", traceparent(ctx.run)}])
+
+      assert {200, "from the mock"} =
+               with_login(ctx, login, url, [{"traceparent", traceparent(ctx.run)}])
+
+      assert upstream_request_count(ctx.upstream) == 0
+      assert 5 = ctx |> exchanges(6) |> Enum.count(&(&1.status_code == 403))
+    end
+
+    test "HTTP/2: is refused stream by stream", ctx do
+      auth_info = %{tenant_id: ctx.tenant.id, run_login: ctx.run.id}
+      authority = "127.0.0.1:#{ctx.upstream.port}"
+      get = &H2TestClient.get_headers(authority, &1)
+
+      conn = H2TestClient.connect(ctx.tenant.id, auth_info: auth_info)
+      conn = H2TestClient.send_request(conn, 1, get.("/stranger"))
+      {status, _headers, _body, conn} = response(conn, 1)
+      assert status == "403"
+
+      own = get.("/own") ++ [{"traceparent", traceparent(ctx.run)}]
+      conn = H2TestClient.send_request(conn, 3, own)
+      {status, _headers, body, _conn} = response(conn, 3)
+      assert {status, body} == {"200", "from the mock"}
+      assert upstream_request_count(ctx.upstream) == 0
+    end
+  end
+
+  defp with_login(ctx, login, url, headers) do
+    uri = URI.parse(url)
+
+    opts =
+      InternalHttpClient.connect_opts(
+        :http,
+        [{"proxy-authorization", "Internal " <> login}],
+        5_000,
+        ctx.port
+      )
+
+    {:ok, conn} = Mint.HTTP.connect(:http, uri.host, uri.port, opts)
+    {:ok, conn, ref} = Mint.HTTP.request(conn, "GET", uri.path, headers, nil)
+    answer = read_answer(conn, ref, {nil, ""})
+    {:ok, _conn} = Mint.HTTP.close(conn)
+    answer
+  end
+
+  defp read_answer(conn, ref, answer) do
+    {:ok, conn, responses} = Mint.HTTP.recv(conn, 0, 5_000)
+
+    answer =
+      Enum.reduce(responses, answer, fn
+        {:status, ^ref, status}, {_, body} -> {status, body}
+        {:data, ^ref, data}, {status, body} -> {status, body <> data}
+        _other, answer -> answer
+      end)
+
+    if {:done, ref} in responses, do: answer, else: read_answer(conn, ref, answer)
   end
 
   test "a rule's condition reads the variables of the run's environment", ctx do

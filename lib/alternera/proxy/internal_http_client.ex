@@ -48,7 +48,15 @@ defmodule Alternera.Proxy.InternalHttpClient do
   @default_timeout 30_000
 
   @type header :: {String.t(), String.t()}
-  @type response :: %{status: pos_integer(), headers: [header()], body: binary()}
+  # How long an answer waits for what its exchange was redacted with.
+  @redaction_timeout_ms 5_000
+
+  @type response :: %{
+          required(:status) => pos_integer(),
+          required(:headers) => [header()],
+          required(:body) => binary(),
+          optional(:redaction) => {:ok, map()} | :unknown
+        }
   @type error ::
           {:unreachable, term()}
           | {:request_rejected, term()}
@@ -78,6 +86,12 @@ defmodule Alternera.Proxy.InternalHttpClient do
     * `:max_body_bytes` - the response body is read up to this size; a longer
       one ends the request with `{:response_failed, {:body_too_large, _}}`
       (default `ResponseBodyLimit.max_bytes/0`).
+
+    * `:redaction` - with true the answer also has `:redaction`: `{:ok,
+      directives}`, what the pipelines of the request set, from which
+      `DataRedactor.scope/2` makes the scope its exchange was recorded with,
+      or `:unknown` when the proxy recorded none within
+      #{@redaction_timeout_ms} ms.
 
   Returns `{:ok, %{status:, headers:, body:}}` or `{:error, reason}`. Use
   `format_error/1` for a human-readable, secret-free description.
@@ -119,6 +133,45 @@ defmodule Alternera.Proxy.InternalHttpClient do
   end
 
   defp send_through_proxy(method, url, headers, body, opts) do
+    if Keyword.get(opts, :redaction, false),
+      do: send_and_ask(method, url, headers, body, opts),
+      else: do_send_through_proxy(method, url, headers, body, opts)
+  end
+
+  # The exchange is recorded after its answer went out, so what its pipelines
+  # redact comes a moment later, from the door's process. An alias, so that
+  # one that comes too late reaches nobody.
+  defp send_and_ask(method, url, headers, body, opts) do
+    alias_ref = :erlang.alias()
+
+    try do
+      opts = Keyword.put(opts, :redaction_to, alias_ref)
+
+      with {:ok, response} <- do_send_through_proxy(method, url, headers, body, opts),
+           do: {:ok, Map.put(response, :redaction, await_redaction(alias_ref))}
+    after
+      :erlang.unalias(alias_ref)
+      flush_redaction(alias_ref)
+    end
+  end
+
+  defp await_redaction(alias_ref) do
+    receive do
+      {^alias_ref, directives} -> {:ok, directives}
+    after
+      @redaction_timeout_ms -> :unknown
+    end
+  end
+
+  defp flush_redaction(alias_ref) do
+    receive do
+      {^alias_ref, _directives} -> flush_redaction(alias_ref)
+    after
+      0 -> :ok
+    end
+  end
+
+  defp do_send_through_proxy(method, url, headers, body, opts) do
     timeout = Keyword.get(opts, :timeout, @default_timeout)
     max_body_bytes = Keyword.get(opts, :max_body_bytes, ResponseBodyLimit.max_bytes())
     uri = URI.parse(url)
@@ -315,6 +368,7 @@ defmodule Alternera.Proxy.InternalHttpClient do
             redact_credentials: Keyword.get(opts, :redact_credentials, false),
             trace_id: Keyword.get(opts, :trace_id),
             token_fetch: Keyword.get(opts, :token_fetch),
+            redaction_to: Keyword.get(opts, :redaction_to),
             assistant_traffic: Keyword.get(opts, :assistant_traffic, false)
           )
 

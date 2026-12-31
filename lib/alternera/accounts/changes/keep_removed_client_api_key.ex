@@ -44,6 +44,7 @@ defmodule Alternera.Accounts.Changes.KeepRemovedClientApiKey do
       %{
         id: key.id,
         key_hash: key.key_hash,
+        digest_encrypted: key.digest_encrypted,
         key_hint: key.key_hint,
         client_id: key.client_id,
         existing_pair: is_binary(key.existing_client_id),

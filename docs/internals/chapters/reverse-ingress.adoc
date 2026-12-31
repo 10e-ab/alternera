@@ -984,7 +984,7 @@ another bearer token, meant for the upstream, goes on as it came. It signs
 in when it is known, `active`, not past `expires_at`, its client is
 `active` and of the site's tenant, the tenant is not disabled, and the user
 has `all_reverse_sites` or the site in `reverse_site_ids`. The key is looked
-up by its SHA-256 and the answer cached in the ETS table
+up by its hash (<<reverse-client-key-hash>>) and the answer cached in the ETS table
 `:proxy_api_key_sign_in` for `client_api_key_cache_ttl_ms` under
 `:cache_ttls`, thirty seconds by default
 (`ALTERNERA_CLIENT_API_KEY_CACHE_TTL_MS`), shorter than the forward
@@ -1001,16 +1001,41 @@ the refusal `:key_ended` and one at a site its client may not use as
 the tenant by its hash and the address. A key of another tenant, a disabled tenant and an inactive client
 are not counted.
 
+[[reverse-client-key-hash]]
+==== How a client's key is stored
+
+`key_hash` is made by `Accounts.ClientKeyHash`: an HMAC-SHA-256 of the key's
+SHA-256 (its digest), under a server key derived from the vault's key
+(`CLOAK_KEY`) with a label of its own. A copy of the database alone is then
+of no use to somebody who guesses keys, which matters most for a secret
+another platform or a person chose. The text is `<key id>:<64 hex digits>`,
+the key id being eight hex digits that name the server key. A row from
+before the server key was used holds the digest in hex, with no key id.
+
+A key is looked up under every form it may be stored in
+(`ClientApiKey.hashes/1`): under the key in use, under the retired one of the
+vault's configuration, and as the digest. The caches and the counts of
+unknown keys go by the first form. `digest_encrypted` holds the digest
+encrypted by the vault. From it `Accounts.ClientKeyRekey.run/0`, which every
+start runs in a task of its own, makes the hash again when `CLOAK_KEY` was
+replaced, for keys and removed keys alike; it converts the rows from before
+the server key, and the unknown keys' hashes, in the same run. A removed
+pair has to be converted too: where the upstream still checks pairs, it is
+its hash that keeps the pair refused. A row that cannot be converted is
+logged as an error with its id and keeps its old hash, which works until the
+retired key is taken out of the configuration. An older version of the
+server does not find a converted key.
+
 [[reverse-client-secret]]
 ==== Client IDs and secrets from another platform
 
 A client that moves here may keep the pair it already sends. The pair is a
 row of `Accounts.ClientApiKey` like a key (`:add_existing`):
 `existing_client_id` and `key_hint` hold the ID, and `key_hash` is
-`ClientApiKey.pair_hash/3`, a SHA-256 over the tenant's id, the client ID and
-the secret, each with its length, so two tenants may hold the same pair. The
-secret must be 16 to 500 characters, since the hash is a fast one; its
-length is checked in the action's change, because an argument constraint's
+`ClientApiKey.pair_hash/3`, whose digest is over the tenant's id, the client
+ID and the secret, each with its length, so two tenants may hold the same
+pair. The secret must be 16 to 500 characters, since a request from a blocked
+address may still try one; its length is checked in the action's change, because an argument constraint's
 error would quote it.
 
 `ApiKeySignIn.attempt_pair/3` reads the pair from the site's
@@ -1736,7 +1761,7 @@ nor against its plan, and never reaches a pipeline or the upstream.
 token endpoint (`resolve_client/2`), notes its last use; a key turned off
 or past its end (`:key_ended`) or one whose client may not call the site
 (`:site_not_allowed`) is a refusal with the address when known; a key
-nobody has is counted for the tenant by its SHA-256 (`ClientApiKey.hash/1`,
+nobody has is counted for the tenant by its hash (`ClientApiKey.hash/1`,
 already computed for the lookup) and address.
 
 Four public ETS tables, owned by `ClientUse.Flusher`:

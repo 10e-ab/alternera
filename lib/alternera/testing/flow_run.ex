@@ -19,6 +19,7 @@ defmodule Alternera.Testing.FlowRun do
   request body the recording did not keep whole.
   """
 
+  alias Alternera.DataRedactor
   alias Alternera.HeaderUtils
   alias Alternera.Pipelines.TestRun
   alias Alternera.Proxy.ExchangeFlow
@@ -122,9 +123,13 @@ defmodule Alternera.Testing.FlowRun do
         )
 
       with {:ok, response} <- response(result) do
+        # What the run made is kept as its exchanges would be: without what the
+        # tenant and the run's Configuration steps redact.
+        scope = DataRedactor.scope(tenant_id, result.directives)
+
         new = %{
-          inbound: inbound(flow.inbound, response),
-          calls: RecordedAnswers.calls(answers)
+          inbound: inbound(flow.inbound, response, scope),
+          calls: RecordedAnswers.calls(answers, scope)
         }
 
         {:ok,
@@ -212,17 +217,17 @@ defmodule Alternera.Testing.FlowRun do
   defp with_called(outcomes),
     do: Enum.flat_map(outcomes, &[&1 | with_called(List.wrap(Map.get(&1, :calls)))])
 
-  defp inbound(old, nil), do: %{method: old.method, url: old.url, status_code: nil}
+  defp inbound(old, nil, _scope), do: %{method: old.method, url: old.url, status_code: nil}
 
-  defp inbound(old, response) do
-    body = response.body || ""
+  defp inbound(old, response, scope) do
+    body = DataRedactor.redact_body(response.body || "", scope, :response)
     text? = String.valid?(body)
 
     %{
       method: old.method,
       url: old.url,
       status_code: response.status,
-      response_headers: response.headers,
+      response_headers: DataRedactor.redact_headers(response.headers, scope),
       response_body_decompressed: true,
       response_text_body: if(text?, do: body),
       response_binary_body: if(not text?, do: body)

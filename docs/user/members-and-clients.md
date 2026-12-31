@@ -512,8 +512,8 @@ A client that moves here from another platform may keep the client ID and
 secret it already sends. Under **API key** in its editor, **Add a client ID
 and secret it already uses** takes a **Name**, the **Client ID**, the
 **Client secret** (16 to 500 characters) and an optional expiry date. Only
-a hash is stored: the secret is not shown again, not even once, and the
-list shows the client ID with the badge **Existing ID and secret**.
+a hash is stored, made with a key that is not in the database: the secret
+is not shown again, not even once, and the list shows the client ID with the badge **Existing ID and secret**.
 
 The pair signs in at sites that accept
 [Existing client ID and secret](reverse-proxy.md#asking-clients-to-sign-in),

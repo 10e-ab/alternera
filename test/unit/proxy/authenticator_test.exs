@@ -604,7 +604,7 @@ defmodule Alternera.Proxy.AuthenticatorTest do
                Authenticator.authenticate(headers, "127.0.0.1")
     end
 
-    test "from another machine only a run's remote token signs in" do
+    test "from another machine only a run's login signs in, from its load nodes" do
       token = InternalAuth.issue("tenant-from-token")
       headers = %{"proxy-authorization" => "Internal " <> token}
 
@@ -616,11 +616,24 @@ defmodule Alternera.Proxy.AuthenticatorTest do
       # Refused there, it is still good on a loopback connection.
       assert {:ok, nil, %{method: "internal"}} = Authenticator.authenticate(headers, "127.0.0.1")
 
-      remote = InternalAuth.issue("tenant-from-token", remote: true, reusable: true)
+      remote =
+        InternalAuth.issue("tenant-from-token",
+          remote: [{10, 0, 0, 9}],
+          run_id: "run-1",
+          reusable: true
+        )
+
       headers = %{"proxy-authorization" => "Internal " <> remote}
 
-      assert {:ok, nil, %{method: "internal", tenant_id: "tenant-from-token"}} =
+      assert {:ok, nil, %{method: "internal", tenant_id: tenant_id, run_login: "run-1"}} =
                Authenticator.authenticate(headers, "10.0.0.9")
+
+      assert tenant_id == "tenant-from-token"
+
+      refute match?(
+               {:ok, nil, %{method: "internal"}},
+               Authenticator.authenticate(headers, "10.0.0.8")
+             )
 
       :ok = InternalAuth.revoke(remote)
 

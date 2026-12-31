@@ -1855,6 +1855,11 @@ that module first, never at an emit site:
   the rule does not let writes through, the host's highest rate stayed
   reached for 30 seconds, or the run is over (<<simulator>>); answered 502.
 
+| `simulation_login`
+| `proxy_refused`
+| A request that signed in with a simulation run's login and is none of the
+  run's (<<simulator-load-nodes>>); answered 403.
+
 | `idle_timeout`
 | `proxy_error`
 | The proxy closed a stale connection with a stream still open.

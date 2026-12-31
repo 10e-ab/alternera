@@ -418,6 +418,50 @@ defmodule Alternera.Testing.FlowRunTest do
     assert [%{name: "x-crm-key", reason: :redacted}] = diff.not_comparable
   end
 
+  test "what the run's Configuration steps redact is not kept, and still finds its answer", ctx do
+    marker = DataRedactor.redacted_value()
+    inbound = inbound(ctx.tenant, %{card: "4111"})
+    url = "https://erp.example/orders"
+    sent = %{customer: 5512, sku: "KB-204"}
+
+    attrs = %{request_headers: %{"content-type" => "application/json", "x-erp-key" => "h-1"}}
+
+    # Alike but for a value that is redacted, and made first.
+    backend(ctx.tenant, 111, "POST", url <> "?sig=q-1", %{sent | customer: 1}, %{id: 0}, attrs)
+    %{id: right} = backend(ctx.tenant, 110, "POST", url <> "?sig=q-1", sent, %{id: 1}, attrs)
+
+    configuration = %{
+      "id" => "redact",
+      "plugin" => "configuration",
+      "settings" => %{
+        "redact_headers" => ["x-erp-key"],
+        "redact_query_params" => ["sig"],
+        "redact_request_body" => [~S("customer":\s*\d+)],
+        "redact_response_body" => [~S("card":"[^"]+")]
+      }
+    }
+
+    order =
+      request(ctx.client, "order", %{
+        "url" => url <> "?sig=q-1",
+        "method" => "POST",
+        "source" => %{"in" => "request_body"},
+        "headers" => [%{"name" => "x-erp-key", "value" => "h-1"}]
+      })
+
+    pipeline = pipeline([order], ~S({"card":"4111"}), %{before: [configuration]})
+    assert {:ok, %{diff: diff, new: new}} = run(inbound, pipeline, ctx.tenant)
+
+    # The answer was chosen by what the call really sent.
+    assert [%{answered_by: %{id: ^right}} = call] = new.calls
+    assert Enum.any?(diff.not_comparable, &(&1.reason == :redacted))
+    assert call.request_headers["x-erp-key"] == marker
+    refute call.url =~ "q-1"
+    assert call.request_text_body =~ "KB-204"
+    refute call.request_text_body =~ "5512"
+    assert Jason.decode!(new.inbound.response_text_body) == %{"card" => marker}
+  end
+
   # -- What is not run -----------------------------------------------------------
 
   test "a request the pipeline's conditions do not match names the condition", ctx do

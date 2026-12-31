@@ -38,6 +38,9 @@ defmodule Alternera.Proxy.InternalAuth do
   # Sweep cadence for abandoned (issued-but-not-consumed) tokens.
   @sweep_interval_ms 60_000
 
+  # The addresses a run's login is said to be refused from, at most.
+  @max_refused_logged 20
+
   @type payload :: %{
           required(:tenant_id) => String.t(),
           required(:record_exchange) => boolean(),
@@ -45,7 +48,9 @@ defmodule Alternera.Proxy.InternalAuth do
           optional(:trace_id) => String.t(),
           optional(:environment) => %{id: String.t() | nil},
           optional(:assistant_traffic) => true,
-          optional(:remote) => true,
+          optional(:remote) => [:inet.ip_address()],
+          optional(:run_id) => String.t(),
+          optional(:redaction_to) => reference(),
           optional(:token_fetch) => %{profile_id: String.t(), environment_id: String.t() | nil}
         }
 
@@ -81,10 +86,16 @@ defmodule Alternera.Proxy.InternalAuth do
     * `:reusable` — the token signs in every connection that presents it
       until `revoke/1` or its lifetime ends it, for a simulation run's
       sender (`Testing.Simulator.Run`), which sends many requests a second.
-    * `:remote` — the token also signs in a connection that does not come
-      from this machine: a run whose requests load nodes send
+    * `:remote` — the addresses the token also signs in from, beside this
+      machine: those of the load nodes that send a run's requests
       (`Testing.Simulator.Run`). Every other token is taken from a loopback
       connection only (`consume/2`).
+    * `:run_id` — the token is a simulation run's login: the doors take that
+      run's requests on it and refuse any other
+      (`Proxy.Simulated.outside_run?/2`).
+    * `:redaction_to` — a process alias that is sent what the pipelines of the
+      request redact, `{alias, directives}`, when its exchange is recorded
+      (`InternalHttpClient.request/5`'s `:redaction`).
     * `:ttl_ms` — token lifetime (default #{@default_ttl_ms}ms).
 
   Returns the opaque token string to place after `Internal ` in the
@@ -104,16 +115,17 @@ defmodule Alternera.Proxy.InternalAuth do
   valid, unexpired token, and each time for a `:reusable` one; `:error` if it's
   unknown, already spent, or expired.
 
-  `local?` is whether the connection that presents it comes from this
-  machine. One that does not gets `:error` for every token but a `:remote`
-  one, and spends nothing: a token on the wrong connection is still good on
-  the right one.
+  `from` is where the connection that presents it comes from: `:local`, this
+  machine, or its address. From an address the token's `:remote` does not
+  list the answer is `:error`, and nothing is spent: a token on the wrong
+  connection is still good on the right one.
   """
-  @spec consume(String.t(), boolean()) :: {:ok, payload()} | :error
-  def consume(token, local? \\ true)
+  @spec consume(String.t(), :local | :inet.ip_address() | String.t() | nil) ::
+          {:ok, payload()} | :error
+  def consume(token, from \\ :local)
 
-  def consume(token, local?) when is_binary(token) do
-    GenServer.call(__MODULE__, {:consume, token, local? == true})
+  def consume(token, from) when is_binary(token) do
+    GenServer.call(__MODULE__, {:consume, token, from})
   end
 
   def consume(_, _), do: :error
@@ -152,6 +164,8 @@ defmodule Alternera.Proxy.InternalAuth do
       |> put_environment(Keyword.fetch(opts, :environment))
       |> put_assistant_traffic(Keyword.get(opts, :assistant_traffic))
       |> put_remote(Keyword.get(opts, :remote))
+      |> put_run(Keyword.get(opts, :run_id))
+      |> put_redaction_to(Keyword.get(opts, :redaction_to))
 
     :ets.insert(@table, {token, payload, expires_at, opts[:reusable] == true})
     {:reply, token, state}
@@ -162,10 +176,17 @@ defmodule Alternera.Proxy.InternalAuth do
     {:reply, :ok, state}
   end
 
-  def handle_call({:consume, token, false}, from, state) do
+  def handle_call({:consume, token, address}, from, state) when address != :local do
+    address = plain(address)
+
     case :ets.lookup(@table, token) do
-      [{^token, %{remote: true}, _expires_at, _reusable?}] ->
-        handle_call({:consume, token, true}, from, state)
+      [{^token, %{remote: remote} = payload, _expires_at, _reusable?} = row] ->
+        if address in remote do
+          handle_call({:consume, token, :local}, from, state)
+        else
+          log_refused(payload, address, row)
+          {:reply, :error, state}
+        end
 
       # No log line: anyone at the door can send this header, at any rate.
       _local_only_or_unknown ->
@@ -173,7 +194,7 @@ defmodule Alternera.Proxy.InternalAuth do
     end
   end
 
-  def handle_call({:consume, token, true}, _from, state) do
+  def handle_call({:consume, token, :local}, _from, state) do
     result =
       case take(token) do
         [{^token, payload, expires_at, _reusable?}] ->
@@ -222,8 +243,46 @@ defmodule Alternera.Proxy.InternalAuth do
     end
   end
 
-  defp put_remote(payload, true), do: Map.put(payload, :remote, true)
+  defp put_remote(payload, [_ | _] = addresses),
+    do: Map.put(payload, :remote, addresses |> Enum.map(&plain/1) |> Enum.reject(&is_nil/1))
+
   defp put_remote(payload, _local_only), do: payload
+
+  defp put_run(payload, run_id) when is_binary(run_id), do: Map.put(payload, :run_id, run_id)
+  defp put_run(payload, _no_run), do: payload
+
+  defp put_redaction_to(payload, to) when is_reference(to),
+    do: Map.put(payload, :redaction_to, to)
+
+  defp put_redaction_to(payload, _nobody_asks), do: payload
+
+  # An address as one term: the door names a client in text, and an IPv4 one
+  # in its IPv6 form on a socket that takes both.
+  defp plain(address) when is_binary(address) do
+    case address |> String.to_charlist() |> :inet.parse_address() do
+      {:ok, parsed} -> plain(parsed)
+      {:error, _not_an_address} -> nil
+    end
+  end
+
+  defp plain({0, 0, 0, 0, 0, 0xFFFF, _, _} = mapped), do: :inet.ipv4_mapped_ipv6_address(mapped)
+  defp plain(address), do: address
+
+  # Said once for each address: a load node behind an address translation
+  # opens many connections, and each is refused. The token is known, so
+  # nobody without it can write here.
+  defp log_refused(payload, address, row) do
+    refused = Map.get(payload, :refused, [])
+
+    if address not in refused and length(refused) < @max_refused_logged do
+      Logger.warning(
+        "[InternalAuth] The login of simulation run #{inspect(payload[:run_id])} was refused " <>
+          "from #{inspect(address)}: that is none of its load nodes' own addresses"
+      )
+
+      :ets.insert(@table, put_elem(row, 1, Map.put(payload, :refused, [address | refused])))
+    end
+  end
 
   defp put_trace(payload, trace_id) when is_binary(trace_id),
     do: Map.put(payload, :trace_id, trace_id)

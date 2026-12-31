@@ -73,7 +73,8 @@ defmodule Alternera.Proxy.Streaming.TerminationTest do
     :simulation_host,
     :simulation_write,
     :simulation_rate,
-    :simulation_over
+    :simulation_over,
+    :simulation_login
   ]
 
   @proxy_error_reasons [
