@@ -301,6 +301,20 @@ if env = System.get_env("EXCHANGE_BUFFER_ENABLED") do
   config :alternera, exchange_buffer_enabled: env == "true"
 end
 
+# EXCHANGE_BUFFER_BATCH_SIZE: Most exchanges one insert saves (default 500).
+# At most 800: a statement takes 65,535 parameters, and a row binds up to one
+# for each column of http_exchanges.
+case env_int_min.("EXCHANGE_BUFFER_BATCH_SIZE", 1) do
+  nil ->
+    :ok
+
+  size when size <= 800 ->
+    config :alternera, exchange_buffer: [flush_batch_size: size]
+
+  size ->
+    raise ArgumentError, "expected EXCHANGE_BUFFER_BATCH_SIZE to be at most 800, got: #{size}"
+end
+
 # Pipeline executions through Pipelines.ExecutionBuffer (on by default);
 # false writes each exchange's executions from a task of their own.
 if env = System.get_env("PIPELINE_EXECUTION_BUFFER_ENABLED") do

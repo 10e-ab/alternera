@@ -2,7 +2,7 @@ defmodule Alternera.Proxy.WebSocketMessageBufferWatermarkTest do
   @moduledoc """
   The message buffer's watermark (`docs/design/WS_RECORDER_DROP_RETHINK.md` §L4): a
   producer that finds the buffer above high water waits until the drain has
-  brought it down to low water. The producer is the relay process, so a
+  made room for it under the mark. The producer is the relay process, so a
   waiting producer is a relay that has stopped reading its sockets. Nothing
   is shed: the row is in the table before the wait starts.
   """
@@ -49,21 +49,20 @@ defmodule Alternera.Proxy.WebSocketMessageBufferWatermarkTest do
     assert :ets.info(@table, :size) == 3
   end
 
-  test "a producer above high water waits until the drain reaches low water", %{pid: pid} do
+  test "a producer above high water waits until the drain has made room", %{pid: pid} do
     fill(3)
     {producer, row_id} = blocked_producer()
 
     # The row is buffered before the producer waits: waiting sheds nothing.
     assert :ets.member(@table, row_id)
 
-    # Below high water but above low water: still held.
+    # At high water there is no room for one more row: still held.
     :ets.delete(@table, row_id)
-    drop_fillers(1)
     drain(pid)
-    assert :ets.info(@table, :size) == 2
+    assert :ets.info(@table, :size) == 3
     refute Task.yield(producer, 150)
 
-    # At low water the producer is let go.
+    # One row under it the producer is let go, above low water.
     drop_fillers(1)
     drain(pid)
     assert Task.await(producer, 1_000) == :ok
@@ -118,9 +117,9 @@ defmodule Alternera.Proxy.WebSocketMessageBufferWatermarkTest do
       # Tenant B is within its share and under high water: not held.
       assert :ok = record_as("tenant-b")
 
-      # A is let go once the drain has taken it well under its share.
+      # A is let go once the drain has taken it under its share.
       :ets.delete(@table, row_id)
-      put_tenant_rows("tenant-a", 1)
+      put_tenant_rows("tenant-a", 2)
       drain(pid)
       assert Task.await(producer, 1_000) == :ok
     end

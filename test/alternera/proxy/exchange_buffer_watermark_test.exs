@@ -3,14 +3,16 @@ defmodule Alternera.Proxy.ExchangeBufferWatermarkTest do
   The exchange buffer's watermark (`Proxy.RecordingWatermark`): a
   connection process about to hand an exchange to the recorder
   (`ExchangeBuffer.hold_producer/1`) waits, above high water, until the
-  drain has brought the table down to low water. The row it is about to
+  drain has made room for it under the mark. The row it is about to
   produce is not in the table yet, so the wait holds the connection, not
   the recording task; a queued row counts for its tenant, and the room
-  between the marks is divided per tenant as the message buffer's is.
+  above low water is divided per tenant as the message buffer's is.
   """
   # async: false — a named flusher, shared tables and the marks in the
   # application environment, all global.
   use ExUnit.Case, async: false
+
+  import ExUnit.CaptureLog
 
   alias Alternera.Proxy.ExchangeBuffer
   alias Alternera.Proxy.RecordingWatermark
@@ -50,20 +52,45 @@ defmodule Alternera.Proxy.ExchangeBufferWatermarkTest do
              :ok
   end
 
-  test "a producer above high water waits until the drain reaches low water", %{pid: pid} do
+  test "a producer above high water waits until the drain has made room", %{pid: pid} do
     fill(4)
     producer = blocked_producer("tenant-a")
 
-    # Below high water but above low water: still held.
-    drop_fillers(2)
+    # At the mark there is no room.
+    drop_fillers(1)
     drain(pid)
-    assert :ets.info(@table, :size) == 2
     refute Task.yield(producer, 150)
 
-    # At low water the producer is let go.
+    # One row under it the producer is let go, above low water.
     drop_fillers(1)
     drain(pid)
     assert Task.await(producer, 1_000) == :ok
+  end
+
+  test "a stretch of holding is logged once, at its start and at its end", %{pid: pid} do
+    # The suite logs nothing (`config :logger, level: :none`).
+    Logger.put_module_level(RecordingWatermark, :info)
+    on_exit(fn -> Logger.delete_module_level(RecordingWatermark) end)
+
+    log =
+      capture_log(fn ->
+        fill(4)
+
+        # Held and let go three times, never down to low water.
+        for _ <- 1..3 do
+          producer = blocked_producer("tenant-a")
+          drop_fillers(2)
+          drain(pid)
+          assert Task.await(producer, 1_000) == :ok
+          fill(2)
+        end
+
+        drop_fillers(4)
+        drain(pid)
+      end)
+
+    assert [_, _] = String.split(log, "holding producers that record")
+    assert [_, _] = String.split(log, "no producer is held (3 holds")
   end
 
   test "a queued row counts for its tenant, and an empty buffer resets the counts", %{pid: pid} do
@@ -105,8 +132,13 @@ defmodule Alternera.Proxy.ExchangeBufferWatermarkTest do
       assert Task.await(Task.async(fn -> ExchangeBuffer.hold_producer("tenant-b") end), 1_000) ==
                :ok
 
-      # A is let go once the drain has taken it down to half its share.
-      put_tenant_rows("tenant-a", 1)
+      # At its share there is no room for A.
+      put_tenant_rows("tenant-a", 3)
+      drain(pid)
+      refute Task.yield(producer, 150)
+
+      # A is let go once the drain has taken it under its share.
+      put_tenant_rows("tenant-a", 2)
       drain(pid)
       assert Task.await(producer, 1_000) == :ok
     end
@@ -163,11 +195,26 @@ defmodule Alternera.Proxy.ExchangeBufferWatermarkTest do
     producer
   end
 
-  # A drain pass. The rows producers queued in the test are removed first,
-  # as rows that have landed: their records are not ones the database takes.
+  # A drain pass, waited for: its chunks answer the flusher by message. The
+  # rows producers queued in the test are removed first, as rows that have
+  # landed: their records are not ones the database takes.
   defp drain(pid) do
     :ets.match_delete(@table, {:_, {:_, :_, :_, :_}})
     send(pid, :flush_tick)
-    _ = :sys.get_state(pid)
+    await_pass_end(pid)
+  end
+
+  defp await_pass_end(pid, turns \\ 500) do
+    case :sys.get_state(pid) do
+      %{pass: nil} ->
+        :ok
+
+      _running when turns > 0 ->
+        Process.sleep(2)
+        await_pass_end(pid, turns - 1)
+
+      _running ->
+        flunk("the drain pass did not end")
+    end
   end
 end

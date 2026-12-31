@@ -2,8 +2,8 @@ defmodule Alternera.Pipelines.ExecutionBufferWatermarkTest do
   @moduledoc """
   The execution buffer's watermark (`Proxy.RecordingWatermark`, the two
   node-wide marks and no tenant share): `enqueue/1` queues its records and
-  then holds the caller, above high water, until the drain has brought the
-  table down to low water. The records are in the table before the wait,
+  then holds the caller, above high water, until the drain has made room
+  under the mark. The records are in the table before the wait,
   so nothing is shed.
   """
   # async: false — a named flusher, a shared table and the marks in the
@@ -70,7 +70,7 @@ defmodule Alternera.Pipelines.ExecutionBufferWatermarkTest do
     assert :ets.member(@table, id)
   end
 
-  test "a producer above high water queues its records and waits for low water", %{pid: pid} do
+  test "a producer above high water queues its records and waits for room", %{pid: pid} do
     fill(3)
     id = make_ref()
     producer = Task.async(fn -> ExecutionBuffer.enqueue([%{id: id}]) end)
@@ -79,7 +79,7 @@ defmodule Alternera.Pipelines.ExecutionBufferWatermarkTest do
     # The records are queued before the wait: waiting sheds nothing.
     assert :ets.member(@table, id)
 
-    # The drain brings the table to low water: the producer is let go.
+    # The drain empties the table: the producer is let go.
     :ets.delete_all_objects(@table)
     send(pid, :flush_tick)
     assert Task.await(producer, 1_000) == :ok
