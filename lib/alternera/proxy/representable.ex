@@ -51,16 +51,21 @@ defmodule Alternera.Proxy.Representable do
 
   def term(other), do: other
 
+  # `uuid[]` columns: raw 16-byte ids, which are seldom UTF-8 and are not text.
+  @uuid_lists [:applied_pipeline_ids]
+
   @doc """
   A schemaless `insert_all` row with its map-valued and list-valued fields
   (the `jsonb` columns) passed through `term/1`. Top-level binaries are left
   alone: a `bytea` column holds any byte, and nothing here tells it from a
-  text one. Returns the fields that changed, or `:unchanged`.
+  text one. A list of raw uuids is left alone for the same reason: escaped, it
+  would have the repaired row refused. Returns the fields that changed, or `:unchanged`.
   """
   @spec record(map()) :: {:repaired, map(), [term()]} | :unchanged
   def record(db_record) when is_map(db_record) do
     changed =
       for {field, value} <- db_record,
+          field not in @uuid_lists,
           is_list(value) or (is_map(value) and not is_struct(value)),
           repaired = term(value),
           repaired != value,

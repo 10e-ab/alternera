@@ -36,9 +36,11 @@ defmodule Alternera.Proxy.ExchangeBuffer do
 
   ## Configuration
   - `flush_interval`: ms between drain passes when idle (default: 100)
-  - `flush_batch_size`: most rows per `insert_all` round-trip (default: 500,
+  - `flush_batch_size`: most rows per statement (default: 500,
     `EXCHANGE_BUFFER_BATCH_SIZE`); rows with large bodies go fewer at a time,
     at most 12.5 MiB to a statement
+  - `copy_min_rows`: rows from which a batch goes with `COPY` instead of
+    `insert_all` (default: 20)
   - `flush_concurrency`: concurrent inserts (default: 10)
   - `max_rows_per_tick`: row ids picked at a time (default: 5000)
   - `watchdog_interval`: ms between checks that the drain passes still run
@@ -47,7 +49,7 @@ defmodule Alternera.Proxy.ExchangeBuffer do
   - `low_water_rows`: depth above which a tenant over its share of
     `high_water_rows` is held (default: 50000)
 
-  The two marks are read from `config :alternera, :exchange_buffer`
+  `copy_min_rows` and the two marks are read from `config :alternera, :exchange_buffer`
   each time they are used.
 
   ## The watchdog
@@ -88,6 +90,11 @@ defmodule Alternera.Proxy.ExchangeBuffer do
 
   defp default_flush_interval, do: Defaults.exchange_buffer(:flush_interval_ms, 100)
   defp default_flush_batch_size, do: Defaults.exchange_buffer(:flush_batch_size, 500)
+
+  # Below this a `COPY`'s extra round trips cost more than its rows save: one
+  # row took 0.25 ms against 0.17, five about the same, twenty 0.50 against
+  # 0.65 (`RecordingCopy`).
+  defp copy_min_rows, do: Defaults.exchange_buffer(:copy_min_rows, 20)
 
   # The most one statement sends, whatever the batch size: 100 rows with both
   # bodies at the default inline threshold of 64 KiB. A statement that is too
@@ -521,7 +528,9 @@ defmodule Alternera.Proxy.ExchangeBuffer do
     start = System.monotonic_time(:microsecond)
     db_records = Enum.map(batch, fn {_id, {db_record, _e, _o, _t}} -> db_record end)
 
-    case RecordingRetry.insert_classified("http_exchanges", db_records) do
+    case RecordingRetry.insert_classified("http_exchanges", db_records,
+           copy_min_rows: copy_min_rows()
+         ) do
       {:ok, _inserted} ->
         {:ok, flushed(batch, System.monotonic_time(:microsecond) - start)}
 
