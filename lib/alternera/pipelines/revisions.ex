@@ -23,6 +23,7 @@ defmodule Alternera.Pipelines.Revisions do
   require Logger
 
   alias Alternera.Pipelines.Pipeline
+  alias Alternera.Pipelines.StepOutcomes
   alias Alternera.Repo
   alias Ash.Resource.Info, as: ResourceInfo
   alias Ecto.Adapters.SQL
@@ -46,7 +47,10 @@ defmodule Alternera.Pipelines.Revisions do
   """
   @spec applied([map()] | term()) :: %{String.t() => pos_integer()}
   def applied(matching_pipelines) when is_list(matching_pipelines) do
-    Enum.reduce(matching_pipelines, %{}, fn pipeline, acc ->
+    # Built already where the recorder asks (`StepOutcomes.build/1`).
+    matching_pipelines
+    |> StepOutcomes.build()
+    |> Enum.reduce(%{}, fn pipeline, acc ->
       id = Map.get(pipeline, :id) || Map.get(pipeline, "id")
 
       acc

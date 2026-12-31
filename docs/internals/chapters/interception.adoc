@@ -2556,10 +2556,11 @@ so the answer or failure is not lost with the body. The response phase runs afte
 the engine built the execution data, in the H1 pool forwarder's, the
 bridge translator's or the holder codec's process
 (`Streaming.ResponsePipelineTransforms.apply_recorded/4`, shared by all
-three); `Pipelines.StepOutcomes.record/3` folds its outcomes into the
-pipeline meta the recorder reads: the step's `summary.steps` entry gains
-a `response` record, and a `:failed` step makes the row `success: false`
-with `step <step id> (<plugin>, response): <error>` (`step <plugin>
+three); `Pipelines.StepOutcomes.record/3` puts its outcomes on the
+pipeline meta the recorder reads: in a recorded exchange the step's
+`summary.steps` entry gains a `response` record, and a `:failed` step
+makes the row `success: false` with
+`step <step id> (<plugin>, response): <error>` (`step <plugin>
 (response): …` for a step without a step id) unless the request phase
 already failed. The phase runs on the final head only: an interim (1xx) head,
 such as a `103 Early Hints`, goes to the client as the upstream sent it on
@@ -7105,8 +7106,21 @@ evaluation time and mode and the compiled version. Interpreted and
 compiled evaluation fill it the same way, since the compiler embeds the
 sections as `Runner.prepare/2` returns them, ids included. A failed step,
 or a failure that ended the cascade, makes the row `success: false` and
-puts it in `error_message`. The later phases' outcomes are folded in by
+puts it in `error_message`. The later phases' outcomes are added by
 `StepOutcomes.record/3`, matched to the request phase's entries by path.
+The entries are built only when the exchange is recorded. The engine
+leaves the execution data deferred (`StepOutcomes.defer/1`): `steps` is
+empty, the request phase's outcomes stay on the applied pipeline
+(`step_outcomes`) and `record/3` keeps each later phase's in the data's
+`deferred` list, values over 64 KiB cut as in an entry.
+`StepOutcomes.build/1` makes the entries from them once, in `record_body_index/2`, the recording's first step with
+the pipelines (`Recording.exchange_fields/1`), or in
+`Engine.execution_rows/2` for a caller that did not come that way. An
+exchange that recording is paused for, or that a rate limit or a
+Configuration step keeps out, builds none. `success`, `error_message` and
+what `record_stop/2` writes are set as each phase ends, and
+`StepOutcomes.costs/1` and `timeouts/1`, which the metrics read for every
+exchange, read deferred outcomes as they read entries.
 When the record is built, one walk over its steps
 (`StepOutcomes.costs/1`) gives its `reductions` column, the steps'
 reductions in all, every phase's, and `step_time_us`, their own time in
@@ -10848,8 +10862,9 @@ body in the exchange's `indexed` (`note_indexed/3`: `:json`, or
 phase `note_body_index/1` writes the exchange's `body_index`, by side:
 the setting and what was built (`json`, `not_json` or `none`).
 `Recording.exchange_fields/1` passes the exchange to the hook's
-`record_body_index/2` (`StepOutcomes.record_body_index/2`), which puts it
-in every matched pipeline's `summary.body_index`. A side whose body phase
+`record_body_index/2` (`StepOutcomes.record_body_index/2`), which builds
+the deferred step entries and puts it in every matched pipeline's
+`summary.body_index`. A side whose body phase
 did not run takes the setting `json_index/2` gives for it and is recorded
 as `no_body_steps` when no step asked for the phase (`needs_phase?/2`),
 as `no_body` when the message has none (the codec's skip reason in

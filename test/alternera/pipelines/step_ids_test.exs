@@ -35,6 +35,12 @@ defmodule Alternera.Pipelines.StepIdsTest do
   @timeout %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 30_000}}
   @continue %{"id" => "continue", "type" => "continue"}
 
+  # The entries as the recorder writes them: built when it takes the pipelines.
+  defp recorded_steps(applied) do
+    [%{execution_data: data}] = Pipelines.Engine.execution_rows([applied])
+    data.summary.steps
+  end
+
   defp ids(steps), do: Enum.map(steps, & &1["id"])
 
   # The steps before and after the pivot of a stored pipeline.
@@ -407,7 +413,7 @@ defmodule Alternera.Pipelines.StepIdsTest do
                  plugin: "configuration",
                  outcome: :applied
                }
-             ] = applied.execution_data.summary.steps
+             ] = recorded_steps(applied)
 
       refute Map.has_key?(first, :description)
     end
@@ -477,7 +483,7 @@ defmodule Alternera.Pipelines.StepIdsTest do
       assert [
                %{id: "add-header", plugin: "rewrite", outcome: :applied},
                %{id: "configuration-1", plugin: "configuration", outcome: :applied}
-             ] = applied.execution_data.summary.steps
+             ] = recorded_steps(applied)
     end
 
     test "steps prepared before step ids existed record none, but their path" do

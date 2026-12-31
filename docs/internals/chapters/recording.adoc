@@ -920,7 +920,8 @@ the `metadata` column once every phase has run
 phase with a span counts its span; one without (a streamed body, an On
 error run after the upstream failed) counts its steps' own time.
 `StepOutcomes.costs/1` reads the steps' time, outbound time and
-reductions from the execution data in one walk over every entry, the
+reductions from the execution data in one walk over every entry, or over
+the outcomes the entries would be built from while they are deferred, the
 later phases' and the called pipelines' included. It runs several times
 per exchange (twice through `put_pipeline_time/1`, once per applied
 pipeline for the metrics, once for each execution record), so it is one

@@ -105,7 +105,7 @@ defmodule Alternera.Pipelines.TenantVariablesSurfacesTest do
     assert transformed.headers["Authorization"] == "Bearer {{secret.TOKEN}}"
     refute inspect(transformed, limit: :infinity, printable_limit: :infinity) =~ "s3cr3t"
 
-    data = applied.execution_data
+    [%{execution_data: data}] = Engine.execution_rows([applied], unstamped: true)
     refute inspect(data, limit: :infinity, printable_limit: :infinity) =~ "s3cr3t"
     assert URI.decode_www_form(data.transformed_url) =~ "key={{secret.TOKEN}}"
 

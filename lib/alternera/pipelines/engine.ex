@@ -2129,7 +2129,9 @@ defmodule Alternera.Pipelines.Engine do
       failure = Enum.find(outcomes, &(&1.outcome == :failed))
       ended = ended_error(pipeline)
 
-      Map.put(pipeline, :execution_data, %{
+      # The steps' entries are built when the exchange is recorded
+      # (`StepOutcomes.build/1`), from the pipeline's `step_outcomes`.
+      data = %{
         with_run_marks(execution_data, pipeline)
         | pipeline_id: pipeline.id,
           # The saved state it ran at: the interpreted cache's entry is the
@@ -2139,15 +2141,16 @@ defmodule Alternera.Pipelines.Engine do
           summary:
             %{
               summary
-              | steps: Enum.map(outcomes, &StepOutcomes.summary/1),
-                pipeline_order: index,
+              | pipeline_order: index,
                 match_ns: match_ns(pipeline)
             }
             |> with_consumed(pipeline)
             |> with_draft_mark(pipeline),
           success: is_nil(failure) and is_nil(ended),
           error_message: error_message(ended, failure)
-      })
+      }
+
+      Map.put(pipeline, :execution_data, StepOutcomes.defer(data))
     end)
   end
 
@@ -2236,7 +2239,7 @@ defmodule Alternera.Pipelines.Engine do
   def execution_rows(applied_pipelines, opts) when is_list(applied_pipelines) do
     unstamp = if Keyword.get(opts, :unstamped, false), do: & &1, else: &WireSecrets.unstamp_term/1
 
-    for %{execution_data: %{} = data} = pipeline <- applied_pipelines do
+    for %{execution_data: %{} = data} = pipeline <- StepOutcomes.build(applied_pipelines) do
       %{id: Map.get(pipeline, :id), execution_data: unstamp.(data)}
     end
   end

@@ -29,6 +29,12 @@ defmodule Alternera.Pipelines.StepEnabledTest do
   @timeout %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 30_000}}
   @continue %{"id" => "continue", "type" => "continue"}
 
+  # The entries as the recorder writes them: built when it takes the pipelines.
+  defp recorded_steps(applied) do
+    [%{execution_data: data}] = Pipelines.Engine.execution_rows([applied])
+    data.summary.steps
+  end
+
   defp disabled(step), do: Map.put(step, "enabled", false)
 
   # The steps of a stored pipeline's Before.
@@ -167,7 +173,7 @@ defmodule Alternera.Pipelines.StepEnabledTest do
       assert [
                %{id: "off", path: "before/0", plugin: "rewrite", outcome: :disabled} = off,
                %{id: "on", path: "before/1", plugin: "configuration", outcome: :applied}
-             ] = applied.execution_data.summary.steps
+             ] = recorded_steps(applied)
 
       refute Map.has_key?(off, :error)
       assert applied.execution_data.success
@@ -181,7 +187,9 @@ defmodule Alternera.Pipelines.StepEnabledTest do
       {:ok, _transformed, [applied]} =
         Pipelines.Engine.apply_pipelines(request("all-off.example.com"), tenant_id)
 
-      assert [%{outcome: :disabled}, %{outcome: :disabled}] = applied.execution_data.summary.steps
+      # The engine leaves the entries to the recording.
+      assert %{deferred: [], summary: %{steps: []}} = applied.execution_data
+      assert [%{outcome: :disabled}, %{outcome: :disabled}] = recorded_steps(applied)
     end
 
     test "a disabled step does not run compiled either", %{tenant_id: tenant_id} do
@@ -217,7 +225,7 @@ defmodule Alternera.Pipelines.StepEnabledTest do
       assert [
                %{id: "off", plugin: "rewrite", outcome: :disabled},
                %{id: "on", plugin: "configuration", outcome: :applied}
-             ] = applied.execution_data.summary.steps
+             ] = recorded_steps(applied)
 
       refute Runner.needs_phase?([applied], :request_body)
     end
