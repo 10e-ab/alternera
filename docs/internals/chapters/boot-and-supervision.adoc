@@ -559,8 +559,11 @@ tasks that need the tree but must not delay it. Each is a fire-and-forget
   The sweep is scoped to this instance id, so booting here never closes
   another instance's live sessions; dead instances are handled by the
   cluster-wide `OrphanSweepWorker`.
-* Fail this instance's own Observatory runs left `:running` by the restart,
-  using the boot timestamp captured earlier.
+* Fail this instance's own Observatory runs left unfinished by the restart
+  (`TestRun.fail_own_orphaned_runs/1`), using the boot timestamp captured
+  earlier: those `:running`, and those `:pending` with no Oban job left to
+  execute them. A pending run whose job is still to come is spared
+  (<<testing-and-observatory>>).
 * Queue the resource packages' tenant sweep (`Resources.TenantSweeper`)
   in Oban, when a package is registered and the resource repo runs;
   `sweep_resource_tenants_on_boot: false` turns it off in the test

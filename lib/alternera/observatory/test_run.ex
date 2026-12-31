@@ -18,6 +18,8 @@ defmodule Alternera.Observatory.TestRun do
   the excluded bookkeeping patterns. See `Alternera.Download`.
   """
 
+  import Ecto.Query, only: [from: 2]
+
   require Ash.Query
   require Logger
 
@@ -37,13 +39,18 @@ defmodule Alternera.Observatory.TestRun do
   this boot and runs owned by OTHER instances are left untouched.
 
   `:pending` rows owned by this instance and created before boot are orphans
-  too, and are failed here rather than being left to the periodic
-  `StuckRunCleanupWorker`. A load run's PARENT never enters `:running` — only
-  its per-protocol sub-runs do — so a restart mid-run leaves the parent
-  `:pending` with a nil `started_at`. Until something fails it,
-  `has_active_run?(:load)` keeps reporting a run in progress and the UI refuses
-  to start a new one: the user-visible symptom is "I can't start a run", for
-  the up-to-5-minutes-plus-cron-interval it took the periodic worker to notice.
+  too when no job is left to execute them, and are failed here rather than
+  being left to the periodic `StuckRunCleanupWorker`. Until something fails
+  such a row, `has_active_run?/2` keeps reporting a run in progress and the UI
+  refuses to start a new one: the user-visible symptom is "I can't start a
+  run", for the up-to-5-minutes-plus-cron-interval the periodic worker takes.
+
+  A `:pending` run whose job is still to come is NOT an orphan. That is every
+  scheduled run that pulled new code: `RestartWorker` enqueues its `TestWorker`
+  and then halts the VM, so the run is `:pending` across this very boot. It is
+  also a run queued behind another one, whose job was snoozed. Failing such a
+  row makes its `TestWorker` skip it as no longer pending. A job left
+  `executing` by the previous VM does not count: nothing resumes it.
 
   Runs owned by instances that died and never came back are failed by the
   cluster-wide `OrphanSweepWorker`.
@@ -62,41 +69,90 @@ defmodule Alternera.Observatory.TestRun do
                 (status == :pending and inserted_at < ^boot_time))
          )
          |> Ash.read(actor: actor) do
-      {:ok, []} ->
-        :ok
-
-      {:ok, stuck_runs} ->
-        Logger.warning(
-          "Observatory: failing #{length(stuck_runs)} of this instance's run(s) left unfinished by a restart"
-        )
-
-        Enum.each(stuck_runs, fn run ->
-          case fail_stuck(
-                 run.id,
-                 # Must keep the "server restart" phrase — `fail_stuck` derives
-                 # the failure summary from this text. Deliberately avoids the
-                 # "stuck in running"/"stuck in pending" phrases, which mean
-                 # "timed out" and belong to the periodic cleanup.
-                 %{
-                   raw_output:
-                     "Marked as failed on server restart (was #{run.status} when the instance went down)"
-                 },
-                 actor: actor
-               ) do
-            {:ok, _} ->
-              broadcast_run_completed(run.id)
-              Logger.info("Observatory: marked run #{run.id} (#{run.type}) as failed")
-
-            {:error, error} ->
-              Logger.error(
-                "Observatory: failed to mark run #{run.id} as failed: #{inspect(error)}"
-              )
-          end
-        end)
+      {:ok, unfinished} ->
+        fail_orphans(reject_awaiting_job(unfinished, boot_time), actor)
 
       {:error, error} ->
         Logger.error("Observatory: failed to query orphaned runs on startup: #{inspect(error)}")
     end
+  end
+
+  defp fail_orphans([], _actor), do: :ok
+
+  defp fail_orphans(orphans, actor) do
+    Logger.warning(
+      "Observatory: failing #{length(orphans)} of this instance's run(s) left unfinished by a restart"
+    )
+
+    Enum.each(orphans, fn run ->
+      case fail_stuck(
+             run.id,
+             # Must keep the "server restart" phrase — `fail_stuck` derives
+             # the failure summary from this text. Deliberately avoids the
+             # "stuck in running"/"stuck in pending" phrases, which mean
+             # "timed out" and belong to the periodic cleanup.
+             %{
+               raw_output:
+                 "Marked as failed on server restart (was #{run.status} when the instance went down)"
+             },
+             actor: actor
+           ) do
+        {:ok, _} ->
+          broadcast_run_completed(run.id)
+          Logger.info("Observatory: marked run #{run.id} (#{run.type}) as failed")
+
+        {:error, error} ->
+          Logger.error("Observatory: failed to mark run #{run.id} as failed: #{inspect(error)}")
+      end
+    end)
+  end
+
+  # Drops the pending runs that a job will still execute.
+  defp reject_awaiting_job(runs, boot_time) do
+    awaiting = runs |> Enum.filter(&(&1.status == :pending)) |> run_ids_with_live_job(boot_time)
+
+    {kept, orphans} = Enum.split_with(runs, &MapSet.member?(awaiting, &1.id))
+
+    if kept != [] do
+      Logger.info(
+        "Observatory: #{length(kept)} pending run(s) continue after the restart: " <>
+          Enum.map_join(kept, ", ", & &1.id)
+      )
+    end
+
+    orphans
+  end
+
+  defp run_ids_with_live_job([], _boot_time), do: MapSet.new()
+
+  # This instance's queue starts while the sweep may still be running, so a
+  # job may already be `executing` in THIS VM; one attempted before boot died
+  # with the last.
+  #
+  # When the jobs cannot be read, every pending run is spared: the periodic
+  # `StuckRunCleanupWorker` fails the dead ones minutes later, while the
+  # `:running` orphans must still be failed now, or each holds its run type
+  # (and the run gate) for the 130-minute timeout.
+  defp run_ids_with_live_job(runs, boot_time) do
+    ids = Enum.map(runs, & &1.id)
+
+    from(j in Oban.Job,
+      where:
+        j.state in ["available", "scheduled", "retryable"] or
+          (j.state == "executing" and j.attempted_at >= ^boot_time),
+      where: fragment("?->>'run_id' = ANY(?)", j.args, ^ids),
+      select: fragment("?->>'run_id'", j.args)
+    )
+    |> Alternera.ObanRepo.all()
+    |> MapSet.new()
+  rescue
+    error ->
+      Logger.error(
+        "Observatory: could not read the jobs of #{length(runs)} pending run(s) on startup, " <>
+          "leaving them pending: #{Exception.message(error)}"
+      )
+
+      MapSet.new(runs, & &1.id)
   end
 
   @pubsub_topic "observatory:runs"
@@ -120,6 +176,53 @@ defmodule Alternera.Observatory.TestRun do
         # Fail-closed: assume a run is active to prevent concurrent runs on DB error
         true
     end
+  end
+
+  @claim_lock "observatory:run_gate"
+
+  @doc """
+  Claims the one slot an executing run holds, by starting the run.
+
+  The check for another `:running` run and the start happen in one transaction
+  under a Postgres advisory lock, so of several runs that ask at the same
+  moment, on any instance sharing the database, one gets the slot. The claim
+  IS the `:running` status: one left by a VM that died is failed like any
+  other interrupted run, and nothing else has to be released.
+
+  Returns `:claimed`, `:busy` (another run is executing), `:finished` (this
+  run was aborted, failed or deleted while it waited) or `{:error, reason}`.
+  """
+  @spec claim(String.t()) :: :claimed | :busy | :finished | {:error, term()}
+  def claim(run_id) do
+    actor = Alternera.SystemActor.new()
+
+    result =
+      Alternera.Repo.transaction(fn ->
+        Alternera.Repo.query!("SELECT pg_advisory_xact_lock(hashtext($1))", [@claim_lock])
+
+        with {:ok, %{status: status}} when status in [:pending, :running] <-
+               Ash.get(__MODULE__, run_id, actor: actor, error?: false),
+             {:ok, []} <- other_running(run_id, actor),
+             {:ok, _run} <- start(run_id, %{}, actor: actor) do
+          :claimed
+        else
+          {:ok, [_ | _]} -> :busy
+          {:ok, %__MODULE__{}} -> :finished
+          {:ok, nil} -> :finished
+          {:error, error} -> Alternera.Repo.rollback(error)
+        end
+      end)
+
+    with {:ok, outcome} <- result, do: outcome
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error] -> {:error, error}
+  end
+
+  defp other_running(run_id, actor) do
+    __MODULE__
+    |> Ash.Query.filter(status == :running and id != ^run_id)
+    |> Ash.Query.limit(1)
+    |> Ash.read(actor: actor)
   end
 
   @doc """

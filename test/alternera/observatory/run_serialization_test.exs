@@ -36,6 +36,7 @@ defmodule Alternera.Observatory.RunSerializationTest do
   alias Alternera.Observatory.Target
   alias Alternera.Observatory.TestRun
   alias Alternera.Observatory.TestWorker
+  alias Ecto.Adapters.SQL.Sandbox
 
   @actor Alternera.SystemActor.new()
 
@@ -123,6 +124,116 @@ defmodule Alternera.Observatory.RunSerializationTest do
         end)
 
       refute match?({:snooze, _}, result)
+
+      # The gate had started it before the check that failed.
+      finished = Ash.get!(TestRun, run.id, actor: @actor)
+      assert finished.status == :error
+      assert finished.started_at
+    end
+
+    test "of two waiting runs that ask together, one gets the slot" do
+      first = create_run(:load, :pending)
+      second = create_run(:conformance, :pending)
+
+      outcomes =
+        [first, second]
+        |> Task.async_stream(&TestRun.claim(&1.id), timeout: :infinity)
+        |> Enum.map(fn {:ok, outcome} -> outcome end)
+
+      assert Enum.sort(outcomes) == [:busy, :claimed]
+    end
+
+    test "a run that has passed the gate holds the others back before its suite starts" do
+      claimed = create_run(:load, :pending)
+      waiting = create_run(:conformance, :pending)
+
+      assert :claimed = TestRun.claim(claimed.id)
+
+      assert {:snooze, _} =
+               perform_job(TestWorker, %{"run_id" => waiting.id, "test_type" => "conformance"})
+
+      TestRun.complete!(claimed.id, %{status: :passed}, actor: @actor)
+      assert :claimed = TestRun.claim(waiting.id)
+    end
+
+    test "a run deleted while it waited is dropped, not asked about for ever" do
+      run = create_run(:load, :pending)
+      Ash.destroy!(run, actor: @actor)
+
+      assert :ok = perform_job(TestWorker, %{"run_id" => run.id, "test_type" => "load"})
+    end
+
+    test "a claim never restarts a finished run" do
+      run = create_run(:load, :running)
+      {:ok, _} = RunAbort.abort(run.id, @actor)
+
+      assert :finished = TestRun.claim(run.id)
+      assert Ash.get!(TestRun, run.id, actor: @actor).status == :cancelled
+    end
+  end
+
+  describe "the pre-run check, with the slot held" do
+    defp run_against(attrs) do
+      target =
+        Target
+        |> Ash.Changeset.for_create(
+          :create,
+          Map.merge(
+            %{
+              name: "keyed-#{System.unique_integer([:positive])}",
+              proxy_host: "127.0.0.1",
+              load_api_key: "load-key"
+            },
+            attrs
+          ),
+          actor: @actor
+        )
+        |> Ash.create!()
+
+      TestRun.create!(
+        %{
+          type: :load,
+          trigger: :manual,
+          git_sha: "abc",
+          git_branch: "main",
+          target_id: target.id
+        },
+        actor: @actor
+      )
+    end
+
+    test "a check that crashes closes the run and frees the slot" do
+      # Not a host a URL can hold: the HTTP client exits on it.
+      run = run_against(%{phoenix_host: "bad host"})
+
+      assert {:error, {:crashed, _}} =
+               perform_job(TestWorker, %{"run_id" => run.id, "test_type" => "load"})
+
+      assert Ash.get!(TestRun, run.id, actor: @actor).status == :error
+      assert :claimed = TestRun.claim(create_run(:system, :pending).id)
+    end
+
+    test "an abort during the health check keeps the suite from starting" do
+      test_pid = self()
+      {:ok, server} = TestServer.start(scheme: :http)
+      uri = server |> TestServer.url() |> URI.parse()
+      run = run_against(%{phoenix_host: "127.0.0.1", phoenix_port: uri.port})
+
+      TestServer.add(server, "/api/system/health",
+        to: fn conn ->
+          Sandbox.allow(Alternera.Repo, test_pid, self())
+          Sandbox.allow(Alternera.ObanRepo, test_pid, self())
+          {:ok, _} = RunAbort.abort(run.id, @actor)
+          Plug.Conn.send_resp(conn, 200, "")
+        end
+      )
+
+      TestServer.add(server, "/api/test/metrics/report",
+        to: fn conn -> Plug.Conn.send_resp(conn, 200, "") end
+      )
+
+      assert :ok = perform_job(TestWorker, %{"run_id" => run.id, "test_type" => "load"})
+      assert Ash.get!(TestRun, run.id, actor: @actor).status == :cancelled
     end
   end
 

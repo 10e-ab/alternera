@@ -106,13 +106,23 @@ defmodule Alternera.Observatory.TestWorker do
   # A run that has to wait stays `:pending` and its job is snoozed — that is
   # the honest state, and the operator sees it in the run list as queued, and
   # can abort it from there.
+  #
+  # Passing the gate marks the run `:running` (`TestRun.claim/1`), before its
+  # health check: two runs whose jobs wake together would otherwise both find
+  # nothing running and both start.
   defp queue_gate(run_id) do
-    cond do
-      abandoned?(run_id) ->
+    case TestRun.claim(run_id) do
+      :claimed ->
+        :run
+
+      :finished ->
+        # Aborted (or otherwise finished) while it sat in the queue. Its job
+        # may already have been cancelled, but a job that slipped through must
+        # not resurrect a run the operator stopped.
         Logger.info("Observatory TestWorker: run #{run_id} is no longer pending, skipping")
         :abandoned
 
-      other_run_executing?(run_id) ->
+      :busy ->
         Logger.info(
           "Observatory TestWorker: another Observatory run is executing, " <>
             "run #{run_id} stays queued"
@@ -129,61 +139,57 @@ defmodule Alternera.Observatory.TestWorker do
 
         {:snooze, @queue_poll_seconds}
 
-      true ->
-        :run
-    end
-  end
-
-  # Aborted (or otherwise finished) while it sat in the queue. Its job may
-  # already have been cancelled, but a job that slipped through must not
-  # resurrect a run the operator stopped.
-  defp abandoned?(run_id) do
-    case Ash.get(TestRun, run_id, actor: Alternera.SystemActor.new(), error?: false) do
-      {:ok, %TestRun{status: status}} -> status not in [:pending, :running]
-      _other -> false
-    end
-  end
-
-  defp other_run_executing?(run_id) do
-    actor = Alternera.SystemActor.new()
-
-    query =
-      TestRun
-      |> Ash.Query.filter(status == :running and id != ^run_id)
-      |> Ash.Query.limit(1)
-
-    case Ash.read(query, actor: actor) do
-      {:ok, [_ | _]} ->
-        true
-
-      {:ok, []} ->
-        false
-
       {:error, error} ->
-        # Fail OPEN: a database hiccup must not wedge every run in the queue.
-        Logger.error(
-          "Observatory TestWorker: could not check for running runs: #{inspect(error)}"
-        )
-
-        false
+        # Ask again rather than start unclaimed. A run that can never be
+        # claimed is failed by `StuckRunCleanupWorker`, which cancels its job.
+        Logger.error("Observatory TestWorker: could not claim run #{run_id}: #{inspect(error)}")
+        {:snooze, @queue_poll_seconds}
     end
   end
 
   defp execute(run_id, args) do
+    case precheck(run_id, args) do
+      {:ok, test_type, target} ->
+        # An abort during the health check found no process to signal; starting
+        # the suite now would set the cancelled row running again.
+        if batch_aborted?(run_id, Alternera.SystemActor.new()) do
+          Logger.info("Observatory TestWorker: run #{run_id} was aborted before it started")
+          :ok
+        else
+          run_suite(test_type, run_id, args, target)
+        end
+
+      {:error, reason} ->
+        handle_precheck_failure(run_id, args, reason)
+    end
+  end
+
+  defp run_suite(:system, run_id, args, target), do: run_system_tests(run_id, args, target)
+  defp run_suite(:load, run_id, args, target), do: run_load_tests(run_id, args, target)
+
+  defp run_suite(:conformance, run_id, args, target),
+    do: run_conformance_tests(run_id, args, target)
+
+  defp run_suite(:download, run_id, args, target), do: run_download_tests(run_id, args, target)
+
+  # The run is `:running` from here on, so a crash must close it: left open it
+  # would hold every other run back until the 130-minute timeout. The HTTP
+  # client's pool exits rather than raises, so exits are caught too.
+  defp precheck(run_id, args) do
     with {:ok, test_type} <- parse_test_type(run_id, Map.get(args, "test_type", "system")),
          {:ok, target} <- resolve_run_target(run_id),
          :ok <- ensure_runner_available(),
          :ok <- wait_for_health(target, test_type) do
-      case test_type do
-        :system -> run_system_tests(run_id, args, target)
-        :load -> run_load_tests(run_id, args, target)
-        :conformance -> run_conformance_tests(run_id, args, target)
-        :download -> run_download_tests(run_id, args, target)
-      end
-    else
-      {:error, reason} ->
-        handle_precheck_failure(run_id, args, reason)
+      {:ok, test_type, target}
     end
+  catch
+    kind, reason ->
+      Logger.error(
+        "Observatory TestWorker: pre-run check crashed for run #{run_id}: " <>
+          Exception.format(kind, reason, __STACKTRACE__)
+      )
+
+      {:error, {:crashed, Exception.format_banner(kind, reason, __STACKTRACE__)}}
   end
 
   defp parse_test_type(_run_id, "system"), do: {:ok, :system}

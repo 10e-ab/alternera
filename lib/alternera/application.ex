@@ -424,10 +424,11 @@ defmodule Alternera.Application do
           )
         end)
 
-        # Promptly fail THIS instance's own runs left :running by the restart
-        # (instance-scoped, so it never touches runs executing on another
-        # instance). :pending runs and dead-instance runs are handled by the
-        # StuckRunCleanupWorker (5min timeout) and OrphanSweepWorker respectively.
+        # Promptly fail THIS instance's own runs left unfinished by the
+        # restart (instance-scoped, so it never touches runs executing on
+        # another instance). A :pending run whose job is still to come, as
+        # after RestartWorker's own halt, is spared. Dead-instance runs are
+        # handled by OrphanSweepWorker.
         Task.start(fn ->
           ObservatoryTestRun.fail_own_orphaned_runs(boot_time)
         end)
