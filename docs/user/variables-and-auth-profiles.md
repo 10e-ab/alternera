@@ -127,7 +127,7 @@ not. Without it:
 An environment is a named set of variables, such as Development or
 Staging, whose values override the global ones, and of settings that
 override the tenant's. The
-[**Environments**](app:/tenants/{tenant}?tenants_tab=environments) page
+[**Environments**](app:/tenants/{tenant}?tenants_tab=environments) section
 lists them in their order, each with its **Color** dot, **Name**,
 **Description**, **Runs**, **Settings**, the number of settings it
 overrides (**Tenant's** for none), and **Git**, its branch.
@@ -241,7 +241,7 @@ such as a test machine and Prod's own: a release travels as a
 [directory](import-export.md#a-release-as-a-directory) on a branch of
 the tenant's repository, one branch per environment. The
 [**Git repository**](app:/tenants/{tenant}?tenants_tab=git_repository)
-page, beside **Environments** in the tenant's **Releases** group, sets the
+section, beside **Environments** in the tenant's **Releases** group, sets the
 repository up:
 
 - **Repository**, as `git clone` takes it: `git@host:path`,
@@ -751,7 +751,7 @@ an Authorize step adds the header to the exchange's redacted headers. A
 new tenant's [masking](recording.md#masking) lists include
 `authorization`, `client_secret` and `(?i)client_secret=[^&\s]+`, which
 hide such values on screen; keep them on the **Data masking** card of the
-[**Privacy**](app:/tenants/{tenant}?tenants_tab=privacy) page if
+[**Privacy**](app:/tenants/{tenant}?tenants_tab=privacy) section if
 you record that traffic.
 
 The MCP tools are `list_auth_profiles`, `get_auth_profile` (with the

@@ -1,4 +1,4 @@
-<div id={@id} class="space-y-6">
+<div id={@id} class="alternera-spread space-y-6">
   <%!-- The assistant's fill (spec 058, R4): what it put into the form.
        Nothing is saved until the page's own Save. --%>
   <.callout :if={@assistant_filled} id="assistant-fill-notice" kind={:info}>
@@ -29,8 +29,41 @@
     phx-change="update_form"
     phx-submit="save"
     phx-target={@myself}
-    class="space-y-6"
+    class="alternera-settings-form alternera-spread space-y-6"
+    data-show={@show}
   >
+    <%!-- Not default and Unsaved hide the other fields in CSS: they stay in
+         the form, so what is typed in them stays and a save is whole. --%>
+    <div
+      :if={@show == :not_default and SettingsIndex.not_default_count(@page, @tenant) == 0}
+      id="settings-show-empty"
+      class="alternera-prose-empty"
+    >
+      Every setting on this page is at its default.
+      <button
+        type="button"
+        class="alternera-link-btn"
+        phx-click="show_settings"
+        phx-value-show="all"
+      >
+        Show all
+      </button>
+    </div>
+    <div
+      :if={@show == :unsaved and MapSet.size(@changed) == 0}
+      id="settings-show-empty"
+      class="alternera-prose-empty"
+    >
+      Nothing on this page is unsaved.
+      <button
+        type="button"
+        class="alternera-link-btn"
+        phx-click="show_settings"
+        phx-value-show="all"
+      >
+        Show all
+      </button>
+    </div>
     <%!-- ───────────────────────── Overview ───────────────────────── --%>
     <.settings_section
       :if={"basic" in @sections}
@@ -41,7 +74,13 @@
       data-palette-section="Basic Information"
     >
       <:help_links><.help_link topic={:settings_basic} /></:help_links>
-      <.setting_row field="name" changed={@changed} label="Tenant name" for="tenant-settings-name">
+      <.setting_row
+        field="name"
+        changed={@changed}
+        not_default={@not_default}
+        label="Tenant name"
+        for="tenant-settings-name"
+      >
         <input
           type="text"
           id="tenant-settings-name"
@@ -51,7 +90,13 @@
           class="alternera-input w-full"
         />
       </.setting_row>
-      <.setting_row field="slug" changed={@changed} label="Slug" for="tenant-settings-slug">
+      <.setting_row
+        field="slug"
+        changed={@changed}
+        not_default={@not_default}
+        label="Slug"
+        for="tenant-settings-slug"
+      >
         <input
           type="text"
           id="tenant-settings-slug"
@@ -109,6 +154,7 @@
           id="tenant-settings-inbound-protocols"
           field="allowed_inbound_protocols"
           changed={@changed}
+          not_default={@not_default}
           label="Inbound protocols"
           options={[
             {"http1", "HTTP/1.1"},
@@ -127,6 +173,7 @@
           id="tenant-settings-outbound-protocols"
           field="allowed_outbound_protocols"
           changed={@changed}
+          not_default={@not_default}
           label="Outbound protocols"
           options={[
             {"http1", "HTTP/1.1"},
@@ -144,6 +191,7 @@
             id="tenant-settings-body-matching-enabled"
             field="body_matching_enabled"
             changed={@changed}
+            not_default={@not_default}
             form_data={@form_data}
             label="Allow body matching"
           >
@@ -166,6 +214,7 @@
             id="tenant-settings-body-transformations-enabled"
             field="body_transformations_enabled"
             changed={@changed}
+            not_default={@not_default}
             form_data={@form_data}
             label="Allow body transformations"
           >
@@ -196,6 +245,7 @@
               id="tenant-settings-body-match-max-bytes-setting"
               field="body_match_max_bytes"
               changed={@changed}
+              not_default={@not_default}
               label="Body matching cap (bytes)"
               for="tenant-settings-body-match-max-bytes"
               default="64 KiB"
@@ -234,6 +284,7 @@
               id="tenant-settings-body-inspect-max-bytes-setting"
               field="body_inspect_max_bytes"
               changed={@changed}
+              not_default={@not_default}
               label="Body inspection cap (bytes)"
               for="tenant-settings-body-inspect-max-bytes"
               default="1 MiB"
@@ -283,6 +334,7 @@
             <.setting_row
               field="spool_threshold_bytes"
               changed={@changed}
+              not_default={@not_default}
               label="Spool threshold (bytes)"
               for="tenant-settings-spool-threshold-bytes"
               default={size_label(Defaults.spool_threshold_bytes())}
@@ -313,6 +365,7 @@
             <.setting_row
               field="script_cache_max_entries"
               changed={@changed}
+              not_default={@not_default}
               label="Script cache (scripts)"
               for="tenant-settings-script-cache-max-entries"
               default={format_integer(Defaults.script_cache_max_entries())}
@@ -350,7 +403,12 @@
       >
         <:help_links><.help_link topic={:settings_recording} /></:help_links>
 
-        <.setting_row field="recording_mode" changed={@changed} label="Recording mode">
+        <.setting_row
+          field="recording_mode"
+          changed={@changed}
+          not_default={@not_default}
+          label="Recording mode"
+        >
           <div role="radiogroup" aria-label="Recording mode" class="space-y-2">
             <label class="flex items-start gap-2 cursor-pointer">
               <input
@@ -385,6 +443,7 @@
           :if={@form_data["recording_mode"] == "record_all"}
           field="ignored_hosts"
           changed={@changed}
+          not_default={@not_default}
           label="Passthrough hosts"
           for="tenant-settings-ignored-hosts"
         >
@@ -415,6 +474,7 @@
           :if={@form_data["recording_mode"] == "record_selected"}
           field="recorded_hosts"
           changed={@changed}
+          not_default={@not_default}
           label="Recorded hosts"
           for="tenant-settings-recorded-hosts"
         >
@@ -445,6 +505,7 @@
           id="tenant-settings-websocket-close-on-recording-stop"
           field="websocket_close_on_recording_stop"
           changed={@changed}
+          not_default={@not_default}
           form_data={@form_data}
           label="Close a WebSocket session when its recording stops"
         >
@@ -459,6 +520,7 @@
         <.setting_row
           field="correlation_header"
           changed={@changed}
+          not_default={@not_default}
           label="Correlation header"
           for="tenant-settings-correlation-header"
           default="none"
@@ -499,6 +561,7 @@
         <.setting_row
           field="retry_policy"
           changed={@changed}
+          not_default={@not_default}
           label="HTTP retry policy"
           for="tenant-settings-retry-policy"
           default="Safe"
@@ -528,6 +591,7 @@
           id="tenant-settings-database-outage-policy"
           field="database_outage_policy"
           changed={@changed}
+          not_default={@not_default}
           label="Database outage"
           default="Hold traffic"
         >
@@ -583,6 +647,7 @@
         <.setting_check
           field="enable_response_decompression"
           changed={@changed}
+          not_default={@not_default}
           form_data={@form_data}
           id="tenant-settings-enable-response-decompression"
           label="Decompress responses"
@@ -599,6 +664,7 @@
         <.setting_row
           field={["protocol_bridging", "allowed_protocol_bridges"]}
           changed={@changed}
+          not_default={@not_default}
           label="Protocol bridging"
           for="tenant-settings-protocol-bridging"
           default="Allow all"
@@ -635,6 +701,7 @@
           id="tenant-settings-allowed-protocol-bridges"
           field="allowed_protocol_bridges"
           changed={@changed}
+          not_default={@not_default}
           label="Allowed protocol bridges"
           options={[
             {"http1_http1", "HTTP/1.1 → HTTP/1.1"},
@@ -655,6 +722,7 @@
           <.setting_row
             field="streaming_bridge_h2_to_h1"
             changed={@changed}
+            not_default={@not_default}
             label="H2 → H1 streaming bridge"
             for="tenant-settings-streaming-bridge-h2-to-h1"
             default="Auto"
@@ -691,6 +759,7 @@
           <.setting_row
             field="streaming_bridge_h1_to_h2"
             changed={@changed}
+            not_default={@not_default}
             label="H1 → H2 streaming bridge"
             for="tenant-settings-streaming-bridge-h1-to-h2"
             default="Auto"
@@ -728,6 +797,7 @@
         <.setting_row
           field="bridge_refusal_action"
           changed={@changed}
+          not_default={@not_default}
           label="Bridge refusal action"
           for="tenant-settings-bridge-refusal-action"
           default="Error"
@@ -759,6 +829,7 @@
           id="tenant-settings-pipeline-calls-send-traceparent"
           field="pipeline_calls_send_traceparent"
           changed={@changed}
+          not_default={@not_default}
           form_data={@form_data}
           label="Send a traceparent on pipeline calls"
         >
@@ -775,6 +846,7 @@
         <.setting_row
           field="pipeline_error_detail"
           changed={@changed}
+          not_default={@not_default}
           label="Pipeline error detail"
           for="tenant-settings-pipeline-error-detail"
           default="None"
@@ -845,6 +917,7 @@
       <.setting_row
         field="mask_headers"
         changed={@changed}
+        not_default={@not_default}
         label="Masked headers"
         for="tenant-settings-mask-headers"
       >
@@ -861,6 +934,7 @@
       <.setting_row
         field="mask_query_params"
         changed={@changed}
+        not_default={@not_default}
         label="Masked query parameters"
         for="tenant-settings-mask-query-params"
       >
@@ -878,6 +952,7 @@
         id="tenant-settings-mask-body-patterns-setting"
         field="mask_body_patterns"
         changed={@changed}
+        not_default={@not_default}
         label="Masked body patterns (regex)"
         for="tenant-settings-mask-body-patterns"
       >
@@ -914,6 +989,7 @@
         id="tenant-settings-allow-filter-on-masked-data"
         field="allow_filter_on_masked_data"
         changed={@changed}
+        not_default={@not_default}
         form_data={@form_data}
         label="Allow filtering on masked data"
         disabled={not @masking_access}
@@ -975,6 +1051,7 @@
         id="tenant-settings-redaction-enabled"
         field="redaction_enabled"
         changed={@changed}
+        not_default={@not_default}
         form_data={@form_data}
         label="Redact before storing"
       >
@@ -1016,6 +1093,7 @@
         }
         field={field}
         changed={@changed}
+        not_default={@not_default}
         label={label}
         for={"tenant-settings-" <> String.replace(field, "_", "-")}
       >
@@ -1107,6 +1185,7 @@
           id="tenant-settings-rate-limit-enabled"
           field="rate_limit_enabled"
           changed={@changed}
+          not_default={@not_default}
           form_data={@form_data}
           label="Enforce rate limits"
         >
@@ -1122,6 +1201,7 @@
               :for={window <- ~w(second minute hour day week month)}
               field={"rate_limit_#{kind}_per_#{window}"}
               changed={@changed}
+              not_default={@not_default}
               label={"Per " <> window}
               for={"tenant-settings-rate-limit-#{kind}-per-#{window}"}
             >
@@ -1153,6 +1233,7 @@
         <.setting_row
           field="strip_mock_response_headers"
           changed={@changed}
+          not_default={@not_default}
           label="Headers left out of a mock"
           for="tenant-settings-strip-mock-response-headers"
         >
@@ -1191,6 +1272,7 @@
               id={"tenant-settings-auto-mock-#{op}-enabled"}
               field={"auto_mock_#{op}_enabled"}
               changed={@changed}
+              not_default={@not_default}
               form_data={@form_data}
               label={"Allow #{String.upcase(op)} (#{header})"}
             />
@@ -1211,6 +1293,7 @@
             id="tenant-settings-mock-staleness-enabled"
             field="mock_staleness_enabled"
             changed={@changed}
+            not_default={@not_default}
             form_data={@form_data}
             label="Check mocks"
           >
@@ -1220,6 +1303,7 @@
             id="tenant-settings-pipeline-test-staleness-enabled"
             field="pipeline_test_staleness_enabled"
             changed={@changed}
+            not_default={@not_default}
             form_data={@form_data}
             label="Check pipeline tests"
           >
@@ -1261,6 +1345,7 @@
             }
             field={field}
             changed={@changed}
+            not_default={@not_default}
             label={label}
             for={id}
             default={default}
@@ -1305,6 +1390,7 @@
           }
           field={field}
           changed={@changed}
+          not_default={@not_default}
           label={label}
           for={"tenant-settings-" <> String.replace(field, "_", "-")}
         >
@@ -1323,6 +1409,7 @@
         <.setting_row
           field="assertion_ignored_fields"
           changed={@changed}
+          not_default={@not_default}
           label="Ignored assertion body fields (JSON paths)"
           for="tenant-assertion-ignored-fields"
         >
@@ -1358,7 +1445,12 @@
         class="alternera-card px-4 py-5 sm:p-6"
       >
         <h3 class="text-base font-semibold text-gray-900 dark:text-white">Test headers</h3>
-        <.setting_row field="__test_headers" changed={@changed} id="settings-test-headers">
+        <.setting_row
+          field="__test_headers"
+          changed={@changed}
+          not_default={@not_default}
+          id="settings-test-headers"
+        >
           <span></span>
           <:help>
             The request headers a client sends to create, update, match or delete tests.
@@ -1522,6 +1614,101 @@
       </section>
     <% end %>
 
+    <%!-- ───────────────────────── Storage ───────────────────────── --%>
+    <.settings_section
+      :if={"file_storage" in @sections}
+      id={card_id("file_storage")}
+      title="Large payload file storage"
+      error={@errors["file_storage"]}
+      error_id="settings-error-file-storage"
+      data-palette-section="File Storage"
+    >
+      <:help_links><.help_link topic={:settings_storage} /></:help_links>
+      <.setting_row
+        field="save_large_payload_to_file_domains"
+        changed={@changed}
+        not_default={@not_default}
+        label="Domains whose large payloads are kept in files"
+        for="tenant-settings-save-large-payload-to-file-domains"
+      >
+        <textarea
+          id="tenant-settings-save-large-payload-to-file-domains"
+          name="form[save_large_payload_to_file_domains]"
+          rows="3"
+          class="alternera-input w-full font-mono text-sm"
+          placeholder={lines_placeholder(["googleapis.com", "*.googleapis.com"])}
+        >{@form_data["save_large_payload_to_file_domains"]}</textarea>
+        <:help>
+          One host per line; elsewhere a payload over 64 KB is truncated to 64 KB.
+        </:help>
+        <:more>
+          <p>
+            <code>example.com</code>
+            matches that host only; <code>*.example.com</code>
+            matches every host below it at any depth, never <code>example.com</code>
+            itself; list both lines to cover the domain and all its hosts.
+          </p>
+        </:more>
+      </.setting_row>
+    </.settings_section>
+
+    <.settings_section
+      :if={"storage_tuning" in @sections}
+      id={card_id("storage_tuning")}
+      title="Body size limits"
+      error={@errors["storage_tuning"]}
+      error_id="settings-error-storage-tuning"
+      data-section="storage_tuning"
+    >
+      <:description>An empty field uses the default; 0 means no limit.</:description>
+      <div class="grid grid-cols-1 gap-5 md:grid-cols-2">
+        <.setting_row
+          field="body_max_size_bytes"
+          changed={@changed}
+          not_default={@not_default}
+          label="Max body size (bytes)"
+          for="tenant-settings-body-max-size-bytes"
+          default={format_bytes(@defaults.body_max_size_bytes)}
+        >
+          <input
+            type="number"
+            id="tenant-settings-body-max-size-bytes"
+            name="form[body_max_size_bytes]"
+            value={@form_data["body_max_size_bytes"]}
+            placeholder={format_integer(@defaults.body_max_size_bytes)}
+            min="0"
+            max="524288000"
+            class="alternera-input w-full"
+          />
+          <:help>
+            Past it the record keeps the first bytes and is marked truncated; forwarding goes on.
+          </:help>
+        </.setting_row>
+        <.setting_row
+          field="websocket_max_body_size_bytes"
+          changed={@changed}
+          not_default={@not_default}
+          label="Max WebSocket message size (bytes)"
+          for="tenant-settings-websocket-max-body-size-bytes"
+          default={format_bytes(@defaults.websocket_max_body_size_bytes)}
+        >
+          <input
+            type="number"
+            id="tenant-settings-websocket-max-body-size-bytes"
+            name="form[websocket_max_body_size_bytes]"
+            value={@form_data["websocket_max_body_size_bytes"]}
+            placeholder={format_integer(@defaults.websocket_max_body_size_bytes)}
+            min="0"
+            max="524288000"
+            class="alternera-input w-full"
+          />
+          <:help>
+            A larger message is recorded cut to the inline threshold and marked truncated.
+          </:help>
+        </.setting_row>
+      </div>
+    </.settings_section>
+
     <%!-- ───────────────────────── Performance ───────────────────────── --%>
     <.settings_section
       :if={"pool_tuning" in @sections}
@@ -1597,6 +1784,7 @@
             :for={{field, label, default, min, max, step, help} <- fields}
             field={field}
             changed={@changed}
+            not_default={@not_default}
             label={label}
             for={"tenant-settings-" <> String.replace(field, "_", "-")}
             default={default}
@@ -1618,6 +1806,7 @@
             :if={heading == "HTTP/2"}
             field="http2_fallback_to_http1"
             changed={@changed}
+            not_default={@not_default}
             label="Fall back to HTTP/1.1"
             for="tenant-settings-http2-fallback-to-http1"
             default={if @defaults.http2_fallback_to_http1, do: "on", else: "off"}
@@ -1645,6 +1834,7 @@
             :if={heading == "HTTP/2"}
             field="inbound_http2_max_concurrent_streams"
             changed={@changed}
+            not_default={@not_default}
             label="Inbound concurrent streams"
             for="tenant-settings-inbound-http2-max-concurrent-streams"
             default={to_string(@defaults.inbound_http2_max_concurrent_streams)}
@@ -1701,6 +1891,7 @@
           :for={spec <- store_field_specs()}
           field={to_string(spec.field)}
           changed={@changed}
+          not_default={@not_default}
           label={"#{spec.label} (#{store_unit_label(spec.unit)})"}
           for={store_input_id(spec.field)}
           default={format_store_default(Map.fetch!(@defaults, spec.field), spec.unit)}
@@ -1736,6 +1927,7 @@
         <.setting_row
           field="max_trigger_runs"
           changed={@changed}
+          not_default={@not_default}
           label="Trigger runs in flight"
           for="tenant-settings-max-triggered-runs"
           default={format_integer(@defaults.max_trigger_runs)}
@@ -1778,6 +1970,7 @@
         <.setting_row
           field="max_async_runs"
           changed={@changed}
+          not_default={@not_default}
           label="Async runs in flight per node"
           for="tenant-settings-max-async-runs"
           default={format_integer(@defaults.max_async_runs)}
@@ -1804,98 +1997,6 @@
       </div>
     </.settings_section>
 
-    <%!-- ───────────────────────── Storage ───────────────────────── --%>
-    <.settings_section
-      :if={"file_storage" in @sections}
-      id={card_id("file_storage")}
-      title="Large payload file storage"
-      error={@errors["file_storage"]}
-      error_id="settings-error-file-storage"
-      data-palette-section="File Storage"
-    >
-      <:help_links><.help_link topic={:settings_storage} /></:help_links>
-      <.setting_row
-        field="save_large_payload_to_file_domains"
-        changed={@changed}
-        label="Domains whose large payloads are kept in files"
-        for="tenant-settings-save-large-payload-to-file-domains"
-      >
-        <textarea
-          id="tenant-settings-save-large-payload-to-file-domains"
-          name="form[save_large_payload_to_file_domains]"
-          rows="3"
-          class="alternera-input w-full font-mono text-sm"
-          placeholder={lines_placeholder(["googleapis.com", "*.googleapis.com"])}
-        >{@form_data["save_large_payload_to_file_domains"]}</textarea>
-        <:help>
-          One host per line; elsewhere a payload over 64 KB is truncated to 64 KB.
-        </:help>
-        <:more>
-          <p>
-            <code>example.com</code>
-            matches that host only; <code>*.example.com</code>
-            matches every host below it at any depth, never <code>example.com</code>
-            itself; list both lines to cover the domain and all its hosts.
-          </p>
-        </:more>
-      </.setting_row>
-    </.settings_section>
-
-    <.settings_section
-      :if={"storage_tuning" in @sections}
-      id={card_id("storage_tuning")}
-      title="Body size limits"
-      error={@errors["storage_tuning"]}
-      error_id="settings-error-storage-tuning"
-      data-section="storage_tuning"
-    >
-      <:description>An empty field uses the default; 0 means no limit.</:description>
-      <div class="grid grid-cols-1 gap-5 md:grid-cols-2">
-        <.setting_row
-          field="body_max_size_bytes"
-          changed={@changed}
-          label="Max body size (bytes)"
-          for="tenant-settings-body-max-size-bytes"
-          default={format_bytes(@defaults.body_max_size_bytes)}
-        >
-          <input
-            type="number"
-            id="tenant-settings-body-max-size-bytes"
-            name="form[body_max_size_bytes]"
-            value={@form_data["body_max_size_bytes"]}
-            placeholder={format_integer(@defaults.body_max_size_bytes)}
-            min="0"
-            max="524288000"
-            class="alternera-input w-full"
-          />
-          <:help>
-            Past it the record keeps the first bytes and is marked truncated; forwarding goes on.
-          </:help>
-        </.setting_row>
-        <.setting_row
-          field="websocket_max_body_size_bytes"
-          changed={@changed}
-          label="Max WebSocket message size (bytes)"
-          for="tenant-settings-websocket-max-body-size-bytes"
-          default={format_bytes(@defaults.websocket_max_body_size_bytes)}
-        >
-          <input
-            type="number"
-            id="tenant-settings-websocket-max-body-size-bytes"
-            name="form[websocket_max_body_size_bytes]"
-            value={@form_data["websocket_max_body_size_bytes"]}
-            placeholder={format_integer(@defaults.websocket_max_body_size_bytes)}
-            min="0"
-            max="524288000"
-            class="alternera-input w-full"
-          />
-          <:help>
-            A larger message is recorded cut to the inline threshold and marked truncated.
-          </:help>
-        </.setting_row>
-      </div>
-    </.settings_section>
-
     <%!-- ───────────────────────── Display ───────────────────────── --%>
     <.settings_section
       :if={"monitor" in @sections}
@@ -1911,6 +2012,7 @@
         <.setting_row
           field="monitor_max_scan_rows"
           changed={@changed}
+          not_default={@not_default}
           label="Max scan rows"
           for="tenant-settings-monitor-max-scan-rows"
           default={format_integer(@defaults.monitor_max_scan_rows)}
@@ -1935,6 +2037,7 @@
         <.setting_row
           field="search_sort_row_threshold"
           changed={@changed}
+          not_default={@not_default}
           label="Search sort limit"
           for="tenant-settings-search-sort-row-threshold"
           default={format_integer(@defaults.search_sort_row_threshold)}
@@ -1981,6 +2084,7 @@
         }
         field={field}
         changed={@changed}
+        not_default={@not_default}
         label={label}
         for={"tenant-settings-#{field}"}
       >
@@ -2001,6 +2105,7 @@
     <.save_bar
       prefix="tenant-settings"
       changed={MapSet.size(@changed)}
+      changes={SettingsIndex.changes(@changed, @saved_form, @form_data)}
       errors={@errors |> Map.keys() |> Enum.map(&section_label/1)}
       leave_to={@leave_to}
       discard="discard"

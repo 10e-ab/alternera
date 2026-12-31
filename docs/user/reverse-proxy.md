@@ -30,7 +30,7 @@ The gates open in this order:
    restarts: the listeners open only at boot.
 2. On the tenant's
    [**Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites)
-   page (under **Reverse proxy**) press **Enable Reverse Proxy**.
+   section (under **Reverse proxy**) press **Enable Reverse Proxy**.
 3. For HTTPS, add a [server certificate](#server-certificates) first —
    **Upload Certificate**, or **Generate from tenant CA** for internal
    clients — so the site can name it.
@@ -480,7 +480,7 @@ nodes within 30 seconds.
 
 **Trusted issuers**, first on the
 [**Tokens**](app:/tenants/{tenant}?tenants_tab=tokens)
-page, are the identity providers
+section, are the identity providers
 whose tokens your sites may accept. A site accepts the tokens of the
 issuers its form ticks, at most 20 per site. **How tokens are checked** picks one of two
 ways:
@@ -625,7 +625,7 @@ verify it from the same key set, and names its type as an access token:
 an `Alternera-Client` token is never taken for one. The keys are
 kept under **Signing keys**, the third and last section of the
 [**Tokens**](app:/tenants/{tenant}?tenants_tab=tokens)
-page, below **Token endpoint**. It lives
+section, below **Token endpoint**. It lives
 **Token lifetime** seconds, 600 by default and between 60 and 3600, set
 in the same section; a client asks again when it runs out. It signs in
 only at the site it was minted for, and only while the API key it was
@@ -665,7 +665,7 @@ quota of their own: give the site's signed-in or anonymous clients a plan
 in the site's form, under the sign-in settings, and a client over its plan
 is answered `429 Too Many Requests` before any pipeline sees the request.
 The plans themselves are kept on the
-[**Usage plans**](app:/tenants/{tenant}?tenants_tab=usage_plans) page.
+[**Usage plans**](app:/tenants/{tenant}?tenants_tab=usage_plans) section.
 
 ### Editing, disabling and deleting a site
 
@@ -932,7 +932,7 @@ exchange](certificates.md#post-quantum-key-exchange):
 
 - **Tenant setting**, the default, follows the client side of the
   tenant's [**Key exchange**](app:/tenants/{tenant}?tenants_tab=key_exchange)
-  page, named beside the choice, and changes with it.
+  section, named beside the choice, and changes with it.
 - **Prefer post-quantum** accepts the hybrid from clients that offer it,
   and classical clients keep working, whatever the tenant requires.
 - **Require post-quantum** refuses a client whose hello offers no hybrid

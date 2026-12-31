@@ -124,13 +124,15 @@
         class="mt-4 text-sm text-gray-500 dark:text-gray-300"
       >
         No environments of your own yet.
-        <.link
+        <button
+          type="button"
           id="environments-page-link"
-          patch={~p"/tenants/#{@tenant.id}?tenants_tab=environments"}
+          phx-click="switch_tab"
+          phx-value-tab="environments"
           class="text-blue-600 hover:underline dark:text-blue-400"
         >
           Create one on the Environments page
-        </.link>
+        </button>
         to give it values of its own.
       </p>
     </div>

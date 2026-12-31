@@ -9,6 +9,8 @@ defmodule AlterneraWeb.TenantShow.SslVerificationTab do
   """
 
   use AlterneraWeb, :live_component
+
+  import AlterneraWeb.Components.SettingRow, only: [applies_at_once: 1]
   require Logger
   require Ash.Query
 

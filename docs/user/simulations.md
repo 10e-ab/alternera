@@ -325,7 +325,7 @@ is started later joins the next run.
 ## Allowed hosts
 
 No simulation can reach a real system until a tenant admin allows it on the
-tenant's [**Simulator**](app:/tenants/{tenant}?tenants_tab=simulator) page. A
+tenant's [**Simulator**](app:/tenants/{tenant}?tenants_tab=simulator) section. A
 host is an exact one (`orders.example.com`) or every host below a domain
 (`*.example.com`). When several cover a host, the narrowest decides.
 

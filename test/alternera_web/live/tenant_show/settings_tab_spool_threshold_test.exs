@@ -60,7 +60,7 @@ defmodule AlterneraWeb.TenantShow.SettingsTabSpoolThresholdTest do
     save(view, %{"spool_threshold_bytes" => "262144"})
 
     refute has_element?(view, "#edit-proxy-form-error")
-    assert has_element?(view, "#tenant-settings-unsaved", "No unsaved changes")
+    refute has_element?(view, "#tenant-settings-bar")
     assert stored(tenant).spool_threshold_bytes == 262_144
   end
 
@@ -87,7 +87,7 @@ defmodule AlterneraWeb.TenantShow.SettingsTabSpoolThresholdTest do
     save(view, %{"spool_threshold_bytes" => ""})
 
     refute has_element?(view, "#edit-proxy-form-error")
-    assert has_element?(view, "#tenant-settings-unsaved", "No unsaved changes")
+    refute has_element?(view, "#tenant-settings-bar")
     assert stored(tenant).spool_threshold_bytes == Defaults.spool_threshold_bytes()
     assert stored(tenant).spool_threshold_bytes == 1_048_576
   end

@@ -9,7 +9,8 @@ defmodule AlterneraWeb.Components.SettingRow do
   checkbox with its label beside it) or a `chip_group/1` (toggle chips over
   real checkboxes, for a list of allowed values). Each is wrapped in an
   `alternera-setting` block that carries `data-changed` while its value
-  differs from the stored one, which draws the blue left edge.
+  differs from the stored one, which draws the blue left edge, and says
+  "edited" beside the label. A field in `not_default` says "not default".
 
   Help is one short line under the control (`:help`). The longer
   explanation and any cost or warning callout go in `:more`, folded behind a
@@ -54,6 +55,11 @@ defmodule AlterneraWeb.Components.SettingRow do
   """
   attr :field, :any, required: true, doc: "the form key, or a list of them"
   attr :changed, :any, required: true, doc: "the page's changed keys"
+
+  attr :not_default, :any,
+    default: [],
+    doc: "the keys whose stored value is not the default, said beside the label"
+
   attr :id, :string, default: nil, doc: "the block's id"
   attr :label, :string, default: nil
   attr :for, :string, default: nil, doc: "the control's id, for the label"
@@ -69,21 +75,50 @@ defmodule AlterneraWeb.Components.SettingRow do
     ~H"""
     <div
       id={@id}
-      class={["alternera-setting", @class]}
+      class={["alternera-setting", !@label && "relative", @class]}
       data-setting={List.wrap(@field) |> Enum.join(" ")}
       data-changed={field_changed?(@field, @changed)}
+      data-not-default={field_changed?(@field, @not_default)}
     >
       <div :if={@label} class="mb-1 flex flex-wrap items-baseline justify-between gap-x-2">
-        <label for={@for} class="text-sm font-medium text-gray-700 dark:text-gray-300">
-          {@label}
-        </label>
+        <span class="flex flex-wrap items-baseline gap-x-2">
+          <label for={@for} class="text-sm font-medium text-gray-700 dark:text-gray-300">
+            {@label}
+          </label>
+          <.setting_mark field={@field} changed={@changed} not_default={@not_default} />
+        </span>
         <span :if={@default} class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">
           default {@default}
         </span>
       </div>
+      <%!-- The control has its own label: the mark stands on its line, and
+           takes no room when it appears. --%>
+      <div :if={!@label} class="pointer-events-none absolute right-0 top-0">
+        <.setting_mark field={@field} changed={@changed} not_default={@not_default} />
+      </div>
       {render_slot(@inner_block)}
       <.help_line help={@help} more={@more} more_id={@more_id} label={@label} />
     </div>
+    """
+  end
+
+  @doc """
+  What a field is besides its value, in words: "edited" while it differs from
+  what is stored, else "not default".
+  """
+  attr :field, :any, required: true
+  attr :changed, :any, required: true
+  attr :not_default, :any, default: []
+
+  def setting_mark(assigns) do
+    ~H"""
+    <%= cond do %>
+      <% field_changed?(@field, @changed) -> %>
+        <span class="alternera-pill alternera-pill-round alternera-pill-blue -my-1">edited</span>
+      <% field_changed?(@field, @not_default) -> %>
+        <span class="alternera-pill alternera-pill-round alternera-pill-gray -my-1">not default</span>
+      <% true -> %>
+    <% end %>
     """
   end
 
@@ -94,6 +129,11 @@ defmodule AlterneraWeb.Components.SettingRow do
   """
   attr :field, :string, required: true
   attr :changed, :any, required: true
+
+  attr :not_default, :any,
+    default: [],
+    doc: "the keys whose stored value is not the default, said beside the label"
+
   attr :form_data, :map, required: true
   attr :id, :string, default: nil, doc: "the checkbox's id"
   attr :label, :string, required: true
@@ -119,24 +159,28 @@ defmodule AlterneraWeb.Components.SettingRow do
       class={["alternera-setting", @class]}
       data-setting={@field}
       data-changed={field_changed?(@field, @changed)}
+      data-not-default={field_changed?(@field, @not_default)}
     >
-      <label class={[
-        "flex items-start gap-2",
-        if(@disabled, do: "opacity-60 cursor-not-allowed", else: "cursor-pointer")
-      ]}>
-        <input :if={not @disabled} type="hidden" name={"form[#{@field}]"} value="false" />
-        <input
-          type="checkbox"
-          id={@id}
-          name={"form[#{@field}]"}
-          value="true"
-          checked={@is_checked}
-          disabled={@disabled}
-          class="alternera-check mt-0.5"
-          {@rest}
-        />
-        <span class="text-sm font-medium text-gray-700 dark:text-gray-300">{@label}</span>
-      </label>
+      <div class="flex flex-wrap items-baseline gap-x-2">
+        <label class={[
+          "flex items-start gap-2",
+          if(@disabled, do: "opacity-60 cursor-not-allowed", else: "cursor-pointer")
+        ]}>
+          <input :if={not @disabled} type="hidden" name={"form[#{@field}]"} value="false" />
+          <input
+            type="checkbox"
+            id={@id}
+            name={"form[#{@field}]"}
+            value="true"
+            checked={@is_checked}
+            disabled={@disabled}
+            class="alternera-check mt-0.5"
+            {@rest}
+          />
+          <span class="text-sm font-medium text-gray-700 dark:text-gray-300">{@label}</span>
+        </label>
+        <.setting_mark field={@field} changed={@changed} not_default={@not_default} />
+      </div>
       <div class="ml-6">
         <.help_line help={@help} more={@more} more_id={@more_id} label={@label} />
       </div>
@@ -152,6 +196,11 @@ defmodule AlterneraWeb.Components.SettingRow do
   attr :field, :string, required: true
   attr :form, :string, default: "form", doc: "the form's name: the key its params post under"
   attr :changed, :any, required: true
+
+  attr :not_default, :any,
+    default: [],
+    doc: "the keys whose stored value is not the default, said beside the label"
+
   attr :id, :string, required: true
   attr :label, :string, required: true
   attr :options, :list, required: true, doc: "`{value, label}` pairs"
@@ -168,13 +217,17 @@ defmodule AlterneraWeb.Components.SettingRow do
       class="alternera-setting"
       data-setting={@field}
       data-changed={field_changed?(@field, @changed)}
+      data-not-default={field_changed?(@field, @not_default)}
     >
-      <span
-        id={@id <> "-label"}
-        class="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300"
-      >
-        {@label}
-      </span>
+      <div class="mb-1.5 flex flex-wrap items-baseline gap-x-2">
+        <span
+          id={@id <> "-label"}
+          class="text-sm font-medium text-gray-700 dark:text-gray-300"
+        >
+          {@label}
+        </span>
+        <.setting_mark field={@field} changed={@changed} not_default={@not_default} />
+      </div>
       <div role="group" aria-labelledby={@id <> "-label"} class="flex flex-wrap gap-2">
         <input type="hidden" name={"#{@form}[#{@field}][]"} value="" />
         <label :for={{value, text} <- @options} class="alternera-chip">
@@ -235,6 +288,16 @@ defmodule AlterneraWeb.Components.SettingRow do
         {render_slot(@inner_block)}
       </div>
     </section>
+    """
+  end
+
+  @doc """
+  Says, in a card's heading, that a choice made in it is saved as it is made:
+  the card has no Save.
+  """
+  def applies_at_once(assigns) do
+    ~H"""
+    <span class="text-xs font-normal text-gray-600 dark:text-gray-300">Applies at once</span>
     """
   end
 

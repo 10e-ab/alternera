@@ -10,7 +10,7 @@ A **usage plan** says how often one client may call a site: a **rate**, a
 number of requests per period of up to an hour with a **burst** that may
 arrive at once (the rate's number by default), a **quota**, a number of
 requests per calendar day or month in UTC, or both. Plans are listed on the tenant page's
-[**Usage plans**](app:/tenants/{tenant}?tenants_tab=usage_plans) page, under
+[**Usage plans**](app:/tenants/{tenant}?tenants_tab=usage_plans) section, under
 **Reverse proxy**.
 
 ## Giving clients a plan

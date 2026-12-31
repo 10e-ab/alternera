@@ -80,7 +80,7 @@ Address**, **Name (Optional)**, **Password** (at least 8 characters) and
 once. When [email is enabled](#email) it also gets a **Confirm your
 email address** message and shows **Pending** until the link is used.
 The account belongs to no tenant yet: add it on a tenant's
-[**Members**](app:/tenants/{tenant}?tenants_tab=members) page (see
+[**Members**](app:/tenants/{tenant}?tenants_tab=members) section (see
 [Members and clients](members-and-clients.md)), or it signs in
 to an empty application.
 
@@ -341,7 +341,7 @@ A client is not tied to a person: deactivate or re-key the ones the
 person held credentials for
 ([regenerating a lost password](members-and-clients.md#regenerating-a-lost-password)),
 and revoke keys they created for shared use on the tenant's
-[**Member API keys**](app:/tenants/{tenant}?tenants_tab=api) page
+[**Member API keys**](app:/tenants/{tenant}?tenants_tab=api) section
 ([managing a tenant's keys](api.md#managing-a-tenants-keys)).
 
 ## A user's page [pro]
@@ -409,10 +409,10 @@ change your own password under
 asks for the current one.
 
 Roles are not changed here. A member's role is set on the tenant's
-[**Members**](app:/tenants/{tenant}?tenants_tab=members) page — see
+[**Members**](app:/tenants/{tenant}?tenants_tab=members) section — see
 [Members and roles](members-and-clients.md#members-and-roles). API
 keys are likewise per tenant, under the tenant's
-[**Member API keys**](app:/tenants/{tenant}?tenants_tab=api) page and
+[**Member API keys**](app:/tenants/{tenant}?tenants_tab=api) section and
 [the user's own settings](app:/settings?settings_tab=api); see
 [The API](api.md#api-keys).
 
@@ -515,7 +515,7 @@ trusted roots**, and a blocklist that holds in every mode that verifies.
 Without `super_admin_bypass` the Admin page is out of reach, so a super
 admin finds the same cards at the top of a tenant's
 [**Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification)
-page instead.
+section instead.
 
 The roots are those of the store on the host the proxy runs on: the
 operating system's, or the file the proxy was pointed at. Each instance
@@ -635,9 +635,9 @@ Admin page they are [**Email**](app:/admin?admin_tab=email),
 [**Assistant**](app:/admin?admin_tab=assistant).
 
 Each edits in place, as a tenant's settings pages do. A field you change
-is marked with a blue edge until it is saved, and the bar at the foot of
-the page counts the unsaved changes, with **Discard** and **Save**; while
-there are any, it stays at the bottom of the window. Picking another
+says **edited** and has a blue edge until it is saved, and while anything
+is unsaved a bar at the bottom of the window counts the changes, with
+**Discard** and **Save**. Picking another
 page in the list then asks **Discard your unsaved changes and open …?**,
 with **Keep editing** and **Discard and leave**, and the browser asks
 before the page is reloaded or left. **More** under a field opens the
@@ -649,7 +649,7 @@ shows super admins **System settings** in its **Actions** menu, which
 opens these three pages, the only ones of the Admin page they then see.
 Without `multi_user` there is no such item: the installation's
 **Assistant** card is on the tenant's
-[**Assistant**](app:/tenants/{tenant}?tenants_tab=assistant) page instead,
+[**Assistant**](app:/tenants/{tenant}?tenants_tab=assistant) section instead,
 as its one Assistant card, with the tenant's **What it may read of
 recorded traffic** in it, and it keeps its **Edit**, **Cancel** and
 **Save** buttons there.
@@ -869,7 +869,7 @@ a refused exchange links here for a super admin.
 
 The [**Assistant**](app:/admin?admin_tab=assistant) page, or without
 `multi_user` the Assistant card on the tenant's
-[**Assistant**](app:/tenants/{tenant}?tenants_tab=assistant) page, holds
+[**Assistant**](app:/tenants/{tenant}?tenants_tab=assistant) section, holds
 the installation's assistant settings. Its switch, **Allow the assistant on this
 installation** (**Turn on the assistant** without `multi_user`), turns
 the [assistant](assistant.md) sidebar off for the whole installation; it

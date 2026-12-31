@@ -1,8 +1,8 @@
 defmodule AlterneraWeb.TenantShow.SettingsTabSaveBarTest do
   @moduledoc """
   The tenant page's edit-in-place settings pages (`TenantShow.SettingsTab`):
-  one form per page with a bar that counts the unsaved changes, Discard and
-  Save. A changed field is marked `data-changed`; Discard puts the stored
+  one form per page with a bar that, once something is unsaved, counts the
+  changes and has Review, Discard and Save. A changed field is marked `data-changed`; Discard puts the stored
   values back; one Save writes every changed section of the page, and a
   section that fails keeps its edit and its error while the others save.
   Picking another sidebar entry with unsaved changes asks first, in the bar.
@@ -30,20 +30,17 @@ defmodule AlterneraWeb.TenantShow.SettingsTabSaveBarTest do
     view |> form("#tenant-settings-form", %{"form" => params}) |> render_change()
   end
 
+  defp cells(row),
+    do: for(cell <- LazyHTML.query(row, "td"), do: cell |> LazyHTML.text() |> String.trim())
+
   defp stored(tenant), do: Ash.get!(Tenant, tenant.id, authorize?: false)
 
   describe "the bar" do
     test "starts with nothing to save", %{conn: conn, tenant: tenant} do
       {:ok, view, _html} = page(conn, tenant, "performance")
 
-      assert has_element?(
-               view,
-               "#tenant-settings-bar #tenant-settings-unsaved",
-               "No unsaved changes"
-             )
-
-      assert has_element?(view, "#tenant-settings-save[disabled]")
-      refute has_element?(view, "#tenant-settings-discard")
+      assert has_element?(view, "#tenant-settings-form")
+      refute has_element?(view, "#tenant-settings-bar")
       refute has_element?(view, ".alternera-setting[data-changed]")
     end
 
@@ -73,6 +70,32 @@ defmodule AlterneraWeb.TenantShow.SettingsTabSaveBarTest do
       assert has_element?(view, "#tenant-settings-unsaved", "1 unsaved change")
     end
 
+    test "Review lists each change, old value and new", %{conn: conn, tenant: tenant} do
+      Tenant.update!(tenant, %{read_timeout_ms: 45_000}, authorize?: false)
+      {:ok, view, _html} = page(conn, tenant, "performance")
+
+      change(view, %{"streaming_h1_pool_size" => "25", "read_timeout_ms" => "60000"})
+
+      assert has_element?(view, "#tenant-settings-review-toggle[aria-expanded=false]")
+      review = view |> element("#tenant-settings-review") |> render() |> LazyHTML.from_fragment()
+      rows = for row <- LazyHTML.query(review, "tbody tr"), do: cells(row)
+
+      assert rows == [
+               ["HTTP/1.1: Streaming pool size", "16", "25"],
+               ["Read timeout (ms)", "45,000", "60,000"]
+             ]
+    end
+
+    test "Review says what a list gained and lost", %{conn: conn, tenant: tenant} do
+      Tenant.update!(tenant, %{mask_headers: ["x-one", "x-two"]}, authorize?: false)
+      {:ok, view, _html} = page(conn, tenant, "privacy")
+
+      change(view, %{"mask_headers" => "x-two\nx-three"})
+
+      assert has_element?(view, "#tenant-settings-review td", "removed x-one")
+      assert has_element?(view, "#tenant-settings-review td", "added x-three")
+    end
+
     test "Discard restores the stored values and the count", %{conn: conn, tenant: tenant} do
       Tenant.update!(tenant, %{streaming_h1_pool_size: 7}, authorize?: false)
       {:ok, view, _html} = page(conn, tenant, "performance")
@@ -84,7 +107,7 @@ defmodule AlterneraWeb.TenantShow.SettingsTabSaveBarTest do
 
       assert has_element?(view, @pool_size <> "[value='7']")
       assert has_element?(view, "#tenant-settings-store-max-entries[value='']")
-      assert has_element?(view, "#tenant-settings-unsaved", "No unsaved changes")
+      refute has_element?(view, "#tenant-settings-bar")
       refute has_element?(view, ".alternera-setting[data-changed]")
       assert stored(tenant).streaming_h1_pool_size == 7
     end
@@ -105,7 +128,7 @@ defmodule AlterneraWeb.TenantShow.SettingsTabSaveBarTest do
       assert saved.store_max_entries == 500
 
       assert_push_event(view, "notification", %{type: "success", message: "Settings saved"})
-      assert has_element?(view, "#tenant-settings-unsaved", "No unsaved changes")
+      refute has_element?(view, "#tenant-settings-bar")
       refute has_element?(view, "#tenant-settings-bar-errors")
     end
 
@@ -175,6 +198,7 @@ defmodule AlterneraWeb.TenantShow.SettingsTabSaveBarTest do
 
       assert_push_event(view, "notification", %{type: "error", message: message})
       assert message == "Settings not saved: Store and cache. See the section for why."
+      assert_push_event(view, "settings:reveal", %{card: "settings-card-store"})
     end
   end
 
@@ -265,7 +289,7 @@ defmodule AlterneraWeb.TenantShow.SettingsTabSaveBarTest do
       render_async(view)
 
       assert has_element?(view, "#settings-card-pool-tuning")
-      assert_push_event(view, "assistant:scroll_to", %{id: "settings-card-pool-tuning"})
+      assert_push_event(view, "settings:reveal", %{card: "settings-card-pool-tuning"})
     end
 
     test "?tenants_tab=reverse_sites still works", %{conn: conn, tenant: tenant} do

@@ -44,7 +44,7 @@ defmodule AlterneraWeb.TenantShow.AssistantSectionTest do
   end
 
   defp unsaved?(view),
-    do: not has_element?(view, "#tenant-assistant-unsaved", "No unsaved changes")
+    do: has_element?(view, "#tenant-assistant-bar")
 
   test "a tenant admin chooses who may use it and adds a key that is never shown", %{
     conn: conn,
@@ -370,8 +370,8 @@ defmodule AlterneraWeb.TenantShow.AssistantSectionTest do
     assert has_element?(view, "#tenant-assistant-openai_api-model-row[data-changed]")
 
     # Leaving asks first, in the bar.
-    view |> element("#tenant-nav-assistant_recipes") |> render_click()
-    assert has_element?(view, "#tenant-assistant-leave-question", "open Recipes")
+    view |> element("#tenant-nav-privacy") |> render_click()
+    assert has_element?(view, "#tenant-assistant-leave-question", "open Privacy")
     view |> element("#tenant-assistant-keep-editing") |> render_click()
 
     view |> element("#tenant-assistant-discard") |> render_click()

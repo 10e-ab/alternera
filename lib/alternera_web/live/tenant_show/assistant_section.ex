@@ -289,6 +289,26 @@ defmodule AlterneraWeb.TenantShow.AssistantSection do
     end
   end
 
+  @doc "The tenant's own backends, by id."
+  @spec api_backends() :: [String.t()]
+  def api_backends, do: TenantConfig.api_backends()
+
+  @doc """
+  The stored settings by form field, for the tenant page's Find a setting.
+  A key is only ever "stored" or "none".
+  """
+  @spec stored_values(Alternera.Accounts.Tenant.t()) :: map()
+  def stored_values(tenant) do
+    config = TenantConfig.get(tenant.id)
+
+    keys =
+      Map.new(api_backends(), fn id ->
+        {id <> "_key", if(key_set?(config, id), do: "stored", else: "none")}
+      end)
+
+    config |> form_params(tenant) |> Map.merge(keys)
+  end
+
   ## State
 
   defp load(socket) do

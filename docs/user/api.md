@@ -90,7 +90,7 @@ create a new key for another tenant.
 ### Managing a tenant's keys
 
 The tenant page's
-[**Member API keys**](app:/tenants/{tenant}?tenants_tab=api) page
+[**Member API keys**](app:/tenants/{tenant}?tenants_tab=api) section
 (tenant admins, with the `multi_user` feature) lists every key bound to
 the tenant, newest first, ten per page: **Name** (with the creation date
 and the creator's email), **Client ID**, **Tenant** (with

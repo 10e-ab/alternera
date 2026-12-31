@@ -34,7 +34,7 @@ defmodule AlterneraWeb.TenantShow.KeyExchangeTabTest do
 
     assert has_element?(view, "#key-exchange-upstream-prefer[checked]")
     refute has_element?(view, "#key-exchange-upstream-report-only")
-    assert has_element?(view, "#key-exchange-save[disabled]")
+    refute has_element?(view, "#key-exchange-bar")
 
     view
     |> form("#key-exchange-policy-form", policy: %{upstream: "require"})
@@ -54,7 +54,7 @@ defmodule AlterneraWeb.TenantShow.KeyExchangeTabTest do
     assert saved.key_exchange_upstream_report_only == true
     assert saved.minimum_tls_version == :tls13
     assert saved.key_exchange_client == :prefer
-    assert has_element?(view, "#key-exchange-unsaved", "No unsaved changes")
+    refute has_element?(view, "#key-exchange-bar")
 
     # The proxy reads the saved policy from the settings cache.
     assert %{key_exchange_upstream: :require, minimum_tls_version: :tls13} =
@@ -83,9 +83,9 @@ defmodule AlterneraWeb.TenantShow.KeyExchangeTabTest do
     |> form("#key-exchange-policy-form", policy: %{upstream: "require"})
     |> render_change()
 
-    render_click(view, "switch_tab", %{"tab" => "ssl_verification"})
+    render_click(view, "switch_tab", %{"tab" => "privacy"})
 
-    assert has_element?(view, "#key-exchange-leave-question", "open Verification")
+    assert has_element?(view, "#key-exchange-leave-question", "open Privacy")
   end
 
   test "an exception needs a reason, and is saved and removed at once", %{

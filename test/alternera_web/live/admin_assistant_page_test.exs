@@ -161,7 +161,7 @@ defmodule AlterneraWeb.AdminAssistantPageTest do
       refute has_element?(view, "#tenant-settings-assistant")
       assert has_element?(view, "#system-assistant-form", "Turn on the assistant")
       refute has_element?(view, "#system-assistant-backend-claude_code-shared")
-      assert has_element?(view, "#system-assistant-unsaved", "No unsaved changes")
+      refute has_element?(view, "#system-assistant-bar")
 
       # A change counts in the save bar, the tenant page asks before
       # leaving, and Discard puts back what was saved.
@@ -175,7 +175,7 @@ defmodule AlterneraWeb.AdminAssistantPageTest do
       view |> element("#system-assistant-keep-editing") |> render_click()
 
       view |> element("#system-assistant-discard") |> render_click()
-      assert has_element?(view, "#system-assistant-unsaved", "No unsaved changes")
+      refute has_element?(view, "#system-assistant-bar")
       refute has_element?(view, "#system-assistant-retention-days-wrap", "whole number")
 
       assert has_element?(
@@ -195,7 +195,7 @@ defmodule AlterneraWeb.AdminAssistantPageTest do
                :masked
 
       # The form stays open on the saved level, with nothing unsaved.
-      assert has_element?(view, "#system-assistant-unsaved", "No unsaved changes")
+      refute has_element?(view, "#system-assistant-bar")
 
       assert has_element?(
                view,
@@ -223,13 +223,12 @@ defmodule AlterneraWeb.AdminAssistantPageTest do
   end
 
   describe "on the System tab" do
-    test "the card is an open form with the save bar, like the other settings pages", %{
+    test "the card is an open form, like the other settings pages", %{
       conn: conn
     } do
       {:ok, view, _html} = live(conn, @path)
 
       assert has_element?(view, "#system-assistant-form")
-      assert has_element?(view, "#system-assistant-save")
     end
   end
 
@@ -735,7 +734,7 @@ defmodule AlterneraWeb.AdminAssistantPageTest do
       put_env_keys([])
       {:ok, view, _html} = live(conn, @path)
       submit(view, %{"openai_api_enabled" => "true", "openai_api_model" => "m"})
-      assert has_element?(view, "#system-assistant-unsaved", "No unsaved changes")
+      refute has_element?(view, "#system-assistant-bar")
 
       view
       |> form(@form, %{"assistant" => %{"openai_api_key" => "sk-new"}})
@@ -750,7 +749,7 @@ defmodule AlterneraWeb.AdminAssistantPageTest do
       |> render_submit()
 
       assert SystemSettings.assistant_api_key("openai_api") == "sk-new"
-      assert has_element?(view, "#system-assistant-unsaved", "No unsaved changes")
+      refute has_element?(view, "#system-assistant-bar")
     end
 
     test "an OpenAI-compatible backend without a model says so", %{conn: conn} do

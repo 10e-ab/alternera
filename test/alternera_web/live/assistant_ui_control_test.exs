@@ -135,7 +135,7 @@ defmodule AlterneraWeb.AssistantUiControlTest do
     page |> form(@form) |> render_submit()
 
     refute has_element?(page, "#assistant-fill-notice")
-    assert has_element?(page, "#tenant-settings-unsaved", "No unsaved changes")
+    refute has_element?(page, "#tenant-settings-bar")
     assert Ash.get!(Tenant, ctx.tenant.id, authorize?: false).monitor_max_scan_rows == 4321
   end
 
@@ -197,6 +197,6 @@ defmodule AlterneraWeb.AssistantUiControlTest do
     render_async(page, 5_000)
 
     assert has_element?(page, "#settings-card-monitor")
-    assert_push_event(page, "assistant:scroll_to", %{id: "settings-card-monitor"})
+    assert_push_event(page, "settings:reveal", %{card: "settings-card-monitor"})
   end
 end

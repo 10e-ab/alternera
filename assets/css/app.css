@@ -571,6 +571,24 @@
     @apply bg-blue-50 text-blue-700 hover:bg-blue-100 hover:text-blue-800 dark:bg-blue-900/40 dark:text-blue-200 dark:hover:bg-blue-900/60 dark:hover:text-blue-100;
     box-shadow: inset 3px 0 0 var(--color-blue-500);
   }
+  /* A page's groups (`<.side_nav groups=…>`): the open one lists its sections
+   * under it, along a line. Folded, only the groups' icons are left. */
+  .alternera-sidebar-group-row[data-open] {
+    @apply font-semibold text-gray-900 dark:text-white;
+    @variant folded {
+      @apply bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-200;
+      box-shadow: inset 3px 0 0 var(--color-blue-500);
+    }
+  }
+  .alternera-sidebar-nested {
+    @apply ml-[17px] mb-1.5 border-l border-gray-200 pl-2 dark:border-gray-600;
+    & .alternera-sidebar-link {
+      @apply h-7;
+    }
+    @variant folded {
+      display: none;
+    }
+  }
   .alternera-sidebar-count {
     @variant folded {
       @apply absolute -top-1 -right-1 ml-0 min-w-4 h-4 px-1 text-[10px] leading-4;
@@ -829,6 +847,43 @@
 
   .alternera-setting[data-changed] {
     @apply border-blue-500 dark:border-blue-400;
+  }
+
+  /* A page of stacked sections (the tenant page's groups). A form that ends in
+   * a save bar gives up its box, so that its cards and its bar are laid out by
+   * the page: the bar goes last and stays at the bottom of the window beside
+   * every section, not only while its own form is in view. */
+  .alternera-group-page {
+    @apply flex flex-col gap-6;
+    .alternera-spread {
+      display: contents;
+      /* The page's gap spaces them, not the form's own `space-y`. */
+      & > * {
+        margin-block: 0 !important;
+      }
+    }
+    .alternera-save-bar {
+      order: 1;
+    }
+  }
+
+  /* A settings page showing only the fields not at their default, or only the
+   * unsaved ones (`data-show`, SettingsTab): the others are hidden, with any
+   * group or card left without one, and stay in the form. The field being
+   * typed in stays, whatever its value becomes, and so does one the browser
+   * finds invalid: it refuses to send the form for it, and says nothing when
+   * it cannot show the field. */
+  .alternera-settings-form[data-show="not_default"] {
+    .alternera-setting:not([data-not-default], :focus-within, :has(:invalid)),
+    :is(section, div):has(.alternera-setting):not(:has(.alternera-setting:is([data-not-default], :focus-within), .alternera-setting :invalid)) {
+      display: none;
+    }
+  }
+  .alternera-settings-form[data-show="unsaved"] {
+    .alternera-setting:not([data-changed], :focus-within, :has(:invalid)),
+    :is(section, div):has(.alternera-setting):not(:has(.alternera-setting:is([data-changed], :focus-within), .alternera-setting :invalid)) {
+      display: none;
+    }
   }
 
   /* A toggle chip: a real checkbox (visually hidden) in a pill-shaped label,

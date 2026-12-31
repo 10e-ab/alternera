@@ -140,6 +140,8 @@ defmodule AlterneraWeb.TenantShow.ConventionsSection do
                actor: user,
                tenant: tenant_id
              ) do
+        # No toast: the switch shows it. Context counts the rules that are on.
+        notify_parent(:switched)
         {:noreply, load(socket)}
       else
         nil ->

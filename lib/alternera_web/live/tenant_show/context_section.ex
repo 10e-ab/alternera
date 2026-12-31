@@ -98,6 +98,9 @@ defmodule AlterneraWeb.TenantShow.ContextSection do
   end
 
   @impl true
+  # A convention or a recipe was saved beside this section.
+  def update(%{reload_report: true}, socket), do: {:ok, build_report(socket)}
+
   def update(%{tenant: tenant, current_user: current_user} = assigns, socket) do
     socket =
       socket

@@ -42,7 +42,7 @@ be set to compare in full, as a mock is; see
 
 The **Staleness checks** card on the tenant's
 [**Auto-mock and staleness**](app:/tenants/{tenant}?tenants_tab=automock)
-page has two checkboxes, both on by default: **Check mocks** and **Check
+section has two checkboxes, both on by default: **Check mocks** and **Check
 pipeline tests**. With one off, that kind of test is not checked at all:
 the scheduled scan passes it over, its **Check staleness** buttons are
 hidden, and asking anyway (an open page, the API or an assistant tool)
@@ -79,7 +79,7 @@ tenant was licensed are not read.
 The five settings are on the **Staleness detection** card of the
 tenant's
 [**Auto-mock and staleness**](app:/tenants/{tenant}?tenants_tab=automock)
-page (tenant admins; see [Testing](tenant-settings.md#testing)) and are
+section (tenant admins; see [Testing](tenant-settings.md#testing)) and are
 hidden without the gate: **Sample size** (1–100), **Similarity
 threshold** (0–1, in steps of 0.05), **Lookback window (hours)**
 (1–720), **Check interval (hours)** (1–168) and **Most pending

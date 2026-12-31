@@ -789,7 +789,7 @@ by who failed:
 | 502 | the upstream failed or answered badly | `connection`, `tls`, `response_too_large`, `auth_failed`, `no_upstream`, a response body the proxy could not read, `memory_limit` when the proxy had no memory to spare for a response's step, and a type a plugin raises of its own (a Camel step's `operation_failed`) |
 
 The tenant's **Pipeline error detail**, on the **Resilience** card of the
-[**Settings**](app:/tenants/{tenant}?tenants_tab=settings) page,
+[**Settings**](app:/tenants/{tenant}?tenants_tab=settings) section,
 decides what else the answer names ([Protocol](tenant-settings.md#protocol)),
 unless a [Configuration](#the-configuration-plugin) step that ran before
 the failing step set its **Error answer detail**, which replaces it for
@@ -1340,7 +1340,7 @@ its own.
 
 A step can use the tenant's own
 [variables](variables-and-auth-profiles.md), stored once on the tenant's
-[**Variables**](app:/tenants/{tenant}?tenants_tab=variables) page, so a
+[**Variables**](app:/tenants/{tenant}?tenants_tab=variables) section, so a
 service's address or credential lives there instead of in the pipeline.
 A reference names the variable in double braces, and its kind says which
 kind of variable it reads:
@@ -3747,7 +3747,7 @@ A card's parts:
   pipeline](plugin-call.md). An [Authorize](plugin-authorize.md) step
   has no form: it links to the tenant's
   [**Authorization**](app:/tenants/{tenant}?tenants_tab=authorization)
-  page. A Call step's **Pipeline** lists the tenant's other pipelines and
+  section. A Call step's **Pipeline** lists the tenant's other pipelines and
   warns when the called one calls this one back ("Calls back into this
   pipeline …"). No step has a direction field: its section sets it.
 - **Advanced**: **On failure**, **on failure: fail** (the default) or

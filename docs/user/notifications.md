@@ -34,7 +34,7 @@ it with **View Certificates**. Both the certificate and the API-key
 checks run every four hours; the certificate one keeps a twenty-hour
 uniqueness window so the extra runs only fill in for a failed one. An
 API-key notification links to the tenant's
-[**Member API keys**](app:/tenants/{tenant}?tenants_tab=api) page and
+[**Member API keys**](app:/tenants/{tenant}?tenants_tab=api) section and
 says that an expired key's requests are being rejected. The no-CA
 warning is raised when a tenant has no active CA — on a deactivation or
 deletion, and re-checked on every certificate run — links to the
@@ -65,7 +65,7 @@ without it only the `license` ones. It updates live: an acknowledgement in
 one browser removes the banner in the others.
 
 The [**Notifications**](app:/tenants/{tenant}?tenants_tab=notifications)
-page of the tenant page, open to the same people as the page, lists
+section of the tenant page, open to the same people as the page, lists
 every notification of the tenant, acknowledged ones included — pending rows first, then the worst
 severity, then the newest — ten per page and without filters, with
 acknowledged and recovered rows shaded; the count beside the heading is

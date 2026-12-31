@@ -122,15 +122,48 @@ defmodule AlterneraWeb.Components.SettingsPageComponentsTest do
   end
 
   describe "save_bar" do
-    test "with nothing changed: no guard, Save disabled, no Discard" do
+    test "with nothing changed there is no bar and no guard" do
       assigns = %{}
-      d = doc(~H|<.save_bar prefix="p" changed={0} discard="discard" />|)
+      d = doc(~H|<div id="around"><.save_bar prefix="p" changed={0} discard="discard" /></div>|)
 
+      assert count(d, "#around") == 1
+      assert count(d, "#p-bar") == 0
       assert count(d, "#p-unsaved-guard") == 0
-      assert attr(q(d, "#p-save"), "disabled") != nil
-      assert count(d, "#p-discard") == 0
-      assert text(q(d, "#p-unsaved")) == "No unsaved changes"
-      refute attr(q(d, "#p-bar"), "class") =~ "sticky"
+    end
+
+    test "with changes to show, Review lists them; without, there is no Review" do
+      assigns = %{}
+
+      d =
+        doc(~H"""
+        <.save_bar
+          prefix="p"
+          changed={1}
+          changes={[%{label: "Pool size", from: "16", to: "25"}]}
+          discard="discard"
+        />
+        """)
+
+      assert attr(q(d, "#p-review"), "class") =~ "hidden"
+      assert attr(q(d, "#p-review-toggle"), "aria-controls") == "p-review"
+      assert text(q(d, "#p-review tbody")) =~ ~r/Pool size\s+16\s+25/
+
+      d = doc(~H|<.save_bar prefix="p" changed={1} discard="discard" />|)
+      assert count(d, "#p-review-toggle") == 0
+
+      # The question of leaving takes the toggle away, and the list with it.
+      d =
+        doc(~H"""
+        <.save_bar
+          prefix="p"
+          changed={1}
+          changes={[%{label: "Pool size", from: "16", to: "25"}]}
+          leave_to="Privacy"
+          discard="discard"
+        />
+        """)
+
+      assert count(d, "#p-review") == 0
     end
 
     test "with changes: the guard is on, the bar sticks and counts" do
@@ -189,6 +222,33 @@ defmodule AlterneraWeb.Components.SettingsPageComponentsTest do
 
       assert attr(q(d, "#nav-c"), "title") == "Gamma"
       assert count(d, "#nav-c .hero-home") == 1
+    end
+
+    test "with groups, lists the open group's entries under its row" do
+      groups = [
+        %{id: "one", name: "One", icon: "hero-home"},
+        %{id: "two", name: "Two", icon: "hero-beaker"},
+        %{id: "none", name: "None", icon: "hero-lock-closed"}
+      ]
+
+      assigns = %{groups: groups}
+
+      d =
+        doc(~H"""
+        <.side_nav id="nav" active="b" groups={@groups}>
+          <:tab id="a" label="Alpha" group="One" icon="hero-home" />
+          <:tab id="b" label="Beta" group="One" icon="hero-home" />
+          <:tab id="c" label="Gamma" group="Two" icon="hero-home" />
+        </.side_nav>
+        """)
+
+      assert attr(q(d, "#nav-group-one"), "aria-expanded") == "true"
+      assert attr(q(d, "#nav-group-two"), "aria-expanded") == "false"
+      assert attr(q(d, "#nav-group-two"), "phx-value-tab") == "c"
+      assert count(d, "#nav-group-none") == 0
+
+      assert count(d, "#nav-in-one:not([hidden]) #nav-b[aria-current=page]") == 1
+      assert count(d, "#nav-in-two[hidden][data-palette-collapsed] #nav-c") == 1
     end
   end
 

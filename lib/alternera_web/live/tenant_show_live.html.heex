@@ -156,14 +156,19 @@
     title={@tenant.name}
     kind="Tenant"
   >
-    <.side_nav id="tenant-nav" active={@active_tab} label="Tenant sections">
-      <:tab id="overview" label="Overview" group="Tenant" icon="hero-home" />
-      <:tab id="features" label="Features" group="Tenant" icon="hero-squares-2x2" />
+    <.side_nav
+      id="tenant-nav"
+      active={@active_tab}
+      label="Tenant sections"
+      groups={Groups.groups()}
+    >
+      <:tab id="overview" label="Overview" group="General" icon="hero-home" />
+      <:tab id="features" label="Features" group="General" icon="hero-squares-2x2" />
       <:tab
         :if={Alternera.Licensing.feature_enabled?(:multi_tenant)}
         id="members"
         label="Members"
-        group="Tenant"
+        group="General"
         icon="hero-users"
         count={length(@members)}
       />
@@ -171,14 +176,14 @@
         :if={Alternera.Licensing.feature_enabled?(:multi_user)}
         id="api"
         label="Member API keys"
-        group="Tenant"
+        group="General"
         icon="hero-key"
       />
       <:tab
         :if={Alternera.Licensing.feature_enabled?(:version_history)}
         id="history"
         label="History"
-        group="Tenant"
+        group="General"
         icon="hero-clock"
       />
       <:tab id="settings" label="Settings" group="Proxy" icon="hero-cog-6-tooth" />
@@ -231,7 +236,7 @@
         :if={@tab_modes.environments != :hidden}
         id="environments"
         label="Environments"
-        group={if @tab_modes.releases != :hidden, do: "Releases", else: "Testing"}
+        group={Groups.name(Groups.group_of("environments", @tab_modes))}
         icon="hero-square-3-stack-3d"
       />
       <:tab
@@ -243,8 +248,8 @@
       />
       <:tab id="storage" label="Storage" group="Operations" icon="hero-circle-stack" />
       <:tab id="performance" label="Performance" group="Operations" icon="hero-rocket-launch" />
-      <:tab id="notifications" label="Notifications" group="Operations" icon="hero-bell" />
       <:tab id="display" label="Display" group="Operations" icon="hero-adjustments-horizontal" />
+      <:tab id="notifications" label="Notifications" group="Operations" icon="hero-bell" />
       <:tab
         :if={@tab_modes.assistant != :hidden}
         id="assistant"
@@ -283,322 +288,346 @@
         on the same line. --%>
   <.no_active_ca_banner active_ca?={@tenant_has_active_ca} class="mb-4" />
 
-  <div>
-    <%!-- Environments exist while licensed, Assistant while the assistant
-          is licensed, Rate limits while licensed or while stored limits
-          still apply. See `tab_modes/1` in the LiveView. --%>
+  <SettingsFind.find_bar
+    query={@find_query}
+    tenant_name={@tenant.name}
+    found={if @find_query != "", do: found_count(@find_groups)}
+    total={@find_total}
+    filter?={filtered_group?(@active_group)}
+    show={@settings_show}
+    not_default={
+      if filtered_group?(@active_group),
+        do: SettingsIndex.not_default_count(@active_group, @tenant),
+        else: 0
+    }
+    unsaved={@settings_dirty}
+  />
+  <SettingsFind.find_results
+    :if={@find_query != ""}
+    query={@find_query}
+    groups={@find_groups}
+    edited={@settings_edited}
+  />
 
-    <div class="min-w-0">
-      <%!-- Tab Content --%>
-      <%= case @active_tab do %>
-        <% "overview" -> %>
-          <div class="space-y-6">
-            <.live_component
-              module={SettingsTab}
-              id="settings-tab"
-              page="overview"
-              tenant={@tenant}
-              current_user={@current_user}
-              assistant_fill={@assistant_fill}
-              scroll_to={@settings_scroll}
-              leave_to={@leave_to}
-            />
-            <%!-- The installation's licence, not the tenant's: this page is where a
-              Free-mode admin lands, and where the expiry notification links.
-              The Free edition holds no key, so it has no card. --%>
-            <AlterneraWeb.Components.LicenseCard.license_card
-              :if={@pro_edition}
-              status={@license_status}
-              pro={@license_pro}
-              key={@license_key}
-              check={@license_check}
-              can_manage={@can_manage_license}
-            />
-          </div>
-        <% page when page in ~w(settings privacy rate_limits automock performance display) -> %>
-          <.live_component
-            module={SettingsTab}
-            id="settings-tab"
-            page={page}
-            tenant={@tenant}
-            current_user={@current_user}
-            assistant_fill={@assistant_fill}
-            scroll_to={@settings_scroll}
-            leave_to={@leave_to}
-          />
-        <% "features" -> %>
-          <.live_component
-            module={FeaturesTab}
-            id="features-tab-component"
-            tenant={@tenant}
-            current_user={@current_user}
-            tenant_query={"?tenant_id=#{@tenant.id}"}
-          />
-        <% "api" -> %>
-          <%= if Alternera.Licensing.feature_enabled?(:multi_user) do %>
-            <.live_component
-              module={ApiTab}
-              id="api-tab"
-              tenant={@tenant}
-              current_user={@current_user}
-              timezone={@timezone}
-            />
-          <% end %>
-        <% "members" -> %>
-          <%= if Alternera.Licensing.feature_enabled?(:multi_tenant) do %>
-            <.live_component
-              module={MembersTab}
-              id="members-tab"
-              tenant={@tenant}
-              current_user={@current_user}
-              timezone={@timezone}
-            />
-          <% end %>
-        <% "clients" -> %>
-          <div class="space-y-6">
-            <%!-- Certificates come FIRST: a certificate is registered or
+  <%!-- The open group's sections, stacked (`TenantShow.Groups`). Hidden while
+        results show, not removed: a form keeps what is typed in it. --%>
+  <div
+    id="tenant-page-content"
+    phx-hook="PageSections"
+    data-active={@active_tab}
+    data-nav="tenant-nav"
+    data-sections={section_anchors(@active_group, @tab_modes)}
+    class={["alternera-group-page min-w-0", @find_query != "" && "hidden"]}
+  >
+    <div
+      :if={@active_group == nil}
+      class="text-gray-500 dark:text-gray-300 text-center py-8"
+    >
+      Unknown tab
+    </div>
+    <%= for block <- Groups.blocks(@active_group, @tab_modes) do %>
+      <%= if block == :form do %>
+        <.live_component
+          module={SettingsTab}
+          id="settings-tab"
+          page={@active_group}
+          tenant={@tenant}
+          current_user={@current_user}
+          assistant_fill={@assistant_fill}
+          scroll_to={@settings_scroll}
+          leave_to={@leave_to}
+          show={@settings_show}
+        />
+        <%!-- The installation's licence, not the tenant's: this page is where a
+                Free-mode admin lands, and where the expiry notification links.
+                The Free edition holds no key, so it has no card. --%>
+        <AlterneraWeb.Components.LicenseCard.license_card
+          :if={@pro_edition and @active_group == "general"}
+          status={@license_status}
+          pro={@license_pro}
+          key={@license_key}
+          check={@license_check}
+          can_manage={@can_manage_license}
+        />
+      <% else %>
+        <%!-- Not default and Unsaved are about the form's fields. --%>
+        <div
+          id={"tenant-section-" <> block}
+          class={[
+            block in ~w(assistant key_exchange) && "alternera-spread",
+            @settings_show != :all && "hidden"
+          ]}
+        >
+          <%= if block in @loaded_sections do %>
+            <%= case block do %>
+              <% "features" -> %>
+                <.live_component
+                  module={FeaturesTab}
+                  id="features-tab-component"
+                  tenant={@tenant}
+                  current_user={@current_user}
+                  tenant_query={"?tenant_id=#{@tenant.id}"}
+                />
+              <% "api" -> %>
+                <%= if Alternera.Licensing.feature_enabled?(:multi_user) do %>
+                  <.live_component
+                    module={ApiTab}
+                    id="api-tab"
+                    tenant={@tenant}
+                    current_user={@current_user}
+                    timezone={@timezone}
+                  />
+                <% end %>
+              <% "members" -> %>
+                <%= if Alternera.Licensing.feature_enabled?(:multi_tenant) do %>
+                  <.live_component
+                    module={MembersTab}
+                    id="members-tab"
+                    tenant={@tenant}
+                    current_user={@current_user}
+                    timezone={@timezone}
+                  />
+                <% end %>
+              <% "clients" -> %>
+                <div class="space-y-6">
+                  <%!-- Certificates come FIRST: a certificate is registered or
               generated on its own, then bound to a client while that
               user is created below. Ordering the sections this way matches
               the order of operations. --%>
-            <.live_component
-              module={AccessCertificatesTab}
-              id="access-certificates-tab"
-              tenant={@tenant}
-              current_user={@current_user}
-            />
-            <.live_component
-              module={ClientsTab}
-              id="clients-tab"
-              tenant={@tenant}
-              current_user={@current_user}
-            />
-          </div>
-        <% "certificates" -> %>
-          <.live_component
-            module={CertificatesTab}
-            id="certificates-tab"
-            tenant={@tenant}
-            current_user={@current_user}
-            timezone={@timezone}
-            viewer_params={@viewer_params}
-          />
-        <% "ssl_verification" -> %>
-          <.live_component
-            module={SslVerificationTab}
-            id="ssl-verification-tab"
-            tenant={@tenant}
-            current_user={@current_user}
-            can_manage_tenant_data={@can_manage_tenant_data}
-            timezone={@timezone}
-            show_extract_form={@show_extract_cert_form}
-            extract_form_data={@extract_form_data}
-            viewer_params={@viewer_params}
-          />
-        <% "key_exchange" -> %>
-          <.live_component
-            module={KeyExchangeTab}
-            id="key-exchange-tab"
-            tenant={@tenant}
-            current_user={@current_user}
-            timezone={@timezone}
-            leave_to={@leave_to}
-          />
-        <% "client_certificates" -> %>
-          <.live_component
-            module={ClientCertificatesTab}
-            id="client-certificates-tab"
-            tenant={@tenant}
-            current_user={@current_user}
-          />
-        <% "reverse_sites" -> %>
-          <div class="space-y-6">
-            <.live_component
-              module={ReverseSitesTab}
-              id="reverse-sites-tab"
-              tenant={@tenant}
-              current_user={@current_user}
-            />
-            <%!-- Server certificates only exist to be attached to a reverse site,
+                  <.live_component
+                    module={AccessCertificatesTab}
+                    id="access-certificates-tab"
+                    tenant={@tenant}
+                    current_user={@current_user}
+                  />
+                  <.live_component
+                    module={ClientsTab}
+                    id="clients-tab"
+                    tenant={@tenant}
+                    current_user={@current_user}
+                  />
+                </div>
+              <% "certificates" -> %>
+                <.live_component
+                  module={CertificatesTab}
+                  id="certificates-tab"
+                  tenant={@tenant}
+                  current_user={@current_user}
+                  timezone={@timezone}
+                  viewer_params={@viewer_params}
+                />
+              <% "ssl_verification" -> %>
+                <.live_component
+                  module={SslVerificationTab}
+                  id="ssl-verification-tab"
+                  tenant={@tenant}
+                  current_user={@current_user}
+                  can_manage_tenant_data={@can_manage_tenant_data}
+                  timezone={@timezone}
+                  show_extract_form={@show_extract_cert_form}
+                  extract_form_data={@extract_form_data}
+                  viewer_params={@viewer_params}
+                />
+              <% "key_exchange" -> %>
+                <.live_component
+                  module={KeyExchangeTab}
+                  id="key-exchange-tab"
+                  tenant={@tenant}
+                  current_user={@current_user}
+                  timezone={@timezone}
+                  leave_to={@leave_to}
+                />
+              <% "client_certificates" -> %>
+                <.live_component
+                  module={ClientCertificatesTab}
+                  id="client-certificates-tab"
+                  tenant={@tenant}
+                  current_user={@current_user}
+                />
+              <% "reverse_sites" -> %>
+                <div class="space-y-6">
+                  <.live_component
+                    module={ReverseSitesTab}
+                    id="reverse-sites-tab"
+                    tenant={@tenant}
+                    current_user={@current_user}
+                  />
+                  <%!-- Server certificates only exist to be attached to a reverse site,
               so they live on this page as a section below the site list. --%>
-            <.live_component
-              module={ServerCertificatesTab}
-              id="server-certificates-tab"
-              tenant={@tenant}
-              current_user={@current_user}
-            />
-          </div>
-        <% "tokens" -> %>
-          <div class="space-y-6">
-            <%!-- Trusted issuers are named by a site for sign-in by token. --%>
-            <.live_component
-              module={TrustedIssuersTab}
-              id="trusted-issuers-tab"
-              tenant={@tenant}
-              current_user={@current_user}
-            />
-            <%!-- Where clients get the tenant's own tokens, for sites that accept them. --%>
-            <.live_component
-              module={TokenEndpointSection}
-              id="token-endpoint-section"
-              tenant={@tenant}
-              current_user={@current_user}
-            />
-            <%!-- The keys a Pass client identity step and the token endpoint sign with. --%>
-            <.live_component
-              module={SigningKeysTab}
-              id="signing-keys-tab"
-              tenant={@tenant}
-            />
-          </div>
-        <% "usage_plans" -> %>
-          <%!-- Usage plans are assigned to clients, issuers and sites. --%>
-          <.live_component
-            module={UsagePlansTab}
-            id="usage-plans-tab"
-            tenant={@tenant}
-            current_user={@current_user}
-          />
-        <% "simulator" -> %>
-          <.live_component
-            module={SimulatorTab}
-            id="simulator-tab"
-            tenant={@tenant}
-            current_user={@current_user}
-            timezone={@timezone}
-          />
-        <% "environments" -> %>
-          <%= if @tab_modes.environments != :hidden do %>
-            <.live_component
-              module={EnvironmentsTab}
-              id="environments-tab"
-              tenant={@tenant}
-              current_user={@current_user}
-            />
-          <% end %>
-        <% "git_repository" -> %>
-          <.live_component
-            :if={@tab_modes.releases != :hidden}
-            module={GitConnectionSection}
-            id="git-connection"
-            tenant={@tenant}
-            current_user={@current_user}
-          />
-        <% "variables" -> %>
-          <.live_component
-            module={VariablesTab}
-            id="variables-tab"
-            tenant={@tenant}
-            current_user={@current_user}
-          />
-        <% "authorization" -> %>
-          <.live_component
-            module={AuthorizationTab}
-            id="authorization-tab"
-            tenant={@tenant}
-            current_user={@current_user}
-            is_admin={@is_tenant_admin}
-          />
-        <% "assistant" -> %>
-          <%!-- The assistant's own settings (Assistant.TenantSettings), a
+                  <.live_component
+                    module={ServerCertificatesTab}
+                    id="server-certificates-tab"
+                    tenant={@tenant}
+                    current_user={@current_user}
+                  />
+                </div>
+              <% "tokens" -> %>
+                <div class="space-y-6">
+                  <%!-- Trusted issuers are named by a site for sign-in by token. --%>
+                  <.live_component
+                    module={TrustedIssuersTab}
+                    id="trusted-issuers-tab"
+                    tenant={@tenant}
+                    current_user={@current_user}
+                  />
+                  <%!-- Where clients get the tenant's own tokens, for sites that accept them. --%>
+                  <.live_component
+                    module={TokenEndpointSection}
+                    id="token-endpoint-section"
+                    tenant={@tenant}
+                    current_user={@current_user}
+                  />
+                  <%!-- The keys a Pass client identity step and the token endpoint sign with. --%>
+                  <.live_component
+                    module={SigningKeysTab}
+                    id="signing-keys-tab"
+                    tenant={@tenant}
+                  />
+                </div>
+              <% "usage_plans" -> %>
+                <%!-- Usage plans are assigned to clients, issuers and sites. --%>
+                <.live_component
+                  module={UsagePlansTab}
+                  id="usage-plans-tab"
+                  tenant={@tenant}
+                  current_user={@current_user}
+                />
+              <% "simulator" -> %>
+                <.live_component
+                  module={SimulatorTab}
+                  id="simulator-tab"
+                  tenant={@tenant}
+                  current_user={@current_user}
+                  timezone={@timezone}
+                />
+              <% "environments" -> %>
+                <%= if @tab_modes.environments != :hidden do %>
+                  <.live_component
+                    module={EnvironmentsTab}
+                    id="environments-tab"
+                    tenant={@tenant}
+                    current_user={@current_user}
+                  />
+                <% end %>
+              <% "git_repository" -> %>
+                <.live_component
+                  :if={@tab_modes.releases != :hidden}
+                  module={GitConnectionSection}
+                  id="git-connection"
+                  tenant={@tenant}
+                  current_user={@current_user}
+                />
+              <% "variables" -> %>
+                <.live_component
+                  module={VariablesTab}
+                  id="variables-tab"
+                  tenant={@tenant}
+                  current_user={@current_user}
+                />
+              <% "authorization" -> %>
+                <.live_component
+                  module={AuthorizationTab}
+                  id="authorization-tab"
+                  tenant={@tenant}
+                  current_user={@current_user}
+                  is_admin={@is_tenant_admin}
+                />
+              <% "assistant" -> %>
+                <%!-- The assistant's own settings (Assistant.TenantSettings), a
                 component of its own: they are not Tenant attributes and save
                 through TenantConfig.put/3. --%>
-          <.live_component
-            :if={@tab_modes.assistant != :hidden}
-            module={AssistantSection}
-            id="tenant-assistant-section"
-            tenant={@tenant}
-            current_user={@current_user}
-            is_tenant_admin={@is_tenant_admin}
-            leave_to={@leave_to}
-          />
-        <% "assistant_conventions" -> %>
-          <.live_component
-            :if={@tab_modes.assistant != :hidden}
-            module={AlterneraWeb.TenantShow.ConventionsSection}
-            id="tenant-conventions-section"
-            tenant={@tenant}
-            current_user={@current_user}
-            is_tenant_admin={@is_tenant_admin}
-          />
-        <% "assistant_context" -> %>
-          <.live_component
-            :if={@tab_modes.assistant != :hidden}
-            module={AlterneraWeb.TenantShow.ContextSection}
-            id="tenant-context-section"
-            tenant={@tenant}
-            current_user={@current_user}
-            is_tenant_admin={@is_tenant_admin}
-          />
-        <% "assistant_recipes" -> %>
-          <.live_component
-            :if={@tab_modes.assistant != :hidden}
-            module={AlterneraWeb.TenantShow.RecipesSection}
-            id="tenant-recipes-section"
-            tenant={@tenant}
-            current_user={@current_user}
-            is_tenant_admin={@is_tenant_admin}
-            recipe_from={@recipe_from}
-          />
-        <% "notifications" -> %>
-          <.live_component
-            module={NotificationsTab}
-            id="notifications-tab"
-            tenant={@tenant}
-            current_user={@current_user}
-            timezone={@timezone}
-          />
-        <% "plugins" -> %>
-          <.live_component
-            module={AlterneraWeb.Admin.PluginsTab}
-            id="plugins-tab"
-            tenant={@tenant}
-            current_user={@current_user}
-            can_manage={@can_manage_tenant_data}
-          />
-        <% "storage" -> %>
-          <.live_component
-            module={StorageTab}
-            id="storage-tab"
-            tenant={@tenant}
-            current_user={@current_user}
-            can_manage_tenant_data={@can_manage_tenant_data}
-            data_stats={@data_stats}
-            default_partition_rows={@default_partition_rows}
-            interval_transition={@interval_transition}
-          />
-          <div class="mt-6">
-            <.live_component
-              module={SettingsTab}
-              id="settings-tab"
-              page="storage"
-              tenant={@tenant}
-              current_user={@current_user}
-              assistant_fill={@assistant_fill}
-              scroll_to={@settings_scroll}
-              leave_to={@leave_to}
-            />
-          </div>
-        <% "history" -> %>
-          <%= if Alternera.Licensing.feature_enabled?(:version_history) do %>
-            <div class="alternera-card p-6">
-              <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4 flex items-center gap-2">
-                History <.help_link topic={:version_history} />
-              </h2>
-              <.live_component
-                module={AlterneraWeb.Components.VersionHistory}
-                id="tenant-settings-history"
-                version_module={Alternera.Accounts.Tenant.Version}
-                resource_id={@tenant.id}
-                resource_label="Settings"
-                current_user={@current_user}
-              />
+                <.live_component
+                  :if={@tab_modes.assistant != :hidden}
+                  module={AssistantSection}
+                  id="tenant-assistant-section"
+                  tenant={@tenant}
+                  current_user={@current_user}
+                  is_tenant_admin={@is_tenant_admin}
+                  leave_to={@leave_to}
+                />
+              <% "assistant_conventions" -> %>
+                <.live_component
+                  :if={@tab_modes.assistant != :hidden}
+                  module={AlterneraWeb.TenantShow.ConventionsSection}
+                  id="tenant-conventions-section"
+                  tenant={@tenant}
+                  current_user={@current_user}
+                  is_tenant_admin={@is_tenant_admin}
+                />
+              <% "assistant_context" -> %>
+                <.live_component
+                  :if={@tab_modes.assistant != :hidden}
+                  module={AlterneraWeb.TenantShow.ContextSection}
+                  id="tenant-context-section"
+                  tenant={@tenant}
+                  current_user={@current_user}
+                  is_tenant_admin={@is_tenant_admin}
+                />
+              <% "assistant_recipes" -> %>
+                <.live_component
+                  :if={@tab_modes.assistant != :hidden}
+                  module={AlterneraWeb.TenantShow.RecipesSection}
+                  id="tenant-recipes-section"
+                  tenant={@tenant}
+                  current_user={@current_user}
+                  is_tenant_admin={@is_tenant_admin}
+                  recipe_from={@recipe_from}
+                />
+              <% "notifications" -> %>
+                <.live_component
+                  module={NotificationsTab}
+                  id="notifications-tab"
+                  tenant={@tenant}
+                  current_user={@current_user}
+                  timezone={@timezone}
+                />
+              <% "plugins" -> %>
+                <.live_component
+                  module={AlterneraWeb.Admin.PluginsTab}
+                  id="plugins-tab"
+                  tenant={@tenant}
+                  current_user={@current_user}
+                  can_manage={@can_manage_tenant_data}
+                />
+              <% "storage" -> %>
+                <.live_component
+                  module={StorageTab}
+                  id="storage-tab"
+                  tenant={@tenant}
+                  current_user={@current_user}
+                  can_manage_tenant_data={@can_manage_tenant_data}
+                  data_stats={@data_stats}
+                  default_partition_rows={@default_partition_rows}
+                  interval_transition={@interval_transition}
+                />
+              <% "history" -> %>
+                <%= if Alternera.Licensing.feature_enabled?(:version_history) do %>
+                  <div class="alternera-card p-6">
+                    <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4 flex items-center gap-2">
+                      History <.help_link topic={:version_history} />
+                    </h2>
+                    <.live_component
+                      module={AlterneraWeb.Components.VersionHistory}
+                      id="tenant-settings-history"
+                      version_module={Alternera.Accounts.Tenant.Version}
+                      resource_id={@tenant.id}
+                      resource_label="Settings"
+                      current_user={@current_user}
+                    />
+                  </div>
+                <% end %>
+            <% end %>
+          <% else %>
+            <div
+              id={"tenant-section-" <> block <> "-waiting"}
+              data-load={block}
+              class="alternera-card flex min-h-48 items-center justify-center p-6 text-sm text-gray-600 dark:text-gray-300"
+            >
+              Loading {Groups.label(block)}…
             </div>
           <% end %>
-        <% _ -> %>
-          <div class="text-gray-500 dark:text-gray-300 text-center py-8">
-            Unknown tab
-          </div>
+        </div>
       <% end %>
-    </div>
+    <% end %>
   </div>
 </Layouts.app>

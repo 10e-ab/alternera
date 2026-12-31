@@ -333,7 +333,7 @@ where the proxy port is reachable through such a bridge, every client
 behind it arrives from that address and would be admitted. An
 installation seeded by an earlier version has the address; remove it,
 or the whole client, on the tenant's
-[**Clients**](app:/tenants/{tenant}?tenants_tab=clients) page; see
+[**Clients**](app:/tenants/{tenant}?tenants_tab=clients) section; see
 [allowing a client by IP address](members-and-clients.md#allowing-a-client-by-ip-address).
 
 Now open the web UI. While the seeded account is unclaimed, the sign-in

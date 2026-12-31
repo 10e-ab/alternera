@@ -1,4 +1,4 @@
-<div id={@id} class="space-y-6">
+<div id={@id} class="alternera-spread space-y-6">
   <%!-- Without :multi_user the installation's card below is the one
        Assistant card, with this tenant's data access in it. --%>
   <%= if not @installation_card? and @can_edit? do %>
@@ -12,7 +12,7 @@
       phx-change="validate"
       phx-submit="save"
       phx-target={@myself}
-      class="space-y-6"
+      class="alternera-spread space-y-6"
     >
       <.settings_section
         id="tenant-settings-assistant"
@@ -65,12 +65,14 @@
               <span :if={@form[:users].value == "chosen"} id="tenant-assistant-chosen-note">
                 Tenant admins too; the other members are picked on the
                 <%= if @multi_tenant? do %>
-                  <.link
+                  <button
+                    type="button"
                     id="tenant-assistant-members-link"
-                    patch={~p"/tenants/#{@tenant_id}?tenants_tab=members"}
+                    phx-click="switch_tab"
+                    phx-value-tab="members"
                     class="text-indigo-600 dark:text-indigo-300 hover:underline"
                   >
-                  Tenant Members tab</.link>.
+                  Tenant Members tab</button>.
                 <% else %>
                   Tenant Members tab.
                 <% end %>
@@ -559,12 +561,14 @@
             >
               Members are picked on the
               <%= if @multi_tenant? do %>
-                <.link
+                <button
+                  type="button"
                   id="tenant-assistant-members-link"
-                  patch={~p"/tenants/#{@tenant_id}?tenants_tab=members"}
+                  phx-click="switch_tab"
+                  phx-value-tab="members"
                   class="text-indigo-600 dark:text-indigo-300 hover:underline"
                 >
-                    Tenant Members tab</.link>.
+                    Tenant Members tab</button>.
               <% else %>
                 Tenant Members tab.
               <% end %>

@@ -67,6 +67,10 @@ defmodule AlterneraWeb.TenantShow.VariablesTab do
   end
 
   @impl true
+  # An environment was added, renamed or deleted beside this section.
+  def update(%{reload_environments: true}, socket),
+    do: {:ok, load_environments_and_variables(socket)}
+
   def update(%{tenant: tenant, current_user: current_user} = _assigns, socket) do
     socket =
       socket

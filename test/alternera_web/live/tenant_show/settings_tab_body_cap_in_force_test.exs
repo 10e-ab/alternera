@@ -71,7 +71,7 @@ defmodule AlterneraWeb.TenantShow.SettingsTabBodyCapInForceTest do
 
     refute has_element?(view, "#tenant-settings-body-inspect-max-bytes[value='8388608']")
     refute has_element?(view, "#tenant-settings-body-match-max-bytes[value='4194304']")
-    assert has_element?(view, "#tenant-settings-unsaved", "No unsaved changes")
+    refute has_element?(view, "#tenant-settings-bar")
   end
 
   test "saving another change in the section succeeds and stores the ceilings", %{
@@ -85,7 +85,7 @@ defmodule AlterneraWeb.TenantShow.SettingsTabBodyCapInForceTest do
     |> render_submit()
 
     refute has_element?(view, "#edit-proxy-form-error")
-    assert has_element?(view, "#tenant-settings-unsaved", "No unsaved changes")
+    refute has_element?(view, "#tenant-settings-bar")
 
     saved = stored(tenant)
     assert saved.spool_threshold_bytes == 262_144
