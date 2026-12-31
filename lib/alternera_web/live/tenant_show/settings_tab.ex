@@ -2,11 +2,12 @@ defmodule AlterneraWeb.TenantShow.SettingsTab do
   @moduledoc """
   The tenant page's edit-in-place settings pages: Overview (basic
   information), Settings, Privacy, Rate limits, Auto-mock and staleness,
-  Performance, Storage and Display. The tenant page passes `page`, one of
-  `pages/0`; each page shows the sections `sections_of/1` lists, always
-  editable, in one form.
+  Performance, Storage and Display. The settings pages of one group of the
+  tenant page (`TenantShow.Groups`) are one form: the tenant page passes the
+  group as `page`, and the form shows the sections `sections_of/1` lists,
+  always editable.
 
-  ## One form per page
+  ## One form per group
 
   The form holds every field of the page's sections (`form_data`), next to
   the same fields built from the stored tenant (`saved_form`). A field whose
@@ -22,8 +23,8 @@ defmodule AlterneraWeb.TenantShow.SettingsTab do
   order (`Tenant.update/3` with the section's params, its cache refresh and
   its pool side effects, exactly as each card's own Save did). A section
   that fails keeps its edits and shows its error; the others are saved and
-  stop counting as changed. The tenant page is told how many fields are
-  unsaved (`{:dirty, count}`), so leaving the page asks first; while any
+  stop counting as changed. The tenant page is told which fields are
+  unsaved (`{:edited, fields}`), so leaving the page asks first; while any
   are, `UnsavedGuard` asks before a reload or a navigation away.
 
   The assistant's own card is not here: it is the Settings page of the
@@ -57,6 +58,8 @@ defmodule AlterneraWeb.TenantShow.SettingsTab do
   alias Alternera.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder}
   alias Alternera.Settings
   alias Alternera.Settings.Defaults
+  alias AlterneraWeb.TenantShow.Groups
+  alias AlterneraWeb.TenantShow.SettingsIndex
   alias Ash.Resource.Info, as: ResourceInfo
   import AlterneraWeb.ProxyMonitor.Shared.FormatHelpers, only: [format_bytes: 1]
 
@@ -170,7 +173,29 @@ defmodule AlterneraWeb.TenantShow.SettingsTab do
 
   @impl true
   def mount(socket) do
-    # Merge general defaults with pool defaults and storage defaults
+    socket =
+      socket
+      |> assign(:page, nil)
+      |> assign(:sections, [])
+      |> assign(:form_tenant, nil)
+      |> assign(:form_data, %{})
+      |> assign(:saved_form, %{})
+      |> assign(:changed, MapSet.new())
+      |> assign(:not_default, MapSet.new())
+      |> assign(:show, :all)
+      |> assign(:errors, %{})
+      |> assign(:reported_dirty, MapSet.new())
+      |> assign(:defaults, defaults())
+      |> assign(:assistant_filled, nil)
+      |> assign(:assistant_refs, MapSet.new())
+      |> assign(:body_off_confirm, nil)
+      |> assign(:leave_to, nil)
+
+    {:ok, socket}
+  end
+
+  # The general defaults with the pools', the storage limits' and the rest.
+  defp defaults do
     storage_defaults = %{
       body_max_size_bytes: Defaults.body_max_size_bytes(),
       websocket_max_body_size_bytes: Defaults.websocket_max_body_size_bytes()
@@ -183,32 +208,71 @@ defmodule AlterneraWeb.TenantShow.SettingsTab do
 
     store_defaults = Map.new(@store_fields, &{&1, apply(Defaults, &1, [])})
 
-    all_defaults =
-      Defaults.all()
-      |> Map.merge(Defaults.pool_defaults())
-      |> Map.merge(storage_defaults)
-      |> Map.merge(monitor_defaults)
-      |> Map.merge(store_defaults)
-      |> Map.merge(trigger_defaults())
-      |> Map.merge(async_defaults())
+    Defaults.all()
+    |> Map.merge(Defaults.pool_defaults())
+    |> Map.merge(storage_defaults)
+    |> Map.merge(monitor_defaults)
+    |> Map.merge(store_defaults)
+    |> Map.merge(trigger_defaults())
+    |> Map.merge(async_defaults())
+  end
 
-    socket =
-      socket
-      |> assign(:page, nil)
-      |> assign(:sections, [])
-      |> assign(:form_tenant, nil)
-      |> assign(:form_data, %{})
-      |> assign(:saved_form, %{})
-      |> assign(:changed, MapSet.new())
-      |> assign(:errors, %{})
-      |> assign(:reported_dirty, 0)
-      |> assign(:defaults, all_defaults)
-      |> assign(:assistant_filled, nil)
-      |> assign(:assistant_refs, MapSet.new())
-      |> assign(:body_off_confirm, nil)
-      |> assign(:leave_to, nil)
+  @doc "A section's fields as its form shows them, from the stored tenant."
+  @spec stored_form(String.t(), Tenant.t()) :: map()
+  def stored_form(section, tenant), do: build_section_form_data(section, tenant, %{})
 
-    {:ok, socket}
+  @doc """
+  The fields of a section whose stored value is not what a new tenant has. An
+  empty field, and the default typed out, are the default. The name and the
+  slug have none.
+  """
+  @spec not_default(String.t(), Tenant.t()) :: MapSet.t(String.t())
+  def not_default("basic", _tenant), do: MapSet.new()
+
+  def not_default(section, tenant) do
+    default = stored_form(section, default_tenant())
+
+    for {field, value} <- stored_form(section, tenant),
+        canonical(in_force(field, value)) != canonical(in_force(field, default[field])),
+        into: MapSet.new(),
+        do: field
+  end
+
+  @doc "What applies for a field's form value: the default when it is empty and there is one."
+  @spec in_force(String.t(), String.t() | [String.t()] | nil) :: String.t() | [String.t()]
+  def in_force(field, blank) when blank in [nil, ""] do
+    if field in empty_is_default(),
+      do: defaults() |> Map.get(String.to_existing_atom(field)) |> to_string(),
+      else: ""
+  end
+
+  def in_force(_field, value), do: value
+
+  # The fields whose empty box means the default, not "nothing".
+  defp empty_is_default do
+    Enum.map(
+      @pool_tuning_fields ++ @storage_tuning_fields ++ @monitor_fields ++ @store_fields,
+      &Atom.to_string/1
+    )
+  end
+
+  # A tenant as it is created: the attributes' own defaults, under the
+  # installation's (`Tenant`'s create applies the same).
+  defp default_tenant do
+    attributes =
+      for %{name: name, default: default} <- ResourceInfo.attributes(Tenant),
+          not is_nil(default),
+          into: %{},
+          do: {name, if(is_function(default, 0), do: default.(), else: default)}
+
+    struct(Tenant, Map.merge(attributes, Defaults.all()))
+  end
+
+  @doc "The Store and cache card's fields: `{field, label}`."
+  @spec store_field_labels() :: [{String.t(), String.t()}]
+  def store_field_labels do
+    for spec <- store_field_specs(),
+        do: {Atom.to_string(spec.field), "#{spec.label} (#{store_unit_label(spec.unit)})"}
   end
 
   @doc "The sections, as `?group=` names them."
@@ -219,12 +283,15 @@ defmodule AlterneraWeb.TenantShow.SettingsTab do
   @spec pages() :: [String.t()]
   def pages, do: Enum.map(@pages, &elem(&1, 0))
 
-  @doc "The sections a page edits, in the order it shows and saves them."
+  @doc """
+  The sections a page edits, in the order it shows and saves them; for a group
+  (`TenantShow.Groups`), those of every settings page in it.
+  """
   @spec sections_of(String.t()) :: [String.t()]
   def sections_of(page) do
     case List.keyfind(@pages, page, 0) do
       {^page, sections} -> sections
-      nil -> []
+      nil -> page |> Groups.form_pages() |> Enum.flat_map(&sections_of/1)
     end
   end
 
@@ -269,6 +336,7 @@ defmodule AlterneraWeb.TenantShow.SettingsTab do
       |> assign(:current_user, current_user)
       |> assign(:can_edit_slug, can_edit_slug?(current_user))
       |> assign(:leave_to, assigns[:leave_to])
+      |> assign(:show, assigns[:show] || :all)
       |> assign(:lapsed_gates, lapsed_gates(tenant))
       |> assign(:masking_access, masking_access?())
       |> assign_mask_pattern_problems(tenant)
@@ -295,6 +363,7 @@ defmodule AlterneraWeb.TenantShow.SettingsTab do
         |> assign(:page, page)
         |> assign(:sections, sections_of(page))
         |> assign(:form_tenant, tenant)
+        |> assign_not_default(page, tenant)
         |> assign(:saved_form, saved)
         |> assign(:form_data, saved)
         |> assign(:errors, %{})
@@ -307,6 +376,7 @@ defmodule AlterneraWeb.TenantShow.SettingsTab do
 
         socket
         |> assign(:form_tenant, tenant)
+        |> assign_not_default(page, tenant)
         |> assign(:saved_form, saved)
         |> assign(:form_data, Map.merge(saved, edits))
         |> assign_changed()
@@ -315,6 +385,16 @@ defmodule AlterneraWeb.TenantShow.SettingsTab do
         socket
     end
   end
+
+  defp assign_not_default(socket, page, tenant),
+    do:
+      assign(
+        socket,
+        :not_default,
+        page
+        |> sections_of()
+        |> Enum.reduce(MapSet.new(), &MapSet.union(&2, not_default(&1, tenant)))
+      )
 
   defp build_page_form_data(page, tenant, defaults) do
     page
@@ -367,11 +447,11 @@ defmodule AlterneraWeb.TenantShow.SettingsTab do
 
   # The tenant page asks before leaving while this is above zero.
   defp report_dirty(socket) do
-    count = MapSet.size(socket.assigns.changed)
+    changed = socket.assigns.changed
 
-    if count != socket.assigns.reported_dirty do
-      notify_parent({:dirty, count})
-      assign(socket, :reported_dirty, count)
+    if changed != socket.assigns.reported_dirty do
+      notify_parent({:edited, changed})
+      assign(socket, :reported_dirty, changed)
     else
       socket
     end
@@ -403,7 +483,12 @@ defmodule AlterneraWeb.TenantShow.SettingsTab do
   defp ref_of(%{ref: ref}), do: {:fill, ref}
 
   defp scroll_to_card(socket, {section, _ref}),
-    do: push_event(socket, "assistant:scroll_to", %{id: card_id(section)})
+    do: reveal_card(socket, section)
+
+  # The `PageSections` hook brings the card into view and keeps it there while
+  # the group's other sections load above it.
+  defp reveal_card(socket, section),
+    do: push_event(socket, "settings:reveal", %{field: nil, card: card_id(section)})
 
   defp apply_assistant_fill(socket, %{section: section} = fill) do
     tenant = socket.assigns.tenant
@@ -442,7 +527,7 @@ defmodule AlterneraWeb.TenantShow.SettingsTab do
           changes: fill.changes
         })
         |> push_event("assistant:mark_filled", %{form: form_id(), names: fields})
-        |> push_event("assistant:scroll_to", %{id: card_id(section)})
+        |> reveal_card(section)
     end
   end
 
@@ -748,6 +833,7 @@ defmodule AlterneraWeb.TenantShow.SettingsTab do
     socket
     |> assign(:tenant, tenant)
     |> assign(:form_tenant, tenant)
+    |> assign_not_default(socket.assigns.page, tenant)
     |> assign(:saved_form, stored)
     |> assign(:form_data, Map.merge(form_data, Map.take(stored, saved_fields)))
     |> assign(:errors, errors)
@@ -755,7 +841,12 @@ defmodule AlterneraWeb.TenantShow.SettingsTab do
     |> then(&if(errors == %{}, do: end_assistant_fill(&1), else: &1))
     |> assign_changed()
     |> report_dirty()
+    |> reveal_failed(Enum.find(sections, &is_map_key(errors, &1)))
   end
+
+  # The refused card may be far from where Save was pressed.
+  defp reveal_failed(socket, nil), do: socket
+  defp reveal_failed(socket, section), do: reveal_card(socket, section)
 
   defp save_section(tenant, current_user, section, form_data) do
     if pro_only_section?(section) and not section_feature_enabled?(section) do

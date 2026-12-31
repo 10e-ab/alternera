@@ -81,7 +81,8 @@ defmodule AlterneraWeb.TenantShow.ConventionsSectionTest do
     assert has_element?(view, "#tenant-conventions-section")
     assert has_element?(view, "a[data-help-topic=conventions]")
     assert has_element?(view, "#conventions-empty")
-    refute has_element?(view, "#tenant-assistant-section")
+    # The group is one page: what was open above it stays.
+    assert has_element?(view, "#tenant-assistant-section")
 
     # A link opens the page directly; the Configuration page has no
     # Assistant card any more.

@@ -19,7 +19,7 @@ hourly, daily or monthly interval and another cadence are
 
 ## The storage tab
 
-The [**Storage**](app:/tenants/{tenant}?tenants_tab=storage) page of the
+The [**Storage**](app:/tenants/{tenant}?tenants_tab=storage) section of the
 tenant page, under **Operations**, shows the figures and holds the
 retention policy. Below them it edits two settings cards in place,
 **Large payload file storage** and **Body size limits**

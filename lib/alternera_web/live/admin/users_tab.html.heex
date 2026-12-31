@@ -1,28 +1,33 @@
 <div id="admin-users">
-  <%!-- Search Box --%>
-  <.alternera_filter_panel
+  <.list_toolbar
     id="users-filter-form"
     active_filter_count={if @user_search != "", do: 1, else: 0}
-    displayed_count={@displayed_count}
-    total_count={@total_count}
-    item_type="users"
-    filter_description="Search users by email or name"
-    clear_event="clear_user_filters"
     filter_event="search_users"
+    clear_event="clear_user_filters"
+    refresh_event={nil}
     target={@myself}
   >
     <.alternera_filter_text_input
+      compact
       label="Search Users"
       name="user_search"
       value={@user_search}
       placeholder="Search users by email or name..."
+      class="min-w-[12rem] max-w-sm flex-1"
       phx-keyup="search_users"
       phx-target={@myself}
       phx-debounce="300"
     />
-
-    <:help><.help_link topic={:admin_users} /></:help>
-  </.alternera_filter_panel>
+    <:right>
+      <.shown_count
+        shown={@displayed_count}
+        total={@total_count}
+        noun="users"
+        loading={@list_loading}
+      />
+      <.help_link topic={:admin_users} />
+    </:right>
+  </.list_toolbar>
 
   <%!-- Users Table --%>
   <div data-palette-section="Users">

@@ -186,7 +186,7 @@ user after a licence lapse although the entry is gone. A direct link to
 the page without the feature renders an empty page.
 
 A membership joins one user to one tenant with a role. The tenant page's
-[**Members**](app:/tenants/{tenant}?tenants_tab=members) page
+[**Members**](app:/tenants/{tenant}?tenants_tab=members) section
 lists them with **User**, **Role**, **Joined** (in your timezone) and
 **Actions**, ten rows per page, in the order the members joined. The
 email is struck through when the membership is disabled, and under it
@@ -277,7 +277,7 @@ counts, so `Billing` and `billing` are two names), a generated username of
 the form
 `client_<16 hex digits>`, an **Active** flag, and the
 [authentication methods](#authentication-methods) below. The tenant page's
-[**Clients**](app:/tenants/{tenant}?tenants_tab=clients) page
+[**Clients**](app:/tenants/{tenant}?tenants_tab=clients) section
 (`?tenants_tab=clients`) lists them with **Name** (display name, username,
 **Active** or **Inactive**), **Authentication**, **Usage** (**Requests
 (24h)** and **Last used**) and **Actions**, by display name, ten rows
@@ -371,7 +371,7 @@ Three further switches, all off by default:
   without it those are ordinary request headers. The tenant's
   **Auto-mock headers** switches (on the
   [**Auto-mock and staleness**](app:/tenants/{tenant}?tenants_tab=automock)
-  page) have to be on as well. Switch it on for
+  section) have to be on as well. Switch it on for
   the client a test suite or a recording session runs as, not for the
   clients that ordinary programs share: whoever holds the credential can then
   overwrite and delete mocks. Such a client shows a **Test control** badge
@@ -754,7 +754,7 @@ SHA-256 fingerprint, which must be unique across the whole
 installation, and never validates the chain — the issuer is irrelevant,
 so a self-signed certificate works. The **Access Certificates** section
 sits above the list on the
-[**Clients**](app:/tenants/{tenant}?tenants_tab=clients) page, because
+[**Clients**](app:/tenants/{tenant}?tenants_tab=clients) section, because
 certificates are registered first and assigned to a client
 afterwards; an **Unassigned** certificate authenticates as nobody.
 

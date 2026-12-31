@@ -2,9 +2,10 @@ defmodule AlterneraWeb.Components.ListToolbar do
   @moduledoc """
   What stands above a list shown as a tree or a table: `list_toolbar/1`, one
   card with the filters on its first line and the grouping, the count and the
-  view on its second; `organize_by/1`, the levels a tree groups by (Search
-  and Resources, whose filters are a search of their own, use it alone); and
-  `attention_strip/1`, what needs looking at in the list.
+  view on its second (a list with nothing to group by has it all on one);
+  `organize_by/1`, the levels a tree groups by (Search and Resources, whose
+  filters are a search of their own, use it alone); and `attention_strip/1`,
+  what needs looking at in the list.
 
   Every event goes to `target` when one is given and to the LiveView
   otherwise.
@@ -21,14 +22,25 @@ defmodule AlterneraWeb.Components.ListToolbar do
   attr :active_filter_count, :integer, default: 0
   attr :filter_event, :string, default: "update_filters"
   attr :clear_event, :string, default: "clear_filters"
-  attr :refresh_event, :string, default: "refresh_list"
+
+  attr :refresh_event, :any,
+    default: "refresh_list",
+    doc: "the event Refresh sends; nil draws no Refresh, for a list with nothing to reload it"
+
   attr :refresh_id, :string, default: nil
   attr :loading, :boolean, default: false
   attr :target, :any, default: nil
 
   slot :inner_block, required: true, doc: "the filters, `compact`"
-  slot :left, doc: "the second line's left side: the grouping"
-  slot :right, doc: "the second line's right side: count, versions, view"
+
+  slot :left,
+    doc: "the second line's left side: the grouping; without it there is no second line"
+
+  slot :right,
+    doc:
+      "the second line's right side: count, versions, view; without `left`, " <>
+        "it ends the first line"
+
   slot :below, doc: "a line of its own under both, such as the opened compile controls"
 
   def list_toolbar(assigns) do
@@ -42,7 +54,14 @@ defmodule AlterneraWeb.Components.ListToolbar do
           phx-change={@filter_event}
           phx-submit={@filter_event}
           phx-target={@target}
-          class="flex min-w-0 flex-1 flex-wrap items-center gap-2"
+          class={
+            [
+              "flex flex-1 flex-wrap items-center gap-2",
+              # Beside the count, the fields keep their width and the count
+              # moves to a line under them where the two do not fit.
+              if(@left == [], do: "min-w-[16rem]", else: "min-w-0")
+            ]
+          }
         >
           {render_slot(@inner_block)}
           <.clear_filters_button
@@ -51,7 +70,11 @@ defmodule AlterneraWeb.Components.ListToolbar do
             phx-target={@target}
           />
         </form>
+        <%= if @left == [] do %>
+          {render_slot(@right)}
+        <% end %>
         <.refresh_button
+          :if={@refresh_event}
           id={@refresh_id}
           compact
           loading={@loading}
@@ -61,7 +84,7 @@ defmodule AlterneraWeb.Components.ListToolbar do
       </div>
       <%!-- One flow of controls, so a narrow line fills before it breaks;
            `shown_count/1`, first on the right, pushes the rest over. --%>
-      <div class="alternera-toolbar-row" data-palette-section="View">
+      <div :if={@left != []} class="alternera-toolbar-row" data-palette-section="View">
         {render_slot(@left)}
         {render_slot(@right)}
       </div>

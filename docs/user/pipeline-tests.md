@@ -67,7 +67,7 @@ second run.
 
 A body over 64 KB is recorded whole only for a host on the **Large
 payload file storage** card of the tenant's
-[**Storage**](app:/tenants/{tenant}?tenants_tab=storage) page, or when a
+[**Storage**](app:/tenants/{tenant}?tenants_tab=storage) section, or when a
 [Configuration step](pipelines.md#the-configuration-plugin) keeps
 large bodies in files; elsewhere the recording keeps its first 64 KB
 ([storing large bodies](recording.md#storing-and-downloading-large-bodies)). When the request body,

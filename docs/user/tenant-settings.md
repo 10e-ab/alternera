@@ -29,7 +29,7 @@ requests and tests open the [monitor](app:/monitor) and
 counts otherwise. The counts fill in a moment after the page opens.
 Requests is the database's catalogue estimate for the tenant's own
 tables, the same figure the
-[Storage](app:/tenants/{tenant}?tenants_tab=storage) page shows, so it
+[Storage](app:/tenants/{tenant}?tenants_tab=storage) section shows, so it
 moves when the tables are analysed rather than on every request.
 
 The **Actions** menu beside the name holds **System settings** (for a
@@ -68,18 +68,21 @@ the `multi_tenant` feature **Back to Tenants** in the sidebar returns a super ad
 page's [Tenants](app:/admin?admin_tab=tenants) tab, and while you are
 here the sidebar's **Admin** link comes back to this tenant.
 
-### The tabs
+### The groups
 
-The page's sections are listed in the sidebar, in groups. Each has a
-`?tenants_tab=` id, so a link opens it:
+The sidebar lists nine groups. A group is one page with its sections
+below each other; under the open group the sidebar lists them and marks
+the one in view. Pick one to go to it. A section further down loads when
+you come near it. Each section has a `?tenants_tab=` id, so a link opens
+its group there:
 
-| Group | Entry | id | Shown when |
+| Group | Section | id | Shown when |
 |-------|-------|----|------------|
-| Tenant | [Overview](app:/tenants/{tenant}?tenants_tab=overview) | `overview` | always (the default) |
-| Tenant | [Features](app:/tenants/{tenant}?tenants_tab=features) | `features` | always |
-| Tenant | [Members](app:/tenants/{tenant}?tenants_tab=members) | `members` | `multi_tenant` |
-| Tenant | [Member API keys](app:/tenants/{tenant}?tenants_tab=api) | `api` | `multi_user` |
-| Tenant | [History](app:/tenants/{tenant}?tenants_tab=history) | `history` | `version_history` |
+| General | [Overview](app:/tenants/{tenant}?tenants_tab=overview) | `overview` | always (the default) |
+| General | [Features](app:/tenants/{tenant}?tenants_tab=features) | `features` | always |
+| General | [Members](app:/tenants/{tenant}?tenants_tab=members) | `members` | `multi_tenant` |
+| General | [Member API keys](app:/tenants/{tenant}?tenants_tab=api) | `api` | `multi_user` |
+| General | [History](app:/tenants/{tenant}?tenants_tab=history) | `history` | `version_history` |
 | Proxy | [Settings](app:/tenants/{tenant}?tenants_tab=settings) | `settings` | always |
 | Proxy | [Privacy](app:/tenants/{tenant}?tenants_tab=privacy) | `privacy` | always |
 | Proxy | [Rate limits](app:/tenants/{tenant}?tenants_tab=rate_limits) | `rate_limits` | `rate_limiting`, or stored limits after a lapse |
@@ -98,23 +101,41 @@ The page's sections are listed in the sidebar, in groups. Each has a
 | Releases | [Git repository](app:/tenants/{tenant}?tenants_tab=git_repository) | `git_repository` | `environments` |
 | Operations | [Storage](app:/tenants/{tenant}?tenants_tab=storage) | `storage` | always |
 | Operations | [Performance](app:/tenants/{tenant}?tenants_tab=performance) | `performance` | always |
-| Operations | [Notifications](app:/tenants/{tenant}?tenants_tab=notifications) | `notifications` | always |
 | Operations | [Display](app:/tenants/{tenant}?tenants_tab=display) | `display` | always |
+| Operations | [Notifications](app:/tenants/{tenant}?tenants_tab=notifications) | `notifications` | always |
 | Assistant | [Settings](app:/tenants/{tenant}?tenants_tab=assistant) | `assistant` | `assistant` (free, on in every edition) |
 | Assistant | [Conventions](app:/tenants/{tenant}?tenants_tab=assistant_conventions) | `assistant_conventions` | `assistant` |
 | Assistant | [Context](app:/tenants/{tenant}?tenants_tab=assistant_context) | `assistant_context` | `assistant` |
 | Assistant | [Recipes](app:/tenants/{tenant}?tenants_tab=assistant_recipes) | `assistant_recipes` | `assistant` |
 
-No entry is hidden by role; what a page lets you change is. The ids of
-the earlier tab bar still work and open the page that holds what the
-tab held: `settings` (once **Configuration**) opens **Settings**, and
+No section is hidden by role; what one lets you change is. While
+[Releases](#features) is off, Environments is in the Testing group. The
+ids of the earlier tab bar still work and open the section that holds
+what the tab held: `settings` (once **Configuration**) opens **Settings**, and
 `reverse_sites` opens **Sites**. A link to the Assistant page's former
 sub-tabs (`tenants_tab=assistant&assistant_tab=conventions`) opens the
-Assistant group's page of that name. Without its gate, the id of an entry
-shown only with `rate_limiting`, `environments` or `assistant` leads to
-**Overview**, whatever rows the tenant still holds; the rows are kept.
-The id of another gated entry (Members, Member API keys, History) without its
-gate shows an empty page, and an unknown id shows "Unknown tab".
+Assistant group's section of that name. The id of a section this
+installation or tenant does not have, because of licensing or a feature
+that is off, leads to **Overview**; what the tenant holds is kept. An
+unknown id shows "Unknown tab".
+
+### Find a setting
+
+The box over every page, **Find a setting in** and the tenant's name,
+finds a setting by its name, its section or what it does: "timeout",
+"masked", "retry". The results take the page's place while something is
+typed, listed by section, each with its value, **not default** when it
+differs from what a new tenant has, and **edited, not saved** when you
+have changed it on the page behind. Pick one, or press Enter for the
+first, to open its group at the field, which is outlined for a moment.
+Empty the box or press Escape to get the page back; what you had typed in
+it is still there. Picking a setting in another group asks first when this
+one has unsaved changes.
+
+Lists, such as members, clients and variables, are found by name, not by
+what is in them. A stored key says only **stored** or **none**. Settings
+the tenant does not have, because of licensing or a feature that is off,
+are not found.
 
 ### Overview
 
@@ -175,17 +196,30 @@ pipeline makes, such as a script, is not made, and the request goes through.
 **Overview**, **Settings**, **Privacy**, **Rate limits**, **Auto-mock
 and staleness**, **Performance**, **Storage** and **Display** edit the
 tenant's settings in place: every field is editable as soon as the page
-opens. A field you change gets a blue edge on its left, and a bar at the
-bottom of the page counts the unsaved changes, with **Discard** and
-**Save**; while there are changes it stays in view as you scroll.
+opens. A field whose saved value is not the default says **not default**
+beside its label. A field you change says **edited** and gets a blue edge
+on its left, and a bar appears at the bottom of the window with the
+number of unsaved changes, **Review**, **Discard** and **Save**.
+**Review** lists each change with the saved value and the new one; for a
+list of lines, what was added and removed.
 **Save** writes every changed card, each through its own update, and
 toasts "Settings saved". A card whose save is refused shows the reason
-in a red box at its top and keeps your edits; the cards that saved keep
+in a red box at its top, is brought into view and keeps your edits; the cards that saved keep
 theirs, the bar names the cards not saved, and the toast says which went
-through. Picking another page while there are unsaved changes asks
+through. A group has one bar for all of its settings, which stays at the
+bottom while you scroll or go to another of its sections. Picking another
+group while there are unsaved changes asks
 **Discard your unsaved changes and open …?** in the bar (**Keep
 editing** / **Discard and leave**), and reloading or leaving for another
 screen asks the browser's own question.
+
+In **Proxy**, **Testing** and **Operations**, the choice beside the find
+box shows **All** of the group, or only the settings **Not default** or
+**Unsaved**. The rest is only out of sight: **Save** still writes every
+change on the page.
+
+A card that says **Applies at once**, such as **Certificate Verification
+Mode**, has no **Save**: each choice in it is saved as you make it.
 
 Under each field is one line of help. **More** opens the longer
 explanation and any warning about what the setting costs; a number
@@ -401,7 +435,7 @@ may name a port (`example.com:8443`) and then matches only requests to
 that port. Any other wildcard (`api-*.example.com`, `*`) or a regular
 expression is refused when the settings are saved, with the entry named.
 The **Large payload file storage** card on the
-[**Storage**](app:/tenants/{tenant}?tenants_tab=storage) page lists domain
+[**Storage**](app:/tenants/{tenant}?tenants_tab=storage) section lists domain
 patterns, in the same syntax, whose bodies above the inline threshold
 (64 KB unless the installation sets
 `ALTERNERA_BODY_INLINE_THRESHOLD_BYTES`) are written to files
@@ -723,14 +757,14 @@ WebSockets are gated by ws and wss in the inbound list.
 The verification mode and the skip-verification hostnames belong to this
 group but are edited on the
 [**Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification)
-page; see [SSL verification](certificates.md#ssl-verification). Fields:
+section; see [SSL verification](certificates.md#ssl-verification). Fields:
 [Protocol](reference-settings.md#protocol).
 
 ## Retention
 
 The retention group — the retention per table, the cleanup cadence and
 **Compiled versions to keep** — is edited under **Retention Policies**
-on the [**Storage**](app:/tenants/{tenant}?tenants_tab=storage) page,
+on the [**Storage**](app:/tenants/{tenant}?tenants_tab=storage) section,
 which keeps its own **Edit** and **Save**.
 What each value means, its bounds and defaults, and what is gated are
 described under
@@ -742,7 +776,7 @@ Fields: [Retention](reference-settings.md#retention).
 ## Rate limits [pro]
 
 The [**Rate limits**](app:/tenants/{tenant}?tenants_tab=rate_limits)
-page is shown only when `rate_limiting` is licensed, or while a tenant
+section is shown only when `rate_limiting` is licensed, or while a tenant
 whose licence lapsed still stores limits. Behind
 **Enforce rate limits** it takes a ceiling per second, minute, hour,
 day, week and month for HTTP requests and, separately, for WebSocket
@@ -931,7 +965,7 @@ tenant's quota: see "Capping a site's connections" under
 ## Testing
 
 The [**Auto-mock and staleness**](app:/tenants/{tenant}?tenants_tab=automock)
-page groups what shapes tests rather than traffic; the tests tree's
+section groups what shapes tests rather than traffic; the tests tree's
 default grouping is on the [**Tree views**](#tree-views) card of
 **Display**. **Headers left out of a mock**, on the **Tests from
 recorded traffic** card, names the response headers never copied into a
@@ -1000,7 +1034,7 @@ Fields: [Tree views](reference-settings.md#tree-views).
 `reverse_proxy_enabled` is the tenant-level switch of the
 [reverse proxy](reverse-proxy.md#sites), flipped on the
 [**Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites)
-page, which shows "Using n of N sites".
+section, which shows "Using n of N sites".
 `max_reverse_sites` (default 10) caps the tenant's sites at creation
 time — the API answers 422 "reverse site limit reached" — and has no
 field on the page: set it with `update_tenant_reverse_proxy` or the
@@ -1008,12 +1042,12 @@ API. Lowering it below the current count keeps the existing sites;
 `0` allows none. The group's third field, `access_token_lifetime_s`
 (60 to 3600 seconds, default 600), is **Token lifetime (seconds)** on the
 [**Tokens**](app:/tenants/{tenant}?tenants_tab=tokens)
-page; see [tokens from the tenant](reverse-proxy.md#tokens-from-the-tenant). Fields: [Reverse proxy](reference-settings.md#reverse-proxy).
+section; see [tokens from the tenant](reverse-proxy.md#tokens-from-the-tenant). Fields: [Reverse proxy](reference-settings.md#reverse-proxy).
 
 ## History [pro]
 
 With `version_history` licensed the tenant page has a
-[**History**](app:/tenants/{tenant}?tenants_tab=history) page. Every
+[**History**](app:/tenants/{tenant}?tenants_tab=history) section. Every
 update of the tenant writes a version recording the fields that changed
 and the action that changed them — `update` for each card a **Save** on
 the settings pages writes (one version per changed card),

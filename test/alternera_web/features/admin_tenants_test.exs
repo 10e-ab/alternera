@@ -38,6 +38,25 @@ defmodule AlterneraWeb.Features.AdminTenantsTest do
     {:ok, conn: log_in_user(conn, admin), prefix: prefix, tenants: tenants}
   end
 
+  describe "toolbar" do
+    test "search, Clear, the count and help stand on one line", %{conn: conn, prefix: prefix} do
+      row = "#admin-tenants .alternera-toolbar-row"
+
+      conn
+      |> visit(page())
+      |> assert_has(row, count: 1)
+      |> assert_has("#{row} #{@form} input[name=tenant_search][phx-debounce='300']")
+      |> assert_has("#{row} #{@form} button[phx-click=clear_tenant_filters][disabled]")
+      |> assert_has("#{row} > a[data-help-topic=admin_tenants]", count: 1)
+      # The tab has no reload event, so no button for one.
+      |> refute_has("#{row} button[aria-label=Refresh]")
+      |> refute_has("#{@form}-card")
+      |> within(@form, &fill_in(&1, "Search Tenants", with: prefix))
+      |> assert_has("#{row} > span", text: "Showing 3 of 3 tenants")
+      |> assert_has("#{@form} button[phx-click=clear_tenant_filters]:not([disabled])")
+    end
+  end
+
   describe "search" do
     # The search box sits in a form whose change event is `search_tenants`,
     # and a form change carries the field by its name, `tenant_search`. The

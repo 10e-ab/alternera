@@ -20,6 +20,8 @@ defmodule AlterneraWeb.TenantShow.FeaturesTab do
 
   use AlterneraWeb, :live_component
 
+  import AlterneraWeb.Components.SettingRow, only: [applies_at_once: 1]
+
   import AlterneraWeb.Components.EnabledSwitch, only: [switch_button: 1]
 
   alias Alternera.Assistant.TenantConfig

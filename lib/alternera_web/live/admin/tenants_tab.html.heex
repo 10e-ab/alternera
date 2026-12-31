@@ -1,28 +1,33 @@
 <div id="admin-tenants">
-  <%!-- Search Box --%>
-  <.alternera_filter_panel
+  <.list_toolbar
     id="tenants-filter-form"
     active_filter_count={if @tenant_search != "", do: 1, else: 0}
-    displayed_count={@displayed_count}
-    total_count={@total_count}
-    item_type="tenants"
-    filter_description="Search tenants by name"
-    clear_event="clear_tenant_filters"
     filter_event="search_tenants"
+    clear_event="clear_tenant_filters"
+    refresh_event={nil}
     target={@myself}
   >
     <.alternera_filter_text_input
+      compact
       label="Search Tenants"
       name="tenant_search"
       value={@tenant_search}
       placeholder="Search tenants by name..."
+      class="min-w-[12rem] max-w-sm flex-1"
       phx-keyup="search_tenants"
       phx-target={@myself}
       phx-debounce="300"
     />
-
-    <:help><.help_link topic={:admin_tenants} /></:help>
-  </.alternera_filter_panel>
+    <:right>
+      <.shown_count
+        shown={@displayed_count}
+        total={@total_count}
+        noun="tenants"
+        loading={@list_loading}
+      />
+      <.help_link topic={:admin_tenants} />
+    </:right>
+  </.list_toolbar>
 
   <%!-- Tenants Table --%>
   <div data-palette-section="Tenants">

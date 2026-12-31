@@ -28,7 +28,7 @@ The agent runs on one of three backends:
 A super admin sets up the installation's backends on the Admin page's
 [**Assistant**](app:/admin?admin_tab=assistant) page (on an
 installation with a single user, that card is on the tenant's
-[**Assistant**](app:/tenants/{tenant}?tenants_tab=assistant) page
+[**Assistant**](app:/tenants/{tenant}?tenants_tab=assistant) section
 instead): the model, the default reasoning level (**Effort** for the
 Anthropic API, **Reasoning** for the OpenAI-compatible one), the
 **Tools** list, the address (OpenAI-compatible), the API key, and the
@@ -139,9 +139,9 @@ switch off on the Admin Assistant page to keep the assistant away everywhere.
 
 A tenant administrator sets up the assistant for the tenant in the
 **Assistant** group of the tenant page's sections. Its
-[**Settings**](app:/tenants/{tenant}?tenants_tab=assistant) page holds
-the assistant's card. It edits in place, like the tenant's other settings
-pages: a changed field is marked, and the bar at the foot of the card
+[**Settings**](app:/tenants/{tenant}?tenants_tab=assistant) section holds
+the assistant's card. It edits in place, like the tenant's other settings:
+a changed field is marked, and the bar at the bottom of the window
 counts the changes, with **Save** and **Discard**.
 
 - **Offer the assistant in this tenant** turns it on or off for everyone
@@ -161,7 +161,7 @@ counts the changes, with **Save** and **Discard**.
   **Every member** (the default), **Tenant admins only**, or **Tenant
   admins and chosen members**, who are ticked in the **Assistant**
   column of the
-  [**Members**](app:/tenants/{tenant}?tenants_tab=members) page. A
+  [**Members**](app:/tenants/{tenant}?tenants_tab=members) section. A
   super admin may always use it.
 - **Backends shared by the installation** lists the installation's
   backends that every member who may use the assistant can run on.
@@ -206,7 +206,7 @@ variables are named and described: "pipeline names are the team, a dash
 and the service", "every pipeline has an `owner` label", "test names say
 what they prove in lower case". Tenant administrators write them on the
 Assistant group's [**Conventions**](app:/tenants/{tenant}?tenants_tab=assistant_conventions)
-page, where each rule also shows how many bytes the assistant reads
+section, where each rule also shows how many bytes the assistant reads
 for it when it writes a value the rule is about.
 
 A convention is checked whenever something is saved, whoever saves it:
@@ -262,7 +262,7 @@ A tenant has at most 50 rules. Each change is kept with who made it.
 
 The Assistant group's
 [**Context**](app:/tenants/{tenant}?tenants_tab=assistant_context)
-page shows what the assistant gives a model to read in this tenant,
+section shows what the assistant gives a model to read in this tenant,
 part by part, with the size of each and an estimate in tokens. Sizes are
 kilobytes of text (1,024 bytes; the exact bytes on hover) and a token is
 about four bytes; a part's **Budget** is in the same unit. It is measured
@@ -391,7 +391,7 @@ A recipe is a whole pipeline with the tests that prove it, written as an
 example for the assistant to copy: "how we add the tracing header", "how
 our maintenance page answers". The Assistant group's
 [**Recipes**](app:/tenants/{tenant}?tenants_tab=assistant_recipes)
-page lists every recipe a model finds in this tenant, in one table
+section lists every recipe a model finds in this tenant, in one table
 with a **Source** column: the recipes the proxy ships with for the common
 changes, the ones a pipeline plugin brings with it (**plugin** and the
 plugin's id), and this tenant's own (**this tenant**), which come first.
@@ -453,7 +453,7 @@ equivalent here, so the assistant tells you what it could not carry over
 instead of leaving it out.
 
 The **Migration guides** group of the
-[**Context**](app:/tenants/{tenant}?tenants_tab=assistant_context) page
+[**Context**](app:/tenants/{tenant}?tenants_tab=assistant_context) section
 lists every guide in the tenant with its **Source**: the ones the proxy
 ships with (written for a kind of platform, never a product: "From
 another API gateway", "From a hand-written reverse proxy configuration",

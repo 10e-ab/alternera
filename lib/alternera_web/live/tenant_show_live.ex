@@ -2,10 +2,16 @@ defmodule AlterneraWeb.TenantShowLive do
   @moduledoc """
   LiveView for displaying and editing a single tenant's details and settings.
 
-  A grouped side navigation (`Components.SideNav`) picks one page at a time by
-  `?tenants_tab=`. The settings pages are one edit-in-place form each
-  (`TenantShow.SettingsTab`); while one holds unsaved changes, picking
-  another entry asks first.
+  The page is one of nine groups (`TenantShow.Groups`) with its sections
+  stacked. `?tenants_tab=` names a section: it opens that section's group and
+  brings the section into view (`sections:show`, the `PageSections` hook).
+  Only the settings form and the section named are drawn at first; each other
+  one is a placeholder until it comes near the window and the hook asks for it
+  (`load_section`), so a group does not wait for every list in it.
+
+  A group's settings are one edit-in-place form (`TenantShow.SettingsTab`);
+  while it holds unsaved changes, picking another group asks first. Going to
+  another section of the same group does not: the form stays.
   """
 
   use AlterneraWeb, :live_view
@@ -39,12 +45,15 @@ defmodule AlterneraWeb.TenantShowLive do
     EnvironmentsTab,
     FeaturesTab,
     GitConnectionSection,
+    Groups,
     KeyExchangeTab,
     MembersTab,
     NotificationsTab,
     ReverseSiteForm,
     ReverseSitesTab,
     ServerCertificatesTab,
+    SettingsFind,
+    SettingsIndex,
     SettingsTab,
     SigningKeysTab,
     SimulatorTab,
@@ -73,6 +82,9 @@ defmodule AlterneraWeb.TenantShowLive do
   # ViewerModals names the LiveViews, which reach the proxy core, so reading
   # it here recompiled this page on every core edit.
   @viewer_params ~w(certificate ca_certificate)
+
+  # The section that opens each one's modal.
+  @viewer_sections %{"certificate" => "certificates", "ca_certificate" => "ssl_verification"}
 
   # Memory check interval (5 seconds)
   @memory_check_interval 30_000
@@ -121,7 +133,6 @@ defmodule AlterneraWeb.TenantShowLive do
   # The Assistant group's entries: Settings (`assistant`), Conventions,
   # Context and Recipes. They exist while the installation is licensed for
   # the assistant (`Availability.licensed?/0`), as `tab_modes/1` reports.
-  @assistant_pages ~w(assistant assistant_conventions assistant_context assistant_recipes)
 
   # The old sub-tab bar's `?tenants_tab=assistant&assistant_tab=<id>`, and
   # the entry each opens now.
@@ -206,6 +217,9 @@ defmodule AlterneraWeb.TenantShowLive do
     {show_extract_form, extract_form_data} = extract_mount_cert_form_state(params)
     active_tab = params["tenants_tab"] || @default_tab
 
+    # A reconnect: the browser has the page, scrolled and perhaps edited.
+    rejoined? = connected?(socket) and (get_connect_params(socket)["_mounts"] || 0) > 0
+
     # Attach visibility hook for hibernation support
     socket =
       if connected?(socket) do
@@ -241,6 +255,7 @@ defmodule AlterneraWeb.TenantShowLive do
     socket =
       socket
       |> assign(:memory_usage, format_memory(get_memory()))
+      |> assign(:rejoined?, rejoined?)
       |> assign_base_tenant_state(tenant, current_user, is_super_admin, current_uri, active_tab)
       |> assign_modal_states()
       |> assign_cert_form_states(show_extract_form, extract_form_data)
@@ -307,12 +322,25 @@ defmodule AlterneraWeb.TenantShowLive do
     |> assign(:assistant_fill, nil)
     |> assign(:recipe_from, nil)
     |> assign(:settings_scroll, nil)
-    # Unsaved changes on the open settings page (`{:dirty, n}` from
+    # Unsaved changes on the open settings page (`{:edited, fields}` from
     # SettingsTab), the entry picked while there were some, and its label,
     # which the page's bar asks about.
     |> assign(:settings_dirty, 0)
+    |> assign(:settings_edited, MapSet.new())
     |> assign(:pending_tab, nil)
     |> assign(:leave_to, nil)
+    # Find a setting (`SettingsFind`): what is typed, what it found, the pick
+    # to bring into view once its page is open, and which of the open page's
+    # settings show.
+    |> assign(:find_query, "")
+    |> assign(:find_groups, [])
+    |> assign(:find_total, 0)
+    |> assign(:pending_setting, nil)
+    |> assign(:settings_show, :all)
+    # The open group's sections drawn so far, and the section last brought
+    # into view.
+    |> assign(:loaded_sections, MapSet.new())
+    |> assign(:shown_section, nil)
     |> assign(:current_scope, current_user)
     |> assign(:current_user, current_user)
     |> assign(:current_uri, current_uri)
@@ -642,6 +670,7 @@ defmodule AlterneraWeb.TenantShowLive do
         else: {%{}, Map.drop(params, @assistant_params)}
 
     active_tab = params["tenants_tab"] || socket.assigns.active_tab || @default_tab
+    %{active_tab: from_tab, pending_setting: picked} = socket.assigns
     {show_extract_form, extract_form_data} = extract_cert_form_state(params, socket)
 
     tab_modes = tab_modes(socket.assigns[:tenant])
@@ -673,8 +702,12 @@ defmodule AlterneraWeb.TenantShowLive do
       |> take_assistant_fill(assistant_params["assistant_fill"])
       |> scroll_to_group(assistant_params["group"])
       |> follow_resolved_page(active_tab, params)
-      |> forget_dirty_off_settings()
+      |> forget_dirty_on_new_page(from_tab)
       |> take_recipe_from(assistant_params["recipe_from"])
+      |> close_find()
+      |> show_all_on_new_page(from_tab)
+      |> load_open_section(from_tab)
+      |> bring_into_view(picked, assistant_params)
 
     socket =
       if fallback? or assistant_params != %{},
@@ -684,16 +717,156 @@ defmodule AlterneraWeb.TenantShowLive do
     {:noreply, socket}
   end
 
-  # The settings form reports its unsaved count while it is mounted, and
-  # reports nothing when it unmounts. A page without it (reached by Back, a
-  # patch link or a redirect, not the side navigation, which asks first) has
-  # nothing unsaved, or the navigation's leave question would hold every
-  # click while no bar shows it.
-  defp forget_dirty_off_settings(socket) do
-    if socket.assigns.active_tab in ["assistant", "key_exchange" | SettingsTab.pages()],
+  # A form reports its unsaved count while it is mounted, and reports nothing
+  # when it unmounts. Another group (reached by Back, a patch link or a
+  # redirect, not the side navigation, which asks first) starts with nothing
+  # unsaved, or the navigation's leave question would hold every click while
+  # no bar shows it; its own form reports what it has after this.
+  defp forget_dirty_on_new_page(socket, from_tab) do
+    if same_group?(socket, from_tab),
       do: socket,
-      else: assign(socket, :settings_dirty, 0)
+      else: socket |> assign(:settings_dirty, 0) |> assign(:settings_edited, MapSet.new())
   end
+
+  defp show_all_on_new_page(socket, from_tab) do
+    if socket.assigns.active_tab == from_tab,
+      do: socket,
+      else: assign(socket, :settings_show, :all)
+  end
+
+  defp active_group(%{assigns: assigns}),
+    do: Groups.group_of(assigns.active_tab, assigns.tab_modes)
+
+  defp same_group?(socket, tab),
+    do: active_group(socket) == Groups.group_of(tab, socket.assigns.tab_modes)
+
+  # After a reconnect every section of the group is drawn at once: LiveView
+  # gives back what was typed in a form only if the form is in the first
+  # render, and which sections were open is not known. The page stays where
+  # it was scrolled to.
+  defp load_open_section(%{assigns: %{rejoined?: true}} = socket, _from_tab) do
+    group = active_group(socket)
+    %{active_tab: tab, tab_modes: tab_modes} = socket.assigns
+
+    socket
+    |> assign(:rejoined?, false)
+    |> assign(:active_group, group)
+    |> assign(:shown_section, tab)
+    |> assign(:loaded_sections, MapSet.new([tab | Groups.shown(group, tab_modes)]))
+  end
+
+  # Another group starts with only the section it was opened at, and the one
+  # whose certificate the address opens.
+  defp load_open_section(socket, from_tab) do
+    loaded = if same_group?(socket, from_tab), do: socket.assigns.loaded_sections, else: []
+
+    viewed =
+      for {param, _id} <- socket.assigns.viewer_params, do: Map.fetch!(@viewer_sections, param)
+
+    loaded = viewed ++ Enum.to_list(loaded)
+
+    socket
+    |> assign(:active_group, active_group(socket))
+    |> assign(
+      :loaded_sections,
+      MapSet.new([socket.assigns.active_tab | loaded])
+    )
+  end
+
+  # The setting picked in Find a setting, once its page is the open one; or
+  # the section the address names, when it is another than last time. A
+  # `?group=` card and an assistant's proposal bring their own card into view.
+  defp bring_into_view(
+         %{assigns: %{active_tab: tab}} = socket,
+         %{tab: tab, card: card} = entry,
+         _
+       )
+       when is_binary(card),
+       do: socket |> assign(:shown_section, tab) |> reveal_setting(entry)
+
+  defp bring_into_view(%{assigns: %{active_tab: tab, shown_section: tab}} = socket, _, _),
+    do: socket
+
+  defp bring_into_view(socket, _picked, assistant_params) do
+    %{active_tab: tab, shown_section: before} = socket.assigns
+    own_card? = Enum.any?(["group", "assistant_fill"], &is_map_key(assistant_params, &1))
+    socket = assign(socket, :shown_section, tab)
+
+    # A first visit to a group's first section is at the top already.
+    if own_card? or (before == nil and tab == first_section(socket)),
+      do: socket,
+      else: show_section(socket, tab)
+  end
+
+  defp first_section(socket) do
+    socket
+    |> active_group()
+    |> Groups.shown(socket.assigns.tab_modes)
+    |> List.first()
+  end
+
+  defp show_section(socket, tab), do: push_event(socket, "sections:show", %{section: tab})
+
+  defp reveal_setting(socket, entry),
+    do: push_event(socket, "settings:reveal", %{field: entry.reveal, card: entry.card})
+
+  # Empties the box and brings the page back.
+  defp close_find(%{assigns: %{find_query: ""}} = socket), do: socket
+
+  defp close_find(socket) do
+    socket
+    |> assign(:find_query, "")
+    |> assign(:find_groups, [])
+    |> push_event("settings:find_clear", %{})
+  end
+
+  # The settings are read again for each search: a save or a licence change
+  # under an open page is in the next one.
+  defp find_settings(socket, query) do
+    %{tenant: tenant, tab_modes: tab_modes} = socket.assigns
+
+    if String.trim(query) == "" do
+      socket |> assign(:find_query, "") |> assign(:find_groups, [])
+    else
+      entries = SettingsIndex.entries(tenant, tab_modes)
+
+      socket
+      |> assign(:find_query, query)
+      |> assign(:find_total, length(entries))
+      |> assign(:find_groups, SettingsIndex.search(entries, query, tab_modes))
+    end
+  end
+
+  # Another group's setting with unsaved changes in this one asks first, in
+  # the page's own bar, as the navigation does.
+  defp open_setting(socket, entry) do
+    socket = close_find(socket)
+
+    cond do
+      entry.tab == socket.assigns.active_tab ->
+        socket = assign(socket, :settings_show, :all)
+
+        {:noreply,
+         if(entry.card, do: reveal_setting(socket, entry), else: show_section(socket, entry.tab))}
+
+      socket.assigns.settings_dirty > 0 and not same_group?(socket, entry.tab) ->
+        {:noreply, socket |> ask_to_leave(entry.tab) |> assign(:pending_setting, entry)}
+
+      true ->
+        socket |> assign(:pending_setting, entry) |> patch_to_tab(entry.tab)
+    end
+  end
+
+  defp ask_to_leave(socket, tab) do
+    socket
+    |> assign(:pending_tab, tab)
+    |> assign(:pending_setting, nil)
+    |> assign(:leave_to, Map.get(@tab_labels, tab, "another page"))
+  end
+
+  # The groups whose settings can be shown in part; General's form is the
+  # tenant's name and slug.
+  @filtered_groups ~w(proxy testing operations)
 
   # A proposal or `?group=` can open another page than the URL names
   # (`?tenants_tab=settings&group=monitor` belongs on Display). The URL the
@@ -837,16 +1010,9 @@ defmodule AlterneraWeb.TenantShowLive do
   defp features_off(%{features_off: off}) when is_list(off), do: off
   defp features_off(_tenant), do: []
 
-  defp tab_hidden?(tab_modes, active_tab) do
-    [
-      {:assistant, @assistant_pages},
-      {:rate_limits, ["rate_limits"]},
-      {:environments, ["environments"]},
-      {:simulator, ["simulator"]},
-      {:releases, ["git_repository"]}
-    ]
-    |> Enum.any?(fn {key, tabs} -> active_tab in tabs and Map.get(tab_modes, key) == :hidden end)
-  end
+  # An id that is no section at all is not hidden: the page says it is unknown.
+  defp tab_hidden?(tab_modes, active_tab),
+    do: Groups.group_of(active_tab, tab_modes) != nil and not Groups.shown?(active_tab, tab_modes)
 
   defp extract_cert_form_state(params, socket) do
     case {params["extract_host"], params["extract_port"]} do
@@ -896,46 +1062,14 @@ defmodule AlterneraWeb.TenantShowLive do
   end
 
   def handle_info({:load_tenant_data, tenant, _active_tab}, socket) do
-    liveview_pid = self()
     current_user = socket.assigns.current_user
 
     # Only fetch data the parent template actually uses: members + stats
-    Task.start(fn ->
-      result = fetch_tenant_users(tenant, current_user)
-      send(liveview_pid, {:tenant_data_loaded, :members, result})
-    end)
-
-    Task.start(fn ->
-      result = fetch_tenant_stats(tenant, current_user)
-      send(liveview_pid, {:tenant_data_loaded, :stats, result})
-    end)
-
-    {:noreply, assign(socket, :pending_loads, 2)}
-  end
-
-  def handle_info({:tenant_data_loaded, :members, members}, socket) do
-    pending = socket.assigns.pending_loads - 1
-    stats = %{socket.assigns.stats | member_count: length(members)}
-
-    socket =
-      socket
-      |> assign(:members, members)
-      |> assign(:stats, stats)
-      |> assign(:pending_loads, pending)
-
-    {:noreply, socket}
-  end
-
-  def handle_info({:tenant_data_loaded, :stats, stats_base}, socket) do
-    pending = socket.assigns.pending_loads - 1
-    stats = %{stats_base | member_count: length(socket.assigns.members)}
-
-    socket =
-      socket
-      |> assign(:stats, stats)
-      |> assign(:pending_loads, pending)
-
-    {:noreply, socket}
+    {:noreply,
+     socket
+     |> assign(:pending_loads, 2)
+     |> start_async(:members, fn -> fetch_tenant_users(tenant, current_user) end)
+     |> start_async(:stats, fn -> fetch_tenant_stats(tenant, current_user) end)}
   end
 
   # Component notification handlers
@@ -964,7 +1098,7 @@ defmodule AlterneraWeb.TenantShowLive do
   # A reverse site changed in the Workbench: an open Sites page reads its
   # list again (another page reads it when it next mounts).
   def handle_info({:reverse_sites_changed, _tenant_id}, socket) do
-    if socket.assigns.active_tab == "reverse_sites",
+    if "reverse_sites" in socket.assigns.loaded_sections,
       do: send_update(ReverseSitesTab, id: "reverse-sites-tab", reload_sites: true)
 
     {:noreply, socket}
@@ -993,6 +1127,12 @@ defmodule AlterneraWeb.TenantShowLive do
 
   # The open settings page's count of unsaved changes: picking another entry
   # asks first while it is above zero.
+  def handle_info({:settings_tab_notify, {:edited, fields}}, socket) do
+    count = MapSet.size(fields)
+    socket = socket |> assign(:settings_dirty, count) |> assign(:settings_edited, fields)
+    {:noreply, if(count == 0, do: clear_pending_tab(socket), else: socket)}
+  end
+
   def handle_info({:settings_tab_notify, {:dirty, count}}, socket) do
     socket = assign(socket, :settings_dirty, count)
     {:noreply, if(count == 0, do: clear_pending_tab(socket), else: socket)}
@@ -1013,7 +1153,7 @@ defmodule AlterneraWeb.TenantShowLive do
   # Releases switched).
   def handle_info({tab, {:tenant_updated, tenant}}, socket)
       when tab in [:settings_tab_notify, :features_tab_notify] do
-    {:noreply, socket |> assign(:tenant, tenant) |> assign(:tab_modes, tab_modes(tenant))}
+    {:noreply, assign_changed_tenant(socket, tenant)}
   end
 
   def handle_info({:features_tab_notify, msg}, socket) do
@@ -1025,6 +1165,7 @@ defmodule AlterneraWeb.TenantShowLive do
   end
 
   def handle_info({:conventions_section_notify, msg}, socket) do
+    reload_context_report(socket, msg)
     handle_component_notification(socket, msg)
   end
 
@@ -1033,6 +1174,7 @@ defmodule AlterneraWeb.TenantShowLive do
   end
 
   def handle_info({:recipes_section_notify, msg}, socket) do
+    reload_context_report(socket, msg)
     handle_component_notification(socket, msg)
   end
 
@@ -1043,6 +1185,19 @@ defmodule AlterneraWeb.TenantShowLive do
   end
 
   def handle_info({:version_restored, _resource_id}, socket) do
+    %{tenant: %{id: tenant_id}, current_user: user} = socket.assigns
+
+    # The settings form above the history shows the restored values.
+    socket =
+      case load_tenant(tenant_id, user) do
+        {:ok, tenant} ->
+          assign_changed_tenant(socket, tenant)
+
+        {:error, error} ->
+          Logger.error("Tenant #{tenant_id} not read after a restore: #{inspect(error)}")
+          socket
+      end
+
     {:noreply, put_flash(socket, :info, "Version restored successfully")}
   end
 
@@ -1059,6 +1214,11 @@ defmodule AlterneraWeb.TenantShowLive do
   end
 
   def handle_info({:environments_tab_notify, msg}, socket) do
+    # Variables has a column for each environment, on the same page while
+    # Releases is off.
+    if match?({:success, _}, msg) and "variables" in socket.assigns.loaded_sections,
+      do: send_update(VariablesTab, id: "variables-tab", reload_environments: true)
+
     handle_component_notification(socket, msg)
   end
 
@@ -1092,7 +1252,7 @@ defmodule AlterneraWeb.TenantShowLive do
   def handle_info({:usage_plans_tab_notify, msg}, socket) do
     # The issuer form of the sibling section offers the plans; the Workbench's
     # client and site forms read them each time they open.
-    if match?({:success, _}, msg) and socket.assigns.active_tab == "tokens",
+    if match?({:success, _}, msg) and "tokens" in socket.assigns.loaded_sections,
       do: send_update(TrustedIssuersTab, id: "trusted-issuers-tab", reload_usage_plans: true)
 
     handle_component_notification(socket, msg)
@@ -1224,6 +1384,31 @@ defmodule AlterneraWeb.TenantShowLive do
     {:noreply, socket}
   end
 
+  # A changed tenant can have other sections, and its History has a new line.
+  defp assign_changed_tenant(socket, tenant) do
+    if "history" in socket.assigns.loaded_sections,
+      do:
+        send_update(AlterneraWeb.Components.VersionHistory,
+          id: "tenant-settings-history",
+          loading: true
+        )
+
+    socket = socket |> assign(:tenant, tenant) |> assign(:tab_modes, tab_modes(tenant))
+    assign(socket, :active_group, active_group(socket))
+  end
+
+  # Context counts and measures the conventions and recipes below and above it.
+  defp reload_context_report(socket, msg) when msg == :switched or elem(msg, 0) == :success do
+    if "assistant_context" in socket.assigns.loaded_sections,
+      do:
+        send_update(AlterneraWeb.TenantShow.ContextSection,
+          id: "tenant-context-section",
+          reload_report: true
+        )
+  end
+
+  defp reload_context_report(_socket, _msg), do: :ok
+
   defp handle_component_notification(socket, {:success, message}) do
     {:noreply, notify_success(socket, message)}
   end
@@ -1241,7 +1426,7 @@ defmodule AlterneraWeb.TenantShowLive do
   end
 
   defp handle_component_notification(socket, {:tenant_updated, updated_tenant}) do
-    {:noreply, assign(socket, :tenant, updated_tenant)}
+    {:noreply, assign_changed_tenant(socket, updated_tenant)}
   end
 
   defp handle_component_notification(socket, {:interval_transition_updated, transition}) do
@@ -1253,18 +1438,106 @@ defmodule AlterneraWeb.TenantShowLive do
   end
 
   @impl true
-  # Leaving a settings page with unsaved changes asks first, in the page's
-  # own bar (`leave_to`); its two buttons answer below.
-  def handle_event("switch_tab", %{"tab" => tab}, socket)
-      when tab != socket.assigns.active_tab and socket.assigns.settings_dirty > 0 do
-    {:noreply,
-     socket
-     |> assign(:pending_tab, tab)
-     |> assign(:leave_to, Map.get(@tab_labels, tab, "another page"))}
+  def handle_async(:members, {:ok, members}, socket) do
+    pending = socket.assigns.pending_loads - 1
+    stats = %{socket.assigns.stats | member_count: length(members)}
+
+    socket =
+      socket
+      |> assign(:members, members)
+      |> assign(:stats, stats)
+      |> assign(:pending_loads, pending)
+
+    {:noreply, socket}
   end
 
+  def handle_async(:stats, {:ok, stats_base}, socket) do
+    pending = socket.assigns.pending_loads - 1
+    stats = %{stats_base | member_count: length(socket.assigns.members)}
+
+    socket =
+      socket
+      |> assign(:stats, stats)
+      |> assign(:pending_loads, pending)
+
+    {:noreply, socket}
+  end
+
+  def handle_async(load, {:exit, reason}, socket) do
+    Logger.error("Tenant page: loading #{load} failed: #{inspect(reason)}")
+    {:noreply, update(socket, :pending_loads, &(&1 - 1))}
+  end
+
+  @impl true
+  # Leaving a group with unsaved changes asks first, in the page's own bar
+  # (`leave_to`); its two buttons answer below. The section the address names
+  # is brought back into view: the page may have been scrolled away from it.
   def handle_event("switch_tab", %{"tab" => tab}, socket) do
-    patch_to_tab(socket, tab)
+    cond do
+      tab == socket.assigns.active_tab ->
+        {:noreply,
+         socket
+         |> close_find()
+         |> clear_pending_tab()
+         |> assign(:settings_show, :all)
+         |> show_section(tab)}
+
+      socket.assigns.settings_dirty > 0 and not same_group?(socket, tab) ->
+        {:noreply, socket |> close_find() |> ask_to_leave(tab)}
+
+      true ->
+        patch_to_tab(socket, tab)
+    end
+  end
+
+  # A placeholder came near the window (`PageSections`).
+  def handle_event("load_section", %{"tab" => tab}, socket) do
+    if is_binary(tab) and tab in Groups.shown(active_group(socket), socket.assigns.tab_modes),
+      do: {:noreply, update(socket, :loaded_sections, &MapSet.put(&1, tab))},
+      else: {:noreply, socket}
+  end
+
+  def handle_event("find_setting", %{"q" => query}, socket) when is_binary(query) do
+    {:noreply, find_settings(socket, query)}
+  end
+
+  # Enter in the box opens the first result. The submitted text is searched
+  # again: the box waits a moment before it sends what is typed.
+  def handle_event("open_first_setting", %{"q" => query}, socket) when is_binary(query) do
+    socket = find_settings(socket, query)
+
+    case socket.assigns.find_groups do
+      [{_tab, _group, _label, [entry | _]} | _] -> open_setting(socket, entry)
+      [] -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("open_setting", %{"id" => id}, socket) do
+    entries = SettingsIndex.entries(socket.assigns.tenant, socket.assigns.tab_modes)
+
+    case Enum.find(entries, &(&1.id == id)) do
+      nil ->
+        Logger.warning(
+          "Find a setting: no setting #{String.slice(inspect(id), 0, 100)} " <>
+            "in tenant #{socket.assigns.tenant.id}"
+        )
+
+        {:noreply, socket |> close_find() |> notify_warning("That setting is no longer here")}
+
+      entry ->
+        open_setting(socket, entry)
+    end
+  end
+
+  def handle_event("show_settings", %{"show" => show}, socket) do
+    show =
+      case show do
+        "not_default" -> :not_default
+        "unsaved" -> :unsaved
+        _ -> :all
+      end
+
+    {:noreply, assign(socket, :settings_show, show)}
   end
 
   def handle_event("keep_editing", _params, socket) do
@@ -1272,14 +1545,18 @@ defmodule AlterneraWeb.TenantShowLive do
   end
 
   def handle_event("discard_and_leave", _params, socket) do
-    case socket.assigns.pending_tab do
+    %{pending_tab: pending_tab, pending_setting: setting} = socket.assigns
+
+    case pending_tab do
       nil ->
         {:noreply, socket}
 
       tab ->
         socket
         |> assign(:settings_dirty, 0)
+        |> assign(:settings_edited, MapSet.new())
         |> clear_pending_tab()
+        |> assign(:pending_setting, setting)
         |> patch_to_tab(tab)
     end
   end
@@ -1376,8 +1653,19 @@ defmodule AlterneraWeb.TenantShowLive do
   defp clear_pending_tab(socket) do
     socket
     |> assign(:pending_tab, nil)
+    |> assign(:pending_setting, nil)
     |> assign(:leave_to, nil)
   end
+
+  defp found_count(groups),
+    do:
+      groups |> Enum.map(fn {_tab, _group, _label, entries} -> length(entries) end) |> Enum.sum()
+
+  defp filtered_group?(group), do: group in @filtered_groups
+
+  # Where each section of a group starts, for the `PageSections` hook.
+  defp section_anchors(group, tab_modes),
+    do: group |> Groups.shown(tab_modes) |> Enum.map(&[&1, Groups.anchor(&1)]) |> Jason.encode!()
 
   # "1 member", "5 members", "49,542 requests".
   defp count_label(1, singular, _plural), do: "1 " <> singular

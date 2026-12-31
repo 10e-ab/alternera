@@ -1,9 +1,11 @@
 defmodule AlterneraWeb.Components.SaveBar do
   @moduledoc """
   The bar at the foot of an edit-in-place settings form: how many changes
-  are unsaved, **Discard** and **Save**.
+  are unsaved, **Review**, **Discard** and **Save**. With nothing unsaved
+  there is no bar.
 
-  While there are changes the bar sticks to the bottom of the viewport and
+  **Review** (with `changes`) opens a list of each changed field, its stored
+  value and the new one, in the browser. The bar sticks to the bottom of the viewport and
   the browser asks before the page is reloaded or left for another screen
   (the `UnsavedGuard` hook). Leaving for another part of the same page (a
   side navigation entry) is the page's to catch: it sets `leave_to` to the
@@ -26,7 +28,7 @@ defmodule AlterneraWeb.Components.SaveBar do
       />
 
   Element ids hang off `prefix`: `<prefix>-bar`, `-unsaved`, `-discard`,
-  `-save`, `-bar-errors`, `-leave`, `-leave-question`, `-keep-editing`,
+  `-save`, `-review`, `-review-toggle`, `-bar-errors`, `-leave`, `-leave-question`, `-keep-editing`,
   `-discard-leave` and `-unsaved-guard`.
   """
 
@@ -38,6 +40,11 @@ defmodule AlterneraWeb.Components.SaveBar do
 
   attr :prefix, :string, required: true, doc: "the ids' prefix"
   attr :changed, :integer, required: true, doc: "how many fields differ from what is stored"
+
+  attr :changes, :list,
+    default: [],
+    doc: "the changed fields for Review: maps of `label`, `from` and `to`, in words"
+
   attr :errors, :list, default: [], doc: "the names of the parts the last save could not save"
   attr :leave_to, :string, default: nil, doc: "where the user asked to go, while that waits"
   attr :discard, :string, required: true, doc: "the event Discard sends"
@@ -58,13 +65,33 @@ defmodule AlterneraWeb.Components.SaveBar do
     >
     </div>
     <div
+      :if={@changed > 0}
       id={@prefix <> "-bar"}
-      class={[
-        "alternera-card z-20 flex flex-wrap items-center justify-end gap-3 px-4 py-3",
-        @changed > 0 && "sticky bottom-2 shadow-lg"
-      ]}
+      class="alternera-save-bar alternera-card sticky bottom-2 z-20 flex flex-wrap items-center justify-end gap-3 px-4 py-3 shadow-lg"
     >
-      <%= if @leave_to && @changed > 0 do %>
+      <div
+        :if={@changes != [] and is_nil(@leave_to)}
+        id={@prefix <> "-review"}
+        class="hidden max-h-[50dvh] basis-full overflow-y-auto"
+      >
+        <table class="alternera-table alternera-table-compact text-sm">
+          <thead>
+            <tr>
+              <th>Setting</th>
+              <th>Saved</th>
+              <th>New</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr :for={change <- @changes}>
+              <td class="font-medium">{change.label}</td>
+              <td class="break-words">{change.from}</td>
+              <td class="break-words">{change.to}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <%= if @leave_to do %>
         <div id={@prefix <> "-leave"} role="alertdialog" class="flex flex-wrap items-center gap-2">
           <span
             id={@prefix <> "-leave-question"}
@@ -103,7 +130,20 @@ defmodule AlterneraWeb.Components.SaveBar do
           {unsaved_label(@changed)}
         </span>
         <button
-          :if={@changed > 0}
+          :if={@changes != []}
+          type="button"
+          id={@prefix <> "-review-toggle"}
+          aria-expanded="false"
+          aria-controls={@prefix <> "-review"}
+          phx-click={
+            JS.toggle_class("hidden", to: "#" <> @prefix <> "-review")
+            |> JS.toggle_attribute({"aria-expanded", "true", "false"})
+          }
+          class="alternera-btn alternera-btn-secondary"
+        >
+          Review
+        </button>
+        <button
           type="button"
           id={@prefix <> "-discard"}
           phx-click={@discard}
@@ -115,7 +155,6 @@ defmodule AlterneraWeb.Components.SaveBar do
         <button
           type="submit"
           id={@prefix <> "-save"}
-          disabled={@changed == 0}
           phx-disable-with="Saving…"
           class="alternera-btn alternera-btn-primary"
         >
@@ -126,9 +165,8 @@ defmodule AlterneraWeb.Components.SaveBar do
     """
   end
 
-  @doc ~s(The bar's count: "No unsaved changes", "1 unsaved change", "3 unsaved changes".)
-  @spec unsaved_label(non_neg_integer()) :: String.t()
-  def unsaved_label(0), do: "No unsaved changes"
+  @doc ~s(The bar's count: "1 unsaved change", "3 unsaved changes".)
+  @spec unsaved_label(pos_integer()) :: String.t()
   def unsaved_label(1), do: "1 unsaved change"
   def unsaved_label(n), do: "#{n} unsaved changes"
 end

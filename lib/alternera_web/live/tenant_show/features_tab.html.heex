@@ -3,7 +3,10 @@
     title="Features"
     description="Choose what this tenant uses. Turning a feature off keeps its data."
   >
-    <:action><.help_link topic={:features} /></:action>
+    <:action>
+      <.applies_at_once />
+      <.help_link topic={:features} />
+    </:action>
 
     <div class="space-y-6">
       <section :for={{group, features} <- @groups} aria-label={group}>

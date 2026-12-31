@@ -301,7 +301,7 @@ shorter time range or fewer filters."
 
 When any filter is active the query is capped to the tenant's most recent
 rows (**Max scan rows** on the **Monitor and search** card of the
-tenant's [**Display**](app:/tenants/{tenant}?tenants_tab=display) page,
+tenant's [**Display**](app:/tenants/{tenant}?tenants_tab=display) section,
 set by a tenant admin, one million by default). If the cap cut the window
 short, a notice under the panel gives the times that were searched, such
 as "Searched 12:03:10 to 12:03:43, the newest 1,000,000 rows", and links
@@ -352,7 +352,7 @@ hex preview of its first kilobyte and a download link.
 ### Storing and downloading large bodies
 
 For domains listed on the **Large payload file storage** card of the
-tenant's [**Storage**](app:/tenants/{tenant}?tenants_tab=storage) page
+tenant's [**Storage**](app:/tenants/{tenant}?tenants_tab=storage) section
 (tenant admins) a body beyond the inline threshold is spilled to a file instead,
 and the expanded row offers **Download full content**. The row's
 **Actions** menu adds a host or domain to that list (see
@@ -821,7 +821,7 @@ A reverse site can add the header to requests that come without it: see
 Recorded data is kept per tenant for a set number of periods, four weeks
 by default, and then dropped together with the body files it referenced.
 Tenant admins set it on the tenant's
-[**Storage**](app:/tenants/{tenant}?tenants_tab=storage) page; see
+[**Storage**](app:/tenants/{tenant}?tenants_tab=storage) section; see
 [retention policies](storage-and-retention.md#retention-policies) for the
 bounds and the per-table settings, and
 [the cleanup worker](storage-and-retention.md#the-cleanup-worker) for when
@@ -831,7 +831,7 @@ data goes.
 
 Header values, query parameters and body fragments that match the
 tenant's masking lists (the **Data masking** card on the tenant's
-[**Privacy**](app:/tenants/{tenant}?tenants_tab=privacy) page, for
+[**Privacy**](app:/tenants/{tenant}?tenants_tab=privacy) section, for
 tenant admins: masked headers, masked query parameters and body
 patterns) are replaced by the mask token when displayed, in red
 monospace so a masked value is recognisable. Masking changes only what
@@ -901,7 +901,7 @@ Redaction removes data before the exchange is stored. A redacted value is
 gone from the record and cannot be recovered; the upstream still receives
 the original request. Enable it with **Redact before storing** on the **Data redaction** card
 of the tenant's [**Privacy**](app:/tenants/{tenant}?tenants_tab=privacy)
-page (tenant admins), with its own header, query-parameter and body-pattern
+section (tenant admins), with its own header, query-parameter and body-pattern
 lists, separate from masking. A redacted query parameter is redacted in
 every URL the exchange keeps: the one the client asked for, the one a
 pipeline sent the request to, and the request as it was before the

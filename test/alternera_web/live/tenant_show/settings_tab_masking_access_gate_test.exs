@@ -67,7 +67,7 @@ defmodule AlterneraWeb.TenantShow.SettingsTabMaskingAccessGateTest do
         |> render_submit()
 
         refute has_element?(view, "#settings-error-masking")
-        assert has_element?(view, "#tenant-settings-unsaved", "No unsaved changes")
+        refute has_element?(view, "#tenant-settings-bar")
         assert_push_event(view, "notification", %{type: "success"})
 
         saved = reload(tenant)

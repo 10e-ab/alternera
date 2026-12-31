@@ -113,7 +113,7 @@ defmodule AlterneraWeb.TenantShow.SettingsTabBodyCapMaximaTest do
     })
 
     refute has_element?(view, "#edit-proxy-form-error")
-    assert has_element?(view, "#tenant-settings-unsaved", "No unsaved changes")
+    refute has_element?(view, "#tenant-settings-bar")
 
     saved = stored(tenant)
     assert saved.body_inspect_max_bytes == 2_097_152

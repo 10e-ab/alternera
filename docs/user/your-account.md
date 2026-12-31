@@ -137,7 +137,7 @@ which writes the new address at once, unconfirmed.
 **Confirm New Password**. A wrong current password answers "Current
 password is incorrect". The change applies to the web application login
 only: clients have their own passwords, managed by a tenant admin on
-the tenant's [**Clients**](app:/tenants/{tenant}?tenants_tab=clients) page.
+the tenant's [**Clients**](app:/tenants/{tenant}?tenants_tab=clients) section.
 Saving signs you out of every
 session, this one included, and lands you on the sign-in page with
 "Password changed — sign in with your new password". It also disables

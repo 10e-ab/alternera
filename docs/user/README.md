@@ -138,7 +138,7 @@ gallery at the bottom of the page rather than next to the text.
 ```markdown
 Open the [**HTTP**](app:/monitor?monitor_tab=http) tab of the monitor.
 Clients are managed on the tenant's
-[**Clients**](app:/tenants/{tenant}?tenants_tab=clients) page.
+[**Clients**](app:/tenants/{tenant}?tenants_tab=clients) section.
 ```
 
 - `app:/path?tab_param=id` becomes `/path?tab_param=id`, navigated live

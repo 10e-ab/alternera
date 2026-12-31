@@ -567,7 +567,7 @@ response without the header is left alone.
    authenticates as, and check that the **Auto-mock headers** switches
    are on on the tenant's
    [**Auto-mock and staleness**](app:/tenants/{tenant}?tenants_tab=automock)
-   page ([Testing](tenant-settings.md#testing); they are by default).
+   section ([Testing](tenant-settings.md#testing); they are by default).
 2. Have the suite send `ALTERNERA-TEST-ID: <a stable id per call>`
    and `ALTERNERA-TEST-CREATE: mock` on every request it makes
    through the proxy, and run it once against the real upstreams.
@@ -708,7 +708,7 @@ the request body, and work differently from the other conditions:
 
 - They need **Allow body matching** turned on in the **Protocols and
   bodies** card of the tenant's
-  [**Settings**](app:/tenants/{tenant}?tenants_tab=settings) page
+  [**Settings**](app:/tenants/{tenant}?tenants_tab=settings) section
   ([Request body matching and inspection](tenant-settings.md#request-body-matching-and-inspection)).
   It is off by default, and while it is off a body condition never
   matches, so the test never matches. The editor says so under the

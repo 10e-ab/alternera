@@ -57,7 +57,7 @@ connection.
 ### Activating, downloading and deleting a CA
 
 The [**Domain**](app:/tenants/{tenant}?tenants_tab=certificates)
-page lists the tenant's CAs under **SSL
+section lists the tenant's CAs under **SSL
 Certificates** with **Name** (and description), **Type** (**Generated**
 or **Uploaded**), **Valid Until** and **Status**, newest first, ten per
 page. Exactly one can be **Active**; activating another deactivates the
@@ -167,7 +167,7 @@ so that servers signed by it verify cleanly.
 
 They are managed under **Custom CA Certificates** on the
 [**Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification)
-page. **Upload CA Certificate** opens a panel with **Name**, an optional
+section. **Upload CA Certificate** opens a panel with **Name**, an optional
 description and the **Certificate (PEM format)**, a single certificate;
 the upload is refused with "No certificate found in PEM data" or
 "Invalid PEM format" otherwise. **Extract from Host** opens a panel
@@ -230,7 +230,7 @@ upstream client certificate is such an identity — leaf, optional
 intermediate chain and private key — that the proxy presents when it
 dials a host matching one of the identity's **Host Patterns**. The
 [**Upstream identity**](app:/tenants/{tenant}?tenants_tab=client_certificates)
-page lists them under **Upstream
+section lists them under **Upstream
 Client Certificates** with **Name / Status**, **Subject** and key type
 (such as `RSA 2048`), **Host Patterns**, **Expires** with a badge
 (**Valid**, **Expires in N days** under 30 days, **Expired**) and the
@@ -329,7 +329,7 @@ surfacing as a connection reset on the first request.
   that was actually presented — compare it with the **Fingerprint
   (SHA-256)** column on the
   [**Upstream identity**](app:/tenants/{tenant}?tenants_tab=client_certificates)
-  page.
+  section.
 - **No identity is presented** (`client_cert_required`). The host
   pattern has to match the hostname the proxy dials, which after a
   **Host Rewrite** [transformation](pipelines.md#the-rewrite-and-transform-plugins) is the rewritten host, not
@@ -346,7 +346,7 @@ surfacing as a connection reset on the first request.
 
 **Certificate Verification Mode** on the
 [**Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification)
-page decides how the proxy checks the
+section decides how the proxy checks the
 servers it connects to. Choosing a radio saves at once; there is no
 Save button:
 
@@ -480,7 +480,7 @@ recorded today could be read later; a hybrid one (X25519 plus ML-KEM,
 `X25519MLKEM768`) stays safe. The proxy offers the hybrid first on every
 connection already, and the [Quantum readiness](quantum-readiness.md)
 page shows which hosts still end up classical. The
-[**Key exchange**](app:/tenants/{tenant}?tenants_tab=key_exchange) page
+[**Key exchange**](app:/tenants/{tenant}?tenants_tab=key_exchange) section
 decides what happens to those connections, for each side of the proxy:
 
 - **Upstream connections**, the ones the proxy dials (forward and

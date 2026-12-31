@@ -1302,7 +1302,7 @@ usage plan, issuer, auth profile, site or environment the tenant lacks
 and the file does not bring is written without it, and the preview
 says so. A client created by an import gets a new username and,
 for password sign-in, a new password; read them on the
-[**Clients**](app:/tenants/{tenant}?tenants_tab=clients) page.
+[**Clients**](app:/tenants/{tenant}?tenants_tab=clients) section.
 
 ## Format versions
 

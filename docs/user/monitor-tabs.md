@@ -357,7 +357,7 @@ asks, naming the entries it will remove and saying that the other hosts
 under that entry will be recorded too; cancel leaves the list as it is.
 To keep the rest of the domain passed through, list those hosts in
 **Passthrough hosts** on the **Recording** card of the tenant's
-[**Settings**](app:/tenants/{tenant}?tenants_tab=settings) page before
+[**Settings**](app:/tenants/{tenant}?tenants_tab=settings) section before
 removing the `*.domain` entry.
 Either way it changes the tenant's settings and so needs the tenant
 admin role.
@@ -422,7 +422,7 @@ links there.
 An expanded **Upstream** row carries an **Actions** menu with the three
 usual remedies, so the tenant's
 [**Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification)
-page (tenant admins) is rarely needed:
+section (tenant admins) is rarely needed:
 
 - **Skip Verification for Host** adds the host to the tenant's skip list
   (see [SSL verification](certificates.md#ssl-verification)). It is not

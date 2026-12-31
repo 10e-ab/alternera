@@ -63,7 +63,7 @@ defmodule AlterneraWeb.TenantShow.AssistantSectionDataAccessTest do
     |> form(@form, %{"tenant_assistant" => %{"assistant_data_access" => "masked"}})
     |> render_submit()
 
-    assert has_element?(view, "#tenant-assistant-unsaved", "No unsaved changes")
+    refute has_element?(view, "#tenant-assistant-bar")
     assert reload(tenant).assistant_data_access == :masked
     assert has_element?(view, @select <> " option[value='masked'][selected]")
   end

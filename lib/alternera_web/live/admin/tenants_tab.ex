@@ -6,6 +6,7 @@ defmodule AlterneraWeb.Admin.TenantsTab do
   use AlterneraWeb, :live_component
   require Logger
   require Ash.Query
+  import AlterneraWeb.Components.ListToolbar, only: [list_toolbar: 1, shown_count: 1]
   import AlterneraWeb.NotificationHelpers
 
   alias Alternera.Accounts.{Tenant, UserTenantMembership}

@@ -38,6 +38,25 @@ defmodule AlterneraWeb.Features.AdminUsersTest do
     {:ok, conn: log_in_user(conn, admin), admin: admin, prefix: prefix, users: users}
   end
 
+  describe "toolbar" do
+    test "search, Clear, the count and help stand on one line", %{conn: conn, prefix: prefix} do
+      row = "#admin-users .alternera-toolbar-row"
+
+      conn
+      |> visit(page(%{}))
+      |> assert_has(row, count: 1)
+      |> assert_has("#{row} #{@form} input[name=user_search][phx-debounce='300']")
+      |> assert_has("#{row} #{@form} button[phx-click=clear_user_filters][disabled]")
+      |> assert_has("#{row} > a[data-help-topic=admin_users]", count: 1)
+      # The tab has no reload event, so no button for one.
+      |> refute_has("#{row} button[aria-label=Refresh]")
+      |> refute_has("#{@form}-card")
+      |> within(@form, &fill_in(&1, "Search Users", with: prefix))
+      |> assert_has("#{row} > span", text: "Showing 3 of 3 users")
+      |> assert_has("#{@form} button[phx-click=clear_user_filters]:not([disabled])")
+    end
+  end
+
   describe "search" do
     test "typing into the box narrows the rows and writes the URL", %{
       conn: conn,

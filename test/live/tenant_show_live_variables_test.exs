@@ -632,7 +632,7 @@ defmodule AlterneraWeb.TenantShowLiveVariablesTest do
 
       assert has_element?(
                view,
-               "#environments-page-link[href='/tenants/#{tenant.id}?tenants_tab=environments']"
+               "#environments-page-link[phx-click=switch_tab][phx-value-tab=environments]"
              )
 
       refute has_element?(view, "#variables-column-#{default.id}")

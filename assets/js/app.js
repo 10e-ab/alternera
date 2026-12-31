@@ -25,6 +25,7 @@ import { hooks as colocatedHooks } from "phoenix-colocated/alternera";
 import { pluginHooks } from "./plugin_hooks";
 import { rowLabel } from "./row_label";
 import TimelineChart from "./hooks/timeline_chart";
+import PageSections from "./hooks/page_sections";
 import UnsavedGuard, { allowLiveReload } from "./hooks/unsaved_guard";
 import LeaveGuard from "./hooks/leave_guard";
 import FitPeriodLabel from "./hooks/fit_period_label";
@@ -2327,6 +2328,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     SavedMark,
     PictureExport,
     PictureSetting,
+    PageSections: PageSections,
     UnsavedGuard: UnsavedGuard,
     LeaveGuard,
     ModalFocus: ModalFocus,
@@ -2563,6 +2565,22 @@ window.addEventListener("phx:assistant:scroll_to", (e) => {
   const { id } = e.detail;
   if (typeof id !== "string") return;
   scrollToWhenDrawn(`#${CSS.escape(id)}`, true);
+});
+
+// Escape in Find a setting empties the box, which brings the page back. Not a
+// phx-keydown: that shares the box's debounce, so the next key pressed would
+// drop a search still waiting to be sent.
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || e.target.id !== "settings-find-input" || !e.target.value) return;
+  e.preventDefault();
+  e.target.value = "";
+  e.target.dispatchEvent(new Event("input", { bubbles: true }));
+});
+
+// The box is emptied here: LiveView leaves a focused input's value alone.
+window.addEventListener("phx:settings:find_clear", () => {
+  const box = document.getElementById("settings-find-input");
+  if (box) box.value = "";
 });
 
 // Fields of a form the assistant filled (spec 058 R4) carry the

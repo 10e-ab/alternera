@@ -175,7 +175,7 @@ defmodule AlterneraWeb.TenantShow.SettingsTabBodyTransformationsTest do
 
       assert cached == false
       refute has_element?(view, "#body-transformations-off-confirm")
-      assert has_element?(view, "#tenant-settings-unsaved", "No unsaved changes")
+      refute has_element?(view, "#tenant-settings-bar")
     end
 
     test "Cancel saves nothing and keeps the form", %{conn: conn, user: user, tenant: tenant} do
