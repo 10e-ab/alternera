@@ -227,6 +227,16 @@ refuses before dispatch. The principle for what is refused is to refuse
 what cannot be represented faithfully (a line
 that would be dropped but forwarded, a byte that cannot be recorded, a
 field two hops read differently) and forward everything else untouched.
+The checks that read every byte (`token?/1`, `control_char?/1`,
+`visible_ascii?/1`) take four or eight bytes a step, a field line's name is
+checked in the pass that finds its colon (`H1Grammar.field_name_size/1`),
+and a plain `host` or `host:port` is read by
+`H1Grammar.plain_authority/1`. Any other authority (userinfo, an IPv6
+literal, an empty host) goes to `URI.parse/1`, which runs two regexes and
+cost more than the rest of a small head's parse together. These are faster
+forms of the same rules:
+`test/alternera/proxy/streaming/h1_grammar_same_answers_test.exs` holds each
+one to its byte-by-byte form.
 Among the framing checks (`validate_request_head_framing/3`), each a 400
 and close: an HTTP/1.0 request with `Transfer-Encoding` (RFC 9112 §6.1;
 the request line goes upstream as written, so an upstream that does not

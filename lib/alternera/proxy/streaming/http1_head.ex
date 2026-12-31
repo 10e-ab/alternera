@@ -104,6 +104,18 @@ defmodule Alternera.Proxy.Streaming.Http1Head do
   # OWS-trimmed, or nil for a line without a colon. The one place a line is
   # cut and its name lower-cased, for both parses.
   defp header_line(line) do
+    case H1Grammar.field_name_size(line) do
+      nil ->
+        header_line_split(line)
+
+      size ->
+        <<name::binary-size(^size), ?:, value::binary>> = line
+        {name, HeaderUtils.entering_name(name), H1Grammar.trim_ows(value)}
+    end
+  end
+
+  # A line whose name is no token, or that has no colon.
+  defp header_line_split(line) do
     case :binary.split(line, HeaderUtils.colon()) do
       [k, v] ->
         name = H1Grammar.trim_ows(k)
@@ -270,9 +282,13 @@ defmodule Alternera.Proxy.Streaming.Http1Head do
   """
   @spec invalid_field_line?(binary()) :: boolean()
   def invalid_field_line?(line) do
-    case :binary.split(line, HeaderUtils.colon()) do
-      [_no_colon] -> true
-      [raw_name, raw_value] -> not token?(raw_name) or H1Grammar.control_char?(raw_value)
+    case H1Grammar.field_name_size(line) do
+      nil ->
+        true
+
+      size ->
+        <<_name::binary-size(^size), ?:, value::binary>> = line
+        H1Grammar.control_char?(value)
     end
   end
 

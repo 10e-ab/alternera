@@ -23,6 +23,16 @@ defmodule Alternera.Proxy.Streaming.H1Grammar do
   @tchar ~c"!#$%&'*+-.^_`|~"
   @ows [?\s, ?\t]
 
+  # The `tchar`s names are made of; the rest are in `@tchar`.
+  defguardp name_char(c)
+            when c in ?a..?z or c == ?- or c in ?A..?Z or c in ?0..?9
+
+  # No C0 control and no DEL: what a field value may hold besides HTAB.
+  defguardp text_char(c) when c >= 0x20 and c != 0x7F
+
+  # Visible US-ASCII.
+  defguardp visible_char(c) when c in 0x21..0x7E
+
   @doc """
   True when `bin` is a non-empty RFC 9110 §5.6.2 `token`.
 
@@ -30,8 +40,37 @@ defmodule Alternera.Proxy.Streaming.H1Grammar do
   """
   @spec token?(term) :: boolean
   def token?(<<>>), do: false
-  def token?(bin) when is_binary(bin), do: all_tchar?(bin)
+
+  def token?(bin) when is_binary(bin), do: tchars?(bin)
   def token?(_), do: false
+
+  defp tchars?(<<a, b, c, d, rest::binary>>)
+       when name_char(a) and name_char(b) and name_char(c) and name_char(d),
+       do: tchars?(rest)
+
+  defp tchars?(<<c, rest::binary>>) when name_char(c) or c in @tchar, do: tchars?(rest)
+  defp tchars?(<<>>), do: true
+  defp tchars?(_other), do: false
+
+  @doc """
+  The size of the field name of a raw field line, when the line is a
+  `token` directly followed by a colon; `nil` for any other line (no colon,
+  an empty name, a byte that is no `tchar` before the first colon).
+
+  One pass that both finds the colon and holds the name to `token?/1`: a
+  colon is no `tchar`, so the name ends at the first one.
+  """
+  @spec field_name_size(binary) :: pos_integer | nil
+  def field_name_size(line) when is_binary(line), do: field_name_size(line, 0)
+
+  defp field_name_size(<<a, b, c, d, rest::binary>>, n)
+       when name_char(a) and name_char(b) and name_char(c) and name_char(d),
+       do: field_name_size(rest, n + 4)
+
+  defp field_name_size(<<c, rest::binary>>, n) when name_char(c), do: field_name_size(rest, n + 1)
+  defp field_name_size(<<?:, _value::binary>>, n) when n > 0, do: n
+  defp field_name_size(<<c, rest::binary>>, n) when c in @tchar, do: field_name_size(rest, n + 1)
+  defp field_name_size(_other, _n), do: nil
 
   @doc """
   True when `c` is a single RFC 9110 §5.6.2 `tchar`.
@@ -43,12 +82,6 @@ defmodule Alternera.Proxy.Streaming.H1Grammar do
   @spec tchar?(byte) :: boolean
   def tchar?(c) when c in ?0..?9 or c in ?a..?z or c in ?A..?Z, do: true
   def tchar?(c) when is_integer(c), do: c in @tchar
-
-  defp all_tchar?(<<>>), do: true
-
-  defp all_tchar?(<<c, rest::binary>>) do
-    if tchar?(c), do: all_tchar?(rest), else: false
-  end
 
   @doc """
   Strips leading and trailing `OWS` (SP / HTAB) — and nothing else.
@@ -259,7 +292,8 @@ defmodule Alternera.Proxy.Streaming.H1Grammar do
   """
   @spec valid_host_field?(term) :: boolean
   def valid_host_field?(host) when is_binary(host) and byte_size(host) > 0 do
-    host_bytes?(host) and valid_authority_port?(host)
+    match?({:ok, _host, _port, ""}, plain_authority(host)) or
+      (host_bytes?(host) and valid_authority_port?(host))
   end
 
   def valid_host_field?(_), do: false
@@ -311,6 +345,48 @@ defmodule Alternera.Proxy.Streaming.H1Grammar do
   end
 
   defp port?(_), do: false
+
+  @doc """
+  The host and the port of an authority in its everyday form, read in one
+  pass: letters, digits, `-`, `.` and `_`, then optionally a colon and a port
+  `valid_authority_port?/1` accepts. The authority may be followed by the rest
+  of an absolute-form target, from its `/`, `?` or `#`.
+
+  `{:ok, host, port, rest}`, the port `nil` when absent or empty and `rest`
+  what follows the authority (`""` when nothing does); `:error` for
+  every other form (userinfo, an IPv6 literal, an empty host, a port that is
+  none), which says nothing about whether it is valid: the caller asks the
+  full check. What it does read, `URI.parse/1` reads the same.
+  """
+  @spec plain_authority(binary) :: {:ok, binary, 1..65_535 | nil, binary} | :error
+  def plain_authority(text) when is_binary(text), do: plain_host(text, text, 0)
+
+  defp plain_host(<<c, rest::binary>>, text, n) when name_char(c) or c == ?. or c == ?_,
+    do: plain_host(rest, text, n + 1)
+
+  defp plain_host(_rest, _text, 0), do: :error
+
+  defp plain_host(<<?:, rest::binary>>, text, n),
+    do: plain_port(rest, binary_part(text, 0, n), 0, 0)
+
+  defp plain_host(rest, text, n), do: plain_end(rest, binary_part(text, 0, n), nil)
+
+  defp plain_port(<<c, rest::binary>>, host, port, digits) when c in ?0..?9 and digits < 5,
+    do: plain_port(rest, host, port * 10 + c - ?0, digits + 1)
+
+  defp plain_port(rest, host, _port, 0), do: plain_end(rest, host, nil)
+
+  defp plain_port(rest, host, port, _digits) when port in 1..65_535,
+    do: plain_end(rest, host, port)
+
+  defp plain_port(_rest, _host, _port, _digits), do: :error
+
+  defp plain_end(<<>>, host, port), do: {:ok, host, port, <<>>}
+
+  defp plain_end(<<c, _::binary>> = rest, host, port) when c in [?/, ??, ?#],
+    do: {:ok, host, port, rest}
+
+  defp plain_end(_rest, _host, _port), do: :error
 
   # RFC 1035 §2.3.4: a name is at most 253 octets on the wire form clients
   # write (255 with the length octets).
@@ -387,9 +463,28 @@ defmodule Alternera.Proxy.Streaming.H1Grammar do
   value and no reason phrase may have. obs-text (`0x80`-`0xFF`) is legal.
   """
   @spec control_char?(binary()) :: boolean()
+  def control_char?(<<a, b, c, d, e, f, g, h, rest::binary>>)
+      when text_char(a) and text_char(b) and text_char(c) and text_char(d) and text_char(e) and
+             text_char(f) and text_char(g) and text_char(h),
+      do: control_char?(rest)
+
+  def control_char?(<<c, rest::binary>>) when text_char(c) or c == 0x09, do: control_char?(rest)
   def control_char?(<<>>), do: false
-  def control_char?(<<c, _rest::binary>>) when (c < 0x20 and c != 0x09) or c == 0x7F, do: true
-  def control_char?(<<_c, rest::binary>>), do: control_char?(rest)
+  def control_char?(<<_control, _rest::binary>>), do: true
+
+  @doc """
+  Whether every byte of `text` is visible US-ASCII (`0x21`-`0x7E`), which is
+  what a request-target is made of (RFC 9112 §3.1). True for an empty text.
+  """
+  @spec visible_ascii?(binary()) :: boolean()
+  def visible_ascii?(<<a, b, c, d, e, f, g, h, rest::binary>>)
+      when visible_char(a) and visible_char(b) and visible_char(c) and visible_char(d) and
+             visible_char(e) and visible_char(f) and visible_char(g) and visible_char(h),
+      do: visible_ascii?(rest)
+
+  def visible_ascii?(<<c, rest::binary>>) when visible_char(c), do: visible_ascii?(rest)
+  def visible_ascii?(<<>>), do: true
+  def visible_ascii?(<<_other, _rest::binary>>), do: false
 
   @doc """
   Returns the `HTTP-version` token of a raw request line, or `nil`.
