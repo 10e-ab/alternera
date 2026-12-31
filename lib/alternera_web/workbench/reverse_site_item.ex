@@ -1173,8 +1173,9 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
           <:title>Only for clients that connect directly</:title>
           A request that presents no other credential signs in as the client that reserved
           its address and signs in by address. The address is the connection's own: behind a
-          load balancer every client has the balancer's, so use this only on a private network
-          where clients reach the proxy directly.
+          load balancer every client has the balancer's, unless the balancer sends PROXY
+          protocol and the operator has the proxy read it. Use this only on a private network
+          where the proxy sees each client's own address.
         </.callout>
 
         <div id={@prefix <> "usage-plans"} class="space-y-3">

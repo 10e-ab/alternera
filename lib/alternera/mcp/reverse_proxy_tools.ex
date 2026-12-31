@@ -211,7 +211,7 @@ defmodule Alternera.Mcp.ReverseProxyTools do
       end
 
       argument :sign_in_methods, {:array, :atom} do
-        description "How clients sign in under optional and required: any of api_key (a client's API key), client_secret (a client's ID and secret from another platform), jwt (a token from one of trusted_issuer_ids), tenant_token (an access token from the tenant's own token endpoint, minted for this site), client_certificate (a client's registered client certificate, asked for in the TLS handshake) and client_address (an IP address reserved to a client that signs in by address; only when the request presents no other credential, and only the connection's own address: behind a load balancer it is the balancer's). Default [api_key]"
+        description "How clients sign in under optional and required: any of api_key (a client's API key), client_secret (a client's ID and secret from another platform), jwt (a token from one of trusted_issuer_ids), tenant_token (an access token from the tenant's own token endpoint, minted for this site), client_certificate (a client's registered client certificate, asked for in the TLS handshake) and client_address (an IP address reserved to a client that signs in by address; only when the request presents no other credential, and only the connection's own address: behind a load balancer that sends no PROXY protocol header it is the balancer's). Default [api_key]"
 
         constraints items: [
                       one_of: [

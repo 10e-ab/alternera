@@ -22,6 +22,13 @@ installation flag, the tenant's switch and the site's own switch — and a
 site failing any of them is indistinguishable from one that never existed. A
 disabled tenant's sites are off the air the same way.
 
+Behind a load balancer every connection comes from the balancer's address.
+For the proxy to see each client's own, the balancer sends a PROXY protocol
+v1 header on both ports and the operator sets
+`ALTERNERA_REVERSE_PROXY_PROXY_PROTOCOL=true`
+([running more than one instance](installing.md#running-more-than-one-instance)). Where this page
+says a client's address, it is then the one in the header.
+
 ## Publishing the first site
 
 The gates open in this order:
@@ -147,8 +154,9 @@ header a pipeline sets cannot be shadowed by the client's
 always removed. That last rule holds with forwarding off too. Otherwise,
 with forwarding off the proxy adds nothing and removes nothing; use that for
 a site that sits behind another proxy whose `X-Forwarded-For` chain the
-upstream needs. Recording always attributes the exchange to the observed
-peer address, never to a client-supplied header.
+upstream needs. Recording always attributes the exchange to the address the
+connection comes from, or the one the load balancer's PROXY protocol header
+names, never to a header of the request.
 
 #### Trace and timing headers
 
@@ -365,8 +373,9 @@ headers are then removed and an unknown pair gets `401`.
   address** proves it next to a key.
 - The site sees the address of the connection itself, never an
   `X-Forwarded-For` header, so behind a load balancer every client has
-  the balancer's.
-- Tick it only for clients that reach the proxy directly, such as
+  the balancer's, unless the balancer sends
+  [PROXY protocol](installing.md#running-more-than-one-instance) and the proxy reads it.
+- Tick it only for clients whose own address the proxy sees, such as
   services on a private network; the form warns when it is ticked.
 
 Under Optional, a bearer token that is neither a key nor a token of a
@@ -447,7 +456,8 @@ could not be fetched). Whoever runs the installation sets both numbers,
 and each node counts on its own. Each site counts on its own too: a block
 at one site leaves the address free at the others and on the forward proxy
 port. The address is the one the connection comes from, so behind a load
-balancer every client shares the balancer's: one client guessing keys
+balancer that sends no [PROXY protocol](installing.md#running-more-than-one-instance)
+every client shares the balancer's: one client guessing keys
 blocks the others that present nothing or a wrong key, while clients with
 a good key go on. An IPv6 address is counted by itself and by its /64, where each
 failing address counts once (until the /64's count starts over, after
@@ -977,6 +987,8 @@ JSON:API under `/tenants/:tenant_id/server-certificates`, with
 | The TLS handshake is cancelled and no certificate is presented | The SNI names no served site: a typo in the hostname, the site's own **Enabled** switch off, the tenant's **Reverse Proxy** switch off, the tenant disabled, or the site's **Server Certificate** set to **None**. Compare what the client sends with `openssl s_client -connect <proxy address>:8443 -servername api.example.com`. |
 | `421 Misdirected Request` | The `Host` header names a different site than the SNI or the connection's first request selected (a client reusing one connection for several hostnames), names no served site, or the request line carries a foreign authority. Over HTTP/2 a request that names no host at all (neither `:authority` nor `Host`) gets it too. |
 | `400 Bad Request` for a path | The path holds a dot segment (`/x/../admin`, also spelled `%2E%2E`, followed by `;…` or set off by an encoded `/`), a backslash, `%5C`, `%00` or a `#`. A pipeline matches the path as written and many servers resolve such a path into another one first, so the request is refused rather than let past a pipeline that guards the other path. Escaped letters, digits and `-._~` are fine: `/%7Euser` is passed on, and matched, as `/~user`. Only the reverse ports judge paths this way. |
+| Every client is recorded with the load balancer's address | The balancer sends no PROXY protocol header, or `ALTERNERA_REVERSE_PROXY_PROXY_PROTOCOL` is not set; see [running more than one instance](installing.md#running-more-than-one-instance). |
+| Every connection through the load balancer fails: a cancelled handshake on 8443, `400` on 8080 | The balancer sends a PROXY protocol header and `ALTERNERA_REVERSE_PROXY_PROXY_PROTOCOL` is not set. With it set, the header must be version 1: version 2 fails the same way. |
 | `405` | The client sent `CONNECT`. The reverse ports are not forward-proxy ports; a client configured to use them as an HTTP proxy belongs on the forward proxy port. |
 | `404 Not Found`, recorded as **Proxy refused** · `no_upstream` | The site has [no upstream](#a-site-with-no-upstream) and no pipeline, mock or test answered the request. Check the pipeline's host pattern and conditions against the request, or add a pipeline for the path. |
 | `401 Unauthorized`, recorded as **Proxy refused** · `unauthenticated` | The site [asks clients to sign in](#asking-clients-to-sign-in) and the request carried no credential the site accepts, or one that does not sign in here: a key turned off or expired, a token expired, for another audience, signed by a key the provider does not publish, or of a subject mapped to no client, a certificate not registered, or a client that is inactive or may not sign in at this site. The server log names which. A key or token in `Authorization` must be sent as `Bearer <…>`; a site with a **Key header** reads keys only from that header. A token is looked at only when its issuer is ticked on the site. |

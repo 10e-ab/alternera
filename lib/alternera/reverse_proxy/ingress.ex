@@ -73,9 +73,19 @@ defmodule Alternera.ReverseProxy.Ingress do
 
   # ── Entry points (called from Listener handler processes) ────────────
 
+  # `client_ip` (in `tls_meta` for a TLS connection) is the address the
+  # Listener resolved, from a PROXY protocol header where the operator has
+  # that on: never read it from the socket again, whose peer may be a load
+  # balancer.
+
   @doc "Plain-HTTP connection: read the head, route by Host, dispatch H1."
-  def handle_plain(socket) do
-    handle_h1(socket, nil, %{transport: :tcp, sni_hostname: nil, alpn_protocol: nil})
+  def handle_plain(socket, client_ip) do
+    handle_h1(socket, nil, %{
+      transport: :tcp,
+      sni_hostname: nil,
+      alpn_protocol: nil,
+      client_ip: client_ip
+    })
   end
 
   @doc "TLS connection negotiated to HTTP/1.1, pinned to the SNI-matched site."
@@ -85,8 +95,7 @@ defmodule Alternera.ReverseProxy.Ingress do
 
   @doc "TLS connection negotiated to h2, pinned to the SNI-matched site."
   def handle_h2(socket, pinned_entry, tls_meta) do
-    meta = Map.put(tls_meta, :transport, :tls)
-    client_ip = ProxyHelpers.get_client_ip(socket)
+    %{client_ip: client_ip} = meta = Map.put(tls_meta, :transport, :tls)
 
     case claim_slots(pinned_entry) do
       :ok ->
@@ -147,9 +156,7 @@ defmodule Alternera.ReverseProxy.Ingress do
 
   # ── H1 ingress ───────────────────────────────────────────────────────
 
-  defp handle_h1(socket, pinned_entry, meta) do
-    client_ip = ProxyHelpers.get_client_ip(socket)
-
+  defp handle_h1(socket, pinned_entry, %{client_ip: client_ip} = meta) do
     case read_request_head(socket, meta.transport) do
       {:ok, parsed, initial_data} ->
         case resolve_route(parsed, pinned_entry, client_ip) do
@@ -637,14 +644,13 @@ defmodule Alternera.ReverseProxy.Ingress do
 
   defp record_inbound(socket, entry, meta, connection_type) do
     connection_id = to_string(Logger.metadata()[:con_id] || "unknown")
-    client_ip = ProxyHelpers.get_client_ip(socket)
     {client_port, _} = ProxyHelpers.get_socket_peername_port(socket)
 
     ConnectionRecorder.record_inbound_open(
       %{
         connection_id: connection_id,
         connection_type: connection_type,
-        client_ip: client_ip,
+        client_ip: meta.client_ip,
         client_port: client_port,
         target_host: entry.upstream && entry.upstream.host,
         target_port: entry.upstream && entry.upstream.port,

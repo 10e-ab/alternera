@@ -336,7 +336,7 @@ ring runs, every key is the node's own.
   per node.
 
 The example topology accounts for the sticky cases: PROXY protocol v1 on
-the proxy port with least-connections balancing, and cookie-based
+the proxy port and the two reverse ports with least-connections balancing, and cookie-based
 stickiness for the web port so LiveView's WebSocket and an MCP session
 stay on one node.
 
@@ -354,21 +354,25 @@ every web request. That compose file loads
 address there and keep the port closed elsewhere. The value applies to
 production only: the development endpoint always binds `0.0.0.0`.
 
-Both of those balancers hide the client's address, and each port has its
+A balancer hides the client's address, and each port has its
 own way of getting it back. The proxy port reads the PROXY protocol header
-when `PROXY_PROTOCOL_ENABLED` is set. The web port terminates HTTP at the
+when `PROXY_PROTOCOL_ENABLED` is set, and the reverse ports read it when
+`ALTERNERA_REVERSE_PROXY_PROXY_PROTOCOL` is: two settings, since a balancer
+may front one door and not the other. The web port terminates HTTP at the
 balancer, so `conn.remote_ip` is the balancer for every request:
 `WEB_TRUSTED_PROXIES` names its addresses or CIDR blocks, and
 `Plugs.ClientIp` then takes the client from `X-Forwarded-For` before
 anything reads or logs it: walking the chain from the right past trusted
 hops to the first untrusted address, and stopping at the peer when it meets
 an entry it cannot read (an IPv4 entry with a port is read as its address),
-since what lies left of that entry may be the client's own writing. Both
-are off by default, and for the same
+since what lies left of that entry may be the client's own writing. All
+three are off by default, and for the same
 reason: an address is only worth believing when the operator says a
 forwarding hop is really in front, since nothing in a request can
-establish that. What it costs to leave unset behind a balancer is a shared
-rate-limit bucket — `AuthRateLimiter` blocks the balancer's address,
+establish that. What it costs to leave one unset behind a balancer is one
+count for every client: `max_connections_per_ip` (1000 on each node, the
+forward and the reverse ports together) becomes the ceiling for all of them,
+and the rate-limit buckets are shared — `AuthRateLimiter` blocks the balancer's address,
 `SignInThrottle` blocks web sign-in from it for everyone, and the webhook
 endpoint's token-guessing limit becomes one every client shares. The
 sign-in throttle also counts per node, so behind a balancer each instance

@@ -10,8 +10,21 @@ defmodule Alternera.ReverseProxy.Listener do
 
   ## Plain listener (`mode: :plain`)
 
-  Accept → hand the raw socket to `Ingress.handle_plain/1`, which reads the
+  Accept → hand the raw socket to `Ingress.handle_plain/2`, which reads the
   request head and routes by Host (contracts/ingress_behavior.md).
+
+  ## The client's address
+
+  With `proxy_protocol: true` under `config :alternera, :reverse_proxy`
+  (`ALTERNERA_REVERSE_PROXY_PROXY_PROTOCOL`, off by default) both listeners
+  read a PROXY protocol v1 header off the raw socket in the handler process,
+  before the TLS handshake and before the per-address limit, and take its
+  source as the client's address (`resolve_client_ip/2`). It is a setting
+  apart from the forward port's `PROXY_PROTOCOL_ENABLED`, because the header
+  is believed from whoever sends it: an installation whose balancer fronts
+  the forward port alone must not begin to believe the reverse ports' clients.
+  The address then goes with the connection, to the ingress as `client_ip`;
+  nothing after this module asks the socket for it.
 
   ## TLS listener (`mode: :tls`)
 
@@ -79,6 +92,7 @@ defmodule Alternera.ReverseProxy.Listener do
   alias Alternera.Proxy.ConnectionAdmission
   alias Alternera.Proxy.ConnectionTracker
   alias Alternera.Proxy.ProxyHelpers
+  alias Alternera.Proxy.ProxyProtocol
   alias Alternera.Proxy.SecureIngress.SessionTickets
   alias Alternera.Proxy.SiteCache
   alias Alternera.Proxy.TlsInfoExtractor
@@ -92,6 +106,11 @@ defmodule Alternera.ReverseProxy.Listener do
   # How often the ticket trackers of sites no longer served are dropped.
   @ticket_tracker_prune_ms :timer.minutes(10)
   @accept_timeout_ms 5_000
+  # How long the first bytes of a connection are waited for when they may be a
+  # PROXY protocol header. A balancer sends it with the connection; the wait
+  # is for a lost packet. A client that says nothing for this long goes on
+  # under the socket's own address, into the waits it would have met anyway.
+  @proxy_header_timeout_ms 5_000
 
   # ── Supervision API ──────────────────────────────────────────────────
 
@@ -250,8 +269,9 @@ defmodule Alternera.ReverseProxy.Listener do
     emit_reverse(:accept, %{count: 1}, %{mode: mode})
 
     # Resolve the peer IP up front (this accept process still owns the socket)
-    # so admission rejections and their logs carry the client identity.
-    client_ip = ProxyHelpers.get_client_ip(socket)
+    # so admission rejections and their logs carry the client identity. The
+    # client's own address may differ (`admit/4`).
+    peer_ip = ProxyHelpers.get_client_ip(socket)
     conn_id = :erlang.unique_integer([:positive])
 
     handler =
@@ -276,8 +296,8 @@ defmodule Alternera.ReverseProxy.Listener do
         # on the normal AND :hijacked paths — a hijacked WS relay is a separate
         # process, so releasing the handler's admission slots when it exits is
         # correct and matches how the tenant slot is already released.
-        case admit(socket, mode, worker_id, client_ip) do
-          {:ok, token} ->
+        case admit(socket, mode, worker_id, peer_ip) do
+          {:ok, token, client_ip} ->
             # Register for the CONNECTION lifetime so max_total_connections
             # (checked via ConnectionTracker.count) is the binding cap for
             # steady-state reverse connections. The handshake token is only the
@@ -296,12 +316,12 @@ defmodule Alternera.ReverseProxy.Listener do
                   # ingress head-reader (bounded by its own deadline + the per-IP
                   # and total caps).
                   ConnectionAdmission.complete_handshake(token)
-                  Ingress.handle_plain(socket)
+                  Ingress.handle_plain(socket, client_ip)
 
                 :tls ->
                   # Releases the token right after the TLS handshake completes,
                   # before the long-lived codec dispatch.
-                  handle_tls_connection(socket, token, listen_socket)
+                  handle_tls_connection(socket, token, client_ip, listen_socket)
               end
             rescue
               e ->
@@ -339,41 +359,107 @@ defmodule Alternera.ReverseProxy.Listener do
     end
   end
 
-  # Two-phase pre-handshake admission (mirrors the forward accept_worker):
-  # global overload cap, then per-IP flood cap. Returns `{:ok, token}` to
-  # proceed (the caller must release the token AND the IP slot when done), or
-  # `:rejected` (already logged + socket closed). Rejections happen on a raw
-  # socket before any handshake, so there is no HTTP response to send — just
-  # close, same as accept_worker.
-  defp admit(socket, mode, worker_id, client_ip) do
-    case ConnectionAdmission.request_admission(client_ip, socket) do
+  # Pre-handshake admission (mirrors the forward accept_worker): global
+  # overload cap, then the client's address, then its per-IP flood cap.
+  # Returns `{:ok, token, client_ip}` to proceed (the caller must release the
+  # token AND the IP slot when done), or `:rejected` (already logged + socket
+  # closed). Rejections happen on a raw socket before any handshake, so there
+  # is no HTTP response to send — just close, same as accept_worker.
+  defp admit(socket, mode, worker_id, peer_ip) do
+    with {:ok, token} <- take_token(socket, mode, worker_id, peer_ip),
+         {:ok, token, client_ip} <- identify_client(socket, mode, worker_id, peer_ip, token),
+         :ok <- take_ip_slot(socket, mode, worker_id, client_ip, token) do
+      {:ok, token, client_ip}
+    end
+  end
+
+  defp take_token(socket, mode, worker_id, address) do
+    case ConnectionAdmission.request_admission(address, socket) do
       {:ok, token} ->
-        case ConnectionAdmission.request_admission_for_ip(client_ip, self()) do
-          :ok ->
-            {:ok, token}
-
-          {:error, :ip_limit_exceeded} ->
-            Logger.warning(
-              "[ReverseProxy.Listener #{mode}/#{worker_id}] per-IP connection limit " <>
-                "exceeded (client=#{client_ip}) — closing"
-            )
-
-            emit_reverse(:handshake_refused, %{count: 1}, %{reason: :ip_limit, mode: mode})
-            ConnectionAdmission.release_handshake(token)
-            safe_close(socket)
-            :rejected
-        end
+        {:ok, token}
 
       {:error, :overloaded} ->
         Logger.warning(
           "[ReverseProxy.Listener #{mode}/#{worker_id}] system overloaded " <>
-            "(client=#{client_ip}) — closing"
+            "(client=#{address}) — closing"
         )
 
-        emit_reverse(:handshake_refused, %{count: 1}, %{reason: :overloaded, mode: mode})
-        safe_close(socket)
-        :rejected
+        refuse_admission(socket, mode, :overloaded)
     end
+  end
+
+  # The header is read holding a token under the peer's address, so that the
+  # connections waiting for one are bounded. The token is then exchanged for
+  # one under the client's: tokens are shared out per address, and one client
+  # that opens connections and says nothing would otherwise use up the share
+  # of everyone behind the same balancer.
+  defp identify_client(socket, mode, worker_id, peer_ip, token) do
+    case resolve_client_ip(socket, peer_ip) do
+      {:ok, ^peer_ip} ->
+        {:ok, token, peer_ip}
+
+      {:ok, client_ip} ->
+        # Synchronous: the socket has one token at a time.
+        ConnectionAdmission.complete_handshake(token)
+
+        with {:ok, token} <- take_token(socket, mode, worker_id, client_ip),
+             do: {:ok, token, client_ip}
+
+      {:error, :invalid_proxy_header} ->
+        Logger.warning(
+          "[ReverseProxy.Listener #{mode}/#{worker_id}] malformed PROXY protocol header " <>
+            "(peer=#{peer_ip}) — closing"
+        )
+
+        ConnectionAdmission.release_handshake(token)
+        refuse_admission(socket, mode, :invalid_proxy_header)
+    end
+  end
+
+  # The source a PROXY protocol header names, or the peer's address: with the
+  # setting off, for a connection that starts with no header (this node's own
+  # requests to its reverse ports send none), and for one whose header names
+  # no client. A malformed header has no such fallback: part of what the
+  # client sent went with it, and the balancer would be taken for the client.
+  defp resolve_client_ip(socket, peer_ip) do
+    if proxy_protocol?() do
+      case ProxyProtocol.read_header(socket, @proxy_header_timeout_ms) do
+        {:ok, :unknown} -> {:ok, peer_ip}
+        {:ok, client_ip} -> {:ok, client_ip}
+        {:error, :no_proxy_header} -> {:ok, peer_ip}
+        {:error, :invalid_proxy_header} = error -> error
+      end
+    else
+      {:ok, peer_ip}
+    end
+  end
+
+  defp proxy_protocol? do
+    :alternera
+    |> Application.get_env(:reverse_proxy, [])
+    |> Keyword.get(:proxy_protocol, false)
+  end
+
+  defp take_ip_slot(socket, mode, worker_id, client_ip, token) do
+    case ConnectionAdmission.request_admission_for_ip(client_ip, self()) do
+      :ok ->
+        :ok
+
+      {:error, :ip_limit_exceeded} ->
+        Logger.warning(
+          "[ReverseProxy.Listener #{mode}/#{worker_id}] per-IP connection limit " <>
+            "exceeded (client=#{client_ip}) — closing"
+        )
+
+        ConnectionAdmission.release_handshake(token)
+        refuse_admission(socket, mode, :ip_limit)
+    end
+  end
+
+  defp refuse_admission(socket, mode, reason) do
+    emit_reverse(:handshake_refused, %{count: 1}, %{reason: reason, mode: mode})
+    safe_close(socket)
+    :rejected
   end
 
   # ── TLS handshake (T024) ─────────────────────────────────────────────
@@ -390,7 +476,7 @@ defmodule Alternera.ReverseProxy.Listener do
   # tenant-disabled / absent SNI are indistinguishable, FR-004). This also pins the
   # SNI-matched site naturally: the entry resolved here is passed straight
   # to the ingress for FR-003 Host-vs-SNI comparison.
-  defp handle_tls_connection(tcp_socket, token, listen_socket) do
+  defp handle_tls_connection(tcp_socket, token, client_ip, listen_socket) do
     # `reuse_sessions: false`: a TLS 1.2 session is resumed only where the
     # continue says so (`session_reuse_options/2`). OTP switches reuse off
     # by itself for a server that verifies its clients, but it decides that
@@ -401,6 +487,7 @@ defmodule Alternera.ReverseProxy.Listener do
     # measured duration covers SNI resolution + certificate decoding +
     # the crypto — everything an operator would call "TLS setup cost".
     started_us = System.monotonic_time(:microsecond)
+    conn = %{token: token, client_ip: client_ip, started_us: started_us}
 
     # Through SessionTickets so the connection carries its site's ticket
     # tracker (OTP's own upgrade starts none). What needs no site is done
@@ -420,7 +507,7 @@ defmodule Alternera.ReverseProxy.Listener do
              prepared,
              ticket_site
            ) do
-      continue_from_hello(hello_socket, extensions, {tickets, ticket_site}, token, started_us)
+      continue_from_hello(hello_socket, extensions, {tickets, ticket_site}, conn)
     else
       {:error, reason} ->
         Logger.warning("[ReverseProxy.Listener] TLS hello failed: #{inspect(reason)}")
@@ -452,7 +539,9 @@ defmodule Alternera.ReverseProxy.Listener do
     end
   end
 
-  defp continue_from_hello(hello_socket, extensions, {tickets, ticket_site}, token, started_us) do
+  # `conn` is what the connection brought to the handshake: its admission
+  # token, its client's address and when the handshake began.
+  defp continue_from_hello(hello_socket, extensions, {tickets, ticket_site}, conn) do
     sni = extension_sni(extensions)
 
     case SiteCache.match(sni) do
@@ -482,8 +571,7 @@ defmodule Alternera.ReverseProxy.Listener do
             entry,
             sni,
             {offered_pq, mode},
-            token,
-            started_us,
+            conn,
             {policy_opts, site_tickets(tickets, ticket_site, entry)}
           )
         end
@@ -535,8 +623,7 @@ defmodule Alternera.ReverseProxy.Listener do
          entry,
          sni,
          key_exchange,
-         token,
-         started_us,
+         conn,
          {policy_opts, tickets}
        ) do
     with {:ok, cert_opts} <- site_cert_options(entry),
@@ -552,8 +639,7 @@ defmodule Alternera.ReverseProxy.Listener do
         hello_socket,
         entry,
         {sni, key_exchange},
-        token,
-        started_us,
+        conn,
         cert_opts ++ client_opts ++ policy_opts ++ ticket_opts
       )
     else
@@ -608,8 +694,7 @@ defmodule Alternera.ReverseProxy.Listener do
          hello_socket,
          entry,
          {sni, {offered_pq, key_exchange_mode}},
-         token,
-         started_us,
+         conn,
          site_opts
        ) do
     continue_opts =
@@ -640,7 +725,7 @@ defmodule Alternera.ReverseProxy.Listener do
         # capped from here by ConnectionTracker/max_total_connections).
         # Synchronous, so the token can no longer be reclaimed (and the
         # socket closed) once the connection starts serving.
-        ConnectionAdmission.complete_handshake(token)
+        ConnectionAdmission.complete_handshake(conn.token)
 
         alpn =
           case :ssl.negotiated_protocol(ssl_socket) do
@@ -649,6 +734,7 @@ defmodule Alternera.ReverseProxy.Listener do
           end
 
         tls_meta = %{
+          client_ip: conn.client_ip,
           sni_hostname: SiteCache.Matcher.normalize(sni),
           alpn_protocol: alpn,
           client_cert: client_identity(ssl_socket, entry),
@@ -664,7 +750,7 @@ defmodule Alternera.ReverseProxy.Listener do
 
         emit_reverse(
           :handshake,
-          %{duration: System.monotonic_time(:microsecond) - started_us},
+          %{duration: System.monotonic_time(:microsecond) - conn.started_us},
           %{
             sni: tls_meta.sni_hostname,
             site_id: entry.site_id,

@@ -38,6 +38,17 @@ defmodule Alternera.Proxy.ProxyProtocolTest do
                read(ctx, "PROXY TCP6 2001:DB8:0:0:0:0:0:1 2001:db8::2 56324 8888\r\n")
     end
 
+    # What a balancer listening on a dual-stack socket names an IPv4 client.
+    test "gives an IPv4-mapped source in its IPv4 form", ctx do
+      assert {:ok, "203.0.113.7"} =
+               read(ctx, "PROXY TCP6 ::ffff:203.0.113.7 ::ffff:10.0.0.1 56324 8888\r\n")
+    end
+
+    test "gives an IPv4-mapped source written in hexadecimal in its IPv4 form", ctx do
+      assert {:ok, "203.0.113.7"} =
+               read(ctx, "PROXY TCP6 ::FFFF:CB00:7107 ::ffff:a00:1 56324 8888\r\n")
+    end
+
     test "is read up to its line end and no further", ctx do
       assert {:ok, "203.0.113.7"} =
                read(ctx, "PROXY TCP4 203.0.113.7 10.0.0.1 56324 8888\r\nGET / HTTP/1.1\r\n")
@@ -49,6 +60,17 @@ defmodule Alternera.Proxy.ProxyProtocolTest do
       full = "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
 
       assert {:ok, ^full} = read(ctx, "PROXY TCP6 #{full} #{full} 65535 65535\r\n")
+    end
+  end
+
+  describe "a header that names no client" do
+    test "is read, whatever follows the word UNKNOWN", ctx do
+      assert {:ok, :unknown} = read(ctx, "PROXY UNKNOWN\r\n")
+
+      assert {:ok, :unknown} =
+               read(ctx, "PROXY UNKNOWN 203.0.113.7 10.0.0.1 56324 8888\r\nGET / HTTP/1.1\r\n")
+
+      assert {:ok, "GET / HTTP/1.1\r\n"} = :gen_tcp.recv(ctx.server, 0, 1_000)
     end
   end
 
@@ -75,6 +97,27 @@ defmodule Alternera.Proxy.ProxyProtocolTest do
       # out; the rest was left in the socket.
       assert {:ok, rest} = :gen_tcp.recv(ctx.server, 0, 1_000)
       assert byte_size(rest) == 200
+    end
+
+    test "is given up on a second after its signature, however it trickles in", ctx do
+      client = ctx.client
+
+      sender =
+        spawn_link(fn ->
+          for <<byte <- "PROXY TCP4 203.0.113.7 10.0.0.1">> do
+            :gen_tcp.send(client, <<byte>>)
+            Process.sleep(if byte == ?\s, do: 300, else: 60)
+          end
+        end)
+
+      {elapsed_us, result} = :timer.tc(fn -> ProxyProtocol.read_header(ctx.server, 5_000) end)
+      Process.unlink(sender)
+      Process.exit(sender, :kill)
+
+      assert result == {:error, :invalid_proxy_header}
+      # 360 ms for the signature and a second for the line; one wait per byte
+      # would have gone on for as long as the bytes came.
+      assert elapsed_us < 2_500_000
     end
   end
 

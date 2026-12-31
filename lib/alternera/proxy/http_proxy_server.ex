@@ -410,6 +410,9 @@ defmodule Alternera.Proxy.HttpProxyServer do
   defp resolve_client_ip(socket) do
     if Application.get_env(:alternera, :proxy_protocol_enabled, false) do
       case ProxyProtocol.read_header(socket) do
+        {:ok, :unknown} ->
+          ProxyHelpers.get_client_ip(socket)
+
         {:ok, client_ip} ->
           Logger.info("PROXY protocol: Real client IP is #{client_ip}")
           client_ip
@@ -1465,17 +1468,18 @@ defmodule Alternera.Proxy.HttpProxyServer do
   end
 
   defp do_handle_http1_connection(socket, initial_data, connection_id, real_client_ip, opts) do
-    # Plain HTTP/1.1 is served by the streaming substrate. `:continue` routes to
-    # the shared parse front door, which handles only CONNECT/MITM tunnel
-    # establishment. A
+    # Plain HTTP/1.1 is served by the streaming substrate. `{:continue, data}`
+    # routes to the shared parse front door, which handles only CONNECT/MITM
+    # tunnel establishment, with every byte read so far: `data` is longer than
+    # `initial_data` when the first read ended inside the word `CONNECT`. A
     # non-CONNECT request that still reaches it — e.g. a fragmented
     # Proxy-Authorization head that auth couldn't resolve yet — is refused there.
     case maybe_dispatch_streaming(socket, initial_data, real_client_ip, opts) do
       :handled ->
         :ok
 
-      :continue ->
-        do_handle_http1_connection_parse(socket, initial_data, connection_id, real_client_ip)
+      {:continue, head_data} ->
+        do_handle_http1_connection_parse(socket, head_data, connection_id, real_client_ip)
     end
   end
 
@@ -1491,7 +1495,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
     # serves CONNECT, so a method that merely shares a prefix (`COPY`,
     # `CHECKOUT`, …) would be wrongly refused.
     if connect_request?(initial_data) do
-      :continue
+      {:continue, initial_data}
     else
       do_maybe_dispatch_streaming(socket, initial_data, real_client_ip, opts)
     end
@@ -1787,9 +1791,10 @@ defmodule Alternera.Proxy.HttpProxyServer do
         # Head just completed — re-check CONNECT-ness (W8.12): the first
         # fragment may have been a strict prefix of `"CONNECT "` that we
         # optimistically routed here; now that the full head is in hand,
-        # a real CONNECT must go back to the parse front door.
+        # a real CONNECT must go back to the parse front door, with the
+        # bytes read here: they are no longer in the socket.
         if connect_bound_initial_data?(more_data) do
-          :continue
+          {:continue, more_data}
         else
           do_maybe_dispatch_streaming(socket, more_data, real_client_ip, opts)
         end
@@ -2699,7 +2704,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
 
       # The streaming path serves all plain HTTP/1.1 traffic; this clause is only
       # reachable when the request head was fragmented across TCP segments so
-      # streaming auth dispatch returned `:continue` (CONNECT is handled by the
+      # streaming auth dispatch returned `{:continue, _}` (CONNECT is handled by the
       # clause above). Nothing here can forward it, so refuse.
 
       Logger.warning(

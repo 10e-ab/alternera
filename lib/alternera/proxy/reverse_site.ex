@@ -517,7 +517,7 @@ defmodule Alternera.Proxy.ReverseSite do
                     ]
                   ]
 
-      description "How clients sign in when sign_in is optional or required: api_key (a client's API key), client_secret (a client ID and secret the client has from another platform, in client_id_header and client_secret_header), jwt (a token from one of trusted_issuer_ids), tenant_token (an access token from the tenant's own token endpoint, minted for this site), client_certificate (a client's registered certificate, asked for in the TLS handshake) and client_address (an IP address reserved to a client that signs in by address; only when the request presents no other credential, and only the connection's own address: behind a load balancer it is the balancer's). A credential of a method not listed is not looked at."
+      description "How clients sign in when sign_in is optional or required: api_key (a client's API key), client_secret (a client ID and secret the client has from another platform, in client_id_header and client_secret_header), jwt (a token from one of trusted_issuer_ids), tenant_token (an access token from the tenant's own token endpoint, minted for this site), client_certificate (a client's registered certificate, asked for in the TLS handshake) and client_address (an IP address reserved to a client that signs in by address; only when the request presents no other credential, and only the connection's own address: behind a load balancer that sends no PROXY protocol header it is the balancer's). A credential of a method not listed is not looked at."
     end
 
     attribute :trusted_issuer_ids, {:array, :uuid} do
