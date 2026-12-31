@@ -207,6 +207,46 @@ defmodule Alternera.Pipelines.StepOutcomesTest do
       assert [%{execution_data: %{success: false, error_message: "step b (transform, " <> _}}] =
                deferred()
     end
+
+    test "gives the metrics what the entries give for a Choice and a Try the body phase ran" do
+      # The head phase leaves both as placeholders; the body phase decides
+      # them and runs the steps in them, one of which times out.
+      head =
+        for {path, type} <- [{"before/0", :choice}, {"before/1", :try}] do
+          %{path: path, type: type, plugin: nil, phase: :request, outcome: :skipped, summary: %{}}
+        end
+
+      step = %{plugin: "script", phase: :request_body, summary: %{outbound_us: 3}}
+
+      body = [
+        %{path: "before/0", type: :choice, plugin: nil, phase: :request_body, outcome: :applied}
+        |> Map.merge(%{branch: 1, branch_name: "large"}),
+        Map.merge(step, %{id: "in", path: "before/0/1/0", outcome: :applied})
+        |> Map.merge(%{time_us: 40, reductions: 400}),
+        %{path: "before/1", type: :try, plugin: nil, phase: :request_body, outcome: :applied}
+        |> Map.put(:caught, "timeout"),
+        Map.merge(step, %{id: "slow", path: "before/1/try/0", outcome: :failed})
+        |> Map.merge(%{error: "too slow", error_type: "timeout", time_us: 60, reductions: 600})
+      ]
+
+      record = &StepOutcomes.record([&1], :request_body, %{"p" => body})
+      pipeline = "p" |> pipeline([]) |> Map.put(:step_outcomes, head)
+      deferred = record.(Map.update!(pipeline, :execution_data, &StepOutcomes.defer/1))
+      steps = Enum.map(head, &StepOutcomes.summary/1)
+      built = record.(put_in(pipeline.execution_data.summary.steps, steps))
+
+      assert StepOutcomes.build(deferred) == built
+      assert StepOutcomes.costs(deferred) == StepOutcomes.costs(built)
+      assert StepOutcomes.timeouts(deferred) == StepOutcomes.timeouts(built)
+
+      assert %{time: %{request_body: 100}, outbound: 6, reductions: 1000} =
+               StepOutcomes.costs(deferred)
+
+      assert [%{step_id: "slow", phase: :request_body}] = StepOutcomes.timeouts(deferred)
+
+      assert [%{outcome: :applied, branch: 1}, %{outcome: :applied, caught: "timeout"} | _] =
+               hd(built).execution_data.summary.steps
+    end
   end
 
   test "puts each outcome on the entry with its path" do
