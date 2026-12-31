@@ -41,6 +41,13 @@ defmodule AlterneraWeb.ObservatoryNodeMetricsTest do
   ]
 
   setup %{conn: conn} do
+    # A topic no broadcaster uses: a run another test finishes would swap the
+    # open charts for the loading text while they reload.
+    Alternera.ScopedEnv.put_test_override(
+      :observatory_runs_topic,
+      "observatory:runs:node-metrics-#{System.unique_integer([:positive])}"
+    )
+
     features = Application.get_env(:alternera, :features, %{})
 
     Alternera.Licensing.put_test_override(
