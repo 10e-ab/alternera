@@ -229,16 +229,62 @@ defmodule AlterneraWeb.MigrationsLive.MigrationsTest do
     assert has_element?(view, "#migration-compare-live[disabled][aria-checked=false]")
   end
 
-  test "why it cannot be switched is said in the dialog", ctx do
+  test "what keeps it from being switched is said before anyone asks", ctx do
     ctx.pipeline
     |> Ash.Changeset.for_update(:update, %{enabled: false}, authorize?: false)
     |> Ash.update!(tenant: ctx.tenant.id)
 
     unit = unit!(ctx)
     {:ok, view, _html} = live(ctx.conn, ~p"/migrations/#{unit.id}")
+    assert has_element?(view, "#migration-switch-live[disabled]")
+
+    assert has_element?(
+             view,
+             "#migration-in-live-blocked",
+             "Not possible yet: switch the pipeline Orders (new) on first."
+           )
+
+    assert has_element?(
+             view,
+             "#migration-in-live-blocked a[href='/pipelines/#{ctx.pipeline.id}/flow']"
+           )
+  end
+
+  test "a refused switch says why in the dialog, without the field's name", ctx do
+    unit = unit!(ctx)
+    {:ok, view, _html} = live(ctx.conn, ~p"/migrations/#{unit.id}")
     view |> element("#migration-switch-live") |> render_click()
+    assert has_element?(view, "#migration-switch-dialog", "Orders (new)")
+    assert has_element?(view, "#migration-switch-dialog", ctx.host)
+
+    ctx.pipeline
+    |> Ash.Changeset.for_update(:update, %{enabled: false}, authorize?: false)
+    |> Ash.update!(tenant: ctx.tenant.id)
+
     view |> element("#migration-switch-confirm") |> render_click()
-    assert has_element?(view, "#migration-switch-error", "switch the pipeline Orders (new) on")
+    error = view |> element("#migration-switch-error") |> render()
+    assert error =~ "Switch the pipeline Orders (new) on first."
+    refute error =~ "Invalid value"
+  end
+
+  test "a compared migration whose pipeline is off is not called ready", ctx do
+    request!(ctx, %{response_text_body: ~s({"state":"NEW"})})
+    unit = unit!(ctx)
+    {:ok, view, _html} = live(ctx.conn, ~p"/migrations/#{unit.id}")
+    view |> element("#migration-compare-live") |> render_click()
+    render_async(view, 10_000)
+    {:ok, list, _html} = live(ctx.conn, ~p"/migrations")
+    assert has_element?(list, "#migrations-table", "Ready to switch")
+
+    ctx.pipeline
+    |> Ash.Changeset.for_update(:update, %{enabled: false}, authorize?: false)
+    |> Ash.update!(tenant: ctx.tenant.id)
+
+    {:ok, list, _html} = live(ctx.conn, ~p"/migrations")
+    refute has_element?(list, "#migrations-table", "Ready to switch")
+    assert has_element?(list, "#migrations-table", "Pipeline is turned off")
+    {:ok, view, _html} = live(ctx.conn, ~p"/migrations/#{unit.id}")
+    assert has_element?(view, "#migration-next", "To switch Live (default), switch the pipeline")
   end
 
   test "a pipeline turned off after the switch is said not to run", ctx do
@@ -288,7 +334,7 @@ defmodule AlterneraWeb.MigrationsLive.MigrationsTest do
     render_async(view, 10_000)
     assert has_element?(view, "#migration-in-live", "1 of 1 differ")
     assert has_element?(view, "#migration-differences", "Body $.state differs")
-    assert has_element?(view, "#migration-next", "Review the difference below.")
+    assert has_element?(view, "#migration-next", "Review the open difference.")
 
     view |> element("button", "Accept the new way") |> render_click()
     assert has_element?(view, "#migration-in-live", "1 of 1 differ, all reviewed")

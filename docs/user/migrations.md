@@ -12,21 +12,33 @@ compared with it on the recorded requests. When you trust the pipeline you
 switch to it, one environment at a time. The
 [**Migrations**](app:/migrations) page lists them. It is there when both
 **Migrations** and **Pipelines** are on under the tenant's
-[Features](tenant-settings.md#features).
+[Features](tenant-settings.md#features)
+([open them](app:/tenants/{tenant}?tenants_tab=features)).
+
+## The list
+
+Each row says, for every environment, who answers and how the last comparison
+came out there. **What's next** names the next step: **Needs a pipeline**, a
+comparison to make, differences to review, **Ready to switch**, a site to mark
+as done, or **Done**. When the comparison is good and the pipeline still cannot be
+switched to, it says why instead: **Pipeline is turned off** or **Not released
+in** the environment. The page of a migration says the same in a sentence, after
+**Next:**.
 
 ## Starting one
 
 Choose **New migration** and give it a name, the
 [reverse sites](reverse-proxy.md) its requests come in through, one for each
-environment. A site's environment is the one set on the site. **Live (default)**
-is the default environment, the one of every site without an environment of its
-own.
+environment. A site's environment is the one set on the
+[site](app:/tenants/{tenant}?tenants_tab=reverse_sites). One with no environment
+set is listed as **Live (default)**.
 Which requests belong to the migration you say with the same
 [conditions](pipelines.md#conditions) as a pipeline's, such as a method and a
 path. Without any, every request of the sites does. Conditions on the client, its
 address and the key exchange are not offered, because a recorded request cannot
 be matched on them here. The new pipeline and
-more sites can be added later with **Edit** under **Actions**. A tenant admin
+more sites can be added later with **Edit** under **Actions**. A pipeline can be
+in one migration only. A tenant admin
 or a developer does this; every member can read.
 
 A migration can belong to a [request](requests.md) or a [spec](specs.md).
@@ -42,17 +54,21 @@ requests that [can be checked after the switch](#keep-checking). Under the line
 stands who answers now, and the button that changes it:
 
 - **Switch to the new pipeline** makes the pipeline answer from the next
-  request on. The pipeline has to be enabled, and in an environment that takes
-  releases a [release](pipelines.md#releases) with it has to be live there.
+  request on. The [pipeline](app:/pipelines) has to be enabled, and in an
+  environment that takes releases a [release](pipelines.md#releases) with it has to
+  be [live there](app:/pipelines?pipelines_tab=releases). Until then the button is
+  off, and the card says which of the two is missing. The dialog names the pipeline
+  and the host, and says what the comparison leaves open.
 - **Switch back to the old platform** undoes that, also from the next request
   on.
 
 Where the pipeline answers, **Mark as done** says that you no longer need the
 old platform there. It turns **Compare** off and changes nothing for clients.
-**Not done yet** takes it back, and so does switching back.
+**Not done yet** takes it back, and so does switching back. Turn **Compare** on
+again to go on comparing.
 
 Until you switch, no client reaches the pipeline in that environment, even when
-it is enabled or released. An enabled pipeline that already answers clients
+it is enabled or released. The list of pipelines still shows it as enabled. An enabled pipeline that already answers clients
 stops when you put it in a migration. A call with a
 [draft token](work.md#calling-a-draft-from-outside) for what is saved still runs it, so you can try it.
 
@@ -65,7 +81,8 @@ every environment, and what was compared and decided is gone.
 
 While a migration has a site, the site keeps its environment and cannot be
 deleted. Turn the pipeline off before you delete a migration whose old platform
-still answers somewhere.
+still answers somewhere, or take its pipeline away. Deleting a migration removes
+what was compared and decided; the recorded requests and the pipeline stay.
 
 ## Comparing
 
@@ -74,7 +91,8 @@ comparison runs the pipeline on up to 100 of the newest recorded requests of eac
 with the recorded backend answers, as in
 [comparing many requests](flow-comparison.md#comparing-many-requests), so
 nothing is sent to the backends. **Compare again** runs it once more. Requests that the old platform did not answer, such as
-one refused at the site's sign-in, are left out.
+one refused at the site's sign-in, are left out, and so are those of the last short
+while. A comparison runs while the page is open; leaving the page ends it.
 
 The old platform's own backend calls have to be
 [recorded](flow-comparison.md#what-has-to-be-recorded) too, because they answer the
@@ -95,6 +113,10 @@ environments:
 - **Ignore from now on** when the difference does not matter.
 - A difference that a later comparison no longer finds moves to **Fixed**.
 
+The last decision has **Undo**, and what is under **Accepted** and **Ignored** can
+be opened again. **Open the newest request** shows a difference in its whole
+request, [call by call](flow-comparison.md).
+
 Failures are listed first: a step that failed, and an answer whose status became an
 error, such as **Status 200 → 502**. **Accept the failure** and **Ignore the
 failure** ask once more, because clients would get it. Each pair of statuses is a
@@ -111,8 +133,8 @@ The card of an environment says how its last comparison came out:
 
 ## Keep checking
 
-When the pipeline answers, **Compare** can stay on for requests that only read
-(`GET` and `HEAD`). Each comparison then sends copies of up to 50 of the newest of
+When the pipeline answers, **Compare** stays on, if it was on, for requests that
+only read (`GET` and `HEAD`). The dialog that switches says so. Each comparison then sends copies of up to 50 of the newest of
 them to the old platform behind the site, and compares the pipeline with what it
 answers now. The copies carry the client's own headers, go to nobody but the old
 platform, and are recorded. A request is copied once.

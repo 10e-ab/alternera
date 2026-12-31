@@ -7701,7 +7701,11 @@ pipelines in it (`{:saves, :all}` in `Engine.served/1`), so one can be tried
 before it answers.
 
 `Validations.MigrationAnswer` lets the pipeline answer only where it would run:
-enabled, and in the environment's release where one decides. A site where it
+enabled, and in the environment's release where one decides. The check is
+`MigrationSwitch.blocked/3`, which `Testing.MigrationState.read/2` also asks for
+each site where the old platform answers, with what the environments run
+(`MigrationSwitch.runs/1`) read once for the tenant. The migration pages say what it
+answers before anyone asks for the switch. A site where it
 answers can be marked `done`, which ends comparing there and goes when the
 old platform is made to answer again. Nothing else may
 change who answers: an enabled pipeline that some environment holds is not let

@@ -15,7 +15,6 @@ defmodule AlterneraWeb.MigrationsLive.FormDialog do
 
   require Logger
 
-  alias Alternera.ErrorMessage
   alias Alternera.Intakes.Intake
   alias Alternera.Pipelines.MigrationSite
   alias Alternera.Pipelines.MigrationUnit
@@ -24,6 +23,7 @@ defmodule AlterneraWeb.MigrationsLive.FormDialog do
   alias Alternera.Proxy.ReverseSite
   alias Alternera.Specs.Spec
   alias Alternera.TenantFeatures
+  alias Alternera.Testing.MigrationState
   alias AlterneraWeb.Components.ConditionEditor
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
@@ -219,7 +219,7 @@ defmodule AlterneraWeb.MigrationsLive.FormDialog do
 
       {:error, error} ->
         Logger.warning("Migrations: not saved: #{inspect(error)}")
-        {:noreply, assign(socket, :error, ErrorMessage.human(error))}
+        {:noreply, assign(socket, :error, MigrationState.refusal(error))}
     end
   end
 

@@ -316,7 +316,8 @@ sections. A request made or moved meanwhile shows after a reload.
 
 When the tenant has [migrations](migrations.md), this part lists the
 integrations moved here from another platform for this spec, those of its
-requests too, with who answers in each environment. **Start a migration** makes
+requests too, with who answers in each environment. A migration is here once its
+**Belongs to**, under **Edit**, names the spec or one of its requests. **Start a migration** makes
 one for the spec.
 
 ## History

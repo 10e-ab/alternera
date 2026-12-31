@@ -76,7 +76,7 @@ defmodule AlterneraWeb.UserDocs.Help do
     flow_comparison: {"flow-comparison", nil},
     flow_comparison_many: {"flow-comparison", "comparing-many-requests"},
     migrations: {"migrations", nil},
-    migration_page: {"migrations", "comparing"},
+    migration_page: {"migrations", "an-environment-at-a-time"},
     pipeline_test_editor: {"pipeline-tests", "editing-and-writing-tests"},
     stores: {"caching-and-store", "the-stores-tab"},
     pipeline_triggers: {"pipeline-triggers", "the-triggers-tab"},
