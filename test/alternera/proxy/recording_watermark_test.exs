@@ -83,6 +83,18 @@ defmodule Alternera.Proxy.RecordingWatermarkTest do
     assert {:reply, :ok, ^none} = RecordingWatermark.await(spec, none, from(1), "a", :high_water)
   end
 
+  test "a producer held for its share finds no room above the high mark", %{spec: spec} do
+    # Three tenants with rows: a share of three each, and a is under it. The
+    # table passed the mark after the producer read its reason.
+    fill(spec, "a", 1)
+    fill(spec, "b", 5)
+    fill(spec, "c", 5)
+    none = RecordingWatermark.none_held()
+
+    assert {:noreply, held} = RecordingWatermark.await(spec, none, from(1), "a", :tenant_share)
+    assert RecordingWatermark.held_count(held) == 1
+  end
+
   test "a tenant over its share does not keep the others back", %{spec: spec} do
     # Two tenants with rows: a share of five each.
     fill(spec, "a", 6)

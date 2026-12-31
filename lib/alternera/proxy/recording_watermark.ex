@@ -416,9 +416,11 @@ defmodule Alternera.Proxy.RecordingWatermark do
   defp room(spec, _tenant, :high_water), do: spec.high_water.() - buffer_size(spec)
 
   defp room(spec, tenant, :tenant_share) do
+    high_room = room(spec, tenant, :high_water)
+
     if at_low_water?(spec),
-      do: room(spec, tenant, :high_water),
-      else: tenant_share(spec) - tenant_rows(spec, tenant)
+      do: high_room,
+      else: min(high_room, tenant_share(spec) - tenant_rows(spec, tenant))
   end
 
   defp at_low_water?(spec), do: buffer_size(spec) <= spec.low_water.()
