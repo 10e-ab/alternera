@@ -589,7 +589,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
       refute in_qa?.()
 
       {:ok, _} = EnvironmentReleases.activate(tenant.id, release.id, ctx.qa.id, ctx.user)
-      assert_eventually(in_qa?)
+      assert_eventually(fn -> assert in_qa?.() end)
 
       # Promoted from Saved, right before Live here, it is named too.
       {:ok, dev} = Environment.saved(tenant.id)
