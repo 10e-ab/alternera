@@ -390,6 +390,26 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     assert has_element?(view, "[id$='-task-version']", "For version 3")
   end
 
+  test "a task opened on the Tasks tab links to its request; on the request it does not", ctx do
+    {:ok, task} =
+      Ash.create(
+        Alternera.Work.Task,
+        %{title: "Ask the ERP team", intake_id: ctx.request.id},
+        action: :add,
+        actor: Alternera.SystemActor.new(),
+        tenant: ctx.tenant.id
+      )
+
+    link = "[id$='-comes-from'][href^='/requests/#{ctx.request.id}']"
+    {:ok, view, _html} = live(ctx.conn, "/work?list=tasks&task=#{task.id}")
+    assert has_element?(view, link, "Request: ")
+
+    # `tasks`, the section's name, opens it as `work` does.
+    {:ok, view, _html} = live(ctx.conn, "/requests/#{ctx.request.id}?tab=tasks&task=#{task.id}")
+    assert has_element?(view, "[id$='-task-head-actions']")
+    refute has_element?(view, "[id$='-comes-from']")
+  end
+
   test "Work's Tasks tab has New task, which opens the task form", ctx do
     {:ok, view, _html} = live(ctx.conn, "/work?list=tasks")
     refute has_element?(view, "#new-request")

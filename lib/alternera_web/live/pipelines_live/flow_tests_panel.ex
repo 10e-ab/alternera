@@ -74,7 +74,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestsPanel do
         <div class="min-w-0 flex-1">
           <h2 class="text-base font-semibold text-gray-900 dark:text-white">Tests</h2>
           <p id={"#{@id}-tests-summary"} class="text-xs text-gray-500 dark:text-gray-400">
-            {@summary} · run against {@against}, nothing stored
+            {@summary} · run against {@against}, not stored
           </p>
         </div>
         <button
@@ -222,7 +222,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestsPanel do
         >
           Tests made here are for this request: they stay with its draft and do not count
           for the pipeline. The pipeline's own tests run on the draft too, and are changed
-          on the pipeline.
+          on the pipeline. The request counts the stored result, made when you save or press <strong>Run and save</strong>.
         </p>
         <p
           :if={@tests.list == []}

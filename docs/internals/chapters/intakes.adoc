@@ -645,9 +645,10 @@ nothing returns `version: nil`.
 
 **After a write** (`after_save/3`): a write that raised
 `decision_version` calls `Intakes.Mail.yes_asked_again/1` (not on a
-draft or declined request), and when something is linked to the request
-(`built_something?/1`) the builder gets one open task, "Bring <the first
-linked pipeline, else the request's title> up to date", its notes saying
+draft or declined request), and when something was built from the request
+(`built_something?/1`: it is `:built` or has a `built_version`; being
+`:in_progress`, or having something linked, is not enough) the builder
+gets one open task, "Bring <the first linked pipeline, else the request's title> up to date", its notes saying
 the request changed after version `build_number` was built
 (`Work.Task.request_version`; an open one is moved to the newest
 revision rather than added). The task goes to the request's builder

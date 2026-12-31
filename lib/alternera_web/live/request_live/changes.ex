@@ -924,9 +924,16 @@ defmodule AlterneraWeb.RequestLive.Changes do
     builder = person_name(request.assignee, "The builder")
 
     cond do
-      coming.task_made -> " #{builder} has a task for it."
-      Versions.built_something?(request) -> " #{builder} gets a task on #{day(day)}."
-      true -> ""
+      coming.task_made ->
+        " #{builder} has a task for it."
+
+      # The task ahead of a coming change is given whether or not anything was
+      # built yet.
+      request.status == :in_progress or Versions.built_something?(request) ->
+        " #{builder} gets a task on #{day(day)}."
+
+      true ->
+        ""
     end
   end
 

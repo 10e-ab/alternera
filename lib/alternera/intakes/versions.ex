@@ -486,18 +486,15 @@ defmodule Alternera.Intakes.Versions do
     :ok
   end
 
-  @doc "Whether something was built from the request, so a later change is not built yet."
+  @doc """
+  Whether something was built from the request, so a later change is not
+  built yet. A request being built for the first time has nothing to bring
+  up to date, whatever is linked to it: its change is part of the work
+  under way.
+  """
   @spec built_something?(Intake.t()) :: boolean()
-  def built_something?(%Intake{} = intake) do
-    intake.status in [:in_progress, :built] or intake.built_version != nil or
-      links_built?(intake)
-  end
-
-  defp links_built?(intake) do
-    Alternera.Intakes.IntakeLink
-    |> Ash.Query.filter(intake_id == ^intake.id and not is_nil(built_version))
-    |> Ash.exists?(actor: SystemActor.new(), tenant: intake.tenant_id)
-  end
+  def built_something?(%Intake{} = intake),
+    do: intake.status == :built or intake.built_version != nil
 
   # One open task per request brings what was built up to date, moved to
   # the newest revision.

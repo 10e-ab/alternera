@@ -263,8 +263,16 @@ defmodule AlterneraWeb.RequestLive.TestWordTest do
     assert has_element?(
              view,
              "#request-step-pass-text",
-             "1 test has not run as it is now. Run it."
+             "1 test has not run as it is now. Run it with Run and save"
            )
+
+    # The way there is the pipeline's Tests tab, where the run is stored.
+    assert has_element?(
+             view,
+             "#request-turn-pipeline-#{ctx.pipeline.id}[href*='pipeline_tab=tests']"
+           )
+
+    refute has_element?(view, "#request-turn-features")
 
     refute has_element?(view, "#request-step-place")
 

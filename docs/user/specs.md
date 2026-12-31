@@ -55,14 +55,17 @@ many specs it leaves of those the search finds, and is kept in the
 address. One with nothing to show is dimmed.
 
 **New spec** asks for the name, the summary and the features, one on each
-line. Features can be added later.
+line. Features can be added later. The new spec opens on **Features** in
+Edit mode, ready for its scenarios; its systems are added on
+**Landscape**.
 
 ## A spec's page
 
 A spec's page is laid out as a [request's page](requests.md) is. Under
-the name and the summary, the sidebar holds the page's four
-sections, the section itself fills the middle, and a column on the right
-holds the facts about the spec. On a narrow window
+the name and the summary, the sidebar holds the page's sections:
+**Landscape**, **Features**, **Open requests**, **Migrations** when the
+tenant has them, and **History**. The section itself fills the middle, and
+a column on the right holds the facts about the spec. On a narrow window
 the column moves under the section. The page's
 address keeps the section, so a link or a reload opens the same one.
 
@@ -78,8 +81,7 @@ shown above it (see [Landscape](#landscape)).
 - **Proof** says how many scenarios are proven, as a number and as a
   bar. When some are not, it says how many, counts them by reason
   (**Failing**, **Test not run**, **No test yet**, **Has a question**),
-  and the **Show only those** switch leaves just them in **What it
-  does**.
+  and the **Show only those** switch opens **Features** with just them.
 - **Takes part** lists the systems, each linked to the
   [system's page](systems.md) with its role under it. A system linked
   without a role says **Takes part**.
@@ -154,7 +156,8 @@ open it in place:
 - **Open question** is what must be answered before the scenario can be
   built or trusted. A scenario has at most one.
 - **Tests that prove it** lists the linked pipeline tests with their
-  pipeline, the latest outcome and when it ran. A test's name opens it on
+  pipeline, the latest outcome and when it ran. A test whose outcome is
+  **Error** could not run at all; open it to see why. A test's name opens it on
   its pipeline's **Tests** tab; see [Pipeline tests](pipeline-tests.md).
 
 **History**, in the menu and beside the name, shows what changed on the
@@ -172,7 +175,7 @@ result of each test linked to it. It is never set by hand.
 | The scenario says            | When                                                                 |
 | ---------------------------- | -------------------------------------------------------------------- |
 | **Has a question**           | The scenario has an open question. This wins over everything below.  |
-| **Failing**                  | The latest result of a linked test is a failure.                     |
+| **Failing**                  | The latest result of a linked test is a failure or an error.         |
 | A check, nothing more        | At least one linked test, and the latest result of each passed.      |
 | **Test not run**             | Linked tests, none failed, and at least one has never run.           |
 | **No test yet**              | No linked test that counts.                                          |

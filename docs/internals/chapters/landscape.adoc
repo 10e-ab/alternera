@@ -597,7 +597,8 @@ The Systems pages (`AlterneraWeb.SystemsLive`, `/systems` and
 `restore_hosts`) call the same facade. `create_system` and
 `update_system` take the page's fields as well, and an empty text clears
 one of `description`, `what_it_is`, `used_for`, `good_to_know` and
-`run_by`; `get_system` adds `calls_7_days` from `Calls.read/5`.
+`run_by`; `list_systems` answers each system in short (id, key, name,
+kind, description, lifecycle and hosts), and `get_system` adds `calls_7_days` from `Calls.read/5`.
 
 The pages are built from `AlterneraWeb.Components.RecordPage` (the
 titlebar edited in place on the `InlineEdit` hook and the prose sections

@@ -379,6 +379,13 @@
                                 <td>
                                   <% {words, color} = outcome(test) %>
                                   <.alternera_badge color={color}>{words}</.alternera_badge>
+                                  <p
+                                    :if={test.enabled and test.outcome == :error}
+                                    class="alternera-page-note mt-1"
+                                    data-could-not-run
+                                  >
+                                    The test itself could not run. Open it to see why.
+                                  </p>
                                 </td>
                                 <td>
                                   {if test.ran_at,

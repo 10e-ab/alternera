@@ -378,6 +378,21 @@ defmodule Alternera.Intakes.VersionsTest do
     end
   end
 
+  describe "changed while it is built for the first time" do
+    test "nothing was built yet, so no task asks to bring it up to date", ctx do
+      intake = yes!(ctx, ctx.intake, 1)
+      {:ok, intake} = Submissions.transition(intake, ctx.admin, :approved)
+      {:ok, intake} = Submissions.transition(intake, ctx.admin, :in_progress)
+      pipeline = PipelineFactory.insert_pipeline(%{tenant_id: ctx.tenant.id, name: "First"})
+      {:ok, _link} = Submissions.link(intake, ctx.admin, :pipeline, pipeline.id)
+      refute Versions.built_something?(intake)
+
+      {:ok, %{intake: intake}} = Versions.write(intake, ctx.admin, %{"often" => "Hourly"})
+      {:ok, tasks} = Tasks.list(ctx.tenant.id, ctx.admin, %{intake_id: intake.id})
+      assert Enum.filter(tasks, &is_integer(&1.request_version)) == []
+    end
+  end
+
   describe "built, then changed" do
     setup ctx do
       pipeline = PipelineFactory.insert_pipeline(%{tenant_id: ctx.tenant.id, name: "Stock sync"})

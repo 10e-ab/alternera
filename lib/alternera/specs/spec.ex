@@ -36,6 +36,7 @@ defmodule Alternera.Specs.Spec do
     extensions: [AshJsonApi.Resource, AshPaperTrail.Resource]
 
   @unique_name "specs_unique_name_index"
+  @name_taken "another spec of the tenant has this name"
 
   postgres do
     table "specs"
@@ -49,7 +50,7 @@ defmodule Alternera.Specs.Spec do
       index ["lower(name)"], unique: true, name: @unique_name
     end
 
-    unique_index_names [{[:name], @unique_name, "another spec of the tenant has this name"}]
+    unique_index_names [{[:name], @unique_name, @name_taken}]
   end
 
   json_api do
@@ -257,4 +258,8 @@ defmodule Alternera.Specs.Spec do
       sort inserted_at: :asc
     end
   end
+
+  @doc "What a write that gives a spec another spec's name is refused with."
+  @spec name_taken() :: String.t()
+  def name_taken, do: @name_taken
 end

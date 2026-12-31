@@ -26,6 +26,8 @@ defmodule AlterneraWeb.SpecsLive do
   import AlterneraWeb.SpecsLive.Components
 
   alias Alternera.Specs.Library
+  alias Alternera.Specs.Spec
+  alias AlterneraWeb.RequestLive.Components, as: RequestComponents
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
@@ -126,15 +128,34 @@ defmodule AlterneraWeb.SpecsLive do
          socket
          |> assign(modal: nil, form_error: nil)
          |> push_navigate(
-           to: SystemsComponents.href(socket.assigns.tenant_query, "/specs/#{spec.id}")
+           # A new spec opens ready to be written, on what it has been given.
+           to:
+             SystemsComponents.href(socket.assigns.tenant_query, "/specs/#{spec.id}", %{
+               "section" => "features",
+               "edit" => "1"
+             })
          )}
 
       {:error, error} ->
         {:noreply,
          assign(socket,
-           form_error: page_message(error),
+           form_error: name_error(error, params["name"]) || page_message(error),
            form: to_form(params, as: :spec)
          )}
+    end
+  end
+
+  # The two refusals of a name, as a person reads them.
+  defp name_error(error, name) do
+    cond do
+      String.trim(name || "") == "" ->
+        "Give the spec a name."
+
+      page_message(error) =~ Spec.name_taken() ->
+        "Another spec is already named #{String.trim(name)}. Give this one another name."
+
+      true ->
+        nil
     end
   end
 
@@ -197,7 +218,7 @@ defmodule AlterneraWeb.SpecsLive do
   defp found?(haystack, words), do: Enum.all?(words, &String.contains?(haystack, &1))
 
   defp haystack(row, texts) do
-    systems = Enum.flat_map(row.participants, &[&1.name, &1.role])
+    systems = Enum.flat_map(row.participants, &[&1.name, &1.role, role_words(&1)])
 
     [row.spec.name, row.spec.summary | systems ++ Map.get(texts, row.spec.id, [])]
     |> Enum.reject(&is_nil/1)
@@ -432,8 +453,12 @@ defmodule AlterneraWeb.SpecsLive do
     """
   end
 
+  # As the spec's page says it; nothing for a system without a role.
+  defp role_words(%{role: nil}), do: nil
+  defp role_words(%{role: role}), do: RequestComponents.role_label(role)
+
   defp system_chip(system) do
-    [system.name, system.role, if(system.exists?, do: nil, else: "removed")]
+    [system.name, role_words(system), if(system.exists?, do: nil, else: "removed")]
     |> Enum.reject(&is_nil/1)
     |> Enum.join(" · ")
   end

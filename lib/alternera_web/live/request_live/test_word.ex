@@ -333,7 +333,7 @@ defmodule AlterneraWeb.RequestLive.TestWord do
         Open the conversation
       </button>
       <button
-        :if={@turn.what in [:place, :run, :off] and @turn.mine?}
+        :if={(@turn.what in [:place, :off] or (@turn.what == :run and @places == [])) and @turn.mine?}
         type="button"
         id="request-turn-features"
         class={@look}
@@ -345,10 +345,14 @@ defmodule AlterneraWeb.RequestLive.TestWord do
       <.link
         :for={{place, index} <- @places}
         id={"request-turn-pipeline-#{place.id}"}
-        class={["alternera-btn alternera-btn-sm mt-2", look(@main and index == 0)]}
+        class={[
+          "alternera-btn alternera-btn-sm mt-2",
+          look(@main and index == 0 and @turn.what != :write)
+        ]}
         navigate={pipeline_path(@tenant_query, @request.id, place)}
       >
-        Open {if place.draft?, do: "the draft of "}{place.name}
+        {if @turn.what == :write, do: "Write it in", else: "Open"} {if place.draft?,
+          do: "the draft of "}{place.name}
       </.link>
     </div>
     """
@@ -357,25 +361,43 @@ defmodule AlterneraWeb.RequestLive.TestWord do
   defp look(true), do: "alternera-btn-primary"
   defp look(_other), do: "alternera-btn-secondary"
 
-  # The pipelines of the failing tests, for the one who changes them: the
-  # request's draft where it holds one.
-  defp places(%{what: :failing, mine?: true, entries: entries}, drafts) do
+  # The pipelines of the tests to change, run or write, for the one who
+  # does it: the request's draft where it holds one. A test to write has no
+  # pipeline yet: it is written in one of the drafts.
+  defp places(%{what: :write, mine?: true}, drafts),
+    do: for(%{pipeline: pipeline} <- drafts, do: place(pipeline.id, pipeline.name, true))
+
+  defp places(%{what: what, mine?: true, entries: entries}, drafts)
+       when what in [:failing, :run] do
     held = MapSet.new(drafts, &to_string(&1.pipeline.id))
 
-    for test <- entries |> TestTurns.failing_tests() |> Enum.uniq_by(& &1.pipeline_id),
+    tests =
+      if what == :failing,
+        do: TestTurns.failing_tests(entries),
+        else: TestTurns.tests_to_run(entries)
+
+    for test <- Enum.uniq_by(tests, & &1.pipeline_id),
         test.pipeline do
-      id = to_string(test.pipeline_id)
-      %{id: id, name: test.pipeline, draft?: MapSet.member?(held, id)}
+      place(
+        test.pipeline_id,
+        test.pipeline,
+        MapSet.member?(held, to_string(test.pipeline_id))
+      )
     end
   end
 
   defp places(_turn, _drafts), do: []
 
+  defp place(id, name, draft?), do: %{id: to_string(id), name: name, draft?: draft?}
+
+  # On its Tests tab, where a test is written, run and stored.
   defp pipeline_path(tenant_query, request_id, place) do
+    params = %{"pipeline_tab" => "tests"}
+
     SystemsComponents.href(
       tenant_query,
       FlowComponents.flow_path(place.id),
-      if(place.draft?, do: %{"request_draft" => request_id}, else: %{})
+      if(place.draft?, do: Map.put(params, "request_draft", request_id), else: params)
     )
   end
 

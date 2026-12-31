@@ -223,7 +223,9 @@ defmodule Alternera.Intakes.TestTurns do
 
     text =
       if word.builds?,
-        do: "#{plural(count, "test")} #{fail}. Change the pipeline until #{pass}.",
+        do:
+          "#{plural(count, "test")} #{fail}. Change the pipeline until #{pass}: " <>
+            "saving it runs its tests and stores the result this counts.",
         else:
           "#{plural(count, "test")} still #{fail}: #{who_builds(request)} makes #{if count == 1, do: "it", else: "them"} pass."
 
@@ -256,7 +258,7 @@ defmodule Alternera.Intakes.TestTurns do
 
     text =
       if word.builds?,
-        do: "#{not_run}. Run #{it}.",
+        do: "#{not_run}. Run #{it} with Run and save on the Tests tab.",
         else: "#{not_run}: #{who_builds(request)} runs #{it}."
 
     turn(:run, word.builds?, text, entries)
@@ -283,7 +285,9 @@ defmodule Alternera.Intakes.TestTurns do
   def failing_tests(entries),
     do: tests(entries, &PipelineTestVerdict.failing?(&1.outcome))
 
-  defp tests_to_run(entries), do: tests(entries, &(not &1.ran? or &1.outcome != :passed))
+  @doc "The tests of `entries` with no stored result of them as they are now."
+  @spec tests_to_run([map()]) :: [map()]
+  def tests_to_run(entries), do: tests(entries, &(not &1.ran? or &1.outcome != :passed))
 
   defp tests(entries, wanted?) do
     entries

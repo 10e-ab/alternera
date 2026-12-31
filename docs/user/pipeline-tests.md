@@ -418,8 +418,10 @@ changes nothing but its own record:
 - **Run and save**, on the flow's **Tests** tab: the pipeline it
   shows.
 
-All three test the saved pipelines, never a draft, and a toast reports
-the outcome. Saving a pipeline also runs and stores its enabled tests,
+All three test the saved pipelines, never unsaved changes, and a toast
+reports the outcome. On a [request's draft](work.md#pipeline-drafts), **Run
+and save** runs the draft as saved and stores the result with the draft,
+which is the result the request counts. Saving a pipeline also runs and stores its enabled tests,
 unless it has more than 50, in which case none run. Stored runs are
 removed after the tenant's retention for test executions.
 

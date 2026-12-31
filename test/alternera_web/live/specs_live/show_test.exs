@@ -257,6 +257,28 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
       assert has_element?(view, "#spec-feature-0 #scenario-#{proven.id}")
     end
 
+    test "Show only those opens Features from another section", ctx do
+      scenario!(ctx, "Changing", "No test")
+      {:ok, view, _html} = live(ctx.conn, "/specs/#{ctx.spec.id}")
+      refute has_element?(view, "#spec-feature-1")
+
+      view |> element("#spec-filter-toggle") |> render_click()
+      assert_patch(view, "/specs/#{ctx.spec.id}?section=features")
+      assert has_element?(view, "#spec-filter-toggle[aria-checked=true]")
+      assert has_element?(view, "#spec-feature-1")
+      refute has_element?(view, "#spec-feature-0")
+    end
+
+    test "a test that could not run says so beside its outcome", ctx do
+      pipeline = proving_pipeline!(ctx)
+      scenario = scenario!(ctx, "Accepting", "Broken test")
+      prove!(ctx, scenario, pipeline, "one", :error)
+      view = open(ctx)
+
+      view |> element("#scenario-toggle-#{scenario.id}") |> render_click()
+      assert has_element?(view, "#scenario-tests-#{scenario.id} [data-could-not-run]")
+    end
+
     test "with everything proven there is no breakdown and no filter", ctx do
       pipeline = proving_pipeline!(ctx)
       proven = scenario!(ctx, "Accepting", "Proven")

@@ -39,7 +39,14 @@ request. Then:
   systems from the registry with the part each plays, and lists the flows
   and the data that moves. What the text does not say it leaves
   unanswered, for you.
-- **Start with an empty page** starts a draft with nothing filled in.
+- **Start with an empty page** starts a draft with nothing filled in and
+  asks the assistant for nothing. What you typed is kept on its
+  **Conversation** tab, and its first line is the title.
+
+Pick the type before you start: it can't be changed on the request. Work
+on something no pipeline does yet is a **New integration**, also when it
+changes a spec; **Change to an existing flow** asks which pipeline to
+change.
 
 Where the assistant is not available to you, Draft the request still
 starts the draft and keeps the text on its **Conversation** tab, to write
@@ -50,7 +57,8 @@ from.
 When the tenant has [specs](specs.md), **Changes the spec** is under the
 box: type part of a spec's name and pick it. Leave it empty for a request
 that changes no spec; it then works as described on the rest of this
-page.
+page. **Request a change** on a spec that has a pipeline starts with
+**Change to an existing flow** picked.
 
 A request that names a spec starts with a copy of that spec's systems
 (each with its role), flows and data that moves. You change them on the
@@ -569,7 +577,9 @@ and how a missed one is linked by hand.
 ## The assistant and requests
 
 The **Assistant** button in the page's bar opens the assistant with the
-request as its context. A conversation started on a request's page, or first used there,
+request as its context. The panel shows the conversation you used last, in
+every browser tab, so look at which one it is before you write from a
+second tab. A conversation started on a request's page, or first used there,
 keeps a reference to it (one request per conversation: the first), and
 what the assistant creates in that conversation (a pipeline, an API
 definition, a site, a client) is linked to the request's result, marked
@@ -601,7 +611,7 @@ A tenant export can include the tenant's requests as well (see
 
 ## Request types
 
-**Request types** above the Requests and Tasks tabs (tenant admins and
+[**Request types**](app:/requests/types), above the Requests and Tasks tabs (tenant admins and
 developers) lists the tenant's types. Three come with the product, each a copy of the tenant's own to
 change as it likes:
 

@@ -644,6 +644,15 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
 
   defp comes_from_href(_tenant_query, _task), do: nil
 
+  # The open task's way to what it is on: not on that request's or
+  # system's own page.
+  defp comes_from_link(_tenant_query, %{intake_id: id}, {:intake, id}), do: nil
+
+  defp comes_from_link(tenant_query, task, scope) do
+    href = comes_from_href(tenant_query, task)
+    if href && not own_task?(task, scope), do: {comes_from(task), href}
+  end
+
   @doc "Who does the task, in words."
   @spec who_name(map()) :: String.t()
   def who_name(%{for_assistant: true}), do: "The assistant"
@@ -743,6 +752,7 @@ defmodule AlterneraWeb.Live.Components.TasksPanel do
         :if={@open}
         id={"#{@id}-task"}
         details={@open}
+        comes_from={comes_from_link(@tenant_query, @open.task, @scope)}
         tasks={@tasks}
         agent={@agent}
         target={@myself}

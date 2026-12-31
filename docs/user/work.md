@@ -47,7 +47,8 @@ assistant, grouped as **Yours**, **The assistant's** and **Other
 people's**. Each task says where it comes from (a request, a system, or
 nothing), when it is due (marked late when it is past), and its state:
 **Not started**, **Working**, **Waiting** for someone's answer, or
-**Done**. Its filter has the same fields except **Type**: **Whose** is
+**Done**. A task opened here links to the request, system or alert it is
+on. Its filter has the same fields except **Type**: **Whose** is
 **Mine** (the tasks given to you and the assistant's tasks you added) or
 **Everyone's**, **Search** also finds the task's request and system, and
 **Due** takes the place of **Wanted by**. In its actions **New task**
@@ -125,7 +126,7 @@ then the tasks stand under the plan with who does each, and a long analysis is
 folded: its heading opens it. The button is under the plan and, while the plan is
 open, on **Next step**. When
 the plan is changed after that, a task is added, removed or
-reworded, or the next version is started, it is reviewed again. Ticking a task off, giving it to someone, its dates and
+reworded (its steps too), or the next version is started, it is reviewed again. Ticking a task off, giving it to someone, its dates and
 its time change nothing, nor does the task that Alternera adds itself when
 the request changes after a build.
 
@@ -182,7 +183,9 @@ from, the button lists them. A request holds one draft per
 pipeline, and only of a pipeline that it names on one of its flows under
 **Landscape** or in an answer (**Flow to change**), or that is linked to it. One the assistant made for the
 request is linked, and the assistant or the MCP tool `link_request` links
-one you already have. Drafts are started, changed and discarded by a tenant
+one you already have. A new integration has no pipeline to copy yet:
+create one on [**Pipelines**](app:/pipelines), leave it disabled, and name
+it on the request's flow under **Landscape**. Drafts are started, changed and discarded by a tenant
 admin or a developer, also before the request is submitted.
 
 While you build the request, **Next step** has the same button: **Create a
@@ -498,6 +501,22 @@ the draft is changed**, in grey, which is as it should be. A test of
 something that must stay as it is, such as a call that is not repeated,
 passes from the start. Nothing holds you to the order: you can change a draft
 first, and the steps then show what is done and what is not.
+
+When the pipeline was changed without a draft, the ninth step reads
+**Change the pipeline**. While tests are to be written, run or put right,
+the card has a button to each draft's **Tests** tab. Two things there are
+easy to miss:
+
+- A test is saved with what it expects, and the editor takes that from a
+  run. For a test written before the change, take the run's result and then
+  edit it to what the scenario says.
+- The request counts the result that is stored with the draft: saving the
+  draft stores one, and **Run and save** does without a change. The tab also
+  shows runs that are not stored, so the draft can say Passed while the
+  request still says Failing.
+
+Name each test on its scenario afterwards: the pencil on the scenario under
+**Features**, **Tests that prove it**.
 
 A step that does not apply is not listed: a request without scenarios has
 no test steps. Steps that are done have a tick, and three or more of them

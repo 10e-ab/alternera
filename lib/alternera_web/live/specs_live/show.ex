@@ -335,8 +335,15 @@ defmodule AlterneraWeb.SpecsLive.Show do
 
   def handle_event("close_modal", _params, socket), do: {:noreply, close_modal(socket)}
 
-  def handle_event("toggle_filter", _params, socket),
-    do: {:noreply, update(socket, :only_unproven, &(not &1))}
+  # Turned on in another section, it opens Features, where the scenarios are.
+  def handle_event("toggle_filter", _params, socket) do
+    socket = update(socket, :only_unproven, &(not &1))
+    %{only_unproven: only?, section: section, edit: edit} = socket.assigns
+
+    if only? and section != "features",
+      do: {:noreply, push_patch(socket, to: page_path(socket.assigns, "features", edit))},
+      else: {:noreply, socket}
+  end
 
   # A section of the side menu: it goes into the address (`?section=`).
   def handle_event("section", %{"tab" => section}, %{assigns: %{view: %{}}} = socket)

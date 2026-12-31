@@ -367,8 +367,9 @@ defmodule AlterneraWeb.RequestLive.Show do
 
   # The tab asked for, if this user may see it; else Landscape. An
   # address from before Files was named Documents (`?tab=files`) opens
-  # Documents.
+  # Documents, and `?tab=tasks`, the section's name, opens Tasks (`work`).
   defp shown_tab(socket, "files"), do: shown_tab(socket, "documents")
+  defp shown_tab(socket, "tasks"), do: shown_tab(socket, "work")
 
   defp shown_tab(socket, asked) do
     tab =
