@@ -130,10 +130,17 @@ reworded (its steps too), or the next version is started, it is reviewed again. 
 its time change nothing, nor does the task that Alternera adds itself when
 the request changes after a build.
 
-Nothing stops you from starting without a plan. Create a draft under
+Nothing stops you from starting without a plan. **Skip**, at the right of
+**Analyze**, **Make a plan**, **Create the tasks** and **Review the plan** on
+**Next step**, goes on without that step, and **Skip to this** on **Start the
+pipeline** passes over all that are left before it. A skipped step says
+**(skipped)** and has **Bring back** until the pipeline is being changed. A
+skip holds for the version being built: the next one asks for the steps
+again. With no plan written there is nothing to review, so skipping the plan
+skips its review. You can also create a draft under
 [Pipeline drafts](#pipeline-drafts), and the steps you passed show as
 skipped. The [assistant](#building-with-the-assistant) waits for the
-review, unless you tell it to go on without one.
+review, unless you skipped it or tell it to go on without one.
 
 The **Estimate** is optional: nothing asks for it and nothing waits for
 it, not even **Approve**. It has three lengths: **In production in**
@@ -183,9 +190,8 @@ from, the button lists them. A request holds one draft per
 pipeline, and only of a pipeline that it names on one of its flows under
 **Landscape** or in an answer (**Flow to change**), or that is linked to it. One the assistant made for the
 request is linked, and the assistant or the MCP tool `link_request` links
-one you already have. A new integration has no pipeline to copy yet:
-create one on [**Pipelines**](app:/pipelines), leave it disabled, and name
-it on the request's flow under **Landscape**. Drafts are started, changed and discarded by a tenant
+one you already have. A new integration has no pipeline to copy yet: see
+[Start a pipeline](#start-a-pipeline). Drafts are started, changed and discarded by a tenant
 admin or a developer, also before the request is submitted.
 
 While you build the request, **Next step** has the same button: **Create a
@@ -257,6 +263,29 @@ draft's changes are not in the pipeline yet. Put each draft into its
 pipeline, or discard it, and then build the request. A
 declined request keeps its drafts, but no other pipeline can be changed
 for it.
+
+### Start a pipeline
+
+When none of the request's flows has a pipeline, **Next step** has **Start the
+pipeline** before the drafts. **Start a pipeline** opens a dialog:
+
+- **New pipeline** or **One that exists**.
+- **For the flow**: the flow it runs, among those that have none.
+- **Name** and **Host**, for a new one. The host is the one of the system the
+  flow goes to when that system has one, and may be empty: the pipeline is then
+  private, so it matches no traffic until you give it a host and turn
+  **Private** off.
+
+A new pipeline is created turned off, named on the flow and opened as the
+request's draft, so no traffic runs it. The draft has it turned on: putting
+the draft into the pipeline is what puts it in use. One that exists is named
+on the flow and copied, and stays as it is.
+
+When some of the request's flows have a pipeline and others none, the card offers
+**Start a pipeline** beside the other steps, and waits for nothing. A request
+that names a pipeline in an answer, or is linked to one, is about that one, so
+it offers none. **Skip**
+takes the step away when the request needs no pipeline.
 
 ### Calling a draft from outside
 
@@ -377,8 +406,9 @@ given elsewhere (`yeses`, each with its system and a note), and
 The assistant may do neither.
 
 Link each flow to its pipeline in the **Pipeline** column on
-**Landscape** once it is built: the flow's **New** becomes **Built** and the picture draws it
-solid, so the picture shows what runs and what is still planned.
+**Landscape**, or [start it](#start-a-pipeline) from **Next step**: the
+picture draws the flow solid, and the flow says [how far it has
+come](specs.md#how-far-a-flow-has-come).
 
 ## Tasks
 
@@ -488,7 +518,8 @@ column on the right, lists the steps of the build in order:
 3. **Make a plan**
 4. **Create the tasks**
 5. **Review the plan**
-6. **Create a draft of** the pipelines to change
+6. **Create a draft of** the pipelines to change, or **Start the pipeline**
+   when there is none yet
 7. **Write the tests**
 8. **Agree that the tests are right**
 9. **Change the draft**

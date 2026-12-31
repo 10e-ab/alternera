@@ -20,7 +20,7 @@ defmodule AlterneraWeb.RequestLive.Components do
   import AlterneraWeb.AlterneraButton, only: [alternera_button: 1]
 
   import AlterneraWeb.AlterneraCoreComponents,
-    only: [alternera_modal: 1, alternera_detail_list: 1]
+    only: [alternera_badge: 1, alternera_modal: 1, alternera_detail_list: 1]
 
   import AlterneraWeb.Components.Avatar, only: [alternera_avatar: 1]
   import AlterneraWeb.Components.Callout, only: [callout: 1]
@@ -32,6 +32,7 @@ defmodule AlterneraWeb.RequestLive.Components do
   alias Alternera.Intakes.Answers
   alias Alternera.Intakes.Flow
   alias Alternera.Intakes.FlowPath
+  alias Alternera.Intakes.FlowStates
   alias Alternera.Intakes.Form
   alias Alternera.Intakes.Markdown
   alias Alternera.Intakes.Submissions
@@ -380,7 +381,7 @@ defmodule AlterneraWeb.RequestLive.Components do
       |> Enum.reject(&(&1 == ""))
       |> then(&if(&1 == ["Alternera"], do: "", else: Enum.join(&1, " → ")))
 
-    state = if FlowPath.built?(flow), do: "built", else: nil
+    state = if FlowPath.named?(flow), do: "pipeline named", else: nil
     details = Enum.reject([path, state], &(&1 in [nil, ""]))
 
     if details == [],
@@ -570,10 +571,11 @@ defmodule AlterneraWeb.RequestLive.Components do
   come through them and one right of it for the flows that go through
   them. A system in between no flow passes is drawn on the right. With no
   flows, one planned chip, "To be built", from every sender to the rest.
-  A flow linked to a pipeline is built, any other planned.
+  A flow that names a pipeline is drawn as running, any other planned; whether
+  the pipeline works is the flow table's to say (`Intakes.FlowStates`).
 
   `systems` are `%{id:, name:, role:}` (and `:system`, the record).
-  Returns the columns, `built` and `planned` (how many of each) and
+  Returns the columns, `named` and `planned` (how many of each) and
   `label`, the words for the picture's `aria-label`.
   """
   def picture(systems, flows, href, label \\ "The systems and the flows between them") do
@@ -625,7 +627,7 @@ defmodule AlterneraWeb.RequestLive.Components do
             %{
               id: "flow-#{i}",
               name: flow["name"],
-              planned: not built?(flow),
+              planned: not named?(flow),
               from: Enum.map(ends.from, & &1.id),
               to: Enum.map(ends.to, & &1.id),
               comes_through: ends.comes_through && ends.comes_through.id,
@@ -634,8 +636,8 @@ defmodule AlterneraWeb.RequestLive.Components do
           end)
       end
 
-    built = Enum.count(flows, &built?/1)
-    planned = length(flows) - built
+    named = Enum.count(flows, &named?/1)
+    planned = length(flows) - named
 
     %{
       left: Enum.map(left, &node.(:left, &1)),
@@ -643,9 +645,9 @@ defmodule AlterneraWeb.RequestLive.Components do
       middle_out: Enum.map(middle_out, &node.(:middle, &1)),
       right: Enum.map(right, &node.(:right, &1)),
       flows: chips,
-      built: built,
+      named: named,
       planned: planned,
-      label: label <> ": " <> built_words(built, planned)
+      label: label <> ": " <> named_words(named, planned)
     }
   end
 
@@ -748,7 +750,7 @@ defmodule AlterneraWeb.RequestLive.Components do
   `clear_event`; a second click on the selected box lets go too.
 
   A spec's page shows the same card: `owner` is the word its sentences
-  say ("spec"), `planned` what a flow without a pipeline is called there.
+  say ("spec").
   A system that is gone (`removed_system?/1`: a spec's link whose
   `:exists?` is false, or a system without its registry record, as a
   request's "Removed system") gets no button to open it and a line that
@@ -763,7 +765,7 @@ defmodule AlterneraWeb.RequestLive.Components do
   attr :pipelines, :list, default: []
   attr :href, :any, required: true, doc: "a system id to the system's page"
   attr :owner, :string, default: "request", doc: "what holds the picture, as a sentence says it"
-  attr :planned, :string, default: "Planned", doc: "what a flow without a pipeline is called"
+  attr :states, :map, default: %{}, doc: "`Intakes.FlowStates.read/3` of the flows"
 
   attr :link, :any,
     default: nil,
@@ -789,7 +791,7 @@ defmodule AlterneraWeb.RequestLive.Components do
       <div class="flex items-start gap-2 mb-2">
         <div class="min-w-0 flex-1">
           <p class="text-xs text-gray-500 dark:text-gray-400">
-            {selection_kind(@selection, @planned)}
+            {selection_kind(@selection, @states)}
           </p>
           <h3 class="font-semibold text-gray-900 dark:text-gray-100 break-words">
             {selection_name(@selection)}
@@ -901,17 +903,17 @@ defmodule AlterneraWeb.RequestLive.Components do
   defp selection_name(%{kind: :flow, flow: flow}), do: flow["name"]
   defp selection_name(%{kind: :pipeline, pipeline: pipeline}), do: pipeline.name
 
-  defp selection_kind(%{kind: :system, system: system}, _planned),
+  defp selection_kind(%{kind: :system, system: system}, _states),
     do: "System · " <> role_label(system.role)
 
-  defp selection_kind(%{kind: :flow, flow: flow}, planned),
-    do: "Flow · " <> if(built?(flow), do: "Built", else: planned)
+  defp selection_kind(%{kind: :flow, flow: flow}, states),
+    do: "Flow · " <> FlowStates.word(FlowStates.of(flow, states).state)
 
-  defp selection_kind(%{kind: :pipeline}, _planned), do: "Pipeline · Built"
+  defp selection_kind(%{kind: :pipeline}, _states), do: "Pipeline"
 
   @doc """
   The key of a request's picture: Planned while any flow (or the "To be
-  built" chip) waits for its pipeline, Built once any flow has one.
+  built" chip) waits for its pipeline, Has a pipeline once any flow has one.
   `planned` is the word for a flow that waits: a spec says "Not built".
   """
   attr :picture, :map, required: true
@@ -919,20 +921,20 @@ defmodule AlterneraWeb.RequestLive.Components do
 
   def picture_legend(assigns) do
     ~H"""
-    <span :if={@picture.planned > 0 or @picture.built == 0}><i data-planned></i>{@planned}</span>
-    <span :if={@picture.built > 0}><i></i>Built: runs in a pipeline</span>
+    <span :if={@picture.planned > 0 or @picture.named == 0}><i data-planned></i>{@planned}</span>
+    <span :if={@picture.named > 0}><i></i>Has a pipeline</span>
     """
   end
 
-  defp built_words(0, 0), do: "nothing written down yet, to be built"
-  defp built_words(0, planned), do: "#{count(planned, "flow")} planned"
-  defp built_words(built, 0), do: "#{count(built, "flow")} built"
-  defp built_words(built, planned), do: "#{built} built, #{planned} planned"
+  defp named_words(0, 0), do: "nothing written down yet, to be built"
+  defp named_words(0, planned), do: "#{count(planned, "flow")} planned"
+  defp named_words(named, 0), do: "#{count(named, "flow")} with a pipeline"
+  defp named_words(named, planned), do: "#{named} with a pipeline, #{planned} planned"
 
   defp count(1, word), do: "1 #{word}"
   defp count(n, word), do: "#{n} #{word}s"
 
-  defdelegate built?(flow), to: FlowPath
+  defdelegate named?(flow), to: FlowPath
   defdelegate no_caller?(flow), to: FlowPath
   defdelegate flow_ends(flow, systems), to: FlowPath
   defdelegate path_words(flow, systems), to: FlowPath
@@ -942,8 +944,7 @@ defmodule AlterneraWeb.RequestLive.Components do
 
   @doc """
   A request's flows as a table, one row per flow: when it starts, its name
-  with New (not built yet) or Built (linked to a pipeline) and what it
-  does, its path in words (from, what it comes through, Alternera, what it
+  with how far it has come (`flow_state/1`) and what it does, its path in words (from, what it comes through, Alternera, what it
   goes through, to) and the pipeline that runs it.
 
   A flow's name opens its details in a row under it, a client-side toggle
@@ -968,7 +969,8 @@ defmodule AlterneraWeb.RequestLive.Components do
   attr :empty, :string, default: "No flows yet."
   attr :href, :any, default: nil, doc: "a path to its link, for the systems and the pipeline"
   attr :owner, :string, default: "request", doc: "what holds the flows, as its sentences say it"
-  attr :unbuilt, :string, default: "New", doc: "the pill of a flow without a pipeline"
+  attr :states, :map, default: %{}, doc: "`Intakes.FlowStates.read/3` of the flows"
+  attr :request_id, :string, default: nil, doc: "the request whose page this is"
 
   attr :drafts, :map,
     default: %{},
@@ -1028,13 +1030,21 @@ defmodule AlterneraWeb.RequestLive.Components do
                 />
                 <strong>{flow["name"]}</strong>
               </button>
-              <span :if={!built?(flow)} class="alternera-pill alternera-pill-blue">{@unbuilt}</span>
-              <span :if={built?(flow)} class="alternera-pill alternera-pill-sky">Built</span>
+              <% state = FlowStates.of(flow, @states) %>
+              <.alternera_badge id={"#{@row_id}-#{index}-state"} color={state_color(state.state)}>
+                {FlowStates.word(state.state)}
+              </.alternera_badge>
               <SpecMarks.change_badge
                 change={@marks[flow["id"]]}
                 id={"#{@row_id}-#{index}-spec-change"}
               />
               <div :if={flow["does"]} class="alternera-page-note">{flow["does"]}</div>
+              <.state_note
+                id={"#{@row_id}-#{index}-state-note"}
+                state={state}
+                request_id={@request_id}
+                href={@href}
+              />
             </td>
             <td>
               <span id={"#{@row_id}-#{index}-words"} class="alternera-flow-path">
@@ -1045,7 +1055,7 @@ defmodule AlterneraWeb.RequestLive.Components do
               </span>
               <.flow_off id={"#{@row_id}-#{index}-off"} off={ends.off} />
             </td>
-            <td>
+            <td class="min-w-[5.5rem]">
               <.pipeline_link
                 id={"#{@row_id}-#{index}-pipeline"}
                 flow={flow}
@@ -1094,6 +1104,43 @@ defmodule AlterneraWeb.RequestLive.Components do
           </tr>
         </tbody>
       </table>
+    </div>
+    """
+  end
+
+  defp state_color(:not_built), do: "blue"
+  defp state_color(:named), do: "gray"
+  defp state_color(:being_built), do: "amber"
+  defp state_color(:built), do: "sky"
+
+  attr :id, :string, required: true
+  attr :state, :map, required: true
+  attr :request_id, :string, default: nil
+  attr :href, :any, default: nil
+
+  # Under what the flow does: what its state rests on.
+  defp state_note(%{state: %{state: :being_built}} = assigns) do
+    ~H"""
+    <div class="alternera-page-note mt-1" id={@id}>
+      <%= cond do %>
+        <% @state.request.id == @request_id -> %>
+          Draft in this request.
+        <% @href -> %>
+          Draft in the request <.link
+            navigate={@href.("/requests/#{@state.request.id}")}
+            class="alternera-row-link"
+          >{@state.request.title}</.link>.
+        <% true -> %>
+          Draft in the request {@state.request.title}.
+      <% end %>
+    </div>
+    """
+  end
+
+  defp state_note(assigns) do
+    ~H"""
+    <div :if={FlowStates.proof(@state)} class="alternera-page-note mt-1" id={@id}>
+      {FlowStates.proof(@state)}
     </div>
     """
   end
@@ -1210,7 +1257,7 @@ defmodule AlterneraWeb.RequestLive.Components do
   attr :href, :any, default: nil, doc: "a path to its link (the tenant added); nil draws no link"
   attr :drafts, :map, default: %{}, doc: "pipeline ids to the request whose draft is opened"
 
-  # The pipeline that runs a built flow, by name, linked to it: a
+  # The pipeline a flow names, by name, linked to it: a
   # Workbench tab (`item_link`, `Workbench.PipelineFlowItem`). From a request
   # that holds a draft of it, the link opens that draft.
   defp pipeline_link(assigns) do
@@ -1219,7 +1266,7 @@ defmodule AlterneraWeb.RequestLive.Components do
 
     ~H"""
     <%= cond do %>
-      <% not built?(@flow) -> %>
+      <% not named?(@flow) -> %>
         Not built yet
       <% (name = @names[@flow["pipeline_id"]]) && @href -> %>
         <.item_link

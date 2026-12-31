@@ -45,7 +45,7 @@ defmodule AlterneraWeb.RequestPictureTest do
   test "no flows: one planned chip, To be built" do
     picture = picture([])
     assert [%{id: "new", name: "To be built", planned: true}] = picture.flows
-    assert {picture.built, picture.planned} == {0, 0}
+    assert {picture.named, picture.planned} == {0, 0}
   end
 
   test "a flow is drawn only between the systems it names" do
@@ -59,7 +59,7 @@ defmodule AlterneraWeb.RequestPictureTest do
     assert FlowPath.path_words(flow, @systems) == "Alternera → ERP"
   end
 
-  test "a flow with a pipeline is built, and the label counts both" do
+  test "a flow with a pipeline is drawn solid, and the label counts both" do
     picture =
       picture([
         %{"name" => "Save contact", "pipeline_id" => "p1"},
@@ -68,8 +68,8 @@ defmodule AlterneraWeb.RequestPictureTest do
 
     assert chip(picture, "Save contact").planned == false
     assert chip(picture, "Customer batch").planned == true
-    assert {picture.built, picture.planned} == {1, 1}
-    assert picture.label == "The picture: 1 built, 1 planned"
+    assert {picture.named, picture.planned} == {1, 1}
+    assert picture.label == "The picture: 1 with a pipeline, 1 planned"
   end
 
   test "a system in between on the way in, on the way out, and on both sides" do

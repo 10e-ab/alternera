@@ -17,8 +17,8 @@ defmodule Alternera.Landscape.FlowPath do
   `comes_through` and `goes_through` each name one system in between
   (role `between`): on the way in, between the senders and Alternera, and
   on the way out, between Alternera and the receivers. A flow may use
-  either, both or neither. A flow with a `pipeline_id` is built; any
-  other is planned.
+  either, both or neither. A flow with a `pipeline_id` names the
+  pipeline that runs it; any other is planned.
 
   `no_caller` ("true") marks a flow that nothing is known to start: an
   operation offered that no system calls yet. It has no start, whatever
@@ -42,8 +42,11 @@ defmodule Alternera.Landscape.FlowPath do
   @doc "Whether nothing is known to start a flow (its `no_caller` mark)."
   def no_caller?(flow), do: flow["no_caller"] in ["true", true]
 
-  @doc "Whether a flow is built: linked to the pipeline that runs it."
-  def built?(flow), do: is_binary(flow["pipeline_id"]) and flow["pipeline_id"] != ""
+  @doc """
+  Whether a flow names the pipeline that runs it. Whether that one works is
+  another matter (`Alternera.Intakes.FlowStates`).
+  """
+  def named?(flow), do: is_binary(flow["pipeline_id"]) and flow["pipeline_id"] != ""
 
   @doc """
   Where a flow goes, among the request's `systems` (`%{id:, name:, role:}`):

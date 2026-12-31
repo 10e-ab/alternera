@@ -379,13 +379,10 @@
                                 <td>
                                   <% {words, color} = outcome(test) %>
                                   <.alternera_badge color={color}>{words}</.alternera_badge>
-                                  <p
-                                    :if={test.enabled and test.outcome == :error}
-                                    class="alternera-page-note mt-1"
-                                    data-could-not-run
-                                  >
-                                    The test itself could not run. Open it to see why.
-                                  </p>
+                                  <.cannot_run
+                                    test={test}
+                                    href={test_href(@tenant_query, test)}
+                                  />
                                 </td>
                                 <td>
                                   {if test.ran_at,
@@ -575,7 +572,7 @@
                   remove_event="remove_flow"
                   confirm={false}
                   owner="spec"
-                  unbuilt="Not built"
+                  states={@flow_states}
                   href={&href(@tenant_query, &1)}
                 />
                 <RequestComponents.page_add :if={@edit} id="spec-add-flow" kind="flow">
@@ -878,7 +875,7 @@
               link={&href(@tenant_query, &1)}
               clear_event="clear_picture_selection"
               owner="spec"
-              planned="Not built"
+              states={@flow_states}
             />
             <%!-- Only while a request is on its way. --%>
             <.rail_card
@@ -950,7 +947,7 @@
                   {totals.not_proven} not proven
                 </p>
                 <ul class="mt-1 space-y-1 text-sm" id="spec-reasons">
-                  <%= for state <- [:failing, :not_run, :no_test, :question],
+                  <%= for state <- [:failing, :cannot_run, :not_run, :no_test, :question],
                         Map.get(@view.counts, state, 0) > 0 do %>
                     <li class="flex items-center gap-2" data-reason={state}>
                       <.icon

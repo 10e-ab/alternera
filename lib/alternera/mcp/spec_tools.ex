@@ -22,6 +22,7 @@ defmodule Alternera.Mcp.SpecTools do
 
   require Logger
 
+  alias Alternera.Intakes.FlowStates
   alias Alternera.Landscape.FlowPath
   alias Alternera.Landscape.FlowRows
   alias Alternera.Mcp.SpecRefs
@@ -72,7 +73,7 @@ defmodule Alternera.Mcp.SpecTools do
       Every spec of the tenant (what happens today for one thing that
       flows between systems): summary, participants (systems with their
       role), pipelines, API definitions and its scenarios counted by proof
-      (proven, failing, not_run, no_test, question).
+      (proven, failing, cannot_run, not_run, no_test, question).
       """
 
       run fn _input, context ->
@@ -109,7 +110,7 @@ defmodule Alternera.Mcp.SpecTools do
         with_context(context, "get_spec", fn tenant_id, actor ->
           with {:ok, id} <- SpecRefs.spec(tenant_id, actor, input.arguments.spec),
                {:ok, view} <- found(Library.get(tenant_id, actor, id)) do
-            {:ok, shown(view, input.arguments.format)}
+            {:ok, shown(view, input.arguments.format, tenant_id, actor)}
           end
         end)
       end
@@ -147,7 +148,7 @@ defmodule Alternera.Mcp.SpecTools do
         with_context(context, "save_spec", fn tenant_id, actor ->
           with {:ok, document} <- document(tenant_id, actor, input.arguments),
                {:ok, view} <- library(Library.write_document(tenant_id, actor, document)) do
-            {:ok, full(view)}
+            {:ok, full(view, tenant_id, actor)}
           end
         end)
       end
@@ -903,7 +904,9 @@ defmodule Alternera.Mcp.SpecTools do
            |> Map.merge(no_caller(args[:no_caller])),
          {:ok, saved} <-
            library(Library.put_flow(tenant_id, actor, view.spec.id, row, args[:position])) do
-      {:ok, flow(saved, view) |> Map.put(:spec_id, view.spec.id)}
+      {:ok,
+       flow(saved, view, FlowStates.read(tenant_id, actor, [saved]))
+       |> Map.put(:spec_id, view.spec.id)}
     end
   end
 
@@ -992,17 +995,17 @@ defmodule Alternera.Mcp.SpecTools do
     end
   end
 
-  # A flow as stored, with its path in words and whether it is built.
-  defp flow(flow, view) do
+  # A flow as stored, with its path in words and how far it has come.
+  defp flow(flow, view, states) do
     Map.merge(flow, %{
       "path" => FlowPath.path_words(flow, view.systems, "spec"),
-      "built" => FlowPath.built?(flow)
+      "state" => to_string(FlowStates.of(flow, states).state)
     })
   end
 
-  defp shown(view, "json"), do: full(view)
+  defp shown(view, "json", tenant_id, actor), do: full(view, tenant_id, actor)
 
-  defp shown(view, _brief),
+  defp shown(view, _brief, _tenant_id, _actor),
     do: %{id: view.spec.id, name: view.spec.name, brief: Library.brief(view)}
 
   defp summary(view) do
@@ -1017,12 +1020,14 @@ defmodule Alternera.Mcp.SpecTools do
     }
   end
 
-  defp full(view) do
+  defp full(view, tenant_id, actor) do
+    states = FlowStates.read(tenant_id, actor, view.flows)
+
     view
     |> summary()
     |> Map.merge(%{
       features: Enum.map(view.features, &feature/1),
-      flows: Enum.map(view.flows, &flow(&1, view)),
+      flows: Enum.map(view.flows, &flow(&1, view, states)),
       data_rows: view.data_rows
     })
   end
@@ -1047,7 +1052,7 @@ defmodule Alternera.Mcp.SpecTools do
   defp scenario(scenario), do: Map.take(scenario, @scenario_fields)
 
   defp test(test),
-    do: Map.take(test, [:id, :name, :pipeline, :pipeline_id, :enabled, :outcome, :ran_at])
+    do: Map.take(test, [:id, :name, :pipeline, :pipeline_id, :enabled, :outcome, :why, :ran_at])
 
   # A link as a spec lists it; `exists` false once the object is gone.
   defp linked(%{kind: :system} = link),

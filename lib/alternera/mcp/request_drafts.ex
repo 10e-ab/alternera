@@ -450,6 +450,7 @@ defmodule Alternera.Mcp.RequestDrafts do
                 no_test: "no test",
                 question: "an open question",
                 failing: "a failing test",
+                cannot_run: "a test that cannot run",
                 before_change:
                   "an agreed test that fails until the draft is changed, as it should",
                 not_run: "a test that has not run",

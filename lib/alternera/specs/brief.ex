@@ -60,7 +60,7 @@ defmodule Alternera.Specs.Brief do
 
   defp flow(flow, systems, pipelines) do
     built =
-      if FlowPath.built?(flow),
+      if FlowPath.named?(flow),
         do: "pipeline #{Map.get(pipelines, flow["pipeline_id"], "not linked to the spec")}",
         else: "planned"
 

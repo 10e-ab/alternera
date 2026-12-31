@@ -15,7 +15,9 @@ defmodule Alternera.Intakes.Steps do
   opens one: the reader's own first open step, else the first open one
   with who it waits for. Only that step has a primary button. A step that
   does not apply is not listed, and one that the work went past undone is
-  `skipped?`, which counts as done. A `soft` step (tasks still open before Go
+  `skipped?`, which counts as done, as does one of the steps before the change
+  that a person chose to go on without (`Intakes.Plan.skip_attrs/3`), which may
+  be brought back. A `soft` step (tasks still open before Go
   live, what a rebuild still has to bring up to date) stops nothing, so it
   opens only when the reader has no other.
 
@@ -32,6 +34,7 @@ defmodule Alternera.Intakes.Steps do
   alias Alternera.Intakes.Drafts
   alias Alternera.Intakes.Estimate
   alias Alternera.Intakes.Plan
+  alias Alternera.Intakes.StartPipeline
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.TestTurns
 
@@ -50,6 +53,8 @@ defmodule Alternera.Intakes.Steps do
           label: String.t(),
           done?: boolean(),
           skipped?: boolean(),
+          skip: :this | :to | nil,
+          bring_back?: boolean(),
           mine?: boolean(),
           soft?: boolean(),
           text: String.t() | nil,
@@ -291,9 +296,11 @@ defmodule Alternera.Intakes.Steps do
       )
 
     {create, change} = draft_steps(request, facts, started?)
+    before = plan_steps(request, facts, started?)
     {write, pass} = test_steps(request, facts, started?)
 
-    [start | plan_steps(request, facts, started?)] ++
+    [start | before] ++
+      start_pipeline(request, facts, started?, before) ++
       create ++
       write ++
       change ++
@@ -318,6 +325,7 @@ defmodule Alternera.Intakes.Steps do
     earlier? = changed? and Plan.earlier_build?(request, elem(state, 1))
     past? = under_way? or reviewed? or changed?
     waits = if not mine?, do: "#{facts.builder} does this."
+    skipped = Plan.skipped(request)
 
     [
       step("analyze", "Analyze", Plan.analysis(request) != nil,
@@ -342,7 +350,10 @@ defmodule Alternera.Intakes.Steps do
       ),
       step("review", "Review the plan", reviewed?,
         mine?: mine?,
-        skipped?: under_way? and not (changed? and not earlier?),
+        # Without a plan there is nothing to review.
+        skipped?:
+          (under_way? and not (changed? and not earlier?)) or
+            ("plan" in skipped and state == :none),
         text:
           waits ||
             if(changed?,
@@ -352,7 +363,44 @@ defmodule Alternera.Intakes.Steps do
         act: {:review, Plan.seen(request, facts.tasks)}
       )
     ]
+    |> Enum.map(&may_skip(&1, skipped, :this))
   end
+
+  # A flow without a pipeline needs one before there is anything to change. When
+  # the request has no pipeline at all it holds the rest up; once its flows name
+  # one, a further flow may wait. A request about pipelines of its own names on
+  # its flows what is around them, which it need not start.
+  defp start_pipeline(request, facts, started?, before) do
+    flows = StartPipeline.flows(request)
+    none? = facts.drafts == [] and facts.start == :none
+    own? = not none? and Drafts.said(request, facts.links) != []
+
+    if flows == [] or own? or TestTurns.all_proven?(facts.view) do
+      []
+    else
+      mine? = started? and facts.builds?
+      to = if none? and Enum.any?(before, &(not &1.done?)), do: :to, else: :this
+
+      [
+        step("start_pipeline", "Start the pipeline", false,
+          mine?: mine?,
+          soft?: not none?,
+          text: if(mine?, do: without_pipeline(flows), else: "#{facts.builder} does this."),
+          act: :start_pipeline
+        )
+        |> may_skip(Plan.skipped(request), to)
+      ]
+    end
+  end
+
+  defp without_pipeline([{flow, at}]), do: "#{flow_name(flow, at)} has no pipeline yet."
+
+  defp without_pipeline(flows) do
+    names = Enum.map_join(flows, ", ", fn {flow, at} -> flow_name(flow, at) end)
+    "These have no pipeline yet: #{names}."
+  end
+
+  defp flow_name(flow, at), do: flow["name"] || "Flow #{at + 1}"
 
   defp read_again(request, check) do
     if Plan.earlier_build?(request, check),
@@ -480,7 +528,8 @@ defmodule Alternera.Intakes.Steps do
   defp written(_turns, _mine), do: []
 
   defp passing(%{any: _any} = turns, view, mine) do
-    pass = turns[:failing] || turns[:run] || turns[:off] || turns[:before_change]
+    pass =
+      turns[:failing] || turns[:cannot_run] || turns[:run] || turns[:off] || turns[:before_change]
 
     [
       step("pass", "Make the tests pass", TestTurns.all_proven?(view),
@@ -594,11 +643,25 @@ defmodule Alternera.Intakes.Steps do
       label: label,
       done?: done? or skipped?,
       skipped?: skipped?,
+      skip: nil,
+      bring_back?: false,
       mine?: opts[:mine?] || false,
       soft?: opts[:soft?] || false,
       text: opts[:text],
       act: opts[:act] || nil
     }
+  end
+
+  # A step a person may go on without, or did (`skipped`): one that is done, or
+  # that the work went past anyway, is neither.
+  defp may_skip(%{done?: true} = step, _skipped, _how), do: step
+
+  defp may_skip(step, skipped, how) do
+    cond do
+      step.id in skipped -> %{step | done?: true, skipped?: true, bring_back?: step.mine?}
+      step.mine? -> %{step | skip: how}
+      true -> step
+    end
   end
 
   defp button(id, label, event, opts \\ []),
@@ -659,7 +722,7 @@ defmodule Alternera.Intakes.Steps do
 
   # The steps that are a person's own word or decision, and whose traffic or
   # colleagues feel: the assistant does none of them unasked.
-  @persons ~w(review check estimate question agree approve live mark confirm)
+  @persons ~w(review start_pipeline check estimate question agree approve live mark confirm)
 
   @doc """
   The flow as the assistant is told it: every stage, the steps of the current
@@ -760,6 +823,12 @@ defmodule Alternera.Intakes.Steps do
         "request's page, under Plan, and press The plan looks right. You cannot mark it. Only if " <>
         "they say in words to go on without that, pass without_plan: true to create_pipeline_draft."
 
+  defp how(%{id: "start_pipeline"}, request, _drafts),
+    do:
+      "Stop here. Ask the user which pipeline runs the flow. One that exists (list_pipelines): " <>
+        ~s|link_request {"request": "#{request.id}", "kind": "pipeline", "target": <its id>}. A new one: they press Start a pipeline | <>
+        "on the request's page, which creates it turned off and opens its draft."
+
   defp how(%{id: "draft"}, request, _drafts),
     do:
       ~s|create_pipeline_draft {"request": "#{request.id}"} starts all of them. When the plan | <>
@@ -790,7 +859,9 @@ defmodule Alternera.Intakes.Steps do
   defp how(%{id: "pass"}, request, drafts),
     do:
       "Change the request draft, never an agreed test, until its tests pass; run them with " <>
-        "run_pipeline_tests and scope " <> each(request, drafts) <> ticks(request)
+        "run_pipeline_tests and scope " <>
+        each(request, drafts) <>
+        " One that cannot run lacks a recorded answer: say so." <> ticks(request)
 
   defp how(%{id: "agree"}, _request, _drafts),
     do:

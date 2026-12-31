@@ -23,7 +23,7 @@ defmodule AlterneraWeb.RequestLive.Features do
   import AlterneraWeb.RequestLive.Components, only: [person_name: 2]
 
   import AlterneraWeb.SpecsLive.Components,
-    only: [outcome: 1, plural: 2, proof_words: 2]
+    only: [cannot_run: 1, outcome: 1, plural: 2, proof_words: 2]
 
   import AlterneraWeb.RequestLive.TestWord
 
@@ -276,6 +276,7 @@ defmodule AlterneraWeb.RequestLive.Features do
             {:note_waiting, "has a note nobody has seen", "have notes nobody has seen"},
             {:not_run, "has a test that has not run", "have tests that have not run"},
             {:failing, "is failing", "are failing"},
+            {:cannot_run, "has a test that cannot run", "have tests that cannot run"},
             {:before_change, "fails until the draft is changed",
              "fail until the draft is changed"},
             {:question, "has a question", "have a question"}
@@ -842,15 +843,7 @@ defmodule AlterneraWeb.RequestLive.Features do
                   <.link
                     :if={test.name}
                     class="text-blue-600 dark:text-blue-400 hover:underline"
-                    navigate={
-                      SystemsComponents.href(
-                        @tenant_query,
-                        FlowComponents.flow_path(test.pipeline_id, nil,
-                          test: test.id,
-                          request_draft: test[:request_draft_id] && @request_id
-                        )
-                      )
-                    }
+                    navigate={test_href(@tenant_query, test, @request_id)}
                   >
                     {test.name}
                   </.link>
@@ -862,6 +855,11 @@ defmodule AlterneraWeb.RequestLive.Features do
                   <% {words, color} =
                     if test[:before_change?], do: {before_change(), "gray"}, else: outcome(test) %>
                   <.alternera_badge color={color}>{words}</.alternera_badge>
+                  <.cannot_run
+                    :if={test.name}
+                    test={test}
+                    href={test_href(@tenant_query, test, @request_id)}
+                  />
                 </td>
               </tr>
             </tbody>
@@ -1452,6 +1450,16 @@ defmodule AlterneraWeb.RequestLive.Features do
       </:actions>
     </.alternera_modal>
     """
+  end
+
+  defp test_href(tenant_query, test, request_id) do
+    SystemsComponents.href(
+      tenant_query,
+      FlowComponents.flow_path(test.pipeline_id, nil,
+        test: test.id,
+        request_draft: test[:request_draft_id] && request_id
+      )
+    )
   end
 
   defp href(tenant_query, base, params), do: SystemsComponents.href(tenant_query, base, params)

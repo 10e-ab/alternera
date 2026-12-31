@@ -95,7 +95,15 @@ defmodule Alternera.Specs.LibraryTest do
       view = view!(ctx, spec)
       assert Enum.map(view.features, & &1.name) == ["Accepting", "Changing"]
       assert Enum.all?(view.features, &(&1.scenarios == []))
-      assert view.counts == %{proven: 0, failing: 0, not_run: 0, no_test: 0, question: 0}
+
+      assert view.counts == %{
+               proven: 0,
+               failing: 0,
+               cannot_run: 0,
+               not_run: 0,
+               no_test: 0,
+               question: 0
+             }
     end
 
     test "has a name of its own in the tenant, whatever its case", ctx do
@@ -613,7 +621,15 @@ defmodule Alternera.Specs.LibraryTest do
 
       view = view!(ctx, ctx.spec)
       assert proof(view, ctx.scenario.text) == :question
-      assert view.counts == %{proven: 0, failing: 0, not_run: 0, no_test: 0, question: 1}
+
+      assert view.counts == %{
+               proven: 0,
+               failing: 0,
+               cannot_run: 0,
+               not_run: 0,
+               no_test: 0,
+               question: 1
+             }
     end
 
     test "only a test of a pipeline the spec links to is linked, once", ctx do
@@ -768,8 +784,8 @@ defmodule Alternera.Specs.LibraryTest do
       assert FlowPath.path_words(created, view.systems, "spec") ==
                "CRM → Message queue → Alternera → ERP"
 
-      assert FlowPath.built?(created)
-      refute FlowPath.built?(report)
+      assert FlowPath.named?(created)
+      refute FlowPath.named?(report)
     end
 
     test "a flow is added, replaced by its id, moved and removed", ctx do

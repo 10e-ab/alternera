@@ -446,6 +446,18 @@ change broke it. A run of a pipeline with no saved version reads
 licensed, a row also names who saved that version; the flow's
 **History** tab shows what that version changed.
 
+## What a test proves
+
+When a [spec](specs.md) links to the pipeline, a picked test on the flow's
+**Tests** tab has **Proves**: the scenarios the test is linked to, each a
+link to the scenario in its spec. A tenant admin or a developer picks one
+under **Scenario it proves** and presses **Add**; **Add another scenario**
+opens the same for a test that has one. A link is taken away in the spec.
+
+A test in a request's draft shows the scenarios of the request that name it.
+They are named on the request, under
+[Features](requests.md#features).
+
 ## Tests for an open request
 
 A test written in a request's [draft of a

@@ -48,6 +48,7 @@ defmodule AlterneraWeb.RequestLive.TestWord do
       :waiting,
       :note_waiting,
       :failing,
+      :cannot_run,
       :not_run,
       :no_test,
       :question,
@@ -70,6 +71,8 @@ defmodule AlterneraWeb.RequestLive.TestWord do
   # A test that waits for the draft to be changed is as it should be.
   def standing_tone(:before_change, _early), do: "text-gray-500 dark:text-gray-400"
 
+  def standing_tone(:cannot_run, _early), do: proof_tone(:cannot_run)
+
   def standing_tone(standing, _early) do
     if TestAgreements.proven?(standing), do: proof_tone(:proven), else: proof_tone(:failing)
   end
@@ -85,6 +88,7 @@ defmodule AlterneraWeb.RequestLive.TestWord do
   def standing_note(%{standing: :proven_by_note}), do: "Proven by a note"
   def standing_note(%{standing: :before_change}), do: before_change()
   def standing_note(%{standing: :failing, agreement: %{}}), do: "Test agreed, failing"
+  def standing_note(%{standing: :cannot_run, agreement: %{}}), do: "Test agreed, cannot run"
   def standing_note(%{standing: :not_run, agreement: %{}}), do: "Test agreed, not run yet"
   def standing_note(%{standing: proof}), do: proof_note(proof)
 
@@ -368,11 +372,11 @@ defmodule AlterneraWeb.RequestLive.TestWord do
     do: for(%{pipeline: pipeline} <- drafts, do: place(pipeline.id, pipeline.name, true))
 
   defp places(%{what: what, mine?: true, entries: entries}, drafts)
-       when what in [:failing, :run] do
+       when what in [:failing, :cannot_run, :run] do
     held = MapSet.new(drafts, &to_string(&1.pipeline.id))
 
     tests =
-      if what == :failing,
+      if what in [:failing, :cannot_run],
         do: TestTurns.failing_tests(entries),
         else: TestTurns.tests_to_run(entries)
 

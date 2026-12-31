@@ -489,10 +489,10 @@ defmodule AlterneraWeb.RequestLiveTest do
     assert {shop, batch["comes_through"], erp} == {ctx.shop.id, queue.id, ctx.erp.id}
     refute Map.has_key?(batch, "pipeline_id")
     refute Map.has_key?(batch, "goes_through")
-    assert has_element?(view, "#request-flow-1", "New")
+    assert has_element?(view, "#request-flow-1-state", "Not built")
     assert has_element?(view, "#request-picture title", "Order queue")
     assert has_element?(view, "#request-picture svg[aria-label$='2 flows planned']")
-    refute has_element?(view, "#request-picture .alternera-picture-legend", "Built")
+    refute has_element?(view, "#request-picture .alternera-picture-legend", "Has a pipeline")
 
     # The same queue on the way out, set in the flow's edit modal: the
     # flow now passes it on both sides of Alternera, and keeps the rest.
@@ -514,7 +514,7 @@ defmodule AlterneraWeb.RequestLiveTest do
     assert reload(ctx, request).flows |> Enum.at(1) |> Map.get("pipeline_id") ==
              to_string(pipeline.id)
 
-    assert has_element?(view, "#request-flow-1", "Built")
+    assert has_element?(view, "#request-flow-1-state", "Pipeline named")
     # The pipeline is a link: a Workbench tab, or its flow page without.
     assert has_element?(
              view,
@@ -522,8 +522,8 @@ defmodule AlterneraWeb.RequestLiveTest do
              "orders-to-erp"
            )
 
-    assert has_element?(view, "#request-picture svg[aria-label$='1 built, 1 planned']")
-    assert has_element?(view, "#request-picture .alternera-picture-legend", "Built")
+    assert has_element?(view, "#request-picture svg[aria-label$='1 with a pipeline, 1 planned']")
+    assert has_element?(view, "#request-picture .alternera-picture-legend", "Has a pipeline")
     assert has_element?(view, "#request-picture .alternera-picture-legend", "Planned")
 
     # Every sender again: the key is taken out. Alternera itself: an
@@ -571,7 +571,7 @@ defmodule AlterneraWeb.RequestLiveTest do
     |> render_submit()
 
     assert [%{"from" => [_], "to" => [_]}] = reload(ctx, request).flows
-    assert has_element?(view, "#request-flow-0", "New")
+    assert has_element?(view, "#request-flow-0-state", "Not built")
 
     # The pipeline is picked by its name in the flow's edit modal; a name
     # that names no pipeline is refused and the modal stays open.
@@ -582,7 +582,7 @@ defmodule AlterneraWeb.RequestLiveTest do
     |> render_submit()
 
     assert has_element?(view, "#request-add-flow-error", "No pipeline is named orders-to.")
-    assert has_element?(view, "#request-flow-0", "New")
+    assert has_element?(view, "#request-flow-0-state", "Not built")
 
     view
     |> form("#request-add-flow-form", flow: %{pipeline_id: pipeline.name})
@@ -590,8 +590,8 @@ defmodule AlterneraWeb.RequestLiveTest do
 
     assert [%{"pipeline_id" => pipeline_id}] = reload(ctx, request).flows
     assert pipeline_id == to_string(pipeline.id)
-    assert has_element?(view, "#request-flow-0", "Built")
-    assert has_element?(view, "#request-picture svg[aria-label$='1 flow built']")
+    assert has_element?(view, "#request-flow-0-state", "Pipeline named")
+    assert has_element?(view, "#request-picture svg[aria-label$='1 flow with a pipeline']")
   end
 
   test "after the submit Landscape's flow table writes each change at once", ctx do

@@ -100,6 +100,17 @@ defmodule Alternera.Specs.Library do
     do: Reading.for_pipeline(tenant_id, actor, pipeline_id)
 
   @doc """
+  What the tests of a pipeline prove: `scenarios`, every scenario of the specs
+  that link to the pipeline, `%{id, text, feature, spec_id, spec}` in the
+  specs' order (the ones a test of it may be said to prove, `link_test/4`),
+  and `by_test`, a test's id to the ids of the scenarios it is linked to.
+  """
+  @spec proved_for_pipeline(tenant_id(), actor(), String.t()) ::
+          {:ok, %{scenarios: [map()], by_test: %{String.t() => [String.t()]}}} | failure()
+  def proved_for_pipeline(tenant_id, actor, pipeline_id),
+    do: Reading.proved_for_pipeline(tenant_id, actor, pipeline_id)
+
+  @doc """
   A spec, as `get/3` gives it, as short Markdown for an AI assistant: name,
   summary, participants, then each feature with its scenarios' sentences,
   their Given, When and Then when they have them, an open question, and

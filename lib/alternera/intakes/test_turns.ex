@@ -95,7 +95,7 @@ defmodule Alternera.Intakes.TestTurns do
   @doc """
   What the scenarios' tests wait for, `%{what, mine?, text, entries}` each:
   a word on them (`:agree`), an open question, a test to write, a feature
-  to place under, a failing test, one that fails until its draft is changed
+  to place under, a failing test, one that cannot run, one that fails until its draft is changed
   (`:before_change`), one not run, one that is off. `:any` is
   there while a scenario needs a test at all.
   """
@@ -115,6 +115,7 @@ defmodule Alternera.Intakes.TestTurns do
         write_turn(by[:no_test], request, word),
         unplaced > 0 && place_turn(unplaced, request, word),
         failing_turn(by[:failing], request, word),
+        cannot_run_turn(by[:cannot_run], request, word),
         before_change_turn(by[:before_change], word),
         run_turn(not_run, request, word),
         off_turn(off, request, word)
@@ -230,6 +231,22 @@ defmodule Alternera.Intakes.TestTurns do
           "#{plural(count, "test")} still #{fail}: #{who_builds(request)} makes #{if count == 1, do: "it", else: "them"} pass."
 
     turn(:failing, word.builds?, text, entries)
+  end
+
+  defp cannot_run_turn(nil, _request, _word), do: nil
+
+  # The test is what lacks something, not the pipeline: changing the
+  # pipeline until it passes would be the wrong work.
+  defp cannot_run_turn(entries, request, word) do
+    count = entries |> failing_tests() |> length()
+    it = if count == 1, do: "it", else: "them"
+
+    text =
+      if word.builds?,
+        do: "#{plural(count, "test")} cannot run. Open #{it} to see what is missing.",
+        else: "#{plural(count, "test")} cannot run: #{who_builds(request)} repairs #{it}."
+
+    turn(:cannot_run, word.builds?, text, entries)
   end
 
   # Agreed on, and the draft is as it was taken: what the change is for.

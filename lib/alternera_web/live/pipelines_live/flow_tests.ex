@@ -51,6 +51,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTests do
   alias AlterneraWeb.PipelinesLive.FlowState
   alias AlterneraWeb.PipelinesLive.FlowTestActions
   alias AlterneraWeb.PipelinesLive.FlowTestEditing
+  alias AlterneraWeb.PipelinesLive.FlowTestProves
   alias AlterneraWeb.PipelinesLive.TestsPanel
   alias AlterneraWeb.Workbench.PipelineTestEditorItem, as: Item
 
@@ -200,6 +201,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowTests do
             saved: latest_results(state),
             # The tests open requests hold for this pipeline.
             requests: request_tests(state, user),
+            proves: FlowTestProves.read(state, list, user),
+            proving: nil,
             results: Map.get(before, :results, %{}),
             running?: Map.get(before, :running?, false),
             selected: selected,

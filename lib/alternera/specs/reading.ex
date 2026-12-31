@@ -26,10 +26,12 @@ defmodule Alternera.Specs.Reading do
   alias Alternera.Specs.ScenarioTest
   alias Alternera.Specs.Spec
   alias Alternera.Specs.Targets
+  alias Alternera.Testing.CouldNotRun
   alias Alternera.Testing.PipelineTest
   alias Alternera.Testing.PipelineTests
 
   @narrow [:id, :spec_id, :question]
+  @worded [:id, :spec_id, :feature, :text]
 
   @doc false
   def list(tenant_id, actor) do
@@ -95,6 +97,40 @@ defmodule Alternera.Specs.Reading do
 
       :error ->
         {:ok, []}
+    end
+  end
+
+  @doc false
+  def proved_for_pipeline(tenant_id, actor, pipeline_id) do
+    with {:ok, [_ | _] = specs} <- for_pipeline(tenant_id, actor, pipeline_id),
+         ids = Enum.map(specs, & &1.id),
+         {:ok, scenarios} <- read(scenarios_query(ids, @worded), tenant_id, actor),
+         {:ok, pairs} <- read(pairs_query(ids), tenant_id, actor) do
+      by_spec = Enum.group_by(scenarios, & &1.spec_id)
+
+      {:ok,
+       %{
+         scenarios: Enum.flat_map(specs, &worded(&1, Map.get(by_spec, &1.id, []))),
+         by_test: Enum.group_by(pairs, &to_string(&1.pipeline_test_id), & &1.scenario_id)
+       }}
+    else
+      {:ok, []} -> {:ok, %{scenarios: [], by_test: %{}}}
+      {:error, error} -> {:error, error}
+    end
+  end
+
+  # A spec's scenarios in the order its page lists them.
+  defp worded(spec, scenarios) do
+    place = spec.features |> Enum.with_index() |> Map.new()
+
+    for scenario <- Enum.sort_by(scenarios, &Map.get(place, &1.feature, map_size(place))) do
+      %{
+        id: scenario.id,
+        text: scenario.text,
+        feature: scenario.feature,
+        spec_id: spec.id,
+        spec: spec.name
+      }
     end
   end
 
@@ -179,9 +215,14 @@ defmodule Alternera.Specs.Reading do
       pipeline_id: test.pipeline_id,
       enabled: test.enabled,
       outcome: latest[:outcome],
+      why: why(latest),
       ran_at: utc(latest[:inserted_at])
     }
   end
+
+  # Why it could not run, in words that hold no recorded value.
+  defp why(%{outcome: :error} = latest), do: CouldNotRun.sentence(latest[:error_detail])
+  defp why(_ran), do: nil
 
   defp utc(%NaiveDateTime{} = at), do: DateTime.from_naive!(at, "Etc/UTC")
   defp utc(at), do: at

@@ -29,7 +29,6 @@ defmodule AlterneraWeb.RequestLive.Drafts do
 
   alias Alternera.Intakes.Flow
   alias AlterneraWeb.AlertRuleChanges
-  alias AlterneraWeb.Components.AskAssistant
   alias AlterneraWeb.Components.RecordPage
   alias AlterneraWeb.DraftUpToDate
   alias AlterneraWeb.PipelinesLive.FlowComponents
@@ -161,29 +160,11 @@ defmodule AlterneraWeb.RequestLive.Drafts do
                 No pipeline is being changed yet. A tenant admin or a developer starts one.
               </p>
             <% @candidates == [] and @drafts == [] -> %>
-              <div class="alternera-card px-5 py-4" id="request-drafts-no-pipeline">
-                <p class="text-sm">This request has no pipeline to change yet.</p>
-                <p class="alternera-page-note mt-1">
-                  Name the pipeline on one of the flows under Landscape, or have the assistant link it to the request.
-                </p>
-                <button
-                  type="button"
-                  id="request-drafts-to-flows"
-                  class="alternera-btn alternera-btn-secondary alternera-btn-sm mt-3"
-                  phx-click="tab"
-                  phx-value-tab="systems"
-                >
-                  Open Landscape
-                </button>
-                <AskAssistant.button
-                  id="request-drafts-ask-link"
-                  label="Ask the assistant to link one"
-                  variant="secondary"
-                  size="sm"
-                  class="mt-3"
-                  text={link_prompt(@request)}
-                />
-              </div>
+              <p class="alternera-page-note" id="request-drafts-no-pipeline">
+                No pipeline is being changed yet. {if List.wrap(@request.flows) == [],
+                  do: "Write down the flow it runs under Landscape first.",
+                  else: "It starts from the next step."}
+              </p>
             <% @free == [] -> %>
             <% match?([_], @free) -> %>
               <% [{id, name}] = @free %>
@@ -417,10 +398,4 @@ defmodule AlterneraWeb.RequestLive.Drafts do
 
   defp take_words([]), do: "Create a draft"
   defp take_words(_drafts), do: "Create another draft"
-
-  defp link_prompt(request) do
-    "Link a pipeline to request #{request.id} (#{request.title}) with link_request. " <>
-      "Read the request with get_request, tell me which existing pipelines it is about, " <>
-      "and ask me which of them to link before you do."
-  end
 end

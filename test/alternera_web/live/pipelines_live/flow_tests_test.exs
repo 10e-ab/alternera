@@ -23,6 +23,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestsTest do
   alias Alternera.ListFixtures
   alias Alternera.MaskingFixtures
   alias Alternera.Pipelines.Pipeline
+  alias Alternera.Specs.Library
   alias Alternera.SystemActor
   alias Alternera.Testing.PipelineTest
   alias Alternera.Testing.PipelineTestResult
@@ -109,6 +110,65 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestsTest do
     assert has_element?(view, "#pipeline-flow-test-#{saved.id}", "GET /parts/1")
     assert outcome(view, saved) == "passed"
     assert has_element?(view, "#pipeline-flow-tests-summary", "the saved pipeline")
+  end
+
+  describe "Proves" do
+    setup ctx do
+      {:ok, spec} =
+        Library.create(ctx.tenant.id, ctx.admin, %{name: "Parts", features: ["Reading"]})
+
+      [first, second] =
+        for text <- ["A part is read", "A part is missing"] do
+          attrs = %{text: text, feature: "Reading"}
+          {:ok, made} = Library.add_scenario(ctx.tenant.id, ctx.admin, spec.id, attrs)
+          made
+        end
+
+      {:ok, spec: spec, first: first, second: second}
+    end
+
+    test "is not there for a pipeline no spec links to", ctx do
+      refute ctx.conn |> open_tests(ctx.pipeline) |> has_element?("#pipeline-flow-test-proves")
+    end
+
+    test "links a test to a scenario, then to another", ctx do
+      {:ok, _} =
+        Library.link(ctx.tenant.id, ctx.admin, ctx.spec.id, :pipeline, ctx.pipeline.id)
+
+      view = open_tests(ctx.conn, ctx.pipeline)
+      assert has_element?(view, "#pipeline-flow-test-proves", "No scenario yet.")
+      refute has_element?(view, "#pipeline-flow-test-prove-open")
+
+      view
+      |> form("#pipeline-flow-test-prove-form", %{"scenario" => ctx.first.id})
+      |> render_submit()
+
+      row = "#pipeline-flow-test-proves-#{ctx.first.id}"
+      assert has_element?(view, "#{row} a[href*='scenario=#{ctx.first.id}']", "A part is read")
+      assert has_element?(view, row, "Parts · Reading")
+      refute has_element?(view, "#pipeline-flow-test-prove-form")
+
+      {:ok, read} = Library.proved_for_pipeline(ctx.tenant.id, ctx.admin, ctx.pipeline.id)
+      assert read.by_test == %{ctx.saved.id => [ctx.first.id]}
+
+      view |> element("#pipeline-flow-test-prove-open") |> render_click()
+      # The one it proves already is not offered again.
+      refute has_element?(view, "#pipeline-flow-test-prove-form option[value='#{ctx.first.id}']")
+      assert has_element?(view, "#pipeline-flow-test-prove-form option[value='#{ctx.second.id}']")
+    end
+
+    test "a member who may not write tests sees what it proves, and adds nothing", ctx do
+      {:ok, _} =
+        Library.link(ctx.tenant.id, ctx.admin, ctx.spec.id, :pipeline, ctx.pipeline.id)
+
+      {:ok, _} = Library.link_test(ctx.tenant.id, ctx.admin, ctx.first.id, ctx.saved.id)
+      viewer = MaskingFixtures.member(ctx.tenant, "log_viewer")
+      view = build_conn() |> log_in_user(viewer) |> open_tests(ctx.pipeline)
+
+      assert has_element?(view, "#pipeline-flow-test-proves-#{ctx.first.id}")
+      refute has_element?(view, "#pipeline-flow-test-prove-open")
+      refute has_element?(view, "#pipeline-flow-test-prove-form")
+    end
   end
 
   test "a picked test's run is drawn on the canvas", %{

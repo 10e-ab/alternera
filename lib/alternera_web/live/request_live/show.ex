@@ -73,6 +73,7 @@ defmodule AlterneraWeb.RequestLive.Show do
   alias Alternera.Intakes.Drafts
   alias Alternera.Intakes.Estimate
   alias Alternera.Intakes.Flow
+  alias Alternera.Intakes.FlowStates
   alias Alternera.Intakes.Links
   alias Alternera.Intakes.LiveChanges
   alias Alternera.Intakes.Markdown
@@ -80,6 +81,7 @@ defmodule AlterneraWeb.RequestLive.Show do
   alias Alternera.Intakes.Particulars
   alias Alternera.Intakes.Plan
   alias Alternera.Intakes.ScenarioChanges
+  alias Alternera.Intakes.StartPipeline
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.TestAgreements
   alias Alternera.Intakes.Versions
@@ -105,6 +107,7 @@ defmodule AlterneraWeb.RequestLive.Show do
   alias AlterneraWeb.RequestLive.Features
   alias AlterneraWeb.RequestLive.NextStep
   alias AlterneraWeb.RequestLive.SpecMarks
+  alias AlterneraWeb.RequestLive.StartPipeline, as: StartPipelineForm
   alias AlterneraWeb.RequestLive.TestWord
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
   alias AlterneraWeb.Workbench
@@ -116,14 +119,15 @@ defmodule AlterneraWeb.RequestLive.Show do
   # A request opens on Landscape (the tab `systems`), for everyone and in every state:
   # the picture of what it connects is the quickest way into it.
   @default_tab "systems"
-  @builder_events ~w(check_mark check_ask plan_right no_tasks save_estimate open_estimate close_estimate record_yes
+  @builder_events ~w(check_mark check_ask plan_right no_tasks skip_step bring_back_step save_estimate open_estimate close_estimate record_yes
                      ask_yes waive_yes approve start_building handover open_build)
   @write_events ~w(inline_save save_answers pick_role add_system remove_system add_flow
                    remove_flow add_data remove_data submit reschedule withdraw_coming undo_version undo_step restore_version
                    open_scenario save_scenario drop_scenario set_estimate_wanted
                    open_edit_request save_edit_request)
   @build_events ~w(move delete_request take_draft put_draft_into_pipeline
-                   discard_draft)
+                   discard_draft open_start_pipeline start_pipeline_how start_pipeline_change
+                   start_pipeline)
   # The events that add a flow, a system or a data row from their modal, or
   # save one edited there (the form then carries `index`, the row's place,
   # or for a system its id): the modal closes once the row is saved, and
@@ -205,6 +209,7 @@ defmodule AlterneraWeb.RequestLive.Show do
      |> assign(:error, nil)
      |> assign(:submit_errors, %{})
      |> assign(:view, nil)
+     |> assign(:flow_states, %{})
      |> assign(:spec_marks, %{spec: nil, changes: nil})
      |> assign(:versions, %{saved: [], coming: []})
      |> assign(:marks, %{})
@@ -212,6 +217,7 @@ defmodule AlterneraWeb.RequestLive.Show do
      |> assign(:changes_view, "side")
      |> assign(:rescheduling, nil)
      |> assign(:adding, nil)
+     |> assign(:starting, nil)
      |> assign(edit_at: nil, edit_row: nil)
      |> assign(rev: 0, refresh_due: nil, changed_marks: %{}, changed_said: "")
      |> assign(:estimate_errors, %{})
@@ -729,6 +735,9 @@ defmodule AlterneraWeb.RequestLive.Show do
     end
   end
 
+  def handle_event("close_start_pipeline", _params, socket),
+    do: {:noreply, assign(socket, starting: nil, error: nil)}
+
   def handle_event("close_waive", _params, socket),
     do: {:noreply, assign(socket, :waiving, false)}
 
@@ -1173,6 +1182,26 @@ defmodule AlterneraWeb.RequestLive.Show do
         "that no tasks are needed"
       )
 
+  # One step, or on Start the pipeline every step before it.
+  defp builder_event("skip_step", %{"step" => id} = params, socket) do
+    request = socket.assigns.request
+
+    steps =
+      if params["how"] == "to",
+        do: Plan.open_steps(request, tasks_now(socket)),
+        else: [id]
+
+    plan(socket, Plan.skip_attrs(request, steps, stamp(socket, %{})), "the skipped steps")
+  end
+
+  defp builder_event("bring_back_step", %{"step" => id}, socket),
+    do:
+      plan(
+        socket,
+        Plan.bring_back_attrs(socket.assigns.request, id, stamp(socket, %{})),
+        "the step taken back"
+      )
+
   # A question on a section goes into the request's conversation, where the
   # requester answers it; the section stays Asked until it is checked.
   defp builder_event("check_ask", %{"section" => key, "question" => question}, socket) do
@@ -1562,6 +1591,61 @@ defmodule AlterneraWeb.RequestLive.Show do
     end
   end
 
+  defp build_event("open_start_pipeline", _params, socket) do
+    form = StartPipelineForm.form(socket.assigns.request, socket.assigns.registry)
+    {:noreply, assign(socket, starting: form, error: nil)}
+  end
+
+  # The dialog was closed on the way.
+  defp build_event("start_pipeline" <> _event, _params, %{assigns: %{starting: nil}} = socket),
+    do: {:noreply, socket}
+
+  defp build_event("start_pipeline_how", %{"how" => how}, socket) when how in ~w(new existing),
+    do: {:noreply, socket |> update(:starting, &Map.put(&1, "how", how)) |> assign(:error, nil)}
+
+  defp build_event("start_pipeline_change", %{"start" => params}, socket),
+    do: {:noreply, start_typed(socket, params)}
+
+  # As `take_draft`: the request is read again first, and the draft opened.
+  defp build_event("start_pipeline", %{"start" => params}, socket) do
+    socket = start_typed(socket, params)
+
+    %{request: %{id: id}, tenant_id: tenant_id, current_user: user, starting: form} =
+      socket.assigns
+
+    with {:ok, what} <- StartPipelineForm.what(form, socket.assigns.pipelines),
+         {:ok, %{} = request} <- Submissions.get(tenant_id, user, id),
+         {:ok, pipeline_id} <- StartPipeline.run(request, user, form["row"], what) do
+      {:noreply,
+       socket
+       |> assign(starting: nil, error: nil)
+       |> reload()
+       |> saved()
+       |> open_draft(id, pipeline_id)}
+    else
+      {:ok, nil} ->
+        {:noreply, reload(socket)}
+
+      {:error, message} when is_binary(message) ->
+        {:noreply, assign(socket, :error, message)}
+
+      # The flow has its pipeline, so the dialog has nothing left to ask.
+      {:error, {:no_draft, error} = refusal} ->
+        Logger.error("Requests: no draft of the pipeline started for #{id}: #{inspect(error)}")
+
+        {:noreply,
+         socket
+         |> assign(:starting, nil)
+         |> reload()
+         |> assign(:error, StartPipeline.refusal(refusal))}
+
+      {:error, error} ->
+        Logger.error("Requests: no pipeline started for #{id}: #{inspect(error)}")
+        why = StartPipeline.refusal(error) || ErrorMessage.human(error)
+        {:noreply, socket |> reload() |> assign(:error, "The pipeline was not started: " <> why)}
+    end
+  end
+
   # The draft goes in as this page showed it (`read`): one saved since, here
   # or elsewhere, is refused and shown again. The pipeline's tests then run on
   # what was saved, as after a save in the editor.
@@ -1781,6 +1865,7 @@ defmodule AlterneraWeb.RequestLive.Show do
     |> load_members()
     |> assign_built()
     |> assign_features()
+    |> assign(:flow_states, FlowStates.read(request.tenant_id, user, request.flows))
   end
 
   # Read once for the page.
@@ -1918,6 +2003,11 @@ defmodule AlterneraWeb.RequestLive.Show do
 
   defp refresh_proof(socket),
     do: socket |> assign(:scenario_view, nil) |> assign_built() |> assign_features()
+
+  defp start_typed(socket, params) do
+    %{request: request, registry: registry} = socket.assigns
+    update(socket, :starting, &StartPipelineForm.change(&1, params, request, registry))
+  end
 
   # As the link of its row.
   defp open_draft(socket, request_id, pipeline_id) do

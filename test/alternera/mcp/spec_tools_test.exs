@@ -79,7 +79,14 @@ defmodule Alternera.Mcp.SpecToolsTest do
                participants: [%{name: "CRM", role: "sends", exists: true}],
                pipelines: [%{id: pipeline_id, name: "quotations"}],
                api_definitions: [],
-               scenarios: %{no_test: 2, proven: 0, failing: 0, not_run: 0, question: 0}
+               scenarios: %{
+                 no_test: 2,
+                 proven: 0,
+                 failing: 0,
+                 cannot_run: 0,
+                 not_run: 0,
+                 question: 0
+               }
              } = listed
 
       assert id == spec.id
@@ -593,7 +600,7 @@ defmodule Alternera.Mcp.SpecToolsTest do
                "comes_through" => through,
                "pipeline_id" => pipeline_id,
                "path" => "CRM → Queue → Alternera → ERP",
-               "built" => true
+               "state" => "named"
              } = flow
 
       assert {from, to, through, pipeline_id} ==
@@ -612,7 +619,7 @@ defmodule Alternera.Mcp.SpecToolsTest do
                  ctx
                )
 
-      assert %{"id" => ^id, "does" => "Creates it in the ERP", "built" => false} = changed
+      assert %{"id" => ^id, "does" => "Creates it in the ERP", "state" => "not_built"} = changed
       assert changed["path"] == "CRM → Alternera → ERP"
       refute Map.has_key?(changed, "comes_through")
 

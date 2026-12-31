@@ -44,6 +44,10 @@ defmodule AlterneraWeb.ObservatoryLive.StatusColours do
   def direction_text(:regressed), do: "text-orange-600 dark:text-orange-400"
   def direction_text(_), do: "text-gray-500"
 
+  @doc "The text colour of a word saying that something could not run at all."
+  @spec error_text() :: String.t()
+  def error_text, do: "text-fuchsia-600 dark:text-fuchsia-400"
+
   @doc "The heading and item text colours of a list of failing or fixed cases."
   @spec list_text(:failing | :fixed) :: {String.t(), String.t()}
   def list_text(:failing),
