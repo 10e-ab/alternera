@@ -475,40 +475,35 @@ defmodule AlterneraWeb.TenantShowLive do
 
     short_id = Naming.short_tenant_id(tenant.id)
 
-    # Map from table type atom to {prefix, retention_value}. Without
-    # advanced_retention the cleanup worker applies http_exchanges_retention
-    # to every table, so that is what the tab shows.
-    retention = fn value ->
-      if Alternera.Licensing.feature_enabled?(:advanced_retention),
-        do: value,
-        else: tenant.http_exchanges_retention
-    end
+    # Map from table type atom to {prefix, retention_value}, by the number
+    # the cleanup worker applies.
+    retention = &Tenant.effective_retention(tenant, &1)
 
     table_configs = [
       {:http_exchanges, Naming.table_prefix(:http_exchanges),
-       retention.(tenant.http_exchanges_retention)},
+       retention.(:http_exchanges_retention)},
       {:websocket_sessions, Naming.table_prefix(:websocket_sessions),
-       retention.(tenant.websocket_sessions_retention)},
+       retention.(:websocket_sessions_retention)},
       {:websocket_messages, Naming.table_prefix(:websocket_messages),
-       retention.(tenant.websocket_sessions_retention)},
+       retention.(:websocket_sessions_retention)},
       {:pipeline_executions, Naming.table_prefix(:pipeline_executions),
-       retention.(tenant.pipeline_executions_retention)},
+       retention.(:pipeline_executions_retention)},
       {:passthrough_stats, Naming.table_prefix(:passthrough_stats),
-       retention.(tenant.passthrough_stats_retention)},
+       retention.(:passthrough_stats_retention)},
       {:certificate_errors, Naming.table_prefix(:certificate_errors),
-       retention.(tenant.certificate_errors_retention)},
+       retention.(:certificate_errors_retention)},
       {:performance_metrics, Naming.table_prefix(:performance_metrics),
-       retention.(tenant.performance_metrics_retention)},
+       retention.(:performance_metrics_retention)},
       {:test_executions, Naming.table_prefix(:test_executions),
-       retention.(tenant.test_executions_retention)},
+       retention.(:test_executions_retention)},
       {:pipeline_test_runs, Naming.table_prefix(:pipeline_test_runs),
-       retention.(tenant.test_executions_retention)},
+       retention.(:test_executions_retention)},
       {:pipeline_test_results, Naming.table_prefix(:pipeline_test_results),
-       retention.(tenant.test_executions_retention)},
+       retention.(:test_executions_retention)},
       {:inbound_connections, Naming.table_prefix(:inbound_connections),
-       retention.(tenant.inbound_connections_retention)},
+       retention.(:inbound_connections_retention)},
       {:outbound_connections, Naming.table_prefix(:outbound_connections),
-       retention.(tenant.outbound_connections_retention)}
+       retention.(:outbound_connections_retention)}
     ]
 
     # Single query: get estimated row counts + disk sizes for ALL tenant partitions

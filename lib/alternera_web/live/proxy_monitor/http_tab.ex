@@ -50,6 +50,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   alias AlterneraWeb.ProxyMonitor.HttpTabStatistics
   alias AlterneraWeb.ProxyMonitor.PaginationHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.DatetimeHelpers
+  alias AlterneraWeb.ProxyMonitor.Shared.RangeLimit
   alias AlterneraWeb.ProxyMonitor.Shared.RowExpansion
   alias AlterneraWeb.ProxyMonitor.Shared.ScanCap
   alias AlterneraWeb.ProxyMonitor.Shared.StatsRefresh
@@ -180,6 +181,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
      |> assign(:row_counts, nil)
      |> assign(:published_counts, nil)
      |> assign(:scan_capped_from, nil)
+     |> assign(:scan_capped_to, nil)
      |> assign(:scan_cap_limit, nil)
      # Statistics panel: traffic figures over the listed rows. Read from the
      # database with each list load but a page turn (load_http_stats/4) and
@@ -485,6 +487,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     # A refused address's note shows the allowlist to the operator only.
     |> assign(:operator, BlockedAddressNote.operator?(assigns[:current_user]))
     |> assign(:timezone, assigns[:timezone] || "UTC")
+    |> assign(:range_limit, assigns[:range_limit] || RangeLimit.default_minutes())
     |> assign(:stats_collapsed, assigns[:stats_collapsed] || false)
     |> assign(:filters_collapsed, Map.get(assigns, :filters_collapsed, true))
     |> assign(:return_to, assigns[:return_to])
@@ -1616,6 +1619,19 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   end
 
   defp handle_date_range_change(socket, date_from, date_to) do
+    # The URL is sent the dates as they were picked, so the page can say that
+    # it shortened them; the tab shows and reads the shortened ones.
+    {picked_from, picked_to} = {date_from, date_to}
+
+    {date_from, date_to} =
+      RangeLimit.dates(
+        date_from,
+        date_to,
+        socket.assigns.range_limit,
+        socket.assigns.timezone,
+        socket.assigns[:paused_at]
+      )
+
     filter_errors =
       FilterHelpers.validate_date_range_fields(socket.assigns.filter_errors, date_from, date_to)
 
@@ -1637,7 +1653,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     url_params =
       socket.assigns.filters
       |> filters_to_url_params()
-      |> Map.merge(%{"date_from" => date_from, "date_to" => date_to})
+      |> Map.merge(%{"date_from" => picked_from, "date_to" => picked_to})
 
     notify_parent({:url_params_changed, url_params})
 
@@ -2824,6 +2840,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
         page: page,
         current_user: current_user,
         scan_capped_from: scan_capped_from,
+        scan_capped_to: ScanCap.searched_to(to_date),
         scan_cap_limit: scan_cap_limit
       })
     end
@@ -3107,6 +3124,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     |> assign(:loading, false)
     |> assign(:error_message, error_message)
     |> assign(:scan_capped_from, load.scan_capped_from)
+    |> assign(:scan_capped_to, load.scan_capped_to)
     |> assign(:scan_cap_limit, load.scan_cap_limit)
     |> assign(:has_next_page, has_next_page)
     |> assign(:displayed_count, displayed_count)
@@ -3329,11 +3347,13 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   # reconnect, navigate-back — shows traffic recorded after the pause.
   defp calculate_date_range(socket, timezone) do
     paused_at = socket.assigns[:paused_at]
+    limit = socket.assigns.range_limit
 
-    case socket.assigns.http_time_range do
+    case RangeLimit.range(socket.assigns.http_time_range, limit) do
       :custom ->
         socket.assigns.date_from
         |> parse_custom_dates(socket.assigns.date_to, timezone)
+        |> RangeLimit.window(:custom, limit, timezone, paused_at)
         |> FrozenWindow.cap_range(paused_at)
 
       # Minutes, Today and the other periods, and a window the range's ‹ ›

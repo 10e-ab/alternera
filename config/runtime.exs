@@ -456,6 +456,9 @@ if config_env() != :test do
          {"0 */3 * * *", Alternera.Workers.PartitionMaintenanceWorker},
          # Run partition cleanup every 3 hours (drops expired partitions based on http_exchanges_retention)
          {"0 */3 * * *", Alternera.Workers.PartitionCleanupWorker},
+         # ... and every hour for the tenants whose partitions are an hour long
+         {"0 * * * *", Alternera.Workers.PartitionCleanupWorker,
+          args: %{partition_interval: "hour"}},
          {test_staleness_cron, Alternera.Workers.TestStalenessChecker},
          {recipe_staleness_cron, Alternera.Workers.RecipeStalenessChecker},
          # Check for scheduled probe tests every minute
@@ -899,7 +902,7 @@ end
 
 # Partition-based retention configuration
 # Controls how long data is kept before cleanup.
-# Unit depends on tenant's partition_interval: days, weeks, or months.
+# Unit depends on tenant's partition_interval: hours, days, weeks, or months.
 retention_default = env_int_or.("RETENTION_DEFAULT_WEEKS", 4)
 
 config :alternera, :retention,
@@ -919,6 +922,10 @@ config :alternera, :retention,
     env_int_or.("CERTIFICATE_ERRORS_RETENTION_DEFAULT_WEEKS", retention_default),
   performance_metrics_default_weeks:
     env_int_or.("PERFORMANCE_METRICS_RETENTION_DEFAULT_WEEKS", retention_default),
+  # Hourly retention (used when partition_interval is :hour)
+  min_hours: env_int_or.("RETENTION_MIN_HOURS", 0),
+  max_hours: env_int_or.("RETENTION_MAX_HOURS", 336),
+  default_hours: env_int_or.("RETENTION_DEFAULT_HOURS", 168),
   # Daily retention (used when partition_interval is :day)
   min_days: env_int_or.("RETENTION_MIN_DAYS", 0),
   max_days: env_int_or.("RETENTION_MAX_DAYS", 365),

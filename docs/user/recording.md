@@ -289,7 +289,7 @@ shows no number while the list is paused.
 | **Min Time (ms)**, **Max Time (ms)** | Response time bounds                                |
 | **Request Size**, **Response Size** | Body size expressions: `>100` (bytes), `>100KB`, `>=1MB`, `<500KB`, `>100&<1MB` |
 | **Exchange ID**, **Connection ID** | One exchange by its full id, or every exchange on one connection, inbound or outbound |
-| **Time Range**       | A rolling range from **Last 1 minute** to **Last 30 days** (default **Last 1 hour**), **Today**, **This week** or **This month**, or **Custom** with **From Date** and **To Date**, pre-filled with the last ten hours; both are required and From must precede To. The ‹ › buttons beside it step to the window before or after |
+| **Time Range**       | A rolling range from **Last 1 minute** to **Last 30 days** (default **Last 1 hour**), **Today**, **This week** or **This month**, or **Custom** with **From Date** and **To Date**, pre-filled with the last ten hours; both are required and From must precede To. The ‹ › buttons beside it step to the window before or after. There is a [longest range](#how-long-a-range-live-shows) |
 
 A field that does not parse shows its error and disables **Refresh**
 ("Fix validation errors first"). Filters apply to the live
@@ -303,8 +303,28 @@ When any filter is active the query is capped to the tenant's most recent
 rows (**Max scan rows** on the **Monitor and search** card of the
 tenant's [**Display**](app:/tenants/{tenant}?tenants_tab=display) page,
 set by a tenant admin, one million by default). If the cap cut the window
-short, a notice under the panel says from when and links to
-[search](search.md) for the full history.
+short, a notice under the panel gives the times that were searched, such
+as "Searched 12:03:10 to 12:03:43, the newest 1,000,000 rows", and links
+to [search](search.md) for the full history.
+
+### How long a range Live shows
+
+Live shows at most 30 days at a time, and at most 24 hours for a tenant
+with [hourly partitions](storage-and-retention.md#partitions), whose
+tables have one partition for every hour of the range. The limit is the
+same on every tab.
+
+- **Time Range** choices that are too long are greyed out, with the limit
+  beside them. **Today** is always there.
+- **Custom** can be anywhere in what the tenant keeps, but no longer than
+  the limit. When **From** and **To** are further apart, **To** is kept,
+  **From** is moved up to it, and a notice says where the range now
+  starts. To look further back, move **To** first; ‹ › move both. A **To**
+  in the future counts as now, and becomes it when the range is shortened.
+- A link to a longer range opens as the last part of it, with the same
+  notice.
+
+The notice links to [search](search.md), which has no such limit.
 
 ## Bodies
 

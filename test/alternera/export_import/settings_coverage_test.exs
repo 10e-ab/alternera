@@ -38,7 +38,9 @@ defmodule Alternera.ExportImport.SettingsCoverageTest do
       expected = Enum.map(Tenant.settings_fields() -- @not_exported, &Atom.to_string/1)
 
       missing = expected -- exported_keys
-      unknown = Enum.uniq(exported_keys) -- expected
+      # The interval goes with the retentions as their unit: an import converts
+      # them by it and never sets it.
+      unknown = Enum.uniq(exported_keys) -- ["partition_interval" | expected]
       duplicated = exported_keys -- Enum.uniq(exported_keys)
 
       assert missing == [],

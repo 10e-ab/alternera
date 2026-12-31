@@ -10,7 +10,7 @@ defmodule Alternera.Partition.Manager do
 
   Provides operations for:
   - Creating tenant partitions (LIST by tenant_id)
-  - Creating week partitions (RANGE by timestamp column)
+  - Creating time partitions (RANGE by id, a time-ordered UUIDv7)
   - Dropping partitions (instant cleanup)
   - Listing and querying partition metadata
   """
@@ -305,7 +305,7 @@ defmodule Alternera.Partition.Manager do
   @doc """
   Creates a RANGE partition for a specific Period within a tenant's partition.
 
-  Works with any interval (day, week, month). The tenant partition must exist first.
+  Works with any interval (hour, day, week, month). The tenant partition must exist first.
   The operation is idempotent.
   """
   @spec create_time_partition(Naming.table_type(), String.t(), Period.t()) ::
@@ -314,9 +314,9 @@ defmodule Alternera.Partition.Manager do
       when is_atom(table_type) and is_binary(tenant_id) do
     tenant_partition = Naming.tenant_partition_name(table_type, tenant_id)
     partition_name = Naming.partition_name(table_type, tenant_id, period)
-    {range_start, range_end} = Period.date_range(period)
-    uuid_start = date_to_uuidv7_bound(range_start)
-    uuid_end = date_to_uuidv7_bound(range_end)
+    {range_start, range_end} = Period.time_range(period)
+    uuid_start = UUIDv7.from_datetime(range_start)
+    uuid_end = UUIDv7.from_datetime(range_end)
 
     sql = """
     CREATE TABLE IF NOT EXISTS "#{partition_name}"
@@ -393,21 +393,27 @@ defmodule Alternera.Partition.Manager do
 
   When the interval has changed (e.g., weekly → daily), existing partitions from the
   old interval may cover dates in the future. New partitions are only created starting
-  after the latest existing partition's end_date to avoid overlapping RANGE constraints.
+  after the latest existing partition's end to avoid overlapping RANGE constraints.
+
+  From hours to a longer interval, the last hour partition ends within two days, on
+  any hour, and the new interval may first start days later (a week on Monday, a month
+  on the 1st). `Period.fill/2` covers the time between with hours up to midnight and
+  then days, so that no row in it goes to the default partition, which retention
+  never touches.
   """
   @spec ensure_future_periods(Naming.table_type(), String.t(), Period.interval(), integer()) ::
           :ok | {:error, term()}
   def ensure_future_periods(table_type, tenant_id, interval, periods_ahead_count)
       when is_atom(table_type) and is_binary(tenant_id) and is_atom(interval) and
              is_integer(periods_ahead_count) do
-    # Find the latest existing partition's end_date to avoid overlaps
-    latest_end_date =
+    # Find the latest existing partition, to create only what comes after it
+    latest =
       case list_partitions(table_type, tenant_id) do
         {:ok, partitions} ->
           partitions
           |> Enum.filter(&match?(%{period: %Period{}}, &1))
-          |> Enum.map(& &1.period.end_date)
-          |> Enum.max(Date, fn -> nil end)
+          |> Enum.map(& &1.period)
+          |> Enum.max_by(& &1.end_at, DateTime, fn -> nil end)
 
         _ ->
           nil
@@ -418,16 +424,14 @@ defmodule Alternera.Partition.Manager do
 
     # Filter out periods that would overlap with existing partitions
     periods =
-      if latest_end_date do
-        Enum.filter(periods, fn period ->
-          Date.compare(period.start_date, latest_end_date) != :lt
-        end)
+      if latest do
+        Enum.reject(periods, &DateTime.before?(&1.start_at, latest.end_at))
       else
         periods
       end
 
     results =
-      for period <- periods do
+      for period <- fill_after_hours(latest, interval, periods) ++ periods do
         create_time_partition(table_type, tenant_id, period)
       end
 
@@ -437,10 +441,22 @@ defmodule Alternera.Partition.Manager do
     end
   end
 
+  # The periods between the last hour partition and the first of `periods`, when
+  # the interval is no longer hours. Time already past needs none.
+  defp fill_after_hours(%Period{interval: :hour} = latest, interval, [first | _])
+       when interval != :hour do
+    [latest.end_at, Period.current(:hour).start_at]
+    |> Enum.max(DateTime)
+    |> Period.fill(first.start_at)
+  end
+
+  defp fill_after_hours(_latest, _interval, _periods), do: []
+
   @doc """
   Returns partitions that are expired based on retention value and interval.
 
   The retention value is interpreted based on the interval:
+  - `:hour` — value in hours
   - `:day` — value in days
   - `:week` — value in weeks (cutoff = today - value * 7)
   - `:month` — value in calendar months
@@ -602,10 +618,10 @@ defmodule Alternera.Partition.Manager do
           |> Enum.reject(&is_nil/1)
           |> Enum.sort_by(
             fn
-              %{period: %Period{start_date: d}} -> d
-              %{year: y, week: w} -> Period.new(:week, {y, w}).start_date
+              %{period: %Period{start_at: at}} -> at
+              %{year: y, week: w} -> Period.new(:week, {y, w}).start_at
             end,
-            {:desc, Date}
+            {:desc, DateTime}
           )
 
         {:ok, partitions}
@@ -641,6 +657,9 @@ defmodule Alternera.Partition.Manager do
   new-interval partitions after the latest existing partition ends — until
   then, data keeps landing in the old-interval partitions.
 
+  An hourly tenant's slowly growing tables are by the day
+  (`Naming.table_interval/2`), and each table is compared with its own.
+
   Returns `nil` when no future partition deviates from `configured_interval`
   (no transition in progress). Otherwise returns:
 
@@ -664,21 +683,19 @@ defmodule Alternera.Partition.Manager do
               effective_date: Date.t()
             }
   def pending_interval_transition(tenant_id, configured_interval)
-      when is_binary(tenant_id) and configured_interval in [:day, :week, :month] do
-    today = Date.utc_today()
+      when is_binary(tenant_id) and configured_interval in [:hour, :day, :week, :month] do
+    now = DateTime.utc_now()
 
-    # Default sub-partitions ("..._default") don't parse and are skipped
     mismatched_periods =
-      for name <- list_time_partition_names(tenant_id),
-          {:ok, %{period: %Period{} = period}} <- [Naming.parse_partition_name(name)],
-          period.interval != configured_interval,
-          Date.after?(period.end_date, today),
+      for {table_type, period} <- list_periods(Naming.table_types(), tenant_id),
+          period.interval != Naming.table_interval(table_type, configured_interval),
+          DateTime.after?(period.end_at, now),
           do: period
 
     if mismatched_periods == [] do
       nil
     else
-      raw_end = mismatched_periods |> Enum.map(& &1.end_date) |> Enum.max(Date)
+      raw_end = mismatched_periods |> Enum.map(& &1.end_at) |> Enum.max(DateTime)
 
       %{
         configured_interval: configured_interval,
@@ -688,13 +705,41 @@ defmodule Alternera.Partition.Manager do
     end
   end
 
-  # Fetches the names of every time partition for the tenant across all table
-  # types in one catalog query. pending_interval_transition/2 only needs the
-  # names (the period is encoded in them), so this skips the per-partition
-  # pg_table_size/pg_stat work that list_partitions/2 pays.
-  defp list_time_partition_names(tenant_id) do
-    parent_names =
-      Enum.map(Naming.table_types(), &Naming.tenant_partition_name(&1, tenant_id))
+  @doc """
+  The period of every time partition the tenant has of `table_types`, as
+  `{table_type, period}`, in one catalog query.
+
+  The period is encoded in the name, so this skips the per-partition
+  pg_table_size/pg_stat work that `list_partitions/2` pays. Default partitions
+  have no period and are left out. A failed query is logged and gives `[]`.
+  """
+  @spec list_periods([Naming.table_type()], String.t()) :: [{Naming.table_type(), Period.t()}]
+  def list_periods(table_types, tenant_id) when is_list(table_types) and is_binary(tenant_id) do
+    case fetch_periods(table_types, tenant_id) do
+      {:ok, periods} -> periods
+      {:error, _logged} -> []
+    end
+  end
+
+  @doc """
+  `list_periods/2` for a caller that acts on a partition not being there: a
+  failed query is logged and is an error, not an empty list.
+  """
+  @spec fetch_periods([Naming.table_type()], String.t()) ::
+          {:ok, [{Naming.table_type(), Period.t()}]} | {:error, term()}
+  def fetch_periods(table_types, tenant_id) when is_list(table_types) and is_binary(tenant_id) do
+    with {:ok, names} <- list_time_partition_names(table_types, tenant_id) do
+      {:ok,
+       for name <- names,
+           {:ok, %{table_type: table_type, period: %Period{} = period}} <-
+             [Naming.parse_partition_name(name)] do
+         {table_type, period}
+       end}
+    end
+  end
+
+  defp list_time_partition_names(table_types, tenant_id) do
+    parent_names = Enum.map(table_types, &Naming.tenant_partition_name(&1, tenant_id))
 
     sql = """
     SELECT c.relname
@@ -706,21 +751,23 @@ defmodule Alternera.Partition.Manager do
 
     case Repo.query(sql, [parent_names]) do
       {:ok, %{rows: rows}} ->
-        Enum.map(rows, fn [name] -> name end)
+        {:ok, Enum.map(rows, fn [name] -> name end)}
 
       {:error, reason} ->
         Logger.error("Failed to list partition names for tenant #{tenant_id}: #{inspect(reason)}")
 
-        []
+        {:error, reason}
     end
   end
 
-  # First natural boundary of `interval` on or after `date` — the date
-  # ensure_future_periods/4 will actually start creating partitions from.
-  defp snap_to_period_start(interval, date) do
-    %Period{start_date: start_date, end_date: end_date} = Period.from_date(interval, date)
+  # The day of the first natural boundary of `interval` at or after `instant` —
+  # where ensure_future_periods/4 will actually start creating partitions from.
+  # Always a whole day: hours follow a day, week or month, which end at midnight.
+  defp snap_to_period_start(interval, instant) do
+    %Period{start_at: start_at, end_at: end_at} = Period.from_datetime(interval, instant)
+    boundary = if DateTime.compare(start_at, instant) == :eq, do: start_at, else: end_at
 
-    if Date.compare(start_date, date) == :eq, do: date, else: end_date
+    DateTime.to_date(boundary)
   end
 
   # ============================================================================

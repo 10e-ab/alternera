@@ -11,12 +11,14 @@ defmodule Alternera.Accounts.Tenant do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshAuthentication, AshJsonApi.Resource, AshPaperTrail.Resource]
 
+  alias Alternera.Accounts.Changes.ConvertRetention
   alias Alternera.Accounts.CorrelationHeaderName
   alias Alternera.Accounts.Hooks
   alias Alternera.Accounts.KeyExchangeExceptions
   alias Alternera.HeaderUtils
   alias Alternera.HostPattern
   alias Alternera.Monitoring.SystemNotifications
+  alias Alternera.Partition.Period
   alias Alternera.Settings.Defaults
 
   # Focused field groups for specific update actions
@@ -101,6 +103,19 @@ defmodule Alternera.Accounts.Tenant do
     :outbound_connections_retention,
     :cleanup_interval_hours,
     :compiled_versions_to_keep
+  ]
+
+  # How long each kind of traffic is kept, in the tenant's partition unit.
+  @retention_period_fields [
+    :http_exchanges_retention,
+    :websocket_sessions_retention,
+    :pipeline_executions_retention,
+    :test_executions_retention,
+    :passthrough_stats_retention,
+    :certificate_errors_retention,
+    :performance_metrics_retention,
+    :inbound_connections_retention,
+    :outbound_connections_retention
   ]
 
   # Fields gated behind the `:advanced_retention` feature. On the free tier only
@@ -419,6 +434,16 @@ defmodule Alternera.Accounts.Tenant do
                 key when is_binary(key) -> String.to_existing_atom(key)
               end)
               |> MapSet.new()
+          end
+
+        # The retention defaults are numbers of weeks, and for an hourly tenant
+        # they would be that many hours: give it the default in hours instead.
+        defaults =
+          if Ash.Changeset.get_attribute(changeset, :partition_interval) == :hour do
+            hours = Defaults.retention_default_for(:hour)
+            Map.merge(Map.new(defaults), Map.new(@retention_period_fields, &{&1, hours}))
+          else
+            defaults
           end
 
         Enum.reduce(defaults, changeset, fn {field, default_value}, acc ->
@@ -766,6 +791,14 @@ defmodule Alternera.Accounts.Tenant do
     # with every other per-node cache after the transaction commits.
     change Alternera.Accounts.Changes.InvalidateTenantCache,
       on: [:update]
+
+    # A retention number is counted in the partition interval: one the write
+    # leaves out follows a change of it.
+    change ConvertRetention, on: [:update]
+
+    # Hours are created two days ahead only, and maintenance skips a disabled
+    # tenant, so its partitions are created before its traffic is let in.
+    change Alternera.Accounts.Changes.CreatePartitionsOnEnable, on: [:update]
 
     # Propagates a disabled-flag flip into the proxy auth caches (IP/basic
     # auth, client certs, reverse-proxy vhosts) so a disabled tenant's
@@ -1902,13 +1935,15 @@ defmodule Alternera.Accounts.Tenant do
       constraints min: 1, max: 100
     end
 
-    # Partition interval setting (immutable after creation)
+    # Partition interval setting. A change is deferred until the partitions
+    # already created at the old interval run out
+    # (`Partition.Manager.pending_interval_transition/2`).
     attribute :partition_interval, :atom do
-      description "Partition interval for time-based partitions (day, week, month). Changing only affects new partitions."
+      description "Partition interval for time-based partitions (hour, day, week, month). Changing only affects new partitions."
       allow_nil? false
       default :week
       public? true
-      constraints one_of: [:day, :week, :month]
+      constraints one_of: [:hour, :day, :week, :month]
     end
 
     create_timestamp :inserted_at, public?: true
@@ -2001,226 +2036,87 @@ defmodule Alternera.Accounts.Tenant do
     end)
   end
 
-  # Custom validation function for http_exchanges_retention bounds
-  def validate_http_exchanges_retention(changeset, _context) do
-    case Ash.Changeset.get_attribute(changeset, :http_exchanges_retention) do
-      nil ->
+  # Each retention against the bounds of its interval (`Defaults.retention_bounds/1`).
+  def validate_http_exchanges_retention(changeset, _context),
+    do: validate_retention(changeset, :http_exchanges_retention)
+
+  def validate_websocket_sessions_retention(changeset, _context),
+    do: validate_retention(changeset, :websocket_sessions_retention)
+
+  def validate_pipeline_executions_retention(changeset, _context),
+    do: validate_retention(changeset, :pipeline_executions_retention)
+
+  def validate_test_executions_retention(changeset, _context),
+    do: validate_retention(changeset, :test_executions_retention)
+
+  def validate_passthrough_stats_retention(changeset, _context),
+    do: validate_retention(changeset, :passthrough_stats_retention)
+
+  def validate_certificate_errors_retention(changeset, _context),
+    do: validate_retention(changeset, :certificate_errors_retention)
+
+  def validate_performance_metrics_retention(changeset, _context),
+    do: validate_retention(changeset, :performance_metrics_retention)
+
+  def validate_inbound_connections_retention(changeset, _context),
+    do: validate_retention(changeset, :inbound_connections_retention)
+
+  def validate_outbound_connections_retention(changeset, _context),
+    do: validate_retention(changeset, :outbound_connections_retention)
+
+  # Only what this write decides: a number a change of interval left past the
+  # bounds (`Changes.ConvertRetention`) must not refuse the next write of
+  # another setting. Without `:advanced_retention` a number is in weeks,
+  # whatever interval is stored.
+  defp validate_retention(changeset, field) do
+    value = Ash.Changeset.get_attribute(changeset, field)
+
+    if is_nil(value) or not retention_decided?(changeset, field),
+      do: :ok,
+      else: check_retention_bounds(changeset, field, value, retention_unit(changeset))
+  end
+
+  defp check_retention_bounds(changeset, field, value, interval) do
+    {min, max} = Defaults.retention_bounds(interval)
+
+    cond do
+      value < min ->
+        {:error, field: field, message: "must be at least #{min} period(s)"}
+
+      value > max ->
+        {:error,
+         field: field,
+         message: "must be at most #{max} period(s)" <> converted_note(changeset, field, interval)}
+
+      true ->
         :ok
-
-      value ->
-        interval = Ash.Changeset.get_attribute(changeset, :partition_interval) || :week
-        {min, max} = Defaults.retention_bounds(interval)
-
-        cond do
-          value < min ->
-            {:error,
-             field: :http_exchanges_retention, message: "must be at least #{min} period(s)"}
-
-          value > max ->
-            {:error,
-             field: :http_exchanges_retention, message: "must be at most #{max} period(s)"}
-
-          true ->
-            :ok
-        end
     end
   end
 
-  # Custom validation function for websocket_sessions_retention bounds
-  def validate_websocket_sessions_retention(changeset, _context) do
-    case Ash.Changeset.get_attribute(changeset, :websocket_sessions_retention) do
-      nil ->
-        :ok
+  defp retention_decided?(%{action_type: :create}, _field), do: true
 
-      value ->
-        interval = Ash.Changeset.get_attribute(changeset, :partition_interval) || :week
-        {min, max} = Defaults.retention_bounds(interval)
-
-        cond do
-          value < min ->
-            {:error,
-             field: :websocket_sessions_retention, message: "must be at least #{min} period(s)"}
-
-          value > max ->
-            {:error,
-             field: :websocket_sessions_retention, message: "must be at most #{max} period(s)"}
-
-          true ->
-            :ok
-        end
-    end
+  defp retention_decided?(changeset, field) do
+    ConvertRetention.decides?(changeset, field) or
+      (Ash.Changeset.changing_attribute?(changeset, :partition_interval) and
+         Alternera.Licensing.feature_enabled?(:advanced_retention))
   end
 
-  # Custom validation function for pipeline_executions_retention bounds
-  def validate_pipeline_executions_retention(changeset, _context) do
-    case Ash.Changeset.get_attribute(changeset, :pipeline_executions_retention) do
-      nil ->
-        :ok
-
-      value ->
-        interval = Ash.Changeset.get_attribute(changeset, :partition_interval) || :week
-        {min, max} = Defaults.retention_bounds(interval)
-
-        cond do
-          value < min ->
-            {:error,
-             field: :pipeline_executions_retention, message: "must be at least #{min} period(s)"}
-
-          value > max ->
-            {:error,
-             field: :pipeline_executions_retention, message: "must be at most #{max} period(s)"}
-
-          true ->
-            :ok
-        end
-    end
+  defp retention_unit(changeset) do
+    if changeset.action_type == :create or
+         Ash.Changeset.changing_attribute?(changeset, :partition_interval) or
+         Alternera.Licensing.feature_enabled?(:advanced_retention),
+       do: Ash.Changeset.get_attribute(changeset, :partition_interval) || :week,
+       else: :week
   end
 
-  # Custom validation function for test_executions_retention bounds
-  def validate_test_executions_retention(changeset, _context) do
-    case Ash.Changeset.get_attribute(changeset, :test_executions_retention) do
-      nil ->
-        :ok
-
-      value ->
-        interval = Ash.Changeset.get_attribute(changeset, :partition_interval) || :week
-        {min, max} = Defaults.retention_bounds(interval)
-
-        cond do
-          value < min ->
-            {:error,
-             field: :test_executions_retention, message: "must be at least #{min} period(s)"}
-
-          value > max ->
-            {:error,
-             field: :test_executions_retention, message: "must be at most #{max} period(s)"}
-
-          true ->
-            :ok
-        end
-    end
-  end
-
-  # Custom validation function for passthrough_stats_retention bounds
-  def validate_passthrough_stats_retention(changeset, _context) do
-    case Ash.Changeset.get_attribute(changeset, :passthrough_stats_retention) do
-      nil ->
-        :ok
-
-      value ->
-        interval = Ash.Changeset.get_attribute(changeset, :partition_interval) || :week
-        {min, max} = Defaults.retention_bounds(interval)
-
-        cond do
-          value < min ->
-            {:error,
-             field: :passthrough_stats_retention, message: "must be at least #{min} period(s)"}
-
-          value > max ->
-            {:error,
-             field: :passthrough_stats_retention, message: "must be at most #{max} period(s)"}
-
-          true ->
-            :ok
-        end
-    end
-  end
-
-  # Custom validation function for certificate_errors_retention bounds
-  def validate_certificate_errors_retention(changeset, _context) do
-    case Ash.Changeset.get_attribute(changeset, :certificate_errors_retention) do
-      nil ->
-        :ok
-
-      value ->
-        interval = Ash.Changeset.get_attribute(changeset, :partition_interval) || :week
-        {min, max} = Defaults.retention_bounds(interval)
-
-        cond do
-          value < min ->
-            {:error,
-             field: :certificate_errors_retention, message: "must be at least #{min} period(s)"}
-
-          value > max ->
-            {:error,
-             field: :certificate_errors_retention, message: "must be at most #{max} period(s)"}
-
-          true ->
-            :ok
-        end
-    end
-  end
-
-  # Custom validation function for performance_metrics_retention bounds
-  def validate_performance_metrics_retention(changeset, _context) do
-    case Ash.Changeset.get_attribute(changeset, :performance_metrics_retention) do
-      nil ->
-        :ok
-
-      value ->
-        interval = Ash.Changeset.get_attribute(changeset, :partition_interval) || :week
-        {min, max} = Defaults.retention_bounds(interval)
-
-        cond do
-          value < min ->
-            {:error,
-             field: :performance_metrics_retention, message: "must be at least #{min} period(s)"}
-
-          value > max ->
-            {:error,
-             field: :performance_metrics_retention, message: "must be at most #{max} period(s)"}
-
-          true ->
-            :ok
-        end
-    end
-  end
-
-  def validate_inbound_connections_retention(changeset, _context) do
-    case Ash.Changeset.get_attribute(changeset, :inbound_connections_retention) do
-      nil ->
-        :ok
-
-      value ->
-        interval = Ash.Changeset.get_attribute(changeset, :partition_interval) || :week
-        {min, max} = Defaults.retention_bounds(interval)
-
-        cond do
-          value < min ->
-            {:error,
-             field: :inbound_connections_retention, message: "must be at least #{min} period(s)"}
-
-          value > max ->
-            {:error,
-             field: :inbound_connections_retention, message: "must be at most #{max} period(s)"}
-
-          true ->
-            :ok
-        end
-    end
-  end
-
-  def validate_outbound_connections_retention(changeset, _context) do
-    case Ash.Changeset.get_attribute(changeset, :outbound_connections_retention) do
-      nil ->
-        :ok
-
-      value ->
-        interval = Ash.Changeset.get_attribute(changeset, :partition_interval) || :week
-        {min, max} = Defaults.retention_bounds(interval)
-
-        cond do
-          value < min ->
-            {:error,
-             field: :outbound_connections_retention, message: "must be at least #{min} period(s)"}
-
-          value > max ->
-            {:error,
-             field: :outbound_connections_retention, message: "must be at most #{max} period(s)"}
-
-          true ->
-            :ok
-        end
+  # The caller changed the interval alone, so the number is not one it sent.
+  defp converted_note(changeset, field, interval) do
+    if changeset.action_type == :update and not ConvertRetention.given?(changeset, field) do
+      "; the #{Map.get(changeset.data, field)} #{changeset.data.partition_interval}(s) kept now " <>
+        "are #{Ash.Changeset.get_attribute(changeset, field)} #{interval}(s): " <>
+        "give a value for it in the same update"
+    else
+      ""
     end
   end
 
@@ -2338,10 +2234,10 @@ defmodule Alternera.Accounts.Tenant do
   any value stored while the tenant was licensed — matching the free-tier
   contract in `docs/LICENSED_FEATURES.md`. Partition creation, maintenance, and
   cleanup all read the interval through this function so they agree on a single
-  value; without it a downgraded tenant's stale `:day`/`:month` interval would
+  value; without it a downgraded tenant's stale `:hour`/`:day`/`:month` interval would
   silently reinterpret the free-tier retention number under the wrong unit.
   """
-  @spec effective_partition_interval(t()) :: :day | :week | :month
+  @spec effective_partition_interval(t()) :: :hour | :day | :week | :month
   def effective_partition_interval(%__MODULE__{partition_interval: interval}) do
     if Alternera.Licensing.feature_enabled?(:advanced_retention) do
       interval || :week
@@ -2349,6 +2245,32 @@ defmodule Alternera.Accounts.Tenant do
       :week
     end
   end
+
+  @doc """
+  How long a kind of traffic is kept, in the interval in force
+  (`effective_partition_interval/1`): the number every cleanup goes by.
+
+  The stored number is counted in the stored interval. While
+  `:advanced_retention` is off the interval in force is a week, so 168 hours
+  are 1 week, not 168; and `http_exchanges_retention` is the one value for
+  every kind.
+  """
+  @spec effective_retention(t(), atom()) :: non_neg_integer()
+  def effective_retention(%__MODULE__{} = tenant, field) when field in @retention_period_fields do
+    stored = tenant.partition_interval || :week
+
+    field =
+      if Alternera.Licensing.feature_enabled?(:advanced_retention),
+        do: field,
+        else: :http_exchanges_retention
+
+    (Map.get(tenant, field) || Defaults.retention_default_for(stored))
+    |> Period.convert_retention(stored, effective_partition_interval(tenant))
+  end
+
+  @doc "The retention numbers, each counted in the tenant's partition interval."
+  @spec retention_period_fields() :: [atom()]
+  def retention_period_fields, do: @retention_period_fields
 
   def validate_allowed_inbound_protocols(changeset, _context) do
     protocols = Ash.Changeset.get_attribute(changeset, :allowed_inbound_protocols)

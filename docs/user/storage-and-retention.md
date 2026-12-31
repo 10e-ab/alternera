@@ -13,8 +13,8 @@ large payloads. Expiry drops whole partitions rather than deleting rows,
 so a busy tenant's retention costs the same as an idle one's.
 
 Without licensing a tenant has one retention value in weeks, weekly
-partitions and the default cleanup cadence; a retention per table, a
-daily or monthly interval and another cadence are
+partitions and the default cleanup cadence; a retention per table, an
+hourly, daily or monthly interval and another cadence are
 [gated](#per-table-retention-partition-interval-and-cleanup-cadence).
 
 ## The storage tab
@@ -93,7 +93,7 @@ for **Storage Limits** too.
 ### Reading the database figures
 
 **Database Storage** appears once the figures have loaded. Its header
-carries a **Weekly partitions** pill (Daily or Monthly only with the
+carries a **Weekly partitions** pill (Hourly, Daily or Monthly only with the
 gated partition interval) and the note
 "Estimated counts from PostgreSQL statistics"; three tiles give **Total
 Rows (est.)**, **Database Size** and **Tables with Data**, and a
@@ -116,7 +116,7 @@ the current and the pre-created future periods get an archive icon,
 **Truncate** (rows deleted, partition kept). The `default` catch-all
 has neither. Both ask for confirmation and delete the period's body
 files as well, except that truncating the current period leaves
-today's files in place; a drop or truncate that could not remove every
+today's files in place (with hourly partitions, the current hour's); a drop or truncate that could not remove every
 file says so in its toast.
 
 ## Retention policies
@@ -148,7 +148,7 @@ With the `advanced_retention` feature
 [**Edit Retention Policies**](app:/tenants/{tenant}?tenants_tab=storage)
 replaces the single field with **Cleanup Interval (hours)** (1–168,
 empty for the default of 1), the **Partition Interval** select —
-**Daily (retention in days)**, **Weekly (retention in weeks)** or
+**Hourly (retention in hours)**, **Daily (retention in days)**, **Weekly (retention in weeks)** or
 **Monthly (retention in months)** — and a field per table, labelled
 with its unit: **HTTP Exchanges**, **WebSocket Sessions & Messages**,
 **Pipeline Executions**, **Passthrough Stats**, **Certificate Errors**,
@@ -156,9 +156,12 @@ with its unit: **HTTP Exchanges**, **WebSocket Sessions & Messages**,
 **Outbound Connections**. The read-only view lists the same values.
 
 A period is counted in the partition unit. The bounds are 0–12 weeks,
-0–365 days or 0–24 months, and the defaults are 4 weeks
-(`RETENTION_DEFAULT_WEEKS`), 30 days or 1 month; the installation can
-move each (`RETENTION_MAX_DAYS`, `RETENTION_DEFAULT_MONTHS` and so on).
+0–336 hours (14 days), 0–365 days or 0–24 months, and the defaults are 4 weeks
+(`RETENTION_DEFAULT_WEEKS`), 168 hours (7 days), 30 days or 1 month; the installation can
+move each (`RETENTION_MAX_HOURS`, `RETENTION_MAX_DAYS`, `RETENTION_DEFAULT_MONTHS`
+and so on). Raise the bound on hours with care: a query without a time
+range takes a lock on every partition and its indexes, and PostgreSQL's
+`max_locks_per_transaction` has to have room for them.
 
 Six of the tables have a weekly default of their own, which falls back
 to `RETENTION_DEFAULT_WEEKS` when it is not set:
@@ -179,8 +182,21 @@ have no variable of their own: their default is
 The pipeline test runs and
 results, and the runs of scenarios, follow **Test Executions**. Changing the
 interval converts the retention numbers approximately (×7 between days
-and weeks, ×30 between days and months); `0` stays `0`, and a value
-past the new bound stays past it, so review every box before saving.
+and weeks, ×30 between days and months, ×24 between days and hours); `0`
+stays `0`, and a value past the new bound stays past it, so review every
+box before saving. Four weeks become 672 hours, which is past the bound:
+the save is refused until you choose how much less to keep.
+
+Changed through the API without the retentions, the interval converts them
+as well, rounded up so that nothing is kept shorter than before. One that
+would be past the bound refuses the update, and the error names the field to
+give with it. An import never changes the interval: a settings file carries
+the one its retentions are counted in, and they are converted to the
+tenant's own. One too long there refuses the file's retention settings, and
+the rest of the file is imported. A file exported before it carried the
+interval is taken as it is, except by an hourly tenant, which reads it as
+weeks.
+
 When the new interval takes effect is described under
 [Changing the partition interval](#changing-the-partition-interval).
 
@@ -193,7 +209,11 @@ After a licence lapse the stored per-table values remain but stop
 applying: the cleanup worker reads the HTTP exchanges value for every
 table, runs on the default cadence and treats the interval as weekly,
 and the page goes back to the single field and shows those effective
-values.
+values. A value stored in another unit applies as the weeks it comes to,
+rounded up: 168 hours are 1 week. Saving another number of weeks makes the
+stored interval weekly too, with the per-table values converted, so the
+number means the same when the licence is back; choose the interval again
+then.
 
 ### The cleanup worker
 
@@ -201,10 +221,14 @@ Expiry is time-based only: a [limit](#storage-limits) stops new data and
 deletes nothing. It is done by the partition cleanup worker, which runs every
 three hours over every enabled tenant, and on each tenant only when its
 cleanup interval has elapsed since the worker's last completed run for
-it (so a cadence below three hours is effectively three). For every
+it (so a cadence below three hours is effectively three). A tenant with
+hourly partitions is visited every hour. For every
 table it lists the partitions whose end date is on or before today
-minus the retention, drops each one with `DROP TABLE`, and deletes the
-HTTP exchange and WebSocket message body files of the same period. A
+minus the retention, or for a retention in hours those that ended that
+many hours before the current hour began, drops each one with `DROP TABLE`, and deletes the
+HTTP exchange and WebSocket message body files of the same period. An hour's
+files are those of the exchanges and messages that began in it; what is
+left in a day's folder goes with the last of the day's hours. A
 table whose retention is `0` is skipped, and a disabled tenant is never
 visited. Nothing else drops partitions.
 
@@ -238,19 +262,36 @@ is partitioned first by tenant, then by time
 period. A partition's name carries both — for example
 `http_exchanges_tenant_1a2b3c4d_2026w36` for ISO week 36 of a tenant
 whose id starts with `1a2b3c4d` (other tables use their own prefix,
-such as `ws_messages` or `pipeline_exec`); a daily partition ends in
-`_d20260907` and a monthly one in `_m202609`. The
+such as `ws_messages` or `pipeline_exec`); an hourly partition ends in
+`_h2026090705` (05:00 to 06:00 UTC), a daily one in `_d20260907` and a
+monthly one in `_m202609`. The
 [Storage page](app:/tenants/{tenant}?tenants_tab=storage) shows the
-period alone: `2026-W36`, `2026-09-07`, `2026-09` or `default`.
+period alone: `2026-W36`, `2026-09-07 05:00 UTC`, `2026-09-07`, `2026-09` or `default`.
+
+Hourly partitions are for a tenant so busy that one day of its traffic
+makes a table too large to vacuum, index and expire as a whole. They do
+not make recording itself faster. Six tables get them: HTTP
+exchanges, WebSocket sessions, WebSocket messages, pipeline executions,
+inbound connections and outbound connections. The other six hold few rows
+and stay daily for an hourly tenant; their retention is in hours as well,
+and a day goes once the whole of it is past. A list or tool that is
+given no time range looks back 24 hours for an hourly tenant, where it
+looks back one period for the others. [Live](recording.md#how-long-a-range-live-shows)
+shows such a tenant at most 24 hours at a time;
+[search](search.md) reads all that is kept.
 
 The range key is the row id, a time-ordered UUID, so a row's partition
 is decided by when it was written. Rows that arrive with no matching
 period go to the tenant's `default` partition, which retention never
 touches and nothing moves out again; the maintenance worker creates
-partitions ahead of time (28 daily, 4 weekly or 2 monthly) every three
+partitions ahead of time (48 hourly, 28 daily, 4 weekly or 2 monthly) every three
 hours to keep that from happening, and moves rows that landed in the
 table-level catch-all — because the tenant had no partition at all —
-into the right tenant and period, in batches.
+into the right tenant and period, in batches. Hours reach only two days
+ahead, so a node also creates the missing ones when it starts, before it
+accepts traffic. A disabled tenant gets no new partitions; enabling it
+creates the missing ones first, which for an hourly tenant can take a few
+seconds.
 
 ```mermaid
 flowchart LR
@@ -275,4 +316,10 @@ overlap, so a new interval only starts once the partitions already
 created under the old one run out. Until then the Retention Policies card shows **Partition
 interval change not yet in effect**, naming the old interval, the date
 its partitions cover and the date the new interval begins, and new data
-keeps landing in the existing partitions.
+keeps landing in the existing partitions. A change from weekly to hourly
+therefore takes effect after up to five weeks, and from monthly after up
+to three months.
+
+A change from hourly takes effect within about two days. Where the last
+hour ends before the new interval can begin (a week on a Monday, a month
+on the 1st), hourly and then daily partitions cover the time between.

@@ -2117,8 +2117,10 @@ the method with each value, so rows of both kinds are read alike, and older
 ones keep pglz until retention drops their partition.
 
 The traffic tables are partitioned twice: `LIST` by tenant, then
-`RANGE` by time within the tenant, in day, week or month periods named
-`d20260316`, `2026w11` or `m202603`. Anything but the weekly period, like
+`RANGE` by time within the tenant, in hour, day, week or month periods named
+`h2026031605` (UTC), `d20260316`, `2026w11` or `m202603`. An hourly tenant
+has hours for the six tables that grow by the request or connection and days
+for the rest (`Partition.Naming.table_interval/2`). Anything but the weekly period, like
 the per-table retention values below, needs the `advanced_retention`
 licence (<<tenancy-and-auth>>); unlicensed, every tenant is weekly
 whatever the stored value says. `Partition.Naming` covers twelve table
@@ -2132,8 +2134,14 @@ three hours: it first moves rows that landed in the top-level default
 partition to where they belong, because rows sitting there make
 `CREATE … PARTITION OF` fail with a check violation, so the move has to
 precede everything; then it ensures every active tenant has its partitions
-and creates periods ahead, four weeks, or 28 days or two months for a
-tenant on the other intervals. A tenant that still hits the check
+and creates periods ahead, four weeks, or 48 hours, 28 days or two months for a
+tenant on the other intervals. `Workers.HourlyPartitionBoot` does the last step
+for hourly tenants when a node starts, before the listeners. A disabled
+tenant is skipped, so `Accounts.Changes.CreatePartitionsOnEnable` runs
+`maintain_tenant/1` before the transaction that enables it, and no request
+finds the current hour without a partition. When a tenant
+leaves hours, `Period.fill/2` covers the time up to the new interval's first
+boundary with hours and days. A tenant that still hits the check
 violation gets its rows moved and the creation retried in place.
 
 A move goes through a plain staging table,
@@ -2154,7 +2162,8 @@ for an operator unless the insert keeps failing. The one deliberate
 discard is a tenant deleted while its rows sat in staging: those rows are
 deleted, as the purge of unknown-tenant rows in the default partition
 would.
-`PartitionCleanupWorker` runs on the same cadence, per tenant: for each
+`PartitionCleanupWorker` runs on the same cadence (every hour for hourly
+tenants), per tenant: for each
 table type it finds partitions older than that tenant's retention setting
 (`http_exchanges_retention`, `websocket_sessions_retention` and the rest,
 each bounded by the installation's minimum and maximum), drops them, which
@@ -2162,5 +2171,21 @@ is instant, and deletes the matching body directories through
 `Partition.FileCleanup`. It sweeps both the date tree the streaming path
 writes and the period tree; sweeping one alone would let the other's
 bodies outlive retention, silently, since a missing directory is a
-successful no-op. Today's directory is never touched. `DataCleanupWorker`
+successful no-op. Today's directory is never touched, except by an hour,
+which deletes the files whose name starts with a UUIDv7 of that hour, and the
+whole directory once it is the day's last partition and the day is over. When
+the partitions cannot be listed (`Manager.fetch_periods/2`) the directory
+stays and only the hour's own files go. `DataCleanupWorker`
 handles the non-partitioned leftovers.
+
+A retention is a bare number counted in the tenant's `partition_interval`,
+and every cleanup reads it through `Tenant.effective_retention/2`, which
+converts it when the interval in force is another: unlicensed, 168 hours
+apply as 1 week. `Accounts.Changes.ConvertRetention` keeps the two in step on
+every update. A change of interval converts the retentions the write does not
+give, and the validations refuse one past the new bounds. An unlicensed write
+gives weeks: a number that differs from the one in force makes the stored
+interval a week and converts the others. The settings export carries the
+interval beside the retentions, and the importer converts them to the
+destination's. `Period.convert_retention/3` does the arithmetic, a month as
+30 days and rounded up, so no conversion keeps less.

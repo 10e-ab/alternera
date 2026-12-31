@@ -97,6 +97,7 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
   attr :target, :any, default: nil
   attr :loading, :boolean, default: false
   attr :scan_capped_from, :any, default: nil
+  attr :scan_capped_to, :any, default: nil
   attr :scan_cap_limit, :any, default: nil
 
   attr :environments, :list,
@@ -233,6 +234,7 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
         <:notice>
           <.scan_cap_note
             from={@scan_capped_from}
+            to={@scan_capped_to}
             limit={@scan_cap_limit}
             timezone={@timezone}
             search_path="/search"

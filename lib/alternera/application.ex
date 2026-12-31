@@ -262,6 +262,10 @@ defmodule Alternera.Application do
       # since a job left available across a restart would otherwise run
       # its licence checks against an empty term.
       Alternera.Licensing.Loader,
+      # The partitions of tenants that have one per hour, before the
+      # listeners take traffic: after two days down none are left. After the
+      # licence loader, which says whether hours apply. One-shot.
+      Alternera.Workers.HourlyPartitionBoot,
       # The SSRF allowlist saved on Admin → Allowed addresses, snapshotted for the dial
       # path. After the licence loader, which has waited for the database,
       # and ahead of the proxy listeners, so the first dial sees it.

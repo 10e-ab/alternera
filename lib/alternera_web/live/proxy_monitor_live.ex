@@ -27,6 +27,7 @@ defmodule AlterneraWeb.ProxyMonitorLive do
   alias AlterneraWeb.ProxyMonitor.FilterHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
+  alias AlterneraWeb.ProxyMonitor.Shared.RangeLimit
   alias AlterneraWeb.ProxyMonitor.Shared.RateLimitHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.SubscriptionHelpers
   alias AlterneraWeb.ProxyMonitor.UrlHelpers
@@ -73,10 +74,13 @@ defmodule AlterneraWeb.ProxyMonitorLive do
     current_user = socket.assigns.current_user
     user_prefs = load_user_preferences(current_user)
     tenant_settings = load_tenant_settings(current_user)
-    mount_params = parse_mount_params(params)
+    range_limit = RangeLimit.for_tenant(socket.assigns[:current_tenant])
+    {limited_params, range_notice} = limit_range(params, range_limit, user_prefs.timezone)
+    mount_params = parse_mount_params(limited_params)
 
     socket =
       socket
+      |> assign(range_limit: range_limit, range_notice: range_notice)
       |> assign_base_settings(current_user, user_prefs, tenant_settings)
       |> assign_url_state(mount_params)
       |> assign_stream_state()
@@ -115,6 +119,14 @@ defmodule AlterneraWeb.ProxyMonitorLive do
   def handle_params(params, _uri, socket) do
     # Check for tenant change from URL param (per-tab tenant support)
     socket = maybe_handle_tenant_change(socket, params)
+
+    # A range wider than Live shows is shortened before anything reads it. A
+    # URL without one keeps the range on show, which can be too wide for the
+    # tenant just switched to.
+    {params, range_notice} =
+      params
+      |> keep_time_range(socket.assigns[:time_range])
+      |> limit_range(socket.assigns.range_limit, socket.assigns.timezone)
 
     # Handle URL parameter changes from push_patch
     filters = load_filters_from_params(params, FilterHelpers.default_http_filters())
@@ -203,11 +215,14 @@ defmodule AlterneraWeb.ProxyMonitorLive do
     # and the sidebar links are always up-to-date with the current URL params including tenant_id
     current_uri = build_current_uri(url_params)
 
+    range_changed? = time_range_changed or time_anchor_changed or date_range_changed
+
     socket =
       socket
       |> assign(:url_params, url_params)
       |> assign(:current_uri, current_uri)
       |> assign(:details_collapsed_groups, new_details_collapsed)
+      |> put_range_notice(range_notice, range_changed?)
 
     socket =
       apply_http_filters_update(socket, filters_changed, filters, url_params)
@@ -226,7 +241,7 @@ defmodule AlterneraWeb.ProxyMonitorLive do
     socket =
       apply_time_range_update(
         socket,
-        time_range_changed or time_anchor_changed or date_range_changed,
+        range_changed?,
         time_range_opts
       )
 
@@ -1631,6 +1646,92 @@ defmodule AlterneraWeb.ProxyMonitorLive do
     }
   end
 
+  # The parameters with their time range no wider than Live shows, and what
+  # the page says about it (`RangeLimit.params/3`), with the range asked for,
+  # for the link to Search.
+  defp limit_range(params, limit, timezone) do
+    case RangeLimit.params(params, limit, timezone) do
+      {params, nil} ->
+        {params, nil}
+
+      {limited, change} ->
+        asked = Map.take(params, ~w(time_range time_at date_from date_to))
+        {limited, %{change: change, asked: asked}}
+    end
+  end
+
+  defp keep_time_range(params, current) do
+    if params["time_range"] in [nil, ""] and current,
+      do: Map.put(params, "time_range", to_string(current)),
+      else: params
+  end
+
+  # The notice stays for as long as the range it is about: a filter or an
+  # expanded row patches the URL with the shortened range, which needs none.
+  defp put_range_notice(socket, nil, false), do: socket
+
+  defp put_range_notice(socket, notice, _range_changed?),
+    do: assign(socket, :range_notice, notice)
+
+  # Search's type of record for each tab; what Passthrough and Metrics show
+  # is not searched.
+  @search_types %{
+    "http" => "http",
+    "websocket" => "websocket_sessions",
+    "websocket_messages" => "websocket_messages",
+    "connections" => "inbound_connections",
+    "ssl_errors" => "ssl_errors"
+  }
+
+  # Search for the range that was asked for, on the tab's own type of record
+  # and for the tenant on show: without one Search opens the user's default.
+  defp range_search_path(_tab, nil, _tenant_id), do: nil
+
+  defp range_search_path(tab, %{asked: asked}, tenant_id) do
+    if type = @search_types[tab] do
+      asked = Map.put(asked, "search_type", type)
+      asked = if tenant_id, do: Map.put(asked, "tenant_id", tenant_id), else: asked
+      "/search?" <> URI.encode_query(asked)
+    end
+  end
+
+  attr :notice, :map, required: true
+  attr :limit, :integer, required: true
+  attr :search_path, :any, required: true
+
+  defp range_limit_notice(assigns) do
+    ~H"""
+    <.callout
+      :if={@notice}
+      id="monitor-range-notice"
+      kind={:info}
+      size={:sm}
+      class="mb-4"
+      role="status"
+    >
+      <:title>Time range shortened to {RangeLimit.label(@limit)}</:title>
+      Live shows at most {RangeLimit.label(@limit)} at a time for this tenant{range_change(
+        @notice.change
+      )}
+      <span :if={@search_path}>
+        For the whole range, use <.link navigate={@search_path} class="underline">Search</.link>.
+      </span>
+    </.callout>
+    """
+  end
+
+  defp range_change({:from, date_from}) do
+    from =
+      date_from
+      |> DatetimeHelpers.parse_datetime("Etc/UTC")
+      |> Calendar.strftime("%-d %b %Y %H:%M")
+
+    ", so it starts at #{from}. To look further back, move the end first."
+  end
+
+  defp range_change({:range, minutes}),
+    do: ", so these are the last #{RangeLimit.label(minutes)} of the range."
+
   defp parse_mount_params(params) do
     filters = load_filters_from_params(params, FilterHelpers.default_http_filters())
     time_range = DatetimeHelpers.parse_time_range(Map.get(params, "time_range"), 60)
@@ -2047,6 +2148,7 @@ defmodule AlterneraWeb.ProxyMonitorLive do
               socket
               |> assign(:current_tenant_id, tenant.id)
               |> assign(:current_tenant, tenant)
+              |> assign(range_limit: RangeLimit.for_tenant(tenant), range_notice: nil)
               |> assign(
                 :current_user,
                 %{user | current_tenant: tenant, current_tenant_id: tenant.id}

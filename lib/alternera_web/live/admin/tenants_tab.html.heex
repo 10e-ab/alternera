@@ -113,6 +113,12 @@
               Weekly (default)
             </option>
             <option
+              value="hour"
+              selected={Map.get(@tenant_form, "partition_interval") == "hour"}
+            >
+              Hourly (very high-traffic tenants)
+            </option>
+            <option
               value="day"
               selected={Map.get(@tenant_form, "partition_interval") == "day"}
             >
@@ -134,7 +140,7 @@
           id="tenant-partition-interval-note"
           class="text-xs text-gray-500 dark:text-gray-300"
         >
-          Recorded traffic is partitioned weekly. Daily or monthly partitions are part of the
+          Recorded traffic is partitioned weekly. Hourly, daily or monthly partitions are part of the
           advanced retention feature.
         </p>
 

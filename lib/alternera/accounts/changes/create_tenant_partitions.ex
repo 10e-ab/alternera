@@ -7,7 +7,8 @@ defmodule Alternera.Accounts.Changes.CreateTenantPartitions do
 
   Creates:
   - Tenant partitions for all partitioned table types
-  - Week partitions for the current week and 4 weeks ahead
+  - Time partitions for the current period and those ahead
+    (`Period.default_periods_ahead/1`)
 
   Runs in an `after_transaction` hook, after the tenant row is committed. By
   default the DDL is spawned as a task so it does not block the request that
@@ -24,6 +25,7 @@ defmodule Alternera.Accounts.Changes.CreateTenantPartitions do
 
   alias Alternera.Accounts.Tenant
   alias Alternera.Partition.Manager
+  alias Alternera.Partition.Naming
   alias Alternera.Partition.Period
 
   # All partitioned table types that need tenant partitions
@@ -55,7 +57,7 @@ defmodule Alternera.Accounts.Changes.CreateTenantPartitions do
   end
 
   # Spawned, so the request that created the tenant is not held up by ~70
-  # DDL statements. Skipped under the sandbox: a spawned task does not inherit
+  # DDL statements (about 490 for an hourly tenant). Skipped under the sandbox: a spawned task does not inherit
   # the sandbox connection, and tenant fixtures come with partitions.
   defp create_partitions(tenant, false) do
     unless using_sandbox_pool?() do
@@ -82,12 +84,10 @@ defmodule Alternera.Accounts.Changes.CreateTenantPartitions do
       "[CreateTenantPartitions] Creating partitions for new tenant #{tenant_id} (interval: #{interval})"
     )
 
-    periods_ahead = Period.default_periods_ahead(interval)
-
     results =
       for table_type <- @table_types do
         if Manager.parent_table_exists?(table_type) do
-          create_partitions_for_table(table_type, tenant_id, interval, periods_ahead)
+          create_partitions_for_table(table_type, tenant_id, interval)
         else
           :ok
         end
@@ -110,7 +110,10 @@ defmodule Alternera.Accounts.Changes.CreateTenantPartitions do
     end
   end
 
-  defp create_partitions_for_table(table_type, tenant_id, interval, periods_ahead) do
+  defp create_partitions_for_table(table_type, tenant_id, tenant_interval) do
+    interval = Naming.table_interval(table_type, tenant_interval)
+    periods_ahead = Period.default_periods_ahead(interval)
+
     with :ok <- Manager.create_tenant_partition(table_type, tenant_id),
          :ok <- Manager.create_default_partition(table_type, tenant_id),
          :ok <-

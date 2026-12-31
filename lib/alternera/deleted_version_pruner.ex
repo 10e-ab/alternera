@@ -36,7 +36,8 @@ defmodule Alternera.DeletedVersionPruner do
   partitions the partition cleanup drops by the tenant's retention. The
   cutoff is the earliest of:
 
-    * the longest of those retentions, counted back from today. With
+    * the longest of those retentions, counted back from today (from this
+      hour for a tenant with hour partitions). With
       per-table retention not licensed, every table goes by
       `http_exchanges_retention`, as in `PartitionCleanupWorker`. A
       retention of 0 keeps recordings forever, and then versions are kept
@@ -69,11 +70,9 @@ defmodule Alternera.DeletedVersionPruner do
   require Logger
 
   alias Alternera.Accounts.Tenant
-  alias Alternera.Licensing
   alias Alternera.Partition.Manager
   alias Alternera.Partition.Period
   alias Alternera.Repo
-  alias Alternera.Settings.Defaults
   alias Ecto.Adapters.SQL
 
   @batch_size 1000
@@ -164,18 +163,13 @@ defmodule Alternera.DeletedVersionPruner do
   defp retention_cutoff(tenant) do
     interval = Tenant.effective_partition_interval(tenant)
 
-    fields =
-      if Licensing.feature_enabled?(:advanced_retention),
-        do: @retention_fields,
-        else: [:http_exchanges_retention]
-
-    retentions =
-      Enum.map(fields, &(Map.get(tenant, &1) || Defaults.retention_default_for(interval)))
+    retentions = Enum.map(@retention_fields, &Tenant.effective_retention(tenant, &1))
 
     if Enum.any?(retentions, &(&1 <= 0)) do
       :keep
     else
-      {:ok, retentions |> Enum.max() |> Period.retention_cutoff(interval) |> midnight()}
+      {:ok,
+       retentions |> Enum.max() |> Period.retention_cutoff_at(interval) |> DateTime.to_naive()}
     end
   end
 

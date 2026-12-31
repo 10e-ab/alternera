@@ -22,6 +22,8 @@ defmodule Alternera.Application.AccountsHooks do
       and a failed refresh is logged and does not stop the next call. Closing
       connections comes last and on disable only, so a client that reconnects
       at once is refused.
+    * Enabling: runs from `before_transaction`, so the partitions are there
+      before the first request; a failure is logged and the tenant is enabled.
     * Client changed: runs from `after_transaction`, so a request racing
       the write cannot put the old decision back. An update or a removal
       then closes the connections the client signed in to before, on
@@ -58,6 +60,7 @@ defmodule Alternera.Application.AccountsHooks do
   alias Alternera.Testing.Environment
   alias Alternera.Testing.TestsRuntime
   alias Alternera.Testing.TestsStorage
+  alias Alternera.Workers.PartitionMaintenanceWorker
 
   @impl true
   def tenant_deleted_steps(tenant_id, client_ids) do
@@ -107,6 +110,20 @@ defmodule Alternera.Application.AccountsHooks do
     if tenant.disabled, do: ConnectionTracker.close_tenant(tenant.id)
 
     :ok
+  end
+
+  @impl true
+  def tenant_enabling(tenant_id) do
+    case PartitionMaintenanceWorker.maintain_tenant(tenant_id) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error(
+          "Could not create every partition of tenant #{tenant_id} before enabling it; the " <>
+            "next partition maintenance will: #{inspect(reason)}"
+        )
+    end
   end
 
   @impl true

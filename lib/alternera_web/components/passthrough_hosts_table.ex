@@ -76,6 +76,7 @@ defmodule AlterneraWeb.Components.PassthroughHostsTable do
   attr :time_anchor, :any, default: nil, doc: "An earlier window the range's ‹ › stepped to"
   attr :date_from, :string, default: nil
   attr :date_to, :string, default: nil
+  attr :range_limit, :integer, default: nil
   attr :paused, :boolean, default: false
   attr :pending_updates, :integer, default: 0
   attr :new_hosts_count, :integer, default: 0
@@ -149,6 +150,7 @@ defmodule AlterneraWeb.Components.PassthroughHostsTable do
         date_from={@date_from}
         date_to={@date_to}
         timezone={@timezone}
+        limit={@range_limit}
         phx-change="change_time_range"
         phx-target={@target}
       />

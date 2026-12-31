@@ -59,10 +59,12 @@ defmodule AlterneraWeb.Components.ListPage do
   end
 
   @doc """
-  Says that a filtered list read only the newest `limit` rows, back to
-  `from`, with a link to Search for the rest; nothing while `from` is nil.
+  Says which part of the time range a filtered list searched, `from` to `to`:
+  its newest `limit` rows. Links to Search for the rest; nothing while `from`
+  is nil.
   """
   attr :from, :any, required: true
+  attr :to, :any, required: true, doc: "`ScanCap.searched_to/1`, taken when the list was read"
   attr :limit, :any, required: true
   attr :timezone, :string, required: true
   attr :search_path, :string, default: "/search"
@@ -75,10 +77,7 @@ defmodule AlterneraWeb.Components.ListPage do
     >
       <.icon name="hero-exclamation-triangle-mini" class="w-4 h-4 flex-shrink-0" />
       <span>
-        Filtered search limited to most recent {format_integer(@limit)} rows (from {ScanCap.format_scan_cap_time(
-          @from,
-          @timezone
-        )}).
+        Searched {ScanCap.format_searched(@from, @to, @timezone)}, the newest {format_integer(@limit)} rows.
         Use
         <.link
           navigate={@search_path}

@@ -18,6 +18,36 @@ defmodule AlterneraWeb.ProxyMonitor.Shared.ScanCapTest do
 
   alias AlterneraWeb.ProxyMonitor.Shared.ScanCap
 
+  describe "what the notice says was searched" do
+    @now ~U[2026-12-31 12:03:43Z]
+
+    test "ends at the window's end, or now" do
+      assert ScanCap.searched_to(nil, @now) == @now
+      assert ScanCap.searched_to(~U[2027-01-01 00:00:00Z], @now) == @now
+      assert ScanCap.searched_to(~U[2026-12-30 00:00:00Z], @now) == ~U[2026-12-30 00:00:00Z]
+    end
+
+    test "to the second, naming the day unless it is today" do
+      searched = &ScanCap.format_searched(&1, &2, &3, @now)
+
+      assert searched.(~U[2026-12-31 12:03:10Z], @now, "UTC") == "12:03:10 to 12:03:43"
+
+      assert searched.(~U[2026-12-31 12:03:10Z], @now, "Europe/Stockholm") ==
+               "13:03:10 to 13:03:43"
+
+      assert searched.(~U[2026-12-30 23:59:58Z], @now, "UTC") ==
+               "30 Dec 23:59:58 to 31 Dec 12:03:43"
+
+      assert searched.(~U[2026-12-05 08:00:00Z], ~U[2026-12-05 09:30:00Z], nil) ==
+               "5 Dec 08:00:00 to 09:30:00"
+    end
+
+    test "a time zone that is not known reads as UTC, and says so" do
+      assert ScanCap.format_searched(~U[2026-12-31 12:03:10Z], @now, "Mars/Olympus", @now) ==
+               "12:03:10 to 12:03:43 UTC"
+    end
+  end
+
   describe "scan_cap_cutoff/5" do
     test "caps to the row at the budget, decoding the id the query returns" do
       tenant = tenant_with_exchanges(3)

@@ -698,7 +698,10 @@ defmodule Alternera.ExportImport.Exporter do
       # operator reading the file; the importer feeds it to the same masking
       # action as the block above.
       "redaction" => redaction_section(tenant),
+      # The interval says what the numbers count; the importer converts them
+      # to the destination's and never sets it there.
       "retention" => %{
+        "partition_interval" => to_string(tenant.partition_interval || :week),
         "http_exchanges_retention" => tenant.http_exchanges_retention,
         "websocket_sessions_retention" => tenant.websocket_sessions_retention,
         "pipeline_executions_retention" => tenant.pipeline_executions_retention,

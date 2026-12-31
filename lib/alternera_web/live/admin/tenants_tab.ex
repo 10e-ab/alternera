@@ -195,7 +195,7 @@ defmodule AlterneraWeb.Admin.TenantsTab do
     # only mislead.
     create_params =
       case tenant_params["partition_interval"] do
-        interval when interval in ["day", "week", "month"] ->
+        interval when interval in ["hour", "day", "week", "month"] ->
           if Alternera.Licensing.feature_enabled?(:advanced_retention) do
             Map.put(create_params, :partition_interval, String.to_existing_atom(interval))
           else

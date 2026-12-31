@@ -34,6 +34,8 @@ Some differences from the HTTP tab:
   another one (a connection's traffic buttons, **View Messages**) start
   over on page 1. The Metrics tab's **Pools by Host** table keeps its
   page in the URL too.
+- The [longest range](recording.md#how-long-a-range-live-shows), 30 days
+  or, with hourly partitions, 24 hours, is the same on every tab.
 - The tenant's **Max scan rows** cap applies to the WebSocket and SSL
   Errors tabs whenever a filter is active, not to Connections or
   Passthrough.

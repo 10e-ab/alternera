@@ -36,7 +36,8 @@ defmodule Alternera.Proxy.WebSocketSessionCleanup do
     filtered only on `updated_at` reads every partition and `RequireTimeRange`
     refuses it outright.
       * `:default` (the default) — ONE unit of the tenant's retention period
-        (a day, a week or a month, following `partition_interval`). Right for
+        (a day, a week or a month, following `partition_interval`; a day
+        for an hourly tenant too). Right for
         the periodic tick, which runs hourly and so never needs to look
         further back than the gap since the last one.
       * `:retention_horizon` — the tenant's whole retention period, i.e. as
@@ -184,8 +185,8 @@ defmodule Alternera.Proxy.WebSocketSessionCleanup do
   end
 
   defp lookback_cutoff(_default, tenant_id, %{partition_interval: interval}, now)
-       when is_binary(tenant_id) and interval in [:day, :week, :month] do
-    TrafficQuery.window_start(interval, 1, now)
+       when is_binary(tenant_id) and interval in [:hour, :day, :week, :month] do
+    TrafficQuery.default_window_start(interval, now)
   end
 
   defp lookback_cutoff(_default, tenant_id, _tenant, now) do

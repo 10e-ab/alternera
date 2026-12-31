@@ -66,7 +66,7 @@ Tables and state created here, in order:
 * `ConnectionCleanupWorker.record_boot_time/0` stores the cutoff the
   connection sweeper uses.
 * The SSRF allowlist saved on Admin → Allowed addresses is not read here either:
-  `SsrfAllowlist.Loader`, the child after `Licensing.Loader` (which has
+  `SsrfAllowlist.Loader`, a child after `Licensing.Loader` (which has
   already waited for the database) and the resource children inserted
   behind it, reads it once into a
   `persistent_term` snapshot before the proxy listeners start. A failed
@@ -114,7 +114,7 @@ flowchart LR
     subgraph infra["1. Infrastructure"]
         direction LR
         A1["Telemetry<br/>Repo · TrafficRepo<br/>ObanRepo · SearchRepo"]
-        A2["Vault · assistant stored path<br/>Email.OAuthToken · ClusterRelay :pg<br/>PubSub · StorageUsage<br/>SSL.CertificateManager<br/>Licensing.Loader<br/>Resource.Repo (when a package) · Resources.Cache<br/>SsrfAllowlist.Loader · TrustStore.Loader<br/>Oban · DNSCluster"]
+        A2["Vault · assistant stored path<br/>Email.OAuthToken · ClusterRelay :pg<br/>PubSub · StorageUsage<br/>SSL.CertificateManager<br/>Licensing.Loader · HourlyPartitionBoot<br/>Resource.Repo (when a package) · Resources.Cache<br/>SsrfAllowlist.Loader · TrustStore.Loader<br/>Oban · DNSCluster"]
         A3["LiveViewRegistry<br/>Editing / Review registries<br/>Editing.SessionSupervisor · EndedDrafts<br/>Assistant registry and supervisor<br/>TaskSupervisor · ProxyMonitorMetrics"]
         A4["Monitoring.<br/>InstanceHeartbeat"]
         A1 ~~~ A2 ~~~ A3 ~~~ A4
@@ -157,7 +157,9 @@ The children, in start order:
   could read only the configuration and the `PATH`), `Email.OAuthToken`,
   the `:pg` scope `StreamBuffer.ClusterRelay` joins
   (`ClusterRelay.pg_child_spec/0`), `Phoenix.PubSub`,
-  `SSL.CertificateManager`, `Licensing.Loader`, the resource repo and
+  `SSL.CertificateManager`, `Licensing.Loader`,
+  `Workers.HourlyPartitionBoot` (creates the partitions ahead of tenants
+  with hour partitions in its `init` and leaves no process), the resource repo and
   `Resources.Cache` (above), `SsrfAllowlist.Loader`,
   `SSL.TrustStore.Loader`, Oban and `DNSCluster`.
 * Sessions: `LiveViewRegistry` (LiveView pause states), the

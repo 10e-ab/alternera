@@ -349,7 +349,8 @@ defmodule Alternera.Mcp.SettingsTools do
 
     action :update_tenant_retention, :map do
       description """
-      Update data retention settings (periods in weeks for partition-based cleanup).
+      Update data retention settings, in periods: weeks unless the partitions are
+      hourly, daily or monthly.
 
       Fields: http_exchanges_retention, websocket_sessions_retention,
       pipeline_executions_retention, test_executions_retention, passthrough_stats_retention,
@@ -360,39 +361,39 @@ defmodule Alternera.Mcp.SettingsTools do
       """
 
       argument :http_exchanges_retention, :integer do
-        description "HTTP exchanges retention (weeks)"
+        description "HTTP exchanges, in periods"
       end
 
       argument :websocket_sessions_retention, :integer do
-        description "WebSocket sessions retention (weeks)"
+        description "WebSocket sessions, in periods"
       end
 
       argument :pipeline_executions_retention, :integer do
-        description "Pipeline executions retention (weeks)"
+        description "Pipeline executions, in periods"
       end
 
       argument :test_executions_retention, :integer do
-        description "Test executions retention (weeks)"
+        description "Test executions, in periods"
       end
 
       argument :passthrough_stats_retention, :integer do
-        description "Passthrough stats retention (weeks)"
+        description "Passthrough stats, in periods"
       end
 
       argument :certificate_errors_retention, :integer do
-        description "Certificate errors retention (weeks)"
+        description "Certificate errors, in periods"
       end
 
       argument :performance_metrics_retention, :integer do
-        description "Performance metrics retention (weeks)"
+        description "Performance metrics, in periods"
       end
 
       argument :inbound_connections_retention, :integer do
-        description "Inbound connections retention (weeks)"
+        description "Inbound connections, in periods"
       end
 
       argument :outbound_connections_retention, :integer do
-        description "Outbound connections retention (weeks)"
+        description "Outbound connections, in periods"
       end
 
       argument :cleanup_interval_hours, :integer do

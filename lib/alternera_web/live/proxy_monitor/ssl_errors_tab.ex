@@ -25,6 +25,7 @@ defmodule AlterneraWeb.ProxyMonitor.SSLErrorsTab do
   alias AlterneraWeb.ProxyMonitor.PaginationHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.InitialLoad
+  alias AlterneraWeb.ProxyMonitor.Shared.RangeLimit
   alias AlterneraWeb.ProxyMonitor.Shared.RowExpansion
   alias AlterneraWeb.ProxyMonitor.Shared.ScanCap
   alias AlterneraWeb.ProxyMonitor.Shared.TabVisit
@@ -67,6 +68,7 @@ defmodule AlterneraWeb.ProxyMonitor.SSLErrorsTab do
      |> assign(:loading, false)
      |> assign(:expanded_rows, MapSet.new())
      |> assign(:scan_capped_from, nil)
+     |> assign(:scan_capped_to, nil)
      |> assign(:scan_cap_limit, nil)
      |> assign(:can_extract_certificate, false)
      |> stream(:error_exchanges, [])}
@@ -110,10 +112,12 @@ defmodule AlterneraWeb.ProxyMonitor.SSLErrorsTab do
   # step of the range's ‹ › moves them there — and the window stepped to.
   def update(%{set_time_range: :custom} = update, socket) do
     {date_from, date_to} =
-      FilterHelpers.default_custom_date_range(
+      RangeLimit.default_dates(
         DatetimeHelpers.sent_or_kept(update[:set_date_from], socket.assigns.date_from),
         DatetimeHelpers.sent_or_kept(update[:set_date_to], socket.assigns.date_to),
-        socket.assigns.timezone
+        socket.assigns.range_limit,
+        socket.assigns.timezone,
+        socket.assigns[:paused_at]
       )
 
     filter_errors =
@@ -174,6 +178,7 @@ defmodule AlterneraWeb.ProxyMonitor.SSLErrorsTab do
       |> assign(:tenant_id, assigns.tenant_id)
       |> assign(:current_user, assigns.current_user)
       |> assign(:timezone, assigns[:timezone] || "UTC")
+      |> assign(:range_limit, assigns[:range_limit] || RangeLimit.default_minutes())
       # Parent tracks paused and pending_updates globally
       |> assign(:errors_paused, assigns[:initial_paused] || false)
       |> assign(:paused_at, assigns[:paused_at])
@@ -216,10 +221,12 @@ defmodule AlterneraWeb.ProxyMonitor.SSLErrorsTab do
 
       {date_from, date_to} =
         if initial_time_range == :custom do
-          FilterHelpers.default_custom_date_range(
+          RangeLimit.default_dates(
             initial_date_from,
             initial_date_to,
-            assigns[:timezone] || "UTC"
+            assigns[:range_limit],
+            assigns[:timezone] || "UTC",
+            assigns[:paused_at]
           )
         else
           {initial_date_from, initial_date_to}
@@ -600,7 +607,9 @@ defmodule AlterneraWeb.ProxyMonitor.SSLErrorsTab do
     if last_page = last_page_if_past_end(errors, page, loaded?, count_last_page) do
       socket |> assign(:errors_page, last_page) |> load_errors()
     else
-      finish_load(socket, errors, has_next_page, scan_capped_from, scan_cap_limit)
+      socket
+      |> assign(:scan_capped_to, ScanCap.searched_to(to_date))
+      |> finish_load(errors, has_next_page, scan_capped_from, scan_cap_limit)
     end
   end
 
@@ -664,8 +673,11 @@ defmodule AlterneraWeb.ProxyMonitor.SSLErrorsTab do
   # is shared with the other tabs precisely because working this out per tab is
   # what let a custom range go unparsed here for so long.
   defp effective_date_range(socket) do
-    DatetimeHelpers.window(
-      socket.assigns.errors_time_range,
+    limit = socket.assigns.range_limit
+    range = RangeLimit.range(socket.assigns.errors_time_range, limit)
+
+    range
+    |> DatetimeHelpers.window(
       socket.assigns.date_from,
       socket.assigns.date_to,
       socket.assigns.timezone,
@@ -673,6 +685,7 @@ defmodule AlterneraWeb.ProxyMonitor.SSLErrorsTab do
       60,
       socket.assigns[:time_anchor]
     )
+    |> RangeLimit.window(range, limit, socket.assigns.timezone, socket.assigns[:paused_at])
   end
 
   # Both bounds ride the UUIDv7 primary key, which is what the
@@ -692,6 +705,19 @@ defmodule AlterneraWeb.ProxyMonitor.SSLErrorsTab do
   defp id_window(socket), do: socket |> effective_date_range() |> DatetimeHelpers.id_bounds()
 
   defp handle_date_range_change(socket, date_from, date_to) do
+    # The URL is sent the dates as they were picked, so the page can say that
+    # it shortened them; the tab shows and reads the shortened ones.
+    {picked_from, picked_to} = {date_from, date_to}
+
+    {date_from, date_to} =
+      RangeLimit.dates(
+        date_from,
+        date_to,
+        socket.assigns.range_limit,
+        socket.assigns.timezone,
+        socket.assigns[:paused_at]
+      )
+
     filter_errors =
       FilterHelpers.validate_date_range_fields(socket.assigns.filter_errors, date_from, date_to)
 
@@ -703,7 +729,7 @@ defmodule AlterneraWeb.ProxyMonitor.SSLErrorsTab do
 
     if map_size(filter_errors) == 0 do
       socket = load_errors(socket)
-      notify_parent({:url_params_changed, %{"date_from" => date_from, "date_to" => date_to}})
+      notify_parent({:url_params_changed, %{"date_from" => picked_from, "date_to" => picked_to}})
       {:noreply, socket}
     else
       {:noreply, socket}

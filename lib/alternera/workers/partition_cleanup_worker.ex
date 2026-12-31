@@ -2,11 +2,14 @@ defmodule Alternera.Workers.PartitionCleanupWorker do
   @moduledoc """
   Oban worker for cleaning up expired partitions.
 
-  Runs every three hours; each tenant's job then skips itself unless the
-  tenant's `cleanup_interval_hours` has elapsed. Per tenant it will:
+  Runs every three hours, and every hour for the tenants with hour
+  partitions (a job with `%{"partition_interval" => "hour"}`), whose retention
+  would otherwise be up to three hours late. Each tenant's job then skips
+  itself unless the tenant's `cleanup_interval_hours` has elapsed. Per tenant
+  it will:
   1. Find partitions older than the tenant's retention settings for each table type
   2. Drop each expired partition (instant database cleanup)
-  3. Delete the week's file directory (instant file cleanup)
+  3. Delete the period's body files
 
   Supports multiple table types:
   - :http_exchanges - uses http_exchanges_retention
@@ -40,6 +43,8 @@ defmodule Alternera.Workers.PartitionCleanupWorker do
 
   require Logger
 
+  import Ecto.Query
+
   alias Alternera.Accounts.Tenant
   alias Alternera.Partition.FileCleanup
   alias Alternera.Partition.Manager
@@ -65,9 +70,25 @@ defmodule Alternera.Workers.PartitionCleanupWorker do
         Logger.debug("Partition cleanup skipped", tenant_id: tenant_id, reason: reason)
         :ok
 
+      # A skip that ends as `completed` is itself the last completed cleanup the
+      # next tick finds. With a tick every hour, a cadence of two hours or more
+      # would then never be reached, so an hourly tenant's skip is cancelled.
+      {:skipped_hourly, reason} ->
+        Logger.debug("Partition cleanup skipped", tenant_id: tenant_id, reason: reason)
+        {:cancel, reason}
+
       {:error, reason} = error ->
         Logger.error("Partition cleanup failed", tenant_id: tenant_id, error: inspect(reason))
         error
+    end
+  end
+
+  # The hourly tick: only the tenants whose partitions end every hour.
+  def perform(%Oban.Job{args: %{"partition_interval" => "hour"}}) do
+    if Alternera.Licensing.feature_enabled?(:advanced_retention) do
+      schedule_tenants(where(Tenant, [t], t.partition_interval == :hour))
+    else
+      :ok
     end
   end
 
@@ -183,24 +204,16 @@ defmodule Alternera.Workers.PartitionCleanupWorker do
   }
 
   # Returns {retention_value, interval} for a table type.
-  # The value's meaning depends on the interval: :day = days, :week = weeks,
-  # :month = months. `0` means keep forever (handled by the caller).
-  #
-  # Per-table retention is the licensed `:advanced_retention` feature. On the
-  # free tier every table uses the single `http_exchanges_retention` value and
-  # the per-table columns are ignored — so a downgraded tenant's leftover
-  # per-table values never take effect.
+  # The value's meaning depends on the interval: :hour = hours, :day = days,
+  # :week = weeks, :month = months. `0` means keep forever (handled by the
+  # caller). An hourly tenant's day partitions (`Naming.table_interval/2`) go by
+  # hours too: each goes once the whole day is past them.
+  # Per-table retention is the licensed `:advanced_retention` feature; without
+  # it every table goes by `http_exchanges_retention`, in weeks
+  # (`Tenant.effective_retention/2`).
   defp get_retention(table_type, tenant, interval) do
-    field =
-      if Alternera.Licensing.feature_enabled?(:advanced_retention) do
-        base = Map.fetch!(@table_type_retention_keys, table_type)
-        :"#{base}_retention"
-      else
-        :http_exchanges_retention
-      end
-
-    value = Map.get(tenant, field) || Defaults.retention_default_for(interval)
-    {value, interval}
+    base = Map.fetch!(@table_type_retention_keys, table_type)
+    {Tenant.effective_retention(tenant, :"#{base}_retention"), interval}
   end
 
   defp cleanup_partitions(table_type, tenant_id, expired_partitions) do
@@ -272,19 +285,32 @@ defmodule Alternera.Workers.PartitionCleanupWorker do
 
       last_cleanup_at ->
         hours_since_cleanup = DateTime.diff(DateTime.utc_now(), last_cleanup_at, :hour)
+        hourly? = Tenant.effective_partition_interval(tenant) == :hour
 
-        if hours_since_cleanup >= interval_hours do
-          :ok
-        else
-          {:skipped,
-           "last cleanup was #{hours_since_cleanup}h ago, interval is #{interval_hours}h"}
+        cond do
+          hours_since_cleanup >= interval_hours ->
+            :ok
+
+          # The last run ended a little after its tick, so at this one the
+          # interval is short by seconds and counts one hour less.
+          hourly? and cleanup_due_within_tick?(last_cleanup_at, interval_hours) ->
+            :ok
+
+          true ->
+            {if(hourly?, do: :skipped_hourly, else: :skipped),
+             "last cleanup was #{hours_since_cleanup}h ago, interval is #{interval_hours}h"}
         end
     end
   end
 
-  defp get_last_successful_cleanup(tenant_id) do
-    import Ecto.Query
+  @tick_slack_minutes 10
 
+  defp cleanup_due_within_tick?(last_cleanup_at, interval_hours) do
+    DateTime.diff(DateTime.utc_now(), last_cleanup_at, :minute) + @tick_slack_minutes >=
+      interval_hours * 60
+  end
+
+  defp get_last_successful_cleanup(tenant_id) do
     # Check Oban job history for last successful partition cleanup
     Oban.Job
     |> where([j], j.worker == ^"Alternera.Workers.PartitionCleanupWorker")
@@ -305,10 +331,10 @@ defmodule Alternera.Workers.PartitionCleanupWorker do
   Called by the PartitionMaintenanceWorker or can be invoked manually.
   """
   @spec schedule_all_tenants() :: :ok
-  def schedule_all_tenants do
-    import Ecto.Query
+  def schedule_all_tenants, do: schedule_tenants(Tenant)
 
-    Tenant
+  defp schedule_tenants(query) do
+    query
     |> where([t], t.disabled == false)
     |> select([t], t.id)
     |> Repo.all()

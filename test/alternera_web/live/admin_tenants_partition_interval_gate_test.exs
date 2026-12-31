@@ -56,4 +56,25 @@ defmodule AlterneraWeb.AdminTenantsPartitionIntervalGateTest do
     assert has_element?(view, "#tenant_partition_interval")
     refute has_element?(view, "#tenant-partition-interval-note")
   end
+
+  test "an hourly tenant can be created, with its retention in hours", %{conn: conn} do
+    Alternera.Licensing.put_test_override(:features, %{
+      super_admin_bypass: true,
+      advanced_retention: true
+    })
+
+    {:ok, view, _html} = live(conn, "/admin?admin_tab=tenants")
+    view |> element("button[phx-click='show_create_tenant_modal']") |> render_click()
+
+    name = "Hourly #{System.unique_integer([:positive])}"
+
+    view
+    |> form("#create-tenant-form", %{
+      "tenant" => %{"name" => name, "partition_interval" => "hour"}
+    })
+    |> render_submit()
+
+    assert %Tenant{partition_interval: :hour, http_exchanges_retention: 168} =
+             Tenant |> Ash.Query.filter(name == ^name) |> Ash.read_one!(authorize?: false)
+  end
 end

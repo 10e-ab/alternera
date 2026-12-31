@@ -404,66 +404,73 @@ defmodule Alternera.Workers.DataCleanupWorker do
   # cannot drop it with the tenant's performance metrics: its rows go by the
   # same retention, counted in the same periods (`Partition.Period`), here.
   # Addressed by the time-ordered UUIDv7 id, as the range reads are.
-  defp prune_pipeline_metric_snapshots(%{performance_metrics_retention: 0}, stats),
-    do: {:ok, Map.put(stats, :pipeline_metric_snapshots_deleted, 0)}
-
   defp prune_pipeline_metric_snapshots(tenant, stats) do
-    interval = Tenant.effective_partition_interval(tenant)
-    cutoff = Period.retention_cutoff(tenant.performance_metrics_retention, interval)
-    cutoff_id = UUIDv7.from_datetime(DateTime.new!(cutoff, ~T[00:00:00], "Etc/UTC"))
+    case Tenant.effective_retention(tenant, :performance_metrics_retention) do
+      0 ->
+        {:ok, Map.put(stats, :pipeline_metric_snapshots_deleted, 0)}
 
-    deleted =
-      delete_in_batches(
-        PipelineMetricSnapshot,
-        expr(id < ^cutoff_id),
-        tenant.id,
-        "pipeline metric snapshots"
-      )
+      retention ->
+        interval = Tenant.effective_partition_interval(tenant)
+        cutoff_at = Period.retention_cutoff_at(retention, interval)
+        cutoff_id = UUIDv7.from_datetime(cutoff_at)
 
-    {:ok, Map.put(stats, :pipeline_metric_snapshots_deleted, deleted)}
+        deleted =
+          delete_in_batches(
+            PipelineMetricSnapshot,
+            expr(id < ^cutoff_id),
+            tenant.id,
+            "pipeline metric snapshots"
+          )
+
+        {:ok, Map.put(stats, :pipeline_metric_snapshots_deleted, deleted)}
+    end
   end
 
   # `scenario_executions` is a plain table too, and its step results hold
   # recorded requests and responses: its rows go by the retention of the
   # test executions they belong with. The ids are random, so by time.
   # A retention of 0 keeps them.
-  defp prune_scenario_executions(%{test_executions_retention: 0}, stats),
-    do: {:ok, Map.put(stats, :scenario_executions_deleted, 0)}
-
   defp prune_scenario_executions(tenant, stats) do
-    interval = Tenant.effective_partition_interval(tenant)
-    cutoff = Period.retention_cutoff(tenant.test_executions_retention, interval)
-    cutoff_at = DateTime.new!(cutoff, ~T[00:00:00], "Etc/UTC")
+    case Tenant.effective_retention(tenant, :test_executions_retention) do
+      0 ->
+        {:ok, Map.put(stats, :scenario_executions_deleted, 0)}
 
-    deleted =
-      delete_in_batches(
-        ScenarioExecution,
-        expr(inserted_at < ^cutoff_at),
-        tenant.id,
-        "scenario executions"
-      )
+      retention ->
+        interval = Tenant.effective_partition_interval(tenant)
+        cutoff_at = Period.retention_cutoff_at(retention, interval)
 
-    {:ok, Map.put(stats, :scenario_executions_deleted, deleted)}
+        deleted =
+          delete_in_batches(
+            ScenarioExecution,
+            expr(inserted_at < ^cutoff_at),
+            tenant.id,
+            "scenario executions"
+          )
+
+        {:ok, Map.put(stats, :scenario_executions_deleted, deleted)}
+    end
   end
 
   # The recorded windows simulations keep are copies of HTTP exchanges, so
   # they go when those do: with the partition the window ended in. A
   # retention of 0 keeps both, and so does a disabled tenant.
-  defp expire_simulation_copies(%{http_exchanges_retention: 0}, stats),
-    do: {:ok, Map.put(stats, :simulation_copies_deleted, 0)}
-
   defp expire_simulation_copies(%{disabled: true}, stats),
     do: {:ok, Map.put(stats, :simulation_copies_deleted, 0)}
 
   defp expire_simulation_copies(tenant, stats) do
-    interval = Tenant.effective_partition_interval(tenant)
-    cutoff = Period.retention_cutoff(tenant.http_exchanges_retention, interval)
-    # A partition is dropped once it ends on or before the cutoff, so the
-    # first one kept is the cutoff's own.
-    first_kept = Period.from_date(interval, cutoff).start_date
-    cutoff_at = DateTime.new!(first_kept, ~T[00:00:00], "Etc/UTC")
+    case Tenant.effective_retention(tenant, :http_exchanges_retention) do
+      0 ->
+        {:ok, Map.put(stats, :simulation_copies_deleted, 0)}
 
-    {:ok, Map.put(stats, :simulation_copies_deleted, Recording.expire(tenant.id, cutoff_at))}
+      retention ->
+        interval = Tenant.effective_partition_interval(tenant)
+        retained_from = Period.retention_cutoff_at(retention, interval)
+        # A partition is dropped once it ends on or before the cutoff, so the
+        # first one kept is the cutoff's own.
+        cutoff_at = Period.from_datetime(interval, retained_from).start_at
+
+        {:ok, Map.put(stats, :simulation_copies_deleted, Recording.expire(tenant.id, cutoff_at))}
+    end
   end
 
   # Generic batched deletion helper
