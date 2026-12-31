@@ -393,17 +393,14 @@ defmodule AlterneraWeb.RequestLive.NextStep do
       <% {:create, pipelines} -> %>
         <DraftsSection.create_button :if={@main} pipelines={pipelines} look={@look} />
       <% {:open, request_id, entry} -> %>
-        <.link
+        <.item_link
           :if={@main}
           id="request-next-draft-open"
           class={[@look, "mt-2"]}
-          navigate={DraftsSection.editor_path(@tenant_query, request_id, entry.pipeline.id)}
-          data-workbench-open={
-            FlowComponents.workbench_key(entry.pipeline.id, nil, request_draft: request_id)
-          }
+          item={FlowComponents.workbench_key(entry.pipeline.id, nil, request_draft: request_id)}
         >
           Open the draft
-        </.link>
+        </.item_link>
       <% {:put_in, [%{behind: 0} = entry]} -> %>
         <button
           :if={@main}

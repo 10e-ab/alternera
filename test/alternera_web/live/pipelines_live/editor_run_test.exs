@@ -248,7 +248,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorRunTest do
 
     assert has_element?(
              view,
-             "#pipeline-step-output-exchange-lookup[href^='/search?exchange_id=']"
+             "#pipeline-step-output-exchange-lookup[href^='/exchanges/']"
            )
 
     assert has_element?(view, "##{@card} #pipeline-step-output-forget-lookup")
@@ -260,7 +260,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorRunTest do
 
     assert has_element?(
              view,
-             "#pipeline-preview-output-exchange-lookup[href^='/search?exchange_id=']"
+             "#pipeline-preview-output-exchange-lookup[href^='/exchanges/']"
            )
 
     refute has_element?(view, "#pipeline-preview [phx-click='forget_step_output']")

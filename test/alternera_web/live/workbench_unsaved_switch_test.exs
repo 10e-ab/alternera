@@ -148,6 +148,29 @@ defmodule AlterneraWeb.WorkbenchUnsavedSwitchTest do
       assert has_element?(ctx.view, ~s(#{@name}[value="Renamed"]))
     end
 
+    test "No Workbench chosen meanwhile ends when the tab comes back", ctx do
+      open(ctx.view, ctx.key)
+      edit(ctx.view)
+      to_tenant(ctx.view, ctx.other)
+      switch(ctx.view, "none")
+      assert shows?(ctx.view, "No Workbench")
+      assert_push_event(ctx.view, "workbench:choice", %{none: true})
+
+      to_tenant(ctx.view, ctx.tenant)
+
+      # Not the user's choice, so not the one a new browser tab starts with.
+      refute_push_event(ctx.view, "workbench:choice", %{none: false})
+      assert shows?(ctx.view, "Workbench")
+      assert has_element?(ctx.view, "#workbench-state[data-none='false'][data-count='1']")
+    end
+
+    test "No Workbench stays chosen in another tenant", ctx do
+      {:ok, _named} = Saved.create(ctx.user, ctx.other.id, "google", %{})
+      switch(ctx.view, "none")
+      to_tenant(ctx.view, ctx.other)
+      assert shows?(ctx.view, "No Workbench")
+    end
+
     test "brings it back to the named Workbench it was in", ctx do
       switch(ctx.view, ctx.erp.id)
       open(ctx.view, ctx.key)
@@ -207,6 +230,7 @@ defmodule AlterneraWeb.WorkbenchUnsavedSwitchTest do
       keeping =
         for module <- modules,
             match?(["AlterneraWeb", "Workbench", _item], Module.split(module)),
+            Item.implements?(module, :type, 0),
             Item.implements?(module, :keeps_draft?, 1),
             do: module
 

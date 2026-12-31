@@ -167,6 +167,26 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
   defp uuid?(id), do: is_binary(id) and match?({:ok, _uuid}, Ecto.UUID.cast(id))
 
   @impl AlterneraWeb.Workbench.Item
+  def path(id) do
+    {id, draft} = split_draft(id)
+    {source, pipeline_id} = parse_id(id)
+
+    path =
+      case source do
+        {:request, nil} -> "/replay/new"
+        {:exchange, exchange_id} -> "/replay/#{exchange_id}"
+        {kind, of_id} -> "/replay/#{kind}/#{of_id}"
+      end
+
+    {path, [pipeline: pipeline_id] ++ draft_query(draft)}
+  end
+
+  defp draft_query(nil), do: []
+  defp draft_query({:of, request_id}), do: [request_draft: request_id]
+  defp draft_query({:run, request_id}), do: [run_draft: request_id]
+  defp draft_query({:through, pipeline_id}), do: [through: pipeline_id]
+
+  @impl AlterneraWeb.Workbench.Item
   def load(id, %{current_user: user, tenant_id: tenant_id}) do
     {id, draft} = split_draft(id)
     {source, pipeline_id} = parse_id(id)
@@ -493,6 +513,7 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
     socket =
       socket
       |> assign(:key, tab.key)
+      |> assign(:pane, assigns[:pane] || 0)
       |> assign(:state, tab.state)
       |> assign(:current_user, user)
       |> assign(:tenant_id, tab.tenant_id)
@@ -527,14 +548,14 @@ defmodule AlterneraWeb.Workbench.ReplayItem do
     ~H"""
     <%!-- data-place-private: recorded traffic (assets/js/assistant_place.js). --%>
     <div
-      id={Workbench.item_dom_id(@key)}
+      id={Workbench.item_dom_id(@key, @pane)}
       data-workbench-item={@key}
       data-place-private
       class="h-full min-h-0"
     >
       <.live_component
         module={ReplayModal}
-        id={Workbench.item_dom_id(@key) <> "-replay"}
+        id={Workbench.item_dom_id(@key, @pane) <> "-replay"}
         embedded={@key}
         dom_prefix={@dom_prefix}
         current_user={@current_user}

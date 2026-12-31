@@ -60,6 +60,11 @@ const carries = (link, url, path) => path.test(url.pathname) || link.closest("he
 const carryParams = (link) => {
   const current = new URLSearchParams(window.location.search);
   rewriteHref(link, (url) => {
+    // A link to an item (Components.ItemLink) that names no tenant is about
+    // the page's, as the tab it opens is.
+    if (link.hasAttribute("data-workbench-open") && current.has("tenant_id") && !url.searchParams.has("tenant_id")) {
+      url.searchParams.set("tenant_id", current.get("tenant_id"));
+    }
     const opensOn = url.searchParams.has("exchange") || url.searchParams.has("revision");
     for (const [name, path] of Object.entries(CARRIED)) {
       if (!carries(link, url, path)) continue;
@@ -126,4 +131,6 @@ export function initLiveLinkUrls() {
   document.addEventListener("click", handleActivation, true);
   // Middle-click opens a new tab without firing `click`.
   document.addEventListener("auxclick", handleActivation, true);
+  // The browser's menu copies the address or opens it in a new tab.
+  document.addEventListener("contextmenu", handleActivation, true);
 }

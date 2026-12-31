@@ -160,8 +160,13 @@ defmodule AlterneraWeb.Live.Hooks.AssistantHook do
 
     workbench =
       case Workbench.on_screen(socket) do
-        %{focused: focused, shown: shown} -> %{workbench_tab: focused, workbench_shown: shown}
-        nil -> %{}
+        # Minimised or empty, it covers nothing: an item's own page
+        # (`ItemLive`) says which item is in front.
+        %{focused: focused, shown: shown} ->
+          %{workbench_tab: focused || selected[:workbench_tab], workbench_shown: shown}
+
+        nil ->
+          %{}
       end
 
     base

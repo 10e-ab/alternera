@@ -249,25 +249,19 @@
           </.link>
         </:group>
       </.actions_menu>
-      <%!-- A plain <a> with the attributes `.link navigate` renders:
-                 the new pipeline's flow is another LiveView (`PipelinesLive.Flow`),
-                 so a navigation and no patch; the layout is picked in it. Its
-                 address keeps the list's, whose `tenant_id` is where the
-                 pipeline is created and whose `pipeline_layout` it opens in.
-                 A click opens it as a Workbench tab (`data-workbench-open`). --%>
-      <a
+      <%!-- Its address keeps the list's: `pipeline_layout` is the one it
+           opens in, and the way back is the list as it was. --%>
+      <.item_link
         :if={@can_write_pipelines and @active_tab == "pipelines"}
         id="new-pipeline-link"
-        href={flow_link_path(@current_uri, ~p"/pipelines/new/flow")}
-        data-workbench-open="pipeline-flow:new"
-        data-phx-link="redirect"
-        data-phx-link-state="push"
+        item="pipeline-flow:new"
+        path={flow_link_path(@current_uri, ~p"/pipelines/new/flow")}
         title="New pipeline"
         class="alternera-btn alternera-btn-primary alternera-btn-sm"
       >
         <.icon name="hero-plus" class="w-3.5 h-3.5" />
         <span class="alternera-bar-label ml-1">New pipeline</span>
-      </a>
+      </.item_link>
     </:actions>
     <div phx-hook="PageVisibility" id="page-visibility"></div>
     <div :if={@tenant_id == nil} class="text-center py-12">
@@ -456,7 +450,8 @@
             id="pipelines-off-page"
             changes={@off_page_changes}
             noun="pipeline"
-            href={&flow_link_path(@current_uri, "/pipelines/#{&1}/flow")}
+            item={&("pipeline-flow:" <> &1)}
+            path={&flow_link_path(@current_uri, "/pipelines/#{&1}/flow")}
             dismiss="dismiss_off_page_changes"
           />
         </div>
@@ -862,12 +857,9 @@
                    menu's Edit (or Pipeline, read-only). Literal icon spans
                    rather than <.icon>: a stream row. In the row's right-hand
                    gutter, under Reset column widths. --%>
-                <.link
+                <.item_link
                   id={"pipeline-row-edit-#{pipeline.id}"}
-                  navigate={
-                    FlowComponents.flow_path(pipeline.id, nil, edit: @can_write_pipelines)
-                  }
-                  data-workbench-open={
+                  item={
                     FlowComponents.workbench_key(pipeline.id, nil, edit: @can_write_pipelines)
                   }
                   data-no-expand
@@ -890,7 +882,7 @@
                     class="hero-rectangle-group h-4 w-4"
                     aria-hidden="true"
                   />
-                </.link>
+                </.item_link>
               </:row_action>
               <:expanded :let={pipeline}>
                 <.pipeline_details

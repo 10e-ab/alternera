@@ -190,16 +190,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowExchangeDetails do
     }
   end
 
-  # The Pipelines group's All steps the Workbench hook did not catch (no
-  # Workbench, the flow page): nothing to open it in here.
-  @impl true
-  def handle_event("show_pipeline_executions", params, socket) do
-    Logger.info("[#{@log}] show_pipeline_executions outside the Workbench: #{inspect(params)}")
-    {:noreply, socket}
-  end
-
   # Peeking and a body's controls: `Workbench.ExchangeDetails`, on the
   # exchange shown.
+  @impl true
   def handle_event(event, params, socket) do
     opts = %{log: @log, exchange: &exchange_of(socket, &1)}
 

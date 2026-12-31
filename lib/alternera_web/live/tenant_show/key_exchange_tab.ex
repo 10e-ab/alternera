@@ -22,7 +22,6 @@ defmodule AlterneraWeb.TenantShow.KeyExchangeTab do
   alias Alternera.SSL.KeyExchangePolicy
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
   alias AlterneraWeb.TenantShow.{ReverseSiteForm, SiteKeyExchange}
-  alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.ReverseSiteItem
 
   import AlterneraWeb.Components.SaveBar, only: [save_bar: 1]
@@ -122,13 +121,6 @@ defmodule AlterneraWeb.TenantShow.KeyExchangeTab do
   def handle_async(:would_refuse, {:exit, reason}, socket) do
     Logger.error("Reading the hosts Require would refuse crashed: #{inspect(reason)}")
     {:noreply, assign(socket, :would_refuse, :failed)}
-  end
-
-  @impl true
-  def handle_event("open_site", %{"id" => id}, socket) do
-    tenant_id = socket.assigns.tenant.id
-
-    {:noreply, Workbench.open_or_queue(socket, ReverseSiteItem.key(tenant_id, id), tenant: :key)}
   end
 
   @impl true

@@ -16,8 +16,8 @@ defmodule AlterneraWeb.PipelinesLive.ActivityLinks do
       tenant does not record is not counted.
 
   A View exchange link opens the exchange as a Workbench tab
-  (`data-workbench-open`), which leaves the pipeline where it is; without a
-  Workbench it goes to Search on the exchange.
+  (`item_link`), which leaves the pipeline where it is; without a
+  Workbench it goes to the exchange's page.
 
   Both are read when the component mounts on a connected socket, once per
   pipeline: the details panel renders it only for an expanded row, never for
@@ -162,15 +162,14 @@ defmodule AlterneraWeb.PipelinesLive.ActivityLinks do
           <% {:stored, exchange_id} -> %>
             <span class="font-medium text-gray-700 dark:text-gray-300">Connected exchange</span>
             ·
-            <.link
+            <.item_link
               id={"#{@dom_id}-source-link"}
-              navigate={"/search?exchange_id=#{exchange_id}"}
-              data-workbench-open={"exchange:#{exchange_id}"}
+              item={"exchange:#{exchange_id}"}
               data-no-expand
               class="inline-flex items-center text-blue-600 underline underline-offset-2 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
             >
               View exchange <.icon name="hero-arrow-top-right-on-square" class="w-3.5 h-3.5 ml-1" />
-            </.link>
+            </.item_link>
           <% {:gone, _exchange_id} -> %>
             <span id={"#{@dom_id}-source-gone"}>Connected exchange no longer stored</span>
             <span :if={@copy_at} id={"#{@dom_id}-source-copy"}>
@@ -201,16 +200,15 @@ defmodule AlterneraWeb.PipelinesLive.ActivityLinks do
             <%= case match.exchange do %>
               <% :stored -> %>
                 ·
-                <.link
+                <.item_link
                   id={"#{@dom_id}-last-match-link"}
-                  navigate={"/search?exchange_id=#{match.exchange_id}"}
-                  data-workbench-open={"exchange:#{match.exchange_id}"}
+                  item={"exchange:#{match.exchange_id}"}
                   data-no-expand
                   class="inline-flex items-center text-blue-600 underline underline-offset-2 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
                 >
                   View exchange
                   <.icon name="hero-arrow-top-right-on-square" class="w-3.5 h-3.5 ml-1" />
-                </.link>
+                </.item_link>
               <% :gone -> %>
                 · <span id={"#{@dom_id}-last-match-gone"}>exchange no longer stored</span>
               <% :error -> %>

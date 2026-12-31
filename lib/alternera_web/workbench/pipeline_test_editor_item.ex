@@ -126,6 +126,15 @@ defmodule AlterneraWeb.Workbench.PipelineTestEditorItem do
   defp draft_param(query), do: URI.decode_query(query)["request_draft"]
 
   @impl Workbench.Item
+  # A new test's draft is in the tab that has it, so its own key has none.
+  def path("new:" <> _uuid), do: nil
+
+  def path("new?" <> query),
+    do: {"/pipelines/tests/new", pipeline: owner_param(query), request_draft: draft_param(query)}
+
+  def path(id), do: {"/pipelines/tests/#{id}", []}
+
+  @impl Workbench.Item
   def load("new?" <> query, %{current_user: user, tenant_id: tenant_id}) do
     access = access(user, tenant_id, nil)
 
@@ -534,7 +543,7 @@ defmodule AlterneraWeb.Workbench.PipelineTestEditorItem do
   """
   attr :state, :map, required: true
   attr :target, :string, required: true
-  attr :pane, :integer, required: true
+  attr :pane, :any, required: true, doc: "the pane it is in (`Workbench.pane_id/2`)"
 
   @impl Workbench.Item
   def actions(assigns) do
@@ -582,6 +591,7 @@ defmodule AlterneraWeb.Workbench.PipelineTestEditorItem do
     {:ok,
      assign(socket,
        key: key,
+       pane: assigns[:pane] || 0,
        state: tab.state,
        tenant_id: tab.tenant_id,
        current_user: assigns.current_user,
@@ -593,11 +603,11 @@ defmodule AlterneraWeb.Workbench.PipelineTestEditorItem do
   @impl Phoenix.LiveComponent
   def render(assigns) do
     ~H"""
-    <div id={Workbench.item_dom_id(@key)} data-workbench-item={@key}>
+    <div id={Workbench.item_dom_id(@key, @pane)} data-workbench-item={@key}>
       <.live_component
         module={PipelineTestEditor}
         id={"pipeline-test-editor:" <> @key}
-        root_id={Workbench.item_dom_id(@key) <> "-editor"}
+        root_id={Workbench.item_dom_id(@key, @pane) <> "-editor"}
         key={@key}
         state={@state}
         tenant_id={@tenant_id}

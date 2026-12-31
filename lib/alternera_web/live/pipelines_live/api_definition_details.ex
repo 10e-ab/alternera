@@ -42,7 +42,6 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionDetails do
   alias Alternera.Pipelines.ApiDefinitions.ExampleRequest
   alias Alternera.Pipelines.ApiDefinitions.Operations
   alias Alternera.Pipelines.ApiDefinitions.Versions
-  alias AlterneraWeb.PipelinesLive.ApiDocsLive
   alias AlterneraWeb.PipelinesLive.FlowComponents
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraWeb.Workbench.ApiDefinitionHistoryItem
@@ -149,26 +148,24 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionDetails do
           </.alternera_button>
           <%!-- The docs (`Workbench.ApiDocsItem`), for everyone who may read the
                definition. A link styled as a button, to the Docs page. --%>
-          <.link
+          <.item_link
             id={"pipelines-api-docs-#{@definition.id}"}
-            navigate={ApiDocsLive.path(@definition.id, @tenant_id)}
-            data-workbench-open={ApiDocsItem.key(@tenant_id, @definition.id)}
+            item={ApiDocsItem.key(@tenant_id, @definition.id)}
             class="alternera-btn alternera-btn-secondary alternera-btn-sm"
           >
             <.icon name="hero-book-open" class="mr-1 h-4 w-4" /> Docs
-          </.link>
+          </.item_link>
           <%!-- The definition's versions (`Workbench.ApiDefinitionHistoryItem`),
                for everyone who may read it; restoring asks for write access
                there. --%>
-          <.alternera_button
+          <.item_link
             :if={@history?}
             id={"pipelines-api-history-#{@definition.id}"}
-            variant="secondary"
-            size="sm"
-            data-workbench-open={ApiDefinitionHistoryItem.key(@tenant_id, @definition.id)}
+            item={ApiDefinitionHistoryItem.key(@tenant_id, @definition.id)}
+            class="alternera-btn alternera-btn-secondary alternera-btn-sm"
           >
             <.icon name="hero-clock" class="mr-1 h-4 w-4" /> History
-          </.alternera_button>
+          </.item_link>
           <.alternera_button
             :if={@can_write}
             id={"pipelines-api-delete-#{@definition.id}"}
@@ -234,14 +231,13 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionDetails do
         <ul class="space-y-0.5 text-xs">
           <li :for={row <- @detached} class="flex flex-wrap items-center gap-2">
             <span class="font-mono text-gray-700 dark:text-gray-200">{row.example.operation}</span>
-            <button
-              type="button"
+            <.item_link
               id={"pipelines-api-detached-open-#{row.example.id}"}
-              data-workbench-open={ExampleItem.key(@tenant_id, row.example.id)}
+              item={ExampleItem.key(@tenant_id, row.example.id)}
               class="font-mono text-blue-700 dark:text-blue-300 hover:underline"
             >
               {row.example.key}
-            </button>
+            </.item_link>
             <.example_fit row={row} />
           </li>
         </ul>
@@ -263,15 +259,14 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionDetails do
           class="flex flex-wrap gap-x-4 gap-y-1 text-xs"
         >
           <li :for={schema <- if(is_list(@schemas), do: @schemas, else: [])}>
-            <button
-              type="button"
+            <.item_link
               id={"pipelines-api-schema-open-#{schema.id}"}
-              data-workbench-open={SchemaItem.key(@tenant_id, schema.id)}
+              item={SchemaItem.key(@tenant_id, schema.id)}
               title={schema.description}
               class="font-mono text-blue-700 dark:text-blue-300 hover:underline"
             >
               {schema.name}
-            </button>
+            </.item_link>
           </li>
           <li
             :for={name <- @component_schemas}
@@ -409,14 +404,13 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionDetails do
         <p :if={@description} class="whitespace-pre-line">{@description}</p>
       </div>
 
-      <.link
+      <.item_link
         id={@id <> "-docs"}
-        navigate={ApiDocsLive.path(@definition.id, @tenant_id, @operation.key)}
-        data-workbench-open={ApiDocsItem.key(@tenant_id, @definition.id, @operation.key)}
+        item={ApiDocsItem.key(@tenant_id, @definition.id, @operation.key)}
         class="inline-flex items-center gap-1 text-xs text-blue-700 hover:underline dark:text-blue-300"
       >
         <.icon name="hero-book-open" class="h-3.5 w-3.5" /> Open in the docs
-      </.link>
+      </.item_link>
 
       <%!-- The pipelines the operation's request goes through, the last
            one answering (`Links`), as the Workbench's Drift tab draws
@@ -429,19 +423,19 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionDetails do
         <span class="text-gray-500 dark:text-gray-300">Pipelines</span>
         <%= for {pipeline, position} <- Enum.with_index(@row.link.chain) do %>
           <.icon :if={position > 0} name="hero-chevron-right" class="w-3 h-3 text-gray-400" />
-          <.link
+          <.item_link
             id={@id <> "-pipeline-#{position}"}
-            navigate={FlowComponents.flow_path(pipeline.id, nil, tenant_id: @tenant_id)}
-            data-workbench-open={FlowComponents.workbench_key(pipeline.id)}
+            item={FlowComponents.workbench_key(pipeline.id)}
             title={
               if position == length(@row.link.chain) - 1,
                 do: "The endpoint: its Implementation answers",
                 else: "Continues to the next pipeline"
             }
             class="text-blue-700 dark:text-blue-300 hover:underline"
+            tenant_id={@tenant_id}
           >
             {pipeline.name}
-          </.link>
+          </.item_link>
         <% end %>
       </div>
 
@@ -621,25 +615,23 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionDetails do
         <span id={@id <> "-fit"} class="inline-flex flex-wrap items-center gap-1">
           <.example_fit row={@row} />
         </span>
-        <button
-          type="button"
+        <.item_link
           id={@id <> "-open"}
-          data-workbench-open={ExampleItem.key(@tenant_id, @row.example.id)}
+          item={ExampleItem.key(@tenant_id, @row.example.id)}
           title={"Open #{@row.example.key} in its editor"}
           class="text-blue-700 dark:text-blue-300 hover:underline"
         >
           Open
-        </button>
+        </.item_link>
         <%!-- As the editor's Try: the example as a request in the Replay tab. --%>
-        <button
+        <.item_link
           :if={@row.missing == []}
-          type="button"
           id={@id <> "-try"}
-          data-workbench-open={ReplayItem.key_for(%{example: %{example_id: @row.example.id}})}
+          item={ReplayItem.key_for(%{example: %{example_id: @row.example.id}})}
           class="alternera-btn alternera-btn-secondary alternera-btn-xs"
         >
           Try
-        </button>
+        </.item_link>
       </div>
       <p :if={@description} class="whitespace-pre-line text-gray-600 dark:text-gray-300">
         {@description}

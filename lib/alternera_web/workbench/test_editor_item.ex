@@ -146,6 +146,18 @@ defmodule AlterneraWeb.Workbench.TestEditorItem do
 
   defp uuid?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
 
+  @impl AlterneraWeb.Workbench.Item
+  def path("new:" <> _uuid), do: nil
+  def path("new"), do: {"/tests/new", []}
+  def path("new?" <> seed), do: {"/tests/new", seed |> URI.query_decoder() |> Enum.to_list()}
+
+  def path(id) do
+    case String.split(id, @run) do
+      [test_id] -> {"/tests/#{test_id}/edit", []}
+      [test_id, run] -> {"/tests/#{test_id}/edit", test_run: run}
+    end
+  end
+
   # The editor opens in the layout the page's address names
   # (`?test_layout=`, which the editor's `LayoutAddress` hook keeps there).
   @impl AlterneraWeb.Workbench.Item
@@ -417,7 +429,10 @@ defmodule AlterneraWeb.Workbench.TestEditorItem do
 
   # The save's toast, with a link that opens the test again.
   defp notification(message, test),
-    do: TestEditorHost.saved_notification(message, test, "/tests/#{test.id}/edit")
+    do:
+      message
+      |> TestEditorHost.saved_notification(test, "/tests/#{test.id}/edit")
+      |> Map.put(:link_item, "test:#{test.id}")
 
   # The editor component's id: the test's, or its draft's for a new one.
   defp editor_id(%{test: %{id: id}}) when is_binary(id), do: id
@@ -432,7 +447,7 @@ defmodule AlterneraWeb.Workbench.TestEditorItem do
   """
   attr :state, :map, required: true
   attr :target, :string, required: true
-  attr :pane, :integer, required: true
+  attr :pane, :any, required: true, doc: "the pane's index, or `:page`"
 
   @impl AlterneraWeb.Workbench.Item
   def actions(assigns) do
@@ -477,6 +492,7 @@ defmodule AlterneraWeb.Workbench.TestEditorItem do
      |> assign(:state, tab.state)
      |> assign(:current_user, user)
      |> assign(:tenant_id, tab.tenant_id)
+     |> assign(:pane, assigns[:pane] || 0)
      |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))}
   end
 
@@ -485,7 +501,7 @@ defmodule AlterneraWeb.Workbench.TestEditorItem do
     assigns = assign(assigns, :editor_id, editor_id(assigns.state))
 
     ~H"""
-    <div id={Workbench.item_dom_id(@key)} data-workbench-item={@key}>
+    <div id={Workbench.item_dom_id(@key, @pane)} data-workbench-item={@key}>
       <.callout
         :if={@state.notice}
         id={@dom_prefix <> "wb-test-editor-notice"}

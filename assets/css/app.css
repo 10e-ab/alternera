@@ -283,6 +283,29 @@
   .alternera-page-bar-actions {
     @apply flex shrink-0 items-center gap-2;
   }
+  /* A Workbench item's buttons in its own page's bar (ItemLive): at the
+   * bar's size, the main one last. */
+  .alternera-item-actions {
+    @apply flex flex-row-reverse flex-wrap justify-end gap-2;
+  }
+  .alternera-item-actions > .alternera-btn {
+    @apply w-auto! px-3 py-1.5 text-xs whitespace-nowrap;
+  }
+  .alternera-item-actions > .alternera-btn-primary {
+    order: -1;
+  }
+  /* An edited item's page (ItemLive, `fill`): the item scrolls, and its
+   * buttons stay in a bar at the foot. */
+  .alternera-item-scroll {
+    @apply min-h-0 flex-1 overflow-y-auto bg-white p-4 dark:bg-gray-800 sm:px-6 lg:px-8;
+  }
+  .alternera-item-bar {
+    @apply sticky bottom-0 z-20 flex flex-none flex-wrap items-center gap-2 border-t border-gray-200 bg-white px-4 py-2 text-sm text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 sm:px-6 lg:px-8;
+  }
+  /* Side by side on a phone too, where the Workbench stacks them. */
+  .alternera-item-bar .alternera-btn {
+    @apply !w-auto;
+  }
   /* The page's name and what it belongs to (Components.PageHeading): one
    * line, the name cut off before anything else is. */
   .alternera-bar-heading {
@@ -477,6 +500,14 @@
   .alternera-sidebar [data-sliding] > .alternera-sidebar-sections:not([data-leaving]) {
     @apply relative;
   }
+  /* What the page left and the new one show, changing places over the
+   * sidebar (slideOver()): the second lies over the first. */
+  .alternera-sidebar-ghost {
+    @apply fixed z-40 overflow-hidden pointer-events-none bg-white dark:bg-gray-800;
+    & > div {
+      @apply absolute inset-0 overflow-hidden px-2.5 bg-white dark:bg-gray-800;
+    }
+  }
   .alternera-sidebar-title {
     @apply px-2 pt-2 pb-2.5 mb-1 border-b border-gray-200 dark:border-gray-700;
     /* Folded, a rule under the ways back; the page's bar has the name. */
@@ -589,6 +620,11 @@
    * not a `hidden` utility on the button, which would win over the shown
    * state; specific enough to win over `.alternera-btn`'s display. */
   html:not([data-workbench-ready]) .alternera-workbench-toggle {
+    display: none;
+  }
+
+  /* An item page's Open in Workbench, while No Workbench is chosen. */
+  html[data-workbench-none] .alternera-workbench-only {
     display: none;
   }
 

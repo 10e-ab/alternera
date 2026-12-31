@@ -93,12 +93,12 @@ defmodule AlterneraWeb.TestsCreateNeedsDeveloperTest do
       log =
         capture_log(fn ->
           for type <- ["mock", "spy"] do
-            assert {:error, {:live_redirect, %{to: "/tests", flash: %{"error" => @denied}}}} =
+            assert {:error, {:live_redirect, %{to: "/tests" <> _, flash: %{"error" => @denied}}}} =
                      live(conn, "/tests/new?type=#{type}")
           end
         end)
 
-      assert_refusal_logged(log, "TestsLive /tests/new", tenant.id)
+      assert_refusal_logged(log, "Workbench.TestEditorItem new test", tenant.id)
       assert tests(tenant) == []
     end
 
@@ -107,11 +107,11 @@ defmodule AlterneraWeb.TestsCreateNeedsDeveloperTest do
 
       log =
         capture_log(fn ->
-          assert {:error, {:live_redirect, %{to: "/tests", flash: %{"error" => @denied}}}} =
+          assert {:error, {:live_redirect, %{to: "/tests" <> _, flash: %{"error" => @denied}}}} =
                    live(conn, "/tests/new?type=mock&from_exchange=#{exchange.id}")
         end)
 
-      assert_refusal_logged(log, "TestsLive /tests/new", tenant.id)
+      assert_refusal_logged(log, "Workbench.TestEditorItem new test", tenant.id)
       assert tests(tenant) == []
     end
 
@@ -226,13 +226,13 @@ defmodule AlterneraWeb.TestsCreateNeedsDeveloperTest do
     test "is turned away from /tests/new like a log_viewer", %{conn: conn, tenant: tenant} do
       log =
         capture_log(fn ->
-          assert {:error, {:live_redirect, %{to: "/tests", flash: %{"error" => @denied}}}} =
+          assert {:error, {:live_redirect, %{to: "/tests" <> _, flash: %{"error" => @denied}}}} =
                    live(conn, "/tests/new?type=mock")
         end)
 
       # A disabled membership leaves the page no tenant at all (G15), so the
       # refusal names none.
-      assert_refusal_logged(log, "TestsLive /tests/new", nil)
+      assert_refusal_logged(log, "Workbench.TestEditorItem new test", nil)
       assert tests(tenant) == []
     end
   end

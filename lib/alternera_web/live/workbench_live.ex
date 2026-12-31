@@ -150,6 +150,20 @@ defmodule AlterneraWeb.WorkbenchLive do
   With nothing stored, `init` shows the tenant's latest named Workbench no
   other browser tab shows, minimised, and so does a tenant switch after
   saving and letting go of the one shown.
+
+  ## No Workbench
+
+  The switcher's first row is No Workbench (`none?`): no tab is held and
+  what is asked for opens as its page (`open_page/3`), the same requests as
+  before, from a link, the server or an item. The tabs left are kept as on
+  any switch: a named Workbench's in its row, Scratch's in `scratch`. A tab
+  whose changes would be lost asks first (`ask_before_leaving/1`).
+  The choice is the browser tab's, kept with the tabs in sessionStorage; the
+  hook also keeps the user's last one in localStorage, for a new browser tab.
+
+  A message sent to an item right after it was asked for
+  (`Workbench.send_item/3`) waits here (`handoff`) for its page, which asks
+  for it once mounted (`Workbench.take_handoff/2`).
   """
 
   use AlterneraWeb, :live_view
@@ -161,15 +175,11 @@ defmodule AlterneraWeb.WorkbenchLive do
   alias Alternera.Assistant.ConversationServer
   alias Alternera.Editing.Session
   alias Alternera.Editing.Sessions
-  alias Alternera.Pipelines.ApiDefinitions
-  alias Alternera.Pipelines.RequestDraft
-  alias Alternera.Pipelines.SchemaRegistry
-  alias Alternera.Pipelines.Triggers
-  alias Alternera.TenantFeatures
   alias AlterneraWeb.Live.Hooks.SaveExecutionTestHook
   alias AlterneraWeb.LiveUserAuth
   alias AlterneraWeb.PipelinesLive.TestReview
   alias AlterneraWeb.Workbench
+  alias AlterneraWeb.Workbench.Host
   alias AlterneraWeb.Workbench.Item
   alias AlterneraWeb.Workbench.PipelineFlowItem
   alias AlterneraWeb.Workbench.PipelineTestEditorItem
@@ -234,6 +244,10 @@ defmodule AlterneraWeb.WorkbenchLive do
       |> assign(:aside, %{})
       # The editing sessions this process holds open (`hold_new_drafts/1`).
       |> assign(:held_sessions, MapSet.new())
+      # No Workbench is chosen: items open as pages. `handoff` is the item
+      # last opened as one and what its page is to be told.
+      |> assign(:none?, false)
+      |> assign(:handoff, nil)
       |> assign(:saved_snapshot, nil)
       |> assign(:save_timer, nil)
       |> assign(:save_failed?, false)
@@ -314,9 +328,10 @@ defmodule AlterneraWeb.WorkbenchLive do
         id="workbench-state"
         hidden
         data-state={@frame_state}
-        data-name={if(@current, do: @current.name, else: "Workbench")}
+        data-none={to_string(@none?)}
+        data-name={button_name(@none?, @current)}
         data-count={length(@tabs.tabs)}
-      >{if(@current, do: @current.name, else: "Workbench")} · {length(@tabs.tabs)}</span>
+      >{button_name(@none?, @current)} · {length(@tabs.tabs)}</span>
 
       <%!-- Changes only a tab holds, whether it is drawn or not: a reload
            loses them, and the tenant switcher puts them out of sight. --%>
@@ -331,13 +346,19 @@ defmodule AlterneraWeb.WorkbenchLive do
       >
       </div>
 
-      <.palette_entries :if={@initialised?} current={@current} saved={@saved_list} />
+      <.palette_entries
+        :if={@initialised?}
+        current={@current}
+        none?={@none?}
+        saved={@saved_list}
+      />
 
       <Switcher.panel
         :if={@switcher}
         mode={@switcher}
         anchor={@switcher_anchor}
         current={@current}
+        none?={@none?}
         saved={@saved_list}
         held={@held}
         tab_count={length(@tabs.tabs)}
@@ -394,8 +415,8 @@ defmodule AlterneraWeb.WorkbenchLive do
       <.alternera_modal
         :if={@selected && !@tabs.minimised?}
         id="workbench-modal"
-        title={if(@split? or own_heading?(@selected), do: "", else: heading(@selected))}
-        aria_label={if(@split?, do: "Workbench", else: heading(@selected))}
+        title={if(@split? or own_heading?(@selected), do: "", else: Host.heading(@selected))}
+        aria_label={if(@split?, do: "Workbench", else: Host.heading(@selected))}
         float_header={not @split? and own_heading?(@selected)}
         close_button={not @split?}
         body_class={@split? && "flex min-h-0 flex-1 overflow-hidden bg-white dark:bg-gray-800"}
@@ -488,9 +509,7 @@ defmodule AlterneraWeb.WorkbenchLive do
               return_to={@page_url}
             />
           <% else %>
-            <.live_component
-              module={@selected.type}
-              id={"workbench-item:" <> @selected.key}
+            <Host.body
               tab={@selected}
               pane={0}
               in_frame?={title_center?(@selected, false)}
@@ -501,11 +520,7 @@ defmodule AlterneraWeb.WorkbenchLive do
           <% end %>
         </:body>
         <:actions :if={not @split?}>
-          {@selected.type.actions(%{
-            state: @selected.state,
-            target: "#" <> Workbench.item_dom_id(@selected.key),
-            pane: 0
-          })}
+          <Host.actions tab={@selected} pane={0} />
           <button
             :if={not item_closing?(@selected)}
             type="button"
@@ -533,13 +548,19 @@ defmodule AlterneraWeb.WorkbenchLive do
     """
   end
 
+  # What the sidebar's Workbench button says is chosen.
+  defp button_name(true, _current), do: "No Workbench"
+  defp button_name(false, nil), do: "Workbench"
+  defp button_name(false, %{name: name}), do: name
+
   # The command palette's entries for the other Workbenches: one per named
-  # Workbench, and Scratch while a named one shows, each opening it as its
+  # Workbench, Scratch and No Workbench, each choosing it as its
   # row in the switcher does. The palette lists what is laid out on the
   # page, so they are laid out but clipped away (sr-only), hidden from
   # assistive tech and the tab order, like the layout's Docs entries; and
   # kept while the Workbench's frame covers the page (`data-palette-global`).
   attr :current, :map, default: nil
+  attr :none?, :boolean, required: true
   attr :saved, :list, required: true
 
   defp palette_entries(assigns) do
@@ -551,7 +572,18 @@ defmodule AlterneraWeb.WorkbenchLive do
       class="sr-only"
       aria-hidden="true"
     >
-      <li :if={@current}>
+      <li :if={not @none?}>
+        <button
+          type="button"
+          id="workbench-palette-switch-none"
+          phx-click="switch"
+          phx-value-id="none"
+          tabindex="-1"
+        >
+          Switch Workbench: No Workbench
+        </button>
+      </li>
+      <li :if={@current || @none?}>
         <button
           type="button"
           id="workbench-palette-switch-scratch"
@@ -621,7 +653,7 @@ defmodule AlterneraWeb.WorkbenchLive do
           phx-click="select"
           phx-value-key={tab.key}
           aria-current={if(tab.key == @pane_selected, do: "page")}
-          title={heading(tab)}
+          title={Host.heading(tab)}
           class="min-w-0 truncate px-2 py-1 text-left font-medium"
         >
           {tab.title}
@@ -772,8 +804,8 @@ defmodule AlterneraWeb.WorkbenchLive do
       data-workbench-pane={@index}
       data-focused={to_string(@focused?)}
       aria-label={"Workbench pane #{@index + 1}" <> if(@focused?, do: " (focused)", else: "")}
-      data-palette-section={@tab && heading(@tab)}
-      data-palette-prefix={@tab && heading(@tab)}
+      data-palette-section={@tab && Host.heading(@tab)}
+      data-palette-prefix={@tab && Host.heading(@tab)}
       class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
       <div class={[
@@ -792,10 +824,8 @@ defmodule AlterneraWeb.WorkbenchLive do
         data-workbench-scroll
         class="min-h-0 flex-1 overflow-auto px-4 pb-4 pt-3 text-left"
       >
-        <.live_component
+        <Host.body
           :if={@drawn?}
-          module={@tab.type}
-          id={"workbench-item:" <> @tab.key}
           tab={@tab}
           pane={@index}
           current_user={@current_user}
@@ -808,11 +838,7 @@ defmodule AlterneraWeb.WorkbenchLive do
         id={"workbench-pane-#{@index}-actions"}
         class="flex shrink-0 flex-row-reverse flex-wrap items-center gap-2 border-t border-gray-200 bg-white px-3 py-2 dark:border-gray-700 dark:bg-gray-800"
       >
-        {@tab.type.actions(%{
-          state: @tab.state,
-          target: "#" <> Workbench.item_dom_id(@tab.key),
-          pane: @index
-        })}
+        <Host.actions tab={@tab} pane={@index} />
         <button
           :if={not item_closing?(@tab)}
           type="button"
@@ -847,14 +873,16 @@ defmodule AlterneraWeb.WorkbenchLive do
   def handle_event("init", params, %{assigns: %{active?: true}} = socket) do
     socket = put_page(socket, params["url"])
     stored = params["stored"]
+    socket = assign(socket, :none?, params["none"] == true)
 
     socket =
-      if is_map(stored),
+      if is_map(stored) and not socket.assigns.none?,
         do: socket |> put_stored_scratch(stored["scratch"]) |> restore(stored),
-        else: socket
+        else: put_stored_scratch(socket, stored["scratch"])
 
     socket =
       case stored do
+        _any when socket.assigns.none? -> socket
         %{"workbench" => %{"id" => id}} when is_binary(id) -> show_stored(socket, id)
         nil -> if Tabs.empty?(socket.assigns.tabs), do: attach_latest(socket), else: socket
         _scratch -> socket
@@ -934,9 +962,16 @@ defmodule AlterneraWeb.WorkbenchLive do
     minimised? = activate? and not frame_shown?(socket.assigns)
     socket = close_switcher(socket)
 
-    if target == current_target(socket.assigns.current),
-      do: {:noreply, if(activate?, do: socket, else: open_frame(socket))},
-      else: {:noreply, switch_to(socket, target, minimised?)}
+    cond do
+      target != current_target(socket.assigns) ->
+        {:noreply, switch_to(socket, target, minimised?)}
+
+      activate? or target == "none" ->
+        {:noreply, socket}
+
+      true ->
+        {:noreply, open_frame(socket)}
+    end
   end
 
   # Deletes the named Workbench shown; its tabs stay open, in Scratch.
@@ -961,9 +996,9 @@ defmodule AlterneraWeb.WorkbenchLive do
     {:noreply, put_page(socket, url)}
   end
 
-  # A link marked `data-workbench-open`, in the page's tenant.
+  # A link's item (`Components.ItemLink`), in the page's tenant.
   def handle_event("open", %{"item" => key}, %{assigns: %{active?: true}} = socket) do
-    {:noreply, with_history(socket, &open_item(&1, key, socket.assigns.page_tenant_id))}
+    {:noreply, open_requested(socket, key, socket.assigns.page_tenant_id)}
   end
 
   def handle_event("select", %{"key" => key}, socket),
@@ -1139,6 +1174,12 @@ defmodule AlterneraWeb.WorkbenchLive do
 
   # `Workbench.open/2` from a LiveView of the page, in the page's tenant.
   @impl true
+  def handle_info(
+        {:workbench_open, key, tenant_id},
+        %{assigns: %{active?: true, none?: true}} = socket
+      ),
+      do: {:noreply, open_page(socket, key, tenant_id || socket.assigns.page_tenant_id)}
+
   def handle_info({:workbench_open, key, tenant_id}, %{assigns: %{active?: true}} = socket) do
     socket =
       if tenant_id && tenant_id != socket.assigns.page_tenant_id,
@@ -1146,6 +1187,24 @@ defmodule AlterneraWeb.WorkbenchLive do
         else: socket
 
     {:noreply, with_history(socket, &open_item(&1, key, socket.assigns.page_tenant_id))}
+  end
+
+  # What the item just opened as a page is to be told, and its page asking.
+  def handle_info(
+        {:workbench_item, key, message},
+        %{assigns: %{none?: true, handoff: {key, waiting}}} = socket
+      ),
+      do: {:noreply, assign(socket, :handoff, {key, [message | waiting]})}
+
+  def handle_info({:workbench_handoff, key, page}, socket) do
+    case socket.assigns.handoff do
+      {^key, waiting} ->
+        for message <- Enum.reverse(waiting), do: send(page, {:workbench_item, key, message})
+        {:noreply, assign(socket, :handoff, nil)}
+
+      _another_or_none ->
+        {:noreply, socket}
+    end
   end
 
   # The selected item's component changed its state (a member opened).
@@ -1387,9 +1446,9 @@ defmodule AlterneraWeb.WorkbenchLive do
   # The tabs that would ask before closing and whose changes no server draft
   # keeps (`Item.keeps_draft?/1`), each with its asking state.
   defp loses_changes(tabs) do
-    Enum.flat_map(tabs, fn %{type: module} = tab ->
+    Enum.flat_map(tabs, fn tab ->
       with {:ask, state} <- ask_close(tab),
-           false <- implements?(module, :keeps_draft?, 1) and module.keeps_draft?(tab) do
+           false <- Host.keeps_draft?(tab) do
         [{tab, state}]
       else
         _nothing_lost -> []
@@ -1412,10 +1471,6 @@ defmodule AlterneraWeb.WorkbenchLive do
          |> notify_info("#{title} has unsaved changes. Save or discard them, then switch again.")}
     end
   end
-
-  # The frame's heading and the tab's tooltip (`Item.heading/1`, else the label).
-  defp heading(%{type: module, state: state, title: title}),
-    do: if(implements?(module, :heading, 1), do: module.heading(state), else: title)
 
   # An item with a heading of its own (an editor): no frame title above it.
   defp title_center?(_tab, true = _split?), do: false
@@ -1519,7 +1574,7 @@ defmodule AlterneraWeb.WorkbenchLive do
     end)
   end
 
-  defp offer(socket, %{type: module} = tab, message) do
+  defp offer(socket, tab, message) do
     %{tabs: tabs, current_user: user} = socket.assigns
 
     ctx = %{
@@ -1529,11 +1584,9 @@ defmodule AlterneraWeb.WorkbenchLive do
       pane: Tabs.pane_of(tabs, tab.key)
     }
 
-    with true <- implements?(module, :handle_info, 3),
-         {:ok, state, effects} <- module.handle_info(message, tab, ctx) do
-      {:ok, apply_effects(socket, tab.key, state, effects)}
-    else
-      _not_this_tab -> :unhandled
+    case Host.handle_info(message, tab, ctx) do
+      {:ok, state, effects} -> {:ok, apply_effects(socket, tab.key, state, effects)}
+      :unhandled -> :unhandled
     end
   end
 
@@ -1556,7 +1609,7 @@ defmodule AlterneraWeb.WorkbenchLive do
             else: {change(socket, &Tabs.rekey(&1, key, new_key)), new_key}
 
         {:notify, level, message}, {socket, key} ->
-          {notify(socket, level, message), key}
+          {Host.notify(socket, level, message), key}
 
         {:push_event, event, payload}, {socket, key} ->
           {push_event(socket, event, payload), key}
@@ -1570,11 +1623,6 @@ defmodule AlterneraWeb.WorkbenchLive do
 
     socket
   end
-
-  defp notify(socket, :success, message), do: notify_success(socket, message)
-  defp notify(socket, :error, message), do: notify_error(socket, message)
-  defp notify(socket, :warning, message), do: notify_warning(socket, message)
-  defp notify(socket, _info, message), do: notify_info(socket, message)
 
   defp implements?(module, function, arity), do: Item.implements?(module, function, arity)
 
@@ -1615,6 +1663,7 @@ defmodule AlterneraWeb.WorkbenchLive do
       |> Tabs.to_storage()
       |> Map.put(:workbench, current && %{id: current.id, name: current.name})
       |> Map.put(:scratch, scratch)
+      |> Map.put(:none, socket.assigns.none?)
 
     socket
     |> hold_new_drafts()
@@ -1790,16 +1839,42 @@ defmodule AlterneraWeb.WorkbenchLive do
     end
   end
 
-  # The switcher's name for the Workbench shown (`current`).
-  defp current_target(nil), do: "scratch"
-  defp current_target(%{id: id}), do: id
+  # The switcher's name for what is chosen.
+  defp current_target(%{none?: true}), do: "none"
+  defp current_target(%{current: nil}), do: "scratch"
+  defp current_target(%{current: %{id: id}}), do: id
 
   defp switch_to(socket, target, minimised?) do
     case ask_before_leaving(socket) do
       {:ask, socket} -> socket
+      :leave when target == "none" -> switch_to_none(socket)
       :leave when target == "scratch" -> switch_to_scratch(socket, minimised?)
       :leave -> switch_to_saved(socket, target, minimised?)
     end
+  end
+
+  # The user chose No Workbench or one: the hook keeps the last such choice
+  # for a new browser tab.
+  defp choose(%{assigns: %{none?: none?}} = socket, none?), do: socket
+
+  defp choose(socket, none?),
+    do: socket |> put_none(none?) |> push_event("workbench:choice", %{none: none?})
+
+  # What waited for an item's page is of no use to a tab.
+  defp put_none(socket, none?), do: assign(socket, none?: none?, handoff: nil)
+
+  defp switch_to_none(socket) do
+    kept? = not Tabs.empty?(socket.assigns.tabs)
+
+    socket
+    |> leave_current()
+    |> choose(true)
+    |> assign(:empty_open?, false)
+    |> persist()
+    |> notify_info(
+      "No Workbench is selected. Items open as pages." <>
+        if(kept?, do: " Your tabs are kept.", else: "")
+    )
   end
 
   defp switch_to_scratch(socket, minimised?) do
@@ -1807,6 +1882,7 @@ defmodule AlterneraWeb.WorkbenchLive do
 
     socket
     |> leave_current()
+    |> choose(false)
     |> assign(:scratch, nil)
     |> restore_snapshot(scratch, minimised?)
     |> keep_empty_open(minimised?)
@@ -1863,6 +1939,7 @@ defmodule AlterneraWeb.WorkbenchLive do
     _ = Saved.touch(socket.assigns.current_user, record)
 
     socket
+    |> choose(false)
     |> assign(:current, %{id: record.id, name: record.name, record: record})
     |> assign(:saved_snapshot, record.snapshot)
   end
@@ -1892,6 +1969,9 @@ defmodule AlterneraWeb.WorkbenchLive do
   # go, Scratch's tabs are kept (`scratch`). Its tabs close; what would be
   # lost with them was asked about before (`ask_before_leaving/1`), and the
   # other editors keep their drafts (`Item.deactivate/1`).
+  # No Workbench has no tab, and Scratch's are kept already.
+  defp leave_current(%{assigns: %{none?: true}} = socket), do: socket
+
   defp leave_current(socket) do
     socket =
       case socket.assigns.current do
@@ -2030,6 +2110,26 @@ defmodule AlterneraWeb.WorkbenchLive do
     end
   end
 
+  # What a link or the server asked for: a tab, or with No Workbench a page.
+  defp open_requested(%{assigns: %{none?: true}} = socket, key, tenant_id),
+    do: open_page(socket, key, tenant_id)
+
+  defp open_requested(socket, key, tenant_id),
+    do: with_history(socket, &open_item(&1, key, tenant_id))
+
+  # The hook does the navigation (`Workbench.navigate/3`), so a page with
+  # unsaved changes asks first.
+  defp open_page(socket, key, tenant_id) do
+    case Workbench.item_path(key, tenant_id) do
+      nil ->
+        Logger.warning("[Workbench] #{inspect(key)} has no page to open")
+        notify_error(socket, "That has no page of its own. Select a Workbench to open it.")
+
+      path ->
+        socket |> assign(:handoff, {key, []}) |> Workbench.navigate(path, false)
+    end
+  end
+
   # A link's tab, opened or brought forward, pulses once on the client
   # (`workbench:opened`): the swap is too fast to see otherwise. A tab
   # restored on a reload does not.
@@ -2097,53 +2197,12 @@ defmodule AlterneraWeb.WorkbenchLive do
   end
 
   defp load_tab(socket, key, tenant_id) do
-    with {:ok, {module, id}} <- parse(key),
-         :ok <- feature_on(tenant_id, key),
-         ctx = %{
-           current_user: socket.assigns.current_user,
-           tenant_id: tenant_id,
-           page_url: socket.assigns[:page_url]
-         },
-         {:ok, state} <- module.load(id, ctx),
-         :ok <- item_tenant_permitted(socket.assigns.current_user, state, tenant_id) do
-      key = if implements?(module, :key, 1), do: module.key(state), else: key
-
-      {:ok,
-       %{key: key, type: module, tenant_id: tenant_id, title: module.title(state), state: state}}
-    end
+    Host.load(key, %{
+      current_user: socket.assigns.current_user,
+      tenant_id: tenant_id,
+      page_url: socket.assigns[:page_url]
+    })
   end
-
-  # A tab of a feature the tenant turned off does not open
-  # (`Alternera.TenantFeatures`); one open when it was stays until closed.
-  defp feature_on(tenant_id, key) do
-    case AlterneraWeb.FeatureSurfaces.tab_off(tenant_id, key) do
-      nil -> :ok
-      feature -> {:error, {:turned_off, TenantFeatures.get(feature).name}}
-    end
-  end
-
-  # Several items (a trigger, a client, a reverse site, a schema, an
-  # example, an API definition) read their tenant out of the key, which the
-  # browser sends, rather than from `ctx.tenant_id`. A saved record is read
-  # with the user as actor and refused by the policies, but a `new` key reads
-  # no record, and the tab it built answered tenant-scoped reads (compiled
-  # versions, whether a pipeline is served, the body-transformation setting)
-  # for any tenant id the client wrote. A tab of a tenant other than the
-  # page's opens only for a user who may work in it.
-  defp item_tenant_permitted(user, %{tenant_id: item_tenant}, tenant_id)
-       when is_binary(item_tenant) and item_tenant != tenant_id do
-    # Membership and an enabled tenant, as the page's own tenant is
-    # resolved (`default_tenant/1`): a suspended tenant's item opens no tab.
-    case LiveUserAuth.resolve_tenant_from_params(%{"tenant_id" => item_tenant}, user) do
-      {:ok, _tenant} ->
-        :ok
-
-      {:error, reason} ->
-        {:error, "user #{user.id} may not open tenant #{item_tenant}: #{reason}"}
-    end
-  end
-
-  defp item_tenant_permitted(_user, _state, _tenant_id), do: :ok
 
   # sessionStorage is the browser's to edit; a value that is not a list
   # restores no tabs rather than crashing the mount.
@@ -2156,13 +2215,6 @@ defmodule AlterneraWeb.WorkbenchLive do
   end
 
   defp stored_items(_stored), do: []
-
-  defp parse(key) do
-    case Workbench.parse_key(key) do
-      {:ok, item} -> {:ok, item}
-      :error -> {:error, "not a Workbench item"}
-    end
-  end
 
   # The tabs kept across a reload, read again in their order.
   defp restore(socket, stored) do
@@ -2334,8 +2386,12 @@ defmodule AlterneraWeb.WorkbenchLive do
        when is_map_key(aside, tenant_id),
        do: bring_back(socket, tenant_id)
 
-  defp show_tenants(%{assigns: %{initialised?: true, active?: true}} = socket, _tenant_id, true),
-    do: socket |> attach_latest() |> persist()
+  defp show_tenants(
+         %{assigns: %{initialised?: true, active?: true, none?: false}} = socket,
+         _tenant_id,
+         true
+       ),
+       do: socket |> attach_latest() |> persist()
 
   defp show_tenants(socket, _tenant_id, _attach?), do: socket
 
@@ -2388,9 +2444,12 @@ defmodule AlterneraWeb.WorkbenchLive do
   # Scratch's, in Scratch.
   defp bring_back(socket, tenant_id) do
     {%{workbench: id, tabs: kept}, aside} = Map.pop(socket.assigns.aside, tenant_id)
-    socket = assign(socket, :aside, aside)
 
+    # Tabs come back, so No Workbench, if it was chosen meanwhile, ends here;
+    # it stays the user's last choice, for a new browser tab.
     socket
+    |> assign(:aside, aside)
+    |> put_none(false)
     |> show_left(id)
     |> change(fn tabs ->
       kept
@@ -2411,24 +2470,8 @@ defmodule AlterneraWeb.WorkbenchLive do
   # definition writes and releases, for that tab's Releases, and its
   # pipeline tests' verdicts, checks and runs, for a flow tab's Tests counts.
   defp follow_pipelines(old, new) do
-    if old do
-      Phoenix.PubSub.unsubscribe(Alternera.PubSub, "pipelines:#{old}")
-      Phoenix.PubSub.unsubscribe(Alternera.PubSub, RequestDraft.topic(old))
-      Phoenix.PubSub.unsubscribe(Alternera.PubSub, Triggers.tenant_topic(old))
-      Phoenix.PubSub.unsubscribe(Alternera.PubSub, SchemaRegistry.topic(old))
-      Phoenix.PubSub.unsubscribe(Alternera.PubSub, ApiDefinitions.topic(old))
-      Phoenix.PubSub.unsubscribe(Alternera.PubSub, "pipeline_tests:#{old}")
-    end
-
-    if new do
-      Phoenix.PubSub.subscribe(Alternera.PubSub, "pipelines:#{new}")
-      Phoenix.PubSub.subscribe(Alternera.PubSub, RequestDraft.topic(new))
-      Phoenix.PubSub.subscribe(Alternera.PubSub, Triggers.tenant_topic(new))
-      Phoenix.PubSub.subscribe(Alternera.PubSub, SchemaRegistry.topic(new))
-      Phoenix.PubSub.subscribe(Alternera.PubSub, ApiDefinitions.topic(new))
-      Phoenix.PubSub.subscribe(Alternera.PubSub, "pipeline_tests:#{new}")
-    end
-
+    if old, do: Host.unfollow_tenant(old)
+    if new, do: Host.follow_tenant(new)
     :ok
   end
 

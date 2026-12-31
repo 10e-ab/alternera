@@ -59,9 +59,18 @@
 //     reload without one), the frame stays where its first render centred
 //     it.
 //
+//   * No Workbench. While the user has chosen none (`data-none` on
+//     `#workbench-state`), a link's click is the link's: LiveView goes to
+//     the item's page. A button without an address still asks the server,
+//     which answers with a "workbench:navigate". <html> is marked
+//     (`data-workbench-none`) for what only a Workbench has use for. The
+//     choice is this browser tab's (sessionStorage); the user's last one is
+//     in localStorage too, where a new browser tab finds it.
+//
 // Storage can be missing or throw (a private window); the Workbench then
 // lasts until the next reload, and everything else still works.
 
+import { heldBack } from "./leave_guard";
 import * as S from "./workbench_state";
 import { PIN_MEDIA, htmlPin, normalizeTop, resolveTop } from "./modal_pin_state";
 
@@ -72,7 +81,17 @@ const queued = [];
 // Whether the Workbench takes this click: a link it opens as a tab stays on
 // the page, so nothing asks before leaving it (`UnsavedGuard`).
 export function takesClick(e) {
-  return Boolean(active && active.ready && S.plainClick(e) && S.itemToOpen(e.target));
+  return Boolean(opens() && S.plainClick(e) && S.itemToOpen(e.target) && !leavesToPage(e.target));
+}
+
+function opens() {
+  return Boolean(active && active.ready);
+}
+
+// No Workbench is chosen and the item's link has its page's address.
+function leavesToPage(target) {
+  const link = document.documentElement.dataset.workbenchNone && target.closest("[data-workbench-open]");
+  return Boolean(link && link.matches("a[href]"));
 }
 
 function pushOpen(item) {
@@ -86,9 +105,11 @@ function pushOpen(item) {
 document.addEventListener(
   "click",
   (e) => {
-    if (!active || !active.ready || !S.plainClick(e)) return;
+    if (!takesClick(e)) return;
     const item = S.itemToOpen(e.target);
-    if (!item) return;
+    // The click goes no further, so a menu the link is in hears of the pick
+    // from this instead (ActionsDropdown).
+    e.target.dispatchEvent(new CustomEvent("workbench:taken", { bubbles: true }));
     e.preventDefault();
     e.stopImmediatePropagation();
     active.pushEvent("open", { item });
@@ -134,9 +155,12 @@ document.addEventListener(
 function syncHeader(hookEl) {
   const state = hookEl && hookEl.querySelector("#workbench-state");
   const button = document.getElementById("workbench-switcher-toggle");
-  if (!state || !button) return;
+  if (!state) return;
   const count = Number(state.dataset.count || 0);
   const name = state.dataset.name || "Workbench";
+  if (state.dataset.none === "true") document.documentElement.dataset.workbenchNone = "true";
+  else delete document.documentElement.dataset.workbenchNone;
+  if (!button) return;
   const nameEl = button.querySelector("[data-workbench-name]");
   const countEl = button.querySelector("[data-workbench-count]");
   if (nameEl) nameEl.textContent = count > 0 ? `${name} ·` : name;
@@ -196,6 +220,29 @@ function readStored(userId) {
     return S.fromStored(window.sessionStorage.getItem(S.STORAGE_KEY), userId);
   } catch (_e) {
     return null;
+  }
+}
+
+function readNone(userId) {
+  try {
+    return S.noneChosen(
+      window.sessionStorage.getItem(S.STORAGE_KEY),
+      window.localStorage.getItem(S.CHOICE_STORAGE_KEY),
+      userId,
+    );
+  } catch (_e) {
+    return false;
+  }
+}
+
+function writeChoice(userId, payload) {
+  try {
+    window.localStorage.setItem(
+      S.CHOICE_STORAGE_KEY,
+      JSON.stringify(S.lastChoice(userId, payload)),
+    );
+  } catch (_e) {
+    // This browser tab's only.
   }
 }
 
@@ -310,7 +357,11 @@ const Workbench = {
     // pinned, so nothing is applied before the server has answered.
     this.pinTop = readPin(this.userId);
 
+    // Only what the user chose: No Workbench also ends when tabs come back
+    // with their tenant.
+    this.handleEvent("workbench:choice", (payload) => writeChoice(this.userId, payload));
     this.handleEvent("workbench:persist", (payload) => {
+      this.none = Boolean(payload.none);
       writeStored(this.userId, payload);
       markEntry(payload);
     });
@@ -330,7 +381,7 @@ const Workbench = {
       }
     });
     this.handleEvent("workbench:navigate", ({ href }) => {
-      if (href) this.js().navigate(href);
+      if (href && !heldBack(href)) this.js().navigate(href);
     });
     // The tab a link just opened or brought forward pulses once. A JS
     // transition, so a patch while it runs keeps the class.
@@ -392,7 +443,12 @@ const Workbench = {
     document.documentElement.dataset.workbenchReady = "true";
     syncHeader(this.el);
 
-    this.pushEvent("init", { url: window.location.href, stored: storedOnLoad(this.userId) });
+    this.none = readNone(this.userId);
+    this.pushEvent("init", {
+      url: window.location.href,
+      none: this.none,
+      stored: storedOnLoad(this.userId),
+    });
     // Events on one channel arrive in order, so what waited goes after init.
     this.ready = true;
     queued.splice(0).forEach((item) => this.pushEvent("open", { item }));
@@ -401,7 +457,11 @@ const Workbench = {
   // A reconnect mounts the Workbench process again, empty: hand it the
   // stored tabs once more.
   reconnected() {
-    this.pushEvent("init", { url: window.location.href, stored: readStored(this.userId) });
+    this.pushEvent("init", {
+      url: window.location.href,
+      none: this.none,
+      stored: readStored(this.userId),
+    });
     this.ready = true;
   },
 
@@ -581,6 +641,7 @@ const Workbench = {
 
   destroyed() {
     delete document.documentElement.dataset.workbenchReady;
+    delete document.documentElement.dataset.workbenchNone;
     this.el.removeEventListener("pointerdown", this.onPanePress, true);
     for (const [type, handler] of Object.entries(this.dragHandlers)) {
       this.el.removeEventListener(type, handler);

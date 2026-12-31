@@ -487,21 +487,13 @@ defmodule AlterneraWeb.ResourcesLive do
 
   # A Workbench item of the resource or its package, in the key's tenant.
   defp ui_request(socket, {:open, {:workbench, item_id, arg}}) do
-    with {:ok, key} <- ResourceUiItem.key_for(socket.assigns.ui_ctx, item_id, arg),
-         :ok <- Workbench.open(socket, key, tenant: :key) do
-      socket
-    else
+    case ResourceUiItem.key_for(socket.assigns.ui_ctx, item_id, arg) do
+      {:ok, key} ->
+        Workbench.open_or_queue(socket, key, tenant: :key)
+
       :error ->
         Logger.warning("Resources page: no Workbench item #{inspect(item_id)} to open")
         NotificationHelpers.notify_error(socket, "That Workbench item does not exist")
-
-      {:error, :not_running} ->
-        Logger.warning("Resources page: no Workbench on the page to open #{inspect(item_id)} in")
-
-        NotificationHelpers.notify_error(
-          socket,
-          "The Workbench is not open yet; reload the page and try again"
-        )
     end
   end
 
@@ -1530,18 +1522,16 @@ defmodule AlterneraWeb.ResourcesLive do
             >
               <.icon name="hero-squares-2x2" class="w-4 h-4 mr-1" /> {page.label}
             </.link>
-            <%!-- The package's Workbench items open as tabs (the Workbench
-                  hook takes `data-workbench-open`). --%>
-            <button
+            <%!-- The package's Workbench items open as tabs. --%>
+            <.item_link
               :for={item <- Map.get(@package_items, group.package_id, [])}
-              type="button"
               id={"resource-item-link-#{group.package_id}-#{item.id}"}
-              data-workbench-open={ResourceUiItem.key(@tenant_id, group.package_id, item.id)}
+              item={ResourceUiItem.key(@tenant_id, group.package_id, item.id)}
               title={item.description}
               class="alternera-btn alternera-btn-secondary alternera-btn-sm"
             >
               <.icon name="hero-rectangle-stack" class="w-4 h-4 mr-1" /> {item.label}
-            </button>
+            </.item_link>
           </div>
         </div>
         <.alternera_simple_table

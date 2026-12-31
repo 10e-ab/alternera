@@ -189,9 +189,6 @@ defmodule AlterneraWeb.TestsLive do
       )
       |> assign_test_write_access(socket.assigns[:mount_memberships])
       |> assign_tenant_admin(socket.assigns[:mount_memberships])
-      # The write access above was read for this mount; the `:new` action of
-      # the `handle_params/3` that follows takes it rather than read it again.
-      |> assign(:write_access_fresh, true)
       # Filter state - used for URL param handling, passed to TestsListTab
       |> assign(:filters, initial_filters)
       |> assign(:active_filter_count, 0)
@@ -314,12 +311,7 @@ defmodule AlterneraWeb.TestsLive do
 
     # Note: Tests are loaded by TestsListTab component, not here (avoids duplicate loading)
 
-    socket =
-      socket
-      |> apply_action(socket.assigns.live_action, params)
-      |> assign(:write_access_fresh, false)
-
-    {:noreply, socket}
+    {:noreply, apply_action(socket, socket.assigns.live_action, params)}
   end
 
   # Apply a `paused_at` URL-param change: update StreamBuffer delivery and inform
@@ -404,16 +396,6 @@ defmodule AlterneraWeb.TestsLive do
   end
 
   # Helper to add boolean param only if it differs from default
-  # The editor is a Workbench tab (`test:<id>`) and
-  # the page shows its list. The static render only draws the list: the
-  # connected mount opens the tab and patches the URL.
-  # `test_run` names one of its executions to show it on
-  # (`TestEditorItem`, an execution's Show in Test).
-  defp apply_action(socket, :edit, %{"id" => id} = params) do
-    run = if params["test_run"] in [nil, ""], do: "", else: "?run=" <> params["test_run"]
-    open_in_workbench(socket, "test:" <> id <> run)
-  end
-
   defp apply_action(socket, :history, %{"id" => id} = _params) do
     if Alternera.Licensing.feature_enabled?(:version_history) do
       case Ash.get(Test, id, actor: socket.assigns.current_user, tenant: socket.assigns.tenant_id) do
@@ -444,32 +426,6 @@ defmodule AlterneraWeb.TestsLive do
     end
   end
 
-  # Creating a test needs the tenant admin or developer role. The editor is
-  # refused before it opens, so nobody fills in a form the save then refuses.
-  # The role is read here rather than taken from the assigns: the monitor and
-  # the search page navigate to this route, and a role can change while a
-  # page is open. The one exception is the call straight after mount, whose
-  # assigns were read moments ago (`:write_access_fresh`).
-  defp apply_action(socket, :new, params) do
-    socket =
-      if socket.assigns[:write_access_fresh],
-        do: socket,
-        else: assign_test_write_access(socket)
-
-    case socket.assigns.test_write_access do
-      :granted ->
-        open_new_test_in_workbench(socket, params, :route)
-
-      access ->
-        %{current_user: user, tenant_id: tenant_id} = socket.assigns
-        TestWriteAccess.log_refusal("TestsLive /tests/new", user, tenant_id, access)
-
-        socket
-        |> put_flash(:error, TestWriteAccess.refusal_message(access, "create tests"))
-        |> push_navigate(to: ~p"/tests")
-    end
-  end
-
   defp apply_action(socket, :index, _params) do
     socket
     |> assign(:page_title, "Tests")
@@ -477,46 +433,17 @@ defmodule AlterneraWeb.TestsLive do
     |> assign(:return_to, nil)
   end
 
-  # `/tests/:id/edit` and `/tests/new`: the editor
-  # opens as a tab there (`Workbench.TestEditorItem`, which reads the test
-  # and refuses what it may not open) and the page behind is its list. The
-  # URL goes to the list, with the list's own parameters, once this
-  # handle_params is done (`:workbench_show_list`); the patch replaces the
-  # editor's URL, so Back does not open the editor again. The static render
-  # only draws the list; the connected mount opens the tab.
-  defp open_in_workbench(socket, key) do
-    socket = apply_action(socket, :index, %{})
-
-    if connected?(socket) do
-      send(self(), :workbench_show_list)
-      Workbench.open_or_queue(socket, key)
-    else
-      socket
-    end
-  end
-
-  # A new test's tab, seeded as the route or the list's New says (`type`,
-  # `from_exchange`). The route moves the page to the list; the list stays.
-  defp open_new_test_in_workbench(socket, params, from) do
+  # A new test's editor, seeded as the list's New says (`type`).
+  defp open_new_test(socket, params) do
     case TestEditorItem.new_key(params) do
-      {:ok, key} when from == :route ->
-        open_in_workbench(socket, key)
-
       {:ok, key} ->
         Workbench.open_or_queue(socket, key)
 
       {:error, reason} ->
         Logger.warning("[TestsLive] Refused new test editor: #{reason}")
-
-        if from == :route,
-          do: socket |> put_flash(:error, reason) |> push_navigate(to: ~p"/tests"),
-          else: notify_error(socket, reason)
+        notify_error(socket, reason)
     end
   end
-
-  # The list's parameters, without the editor routes' own.
-  defp list_params(url_params),
-    do: Map.drop(url_params || %{}, ["id", "type", "from_exchange", "test_run", "return_to"])
 
   # The compiled versions' type: a spy, else a mock (a probe is never compiled).
   defp parse_test_type(type), do: TestEditorHost.parse_test_type(type)
@@ -1775,13 +1702,6 @@ defmodule AlterneraWeb.TestsLive do
     end
   end
 
-  # An editor route opened its tab in the Workbench (`open_in_workbench/2`):
-  # the URL becomes the list's.
-  def handle_info(:workbench_show_list, socket) do
-    path = build_current_uri(list_params(socket.assigns.url_params))
-    {:noreply, push_patch(socket, to: path, replace: true)}
-  end
-
   def handle_info({:probe_complete, test_id, execution}, socket) do
     Logger.info("[Tests] Request test #{test_id} completed: #{execution.execution_result}")
 
@@ -2019,7 +1939,7 @@ defmodule AlterneraWeb.TestsLive do
 
     case TestWriteAccess.check(user, tenant_id) do
       :granted ->
-        {:noreply, open_new_test_in_workbench(socket, %{"type" => to_string(test_type)}, :list)}
+        {:noreply, open_new_test(socket, %{"type" => to_string(test_type)})}
 
       access ->
         {:noreply, refuse_test_create(socket, "new_test", access)}

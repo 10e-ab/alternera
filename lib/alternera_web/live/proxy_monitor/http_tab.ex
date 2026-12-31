@@ -56,7 +56,6 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   alias AlterneraWeb.ProxyMonitor.Shared.TabVisit
   alias AlterneraWeb.TestWriteAccess
   alias AlterneraWeb.Workbench
-  alias AlterneraWeb.Workbench.ReplayItem
   alias AlterneraWeb.Workbench.TestEditorItem
 
   # URL param carrying this tab's expanded rows (see RowExpansion).
@@ -964,16 +963,6 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     {:noreply, socket}
   end
 
-  # A Workbench tab, which reads the executions.
-  def handle_event("show_pipeline_executions", %{"exchange-id" => exchange_id}, socket) do
-    if socket.assigns[:current_user] && socket.assigns[:tenant_id] do
-      key = PipelineExecutionsLink.workbench_key(exchange_id)
-      {:noreply, Workbench.open_or_queue(socket, key)}
-    else
-      {:noreply, notify_error(socket, "No tenant assigned")}
-    end
-  end
-
   # The Pipelines badge: the innermost pipeline's flow, read on the click,
   # else the executions (`PipelineExecutionsLink.open_flow/4`).
   def handle_event("show_exchange_pipeline", %{"exchange-id" => exchange_id}, socket) do
@@ -1275,11 +1264,6 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   end
 
   # Handle create_mock - opens the editor for a test with type :mock
-  # Replay an exchange, in a Workbench tab
-  def handle_event("replay_exchange", %{"request_id" => request_id}, socket) do
-    {:noreply, Workbench.open_or_queue(socket, ReplayItem.key_for(%{exchange_id: request_id}))}
-  end
-
   def handle_event("create_mock", %{"request_id" => request_id}, socket) do
     {:noreply, open_test_editor(socket, "create_mock", request_id, :mock)}
   end

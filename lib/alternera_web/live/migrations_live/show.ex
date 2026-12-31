@@ -1273,19 +1273,16 @@ defmodule AlterneraWeb.MigrationsLive.Show do
         >
           Proposed for the spec
         </span>
-        <a
+        <.item_link
           :if={
             @can_write and @finding.exchange_ids != [] and @unit.pipeline_id != nil and
               @finding.where != "copy"
           }
-          href={~p"/monitor?monitor_tab=http"}
-          data-workbench-open={
-            FlowCompareItem.workbench_key(hd(@finding.exchange_ids), @unit.pipeline_id)
-          }
+          item={FlowCompareItem.workbench_key(hd(@finding.exchange_ids), @unit.pipeline_id)}
           class="text-blue-600 hover:underline dark:text-blue-400"
         >
           Open the newest request{if @from && length(@places) > 1, do: " in #{@from}"}
-        </a>
+        </.item_link>
         <span
           :if={@finding.status in [:accepted, :ignored] and @finding.decided_by_name}
           class="text-xs text-gray-600 dark:text-gray-300"

@@ -6,8 +6,7 @@ defmodule AlterneraWeb.Workbench.ApiDocsItem do
   (`Components.ApiDocsPanel`: version picker, Swagger UI, Try it out for the
   roles that may replay) without the definition's editor, for everyone who
   may read the definition. The Docs page (`PipelinesLive.ApiDocsLive`) is
-  the same at an address to share; every link to the docs carries both
-  (`data-workbench-open` and `navigate`).
+  the same at an address to share (`path/1`).
 
   A key may end in `?operation=<METHOD /path>` (`key/3`): the docs open at
   that operation, and asked again with another one, the open tab moves
@@ -64,6 +63,12 @@ defmodule AlterneraWeb.Workbench.ApiDocsItem do
 
   defp operation(query),
     do: query |> URI.decode_query() |> Map.get("operation") |> ApiDocsPanel.operation()
+
+  @impl Workbench.Item
+  def path(id) do
+    {tenant_id, definition_id, operation} = parse_id(id)
+    {"/pipelines/apis/#{definition_id}/docs", tenant_id: tenant_id, operation: operation}
+  end
 
   @impl Workbench.Item
   def load(id, %{current_user: user}) do
@@ -138,15 +143,14 @@ defmodule AlterneraWeb.Workbench.ApiDocsItem do
   # Called by the Workbench with a plain map, not through HEEx.
   def actions(assigns) do
     ~H"""
-    <button
+    <.item_link
       :if={@state.can_edit?}
-      type="button"
       id="workbench-api-docs-edit"
-      data-workbench-open={ApiDefinitionItem.key(@state.tenant_id, @state.definition_id)}
+      item={ApiDefinitionItem.key(@state.tenant_id, @state.definition_id)}
       class="alternera-btn alternera-btn-primary w-full sm:w-auto"
     >
       Edit
-    </button>
+    </.item_link>
     """
   end
 

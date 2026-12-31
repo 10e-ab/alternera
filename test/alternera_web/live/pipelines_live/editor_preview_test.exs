@@ -44,7 +44,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorPreviewTest do
 
       assert has_element?(
                view,
-               "#pipeline-preview-view-exchange[href='/search?exchange_id=#{ctx.exchange.id}']"
+               "#pipeline-preview-view-exchange[href='/exchanges/#{ctx.exchange.id}']"
              )
 
       # No click: the preview ran when the editor opened.

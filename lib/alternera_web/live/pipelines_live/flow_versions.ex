@@ -207,13 +207,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowVersions do
         <.icon name="hero-chevron-down" class="ml-1 h-3.5 w-3.5 shrink-0" />
       </:trigger>
       <:group>
-        <.link
+        <.item_link
           :for={entry <- @entries}
           id={"#{@id}-version-#{entry.key}"}
-          navigate={FlowComponents.flow_path(@pipeline_id, nil, entry.opts)}
-          data-workbench-open={
-            @workbench? && FlowComponents.workbench_key(@pipeline_id, nil, entry.opts)
-          }
+          item={FlowComponents.workbench_key(@pipeline_id, nil, entry.opts)}
+          tab?={@workbench?}
           aria-current={entry.current? && "true"}
           class="alternera-menu-item"
         >
@@ -223,7 +221,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowVersions do
             <span class="block text-xs text-gray-500 dark:text-gray-300">{entry.about}</span>
           </span>
           <.icon :if={entry.current?} name="hero-check" class="ml-2 h-4 w-4 shrink-0" />
-        </.link>
+        </.item_link>
       </:group>
     </.actions_menu>
     """

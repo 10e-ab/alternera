@@ -3,7 +3,7 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
   A pipeline's flow as a Workbench item (`AlterneraWeb.Workbench.Item`),
   keyed `"pipeline-flow:<pipeline id>"`: the diagram of the flow
   page (`PipelinesLive.Flow`), in a tab. Every Flow link of the app opens
-  it (`data-workbench-open`, `PipelinesLive.FlowComponents.workbench_key/1`):
+  it (`item_link`, `PipelinesLive.FlowComponents.workbench_key/1`):
   the pipelines list's rows, the editor's heading, the Pipeline Executions'
   cards and a Call step's callee, and inside a flow a wrapper's name and a
   Call step's details.
@@ -204,6 +204,27 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
       {revision, ""} when revision > 0 -> revision
       _other -> :invalid
     end
+  end
+
+  @impl AlterneraWeb.Workbench.Item
+  # The flow page reads the parameters the key has, but for the two revisions
+  # compared: it opens History, where they are picked.
+  def path("new:" <> _uuid), do: nil
+
+  def path(id) do
+    {pipeline_id, query} =
+      case String.split(id, "?", parts: 2) do
+        [pipeline_id, query] -> {pipeline_id, query |> URI.query_decoder() |> Enum.to_list()}
+        [pipeline_id] -> {pipeline_id, []}
+      end
+
+    query =
+      Enum.map(query, fn
+        {"compare", _revisions} -> {"pipeline_tab", "history"}
+        param -> param
+      end)
+
+    {"/pipelines/#{pipeline_id}/flow", query}
   end
 
   @impl AlterneraWeb.Workbench.Item

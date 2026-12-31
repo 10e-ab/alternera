@@ -446,4 +446,20 @@ defmodule AlterneraWeb.WorkbenchReleaseCompareTest do
     refute has_element?(view, "#p0-release-compare-api-versions-none")
     refute has_element?(view, "[id^='p0-release-compare-api-version-']")
   end
+
+  test "the page compares, and other sides take its place", ctx do
+    key = "release-compare:live..#{ctx.ready.id}"
+    {:ok, view, _html} = live(ctx.conn, AlterneraWeb.Workbench.item_path(key))
+    assert has_element?(view, "#page-release-compare-host-0", ctx.pipeline.name)
+
+    view |> element("#page-release-compare-pipeline-#{ctx.pipeline.id}-toggle") |> render_click()
+    assert has_element?(view, "#page-release-compare-pipeline-#{ctx.pipeline.id}-details")
+
+    view |> element("#workbench-release-compare-swap-page") |> render_click()
+
+    assert_redirect(
+      view,
+      AlterneraWeb.Workbench.item_path("release-compare:#{ctx.ready.id}..live", ctx.tenant.id)
+    )
+  end
 end

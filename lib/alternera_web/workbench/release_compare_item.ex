@@ -89,6 +89,12 @@ defmodule AlterneraWeb.Workbench.ReleaseCompareItem do
   defp side?(side), do: match?({:ok, _uuid}, Ecto.UUID.cast(side))
 
   @impl AlterneraWeb.Workbench.Item
+  def path(id) do
+    {:ok, from, to} = parse_id(id)
+    {"/pipelines/releases/compare", from: from, to: to}
+  end
+
+  @impl AlterneraWeb.Workbench.Item
   def load(id, %{current_user: user, tenant_id: tenant_id}) do
     with {:ok, from, to} <- parse_id(id),
          {:ok, releases} <- read_releases(tenant_id, user),
@@ -317,6 +323,7 @@ defmodule AlterneraWeb.Workbench.ReleaseCompareItem do
      |> assign(:state, tab.state)
      |> assign(:tenant_id, tab.tenant_id)
      |> assign(:current_user, assigns[:current_user])
+     |> assign(:pane, assigns[:pane] || 0)
      |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))}
   end
 
@@ -325,7 +332,7 @@ defmodule AlterneraWeb.Workbench.ReleaseCompareItem do
     assigns = assign(assigns, :p, assigns.dom_prefix <> "release-compare")
 
     ~H"""
-    <div id={Workbench.item_dom_id(@key)} data-workbench-item={@key} class="space-y-5">
+    <div id={Workbench.item_dom_id(@key, @pane)} data-workbench-item={@key} class="space-y-5">
       <.form
         for={%{}}
         id={"#{@p}-sides"}

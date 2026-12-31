@@ -277,6 +277,29 @@ defmodule AlterneraWeb.Router do
       live "/setup", SetupLive, :index
       live "/monitor", ProxyMonitorLive, :index
       live "/search", SearchLive, :index
+
+      # Items of the Workbench as pages: the action is the item's type
+      live "/exchanges/:id", ItemLive, :exchange
+      live "/exchanges/:id/trace", ItemLive, :trace
+      live "/exchanges/:id/pipelines", ItemLive, :"pipeline-executions"
+      live "/exchanges/:id/compare", ItemLive, :"flow-compare"
+      live "/exchanges/:id/compare-many", ItemLive, :"flow-compare-many"
+      live "/tests/executions/:id", ItemLive, :"test-execution"
+      live "/pipelines/releases/compare", ItemLive, :"release-compare"
+      live "/pipelines/schemas/:id/history", ItemLive, :"schema-history"
+      live "/pipelines/apis/:id/history", ItemLive, :"api-definition-history"
+      # Those that are edited; `new` in place of an id is one not saved yet
+      live "/clients/:id", ItemLive, :client
+      live "/reverse-sites/:id", ItemLive, :"reverse-site"
+      live "/pipelines/triggers/:id", ItemLive, :"pipeline-trigger"
+      live "/pipelines/schemas/:id", ItemLive, :schema
+      live "/pipelines/examples/:id", ItemLive, :example
+      live "/pipelines/apis/:id", ItemLive, :"api-definition"
+      live "/pipelines/tests/:id", ItemLive, :"pipeline-test"
+      live "/replay/:id", ItemLive, :replay
+      live "/replay/:source/:id", ItemLive, :replay
+      live "/resources/items/:owner/:id", ItemLive, :"resource-ui"
+
       live "/settings", SettingsLive, :index
 
       live "/admin", AdminLive, :index
@@ -331,11 +354,11 @@ defmodule AlterneraWeb.Router do
 
       # Tests
       live "/tests", TestsLive, :index
-      live "/tests/new", TestsLive, :new
+      live "/tests/new", ItemLive, :test
       # A simulation (`new` for one not saved yet) and one run of it
       live "/tests/simulations/:id", SimulationLive, :show
       live "/tests/simulations/:id/runs/:run_id", SimulationRunLive, :show
-      live "/tests/:id/edit", TestsLive, :edit
+      live "/tests/:id/edit", ItemLive, :test
       live "/tests/:id/history", TestsLive, :history
 
       # Observatory

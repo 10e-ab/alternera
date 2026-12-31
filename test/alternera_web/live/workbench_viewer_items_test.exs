@@ -414,8 +414,8 @@ defmodule AlterneraWeb.WorkbenchViewerItemsTest do
       show = "#p0-trace-modal-show-pipeline-executions-#{child.id}"
       assert has_element?(view, show <> "[data-workbench-open='pipeline-executions:#{child.id}']")
 
-      # The click the hook would catch, as the server gets it without one.
-      view |> element(show) |> render_click()
+      # What the hook sends for the click.
+      open(view, "pipeline-executions:#{child.id}")
 
       assert tab_keys(view) == ["trace:#{ctx.exchange.id}", "pipeline-executions:#{child.id}"]
     end

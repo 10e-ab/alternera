@@ -176,7 +176,7 @@ defmodule AlterneraWeb.WorkbenchExchangeItemTest do
       menu = "#actions_dropdown_p0-wb-exchange-detail_#{ctx.exchange.id}"
 
       assert has_element?(view, "#{menu} button[phx-click='create_mock']")
-      refute has_element?(view, "#{menu} button[phx-click='replay_exchange']")
+      refute has_element?(view, "#{menu} [data-workbench-open^='replay:']")
       refute has_element?(view, "#{menu} button[phx-click='add_host_to_ignore']")
       refute has_element?(view, "[phx-click='add_filter']")
     end
@@ -216,9 +216,10 @@ defmodule AlterneraWeb.WorkbenchExchangeItemTest do
       view = mount_workbench(conn)
       open(view, key(ctx.exchange))
 
-      view |> element("#workbench-exchange-replay") |> render_click()
-
       replay = "replay:#{ctx.exchange.id}"
+      assert has_element?(view, ~s(#workbench-exchange-replay[data-workbench-open="#{replay}"]))
+      open(view, replay)
+
       assert tab_keys(view) == [key(ctx.exchange), replay]
       assert has_element?(view, "##{Workbench.item_dom_id(replay)}-replay-form")
       # The recorded Authorization stays masked in the tab too.
@@ -291,8 +292,8 @@ defmodule AlterneraWeb.WorkbenchExchangeItemTest do
 
       assert attribute(view, show, "data-workbench-open") == key(ctx.exchange)
       href = attribute(view, show, "href")
-      assert URI.parse(href).path == "/search"
-      assert query(href) == %{"exchange_id" => ctx.exchange.id, "tenant_id" => ctx.tenant.id}
+      assert URI.parse(href).path == "/exchanges/#{ctx.exchange.id}"
+      assert query(href) == %{"tenant_id" => ctx.tenant.id}
     end
 
     test "the test editor's Linked Exchange has a Show", %{conn: conn} = ctx do

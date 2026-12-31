@@ -180,7 +180,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorUpstreamTest do
     # The recorded response in use: its status, when, and its exchange.
     for id <- ["pipeline-upstream-output", "pipeline-preview-upstream-output"] do
       assert has_element?(view, "##{id}[data-source='recorded']", "200 from the upstream on")
-      assert has_element?(view, "##{id}-exchange[href='/search?exchange_id=#{exchange.id}']")
+      assert has_element?(view, "##{id}-exchange[href='/exchanges/#{exchange.id}']")
     end
 
     assert has_element?(

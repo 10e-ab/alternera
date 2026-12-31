@@ -68,6 +68,7 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
   inside: what changed and how many steps ended in each outcome.
   """
   use Phoenix.Component
+  import AlterneraWeb.Components.ItemLink, only: [item_link: 1]
   import AlterneraWeb.Components.ActionsMenu, only: [actions_menu: 1]
   import AlterneraWeb.Components.Duration, only: [duration_text: 1]
 
@@ -465,15 +466,14 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
           >
             <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1 animate-spin" /> Updating…
           </span>
-          <.link
+          <.item_link
             :if={is_nil(@copy_at)}
             id={@dom_prefix <> "pipeline-preview-view-exchange"}
-            navigate={"/search?exchange_id=#{@exchange_id}"}
-            data-workbench-open={"exchange:#{@exchange_id}"}
+            item={"exchange:#{@exchange_id}"}
             class="alternera-btn alternera-btn-outline alternera-btn-xs"
           >
             <.icon name="hero-arrow-top-right-on-square" class="w-3.5 h-3.5 mr-1" /> View Exchange
-          </.link>
+          </.item_link>
           <%!-- The test belongs to the pipeline being edited (FR-013). --%>
           <button
             :if={@can_save_test}
@@ -855,18 +855,15 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
                    tab after this one. Beside
                    the summary, not in it: a control in a summary is not
                    reachable as itself by a screen reader. --%>
-              <.link
-                navigate={FlowComponents.flow_path(to_string(pipeline.id), @exchange_id)}
-                data-workbench-open={
-                  FlowComponents.workbench_key(to_string(pipeline.id), @exchange_id)
-                }
+              <.item_link
+                item={FlowComponents.workbench_key(to_string(pipeline.id), @exchange_id)}
                 id={"#{@dom_prefix}pipeline-preview-way-in-#{pipeline.id}-open"}
                 title="Open the pipeline's flow"
                 aria-label={"Edit #{pipeline.name || pipeline.id} in its flow"}
                 class="absolute right-2 top-1 inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
               >
                 <.icon name="hero-pencil" class="h-3.5 w-3.5" /> Edit
-              </.link>
+              </.item_link>
             </div>
           </div>
         </div>
@@ -1506,18 +1503,15 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
                      tab after this one. Beside
                      the summary, not in it: a control in a summary is not
                      reachable as itself by a screen reader. --%>
-                <.link
-                  navigate={FlowComponents.flow_path(to_string(pipeline.id), @exchange_id)}
-                  data-workbench-open={
-                    FlowComponents.workbench_key(to_string(pipeline.id), @exchange_id)
-                  }
+                <.item_link
+                  item={FlowComponents.workbench_key(to_string(pipeline.id), @exchange_id)}
                   id={"#{@dom_prefix}pipeline-preview-way-out-#{pipeline.id}-open"}
                   title="Open the pipeline's flow"
                   aria-label={"Edit #{pipeline.name || pipeline.id} in its flow"}
                   class="absolute right-2 top-1 inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
                 >
                   <.icon name="hero-pencil" class="h-3.5 w-3.5" /> Edit
-                </.link>
+                </.item_link>
               </div>
             </div>
             <div id={@dom_prefix <> "pipeline-preview-way-out-response"} class="space-y-2">
@@ -2709,15 +2703,14 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
               {called_line(@upstream.saved_output, @current_user)}
             <% else %>
               {recorded_line(@recorded, @current_user, @kind)}
-              <.link
+              <.item_link
                 :if={@recorded[:exchange_id]}
                 id={"#{@prefix}-output-exchange"}
-                navigate={"/search?exchange_id=#{@recorded[:exchange_id]}"}
-                data-workbench-open={"exchange:#{@recorded[:exchange_id]}"}
+                item={"exchange:#{@recorded[:exchange_id]}"}
                 class="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
               >
                 · View exchange
-              </.link>
+              </.item_link>
             <% end %>
           </p>
         </div>
@@ -3017,15 +3010,14 @@ defmodule AlterneraWeb.PipelinesLive.PreviewPanel do
           saved(@saved, :source)
         )} {ran_at(saved(@saved, :ran_at), @current_user)}
       </span>
-      <.link
+      <.item_link
         :if={saved(@saved, :exchange_id)}
         id={@ids.exchange}
-        navigate={"/search?exchange_id=#{saved(@saved, :exchange_id)}"}
-        data-workbench-open={"exchange:#{saved(@saved, :exchange_id)}"}
+        item={"exchange:#{saved(@saved, :exchange_id)}"}
         class="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
       >
         View exchange
-      </.link>
+      </.item_link>
       {render_slot(@actions)}
     </div>
     <p

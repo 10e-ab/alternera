@@ -17,7 +17,6 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
   alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.Live.Shared.Pagination
   alias AlterneraWeb.TenantShow.{ClientUsage, ReverseSiteForm, SiteKeyExchange}
-  alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.ReverseSiteItem
 
   @scheme_options [{"http", "HTTP"}, {"https", "HTTPS"}]
@@ -175,20 +174,6 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
   # A site is edited in a Workbench tab (`Workbench.ReverseSiteItem`). The
   # key names this page's tenant, so the Workbench keeps its own
   # (`tenant: :key`).
-  def handle_event("new_site", _params, socket), do: {:noreply, open_editor(socket, :new)}
-
-  def handle_event("edit_site", %{"id" => id}, socket) do
-    case find_site(socket, id) do
-      nil ->
-        Logger.warning("Reverse site not found for edit: #{id}")
-        notify_parent({:error, "Reverse site not found"})
-        {:noreply, socket}
-
-      site ->
-        {:noreply, open_editor(socket, site.id)}
-    end
-  end
-
   def handle_event("toggle_site", %{"id" => id}, socket) do
     case find_site(socket, id) do
       nil ->
@@ -318,11 +303,6 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
   end
 
   defp find_site(socket, id), do: Map.get(socket.assigns.sites_by_id, id)
-
-  defp open_editor(socket, site_id) do
-    key = ReverseSiteItem.key(socket.assigns.tenant_id, site_id)
-    Workbench.open_or_queue(socket, key, tenant: :key)
-  end
 
   defp reload_sites(socket) do
     sites = ReverseSiteForm.load_sites(socket.assigns.tenant_id, socket.assigns.current_user)

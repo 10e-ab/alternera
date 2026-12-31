@@ -46,8 +46,8 @@ defmodule AlterneraWeb.Workbench.Item do
     * `keeps_draft?/1`: whether the unsaved changes `request_close/1` asks
       about outlast the tab, in a draft on the server that opening it again
       finds. Without the callback they do not: they are the tab's alone, so
-      a switch of Workbench asks first too, and a switch of tenant sets the
-      tab aside.
+      a switch of Workbench asks first too, as does leaving the item's own
+      page, and a switch of tenant sets the tab aside.
     * `new_draft_key/1`: the editing session that holds the draft of a
       document not saved yet, or nil. It goes when nobody is in it, so the
       Workbench holds it while the tab is there, drawn or not.
@@ -98,7 +98,7 @@ defmodule AlterneraWeb.Workbench.Item do
           current_user: term(),
           tenant_id: String.t() | nil,
           shown?: boolean(),
-          pane: non_neg_integer() | nil
+          pane: AlterneraWeb.Workbench.place() | nil
         }
 
   @optional_callbacks key: 1,
@@ -138,6 +138,15 @@ defmodule AlterneraWeb.Workbench.Item do
 
   @doc "Whether `id` (the key after the type) names something of this type."
   @callback valid_id?(id :: String.t()) :: boolean()
+
+  @doc """
+  The address that shows `id` (one `valid_id?/1` took) without the
+  Workbench: a path and its query, whose nil values are left out, or nil
+  while the item has no page. An item with its tenant in the id gives it as
+  `tenant_id`. Asked through `AlterneraWeb.Workbench.item_path/2`.
+  """
+  @callback path(id :: String.t()) ::
+              {path :: String.t(), query :: [{atom() | String.t(), String.t() | nil}]} | nil
 
   @doc "Reads what the tab shows; `{:error, reason}` opens nothing (the caller logs it)."
   @callback load(id :: String.t(), ctx()) :: {:ok, state :: term()} | {:error, term()}

@@ -45,6 +45,9 @@ defmodule AlterneraWeb.Workbench.TestExecutionItem do
   def valid_id?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
 
   @impl AlterneraWeb.Workbench.Item
+  def path(id), do: {"/tests/executions/#{id}", []}
+
+  @impl AlterneraWeb.Workbench.Item
   def load(id, %{current_user: user, tenant_id: tenant_id}) do
     case TestExecutionView.load(id, user, tenant_id) do
       {:ok, execution} ->
@@ -92,7 +95,7 @@ defmodule AlterneraWeb.Workbench.TestExecutionItem do
       id={Workbench.pane_id("workbench-test-execution-view-exchange", @pane)}
       phx-click="view_exchange"
       phx-target={@target}
-      class="alternera-btn alternera-btn-primary w-full sm:w-auto"
+      class="alternera-btn alternera-btn-secondary w-full sm:w-auto"
     >
       <.icon name="hero-arrow-top-right-on-square" class="w-4 h-4 mr-1.5" /> View Exchange
     </button>
@@ -114,6 +117,7 @@ defmodule AlterneraWeb.Workbench.TestExecutionItem do
       |> assign(:tenant_id, tab.tenant_id)
       |> assign(:timezone, assigns[:timezone] || "UTC")
       |> assign(:return_to, assigns[:return_to])
+      |> assign(:pane, assigns[:pane] || 0)
       |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))
 
     {:ok, if(first?, do: assign_context(socket, user, tab.tenant_id), else: socket)}
@@ -132,7 +136,7 @@ defmodule AlterneraWeb.Workbench.TestExecutionItem do
   def render(assigns) do
     ~H"""
     <div
-      id={Workbench.item_dom_id(@key)}
+      id={Workbench.item_dom_id(@key, @pane)}
       data-workbench-item={@key}
       class="space-y-4"
     >

@@ -9,7 +9,6 @@ defmodule AlterneraWeb.TestsLiveMountTest do
   """
 
   use AlterneraWeb.ConnCase, async: true
-  import AlterneraWeb.WorkbenchHelpers, only: [asked_tab: 1]
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
@@ -94,7 +93,7 @@ defmodule AlterneraWeb.TestsLiveMountTest do
     } do
       test_record = create_test(tenant)
       {:ok, view, _html} = live(log_in_user(conn, user), "/tests/#{test_record.id}/edit")
-      assert asked_tab(view) == "test:#{test_record.id}"
+      assert has_element?(view, "#item-page #page-test-editor-form")
     end
   end
 

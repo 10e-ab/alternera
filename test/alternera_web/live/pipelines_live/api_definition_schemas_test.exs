@@ -177,18 +177,20 @@ defmodule AlterneraWeb.PipelinesLive.ApiDefinitionSchemasTest do
       order = schema!(ctx, "shop/Order")
       view = open_schemas(ctx, ctx.shop)
 
-      view |> element("#p0-api-definition-schema-open-#{order.id}") |> render_click()
-
-      assert SchemaItem.key(ctx.tenant.id, order.id) in tab_keys(view)
+      key = SchemaItem.key(ctx.tenant.id, order.id)
+      row = "#p0-api-definition-schema-open-#{order.id}"
+      assert has_element?(view, ~s(a#{row}[data-workbench-open="#{key}"]))
     end
 
     test "New schema opens a new schema under the namespace, typed by its short name", ctx do
       view = open_schemas(ctx, ctx.shop)
       assert has_element?(view, "#p0-api-definition-schemas-empty")
 
-      view |> element("#p0-api-definition-schemas-new") |> render_click()
-
       new_key = SchemaItem.key(ctx.tenant.id, {:new, "shop"})
+      new = "#p0-api-definition-schemas-new"
+      assert has_element?(view, ~s(a#{new}[data-workbench-open="#{new_key}"]))
+      render_hook(view, "open", %{"item" => new_key})
+
       assert new_key in tab_keys(view)
       assert has_element?(view, "#p0-pipelines-schema-namespace", "shop/")
 

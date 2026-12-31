@@ -3499,11 +3499,6 @@ defmodule AlterneraWeb.Tests.TestsListTab do
   defp shown_tree(%{assigns: %{view_mode: :labels, labels_tree: tree}}), do: tree
   defp shown_tree(_socket), do: nil
 
-  # The chip's link to a test: the editor on this page, with the list's own
-  # params (view, filters, a per-tab tenant) kept, as the row menu's Edit does.
-  defp edit_test_path(url_params, id),
-    do: "/tests/#{id}/edit?" <> URI.encode_query(Map.delete(url_params || %{}, "id"))
-
   # The "not on this page" chip is about the list as it was shown: a load
   # for another page, sort, filter or view starts it afresh. The batch's own
   # reload shows the same list and keeps it.

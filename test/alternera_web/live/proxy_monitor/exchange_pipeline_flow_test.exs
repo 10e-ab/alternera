@@ -182,9 +182,12 @@ defmodule AlterneraWeb.ProxyMonitor.ExchangePipelineFlowTest do
       assert render(show) =~ "Show"
       refute render(show) =~ "All steps"
 
-      render_click(show)
-      item = "pipeline-executions:#{ctx.exchange.id}"
-      assert_push_event(view, "workbench:open", %{item: ^item})
+      assert attribute(
+               view,
+               "#show-pipeline-executions-#{ctx.exchange.id}",
+               "data-workbench-open"
+             ) ==
+               "pipeline-executions:#{ctx.exchange.id}"
     end
   end
 
@@ -200,10 +203,6 @@ defmodule AlterneraWeb.ProxyMonitor.ExchangePipelineFlowTest do
                "#show-pipeline-executions-#{ctx.exchange.id}" <>
                  "[data-workbench-open='pipeline-executions:#{ctx.exchange.id}']"
              )
-
-      render_click(link)
-      item = "pipeline-executions:#{ctx.exchange.id}"
-      assert_push_event(view, "workbench:open", %{item: ^item})
     end
   end
 

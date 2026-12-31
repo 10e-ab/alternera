@@ -200,6 +200,18 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
   defp uuid?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
 
   @impl Workbench.Item
+  def path(id) do
+    case parse_id(id) do
+      {tenant_id, {:new, kind, pipeline_id}} ->
+        {"/pipelines/triggers/new",
+         kind: to_string(kind), pipeline: pipeline_id, tenant_id: tenant_id}
+
+      {tenant_id, trigger_id} ->
+        {"/pipelines/triggers/#{trigger_id}", tenant_id: tenant_id}
+    end
+  end
+
+  @impl Workbench.Item
   def load(id, %{current_user: current_user}) do
     {tenant_id, trigger_id} = parse_id(id)
 
@@ -320,7 +332,7 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
   """
   attr :state, :map, required: true
   attr :target, :string, required: true
-  attr :pane, :integer, required: true
+  attr :pane, :any, required: true, doc: "the pane it is in (`Workbench.pane_id/2`)"
 
   @impl Workbench.Item
   def actions(assigns) do
@@ -680,6 +692,7 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
     socket =
       socket
       |> assign(:key, tab.key)
+      |> assign(:pane, assigns[:pane] || 0)
       |> assign(:state, tab.state)
       |> assign(:current_user, current_user)
       |> assign(:now, DateTime.utc_now())
@@ -1292,7 +1305,7 @@ defmodule AlterneraWeb.Workbench.TriggerItem do
       )
 
     ~H"""
-    <div id={Workbench.item_dom_id(@key)} data-workbench-item={@key} class="text-sm">
+    <div id={Workbench.item_dom_id(@key, @pane)} data-workbench-item={@key} class="text-sm">
       <form id={@dom_prefix <> "form"} phx-change="change" phx-submit="save" phx-target={@myself}>
         <div class="flex flex-wrap items-center gap-x-4 gap-y-2 pb-4 border-b border-gray-200 dark:border-gray-700">
           <div class="flex-1 min-w-[14rem]">

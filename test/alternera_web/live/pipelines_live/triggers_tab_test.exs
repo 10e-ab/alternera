@@ -457,9 +457,9 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
       view |> element("#pipelines-trigger-details-run-#{trigger.id}") |> render_click()
       assert has_element?(view, "#pipelines-triggers-error-text", "switched off")
 
-      view |> element("#pipelines-trigger-details-edit-#{trigger.id}") |> render_click()
       edit_key = TriggerItem.key(ctx.tenant.id, trigger.id)
-      assert_push_event(view, "workbench:open", %{item: ^edit_key})
+      edit = "#pipelines-trigger-details-edit-#{trigger.id}"
+      assert has_element?(view, ~s(a#{edit}[data-workbench-open="#{edit_key}"]))
     end
 
     test "deletes a trigger", ctx do
@@ -478,17 +478,14 @@ defmodule AlterneraWeb.PipelinesLive.TriggersTabTest do
       {:ok, view, _html} = live(ctx.conn, @tab_path)
 
       # New offers the two kinds, as the Tests page offers a mock or a spy.
-      view |> element("#pipelines-triggers-new-schedule") |> render_click()
-      schedule_key = TriggerItem.key(ctx.tenant.id, {:new, :schedule})
-      assert_push_event(view, "workbench:open", %{item: ^schedule_key})
-
-      view |> element("#pipelines-triggers-new-source") |> render_click()
-      source_key = TriggerItem.key(ctx.tenant.id, {:new, :source})
-      assert_push_event(view, "workbench:open", %{item: ^source_key})
-
-      view |> element("#pipelines-trigger-edit-#{trigger.id}") |> render_click()
-      edit_key = TriggerItem.key(ctx.tenant.id, trigger.id)
-      assert_push_event(view, "workbench:open", %{item: ^edit_key})
+      for {link, id} <- [
+            {"#pipelines-triggers-new-schedule", {:new, :schedule}},
+            {"#pipelines-triggers-new-source", {:new, :source}},
+            {"#pipelines-trigger-edit-#{trigger.id}", trigger.id}
+          ] do
+        key = TriggerItem.key(ctx.tenant.id, id)
+        assert has_element?(view, ~s(a#{link}[data-workbench-open="#{key}"]))
+      end
     end
 
     test "a member who is not a tenant admin sees no write controls", ctx do

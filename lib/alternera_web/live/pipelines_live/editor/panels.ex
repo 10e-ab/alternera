@@ -69,6 +69,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Panels do
 
   require Logger
 
+  import AlterneraWeb.Components.ItemLink, only: [item_link: 1]
   import AlterneraWeb.Components.Callout, only: [callout: 1]
   import AlterneraWeb.Components.HelpLink, only: [help_link: 1]
   import AlterneraWeb.Components.Icon, only: [icon: 1]
@@ -718,18 +719,15 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Panels do
             </span>
             <%!-- Its flow, previewing the exchange this editor previews: a
                  Workbench tab after this one. --%>
-            <.link
+            <.item_link
               id={"#{@dom_prefix}pipeline-nesting-inner-#{entry.pipeline.id}-open"}
-              navigate={FlowComponents.flow_path(to_string(entry.pipeline.id), @exchange_id)}
-              data-workbench-open={
-                FlowComponents.workbench_key(to_string(entry.pipeline.id), @exchange_id)
-              }
+              item={FlowComponents.workbench_key(to_string(entry.pipeline.id), @exchange_id)}
               title="Open the pipeline's flow"
               aria-label={"Edit #{entry.pipeline.name} in its flow"}
               class="ml-auto inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
             >
               <.icon name="hero-pencil" class="h-3.5 w-3.5" /> Edit
-            </.link>
+            </.item_link>
           </li>
         </ul>
       </div>
@@ -797,18 +795,15 @@ defmodule AlterneraWeb.PipelinesLive.Editor.Panels do
             </span>
             <%!-- Its flow, previewing the exchange this editor previews: a
                  Workbench tab after this one. --%>
-            <.link
+            <.item_link
               id={"#{@dom_prefix}pipeline-nesting-wrapper-#{entry.pipeline.id}-open"}
-              navigate={FlowComponents.flow_path(to_string(entry.pipeline.id), @exchange_id)}
-              data-workbench-open={
-                FlowComponents.workbench_key(to_string(entry.pipeline.id), @exchange_id)
-              }
+              item={FlowComponents.workbench_key(to_string(entry.pipeline.id), @exchange_id)}
               title="Open the pipeline's flow"
               aria-label={"Edit #{entry.pipeline.name} in its flow"}
               class="ml-auto inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
             >
               <.icon name="hero-pencil" class="h-3.5 w-3.5" /> Edit
-            </.link>
+            </.item_link>
           </li>
         </ul>
       </div>

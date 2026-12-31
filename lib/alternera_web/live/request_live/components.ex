@@ -14,6 +14,7 @@ defmodule AlterneraWeb.RequestLive.Components do
 
   use Phoenix.Component
 
+  import AlterneraWeb.Components.ItemLink, only: [item_link: 1]
   import AlterneraWeb.CoreComponents, only: [icon: 1]
   import Alternera.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
   import AlterneraWeb.AlterneraButton, only: [alternera_button: 1]
@@ -162,7 +163,6 @@ defmodule AlterneraWeb.RequestLive.Components do
 
   attr :groups, :list, required: true, doc: "`Work.PipelineChanges.for_request/4`"
   attr :built, :boolean, required: true, doc: "whether the request was ever built"
-  attr :link, :any, required: true, doc: "a path to the page's href, keeping its tenant"
   attr :zone, :string, required: true, doc: "the reader's time zone"
 
   @doc """
@@ -206,13 +206,12 @@ defmodule AlterneraWeb.RequestLive.Components do
               id={"request-pipeline-work-#{group.build || "coming"}-#{range.task_id}-#{range.pipeline_id}"}
             >
               <td>
-                <.link
+                <.item_link
                   :if={range.pipeline}
                   class="alternera-open-link"
-                  navigate={@link.(FlowComponents.flow_path(range.pipeline_id))}
-                  data-workbench-open={FlowComponents.workbench_key(range.pipeline_id)}
+                  item={FlowComponents.workbench_key(range.pipeline_id)}
                   title="Open the pipeline as it is now"
-                >{range.pipeline.name}</.link>
+                >{range.pipeline.name}</.item_link>
                 <span :if={is_nil(range.pipeline)}>A pipeline you cannot see</span>
               </td>
               <td class="tabular-nums whitespace-nowrap">
@@ -234,18 +233,17 @@ defmodule AlterneraWeb.RequestLive.Components do
                 >{range.task.title}</.link>
               </td>
               <td class="text-right">
-                <.link
+                <.item_link
                   :if={range.pipeline}
                   class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-                  navigate={@link.(FlowComponents.flow_path(range.pipeline_id, nil, tab: :history))}
-                  data-workbench-open={
+                  item={
                     if range.from > 0,
                       do: "pipeline-flow:#{range.pipeline_id}?compare=#{range.from},#{range.to}",
                       else: FlowComponents.workbench_key(range.pipeline_id, nil, tab: :history)
                   }
                 >
                   {if range.from > 0, do: "Compare", else: "Open"}
-                </.link>
+                </.item_link>
               </td>
             </tr>
           </tbody>
@@ -1213,7 +1211,7 @@ defmodule AlterneraWeb.RequestLive.Components do
   attr :drafts, :map, default: %{}, doc: "pipeline ids to the request whose draft is opened"
 
   # The pipeline that runs a built flow, by name, linked to it: a
-  # Workbench tab (`data-workbench-open`, `Workbench.PipelineFlowItem`). From a request
+  # Workbench tab (`item_link`, `Workbench.PipelineFlowItem`). From a request
   # that holds a draft of it, the link opens that draft.
   defp pipeline_link(assigns) do
     draft = assigns.drafts[assigns.flow["pipeline_id"]]
@@ -1224,15 +1222,14 @@ defmodule AlterneraWeb.RequestLive.Components do
       <% not built?(@flow) -> %>
         Not built yet
       <% (name = @names[@flow["pipeline_id"]]) && @href -> %>
-        <.link
+        <.item_link
           id={@id}
-          navigate={@href.(FlowComponents.flow_path(@flow["pipeline_id"], nil, @version))}
-          data-workbench-open={FlowComponents.workbench_key(@flow["pipeline_id"], nil, @version)}
+          item={FlowComponents.workbench_key(@flow["pipeline_id"], nil, @version)}
           class="alternera-open-link"
           title={if @version == [], do: "Open the pipeline", else: "Open this request's draft of it"}
         >
           {name}
-        </.link>
+        </.item_link>
       <% name = @names[@flow["pipeline_id"]] -> %>
         {name}
       <% true -> %>

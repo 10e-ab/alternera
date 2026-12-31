@@ -845,12 +845,12 @@ defmodule AlterneraWeb.PipelinesLive.SchemaForm do
             <%= cond do %>
               <% use.kind == :test -> %>
                 <span class="text-gray-500 dark:text-gray-300">test</span>
-                <.link
-                  navigate={~p"/tests/#{use.test_id}/edit"}
+                <.item_link
+                  item={"test:" <> use.test_id}
                   class="text-blue-700 dark:text-blue-300 hover:underline"
                 >
                   {use.test_name}
-                </.link>
+                </.item_link>
               <% use.kind == :pipeline_test -> %>
                 <.link
                   navigate={~p"/pipelines/#{use.pipeline_id}/flow"}

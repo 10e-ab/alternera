@@ -28,15 +28,13 @@
   <.alternera_section title="Clients">
     <:action>
       <.help_link topic={:clients} />
-      <.alternera_button
+      <.item_link
+        item={ClientItem.key(@tenant.id, :new)}
         id="new-client"
-        type="button"
-        variant="primary"
-        phx-click="new_client"
-        phx-target={@myself}
+        class="alternera-btn alternera-btn-primary"
       >
         New Client
-      </.alternera_button>
+      </.item_link>
     </:action>
 
     <.callout
@@ -260,16 +258,14 @@
 
       <:col :let={user} label="Actions" class="w-32">
         <div class="flex items-center gap-3 sm:gap-2">
-          <button
+          <.item_link
+            item={ClientItem.key(@tenant.id, user.id)}
             id={"edit-client-#{user.id}"}
-            phx-click="edit_client"
-            phx-target={@myself}
-            phx-value-id={user.id}
             title="Edit client"
             class="text-indigo-600 hover:text-indigo-800 dark:text-indigo-400"
           >
             <.icon name="hero-pencil-square" class="w-4 h-4" />
-          </button>
+          </.item_link>
           <button
             id={"toggle-client-#{user.id}"}
             phx-click="toggle_client"

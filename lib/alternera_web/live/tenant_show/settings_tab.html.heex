@@ -2045,15 +2045,12 @@
               :for={{id, name} <- @body_off_confirm.refuse}
               id={"body-transformations-off-refuse-#{id}"}
             >
-              <.link
-                navigate={AlterneraWeb.PipelinesLive.FlowComponents.flow_path(to_string(id))}
-                data-workbench-open={
-                  AlterneraWeb.PipelinesLive.FlowComponents.workbench_key(to_string(id))
-                }
+              <.item_link
+                item={AlterneraWeb.PipelinesLive.FlowComponents.workbench_key(to_string(id))}
                 class="text-indigo-600 dark:text-indigo-300 hover:underline"
               >
                 {name}
-              </.link>
+              </.item_link>
             </li>
           </ul>
         </div>
@@ -2070,15 +2067,12 @@
               :for={{id, name} <- @body_off_confirm.bypass}
               id={"body-transformations-off-bypass-#{id}"}
             >
-              <.link
-                navigate={AlterneraWeb.PipelinesLive.FlowComponents.flow_path(to_string(id))}
-                data-workbench-open={
-                  AlterneraWeb.PipelinesLive.FlowComponents.workbench_key(to_string(id))
-                }
+              <.item_link
+                item={AlterneraWeb.PipelinesLive.FlowComponents.workbench_key(to_string(id))}
                 class="text-indigo-600 dark:text-indigo-300 hover:underline"
               >
                 {name}
-              </.link>
+              </.item_link>
             </li>
           </ul>
         </div>

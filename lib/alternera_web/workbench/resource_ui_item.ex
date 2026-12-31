@@ -131,6 +131,16 @@ defmodule AlterneraWeb.Workbench.ResourceUiItem do
   end
 
   @impl Workbench.Item
+  def path(id) do
+    {:ok, %{tenant_id: tenant_id, owner: owner, item_id: item_id} = parsed} = parse_id(id)
+    params = for {name, value} <- parsed.params, do: {"p_" <> name, value}
+
+    {"/resources/items/#{URI.encode(owner, &URI.char_unreserved?/1)}/" <>
+       URI.encode(item_id, &URI.char_unreserved?/1),
+     [{"arg", parsed.arg}] ++ params ++ [{"tenant_id", tenant_id}]}
+  end
+
+  @impl Workbench.Item
   def load(id, %{current_user: user} = load_ctx) do
     with {:ok, parsed} <- parse_id(id),
          true <- Alternera.Resources.available?() || {:error, "resources are not licensed"},
@@ -409,6 +419,7 @@ defmodule AlterneraWeb.Workbench.ResourceUiItem do
     {:ok,
      socket
      |> assign(:key, tab.key)
+     |> assign(:pane, assigns[:pane] || 0)
      |> assign(:state, tab.state)
      |> assign(:prefix, Workbench.dom_prefix(pane) <> "rui-")}
   end
@@ -416,7 +427,7 @@ defmodule AlterneraWeb.Workbench.ResourceUiItem do
   @impl Phoenix.LiveComponent
   def render(assigns) do
     ~H"""
-    <div id={Workbench.item_dom_id(@key)} data-workbench-item={@key} class="space-y-3">
+    <div id={Workbench.item_dom_id(@key, @pane)} data-workbench-item={@key} class="space-y-3">
       <.callout :if={@state.asking} id={@prefix <> "closing"} kind={:warning}>
         {@state.asking}
         <div class="mt-2 flex gap-2">

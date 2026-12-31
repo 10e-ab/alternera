@@ -148,15 +148,12 @@
               <tbody>
                 <tr :for={{site, mode} <- @own_sites} id={"key-exchange-own-site-#{site.id}"}>
                   <td>
-                    <button
-                      type="button"
-                      phx-click="open_site"
-                      phx-value-id={site.id}
-                      phx-target={@myself}
+                    <.item_link
+                      item={ReverseSiteItem.key(@tenant.id, site.id)}
                       class="text-blue-700 dark:text-blue-300 hover:underline text-left"
                     >
                       {site.name}
-                    </button>
+                    </.item_link>
                   </td>
                   <td class="whitespace-nowrap">
                     <.alternera_badge color={SiteKeyExchange.mode_color(mode)}>

@@ -50,7 +50,6 @@ defmodule AlterneraWeb.SearchLive do
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
   alias AlterneraWeb.TestWriteAccess
   alias AlterneraWeb.Workbench
-  alias AlterneraWeb.Workbench.ReplayItem
   alias AlterneraWeb.Workbench.TestEditorItem
   alias AlterneraWeb.XmlFormatter
   import AlterneraWeb.NotificationHelpers
@@ -1331,11 +1330,6 @@ defmodule AlterneraWeb.SearchLive do
     {:noreply, socket}
   end
 
-  # Replay an exchange, in a Workbench tab
-  def handle_event("replay_exchange", %{"request_id" => request_id}, socket) do
-    {:noreply, Workbench.open_or_queue(socket, ReplayItem.key_for(%{exchange_id: request_id}))}
-  end
-
   # "Show →" next to a connection id in an expanded exchange. Connection details
   # only exist on the monitor's Connections tab, so leave Search for it, carrying
   # the current time range so the connection falls inside the target window.
@@ -1365,17 +1359,6 @@ defmodule AlterneraWeb.SearchLive do
       end)
 
     {:noreply, push_navigate(socket, to: "/monitor?" <> URI.encode_query(params))}
-  end
-
-  # Opens an exchange's pipeline executions (Applied Pipelines "All steps")
-  # as a Workbench tab, which reads them.
-  def handle_event("show_pipeline_executions", %{"exchange-id" => exchange_id}, socket) do
-    if socket.assigns[:current_user] && socket.assigns[:current_tenant_id] do
-      key = PipelineExecutionsLink.workbench_key(exchange_id)
-      {:noreply, Workbench.open_or_queue(socket, key)}
-    else
-      {:noreply, notify_error(socket, "No tenant associated with current user")}
-    end
   end
 
   # The Pipelines badge: the innermost pipeline's flow, read on the click,

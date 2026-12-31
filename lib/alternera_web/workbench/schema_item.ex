@@ -112,6 +112,20 @@ defmodule AlterneraWeb.Workbench.SchemaItem do
   defp uuid?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
 
   @impl Workbench.Item
+  def path(id) do
+    case parse_id(id) do
+      {tenant_id, :new} ->
+        {"/pipelines/schemas/new", tenant_id: tenant_id}
+
+      {tenant_id, {:new, namespace}} ->
+        {"/pipelines/schemas/new", namespace: namespace, tenant_id: tenant_id}
+
+      {tenant_id, schema_id} ->
+        {"/pipelines/schemas/#{schema_id}", tenant_id: tenant_id}
+    end
+  end
+
+  @impl Workbench.Item
   def load(id, %{current_user: current_user}) do
     {tenant_id, schema_id} = parse_id(id)
 
@@ -220,7 +234,7 @@ defmodule AlterneraWeb.Workbench.SchemaItem do
   """
   attr :state, :map, required: true
   attr :target, :string, required: true
-  attr :pane, :integer, required: true
+  attr :pane, :any, required: true, doc: "the pane it is in (`Workbench.pane_id/2`)"
 
   @impl Workbench.Item
   def actions(assigns) do
@@ -353,6 +367,7 @@ defmodule AlterneraWeb.Workbench.SchemaItem do
     {:ok,
      socket
      |> assign(:key, tab.key)
+     |> assign(:pane, assigns[:pane] || 0)
      |> assign(:state, tab.state)
      |> assign(:current_user, current_user)
      |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))}
@@ -548,7 +563,7 @@ defmodule AlterneraWeb.Workbench.SchemaItem do
          have, as for Replay, and the column below hands what the fields
          leave to the JSON Schema editor. --%>
     <div
-      id={Workbench.item_dom_id(@key)}
+      id={Workbench.item_dom_id(@key, @pane)}
       data-workbench-item={@key}
       data-schema-fill
       class="flex min-h-full flex-col text-sm"
@@ -662,14 +677,13 @@ defmodule AlterneraWeb.Workbench.SchemaItem do
           In namespace <span class="font-mono">{@namespace}</span>, which has no API definition yet.
         <% true -> %>
           API definition
-          <button
-            type="button"
+          <.item_link
             id={@id <> "-link"}
-            data-workbench-open={ApiDefinitionItem.key(@tenant_id, @owner.id)}
+            item={ApiDefinitionItem.key(@tenant_id, @owner.id)}
             class="text-blue-700 dark:text-blue-300 hover:underline"
           >
             {@owner.name}
-          </button>
+          </.item_link>
           <span class="text-xs">
             (namespace <span class="font-mono">{@namespace}</span>)
           </span>

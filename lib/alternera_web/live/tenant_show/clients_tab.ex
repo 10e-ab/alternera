@@ -21,7 +21,6 @@ defmodule AlterneraWeb.TenantShow.ClientsTab do
   alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.Live.Shared.Pagination
   alias AlterneraWeb.TenantShow.{ClientAccess, ClientForm, ClientUsage}
-  alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.ClientItem
 
   import EnvironmentTag, only: [environment_tag: 1]
@@ -104,11 +103,6 @@ defmodule AlterneraWeb.TenantShow.ClientsTab do
   # A client is edited in a Workbench tab (`Workbench.ClientItem`). The key
   # names this page's tenant, so the Workbench keeps its own (`tenant: :key`).
   @impl true
-  def handle_event("new_client", _params, socket), do: {:noreply, open_editor(socket, :new)}
-
-  def handle_event("edit_client", %{"id" => client_id}, socket),
-    do: {:noreply, open_editor(socket, client_id)}
-
   # Plan usage (spec 068 S6): read when the modal opens, not for every row,
   # since each read goes to the database and asks every node.
   def handle_event("show_usage", %{"id" => client_id}, socket) do
@@ -450,10 +444,5 @@ defmodule AlterneraWeb.TenantShow.ClientsTab do
 
   defp any_lapsed_version_pins?(users, false) do
     Enum.any?(users, &(lapsed_version_pins(&1, false) != []))
-  end
-
-  defp open_editor(socket, client_id) do
-    key = ClientItem.key(socket.assigns.tenant.id, client_id)
-    Workbench.open_or_queue(socket, key, tenant: :key)
   end
 end

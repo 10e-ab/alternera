@@ -139,6 +139,8 @@ defmodule AlterneraWeb.PipelinesLive.ApiSection do
       %{state: :addable} when can_write ->
         key = ApiDefinitionItem.key(tenant_id, id)
 
+        # The tab is sent the pipeline to add, so it has to be there.
+        # credo:disable-for-next-line Alternera.Credo.Check.ItemLink
         with :ok <- Workbench.open(socket, key),
              :ok <- Workbench.send_item(socket, key, {:add_pipeline, pipeline.id}) do
           {:noreply, socket}
@@ -323,20 +325,17 @@ defmodule AlterneraWeb.PipelinesLive.ApiSection do
   attr :entry, :map, required: true
   attr :tenant_id, :string, required: true
 
-  # The definition's name: a button that opens its tab (the
-  # `Workbench` hook catches `data-workbench-open` on the page and in the
-  # Workbench alike).
+  # The definition's name, which opens its tab.
   defp definition_name(assigns) do
     ~H"""
-    <button
-      type="button"
+    <.item_link
       id={@prefix <> "-api-open-#{@entry.id}"}
-      data-workbench-open={ApiDefinitionItem.key(@tenant_id, @entry.id)}
+      item={ApiDefinitionItem.key(@tenant_id, @entry.id)}
       title={"Open the API definition #{@entry.name}"}
       class="font-medium text-blue-600 hover:underline dark:text-blue-400"
     >
       {@entry.name}
-    </button>
+    </.item_link>
     """
   end
 
@@ -387,21 +386,19 @@ defmodule AlterneraWeb.PipelinesLive.ApiSection do
       class="space-y-0.5 pl-4"
     >
       <li :for={example <- @examples} class="flex items-center gap-2">
-        <button
-          type="button"
+        <.item_link
           id={@prefix <> "-api-example-open-#{example.id}"}
-          data-workbench-open={ExampleItem.key(@tenant_id, example.id)}
+          item={ExampleItem.key(@tenant_id, example.id)}
           class="font-mono text-blue-600 hover:underline dark:text-blue-400"
         >
           {example.key}
-        </button>
+        </.item_link>
         <span class="min-w-0 flex-1 truncate text-gray-500 dark:text-gray-400">
           {(example.body || %{})["summary"]}
         </span>
-        <button
-          type="button"
+        <.item_link
           id={@prefix <> "-api-example-try-#{example.id}"}
-          data-workbench-open={
+          item={
             ReplayItem.key_for(%{
               example: %{example_id: example.id},
               pipeline: %{id: to_string(@pipeline_id)}
@@ -410,7 +407,7 @@ defmodule AlterneraWeb.PipelinesLive.ApiSection do
           class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"
         >
           Try
-        </button>
+        </.item_link>
       </li>
     </ul>
     """

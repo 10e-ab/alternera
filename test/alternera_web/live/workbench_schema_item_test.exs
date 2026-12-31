@@ -384,12 +384,13 @@ defmodule AlterneraWeb.WorkbenchSchemaItemTest do
     # A definition that only holds schemas opens on them.
     view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, definition.id))
 
-    view |> element("#p0-api-definition-schema-open-#{schema.id}") |> render_click()
-    assert SchemaItem.key(ctx.tenant.id, schema.id) in tab_keys(view)
+    key = SchemaItem.key(ctx.tenant.id, schema.id)
+    row = "#p0-api-definition-schema-open-#{schema.id}"
+    assert has_element?(view, ~s(a#{row}[data-workbench-open="#{key}"]))
 
-    view |> element("#workbench-tab-0-select") |> render_click()
-    view |> element("#p0-api-definition-schemas-new") |> render_click()
-    assert SchemaItem.key(ctx.tenant.id, {:new, "orders"}) in tab_keys(view)
+    new_key = SchemaItem.key(ctx.tenant.id, {:new, "orders"})
+    new = "#p0-api-definition-schemas-new"
+    assert has_element?(view, ~s(a#{new}[data-workbench-open="#{new_key}"]))
   end
 
   test "a write by any writer reloads the definition's Schemas sub-tab", ctx do
@@ -428,13 +429,5 @@ defmodule AlterneraWeb.WorkbenchSchemaItemTest do
              ~s(#p0-pipelines-schema-owner-link[data-workbench-open="#{ApiDefinitionItem.key(ctx.tenant.id, definition.id)}"]),
              "orders"
            )
-  end
-
-  defp tab_keys(view) do
-    view
-    |> render()
-    |> LazyHTML.from_fragment()
-    |> LazyHTML.query("#workbench-tabs [data-workbench-tab]")
-    |> LazyHTML.attribute("data-workbench-tab")
   end
 end

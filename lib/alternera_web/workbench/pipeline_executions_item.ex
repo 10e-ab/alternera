@@ -15,7 +15,7 @@ defmodule AlterneraWeb.Workbench.PipelineExecutionsItem do
   Read-only. The links to the pipelines (each card's Pipeline, a Call
   step's called pipeline) and the footer's View pipeline open that
   pipeline's flow as a tab after this one (`Workbench.PipelineFlowItem`),
-  previewing this exchange: the links through `data-workbench-open`, View
+  previewing this exchange: the links through `item_link`, View
   pipeline as an event here.
   """
 
@@ -43,6 +43,9 @@ defmodule AlterneraWeb.Workbench.PipelineExecutionsItem do
 
   @impl AlterneraWeb.Workbench.Item
   def valid_id?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
+
+  @impl AlterneraWeb.Workbench.Item
+  def path(id), do: {"/exchanges/#{id}/pipelines", []}
 
   @impl AlterneraWeb.Workbench.Item
   def load(id, %{current_user: user, tenant_id: tenant_id}) do
@@ -97,6 +100,7 @@ defmodule AlterneraWeb.Workbench.PipelineExecutionsItem do
      |> assign(:current_user, assigns[:current_user])
      |> assign(:timezone, assigns[:timezone] || "UTC")
      |> assign(:return_to, assigns[:return_to])
+     |> assign(:pane, assigns[:pane] || 0)
      |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))}
   end
 
@@ -104,7 +108,7 @@ defmodule AlterneraWeb.Workbench.PipelineExecutionsItem do
   def render(assigns) do
     ~H"""
     <%!-- data-place-private: recorded traffic (assets/js/assistant_place.js). --%>
-    <div id={Workbench.item_dom_id(@key)} data-workbench-item={@key} data-place-private>
+    <div id={Workbench.item_dom_id(@key, @pane)} data-workbench-item={@key} data-place-private>
       <.pipeline_executions_modal_body
         executions={@state.executions}
         changes={@state.changes}

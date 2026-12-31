@@ -21,6 +21,7 @@ about the patterns the pages share, not a tour of each page.
 | Tests (`/tests`) | `TestsLive`, with the editor under `tests_live/` and the list, executions and scenarios tabs under `tests/`.
 | Pipelines (`/pipelines`) | `PipelinesLive.Index`, with one step editor per plugin under `PipelinesLive.Plugins` (`TransformEditor`, `ConfigurationEditor`), each picked by the `{:builtin, id}` its plugin's `editor/0` returns (`PipelinesLive.Editor.StepBodies` maps id to module); a plugin that brings its own editor returns the LiveComponent module. `ConfigurationEditor` draws the proxy keys in a fieldset, and its Plugin settings group (`ConfigurationEditor.PluginSettingsGroup`) draws each chosen plugin's configurable fields (`Plugin.configurable_fields/1`) from their schema, stored under the step's `plugins` key, and its step defaults (<<step-defaults>>) under New steps in this pipeline; any step plugin may be chosen, Configuration, the pivots and the container plugins left out. The step editors mark the fields a Configuration step may fill with `Plugin.Editor.ByMatch`: a "From Configuration" placeholder, a first choice that leaves the key out (the default itself, picked, is then stored), a note under a required field left empty and a hint under an empty list. The placeholder and the choice name the effective value in brackets, from the editor's `configured` prop: the values the Configuration steps listed below set (`ByMatch.value_text/2`, an editor's `labels:` wording a stored choice), then the default unless one is `certain?`, a step of the edited pipeline at the top of Before, Implementation or After, outside any container (`ConfiguredBy.walk/1`'s fourth element), before a step that is not in On error (`ConfiguredBy.before/2`: On error runs after a failure that may come before it); `ByMatch.title/3` is the field's hover, each value with where it comes from (`ConfiguredByList.configured/3`), left out for a key the step sets itself. Each editor passes `ByMatch.context/3` (its plugin, `configured` and settings) to these, and spreads `ByMatch.field/3` on an input. Under the plugin's own editor, in the card editor (`Editor.StepBodies`) and the flow view's (`FlowStepEditor`), `PipelinesLive.ConfiguredByList` lists the Configuration steps that set the plugin's settings, key by key, with their pipeline's host, its conditions (`FlowGraph.conditions_text/2`) and an edit link (`Pipelines.ConfiguredBy`: enabled Configuration steps outside disabled containers, in enabled pipelines, `step_defaults` and empty values left out). The pipeline being edited comes first, from its draft, and only with the Configuration steps before the step in walk order (`ConfiguredBy.walk/1`, `before/2`), since `Runner.Fill` never fills a step from a later one. For a step on the request head, one in Before with no step before it that works on the request body (`Draft.head_step_ids/1`, `Draft.body_step?/3`), the other pipelines after the edited one in cascade order (`Nesting.order/1`, priority then name) are left out too (`ConfiguredBy.cut/2` with `head?`, the fourth argument of `for_plugin/4`): the request heads run outer to inner, so theirs run once this one is done. A private pipeline and one the edited pipeline calls (`Callers.call_targets/1`: a Call step's `pipeline_id`, a Script's literal `pipeline.call` name), directly or through the pipelines it calls (each entry's `called_by`, worked out by `by_plugin/1` from the stored calls), stay, since a call runs where its step is and the callee's directives merge into the caller's. The card editor cuts at the Priority and Name the form holds (`cascade_place/2`), the flow view at the pipeline as the flow draws it. The editor reads the other pipelines with its call targets (`ConfiguredBy.by_plugin/1`); the flow view reads them when a step of a plugin with configurable fields is opened, again for a step of another pipeline in the flow (`FlowEditing.other_configured_by/3`); both read them again when another pipeline of the tenant is saved or deleted (<<web-open-editors>>). A Configuration step of the edited pipeline that is `certain?` overrides what ran before it, so for the key it sets `for_plugin/4` leaves out the pipeline's earlier own steps and, given the `cut/2` (which always carries the pipeline's `order` and `calls`, with `head?` marking a step on the request head), the pipelines before this one in cascade order, but a private one and one the pipeline calls. `Pipelines.UnfilledSettings` reads the pairs the wrapping pipelines set through `ConfiguredBy.in_lists/1`, and the pipeline's own and a calling pipeline's with a walk of its own over `ConfiguredBy.sets/1` that follows the pipeline's shape (a Choice's branches apart, an Async's inline steps an exchange of their own), so a Configuration step after the step, in another branch or outside its Async does not silence its warning; a calling pipeline counts before each of its steps that call this one in place (not an Async step).
 | Pipeline flow (`/pipelines/:id/flow`) | `PipelinesLive.Flow`, one pipeline's flow as a page: the diagram `PipelinesLive.FlowState` holds and `PipelinesLive.FlowComponents` draws, with edit mode (`FlowEditing`) for a member who may write pipelines and the Tests, Executions and History tabs (`?pipeline_tab=`). `/pipelines/new/flow` is a new pipeline's flow (`FlowState.new_pipeline/4`, seeded by `?from_exchange=`), `?revision=<n>` draws an earlier revision (`FlowState.read_revision/5`), `?request_draft=<request id>` a request's draft of the pipeline (`FlowRequestDraft`; the Workbench's `pipeline-flow:<id>?request_draft=<request id>`, a tab of its own), and `?pipeline_layout=` picks the canvas or the editor's Parallel and Text layouts. It is the shareable address of the Workbench's `PipelineFlowItem`. Only the connected mount builds the flow (`flow: nil` before): the dead render makes the reads that decide whether the page may be shown and what it is called (the pipeline without its step outputs; for a new pipeline the tenant, an ended draft and `PipelineWriteAccess.check/3`; at a revision `FlowState.revision_name/4`), refuses with the connected mount's flash, log and redirect, and otherwise draws the heading and a loading line (`#pipeline-flow-loading`).
+| Item pages (`/exchanges/:id` and under it `/trace`, `/pipelines`, `/compare` and `/compare-many`, `/tests/executions/:id`, `/pipelines/releases/compare`, `/pipelines/schemas/:id/history`, `/pipelines/apis/:id/history`, and the edited ones: `/tests/new`, `/tests/:id/edit`, `/clients/:id`, `/reverse-sites/:id`, `/pipelines/triggers/:id`, `/pipelines/schemas/:id`, `/pipelines/examples/:id`, `/pipelines/apis/:id`, `/pipelines/tests/:id`, `/replay/:id`, `/replay/:source/:id`, `/resources/items/:owner/:id`) | `ItemLive`, one item of the Workbench as a page: the route's action is the item's type, and `Workbench.Host` reads and draws the item's module as it does for a tab (<<web-item-pages>>).
 | API docs (`/pipelines/apis/:id/docs`) | `PipelinesLive.ApiDocsLive`, an API definition's docs (`Components.ApiDocsPanel`) without its editor, for everyone who may read the definition (<<web-api-docs-tab>>); a click on a link to it opens `Workbench.ApiDocsItem` instead.
 | Settings (`/settings`) | `SettingsLive`, the signed-in user's own settings, laid out as the tenant page is: a stat line (the user's email, API key count and tenant count) and its sections in the sidebar whose entries are `?settings_tab=` ids: `preferences` and `assistant` (`Settings.UserTab`, one page each), `email` and `password` (`Settings.SecurityTab`, one page each; `email` only with `:multi_user`), `api` (`TenantShow.UserApiTab`) and `certificates`. `assistant` shows while `Assistant.Access.offered?/2` holds in the current tenant. The ids `user` and `security`, which older links carry, open Preferences and Password (`SettingsLive.legacy_page/1`); a resolved id replaces the URL's. `Settings.UserTab` saves both its pages on every change (`phx-change`), with a **Saved** note in the card's header instead of a Save button, and builds its fields from `Components.SettingRow`; the email and password forms keep a submit button, since each asks for the current password.
 | Tenant (`/tenants/:id`) | `TenantShowLive`: a header with a line of counts (`Components.StatLine`) and an Actions menu (system settings, export, import, disable and delete), and its sections in the sidebar (`Components.SideNav`) whose entries, each a `?tenants_tab=` id, open members, member API keys, history, reverse sites, the Clients group (clients, tokens, usage plans), certificates of every kind, variables, authorization, storage, notifications, the assistant and the settings pages. The settings pages (`overview`, `settings`, `privacy`, `rate_limits`, `automock`, `performance`, the cards under `storage`, and `display`) are `TenantShow.SettingsTab`, one form per page edited in place: Save writes each changed section through its own `Tenant.update/3`, in the page's order, keeps a failed section's edits and error beside the others' saves, and tells the page how many fields are unsaved (`{:dirty, n}`), so picking another entry asks first in the page's save bar (`Components.SaveBar`, **Keep editing** / **Discard and leave**) and the `UnsavedGuard` hook asks the browser before a reload or another screen.
@@ -2707,6 +2708,59 @@ An item may name a heading longer than its tab label (`Item.heading/1`,
 the exchange's method and URL), which the frame shows as its title and
 the tab as its tooltip.
 
+[[web-item-pages]]
+`Workbench.Host` is what every place that shows an item does with it:
+`load/2` parses the key, refuses an item whose feature the tenant turned
+off or whose tenant the user may not work in, and reads it through the
+item's `load/2`; `heading/1`, `body/1` and `actions/1` draw it,
+`handle_info/3` offers it a message, and `follow_tenant/1` subscribes the
+process to what the tenant's items hear of (pipelines, requests' drafts,
+triggers, schemas, API definitions and pipeline tests).
+`WorkbenchLive` calls it for a tab, and `ItemLive` for the item's own
+page, so an item is one module in both. `Workbench.item_path/2` turns a key
+into the page's address (`Item.path/1`) and `ItemLive.item_id/3`
+the route's parameters back into the key. The page takes the item's
+messages in the Workbench's place: `:workbench_item_state` replaces the
+state, `:workbench_open` navigates to an item of the page's own kind (other
+sides of a release comparison) and opens any other as from any page
+(`Workbench.open_or_queue/3`), and `:workbench_close` goes to the list. Of
+the effects of `Item.handle_info/3` it does `:notify`, `:push_event`,
+`:close` and `:persist`, which patches the address to the state's stored
+key (`Item.storage_key/1`: the pipeline a request is compared with), and
+`{:rekey, key}` and `{:rekey_if_free, key}`, which a new record's save
+sends: the item's key becomes the saved one's and the address is patched
+to it. It logs a warning at the others. The page's first, dead render reads
+the item and starts no run (`FlowBatchItem`). The item's `pane` is `:page`
+there, which gives it `page-` DOM ids (`Workbench.dom_prefix/1`,
+`item_dom_id/2`), since the same item can be in a tab over the page. The
+assistant is told the page's item as the
+Workbench tab in front (`ItemLive.assistant_page_context/1`) while no
+Workbench tab is.
+
+An edited item's page is a `:workspace` that fills the window (`editor?` in
+`ItemLive`'s table of kinds), with `Host.actions/1` in a bar at the foot
+(`bar?`) beside what `Host.unsaved?/1` says; a pipeline test, Replay and a
+resource package's item bring their own buttons. `Host.unsaved?/1` is the
+item's `request_close/1` answering that it would ask. While that is so,
+and the item does not keep its changes on the server
+(`Item.keeps_draft?/1`, an API definition with its shared draft joined),
+the page draws the `LeaveGuard` hook (`leave_guard.js`). It refuses
+LiveView's cancellable `phx:before-navigate` event, which comes before a
+link, Back and Forward and puts the history entry back, unless it is a
+patch of the page's own query, and pushes `leave_page` with the address (a
+navigation at the same path, to another new test or in another tenant,
+draws the page anew, so it is refused too); a
+`workbench:navigate` push, for which LiveView sends no such event, asks
+through the same function (`heldBack/1`). `beforeunload` covers a reload.
+The page's dialog offers Stay, Discard and leave, and Save and leave. The
+last sends `save_and_leave`, the item's own `save` and `save_tried`, in
+that order: the page leaves on the first state with nothing unsaved, and
+`save_tried`, which the page sends itself on so that it comes after the
+item's answers, ends the wait of a save that was refused. A client whose
+new password the save shows keeps the page, since it is shown once. On the
+way out `terminate/2` calls the item's `deactivate/1`, which sends the
+shared draft the text the throttle held back and leaves it.
+
 The tabs sit in up to four panes (`Tabs.max_panes/0`), laid out as a
 tree (`Tabs`'s `layout`): a leaf is a pane's index in `panes`, a node a
 split `{:right | :down, ratio, [first, second]}`, the ratio being its
@@ -3216,7 +3270,7 @@ hosts and base path the pipeline answers, a drift report on the saved
 side, read as `:implements` (the pipeline is the endpoint of those
 operations, each with its drift), `:wraps` (it is in their chain),
 `:addable` or `{:skip, reason}` (`AddPipeline.check/4`). The definition's
-name opens its tab (`data-workbench-open`); Add sends `Workbench.open/3` for the definition's tab and
+name opens its tab (`<.item_link>`); Add sends `Workbench.open/3` for the definition's tab and
 then `Workbench.send_item/3` with `{:add_pipeline, pipeline_id}`, which
 the item's `handle_info/3` takes, reading the pipeline as the user; both
 go to the page's Workbench through the registry, so it works from a
@@ -3395,17 +3449,26 @@ server's `style` and attributes, so `apply()` writes everything again in
 under `alternera.replay.layout`, which is how a tab drawn again gets it back.
 The other run states are plain cards outside this.
 
-A page opens an item two ways. A link or button marked
-`data-workbench-open="<key>"` is caught by the hook's capture-phase
-document listener before LiveView's own handling and pushed as `open`, so
-a stream row frozen at insert time works and no page needs server wiring;
-the element's own `href` is what a new browser tab opens. From the
-server, `Workbench.open/2` finds the Workbench of the same websocket in
+A page opens an item two ways. The first is a link,
+`<.item_link item={key}>` (`Components.ItemLink`), which draws
+`data-workbench-open="<key>"`: the hook's capture-phase
+document listener catches the click before LiveView's own handling and
+pushes it as `open`, so
+a stream row frozen at insert time works and no page needs server wiring.
+Its `href` is the item's address, `Workbench.item_path/2`, which a new
+browser tab opens and a page without a Workbench follows. Every item type
+gives its own in the required callback `Item.path/1`; a new test's or a
+new pipeline's own tab, whose draft is only there, returns nil, and
+`item_link` draws a button for it, and for a `disabled` one. An address that names no tenant gets
+the page's `tenant_id` when it is clicked or its context menu opens (`live_link_urls.js`). The Credo
+check `Alternera.Credo.Check.ItemLink` refuses the attribute anywhere else
+under `lib/alternera_web/`; a plugin package writes it by hand, from the
+`href` and `open_key` the proxy gives it. The second is from the
+server: `Workbench.open/2` finds the Workbench of the same websocket in
 `AlterneraWeb.WorkbenchRegistry` by `transport_pid/1`, and
 `open_or_queue/2` falls back to a pushed event the hook holds until the
 Workbench mounts. The viewer parameters (`trace`, `execution_id`,
-`pipeline_executions`) and the editor routes open their tab and leave the
-page at its list.
+`pipeline_executions`) open their tab and leave the page at its list.
 
 The registry also carries what the Workbench shows, for the assistant: on
 every change of its tabs (`persist/1`) the Workbench sets its registry
@@ -3573,6 +3636,25 @@ named one is saved and let go, Scratch's tabs are kept in `scratch`),
 closes its tabs through `change/2`, so drawn editors are deactivated and
 keep their drafts, and restores the other's snapshot with `restore/2`;
 the tabs that did not load again are counted in a notification.
+
+No Workbench, the switcher's first row (`switch` with the id `none`), is
+the assign `none?`. It asks and leaves as any switch does, and ends when
+tabs set aside for a tenant come back. While `none?` is set no tab opens: `open` and
+`:workbench_open` go through `open_page/3`, which pushes
+`workbench:navigate` with `Workbench.item_path/2`, so a page with unsaved
+changes asks first. The hook marks `<html>` with `data-workbench-none`
+(`syncHeader`) and then leaves a click on a link with an address to
+LiveView; a button still sends `open`. `app.css` hides what only a
+Workbench has use for (`alternera-workbench-only`, the item page's Open in
+Workbench) by the same attribute. What `Workbench.send_item/3` sends to an
+item that is opening waits in the assign `handoff`, the last item opened as
+a page, until that page has mounted and asks for it
+(`Workbench.take_handoff/2`) or a Workbench is chosen. The persisted payload carries `none`; the
+hook sends it with `init`, from the browser tab's sessionStorage copy or,
+in a new browser tab, from localStorage (`alternera-workbench-choice`,
+stamped with the user id and written on `workbench:choice`, which the
+server pushes when the user chose, not when set-aside tabs end No
+Workbench), and `init` then attaches no named Workbench.
 
 A named Workbench is shown in one browser tab at a time. The process that
 shows it registers under its id in `AlterneraWeb.SavedWorkbenchHolders`,
@@ -3979,8 +4061,8 @@ with Edit in its footer for `PipelineWriteAccess`) and the page
 `PipelinesLive.ApiDocsLive` at `/pipelines/apis/:id/docs` (`?tenant_id=`,
 else the user's current tenant), which reads the definition again on
 every `{:api_definitions_changed, tenant_id}` of `ApiDefinitions.topic/1`.
-The APIs tab's opened row links to the last two with both `navigate` and
-`data-workbench-open`: Docs beside Edit, and Open in the docs on each
+The APIs tab's opened row links to the last two with
+`<.item_link>`: Docs beside Edit, and Open in the docs on each
 operation, whose key and page carry `operation=<METHOD /path>`. The panel
 keeps its own Version pick and reads the releases (`Versions.index/1`) and
 the Try role once per definition revision. It draws the definition
@@ -4651,7 +4733,16 @@ The two change places with a 240 ms slide (`slide()` in
 the scroll position and the focus are set first, and the list that goes is
 drawn a little longer by `data-leaving`. A page picked in the main menu
 does the same when it is mounted: the hook keeps in the module which of
-the two showed, and starts from the menu. The list that does not
+the two showed, and starts from the menu. A page opened from the page it is
+under (a row of a list: the address left is compared with that of the new
+page's **Back to** row) slides its list in the same way, and on the way back
+(that row, its crumb or the browser's Back) it slides out again
+(`slideOver()`), also when both pages show the same of the two. The new page
+has no trace of the old list, so the hook copies it on
+`phx:page-loading-start` (on `phx:navigate` for the browser's Back and
+Forward, which send no such event) and moves it and a copy of the new list
+over the sidebar, outside
+the page's LiveView. The list that does not
 show carries `data-palette-collapsed`, by which the command palette and
 the `G` shortcuts still use its links.
 

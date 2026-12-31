@@ -347,15 +347,14 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
         <tbody>
           <tr :for={range <- @ranges} id={"#{@id}-pipeline-#{range.pipeline_id}"}>
             <td class="min-w-0">
-              <.link
+              <.item_link
                 :if={range.pipeline}
-                navigate={FlowComponents.flow_path(range.pipeline_id)}
-                data-workbench-open={FlowComponents.workbench_key(range.pipeline_id)}
+                item={FlowComponents.workbench_key(range.pipeline_id)}
                 class="alternera-open-link"
                 title="Open the pipeline as it is now"
               >
                 {range.pipeline.name}
-              </.link>
+              </.item_link>
               <span :if={is_nil(range.pipeline)}>A pipeline you cannot see</span>
               <span
                 :if={Enum.any?(range.links, &(&1.how == :by_hand))}
@@ -372,16 +371,15 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
               {Calendar.strftime(local(range.saved_at, @zone), "%-d %b %H:%M")}
             </td>
             <td class="text-right">
-              <.link
+              <.item_link
                 :if={range.pipeline}
                 id={"#{@id}-pipeline-#{range.pipeline_id}-compare"}
-                navigate={FlowComponents.flow_path(range.pipeline_id, nil, tab: :history)}
-                data-workbench-open={compare_key(range)}
+                item={compare_key(range)}
                 class="alternera-btn alternera-btn-secondary alternera-btn-xs"
                 title={compare_title(range)}
               >
                 {if range.from > 0, do: "Compare", else: "Open"}
-              </.link>
+              </.item_link>
             </td>
           </tr>
         </tbody>

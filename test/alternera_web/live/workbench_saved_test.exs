@@ -526,6 +526,165 @@ defmodule AlterneraWeb.WorkbenchSavedTest do
     end
   end
 
+  describe "No Workbench" do
+    defp none?(view), do: has_element?(view, "#workbench-state[data-none=true]")
+
+    test "is the list's first row, and choosing it keeps the tabs", ctx do
+      view = mount_workbench(ctx.conn)
+      open(view, ctx.one)
+      refute none?(view)
+
+      switch_to(view, "none")
+
+      assert none?(view)
+      assert has_element?(view, "#workbench-state[data-name='No Workbench'][data-count='0']")
+      assert tab_keys(view) == []
+
+      assert_push_event(view, "notification", %{
+        message: "No Workbench is selected. Items open as pages. Your tabs are kept."
+      })
+
+      assert_push_event(view, "workbench:persist", %{none: true, scratch: %{"items" => [_]}})
+
+      render_hook(view, "toggle_switcher", %{})
+      assert has_element?(view, "#workbench-switcher li:first-child #workbench-activate-none")
+      assert has_element?(view, "#workbench-switch-none[aria-current=true]")
+      refute has_element?(view, "#workbench-switch-scratch[aria-current]")
+      assert has_element?(view, "#workbench-switch-scratch", "1 tab")
+      render_hook(view, "toggle_switcher", %{})
+
+      switch_to(view, "scratch")
+      refute none?(view)
+      assert tab_keys(view) == [key(ctx.one)]
+    end
+
+    test "opens what is asked for as its page, from a link or the server", ctx do
+      view = mount_workbench(ctx.conn)
+      switch_to(view, "none")
+      path = AlterneraWeb.Workbench.item_path(key(ctx.one), ctx.tenant.id)
+
+      open(view, ctx.one)
+      assert_push_event(view, "workbench:navigate", %{href: ^path})
+
+      send(view.pid, {:workbench_open, key(ctx.one), ctx.tenant.id})
+      assert_push_event(view, "workbench:navigate", %{href: ^path})
+      assert tab_keys(view) == []
+    end
+
+    test "says so when there is no page", ctx do
+      view = mount_workbench(ctx.conn)
+      switch_to(view, "none")
+
+      log =
+        capture_log(fn ->
+          render_hook(view, "open", %{"item" => "test:new:#{Ecto.UUID.generate()}"})
+        end)
+
+      assert log =~ "has no page to open"
+      assert_push_event(view, "notification", %{type: "error"})
+    end
+
+    test "hands the page what was sent to the item, once", ctx do
+      view = mount_workbench(ctx.conn)
+      switch_to(view, "none")
+      item = key(ctx.one)
+
+      send(view.pid, {:workbench_open, item, ctx.tenant.id})
+      send(view.pid, {:workbench_item, item, :first})
+      send(view.pid, {:workbench_item, item, :second})
+      send(view.pid, {:workbench_handoff, item, self()})
+      assert_receive {:workbench_item, ^item, :first}
+      assert_receive {:workbench_item, ^item, :second}
+
+      send(view.pid, {:workbench_handoff, item, self()})
+      render(view)
+      refute_received {:workbench_item, ^item, _message}
+    end
+
+    test "what no page asked for is dropped when a Workbench is chosen", ctx do
+      view = mount_workbench(ctx.conn)
+      view |> element("#workbench-palette-switch-none") |> render_click()
+      item = key(ctx.one)
+      send(view.pid, {:workbench_open, item, ctx.tenant.id})
+      send(view.pid, {:workbench_item, item, :first})
+
+      view |> element("#workbench-palette-switch-scratch") |> render_click()
+      assert_push_event(view, "workbench:choice", %{none: false})
+      open(view, ctx.one)
+      send(view.pid, {:workbench_item, item, :second})
+
+      send(view.pid, {:workbench_handoff, item, self()})
+      render(view)
+      refute_received {:workbench_item, ^item, _message}
+    end
+
+    test "a named Workbench is saved and let go, and comes back from its row", ctx do
+      view = mount_workbench(ctx.conn)
+      open(view, ctx.one)
+      name_as(view, "name", "erp")
+      record = saved_named(ctx.user, ctx.tenant, "erp")
+      open(view, ctx.two)
+
+      view |> element("#workbench-palette-switch-none") |> render_click()
+      assert none?(view)
+      refute has_element?(view, "#workbench-palette-switch-none")
+      assert length(saved_keys(saved_named(ctx.user, ctx.tenant, "erp"))) == 2
+
+      open_workbench(view, record.id)
+      refute none?(view)
+      assert length(tab_keys(view)) == 2
+    end
+
+    test "asks first when a tab's changes would be lost", ctx do
+      client = create_client(ctx.tenant, %{display_name: "Billing service"})
+      admin = create_user(%{current_tenant_id: ctx.tenant.id, role: :tenant_admin})
+      view = mount_workbench(log_in_user(build_conn(), admin))
+      render_hook(view, "open", %{"item" => "client:#{ctx.tenant.id}:#{client.id}"})
+
+      view
+      |> form("#p0-client-name-form", %{"user" => %{"display_name" => "Renamed"}})
+      |> render_change()
+
+      switch_to(view, "none")
+      refute none?(view)
+      assert has_element?(view, "#wb-client-close-question")
+
+      view |> element("#wb-client-discard-close") |> render_click()
+      switch_to(view, "none")
+      assert none?(view)
+    end
+
+    test "a reload stays there; a new browser tab starts there by the last choice", ctx do
+      view = mount_workbench(ctx.conn)
+      open(view, ctx.one)
+      name_as(view, "name", "erp")
+      GenServer.stop(view.pid)
+
+      {:ok, view, _html} = live_isolated(ctx.conn, WorkbenchLive, session: %{})
+
+      render_hook(view, "init", %{
+        "url" => "http://localhost/monitor",
+        "none" => true,
+        "stored" => nil
+      })
+
+      assert none?(view)
+      assert tab_keys(view) == []
+    end
+
+    test "New Workbench starts one from there", ctx do
+      view = mount_workbench(ctx.conn)
+      open(view, ctx.one)
+      switch_to(view, "none")
+      name_as(view, "new", "fresh")
+
+      refute none?(view)
+      assert has_element?(view, "#workbench-state[data-name=fresh]")
+      switch_to(view, "scratch")
+      assert tab_keys(view) == [key(ctx.one)]
+    end
+  end
+
   describe "one browser tab at a time" do
     test "showing it in a second browser tab moves it there; the first keeps its tabs", ctx do
       first = mount_workbench(ctx.conn)

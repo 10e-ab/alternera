@@ -124,7 +124,7 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsRowChangesTest do
     # The actions stay, under both columns.
     assert has_element?(
              view,
-             "#pipeline-execution-actions-#{exec.id} a[href='/search?exchange_id=#{ex.id}']" <>
+             "#pipeline-execution-actions-#{exec.id} a[href='/exchanges/#{ex.id}']" <>
                "[data-workbench-open='exchange:#{ex.id}']"
            )
 

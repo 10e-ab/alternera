@@ -111,7 +111,8 @@
 
           # The project's own (credo/checks/)
           {Alternera.Credo.Check.ProxyLowerCasing, []},
-          {Alternera.Credo.Check.PageShell, []}
+          {Alternera.Credo.Check.PageShell, []},
+          {Alternera.Credo.Check.ItemLink, []}
         ],
         disabled: [
           {Credo.Check.Refactor.MapInto, []},

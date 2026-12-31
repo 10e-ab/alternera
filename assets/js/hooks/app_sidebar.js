@@ -14,6 +14,11 @@
 // A live navigation draws the sidebar anew, so where its menu was scrolled to
 // is kept here and put back, and so is which of the two showed: a page picked
 // in the main menu slides its own sections in over it.
+//
+// So it does on the way into a page from the one it is under (a row of a
+// list), and out again on the way back (its "Back to …" row, its crumb, the
+// browser's Back), whichever of the two each page shows. The new page's
+// sidebar has none of the old one, so a copy is taken as the navigation starts.
 
 const KEY = "alternera:sidebar";
 // The titles of the lists folded to their current entry, a JSON array.
@@ -26,6 +31,9 @@ const SLIDE = { duration: 240, easing: "cubic-bezier(.2,.7,.2,1)" };
 const STILL = "(prefers-reduced-motion: reduce)";
 const scrolled = {};
 let shown = null;
+// What the page being left showed: a `copy()`, with the page's `path` and
+// whether the navigation goes `back` to the page it is under.
+let left = null;
 
 export const folded = () => document.documentElement.dataset.sidebar === "folded";
 
@@ -107,6 +115,20 @@ export default {
     };
     this.wide.addEventListener("change", this.onWide);
 
+    this.path = window.location.pathname;
+    this.onNavigate = ({ detail }) => {
+      left = detail?.kind === "redirect" ? this.leaveFor(detail.to) : null;
+    };
+    window.addEventListener("phx:page-loading-start", this.onNavigate);
+    // The browser's Back and Forward send no such event, and a popstate
+    // listener would run after LiveView's own, which takes this page's hooks
+    // down. The address is the new one by then, so the old is kept.
+    this.onPop = ({ detail }) => {
+      if (detail?.pop) left = detail.patch ? null : this.leaveFor(detail.href);
+      this.path = window.location.pathname;
+    };
+    window.addEventListener("phx:navigate", this.onPop);
+
     this.onScroll = (event) => {
       if (event.target === this.scroller()) scrolled[this.view()] = event.target.scrollTop;
     };
@@ -122,7 +144,9 @@ export default {
     });
 
     this.sync();
-    if (shown === "menu" && this.view() === "sections") {
+    const from = left;
+    left = null;
+    if (!from?.back && shown === "menu" && this.view() === "sections") {
       // Never painted: the menu as it was left, to slide from.
       this.el.dataset.menu = "";
       this.restoreScroll();
@@ -130,6 +154,7 @@ export default {
     } else {
       this.restoreScroll();
       shown = this.view();
+      if (from && (from.back || this.leadsBack(from.path))) this.slideOver(from);
     }
   },
 
@@ -141,6 +166,8 @@ export default {
     this.endSlide();
     document.removeEventListener("click", this.onDocumentClick);
     document.removeEventListener("keydown", this.onKeydown);
+    window.removeEventListener("phx:page-loading-start", this.onNavigate);
+    window.removeEventListener("phx:navigate", this.onPop);
     for (const type of LEAVE) window.removeEventListener(type, this.onLeave, true);
     this.wide.removeEventListener("change", this.onWide);
     this.observer.disconnect();
@@ -252,8 +279,71 @@ export default {
     this.sliding[0].onfinish = () => this.endSlide();
   },
 
+  // Whether `to` is the page this one is under.
+  leadsBack(to) {
+    const back = this.el.querySelector("#sidebar-back, #sidebar-menu-back");
+    if (!back || !to) return false;
+    return new URL(to, window.location.href).pathname === new URL(back.href).pathname;
+  },
+
+  leaveFor(to) {
+    const copy = this.copy();
+    return copy && { ...copy, path: this.path, back: this.leadsBack(to) };
+  },
+
+  // The level on show, as it is on the screen, without its ids.
+  copy() {
+    const level = this.level(this.view());
+    if (!level || !this.wide.matches) return null;
+    const node = level.cloneNode(true);
+    for (const el of [node, ...node.querySelectorAll("[id]")]) el.removeAttribute("id");
+    return { node, top: level.getBoundingClientRect().top };
+  },
+
+  // `slide` between this page's level and `from`, the one of the page left:
+  // two copies, laid over the sidebar outside the page, where no patch takes
+  // them away.
+  slideOver(from) {
+    if (document.hidden || !this.wide.matches || window.matchMedia(STILL).matches) return;
+    const box = this.list.getBoundingClientRect();
+    const arriving = this.copy();
+    if (!arriving || !box.width) return;
+
+    const clip = document.createElement("div");
+    // A shell, as around the sidebar itself: what folds it (`folded`, app.css).
+    clip.className = "alternera-sidebar-ghost alternera-shell";
+    if (this.el.closest("[data-assistant]")) clip.dataset.assistant = "";
+    clip.inert = true;
+    clip.dataset.paletteExclude = "";
+    const place = { top: box.top, left: box.left, width: box.width, height: box.height };
+    for (const [side, px] of Object.entries(place)) clip.style[side] = `${px}px`;
+    const [under, over] = (from.back ? [arriving, from] : [from, arriving]).map(({ node, top }) => {
+      const sheet = document.createElement("div");
+      node.style.display = "block";
+      node.style.marginTop = `${top - box.top}px`;
+      sheet.append(node);
+      clip.append(sheet);
+      return sheet;
+    });
+    document.body.append(clip);
+
+    this.ghost = clip;
+    const move = (el, frames) =>
+      el.animate(from.back ? [...frames].reverse() : frames, { ...SLIDE, fill: "both" });
+    this.sliding = [
+      move(over, [{ transform: "translateX(100%)" }, { transform: "none" }]),
+      move(under, [
+        { transform: "none", opacity: 1 },
+        { transform: "translateX(-33%)", opacity: 0 },
+      ]),
+    ];
+    this.sliding[0].onfinish = () => this.endSlide();
+  },
+
   endSlide() {
     if (!this.sliding) return;
+    this.ghost?.remove();
+    this.ghost = null;
     for (const animation of this.sliding) {
       animation.onfinish = null;
       animation.cancel();

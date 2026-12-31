@@ -98,7 +98,13 @@
          `contents` on the form there; the cursors' overlay then measures
          from the `relative` editor around it. Its bottom edge turns amber
          while the Enabled switch in it is off. --%>
-      <div class="sticky top-[calc(var(--alternera-editor-top,0px)-1rem)] z-20 -mt-4 pt-4 mb-2 pb-2 min-w-0 xl:pr-36 bg-white dark:bg-gray-800">
+      <div class={
+        [
+          "sticky top-[calc(var(--alternera-editor-top,0px)-1rem)] z-20 -mt-4 pt-4 mb-2 pb-2 min-w-0 bg-white dark:bg-gray-800",
+          # The editor's own page has no such controls.
+          @dom_prefix != Workbench.dom_prefix(:page) && "xl:pr-36"
+        ]
+      }>
         <%!-- The title's rows alone carry the amber edge of a disabled
            test, not the tab bar under them. --%>
         <div class={["pb-2", EnabledSwitch.heading_class()]}>
@@ -232,7 +238,9 @@
            `-mr-36` takes back the room the title leaves the floating
            controls, which sit on the title's line only. --%>
         <Tabs.bar
-          class="mt-3 xl:-mr-36"
+          class={
+            if(@dom_prefix == Workbench.dom_prefix(:page), do: "mt-3", else: "mt-3 xl:-mr-36")
+          }
           active={@editor_tab}
           for={Map.get(@test, :id)}
           read_address={is_nil(assigns[:execution_asked])}

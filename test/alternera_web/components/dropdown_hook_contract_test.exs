@@ -107,12 +107,14 @@ defmodule AlterneraWeb.Components.DropdownHookContractTest do
 
       refute html =~ @serialised_click
 
-      assert html =~ ~s(phx-click="replay_exchange")
+      assert html =~ ~s(phx-click="create_mock")
       assert html =~ ~s(phx-value-request_id="#{exchange().id}")
     end
 
     test "Replay is offered only to whoever may create tests" do
-      refute actions_dropdown(%{can_create_test: false}) =~ ~s(phx-click="replay_exchange")
+      replay = ~s(data-workbench-open="replay:#{exchange().id}")
+      assert actions_dropdown() =~ replay
+      refute actions_dropdown(%{can_create_test: false}) =~ replay
     end
 
     test "the menu is offered to the command palette as an Actions section" do

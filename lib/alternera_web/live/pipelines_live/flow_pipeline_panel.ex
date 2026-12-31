@@ -594,15 +594,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowPipelinePanel do
             title="Copy exchange ID"
             size={:sm}
           />
-          <button
-            type="button"
+          <.item_link
             id={"#{@id}-linked-exchange-show"}
-            data-workbench-open={"exchange:#{@linked}"}
+            item={"exchange:#{@linked}"}
             title="Show this exchange in a Workbench tab"
             class="alternera-btn alternera-btn-outline alternera-btn-xs shrink-0"
           >
             Show
-          </button>
+          </.item_link>
         </div>
       <% else %>
         <p id={"#{@id}-linked-exchange-none"} class="text-xs text-gray-500 dark:text-gray-400">

@@ -5040,14 +5040,13 @@ defmodule AlterneraWeb.Components.ReplayModal do
       <p class="font-semibold text-gray-900 dark:text-white">The run was not found yet</p>
       <p class="text-xs text-gray-500 dark:text-gray-300">
         It can take a moment to be recorded; the tenant may not record this request.
-        <.link
+        <.item_link
           id={@dom_prefix <> "replay-run-executions"}
-          navigate={FlowComponents.flow_path(@pipeline.id, nil, tab: :executions)}
-          data-workbench-open={FlowComponents.workbench_key(@pipeline.id, nil, tab: :executions)}
+          item={FlowComponents.workbench_key(@pipeline.id, nil, tab: :executions)}
           class="text-blue-600 dark:text-blue-400 hover:underline"
         >
           The pipeline's Executions
-        </.link>
+        </.item_link>
       </p>
     </section>
     """
