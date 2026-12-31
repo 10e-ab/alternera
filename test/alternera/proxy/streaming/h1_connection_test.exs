@@ -749,6 +749,16 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionTest do
       assert count == 2
     end
 
+    test "content-length 0: the head goes out, bytes past the body do not" do
+      {result, raw, got, count} = relay_with_head("Content-Length: 0\r\n", "extra", nil)
+
+      assert {:ok, 0, <<>>, conn} = result
+      # Those bytes are no part of this response: the connection is not reused.
+      assert :discard = H1Connection.confirm_drain(conn)
+      assert got == raw
+      assert count == 1
+    end
+
     test "chunked: one write" do
       wire = "5\r\nhello\r\n0\r\n\r\n"
       {result, raw, got, count} = relay_with_head("Transfer-Encoding: chunked\r\n", wire, nil)
