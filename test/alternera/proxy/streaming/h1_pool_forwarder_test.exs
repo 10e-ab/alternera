@@ -369,6 +369,137 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarderTest do
     end
   end
 
+  describe "head and body in one write" do
+    # The upstream is the test itself, so it decides when each piece is
+    # read and answered.
+    defp scripted_exchange do
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, port} = :inet.port(listener)
+
+      {client, task} =
+        start_forwarder(
+          tenant_id: "h1pf-#{System.unique_integer([:positive])}",
+          upstream_scheme: :http
+        )
+
+      %{listener: listener, port: port, client: client, task: task}
+    end
+
+    defp post_head(port, length),
+      do: "POST /x HTTP/1.1\r\nHost: 127.0.0.1:#{port}\r\nContent-Length: #{length}\r\n\r\n"
+
+    defp accept(listener) do
+      {:ok, upstream} = :gen_tcp.accept(listener, 5_000)
+      upstream
+    end
+
+    defp read_until(sock, suffix, acc \\ <<>>) do
+      if String.ends_with?(acc, suffix) do
+        acc
+      else
+        {:ok, bytes} = :gen_tcp.recv(sock, 0, 2_000)
+        read_until(sock, suffix, acc <> bytes)
+      end
+    end
+
+    # The proxy's own socket of the connection whose other end is `sock`.
+    defp proxy_socket(sock) do
+      {:ok, address} = :inet.sockname(sock)
+      {:ok, peer} = :inet.peername(sock)
+
+      Enum.find(Port.list(), fn port ->
+        :inet.peername(port) == {:ok, address} and :inet.sockname(port) == {:ok, peer}
+      end)
+    end
+
+    defp writes(sock) do
+      {:ok, [send_cnt: count]} = sock |> proxy_socket() |> :inet.getstat([:send_cnt])
+      count
+    end
+
+    test "a small request and its response take one write each" do
+      %{client: client, port: port} = ctx = scripted_exchange()
+      :ok = :gen_tcp.send(client, post_head(port, 5) <> "hello")
+      upstream = accept(ctx.listener)
+
+      request = read_until(upstream, "\r\n\r\nhello")
+      assert request =~ "POST /x HTTP/1.1\r\n"
+      assert writes(upstream) == 1
+
+      :ok = :gen_tcp.send(upstream, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK")
+      assert {:ok, response} = recv_response(client)
+      assert String.ends_with?(response, "\r\n\r\nOK")
+      assert writes(client) == 1
+
+      close_and_await(client, ctx.task)
+    end
+
+    test "a head whose body is still to come is not held back, either way" do
+      %{client: client, port: port} = ctx = scripted_exchange()
+      :ok = :gen_tcp.send(client, post_head(port, 5))
+      upstream = accept(ctx.listener)
+
+      assert read_until(upstream, "\r\n\r\n") =~ "Content-Length: 5"
+      :ok = :gen_tcp.send(client, "hello")
+      assert read_until(upstream, "hello") == "hello"
+
+      :ok = :gen_tcp.send(upstream, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n")
+      assert {:ok, head} = recv_head_only(client)
+      assert String.ends_with?(head, "\r\n\r\n")
+      :ok = :gen_tcp.send(upstream, "OK")
+      assert {:ok, "OK"} = :gen_tcp.recv(client, 2, 2_000)
+
+      close_and_await(client, ctx.task)
+    end
+
+    test "the part of a body that came with the head goes on, then the rest" do
+      %{client: client, port: port} = ctx = scripted_exchange()
+      :ok = :gen_tcp.send(client, post_head(port, 10) <> "hello")
+      upstream = accept(ctx.listener)
+
+      assert read_until(upstream, "\r\n\r\nhello")
+      # The next request's bytes are not part of this body.
+      :ok = :gen_tcp.send(client, "world" <> post_head(port, 3) <> "two")
+      assert read_until(upstream, "world") == "world"
+
+      ok = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK"
+      :ok = :gen_tcp.send(upstream, ok)
+      assert {:ok, _} = recv_response(client)
+
+      second = read_until(upstream, "two")
+      assert String.starts_with?(second, "POST /x HTTP/1.1\r\n")
+      assert String.ends_with?(second, "\r\n\r\ntwo")
+      :ok = :gen_tcp.send(upstream, ok)
+      assert {:ok, _} = recv_response(client)
+
+      close_and_await(client, ctx.task)
+    end
+
+    test "a pooled connection that turns out dead gets the whole request again" do
+      %{client: client, port: port} = ctx = scripted_exchange()
+      ok = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK"
+
+      :ok = :gen_tcp.send(client, post_head(port, 3) <> "one")
+      first = accept(ctx.listener)
+      assert read_until(first, "one")
+      :ok = :gen_tcp.send(first, ok)
+      assert {:ok, _} = recv_response(client)
+
+      # Its next write fails, and nothing told the pool beforehand.
+      :ok = first |> proxy_socket() |> :gen_tcp.shutdown(:write)
+
+      :ok = :gen_tcp.send(client, post_head(port, 3) <> "two")
+      second = accept(ctx.listener)
+      request = read_until(second, "two")
+      assert String.starts_with?(request, "POST /x HTTP/1.1\r\n")
+      assert String.ends_with?(request, "\r\n\r\ntwo")
+      :ok = :gen_tcp.send(second, ok)
+      assert {:ok, _} = recv_response(client)
+
+      close_and_await(client, ctx.task)
+    end
+  end
+
   describe "malformed framing rejected before forwarding (smuggling guards)" do
     test "comma-list Content-Length → 400 (CL:CL desync guard)" do
       {client_sock, task} =

@@ -1380,7 +1380,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # connection. A body-matcher (or URL/header) mock therefore fires without
   # ever contacting upstream (the sentinel-upstream system tests assert no
   # connection opens). When no mock fires, the buffered raw body is threaded
-  # into `forward/2` via `parsed.prebuffered_body` so `continue_exchange/4`
+  # into `forward/2` via `parsed.prebuffered_body` so `continue_exchange/5`
   # replays it to upstream verbatim — retry-safe, since the bytes live in
   # the captured `parsed` rather than on the (already-consumed) socket.
   defp inspect_body_then_forward(state, parsed) do
@@ -8298,7 +8298,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
         # `prebuffered_body` (exact wire bytes) — the socket holds only
         # pipelined bytes now, so draining it would stall waiting for a
         # body that was already read. Feed the buffered bytes instead,
-        # the same way `continue_exchange/4` replays them on H1→H1.
+        # the same way `continue_exchange/5` replays them on H1→H1.
         feed_prebuffered_body_to_translator(state, parsed, handle, rec_acc, raw_body)
 
       _ ->
@@ -9861,7 +9861,11 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     # recorded of the exchange its step named.
     conn = H1Connection.put_dial_deadline(conn, call_deadline(state))
 
-    case H1Connection.send_request_head(conn, request_line, upstream_headers_block) do
+    # A retry finds the same body bytes again: they stay in `parsed` or in
+    # the state's `recv_buffer`, which a `{:retry, _}` leaves as it was.
+    body = request_body_in_hand(state, parsed)
+
+    case H1Connection.send_request_head(conn, request_line, upstream_headers_block, body) do
       {:error, reason, conn} when reason in @dial_timeouts ->
         if past_call_deadline?(state),
           do: answer_past_call_deadline(state, conn, parsed, acc, :dial),
@@ -9870,7 +9874,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       {:ok, conn} ->
         # The upstream's wait in a reverse site's `Server-Timing` runs from here.
         parsed = Map.put(parsed, :upstream_sent_mono, System.monotonic_time(:microsecond))
-        continue_exchange(state, conn, parsed, acc)
+        continue_exchange(state, conn, parsed, acc, body)
 
       {:error, reason, conn}
       when reason in [:closed, :tls_closed, :enotconn, :ehostunreach, :epipe, :econnreset] ->
@@ -9890,6 +9894,21 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
         answer_upstream_send_failure(state, conn, parsed, acc, reason)
     end
   end
+
+  # The start of the request body the proxy already has when the head goes
+  # out, sent in the head's own write (`H1Connection.send_request_head/4`):
+  # a body held in memory, whole, or what of a Content-Length body was read
+  # along with its head. Nothing is waited for. A body in a file, one the
+  # steps stream and a chunked one follow the head in writes of their own.
+  defp request_body_in_hand(_state, %{prebuffered_body: body}) when is_binary(body), do: body
+  defp request_body_in_hand(_state, %{prebuffered_body: {:inline, body}}), do: body
+  defp request_body_in_hand(_state, %{prebuffered_body: _file}), do: <<>>
+  defp request_body_in_hand(_state, %{streamed_request: _plan}), do: <<>>
+
+  defp request_body_in_hand(state, %{body_mode: :content_length, content_length: length}),
+    do: binary_part(state.recv_buffer, 0, min(length, byte_size(state.recv_buffer)))
+
+  defp request_body_in_hand(_state, _parsed), do: <<>>
 
   # A dial that ran out of its own time, not the call's: as before.
   defp dial_timeout_failure(
@@ -10168,8 +10187,10 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     {:error, reason, conn}
   end
 
-  defp continue_exchange(state, conn, %{prebuffered_body: raw_body} = parsed, acc) do
-    case send_prebuffered(conn, raw_body) do
+  # `sent` is what of the body went out with the head
+  # (`request_body_in_hand/2`): of a held body all or nothing.
+  defp continue_exchange(state, conn, %{prebuffered_body: raw_body} = parsed, acc, sent) do
+    case send_prebuffered(conn, if(sent == <<>>, do: raw_body, else: <<>>)) do
       {:ok, conn} ->
         acc =
           capture_request_body(
@@ -10202,7 +10223,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # A body whose steps all stream (`stream_request/3`): each decoded piece
   # the client sends goes through the steps' filters to the upstream as a
   # chunk. The upstream has the body as it arrives; it is never re-sent.
-  defp continue_exchange(state, conn, %{streamed_request: plan} = parsed, acc) do
+  defp continue_exchange(state, conn, %{streamed_request: plan} = parsed, acc, _sent) do
     case pump_streamed_request(start_body_floor(state), conn, parsed, acc, plan) do
       {:ok, state, conn, parsed, acc} ->
         recv_phase(state, conn, parsed, acc)
@@ -10219,8 +10240,10 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # The body streams to the upstream as it arrives. A body that decides
   # which test matches never gets here unread: `dispatch_after_pipelines/2` read
   # it first, and the clause above replays it.
-  defp continue_exchange(state, conn, parsed, acc) do
-    case stream_request_body(state, conn, parsed, acc) do
+  defp continue_exchange(state, conn, parsed, acc, sent) do
+    {state, acc, unsent} = past_sent_body(state, parsed, acc, sent)
+
+    case stream_request_body(state, conn, unsent, acc) do
       {:ok, state, conn, acc} ->
         recv_phase(state, conn, parsed, acc)
 
@@ -10235,6 +10258,18 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
           record_request_body_failure(state, conn, parsed, acc, reason)
         end
     end
+  end
+
+  # The exchange after `sent` left `recv_buffer` with the head: recorded,
+  # and `stream_request_body/4` sends what remains of the length.
+  defp past_sent_body(state, parsed, acc, <<>>), do: {state, acc, parsed}
+
+  defp past_sent_body(state, parsed, acc, sent) do
+    size = byte_size(sent)
+    rest = binary_part(state.recv_buffer, size, byte_size(state.recv_buffer) - size)
+
+    {%{state | recv_buffer: rest}, Recording.capture_request_data(acc, sent),
+     %{parsed | content_length: parsed.content_length - size}}
   end
 
   defp pump_streamed_request(state, conn, parsed, acc, plan) do
@@ -10953,21 +10988,30 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
     {parsed, acc, raw_resp_head} = dechunk_for_http10(parsed, conn, acc, status, raw_resp_head)
 
-    case send_inbound(state, raw_resp_head) do
-      :ok ->
-        recv_body_phase(state, conn, parsed, acc, status, resp_headers)
-
-      {:error, reason} ->
-        # Inbound write failed after we got the upstream response —
-        # record what we have (real upstream status + headers) so
-        # the operator can see the exchange in the monitor. The client
-        # never saw the head: from its side we were still awaiting it.
-        emit_failure_recording_with_status(state, parsed, acc, {:inbound_send_failed, reason},
-          termination_phase: :awaiting_response_head
-        )
-
-        {:error, reason, conn}
+    if conn.recv_buffer != <<>> and response_carries_body?(conn, status, parsed.method) do
+      # Body bytes came with the head: one write takes both
+      # (`H1Connection.recv_body_to/4`'s `:head`). A body still to come
+      # does not hold the head back.
+      incr_counter(state, @ctr_bytes_out, byte_size(raw_resp_head))
+      recv_body_phase(state, conn, parsed, acc, status, resp_headers, raw_resp_head)
+    else
+      case send_inbound(state, raw_resp_head) do
+        :ok -> recv_body_phase(state, conn, parsed, acc, status, resp_headers, nil)
+        {:error, reason} -> response_head_unsent(state, conn, parsed, acc, reason)
+      end
     end
+  end
+
+  # Inbound write failed after we got the upstream response — record what
+  # we have (real upstream status + headers) so the operator can see the
+  # exchange in the monitor. The client never saw the head: from its side we
+  # were still awaiting it.
+  defp response_head_unsent(state, conn, parsed, acc, reason) do
+    emit_failure_recording_with_status(state, parsed, acc, {:inbound_send_failed, reason},
+      termination_phase: :awaiting_response_head
+    )
+
+    {:error, reason, conn}
   end
 
   # RFC 9112 §6.1: a server MUST NOT send Transfer-Encoding in a response
@@ -10984,7 +11028,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # client: its framing (`Transfer-Encoding`, and a `Content-Length` the
   # chunking overrides) and its `Connection`/`Keep-Alive` go, `Connection:
   # close` is written, and the body is relayed decoded
-  # (`recv_response_body_with_capture/6`, keyed on `:dechunk_response`).
+  # (`recv_response_body_with_capture/7`, keyed on `:dechunk_response`).
   # The recording keeps the upstream's head and names what was sent. A
   # response that carries no body (HEAD, 204, 304) loses only the
   # `Transfer-Encoding` line and keeps its connection.
@@ -11323,7 +11367,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   end
 
   # The head is on the wire: the response cannot become an error status, so
-  # it is recorded and the connection closed mid-body (`recv_body_phase/6`).
+  # it is recorded and the connection closed mid-body (`recv_body_phase/7`).
   defp streamed_after_head_failed(state, conn, parsed, acc, status, reason) do
     Logger.warning(
       "[H1PoolForwarder] streamed response body failed after head was sent " <>
@@ -12389,7 +12433,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
           {:error, reason} ->
             # Feature 038 (FR-006): this is the INBOUND socket. Wrapped so
-            # `continue_exchange/4` can tell a client that dropped mid-upload
+            # `continue_exchange/5` can tell a client that dropped mid-upload
             # from an upstream that refused the body — both used to arrive as
             # a bare `:closed` and both used to be answered `502`.
             {:error, {:inbound_recv_failed, reason}}
@@ -12435,8 +12479,10 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     {result, state}
   end
 
-  defp recv_body_phase(state, conn, parsed, acc, status, resp_headers) do
-    case recv_response_body_with_capture(state, conn, parsed, acc, status, resp_headers) do
+  # `head` is the response head when it goes out with the body bytes that
+  # came with it, `nil` when it is sent already.
+  defp recv_body_phase(state, conn, parsed, acc, status, resp_headers, head) do
+    case recv_response_body_with_capture(state, conn, parsed, acc, status, resp_headers, head) do
       {:ok, bytes, acc, conn} ->
         # W8.1: body bytes are written to inbound INSIDE H1Connection
         # (recv_body_to), bypassing `send_inbound/2`'s counter — without
@@ -12450,6 +12496,9 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
           |> Recording.finish_cache_fill()
 
         finalize_exchange(state, conn, parsed, resp_headers, acc, status)
+
+      {:error, {:inbound_send_failed, {:head_unsent, reason}}, acc, conn} ->
+        response_head_unsent(state, conn, parsed, acc, reason)
 
       {:error, reason, acc, conn} ->
         # Response body streaming failed mid-flight. The upstream status,
@@ -12465,8 +12514,8 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
         emit_failure_recording_with_status(state, parsed, acc, reason)
 
         # The response head (status line + headers, e.g. `200` +
-        # `Transfer-Encoding: chunked`) was ALREADY flushed to the client in
-        # `do_recv_phase_streaming/7` before this recv began. The status is
+        # `Transfer-Encoding: chunked`) was ALREADY flushed to the client,
+        # by `do_recv_phase_streaming/7` or with the first body bytes. The status is
         # committed and immutable — we cannot turn it into a 502/504, and we
         # must not inject a fresh error response into the live body stream
         # (doing so corrupts a chunked stream: the client reads the `HTTP/1.1
@@ -12831,7 +12880,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
   # The recorder wants the DECODED body view for chunked responses (the
   # decoded `response_body_size`, and decompressable bytes for compressed
-  # bodies) — `recv_response_body_with_capture/6` attaches an incremental
+  # bodies) — `recv_response_body_with_capture/7` attaches an incremental
   # unwrap decoder to the capture fold when this is true.
   defp chunked_response?(resp_headers) do
     Enum.any?(resp_headers, fn {k, v} ->
@@ -13462,7 +13511,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   #
   # The recording acc rides back on both the ok and error shapes so
   # mid-stream failures still record what the client received.
-  defp recv_response_body_with_capture(state, conn, parsed, acc, status, resp_headers) do
+  defp recv_response_body_with_capture(state, conn, parsed, acc, status, resp_headers, head) do
     unwrap? = Map.get(parsed, :dechunk_response, false)
 
     cond do
@@ -13470,7 +13519,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
         # HEAD responses MUST NOT have a body even if Content-Length says
         # otherwise. The conn doesn't know the request method, so we
         # short-circuit here. The conn must still be marked drained
-        # (`send_request_head/3` set `drained?: false`) — otherwise
+        # (`send_request_head/4` set `drained?: false`) — otherwise
         # `finalize_exchange`'s `confirm_drain` returns
         # {:error, :not_drained}, which made `run_transaction` write a
         # stray 502 AFTER the already-sent response and drop the healthy
@@ -13491,6 +13540,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
         fold0 = %{rec: acc, decoder: decoder}
 
         case H1Connection.recv_body_to(conn, state.inbound_socket, fold0,
+               head: head,
                tee: &touch_and_capture_response_chunk/2,
                unwrap_chunked: unwrap?,
                timeout_ms: response_recv_timeout(state)
@@ -13506,6 +13556,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
         # configured a short read timeout to fail fast on stalled upstreams
         # still waited the full default.
         H1Connection.recv_body_to(conn, state.inbound_socket, acc,
+          head: head,
           tee: &touch_on_response_chunk/1,
           unwrap_chunked: unwrap?,
           timeout_ms: response_recv_timeout(state)

@@ -594,21 +594,35 @@ been idle longer than the tenant's `http1_idle_timeout_ms` is discarded at
 checkout instead of used, because a middlebox that silently reaps an idle
 keep-alive flow leaves the socket looking open and the next request would
 block for the full read timeout. Whatever survives both is caught by the
-first write: `send_request_head/3` is the liveness probe, and a transport
+first write: `send_request_head/4` is the liveness probe, and a transport
 error there (`:closed`, `:tls_closed`, `:enotconn`, `:ehostunreach`,
 `:epipe`, `:econnreset`, a TLS alert) returns `{:retry, _}` to the pool, which drops the worker and runs
-the exchange once more on a fresh one. The retry is safe precisely because
-nothing has been consumed from the inbound socket yet; when it too fails
+the exchange once more on a fresh one. The retry is safe because a failed
+write means the upstream did not get the whole request, and because nothing
+is lost on this side: the body bytes that went with the head are still in
+the codec's buffer or in the held body. When it too fails
 the codec answers 502 and records the exchange, and a pool that
 disappeared between the two attempts is reported as `:retry_exhausted`
 rather than as the "nothing was sent" `:noproc`.
+
+A head and the body bytes already in hand go out in one write, in both
+directions. Over TLS a write is a synchronous call to the connection's
+sender process, and that hand-over costs more than encrypting a small
+body. `request_body_in_hand/2` picks what goes with the request head: a
+body held in memory, whole, or what of a `Content-Length` body was read
+along with the head. A response head goes with the body bytes that arrived
+with it (the `:head` option of `H1Connection.recv_body_to/4`), whatever the
+framing. Nothing waits for more bytes, so a server-sent event stream's head
+still leaves at once. A request body that is chunked, spooled to a file or
+streamed through the steps' filters follows its head in writes of its own.
 
 By default a pool dials lazily: the first caller to check out a
 never-connected worker performs the `:gen_tcp` or `:ssl` connect inline,
 behind the TLS connect gate in `H1Connection`. A TLS dial is two steps, a
 `:gen_tcp.connect` and then `:ssl.connect/3` on that socket. OTP ignores
 transport options on an already-connected socket, so `nodelay` rides on
-the first step, and the plain dial uses the same option list. A request is
+the first step, and the plain dial uses the same option list. A request
+whose body does not come with its head is
 a head write followed by body writes, and with Nagle's algorithm on, a
 short body write waits for the peer's delayed ACK of the head: against a
 Linux peer that measured 42 ms per small-bodied POST, and 30 to 40 µs
