@@ -329,7 +329,9 @@ defmodule Alternera.Proxy.Connect do
 
   defp handle_passthrough_connect(socket, host, port, user_id, auth_info, request_data) do
     tenant_id = Map.get(auth_info, :tenant_id)
-    client_ip = ProxyHelpers.get_client_ip(socket)
+    # The address resolved at the door: behind a PROXY protocol front the
+    # socket's own is the load balancer's.
+    client_ip = request_data.client_ip
     count_passthrough_connection(tenant_id, host, port, client_ip)
 
     connect_start = System.monotonic_time(:microsecond)
