@@ -103,6 +103,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
   alias AlterneraWeb.PipelinesLive.FlowState
   alias AlterneraWeb.PipelinesLive.FlowTestActions
   alias AlterneraWeb.PipelinesLive.FlowTestEditing
+  alias AlterneraWeb.PipelinesLive.FlowTestProves
   alias AlterneraWeb.PipelinesLive.FlowTests
   alias AlterneraWeb.PipelinesLive.RenameWizard
 
@@ -128,6 +129,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
              flow_connect_previewed
              flow_ignore_cache flow_clear_caches
              flow_test_accept flow_test_fix_accept flow_test_fix_ignore flow_test_delete flow_test_history flow_test_staleness
+             flow_test_prove flow_test_prove_open
              flow_tests_run_saved flow_tests_save_preview flow_execution_save_test flow_tests_dismiss
              flow_tests_schedule flow_tests_schedule_change flow_tests_schedule_save
              flow_tests_run flow_set_host set_host_mode flow_link_exchange flow_link_last_match flow_link_opened
@@ -475,6 +477,17 @@ defmodule AlterneraWeb.PipelinesLive.FlowEvents do
 
   def handle("flow_test_staleness", %{"id" => id}, state, user),
     do: FlowTestActions.check_staleness(state, id, user)
+
+  # The scenarios a test proves (`FlowTestProves`).
+  def handle("flow_test_prove", %{"test" => id, "scenario" => scenario}, state, user)
+      when is_binary(scenario) and scenario != "",
+      do: FlowTestActions.prove(state, id, scenario, user)
+
+  # Add pressed with no scenario chosen.
+  def handle("flow_test_prove", _params, state, _user), do: state
+
+  def handle("flow_test_prove_open", %{"id" => id}, state, _user),
+    do: FlowTestProves.toggle(state, id)
 
   def handle("flow_tests_run_saved", _params, state, _user), do: FlowTestActions.run_saved(state)
 

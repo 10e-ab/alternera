@@ -46,6 +46,6 @@ defmodule AlterneraWeb.RequestLive.ChangesSideTest do
     assert [{:same, same}, {:changed, old, new}] = Changes.side_rows("_flows", change, [], names)
     assert same =~ "Update"
     assert old =~ "Validate" and new =~ "Validate"
-    assert new =~ "built"
+    assert new =~ "pipeline named"
   end
 end

@@ -303,6 +303,9 @@ defmodule Alternera.Intakes.TestAgreementsTest do
       assert entry(ctx).standing == :not_run
       result!(test, :failed)
       assert entry(ctx).standing == :failing
+      result!(test, :error, %{"reason" => "timeout", "limit_ms" => 500})
+      assert %{standing: :cannot_run, tests: [%{why: why}]} = entry(ctx)
+      assert why == "The run took longer than 500 ms."
       result!(test, :passed)
       assert entry(ctx).standing == :proven
 

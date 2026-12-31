@@ -290,7 +290,10 @@ defmodule Alternera.Mcp.IntakeTools do
     action :create_request, :map do
       description "Create a new request, as a draft, of a type, with any answers known. To start building one that exists: change_request_status."
 
-      argument :type, :string, allow_nil?: false, description: "Type id or key"
+      argument :type, :string,
+        allow_nil?: false,
+        description: "Type id or key, fixed once created. No pipeline yet: a new integration"
+
       argument :title, :string, allow_nil?: false
       argument :answers, :map, default: %{}, description: "Field key to answer"
 

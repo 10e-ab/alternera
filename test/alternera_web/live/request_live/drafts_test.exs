@@ -482,12 +482,15 @@ defmodule AlterneraWeb.RequestLive.DraftsTest do
       assert drafts(ctx) == []
     end
 
-    test "needs a pipeline", ctx do
-      view = open(ctx, request!(ctx, []))
-      assert has_element?(view, "#request-drafts-no-pipeline", "has no pipeline to change yet")
-      assert has_element?(view, "#request-drafts-to-flows")
-      assert has_element?(view, "#request-drafts-ask-link")
+    test "needs a pipeline: the section says where it starts", ctx do
+      request = request!(ctx, [])
+      view = open(ctx, request)
+      assert has_element?(view, "#request-drafts-no-pipeline", "Write down the flow")
       refute has_element?(view, "#request-draft-take")
+
+      request |> Ecto.Changeset.change(flows: [%{"name" => "Orders"}]) |> Alternera.Repo.update!()
+      view = open(ctx, request)
+      assert has_element?(view, "#request-drafts-no-pipeline", "It starts from the next step.")
     end
   end
 

@@ -1871,7 +1871,8 @@ defmodule Alternera.Testing.PipelineTests do
   @doc """
   The latest stored result of each test of `pipeline_ids`, by test id:
   what a pipeline's badge shows (FR-040), with how long it took
-  (`duration_us`, `timings` under string keys). Runs against a request's
+  (`duration_us`, `timings` under string keys) and, of one that could not
+  run, its `error_detail` (`Testing.CouldNotRun`). Runs against a request's
   draft say nothing of the pipeline and are left out; with the id of a
   draft (`Pipelines.RequestDraft`) the results are that draft's alone.
   """
@@ -1882,7 +1883,8 @@ defmodule Alternera.Testing.PipelineTests do
   def latest_results(pipeline_ids, tenant_id, request_draft_id) do
     sql = """
     SELECT DISTINCT ON (pipeline_test_id) pipeline_test_id, pipeline_id, outcome, id, inserted_at,
-           pipeline_version_id, duration_us, timings, fingerprint
+           pipeline_version_id, duration_us, timings, fingerprint,
+           CASE WHEN outcome = 'error' THEN detail END
     FROM pipeline_test_results
     WHERE tenant_id = $1 AND pipeline_id = ANY($2)
       AND request_draft_id IS NOT DISTINCT FROM $3
@@ -1902,7 +1904,8 @@ defmodule Alternera.Testing.PipelineTests do
                          version_id,
                          us,
                          timings,
-                         fingerprint
+                         fingerprint,
+                         error_detail
                        ] ->
         {Ecto.UUID.cast!(test_id),
          %{
@@ -1913,7 +1916,8 @@ defmodule Alternera.Testing.PipelineTests do
            pipeline_version_id: version_id && Ecto.UUID.cast!(version_id),
            duration_us: us,
            timings: timings,
-           fingerprint: fingerprint
+           fingerprint: fingerprint,
+           error_detail: error_detail
          }}
       end)
     else

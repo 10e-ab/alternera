@@ -1831,7 +1831,9 @@ defmodule Alternera.Mcp.PipelineGuide do
       step with authorize takes the next ordinal as the call made with a
       renewed token (once), so a 401 that should fail it needs two. A
       test saved from an exchange holds a stub for every attempt the step
-      asks for, the last answer repeated when the step gave up early. The step's
+      asks for, the last answer repeated when the step gave up early. An
+      answer is always an HTTP answer: no test can make a call time out,
+      so leave a timeout's scenario without a test and say so. The step's
       summary holds attempts and calls (step_summary, field attempts);
       step_called counts runs of the step, not attempts. A mock or a
       spy (create_test) is not a pipeline test and never stands in for

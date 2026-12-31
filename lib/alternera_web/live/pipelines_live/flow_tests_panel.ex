@@ -28,6 +28,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestsPanel do
   alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.FlowTestActions
   alias AlterneraWeb.PipelinesLive.FlowTestEditing
+  alias AlterneraWeb.PipelinesLive.FlowTestProves
   alias AlterneraWeb.PipelinesLive.FlowTests
   alias AlterneraWeb.PipelinesLive.TestSchedule
   alias AlterneraWeb.PipelinesLive.TestsPanel
@@ -74,7 +75,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestsPanel do
         <div class="min-w-0 flex-1">
           <h2 class="text-base font-semibold text-gray-900 dark:text-white">Tests</h2>
           <p id={"#{@id}-tests-summary"} class="text-xs text-gray-500 dark:text-gray-400">
-            {@summary} · run against {@against}, nothing stored
+            {@summary} · run against {@against}, not stored
           </p>
         </div>
         <button
@@ -222,7 +223,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestsPanel do
         >
           Tests made here are for this request: they stay with its draft and do not count
           for the pipeline. The pipeline's own tests run on the draft too, and are changed
-          on the pipeline.
+          on the pipeline. The request counts the stored result, made when you save or press <strong>Run and save</strong>.
         </p>
         <p
           :if={@tests.list == []}
@@ -420,8 +421,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestsPanel do
 
   @doc """
   The test picked, under its fields in the details column: how its run
-  here ended and why, its stored result, its History, Check staleness and
-  Delete.
+  here ended and why, its stored result, the scenarios it proves
+  (`FlowTestProves`), its History, Check staleness and Delete.
   """
   attr :id, :string, required: true, doc: "the flow's DOM id"
   attr :flow, :map, required: true
@@ -525,6 +526,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestsPanel do
             </div>
           </:failure_actions>
         </TestsPanel.result_detail>
+        <FlowTestProves.section
+          id={@id}
+          test={@test}
+          tests={@tests}
+          can_write?={@can_write? and is_nil(@test.request_draft_id)}
+          target={@target}
+        />
         <section id={"#{@id}-test-panel-actions"} class="space-y-2">
           <div class="flex flex-wrap items-center gap-1.5">
             <.alternera_button

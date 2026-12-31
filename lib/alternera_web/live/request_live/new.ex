@@ -11,7 +11,8 @@ defmodule AlterneraWeb.RequestLive.New do
       every field it writes marked as drafted until a person changes it.
       Where the assistant is not available, the draft opens with the text
       kept for the person to write from.
-    * **Start with an empty page** starts a draft with nothing but a title.
+    * **Start with an empty page** starts a draft with nothing but a title,
+      and what was typed kept as its first message.
 
   `?system=<id or key>` (a system page's "New request about the …") names
   that system on the request it starts.
@@ -65,7 +66,7 @@ defmodule AlterneraWeb.RequestLive.New do
      |> assign(:tenant_id, tenant_id)
      |> assign(:tenant_query, tenant_query)
      |> assign(:types, types)
-     |> assign(:type_id, types |> List.first() |> then(&(&1 && &1.id)))
+     |> assign(:type_id, first_type(types, specs, params["spec"]))
      |> assign(:text, "")
      |> assign(:specs, specs)
      |> assign(:spec_name, spec_named(specs, params["spec"]))
@@ -115,13 +116,23 @@ defmodule AlterneraWeb.RequestLive.New do
     end
   end
 
-  # The tenant's specs a request may change, as `{id, name}` by name.
+  # The type picked at the start. A spec (`?spec=`) that pipelines carry
+  # out already is changed; anything else starts as the first type.
+  defp first_type(types, specs, spec_id) do
+    built? = Enum.any?(specs, fn {id, _name, pipelines?} -> id == spec_id and pipelines? end)
+    change = if built?, do: Enum.find(types, &(&1.default_key == "flow_change"))
+    type = change || List.first(types)
+    type && type.id
+  end
+
+  # The tenant's specs a request may change, as `{id, name, whether a
+  # pipeline carries it out}` by name.
   defp list_specs(nil, _user), do: []
 
   defp list_specs(tenant_id, user) do
     case Specs.list(tenant_id, user) do
       {:ok, specs} ->
-        Enum.map(specs, &{&1.spec.id, &1.spec.name})
+        Enum.map(specs, &{&1.spec.id, &1.spec.name, &1.pipelines != []})
 
       {:error, error} ->
         Logger.error("Requests: failed to list the specs of #{tenant_id}: #{inspect(error)}")
@@ -131,7 +142,7 @@ defmodule AlterneraWeb.RequestLive.New do
 
   # The name of the spec `?spec=` names by id, to start the picker with.
   defp spec_named(specs, id) when is_binary(id),
-    do: Enum.find_value(specs, "", fn {spec_id, name} -> spec_id == id && name end)
+    do: Enum.find_value(specs, "", fn {spec_id, name, _} -> spec_id == id && name end)
 
   defp spec_named(_specs, _id), do: ""
 
@@ -144,7 +155,7 @@ defmodule AlterneraWeb.RequestLive.New do
       wanted == "" ->
         {:ok, nil}
 
-      found = Enum.find(specs, fn {_id, name} -> String.downcase(name) == wanted end) ->
+      found = Enum.find(specs, fn {_id, name, _} -> String.downcase(name) == wanted end) ->
         {:ok, elem(found, 0)}
 
       true ->
@@ -201,13 +212,19 @@ defmodule AlterneraWeb.RequestLive.New do
     if text == "" do
       {:noreply, assign(socket, text: text, error: "Write what you need, or paste the mail.")}
     else
-      start(socket, title_from(text), text)
+      # `draft`: the request opens with the assistant asked to draft it.
+      start(socket, title_from(text), text, %{"draft" => "1"})
     end
   end
 
-  def handle_event("empty", _params, socket), do: start(socket, "New request", nil)
+  def handle_event("empty", _params, socket) do
+    case String.trim(socket.assigns.text) do
+      "" -> start(socket, "New request", nil, %{})
+      text -> start(socket, title_from(text), text, %{})
+    end
+  end
 
-  defp start(%{assigns: %{type_id: nil}} = socket, _title, _text),
+  defp start(%{assigns: %{type_id: nil}} = socket, _title, _text, _params),
     do:
       {:noreply,
        assign(
@@ -216,14 +233,14 @@ defmodule AlterneraWeb.RequestLive.New do
          "There is no request type to start from. A tenant admin or a developer adds one."
        )}
 
-  defp start(socket, title, text) do
+  defp start(socket, title, text, params) do
     case picked_spec(socket.assigns.specs, socket.assigns.spec_name) do
-      {:ok, spec_id} -> start(socket, title, text, spec_id)
+      {:ok, spec_id} -> start(socket, title, text, spec_id, params)
       {:error, sentence} -> {:noreply, assign(socket, :error, sentence)}
     end
   end
 
-  defp start(socket, title, text, spec_id) do
+  defp start(socket, title, text, spec_id, params) do
     %{tenant_id: tenant_id, current_user: user, type_id: type_id} = socket.assigns
 
     result =
@@ -245,8 +262,6 @@ defmodule AlterneraWeb.RequestLive.New do
               "Requests: failed to keep the text of #{request.id} as its first message: #{inspect(error)}"
             )
         end
-
-        params = if text, do: %{"draft" => "1"}, else: %{}
 
         {:noreply,
          push_navigate(socket,

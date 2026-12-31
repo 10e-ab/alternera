@@ -30,6 +30,7 @@ defmodule Alternera.Intakes.Built do
   alias Alternera.Pipelines.EnvironmentReleases
   alias Alternera.Pipelines.Releases
   alias Alternera.Pipelines.RequestDraft
+  alias Alternera.Testing.CouldNotRun
   alias Alternera.Testing.PipelineTest
   alias Alternera.Testing.PipelineTests
   alias Alternera.Testing.PipelineTestVerdict
@@ -290,6 +291,7 @@ defmodule Alternera.Intakes.Built do
         Enum.map(tests, fn test ->
           id = to_string(test.id)
           owner = to_string(test.pipeline_id)
+          result = Map.get(latest, id, %{})
 
           %{
             id: id,
@@ -298,7 +300,8 @@ defmodule Alternera.Intakes.Built do
             pipeline: Map.get(names, owner, "a pipeline"),
             enabled: test.enabled,
             request_draft_id: test.request_draft_id,
-            outcome: Map.get(latest, id, %{})[:outcome]
+            outcome: result[:outcome],
+            why: if(result[:outcome] == :error, do: CouldNotRun.sentence(result[:error_detail]))
           }
         end)
 

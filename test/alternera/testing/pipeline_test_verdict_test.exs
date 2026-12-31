@@ -12,10 +12,16 @@ defmodule Alternera.Testing.PipelineTestVerdictTest do
   end
 
   test "one failure fails them all, whatever kind of failure" do
-    for outcome <- [:failed, :stopped_matching, :answered_by_another, :error] do
+    for outcome <- [:failed, :stopped_matching, :answered_by_another] do
       assert PipelineTestVerdict.failing?(outcome)
       assert PipelineTestVerdict.of([:passed, outcome, nil]) == :fails
     end
+  end
+
+  test "one that could not run is told apart, and a real failure wins" do
+    assert PipelineTestVerdict.failing?(:error)
+    assert PipelineTestVerdict.of([:passed, :error, nil]) == :cannot_run
+    assert PipelineTestVerdict.of([:error, :failed]) == :fails
   end
 
   test "a test that never ran, or ran disabled, leaves them not run" do

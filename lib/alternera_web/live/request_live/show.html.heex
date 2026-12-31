@@ -385,7 +385,16 @@
          Admin: what was asked, the builder's steps, the talk, the history. --%>
     <div>
       <div class="alternera-request-main">
-        <.callout :if={@error} kind={:error} id="request-error" class="mb-4">{@error}</.callout>
+        <%!-- While the dialog is open it says it itself. --%>
+        <.callout :if={@error && !@starting} kind={:error} id="request-error" class="mb-4">
+          {@error}
+        </.callout>
+        <StartPipelineForm.dialog
+          form={@starting}
+          request={@request}
+          pipelines={@pipelines}
+          error={@error}
+        />
 
         <div class={["alternera-page-grid", @task_open && "alternera-page-grid-wide"]}>
           <%!-- First on the page's right, and above the section when the page
@@ -855,6 +864,8 @@
                   systems={systems}
                   pipelines={@pipelines}
                   marks={SpecMarks.marks(@spec_marks, :flows)}
+                  states={@flow_states}
+                  request_id={@request.id}
                   editable={editable}
                   remove_event="remove_flow"
                   href={href}
@@ -1174,6 +1185,7 @@
               href={&href.("/systems/#{&1}")}
               link={href}
               drafts={DraftsSection.held(@drafts)}
+              states={@flow_states}
               clear_event="clear_picture_selection"
             />
             <Features.proof_card

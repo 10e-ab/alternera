@@ -14,13 +14,17 @@ defmodule Alternera.Intakes.Plan do
   time change nothing, nor does the task that `Intakes.Versions` adds by
   itself to bring what was built up to date. Only the request's page marks a review
   (`reviewed_attrs/4`): the tools write the other checks and never this one.
-  `"tasks"` there says that no tasks are needed (`no_tasks_attrs/2`).
+  `"tasks"` there says that no tasks are needed (`no_tasks_attrs/2`), and
+  `"skipped"` which steps before the change a person chose to go on without
+  (`skip_attrs/3`), for the version being built: the next one asks for them again.
 
   The tasks are passed in: they are Work's, which is built on this context.
   """
 
   @key "plan"
   @no_tasks "tasks"
+  @skipped "skipped"
+  @skippable ~w(analyze plan plan_tasks review start_pipeline)
 
   @typep request :: map()
   @typep tasks :: [map()]
@@ -120,6 +124,57 @@ defmodule Alternera.Intakes.Plan do
   @spec no_tasks_attrs(request(), map()) :: map()
   def no_tasks_attrs(request, stamp),
     do: put(request, @no_tasks, Map.put(stamp, "state", "none"))
+
+  @doc "The steps before the pipeline that are not done: what Skip to this passes over."
+  @spec open_steps(request(), tasks()) :: [String.t()]
+  def open_steps(request, tasks) do
+    [
+      {"analyze", analysis(request) != nil},
+      {"plan", text(request) != nil},
+      {"plan_tasks", tasks != [] or no_tasks?(request)},
+      {"review", reviewed?(request, tasks)}
+    ]
+    |> Enum.reject(&elem(&1, 1))
+    |> Enum.map(&elem(&1, 0))
+  end
+
+  @doc "The steps a person skipped for the version being built."
+  @spec skipped(request()) :: [String.t()]
+  def skipped(request) do
+    build = request.build_number
+
+    case Map.get(request.section_checks || %{}, @skipped) do
+      %{"build" => ^build, "steps" => steps} when is_list(steps) -> steps
+      _none_or_earlier -> []
+    end
+  end
+
+  @doc """
+  Whether a person said to go on without a reviewed plan: the review skipped,
+  or the plan itself, with none written, so that there is nothing to review.
+  """
+  @spec review_skipped?(request()) :: boolean()
+  def review_skipped?(request) do
+    skipped = skipped(request)
+    "review" in skipped or ("plan" in skipped and text(request) == nil)
+  end
+
+  @doc "The change that skips `steps`, for `Submissions.plan/3`; what cannot be skipped is left out."
+  @spec skip_attrs(request(), [String.t()], map()) :: map()
+  def skip_attrs(request, steps, stamp) do
+    steps = Enum.filter(@skippable, &(&1 in steps or &1 in skipped(request)))
+    put_skipped(request, steps, stamp)
+  end
+
+  @doc "The change that takes a skipped step back."
+  @spec bring_back_attrs(request(), String.t(), map()) :: map()
+  def bring_back_attrs(request, step, stamp),
+    do: put_skipped(request, List.delete(skipped(request), step), stamp)
+
+  defp put_skipped(request, steps, stamp) do
+    check = %{"state" => "skipped", "steps" => steps, "build" => request.build_number}
+    put(request, @skipped, Map.merge(stamp, check))
+  end
 
   defp put(request, key, check),
     do: %{section_checks: Map.put(request.section_checks || %{}, key, check)}

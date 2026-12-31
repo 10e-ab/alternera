@@ -235,7 +235,7 @@ defmodule Alternera.Intakes.Markdown do
 
   defp systems(_intake, _names), do: nil
 
-  # Each flow with its path and whether it is built yet.
+  # Each flow with its path and whether it names its pipeline yet.
   defp flows(%{flows: [_ | _] = flows} = intake, names) do
     systems = Owners.flow_systems(intake, names)
 
@@ -243,7 +243,7 @@ defmodule Alternera.Intakes.Markdown do
       Enum.map_join(flows, "", fn flow ->
         starts = starts_when(flow["starts_when"])
         does = if flow["does"], do: " " <> escape(flow["does"]), else: ""
-        state = if FlowPath.built?(flow), do: "built", else: "planned"
+        state = if FlowPath.named?(flow), do: "pipeline named", else: "planned"
         path = escape(FlowPath.path_words(flow, systems))
         "- **#{escape(flow["name"])}** (#{path}; #{state}).#{starts}#{does}\n"
       end)

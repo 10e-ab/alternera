@@ -8,7 +8,9 @@ defmodule Alternera.Testing.PipelineTestVerdict do
   An outcome is a `Testing.PipelineTestResult` outcome, or `nil` for a
   test that never ran. A failure is `:failed`, `:stopped_matching`,
   `:answered_by_another` or `:error`; a test that was skipped as
-  `:disabled` neither passed nor failed.
+  `:disabled` neither passed nor failed. An `:error`, a test that could not
+  run at all, is a failure that says nothing of the pipeline, so it is told
+  apart (`of/1`).
   """
 
   @failing [:failed, :stopped_matching, :answered_by_another, :error]
@@ -32,16 +34,18 @@ defmodule Alternera.Testing.PipelineTestVerdict do
 
   @doc """
   What the tests with these latest outcomes come to: `:fails` when one
-  failed, `:passes` when every one passed, `:not_run` when none failed and
+  failed, `:cannot_run` when none did but one could not run (`:error`),
+  `:passes` when every one passed, `:not_run` when none failed and
   not all have passed (one never ran, or ran disabled), and `:none` for
   no tests at all.
   """
-  @spec of([outcome()]) :: :passes | :fails | :not_run | :none
+  @spec of([outcome()]) :: :passes | :fails | :cannot_run | :not_run | :none
   def of([]), do: :none
 
   def of(outcomes) do
     cond do
-      Enum.any?(outcomes, &failing?/1) -> :fails
+      Enum.any?(outcomes, &(&1 != :error and failing?(&1))) -> :fails
+      :error in outcomes -> :cannot_run
       Enum.all?(outcomes, &(&1 == :passed)) -> :passes
       true -> :not_run
     end

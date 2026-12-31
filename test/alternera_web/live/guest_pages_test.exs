@@ -213,12 +213,12 @@ defmodule AlterneraWeb.GuestPagesTest do
 
     {:ok, view, _html} = live(ctx.conn, "/guest/requests/#{ctx.orders.id}?tab=decide")
     view |> element("#guest-request-tabs button[phx-value-tab=decide]") |> render_click()
-    assert has_element?(view, "#guest-flow-0", "CRM → Payments → Alternera → ERP · planned")
+    assert has_element?(view, "#guest-flow-0", "CRM → Payments → Alternera → ERP · not built")
 
     assert has_element?(
              view,
              "#guest-flow-1",
-             "Every sender → Alternera → every system it reaches · built"
+             "Every sender → Alternera → every system it reaches · pipeline named"
            )
   end
 

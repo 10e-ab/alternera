@@ -132,6 +132,7 @@ defmodule AlterneraWeb.SpecsLive.Components do
   end
 
   def proof_words(:failing, _tests), do: "Failing"
+  def proof_words(:cannot_run, _tests), do: "Test cannot run"
   def proof_words(:not_run, _tests), do: "Not run"
   def proof_words(:no_test, _tests), do: "No test yet"
   def proof_words(:question, _tests), do: "Has a question"
@@ -143,6 +144,7 @@ defmodule AlterneraWeb.SpecsLive.Components do
   @spec proof_icon(atom()) :: String.t()
   def proof_icon(:proven), do: "hero-check"
   def proof_icon(:failing), do: "hero-x-circle"
+  def proof_icon(:cannot_run), do: "hero-exclamation-triangle"
   def proof_icon(:not_run), do: "hero-clock"
   def proof_icon(:no_test), do: "hero-minus-circle"
   def proof_icon(:question), do: "hero-question-mark-circle"
@@ -150,19 +152,25 @@ defmodule AlterneraWeb.SpecsLive.Components do
   @doc "A proof state that is not proven, in the words beside its mark."
   @spec proof_note(atom()) :: String.t()
   def proof_note(:failing), do: "Failing"
+  def proof_note(:cannot_run), do: "Test cannot run"
   def proof_note(:not_run), do: "Test not run"
   def proof_note(:no_test), do: "No test yet"
   def proof_note(:question), do: "Has a question"
 
-  @doc "The text colour of a proof mark: a failure is the Observatory's orange, never red."
+  @doc """
+  The text colour of a proof mark: a failure is the Observatory's orange,
+  never red, and a test that cannot run its fuchsia.
+  """
   @spec proof_tone(atom()) :: String.t()
   def proof_tone(:proven), do: StatusColours.direction_text(:improved)
+  def proof_tone(:cannot_run), do: StatusColours.error_text()
   def proof_tone(_not_proven), do: StatusColours.direction_text(:regressed)
 
   @doc "The pill colour of a proof state."
   @spec proof_color(atom()) :: String.t()
   def proof_color(:proven), do: "sky"
   def proof_color(:failing), do: "orange"
+  def proof_color(:cannot_run), do: "fuchsia"
   def proof_color(:question), do: "amber"
   def proof_color(_not_run_or_no_test), do: "gray"
 
@@ -171,8 +179,28 @@ defmodule AlterneraWeb.SpecsLive.Components do
   def outcome(%{enabled: false}), do: {"Disabled", "gray"}
   def outcome(%{outcome: :passed}), do: {"Passed", "sky"}
   def outcome(%{outcome: :failed}), do: {"Failed", "orange"}
+  def outcome(%{outcome: :error}), do: {"Cannot run", "fuchsia"}
   def outcome(%{outcome: nil}), do: {"Not run", "gray"}
   def outcome(%{outcome: other}), do: {Phoenix.Naming.humanize(other), "fuchsia"}
+
+  @doc "Under the outcome of a test that could not run: why, and the way to it."
+  attr :test, :map, required: true
+  attr :href, :string, required: true
+
+  def cannot_run(assigns) do
+    ~H"""
+    <p
+      :if={@test.enabled and @test.outcome == :error}
+      class="alternera-page-note mt-1"
+      data-could-not-run
+    >
+      {@test[:why] || "The test itself could not run."}
+      <.link class="text-blue-600 dark:text-blue-400 hover:underline" navigate={@href}>
+        Open the test
+      </.link>
+    </p>
+    """
+  end
 
   @doc "How many scenarios `counts` holds in all, and how many are not proven."
   @spec totals(map()) :: %{total: integer(), proven: integer(), not_proven: integer()}
@@ -186,6 +214,7 @@ defmodule AlterneraWeb.SpecsLive.Components do
   def not_proven_detail(counts) do
     [
       failing: "failing",
+      cannot_run: "with a test that cannot run",
       not_run: "not run",
       no_test: "without a test",
       question: "with a question"

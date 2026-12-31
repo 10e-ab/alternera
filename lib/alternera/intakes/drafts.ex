@@ -63,11 +63,13 @@ defmodule Alternera.Intakes.Drafts do
   @doc """
   Takes a draft of `pipeline_id` for `request`, as `actor`. Refused with
   `:closed` (built or declined), `:not_linked`, `:already_taken` or `:gone`
-  (the pipeline), each logged; `refusal/1` says it in words.
+  (the pipeline), each logged; `refusal/1` says it in words. `turned_on: true`
+  turns the pipeline on in the draft, for one created turned off
+  (`Intakes.StartPipeline`).
   """
-  @spec take(Intake.t(), String.t(), term()) ::
+  @spec take(Intake.t(), String.t(), term(), keyword()) ::
           {:ok, RequestDraft.t()} | {:error, refusal() | term()}
-  def take(%Intake{} = request, pipeline_id, actor) do
+  def take(%Intake{} = request, pipeline_id, actor, how \\ []) do
     tenant_id = request.tenant_id
     opts = [actor: actor, tenant: tenant_id]
 
@@ -83,7 +85,7 @@ defmodule Alternera.Intakes.Drafts do
             intake_id: request.id,
             pipeline_id: pipeline.id,
             base_revision: pipeline.revision,
-            definition: pipeline |> Document.from_stored() |> Kinds.RequestDraft.definition()
+            definition: definition(pipeline, how[:turned_on] == true)
           },
           opts
         )
@@ -96,6 +98,14 @@ defmodule Alternera.Intakes.Drafts do
 
       result
     end
+  end
+
+  defp definition(pipeline, turned_on?) do
+    document = Document.from_stored(pipeline)
+
+    Kinds.RequestDraft.definition(
+      if(turned_on?, do: Map.put(document, "enabled", true), else: document)
+    )
   end
 
   @doc """
@@ -171,11 +181,15 @@ defmodule Alternera.Intakes.Drafts do
   @spec wanted(Intake.t(), [map()]) :: [{String.t(), String.t()}]
   def wanted(%Intake{} = request, links), do: request |> about(links) |> elem(1)
 
-  defp about(request, links) do
-    linked =
-      for %{link: %{kind: :pipeline, target_id: id}} <- links, do: to_string(id)
+  @doc "The ids of the pipelines a request itself is about: in its answers, or linked to it."
+  @spec said(Intake.t(), [map()]) :: [String.t()]
+  def said(%Intake{} = request, links) do
+    linked = for %{link: %{kind: :pipeline, target_id: id}} <- links, do: to_string(id)
+    Enum.uniq(answered(request) ++ linked)
+  end
 
-    said = answered(request) ++ linked
+  defp about(request, links) do
+    said = said(request, links)
     candidates = candidates(request, links)
 
     case Enum.filter(candidates, fn {id, _name} -> id in said end) do

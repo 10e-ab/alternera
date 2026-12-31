@@ -75,7 +75,8 @@ defmodule Alternera.Intakes.ScenarioChanges do
       for `:unchanged` and for an added row that has not landed;
     * `why`, `note`: the row's;
     * `tests`: the tests that prove it, each `%{id, name, pipeline_id,
-      pipeline, enabled, outcome}` (a test that is gone has a nil `name`):
+      pipeline, enabled, outcome, why}` (`why` it could not run, in words, nil
+      for one that did; a test that is gone has a nil `name`):
       the row's, and for a scenario the spec has, the ones linked there;
     * `proof`: `Specs.Proof.state/2` of the question and those tests; nil
       for `:removed`;
@@ -357,7 +358,15 @@ defmodule Alternera.Intakes.ScenarioChanges do
   defp row_tests(row, tests) do
     for id <- List.wrap(row["test_ids"]) do
       Map.get(tests, id) ||
-        %{id: id, name: nil, pipeline_id: nil, pipeline: nil, enabled: false, outcome: nil}
+        %{
+          id: id,
+          name: nil,
+          pipeline_id: nil,
+          pipeline: nil,
+          enabled: false,
+          outcome: nil,
+          why: nil
+        }
     end
   end
 
@@ -368,7 +377,8 @@ defmodule Alternera.Intakes.ScenarioChanges do
       pipeline_id: to_string(test.pipeline_id),
       pipeline: test.pipeline,
       enabled: test.enabled,
-      outcome: test.outcome
+      outcome: test.outcome,
+      why: test.why
     }
   end
 

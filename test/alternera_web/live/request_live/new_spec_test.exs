@@ -11,6 +11,7 @@ defmodule AlterneraWeb.RequestLive.NewSpecTest do
 
   alias Alternera.Intakes.Submissions
   alias Alternera.Landscape.Systems
+  alias Alternera.PipelineFactory
   alias Alternera.Specs.Library
   alias Alternera.SystemActor
 
@@ -86,6 +87,33 @@ defmodule AlterneraWeb.RequestLive.NewSpecTest do
              view |> element("#request-empty") |> render_click()
 
     assert started(ctx, to).spec_id == spec.id
+  end
+
+  test "an empty page keeps what was typed, and does not ask the assistant", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/requests/new")
+    view |> form("#request-start-form", %{text: "Stock levels\nPlease"}) |> render_change()
+
+    assert {:error, {:live_redirect, %{to: to}}} =
+             view |> element("#request-empty") |> render_click()
+
+    refute to =~ "draft=1"
+    request = started(ctx, to)
+    assert request.title == "Stock levels"
+    assert request.source_text == "Stock levels\nPlease"
+  end
+
+  test "from a spec with a pipeline the type starts as a change to a flow", ctx do
+    %{spec: spec} = spec!(ctx)
+    picked = &"#request-type-#{&1}[aria-checked=true]"
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/new?spec=#{spec.id}")
+    assert has_element?(view, picked.("new-integration"))
+
+    pipeline = PipelineFactory.insert_pipeline(%{tenant_id: ctx.tenant.id, name: "Quotes"})
+    {:ok, _} = Library.link(ctx.tenant.id, SystemActor.new(), spec.id, :pipeline, pipeline.id)
+
+    {:ok, view, _html} = live(ctx.conn, "/requests/new?spec=#{spec.id}")
+    assert has_element?(view, picked.("flow-change"))
   end
 
   test "a name that is no spec's is refused with a sentence, and nothing starts", ctx do

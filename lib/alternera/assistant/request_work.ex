@@ -355,6 +355,10 @@ defmodule Alternera.Assistant.RequestWork do
         "The request is #{Flow.label(intake.status)}: it is approved, then planned, before " <>
           "its drafts are started."
 
+      # A person chose to go on without it.
+      Plan.review_skipped?(intake) ->
+        nil
+
       Plan.text(intake) == nil ->
         ~s|Write it with plan_request {"request": "#{intake.id}", "decisions": <the plan>}, | <>
           "then stop and ask the user to review it on the request's page, under Plan."

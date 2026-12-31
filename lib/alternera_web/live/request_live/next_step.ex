@@ -128,8 +128,16 @@ defmodule AlterneraWeb.RequestLive.NextStep do
       <% {past, steps} = fold(@flow.steps) %>
       <Disclosure.fold_row :if={past != []} id="request-steps-done" label={past_words(past)}>
         <ol class="space-y-1 text-sm text-gray-600 dark:text-gray-300">
-          <li :for={step <- past} id={"request-step-#{step.id}"} data-done>
-            {step.label}{if step.skipped?, do: " (skipped)"}
+          <li
+            :for={step <- past}
+            id={"request-step-#{step.id}"}
+            data-done
+            class="flex items-start justify-between gap-2"
+          >
+            <span class="min-w-0 break-words">
+              {step.label}{if step.skipped?, do: " (skipped)"}
+            </span>
+            <.pass_over step={step} />
           </li>
         </ol>
       </Disclosure.fold_row>
@@ -167,12 +175,15 @@ defmodule AlterneraWeb.RequestLive.NextStep do
             <span :if={step.done? and not step.skipped?} class="sr-only">Done:</span>
             <%= cond do %>
               <% active?(@flow, step) -> %>
-                <p
-                  class="text-base font-semibold break-words text-gray-900 dark:text-white"
-                  id="request-next-step-headline"
-                >
-                  {step.label}
-                </p>
+                <div class="flex items-start justify-between gap-2">
+                  <p
+                    class="min-w-0 text-base font-semibold break-words text-gray-900 dark:text-white"
+                    id="request-next-step-headline"
+                  >
+                    {step.label}
+                  </p>
+                  <.pass_over step={step} />
+                </div>
                 <.body {assigns} step={step} main={step.mine?} />
               <% not step.done? and step.mine? and match?({:go, _}, step.act) -> %>
                 <button
@@ -186,9 +197,12 @@ defmodule AlterneraWeb.RequestLive.NextStep do
                   {step.label}
                 </button>
               <% true -> %>
-                <span class="break-words text-gray-600 dark:text-gray-300">
-                  {step.label}{if step.skipped?, do: " (skipped)"}
-                </span>
+                <div class="flex items-start justify-between gap-2">
+                  <span class="min-w-0 break-words text-gray-600 dark:text-gray-300">
+                    {step.label}{if step.skipped?, do: " (skipped)"}
+                  </span>
+                  <.pass_over step={step} />
+                </div>
                 <p
                   :if={step == waits_for(@flow)}
                   class="mt-0.5 break-words text-gray-600 dark:text-gray-300"
@@ -198,7 +212,7 @@ defmodule AlterneraWeb.RequestLive.NextStep do
                 </p>
                 <%!-- Waiting for somebody takes days, so these are offered before their turn. --%>
                 <.body
-                  :if={not step.done? and step.mine? and waits?(step.act)}
+                  :if={not step.done? and step.mine? and (waits?(step.act) or further?(step))}
                   {assigns}
                   step={step}
                   main={false}
@@ -208,6 +222,37 @@ defmodule AlterneraWeb.RequestLive.NextStep do
         </li>
       </ol>
     </section>
+    """
+  end
+
+  attr :step, :map, required: true
+
+  # At the right of a step's line: go on without it, or take it back.
+  defp pass_over(assigns) do
+    ~H"""
+    <button
+      :if={@step.skip}
+      type="button"
+      id={"request-step-#{@step.id}-skip"}
+      class="alternera-btn alternera-btn-xs alternera-btn-secondary shrink-0"
+      phx-click="skip_step"
+      phx-value-step={@step.id}
+      phx-value-how={@step.skip}
+      aria-label={if(@step.skip == :to, do: "Skip to #{@step.label}", else: "Skip #{@step.label}")}
+    >
+      {if @step.skip == :to, do: "Skip to this", else: "Skip"}
+    </button>
+    <button
+      :if={@step.bring_back?}
+      type="button"
+      id={"request-step-#{@step.id}-back"}
+      class="alternera-btn alternera-btn-xs alternera-btn-secondary shrink-0"
+      phx-click="bring_back_step"
+      phx-value-step={@step.id}
+      aria-label={"Bring back #{@step.label}"}
+    >
+      Bring back
+    </button>
     """
   end
 
@@ -225,6 +270,9 @@ defmodule AlterneraWeb.RequestLive.NextStep do
 
   defp waits?({:yes, _ask}), do: true
   defp waits?(act), do: act == :estimate
+
+  # A further flow's pipeline, which may be started while another is changed.
+  defp further?(step), do: step.act == :start_pipeline and step.soft?
 
   # From three on, the steps behind the reader take one line.
   defp fold(steps) do
@@ -254,6 +302,12 @@ defmodule AlterneraWeb.RequestLive.NextStep do
 
   defp prepare(:plan), do: {"request-next-plan", "Write the plan", "plan", "request-plan-text"}
   defp prepare(:plan_tasks), do: {"request-next-plan-tasks", "Add tasks", "work", "request-work"}
+
+  defp pipeline_prompt(request) do
+    "Which pipeline should run the flows of request #{request.id} (#{request.title})? Read it " <>
+      "with get_request, tell me which existing pipelines could do it, and ask me before you " <>
+      "link one with link_request. If none fits, say so: I start a new one from the next step."
+  end
 
   # The open step: its line, and its button (`main`: the reader's to press).
   defp body(assigns) do
@@ -390,6 +444,25 @@ defmodule AlterneraWeb.RequestLive.NextStep do
           is_requester={@asker}
           main={@main}
         />
+      <% :start_pipeline -> %>
+        <div class="mt-2 flex flex-wrap gap-2">
+          <button
+            type="button"
+            id="request-next-start-pipeline"
+            class={@look}
+            phx-click="open_start_pipeline"
+          >
+            Start a pipeline
+          </button>
+          <AskAssistant.button
+            :if={@main}
+            id="request-next-start-pipeline-ask"
+            label="Ask the assistant"
+            variant="secondary"
+            size="small"
+            text={pipeline_prompt(@request)}
+          />
+        </div>
       <% {:create, pipelines} -> %>
         <DraftsSection.create_button :if={@main} pipelines={pipelines} look={@look} />
       <% {:open, request_id, entry} -> %>

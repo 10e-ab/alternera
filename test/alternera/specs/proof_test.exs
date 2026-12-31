@@ -15,7 +15,13 @@ defmodule Alternera.Specs.ProofTest do
 
   test "failing when a linked test last failed" do
     assert Proof.state(nil, [linked(:passed), linked(:failed)]) == :failing
-    assert Proof.state(nil, [linked(nil), linked(:error)]) == :failing
+    assert Proof.state(nil, [linked(:error), linked(:failed)]) == :failing
+  end
+
+  test "cannot run when none failed and one could not run" do
+    assert Proof.state(nil, [linked(:passed), linked(:error)]) == :cannot_run
+    assert Proof.state(nil, [linked(nil), linked(:error)]) == :cannot_run
+    assert Proof.state(nil, [linked(:passed), linked(:error, false)]) == :proven
   end
 
   test "not run when none failed and one has no result" do
@@ -37,6 +43,6 @@ defmodule Alternera.Specs.ProofTest do
 
   test "counts name every state" do
     assert Proof.counts([:proven, :proven, :question]) ==
-             %{proven: 2, failing: 0, not_run: 0, no_test: 0, question: 1}
+             %{proven: 2, failing: 0, cannot_run: 0, not_run: 0, no_test: 0, question: 1}
   end
 end

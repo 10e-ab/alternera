@@ -25,6 +25,11 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
 
   attr :id, :string, required: true
   attr :details, :map, required: true, doc: "`Work.Tasks.details/3`"
+
+  attr :comes_from, :any,
+    default: nil,
+    doc: "`{name, href}` of what the task is on, where the page does not show it"
+
   attr :tasks, :list, required: true, doc: "the panel's tasks, for Waits on"
   attr :agent, :map, required: true
   attr :target, :any, required: true
@@ -78,6 +83,15 @@ defmodule AlterneraWeb.Live.Components.TaskDetails do
             </h2>
             <p class="text-sm text-gray-500 dark:text-gray-300 mt-1">
               {added_line(@task)}
+              <span :if={@comes_from} class="block">
+                <.link
+                  id={"#{@id}-comes-from"}
+                  navigate={elem(@comes_from, 1)}
+                  class="alternera-link"
+                >
+                  {elem(@comes_from, 0)}
+                </.link>
+              </span>
             </p>
           </div>
           <%!-- The state and the actions on one centred line, so the pill

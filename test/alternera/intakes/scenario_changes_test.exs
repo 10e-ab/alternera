@@ -383,7 +383,14 @@ defmodule Alternera.Intakes.ScenarioChangesTest do
                landed: 0,
                unplaced: 1,
                proven: 1,
-               states: %{proven: 1, failing: 0, not_run: 0, no_test: 2, question: 1},
+               states: %{
+                 proven: 1,
+                 failing: 0,
+                 cannot_run: 0,
+                 not_run: 0,
+                 no_test: 2,
+                 question: 1
+               },
                standings: %{proven: 1, no_test: 2, question: 1}
              }
 

@@ -39,7 +39,14 @@ request. Then:
   systems from the registry with the part each plays, and lists the flows
   and the data that moves. What the text does not say it leaves
   unanswered, for you.
-- **Start with an empty page** starts a draft with nothing filled in.
+- **Start with an empty page** starts a draft with nothing filled in and
+  asks the assistant for nothing. What you typed is kept on its
+  **Conversation** tab, and its first line is the title.
+
+Pick the type before you start: it can't be changed on the request. Work
+on something no pipeline does yet is a **New integration**, also when it
+changes a spec; **Change to an existing flow** asks which pipeline to
+change.
 
 Where the assistant is not available to you, Draft the request still
 starts the draft and keeps the text on its **Conversation** tab, to write
@@ -50,7 +57,8 @@ from.
 When the tenant has [specs](specs.md), **Changes the spec** is under the
 box: type part of a spec's name and pick it. Leave it empty for a request
 that changes no spec; it then works as described on the rest of this
-page.
+page. **Request a change** on a spec that has a pipeline starts with
+**Change to an existing flow** picked.
 
 A request that names a spec starts with a copy of that spec's systems
 (each with its role), flows and data that moves. You change them on the
@@ -150,8 +158,9 @@ whoever you are and whatever its state. **The request** holds what was asked:
   picture draws no line into it. A flow that passes a system in between is drawn through that
   system's box on its side of Alternera, on the way in, on the way out or
   both; the others go straight, above or below the box. **Pipeline** links the flow to the pipeline that runs it: until
-  then it is **New** and drawn as a still, dashed line, after it **Built**
-  and drawn as a line that moves slowly the way the call goes (solid and
+  then it is **Not built** and drawn as a still, dashed line, after it
+  says [how far it has come](specs.md#how-far-a-flow-has-come), **Pipeline
+  named**, **Being built** or **Built**, and is drawn as a line that moves slowly the way the call goes (solid and
   still if your system is set to reduce motion), and the picture's key
   says which of the two it shows. A
   flow that names a system taken out of the request, or one that plays
@@ -247,11 +256,13 @@ grey. A changed one has a mark:
 
 Beside the mark is the scenario's proof, with the spec's own marks and
 words: a tick when every test named for it passes, otherwise
-**No test yet**, **Test not run**, **Failing** or **Has a question**.
+**No test yet**, **Test not run**, **Test cannot run**, **Failing** or
+**Has a question**.
 Once the request is approved, the tests of a scenario it adds or rewords
 are also [agreed on by a person](work.md#agree-that-the-tests-are-right):
 until then it says **Test not agreed on yet**, or **Has a note, not seen
-yet**, and after that **Test agreed, failing**, **Test changed since it
+yet**, and after that **Test agreed, failing**, **Test agreed, cannot
+run**, **Test changed since it
 was agreed** or, with a tick, **Proven by a note**. A
 scenario that is not proven shows its note under the sentence: what else
 shows it, or why no test can. A click on a scenario opens it: Given,
@@ -442,7 +453,9 @@ button for it. When it is someone else's turn, the card says whose.
 - **Build**: from **Start building** to tests that pass, see
   [Build](work.md#build). After an earlier build the card also lists what
   changed since (**What changed** opens the Changes tab) and the changes
-  coming, and the first step is **Start version 2**.
+  coming, and the first step is **Start version 2**. The steps before the
+  pipeline is changed have a **Skip** button; one you skipped has **Bring
+  back**.
 - **Go live**: finish the tasks still open, put the drafts into their pipelines, then **Mark version 1 as
   built**.
 - **Confirm**: the requester [confirms that it works as
@@ -569,7 +582,9 @@ and how a missed one is linked by hand.
 ## The assistant and requests
 
 The **Assistant** button in the page's bar opens the assistant with the
-request as its context. A conversation started on a request's page, or first used there,
+request as its context. The panel shows the conversation you used last, in
+every browser tab, so look at which one it is before you write from a
+second tab. A conversation started on a request's page, or first used there,
 keeps a reference to it (one request per conversation: the first), and
 what the assistant creates in that conversation (a pipeline, an API
 definition, a site, a client) is linked to the request's result, marked
@@ -592,7 +607,7 @@ answers as `key: value` lines and its long answers as sections, then
 which an agent is told to ask about rather than guess (left out once
 the request is built or declined), then the
 systems with their parts, the flows (each with its path and whether it
-is built or planned), the data that moves, the coming changes, the
+names its pipeline or is planned), the data that moves, the coming changes, the
 changes since the first submit, the result and the history. It is the
 request as it stands: change an answer and the brief changes.
 
@@ -601,7 +616,7 @@ A tenant export can include the tenant's requests as well (see
 
 ## Request types
 
-**Request types** above the Requests and Tasks tabs (tenant admins and
+[**Request types**](app:/requests/types), above the Requests and Tasks tabs (tenant admins and
 developers) lists the tenant's types. Three come with the product, each a copy of the tenant's own to
 change as it likes:
 

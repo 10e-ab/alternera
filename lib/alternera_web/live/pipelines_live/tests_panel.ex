@@ -104,6 +104,7 @@ defmodule AlterneraWeb.PipelinesLive.TestsPanel do
   alias Alternera.MaskingAccess
   alias Alternera.MaskToken
   alias Alternera.Pipelines.Pipeline
+  alias Alternera.Testing.CouldNotRun
   alias Alternera.Testing.PipelineTest
   alias Alternera.Testing.PipelineTestApi
   alias Alternera.Testing.PipelineTests
@@ -1821,22 +1822,8 @@ defmodule AlterneraWeb.PipelinesLive.TestsPanel do
   defp value_text(value) when is_binary(value) and value != "", do: " (#{value})"
   defp value_text(_value), do: ""
 
-  defp error_text(%{reason: :no_stub_for_upstream}),
-    do: "the request reaches the upstream, and the test has no recorded answer from it"
-
-  defp error_text(%{reason: :no_stub_for_call} = detail) do
-    ordinal = if detail[:ordinal], do: " (call #{detail[:ordinal]})", else: ""
-    "step #{detail[:step_id]} made a call#{ordinal} the test has no recorded answer for"
-  end
-
-  defp error_text(%{reason: :unresolved_reference, name: name}),
-    do: "#{name} could not be resolved"
-
-  defp error_text(%{reason: :timeout, limit_ms: limit}),
-    do: "the run took longer than #{limit} ms"
-
   defp error_text(%{reason: :crash, message: message}), do: message
-  defp error_text(detail), do: inspect(detail)
+  defp error_text(detail), do: CouldNotRun.words(detail) || inspect(detail)
 
   defp humanize(nil), do: ""
   defp humanize(value), do: value |> to_string() |> String.replace("_", " ")

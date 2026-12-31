@@ -26,6 +26,7 @@ defmodule AlterneraWeb.GuestLive.Request do
   alias Alternera.ErrorMessage
   alias Alternera.Intakes.Flow
   alias Alternera.Intakes.FlowPath
+  alias Alternera.Intakes.FlowStates
   alias Alternera.Intakes.Owners
   alias AlterneraWeb.Components.RecordPage
   alias AlterneraWeb.GuestLive.{Scope, System}
@@ -70,6 +71,8 @@ defmodule AlterneraWeb.GuestLive.Request do
          since_yes: Scope.since_yes(request, mine),
          answers: Scope.answers(request),
          flow_systems: Owners.flow_systems(request),
+         # The word alone is shown: a guest is not told of other requests.
+         flow_states: FlowStates.read(tenant_id, Alternera.SystemActor.new(), request.flows),
          messages: Scope.messages(tenant_id, {:intake, request.id})
        )}
     end
@@ -313,9 +316,9 @@ defmodule AlterneraWeb.GuestLive.Request do
                                                                                                         do:
                                                                                                           ": #{flow["does"]}"}
                   <span class="block alternera-page-note">
-                    {FlowPath.path_words(flow, @flow_systems)} · {if FlowPath.built?(flow),
-                      do: "built",
-                      else: "planned"}
+                    {FlowPath.path_words(flow, @flow_systems)} · {String.downcase(
+                      FlowStates.word(FlowStates.of(flow, @flow_states).state)
+                    )}
                   </span>
                 </li>
               </ul>

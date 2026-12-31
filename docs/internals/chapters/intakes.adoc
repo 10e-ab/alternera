@@ -122,7 +122,15 @@ the right as well). A named system no longer in the request, a `between`
 system named as an end, and a `comes_through` or `goes_through` that is
 not `between` or is gone are not drawn and are said in `off`, which the
 flow table shows as **Not drawn**; such a passage is drawn straight. A
-flow with a `pipeline_id` is built, any other planned. The request page's
+flow with a `pipeline_id` names its pipeline (`FlowPath.named?/1`), any
+other is planned. How far it has come is `Intakes.FlowStates.read/3`, for a
+spec's flows and a request's alike: `:not_built` without a pipeline;
+`:built` when the pipeline has enabled tests of its own and the latest result
+of each passed, or when a request with a `build_number` above 0 links to it
+or names it on a flow; else `:being_built` while an open request holds a
+draft of it, and `:named` otherwise. Tests and built requests are read
+without a policy within the tenant; the draft's request is read as the
+viewer. The request page's
 picture (`RequestLive.Components.picture/4`) passes the `between`
 systems some flow comes through to `Picture.landscape/1` as `middle_in`
 and those some flow goes through as `middle_out` (<<landscape>>); a
@@ -486,8 +494,9 @@ accepts the attribute.
 | `:proven_by_note` / `:note_waiting` | it names no test that exists: its note is, or is not, the one a person has seen
 | `:waiting` | nobody has agreed on its tests
 | `:changed` | agreed on, but the scenario's words, the set of its tests or a test's fingerprint differ from then
-| `:before_change` | agreed on, `Specs.Proof.state/2` says failing, and every failing test belongs to a draft with `save_number` 0
+| `:before_change` | agreed on, `Specs.Proof.state/2` says failing or cannot run, and every such test belongs to a draft with `save_number` 0
 | `:failing` | agreed on, and `Specs.Proof.state/2` says failing
+| `:cannot_run` | agreed on, none of its tests failed and one ended in `:error` (`Specs.Proof.state/2`)
 | `:proven` | agreed on, proven by `Proof.state/2`, and the latest result of each enabled test has the fingerprint the test has now
 | `:not_run` | agreed on, and none of the above
 |===
@@ -542,7 +551,8 @@ rule.
 
 `Intakes.TestTurns` says it in words: `turns/3` gives one sentence per
 thing the scenarios wait for (a word on their tests, an open question, a
-test to write, a feature to place under, a failing test, one that fails until
+test to write, a feature to place under, a failing test, one that cannot run,
+one that fails until
 its draft is changed, one not run, a
 scenario whose tests are all off), in the words of the reader
 (`reader/3`). The request's steps are made of them (<<intakes-steps>>).
@@ -645,9 +655,10 @@ nothing returns `version: nil`.
 
 **After a write** (`after_save/3`): a write that raised
 `decision_version` calls `Intakes.Mail.yes_asked_again/1` (not on a
-draft or declined request), and when something is linked to the request
-(`built_something?/1`) the builder gets one open task, "Bring <the first
-linked pipeline, else the request's title> up to date", its notes saying
+draft or declined request), and when something was built from the request
+(`built_something?/1`: it is `:built` or has a `built_version`; being
+`:in_progress`, or having something linked, is not enough) the builder
+gets one open task, "Bring <the first linked pipeline, else the request's title> up to date", its notes saying
 the request changed after version `build_number` was built
 (`Work.Task.request_version`; an open one is moved to the newest
 revision rather than added). The task goes to the request's builder
@@ -753,7 +764,7 @@ done), `mine?` (the reader's), `soft?` (it holds nothing up), a line of text and
 not soft, else their first open one, else the first one open.
 
 The build's steps are `start`, `analyze`, `plan`, `plan_tasks`, `review`,
-`draft`, those that come before the change (`question`, `place`, `write`,
+`start_pipeline`, `draft`, those that come before the change (`question`, `place`, `write`,
 `agree`), `change`, `pass`, then the soft ones: `estimate` and `behind`. The
 soft step `tasks` is at `:live` only, first, while a task is open. `analyze`,
 `plan`, `plan_tasks` and `review` are skipped once the request holds a draft,
@@ -761,6 +772,25 @@ once a pipeline of it was saved after the latest move to `in_progress`
 (`Drafts.start/2` gives `:changed`, or `:more` with those left), or once every scenario is proven.
 `Drafts.start/2` gives the pipelines to draft: those the answers name and
 those linked, else every one on the flows (`Drafts.wanted/2`).
+
+A person skips `analyze`, `plan`, `plan_tasks`, `review` and `start_pipeline`
+with the page's `skip_step` event: `Plan.skip_attrs/3` keeps their ids in
+`section_checks["skipped"]` with the `build_number`, and `Plan.skipped/1` reads
+them only for that build. `review` counts as skipped too when `plan` is and no plan is
+written. A step has `skip` (`:this`, or `:to` on `start_pipeline` while a step
+before it is open, which skips `Plan.open_steps/2`) and `bring_back?`, false
+once the work went past the step anyway. `RequestWork.plan_first/2` lets the assistant start a
+draft when `Plan.review_skipped?/1` holds.
+
+`start_pipeline` is there while a flow has no pipeline and not every scenario
+is proven. It is `soft?` once the request has a pipeline through its flows, and
+absent when the request is about pipelines of its own (`Drafts.said/2`: in an
+answer, or linked), whose flows then may name what is around the change. `Intakes.StartPipeline.run/4` creates the pipeline with
+`enabled: false` and an empty `implementation` (without a host: `*` and
+`private: true`), writes its id on the flow with `Submissions.plan/3`, which makes no new version of
+the request, and takes the draft with `turned_on: true`. The writes share no
+transaction: a pipeline that could not be named is deleted, one that was named
+and not drafted leaves `draft` as the next step.
 
 `Intakes.Plan` is the plan: `analysis` and `decisions` on the request, and its
 tasks. A review is `section_checks["plan"]` with who, when and `"what"`, the

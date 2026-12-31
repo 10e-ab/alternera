@@ -257,6 +257,47 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
       assert has_element?(view, "#spec-feature-0 #scenario-#{proven.id}")
     end
 
+    test "Show only those opens Features from another section", ctx do
+      scenario!(ctx, "Changing", "No test")
+      {:ok, view, _html} = live(ctx.conn, "/specs/#{ctx.spec.id}")
+      refute has_element?(view, "#spec-feature-1")
+
+      view |> element("#spec-filter-toggle") |> render_click()
+      assert_patch(view, "/specs/#{ctx.spec.id}?section=features")
+      assert has_element?(view, "#spec-filter-toggle[aria-checked=true]")
+      assert has_element?(view, "#spec-feature-1")
+      refute has_element?(view, "#spec-feature-0")
+    end
+
+    test "a test that could not run says so beside its outcome", ctx do
+      pipeline = proving_pipeline!(ctx)
+      scenario = scenario!(ctx, "Accepting", "Broken test")
+      test = prove!(ctx, scenario, pipeline, "one", nil)
+      result!(test, :error, %{"reason" => "no_stub_for_call", "step_id" => "read-stock"})
+      view = open(ctx)
+
+      # Its own state: neither a failure nor a test that was never run.
+      row = "#scenario-#{scenario.id}[data-proof=cannot_run]"
+      assert has_element?(view, "#{row} .hero-exclamation-triangle.text-fuchsia-600")
+      assert has_element?(view, "#{row} [data-state]", "Test cannot run")
+      assert has_element?(view, "#spec-reasons [data-reason=cannot_run]", "1")
+      assert has_element?(view, "#spec-not-proven", "1 not proven")
+
+      view |> element("#scenario-toggle-#{scenario.id}") |> render_click()
+      why = "#scenario-tests-#{scenario.id} [data-could-not-run]"
+      assert has_element?(view, why, "Step read-stock made a call")
+      assert has_element?(view, "#{why} a[href*='pipeline_test=#{test.id}']", "Open the test")
+    end
+
+    test "the address can name a scenario to open", ctx do
+      scenario = scenario!(ctx, "Accepting", "Named in a link")
+      path = "/specs/#{ctx.spec.id}?section=features&scenario=#{scenario.id}"
+      {:ok, view, _html} = live(ctx.conn, path)
+
+      assert has_element?(view, "#scenario-detail-#{scenario.id}")
+      assert_push_event(view, "request:scroll_to", %{id: _id})
+    end
+
     test "with everything proven there is no breakdown and no filter", ctx do
       pipeline = proving_pipeline!(ctx)
       proven = scenario!(ctx, "Accepting", "Proven")
@@ -622,7 +663,7 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
       assert flow["pipeline_id"] == pipeline.id
       refute has_element?(view, "#spec-flow-modal-form")
       assert has_element?(view, "#spec-flow-0", "Quotation to order")
-      assert has_element?(view, "#spec-flow-0 .alternera-pill", "Built")
+      assert has_element?(view, "#spec-flow-0-state", "Pipeline named")
       assert view |> element("#spec-picture") |> render() =~ "alternera-pic-edge"
 
       # Edit opens the same dialog with the flow in it, and saves it in place.
@@ -1356,7 +1397,7 @@ defmodule AlterneraWeb.SpecsLive.ShowTest do
       assert has_element?(view, "#spec-picture-selection-removed")
 
       view |> element(pick.("pipeline-#{pipeline.id}")) |> render_click()
-      assert has_element?(view, "#spec-picture-selection", "Pipeline · Built")
+      assert has_element?(view, "#spec-picture-selection", "Pipeline")
       assert has_element?(view, "#spec-picture-selection", "quotations-to-erp")
       assert has_element?(view, "#spec-picture-selection-pipeline-note", "Linked to this spec.")
 

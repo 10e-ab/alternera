@@ -418,8 +418,10 @@ changes nothing but its own record:
 - **Run and save**, on the flow's **Tests** tab: the pipeline it
   shows.
 
-All three test the saved pipelines, never a draft, and a toast reports
-the outcome. Saving a pipeline also runs and stores its enabled tests,
+All three test the saved pipelines, never unsaved changes, and a toast
+reports the outcome. On a [request's draft](work.md#pipeline-drafts), **Run
+and save** runs the draft as saved and stores the result with the draft,
+which is the result the request counts. Saving a pipeline also runs and stores its enabled tests,
 unless it has more than 50, in which case none run. Stored runs are
 removed after the tenant's retention for test executions.
 
@@ -443,6 +445,18 @@ change broke it. A run of a pipeline with no saved version reads
 **unsaved version**; draft runs are not listed. Where version history is
 licensed, a row also names who saved that version; the flow's
 **History** tab shows what that version changed.
+
+## What a test proves
+
+When a [spec](specs.md) links to the pipeline, a picked test on the flow's
+**Tests** tab has **Proves**: the scenarios the test is linked to, each a
+link to the scenario in its spec. A tenant admin or a developer picks one
+under **Scenario it proves** and presses **Add**; **Add another scenario**
+opens the same for a test that has one. A link is taken away in the spec.
+
+A test in a request's draft shows the scenarios of the request that name it.
+They are named on the request, under
+[Features](requests.md#features).
 
 ## Tests for an open request
 

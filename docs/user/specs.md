@@ -55,14 +55,17 @@ many specs it leaves of those the search finds, and is kept in the
 address. One with nothing to show is dimmed.
 
 **New spec** asks for the name, the summary and the features, one on each
-line. Features can be added later.
+line. Features can be added later. The new spec opens on **Features** in
+Edit mode, ready for its scenarios; its systems are added on
+**Landscape**.
 
 ## A spec's page
 
 A spec's page is laid out as a [request's page](requests.md) is. Under
-the name and the summary, the sidebar holds the page's four
-sections, the section itself fills the middle, and a column on the right
-holds the facts about the spec. On a narrow window
+the name and the summary, the sidebar holds the page's sections:
+**Landscape**, **Features**, **Open requests**, **Migrations** when the
+tenant has them, and **History**. The section itself fills the middle, and
+a column on the right holds the facts about the spec. On a narrow window
 the column moves under the section. The page's
 address keeps the section, so a link or a reload opens the same one.
 
@@ -78,8 +81,7 @@ shown above it (see [Landscape](#landscape)).
 - **Proof** says how many scenarios are proven, as a number and as a
   bar. When some are not, it says how many, counts them by reason
   (**Failing**, **Test not run**, **No test yet**, **Has a question**),
-  and the **Show only those** switch leaves just them in **What it
-  does**.
+  and the **Show only those** switch opens **Features** with just them.
 - **Takes part** lists the systems, each linked to the
   [system's page](systems.md) with its role under it. A system linked
   without a role says **Takes part**.
@@ -102,8 +104,8 @@ and the role is what places it in the picture.
 **The picture** is drawn from that, never by hand. When the spec has
 flows, the systems that send are on the left, the flows inside
 Alternera, the systems they go to on the right, with the lines between
-them. A flow that no pipeline runs is drawn dashed and says **not
-built**. When the spec has no flows yet, the systems are boxes, the
+them. A flow that names no pipeline is drawn as a still, dashed
+line, one that names a pipeline as a line that moves slowly; the table under the picture says how far each has come. When the spec has no flows yet, the systems are boxes, the
 linked pipelines sit inside Alternera, and there are no lines, because
 nothing says which systems a pipeline connects.
 
@@ -124,8 +126,8 @@ Under the picture, in a request's order:
   to the [system's page](systems.md), its role, its kind and lifecycle,
   where it is reached and who owns it.
 - **What happens, flow by flow** lists each flow: when it starts, its
-  name with **Built** or **Not built**, its path in words and its
-  pipeline. Click a flow's name to see each part of its path.
+  name with [how far it has come](#how-far-a-flow-has-come), its path in
+  words and its pipeline. Click a flow's name to see each part of its path.
 - **Data that moves** lists what moves, from where to where, how
   sensitive it is and a note.
 - **Built with** is the table of the pipelines and API definitions.
@@ -154,7 +156,9 @@ open it in place:
 - **Open question** is what must be answered before the scenario can be
   built or trusted. A scenario has at most one.
 - **Tests that prove it** lists the linked pipeline tests with their
-  pipeline, the latest outcome and when it ran. A test's name opens it on
+  pipeline, the latest outcome and when it ran. A test whose outcome is
+  **Cannot run** did not get to its end: the line under it says what is
+  missing, such as a recorded answer for a call. A test's name opens it on
   its pipeline's **Tests** tab; see [Pipeline tests](pipeline-tests.md).
 
 **History**, in the menu and beside the name, shows what changed on the
@@ -163,6 +167,21 @@ are not editing, starts a [request](requests.md) that names this spec,
 for anyone who reads it: the request begins with the spec's landscape,
 and what it changes there and in the scenarios (the request's
 [Features](requests.md#features)) lands in the spec when it is built.
+
+## How far a flow has come
+
+Naming a pipeline on a flow does not say that it works, so a flow of a
+spec or a [request](requests.md) says what has been shown:
+
+| The flow says      | When                                                                                       |
+| ------------------ | ------------------------------------------------------------------------------------------ |
+| **Not built**      | It names no pipeline.                                                                      |
+| **Pipeline named** | It names one, and nothing below holds. The line under it says how many of its tests pass.  |
+| **Being built**    | A request that is open holds a draft of the pipeline. The line under it links the request. |
+| **Built**          | The pipeline has enabled tests and they all pass, or a request for it was marked as built. |
+
+A built pipeline that is being changed stays **Built**: what runs is what
+was proven.
 
 ## Proof
 
@@ -173,9 +192,16 @@ result of each test linked to it. It is never set by hand.
 | ---------------------------- | -------------------------------------------------------------------- |
 | **Has a question**           | The scenario has an open question. This wins over everything below.  |
 | **Failing**                  | The latest result of a linked test is a failure.                     |
+| **Test cannot run**          | None failed, but a linked test could not run, so nothing is known.   |
 | A check, nothing more        | At least one linked test, and the latest result of each passed.      |
 | **Test not run**             | Linked tests, none failed, and at least one has never run.           |
 | **No test yet**              | No linked test that counts.                                          |
+
+A test that cannot run says nothing about the pipeline. Put the test
+right: open it and give it the answer it lacks.
+
+A test can be linked from its own side too, under
+[**Proves**](pipeline-tests.md#what-a-test-proves).
 
 An opened scenario says the same in full, such as **Proven by 2 tests**.
 

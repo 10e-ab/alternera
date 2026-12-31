@@ -72,6 +72,7 @@ defmodule AlterneraWeb.SpecsLive.Show do
   import AlterneraWeb.Components.SideNav, only: [side_nav: 1]
   import AlterneraWeb.SpecsLive.Components
 
+  alias Alternera.Intakes.FlowStates
   alias Alternera.Intakes.ScenarioChanges
   alias Alternera.Intakes.SpecChange
   alias Alternera.Landscape.Avatar
@@ -115,6 +116,7 @@ defmodule AlterneraWeb.SpecsLive.Show do
      |> assign(:tenant_query, tenant_query)
      |> assign(:can_edit, can_edit?(user, tenant_id, socket.assigns[:mount_memberships]))
      |> assign(:view, nil)
+     |> assign(:flow_states, %{})
      |> assign(:open, MapSet.new())
      |> assign(:history, nil)
      |> assign(:migrations, MigrationsComponents.available?(tenant_id))
@@ -154,8 +156,28 @@ defmodule AlterneraWeb.SpecsLive.Show do
       |> load(id)
 
     {:noreply,
-     socket |> with_history() |> with_open_requests() |> with_pipelines() |> with_registry()}
+     socket
+     |> with_history()
+     |> with_open_requests()
+     |> with_pipelines()
+     |> with_flow_states()
+     |> with_registry()
+     |> with_scenario(params["scenario"])}
   end
+
+  # `scenario` names one to open and bring into view (a test's link to what
+  # it proves), once this render has drawn it.
+  defp with_scenario(%{assigns: %{view: %{}, section: "features"}} = socket, id)
+       when is_binary(id) do
+    if find_scenario(socket.assigns.view, id),
+      do:
+        socket
+        |> update(:open, &MapSet.put(&1, id))
+        |> push_event("request:scroll_to", %{id: "scenario-#{id}"}),
+      else: socket
+  end
+
+  defp with_scenario(socket, _none), do: socket
 
   # The requests on their way to this spec, read as the user: the menu's
   # count and the rail's card in every section. What each would change in
@@ -261,6 +283,14 @@ defmodule AlterneraWeb.SpecsLive.Show do
 
   defp with_pipelines(socket), do: socket
 
+  # How far each flow has come, for the flow table and the picture's card.
+  defp with_flow_states(%{assigns: %{view: %{flows: flows}, section: "landscape"}} = socket) do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+    assign(socket, :flow_states, FlowStates.read(tenant_id, user, flows))
+  end
+
+  defp with_flow_states(socket), do: socket
+
   # The history is read only on its section.
   defp with_history(%{assigns: %{view: %{}, section: "history"}} = socket),
     do: load_history(socket)
@@ -299,7 +329,12 @@ defmodule AlterneraWeb.SpecsLive.Show do
   end
 
   defp reload(socket),
-    do: socket |> load(socket.assigns.view.spec.id) |> with_history() |> with_open_requests()
+    do:
+      socket
+      |> load(socket.assigns.view.spec.id)
+      |> with_history()
+      |> with_open_requests()
+      |> with_flow_states()
 
   defp load_history(socket) do
     %{tenant_id: tenant_id, current_user: user, view: view} = socket.assigns
@@ -335,8 +370,15 @@ defmodule AlterneraWeb.SpecsLive.Show do
 
   def handle_event("close_modal", _params, socket), do: {:noreply, close_modal(socket)}
 
-  def handle_event("toggle_filter", _params, socket),
-    do: {:noreply, update(socket, :only_unproven, &(not &1))}
+  # Turned on in another section, it opens Features, where the scenarios are.
+  def handle_event("toggle_filter", _params, socket) do
+    socket = update(socket, :only_unproven, &(not &1))
+    %{only_unproven: only?, section: section, edit: edit} = socket.assigns
+
+    if only? and section != "features",
+      do: {:noreply, push_patch(socket, to: page_path(socket.assigns, "features", edit))},
+      else: {:noreply, socket}
+  end
 
   # A section of the side menu: it goes into the address (`?section=`).
   def handle_event("section", %{"tab" => section}, %{assigns: %{view: %{}}} = socket)
@@ -1556,7 +1598,7 @@ defmodule AlterneraWeb.SpecsLive.Show do
     |> Map.merge(%{
       flows: chips,
       lines?: true,
-      label: "#{label}: #{picture.built} built, #{picture.planned} not built"
+      label: "#{label}: #{picture.named} with a pipeline, #{picture.planned} not built"
     })
   end
 

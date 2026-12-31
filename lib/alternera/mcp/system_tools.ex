@@ -57,14 +57,15 @@ defmodule Alternera.Mcp.SystemTools do
   actions do
     action :list_systems, :map do
       description """
-      List the tenant's external systems with their endpoints (hosts).
+      List the tenant's external systems in short: id, key, name, kind,
+      description, lifecycle and hosts. get_system has the rest.
       """
 
       run fn _input, context ->
         with_context(context, "list_systems", fn tenant_id, actor ->
           case Systems.list(tenant_id, actor) do
             {:ok, systems} ->
-              {:ok, %{systems: Enum.map(systems, &format/1), count: length(systems)}}
+              {:ok, %{systems: Enum.map(systems, &listed/1), count: length(systems)}}
 
             {:error, error} ->
               failed("list systems", error)
@@ -567,6 +568,13 @@ defmodule Alternera.Mcp.SystemTools do
 
   defp blank_to_nil(""), do: nil
   defp blank_to_nil(value), do: value
+
+  # What tells one system from another; `format/1` is the whole of it.
+  defp listed(system) do
+    system
+    |> Map.take([:id, :key, :name, :kind, :description, :lifecycle])
+    |> Map.put(:hosts, Enum.map(system.endpoints, & &1.host_pattern))
+  end
 
   defp format(system) do
     system

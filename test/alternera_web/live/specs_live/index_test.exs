@@ -78,7 +78,7 @@ defmodule AlterneraWeb.SpecsLive.IndexTest do
       row = "#spec-row-#{spec.id}"
       assert has_element?(view, "#{row} a[href='/specs/#{spec.id}']", "Sales quotations")
       assert has_element?(view, row, "A quotation becomes an order.")
-      assert has_element?(view, "#{row} .alternera-pill-gray", "CRM · sends")
+      assert has_element?(view, "#{row} .alternera-pill-gray", "CRM · Sends")
       assert has_element?(view, row, "3 scenarios")
       assert has_element?(view, "#{row} .alternera-pill-sky", "1 proven")
       assert has_element?(view, "#{row} .alternera-pill-orange", "2 not proven")
@@ -182,7 +182,7 @@ defmodule AlterneraWeb.SpecsLive.IndexTest do
       {:ok, [%{spec: spec}]} = Library.list(ctx.tenant.id, ctx.admin)
       assert spec.summary == "A quotation becomes an order."
       assert spec.features == ["Create a quotation", "Update a quotation"]
-      assert_redirect(view, "/specs/#{spec.id}")
+      assert_redirect(view, "/specs/#{spec.id}?edit=1&section=features")
     end
 
     test "a refused name is shown in the dialog, which stays open", ctx do
@@ -190,9 +190,17 @@ defmodule AlterneraWeb.SpecsLive.IndexTest do
       {:ok, view, _html} = live(ctx.conn, "/specs")
 
       view |> element("#new-spec") |> render_click()
+      view |> form("#spec-form", %{"spec" => %{"name" => " "}}) |> render_submit()
+      assert has_element?(view, "#spec-form-error", "Give the spec a name.")
+
       view |> form("#spec-form", %{"spec" => %{"name" => "sales quotations"}}) |> render_submit()
 
-      assert has_element?(view, "#spec-form-error", "another spec of the tenant has this name")
+      assert has_element?(
+               view,
+               "#spec-form-error",
+               "Another spec is already named sales quotations"
+             )
+
       assert has_element?(view, "#spec-form input[value='sales quotations']")
 
       view |> element("#spec-modal button", "Cancel") |> render_click()

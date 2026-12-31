@@ -48,6 +48,7 @@ defmodule AlterneraWeb.RequestLive.TestWord do
       :waiting,
       :note_waiting,
       :failing,
+      :cannot_run,
       :not_run,
       :no_test,
       :question,
@@ -70,6 +71,8 @@ defmodule AlterneraWeb.RequestLive.TestWord do
   # A test that waits for the draft to be changed is as it should be.
   def standing_tone(:before_change, _early), do: "text-gray-500 dark:text-gray-400"
 
+  def standing_tone(:cannot_run, _early), do: proof_tone(:cannot_run)
+
   def standing_tone(standing, _early) do
     if TestAgreements.proven?(standing), do: proof_tone(:proven), else: proof_tone(:failing)
   end
@@ -85,6 +88,7 @@ defmodule AlterneraWeb.RequestLive.TestWord do
   def standing_note(%{standing: :proven_by_note}), do: "Proven by a note"
   def standing_note(%{standing: :before_change}), do: before_change()
   def standing_note(%{standing: :failing, agreement: %{}}), do: "Test agreed, failing"
+  def standing_note(%{standing: :cannot_run, agreement: %{}}), do: "Test agreed, cannot run"
   def standing_note(%{standing: :not_run, agreement: %{}}), do: "Test agreed, not run yet"
   def standing_note(%{standing: proof}), do: proof_note(proof)
 
@@ -333,7 +337,7 @@ defmodule AlterneraWeb.RequestLive.TestWord do
         Open the conversation
       </button>
       <button
-        :if={@turn.what in [:place, :run, :off] and @turn.mine?}
+        :if={(@turn.what in [:place, :off] or (@turn.what == :run and @places == [])) and @turn.mine?}
         type="button"
         id="request-turn-features"
         class={@look}
@@ -345,10 +349,14 @@ defmodule AlterneraWeb.RequestLive.TestWord do
       <.link
         :for={{place, index} <- @places}
         id={"request-turn-pipeline-#{place.id}"}
-        class={["alternera-btn alternera-btn-sm mt-2", look(@main and index == 0)]}
+        class={[
+          "alternera-btn alternera-btn-sm mt-2",
+          look(@main and index == 0 and @turn.what != :write)
+        ]}
         navigate={pipeline_path(@tenant_query, @request.id, place)}
       >
-        Open {if place.draft?, do: "the draft of "}{place.name}
+        {if @turn.what == :write, do: "Write it in", else: "Open"} {if place.draft?,
+          do: "the draft of "}{place.name}
       </.link>
     </div>
     """
@@ -357,25 +365,43 @@ defmodule AlterneraWeb.RequestLive.TestWord do
   defp look(true), do: "alternera-btn-primary"
   defp look(_other), do: "alternera-btn-secondary"
 
-  # The pipelines of the failing tests, for the one who changes them: the
-  # request's draft where it holds one.
-  defp places(%{what: :failing, mine?: true, entries: entries}, drafts) do
+  # The pipelines of the tests to change, run or write, for the one who
+  # does it: the request's draft where it holds one. A test to write has no
+  # pipeline yet: it is written in one of the drafts.
+  defp places(%{what: :write, mine?: true}, drafts),
+    do: for(%{pipeline: pipeline} <- drafts, do: place(pipeline.id, pipeline.name, true))
+
+  defp places(%{what: what, mine?: true, entries: entries}, drafts)
+       when what in [:failing, :cannot_run, :run] do
     held = MapSet.new(drafts, &to_string(&1.pipeline.id))
 
-    for test <- entries |> TestTurns.failing_tests() |> Enum.uniq_by(& &1.pipeline_id),
+    tests =
+      if what in [:failing, :cannot_run],
+        do: TestTurns.failing_tests(entries),
+        else: TestTurns.tests_to_run(entries)
+
+    for test <- Enum.uniq_by(tests, & &1.pipeline_id),
         test.pipeline do
-      id = to_string(test.pipeline_id)
-      %{id: id, name: test.pipeline, draft?: MapSet.member?(held, id)}
+      place(
+        test.pipeline_id,
+        test.pipeline,
+        MapSet.member?(held, to_string(test.pipeline_id))
+      )
     end
   end
 
   defp places(_turn, _drafts), do: []
 
+  defp place(id, name, draft?), do: %{id: to_string(id), name: name, draft?: draft?}
+
+  # On its Tests tab, where a test is written, run and stored.
   defp pipeline_path(tenant_query, request_id, place) do
+    params = %{"pipeline_tab" => "tests"}
+
     SystemsComponents.href(
       tenant_query,
       FlowComponents.flow_path(place.id),
-      if(place.draft?, do: %{"request_draft" => request_id}, else: %{})
+      if(place.draft?, do: Map.put(params, "request_draft", request_id), else: params)
     )
   end
 

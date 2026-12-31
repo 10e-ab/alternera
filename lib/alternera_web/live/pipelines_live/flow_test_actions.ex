@@ -28,6 +28,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestActions do
 
   alias Alternera.Intakes.Drafts
   alias Alternera.Licensing
+  alias Alternera.Specs.Library
   alias Alternera.Testing.PipelineTest
   alias Alternera.Testing.PipelineTestFromExchange
   alias Alternera.Testing.PipelineTests
@@ -37,6 +38,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestActions do
   alias AlterneraWeb.PipelinesLive.FlowInputs
   alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.FlowState
+  alias AlterneraWeb.PipelinesLive.FlowTestProves
   alias AlterneraWeb.PipelinesLive.FlowTests
   alias AlterneraWeb.PipelinesLive.TestSchedule
   alias AlterneraWeb.PipelinesLive.TestStatus
@@ -222,6 +224,32 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestActions do
   defp fix_error(:pipeline_changed), do: "the pipeline was saved since this run; run it again"
   defp fix_error(:nothing_observed), do: "the run observed nothing to take"
   defp fix_error(error), do: format(error)
+
+  @doc """
+  Says that a test proves `scenario_id`, a scenario of a spec that links to
+  the pipeline (`FlowTestProves`).
+  """
+  @spec prove(FlowState.t(), String.t(), String.t(), term()) :: FlowState.t()
+  def prove(state, id, scenario_id, user) do
+    with :granted <- access(state, user, "prove", "link tests to scenarios"),
+         %PipelineTest{request_draft_id: nil} = test <- own(state, id),
+         {:ok, _link} <- Library.link_test(state.tenant_id, user, scenario_id, test.id) do
+      state |> FlowTestProves.reread(user) |> notice(:info, "#{test.name} proves the scenario.")
+    else
+      {:refused, message} ->
+        notice(state, :error, message)
+
+      # Logged by the Library.
+      {:error, error} ->
+        state
+        |> FlowTestProves.reread(user)
+        |> notice(:error, "The scenario was not added: #{Library.error_message(error)}")
+
+      _gone ->
+        Logger.warning("Pipeline flow: no test #{inspect(id)} here to link to a scenario")
+        notice(state, :error, "That test is not there any more.")
+    end
+  end
 
   @doc "Deletes a test."
   @spec delete(FlowState.t(), String.t(), term()) :: FlowState.t()

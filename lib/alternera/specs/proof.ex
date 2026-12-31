@@ -6,6 +6,8 @@ defmodule Alternera.Specs.Proof do
     * `:question`: the scenario has a question. It wins over every other
       state: what is asked may change what the scenario says.
     * `:failing`: the latest result of a linked test is a failure.
+    * `:cannot_run`: none failed, but a linked test could not run at all: it
+      has no recorded answer for a call, say. Nothing is known of the scenario.
     * `:proven`: at least one linked test, and the latest result of every
       one passed.
     * `:not_run`: linked tests, none failed and not all have passed: one
@@ -21,16 +23,17 @@ defmodule Alternera.Specs.Proof do
 
   alias Alternera.Testing.PipelineTestVerdict
 
-  @states [:proven, :failing, :not_run, :no_test, :question]
+  @states [:proven, :failing, :cannot_run, :not_run, :no_test, :question]
   @words %{
     proven: "proven",
     failing: "failing",
+    cannot_run: "cannot-run",
     not_run: "not-run",
     no_test: "untested",
     question: "question"
   }
 
-  @type state :: :proven | :failing | :not_run | :no_test | :question
+  @type state :: :proven | :failing | :cannot_run | :not_run | :no_test | :question
 
   @doc "The proof states, in the order counts are listed."
   @spec states() :: [state()]
@@ -47,6 +50,7 @@ defmodule Alternera.Specs.Proof do
     case PipelineTestVerdict.of(for(%{enabled: true} = test <- tests, do: test.outcome)) do
       :passes -> :proven
       :fails -> :failing
+      :cannot_run -> :cannot_run
       :not_run -> :not_run
       :none -> :no_test
     end

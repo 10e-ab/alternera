@@ -49,7 +49,7 @@ defmodule Alternera.SpecsFixtures do
   end
 
   @doc "A stored result of `test`, as it is now, with `outcome`, in a run of its own."
-  def result!(test, outcome) do
+  def result!(test, outcome, detail \\ nil) do
     now =
       Ash.get!(PipelineTest, test.id,
         action: :any,
@@ -71,6 +71,7 @@ defmodule Alternera.SpecsFixtures do
         pipeline_test_id: test.id,
         pipeline_id: test.pipeline_id,
         outcome: outcome,
+        detail: detail,
         fingerprint: PipelineTestFingerprint.of(now)
       },
       authorize?: false,

@@ -75,6 +75,7 @@ defmodule Alternera.Intakes.TestAgreements do
     :changed,
     :before_change,
     :failing,
+    :cannot_run,
     :not_run
   ]
   @proven [:proven, :proven_by_note]
@@ -91,6 +92,7 @@ defmodule Alternera.Intakes.TestAgreements do
           | :changed
           | :before_change
           | :failing
+          | :cannot_run
           | :not_run
 
   @doc "Where a scenario can be, in the order counts are listed."
@@ -219,7 +221,7 @@ defmodule Alternera.Intakes.TestAgreements do
       Map.put(
         entry,
         :before_change?,
-        entry.proof == :failing and
+        entry.proof in [:failing, :cannot_run] and
           judged |> Enum.filter(&fails?/1) |> Enum.all?(& &1.before_change?)
       )
 
@@ -259,7 +261,7 @@ defmodule Alternera.Intakes.TestAgreements do
       agreed == nil or agreed["tests"] == nil -> :waiting
       agreed["said"] != what["said"] or not same_tests?(held, agreed["tests"]) -> :changed
       entry.before_change? -> :before_change
-      entry.proof == :failing -> :failing
+      entry.proof in [:failing, :cannot_run] -> entry.proof
       entry.proof == :proven and Enum.all?(held, &ran?/1) -> :proven
       true -> :not_run
     end
