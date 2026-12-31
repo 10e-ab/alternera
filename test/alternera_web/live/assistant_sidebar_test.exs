@@ -1054,6 +1054,33 @@ defmodule AlterneraWeb.AssistantSidebarTest do
       refute has_element?(view, "#assistant-permission-card")
     end
 
+    test "a card that is asked every time offers no Allow in this session", ctx do
+      {conversation, _server} = conversation_with_server(ctx, "simple_text")
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+
+      ask = fn tool ->
+        Task.async(fn ->
+          Permissions.ask(conversation.id, %{
+            tool_name: "mcp__alternera__" <> tool,
+            input: %{"input" => %{"migration" => "None"}},
+            tool_use_id: nil,
+            user_id: ctx.admin.id
+          })
+        end)
+      end
+
+      for {tool, offered?} <- [{"switch_migration", false}, {"update_migration", true}] do
+        asker = ask.(tool)
+        assert_receive {:assistant, _, {:permission_requested, _card}}, 5_000
+        eventually(view, "#assistant-permission-card")
+        assert has_element?(view, "#assistant-permission-allow")
+        assert has_element?(view, "#assistant-permission-allow-session") == offered?
+        view |> element("#assistant-permission-deny") |> render_click()
+        assert {:ok, :denied} = Task.await(asker, 5_000)
+      end
+    end
+
     test "a question card shows the questions and options, and Answer sends the picks", ctx do
       {conversation, _server} = conversation_with_server(ctx, "simple_text")
       {:ok, view, _html} = live(ctx.conn, ~p"/search")

@@ -25,6 +25,7 @@ defmodule AlterneraWeb.MigrationsLive.Show do
   require Ash.Query
   require Logger
 
+  import Alternera.Testing.MigrationState
   import AlterneraWeb.Components.EnabledSwitch, only: [switch_button: 1]
   import AlterneraWeb.Components.StageLine
   import AlterneraWeb.MigrationsLive.Components
@@ -35,7 +36,6 @@ defmodule AlterneraWeb.MigrationsLive.Show do
   alias Alternera.Pipelines.MigrationUnit
   alias Alternera.TenantFeatures
   alias Alternera.Testing.MigrationComparison
-  alias Alternera.Testing.MigrationFinding
   alias AlterneraWeb.MigrationsLive.FormDialog
   alias AlterneraWeb.PipelineWriteAccess
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
@@ -192,7 +192,7 @@ defmodule AlterneraWeb.MigrationsLive.Show do
 
   def handle_async(:compare, {:ok, {:error, reason}}, socket) do
     Logger.warning("Migration #{socket.assigns.unit.id} was not compared: #{inspect(reason)}")
-    {:noreply, assign(socket, running: nil, refused: refusal(reason))}
+    {:noreply, assign(socket, running: nil, refused: compare_refusal(reason))}
   end
 
   def handle_async(name, {:exit, reason}, socket) do
@@ -200,7 +200,7 @@ defmodule AlterneraWeb.MigrationsLive.Show do
 
     case name do
       :compare ->
-        {:noreply, assign(socket, running: nil, refused: refusal(:crashed))}
+        {:noreply, assign(socket, running: nil, refused: compare_refusal(:crashed))}
 
       :recorded ->
         {:noreply,
@@ -220,10 +220,6 @@ defmodule AlterneraWeb.MigrationsLive.Show do
     |> assign(:looking, false)
     |> update(:examples, &Map.merge(Map.new(ids, fn id -> {id, :gone} end), &1))
   end
-
-  defp refusal(:not_allowed), do: "You don't have permission to compare."
-  defp refusal(:not_comparing), do: "Turn on Compare in an environment first."
-  defp refusal(reason), do: FlowCompareItem.refusal(reason)
 
   @impl true
   def handle_event(event, params, socket) when event in @write_events do
@@ -271,7 +267,7 @@ defmodule AlterneraWeb.MigrationsLive.Show do
           "Migration #{socket.assigns.unit.id} was not deleted: #{ErrorMessage.detailed(error)}"
         )
 
-        {:noreply, assign(socket, :dialog_error, ErrorMessage.human(error))}
+        {:noreply, assign(socket, :dialog_error, refusal(error))}
     end
   end
 
@@ -367,23 +363,12 @@ defmodule AlterneraWeb.MigrationsLive.Show do
     %{unit: unit, current_user: user} = socket.assigns
 
     with %{} = finding <- Enum.find(socket.assigns.findings, &(&1.id == id)),
-         :ok <- MigrationProposal.withdraw(unit, finding, user),
-         {:ok, %MigrationFinding{} = finding} <-
-           finding
-           |> Ash.Changeset.for_update(:decide, %{status: status}, opts(socket))
-           |> Ash.update() do
+         {:ok, finding} <- MigrationProposal.decide(unit, finding, status, user) do
       last = if finding.status == :open, do: nil, else: finding
       {:noreply, socket |> assign(:last, last) |> reload() |> look()}
     else
-      nil ->
-        {:noreply, socket}
-
-      {:error, message} when is_binary(message) ->
-        {:noreply, put_flash(socket, :error, message)}
-
-      {:error, error} ->
-        Logger.warning("The difference #{id} was not decided: #{ErrorMessage.detailed(error)}")
-        {:noreply, put_flash(socket, :error, ErrorMessage.human(error))}
+      nil -> {:noreply, socket}
+      {:error, message} -> {:noreply, put_flash(socket, :error, message)}
     end
   end
 
@@ -403,7 +388,7 @@ defmodule AlterneraWeb.MigrationsLive.Show do
             ErrorMessage.detailed(error)
         )
 
-        {:error, ErrorMessage.human(error)}
+        {:error, refusal(error)}
     end
   end
 
@@ -508,6 +493,7 @@ defmodule AlterneraWeb.MigrationsLive.Show do
             recorded={@recorded[place.site.reverse_site_id]}
             can_write={@can_write}
             busy={@running != nil}
+            open={@row.open}
             show?={length(@row.places) > 1}
           />
         </div>
@@ -587,6 +573,7 @@ defmodule AlterneraWeb.MigrationsLive.Show do
       <.switch_dialog
         :if={match?({:switch, _place}, @dialog)}
         place={elem(@dialog, 1)}
+        unit={@unit}
         open={@row.open}
         error={@dialog_error}
       />
@@ -635,56 +622,12 @@ defmodule AlterneraWeb.MigrationsLive.Show do
   defp spec(%{request: %{spec: %{} = spec}}), do: spec
   defp spec(%{spec: spec}), do: spec
 
-  defp todo(%{unit: %{pipeline_id: nil}}), do: "Add the new pipeline."
-
-  defp todo(%{places: places} = row) do
-    case stopped(places) do
-      nil -> next_step(row)
-      %{name: name} -> "Turn the new pipeline on in #{name}, or release it there, or switch back."
-    end
-  end
-
-  defp next_step(%{unit: unit, places: places, open: open}) do
-    place = left(places)
-
-    case place do
-      nil ->
-        "Nothing. This migration is done."
-
-      %{site: %{answers: :new, compare: compare?}, name: name} when open == 0 or not compare? ->
-        "Mark #{name} as done once you no longer need the old platform there."
-
-      %{site: %{answers: :old}, compared: total, counts: %{not_compared: total}} when total > 0 ->
-        "No request in #{place.name} could be compared, so nothing says yet " <>
-          "whether the new pipeline is right."
-
-      _place when open == 1 ->
-        "Review the difference below."
-
-      _place when open > 1 ->
-        "Review the #{number(open)} differences below."
-
-      %{name: name} when unit.compared_at == nil ->
-        "Turn on Compare in #{name}."
-
-      %{compared: 0} = place ->
-        not_compared(place)
-
-      _ready ->
-        Enum.join(["Switch #{place.name} to the new pipeline." | before_switch(place)], " ")
-    end
-  end
-
-  defp not_compared(%{site: %{compare: true}, name: name}),
-    do: "Compare again once requests have come in in #{name}. None is recorded yet."
-
-  defp not_compared(%{name: name}), do: "Turn on Compare in #{name}."
-
   attr :place, :map, required: true
   attr :unit, :map, required: true
   attr :recorded, :any, required: true
   attr :can_write, :boolean, required: true
   attr :busy, :boolean, required: true
+  attr :open, :integer, required: true, doc: "how many differences are to be reviewed"
   attr :show?, :boolean, required: true, doc: "whether its differences can be shown alone"
 
   defp environment(assigns) do
@@ -698,7 +641,12 @@ defmodule AlterneraWeb.MigrationsLive.Show do
         new?: site.answers == :new,
         checks?: asks == :ok,
         comparable: comparable,
-        comparing?: site.compare and comparable == :ok
+        comparing?: site.compare and comparable == :ok,
+        blocked: assigns.place.blocked,
+        # The filled button is what to do now: not while something speaks against it.
+        ready?:
+          assigns.place.blocked == nil and assigns.open == 0 and
+            before_switch(assigns.place) == []
       )
 
     ~H"""
@@ -754,14 +702,36 @@ defmodule AlterneraWeb.MigrationsLive.Show do
           </.alternera_button>
           <.alternera_button
             id={"migration-switch-#{@place.key}"}
-            variant={if @new?, do: "secondary", else: "primary"}
+            variant={if !@new? and @ready?, do: "primary", else: "secondary"}
             phx-click="ask_switch"
             phx-value-id={@place.site.id}
-            disabled={@busy}
+            disabled={@busy or @blocked != nil}
+            aria-describedby={@blocked && "migration-in-#{@place.key}-blocked"}
           >
             {if @new?, do: "Switch back to the old platform", else: "Switch to the new pipeline"}
           </.alternera_button>
         </div>
+        <p
+          :if={@blocked != nil and @unit.pipeline_id != nil}
+          id={"migration-in-#{@place.key}-blocked"}
+          class="mt-2 text-sm text-gray-700 dark:text-gray-200"
+        >
+          {"Not possible yet: #{elem(@blocked, 1)}."}
+          <.link
+            :if={elem(@blocked, 0) == :off}
+            navigate={~p"/pipelines/#{@unit.pipeline_id}/flow"}
+            class="text-blue-600 hover:underline dark:text-blue-400"
+          >
+            Open the pipeline
+          </.link>
+          <.link
+            :if={elem(@blocked, 0) == :not_released}
+            navigate={~p"/pipelines?pipelines_tab=releases"}
+            class="text-blue-600 hover:underline dark:text-blue-400"
+          >
+            Open the releases
+          </.link>
+        </p>
         <.alternera_button
           :if={@can_write and @unit.pipeline_id == nil}
           id={"migration-add-pipeline-#{@place.key}"}
@@ -809,7 +779,10 @@ defmodule AlterneraWeb.MigrationsLive.Show do
               </a>
             </span>
           <% true -> %>
-            <span class="text-xs text-gray-600 dark:text-gray-300">{recorded_words(@recorded)}</span>
+            <span class="text-xs text-gray-600 dark:text-gray-300">
+              {recorded_words(@recorded)}{if @unit.pipeline_id == nil,
+                do: ". Comparing needs the new pipeline."}
+            </span>
         <% end %>
         <p
           :if={@new? and @comparable == :ok and not @place.site.done}
@@ -832,8 +805,8 @@ defmodule AlterneraWeb.MigrationsLive.Show do
   attr :place, :map, required: true
   attr :checks?, :boolean, required: true, doc: "whether comparing can go on after the switch"
 
-  # Keep checking is there only where it can be done. Comparing switched off after
-  # the switch is no step back: the pipeline answers all the same.
+  # Keep checking is there only where it can be done. Comparing switched off is no
+  # step back: what was compared stays, and after the switch the pipeline answers.
   defp steps(assigns) do
     names =
       ["Record", "Compare", "New pipeline answers"] ++
@@ -845,6 +818,7 @@ defmodule AlterneraWeb.MigrationsLive.Show do
         %{answers: :new, compare: true} when assigns.checks? -> 3
         %{answers: :new} -> 2
         %{compare: true} -> 1
+        _site when assigns.place.compared > 0 -> 1
         _site -> 0
       end
 
@@ -861,13 +835,17 @@ defmodule AlterneraWeb.MigrationsLive.Show do
   end
 
   attr :place, :map, required: true
+  attr :unit, :map, required: true
   attr :open, :integer, required: true
   attr :error, :any, required: true
 
   defp switch_dialog(assigns) do
+    %{place: %{site: site}, unit: unit} = assigns
+
     assigns =
       assign(assigns,
-        new?: assigns.place.site.answers == :new,
+        new?: site.answers == :new,
+        copies?: site.compare and MigrationSite.asks?(unit, site.reverse_site) == :ok,
         facts: before_switch(assigns.place)
       )
 
@@ -892,14 +870,23 @@ defmodule AlterneraWeb.MigrationsLive.Show do
         </.callout>
         <p class="text-sm text-gray-700 dark:text-gray-200">
           <%= if @new? do %>
-            From the next request on, the old platform answers in {@place.name}.
+            From the next request on, the old platform answers what comes in at {@place.host}, {@place.name}.{if @place.site.done,
+              do: " The mark as done is taken away."}
           <% else %>
-            From the next request on, the new pipeline answers in {@place.name}.{cond do
+            From the next request on, the pipeline <b>{@unit.pipeline && @unit.pipeline.name}</b>
+            answers what comes in at {@place.host}, {@place.name}.{cond do
               @open == 1 -> " 1 difference is still open."
               @open > 1 -> " #{number(@open)} differences are still open."
               true -> ""
             end} You can switch back at any time.
           <% end %>
+        </p>
+        <p
+          :if={!@new? and @copies?}
+          id="migration-switch-copies"
+          class="mt-3 text-sm text-gray-700 dark:text-gray-200"
+        >
+          Compare stays on: each comparison then sends copies of the newest requests that only read to the old platform.
         </p>
       </:body>
       <:actions>
@@ -1337,28 +1324,6 @@ defmodule AlterneraWeb.MigrationsLive.Show do
     </div>
     """
   end
-
-  defp title(%{where: "step", outcome: :failed, part: part}), do: "The step #{part} failed"
-  defp title(%{where: "step", part: part}), do: "The step #{part} was not run"
-  defp title(%{where: "copy"}), do: "The old platform could not be asked"
-  defp title(%{where: "recording"}), do: "The recording has no backend calls"
-  defp title(%{where: "answer", part: "Status", name: "" <> statuses}), do: "Status #{statuses}"
-  defp title(%{where: "order"}), do: "The calls come in another order"
-  defp title(%{part: "Call"}), do: "Only one side makes this call"
-  defp title(%{part: part, name: nil}), do: "#{part} differs"
-  defp title(%{part: part, name: name}), do: "#{part} #{name} differs"
-
-  defp where(%{where: "answer"}), do: "Answer to the client"
-  defp where(%{where: "order"}), do: "Backend calls"
-  defp where(%{where: "copy", part: why}), do: why
-
-  defp where(%{where: "recording"}),
-    do:
-      "The new pipeline calls a backend, and no call of the old platform is recorded to answer it from. " <>
-        "This says nothing about whether the pipeline is right."
-
-  defp where(%{where: "step"}), do: "New pipeline"
-  defp where(%{where: where}), do: where
 
   # A difference the last comparison did not find keeps its requests from before.
   defp seen(%{last_seen_at: at, exchange_ids: [_one]}, %{compared_at: at}, _timezone),

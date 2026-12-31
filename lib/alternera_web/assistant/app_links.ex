@@ -20,7 +20,7 @@ defmodule AlterneraWeb.Assistant.AppLinks do
 
   The agent may link to fewer screens and with more parameters than the
   guide: only the monitor, search, the pipelines and tests lists and
-  editors, its own tenant's page, and a page of the user guide, optionally
+  editors, migrations, specs and requests, its own tenant's page, and a page of the user guide, optionally
   at one of its headings (`/docs/<slug>#<anchor>`, the only link that may
   carry a fragment; page and heading must be ones this installation's
   edition shows, `AlterneraWeb.UserDocs.edition/0`); with each page's selection
@@ -300,6 +300,11 @@ defmodule AlterneraWeb.Assistant.AppLinks do
       {PipelinesLive.Flow, :show} => ~w(step),
       {TestsLive, :index} => ~w(tests_row_expanded),
       {AlterneraWeb.ItemLive, :test} => [],
+      {AlterneraWeb.MigrationsLive, :index} => [],
+      {AlterneraWeb.MigrationsLive.Show, :show} => [],
+      {AlterneraWeb.RequestLive.Show, :show} => [],
+      {AlterneraWeb.SpecsLive, :index} => [],
+      {AlterneraWeb.SpecsLive.Show, :show} => [],
       {TestsLive, :history} => [],
       {TenantShowLive, :show} => ~w(group),
       # A page of the user guide; its heading goes in the fragment, see

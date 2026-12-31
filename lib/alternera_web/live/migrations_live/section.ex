@@ -16,6 +16,7 @@ defmodule AlterneraWeb.MigrationsLive.Section do
   import AlterneraWeb.MigrationsLive.Components
 
   alias Alternera.Pipelines.MigrationUnit
+  alias Alternera.Testing.MigrationState
   alias AlterneraWeb.MigrationsLive.FormDialog
   alias AlterneraWeb.PipelineWriteAccess
 
@@ -30,7 +31,7 @@ defmodule AlterneraWeb.MigrationsLive.Section do
      |> assign_new(:can_write, fn ->
        PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant_id))
      end)
-     |> assign(:rows, read(mine(belongs_to), actor: user, tenant: tenant_id))}
+     |> assign(:rows, MigrationState.read(mine(belongs_to), actor: user, tenant: tenant_id))}
   end
 
   defp mine({:spec, id}),

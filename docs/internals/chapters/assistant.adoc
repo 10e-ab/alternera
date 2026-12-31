@@ -756,7 +756,8 @@ kind ran. A worker process runs the loop:
   the tests page, a pipeline's tests, executions and releases on the
   pipelines page (the review tools with a review item open; the API
   definitions, their examples and the schemas on its `apis` tab), the spec
-  tools on the specs pages (a path under `/specs`), and on the
+  tools on the specs pages (a path under `/specs`), the migration tools on
+  the migrations pages (under `/migrations`), and on the
   tenant page the tools of the page it shows (reverse sites, certificates,
   authorization with Client sign-in and Usage plans, variables and stores,
   members, and settings on every settings page). They stand
@@ -1547,7 +1548,12 @@ them.
 *Asked every time.* For a call that `RequestWork.always_asks?/3` names, neither
 the grants nor the settings below count, and the card alone is not trusted to
 have been shown. An Allow puts the tool and its arguments in the server's
-`allowed_calls`. When the call arrives, `McpNormalizeInput` asks
+`allowed_calls`. A `switch_migration`, which decides who answers clients, is always such
+a call, and its card (`MigrationCard`) names the pipeline, the host and the open
+differences instead of the call's ids. So is a `decide_migration_differences` with
+`confirm_failure`. Such a card (`every_time?`) offers no *Allow in this session*,
+and a switch that cannot work yet is refused without a card
+(`MigrationCard.refusal/3`). When the call arrives, `McpNormalizeInput` asks
 `RequestWork.person_allowed/3`, which takes that entry (`Permissions.take/3`):
 one Allow is one call with the same arguments, in the same turn. Without an
 entry the call is a tool error and nothing runs, so an agent that goes to

@@ -14,6 +14,7 @@ defmodule AlterneraWeb.MigrationsLive do
   import AlterneraWeb.MigrationsLive.Components
 
   alias Alternera.Pipelines.MigrationUnit
+  alias Alternera.Testing.MigrationState
   alias AlterneraWeb.MigrationsLive.FormDialog
   alias AlterneraWeb.PipelineWriteAccess
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
@@ -46,7 +47,10 @@ defmodule AlterneraWeb.MigrationsLive do
   defp load(%{assigns: %{tenant_id: nil}} = socket), do: assign(socket, rows: [], error: nil)
 
   defp load(socket) do
-    case read(MigrationUnit, actor: socket.assigns.current_user, tenant: socket.assigns.tenant_id) do
+    case MigrationState.read(MigrationUnit,
+           actor: socket.assigns.current_user,
+           tenant: socket.assigns.tenant_id
+         ) do
       {:ok, rows} -> assign(socket, rows: rows, error: nil)
       # Logged by the read.
       {:error, _error} -> assign(socket, rows: [], error: "The migrations could not be read.")

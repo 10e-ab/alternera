@@ -251,8 +251,13 @@ defmodule Alternera.Assistant.ContextBudget do
     # pipeline text and test tools, so what is changed for a request goes in
     # its own draft and not in the pipeline or in people's unsaved edits. About
     # 3,800 and 4,700 bytes (218,412 and 258,864 measured).
-    config_only: %{tools: 218_600, count: 302},
-    masked: %{tools: 259_050, count: 345},
+    # 306 and 352 on 2026-12-31: the seven migration tools, four of them at
+    # config_only (list_, create_, update_ and switch_migration), so the
+    # assistant says where a move from another platform stands and does the
+    # page's steps, where it had no way to see one. About 2,750 and 4,500
+    # bytes (221,319 and 263,480 measured).
+    config_only: %{tools: 221_500, count: 306},
+    masked: %{tools: 263_650, count: 352},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and
@@ -267,7 +272,9 @@ defmodule Alternera.Assistant.ContextBudget do
     # 34,300 on 2026-11-18: the two reverse site upstream arguments above,
     # in the Reverse sites tab's area.
     # 35,700 on 2026-12-27, with the core.
-    compact_page: %{tools: 35_700},
+    # 35,900 on 2026-12-31: compare_traffic_with_pipeline says that it runs
+    # one pipeline only (35,775 measured).
+    compact_page: %{tools: 35_900},
     # It names the small pieces below, so a model reads those and not
     # the whole guide and catalogue. Measured with the user's name "Ada"
     # (`reference_name/0`), as the budget test fills it in: a longer name
@@ -282,11 +289,13 @@ defmodule Alternera.Assistant.ContextBudget do
     # may be in get_spec_history; about 160 bytes (5,860 measured).
     # 6,200 on 2026-12-27: a request draft and people's unsaved edits told
     # apart; how a request is built rides on its own turns only.
-    system_prompt: 6_200,
+    # 6,300 on 2026-12-31: links to a migration, a request and a spec
+    # (6,259 measured).
+    system_prompt: 6_300,
     # The same with the tenant's notes at their cap
     # (`Assistant.TenantSettings`, #{2_048} bytes) and the line that
     # introduces them.
-    system_prompt_with_notes: 6_200 + 2_100,
+    system_prompt_with_notes: 6_300 + 2_100,
     # Raised from 8,800 on 2026-12-27: join_editing_session says that what it
     # joins is no request's draft, and which call is (8,974 measured).
     largest_tool: 9_000,

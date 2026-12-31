@@ -12,6 +12,7 @@ defmodule Alternera.Intakes.MigrationProposal do
 
   require Logger
 
+  alias Alternera.ErrorMessage
   alias Alternera.Intakes.Intake
   alias Alternera.Intakes.ScenarioChanges
   alias Alternera.Intakes.Submissions
@@ -81,6 +82,34 @@ defmodule Alternera.Intakes.MigrationProposal do
         )
 
         {:error, ScenarioChanges.error_message(error)}
+    end
+  end
+
+  @doc """
+  Decides `finding`: `:accepted`, `:ignored` or `:open` again. What was proposed
+  for it is withdrawn first. `{:ok, finding}`, or `{:error, sentence}` (logged).
+  """
+  @spec decide(MigrationUnit.t(), MigrationFinding.t(), atom() | String.t(), term()) ::
+          {:ok, MigrationFinding.t()} | {:error, String.t()}
+  def decide(unit, finding, status, actor) do
+    with :ok <- withdraw(unit, finding, actor) do
+      finding
+      |> Ash.Changeset.for_update(:decide, %{status: status},
+        actor: actor,
+        tenant: unit.tenant_id
+      )
+      |> Ash.update()
+      |> case do
+        {:ok, finding} ->
+          {:ok, finding}
+
+        {:error, error} ->
+          Logger.warning(
+            "The difference #{finding.id} was not decided: #{ErrorMessage.detailed(error)}"
+          )
+
+          {:error, ErrorMessage.human(error)}
+      end
     end
   end
 

@@ -2378,6 +2378,7 @@ defmodule AlterneraWeb.Components.AssistantSidebar do
             Deny
           </.alternera_button>
           <.alternera_button
+            :if={@card[:every_time?] != true}
             type="button"
             id="assistant-permission-allow-session"
             variant="secondary"

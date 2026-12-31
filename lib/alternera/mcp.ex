@@ -388,7 +388,64 @@ defmodule Alternera.Mcp do
       Is a new pipeline ready to replace an old system? Runs requests the
       old one handled through it, the backends answering from the recording,
       and lists what differs: answers, backend calls changed, missing or
-      extra, failed steps. Sends and saves nothing.
+      extra, failed steps. Sends and saves nothing. It runs this one pipeline,
+      not the others that match the same request, so a difference a later
+      pipeline puts right still shows.
+      """
+    end
+
+    # Integrations moved here from another platform (`Mcp.MigrationTools`).
+    tool :list_migrations, Alternera.Mcp.MigrationTools, :list_migrations do
+      description """
+      The integrations being moved here from another platform: who answers in
+      each environment, how the last comparison came out, what blocks a
+      switch, what is next.
+      """
+    end
+
+    tool :get_migration, Alternera.Mcp.MigrationTools, :get_migration do
+      description """
+      One migration: the same, and its differences, failures first, each with
+      an example exchange id and both values, cut short.
+      """
+    end
+
+    tool :create_migration, Alternera.Mcp.MigrationTools, :create_migration do
+      description """
+      Start a migration: a name, its reverse sites and which requests. Its
+      pipeline then answers no client until it is switched to.
+      """
+    end
+
+    tool :update_migration, Alternera.Mcp.MigrationTools, :update_migration do
+      description """
+      Change a migration's pipeline, sites, requests or name, or turn Compare
+      on or off in an environment.
+      """
+    end
+
+    tool :compare_migration, Alternera.Mcp.MigrationTools, :compare_migration do
+      description """
+      Run a migration's newest recorded requests through its pipeline where
+      Compare is on. Answers what is new and what is fixed. After a switch
+      it sends copies of requests that only read to the old platform.
+      """
+    end
+
+    tool :decide_migration_differences,
+         Alternera.Mcp.MigrationTools,
+         :decide_migration_differences do
+      description """
+      Accept a difference as the new way, ignore it, or open it again. Only on
+      the user's word, after you told them what differs.
+      """
+    end
+
+    tool :switch_migration, Alternera.Mcp.MigrationTools, :switch_migration do
+      description """
+      Let the new pipeline or the old platform answer clients in one
+      environment, from the next request on, or mark it as done. Only when
+      the user asks; they confirm each time.
       """
     end
 
@@ -2904,6 +2961,7 @@ defmodule Alternera.Mcp do
     resource Alternera.Mcp.PipelineExploreTools
     resource Alternera.Mcp.PipelinePerformanceTools
     resource Alternera.Mcp.FlowCompareTools
+    resource Alternera.Mcp.MigrationTools
     resource Alternera.Mcp.PipelineRefactorTools
     resource Alternera.Mcp.EditingTools
     resource Alternera.Mcp.ReviewTools

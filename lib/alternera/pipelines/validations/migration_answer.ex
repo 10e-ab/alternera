@@ -2,7 +2,8 @@ defmodule Alternera.Pipelines.Validations.MigrationAnswer do
   @moduledoc """
   Whether a migration's pipeline may answer, or be compared, in an environment
   (`Pipelines.MigrationSite`). To answer it has to be one the environment
-  would run: enabled, and released there where releases decide. To be compared
+  would run: enabled, and released there where releases decide
+  (`Pipelines.MigrationSwitch`). To be compared
   it only has to exist while the other platform answers; once the pipeline does,
   the other platform has to be one that can be asked too
   (`MigrationSite.asks?/2`), and still needed. It is done only where the pipeline
@@ -12,8 +13,8 @@ defmodule Alternera.Pipelines.Validations.MigrationAnswer do
 
   require Logger
 
-  alias Alternera.Pipelines.EnvironmentReleases
   alias Alternera.Pipelines.MigrationSite
+  alias Alternera.Pipelines.MigrationSwitch
   alias Alternera.Pipelines.MigrationUnit
   alias Ash.Error.Changes.InvalidAttribute
 
@@ -73,35 +74,13 @@ defmodule Alternera.Pipelines.Validations.MigrationAnswer do
   end
 
   defp may_answer(site) do
-    with {:ok, pipeline} <- pipeline(site, :answers),
-         :ok <- enabled(pipeline),
-         {:ok, site} <- load(site, [:reverse_site], :answers) do
-      runs_in(pipeline, site)
-    end
-  end
+    with {:ok, site} <- load(site, [:reverse_site, unit: [:pipeline]], :answers) do
+      runs = fn -> MigrationSwitch.runs(to_string(site.tenant_id)) end
 
-  defp enabled(%{enabled: true}), do: :ok
-  defp enabled(%{name: name}), do: refuse(:answers, "switch the pipeline #{name} on first")
-
-  defp runs_in(pipeline, site) do
-    tenant_id = to_string(site.tenant_id)
-
-    with {:ok, environments} <- MigrationSite.environments(tenant_id),
-         environment = MigrationSite.environment(site.reverse_site, environments),
-         key = if(environment, do: environment.id, else: :default),
-         {:ok, columns} <- EnvironmentReleases.overview(tenant_id),
-         %{items: items, name: name} <- Enum.find(columns, &(&1.key == key)) do
-      if Map.has_key?(items, to_string(pipeline.id)),
-        do: :ok,
-        else:
-          refuse(
-            :answers,
-            "make a release with #{pipeline.name} live in #{if environment, do: name, else: "Live (default)"} first"
-          )
-    else
-      # Saved, without the licence: it follows saves.
-      nil -> :ok
-      :error -> refuse(:answers, "what the environment runs could not be read")
+      case MigrationSwitch.blocked(site.unit.pipeline, site.reverse_site, runs) do
+        nil -> :ok
+        {_why, message} -> refuse(:answers, message)
+      end
     end
   end
 

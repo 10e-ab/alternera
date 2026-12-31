@@ -9,7 +9,8 @@ defmodule AlterneraWeb.FeatureSurfaces do
   A surface of several features (messages are about requests and systems)
   is closed only when all of them are off. Settings, clients, certificates,
   sites, recorded traffic and the version history belong to none. Releases
-  is a part of Pipelines, so its surfaces are closed when either is off.
+  and Migrations are parts of Pipelines, so their surfaces are closed when
+  either is off.
   """
 
   alias Alternera.TenantFeatures
@@ -19,6 +20,7 @@ defmodule AlterneraWeb.FeatureSurfaces do
   @segments %{
     "pipelines" => [:pipelines],
     "pipeline-releases" => [:releases],
+    "migrations" => [:migrations],
     "pipeline-triggers" => [:pipelines],
     "pipeline-executions" => [:pipelines],
     "pipeline-compilation-status" => [:pipelines],
@@ -77,6 +79,7 @@ defmodule AlterneraWeb.FeatureSurfaces do
     Alternera.Mcp.PipelineExploreTools => [:pipelines],
     Alternera.Mcp.PipelinePerformanceTools => [:pipelines],
     Alternera.Mcp.FlowCompareTools => [:pipelines],
+    Alternera.Mcp.MigrationTools => [:migrations],
     Alternera.Mcp.PipelineRefactorTools => [:pipelines],
     Alternera.Mcp.ApiDefinitionTools => [:pipelines],
     Alternera.Mcp.ApiExampleTools => [:pipelines],
@@ -196,8 +199,8 @@ defmodule AlterneraWeb.FeatureSurfaces do
   defp closed_by(_tenant_id, []), do: nil
 
   # A part of Pipelines: closed with it too.
-  defp closed_by(tenant_id, [:releases]),
-    do: Enum.find([:pipelines, :releases], &TenantFeatures.off?(tenant_id, &1))
+  defp closed_by(tenant_id, [part]) when part in [:releases, :migrations],
+    do: Enum.find([:pipelines, part], &TenantFeatures.off?(tenant_id, &1))
 
   defp closed_by(tenant_id, [first | _] = features),
     do: if(Enum.all?(features, &TenantFeatures.off?(tenant_id, &1)), do: first)

@@ -28,6 +28,11 @@ defmodule AlterneraWeb.Assistant.AppLinksTest do
 
       assert {:ok, "/tests/#{@id}/edit"} == link("app:/tests/#{@id}/edit")
 
+      for page <- ~w(migrations specs requests),
+          do: assert({:ok, "/#{page}/#{@id}"} == link("app:/#{page}/#{@id}"))
+
+      assert {:ok, "/migrations"} == link("app:/migrations")
+
       assert {:ok, "/pipelines?pipelines_row_expanded=#{@id}"} ==
                link("app:/pipelines?pipelines_row_expanded=#{@id}")
     end
