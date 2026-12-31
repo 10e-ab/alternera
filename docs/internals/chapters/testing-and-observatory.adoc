@@ -973,7 +973,15 @@ endif::[]
   git checkout with Mix and no runner manifest), pulls, runs deps and
   compile, and hands off to `RestartWorker`, which enqueues the test job
   *before* halting the VM; the job is already in Postgres, so it runs when
-  the container restarts. A *manual* trigger skips all of that and tests
+  the container restarts. The run is `:pending` across that restart, and
+  the boot clean-up (`TestRun.fail_own_orphaned_runs/1`) spares it because
+  its job is still to come: `scheduled`, `available` or `retryable`, or
+  `executing` since this boot. A pending run without such a job, and every
+  run left `:running`, is failed as "Interrupted by server restart". A
+  run waiting behind another one has a snoozed job, so it too survives a
+  restart. When the jobs cannot be read at boot, the pending runs are left
+  to `StuckRunCleanupWorker` and only the `:running` ones are failed. A
+  *manual* trigger skips all of that and tests
   the code as checked out. A pull that fails does not lose the run: it
   executes against the current code with its branch relabelled
   `STALE (pull failed)`, which is what makes a stuck repo visible instead
@@ -1105,7 +1113,14 @@ Whatever its type, one run executes at a time. Oban does not give this for
 free: manual runs from the tab are pinned to the instance queue while
 scheduled runs and MCP triggers ride the shared `observatory` queue, so
 per-queue limits cannot keep the two apart. `TestWorker.queue_gate/1`
-does. A run that finds another one `:running` stays `:pending`, is marked
+does, through `TestRun.claim/1`: in one transaction, under a Postgres
+advisory lock, it looks for another `:running` run and sets its own to
+`:running`. Runs whose jobs wake together, as queued ones do after a
+restart, therefore start one at a time, on every instance that shares the
+database. The claim comes before the health check, and it is nothing but
+the status: one left by a VM that died is failed with the other
+interrupted runs, and a pre-run check that crashes closes its run as
+`:error`. A run that finds another one `:running` stays `:pending`, is marked
 `config["queued"]` by `TestRun.mark_queued` and snoozes its job, checking
 again every 15 seconds; a run that was
 finished or aborted while it waited is never resurrected. There are two
