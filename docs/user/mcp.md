@@ -549,9 +549,12 @@ the values cut at 200 characters. `create_migration` and `update_migration` take
 sites by id, name or host and the pipeline by id or name; `update_migration` turns
 Compare on or off with `compare: {"Live": true}`. `compare_migration` answers with
 what is new and what is fixed. `decide_migration_differences` decides several at
-once or none, and a failure only with `confirm_failure`. `switch_migration` takes
-the environment (its name, `live`, or the site's host) and `new_pipeline`, `old_platform`, `done` or `not_done`. Over
-HTTP they are under `/migrations`.
+once or none, and a failure only with `confirm_failure`. The assistant in the app
+asks its user before it sends that. From a client with an API key nobody is asked:
+the flag is the client's own word that a person meant the failure.
+`switch_migration` takes the environment (its name, `live`, or the site's host) and
+`new_pipeline`, `old_platform`, `done` or `not_done`. Over HTTP they are under
+`/migrations`.
 
 Three tools say where pipelines spend their time and reductions, step by
 step, with no recorded value in their answers (no URL, header, body or
