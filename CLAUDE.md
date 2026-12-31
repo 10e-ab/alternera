@@ -334,7 +334,28 @@ end
   `docs/internals/chapters/observability.adoc` for the architecture
 
 * All test scripts should be placed in the `scripts` directory, such as `scripts/start_server.sh`
-* All docs should be placed in the `docs` directory, such as `docs/STORAGE_CONFIGURATION.md`
+* Documentation we commit goes in the `docs` directory, such as `docs/STORAGE_CONFIGURATION.md`; drafts, research and other working material go in `notes/` (see "Working notes" below)
+
+## Working notes (`notes/`)
+
+`notes/` holds working material that is not part of the product: design
+drafts, research, plans, reviews (`notes/reviews/`), mockups
+(`notes/mockups/`), benchmarks and spikes. Git ignores the whole directory.
+`docs/` holds only documentation we commit, so an untracked file there is a
+document someone forgot to commit, or a note in the wrong place.
+
+- **Always** write a note to the **main checkout's** `notes/`, also when
+  working in a worktree: a worktree's own `notes/` is lost when the worktree
+  is removed. From a worktree the main checkout is
+  `$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")`.
+- Start a note with its date and its status: draft, decided, built or parked.
+- **Never** cite `notes/` from code, a commit message or a committed document:
+  nobody else has the file. When something is built, its lasting facts go in
+  `docs/internals/`, `docs/user/` or the moduledocs.
+- **Never** commit a note unless the user asks. To publish one, move it to
+  `docs/` (a design record to `docs/design/`, listed in its `README.md`).
+- The directory has no history and no backup: **never** run `git clean` with
+  `-x` or `-X` in the main checkout, and ask before deleting a note.
 
 ## Plugin SDK (`10e-ab/alternera-sdk`)
 

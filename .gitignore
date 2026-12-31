@@ -67,6 +67,7 @@ priv/mock_server_certs/
 .system_test_api_key
 .system_test_2_api_key
 .system_test_api_key_tenant_admin
+.system_test_api_key_test_admin
 .system_test_api_key_developer
 .system_test_api_key_log_viewer
 .system_test_api_key_revoked
@@ -127,6 +128,11 @@ deploy/caddy.d/*
 
 # Rendered internals guide (scripts/build_internals_docs.sh)
 /docs/internals/build/
+
+# Working notes: design drafts, research, plans, reviews, mockups, benchmarks
+# and spikes. Kept on disk in the main checkout; see "Working notes" in
+# CLAUDE.md. docs/ holds only what is committed.
+/notes/
 
 # Spec-kit feature specifications (development process artifacts, kept on
 # disk but not published). Code and docs still cite paths under here; most

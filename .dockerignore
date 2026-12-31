@@ -104,6 +104,7 @@ fly.toml
 # session state; the rest is spec-kit, Ralph and scan output that never
 # belongs in a build context.
 /.claude/
+/notes/
 /specs/
 /.specify/
 /ralph/

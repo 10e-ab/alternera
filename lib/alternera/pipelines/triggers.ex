@@ -2,7 +2,7 @@ defmodule Alternera.Pipelines.Triggers do
   @moduledoc """
   Pipeline triggers (`Pipelines.Trigger`): a pipeline that runs on its
   own, on a schedule (a cron expression, an interval, or continuously) or
-  once for each message a source delivers (`docs/PIPELINE_SCHEDULES_DESIGN.md`).
+  once for each message a source delivers.
 
   Every node runs `Triggers.Supervisor` (started with the pipelines'
   service children, `Pipelines.ProxyHook`). Its `Triggers.Coordinator`

@@ -2,7 +2,7 @@ defmodule Alternera.Pipelines.Trigger do
   @moduledoc """
   A pipeline that runs on its own: on a cron expression, at a fixed
   interval, continuously, or once per message of a plugin's message
-  source (`docs/PIPELINE_SCHEDULES_DESIGN.md`).
+  source.
 
   A run is a call of `pipeline_id`, made as `Pipelines.CallHarness` makes
   one, with `inputs` as the values of the pipeline's call inputs, inside an
