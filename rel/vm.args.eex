@@ -26,3 +26,12 @@
 ##     finished). After 10 s the halt gives up on the flush; the VM then
 ##     exits with status 255 instead of 0.
 +zhft 10000
+
+## An idle scheduler sleeps at once. By default it first spins for a while,
+## looking for work, which costs CPU whenever the node is not fully loaded:
+## 13 % more per request at 2,000 requests/s on 4 cores (Linux in Docker,
+## 2026-12-31), with no more throughput at full load. The price of sleeping is
+## about 0.05 ms on a typical response. `ERL_FLAGS` can set another value.
++sbwt none
++sbwtdcpu none
++sbwtdio none

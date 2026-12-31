@@ -146,6 +146,10 @@ timed out.
   more than 10 %.
 - Check that the setting under test is really in use, for example by reading
   it from the running process.
+- Give a server started with `mix phx.server` the release's scheduler flags:
+  `ELIXIR_ERL_OPTIONS="+sbwt none +sbwtdcpu none +sbwtdio none"`. Without them
+  idle schedulers spin, and CPU per request at part load came out 13 % higher
+  on 4 cores in Docker and 23 % higher on an 18-core Mac (2026-12-31).
 - When the machine is not quiet, compare reductions per request: contention
   does not change them, as it does requests per second and CPU time.
 - Editing a file under `lib/` recompiles a running dev server in the middle

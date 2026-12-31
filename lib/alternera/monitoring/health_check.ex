@@ -65,8 +65,9 @@ defmodule Alternera.Monitoring.HealthCheck do
   require Logger
 
   # 2.0 matches Prometheus node_exporter's `systemSaturationPerCoreThreshold`
-  # default. 1.0 is "exactly saturated" and trips on routine bursts; the BEAM
-  # scheduler also busy-waits by default, inflating OS-reported load.
+  # default. 1.0 is "exactly saturated" and trips on routine bursts; a node
+  # started without the release's `+sbwt none` also busy-waits, inflating
+  # OS-reported load.
   @default_cpu_alert_load_per_core 2.0
   @default_memory_alert_available_percent 5
   @default_memory_alert_free_swap_percent 10

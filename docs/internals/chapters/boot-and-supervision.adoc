@@ -671,6 +671,14 @@ status 255 rather than 0. `Dockerfile.dev` passes the same two flags in
 started by hand with `mix phx.server` or `iex -S mix phx.server` has
 neither.
 
+`rel/vm.args.eex` also turns off the schedulers' busy waiting, with
+`+sbwt none`, `+sbwtdcpu none` and `+sbwtdio none`. By default a scheduler
+that runs out of work spins for a while before it sleeps, which spends CPU
+whenever the node is not fully loaded and gains nothing at full load; sleeping
+at once costs a typical response about 0.05 ms. A value in `ERL_FLAGS` wins
+over the file. A node started with `mix phx.server`, `Dockerfile.dev`
+included, keeps Erlang's default unless `ELIXIR_ERL_OPTIONS` sets the flags.
+
 === Release tasks
 
 A release does not migrate on boot: `Application.start/2` runs no migrations,
