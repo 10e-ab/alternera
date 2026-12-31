@@ -888,6 +888,12 @@ one field with several), at most every 100 ms, is
 sent straight on to the other participants as `{:cursor, info}` and not kept
 at all.
 
+A flow page and a Workbench tab of the same user share one participant:
+the one opened last draws the draft as the first one's. When that one
+leaves, the other joins the draft itself before it is drawn again
+(`FlowEditing.follow_scheduled/2`); without a participant it would draw the
+saved pipeline.
+
 *Nothing is locked.* Two participants may change the same field; the later
 change wins, as between any two operations. A field is never held for
 the one typing in it: the signal of who is in a field and who is typing
@@ -2708,6 +2714,39 @@ An item may name a heading longer than its tab label (`Item.heading/1`,
 the exchange's method and URL), which the frame shows as its title and
 the tab as its tooltip.
 
+[[web-search-tab]]
+A search tab (`Workbench.SearchItem`) nests a LiveView in its item:
+`SearchTabLive`, which delegates every callback to `SearchLive` with
+`in_tab?` set, so page and tab are one implementation and one template
+(`Search.TabComponents` draws the frame and the filter line that differ).
+A nested LiveView has no `handle_params/3` and cannot patch, so
+`SearchLive.patch_url/2` stores the address in `:pending_patch`, and
+`SearchTabLive` hands it to `SearchLive.handle_params/3` after the
+callback, at most 20 times in a row. It then sends the Workbench
+`{:search, query, running?, dialog?}` when one of them changed: the query
+names the tab and is persisted, with the open rows and groups in it as in
+the page's address (`Search.Summary.kept_query/1`), and while a dialog of
+the search is open the frame leaves Escape to it (`escape` on
+`alternera_modal/1`). Every DOM id starts with the pane's
+`Workbench.dom_prefix/1`, the stream's rows included, because the Search
+page may be behind it; a `timeline:*` event carries its chart's DOM id as
+`chart_id` for the same reason.
+
+The page's button asks for `"search:new?from=<browser tab>&<query>"`.
+`SearchItem.load/2` copies that browser tab's `ResultCache` snapshot of the
+type to an entry under the new item's UUID, which the view restores from,
+now and each time the tab is drawn again; closing the tab drops it. A
+search still running is not copied but run (`run=true`), as is one cut off
+by a tab switch. Filters edited but not searched do not keep the rows from
+coming back, unless another search began after them
+(`ResultCache.supersede/2`). `storage_key/1` is the query and the item's
+UUID (`as`), so a reload keeps the filters and the tab's key, by which the
+stored selection names it; `load/2` drops what was cached under that UUID,
+and nothing is searched. In a split, `WorkbenchLive` focuses the next
+pane before it opens something from a search (`beside_search/2`), and gives
+the item the keys the other panes draw: a `<style>` rule turns those rows'
+Open into Shown, since a stream row is not rendered again.
+
 [[web-item-pages]]
 `Workbench.Host` is what every place that shows an item does with it:
 `load/2` parses the key, refuses an item whose feature the tenant turned
@@ -2760,6 +2799,12 @@ item's answers, ends the wait of a save that was refused. A client whose
 new password the save shows keeps the page, since it is shown once. On the
 way out `terminate/2` calls the item's `deactivate/1`, which sends the
 shared draft the text the throttle held back and leaves it.
+
+The top bar's buttons (`bar_button/1`, and the Workbench's name,
+`Switcher.name_button/1`) each have an icon and a word. The bar
+is a size container (`alternera-workbench-bar`) under the page bar's name, so
+below 62rem the words (`alternera-bar-label`) go off screen as the page's do;
+they stay the buttons' accessible names.
 
 The tabs sit in up to four panes (`Tabs.max_panes/0`), laid out as a
 tree (`Tabs`'s `layout`): a leaf is a pane's index in `panes`, a node a
@@ -3041,7 +3086,8 @@ writes with `expected_updated_at`, so a save made elsewhere since is
 refused, and **Try** opens the saved example's Replay tab
 (`"replay:example:<id>"`). An API definition's docs without its editor
 are `Workbench.ApiDocsItem` (`api-docs:<tenant id>:<definition id>`,
-optionally followed by `?operation=<METHOD /path>`), the Workbench twin
+optionally followed by `?operation=<METHOD /path>` and
+`version=<release>`, empty for the saved definition), the Workbench twin
 of `PipelinesLive.ApiDocsLive` (<<web-api-docs-tab>>).
 
 A stored JSON Schema's editor (`Workbench.SchemaItem`) follows it under
@@ -3644,9 +3690,19 @@ tabs set aside for a tenant come back. While `none?` is set no tab opens: `open`
 `workbench:navigate` with `Workbench.item_path/2`, so a page with unsaved
 changes asks first. The hook marks `<html>` with `data-workbench-none`
 (`syncHeader`) and then leaves a click on a link with an address to
-LiveView; a button still sends `open`. `app.css` hides what only a
-Workbench has use for (`alternera-workbench-only`, the item page's Open in
-Workbench) by the same attribute. What `Workbench.send_item/3` sends to an
+LiveView; a button still sends `open`. An item page's Open in Workbench
+(`ItemLink.open_in_workbench/1`, `data-workbench-choose`) then opens the
+switcher under itself instead: the hook sends `toggle_switcher` with the
+item, kept in `switcher_item`, and the Workbench picked or named there is
+shown and opens it. With or without that question the hook also sends
+`behind` (`pageBehind`: the page the user came from in this tenant, or the
+sidebar's Back to row; an address without `tenant_id` is in the user's own
+tenant, `data-own-tenant`, and a page that makes something new is passed over),
+and once the tab is open `workbench:behind` moves the
+page there in its own history entry, so that the item is not open twice. That
+move does not count as where the user came from. Text on the page that does not
+read (`data-unsaved-text`, `YamlTextEditor`) is in no draft, so the click asks
+before anything opens. What `Workbench.send_item/3` sends to an
 item that is opening waits in the assign `handoff`, the last item opened as
 a page, until that page has mounted and asks for it
 (`Workbench.take_handoff/2`) or a Workbench is chosen. The persisted payload carries `none`; the
@@ -3768,8 +3824,11 @@ entries back (`restore_from_result_cache/2`): a bare URL reopens the
 last type on its own URL, rewriting the address during that pass; a URL
 naming a type or carrying filters restores that type only when the
 snapshot was searched with exactly those filters and mode, and runs the
-deep link otherwise; every other type goes into `type_cache` for the
-strip. Entries expire thirty minutes after they were last written or
+deep link otherwise. What the URL says of the view (sort, grouping, open
+rows) goes over the snapshot's before its rows are delivered
+(`put_url_view/3`), since the snapshot dates from when the search settled,
+and a column sort over a paused scan runs its whole-set query again. Every
+other type goes into `type_cache` for the strip. Entries expire thirty minutes after they were last written or
 read, expired ones are swept on every write, and the table is bounded
 in rows, 30,000 per user and 300,000 server-wide, least recently used
 first, the server-wide cap logged. Rows in the table are the same Ash
@@ -4064,7 +4123,8 @@ every `{:api_definitions_changed, tenant_id}` of `ApiDefinitions.topic/1`.
 The APIs tab's opened row links to the last two with
 `<.item_link>`: Docs beside Edit, and Open in the docs on each
 operation, whose key and page carry `operation=<METHOD /path>`. The panel
-keeps its own Version pick and reads the releases (`Versions.index/1`) and
+keeps its own Version pick, tells its host of it (`keep_version`), so that the
+page's Open in Workbench opens the tab at that version, and reads the releases (`Versions.index/1`) and
 the Try role once per definition revision. It draws the definition
 with Swagger UI (npm `swagger-ui-dist`, pinned in `assets/package.json`),
 which lives in an esbuild entry of its own, `assets/js/api_docs.js` (the

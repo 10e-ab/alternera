@@ -22,6 +22,8 @@ defmodule AlterneraWeb.Search.TreeLevel do
     <div class="pb-1 space-y-0.5">
       <AlterneraWeb.SearchLive.search_tree_nodes
         target={@target}
+        dom_prefix={@dom_prefix}
+        open_rows?={@open_rows?}
         entries={@entries}
         depth={@depth}
         trail={@trail}

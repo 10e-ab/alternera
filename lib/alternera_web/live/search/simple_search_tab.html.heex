@@ -27,13 +27,13 @@
              toggle and the actions keep the first; one line from `sm` up. --%>
         <div class="max-sm:order-last basis-full sm:basis-auto flex flex-wrap items-center gap-2 min-w-0">
           <form
-            id="simple-search-time-range-form"
+            id={@dom_prefix <> "simple-search-time-range-form"}
             phx-change="time_range_changed"
             phx-target={@myself}
           >
             <.range_select
               compact
-              id="simple-search-time-range-compact"
+              id={@dom_prefix <> "simple-search-time-range-compact"}
               name="filters[time_range]"
               range={@filters["time_range"] || ""}
               anchor={@filters["time_at"]}
@@ -44,7 +44,7 @@
           </form>
           <form
             :if={@filters["time_range"] == "custom"}
-            id="simple-search-date-range-form"
+            id={@dom_prefix <> "simple-search-date-range-form"}
             phx-change="update_filters"
             phx-target={@myself}
             class="flex items-center gap-2"
@@ -84,7 +84,7 @@
             />
           </span>
           <.search_timing
-            id="simple-search-timing-collapsed"
+            id={@dom_prefix <> "simple-search-timing-collapsed"}
             class="ml-3"
             search_elapsed_ms={@search_elapsed_ms}
             search_loading={@search_loading}
@@ -165,7 +165,7 @@
           phx-change="update_filters"
           phx-submit="search"
           phx-target={@myself}
-          id="filter-form"
+          id={@dom_prefix <> "filter-form"}
         >
           <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-4 items-end">
             <%!-- The type's own fields; the time range below is shared by
@@ -173,12 +173,13 @@
             <.target_component
               target={@target}
               fun={:simple_fields}
+              dom_prefix={@dom_prefix}
               filters={@filters}
               filter_errors={@filter_errors}
             />
             <%!-- Time Range --%>
             <.range_select
-              id="simple-search-time-range"
+              id={@dom_prefix <> "simple-search-time-range"}
               class="col-span-2"
               name="filters[time_range]"
               range={@filters["time_range"] || ""}
@@ -191,6 +192,7 @@
             <.alternera_filter_text_input
               :if={@filters["time_range"] == "custom"}
               label="From Date"
+              id={FilterField.dom_id(@dom_prefix, "filters[date_from]")}
               name="filters[date_from]"
               value={@filters["date_from"] || ""}
               type="datetime-local"
@@ -199,6 +201,7 @@
             <.alternera_filter_text_input
               :if={@filters["time_range"] == "custom"}
               label="To Date"
+              id={FilterField.dom_id(@dom_prefix, "filters[date_to]")}
               name="filters[date_to]"
               value={@filters["date_to"] || ""}
               type="datetime-local"
@@ -223,7 +226,7 @@
                 verbose
               />
               <.search_timing
-                id="simple-search-timing"
+                id={@dom_prefix <> "simple-search-timing"}
                 class="ml-3"
                 search_elapsed_ms={@search_elapsed_ms}
                 search_loading={@search_loading}

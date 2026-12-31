@@ -252,16 +252,27 @@ const TimelineChart = {
     };
   },
 
+  // An event reaches every chart on the page. One that names its chart
+  // (`chart_id`) is that chart's alone, and a chart with `data-own-events`
+  // takes no other: Search has one on its page and one in each Workbench tab,
+  // over any page with a timeline of its own.
+  onTimeline(name, handle) {
+    this.handleEvent(`timeline:${name}`, (payload) => {
+      const chart = payload && payload.chart_id;
+      if (chart ? chart === this.el.id : !this.el.hasAttribute("data-own-events")) handle(payload);
+    });
+  },
+
   mounted() {
     this.chartEl = this.shadowContainer();
 
     // Subscribe to server events
-    this.handleEvent("timeline:init", (config) => this.handleInit(config));
-    this.handleEvent("timeline:data", (data) => this.handleData(data));
+    this.onTimeline("init", (config) => this.handleInit(config));
+    this.onTimeline("data", (data) => this.handleData(data));
     // timeline:append is used by metrics_tab (real-time streaming); search uses timeline:data
-    this.handleEvent("timeline:append", (data) => this.handleAppend(data));
-    this.handleEvent("timeline:loading", (state) => this.handleLoading(state));
-    this.handleEvent("timeline:error", (error) => this.handleError(error));
+    this.onTimeline("append", (data) => this.handleAppend(data));
+    this.onTimeline("loading", (state) => this.handleLoading(state));
+    this.onTimeline("error", (error) => this.handleError(error));
 
     // Listen for legend toggle events from the DOM
     this.el.addEventListener("timeline:toggle-series", (e) => {

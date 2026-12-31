@@ -334,6 +334,10 @@
   .alternera-bar-short {
     max-width: 18rem;
   }
+  /* The Workbench's top bar hides its buttons' words as the page's does. */
+  .alternera-workbench-bar {
+    container: alternera-page-bar / inline-size;
+  }
   @container alternera-page-bar (width < 62rem) {
     .alternera-bar-label {
       @apply sr-only;
@@ -620,11 +624,6 @@
    * not a `hidden` utility on the button, which would win over the shown
    * state; specific enough to win over `.alternera-btn`'s display. */
   html:not([data-workbench-ready]) .alternera-workbench-toggle {
-    display: none;
-  }
-
-  /* An item page's Open in Workbench, while No Workbench is chosen. */
-  html[data-workbench-none] .alternera-workbench-only {
     display: none;
   }
 
@@ -3011,6 +3010,17 @@
   }
 }
 
+/* A dialog drawn inside another (a search tab's in the Workbench) is laid out
+   on the window. The outer panel keeps the `translate` and `scale` it was
+   opened with, and either makes it the frame of what is `fixed` in it: the
+   dialog was cut off at the panel's edge, and the sidebar's width was taken
+   from it twice. No transition, or the frame would last as long as that. */
+[data-modal-panel]:has([role="dialog"][aria-modal="true"]) {
+  translate: none;
+  scale: none;
+  transition: none;
+}
+
 /* Opened from a modal (its Assistant button, below), the sidebar shows over
    the dialog at every width; from lg up the dialog also makes room. The
    command palette's panel is a modal dialog that is always in the page,
@@ -4430,5 +4440,15 @@ td:has(> .alternera-task-result:hover) .alternera-task-title { text-decoration: 
   @media (prefers-reduced-motion: reduce) {
     .alternera-pic-edge:not([data-planned]) { animation: none; stroke-dasharray: none; }
     .alternera-picture-legend i:not([data-planned]):not(.alternera-pic-warn-key) { animation: none; background: currentColor; }
+  }
+}
+
+/* A search in a narrow Workbench pane (`Search.TabComponents.search_frame/1`):
+   the columns that say least go, so the address and the status keep their
+   room. The details under a row have both. */
+@container search-tab (width < 48rem) {
+  .alternera-search-tab [data-col-id="method"],
+  .alternera-search-tab [data-col-id="time"] {
+    display: none;
   }
 }

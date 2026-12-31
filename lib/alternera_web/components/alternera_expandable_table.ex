@@ -179,7 +179,9 @@ defmodule AlterneraWeb.Components.AlterneraExpandableTable do
     doc:
       "one icon button per row (an Edit pencil) in the row's right-hand gutter, under the " <>
         "header's Reset column widths button; give it `data-no-expand` so a click on it " <>
-        "does not also expand the row"
+        "does not also expand the row" do
+    attr :wide, :boolean, doc: "room for a short word (Open) instead of an icon"
+  end
 
   def alternera_expandable_table(assigns) do
     # Derived values are computed HERE, not as `<% x = ... %>` inside the
@@ -436,7 +438,10 @@ defmodule AlterneraWeb.Components.AlterneraExpandableTable do
                            column widths button (px-3 around a 14px icon). --%>
                       <div
                         :if={@row_action != []}
-                        class="absolute right-0 inset-y-0 w-[38px] flex items-center justify-center"
+                        class={[
+                          "absolute right-0 inset-y-0 flex items-center justify-center",
+                          action_width(@row_action)
+                        ]}
                       >
                         {render_slot(@row_action, row)}
                       </div>
@@ -490,9 +495,13 @@ defmodule AlterneraWeb.Components.AlterneraExpandableTable do
   # The right-hand gutter the header and every row keep clear: the Reset
   # column widths button's width when a row action sits under it, else room
   # for the button's overlap alone.
+  defp gutter_class(%{row_action: [%{wide: true} | _]}), do: "pr-[4.75rem]"
   defp gutter_class(%{row_action: [_ | _]}), do: "pr-10"
   defp gutter_class(%{resizable: true}), do: "pr-6"
   defp gutter_class(_assigns), do: nil
+
+  defp action_width([%{wide: true} | _]), do: "w-[4.5rem]"
+  defp action_width(_row_action), do: "w-[38px]"
 
   # Helper to convert column class to flex-compatible classes
   # Only treat explicit width classes (w-XX) as fixed, not min-w or max-w

@@ -27,6 +27,7 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
   alias AlterneraWeb.Components.Duration
   alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.Components.OutsideMark
+  alias AlterneraWeb.Filters.FilterField
   alias AlterneraWeb.Live.Shared.ExchangePipelineChanges
   alias AlterneraWeb.Live.Shared.MaskingReveal
   alias AlterneraWeb.ProxyMonitor.FilterHelpers
@@ -560,6 +561,7 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
 
   # -- rendering --
 
+  attr :dom_prefix, :string, default: ""
   attr :filters, :map, required: true
   attr :filter_errors, :map, default: %{}
 
@@ -568,36 +570,42 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
     ~H"""
     <.alternera_filter_checkbox_group
       label="Methods"
+      id={FilterField.dom_id(@dom_prefix, "filters[methods][]")}
       name="filters[methods][]"
       options={["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "CONNECT"]}
       selected={@filters["methods"] || []}
     />
     <.alternera_filter_text_input
       label="URL"
+      id={FilterField.dom_id(@dom_prefix, "filters[url]")}
       name="filters[url]"
       value={@filters["url"] || ""}
       placeholder="orders|payments"
     />
     <.alternera_filter_text_input
       label="Body"
+      id={FilterField.dom_id(@dom_prefix, "filters[body]")}
       name="filters[body]"
       value={@filters["body"] || ""}
       placeholder="error|success"
     />
     <.alternera_filter_text_input
       label="Headers"
+      id={FilterField.dom_id(@dom_prefix, "filters[headers]")}
       name="filters[headers]"
       value={@filters["headers"] || ""}
       placeholder="json|xml"
     />
     <.alternera_filter_text_input
       label="Query Params"
+      id={FilterField.dom_id(@dom_prefix, "filters[query_params]")}
       name="filters[query_params]"
       value={@filters["query_params"] || ""}
       placeholder="user_id|api_key"
     />
     <.alternera_filter_text_input
       label="Status"
+      id={FilterField.dom_id(@dom_prefix, "filters[status]")}
       name="filters[status]"
       value={@filters["status"] || ""}
       placeholder="200|404|5xx"
@@ -607,17 +615,18 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
       name="filters[protocol]"
       value={@filters["protocol"] || ""}
       options={[{"All", ""}, {"HTTP/1.x", "http1"}, {"HTTP/2", "http2"}, {"Unknown", "none"}]}
-      id="protocol-filter"
+      id={@dom_prefix <> "protocol-filter"}
     />
     <.alternera_filter_select
       label="Client Protocol"
       name="filters[client_protocol]"
       value={@filters["client_protocol"] || ""}
       options={[{"All", ""}, {"HTTP/1.x", "http1"}, {"HTTP/2", "http2"}, {"Unknown", "none"}]}
-      id="client-protocol-filter"
+      id={@dom_prefix <> "client-protocol-filter"}
     />
     <.alternera_filter_text_input
       label="Min Time (ms)"
+      id={FilterField.dom_id(@dom_prefix, "filters[response_time_min]")}
       name="filters[response_time_min]"
       value={@filters["response_time_min"] || ""}
       placeholder="0"
@@ -625,6 +634,7 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
     />
     <.alternera_filter_text_input
       label="Max Time (ms)"
+      id={FilterField.dom_id(@dom_prefix, "filters[response_time_max]")}
       name="filters[response_time_max]"
       value={@filters["response_time_max"] || ""}
       placeholder="10000"
@@ -632,6 +642,7 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
     />
     <.alternera_filter_text_input
       label="Req Size"
+      id={FilterField.dom_id(@dom_prefix, "filters[request_body_size]")}
       name="filters[request_body_size]"
       value={@filters["request_body_size"] || ""}
       placeholder=">100&<1MB"
@@ -639,6 +650,7 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
     />
     <.alternera_filter_text_input
       label="Resp Size"
+      id={FilterField.dom_id(@dom_prefix, "filters[response_body_size]")}
       name="filters[response_body_size]"
       value={@filters["response_body_size"] || ""}
       placeholder=">100&<1MB"
@@ -646,6 +658,7 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
     />
     <.alternera_filter_text_input
       label="Exchange ID"
+      id={FilterField.dom_id(@dom_prefix, "filters[id]")}
       name="filters[id]"
       value={@filters["id"] || ""}
       placeholder="UUID..."
@@ -653,12 +666,14 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
     />
     <.alternera_filter_text_input
       label="Client"
+      id={FilterField.dom_id(@dom_prefix, "filters[client]")}
       name="filters[client]"
       value={@filters["client"] || ""}
       placeholder="name|key"
     />
     <.alternera_filter_text_input
       label="Connection ID"
+      id={FilterField.dom_id(@dom_prefix, "filters[connection_id]")}
       name="filters[connection_id]"
       value={@filters["connection_id"] || ""}
       placeholder="UUID..."
@@ -667,6 +682,8 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
     """
   end
 
+  attr :dom_prefix, :string, default: ""
+  attr :open_rows?, :boolean, default: false
   attr :stream, :any, required: true
   attr :timezone, :string, required: true
   attr :displayed_count, :integer, required: true
@@ -694,6 +711,8 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
   def results_table(assigns) do
     ~H"""
     <.http_exchange_table
+      open_rows?={@open_rows?}
+      dom_prefix={@dom_prefix}
       stream={@stream}
       timezone={@timezone}
       displayed_count={@displayed_count}
@@ -828,6 +847,7 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
     """
   end
 
+  attr :dom_prefix, :string, default: ""
   attr :row, :map, required: true
   attr :timezone, :string, required: true
   attr :search_mode, :string, required: true
@@ -847,6 +867,7 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
   def row_details(assigns) do
     ~H"""
     <.http_exchange_details
+      dom_id_prefix={@dom_prefix}
       exchange={@row}
       group_toggle_event="toggle_details_group"
       timezone={@timezone}

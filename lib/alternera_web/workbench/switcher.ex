@@ -8,6 +8,11 @@ defmodule AlterneraWeb.Workbench.Switcher do
   the Workbench's own top bar, both marked `data-workbench-switcher`: the
   `Workbench` hook catches their click and pushes `toggle_switcher`, so a
   click on either never counts as a click away from the panel.
+
+  With No Workbench chosen it also opens from an item page's Open in
+  Workbench (`ItemLink.open_in_workbench/1`), as the question which
+  Workbench the item opens in (`item?`): the Workbenches and New Workbench
+  alone, and the one picked opens it.
   """
   use Phoenix.Component
 
@@ -19,7 +24,7 @@ defmodule AlterneraWeb.Workbench.Switcher do
 
   @doc """
   The name button in the Workbench's top bar: the Workbench shown, which
-  opens the switcher.
+  opens the switcher. Where the bar is narrow its name is in the tooltip only.
   """
   attr :current, :map, default: nil, doc: "the named Workbench shown, or nil for Scratch"
   attr :open?, :boolean, default: false
@@ -35,12 +40,12 @@ defmodule AlterneraWeb.Workbench.Switcher do
       data-workbench-switcher
       aria-haspopup="dialog"
       aria-expanded={to_string(@open?)}
-      title="Switch, name or rename this Workbench"
+      title={name(@current) <> ": switch, name or rename this Workbench"}
       data-palette-label={"Workbenches (" <> name(@current) <> ")"}
       class="flex max-w-[12rem] shrink-0 items-center gap-1 rounded border border-gray-200 bg-white px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
     >
       <.icon name="hero-briefcase" class="size-3.5 shrink-0" />
-      <span class="truncate">{name(@current)}</span>
+      <span class="alternera-bar-label truncate">{name(@current)}</span>
       <.icon name="hero-chevron-down" class="size-3 shrink-0" />
     </button>
     """
@@ -62,6 +67,7 @@ defmodule AlterneraWeb.Workbench.Switcher do
     doc:
       "`%{left, top}` in pixels, under the button that opened it, or `%{left, bottom}`, above it; nil for the window's bottom left"
 
+  attr :item?, :boolean, default: false, doc: "asks which Workbench an item's page opens in"
   attr :current, :map, default: nil
   attr :none?, :boolean, default: false, doc: "No Workbench is chosen: items open as pages"
   attr :saved, :list, required: true, doc: "`Saved.summary()`s, the latest first"
@@ -80,7 +86,7 @@ defmodule AlterneraWeb.Workbench.Switcher do
     <div
       id="workbench-switcher"
       role="dialog"
-      aria-label="Workbenches"
+      aria-label={title(@item?)}
       phx-click-away="close_switcher"
       phx-window-keydown="close_switcher"
       phx-key="Escape"
@@ -91,7 +97,7 @@ defmodule AlterneraWeb.Workbench.Switcher do
       ]}
     >
       <div class="flex shrink-0 items-center justify-between border-b border-gray-200 px-4 py-2 dark:border-gray-700">
-        <h2 class="text-sm font-semibold text-gray-900 dark:text-white">Workbenches</h2>
+        <h2 class="text-sm font-semibold text-gray-900 dark:text-white">{title(@item?)}</h2>
         <button
           type="button"
           id="workbench-switcher-close"
@@ -108,7 +114,10 @@ defmodule AlterneraWeb.Workbench.Switcher do
              it. Its tick only makes it the active one: the frame stays as
              it was, open or minimised, and what is opened next lands
              there. --%>
-        <li class="mb-1 flex items-center border-b border-gray-200 pb-1 dark:border-gray-700">
+        <li
+          :if={not @item?}
+          class="mb-1 flex items-center border-b border-gray-200 pb-1 dark:border-gray-700"
+        >
           <.tick
             id="workbench-activate-none"
             target="none"
@@ -134,6 +143,7 @@ defmodule AlterneraWeb.Workbench.Switcher do
         </li>
         <li class="flex items-center">
           <.tick
+            :if={not @item?}
             id="workbench-activate-scratch"
             target="scratch"
             name="Scratch"
@@ -147,7 +157,7 @@ defmodule AlterneraWeb.Workbench.Switcher do
             aria-current={if(scratch?(@current, @none?), do: "true")}
             title="Open Scratch"
             data-palette-label="Open Workbench: Scratch"
-            class="alternera-menu-item min-w-0 flex-1 gap-2 pl-1"
+            class={["alternera-menu-item min-w-0 flex-1 gap-2", not @item? && "pl-1"]}
           >
             <span class="min-w-0 flex-1 truncate">
               Scratch <span class="text-xs text-gray-500 dark:text-gray-400">· not saved</span>
@@ -157,6 +167,7 @@ defmodule AlterneraWeb.Workbench.Switcher do
         </li>
         <li :for={saved <- @saved} class="flex items-center">
           <.tick
+            :if={not @item?}
             id={"workbench-activate-#{saved.id}"}
             target={saved.id}
             name={saved.name}
@@ -176,7 +187,7 @@ defmodule AlterneraWeb.Workbench.Switcher do
               )
             }
             data-palette-label={"Open Workbench: #{saved.name}"}
-            class="alternera-menu-item min-w-0 flex-1 gap-2 pl-1"
+            class={["alternera-menu-item min-w-0 flex-1 gap-2", not @item? && "pl-1"]}
           >
             <span class="min-w-0 flex-1 truncate font-medium">{saved.name}</span>
             <span
@@ -336,6 +347,9 @@ defmodule AlterneraWeb.Workbench.Switcher do
     </span>
     """
   end
+
+  defp title(true), do: "Open in Workbench"
+  defp title(false), do: "Workbenches"
 
   defp scratch?(current, none?), do: is_nil(current) and not none?
 

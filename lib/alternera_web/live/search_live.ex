@@ -7,6 +7,8 @@ defmodule AlterneraWeb.SearchLive do
 
   import AlterneraWeb.Components.SideNav, only: [side_nav: 1]
 
+  import AlterneraWeb.Search.RowOpen, only: [row_open: 1]
+  import AlterneraWeb.Search.TabComponents, only: [search_frame: 1, tab_summary: 1]
   import AlterneraWeb.Search.TargetComponents, only: [target_component: 1]
 
   import AlterneraWeb.Search.TableLayoutComponents,
@@ -25,6 +27,7 @@ defmodule AlterneraWeb.SearchLive do
   alias Alternera.SearchRepo
   alias Alternera.Settings
   alias AlterneraWeb.Components.BlockedAddressNote
+  alias AlterneraWeb.Components.ItemLink
   alias AlterneraWeb.Components.MaskedValue
   alias AlterneraWeb.Components.PipelineExecutionsLink
   alias AlterneraWeb.Components.SaveAsExample
@@ -50,6 +53,7 @@ defmodule AlterneraWeb.SearchLive do
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
   alias AlterneraWeb.TestWriteAccess
   alias AlterneraWeb.Workbench
+  alias AlterneraWeb.Workbench.SearchItem
   alias AlterneraWeb.Workbench.TestEditorItem
   alias AlterneraWeb.XmlFormatter
   import AlterneraWeb.NotificationHelpers
@@ -178,7 +182,7 @@ defmodule AlterneraWeb.SearchLive do
     timeline_elapsed_ms timeline_count_accumulator timeline_outside timeline_buckets timeline_init
     total_count sort_restricted sort_row_threshold sort_field sort_direction
     count_within_sort_threshold range_within_sort_threshold
-    search_elapsed_ms
+    search_elapsed_ms searched_at
     chunked_search_active next_chunk_upper current_chunk_size chunked_date_range
     current_chunk_index accumulated_results accumulated_count rows_scanned
     scan_complete scan_exhausted
@@ -281,7 +285,15 @@ defmodule AlterneraWeb.SearchLive do
     current_tenant = socket.assigns.current_tenant
     tenant_id = if current_tenant, do: current_tenant.id, else: nil
     memberships = socket.assigns[:mount_memberships]
-    browser_tab_id = if connected?(socket), do: get_connect_params(socket)["tab_id"]
+    # In a Workbench tab (`SearchTabLive`) these are set before this runs.
+    in_tab? = socket.assigns[:in_tab?] == true
+
+    browser_tab_id =
+      cond do
+        in_tab? -> socket.assigns.browser_tab_id
+        connected?(socket) -> get_connect_params(socket)["tab_id"]
+        true -> nil
+      end
 
     # Load settings and filters
     timezone = (current_user && current_user.timezone) || "UTC"
@@ -322,6 +334,9 @@ defmodule AlterneraWeb.SearchLive do
     socket =
       socket
       |> assign(:page_title, "Search")
+      |> assign(:in_tab?, in_tab?)
+      |> assign_new(:dom_prefix, fn -> "" end)
+      |> assign_new(:filters_open?, fn -> true end)
       |> assign(:target, target)
       |> assign(:search_type, target.id())
       |> assign(:current_scope, current_user)
@@ -353,6 +368,11 @@ defmodule AlterneraWeb.SearchLive do
       |> assign_tree_state(params)
       |> assign_pagination_state()
       |> assign_timeline_state(params)
+      |> then(
+        &stream_configure(&1, :search_results,
+          dom_id: fn row -> "#{&1.assigns.dom_prefix}search_results-#{row.id}" end
+        )
+      )
       |> stream(:search_results, [], reset: true)
 
     # Don't auto-search on initial navigation — let the user review filters and press Search.
@@ -421,7 +441,7 @@ defmodule AlterneraWeb.SearchLive do
     # re-running the search is what restores the view they navigated away from.
     # A link that asks to run (`run=true`, the pipeline executions' Open in
     # Search with no filter set) lands on results too.
-    deep_link? = runs_on_arrival?(params, target)
+    deep_link? = runs_on_arrival?(socket, params, target)
 
     initial_mount? = socket.assigns[:initial_mount]
     skip = (initial_mount? && !deep_link?) || socket.assigns[:skip_search]
@@ -462,6 +482,45 @@ defmodule AlterneraWeb.SearchLive do
     end
   end
 
+  # The key of what a result row opens as a tab; only these two types have one.
+  defp row_item(target, row) do
+    case {target.id(), row} do
+      {"http", %{id: id}} -> "exchange:#{id}"
+      {"pipeline_executions", %{exchange_id: id}} when id != nil -> "pipeline-executions:#{id}"
+      _none -> nil
+    end
+  end
+
+  # Another address of this search. In a Workbench tab there is no address to
+  # patch: `SearchTabLive` reads the search from it once the callback is done.
+  defp patch_url(%{assigns: %{in_tab?: true}} = socket, opts),
+    do: assign(socket, :pending_patch, Keyword.fetch!(opts, :to))
+
+  defp patch_url(socket, opts), do: push_patch(socket, opts)
+
+  # Another page: from a Workbench tab it is the page behind that goes there,
+  # and the Workbench minimises so it shows.
+  defp leave_for(%{assigns: %{in_tab?: true}} = socket, path) do
+    send(socket.parent_pid, :workbench_minimise)
+    push_event(socket, "workbench:navigate", %{href: path})
+  end
+
+  defp leave_for(socket, path), do: push_navigate(socket, to: path)
+
+  # Whether there is a search to show results of: one that ran, or runs now.
+  defp searched?(%{searched_at: at, search_loading: loading?, error_message: error}),
+    do: at != nil or loading? or error != nil
+
+  # The chart these events are for: every timeline on the page hears them
+  # (`assets/js/hooks/timeline_chart.js`), and a Workbench tab has its own.
+  defp push_timeline(socket, event, payload),
+    do:
+      push_event(
+        socket,
+        event,
+        Map.put(payload, :chart_id, socket.assigns.dom_prefix <> "timeline-chart")
+      )
+
   defp remember_derived_range(socket, true, params),
     do: assign(socket, :deep_link_time_range, url_time_range(params))
 
@@ -469,7 +528,12 @@ defmodule AlterneraWeb.SearchLive do
 
   # Whether the URL asks for results at once: deep-link filters, expansion
   # params, or `run=true` (see `handle_params/3`).
-  defp runs_on_arrival?(params, target) do
+  # A Workbench tab runs nothing by itself: only `run=true`, a search that was
+  # running when its tab was opened or left (`SearchTabLive`).
+  defp runs_on_arrival?(%{assigns: %{in_tab?: true}}, params, _target),
+    do: params["run"] == "true"
+
+  defp runs_on_arrival?(_socket, params, target) do
     deep_link_params?(params, target) || expansion_params?(params) ||
       params["run"] == "true"
   end
@@ -691,7 +755,7 @@ defmodule AlterneraWeb.SearchLive do
       |> assign(:url_params, url_params)
       |> assign(:current_uri, path)
       |> load_and_filter_data()
-      |> push_patch(to: path, replace: true)
+      |> patch_url(to: path, replace: true)
 
     Logger.info("[Search] Search completed, displayed: #{socket.assigns.displayed_count}")
     {:noreply, socket}
@@ -762,7 +826,7 @@ defmodule AlterneraWeb.SearchLive do
       |> assign(:skip_search, true)
 
     # Update URL to reflect filters, but don't auto-search
-    {:noreply, push_patch(socket, to: current_uri, replace: true)}
+    {:noreply, patch_url(socket, to: current_uri, replace: true)}
   end
 
   def handle_event("clear_filters", _params, socket) do
@@ -810,7 +874,7 @@ defmodule AlterneraWeb.SearchLive do
       |> assign(:active_filter_count, 0)
       |> assign(:current_uri, path)
       |> assign(:skip_search, true)
-      |> push_patch(to: path, replace: true)
+      |> patch_url(to: path, replace: true)
 
     {:noreply, socket}
   end
@@ -830,7 +894,7 @@ defmodule AlterneraWeb.SearchLive do
       end
 
     path = build_uri_with_all_params("/search", url_params, socket.assigns.filters)
-    {:noreply, push_patch(socket, to: path)}
+    {:noreply, patch_url(socket, to: path)}
   end
 
   def handle_event("toggle_expand", %{"id" => row_id}, socket) do
@@ -910,7 +974,7 @@ defmodule AlterneraWeb.SearchLive do
         {:noreply,
          socket
          |> assign(:skip_search, not stale?)
-         |> push_patch(to: build_uri_with_all_params("/search", params, filters))}
+         |> patch_url(to: build_uri_with_all_params("/search", params, filters))}
 
       {:ok, _same} ->
         {:noreply, socket}
@@ -1358,7 +1422,7 @@ defmodule AlterneraWeb.SearchLive do
         end
       end)
 
-    {:noreply, push_navigate(socket, to: "/monitor?" <> URI.encode_query(params))}
+    {:noreply, leave_for(socket, "/monitor?" <> URI.encode_query(params))}
   end
 
   # The Pipelines badge: the innermost pipeline's flow, read on the click,
@@ -1611,7 +1675,7 @@ defmodule AlterneraWeb.SearchLive do
       |> assign(:filters, updated_filters)
       |> assign(:skip_search, true)
 
-    {:noreply, push_patch(socket, to: build_search_url(socket), replace: true)}
+    {:noreply, patch_url(socket, to: build_search_url(socket), replace: true)}
   end
 
   def handle_event("switch_search_tab", %{"mode" => mode}, socket) do
@@ -1621,12 +1685,12 @@ defmodule AlterneraWeb.SearchLive do
     # be reset, leaving already-expanded rows rendered with the previous mode's
     # show_filter_buttons value (e.g. magnifier +/- buttons stay hidden after
     # switching to Advanced search).
-    {:noreply, push_patch(socket, to: build_search_url(socket, %{"search_tab" => mode}))}
+    {:noreply, patch_url(socket, to: build_search_url(socket, %{"search_tab" => mode}))}
   end
 
   def handle_event("toggle_search_mode", _, socket) do
     new_mode = if socket.assigns.search_mode == "simple", do: "advanced", else: "simple"
-    {:noreply, push_patch(socket, to: build_search_url(socket, %{"search_tab" => new_mode}))}
+    {:noreply, patch_url(socket, to: build_search_url(socket, %{"search_tab" => new_mode}))}
   end
 
   def handle_event("add_condition", %{"path" => path}, socket) do
@@ -1636,7 +1700,7 @@ defmodule AlterneraWeb.SearchLive do
       QueryHelper.add_condition(query, path, socket.assigns.target.catalogue().default_field())
 
     socket = socket |> assign_query_structure(updated_query) |> assign(:focus_new_condition, true)
-    {:noreply, push_patch(socket, to: build_search_url(socket))}
+    {:noreply, patch_url(socket, to: build_search_url(socket))}
   end
 
   def handle_event("remove_condition", %{"path" => path, "index" => index_str}, socket) do
@@ -1644,7 +1708,7 @@ defmodule AlterneraWeb.SearchLive do
     index = SafeParams.to_index(index_str)
     updated_query = QueryHelper.remove_condition(query, path, index)
     socket = assign_query_structure(socket, updated_query)
-    {:noreply, push_patch(socket, to: build_search_url(socket))}
+    {:noreply, patch_url(socket, to: build_search_url(socket))}
   end
 
   def handle_event("update_condition_field", params, socket) do
@@ -1667,7 +1731,7 @@ defmodule AlterneraWeb.SearchLive do
     Logger.debug("[Search] Updated query structure after field change: #{inspect(updated_query)}")
 
     socket = assign_query_structure(socket, updated_query)
-    {:noreply, push_patch(socket, to: build_search_url(socket))}
+    {:noreply, patch_url(socket, to: build_search_url(socket))}
   end
 
   def handle_event("update_condition_operator", params, socket) do
@@ -1680,7 +1744,7 @@ defmodule AlterneraWeb.SearchLive do
     updated_query = QueryHelper.update_condition_operator(query, path, index, operator)
 
     socket = assign_query_structure(socket, updated_query)
-    {:noreply, push_patch(socket, to: build_search_url(socket))}
+    {:noreply, patch_url(socket, to: build_search_url(socket))}
   end
 
   def handle_event("update_condition_value", params, socket) do
@@ -1721,21 +1785,21 @@ defmodule AlterneraWeb.SearchLive do
     Logger.debug("[Search] Updated query structure after value change: #{inspect(updated_query)}")
 
     socket = assign_query_structure(socket, updated_query)
-    {:noreply, push_patch(socket, to: build_search_url(socket))}
+    {:noreply, patch_url(socket, to: build_search_url(socket))}
   end
 
   def handle_event("toggle_combinator", %{"path" => path}, socket) do
     query = socket.assigns.query_structure
     updated_query = QueryHelper.toggle_combinator(query, path)
     socket = assign_query_structure(socket, updated_query)
-    {:noreply, push_patch(socket, to: build_search_url(socket))}
+    {:noreply, patch_url(socket, to: build_search_url(socket))}
   end
 
   def handle_event("toggle_group_not", %{"path" => path}, socket) do
     query = socket.assigns.query_structure
     updated_query = QueryHelper.toggle_group_not(query, path)
     socket = assign_query_structure(socket, updated_query)
-    {:noreply, push_patch(socket, to: build_search_url(socket))}
+    {:noreply, patch_url(socket, to: build_search_url(socket))}
   end
 
   def handle_event("toggle_condition_enabled", %{"path" => path, "index" => index_str}, socket) do
@@ -1743,35 +1807,35 @@ defmodule AlterneraWeb.SearchLive do
     query = socket.assigns.query_structure
     updated_query = QueryHelper.toggle_condition_enabled(query, path, index)
     socket = assign_query_structure(socket, updated_query)
-    {:noreply, push_patch(socket, to: build_search_url(socket))}
+    {:noreply, patch_url(socket, to: build_search_url(socket))}
   end
 
   def handle_event("toggle_group_enabled", %{"path" => path}, socket) do
     query = socket.assigns.query_structure
     updated_query = QueryHelper.toggle_group_enabled(query, path)
     socket = assign_query_structure(socket, updated_query)
-    {:noreply, push_patch(socket, to: build_search_url(socket))}
+    {:noreply, patch_url(socket, to: build_search_url(socket))}
   end
 
   def handle_event("add_group", %{"path" => path}, socket) do
     query = socket.assigns.query_structure
     updated_query = QueryHelper.add_group(query, path)
     socket = assign_query_structure(socket, updated_query)
-    {:noreply, push_patch(socket, to: build_search_url(socket))}
+    {:noreply, patch_url(socket, to: build_search_url(socket))}
   end
 
   def handle_event("remove_group", %{"path" => path}, socket) do
     query = socket.assigns.query_structure
     updated_query = QueryHelper.remove_group(query, path)
     socket = assign_query_structure(socket, updated_query)
-    {:noreply, push_patch(socket, to: build_search_url(socket))}
+    {:noreply, patch_url(socket, to: build_search_url(socket))}
   end
 
   def handle_event("clear_advanced_query", _, socket) do
     socket = assign_query_structure(socket, QueryHelper.default_query())
     path = build_search_url(socket)
     socket = assign(socket, :current_uri, path)
-    {:noreply, push_patch(socket, to: path)}
+    {:noreply, patch_url(socket, to: path)}
   end
 
   def handle_event(
@@ -1782,7 +1846,7 @@ defmodule AlterneraWeb.SearchLive do
     query = socket.assigns.query_structure
     updated_query = QueryHelper.reorder_condition(query, path, from_idx, to_idx)
     socket = assign_query_structure(socket, updated_query)
-    {:noreply, push_patch(socket, to: build_search_url(socket))}
+    {:noreply, patch_url(socket, to: build_search_url(socket))}
   end
 
   def handle_event(
@@ -1798,7 +1862,7 @@ defmodule AlterneraWeb.SearchLive do
     query = socket.assigns.query_structure
     updated_query = QueryHelper.move_condition(query, from_path, to_path, from_idx, to_idx)
     socket = assign_query_structure(socket, updated_query)
-    {:noreply, push_patch(socket, to: build_search_url(socket))}
+    {:noreply, patch_url(socket, to: build_search_url(socket))}
   end
 
   def handle_event(
@@ -1840,7 +1904,7 @@ defmodule AlterneraWeb.SearchLive do
         |> assign(:search_mode, "advanced")
         |> assign(:query_structure, updated_query)
 
-      {:noreply, push_patch(socket, to: build_search_url(socket))}
+      {:noreply, patch_url(socket, to: build_search_url(socket))}
     end
   end
 
@@ -1859,7 +1923,7 @@ defmodule AlterneraWeb.SearchLive do
       |> assign(:search_mode, "advanced")
       |> assign(:query_structure, updated_query)
 
-    {:noreply, push_patch(socket, to: build_search_url(socket))}
+    {:noreply, patch_url(socket, to: build_search_url(socket))}
   end
 
   # Prevent form submission for select/dropdown forms (do nothing, just prevent default)
@@ -1870,13 +1934,13 @@ defmodule AlterneraWeb.SearchLive do
   def handle_event("toggle_simple_search", _params, socket) do
     new_collapsed = !socket.assigns.search_filters_collapsed
     socket = assign(socket, :search_filters_collapsed, new_collapsed)
-    {:noreply, push_patch(socket, to: build_search_url(socket), replace: true)}
+    {:noreply, patch_url(socket, to: build_search_url(socket), replace: true)}
   end
 
   def handle_event("toggle_advanced_search", _params, socket) do
     new_collapsed = !socket.assigns.search_filters_collapsed
     socket = assign(socket, :search_filters_collapsed, new_collapsed)
-    {:noreply, push_patch(socket, to: build_search_url(socket), replace: true)}
+    {:noreply, patch_url(socket, to: build_search_url(socket), replace: true)}
   end
 
   # Timeline event handlers
@@ -1900,7 +1964,7 @@ defmodule AlterneraWeb.SearchLive do
         end
       end
 
-    {:noreply, push_patch(socket, to: build_search_url(socket), replace: true)}
+    {:noreply, patch_url(socket, to: build_search_url(socket), replace: true)}
   end
 
   # Handle timeline visibility toggle from JS hook (receives boolean values)
@@ -1932,7 +1996,7 @@ defmodule AlterneraWeb.SearchLive do
         end
       end
 
-    {:noreply, push_patch(socket, to: build_search_url(socket), replace: true)}
+    {:noreply, patch_url(socket, to: build_search_url(socket), replace: true)}
   end
 
   def handle_event("timeline_zoom", %{"from" => from_str, "to" => to_str}, socket) do
@@ -1972,7 +2036,7 @@ defmodule AlterneraWeb.SearchLive do
          )
        )
        |> assign(:zoom_target, url_time_range(new_params))
-       |> push_patch(to: path)}
+       |> patch_url(to: path)}
     else
       _ ->
         Logger.error("[Timeline] Invalid zoom timestamps: from=#{from_str}, to=#{to_str}")
@@ -1993,7 +2057,7 @@ defmodule AlterneraWeb.SearchLive do
          socket
          |> assign(:zoom_history, rest)
          |> assign(:zoom_target, previous)
-         |> push_patch(to: build_uri_with_all_params("/search", new_params, %{}))}
+         |> patch_url(to: build_uri_with_all_params("/search", new_params, %{}))}
 
       [] ->
         {:noreply, socket}
@@ -2016,7 +2080,7 @@ defmodule AlterneraWeb.SearchLive do
 
     # Build new URL and patch
     path = build_search_url(socket)
-    {:noreply, push_patch(socket, to: path)}
+    {:noreply, patch_url(socket, to: path)}
   end
 
   def handle_event("switch_timeline_graph", %{"graph" => graph_type}, socket) do
@@ -2027,7 +2091,7 @@ defmodule AlterneraWeb.SearchLive do
       # params["timeline_graph"] against socket.assigns.timeline_graph to detect
       # the change. Pre-assigning makes them equal and suppresses the reload.
       {:noreply,
-       push_patch(socket, to: build_search_url(socket, %{"timeline_graph" => graph_type}))}
+       patch_url(socket, to: build_search_url(socket, %{"timeline_graph" => graph_type}))}
     else
       {:noreply, socket}
     end
@@ -2052,7 +2116,7 @@ defmodule AlterneraWeb.SearchLive do
     {:noreply,
      socket
      |> assign(:current_page, 1)
-     |> push_patch(to: path)}
+     |> patch_url(to: path)}
   end
 
   # Saved Searches Event Handlers
@@ -2113,7 +2177,7 @@ defmodule AlterneraWeb.SearchLive do
       |> assign(:current_saved_search, nil)
       |> assign(:query_modified, false)
       |> assign(:query_structure, QueryHelper.default_query())
-      |> push_patch(to: build_search_url(socket))
+      |> patch_url(to: build_search_url(socket))
 
     {:noreply, socket}
   end
@@ -2385,7 +2449,7 @@ defmodule AlterneraWeb.SearchLive do
      socket
      |> assign(:url_params, url_params)
      |> assign(:current_uri, path)
-     |> push_patch(to: path, replace: ViewerModalParam.replace?(outcome))}
+     |> patch_url(to: path, replace: ViewerModalParam.replace?(outcome))}
   end
 
   def handle_info(:load_data, socket) do
@@ -2791,7 +2855,7 @@ defmodule AlterneraWeb.SearchLive do
 
   def handle_info({:update_query_structure, query}, socket) do
     socket = assign_query_structure(socket, query)
-    {:noreply, push_patch(socket, to: build_search_url(socket))}
+    {:noreply, patch_url(socket, to: build_search_url(socket))}
   end
 
   def handle_info({:update_advanced_filters, filters}, socket) do
@@ -2876,7 +2940,7 @@ defmodule AlterneraWeb.SearchLive do
       |> assign(:current_page, 1)
       |> notify_info("Loaded search: #{saved_search.name}")
       |> load_and_filter_data()
-      |> push_patch(to: url)
+      |> patch_url(to: url)
 
     {:noreply, socket}
   end
@@ -2911,7 +2975,7 @@ defmodule AlterneraWeb.SearchLive do
       |> assign(:current_saved_search, nil)
       |> assign(:query_modified, false)
       |> assign(:query_structure, query)
-      |> push_patch(to: build_search_url(socket))
+      |> patch_url(to: build_search_url(socket))
 
     {:noreply, socket}
   end
@@ -3455,7 +3519,7 @@ defmodule AlterneraWeb.SearchLive do
          # lookup's to settle.
          |> settle_abandoned_count()
          |> notify_warning("Timeline query failed.")
-         |> push_event("timeline:error", %{
+         |> push_timeline("timeline:error", %{
            graph_type: graph_type,
            message: "Failed to load timeline",
            code: "query_error"
@@ -3501,7 +3565,7 @@ defmodule AlterneraWeb.SearchLive do
     |> assign(:total_count, if(running_count > 0, do: running_count, else: :loading))
     |> assign(:count_within_sort_threshold, running_count <= socket.assigns.sort_row_threshold)
     |> refresh_sort_restriction()
-    |> push_event("timeline:data", %{
+    |> push_timeline("timeline:data", %{
       graph_type: graph_type,
       buckets: formatted,
       mode: mode,
@@ -3702,7 +3766,10 @@ defmodule AlterneraWeb.SearchLive do
       if skip_timeline do
         socket
       else
-        # A new search: the buckets held are the previous search's.
+        # A new search: the buckets held are the previous search's, and so are
+        # the rows cached until this one settles.
+        ResultCache.supersede(socket.assigns.result_cache_key, socket.assigns.search_type)
+
         socket
         |> assign(:timeline_load_ref, make_ref())
         |> assign(:timeline_buckets, %{})
@@ -4239,11 +4306,13 @@ defmodule AlterneraWeb.SearchLive do
     socket
     |> assign(:search_started_at, nil)
     |> assign(:search_elapsed_ms, nil)
+    |> assign(:searched_at, nil)
   end
 
   defp start_search_timing(socket) do
     socket
     |> assign(:search_started_at, System.monotonic_time(:millisecond))
+    |> assign(:searched_at, DateTime.utc_now())
     |> assign(:search_elapsed_ms, nil)
   end
 
@@ -5133,16 +5202,20 @@ defmodule AlterneraWeb.SearchLive do
       bare? ->
         restore_on_own_url(socket, target, snapshot)
 
-      snapshot_matches_url?(snapshot, params, target) ->
-        kept_range =
-          params
-          |> load_filters_from_params(snapshot.assigns.filters, target)
-          |> Map.take(@time_range_keys)
+      snapshot_matches_url?(snapshot, params, target) or
+          rows_under_edits?(socket, snapshot, params) ->
+        filters = load_filters_from_params(params, target.default_filters(), target)
 
+        # The filters the rows were found with stay until a sort over the whole
+        # set has made its query of them; the URL's, which may have been edited
+        # since, are put over them after.
         socket =
           socket
           |> switch_target_in_place(target)
-          |> restore_type_results(snapshot, kept_range)
+          |> then(&restore_type_results(&1, put_url_view(snapshot, params, &1), %{}))
+          |> maybe_run_whole_set_sort()
+          |> assign(:filters, filters)
+          |> assign(:filter_errors, validate_search_filters(filters, target))
           |> assign(:skip_search, true)
 
         {socket, params}
@@ -5151,6 +5224,42 @@ defmodule AlterneraWeb.SearchLive do
         Logger.info("[Search] Cached #{chosen} does not match the URL, running it")
         {socket, params}
     end
+  end
+
+  # A Workbench tab keeps its rows while its filters are edited and not yet
+  # searched, as they stay on screen meanwhile. Not when another search began
+  # after them: they are not what that one was showing.
+  defp rows_under_edits?(%{assigns: %{in_tab?: in_tab?}}, snapshot, params),
+    do: in_tab? and params["run"] != "true" and not Map.get(snapshot, :superseded?, false)
+
+  # The snapshot as the URL shows it. It was taken as the search settled, and
+  # what was opened, sorted or grouped since is in the URL alone. All of it has
+  # to be there when the rows are delivered: a row opened later in this pass
+  # (`sync_table_expansion/2`) would be inserted after the reset, at the bottom
+  # of the table, and a sort set later orders nothing.
+  defp put_url_view(snapshot, params, socket) do
+    target = socket.assigns.target
+    {sort_field, sort_direction} = parse_sort_params(params, target)
+    tree_sort = parse_tree_sort(params["search_tree_sort"], target)
+    default_keys = default_tree_group_keys(target, tenant_search_organize_by(socket))
+    held = snapshot.assigns
+
+    same_page? =
+      {sort_field, sort_direction} == {held.sort_field, held.sort_direction} and
+        parse_view_mode(params["search_view"]) ==
+          parse_view_mode(snapshot.url_params["search_view"])
+
+    view = %{
+      expanded_rows: parse_id_set(params[@expanded_rows_param]),
+      sort_field: sort_field,
+      sort_direction: sort_direction,
+      current_page: if(same_page?, do: held.current_page, else: 1),
+      tree_group_keys: parse_tree_group_keys(params["search_group_by"], target, default_keys),
+      tree_sort: tree_sort,
+      tree_sort_dir: parse_tree_sort_dir(params["search_tree_dir"], tree_sort)
+    }
+
+    %{snapshot | assigns: Map.merge(held, view)}
   end
 
   # Restore `snapshot` and rewrite the URL to the one it was searched on. The
@@ -5172,7 +5281,7 @@ defmodule AlterneraWeb.SearchLive do
       |> restore_type_results(snapshot, kept_range)
       |> assign(:skip_search, true)
       |> assign(:current_uri, uri)
-      |> push_patch(to: uri, replace: true)
+      |> patch_url(to: uri, replace: true)
 
     {socket, Map.merge(params, snapshot.assigns.filters)}
   end
@@ -5315,8 +5424,8 @@ defmodule AlterneraWeb.SearchLive do
          |> assign(:timeline_has_data, buckets != [])
          |> assign(:timeline_loading, false)
          |> assign(:timeline_graph, graph)
-         |> push_event("timeline:init", %{init | graph_type: graph})
-         |> push_event("timeline:data", %{
+         |> push_timeline("timeline:init", %{init | graph_type: graph})
+         |> push_timeline("timeline:data", %{
            graph_type: graph,
            buckets: buckets,
            mode: "replace",
@@ -5347,7 +5456,7 @@ defmodule AlterneraWeb.SearchLive do
       {from, to} when not is_nil(from) and not is_nil(to) ->
         resolution = Timeline.calculate_resolution(from, to)
 
-        push_event(socket, "timeline:init", %{
+        push_timeline(socket, "timeline:init", %{
           graph_type: socket.assigns.timeline_graph,
           resolution: to_string(resolution),
           bucket_duration_seconds: Timeline.bucket_duration_seconds(resolution),
@@ -5804,7 +5913,7 @@ defmodule AlterneraWeb.SearchLive do
     end)
     |> refresh_sort_restriction()
     |> assign(:timeline_init, timeline_init)
-    |> push_event("timeline:init", timeline_init)
+    |> push_timeline("timeline:init", timeline_init)
   end
 
   # Kick off the batch loop for a prepared timeline request and arm its watchdog.
@@ -6295,6 +6404,7 @@ defmodule AlterneraWeb.SearchLive do
     # Wall-clock timing shown next to the result count
     |> assign(:search_started_at, nil)
     |> assign(:search_elapsed_ms, nil)
+    |> assign(:searched_at, nil)
     # Chunked search state
     |> assign(:chunked_search_active, false)
     |> assign(:next_chunk_upper, nil)
@@ -6616,7 +6726,7 @@ defmodule AlterneraWeb.SearchLive do
     else
       socket
       |> assign(:current_uri, path)
-      |> push_patch(to: path, replace: true)
+      |> patch_url(to: path, replace: true)
     end
   end
 
@@ -6874,7 +6984,7 @@ defmodule AlterneraWeb.SearchLive do
     else
       socket
       |> assign(:current_uri, path)
-      |> push_patch(to: path, replace: true)
+      |> patch_url(to: path, replace: true)
     end
   end
 
@@ -7068,6 +7178,8 @@ defmodule AlterneraWeb.SearchLive do
   # 17.8 KB diff. An entry carries its own expanded state, its details and
   # its children's entries, so a node whose entry is unchanged sends nothing.
   attr :target, :atom, required: true
+  attr :dom_prefix, :string, default: ""
+  attr :open_rows?, :boolean, default: false
   attr :entries, :list, required: true
   attr :depth, :integer, default: 0
 
@@ -7101,7 +7213,7 @@ defmodule AlterneraWeb.SearchLive do
             <%!-- The whole row is the button: it holds nothing else to press. --%>
             <button
               type="button"
-              id={"search-tree-group-toggle-#{tree_dom_path(group.path)}"}
+              id={"#{@dom_prefix}search-tree-group-toggle-#{tree_dom_path(group.path)}"}
               phx-click="toggle_tree_node"
               phx-value-path={group.path}
               data-tree-node="group"
@@ -7134,8 +7246,10 @@ defmodule AlterneraWeb.SearchLive do
             <.live_component
               :if={is_expanded}
               module={AlterneraWeb.Search.TreeLevel}
-              id={"search-tree-level-#{tree_dom_path(group.path)}"}
+              id={"#{@dom_prefix}search-tree-level-#{tree_dom_path(group.path)}"}
               target={@target}
+              dom_prefix={@dom_prefix}
+              open_rows?={@open_rows?}
               entries={children}
               depth={@depth + 1}
               trail={@trail ++ ["#{group.key}: #{group.value}"]}
@@ -7155,35 +7269,41 @@ defmodule AlterneraWeb.SearchLive do
           </div>
         <% {:exchange, exchange, exchange_path, is_exchange_expanded, details, return_to} -> %>
           <div>
-            <button
-              type="button"
-              id={"search-tree-exchange-#{exchange.id}"}
-              phx-click="toggle_tree_exchange"
-              phx-value-id={exchange.id}
-              phx-value-path={exchange_path}
-              data-tree-node="leaf"
-              aria-label={"#{if is_exchange_expanded, do: "Collapse", else: "Expand"}: #{AlterneraWeb.Components.AlterneraExpandableTable.datetime_cell_text(Map.get(exchange, @target.timestamp_field()), @timezone)}"}
-              aria-expanded={to_string(is_exchange_expanded)}
-              class="w-full flex items-center gap-2 pr-3 py-1.5 text-left text-sm hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
-              style={indent(@depth)}
-            >
-              <.disclosure_chevron open={is_exchange_expanded} class="text-gray-400" />
-              <.target_component
-                target={@target}
-                fun={:tree_leaf}
-                row={exchange}
-                timezone={@timezone}
-              />
-            </button>
+            <div class="flex items-center">
+              <button
+                type="button"
+                id={"#{@dom_prefix}search-tree-exchange-#{exchange.id}"}
+                phx-click="toggle_tree_exchange"
+                phx-value-id={exchange.id}
+                phx-value-path={exchange_path}
+                data-tree-node="leaf"
+                aria-label={"#{if is_exchange_expanded, do: "Collapse", else: "Expand"}: #{AlterneraWeb.Components.AlterneraExpandableTable.datetime_cell_text(Map.get(exchange, @target.timestamp_field()), @timezone)}"}
+                aria-expanded={to_string(is_exchange_expanded)}
+                class="min-w-0 flex-1 flex items-center gap-2 pr-3 py-1.5 text-left text-sm hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
+                style={indent(@depth)}
+              >
+                <.disclosure_chevron open={is_exchange_expanded} class="text-gray-400" />
+                <.target_component
+                  target={@target}
+                  fun={:tree_leaf}
+                  row={exchange}
+                  timezone={@timezone}
+                />
+              </button>
+              <span :if={@open_rows? and row_item(@target, exchange) != nil} class="mr-3 shrink-0">
+                <.row_open item={row_item(@target, exchange)} what="this row" />
+              </span>
+            </div>
             <div
               :if={is_exchange_expanded && details}
-              id={"search-tree-exchange-details-#{exchange.id}"}
+              id={"#{@dom_prefix}search-tree-exchange-details-#{exchange.id}"}
               class="mb-2 mr-3"
               style={"margin-left: #{@depth * 16 + 20}px"}
             >
               <.target_component
                 target={@target}
                 fun={:row_details}
+                dom_prefix={@dom_prefix}
                 row={details}
                 timezone={@timezone}
                 search_mode={@search_mode}

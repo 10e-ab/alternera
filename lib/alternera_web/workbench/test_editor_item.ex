@@ -453,10 +453,13 @@ defmodule AlterneraWeb.Workbench.TestEditorItem do
   def actions(assigns) do
     # Called as a function with a plain map (`WorkbenchLive`), not as a
     # component: no change tracking to keep.
+    dom_prefix = Workbench.dom_prefix(assigns.pane)
+
     assigns =
       Map.merge(assigns, %{
         id_prefix: Workbench.pane_id("wb-test-editor", assigns.pane),
-        form_id: Workbench.dom_prefix(assigns.pane) <> "test-editor-form"
+        dom_prefix: dom_prefix,
+        form_id: dom_prefix <> "test-editor-form"
       })
 
     ~H"""
@@ -465,7 +468,7 @@ defmodule AlterneraWeb.Workbench.TestEditorItem do
       id_prefix={@id_prefix}
       form_id={@form_id}
       saved={is_binary(Map.get(@state.test, :id))}
-      discard_target={"#test-editor-component-#{editor_id(@state)}"}
+      discard_target={"##{@dom_prefix}test-editor-component-#{editor_id(@state)}"}
       target={@target}
     />
     <TestEditorHost.save_buttons

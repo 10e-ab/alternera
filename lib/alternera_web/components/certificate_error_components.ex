@@ -9,6 +9,10 @@ defmodule AlterneraWeb.CertificateErrorComponents do
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
   alias Phoenix.LiveView.JS
 
+  attr :dom_prefix, :string,
+    default: "",
+    doc: "goes before every DOM id, for a second one on the page"
+
   attr :stream, :any, required: true
   attr :id, :string, default: "certificate-errors"
   attr :timezone, :string, default: "UTC"
@@ -132,6 +136,7 @@ defmodule AlterneraWeb.CertificateErrorComponents do
       </:col>
       <:expanded :let={error}>
         <.certificate_error_details
+          dom_prefix={@dom_prefix}
           error={error}
           timezone={@timezone}
           target={@target}
@@ -149,6 +154,10 @@ defmodule AlterneraWeb.CertificateErrorComponents do
   Information** and the inbound connection. Rendered under a table row and,
   on the Search page, under a tree leaf.
   """
+  attr :dom_prefix, :string,
+    default: "",
+    doc: "goes before every DOM id, for a second one on the page"
+
   attr :error, :map, required: true
   attr :timezone, :string, default: "UTC"
   attr :target, :any, default: nil
@@ -163,7 +172,7 @@ defmodule AlterneraWeb.CertificateErrorComponents do
 
   def certificate_error_details(assigns) do
     ~H"""
-    <div id={"cert-error-details-#{@error.id}"}>
+    <div id={"#{@dom_prefix}cert-error-details-#{@error.id}"}>
       <%!-- Actions (only for upstream errors) --%>
       <div :if={@actions and @error.error_direction == :upstream} class="flex justify-end mb-4">
         <div class="relative inline-block text-left">
@@ -172,18 +181,18 @@ defmodule AlterneraWeb.CertificateErrorComponents do
             data-no-expand
             phx-click={
               JS.toggle(
-                to: "#actions-dropdown-#{@error.id}",
+                to: "##{@dom_prefix}actions-dropdown-#{@error.id}",
                 in: {"ease-out duration-100", "opacity-0 scale-95", "opacity-100 scale-100"},
                 out: {"ease-in duration-75", "opacity-100 scale-100", "opacity-0 scale-95"}
               )
             }
             class="alternera-btn alternera-btn-secondary"
-            id={"actions-button-#{@error.id}"}
+            id={"#{@dom_prefix}actions-button-#{@error.id}"}
           >
             Actions <.icon name="hero-chevron-down" class="ml-2 -mr-1 h-4 w-4" />
           </button>
           <div
-            id={"actions-dropdown-#{@error.id}"}
+            id={"#{@dom_prefix}actions-dropdown-#{@error.id}"}
             phx-update="ignore"
             class="hidden origin-top-right absolute right-0 mt-2 w-64 rounded-md shadow-lg bg-white dark:bg-gray-700 ring-1 ring-black ring-opacity-5 focus:outline-none z-10"
             role="menu"
@@ -248,7 +257,7 @@ defmodule AlterneraWeb.CertificateErrorComponents do
           <.details_field
             label="Error ID"
             value={@error.id}
-            id={"copy-error-id-#{@error.id}"}
+            id={"#{@dom_prefix}copy-error-id-#{@error.id}"}
             monospace
             copy
           />
@@ -270,7 +279,7 @@ defmodule AlterneraWeb.CertificateErrorComponents do
           <.details_field
             label="Host"
             value={"#{@error.host}:#{@error.port}"}
-            id={"copy-host-#{@error.id}"}
+            id={"#{@dom_prefix}copy-host-#{@error.id}"}
             monospace
             copy
           />
@@ -278,14 +287,14 @@ defmodule AlterneraWeb.CertificateErrorComponents do
           <.details_code_block
             label="Full Error Message"
             value={@error.error_message}
-            id={"copy-error-#{@error.id}"}
+            id={"#{@dom_prefix}copy-error-#{@error.id}"}
           />
 
           <.details_field
             :if={Map.get(@error, :http_exchange_id)}
             label="HTTP Exchange ID"
             value={@error.http_exchange_id}
-            id={"copy-http-exchange-id-#{@error.id}"}
+            id={"#{@dom_prefix}copy-http-exchange-id-#{@error.id}"}
             monospace
             copy
           />
@@ -303,7 +312,7 @@ defmodule AlterneraWeb.CertificateErrorComponents do
           <.details_collapsible
             :if={@error.server_certificate_pem}
             title="Server Certificate"
-            id={"cert-pem-#{@error.id}"}
+            id={"#{@dom_prefix}cert-pem-#{@error.id}"}
             copy_text={@error.server_certificate_pem}
           >
             <pre
@@ -317,7 +326,7 @@ defmodule AlterneraWeb.CertificateErrorComponents do
           <.details_collapsible
             :if={@error.server_certificate_chain != []}
             title={"Certificate Chain (#{length(@error.server_certificate_chain)} certificates)"}
-            id={"cert-chain-#{@error.id}"}
+            id={"#{@dom_prefix}cert-chain-#{@error.id}"}
             copy_text={Enum.join(@error.server_certificate_chain, "\n")}
           >
             <pre

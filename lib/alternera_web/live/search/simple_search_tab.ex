@@ -7,6 +7,7 @@ defmodule AlterneraWeb.Search.SimpleSearchTab do
 
   import AlterneraWeb.Search.TargetComponents, only: [target_component: 1]
 
+  alias AlterneraWeb.Filters.FilterField
   alias AlterneraWeb.Search.TimeRangeFilters
 
   import AlterneraWeb.Components.SearchTiming
@@ -22,6 +23,7 @@ defmodule AlterneraWeb.Search.SimpleSearchTab do
     socket =
       socket
       |> assign(:target, assigns.target)
+      |> assign(:dom_prefix, Map.get(assigns, :dom_prefix, ""))
       |> assign(:filters, assigns.filters)
       |> assign(:active_filter_count, assigns.active_filter_count)
       |> assign(:search_filters_collapsed, assigns.search_filters_collapsed)

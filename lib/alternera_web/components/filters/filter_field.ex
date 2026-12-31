@@ -31,4 +31,7 @@ defmodule AlterneraWeb.Filters.FilterField do
     suffix = name |> String.replace(~r/[^A-Za-z0-9_-]+/, "-") |> String.trim("-")
     "filter-" <> suffix
   end
+
+  @doc "`id_from_name/1` under a prefix, for a form drawn twice on one page."
+  def dom_id(prefix, name), do: prefix <> id_from_name(name)
 end

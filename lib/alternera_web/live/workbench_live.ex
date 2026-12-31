@@ -184,6 +184,7 @@ defmodule AlterneraWeb.WorkbenchLive do
   alias AlterneraWeb.Workbench.PipelineFlowItem
   alias AlterneraWeb.Workbench.PipelineTestEditorItem
   alias AlterneraWeb.Workbench.Saved
+  alias AlterneraWeb.Workbench.SearchItem
   alias AlterneraWeb.Workbench.Switcher
   alias AlterneraWeb.Workbench.Tabs
 
@@ -259,6 +260,10 @@ defmodule AlterneraWeb.WorkbenchLive do
       # or minimised.
       |> assign(:empty_open?, false)
       |> assign(:switcher_anchor, nil)
+      # The item the Workbench picked in the switcher opens, when an item's
+      # page asked which (`ItemLink.open_in_workbench/1`), and where that
+      # page then goes: `{key, behind}`.
+      |> assign(:switcher_item, nil)
       |> assign(:saved_list, [])
       |> assign(:held, [])
       |> assign(:name_form, nil)
@@ -315,6 +320,7 @@ defmodule AlterneraWeb.WorkbenchLive do
       id="workbench"
       phx-hook="Workbench"
       data-user-id={@current_user.id}
+      data-own-tenant={@default_user.current_tenant_id}
       data-mounted-at={@mounted_at}
       data-pinned={to_string(@tabs.pinned?)}
       data-pin-at-top={to_string(Tabs.at_top?(@tabs))}
@@ -356,6 +362,7 @@ defmodule AlterneraWeb.WorkbenchLive do
       <Switcher.panel
         :if={@switcher}
         mode={@switcher}
+        item?={@switcher_item != nil}
         anchor={@switcher_anchor}
         current={@current}
         none?={@none?}
@@ -382,19 +389,17 @@ defmodule AlterneraWeb.WorkbenchLive do
           <nav
             aria-label="Workbench tabs"
             data-palette-section="Workbench"
-            class="flex min-w-0 flex-wrap items-center gap-1"
+            class="alternera-workbench-bar flex min-w-0 flex-wrap items-center gap-1"
           >
             <Switcher.name_button current={@current} open?={@switcher != nil} />
             <span class="flex-1"></span>
-            <button
-              type="button"
+            <.bar_button
               id="workbench-minimise"
               phx-click="minimise"
+              icon="hero-minus"
+              label="Minimise"
               title="Minimise Workbench"
-              class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"
-            >
-              Minimise
-            </button>
+            />
           </nav>
         </:tab_bar>
         <:body>
@@ -423,13 +428,14 @@ defmodule AlterneraWeb.WorkbenchLive do
         size="full"
         pin={@tabs.pinned?}
         on_cancel={if(@test_review || @switcher, do: nil, else: "minimise")}
+        escape={not search_dialog?(@tabs, @drawn)}
         close_label="Minimise Workbench"
       >
         <:tab_bar>
           <nav
             aria-label="Workbench tabs"
             data-palette-section="Workbench"
-            class="flex min-w-0 flex-wrap items-center gap-1"
+            class="alternera-workbench-bar flex min-w-0 flex-wrap items-center gap-1"
           >
             <Switcher.name_button current={@current} open?={@switcher != nil} />
             <.tab_strip :if={not @split?} tabs={@tabs} pane={0} />
@@ -442,54 +448,46 @@ defmodule AlterneraWeb.WorkbenchLive do
               </span>
             </p>
             <%= if @can_split? do %>
-              <button
-                type="button"
+              <.bar_button
                 id="workbench-split-right"
                 phx-click="split"
                 phx-value-orientation="right"
-                title="Move the focused pane's tab into a pane on its right"
-                class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"
-              >
-                <.icon name="hero-view-columns" class="size-3.5 mr-1" /> Split right
-              </button>
-              <button
-                type="button"
+                icon="hero-view-columns"
+                label="Split right"
+                title="Split right: move the focused pane's tab into a pane on its right"
+              />
+              <.bar_button
                 id="workbench-split-down"
                 phx-click="split"
                 phx-value-orientation="down"
-                title="Move the focused pane's tab into a pane below it"
-                class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"
-              >
-                <.icon name="hero-view-columns" class="size-3.5 mr-1 rotate-90" /> Split down
-              </button>
+                icon="hero-view-columns"
+                icon_class="rotate-90"
+                label="Split down"
+                title="Split down: move the focused pane's tab into a pane below it"
+              />
             <% end %>
-            <button
+            <.bar_button
               :if={@split?}
-              type="button"
               id="workbench-unsplit"
               phx-click="unsplit"
-              title="Put every tab back in one pane"
-              class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"
-            >
-              <.icon name="hero-arrows-pointing-in" class="size-3.5 mr-1" /> Merge panes
-            </button>
-            <button
-              type="button"
+              icon="hero-arrows-pointing-in"
+              label="Merge panes"
+              title="Merge panes: put every tab back in one pane"
+            />
+            <.bar_button
               id="workbench-minimise"
               phx-click="minimise"
+              icon="hero-minus"
+              label="Minimise"
               title="Minimise Workbench"
-              class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"
-            >
-              Minimise
-            </button>
-            <button
-              type="button"
+            />
+            <.bar_button
               id="workbench-close-all"
               phx-click="close_all"
-              class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"
-            >
-              Close all
-            </button>
+              icon="hero-x-circle-mini"
+              label="Close all"
+              title="Close all tabs"
+            />
           </nav>
         </:tab_bar>
         <:title_center :if={
@@ -548,10 +546,44 @@ defmodule AlterneraWeb.WorkbenchLive do
     """
   end
 
+  # What the panes beside a search show: its rows say which of them it is.
+  # Other items are not told, so they are not drawn again for it.
+  defp shown_beside(%{type: SearchItem, key: key}, drawn), do: List.delete(drawn, key)
+  defp shown_beside(_tab, _drawn), do: []
+
   # What the sidebar's Workbench button says is chosen.
   defp button_name(true, _current), do: "No Workbench"
   defp button_name(false, nil), do: "Workbench"
   defp button_name(false, %{name: name}), do: name
+
+  # A search on screen has a dialog open, which Escape closes alone.
+  defp search_dialog?(tabs, drawn),
+    do:
+      Enum.any?(drawn, &match?(%{type: SearchItem, state: %{dialog?: true}}, Tabs.get(tabs, &1)))
+
+  # A button of the Workbench's top bar: its icon, and its word where the bar
+  # has the room (`alternera-bar-label`).
+  attr :id, :string, required: true
+  attr :icon, :string, required: true
+  attr :icon_class, :string, default: nil
+  attr :label, :string, required: true
+  attr :title, :string, required: true
+  attr :rest, :global
+
+  defp bar_button(assigns) do
+    ~H"""
+    <button
+      type="button"
+      id={@id}
+      title={@title}
+      class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0 gap-1"
+      {@rest}
+    >
+      <.icon name={@icon} class={["size-3.5", @icon_class]} />
+      <span class="alternera-bar-label">{@label}</span>
+    </button>
+    """
+  end
 
   # The command palette's entries for the other Workbenches: one per named
   # Workbench, Scratch and No Workbench, each choosing it as its
@@ -828,6 +860,7 @@ defmodule AlterneraWeb.WorkbenchLive do
           :if={@drawn?}
           tab={@tab}
           pane={@index}
+          shown={shown_beside(@tab, @drawn)}
           current_user={@current_user}
           timezone={@timezone}
           return_to={@return_to}
@@ -896,10 +929,15 @@ defmodule AlterneraWeb.WorkbenchLive do
   # The header's Workbench button or the frame's name button (the hook).
   # `left` and `top` place the panel under the button pressed (pixels from
   # the window's corner); without them it opens under the header's right.
+  # `item` is from an item page's Open in Workbench: the row picked opens it.
   def handle_event("toggle_switcher", params, %{assigns: %{active?: true}} = socket) do
-    if socket.assigns.switcher,
+    item = if is_binary(params["item"]), do: {params["item"], params["behind"]}
+
+    if socket.assigns.switcher && socket.assigns.switcher_item == item,
       do: {:noreply, close_switcher(socket)},
-      else: {:noreply, open_switcher(socket, switcher_anchor(params))}
+      else:
+        {:noreply,
+         socket |> open_switcher(switcher_anchor(params)) |> assign(:switcher_item, item)}
   end
 
   def handle_event("close_switcher", _params, socket),
@@ -930,6 +968,7 @@ defmodule AlterneraWeb.WorkbenchLive do
       )
       when kind in ["name", "new", "rename"] do
     shown? = frame_shown?(socket.assigns)
+    item = socket.assigns.switcher_item
     asking = if kind == "new", do: ask_before_leaving(socket), else: :leave
 
     case with(:leave <- asking, do: save_name(socket, String.to_existing_atom(kind), name)) do
@@ -939,7 +978,7 @@ defmodule AlterneraWeb.WorkbenchLive do
       {:ok, socket} ->
         socket = socket |> close_switcher() |> refresh_saved_list()
         empty_open? = shown? and Tabs.empty?(socket.assigns.tabs)
-        {:noreply, assign(socket, :empty_open?, empty_open?)}
+        {:noreply, socket |> assign(:empty_open?, empty_open?) |> open_picked(item)}
 
       {:error, message} ->
         form = to_form(params, as: :workbench, errors: [name: {message, []}])
@@ -957,6 +996,16 @@ defmodule AlterneraWeb.WorkbenchLive do
   # empty one in its empty frame). Its tick (`"activate" => "true"`) only
   # makes it the active one: the frame stays as it was, open (showing the
   # chosen one) or minimised, so what is opened next lands there.
+  #
+  # Picked for an item's page (`switcher_item`), it opens that item.
+  def handle_event(
+        "switch",
+        %{"id" => target},
+        %{assigns: %{active?: true, switcher_item: {_key, _behind} = item}} = socket
+      )
+      when target != "none",
+      do: {:noreply, socket |> close_switcher() |> switch_to(target, true) |> open_picked(item)}
+
   def handle_event("switch", %{"id" => target} = params, %{assigns: %{active?: true}} = socket) do
     activate? = params["activate"] == "true"
     minimised? = activate? and not frame_shown?(socket.assigns)
@@ -997,6 +1046,13 @@ defmodule AlterneraWeb.WorkbenchLive do
   end
 
   # A link's item (`Components.ItemLink`), in the page's tenant.
+  def handle_event(
+        "open",
+        %{"item" => key, "behind" => behind},
+        %{assigns: %{active?: true, none?: false}} = socket
+      ),
+      do: {:noreply, open_from_page(socket, key, behind)}
+
   def handle_event("open", %{"item" => key}, %{assigns: %{active?: true}} = socket) do
     {:noreply, open_requested(socket, key, socket.assigns.page_tenant_id)}
   end
@@ -1718,7 +1774,27 @@ defmodule AlterneraWeb.WorkbenchLive do
     |> assign(:held, for(%{id: id} <- saved, Saved.held_elsewhere?(id), do: id))
   end
 
-  defp close_switcher(socket), do: socket |> assign(:switcher, nil) |> assign(:name_form, nil)
+  defp close_switcher(socket),
+    do: assign(socket, switcher: nil, name_form: nil, switcher_item: nil)
+
+  # Not when the switch did not happen: the page stays, and was told why.
+  defp open_picked(socket, nil), do: socket
+  defp open_picked(%{assigns: %{none?: true}} = socket, _item), do: socket
+  defp open_picked(socket, {key, behind}), do: open_from_page(socket, key, behind)
+
+  # An item's own page opens it as a tab. The page goes to `behind`, so that
+  # the item is not open twice; it stays when the tab did not open.
+  defp open_from_page(socket, key, "/" <> _path = behind) do
+    tenant_id = socket.assigns.page_tenant_id
+    socket = open_item(socket, key, tenant_id)
+
+    if open_key(socket.assigns.tabs, key, tenant_id),
+      do: push_event(socket, "workbench:behind", %{href: behind}),
+      else: socket
+  end
+
+  defp open_from_page(socket, key, _none),
+    do: open_requested(socket, key, socket.assigns.page_tenant_id)
 
   # The user's named Workbenches in the page's tenant, for the command
   # palette's Switch Workbench entries (`palette_entries/1`) as well as the
@@ -2183,7 +2259,7 @@ defmodule AlterneraWeb.WorkbenchLive do
     case load_tab(socket, key, tenant_id) do
       {:ok, tab} ->
         socket
-        |> change(&Tabs.open(&1, tab))
+        |> change(&(&1 |> beside_search(tab) |> Tabs.open(tab)))
         |> push_event("workbench:opened", %{key: tab.key})
 
       {:error, {:turned_off, name}} ->
@@ -2195,6 +2271,18 @@ defmodule AlterneraWeb.WorkbenchLive do
         socket
     end
   end
+
+  # In a split, what is opened from a search goes to the next pane, so the
+  # results stay in sight. Another search opens where the user is.
+  defp beside_search(%{minimised?: false, panes: [_, _ | _]} = tabs, %{type: type})
+       when type != SearchItem do
+    case Tabs.selected(tabs) do
+      %{type: SearchItem} -> Tabs.focus(tabs, rem(tabs.focused + 1, length(tabs.panes)))
+      _other -> tabs
+    end
+  end
+
+  defp beside_search(tabs, _tab), do: tabs
 
   defp load_tab(socket, key, tenant_id) do
     Host.load(key, %{

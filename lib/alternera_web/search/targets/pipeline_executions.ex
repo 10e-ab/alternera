@@ -35,6 +35,7 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
   require Ash.Query
   require Logger
 
+  import AlterneraWeb.Search.RowOpen, only: [row_open: 1]
   import AlterneraWeb.Components.AlterneraExpandableTable
   import AlterneraWeb.Components.HttpExchangeComponents, only: [method_badge: 1]
 
@@ -50,6 +51,7 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
   alias Alternera.Search.TimelinePipelineExecutions
   alias Alternera.Search.Types
   alias AlterneraWeb.Components.OutsideMark
+  alias AlterneraWeb.Filters.FilterField
   alias AlterneraWeb.ProxyMonitor.FilterHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraWeb.Search.ExtraColumns
@@ -486,6 +488,7 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
 
   # -- rendering --
 
+  attr :dom_prefix, :string, default: ""
   attr :filters, :map, required: true
   attr :filter_errors, :map, default: %{}
 
@@ -496,6 +499,7 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
     ~H"""
     <.alternera_filter_text_input
       label="Pipeline"
+      id={FilterField.dom_id(@dom_prefix, "filters[pipeline]")}
       name="filters[pipeline]"
       value={@filters["pipeline"] || ""}
       placeholder="checkout|auth"
@@ -505,16 +509,18 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
       name="filters[outcome]"
       value={@filters["outcome"] || ""}
       options={[{"All", ""}, {"Succeeded", "succeeded"}, {"Failed", "failed"}]}
-      id="pipeline-execution-outcome-filter"
+      id={@dom_prefix <> "pipeline-execution-outcome-filter"}
     />
     <.alternera_filter_text_input
       label="Host"
+      id={FilterField.dom_id(@dom_prefix, "filters[host]")}
       name="filters[host]"
       value={@filters["host"] || ""}
       placeholder="api.example.com"
     />
     <.alternera_filter_text_input
       label="URL"
+      id={FilterField.dom_id(@dom_prefix, "filters[url]")}
       name="filters[url]"
       value={@filters["url"] || ""}
       placeholder="/api/orders"
@@ -524,16 +530,18 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
       name="filters[method]"
       value={@filters["method"] || ""}
       options={@method_options}
-      id="pipeline-execution-method-filter"
+      id={@dom_prefix <> "pipeline-execution-method-filter"}
     />
     <.alternera_filter_text_input
       label="Status"
+      id={FilterField.dom_id(@dom_prefix, "filters[status]")}
       name="filters[status]"
       value={@filters["status"] || ""}
       placeholder="200|5xx"
     />
     <.alternera_filter_text_input
       label="Processing ≥ (ms)"
+      id={FilterField.dom_id(@dom_prefix, "filters[min_time]")}
       name="filters[min_time]"
       value={@filters["min_time"] || ""}
       placeholder="0.5"
@@ -541,6 +549,7 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
     />
     <.alternera_filter_text_input
       label="Revision"
+      id={FilterField.dom_id(@dom_prefix, "filters[revision]")}
       name="filters[revision]"
       value={@filters["revision"] || ""}
       placeholder="3"
@@ -548,18 +557,21 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
     />
     <.alternera_filter_text_input
       label="Error"
+      id={FilterField.dom_id(@dom_prefix, "filters[error]")}
       name="filters[error]"
       value={@filters["error"] || ""}
       placeholder="timeout|refused"
     />
     <.alternera_filter_text_input
       label="Client"
+      id={FilterField.dom_id(@dom_prefix, "filters[client]")}
       name="filters[client]"
       value={@filters["client"] || ""}
       placeholder="name|key"
     />
     <.alternera_filter_text_input
       label="Pipeline ID"
+      id={FilterField.dom_id(@dom_prefix, "filters[pipeline_id]")}
       name="filters[pipeline_id]"
       value={@filters["pipeline_id"] || ""}
       placeholder="UUID..."
@@ -567,6 +579,7 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
     />
     <.alternera_filter_text_input
       label="Exchange ID"
+      id={FilterField.dom_id(@dom_prefix, "filters[exchange]")}
       name="filters[exchange]"
       value={@filters["exchange"] || ""}
       placeholder="UUID..."
@@ -574,6 +587,7 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
     />
     <.alternera_filter_text_input
       label="Execution ID"
+      id={FilterField.dom_id(@dom_prefix, "filters[id]")}
       name="filters[id]"
       value={@filters["id"] || ""}
       placeholder="UUID..."
@@ -582,6 +596,8 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
     """
   end
 
+  attr :dom_prefix, :string, default: ""
+  attr :open_rows?, :boolean, default: false
   attr :stream, :any, required: true
   attr :timezone, :string, required: true
   attr :displayed_count, :integer, required: true
@@ -605,7 +621,7 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
     <.alternera_expandable_table
       layout={@table_layout}
       widths_event={@column_widths_event}
-      id="pipeline-executions-search-stream"
+      id={@dom_prefix <> "pipeline-executions-search-stream"}
       expanded_ids={@expanded_rows}
       expand_event="toggle_expand"
       rows={@stream}
@@ -710,8 +726,19 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
       >
         <ExtraColumns.cell column={extra} row={row} timezone={@timezone} />
       </:col>
+      <:row_action :let={execution} :if={@open_rows?} wide>
+        <.row_open
+          :if={execution.exchange_id}
+          item={"pipeline-executions:#{execution.exchange_id}"}
+          what="the exchange's pipeline executions"
+        />
+      </:row_action>
       <:expanded :let={execution}>
-        <.pipeline_execution_row_details execution={execution} timezone={@timezone} />
+        <.pipeline_execution_row_details
+          dom_prefix={@dom_prefix}
+          execution={execution}
+          timezone={@timezone}
+        />
       </:expanded>
     </.alternera_expandable_table>
     """
@@ -764,6 +791,7 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
     """
   end
 
+  attr :dom_prefix, :string, default: ""
   attr :row, :map, required: true
   attr :timezone, :string, required: true
   attr :rest, :global, include: ~w()
@@ -771,7 +799,7 @@ defmodule AlterneraWeb.Search.Targets.PipelineExecutions do
   @impl true
   def row_details(assigns) do
     ~H"""
-    <.pipeline_execution_row_details execution={@row} timezone={@timezone} />
+    <.pipeline_execution_row_details dom_prefix={@dom_prefix} execution={@row} timezone={@timezone} />
     """
   end
 

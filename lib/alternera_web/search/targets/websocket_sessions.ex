@@ -32,6 +32,7 @@ defmodule AlterneraWeb.Search.Targets.WebSocketSessions do
   alias Alternera.Proxy.WebSocketSession
   alias Alternera.Search.{QueryBuilder, Timeline, TimelineTransferBytes}
   alias Alternera.Search.Types
+  alias AlterneraWeb.Filters.FilterField
   alias AlterneraWeb.ProxyMonitor.FilterHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraWeb.Search.ExtraColumns
@@ -388,6 +389,7 @@ defmodule AlterneraWeb.Search.Targets.WebSocketSessions do
 
   # -- rendering --
 
+  attr :dom_prefix, :string, default: ""
   attr :filters, :map, required: true
   attr :filter_errors, :map, default: %{}
 
@@ -396,12 +398,14 @@ defmodule AlterneraWeb.Search.Targets.WebSocketSessions do
     ~H"""
     <.alternera_filter_text_input
       label="URL"
+      id={FilterField.dom_id(@dom_prefix, "filters[url]")}
       name="filters[url]"
       value={@filters["url"] || ""}
       placeholder="wss://echo|/chat"
     />
     <.alternera_filter_text_input
       label="Upstream Host"
+      id={FilterField.dom_id(@dom_prefix, "filters[upstream_host]")}
       name="filters[upstream_host]"
       value={@filters["upstream_host"] || ""}
       placeholder="echo.example.com|api"
@@ -411,10 +415,11 @@ defmodule AlterneraWeb.Search.Targets.WebSocketSessions do
       name="filters[status]"
       value={@filters["status"] || ""}
       options={[{"All", ""}, {"Open", "open"}, {"Closed", "closed"}]}
-      id="ws-session-status-filter"
+      id={@dom_prefix <> "ws-session-status-filter"}
     />
     <.alternera_filter_text_input
       label="Close Code"
+      id={FilterField.dom_id(@dom_prefix, "filters[close_code]")}
       name="filters[close_code]"
       value={@filters["close_code"] || ""}
       placeholder="1006 or 1000,1011"
@@ -422,6 +427,7 @@ defmodule AlterneraWeb.Search.Targets.WebSocketSessions do
     />
     <.alternera_filter_text_input
       label="Inbound Conn ID"
+      id={FilterField.dom_id(@dom_prefix, "filters[inbound_connection_id]")}
       name="filters[inbound_connection_id]"
       value={@filters["inbound_connection_id"] || ""}
       placeholder="UUID..."
@@ -429,6 +435,7 @@ defmodule AlterneraWeb.Search.Targets.WebSocketSessions do
     />
     <.alternera_filter_text_input
       label="Session ID"
+      id={FilterField.dom_id(@dom_prefix, "filters[id]")}
       name="filters[id]"
       value={@filters["id"] || ""}
       placeholder="UUID..."
@@ -437,6 +444,8 @@ defmodule AlterneraWeb.Search.Targets.WebSocketSessions do
     """
   end
 
+  attr :dom_prefix, :string, default: ""
+  attr :open_rows?, :boolean, default: false
   attr :stream, :any, required: true
   attr :timezone, :string, required: true
   attr :displayed_count, :integer, required: true
@@ -454,10 +463,11 @@ defmodule AlterneraWeb.Search.Targets.WebSocketSessions do
   def results_table(assigns) do
     ~H"""
     <.websocket_session_table
+      dom_prefix={@dom_prefix}
       table_layout={@table_layout}
       column_widths_event={@column_widths_event}
       extra_columns={ExtraColumns.of(table_columns())}
-      id="ws-sessions-stream"
+      id={@dom_prefix <> "ws-sessions-stream"}
       stream={@stream}
       timezone={@timezone}
       empty_message={@empty_message}
@@ -524,6 +534,7 @@ defmodule AlterneraWeb.Search.Targets.WebSocketSessions do
     """
   end
 
+  attr :dom_prefix, :string, default: ""
   attr :row, :map, required: true
   attr :timezone, :string, required: true
   attr :peek, :map, default: nil
@@ -533,6 +544,7 @@ defmodule AlterneraWeb.Search.Targets.WebSocketSessions do
   def row_details(assigns) do
     ~H"""
     <.websocket_session_details
+      dom_prefix={@dom_prefix}
       session={@row}
       timezone={@timezone}
       actions={false}

@@ -16,6 +16,8 @@ defmodule AlterneraWeb.Components.ItemLink do
 
   use Phoenix.Component
 
+  import AlterneraWeb.Components.Icon, only: [icon: 1]
+
   alias AlterneraWeb.Workbench
 
   attr :item, :string, required: true, doc: "the item's key, `trace:<exchange id>`"
@@ -59,6 +61,46 @@ defmodule AlterneraWeb.Components.ItemLink do
     ~H"""
     <button type="button" data-workbench-open={@item} class={@class} {@rest}>
       {render_slot(@inner_block)}
+    </button>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :item, :string, required: true, doc: "the key of the item the page shows"
+
+  attr :disabled_why, :string,
+    default: nil,
+    doc: "why the page cannot be opened as a tab now; its tooltip"
+
+  attr :compact, :boolean, default: false, doc: "the icon alone, for a bar with much in it"
+  attr :small, :boolean, default: false, doc: "the small button, for a row of tools"
+
+  attr :stay, :boolean,
+    default: false,
+    doc: "the page stays where it is, for one that is more than the item (Search)"
+
+  @doc """
+  An item page's own way into a tab. With No Workbench chosen the hook opens
+  the switcher under it instead, to pick the Workbench the item opens in
+  (`data-workbench-choose`).
+  """
+  def open_in_workbench(assigns) do
+    ~H"""
+    <button
+      type="button"
+      id={@id}
+      data-workbench-open={@item}
+      data-workbench-choose
+      data-workbench-stay={@stay}
+      class={[
+        "alternera-btn alternera-btn-secondary shrink-0",
+        (@compact or @small) && "alternera-btn-sm"
+      ]}
+      disabled={@disabled_why != nil}
+      title={@disabled_why || (@compact && "Open in Workbench")}
+    >
+      <.icon name="hero-briefcase" class={if(@compact, do: "w-4 h-4", else: "w-4 h-4 mr-1.5")} />
+      <span class={@compact && "sr-only"}>Open in Workbench</span>
     </button>
     """
   end

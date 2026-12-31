@@ -208,7 +208,7 @@ defmodule AlterneraWeb.TestsLive.EditorFlowTest do
     assert has_element?(view, "#p0-test-flow-horizontal")
     refute has_element?(view, "#p0-test-editor-fields")
 
-    editor = with_target(view, "#test-editor-component-#{test.id}")
+    editor = with_target(view, "#p0-test-editor-component-#{test.id}")
     render_click(editor, "select_node", %{"path" => "match"})
     assert has_element?(view, "#p0-test-flow-horizontal-node-match", "2 conditions")
     assert has_element?(view, "#p0-test-flow-horizontal-panel", "starts_with https://flow")
@@ -228,7 +228,7 @@ defmodule AlterneraWeb.TestsLive.EditorFlowTest do
     assert has_element?(view, "#wb-test-editor-save")
     refute has_element?(view, "#p0-test-editor-edit")
 
-    editor = with_target(view, "#test-editor-component-#{test.id}")
+    editor = with_target(view, "#p0-test-editor-component-#{test.id}")
     assert has_element?(view, "#p0-test-flow-edit.alternera-test-flow-edit[data-column='answer']")
     assert has_element?(view, "#p0-test-flow-edit #p0-test-editor-fields")
     assert has_element?(view, "#p0-test-flow-horizontal")
@@ -268,7 +268,7 @@ defmodule AlterneraWeb.TestsLive.EditorFlowTest do
     _ = render(view)
 
     assert has_element?(view, "#p0-test-flow-edit[data-event='test_touched'][data-dirty='false']")
-    render_click(with_target(view, "#test-editor-component-#{other.id}"), "test_touched", %{})
+    render_click(with_target(view, "#p0-test-editor-component-#{other.id}"), "test_touched", %{})
     _ = render(view)
     refute has_element?(view, "#wb-test-editor-save[disabled]")
 
@@ -316,7 +316,7 @@ defmodule AlterneraWeb.TestsLive.EditorFlowTest do
   test "Text has the sidebar right of the text, on what the text holds", ctx do
     test = mock(ctx)
     view = open(ctx, test, "text")
-    editor = with_target(view, "#test-editor-component-#{test.id}")
+    editor = with_target(view, "#p0-test-editor-component-#{test.id}")
 
     assert has_element?(view, ".alternera-test-text-side #p0-test-text")
     assert has_element?(view, "#p0-test-text-sidebar-output", ~s({"ok":true}))
@@ -396,7 +396,7 @@ defmodule AlterneraWeb.TestsLive.EditorFlowTest do
   test "an edit in Text is on the canvas when the layout comes back", ctx do
     test = mock(ctx)
     view = open(ctx, test, "text")
-    editor = with_target(view, "#test-editor-component-#{test.id}")
+    editor = with_target(view, "#p0-test-editor-component-#{test.id}")
 
     render_click(editor, "test_text_change", %{
       "text" => "name: Renamed\ntype: mock\nstatus_code: 418\n"
@@ -492,7 +492,7 @@ defmodule AlterneraWeb.TestsLive.EditorFlowTest do
       })
 
       view = executions(ctx, "horizontal")
-      editor = with_target(view, "#test-editor-component-#{ctx.subject.id}")
+      editor = with_target(view, "#p0-test-editor-component-#{ctx.subject.id}")
       render_click(editor, "select_node", %{"path" => "request_assertions"})
 
       panel = "#p0-test-flow-executions-horizontal-panel"
@@ -526,7 +526,7 @@ defmodule AlterneraWeb.TestsLive.EditorFlowTest do
 
     test "the time range is the address's, read and written", ctx do
       view = executions(ctx, "horizontal")
-      editor = with_target(view, "#test-editor-component-#{ctx.subject.id}")
+      editor = with_target(view, "#p0-test-editor-component-#{ctx.subject.id}")
 
       render_click(editor, "test_executions_address", %{"time_range" => "week"})
       assert has_element?(view, "#p0-test-executions-filter option[selected][value='week']")

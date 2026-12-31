@@ -1,4 +1,8 @@
-<div id="advanced-search-tab" phx-hook="AdvancedSearchTab" data-palette-section="Filters">
+<div
+  id={@dom_prefix <> "advanced-search-tab"}
+  phx-hook="AdvancedSearchTab"
+  data-palette-section="Filters"
+>
   <%!-- Advanced Search Component --%>
   <div class={[
     "alternera-card mb-6 transition-all",
@@ -30,13 +34,13 @@
              toggle and the actions keep the first; one line from `sm` up. --%>
         <div class="max-sm:order-last basis-full sm:basis-auto flex flex-wrap items-center gap-2 min-w-0">
           <form
-            id="advanced-search-time-range-form"
+            id={@dom_prefix <> "advanced-search-time-range-form"}
             phx-change="time_range_changed"
             phx-target={@myself}
           >
             <.range_select
               compact
-              id="advanced-search-time-range-compact"
+              id={@dom_prefix <> "advanced-search-time-range-compact"}
               name="filters[time_range]"
               range={@filters["time_range"] || ""}
               anchor={@filters["time_at"]}
@@ -47,7 +51,7 @@
           </form>
           <form
             :if={@filters["time_range"] == "custom"}
-            id="advanced-search-date-range-form"
+            id={@dom_prefix <> "advanced-search-date-range-form"}
             phx-change="update_filters"
             phx-target={@myself}
             class="flex items-center gap-2"
@@ -87,7 +91,7 @@
             />
           </span>
           <.search_timing
-            id="advanced-search-timing-collapsed"
+            id={@dom_prefix <> "advanced-search-timing-collapsed"}
             class="ml-3"
             search_elapsed_ms={@search_elapsed_ms}
             search_loading={@search_loading}
@@ -161,6 +165,7 @@
     <%= unless @search_filters_collapsed do %>
       <div class="p-4">
         <.advanced_search
+          dom_prefix={@dom_prefix}
           query={@query_structure}
           fields={@fields}
           collapsed={false}
@@ -224,13 +229,13 @@
               phx-change="update_filters"
               phx-submit="advanced_search"
               phx-target={@myself}
-              id="advanced-time-filter"
+              id={@dom_prefix <> "advanced-time-filter"}
             >
               <div class="flex flex-col gap-3">
                 <%!-- Time Range Row: Time Range + optional From/To + Timezone --%>
                 <div class="flex items-end gap-4 flex-wrap">
                   <.range_select
-                    id="advanced-search-time-range"
+                    id={@dom_prefix <> "advanced-search-time-range"}
                     name="filters[time_range]"
                     range={@filters["time_range"] || ""}
                     anchor={@filters["time_at"]}
@@ -242,6 +247,7 @@
                   <.alternera_filter_text_input
                     :if={@filters["time_range"] == "custom"}
                     label="From Date"
+                    id={FilterField.dom_id(@dom_prefix, "filters[date_from]")}
                     name="filters[date_from]"
                     value={@filters["date_from"] || ""}
                     type="datetime-local"
@@ -250,6 +256,7 @@
                   <.alternera_filter_text_input
                     :if={@filters["time_range"] == "custom"}
                     label="To Date"
+                    id={FilterField.dom_id(@dom_prefix, "filters[date_to]")}
                     name="filters[date_to]"
                     value={@filters["date_to"] || ""}
                     type="datetime-local"
@@ -272,7 +279,7 @@
                     />
                   </span>
                   <.search_timing
-                    id="advanced-search-timing"
+                    id={@dom_prefix <> "advanced-search-timing"}
                     class="ml-3"
                     search_elapsed_ms={@search_elapsed_ms}
                     search_loading={@search_loading}
@@ -331,7 +338,7 @@
 
   <%!-- Save Search Dialog --%>
   <.alternera_modal
-    id="save-search-modal"
+    id={@dom_prefix <> "save-search-modal"}
     show={@show_save_dialog}
     title={if @current_saved_search, do: "Update Search", else: "Save Search"}
     on_cancel="hide_save_dialog"
@@ -343,7 +350,7 @@
         for={@save_form}
         phx-submit="save_search"
         phx-target={@myself}
-        id="save-search-form"
+        id={@dom_prefix <> "save-search-form"}
       >
         <div class="space-y-4">
           <div>
@@ -384,7 +391,7 @@
             <.input
               type="checkbox"
               name="link_table_layout"
-              id="link-table-layout-checkbox"
+              id={@dom_prefix <> "link-table-layout-checkbox"}
               checked={true}
               label={
                 if @table_layout,
@@ -398,13 +405,13 @@
               <input
                 type="checkbox"
                 name="shared"
-                id="shared-checkbox"
+                id={@dom_prefix <> "shared-checkbox"}
                 value="true"
                 checked={(@current_saved_search && @current_saved_search.shared) || false}
                 class="alternera-check"
               />
               <label
-                for="shared-checkbox"
+                for={@dom_prefix <> "shared-checkbox"}
                 class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300"
               >
                 Share with all users in this tenant
@@ -435,7 +442,7 @@
 
   <%!-- Load Search Dialog --%>
   <.alternera_modal
-    id="load-search-modal"
+    id={@dom_prefix <> "load-search-modal"}
     show={@show_load_dialog}
     title="Load Saved Search"
     on_cancel="hide_load_dialog"

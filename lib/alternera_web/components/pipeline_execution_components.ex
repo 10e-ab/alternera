@@ -974,6 +974,10 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
   on the exchange (`ExchangeChanges.changes/1`) on the right, stacked below
   `xl`; the View Exchange / View pipeline actions under both.
   """
+  attr :dom_prefix, :string,
+    default: "",
+    doc: "goes before every DOM id, for a second one on the page"
+
   attr :execution, :map, required: true
   attr :changes, :map, default: nil, doc: "`ExchangeChanges.t()`, nil while not read"
   attr :timezone, :string, default: "UTC"
@@ -986,7 +990,7 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
 
   def pipeline_execution_row_details(assigns) do
     ~H"""
-    <div id={"pipeline-execution-row-#{@execution.id}"}>
+    <div id={"#{@dom_prefix}pipeline-execution-row-#{@execution.id}"}>
       <div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
         <div class="min-w-0">
           <.pipeline_execution_details
@@ -1008,7 +1012,7 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
           <.steps_section execution={@execution} return_to={@return_to} viewer={@viewer} />
           <ExchangeChanges.changes
             :if={@changes}
-            id={"pipeline-changes-#{@execution.id}"}
+            id={"#{@dom_prefix}pipeline-changes-#{@execution.id}"}
             changes={@changes}
           />
         </div>

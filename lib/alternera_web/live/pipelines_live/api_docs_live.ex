@@ -10,7 +10,8 @@ defmodule AlterneraWeb.PipelinesLive.ApiDocsLive do
   (`"METHOD /path"`) opens the docs at that operation; a patch of it moves
   there. The page reads the definition again on every write in the tenant
   (`ApiDefinitions.topic/1`), so a save shows the new revision, and sends
-  the reader back to the APIs tab when the definition is gone. A
+  the reader back to the APIs tab when the definition is gone. The page keeps
+  the version picked in the panel, for its Open in Workbench. A
   click on a link here opens `Workbench.ApiDocsItem` instead.
   """
 
@@ -20,7 +21,9 @@ defmodule AlterneraWeb.PipelinesLive.ApiDocsLive do
 
   alias Alternera.Pipelines.ApiDefinitions
   alias AlterneraWeb.Components.ApiDocsPanel
+  alias AlterneraWeb.Components.ItemLink
   alias AlterneraWeb.PipelinesLive.ApiDefinitionForm
+  alias AlterneraWeb.Workbench.ApiDocsItem
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
 
@@ -56,6 +59,7 @@ defmodule AlterneraWeb.PipelinesLive.ApiDocsLive do
          |> assign(:current_uri, path(id))
          |> assign(:tenant_id, tenant_id)
          |> assign(:definition, definition)
+         |> assign(:version, nil)
          |> assign(:page_title, "API docs: #{definition.name}")}
 
       {:error, message} ->
@@ -90,6 +94,9 @@ defmodule AlterneraWeb.PipelinesLive.ApiDocsLive do
         {:noreply, socket |> put_flash(:error, message) |> push_navigate(to: @apis_path)}
     end
   end
+
+  def handle_info({:api_docs_version, :page, version}, socket),
+    do: {:noreply, assign(socket, :version, version)}
 
   def handle_info(_message, socket), do: {:noreply, socket}
 
@@ -166,6 +173,12 @@ defmodule AlterneraWeb.PipelinesLive.ApiDocsLive do
           <.help_link topic={:api_docs_page} />
         </.page_heading>
       </:heading>
+      <:actions>
+        <ItemLink.open_in_workbench
+          id="api-docs-page-open-in-workbench"
+          item={ApiDocsItem.key(@tenant_id, to_string(@definition.id), @operation, version: @version)}
+        />
+      </:actions>
       <.live_component
         module={ApiDocsPanel}
         id="api-docs-page"
@@ -173,6 +186,8 @@ defmodule AlterneraWeb.PipelinesLive.ApiDocsLive do
         definition_id={to_string(@definition.id)}
         revision={@definition.revision}
         operation={@operation}
+        version={@version}
+        keep_version={:page}
         current_user={@current_user}
         show_heading={false}
       />

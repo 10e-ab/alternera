@@ -48,7 +48,9 @@ defmodule AlterneraWeb.Workbench do
   (`Workbench.ApiDefinitionHistoryItem`), and its docs,
   `"api-docs:<tenant id>:<definition id>"` (`Workbench.ApiDocsItem`), and a
   resource package's own item, `"resource-ui:<tenant id>:<owner>:<item id>"`
-  with `?arg=<value>` (`Workbench.ResourceUiItem`).
+  with `?arg=<value>` (`Workbench.ResourceUiItem`), and a search,
+  `"search:new?<query>"` with the query of its page, which opens as
+  `"search:<uuid>"` (`Workbench.SearchItem`).
   Two ways in:
 
     * **a link**, `<.item_link item="trace:<id>">`
@@ -91,6 +93,7 @@ defmodule AlterneraWeb.Workbench do
   alias AlterneraWeb.Workbench.ReverseSiteItem
   alias AlterneraWeb.Workbench.SchemaHistoryItem
   alias AlterneraWeb.Workbench.SchemaItem
+  alias AlterneraWeb.Workbench.SearchItem
   alias AlterneraWeb.Workbench.TestEditorItem
   alias AlterneraWeb.Workbench.TestExecutionItem
   alias AlterneraWeb.Workbench.TraceItem
@@ -381,7 +384,8 @@ defmodule AlterneraWeb.Workbench do
           ApiDefinitionItem,
           ApiDefinitionHistoryItem,
           ApiDocsItem,
-          ResourceUiItem
+          ResourceUiItem,
+          SearchItem
         ],
         &{&1.type(), &1}
       )

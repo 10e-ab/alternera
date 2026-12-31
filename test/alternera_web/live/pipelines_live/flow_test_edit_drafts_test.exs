@@ -106,7 +106,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestEditDraftsTest do
 
       assert_push_event(view, "pipeline_test_text:diagnostics", %{diagnostics: [_ | _]})
       assert view |> element("#pipeline-flow-test-bar-name") |> render() == name
-      assert has_element?(view, "[id$=pipeline-test-text-unreadable][phx-hook=UnsavedGuard]")
+
+      assert has_element?(
+               view,
+               "[id$=pipeline-test-text-unreadable][phx-hook=UnsavedGuard][data-unsaved-text]"
+             )
 
       view
       |> element("[id$=pipeline-test-text]")

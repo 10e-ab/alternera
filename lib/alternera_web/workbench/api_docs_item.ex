@@ -8,9 +8,11 @@ defmodule AlterneraWeb.Workbench.ApiDocsItem do
   may read the definition. The Docs page (`PipelinesLive.ApiDocsLive`) is
   the same at an address to share (`path/1`).
 
-  A key may end in `?operation=<METHOD /path>` (`key/3`): the docs open at
-  that operation, and asked again with another one, the open tab moves
-  there (`open_key/2`, `reopen/2`). The tab keeps the revision it read when
+  A key may end in `?operation=<METHOD /path>` and `version=<release>`
+  (`key/4`): the docs open at that operation of that release, and asked again
+  with another, the open tab moves there (`open_key/2`, `reopen/2`). An empty
+  `version` is the saved definition; none leaves an open tab at its own. The
+  tab keeps the revision it read when
   it opened; the editor's own Docs sub-tab follows saves. The footer's Edit
   opens the definition's editor, for the roles that may write it.
   """
@@ -27,12 +29,17 @@ defmodule AlterneraWeb.Workbench.ApiDocsItem do
 
   @doc """
   The Workbench key of a definition's Docs tab, at `operation`
-  (`"METHOD /path"`, nil for none).
+  (`"METHOD /path"`, nil for none) and, with `version:`, at that release
+  (nil for the saved definition).
   """
-  @spec key(String.t(), String.t(), String.t() | nil) :: String.t()
-  def key(tenant_id, definition_id, operation \\ nil) do
+  @spec key(String.t(), String.t(), String.t() | nil, version: String.t() | nil) :: String.t()
+  def key(tenant_id, definition_id, operation \\ nil, opts \\ []) do
+    query =
+      if(operation, do: [operation: operation], else: []) ++
+        for {:version, version} <- opts, do: {:version, version || ""}
+
     "api-docs:#{tenant_id}:#{definition_id}" <>
-      if(operation, do: "?" <> URI.encode_query(operation: operation), else: "")
+      if(query == [], do: "", else: "?" <> URI.encode_query(query))
   end
 
   # ---- Item ----------------------------------------------------------------
@@ -43,7 +50,8 @@ defmodule AlterneraWeb.Workbench.ApiDocsItem do
   @impl Workbench.Item
   def valid_id?(id), do: parse_id(id) != :error
 
-  # `<tenant id>:<definition id>`, then `?operation=` or nothing.
+  # `<tenant id>:<definition id>`, then `?operation=` and `version=` or
+  # nothing: `{tenant_id, definition_id, query}`.
   defp parse_id(id) do
     {base, query} =
       case String.split(id, "?", parts: 2) do
@@ -53,7 +61,7 @@ defmodule AlterneraWeb.Workbench.ApiDocsItem do
 
     with [tenant_id, definition_id] <- String.split(base, ":"),
          true <- uuid?(tenant_id) and uuid?(definition_id) do
-      {tenant_id, definition_id, operation(query)}
+      {tenant_id, definition_id, URI.decode_query(query)}
     else
       _other -> :error
     end
@@ -61,18 +69,22 @@ defmodule AlterneraWeb.Workbench.ApiDocsItem do
 
   defp uuid?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
 
-  defp operation(query),
-    do: query |> URI.decode_query() |> Map.get("operation") |> ApiDocsPanel.operation()
+  defp operation(query), do: ApiDocsPanel.operation(query["operation"])
+
+  # The panel takes it only while it is a release.
+  defp version(%{"version" => version}) when version != "", do: version
+  defp version(_query), do: nil
 
   @impl Workbench.Item
   def path(id) do
-    {tenant_id, definition_id, operation} = parse_id(id)
+    {tenant_id, definition_id, query} = parse_id(id)
+    operation = operation(query)
     {"/pipelines/apis/#{definition_id}/docs", tenant_id: tenant_id, operation: operation}
   end
 
   @impl Workbench.Item
   def load(id, %{current_user: user}) do
-    {tenant_id, definition_id, operation} = parse_id(id)
+    {tenant_id, definition_id, query} = parse_id(id)
 
     case ApiDefinitionForm.get(definition_id, tenant_id, user) do
       {:ok, definition} ->
@@ -82,10 +94,10 @@ defmodule AlterneraWeb.Workbench.ApiDocsItem do
            definition_id: to_string(definition.id),
            name: definition.name,
            revision: definition.revision,
-           operation: operation,
+           operation: operation(query),
            # The version picked in the panel, kept while another tab is
            # selected (`ApiDocsPanel`'s `keep_version`).
-           version: nil,
+           version: version(query),
            can_edit?: PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant_id))
          }}
 
@@ -106,7 +118,7 @@ defmodule AlterneraWeb.Workbench.ApiDocsItem do
   @impl Workbench.Item
   def open_key(id, tabs) do
     case parse_id(id) do
-      {tenant_id, definition_id, _operation} ->
+      {tenant_id, definition_id, _query} ->
         key = key(tenant_id, definition_id)
         if Enum.any?(tabs, &(&1.key == key)), do: key
 
@@ -115,14 +127,15 @@ defmodule AlterneraWeb.Workbench.ApiDocsItem do
     end
   end
 
-  # Asked again at another operation: the open tab moves there.
+  # Asked again at another operation or version: the open tab moves there.
   @impl Workbench.Item
   def reopen(id, %{state: state}) do
     case parse_id(id) do
-      {_tenant_id, _definition_id, operation} when is_binary(operation) ->
-        %{state | operation: operation}
+      {_tenant_id, _definition_id, query} ->
+        version = if is_map_key(query, "version"), do: version(query), else: state.version
+        %{state | operation: operation(query) || state.operation, version: version}
 
-      _other ->
+      :error ->
         state
     end
   end

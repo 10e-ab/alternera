@@ -6,9 +6,8 @@ defmodule Alternera.Credo.Check.ItemLink do
     param_defaults: [
       files: [~r{^lib/alternera_web/}],
       excluded: [
-        # The component, and a page's button that opens its own item as a tab.
+        # The component.
         ~r{^lib/alternera_web/components/item_link\.ex$},
-        ~r{^lib/alternera_web/live/item_live\.ex$},
         # What `open_or_queue/3` is made of.
         ~r{^lib/alternera_web/workbench\.ex$}
       ]

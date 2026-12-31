@@ -92,6 +92,12 @@ defmodule AlterneraWeb.AlterneraCoreComponents do
         "where the panel was centred before it was pinned): the panel grows " <>
         "down from there, capped at the viewport. Centred until that is set"
 
+  attr :escape, :boolean,
+    default: true,
+    doc:
+      "whether Escape sends `on_cancel`; false while a dialog drawn inside this one " <>
+        "takes it (a search tab's in the Workbench)"
+
   attr :close_button, :boolean,
     default: true,
     doc:
@@ -160,7 +166,7 @@ defmodule AlterneraWeb.AlterneraCoreComponents do
       role="dialog"
       aria-modal="true"
       phx-hook="ModalFocus"
-      phx-window-keydown={@on_cancel}
+      phx-window-keydown={if(@escape, do: @on_cancel)}
       phx-key="escape"
       phx-target={@on_cancel_target}
       phx-mounted={show_modal_transition(@id)}

@@ -58,6 +58,38 @@ defmodule AlterneraWeb.PipelinesLive.ApiDocsLiveTest do
       assert has_element?(view, ~s(#api-docs-page-panel[phx-hook="ApiDocs"][data-try="true"]))
       assert has_element?(view, ~s(#api-docs-page-panel[data-operation=""]))
       assert has_element?(view, "#api-docs-page-version option", "Saved definition (draft)")
+
+      key = "api-docs:#{ctx.tenant.id}:#{ctx.definition.id}?version="
+      button = "#api-docs-page-open-in-workbench[data-workbench-choose]"
+      assert has_element?(view, "#{button}[data-workbench-open='#{key}']")
+    end
+
+    test "Open in Workbench opens the version picked on the page", ctx do
+      {:ok, _release} =
+        Versions.release(ctx.tenant.id, ctx.definition.id, "1.0.0", actor: ctx.user)
+
+      {:ok, view, _html} = live(ctx.conn, ApiDocsLive.path(ctx.definition.id))
+      view |> form("#api-docs-page-version-form", %{"version" => "1.0.0"}) |> render_change()
+      assert has_element?(view, ~s(#api-docs-page-panel[data-version="1.0.0"]))
+
+      key = ApiDocsItem.key(ctx.tenant.id, ctx.definition.id, nil, version: "1.0.0")
+      assert has_element?(view, "#api-docs-page-open-in-workbench[data-workbench-open='#{key}']")
+
+      tab = open_workbench(ctx.conn, key)
+      assert has_element?(tab, ~s(#p0-api-docs-panel[data-version="1.0.0"]))
+
+      # Asked for from a page on the saved definition, the open tab moves there;
+      # a link that names no version leaves it.
+      docs = &ApiDocsItem.key(ctx.tenant.id, ctx.definition.id, "GET /orders", &1)
+      render_hook(tab, "open", %{"item" => docs.(version: nil)})
+      assert has_element?(tab, ~s(#p0-api-docs-panel[data-version=""]))
+      render_hook(tab, "open", %{"item" => docs.(version: "1.0.0")})
+      render_hook(tab, "open", %{"item" => docs.([])})
+      assert has_element?(tab, ~s(#p0-api-docs-panel[data-version="1.0.0"]))
+
+      # Not a release: the saved definition.
+      render_hook(tab, "open", %{"item" => docs.(version: "9.9.9")})
+      assert has_element?(tab, ~s(#p0-api-docs-panel[data-version=""]))
     end
 
     test "opens at the operation in its address, and a patch moves there", ctx do

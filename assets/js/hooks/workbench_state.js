@@ -283,6 +283,30 @@ export function itemToOpen(el) {
   return item ? item : null;
 }
 
+// Where the page behind goes once its item is open as a tab, so that the item
+// is not there twice: the page the user came from, with its filters, or else
+// the list the item belongs to. Never to another tenant, which would put the
+// tab aside: a page of another is passed over, and the list gets this one's.
+// An address without a tenant is in `ownTenant`, the user's own. Nor to a page
+// that makes something new (`/tests/new`, `/pipelines/new/flow`): what it made
+// may be this item, and it would be there again, empty.
+export function pageBehind(here, cameFrom, list, ownTenant = null) {
+  const at = new URL(here);
+  const tenant = at.searchParams.get("tenant_id");
+  const tenantOf = (url) => url.searchParams.get("tenant_id") || ownTenant || null;
+  if (cameFrom) {
+    const from = new URL(cameFrom, here);
+    const makesNew = from.pathname.split("/").includes("new");
+    if (from.pathname !== at.pathname && !makesNew && tenantOf(from) === tenantOf(at)) {
+      return from.pathname + from.search;
+    }
+  }
+  if (!list) return null;
+  const to = new URL(list, here);
+  if (tenant && !to.searchParams.has("tenant_id")) to.searchParams.set("tenant_id", tenant);
+  return to.pathname + to.search;
+}
+
 // Whether a click on `el` follows a live link (`<.link navigate>` or
 // `patch`), which moves the page behind: inside the Workbench, that page is
 // where a dialog of its own opens, so the Workbench minimises.

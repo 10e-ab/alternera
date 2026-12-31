@@ -14,7 +14,8 @@ defmodule AlterneraWeb.Components.YamlTextEditor do
 
   Text that does not read goes nowhere: it is in this browser alone, not in
   the draft, so while it is (`unreadable`) the `UnsavedGuard` hook asks
-  before the page is left.
+  before the page is left, and Open in Workbench by `data-unsaved-text`
+  (`workbench.js`), since the page goes elsewhere then.
   With `name`, the textarea is a form field: the hook keeps its value as
   the editor's text (hidden once the editor has loaded, it is still
   posted), so a form around it submits the text as it is at that moment,
@@ -101,6 +102,7 @@ defmodule AlterneraWeb.Components.YamlTextEditor do
         :if={@unreadable}
         id={@id <> "-unreadable"}
         phx-hook="UnsavedGuard"
+        data-unsaved-text
         data-message="The text has errors, so your latest changes are not in the draft. Leave and lose them?"
         class="hidden"
       >

@@ -232,8 +232,8 @@ const LayoutTable = {
       this.shown.sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
     }
 
-    // Rows carry the expand chevron before their cells and every row keeps
-    // pr-6 for the reset button.
+    // Rows carry the expand chevron before their cells, and header and rows
+    // keep padding at their end for the reset button or a row's action.
     // Its width counts with its negative margin; the header carries a spacer
     // of the same size, so header and row cells line up.
     const chevron = this.el.querySelector('.alternera-head-chevron-spacer');
@@ -242,7 +242,9 @@ const LayoutTable = {
       const style = getComputedStyle(chevron);
       chevronWidth = chevron.offsetWidth + parseFloat(style.marginLeft) + parseFloat(style.marginRight);
     }
-    this.chrome = 24 + chevronWidth;
+    const head = this.el.querySelector('.alternera-table-head');
+    const gutter = head ? parseFloat(getComputedStyle(head).paddingRight) || 0 : 0;
+    this.chrome = gutter + chevronWidth;
     this.width = this.el.clientWidth;
   },
 

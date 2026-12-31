@@ -52,6 +52,10 @@ defmodule AlterneraWeb.Components.AdvancedSearch do
       </.advanced_search>
 
   """
+  attr :dom_prefix, :string,
+    default: "",
+    doc: "goes before every DOM id, for a second one on the page"
+
   attr :query, :map, required: true
   attr :path, :string, default: ""
   attr :depth, :integer, default: 0
@@ -100,6 +104,7 @@ defmodule AlterneraWeb.Components.AdvancedSearch do
 
       <div :if={!@collapsed}>
         <.query_group
+          dom_prefix={@dom_prefix}
           query={@query}
           path={@path}
           depth={@depth}
@@ -120,6 +125,10 @@ defmodule AlterneraWeb.Components.AdvancedSearch do
   @doc """
   Renders a query group with combinator toggle, conditions, and nested groups.
   """
+  attr :dom_prefix, :string,
+    default: "",
+    doc: "goes before every DOM id, for a second one on the page"
+
   attr :query, :map, required: true
   attr :path, :string, required: true
   attr :depth, :integer, default: 0
@@ -151,7 +160,7 @@ defmodule AlterneraWeb.Components.AdvancedSearch do
           "border-gray-400 bg-gray-100 dark:bg-gray-900/40 opacity-60",
         @depth == 0 && "border border-gray-200 dark:border-gray-700"
       ]}
-      id={"group-#{@path}"}
+      id={"#{@dom_prefix}group-#{@path}"}
     >
       <%!-- Group header with enable/disable, combinator toggle and NOT toggle --%>
       <div class="flex items-center gap-3 mb-3">
@@ -229,12 +238,13 @@ defmodule AlterneraWeb.Components.AdvancedSearch do
       <%!-- Conditions list - wrapped with Sortable hook --%>
       <div
         class="space-y-2"
-        id={"conditions-#{@path}"}
+        id={"#{@dom_prefix}conditions-#{@path}"}
         phx-hook="SortableConditions"
         data-group-path={@path}
       >
         <.condition_row
           :for={{condition, idx} <- Enum.with_index(@query["conditions"] || [])}
+          dom_prefix={@dom_prefix}
           condition={condition}
           path={@path}
           index={idx}
@@ -247,6 +257,7 @@ defmodule AlterneraWeb.Components.AdvancedSearch do
       <div :if={(@query["groups"] || []) != []} class="mt-3">
         <.query_group
           :for={{group, idx} <- Enum.with_index(@query["groups"] || [])}
+          dom_prefix={@dom_prefix}
           query={group}
           path={build_group_path(@path, idx)}
           depth={@depth + 1}
@@ -283,6 +294,10 @@ defmodule AlterneraWeb.Components.AdvancedSearch do
   @doc """
   Renders a single condition row with field/operator/value selectors.
   """
+  attr :dom_prefix, :string,
+    default: "",
+    doc: "goes before every DOM id, for a second one on the page"
+
   attr :condition, :map, required: true
   attr :path, :string, required: true
   attr :index, :integer, required: true
@@ -311,7 +326,7 @@ defmodule AlterneraWeb.Components.AdvancedSearch do
       ]}
       data-condition-index={@index}
       data-condition-path={@path}
-      id={"condition-#{@path}-#{Map.get(@condition, "id", to_string(@index))}"}
+      id={"#{@dom_prefix}condition-#{@path}-#{Map.get(@condition, "id", to_string(@index))}"}
     >
       <%!-- Drag handle (visual hint only — whole row is draggable) --%>
       <div
@@ -356,7 +371,7 @@ defmodule AlterneraWeb.Components.AdvancedSearch do
 
       <%!-- Field selector --%>
       <form
-        id={"condition-field-form-#{@path}-#{@index}"}
+        id={"#{@dom_prefix}condition-field-form-#{@path}-#{@index}"}
         phx-change="update_condition_field"
         phx-submit="prevent_submit"
         phx-target={@target}
@@ -383,7 +398,7 @@ defmodule AlterneraWeb.Components.AdvancedSearch do
       <%!-- Operator selector (hidden if only one operator) --%>
       <%= if length(operators(@fields, @condition["field"])) > 1 do %>
         <form
-          id={"condition-operator-form-#{@path}-#{@index}"}
+          id={"#{@dom_prefix}condition-operator-form-#{@path}-#{@index}"}
           phx-change="update_condition_operator"
           phx-submit="prevent_submit"
           phx-target={@target}
@@ -415,7 +430,7 @@ defmodule AlterneraWeb.Components.AdvancedSearch do
       <%= if field_type(@fields, @condition["field"]) == :json and operator(@condition["operator"]) in ["eq", "not_eq"] do %>
         <%!-- Two-field input for headers/query_params with eq/not_eq --%>
         <form
-          id={"condition-value-kv-form-#{@path}-#{@index}"}
+          id={"#{@dom_prefix}condition-value-kv-form-#{@path}-#{@index}"}
           phx-change="update_condition_value"
           phx-submit="advanced_search"
           phx-target={@target}
@@ -448,7 +463,7 @@ defmodule AlterneraWeb.Components.AdvancedSearch do
           <%= if operator(@condition["operator"]) in ["in", "not_in"] do %>
             <%!-- Multi-select for 'in' and 'not_in' operators --%>
             <form
-              id={"condition-value-multi-form-#{@path}-#{@index}"}
+              id={"#{@dom_prefix}condition-value-multi-form-#{@path}-#{@index}"}
               phx-change="update_condition_value"
               phx-submit="prevent_submit"
               phx-target={@target}
@@ -475,7 +490,7 @@ defmodule AlterneraWeb.Components.AdvancedSearch do
           <% else %>
             <%!-- Single-select for 'eq' and 'not_eq' operators --%>
             <form
-              id={"condition-value-select-form-#{@path}-#{@index}"}
+              id={"#{@dom_prefix}condition-value-select-form-#{@path}-#{@index}"}
               phx-change="update_condition_value"
               phx-submit="prevent_submit"
               phx-target={@target}
@@ -503,7 +518,7 @@ defmodule AlterneraWeb.Components.AdvancedSearch do
         <% else %>
           <%!-- Text/Number input --%>
           <form
-            id={"condition-value-text-form-#{@path}-#{@index}"}
+            id={"#{@dom_prefix}condition-value-text-form-#{@path}-#{@index}"}
             phx-change="update_condition_value"
             phx-submit="advanced_search"
             phx-target={@target}

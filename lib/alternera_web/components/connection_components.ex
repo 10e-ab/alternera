@@ -15,6 +15,10 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
 
   # --- Inbound connection table ---
 
+  attr :dom_prefix, :string,
+    default: "",
+    doc: "goes before every DOM id, for a second one on the page"
+
   attr :stream, :any, required: true
   attr :timezone, :string, default: "UTC"
   attr :displayed_count, :integer, default: 0
@@ -70,7 +74,7 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
     <.alternera_expandable_table
       layout={@table_layout}
       widths_event={@column_widths_event}
-      id="connections-stream-inbound"
+      id={@dom_prefix <> "connections-stream-inbound"}
       expanded_ids={@expanded_rows}
       expand_event="toggle_expand"
       expand_target={@target}
@@ -132,7 +136,7 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
       </:col>
       <:col :let={conn} label="Duration" class="hidden xl:block w-28">
         <.connection_duration
-          id={conn.id}
+          id={@dom_prefix <> conn.id}
           connected_at={conn.connected_at}
           disconnected_at={conn.disconnected_at}
         />
@@ -161,6 +165,7 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
       </:col>
       <:expanded :let={conn}>
         <.inbound_connection_details
+          dom_prefix={@dom_prefix}
           conn={conn}
           timezone={@timezone}
           target={@target}
@@ -173,6 +178,10 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
   end
 
   # --- Outbound connection table ---
+
+  attr :dom_prefix, :string,
+    default: "",
+    doc: "goes before every DOM id, for a second one on the page"
 
   attr :stream, :any, required: true
   attr :timezone, :string, default: "UTC"
@@ -218,7 +227,7 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
     <.alternera_expandable_table
       layout={@table_layout}
       widths_event={@column_widths_event}
-      id="connections-stream-outbound"
+      id={@dom_prefix <> "connections-stream-outbound"}
       expanded_ids={@expanded_rows}
       expand_event="toggle_expand"
       expand_target={@target}
@@ -262,7 +271,7 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
       </:col>
       <:col :let={conn} label="Duration" class="hidden xl:block w-28">
         <.connection_duration
-          id={conn.id}
+          id={@dom_prefix <> conn.id}
           connected_at={conn.connected_at}
           disconnected_at={conn.disconnected_at}
         />
@@ -291,6 +300,7 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
       </:col>
       <:expanded :let={conn}>
         <.outbound_connection_details
+          dom_prefix={@dom_prefix}
           conn={conn}
           timezone={@timezone}
           target={@target}
@@ -306,6 +316,10 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
   on the Search page, under a tree leaf. `actions` as on
   `inbound_connection_table/1`.
   """
+  attr :dom_prefix, :string,
+    default: "",
+    doc: "goes before every DOM id, for a second one on the page"
+
   attr :conn, :map, required: true
   attr :timezone, :string, default: "UTC"
   attr :target, :any, default: nil
@@ -318,7 +332,7 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
 
   def inbound_connection_details(assigns) do
     ~H"""
-    <div id={"conn-details-#{@conn.id}"}>
+    <div id={"#{@dom_prefix}conn-details-#{@conn.id}"}>
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
         <div class="space-y-6">
           <.details_section title="Connection Details">
@@ -336,7 +350,7 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
             />
             <.details_field label="Duration">
               <.connection_duration
-                id={"#{@conn.id}-details"}
+                id={"#{@dom_prefix}#{@conn.id}-details"}
                 connected_at={@conn.connected_at}
                 disconnected_at={@conn.disconnected_at}
               />
@@ -373,7 +387,7 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
             <BlockedAddressNote.connection_note
               conn={@conn}
               operator={@operator}
-              id={"conn-blocked-address-note-#{@conn.id}"}
+              id={"#{@dom_prefix}conn-blocked-address-note-#{@conn.id}"}
             />
             <.details_field
               :if={@conn[:close_initiator]}
@@ -590,7 +604,7 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
       >
         <.link
           navigate={SpanLink.path("http", "connection_id", @conn.id, @conn, @timezone)}
-          id={"conn-http-link-#{@conn.id}"}
+          id={"#{@dom_prefix}conn-http-link-#{@conn.id}"}
           class="alternera-btn alternera-btn-primary alternera-btn-sm"
         >
           <.icon name="hero-document-text" class="w-4 h-4 mr-1" /> HTTP Traffic
@@ -599,14 +613,14 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
           navigate={
             SpanLink.path("websocket_sessions", "inbound_connection_id", @conn.id, @conn, @timezone)
           }
-          id={"conn-ws-link-#{@conn.id}"}
+          id={"#{@dom_prefix}conn-ws-link-#{@conn.id}"}
           class="alternera-btn alternera-btn-primary alternera-btn-sm"
         >
           <.icon name="hero-arrows-right-left" class="w-4 h-4 mr-1" /> WebSocket Sessions
         </.link>
         <.link
           navigate={SpanLink.path("ssl_errors", "inbound_connection_id", @conn.id, @conn, @timezone)}
-          id={"conn-ssl-link-#{@conn.id}"}
+          id={"#{@dom_prefix}conn-ssl-link-#{@conn.id}"}
           class="alternera-btn alternera-btn-danger alternera-btn-sm"
         >
           <.icon name="hero-shield-exclamation" class="w-4 h-4 mr-1" /> SSL Errors
@@ -662,6 +676,10 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
   on the Search page, under a tree leaf. `actions` as on
   `outbound_connection_table/1`.
   """
+  attr :dom_prefix, :string,
+    default: "",
+    doc: "goes before every DOM id, for a second one on the page"
+
   attr :conn, :map, required: true
   attr :timezone, :string, default: "UTC"
   attr :target, :any, default: nil
@@ -669,7 +687,7 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
 
   def outbound_connection_details(assigns) do
     ~H"""
-    <div id={"conn-details-#{@conn.id}"}>
+    <div id={"#{@dom_prefix}conn-details-#{@conn.id}"}>
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
         <div class="space-y-6">
           <.details_section title="Connection Details">
@@ -689,7 +707,7 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
             />
             <.details_field label="Duration">
               <.connection_duration
-                id={"#{@conn.id}-details"}
+                id={"#{@dom_prefix}#{@conn.id}-details"}
                 connected_at={@conn.connected_at}
                 disconnected_at={@conn.disconnected_at}
               />
@@ -831,7 +849,7 @@ defmodule AlterneraWeb.Components.ConnectionComponents do
       <div :if={!@actions} class="flex gap-2 mt-4">
         <.link
           navigate={SpanLink.path("http", "connection_id", @conn.id, @conn, @timezone)}
-          id={"conn-http-link-#{@conn.id}"}
+          id={"#{@dom_prefix}conn-http-link-#{@conn.id}"}
           class="alternera-btn alternera-btn-primary alternera-btn-sm"
         >
           <.icon name="hero-document-text" class="w-4 h-4 mr-1" /> HTTP Traffic

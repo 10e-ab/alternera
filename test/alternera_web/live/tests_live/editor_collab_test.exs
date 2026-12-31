@@ -230,7 +230,7 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
 
     # An event pushed by hand changes nothing.
     v
-    |> with_target("[id^='test-editor-component-']")
+    |> with_target("[id*='test-editor-component-']")
     |> render_click("add_response_header", %{})
 
     assert has_element?(v, "#p0-test-editor-form-error", "permission")
@@ -259,7 +259,7 @@ defmodule AlterneraWeb.TestsLive.EditorCollabTest do
     log =
       capture_log(fn ->
         b
-        |> with_target("[id^='test-editor-component-']")
+        |> with_target("[id*='test-editor-component-']")
         |> render_click("add_response_header", %{})
       end)
 

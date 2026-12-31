@@ -118,6 +118,7 @@ defmodule AlterneraWeb.Search.ResultCache do
 
     {buckets, assigns} = Map.pop(snapshot.assigns, :timeline_buckets, %{})
     results = %{snapshot | assigns: assigns}
+    :ets.delete(@cache_table, {user_id, tenant_id, tab_id, type, :superseded})
 
     :ets.insert(@cache_table, [
       {written, results, expires_at, snapshot.rows, touch()},
@@ -153,6 +154,27 @@ defmodule AlterneraWeb.Search.ResultCache do
       :ets.insert(
         @cache_table,
         {{user_id, tenant_id, tab_id, type, :chart}, buckets, now() + @ttl_ms, 0, touch()}
+      )
+    end
+
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  @doc """
+  Marks `type`'s results as those of an earlier search: another has begun.
+  `fetch/1` gives them with `superseded?: true` until `put/4` replaces them.
+  An object of its own, so the rows are not copied for it.
+  """
+  @spec supersede(key(), String.t()) :: :ok
+  def supersede(nil, _type), do: :ok
+
+  def supersede({user_id, tenant_id, tab_id}, type) do
+    if :ets.member(@cache_table, {user_id, tenant_id, tab_id, type, :results}) do
+      :ets.insert(
+        @cache_table,
+        {{user_id, tenant_id, tab_id, type, :superseded}, true, now() + @ttl_ms, 0, touch()}
       )
     end
 
@@ -218,7 +240,11 @@ defmodule AlterneraWeb.Search.ResultCache do
         case Map.new(parts) do
           %{results: results} = found ->
             buckets = Map.get(found, :chart, %{})
-            [{type, %{results | assigns: Map.put(results.assigns, :timeline_buckets, buckets)}}]
+            results = put_in(results, [:assigns, :timeline_buckets], buckets)
+
+            if Map.has_key?(found, :superseded),
+              do: [{type, Map.put(results, :superseded?, true)}],
+              else: [{type, results}]
 
           _chart_alone ->
             []
@@ -238,6 +264,7 @@ defmodule AlterneraWeb.Search.ResultCache do
   def delete({user_id, tenant_id, tab_id}, type) do
     :ets.delete(@cache_table, {user_id, tenant_id, tab_id, type, :results})
     :ets.delete(@cache_table, {user_id, tenant_id, tab_id, type, :chart})
+    :ets.delete(@cache_table, {user_id, tenant_id, tab_id, type, :superseded})
     :ok
   rescue
     ArgumentError -> :ok
@@ -288,6 +315,7 @@ defmodule AlterneraWeb.Search.ResultCache do
       else
         :ets.delete(@cache_table, key)
         :ets.delete(@cache_table, put_elem(key, 4, :chart))
+        :ets.delete(@cache_table, put_elem(key, 4, :superseded))
         {:cont, {left - rows, [{key, rows} | evicted]}}
       end
     end)
