@@ -832,7 +832,9 @@
                     phx-click="promote_pipeline"
                     phx-value-id={pipeline.id}
                     phx-value-from={environment_column_id(column)}
-                    data-confirm={"#{next.name} gets #{pipeline.name} at revision #{revision}, as a release of this pipeline alone. Promote?"}
+                    data-confirm={
+                      promote_pipeline_confirm(pipeline, revision, {column, next}, @unconfirmed)
+                    }
                     data-no-expand
                     title={"Promote revision #{revision} to #{next.name}"}
                     aria-label={"Promote #{pipeline.name} revision #{revision} to #{next.name}"}

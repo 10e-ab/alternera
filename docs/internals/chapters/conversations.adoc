@@ -73,6 +73,14 @@ nobody, and a user who gives their own name is not recorded. `:edit_page`
 clears `drafted`. `:import` is the system actor's only; `:copy_sent` sets
 `copy_sent_to`, for any member.
 
+=== Sending a request back
+
+`Threads.send_back/3` takes a built request back to Build
+(<<intakes-steps>>) and adds a message of kind `:not_working`. Its mail goes to
+those any message is mailed to and to the builder's person in People. The composer has the kind
+**Doesn't work** only with `can_send_back` (the reader's own open step `confirm`), and no other way in takes it: the MCP tool
+`add_message` lists its own kinds.
+
 === Writing down what someone said
 
 `Threads.record_said/5` is the composer's **Someone said** and

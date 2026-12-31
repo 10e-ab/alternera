@@ -17,6 +17,9 @@ defmodule Alternera.Intakes.Changes.RecordEvent do
       with the estimate accepted.
     * `kind: :confirmed`: the requester confirmed what was built, with the
       revision it was built as of.
+    * `kind: :sent_back`: the requester said that what was built does not
+      work: the `:status` entry of the move back, with what they said and
+      the number of that build.
     * `kind: :tests_agreed`: a person said that the tests of scenarios are
       right, or that they have seen a note, with the scenarios' sentences.
 
@@ -104,11 +107,28 @@ defmodule Alternera.Intakes.Changes.RecordEvent do
   defp entries(_changeset, :confirmed, intake),
     do: [%{kind: :confirmed, details: %{"version" => intake.built_version}}]
 
+  defp entries(changeset, :sent_back, intake) do
+    [
+      %{
+        kind: :status,
+        from_status: changeset.data.status,
+        to_status: intake.status,
+        note: changeset |> Ash.Changeset.get_argument(:comment) |> cut(),
+        details: %{"sent_back" => intake.build_number}
+      }
+    ]
+  end
+
   defp entries(changeset, :tests_agreed, intake) do
     [id | _] = ids = changeset |> Ash.Changeset.get_argument(:seen) |> Map.keys()
     texts = for %{"id" => id, "text" => text} <- intake.scenario_changes, id in ids, do: text
     in_place = Map.take(intake.scenario_agreements[id], ["in_place_of"])
     [%{kind: :tests_agreed, details: Map.put(in_place, "scenarios", texts)}]
+  end
+
+  # A note takes 4000 characters.
+  defp cut(text) do
+    if String.length(text) > 4000, do: String.slice(text, 0, 3999) <> "…", else: text
   end
 
   defp answers_entries(changeset, intake) do

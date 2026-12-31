@@ -29,6 +29,8 @@ Each message shows who said it, what kind it is, and when:
   [**New request**](app:/requests/new).
 - **Note, in Alternera**: written on the page.
 - **Question**: a question for the requester, on a request.
+- **Doesn't work**: what the requester of a built request [sent it back
+  with](work.md#confirming-what-was-built).
 - **On a call**, **In a meeting**, **In a chat**, **Mail**: what someone
   else said, written down by a member, or a mail. Who said it is linked to
   their person in [**People**](app:/people), so the message also shows on
@@ -37,7 +39,8 @@ Each message shows who said it, what kind it is, and when:
 
 The box under the messages adds one: write the text, pick **Note**,
 **Question** (on a request) or **Someone said**, and **Add** (or press
-**⌘↩**, Ctrl+Enter). The text is Markdown, written with the same bar of
+**⌘↩**, Ctrl+Enter). While a request waits for you to confirm it there is also
+**Doesn't work**, which sends it back to Build. The text is Markdown, written with the same bar of
 marks as the long texts (see [Writing in
 Markdown](requests.md#writing-in-markdown)), and shown as it reads, as is the text a request was started from. A mail
 came from outside and is shown as it was written. You can

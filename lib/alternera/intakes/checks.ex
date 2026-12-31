@@ -93,13 +93,20 @@ defmodule Alternera.Intakes.Checks do
   def requester_builds?(%{requester_id: id}, _user, _can_build, members),
     do: Enum.any?(members, &(&1.id == id and &1.role in [:tenant_admin, :developer]))
 
+  @doc "Whether an event is the word that what was built does not work, which builds nothing."
+  @spec sent_back?(map()) :: boolean()
+  def sent_back?(%{details: %{"sent_back" => _build}}), do: true
+  def sent_back?(_event), do: false
+
   defp unassigned_same?(%{status: :draft}, _requester, _context), do: false
 
   defp unassigned_same?(request, requester, context) do
     movers =
-      for %{kind: :status, to_status: to, actor_id: actor} <- List.wrap(Map.get(request, :events)),
+      for %{kind: :status, to_status: to, actor_id: actor} = event <-
+            List.wrap(Map.get(request, :events)),
           to in [:approved, :in_progress, :built],
           is_binary(actor),
+          not sent_back?(event),
           do: actor
 
     case movers do

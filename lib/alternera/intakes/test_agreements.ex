@@ -55,6 +55,7 @@ defmodule Alternera.Intakes.TestAgreements do
   alias Alternera.Accounts.UserTenantMembership
   alias Alternera.Checks.ActorRoles
   alias Alternera.Intakes.AgreedInPlace
+  alias Alternera.Intakes.Checks
   alias Alternera.Intakes.Intake
   alias Alternera.Intakes.IntakeEvent
   alias Alternera.Intakes.Submissions
@@ -411,11 +412,13 @@ defmodule Alternera.Intakes.TestAgreements do
       intake_id == ^id and kind == :status and to_status in [:approved, :in_progress, :built] and
         not is_nil(actor_id)
     )
-    |> Ash.Query.select([:actor_id])
+    |> Ash.Query.select([:actor_id, :details])
     |> Ash.read(tenant: tenant_id, authorize?: false)
     |> case do
       {:ok, events} ->
-        {:ok, events |> Enum.map(& &1.actor_id) |> Enum.uniq()}
+        # Who sent it back moved it too, and builds nothing.
+        {:ok,
+         events |> Enum.reject(&Checks.sent_back?/1) |> Enum.map(& &1.actor_id) |> Enum.uniq()}
 
       {:error, error} ->
         Logger.error("Intakes: who builds #{id} was not read: #{inspect(error)}")

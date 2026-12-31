@@ -28,8 +28,10 @@ above the list; the first, **Specs**, is described in [Specs](specs.md).
 for you**, **Waiting for someone else**, **Being built**, and **Built or
 declined**, each with how many it holds. Each row says who asked, the
 desired date, the status and its next step: check it, answer the
-question, start building, or how many of its tasks are done and whether
-the assistant is working on one.
+question, start building, how many of its tasks are done and whether
+the assistant is working on one, that it was [sent
+back](#confirming-what-was-built), or, once it is built, that the requester says
+whether it works or that a release has to make it live.
 
 The filter's **Whose** keeps **Mine** (what you asked for, build, or may
 pick up as a tenant admin or a developer), **Everyone's** (the whole tenant) or
@@ -557,8 +559,9 @@ for someone else, with who that is ("Eva reads 2 tests and says whether they
 are right."). A scenario it names opens under Features.
 
 The tasks are the work itself, so they are no step of their own: tick them
-off as you go. When the rest is done the stage is **Go live**: the drafts are
-put into their pipelines, and you mark the version as built. Tasks that are
+off as you go. When the rest is done the drafts are put into their
+pipelines, and you mark the version as built (without release control this is the
+stage **Go live**). Tasks that are
 still open then are listed first, as **Finish the tasks (2 left)**. They, and on a
 rebuild **Bring the rest up to date**, hold nothing up.
 A request that changes no pipeline can also be marked as built at any time from
@@ -674,10 +677,26 @@ Building again makes version 2 and writes only what changed since.
 
 When someone else built the request than the one who asked for it, the
 **Next step** card of a built request asks the requester **Does it work
-as asked?** **Works as asked** records their word, with the day, for the
-version that was built; a tenant admin may give it for them. Everyone
-else reads that the requester does this. It is not a status and holds nothing up, and it is listed in the
-request's **History**. A later build is confirmed anew: the word given
+as asked?** With release control this comes before **Go live**, and the card names
+the environment to try it in, when one already runs it. A tenant admin may answer for
+the requester. Everyone else reads that the requester does this.
+
+**Works as asked** records their word, with the day, for the version that was built.
+It is not a status and is listed in the request's **History**. It holds nothing up:
+**Activate** on the [Releases](pipelines.md#releases) screen, and promoting a pipeline to
+Live, say which requests nobody has confirmed yet, and still go on.
+
+**It doesn't work** opens a box in the card. Write what doesn't work, or what should
+change, and press **Send back to Build**. **Open in Conversation** takes the text to
+the editor in the **Conversation** instead, for a table, a list or bold text; the
+editor has the choice **Doesn't work** while the request waits for the answer. Either way:
+
+- The request goes back to **Build**.
+- The message is in the **Conversation**, marked **Doesn't work**, and the builder is
+  mailed it as they chose for conversations.
+- **Next step** shows its first lines to the builder until the next version is built.
+
+When that is built, the requester is asked again. A later build is confirmed anew: the word given
 for version 1 does not count for version 2. A request whose requester
 built it themselves is not confirmed at all.
 

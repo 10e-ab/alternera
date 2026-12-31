@@ -18,7 +18,11 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
   subject: "the ERP"), and on a request `request` (for the questions'
   labels and the answers' sources) and `can_build` (a tenant admin or a
   developer: applies a suggestion to anyone's request and opens its tasks;
-  left out, it is `can_admin`). After a change it sends
+  left out, it is `can_admin`), `can_send_back` (the reader may say that
+  what was built does not work: a fourth kind, Doesn't work, whose send
+  takes the request back to Build, `Threads.send_back/3`) and `start_text`
+  (`%{ref, text}`: that kind chosen with this text in the editor, once per
+  `ref`; leaving it sends `:send_back_left`). After a change it sends
   the LiveView `{:conversation_changed, subject}`, which reloads what it
   shows of it.
   """
@@ -50,7 +54,11 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
        notice: nil,
        messages: [],
        people: [],
-       request: nil
+       request: nil,
+       can_send_back: false,
+       start_text: nil,
+       started_with: nil,
+       written_before: ""
      )}
   end
 
@@ -68,8 +76,32 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
       )
       |> load()
 
-    {:ok, if(socket.assigns.values, do: socket, else: first_time(socket))}
+    socket = if socket.assigns.values, do: socket, else: first_time(socket)
+    {:ok, socket |> start_with(socket.assigns.start_text) |> leave_kind()}
   end
+
+  # The text of the Next step card's box, taken over: after what was being
+  # written here already, which Cancel leaves as it was.
+  defp start_with(%{assigns: %{started_with: ref}} = socket, %{ref: ref}), do: socket
+
+  defp start_with(%{assigns: %{can_send_back: true}} = socket, %{ref: ref, text: text}) do
+    before = socket.assigns.values["body"] || ""
+    body = [before, text] |> Enum.reject(&(String.trim(&1) == "")) |> Enum.join("\n\n")
+
+    socket
+    |> assign(kind: "not_working", started_with: ref, add_error: nil, notice: nil)
+    |> assign(:written_before, before)
+    |> update(:values, &Map.put(&1, "body", body))
+    |> push_event("prose-reset", %{id: "#{socket.assigns.id}-body", value: body, focus: true})
+  end
+
+  defp start_with(socket, _none), do: socket
+
+  # Confirmed or sent back meanwhile: what was typed stays, as a note.
+  defp leave_kind(%{assigns: %{kind: "not_working", can_send_back: false}} = socket),
+    do: assign(socket, :kind, "note")
+
+  defp leave_kind(socket), do: socket
 
   # Once, when the panel first shows: the composer's said-by fields, whether
   # mail goes out (read once: the settings are decrypted on every read),
@@ -179,6 +211,22 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
   def handle_event("kind", %{"kind" => kind}, socket) when kind in ~w(note question said),
     do: {:noreply, assign(socket, :kind, kind)}
 
+  def handle_event("kind", %{"kind" => "not_working"}, socket),
+    do:
+      {:noreply,
+       if(socket.assigns.can_send_back, do: assign(socket, :kind, "not_working"), else: socket)}
+
+  def handle_event("leave_send_back", _params, socket) do
+    send(self(), :send_back_left)
+    before = socket.assigns.written_before
+
+    {:noreply,
+     socket
+     |> assign(kind: "note", add_error: nil, written_before: "")
+     |> assign(:values, Map.put(fresh(socket), "body", before))
+     |> push_event("prose-reset", %{id: "#{socket.assigns.id}-body", value: before})}
+  end
+
   def handle_event("how", %{"how" => how}, socket) when how in ~w(call meeting chat mail),
     do: {:noreply, assign(socket, :how, how)}
 
@@ -202,6 +250,7 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
            add_error: nil,
            notice: copy_notice(copy, message),
            kind: "note",
+           written_before: "",
            filter: filter_for(socket.assigns.subject, message, socket.assigns.filter)
          )
          |> load()
@@ -282,6 +331,17 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
         about: about(socket.assigns),
         reply_to: socket.assigns.mail_address
       )
+    end
+  end
+
+  defp add(socket, "not_working", values) do
+    %{current_user: user, request: request} = socket.assigns
+
+    if blank(values["body"]) == nil do
+      {:error, Threads.empty_send_back_text()}
+    else
+      with {:ok, _moved, message} <- Threads.send_back(request, user, values["body"]),
+           do: {:ok, message, :none}
     end
   end
 
@@ -399,6 +459,7 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
   defp kind_label(%{kind: :mail}), do: "Mail"
   defp kind_label(%{kind: :note}), do: "Note, in Alternera"
   defp kind_label(%{kind: :question}), do: "Question"
+  defp kind_label(%{kind: :not_working}), do: "Doesn't work"
   defp kind_label(%{kind: :chat}), do: "In a chat"
   defp kind_label(%{kind: :call}), do: "On a call"
   defp kind_label(%{kind: :meeting}), do: "In a meeting"
@@ -588,7 +649,13 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
             text="AI"
           />
           <b>{message.author_name}</b>
-          <span class="alternera-pill alternera-pill-gray">{kind_label(message)}</span>
+          <span class={[
+            "alternera-pill",
+            if(message.kind == :not_working,
+              do: "alternera-pill-orange",
+              else: "alternera-pill-gray"
+            )
+          ]}>{kind_label(message)}</span>
           <.link
             :if={message.on}
             class="alternera-pill alternera-pill-blue"
@@ -887,6 +954,12 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
             />
           </div>
         </div>
+        <div :if={@kind == "not_working"} class="alternera-said" id={"#{@id}-not-working"}>
+          <p class="text-sm font-semibold">What doesn't work, or what should change?</p>
+          <p class="alternera-said-hint">
+            The builder sees this here, and the request goes back to Build.
+          </p>
+        </div>
         <%!-- Markdown, as the message is shown; the editor's textarea is the
              form's message[body], emptied after an Add ("prose-reset"). --%>
         <RecordPage.prose_field
@@ -902,7 +975,7 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
         <div class="alternera-composer-row">
           <div class="alternera-segmented" role="radiogroup" aria-label="What it is">
             <button
-              :for={{value, text} <- kinds(@subject)}
+              :for={{value, text} <- kinds(@subject, @can_send_back)}
               type="button"
               id={"#{@id}-kind-#{value}"}
               class="alternera-segment px-3"
@@ -936,11 +1009,21 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
           </span>
           <span class="grow"></span>
           <button
+            :if={@kind == "not_working"}
+            type="button"
+            id={"#{@id}-leave-send-back"}
+            class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+            phx-click="leave_send_back"
+            phx-target={@myself}
+          >
+            Cancel
+          </button>
+          <button
             type="submit"
             id={"#{@id}-add"}
             class="alternera-btn alternera-btn-primary alternera-btn-sm"
           >
-            Add
+            {if @kind == "not_working", do: "Send back to Build", else: "Add"}
           </button>
         </div>
       </form>
@@ -958,10 +1041,12 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
   def markdown?(%{kind: :mail} = message), do: is_binary(Map.get(message, :recorded_by))
   def markdown?(%{kind: _kind}), do: true
 
-  defp kinds({:intake, _}),
-    do: [{"note", "Note"}, {"question", "Question"}, {"said", "Someone said"}]
+  defp kinds({:intake, _}, can_send_back),
+    do:
+      [{"note", "Note"}, {"question", "Question"}, {"said", "Someone said"}] ++
+        if(can_send_back, do: [{"not_working", "Doesn't work"}], else: [])
 
-  defp kinds(_subject), do: [{"note", "Note"}, {"said", "Someone said"}]
+  defp kinds(_subject, _can_send_back), do: [{"note", "Note"}, {"said", "Someone said"}]
 
   defp placeholder("said", _label, _subject, values, people) do
     case {values |> Map.get("who", "") |> String.trim(), named(values, people)} do
@@ -973,6 +1058,9 @@ defmodule AlterneraWeb.Live.Components.ConversationPanel do
 
   defp placeholder("question", _label, _subject, _values, _people),
     do: "A question for the requester"
+
+  defp placeholder("not_working", _label, _subject, _values, _people),
+    do: "What you tried, what happened and what you expected"
 
   defp placeholder(_kind, _label, {:intake, _}, _values, _people),
     do: "Write a note, or a question for the requester"

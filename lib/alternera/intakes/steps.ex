@@ -1,15 +1,23 @@
 defmodule Alternera.Intakes.Steps do
   @moduledoc """
-  A request's way from question to confirmed, as stages with steps
+  A request's way from question to live, as stages with steps
   (`flow/2`), in the words its page says them
   (`AlterneraWeb.RequestLive.NextStep`). The assistant is given the same
   steps (`told/2`), so that the two never say different things.
 
-  The stages are Describe, Approve, Build, Go live and Confirm; Confirm is
+  The stages are Describe, Approve, Build, Confirm and Go live; Confirm is
   left out when the requester builds the request themselves. The status
-  gives the stage, except that a request in progress is at Go live once
-  nothing in Build is left. A change after a build puts a built request
-  back at Build, for the next version.
+  gives the stage up to Build, whose last steps save the drafts into their
+  pipelines and mark the version as built. Then the requester tries it in an
+  environment that has it and says that it works, or sends it back to Build
+  (`Submissions.sent_back/1`), and it is live once a release with it is
+  active (`Intakes.GoingLive`); a request that built no pipeline has no Go
+  live. A change after a build puts a built request back at Build, for the
+  next version.
+
+  Without release control a saved pipeline is live at once, so nothing can be
+  tried before: Go live comes before Confirm, and a request in progress is at
+  it once nothing in Build is left.
 
   The card lists the steps of the stage, ticked as they are done, and
   opens one: the reader's own first open step, else the first open one
@@ -33,6 +41,7 @@ defmodule Alternera.Intakes.Steps do
   alias Alternera.Intakes.Checks
   alias Alternera.Intakes.Drafts
   alias Alternera.Intakes.Estimate
+  alias Alternera.Intakes.GoingLive
   alias Alternera.Intakes.Plan
   alias Alternera.Intakes.StartPipeline
   alias Alternera.Intakes.Submissions
@@ -66,7 +75,9 @@ defmodule Alternera.Intakes.Steps do
           at: atom() | :done | :declined,
           steps: [step()],
           active: step() | nil,
-          version: pos_integer() | nil
+          version: pos_integer() | nil,
+          going: GoingLive.t() | nil,
+          sent_back: map() | nil
         }
 
   @doc "The stages' names."
@@ -83,7 +94,7 @@ defmodule Alternera.Intakes.Steps do
   `estimate` (`estimate_asked/2`), `can_accept_estimate`, `drafts`,
   `start` (`Intakes.Drafts.start/2`), `release_control`, `view` (the
   scenario changes), `word` (`TestTurns.reader/3`), `tasks`, `links`,
-  `versions`, `can_confirm`.
+  `versions`, `can_confirm`, `going` (`Intakes.GoingLive.read/2`).
   """
   @spec flow(map(), map()) :: flow()
   def flow(request, facts) do
@@ -96,21 +107,38 @@ defmodule Alternera.Intakes.Steps do
         builds?: facts.can_build and request.assignee_id in [nil, me],
         builder: builder_name(request, me),
         asker: person_name(request.requester, "the requester"),
-        rebuild?: rebuild?(request, facts)
+        rebuild?: rebuild?(request, facts),
+        going: Map.get(facts, :going),
+        sent_back: Submissions.sent_back(request)
       })
 
     {at, steps} = at(request, facts)
 
     %{
-      stages:
-        [:describe, :approve, :build, :live] ++ if(facts.same_person, do: [], else: [:confirm]),
+      stages: stages(request, facts),
       at: at,
       steps: steps,
       active: active(steps),
       version:
-        if(request.build_number > 0 and at in [:build, :live], do: request.build_number + 1)
+        if(request.build_number > 0 and (at == :build or (at == :live and not built?(request))),
+          do: request.build_number + 1
+        ),
+      going: facts.going,
+      sent_back: facts.sent_back
     }
   end
+
+  defp stages(request, facts) do
+    confirm = if facts.same_person, do: [], else: [:confirm]
+
+    live =
+      if facts.release_control and built?(request) and facts.going == nil, do: [], else: [:live]
+
+    [:describe, :approve, :build] ++
+      if(facts.release_control, do: confirm ++ live, else: live ++ confirm)
+  end
+
+  defp built?(request), do: request.status == :built
 
   defp active(steps) do
     open = Enum.reject(steps, & &1.done?)
@@ -141,18 +169,32 @@ defmodule Alternera.Intakes.Steps do
   defp at(%{status: :in_progress} = request, facts) do
     build = build(request, facts)
 
-    if Enum.all?(build, &(&1.done? or &1.soft?)),
-      do:
-        {:live, tasks(request, facts) ++ live(request, facts) ++ Enum.reject(build, & &1.done?)},
-      else: {:build, build}
+    if Enum.all?(build, &(&1.done? or &1.soft?)) do
+      {done, soft} = Enum.split_with(build, & &1.done?)
+      last = tasks(request, facts) ++ put_in_and_mark(request, facts) ++ soft
+
+      # Sent back, it is being built again until it is marked as built.
+      if facts.release_control or facts.sent_back != nil,
+        do: {:build, done ++ last},
+        else: {:live, last}
+    else
+      {:build, build}
+    end
   end
 
   defp at(%{status: :built} = request, %{rebuild?: true} = facts),
     do: {:build, confirm(request, facts, true) ++ build(request, facts)}
 
   defp at(%{status: :built} = request, facts) do
-    steps = confirm(request, facts, false)
-    if Enum.all?(steps, & &1.done?), do: {:done, steps}, else: {:confirm, steps}
+    confirm = confirm(request, facts, false)
+    confirmed? = Enum.all?(confirm, & &1.done?)
+    steps = confirm ++ go_live(facts, confirmed?)
+
+    cond do
+      Enum.all?(steps, & &1.done?) -> {:done, steps}
+      confirmed? -> {:live, steps}
+      true -> {:confirm, steps}
+    end
   end
 
   defp describe(request, facts) do
@@ -193,13 +235,7 @@ defmodule Alternera.Intakes.Steps do
         do: [
           step("check", "Check the request", open_check == nil,
             mine?: mine?,
-            text:
-              cond do
-                open_check == nil -> nil
-                not mine? -> "#{facts.builder} reads it, and asks you if something is unclear."
-                elem(open_check, 0) == "questions" -> "A question waits for an answer."
-                true -> elem(open_check, 2) <> "."
-              end,
+            text: check_text(open_check, mine?, facts),
             act: open_check && go_to("request-next-check", "Check it", go.(elem(open_check, 0)))
           )
         ],
@@ -231,24 +267,35 @@ defmodule Alternera.Intakes.Steps do
 
     before = check ++ flows ++ estimate(request, facts, false) ++ yeses
     ready? = Enum.all?(before, & &1.done?)
+    before ++ [approve_step(facts, ready?)]
+  end
+
+  defp check_text(nil, _mine?, _facts), do: nil
+
+  defp check_text(_line, false, facts),
+    do: "#{facts.builder} reads it, and asks you if something is unclear."
+
+  defp check_text(line, true, _facts) when elem(line, 0) == "questions",
+    do: "A question waits for an answer."
+
+  defp check_text(line, true, _facts), do: elem(line, 2) <> "."
+
+  defp approve_step(facts, ready?) do
     refused = match?({:error, _}, facts.approvable) && elem(facts.approvable, 1)
 
-    before ++
-      [
-        step("approve", "Approve the request", false,
-          mine?: ready? and facts.can_build,
-          text:
-            cond do
-              ready? and is_binary(refused) -> refused
-              facts.can_build -> "It's complete. Building starts after this."
-              true -> "#{facts.builder} approves it."
-            end,
-          act:
-            if(ready? and facts.can_build,
-              do: button("request-approve", "Approve", "approve", disabled: is_binary(refused))
-            )
+    step("approve", "Approve the request", false,
+      mine?: ready? and facts.can_build,
+      text:
+        cond do
+          ready? and is_binary(refused) -> refused
+          facts.can_build -> "It's complete. Building starts after this."
+          true -> "#{facts.builder} approves it."
+        end,
+      act:
+        if(ready? and facts.can_build,
+          do: button("request-approve", "Approve", "approve", disabled: is_binary(refused))
         )
-      ]
+    )
   end
 
   # An estimate the requester asked for. It holds up the approval; once
@@ -314,17 +361,10 @@ defmodule Alternera.Intakes.Steps do
   # changed after the review is read again.
   defp plan_steps(request, facts, started?) do
     mine? = started? and facts.builds?
-
-    under_way? =
-      facts.drafts != [] or facts.start == :changed or match?({:more, _}, facts.start) or
-        TestTurns.all_proven?(facts.view)
-
+    under_way? = under_way?(facts)
     state = Plan.state(request, facts.tasks)
-    reviewed? = match?({:reviewed, _check}, state)
-    changed? = match?({:changed, _check}, state)
-    earlier? = changed? and Plan.earlier_build?(request, elem(state, 1))
-    past? = under_way? or reviewed? or changed?
-    waits = if not mine?, do: "#{facts.builder} does this."
+    past? = under_way? or match?({_read, _check}, state)
+    waits = waits(mine?, facts)
     skipped = Plan.skipped(request)
 
     [
@@ -348,22 +388,46 @@ defmodule Alternera.Intakes.Steps do
         text: waits || "What there is to do, in pieces. A small request needs none.",
         act: :plan_tasks
       ),
-      step("review", "Review the plan", reviewed?,
+      review_step(request, facts, state,
         mine?: mine?,
         # Without a plan there is nothing to review.
         skipped?:
-          (under_way? and not (changed? and not earlier?)) or
+          (under_way? and not changed_for_this_build?(request, state)) or
             ("plan" in skipped and state == :none),
-        text:
-          waits ||
-            if(changed?,
-              do: read_again(request, elem(state, 1)),
-              else: "Read the plan and its tasks, and say that they look right."
-            ),
-        act: {:review, Plan.seen(request, facts.tasks)}
+        text: waits
       )
     ]
     |> Enum.map(&may_skip(&1, skipped, :this))
+  end
+
+  defp waits(true, _facts), do: nil
+  defp waits(false, facts), do: "#{facts.builder} does this."
+
+  defp review_step(request, facts, state, opts) do
+    words =
+      case state do
+        {:changed, check} -> read_again(request, check)
+        _state -> "Read the plan and its tasks, and say that they look right."
+      end
+
+    step("review", "Review the plan", match?({:reviewed, _check}, state),
+      mine?: opts[:mine?],
+      skipped?: opts[:skipped?],
+      text: opts[:text] || words,
+      act: {:review, Plan.seen(request, facts.tasks)}
+    )
+  end
+
+  defp changed_for_this_build?(request, {:changed, check}),
+    do: not Plan.earlier_build?(request, check)
+
+  defp changed_for_this_build?(_request, _state), do: false
+
+  # Sent back because it does not work: that is what there is to do.
+  defp under_way?(facts) do
+    facts.sent_back != nil or facts.drafts != [] or facts.start == :changed or
+      match?({:more, _}, facts.start) or
+      TestTurns.all_proven?(facts.view)
   end
 
   # A flow without a pipeline needs one before there is anything to change. When
@@ -415,7 +479,8 @@ defmodule Alternera.Intakes.Steps do
   defp draft_steps(request, facts, started?) do
     mine? = started? and facts.builds?
     held = MapSet.new(facts.drafts, &to_string(&1.pipeline.id))
-    proven? = started? and TestTurns.all_proven?(facts.view)
+    # What was sent back is not proven by the tests it passed before.
+    proven? = started? and TestTurns.all_proven?(facts.view) and not untouched?(facts)
 
     case {facts.drafts, facts.start} do
       {[], :changed} ->
@@ -438,6 +503,12 @@ defmodule Alternera.Intakes.Steps do
          [change_step(request, drafts, missing, facts, mine?, proven?)]}
     end
   end
+
+  # Sent back, and no pipeline or draft was saved since.
+  defp untouched?(%{sent_back: nil}), do: false
+
+  defp untouched?(facts),
+    do: match?({:start, _}, facts.start) and Enum.all?(facts.drafts, &(&1.draft.save_number == 0))
 
   defp create_step([], _facts, _mine?, _proven?), do: step("draft", "Create a draft", true)
 
@@ -581,7 +652,8 @@ defmodule Alternera.Intakes.Steps do
     end
   end
 
-  defp live(request, facts) do
+  # The last of the building: the drafts into their pipelines, and the version.
+  defp put_in_and_mark(request, facts) do
     next = request.build_number + 1
 
     put_in =
@@ -595,12 +667,7 @@ defmodule Alternera.Intakes.Steps do
             ),
             facts.drafts == [],
             mine?: facts.builds?,
-            text:
-              cond do
-                not facts.builds? -> "#{facts.builder} does this."
-                facts.release_control -> "Traffic gets it with the next release."
-                true -> "Traffic runs the change at once."
-              end,
+            text: put_in_text(facts),
             act: {:put_in, facts.drafts}
           )
         ],
@@ -616,6 +683,46 @@ defmodule Alternera.Intakes.Steps do
       ]
   end
 
+  defp put_in_text(%{builds?: false} = facts), do: "#{facts.builder} does this."
+  defp put_in_text(%{release_control: true}), do: "Traffic gets it with the next release."
+  defp put_in_text(_facts), do: "Traffic runs the change at once."
+
+  # The release that brings what was built live. While it waits to be confirmed
+  # this is said, not offered: a person may still activate it.
+  defp go_live(%{going: nil}, _confirmed?), do: []
+
+  defp go_live(%{going: going} = facts, confirmed?) do
+    {label, text, button} = go_live_words(going)
+
+    [
+      step("go_live", label, going.state == :live,
+        mine?: confirmed? and facts.can_build,
+        text: if(facts.can_build, do: text, else: "#{@anyone} does this."),
+        act: if(facts.can_build, do: {:releases, button})
+      )
+    ]
+  end
+
+  defp go_live_words(%{state: :live}), do: {"Live", nil, nil}
+
+  defp go_live_words(%{state: :ready, release: release} = going) do
+    name = GoingLive.name(release)
+
+    {"Activate #{name}",
+     if(going.holds == going.of,
+       do: "It holds what was built. Traffic gets it when the release is activated.",
+       else: "It holds #{going.holds} of the #{going.of} pipelines that are not live yet."
+     ), "Open releases"}
+  end
+
+  defp go_live_words(%{state: :unreleased}),
+    do:
+      {"Make a release", "No release that waits holds what was built. Traffic gets it with one.",
+       "Open releases"}
+
+  defp go_live_words(%{state: :unknown}),
+    do: {"Go live", "What is live now could not be read. The releases say it.", "Open releases"}
+
   defp confirm(_request, %{same_person: true}, _rebuild?), do: []
 
   defp confirm(request, facts, rebuild?) do
@@ -625,15 +732,32 @@ defmodule Alternera.Intakes.Steps do
       step("confirm", "Confirm that version #{request.build_number} works", confirmed != nil,
         mine?: facts.can_confirm and facts.asker?,
         soft?: rebuild?,
-        text:
-          if(facts.asker?,
-            do: "Does it work as asked?",
-            else: "#{capital(facts.asker)} does this."
-          ),
-        act: facts.can_confirm && button("request-confirm", "Works as asked", "confirm")
+        text: confirm_text(facts, rebuild?),
+        act: facts.can_confirm && :confirm
       )
     ]
   end
+
+  defp confirm_text(facts, rebuild?) do
+    where = if rebuild?, do: nil, else: tried_where(facts.going)
+
+    cond do
+      facts.asker? and where != nil -> "Does it work as asked? Try it in #{where}."
+      facts.asker? -> "Does it work as asked?"
+      where != nil -> "#{capital(facts.asker)} tries it in #{where}."
+      true -> "#{capital(facts.asker)} does this."
+    end
+  end
+
+  # "Test, where release 1.4.0 runs", of the first environment that has it.
+  defp tried_where(%{state: state, tried_in: [first | _]}) when state != :live do
+    case first.release do
+      nil -> first.name
+      release -> "#{first.name}, where #{GoingLive.name(release)} runs"
+    end
+  end
+
+  defp tried_where(_going), do: nil
 
   defp step(id, label, done?, opts \\ []) do
     skipped? = not done? and opts[:skipped?] == true
@@ -722,7 +846,7 @@ defmodule Alternera.Intakes.Steps do
 
   # The steps that are a person's own word or decision, and whose traffic or
   # colleagues feel: the assistant does none of them unasked.
-  @persons ~w(review start_pipeline check estimate question agree approve live mark confirm)
+  @persons ~w(review start_pipeline check estimate question agree approve live mark confirm go_live)
 
   @doc """
   The flow as the assistant is told it: every stage, the steps of the current
@@ -740,26 +864,34 @@ defmodule Alternera.Intakes.Steps do
 
     steps =
       for {step, number} <- Enum.with_index(flow.steps, 1) do
-        state =
-          cond do
-            step.skipped? -> "skipped"
-            step.done? -> "done"
-            next && step.id == next.id -> "next"
-            true -> "open"
-          end
-
-        %{number: number, step: step.label, state: state}
+        %{number: number, step: step.label, state: told_state(step, next)}
         |> put_line(not step.done? && step.text, :says)
         |> put_line(not step.done? && whose(step, request), :who)
         |> put_line(not step.done? && how(step, request, drafts), :how)
       end
 
-    %{
-      stages: Enum.map(flow.stages, &@names[&1]),
-      stage: @names[flow.at],
-      steps: steps
-    }
+    put_line(
+      %{
+        stages: Enum.map(flow.stages, &@names[&1]),
+        stage: @names[flow.at],
+        steps: steps
+      },
+      sent_back_words(flow.sent_back),
+      :sent_back
+    )
   end
+
+  defp told_state(%{skipped?: true}, _next), do: "skipped"
+  defp told_state(%{done?: true}, _next), do: "done"
+  defp told_state(%{id: id}, %{id: id}), do: "next"
+  defp told_state(_step, _next), do: "open"
+
+  defp sent_back_words(nil), do: nil
+
+  defp sent_back_words(event),
+    do:
+      "#{person_name(event.actor, "The requester")} says that version " <>
+        "#{event.details["sent_back"]} does not work. Fix this first: #{event.note}"
 
   defp put_line(map, text, key) when is_binary(text), do: Map.put(map, key, text)
   defp put_line(map, _none, _key), do: map

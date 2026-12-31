@@ -27,6 +27,7 @@ defmodule AlterneraWeb.WorkLive do
   import AlterneraWeb.Components.QuickFilters, only: [in_use: 3, quick_filters: 1]
   import AlterneraWeb.RequestLive.Components
 
+  alias Alternera.Intakes.GoingLive
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Types
   alias Alternera.Landscape.ExternalSystem
@@ -61,6 +62,7 @@ defmodule AlterneraWeb.WorkLive do
      |> assign(:requests, [])
      |> assign(:request_total, 0)
      |> assign(:request_open, 0)
+     |> assign(:going_live, %{})
      |> assign(:request_quick_counts, %{})
      |> assign(:tasks, [])
      |> assign(:spec_count, nil)
@@ -173,8 +175,11 @@ defmodule AlterneraWeb.WorkLive do
          {:ok, total} <- Submissions.count(tenant_id, user, whose),
          {:ok, open} <- Submissions.count(tenant_id, user, Map.put(whose, :status, "open")),
          {:ok, quick_counts} <- request_quick_counts(tenant_id, user, filters, ctx) do
+      requests = Submissions.with_moves(requests, user, tenant_id)
+
       assign(socket,
         requests: requests,
+        going_live: GoingLive.waiting(tenant_id, Enum.filter(requests, &Filter.settled?/1)),
         request_total: total,
         request_open: open,
         request_quick_counts: quick_counts,
@@ -186,6 +191,7 @@ defmodule AlterneraWeb.WorkLive do
 
         assign(socket,
           requests: [],
+          going_live: %{},
           request_total: 0,
           request_open: 0,
           request_quick_counts: %{},
@@ -249,7 +255,7 @@ defmodule AlterneraWeb.WorkLive do
     |> Enum.reject(fn {_label, list} -> list == [] end)
   end
 
-  defp next_step(request, user, tasks, agent) do
+  defp next_step(request, user, tasks, agent, going_live) do
     requester = person_name(request.requester, "the requester")
 
     case request.status do
@@ -265,15 +271,33 @@ defmodule AlterneraWeb.WorkLive do
         "Start building"
 
       :in_progress ->
-        building(tasks, agent)
+        in_progress(Submissions.sent_back(request), tasks, agent)
 
       :built ->
-        if Filter.not_built?(request),
-          do: "Bring it up to date",
-          else: "Nothing: it is up to date"
+        built(request, user, requester, going_live[request.id])
 
       :declined ->
         "Declined"
+    end
+  end
+
+  defp in_progress(nil, tasks, agent), do: building(tasks, agent)
+  defp in_progress(event, [], _agent), do: not_working(event)
+
+  defp in_progress(event, tasks, agent),
+    do: not_working(event) <> " · " <> building(tasks, agent)
+
+  defp not_working(event), do: "Version #{event.details["sent_back"]} doesn't work: fix it"
+
+  # The request page's Next step in a few words: confirmed, then live.
+  defp built(request, user, requester, going) do
+    cond do
+      Filter.not_built?(request) -> "Bring it up to date"
+      Filter.settled?(request) and going == :waiting -> "Make it live with a release"
+      Filter.settled?(request) and going == :unknown -> "What is live could not be read"
+      Filter.settled?(request) -> "Nothing: it is up to date"
+      request.requester_id == user.id -> "Try it and say whether it works"
+      true -> "#{requester} says whether it works"
     end
   end
 
@@ -580,7 +604,8 @@ defmodule AlterneraWeb.WorkLive do
                       request,
                       @current_user,
                       Map.get(@tasks_by_request, request.id, []),
-                      @agent
+                      @agent,
+                      @going_live
                     )}
                   </td>
                 </tr>

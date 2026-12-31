@@ -5511,7 +5511,10 @@ holds already moves to its saved revision. On a ready release:
   [import's Variables
   step](import-export.md#the-variables-step). **Save variables** creates
   or updates what you filled in; **Activate** there turns on once nothing
-  is missing.
+  is missing. When the release holds what was built for a
+  [request](requests.md) and the one who asked has not [confirmed that it
+  works](work.md#confirming-what-was-built), the question before it
+  activates names the request.
 - **Touches N alert rules** marks a ready release that changes something
   one of your [alert rules](alerts.md#your-own-rules) in Live watches.
   Its button reads **Activate…** too, and opens a section under the

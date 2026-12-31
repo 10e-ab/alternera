@@ -283,7 +283,11 @@ confirmed and the old word is never cleared. The page has it as
 the step of the stage Confirm, only when `Builder.same_person?/2` does not
 hold: Works as asked for whoever `Submissions.may_confirm?/2` admits, and
 for the others whose step it is.
-It is not a status and no action reads it. An export leaves `confirmed`
+Beside it, It doesn't work opens a box in the card (`sending_back`), which sends the
+request back (<<intakes-steps>>) or takes its text to the Conversation's editor
+(`start_text`).
+It is not a status, and only `:send_back` reads it, to refuse a build already
+confirmed. An export leaves `confirmed`
 out (it names a user).
 
 What proves the request is the scenarios it changes in its spec, each

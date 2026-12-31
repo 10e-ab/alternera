@@ -55,6 +55,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
 
   alias Alternera.Assistant.Availability
   alias Alternera.Editing.Sessions
+  alias Alternera.Intakes.GoingLive
   alias Alternera.Matching
   alias Alternera.Pipelines
   alias Alternera.Pipelines.ApiDefinitions
@@ -65,6 +66,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   alias Alternera.Pipelines.EnvironmentReleases
   alias Alternera.Pipelines.Flow
   alias Alternera.Pipelines.Node
+  alias Alternera.Pipelines.PipelineRelease
   alias Alternera.Pipelines.Private
   alias Alternera.Pipelines.SchemaRegistry
   alias Alternera.Pipelines.Step
@@ -87,6 +89,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   alias AlterneraWeb.PipelinesLive.ApiDefinitionsTab
   alias AlterneraWeb.PipelinesLive.ExecutionsTab
   alias AlterneraWeb.PipelinesLive.FlowComponents
+  alias AlterneraWeb.PipelinesLive.ReleasesTab
   alias AlterneraWeb.PipelinesLive.ReplayHost
   alias AlterneraWeb.PipelinesLive.ReplayPicker
   alias AlterneraWeb.PipelinesLive.TestReview
@@ -248,7 +251,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
       |> assign(:enabled_pipelines_count, 0)
       |> assign(:pipeline_drafts, %{})
       |> assign(:pipeline_body_steps, %{})
-      |> assign(:environment_columns, [])
+      |> assign(environment_columns: [], unconfirmed: %{})
       |> assign_new(:current_environment_id, fn -> nil end)
       # Filter and pagination assigns
       |> assign(:filters, initial_filters)
@@ -643,6 +646,34 @@ defmodule AlterneraWeb.PipelinesLive.Index do
       end
 
     assign(socket, :environment_columns, columns)
+  end
+
+  # For each pipeline that Promote would make live, by the environment it is
+  # promoted from, the requests that nobody confirmed: its question names them,
+  # as Activate's does.
+  defp assign_unconfirmed(socket, pipelines) do
+    %{environment_columns: columns, tenant_id: tenant_id, release_control: control} =
+      socket.assigns
+
+    promoted =
+      for column <- columns,
+          control and
+            match?(%{key: :default}, EnvironmentReleases.next_after(columns, column.key)),
+          pipeline <- pipelines,
+          id = to_string(pipeline.id),
+          revision = Map.get(column.items, id),
+          do: %PipelineRelease{id: {column.key, id}, selection: %{id => revision}}
+
+    live = Enum.find_value(columns, %{}, &(&1.key == :default && &1.items))
+    assign(socket, :unconfirmed, GoingLive.unconfirmed(tenant_id, promoted, live))
+  end
+
+  # What Promote asks before `pipeline`, as it is in `column`, is made live in
+  # `next`; only what goes to the default environment is in `unconfirmed`.
+  defp promote_pipeline_confirm(pipeline, revision, {column, next}, unconfirmed) do
+    said = ReleasesTab.unconfirmed_text(unconfirmed[{column.key, to_string(pipeline.id)}])
+
+    "#{next.name} gets #{pipeline.name} at revision #{revision}, as a release of this pipeline alone.#{said} Promote?"
   end
 
   # With the Releases feature off there is nothing to promote, and an
@@ -3887,6 +3918,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
     |> load_body_steps(paginated_pipelines)
     |> load_test_status(paginated_pipelines)
     |> load_environment_columns(tenant_id)
+    |> assign_unconfirmed(paginated_pipelines)
     |> stream(:pipelines, expand_rows_for_stream(socket, paginated_pipelines), reset: true)
     |> assign(:page_pipeline_ids, MapSet.new(paginated_pipelines, &to_string(&1.id)))
     |> assign(:current_page, page)

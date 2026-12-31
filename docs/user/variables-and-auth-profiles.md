@@ -465,7 +465,8 @@ not have the pipeline, and **behind** where a newer revision is saved.
 The arrow beside a revision promotes that pipeline alone: it makes a
 release of the pipeline at that revision, named after the environment it
 came from, and makes it live in the next environment, so a fix tried in
-Dev reaches QA without releasing the rest. Through the
+Dev reaches QA without releasing the rest. Before Live the question names the
+[requests](work.md#confirming-what-was-built) that nobody has confirmed. Through the
 [API](api.md#pipelines), `POST …/pipeline-releases/:id/promote`
 does the same as the release's button, and `GET
 …/pipeline-releases/environments` lists what each environment runs.

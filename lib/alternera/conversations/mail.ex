@@ -73,7 +73,7 @@ defmodule Alternera.Conversations.Mail do
     with {:ok, about, path, reply_to, people, system_ids} <- subject(message),
          {:ok, settings} <- PersonMail.gate() do
       item = %{
-        subject: "#{headline(message)} about #{extra[:about]}#{about}",
+        subject: "#{headline(message)}#{extra[:about]}#{about}",
         text: excerpt(message.body),
         path: path,
         about: if(message.system_id, do: :system, else: :request),
@@ -297,12 +297,15 @@ defmodule Alternera.Conversations.Mail do
   # Who did what, the one who did it first: a name someone else typed is
   # never given as the writer's.
   defp headline(%Message{recorded_by: by} = message) when is_binary(by) and by != "",
-    do: "#{by} wrote down what #{who(message)} said"
+    do: "#{by} wrote down what #{who(message)} said about "
 
   defp headline(%Message{forwarded_by: by} = message) when is_binary(by) and by != "",
-    do: "#{by} forwarded what #{who(message)} wrote"
+    do: "#{by} forwarded what #{who(message)} wrote about "
 
-  defp headline(message), do: "#{who(message)} wrote"
+  defp headline(%Message{kind: :not_working} = message),
+    do: "#{who(message)} says it doesn't work: "
+
+  defp headline(message), do: "#{who(message)} wrote about "
 
   defp own_word?(message),
     do: message.recorded_by in [nil, ""] and message.forwarded_by in [nil, ""]

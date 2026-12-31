@@ -435,18 +435,26 @@ last changed and who changed it.
 **Versions come from building.** A request gets a version number only
 when it is built: the first build is version 1, the next build
 version 2. Until then it has its history and no number. After a build,
-a change says **Not built yet**, the line under the title says **Changed
+a change says **Not built yet**, the status card says **Changed
 since version 1 was built**, and the builder gets a task to bring what
 was built up to date; building it again makes version 2.
 
-**The way to done.** Under the title a line shows the request's stages:
-**Describe**, **Approve**, **Build**, **Go live** and **Confirm**, with the one
-it is at. **Confirm** is left out when you build what you asked for yourself. A
-change after a build takes the request back to **Build**, for the next version.
+**The way to done.** The status card at the top shows the request's stages as
+blocks: **Describe**, **Approve**, **Build**, **Confirm** and **Go live**. Those
+behind you have a tick, the one it is at is bold, and each says a few words, such
+as **Built 31 Dec** or **Waits for release 1.4.0**. **Confirm** is left out when
+you build what you asked for yourself, and **Go live** when nothing was built that a
+release could hold. A change after a build takes the request back to **Build**, for
+the next version.
 
-**Next step.** The first card on the right lists the steps of that stage, in
+Without [release control](pipelines.md#releases) a pipeline is live as soon as it is
+saved, so **Go live** comes before **Confirm** there: the requester confirms what is
+already live.
+
+**Next step.** The card beside the status card lists the steps of that stage, in
 order, with those that are done ticked. One step is open: what to do, and the
-button for it. When it is someone else's turn, the card says whose.
+button for it. When it is someone else's turn, the card says whose. Once you have
+scrolled past the card, the open step is in the bar at the top of the page.
 
 - **Describe**: answer the questions, then submit the request.
 - **Approve**: see [Before you approve](work.md#before-you-approve).
@@ -456,10 +464,13 @@ button for it. When it is someone else's turn, the card says whose.
   coming, and the first step is **Start version 2**. The steps before the
   pipeline is changed have a **Skip** button; one you skipped has **Bring
   back**.
-- **Go live**: finish the tasks still open, put the drafts into their pipelines, then **Mark version 1 as
-  built**.
+  Last, finish the tasks still open, put the drafts into their pipelines and **Mark
+  version 1 as built** (without release control these are the stage **Go live**).
 - **Confirm**: the requester [confirms that it works as
-  asked](work.md#confirming-what-was-built).
+  asked, or sends it back](work.md#confirming-what-was-built).
+- **Go live**: activate the release that holds what was built. The card names it, or
+  says that one has to be made. The step is done once that release is active, and open
+  again after a roll back to one without the change.
 
 **What others change shows at once.** While the page is open it follows the
 request: what the [assistant](assistant.md), another person or an MCP client

@@ -1,7 +1,8 @@
 defmodule AlterneraWeb.RequestLive.NextStep do
   @moduledoc """
-  Where a request is on its way, on its page: the numbered line of stages
-  under the title (`line/1`) and the **Next step** card (`card/1`), both
+  Where a request is on its way, on its page: its stages as blocks in the
+  status card (`line/1`), the **Next step** card beside it (`card/1`) and,
+  once that has scrolled away, the step in the top bar (`bar/1`), all
   drawn from `Intakes.Steps.flow/2`, which the assistant is given in the
   same words.
 
@@ -10,12 +11,12 @@ defmodule AlterneraWeb.RequestLive.NextStep do
 
   use AlterneraWeb, :html
 
-  import AlterneraWeb.Components.StageLine
-
   import AlterneraWeb.RequestLive.Components,
     only: [day: 1, person_name: 2, tab_of: 1, tab_words: 1]
 
+  alias Alternera.Intakes.GoingLive
   alias Alternera.Intakes.Steps
+  alias Alternera.Intakes.Submissions
   alias AlterneraWeb.Components.AskAssistant
   alias AlterneraWeb.Components.Disclosure
   alias AlterneraWeb.PipelinesLive.FlowComponents
@@ -26,6 +27,7 @@ defmodule AlterneraWeb.RequestLive.NextStep do
   alias AlterneraWeb.RequestLive.EstimateCard
   alias AlterneraWeb.RequestLive.Features
   alias AlterneraWeb.RequestLive.TestWord
+  alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
 
   @names Steps.names()
 
@@ -33,12 +35,19 @@ defmodule AlterneraWeb.RequestLive.NextStep do
   @spec flow(map(), map()) :: Steps.flow()
   defdelegate flow(request, facts), to: Steps
 
-  # ---- The line under the title ---------------------------------------------
+  @doc "Whether the reader is asked if what was built works: the two answers are theirs to give."
+  @spec asks_whether_it_works?(Steps.flow()) :: boolean()
+  def asks_whether_it_works?(flow),
+    do: Enum.any?(flow.steps, &(&1.act == :confirm and not &1.done?))
+
+  # ---- The stages, in the status card ---------------------------------------
 
   attr :flow, :map, required: true, doc: "`Intakes.Steps.flow/2`"
   attr :request, :map, required: true
+  attr :asker, :string, required: true, doc: "the requester's name"
+  attr :release_control, :boolean, required: true
 
-  @doc "The numbered line of the stages, or that the request was declined."
+  @doc "The stages, each with a few words on it, or that the request was declined."
   def line(%{flow: %{at: :declined}} = assigns) do
     event =
       assigns.request.events
@@ -51,7 +60,7 @@ defmodule AlterneraWeb.RequestLive.NextStep do
     ~H"""
     <p
       id="request-declined"
-      class="mb-6 flex items-center gap-2 text-sm font-medium text-gray-900 dark:text-white"
+      class="flex items-center gap-2 text-sm font-medium text-gray-900 dark:text-white"
     >
       <.icon name="hero-x-circle" class="h-5 w-5 shrink-0 text-gray-500 dark:text-gray-400" />
       <span>
@@ -64,22 +73,184 @@ defmodule AlterneraWeb.RequestLive.NextStep do
 
   def line(assigns) do
     %{at: at, stages: stages} = assigns.flow
+    index = if at == :done, do: length(stages), else: Enum.find_index(stages, &(&1 == at))
 
-    assigns =
-      assign(assigns,
-        names: Enum.map(stages, &@names[&1]),
-        index: if(at == :done, do: :done, else: Enum.find_index(stages, &(&1 == at)))
-      )
+    blocks =
+      for {stage, i} <- Enum.with_index(stages) do
+        state =
+          cond do
+            i < index or live_already?(stage, assigns.flow) -> :done
+            i == index -> :current
+            true -> :later
+          end
+
+        %{name: @names[stage], state: state, note: note(stage, state, assigns)}
+      end
+
+    assigns = assign(assigns, :blocks, blocks)
 
     ~H"""
-    <div id="request-stages" class="mb-6 max-w-3xl">
-      <p :if={@flow.version} class="alternera-page-note mb-2" id="request-stages-version">
-        Version {@flow.version}
+    <ol id="request-stages" class="alternera-stage-blocks" aria-label="Where this request is">
+      <li
+        :for={block <- @blocks}
+        data-stage={block.state}
+        aria-current={block.state == :current && "step"}
+      >
+        <b>
+          <.icon :if={block.state == :done} name="hero-check" class="h-3.5 w-3.5 shrink-0" />
+          <span :if={block.state == :done} class="sr-only">Behind you:</span>
+          {block.name}
+        </b>
+        <small :if={block.note}>{block.note}</small>
+      </li>
+    </ol>
+    """
+  end
+
+  # Activated before anyone confirmed it.
+  defp live_already?(:live, %{going: %{state: :live}}), do: true
+  defp live_already?(_stage, _flow), do: false
+
+  # The few words under a stage's name.
+  defp note(:describe, :done, %{request: request}), do: moved(request, :submitted, "Submitted")
+  defp note(:approve, :done, %{request: request}), do: moved(request, :approved, "Approved")
+  defp note(:build, :done, %{request: request}), do: moved(request, :built, "Built")
+
+  defp note(:build, :current, %{flow: %{sent_back: %{} = event}}),
+    do: "Back from #{person_name(event.actor, "the requester")}, #{day(event.inserted_at)}"
+
+  defp note(:build, :current, %{flow: %{version: version}}) when is_integer(version),
+    do: "Version #{version}"
+
+  defp note(:confirm, :done, %{request: request}) do
+    with %{"name" => name, "at" => at} <- Submissions.confirmed(request),
+         do: "#{name}, #{day(at)}"
+  end
+
+  defp note(:confirm, :current, assigns) do
+    case assigns.flow.going do
+      %{state: state, tried_in: [first | _]} when state != :live ->
+        "#{assigns.asker} tries it in #{first.name}"
+
+      _nowhere ->
+        "#{assigns.asker} tries it"
+    end
+  end
+
+  defp note(:confirm, :later, %{asker: asker}), do: "#{asker} tries it"
+
+  defp note(:live, _state, %{flow: %{going: %{state: :live, release: %{} = release}}}),
+    do: "With #{GoingLive.name(release)}, #{day(release.activated_at)}"
+
+  defp note(:live, :current, %{flow: %{going: %{state: :ready, release: release}}}),
+    do: "Waits for #{GoingLive.name(release)}"
+
+  defp note(:live, state, %{release_control: true}) when state != :done, do: "With a release"
+  defp note(_stage, _state, _assigns), do: nil
+
+  # "Built 31 Dec", of the last move there.
+  defp moved(request, status, word) do
+    request.events
+    |> List.wrap()
+    |> Enum.filter(&(&1.kind == :status and &1.to_status == status))
+    |> Enum.max_by(& &1.inserted_at, DateTime, fn -> nil end)
+    |> case do
+      nil -> nil
+      event -> "#{word} #{day(event.inserted_at)}"
+    end
+  end
+
+  # ---- In the top bar -------------------------------------------------------
+
+  attr :flow, :map, required: true, doc: "`Intakes.Steps.flow/2`"
+  attr :tenant_query, :map, required: true
+
+  @doc """
+  The open step in the page's top bar, shown once its card has scrolled away
+  (the `NextStepBar` hook). It has the step's own button where that is one
+  press or a way somewhere; for the others, a way back to the card.
+  """
+  def bar(%{flow: %{active: nil}} = assigns), do: ~H""
+
+  def bar(assigns) do
+    assigns = assign(assigns, :step, assigns.flow.active)
+
+    ~H"""
+    <div
+      id="request-bar-next"
+      class="alternera-bar-next"
+      phx-hook="NextStepBar"
+      data-card="request-next-step"
+      data-palette-exclude
+    >
+      <p class="min-w-0 max-w-md truncate" title={@step.label}>
+        <span class="alternera-bar-next-stage">Next, {stage_words(@flow)}:</span>
+        <b>{@step.label}</b>
       </p>
-      <.stage_line label="Where this request is" names={@names} at={@index} />
+      <%= case @step.mine? && @step.act do %>
+        <% :confirm -> %>
+          <button
+            type="button"
+            id="request-bar-not-working"
+            class="alternera-btn alternera-btn-sm alternera-btn-secondary"
+            phx-click="open_send_back"
+            phx-value-from="bar"
+          >
+            It doesn't work
+          </button>
+          <button
+            type="button"
+            id="request-bar-confirm"
+            class="alternera-btn alternera-btn-sm alternera-btn-primary"
+            phx-click="confirm"
+          >
+            Works as asked
+          </button>
+        <% {:releases, label} -> %>
+          <.link
+            id="request-bar-releases"
+            class="alternera-btn alternera-btn-sm alternera-btn-primary"
+            navigate={releases_path(@tenant_query)}
+          >
+            {label}
+          </.link>
+        <% {:go, go} -> %>
+          <button
+            type="button"
+            id="request-bar-go"
+            class="alternera-btn alternera-btn-sm alternera-btn-primary"
+            phx-click="go_to_check"
+            phx-value-tab={go.tab}
+            phx-value-to={go.to}
+          >
+            {go.label}
+          </button>
+        <% {:put_in, _drafts} -> %>
+          <button
+            type="button"
+            id="request-bar-drafts"
+            class="alternera-btn alternera-btn-sm alternera-btn-primary"
+            phx-click="tab"
+            phx-value-tab="draft"
+          >
+            Open Pipeline drafts
+          </button>
+        <% _other -> %>
+          <button
+            type="button"
+            id="request-bar-show"
+            class="alternera-btn alternera-btn-sm alternera-btn-secondary"
+            phx-click="show_next_step"
+          >
+            Show the step
+          </button>
+      <% end %>
     </div>
     """
   end
+
+  defp releases_path(tenant_query),
+    do: SystemsComponents.href(tenant_query, "/pipelines", %{"pipelines_tab" => "releases"})
 
   # ---- The card -------------------------------------------------------------
 
@@ -94,6 +265,7 @@ defmodule AlterneraWeb.RequestLive.NextStep do
   attr :can_build, :boolean, required: true
   attr :release_control, :boolean, required: true
   attr :waiving, :boolean, required: true
+  attr :sending_back, :map, default: nil, doc: "the box of It doesn't work: `%{text, error}`"
   attr :asks, :list, required: true
   attr :estimate, :any, default: nil
   attr :can_accept_estimate, :boolean, default: false
@@ -109,6 +281,7 @@ defmodule AlterneraWeb.RequestLive.NextStep do
     <section
       class="alternera-card alternera-next-step"
       id="request-next-step"
+      data-over={@flow.at == :done}
       aria-labelledby="request-next-step-title"
     >
       <h4 id="request-next-step-title" class="flex items-baseline justify-between gap-2">
@@ -118,12 +291,16 @@ defmodule AlterneraWeb.RequestLive.NextStep do
         </span>
       </h4>
       <Changes.news :if={@news} news={@news} request={@request} />
+      <.they_said :if={@flow.sent_back} event={@flow.sent_back} />
       <p
         :if={@flow.at == :done}
         id="request-next-done"
-        class="text-base font-semibold text-gray-900 dark:text-white"
+        class="flex items-start gap-2 text-base font-semibold text-gray-900 dark:text-white"
       >
-        Version {@request.build_number} is built. Nothing is left to do.
+        <.icon name="hero-check" class="mt-1 h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" />
+        <span>
+          Version {@request.build_number} is {if @flow.going, do: "live", else: "built"}. Nothing is left to do.
+        </span>
       </p>
       <% {past, steps} = fold(@flow.steps) %>
       <Disclosure.fold_row :if={past != []} id="request-steps-done" label={past_words(past)}>
@@ -394,6 +571,17 @@ defmodule AlterneraWeb.RequestLive.NextStep do
         >
           {button.label}
         </button>
+      <% :confirm -> %>
+        <.answers :if={@sending_back == nil} look={@look} />
+        <.send_back :if={@sending_back} box={@sending_back} />
+      <% {:releases, label} -> %>
+        <.link
+          id="request-next-releases"
+          class={[@look, "mt-2"]}
+          navigate={releases_path(@tenant_query)}
+        >
+          {label}
+        </.link>
       <% {:go, go} -> %>
         <button
           :if={@main}
@@ -527,6 +715,132 @@ defmodule AlterneraWeb.RequestLive.NextStep do
       <% _none -> %>
     <% end %>
     """
+  end
+
+  attr :look, :string, required: true
+
+  # The requester's two answers.
+  defp answers(assigns) do
+    ~H"""
+    <div class="mt-2 flex flex-wrap gap-2">
+      <button type="button" id="request-confirm" class={@look} phx-click="confirm">
+        Works as asked
+      </button>
+      <button
+        type="button"
+        id="request-not-working"
+        class="alternera-btn alternera-btn-sm alternera-btn-secondary"
+        phx-click="open_send_back"
+      >
+        It doesn't work
+      </button>
+    </div>
+    """
+  end
+
+  attr :box, :map, required: true
+
+  # In their place once it doesn't work: what doesn't, sent from here or
+  # taken along to the Conversation's editor.
+  defp send_back(assigns) do
+    ~H"""
+    <form
+      id="request-send-back"
+      class="mt-2"
+      phx-change="send_back_typed"
+      phx-submit="send_back"
+    >
+      <label for="request-send-back-text" class="mb-1 block text-sm font-semibold">
+        What doesn't work, or what should change?
+      </label>
+      <textarea
+        id="request-send-back-text"
+        name="text"
+        rows="4"
+        class="alternera-input-sm w-full"
+        placeholder="What you tried, what happened and what you expected"
+        phx-debounce="300"
+        phx-mounted={JS.focus()}
+        aria-invalid={@box.error && "true"}
+        aria-describedby={@box.error && "request-send-back-error"}
+      >{Phoenix.HTML.Form.normalize_value("textarea", @box.text)}</textarea>
+      <p
+        :if={@box.error}
+        id="request-send-back-error"
+        role="alert"
+        class="mt-1 text-sm font-semibold text-gray-900 dark:text-white"
+      >
+        {@box.error}
+      </p>
+      <div class="mt-2 flex flex-wrap gap-2">
+        <button
+          type="submit"
+          id="request-send-back-send"
+          class="alternera-btn alternera-btn-sm alternera-btn-primary"
+        >
+          Send back to Build
+        </button>
+        <button
+          type="button"
+          id="request-send-back-close"
+          class="alternera-btn alternera-btn-sm alternera-btn-secondary"
+          phx-click={JS.push("close_send_back")}
+        >
+          Cancel
+        </button>
+      </div>
+      <div class="mt-3 border-t border-gray-200 pt-3 dark:border-gray-700">
+        <button
+          type="submit"
+          name="to"
+          value="conversation"
+          id="request-send-back-open"
+          class="alternera-btn alternera-btn-sm alternera-btn-secondary"
+        >
+          Open in Conversation
+        </button>
+        <p class="mt-1 text-xs text-gray-600 dark:text-gray-300">
+          For tables, lists and bold text. What you wrote comes along.
+        </p>
+      </div>
+    </form>
+    """
+  end
+
+  attr :event, :map, required: true
+
+  # What the request was sent back with, while it is built again.
+  defp they_said(assigns) do
+    ~H"""
+    <div class="alternera-they-said" id="request-sent-back">
+      <small>
+        {person_name(@event.actor, "The requester")}, {day(@event.inserted_at)}: version {@event.details[
+          "sent_back"
+        ]} doesn't work
+      </small>
+      <q>{plain(@event.note)}</q>
+      <button
+        type="button"
+        id="request-sent-back-open"
+        class="alternera-link-btn"
+        phx-click="open_sent_back"
+      >
+        Read it in the conversation
+      </button>
+    </div>
+    """
+  end
+
+  # Markdown's first lines as a sentence: without its marks.
+  defp plain(text) do
+    (text || "")
+    |> String.replace(~r/^\s*\|?[\s:|-]*-{2,}[\s:|-]*$/m, "")
+    |> String.replace(~r/^\s*(?:#+|>|[-*+]|\d+\.)\s+/m, "")
+    |> String.replace(~r/\[([^\]]*)\]\([^)]*\)/, "\\1")
+    |> String.replace(~r/(\*\*|__|`|\*)(?=\S)(.+?)(?<=\S)\1/, "\\2")
+    |> String.replace("|", " ")
+    |> String.replace(~r/\s+/, " ")
+    |> String.trim()
   end
 
   defp answer_place(%{"type" => "long_text", "key" => key}), do: "request-prose-#{key}"

@@ -28,7 +28,9 @@ defmodule AlterneraWeb.WorkLive.Filter do
       and the 29 days after) or `"none"` (no date).
   """
 
+  alias Alternera.Intakes.Checks
   alias Alternera.Intakes.Flow
+  alias Alternera.Intakes.Submissions
 
   @open ~w(draft submitted approved in_progress)a
 
@@ -145,6 +147,17 @@ defmodule AlterneraWeb.WorkLive.Filter do
   @doc "Built, and changed since, so the change is not built yet."
   def not_built?(request),
     do: request.status == :built and request.version > (request.built_version || 0)
+
+  @doc """
+  Built as it is asked now, and nobody is left to say whether it works: it is
+  confirmed, or who asked for it built it (read with its history,
+  `Submissions.with_moves/3`).
+  """
+  def settled?(request) do
+    request.status == :built and not not_built?(request) and
+      (Submissions.confirmed(request) != nil or
+         Checks.same_person?(request, %{requester_builds: true}))
+  end
 
   @doc "Not yet built or declined, or built and changed since."
   def open?(request), do: request.status in @open or not_built?(request)

@@ -215,7 +215,9 @@ the same transaction as the change; events are created only that way. An
 `:estimate_accepted` (the requester's word on an estimate they asked
 for, written by `:accept_estimate`: `details` is the estimate accepted)
 and `:confirmed` (the requester's word on what was built, written by
-`:confirm`: `details` holds the built revision), and `:tests_agreed`
+`:confirm`: `details` holds the built revision; the opposite word, written by
+`:send_back`, is a `:status` entry whose `details["sent_back"]` is the number of
+the build that did not work), and `:tests_agreed`
 (a person's word on scenarios' tests, written by `:agree_tests`:
 `details` holds the scenarios' sentences and, for a word in the
 requester's place, `in_place_of`; <<intakes-test-agreements>>), and `:imported`
@@ -523,7 +525,7 @@ under the new step id stays in the way) keeps none.
 
 `may_agree/2` decides whose word it is. `who/1` gives the requester when
 they are not a builder (the assignee, or without one those who moved the
-request to `approved`, `in_progress` or `built`) and have an enabled
+request to `approved`, `in_progress` or `built`, sending it back not counted) and have an enabled
 account and membership that reads requests; else the builders. When one
 of the two reads fails it is `:unknown`, and `may_agree/2` refuses
 everyone ("whose word it is could not be checked; try again"). The
@@ -693,6 +695,10 @@ read by `Pipelines.ActivationGuards`, so Pipelines does not depend on
 Intakes): it refuses to activate a release of a pipeline linked to a
 request when the link is built against a revision at or past
 `decision_version` that has not got its yes (`Owners.approvable/1`).
+A built request that nobody has confirmed refuses nothing:
+`GoingLive.unconfirmed/3` gives each waiting release the titles of those about one of its
+pipelines, by a link, an answer or a flow. The Releases screen adds them to the question before
+it activates, and the Pipelines list to that of a promotion to the default environment.
 
 **Over MCP** (`Mcp.IntakeTools`), `update_request` writes a draft
 directly and, after the first submit, writes through `Versions.write/4`
@@ -738,7 +744,7 @@ conversation's key with an intake it links the object as the system
 actor with `via: :assistant`; for anything else it does nothing, and a
 failed link is logged without failing the create.
 `Validations.NotByAssistant` refuses `transition`, `assign`, `confirm`,
-`accept_estimate` and `agree_tests` to a conversation's key, with one
+`send_back`, `accept_estimate` and `agree_tests` to a conversation's key, with one
 exception: `transition` of an `approved` request to `in_progress`. That and
 `submit` are the two moves the assistant makes, and the conversation's
 server shows a permission card before each, whatever the user allowed before
@@ -753,11 +759,35 @@ very call. Any other status is refused without a card
 === The steps
 
 `Intakes.Steps.flow/2` turns a request and the facts about it into its stages
-(`:describe`, `:approve`, `:build`, `:live`, `:confirm`), the stage it is at
-and that stage's steps. The status gives the stage, except that a request in
-progress is at `:live` once every step of `:build` is done or `soft?`, and a
-built one is back at `:build` when it has a newer version or a link behind.
-`:confirm` is left out when `Checks.same_person?/2` holds. Each step has a
+(`:describe`, `:approve`, `:build`, `:confirm`, `:live`), the stage it is at
+and that stage's steps. The status gives the stage up to `:build`, whose last
+steps put the drafts into their pipelines and mark the version. A built request is
+at `:confirm`, then at `:live` until what was built is live, then `:done`; it is back
+at `:build` when it has a newer version or a link behind.
+`:confirm` is left out when `Checks.same_person?/2` holds, and `:live` of a built
+request when `GoingLive.read/2` gives nil. Without release control a save is live at once:
+`:live` then comes before `:confirm`, and a request in progress is at it once every
+step of `:build` is done or `soft?`.
+
+`Intakes.GoingLive.read/2` says whether what was built is live. For each pipeline
+the request is about (`Drafts.wanted/2`) it takes the newest revision saved from the
+first move to `in_progress` until the last to `built`; one that was not saved in that time counts with
+the newest from before when the request itself names it (`Drafts.said/2`), and not at all when only a
+flow does. `:live` is every one of them served by the default environment at that
+revision or a later one (`EnvironmentReleases.overview/1`), `:ready` a release not yet
+activated that holds some of what is not, and `:unreleased` none. `tried_in` names the other
+environments that run all of it. A failed read is logged and gives `:unknown`, never
+`:live`. `GoingLive.waiting/2` answers it for the settled requests of the Requests list.
+
+`:send_back` moves a built, unconfirmed request to `in_progress`, for whoever
+`:confirm` admits. It locks the request and reads it again before the write, so the second of
+two answers is refused. `Submissions.sent_back/1` finds that move while it is the latest
+one to `in_progress`. Until a draft or a pipeline is saved after it the scenarios do
+not count as proven, so `:build` has a step again. `Conversations.Threads.send_back/3` is what the page
+calls: the move, then the message (<<conversations>>). The two share no transaction; when
+the message fails that is logged, and the words are in the move's note, cut at 4000 characters.
+
+Each step has a
 label, `done?`, `skipped?` (the work went past it undone, which counts as
 done), `mine?` (the reader's), `soft?` (it holds nothing up), a line of text and
 `act`, what its button does. `active` is the reader's first open step that is
@@ -766,7 +796,7 @@ not soft, else their first open one, else the first one open.
 The build's steps are `start`, `analyze`, `plan`, `plan_tasks`, `review`,
 `start_pipeline`, `draft`, those that come before the change (`question`, `place`, `write`,
 `agree`), `change`, `pass`, then the soft ones: `estimate` and `behind`. The
-soft step `tasks` is at `:live` only, first, while a task is open. `analyze`,
+soft step `tasks` comes just before the drafts are put in, while a task is open. `analyze`,
 `plan`, `plan_tasks` and `review` are skipped once the request holds a draft,
 once a pipeline of it was saved after the latest move to `in_progress`
 (`Drafts.start/2` gives `:changed`, or `:more` with those left), or once every scenario is proven.
@@ -806,7 +836,9 @@ back the fingerprint it drew (`seen`), and `Plan.reviewed_attrs/4` refuses any
 other. `plan_request` refuses `"plan"` among its `checked` sections.
 `section_checks["tasks"]` with the state `"none"` says that no tasks are needed.
 
-`RequestLive.NextStep` draws the stages (`line/1`) and the card (`card/1`).
+`RequestLive.NextStep` draws the stages (`line/1`), the card (`card/1`) and the
+open step in the page's top bar (`bar/1`), which the `NextStepBar` hook shows while
+the card is scrolled past the bar.
 Three or more finished steps at the top fold into one row. Only the active
 step has its button, but for a yes and an estimate, which are offered to the reader
 before their turn. When the first open step is someone else's and the
@@ -893,8 +925,7 @@ item by item), pairs the lines with `List.myers_difference/2` (removed
 lines next to the added ones that follow them, one for one) and folds the
 unchanged runs of a text; the browser keeps the choice in
 `localStorage["alternera-changes-view"]` (the `ChangesView` hook).
-`NextStep.card/1` is the rail's **Next step** card (<<intakes-steps>>), after
-the picture's selection. After a build it starts with what changed since (`Changes.news/4`: the
+`NextStep.card/1` is the **Next step** card beside the status card (<<intakes-steps>>). After a build it starts with what changed since (`Changes.news/4`: the
 keys of the revisions after `built_version`, the coming changes and the open
 task with a `request_version` or `request_change_id`). The step `mark` holds
 `RequestLive.Features.build_step/1`:

@@ -74,6 +74,7 @@ defmodule AlterneraWeb.RequestLive.Show do
   alias Alternera.Intakes.Estimate
   alias Alternera.Intakes.Flow
   alias Alternera.Intakes.FlowStates
+  alias Alternera.Intakes.GoingLive
   alias Alternera.Intakes.Links
   alias Alternera.Intakes.LiveChanges
   alias Alternera.Intakes.Markdown
@@ -151,7 +152,8 @@ defmodule AlterneraWeb.RequestLive.Show do
             RequestDraft.topic(tenant_id),
             "pipelines:#{tenant_id}",
             PipelineTestNotifier.topic(tenant_id),
-            "pipeline_tests:#{tenant_id}"
+            "pipeline_tests:#{tenant_id}",
+            "pipelines:releases"
           ],
           do: Phoenix.PubSub.subscribe(Alternera.PubSub, topic)
     end
@@ -201,6 +203,7 @@ defmodule AlterneraWeb.RequestLive.Show do
      |> assign(:estimate_from, [])
      |> assign(:asking, nil)
      |> assign(:waiving, false)
+     |> assign(sending_back: nil, start_text: nil, can_send_back: false, going: nil)
      |> assign(:sources, %{})
      |> assign(:tab, @default_tab)
      |> assign(:task_open, false)
@@ -246,34 +249,35 @@ defmodule AlterneraWeb.RequestLive.Show do
     socket =
       socket
       |> assign(tab: tab, task_open: task_open, open_task: params["task"], page_uri: uri)
+      |> then(&if(tab == "conversation", do: &1, else: assign(&1, :start_text, nil)))
       |> assign_built()
       |> assign_features()
       |> assign_draft_changes()
       |> count_down()
 
-    # Arrived from Draft the request: ask the assistant, once.
-    socket =
-      if params["draft"] == "1" and socket.assigns.request != nil and not socket.assigns.asked do
-        socket
-        |> assign(asked: true)
-        |> push_event("alternera:ask-assistant-now", %{
-          text: draft_prompt(socket.assigns.request),
-          fresh: true
-        })
-      else
-        socket
-      end
-
-    # `at` names a place on the tab to bring into view (a line of Before
-    # you approve), once this render has drawn it.
-    socket =
-      case params["at"] do
-        at when is_binary(at) and at != "" -> push_event(socket, "request:scroll_to", %{id: at})
-        _none -> socket
-      end
-
-    {:noreply, socket}
+    {:noreply, socket |> ask_for_draft(params["draft"]) |> scroll_to_place(params["at"])}
   end
+
+  # Arrived from Draft the request: ask the assistant, once.
+  defp ask_for_draft(socket, draft) do
+    if draft == "1" and socket.assigns.request != nil and not socket.assigns.asked do
+      socket
+      |> assign(asked: true)
+      |> push_event("alternera:ask-assistant-now", %{
+        text: draft_prompt(socket.assigns.request),
+        fresh: true
+      })
+    else
+      socket
+    end
+  end
+
+  # `at` names a place on the tab to bring into view (a line of Before
+  # you approve), once this render has drawn it.
+  defp scroll_to_place(socket, at) when is_binary(at) and at != "",
+    do: push_event(socket, "request:scroll_to", %{id: at})
+
+  defp scroll_to_place(socket, _none), do: socket
 
   defp default_tab(_socket), do: @default_tab
 
@@ -493,6 +497,34 @@ defmodule AlterneraWeb.RequestLive.Show do
   # The pipeline's tests ran after a draft went into it (or anywhere else):
   # a scenario may be proven now. Only that is read again: a run may be of any
   # pipeline of the tenant, and a dialog may be open.
+  # A release was activated or rolled back, or release control changed: what
+  # is live may be another.
+  def handle_info(
+        {tag, tenant_id, _node},
+        %{assigns: %{request: %{tenant_id: tenant_id}}} = socket
+      )
+      when tag in [:pipelines_released, :release_settings_changed],
+      do: {:noreply, refresh_soon(socket)}
+
+  # The same of a named environment, where the requester may try it.
+  def handle_info(
+        {:pipelines_released, tenant_id},
+        %{assigns: %{request: %{tenant_id: tenant_id}}} = socket
+      ),
+      do: {:noreply, refresh_soon(socket)}
+
+  # The Conversation's editor was left without sending the request back: to
+  # the section it was opened from.
+  def handle_info(:send_back_left, socket) do
+    case socket.assigns.start_text do
+      %{from: from} when from != "conversation" ->
+        {:noreply, push_patch(socket, to: tab_path(socket, from))}
+
+      _opened_there ->
+        {:noreply, assign(socket, :start_text, nil)}
+    end
+  end
+
   def handle_info({:pipeline_test_run, _run_id, _counts}, %{assigns: %{request: %{}}} = socket),
     do: {:noreply, refresh_proof(socket)}
 
@@ -675,6 +707,85 @@ defmodule AlterneraWeb.RequestLive.Show do
         Logger.error("Requests: failed to confirm #{request.id}: #{inspect(error)}")
         {:noreply, put_flash(socket, :error, "Not confirmed: " <> ErrorMessage.human(error))}
     end
+  end
+
+  # It doesn't work: a box in the Next step card, with what is typed kept here
+  # so a render leaves it. From the top bar the card has scrolled away.
+  def handle_event("open_send_back", params, socket) do
+    socket =
+      if socket.assigns.can_send_back,
+        do: assign(socket, :sending_back, %{text: "", error: nil}),
+        else: socket
+
+    {:noreply,
+     if(params["from"] == "bar",
+       do: push_event(socket, "request:scroll_to", %{id: "request-next-step"}),
+       else: socket
+     )}
+  end
+
+  # The top bar's way back to the card.
+  def handle_event("show_next_step", _params, socket),
+    do: {:noreply, push_event(socket, "request:scroll_to", %{id: "request-next-step"})}
+
+  def handle_event("send_back_typed", %{"text" => text}, socket),
+    do: {:noreply, assign(socket, :sending_back, %{text: text, error: nil})}
+
+  def handle_event("close_send_back", _params, socket),
+    do: {:noreply, assign(socket, :sending_back, nil)}
+
+  # The same text in the Conversation's editor, for a table or a list.
+  def handle_event("send_back", %{"text" => text, "to" => "conversation"}, socket) do
+    start = %{ref: make_ref(), text: text, from: socket.assigns.tab}
+
+    {:noreply,
+     socket
+     |> assign(sending_back: nil, start_text: start)
+     |> push_patch(to: tab_path(socket, "conversation"))}
+  end
+
+  def handle_event("send_back", %{"text" => text}, socket) do
+    %{request: request, current_user: user} = socket.assigns
+
+    if String.trim(text) == "" do
+      {:noreply,
+       assign(socket, :sending_back, %{text: text, error: Threads.empty_send_back_text()})}
+    else
+      case Threads.send_back(request, user, text) do
+        {:ok, _moved, _message} ->
+          {:noreply, socket |> assign(error: nil, sending_back: nil) |> reload() |> saved()}
+
+        {:error, error} ->
+          Logger.error("Requests: failed to send back #{request.id}: #{inspect(error)}")
+
+          {:noreply,
+           assign(socket, :sending_back, %{
+             text: text,
+             error: "Not sent: " <> ErrorMessage.human(error)
+           })}
+      end
+    end
+  end
+
+  # The message a request was sent back with, in its conversation.
+  def handle_event("open_sent_back", _params, socket) do
+    %{request: request, current_user: user, tenant_id: tenant_id} = socket.assigns
+
+    at =
+      case Threads.messages(tenant_id, user, {:intake, request.id}) do
+        {:ok, messages} ->
+          messages |> Enum.filter(&(&1.kind == :not_working)) |> List.last()
+
+        {:error, error} ->
+          Logger.error(
+            "Requests: failed to read the messages of #{request.id}: #{inspect(error)}"
+          )
+
+          nil
+      end
+
+    {:noreply,
+     push_patch(socket, to: tab_path(socket, "conversation", if(at, do: "message-#{at.id}")))}
   end
 
   # A person's word that a scenario's tests are right (`TestAgreements`): of
@@ -1825,6 +1936,79 @@ defmodule AlterneraWeb.RequestLive.Show do
 
   # ---- Loading ------------------------------------------------------------
 
+  defp tab_path(socket, tab, at \\ nil) do
+    params = if at, do: %{"tab" => tab, "at" => at}, else: %{"tab" => tab}
+
+    SystemsComponents.href(
+      socket.assigns.tenant_query,
+      "/requests/#{socket.assigns.request.id}",
+      params
+    )
+  end
+
+  # Where the request is on its way (`Intakes.Steps.flow/2`), and what it is
+  # read from that the page shows too: for the page and for its top bar.
+  defp page_flow(assigns) do
+    %{request: request, current_user: user, can_build: can_build} = assigns
+    systems = request_systems(assigns.view, assigns.registry, assigns.deciders)
+
+    # What Check request asks about: the sections the request says something
+    # in. The menu's count, the cards and Before you approve go by it.
+    check_context =
+      check_context(
+        systems,
+        assigns.counts,
+        assigns.sources,
+        assigns.spec_marks,
+        assigns.scenario_view,
+        Builder.requester_builds?(request, user, can_build, assigns.members)
+      )
+
+    same_person = Builder.same_person?(request, check_context)
+
+    page = %{
+      systems: systems,
+      missing: missing(assigns.view),
+      submittable:
+        Flow.submittable?(request.status) and
+          (can_build or requester?(request, user)),
+      check_context: check_context,
+      check_sections: Builder.asked_sections(request, check_context),
+      same_person: same_person,
+      estimate_asked: EstimateCard.asked(request, same_person)
+    }
+
+    flow =
+      NextStep.flow(request, %{
+        missing: page.missing,
+        can_build: can_build,
+        user: user,
+        submittable: page.submittable,
+        same_person:
+          if(request.status == :draft,
+            do: Builder.same_person?(%{request | status: :submitted}, check_context),
+            else: same_person
+          ),
+        sections: page.check_sections,
+        asks: assigns.asks,
+        approvable: Owners.approvable(request),
+        estimate: page.estimate_asked,
+        can_accept_estimate: assigns.can_accept_estimate,
+        drafts: assigns.drafts,
+        start: assigns.draft_start,
+        release_control: assigns.release_control,
+        going: assigns.going,
+        view: assigns.scenario_view,
+        word: assigns.word,
+        tasks: assigns.tasks,
+        links: assigns.links,
+        versions: assigns.versions,
+        can_confirm: assigns.can_confirm
+      })
+
+    Map.put(page, :flow, flow)
+  end
+
   defp reload(socket), do: load(socket, socket.assigns.request.id)
 
   defp load(socket, id) do
@@ -1866,6 +2050,15 @@ defmodule AlterneraWeb.RequestLive.Show do
     |> assign_built()
     |> assign_features()
     |> assign(:flow_states, FlowStates.read(request.tenant_id, user, request.flows))
+    |> assign_send_back()
+  end
+
+  # Whether the reader is asked if it works. Once somebody confirmed it or sent
+  # it back there is nothing to send, here or from the Conversation.
+  defp assign_send_back(socket) do
+    if NextStep.asks_whether_it_works?(page_flow(socket.assigns).flow),
+      do: assign(socket, :can_send_back, true),
+      else: assign(socket, can_send_back: false, sending_back: nil, start_text: nil)
   end
 
   # Read once for the page.
@@ -2026,6 +2219,7 @@ defmodule AlterneraWeb.RequestLive.Show do
         socket
         |> assign(:drafts, drafts)
         |> assign(:release_control, Releases.control?(request.tenant_id))
+        |> assign(:going, GoingLive.read(request, socket.assigns.links))
         |> assign_draft_start(request)
         |> assign_draft_changes()
 

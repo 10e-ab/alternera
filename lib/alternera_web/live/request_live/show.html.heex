@@ -31,6 +31,11 @@
     <.page_lede id="request" text={@view.description} />
   </:lede>
   <:actions :if={@request}>
+    <NextStep.bar
+      :if={not @task_open and @sending_back == nil}
+      flow={page_flow(assigns).flow}
+      tenant_query={@tenant_query}
+    />
     <.saved_mark id="request-saved" />
     <button
       :if={can_edit?(@request, @current_user, @can_build)}
@@ -254,11 +259,18 @@
   </:sections>
   <div :if={@request} class="alternera-page" id="request-page">
     <% editable = can_edit?(@request, @current_user, @can_build) %>
-    <% missing = missing(@view) %>
-    <% submittable =
-      Alternera.Intakes.Flow.submittable?(@request.status) and
-        (@can_build or requester?(@request, @current_user)) %>
-    <% systems = request_systems(@view, @registry, @deciders) %>
+    <%!-- Where the request is, and what that is read from: the top bar's next
+     step goes by the same. --%>
+    <% %{
+      flow: flow,
+      missing: missing,
+      submittable: submittable,
+      systems: systems,
+      check_context: check_context,
+      check_sections: check_sections,
+      same_person: same_person,
+      estimate_asked: estimate_asked
+    } = page_flow(assigns) %>
     <% names = system_names(@registry) %>
     <% all_fields = fields(@request) %>
     <%!-- What the answers of every tab are drawn with (`prose_cards/1`,
@@ -281,100 +293,7 @@
     <% waits = waits_for(@asks) %>
     <% href = &AlterneraWeb.SystemsLive.Components.href(@tenant_query, &1) %>
     <% builder = Builder.builder?(@request, @current_user, @can_build) %>
-    <%!-- What Check request asks about: the sections the request says something
-     in. The menu's count, the cards and Before you approve go by it. --%>
-    <% check_context =
-      check_context(
-        systems,
-        @counts,
-        @sources,
-        @spec_marks,
-        @scenario_view,
-        Builder.requester_builds?(@request, @current_user, @can_build, @members)
-      ) %>
-    <% check_sections = Builder.asked_sections(@request, check_context) %>
-    <% same_person = Builder.same_person?(@request, check_context) %>
-    <% estimate_asked = EstimateCard.asked(@request, same_person) %>
-    <% approvable = Alternera.Intakes.Owners.approvable(@request) %>
-    <% flow =
-      NextStep.flow(@request, %{
-        missing: missing,
-        can_build: @can_build,
-        user: @current_user,
-        submittable: submittable,
-        same_person:
-          if(@request.status == :draft,
-            do: Builder.same_person?(%{@request | status: :submitted}, check_context),
-            else: same_person
-          ),
-        sections: check_sections,
-        asks: @asks,
-        approvable: approvable,
-        estimate: estimate_asked,
-        can_accept_estimate: @can_accept_estimate,
-        drafts: @drafts,
-        start: @draft_start,
-        release_control: @release_control,
-        view: @scenario_view,
-        word: @word,
-        tasks: @tasks,
-        links: @links,
-        versions: @versions,
-        can_confirm: @can_confirm
-      }) %>
     <EditDialog.dialog :if={@editing} editing={@editing} request={@request} />
-
-    <div class="alternera-page-meta" id="request-meta">
-      <% {colour, words} = status_pill(@request.status, @request.build_number) %>
-      <span class={"alternera-pill alternera-pill-#{colour}"} id="request-status">{words}</span>
-      <% top = Enum.find_value([:status, :title, :people, :handover], &@changed_marks[&1]) %>
-      <ChangedMarks.pill :if={top} id="request-changed-top" mark={top} />
-      <%!-- The estimate, once given: said here to everyone, and a way to
-           its lines in the history. --%>
-      <% estimate_chip = EstimateCard.chip(@request, same_person) %>
-      <button
-        :if={estimate_chip}
-        type="button"
-        id="request-estimate-chip-go"
-        class="inline-flex"
-        title={estimate_chip.title}
-        phx-click="go_to_check"
-        phx-value-tab="result"
-        phx-value-to={EstimateCard.history_target(@request)}
-      >
-        <.alternera_badge color={estimate_chip.colour} variant="pill" id="request-estimate-chip">
-          {estimate_chip.words}
-        </.alternera_badge>
-      </button>
-      <span
-        :if={@request.build_number > 0 and @request.version > (@request.built_version || 0)}
-        id="request-version"
-      >
-        Changed since version {@request.build_number} was built
-      </span>
-      <span
-        :if={waits != [] and @request.status not in [:draft, :declined]}
-        class="alternera-pill alternera-pill-amber"
-        id="request-waits"
-      >
-        Waits for {Enum.join(waits, " and ")}'s yes
-      </span>
-      <span class="inline-flex items-center gap-1.5">
-        <.alternera_avatar for={@request.requester} shape={:round} />
-        <span>Requested by <strong>{person_name(@request.requester, "Unknown")}</strong>, {day(
-          @request.inserted_at
-        )}</span>
-      </span>
-      <span class="inline-flex items-center gap-1.5" id="request-builder">
-        Builder <strong>{person_name(@request.assignee, "Nobody yet")}</strong>
-      </span>
-      <span :if={answer_text(@request, "desired_date")}>Wanted by
-      <strong>{day(answer_text(@request, "desired_date"))}</strong></span>
-      <span :if={answer_text(@request, "priority")}>Priority
-      <strong>{answer_text(@request, "priority")}</strong></span>
-    </div>
-
-    <NextStep.line flow={flow} request={@request} />
 
     <%!-- What someone else just changed, read out once per burst. --%>
     <p id="request-changed-said" class="sr-only" role="status" aria-live="polite">
@@ -397,8 +316,86 @@
         />
 
         <div class={["alternera-page-grid", @task_open && "alternera-page-grid-wide"]}>
-          <%!-- First on the page's right, and above the section when the page
-               is narrow: its button is what comes next. --%>
+          <div class="alternera-card alternera-status-card" id="request-status-card">
+            <dl class="alternera-status-facts" id="request-meta">
+              <% {colour, words} = status_pill(@request.status, @request.build_number) %>
+              <div>
+                <dt>Status</dt>
+                <dd class="flex flex-wrap items-center gap-1.5">
+                  <span class={"alternera-pill alternera-pill-#{colour}"} id="request-status">{words}</span>
+                  <% top =
+                    Enum.find_value([:status, :title, :people, :handover], &@changed_marks[&1]) %>
+                  <ChangedMarks.pill :if={top} id="request-changed-top" mark={top} />
+                  <%!-- The estimate, once given: said here to everyone, and a way to
+                       its lines in the history. --%>
+                  <% estimate_chip = EstimateCard.chip(@request, same_person) %>
+                  <button
+                    :if={estimate_chip}
+                    type="button"
+                    id="request-estimate-chip-go"
+                    class="inline-flex"
+                    title={estimate_chip.title}
+                    phx-click="go_to_check"
+                    phx-value-tab="result"
+                    phx-value-to={EstimateCard.history_target(@request)}
+                  >
+                    <.alternera_badge
+                      color={estimate_chip.colour}
+                      variant="pill"
+                      id="request-estimate-chip"
+                    >
+                      {estimate_chip.words}
+                    </.alternera_badge>
+                  </button>
+                  <span
+                    :if={waits != [] and @request.status not in [:draft, :declined]}
+                    class="alternera-pill alternera-pill-amber"
+                    id="request-waits"
+                  >
+                    Waits for {Enum.join(waits, " and ")}'s yes
+                  </span>
+                  <span
+                    :if={
+                      @request.build_number > 0 and
+                        @request.version > (@request.built_version || 0)
+                    }
+                    id="request-version"
+                  >
+                    Changed since version {@request.build_number} was built
+                  </span>
+                </dd>
+              </div>
+              <div>
+                <dt>Requested by</dt>
+                <dd class="flex items-center gap-1.5">
+                  <.alternera_avatar for={@request.requester} shape={:round} />
+                  <span class="min-w-0 break-words"><strong>{person_name(@request.requester, "Unknown")}</strong>, {day(
+                    @request.inserted_at
+                  )}</span>
+                </dd>
+              </div>
+              <div id="request-builder">
+                <dt>Builder</dt>
+                <dd><strong>{person_name(@request.assignee, "Nobody yet")}</strong></dd>
+              </div>
+              <div :if={answer_text(@request, "desired_date")}>
+                <dt>Wanted by</dt>
+                <dd><strong>{day(answer_text(@request, "desired_date"))}</strong></dd>
+              </div>
+              <div :if={answer_text(@request, "priority")}>
+                <dt>Priority</dt>
+                <dd><strong>{answer_text(@request, "priority")}</strong></dd>
+              </div>
+            </dl>
+            <NextStep.line
+              flow={flow}
+              request={@request}
+              asker={person_name(@request.requester, "The requester")}
+              release_control={@release_control}
+            />
+          </div>
+          <%!-- Beside the status card, and between it and the section when the
+               page is narrow: its button is what comes next. --%>
           <NextStep.card
             :if={not @task_open}
             flow={flow}
@@ -412,6 +409,7 @@
             can_build={@can_build}
             release_control={@release_control}
             waiving={@waiving}
+            sending_back={@sending_back}
             asks={@asks}
             estimate={estimate_asked}
             can_accept_estimate={@can_accept_estimate}
@@ -952,6 +950,8 @@
                   can_admin={@can_admin}
                   can_build={@can_build}
                   request={@request}
+                  can_send_back={@can_send_back}
+                  start_text={@start_text}
                   label="this request"
                 />
               </ChangedMarks.changed_part>
