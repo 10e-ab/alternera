@@ -106,6 +106,19 @@ defmodule Alternera.Proxy.Simulated do
   def own?(auth_info), do: match?(%{own?: true}, of(auth_info))
 
   @doc """
+  Whether a request came in on a simulation run's login (`InternalAuth`,
+  `auth_info.run_login`) without being that run's: `simulated` is the run its
+  trace names (`arrive/3`). A load node's login crosses the network, and
+  whoever reads it there may not send requests of their own with it. The
+  doors refuse such a request before anything else reads it.
+  """
+  @spec outside_run?(map() | nil, t() | nil) :: boolean()
+  def outside_run?(%{run_login: run_id}, simulated) when is_binary(run_id),
+    do: not match?(%__MODULE__{run_id: ^run_id}, simulated)
+
+  def outside_run?(_auth_info, _simulated), do: false
+
+  @doc """
   The reverse site `reverse` as the sign-in of a run's own request reads it:
   with the run and the request's trace as `:simulation`, so a call to the
   site's identity provider falls under the run's rules too, and its answer is

@@ -16,7 +16,8 @@ defmodule Alternera.Proxy.ClientUse.UnknownKey do
   a flood of random keys can fill a tenant's day before a removed key is
   sent again, and that key then does not show on the client's page that
   day.
-  Written only by `Proxy.ClientUse.Flusher`; rows older than
+  Written by `Proxy.ClientUse.Flusher`, and its hashes brought under a new
+  server key by `Accounts.ClientKeyRekey`; rows older than
   `refusals_retention_days` (90) are deleted. Not exported.
   """
 

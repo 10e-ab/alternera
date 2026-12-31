@@ -1950,6 +1950,11 @@ defmodule Alternera.Proxy.Connect do
                 :token_fetch,
                 # The environment a replay chose (`Proxy.RequestEnvironment`).
                 :chosen_environment,
+                # A simulation run's login (`Simulated.outside_run?/2`).
+                :run_login,
+                # Who is told what the request's pipelines redact
+                # (`InternalHttpClient`).
+                :redaction_to,
                 # One of the assistant's own model calls (`Alternera.AssistantTraffic`).
                 :assistant_traffic
               ])

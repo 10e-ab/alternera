@@ -568,6 +568,8 @@ tasks that need the tree but must not delay it. Each is a fire-and-forget
 * `Pipelines.ExchangeCopyRefresh.run/0`, unless
   `:refresh_exchange_copies_on_boot` is false, as it is in the test
   environment.
+* `Accounts.ClientKeyRekey.run/0` (<<reverse-client-key-hash>>), unless
+  `:rekey_client_keys_on_boot` is false, as it is in the test environment.
 * Seed the local Observatory target, only when the Observatory is enabled.
   The test environment disables this: a boot-time task commits outside the
   ExUnit sandbox and would leak a row into the test database.

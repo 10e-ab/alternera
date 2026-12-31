@@ -390,7 +390,8 @@ before authentication, credential or not.
   probe executors loop back through the proxy and name the exact tenant of
   the exchange they are replaying, which loopback IP attribution could not.
   The token is only honoured from loopback so a remote client can never
-  assume a tenant with it.
+  assume a tenant with it. The one exception is a simulation run's login,
+  which its load nodes' addresses may use too (<<simulator-load-nodes>>).
 . A presented `Proxy-Authorization` header: *Basic authentication*, which
   only succeeds for users whose methods include `:password`. The
   credential names the user, and the source address counts only as

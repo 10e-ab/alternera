@@ -31,6 +31,7 @@ defmodule Alternera.Application do
   use Application
   require Logger
 
+  alias Alternera.Accounts.ClientKeyRekey
   alias Alternera.Accounts.SigningSecretCheck
   alias Alternera.Alerts.Watcher
   alias Alternera.Assistant.Availability
@@ -442,6 +443,8 @@ defmodule Alternera.Application do
           Task.start(fn -> ExchangeCopyRefresh.run() end)
         end
 
+        rekey_client_keys()
+
         recover_environment_compiles()
 
         # Ensure the "local" Observatory target exists (027). Idempotent —
@@ -723,6 +726,14 @@ defmodule Alternera.Application do
     if Alternera.Licensing.feature_enabled_at_boot?(:resources),
       do: Alternera.Resource.Repo.start_link(),
       else: :ignore
+  end
+
+  # Client keys' hashes from before the server key was used, or under a
+  # replaced one. Off in test.exs: a boot-time Task would write outside the
+  # ExUnit sandbox.
+  defp rekey_client_keys do
+    if Application.get_env(:alternera, :rekey_client_keys_on_boot, true),
+      do: Task.start(fn -> ClientKeyRekey.run() end)
   end
 
   # The cron runs the sweep daily; once at boot catches a cleanup that failed

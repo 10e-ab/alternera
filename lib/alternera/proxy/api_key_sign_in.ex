@@ -15,7 +15,8 @@ defmodule Alternera.Proxy.ApiKeySignIn do
   user may sign in at the site (`all_reverse_sites`, or the site in
   `reverse_site_ids`).
 
-  Keys are looked up by their SHA-256 and cached in the ETS table
+  Keys are looked up by their hash (`Accounts.ClientKeyHash`; under each
+  server key that is configured, `ClientApiKey.hashes/1`) and cached in the ETS table
   `:proxy_api_key_sign_in` (`TtlCache`) for `client_api_key_cache_ttl_ms` (30 seconds by
   default): shorter than the forward door's `auth_cache_ttl_ms`, because
   that is how long another node keeps signing in a revoked key. `forget_user/1`
@@ -56,6 +57,7 @@ defmodule Alternera.Proxy.ApiKeySignIn do
   require Ash.Query
 
   alias Alternera.Accounts.ClientApiKey
+  alias Alternera.Accounts.ClientKeyHash
   alias Alternera.Accounts.RemovedClientApiKey
   alias Alternera.HeaderUtils
   alias Alternera.Proxy.ClientUse
@@ -99,7 +101,7 @@ defmodule Alternera.Proxy.ApiKeySignIn do
         :absent
 
       key ->
-        case resolve_hash(ClientApiKey.hash(key), :api_key, reverse, tenant_id) do
+        case resolve_hash(ClientApiKey.hashes(key), :api_key, reverse, tenant_id) do
           {:ok, identity} -> {:ok, identity, header}
           {:error, detail} -> {:error, detail}
           {:unavailable, detail} -> {:unavailable, detail}
@@ -152,8 +154,8 @@ defmodule Alternera.Proxy.ApiKeySignIn do
         {:error, "client secret without a client ID"}
 
       true ->
-        hash = ClientApiKey.pair_hash(tenant_id || "", hd(ids), hd(secrets))
-        resolve_hash(hash, :client_secret, reverse, tenant_id)
+        hashes = ClientApiKey.pair_hashes(tenant_id || "", hd(ids), hd(secrets))
+        resolve_hash(hashes, :client_secret, reverse, tenant_id)
     end
   end
 
@@ -168,27 +170,21 @@ defmodule Alternera.Proxy.ApiKeySignIn do
        do: {:error, "client ID or secret in too many headers"}
 
   defp known_or_passed_on(ids, secrets, reverse, headers, tenant_id) do
-    with {:ok, hashes} <- known_pairs(tenant_id) do
-      pairs = for id <- ids, secret <- secrets, do: {id, secret}
+    with {:ok, stored} <- known_pairs(tenant_id) do
+      pairs =
+        for id <- ids,
+            secret <- secrets,
+            do: ClientApiKey.pair_hashes(tenant_id || "", id, secret)
 
-      known =
-        Enum.find(pairs, fn {id, secret} ->
-          MapSet.member?(hashes, ClientApiKey.pair_hash(tenant_id || "", id, secret))
-        end)
+      known = Enum.find(pairs, fn hashes -> Enum.any?(hashes, &MapSet.member?(stored, &1)) end)
 
       case {known, pairs} do
         {nil, _pairs} ->
           :passed_on
 
-        {{id, secret}, [_only]} ->
+        {hashes, [_only]} ->
           if in_the_sites_headers?(reverse, headers),
-            do:
-              resolve_hash(
-                ClientApiKey.pair_hash(tenant_id || "", id, secret),
-                :client_secret,
-                reverse,
-                tenant_id
-              ),
+            do: resolve_hash(hashes, :client_secret, reverse, tenant_id),
             else: {:error, "client ID and secret in other headers than the site's"}
 
         {_known, _pairs} ->
@@ -231,8 +227,8 @@ defmodule Alternera.Proxy.ApiKeySignIn do
         # A twin with another value is a second pair, as in `attempt_pair/3`.
         if spellings(headers, id_header) == [id] and
              spellings(headers, secret_header) == [secret] do
-          hash = ClientApiKey.pair_hash(tenant_id || "", id, secret)
-          resolve_hash(hash, :client_secret, reverse, tenant_id)
+          hashes = ClientApiKey.pair_hashes(tenant_id || "", id, secret)
+          resolve_hash(hashes, :client_secret, reverse, tenant_id)
         else
           {:error, "client ID or secret sent more than once"}
         end
@@ -380,7 +376,7 @@ defmodule Alternera.Proxy.ApiKeySignIn do
     # Only a key made here: the text an existing pair's hash is made of must
     # not pass for one.
     with true <- String.starts_with?(key, ClientApiKey.key_prefix()),
-         {:ok, entry} <- cached(ClientApiKey.hash(key)),
+         {:ok, entry} <- cached({:hashes, ClientApiKey.hashes(key)}),
          :ok <- usable(entry, nil, tenant_id) do
       ClientUse.key_used(entry.key_id)
       {:ok, client(entry)}
@@ -417,11 +413,12 @@ defmodule Alternera.Proxy.ApiKeySignIn do
     ])
   end
 
-  defp resolve_hash(hash, method, reverse, tenant_id) do
+  defp resolve_hash([hash | _] = hashes, method, reverse, tenant_id) do
     gate = Map.get(reverse, :key_lookup_gate)
     address = Map.get(reverse, :client_ip)
 
-    with {:ok, entry} <- counted(cached(hash, gate), {:hash, hash}, tenant_id, nil, address),
+    with {:ok, entry} <-
+           counted(cached({:hashes, hashes}, gate), {:hash, hash}, tenant_id, nil, address),
          :ok <-
            counted(
              usable(entry, reverse.site_id, tenant_id),
@@ -510,7 +507,7 @@ defmodule Alternera.Proxy.ApiKeySignIn do
   defp site_allowed?(%{all_reverse_sites: true}, _site_id), do: true
   defp site_allowed?(%{reverse_site_ids: ids}, site_id), do: site_id in ids
 
-  # Keyed by the key's hash, or by `{:key_id, id}` for a token's key.
+  # Keyed by the key's hash under the server key in use, or by `{:key_id, id}` for a token's key.
   # `gate`, when given, is asked before a key never seen is read from the
   # database (`ReverseSignIn.check_blocked/4`: a blocked address gets a few
   # such reads a second); refused, the key counts as unknown. A key that
@@ -518,28 +515,38 @@ defmodule Alternera.Proxy.ApiKeySignIn do
   # (`TtlCache.member?/2`), and is read again without asking: an attacker
   # spending the budget on unknown keys cannot lock out a client whose
   # entry just expired, and the read still sees a revocation.
-  defp cached(cache_key, gate \\ nil) do
+  defp cached(named, gate \\ nil) do
+    cache_key =
+      case named do
+        {:hashes, [hash | _]} -> hash
+        {:key_id, _id} -> named
+      end
+
     TtlCache.fetch(@table, cache_key, Defaults.client_api_key_cache_ttl_ms(), fn ->
       if is_nil(gate) or TtlCache.member?(@table, cache_key) or gate.(),
-        do: load(cache_key),
+        do: load(named),
         else: {:error, "unknown key"}
     end)
   end
 
   defp key_query({:key_id, id}), do: Ash.Query.filter(ClientApiKey, id == ^id)
-  defp key_query(hash), do: Ash.Query.filter(ClientApiKey, key_hash == ^hash)
+  defp key_query({:hashes, hashes}), do: Ash.Query.filter(ClientApiKey, key_hash in ^hashes)
 
-  defp load(cache_key) do
-    cache_key
+  defp load(named) do
+    named
     |> key_query()
     |> Ash.Query.load(client: [:tenant])
     |> Ash.read(actor: Alternera.SystemActor.new(), authorize?: false)
     |> case do
-      {:ok, [key]} ->
-        {:ok, entry_of(key)}
-
       {:ok, []} ->
         {:error, "unknown key"}
+
+      # Two rows only when a pair was added again before `ClientKeyRekey` had
+      # reached the first: the one under the server key in use counts.
+      {:ok, keys} ->
+        prefix = ClientKeyHash.prefix()
+        key = Enum.find(keys, hd(keys), &String.starts_with?(&1.key_hash, prefix))
+        {:ok, entry_of(key)}
 
       {:error, error} ->
         Logger.error("Could not read an API key to sign a request in; refused: #{inspect(error)}")

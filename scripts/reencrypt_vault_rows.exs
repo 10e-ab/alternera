@@ -38,6 +38,8 @@ targets = [
   {"auth_profiles", "encrypted_password"},
   {"auth_profiles", "encrypted_refresh_token"},
   {"auth_profiles", "encrypted_static_token"},
+  {"client_api_keys", "digest_encrypted"},
+  {"client_api_keys_removed", "digest_encrypted"},
   {"endpoint_certificates", "key_pem_encrypted"},
   {"observatory_targets", "encrypted_load_api_key"},
   {"observatory_targets", "encrypted_system_api_key"},

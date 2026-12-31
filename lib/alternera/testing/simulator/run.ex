@@ -122,11 +122,13 @@ defmodule Alternera.Testing.Simulator.Run do
   defp going(plan, row, head, load_nodes) do
     ahead_ms = start_ahead_ms(load_nodes)
 
-    # The login is good from another machine only when a load node sends.
+    # Good for this run's requests alone, and from the load nodes' own
+    # addresses besides this machine.
     token =
       InternalAuth.issue(plan.tenant_id,
         reusable: true,
-        remote: load_nodes != [],
+        run_id: plan.run_id,
+        remote: Door.addresses(load_nodes),
         ttl_ms: login_ms(plan) + ahead_ms
       )
 

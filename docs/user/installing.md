@@ -65,7 +65,9 @@ Keep `CLOAK_KEY` with the database backups. It must be the same at every
 start: a value encrypted under another key cannot be read again.
 Changing it is a procedure of its own (`CLOAK_TAG`, `RETIRED_CLOAK_KEY`
 and `RETIRED_CLOAK_TAG`, in `docs/CLOAK_KEY_MIGRATION_RUNBOOK.md`), never
-an edit in place. Changing `TOKEN_SIGNING_SECRET` signs every user out.
+an edit in place. The hashes of clients' API keys, and of their client IDs
+and secrets, are made with it too: if it is lost, every one of them has to
+be made or entered again. Changing `TOKEN_SIGNING_SECRET` signs every user out.
 
 `PHX_SERVER=true` is needed as well, unless the release is started with
 `bin/server`, which sets it. Without it the node starts and the web port
@@ -476,8 +478,14 @@ background jobs, and takes no share of the synchronized stores.
   they answer `/up` but serve no traffic.
 - A load node connects to the instance that runs the simulation at the
   address in that instance's node name, on its proxy ports. Those ports
-  must be open between the two on the private network. The run's login
-  crosses that network unencrypted, like the requests themselves.
+  must be open between the two on the private network. Nothing between
+  them may translate addresses: the run's login is good only from the load
+  nodes' own addresses.
+- The run's login crosses that network unencrypted, like the requests
+  themselves. Somebody who reads it there, and can also send from a load
+  node's address, can send requests as part of that run until it ends:
+  the simulation's rules decide what answers them, and any other request
+  is refused.
 - A load node can do everything an instance can. Run it only on machines
   you trust, on the same private network, with the same version.
 
@@ -512,6 +520,12 @@ Pull and tag the new release's image instead of building, if that is how
 you installed. `bin/seed` is for the first install only, though running
 it again does no harm. The repository ships no downgrade procedure:
 take a database backup before `bin/migrate` if you need a way back.
+
+With several instances, start the new version on all of them at once
+when you upgrade from one that stored client keys without `CLOAK_KEY`. The
+new version changes how the hashes of clients' API keys, client IDs and
+secrets are stored as it starts, and an instance that still runs the old
+version then refuses those clients.
 
 ## Where to go next
 

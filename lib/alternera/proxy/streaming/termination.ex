@@ -85,7 +85,8 @@ defmodule Alternera.Proxy.Streaming.Termination do
   # are the 502 of a simulation run's call (`Proxy.Simulated`): nothing in the
   # run answers it, its host is not allowed, it would change something and the
   # rule does not let writes through, its host's rate stayed reached, or the
-  # run is over. Correct
+  # run is over. `simulation_login` is a request on a run's login that is none
+  # of the run's (`Simulated.outside_run?/2`), answered 403. Correct
   # behaviour, deliberately NOT filed with the malfunctions below — a rate
   # limit doing its job must not read as a proxy bug in the monitor.
   @proxy_refused_reasons [
@@ -108,7 +109,8 @@ defmodule Alternera.Proxy.Streaming.Termination do
     :simulation_host,
     :simulation_write,
     :simulation_rate,
-    :simulation_over
+    :simulation_over,
+    :simulation_login
   ]
 
   # The proxy failed or gave up. Nothing was decided: `idle_timeout` is us

@@ -1249,7 +1249,10 @@ A request goes in by the door its saved request came in by, as HTTP/1.1
 whatever the client once used: the reverse listener of the run's node, for a
 host that is a site of the tenant (`SiteCache`), or its forward door, signed
 in with an `InternalAuth` token issued as `reusable: true`, which the run's
-end revokes. A sender on the run's node connects on loopback. An `https` URL goes through a `CONNECT` tunnel, which needs an
+end revokes. The token names the run (`run_id`, `auth_info.run_login`), and
+both codecs answer 403 to any request on it whose trace is not that run's
+(`Simulated.outside_run?/2`), an h2c upgrade and a WebSocket handshake
+included, recorded as `simulation_login`. A sender on the run's node connects on loopback. An `https` URL goes through a `CONNECT` tunnel, which needs an
 active CA in the tenant: a tunnel the proxy cannot see into is refused to an
 internal client, never relayed. "Prepared by" is Replay's own
 (`Pipelines.PreparedRequest`, compiled once), run in a trace of the run's:
@@ -1471,13 +1474,18 @@ node cannot look that host up, or finds its own loopback under it though
 the two nodes are named after different hosts (`Door.resolve/2`), does not
 start, with the
 host in the error log, and its share counts as not sent. The run's token is
-issued with `remote: true` when load nodes send: `Authenticator` passes
-whether the connection is a loopback one to `InternalAuth.consume/2`, which
-gives a connection from another machine a `remote` token only and spends no
-other token on it. That token is reusable and crosses the network in the
-clear, since the forward door is plain HTTP: whoever reads the traffic
-between a load node and the door can sign in as the run's tenant until the
-run ends and revokes it. Load nodes are for a trusted network.
+issued with the load nodes' addresses in `remote` (`Door.addresses/1`: what
+each node's name resolves to, and the addresses of its own interfaces, read
+over `:erpc`). `Authenticator` passes the address of a connection that is not
+a loopback one to `InternalAuth.consume/2`, which takes a token there only
+when it lists the address, and spends no other token on it. An address
+translation between the nodes gives a load node another address, and its
+login is refused. That token is reusable and crosses the network in the
+clear, since the forward door is plain HTTP. Whoever reads the traffic
+between a load node and the door needs one of those addresses as well, and
+can then send only requests in a trace of the run's, which the run's rules
+hold to its mocks and allowed hosts, until the run ends and revokes the
+token. Load nodes are for a trusted network.
 `Registry.expect/2` takes the door's node: the row with
 the secret token and the first arrival is written there
 (`expect_first/6`), and every other proxy node gets the trace as before. A
@@ -1496,7 +1504,8 @@ The run monitors its senders, and a sender monitors the run and stops with
 and loader. `Simulator.SenderSupervisor` is an earlier child than the runs'
 supervisor, so on a node that stops the runs end first, as `:interrupted`. A
 token that is refused on a connection from another machine is not logged:
-the header is anybody's to send. A sender on a
+the header is anybody's to send. Only a run's login from an address that is
+none of its load nodes' is, once for each address and at most 20 for a run. A sender on a
 load node that ends, with its node or alone, is a lost share: what it had
 left of the rows with a steady rate is counted as not sent with the problem
 "The load node … was lost.", the node and the second are in the result

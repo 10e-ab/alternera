@@ -48,6 +48,9 @@ config :alternera, observatory_seed_local_target: false
 # (`Pipelines.ExchangeCopyRefresh`); its test calls run/0 directly.
 config :alternera, refresh_exchange_copies_on_boot: false
 
+# And the boot rekeying of client key hashes (`Accounts.ClientKeyRekey`).
+config :alternera, rekey_client_keys_on_boot: false
+
 # Memory pressure leaves the held-bytes budget's limit alone
 # (`Proxy.MemoryPressure`): a test that sets one keeps it, and a suite's
 # own memory never lowers it under another test.

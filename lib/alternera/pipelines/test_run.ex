@@ -90,6 +90,7 @@ defmodule Alternera.Pipelines.TestRun do
           observed: map() | nil,
           duration_us: non_neg_integer(),
           timings: timings() | nil,
+          directives: map(),
           pipeline_version_id: String.t() | nil
         }
 
@@ -152,6 +153,7 @@ defmodule Alternera.Pipelines.TestRun do
     result
     |> Map.put_new(:assertion_results, nil)
     |> Map.put_new(:timings, nil)
+    |> Map.put_new(:directives, %{})
     |> Map.put(:duration_us, System.monotonic_time(:microsecond) - started)
     |> Map.put(:pipeline_version_id, Keyword.get(opts, :pipeline_version_id))
     |> WireSecrets.unstamp_term()
@@ -273,7 +275,13 @@ defmodule Alternera.Pipelines.TestRun do
       result = judged(run, test, applied)
       request_body_us = Map.get(run, :request_body_us, 0)
 
-      Map.put(result, :timings, %{
+      result
+      # What the run's Configuration steps set, as an exchange's directives.
+      |> Map.put(
+        :directives,
+        applied |> Enum.map(&Map.get(&1, :directives, %{})) |> Runner.merge_directives()
+      )
+      |> Map.put(:timings, %{
         setup_us: cascade_started - setup_started,
         match_us: cascade_timings.match_us,
         prepare_us: cascade_timings.prepare_us,

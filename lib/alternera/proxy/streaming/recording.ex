@@ -1506,7 +1506,8 @@ defmodule Alternera.Proxy.Streaming.Recording do
              :simulation_host,
              :simulation_write,
              :simulation_rate,
-             :simulation_over
+             :simulation_over,
+             :simulation_login
            ] ->
         "not_called"
 

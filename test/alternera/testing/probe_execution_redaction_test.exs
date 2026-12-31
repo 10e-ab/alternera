@@ -11,10 +11,13 @@ defmodule Alternera.Testing.ProbeExecutionRedactionTest do
 
   require Ash.Query
 
+  import Alternera.PipelineFactory, only: [insert_pipeline: 1]
   import Alternera.SecureIngressTestHelpers
   import Alternera.TestHelpers
   import ExUnit.CaptureLog
 
+  alias Alternera.Pipelines
+  alias Alternera.Proxy.InternalHttpClient
   alias Alternera.Testing.ProbeExecutor
   alias Alternera.Testing.Test
   alias Alternera.Testing.TestExecution
@@ -70,6 +73,98 @@ defmodule Alternera.Testing.ProbeExecutionRedactionTest do
     assert row.snapshot["headers"]["x-session"] == ["header-secret"]
     assert row.snapshot["body_preview"] =~ "body-secret"
     assert row.failure_reason =~ "header-secret"
+  end
+
+  test "what a pipeline's Configuration step redacts applies to the row too", %{tenant: tenant} do
+    set_tenant!(tenant, %{redaction_enabled: false})
+
+    insert_pipeline(%{
+      tenant_id: tenant.id,
+      name: "redacts",
+      host_pattern: "127.0.0.1",
+      enabled: true,
+      priority: 10,
+      continue: true,
+      conditions: [],
+      on_receive: [
+        %{
+          "plugin" => "configuration",
+          "settings" => %{
+            "redact_headers" => ["x-session"],
+            "redact_response_body" => [~s("token":"[^"]+")]
+          }
+        }
+      ]
+    })
+
+    Pipelines.Engine.clear_cache(tenant.id)
+    Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant.id)
+    Pipelines.Evaluator.invalidate_eval_mode_cache(tenant.id)
+
+    row = run_probe(tenant, ~s({"token":"body-secret","room":"1"}))
+
+    assert row.snapshot["headers"]["x-session"] == [@redacted]
+    assert row.snapshot["headers"]["x-room"] == ["1"]
+    assert row.snapshot["body_preview"] =~ @redacted
+    assert row.snapshot["body_preview"] =~ ~s("room":"1")
+    assert %{"session" => true, "token" => true, "wrong" => false} = row.passed
+    refute inspect(row, limit: :infinity) =~ "-secret"
+  end
+
+  test "a host the tenant does not record answers at once and keeps its values", %{
+    tenant: tenant
+  } do
+    set_tenant!(tenant, %{redaction_enabled: false, ignored_hosts: ["127.0.0.1"]})
+
+    log =
+      capture_log(fn ->
+        row = run_probe(tenant, ~s({"token":"body-secret","room":"1"}))
+        assert row.snapshot["headers"]["x-session"] == ["header-secret"]
+        assert row.snapshot["body_preview"] =~ "body-secret"
+      end)
+
+    refute log =~ "did not say what the pipelines"
+  end
+
+  defmodule SilentClient do
+    @moduledoc false
+    # The proxy answered and never said what it redacted.
+    def request(_method, _url, _headers, _body, opts) do
+      true = opts[:redaction]
+
+      {:ok,
+       %{
+         status: 200,
+         headers: [{"x-session", "header-secret"}, {"x-room", "1"}],
+         body: ~s({"token":"body-secret"}),
+         redaction: :unknown
+       }}
+    end
+  end
+
+  test "with no word on what applies, no value of the answer is kept", %{tenant: tenant} do
+    set_tenant!(tenant, %{redaction_enabled: false})
+    Application.put_env(:alternera, :internal_http_client, SilentClient)
+    on_exit(fn -> Application.delete_env(:alternera, :internal_http_client) end)
+
+    row = run_probe(tenant, "")
+    assert row.snapshot["status_code"] == 200
+    assert row.snapshot["headers"]["x-session"] == [@redacted]
+    refute inspect(row, limit: :infinity) =~ "-secret"
+  end
+
+  test "a request that does not ask is told nothing", %{tenant: tenant} do
+    port =
+      Alternera.H1ResponseBodyTransformHelpers.start_upstream(
+        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+      )
+
+    assert {:ok, response} =
+             InternalHttpClient.request("GET", "http://127.0.0.1:#{port}/", [], nil,
+               tenant_id: tenant.id
+             )
+
+    refute is_map_key(response, :redaction)
   end
 
   defp redact!(tenant) do

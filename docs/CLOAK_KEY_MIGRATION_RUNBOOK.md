@@ -264,6 +264,14 @@ select col, v1_count, v2_count from (
     count(*) filter (where substring(encrypted_static_token from 1 for 12) = (select p from v1)),
     count(*) filter (where substring(encrypted_static_token from 1 for 12) = (select p from v2))
     from auth_profiles
+  union all select 'client_api_keys.digest_encrypted',
+    count(*) filter (where substring(digest_encrypted from 1 for 12) = (select p from v1)),
+    count(*) filter (where substring(digest_encrypted from 1 for 12) = (select p from v2))
+    from client_api_keys
+  union all select 'client_api_keys_removed.digest_encrypted',
+    count(*) filter (where substring(digest_encrypted from 1 for 12) = (select p from v1)),
+    count(*) filter (where substring(digest_encrypted from 1 for 12) = (select p from v2))
+    from client_api_keys_removed
 ) t where v1_count > 0 or v2_count > 0 order by col;
 ```
 
@@ -273,10 +281,11 @@ complete and the `retired` cipher cannot be dropped.
 
 ### The script covers every plain-Cloak column
 
-`scripts/reencrypt_vault_rows.exs` migrates all eleven:
+`scripts/reencrypt_vault_rows.exs` migrates all thirteen:
 
 - `auth_profiles.encrypted_client_secret`, `.encrypted_password`,
   `.encrypted_refresh_token`, `.encrypted_static_token`
+- `client_api_keys.digest_encrypted`, `client_api_keys_removed.digest_encrypted`
 - `endpoint_certificates.key_pem_encrypted`
 - `observatory_targets.encrypted_system_api_key`, `.encrypted_load_api_key`,
   `.encrypted_system_api_key_2`
@@ -296,6 +305,36 @@ select table_name, column_name from information_schema.columns
 where column_name like 'encrypted%' or column_name like '%_encrypted';
 ```
 
+### Client keys are hashed under this key too
+
+The hash of a client's API key, or of its client ID and secret, is made with a
+key derived from `CLOAK_KEY`, so a new `CLOAK_KEY` changes every one of them.
+The server does that itself when it starts with the new key and the old one as
+`RETIRED_CLOAK_KEY`; the log says how many (`[ClientKeyRekey]`). Clients notice
+nothing, as keys are looked up under both. Before you drop the retired key,
+check that no hash is left under another key than the one in use. This lists
+the keys that made the stored hashes, and must answer one row for each table:
+
+```sql
+select 'client_api_keys' as "table",
+       case when key_hash like '%:%' then split_part(key_hash, ':', 1) else 'none' end as server_key,
+       count(*)
+  from client_api_keys group by 2
+union all
+select 'client_api_keys_removed',
+       case when key_hash like '%:%' then split_part(key_hash, ':', 1) else 'none' end,
+       count(*)
+  from client_api_keys_removed group by 2;
+```
+
+A key left under the old one stops signing its client in when the retired key is
+dropped. The log names it by id, and starting the server again tries once more.
+
+Start every instance with the new key at once: one that still runs with the old
+key alone does not find a hash made under the new one. If `CLOAK_KEY` is lost,
+every client key has to be made again and every client ID and secret entered
+again.
+
 `tenant_certificates.ca_key_pem_encrypted` **is** now covered, by a second pass
 at the bottom of the script. Those rows may carry either envelope, so they go
 through `CertificateHelper.decrypt_private_key/2` — which reads both — rather
@@ -309,6 +348,7 @@ needs step 8 below, not this script.
 - [ ] Two ciphers with different key hashes (step 5)
 - [ ] Dry run reports all `SKIP`
 - [ ] Tag scan shows `v1_count = 0` everywhere
+- [ ] One server key in the client key hashes (the query under step 7)
 - [ ] Migrated values decrypt to their original plaintext byte lengths
 - [ ] TLS listener still completes a handshake — proves the migrated endpoint
       key is *usable*, not merely readable:

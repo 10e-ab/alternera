@@ -260,6 +260,7 @@ defmodule Alternera.Testing.ProbeExecutor do
     case InternalHttpClient.request(method, url, headers, body,
            tenant_id: tenant_id,
            record_exchange: true,
+           redaction: true,
            trace_id: Keyword.get(request_opts, :trace_id),
            timeout: timeout
          ) do
@@ -358,13 +359,13 @@ defmodule Alternera.Testing.ProbeExecutor do
 
     # Judged on the real response; the execution, the failure reason and a
     # scenario's step, which is built from the execution, keep what the
-    # tenant's redaction leaves.
+    # exchange's redaction leaves.
     {details, headers, body} =
       ExecutionScopeRedaction.probe_response(
         details,
         headers,
         response.body,
-        DataRedactor.scope(tenant_id)
+        redaction_scope(test, tenant_id, response, headers)
       )
 
     response_snapshot = %{
@@ -375,6 +376,28 @@ defmodule Alternera.Testing.ProbeExecutor do
 
     failure_reason = if result == :failure, do: build_failure_reason(details)
     {result, details, failure_reason, response_snapshot}
+  end
+
+  # The scope the probe's exchange was recorded with: the tenant's lists and
+  # what the pipelines it went through add. When the proxy did not say what
+  # they add, the execution keeps no value of the answer. (A stand-in for the
+  # client says nothing at all: no pipeline ran.)
+  defp redaction_scope(test, tenant_id, response, headers) do
+    case Map.get(response, :redaction, {:ok, %{}}) do
+      {:ok, directives} ->
+        DataRedactor.scope(tenant_id, directives)
+
+      :unknown ->
+        Logger.warning(
+          "[ProbeExecutor] The proxy did not say what the pipelines of probe #{test.id} redact, " <>
+            "so its execution keeps no header or body of the answer"
+        )
+
+        DataRedactor.scope(tenant_id, %{
+          redact_headers: Map.keys(headers),
+          redact_response_body: ["(?s).+"]
+        })
+    end
   end
 
   defp truncate_body(body, max_length) when is_binary(body) do

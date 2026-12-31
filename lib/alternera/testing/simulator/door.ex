@@ -11,6 +11,8 @@ defmodule Alternera.Testing.Simulator.Door do
   sender's share, so a load node needs no settings of its own for the ports.
   """
 
+  require Logger
+
   alias Alternera.Proxy.HttpProxyServer
 
   @type t :: %{
@@ -22,6 +24,7 @@ defmodule Alternera.Testing.Simulator.Door do
         }
 
   @loopback "127.0.0.1"
+  @cluster_timeout_ms 5_000
 
   @doc "This node's doors, as a sender on this node reaches them."
   @spec here() :: t()
@@ -61,6 +64,46 @@ defmodule Alternera.Testing.Simulator.Door do
           do: {:error, :loopback_of_another_machine},
           else: :ok
     end
+  end
+
+  @doc """
+  The addresses the nodes `nodes` may connect from: what each one's name
+  leads to from here, and the addresses of its own network interfaces. Not
+  one that an address translation between the nodes gives it: the door
+  refuses such a load node (`InternalAuth.consume/2`).
+  """
+  @spec addresses([node()]) :: [:inet.ip_address()]
+  def addresses([]), do: []
+
+  def addresses(nodes) do
+    own = :erpc.multicall(nodes, :inet, :getifaddrs, [], @cluster_timeout_ms)
+
+    nodes
+    |> Enum.zip(own)
+    |> Enum.flat_map(fn {node, answer} -> named(node) ++ interfaces(node, answer) end)
+    |> Enum.uniq()
+    |> Enum.reject(&loopback?/1)
+  end
+
+  defp named(node) do
+    name = node |> address() |> String.to_charlist()
+
+    for family <- [:inet, :inet6],
+        {:ok, found} <- [:inet.getaddrs(name, family)],
+        address <- found,
+        do: address
+  end
+
+  defp interfaces(_node, {:ok, {:ok, interfaces}}),
+    do: for({_name, options} <- interfaces, {:addr, address} <- options, do: address)
+
+  defp interfaces(node, failed) do
+    Logger.warning(
+      "[Simulator] The addresses of load node #{node} could not be read; its login is good " <>
+        "from the address in its name only: #{inspect(failed)}"
+    )
+
+    []
   end
 
   defp loopback?({127, _, _, _}), do: true

@@ -19,6 +19,22 @@ defmodule Alternera.Testing.Simulator.DoorTest do
     assert {:error, _reason} = Door.resolve(%{here | host: "no-such-host.invalid"})
   end
 
+  test "a load node connects from its interfaces' addresses, loopback left out" do
+    assert Door.addresses([]) == []
+
+    {:ok, interfaces} = :inet.getifaddrs()
+    addresses = Door.addresses([node()])
+
+    for {_name, options} <- interfaces, {:addr, address} <- options do
+      loopback? = match?({127, _, _, _}, address) or address == {0, 0, 0, 0, 0, 0, 0, 1}
+      assert address in addresses == not loopback?
+    end
+
+    # A node that does not answer is known by the address in its name alone.
+    assert Door.addresses([:"gone@192.0.2.7"]) |> Enum.reject(&(tuple_size(&1) == 8)) ==
+             [{192, 0, 2, 7}]
+  end
+
   test "loopback is the door's host only between nodes named after the same host" do
     door = %{@door | node: :"proxy@127.0.0.1"}
 

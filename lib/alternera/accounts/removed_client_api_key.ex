@@ -45,7 +45,15 @@ defmodule Alternera.Accounts.RemovedClientApiKey do
     defaults [:read, :destroy]
 
     create :keep do
-      accept [:id, :key_hash, :key_hint, :removed_at, :client_id, :existing_pair]
+      accept [
+        :id,
+        :key_hash,
+        :digest_encrypted,
+        :key_hint,
+        :removed_at,
+        :client_id,
+        :existing_pair
+      ]
     end
   end
 
@@ -77,6 +85,11 @@ defmodule Alternera.Accounts.RemovedClientApiKey do
     attribute :key_hash, :string do
       allow_nil? false
       public? true
+    end
+
+    attribute :digest_encrypted, :binary do
+      sensitive? true
+      description "As the key's own (`Accounts.ClientApiKey`)."
     end
 
     attribute :key_hint, :string do
