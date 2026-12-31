@@ -74,6 +74,13 @@ defmodule Alternera.Assistant.Turn.ToolProfile do
     tests: ~w(
       list_test_executions create_test_from_exchange delete_test match_test_pipelines
       grep_tests lint_tests check_test_changes save_test_changes
+      list_simulations get_simulation_run
+    ),
+    # A simulation's page and a run's.
+    simulations: ~w(
+      list_simulations get_simulation list_saved_requests save_simulation
+      start_simulation stop_simulation_run list_simulation_runs get_simulation_run
+      search_http_proxy_logs
     ),
     pipelines: ~w(
       list_pipeline_tests get_pipeline_test create_pipeline_test run_pipeline_tests
@@ -211,11 +218,12 @@ defmodule Alternera.Assistant.Turn.ToolProfile do
   @doc """
   The area of the page the user sends from, whose tools the compact
   profile adds to the core, or nil: the monitor and search (`:traffic`),
-  the tests page, the pipelines page (`:review` with a review item open),
+  the tests page, a simulation's pages (`/tests/simulations`), the pipelines page (`:review` with a review item open),
   the specs pages (by their path, `/specs`), and the tenant page by tab.
   """
   @spec area(PageContext.t() | nil) :: atom() | nil
   def area(%PageContext{page: page}) when page in [:monitor, :search], do: :traffic
+  def area(%PageContext{path: "/tests/simulations" <> _}), do: :simulations
   def area(%PageContext{page: :tests}), do: :tests
   def area(%PageContext{page: :pipelines, review_item: item}) when is_binary(item), do: :review
 

@@ -80,6 +80,44 @@ defmodule AlterneraWeb.Tests.SimulationParts do
     """
   end
 
+  attr :id, :string, default: nil
+  attr :status, :atom, required: true
+  attr :totals, :map, required: true
+
+  @doc """
+  How many of a run's requests failed, beside `run_pill/1`, which says how it
+  ended: one that finished may have failed throughout. Nothing for a run that
+  sent nothing, or that goes and has not failed yet.
+  """
+  def outcome_pill(assigns) do
+    assigns = assign(assigns, :outcome, outcome(assigns.status, assigns.totals || %{}))
+
+    ~H"""
+    <.alternera_badge :if={@outcome} id={@id} color={elem(@outcome, 1)}>
+      {elem(@outcome, 0)}
+    </.alternera_badge>
+    """
+  end
+
+  @doc "The words and the colour of `outcome_pill/1`, or nil."
+  @spec outcome(atom(), map()) :: {String.t(), String.t()} | nil
+  def outcome(status, totals) do
+    sent = totals["sent"] || 0
+    failed = totals["failed"] || 0
+    unsent = totals["failed_unsent"] || 0
+
+    if failed > 0,
+      do: {failed_words(sent, failed, unsent), "orange"},
+      else: none_failed(status, sent)
+  end
+
+  defp failed_words(_sent, unsent, unsent), do: "#{number(unsent)} could not be sent"
+  defp failed_words(sent, failed, unsent) when failed - unsent >= sent, do: "All failed"
+  defp failed_words(_sent, failed, _unsent), do: "#{number(failed)} failed"
+
+  defp none_failed(status, sent) when status == :running or sent == 0, do: nil
+  defp none_failed(_ended, _sent), do: {"None failed", "sky"}
+
   @doc "The colour of `run_pill/1`."
   @spec status_colour(atom()) :: String.t()
   def status_colour(status) when status in [:running, :finished], do: "sky"

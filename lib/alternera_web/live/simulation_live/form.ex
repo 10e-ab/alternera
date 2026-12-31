@@ -19,6 +19,7 @@ defmodule AlterneraWeb.SimulationLive.Form do
   alias Alternera.Testing.Simulation
   alias Alternera.Testing.Simulation.Rows
   alias Alternera.Testing.Simulator.Hosts
+  alias Alternera.Testing.Simulator.Rules
   alias AlterneraWeb.Components.ConditionEditor
   alias AlterneraWeb.Components.HostPatternField
 
@@ -589,6 +590,40 @@ defmodule AlterneraWeb.SimulationLive.Form do
     end)
   end
 
+  @doc "What keeps `form` from being saved, each with the field or the row it is about, in the page's order."
+  @spec problems(t()) :: [String.t()]
+  def problems(form) do
+    places =
+      numbered(form.sends, "Saved request") ++
+        numbered(form.recorded, "Recorded requests, row") ++ numbered(form.rules, "Rule")
+
+    order = places |> Enum.with_index() |> Map.new(fn {{key, _name}, at} -> {key, at} end)
+    names = Map.new(places)
+
+    form
+    |> errors()
+    |> Enum.sort_by(fn
+      {{key, _field}, _error} -> order[key] || length(places)
+      {_field, _error} -> -1
+    end)
+    |> Enum.map(fn
+      {{key, _field}, error} -> "#{names[key] || "Everything else"}: #{error}"
+      {field, error} -> "#{field_name(field)}: #{error}"
+    end)
+  end
+
+  defp numbered(rows, name),
+    do: for({row, n} <- Enum.with_index(rows, 1), do: {row.key, "#{name} #{n}"})
+
+  defp field_name(:name), do: "Name"
+  defp field_name(:minutes), do: "Runs for"
+  defp field_name(:stop), do: "Stops by itself when"
+  defp field_name(:rest_volume), do: "Volume of everything else"
+  defp field_name(:speed), do: "Playback speed"
+  defp field_name(:repeat), do: "Repeat"
+  defp field_name(:sequence_header), do: "Sequence header"
+  defp field_name(:correlation_headers), do: "Correlation headers"
+
   defp name_error(name) do
     case String.length(String.trim(name)) do
       0 -> "Give the simulation a name."
@@ -606,7 +641,10 @@ defmodule AlterneraWeb.SimulationLive.Form do
 
   defp send_errors(row) do
     [
-      {{row.key, :rate}, unless(rate(row), do: "Type a number above 0, at most 100,000.")},
+      {{row.key, :rate},
+       unless(rate(row),
+         do: "Type a number above 0, at most 100,000. To leave it out, set its Volume to 0."
+       )},
       {{row.key, :volume}, unless(volume(row), do: "Type a number from 0 to 10,000.")}
     ]
   end
@@ -847,27 +885,44 @@ defmodule AlterneraWeb.SimulationLive.Form do
           %{host: String.t(), method: String.t() | nil, count: pos_integer()}
         ]
   def uncovered(form, requests) do
-    rules = for rule <- form.rules, host = parsed_host(rule), do: {host, method_conditions(rule)}
-
-    places =
+    sent =
       for row <- form.sends,
           (per_second(row) || 0) > 0,
           %{host: host, method: method} when is_binary(host) <- [requests[row.saved_request_id]],
-          on_host = Enum.filter(rules, fn {pattern, _} -> HostPattern.match?(pattern, host) end),
-          not Enum.any?(on_host, fn {_, conditions} ->
-            Matching.all?(conditions, %{method: method})
-          end) do
-        {host, if(on_host != [], do: method)}
-      end
+          do: {host, method}
 
-    for {host, method} = place <- Enum.uniq(places),
-        do: %{host: host, method: method, count: Enum.count(places, &(&1 == place))}
+    form.rules
+    |> Enum.flat_map(fn rule ->
+      case parsed_host(rule) do
+        nil -> []
+        host -> [{host, conditions(rule)}]
+      end
+    end)
+    |> Rules.uncovered(sent)
   end
 
-  defp method_conditions(rule) do
-    for %{"type" => "method"} = condition <- conditions(rule),
-        not Matching.needs_variables?([condition]),
-        do: condition
+  @doc "The saved requests that are sent and go to `place`, one of `uncovered/2`'s."
+  @spec sent_to(t(), %{optional(String.t()) => map()}, map()) :: [String.t()]
+  def sent_to(form, requests, place) do
+    for(
+      row <- form.sends,
+      (per_second(row) || 0) > 0,
+      %{host: host, method: method} <- [requests[row.saved_request_id]],
+      host == place.host and place.method in [nil, method],
+      do: row.saved_request_id
+    )
+    |> Enum.uniq()
+  end
+
+  @doc """
+  The form with a rule added last for the calls to `host` that `conditions`
+  hold for, answered by the mocks `mock_ids`, and the rule's key.
+  """
+  @spec add_rule(t(), String.t(), %{String.t() => map()}, [String.t()]) :: {t(), String.t()}
+  def add_rule(form, host, conditions, mock_ids) do
+    {form, key} = add_rule(form)
+    rule = &%{&1 | host: host, conditions: conditions, mock_ids: mock_ids}
+    {update_rule(form, key, rule), key}
   end
 
   @doc """
@@ -880,31 +935,8 @@ defmodule AlterneraWeb.SimulationLive.Form do
   def reach(rule, hosts) do
     case parsed_host(rule) do
       nil -> nil
-      :any -> :some
-      {:exact, host, _port} -> allowed(hosts, host) || :not_allowed
-      {:suffix, suffix, _port} -> below(hosts, suffix)
+      parsed -> Hosts.reach(hosts, parsed)
     end
-  end
-
-  # Every host below the suffix is allowed when any one of them is by a
-  # suffix of its own.
-  defp below(hosts, suffix) do
-    wide = Enum.filter(hosts, &match?({:suffix, _suffix, _port}, &1.pattern))
-
-    cond do
-      allowed = allowed(wide, "any." <> suffix) -> allowed
-      Enum.any?(hosts, &below?(&1.pattern, suffix)) -> :some
-      true -> :not_allowed
-    end
-  end
-
-  defp below?({_tier, host, _port}, suffix) when is_binary(host),
-    do: String.ends_with?(host, "." <> suffix)
-
-  defp below?(_pattern, _suffix), do: false
-
-  defp allowed(hosts, host) do
-    with %{max_per_second: max} <- Hosts.find(hosts, host), do: {:allowed, max}
   end
 
   defp parsed_host(%{any_host: true}), do: :any

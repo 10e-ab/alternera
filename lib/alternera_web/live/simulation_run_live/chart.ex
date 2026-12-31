@@ -4,8 +4,10 @@ defmodule AlterneraWeb.SimulationRunLive.Chart do
   time wide from the start, so the run fills it as it goes.
 
   The series' points (`Testing.Simulator.Results.series/1`) are merged into at
-  most 60 bars. A failure is counted when it is known, which may be a bar
-  later than its request left, so a bar is as high as the larger of the two.
+  most 60 bars. A failure is counted in the second its request left. One that
+  failed before it left was not sent, so a bar is as high as the larger of
+  the two. While a run goes, a request that has no answer yet is drawn as
+  answered.
   """
 
   use AlterneraWeb, :html

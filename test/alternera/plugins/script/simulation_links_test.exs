@@ -11,7 +11,17 @@ defmodule Alternera.Plugins.Script.SimulationLinksTest do
   alias Alternera.Pipelines.Runner
   alias Alternera.Pipelines.Store
   alias Alternera.Pipelines.StoreConfig
+  alias Alternera.Plugins.Script.LinkNames
   alias Alternera.TestHelpers
+
+  test "a name a run refuses is said when the script is saved" do
+    warnings = &LinkNames.warnings(%{"source" => &1})
+    assert [warning] = warnings.(~s[remember("fore|cast", "latest", 1)])
+    assert warning =~ ~s(got "fore|cast")
+    assert [_empty] = warnings.("return recall('', 1)")
+    assert [] = warnings.(~s[-- remember("a|b", 1, 2)\nreturn recall("order", "a|b")])
+    assert [] = warnings.("return recall(name, 1)")
+  end
 
   @request %{
     method: "GET",

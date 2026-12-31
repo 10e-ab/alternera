@@ -220,7 +220,13 @@ defmodule Alternera.Testing.Simulator.Sender do
       # Its request may be out: it has no answer, so it failed.
       {{row_id, expected}, busy} ->
         Logger.error("[Simulator] a connection of run #{state.run_id} ended: #{inspect(reason)}")
-        count(state.run_id, row_id, [{:failed, 1}, {{:problem, "The sender failed."}, 1}])
+
+        count(state.run_id, row_id, [
+          {:failed, 1},
+          {:failed_of, 1},
+          {{:problem, "The sender failed."}, 1}
+        ])
+
         # The requests that recall what it makes must not wait for it.
         unexpect(state, expected)
         {:noreply, %{state | busy: busy} |> send_due() |> drained()}

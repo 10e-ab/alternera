@@ -101,7 +101,7 @@ defmodule Alternera.Mcp.PipelinesTools do
       end
 
       argument :detail, :boolean do
-        description "true: each row also lists its steps per section, with settings"
+        description "true: each row also lists its steps with settings; only with a small limit"
         default false
       end
 

@@ -150,7 +150,9 @@ defmodule Alternera.Mcp.ObservatoryToolsTest do
     end
 
     test "lesser roles get the target NAME but not its host topology", %{run: run} do
-      assert {:ok, %{runs: runs}} = run_tool(:list_test_runs, %{limit: 5}, :log_viewer)
+      assert {:ok, %{runs: runs}} =
+               run_tool(:list_test_runs, %{limit: 5, detail: true}, :log_viewer)
+
       row = Enum.find(runs, &(&1.id == run.id))
 
       assert row.target == "staging-eu"
@@ -159,7 +161,9 @@ defmodule Alternera.Mcp.ObservatoryToolsTest do
     end
 
     test "super_admin sees the full snapshot", %{run: run} do
-      assert {:ok, %{runs: runs}} = run_tool(:list_test_runs, %{limit: 5}, :super_admin)
+      assert {:ok, %{runs: runs}} =
+               run_tool(:list_test_runs, %{limit: 5, detail: true}, :super_admin)
+
       row = Enum.find(runs, &(&1.id == run.id))
 
       assert row.target_snapshot["proxy_host"] == "10.9.9.9"

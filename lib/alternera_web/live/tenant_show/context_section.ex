@@ -796,7 +796,7 @@ defmodule AlterneraWeb.TenantShow.ContextSection do
         data_access: Settings.get_assistant_data_access(tenant_id),
         notes: notes,
         user_name: user.name || to_string(user.email),
-        available: &McpNormalizeInput.available_tools/1
+        available: &McpNormalizeInput.available_tools(&1, tenant_id)
       )
 
     # Who saved each note, and the notes on plugins not installed here

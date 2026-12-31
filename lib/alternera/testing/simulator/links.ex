@@ -48,6 +48,9 @@ defmodule Alternera.Testing.Simulator.Links do
   the run cannot make one.
   """
 
+  alias Alternera.Testing.Simulator.Counts
+  alias Alternera.Testing.Simulator.Registry, as: Runs
+
   @table :simulator_links
   @poll_ms 25
   # One value, and all of a run's, in bytes of the external term format.
@@ -67,6 +70,7 @@ defmodule Alternera.Testing.Simulator.Links do
           source: String.t() | nil,
           due: integer(),
           mode: String.t(),
+          row: String.t(),
           name: String.t()
         }
 
@@ -96,10 +100,12 @@ defmodule Alternera.Testing.Simulator.Links do
   @doc """
   The place of a request in its run, signed. `mode` is `"run"`, `"nowait"`
   (a recall never waits) or `"declare"` (see the module documentation).
+  `row` is the send row's id: two rows may send at the same moment.
   """
-  @spec place(String.t(), copy(), String.t() | nil, integer(), String.t()) :: String.t()
-  def place(run_id, copy, source, due, mode) do
-    text = Enum.join([run_id, copy, source || "", due, mode], "|")
+  @spec place(String.t(), copy(), String.t() | nil, integer(), String.t(), String.t()) ::
+          String.t()
+  def place(run_id, copy, source, due, mode, row \\ "") do
+    text = Enum.join([run_id, copy, source || "", due, mode, row], "|")
     text <> "|" <> signature(text)
   end
 
@@ -113,15 +119,23 @@ defmodule Alternera.Testing.Simulator.Links do
   """
   @spec parse(term()) :: {:ok, place(), String.t()} | :error
   def parse(key) when is_binary(key) do
-    with [run_id, copy, source, due, mode, signature, name, recorded]
+    with [run_id, copy, source, due, mode, row, signature, name, recorded]
          when run_id != "" and name != "" and byte_size(name) <= @max_name_bytes and
-                byte_size(recorded) <= @max_recorded_bytes <- String.split(key, "|", parts: 8),
-         true <- signed?(Enum.join([run_id, copy, source, due, mode], "|"), signature),
+                byte_size(recorded) <= @max_recorded_bytes <- String.split(key, "|", parts: 9),
+         true <- signed?(Enum.join([run_id, copy, source, due, mode, row], "|"), signature),
          {due, ""} <- Integer.parse(due) do
       source = if source == "", do: nil, else: source
 
-      {:ok, %{run_id: run_id, copy: copy, source: source, due: due, mode: mode, name: name},
-       recorded}
+      {:ok,
+       %{
+         run_id: run_id,
+         copy: copy,
+         source: source,
+         due: due,
+         mode: mode,
+         row: row,
+         name: name
+       }, recorded}
     else
       _other -> :error
     end
@@ -290,15 +304,54 @@ defmodule Alternera.Testing.Simulator.Links do
   def recall_at(%{run_id: run_id, copy: copy, name: name, due: due} = place, recorded) do
     case recall(run_id, copy, name, recorded, due) do
       :wait when place.mode == "nowait" or is_nil(place.source) ->
-        :none
+        note(place, recorded, :none)
 
       :wait ->
         :ets.insert(@table, {{run_id, :waits, place.source, copy}, {name, recorded, due}})
         :wait
 
       found ->
-        found
+        note(place, recorded, found)
     end
+  end
+
+  # What a request recalled, until its pipeline has run for the last time:
+  # one that waited runs again from its start, and recalls the same again.
+  defp note(%{run_id: run_id, row: row, copy: copy, due: due, name: name}, recorded, found) do
+    became =
+      case found do
+        {:ok, _value} -> :recalled
+        :failed -> :skipped
+        :none -> :fallback
+      end
+
+    :ets.insert(@table, {{run_id, :recalled, {row, copy, due}, name, recorded}, became, 0})
+    found
+  end
+
+  @doc """
+  Counts what the request recalled (`{row, copy, due_us}`), by name, for the
+  run's result: the value of an earlier request, the recorded one because no
+  request made it, or none because that request failed.
+  """
+  @spec settle(String.t(), {String.t(), copy(), integer()}) :: :ok
+  def settle(run_id, request) do
+    for [name, recorded, became] <-
+          :ets.match(@table, {{run_id, :recalled, request, :"$1", :"$2"}, :"$3", :_}) do
+      :ets.delete(@table, {run_id, :recalled, request, name, recorded})
+      count(run_id, name, [{became, 1}])
+    end
+
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  defp count(run_id, name, fields) do
+    with %{} = head <- Runs.part(run_id, :head),
+         do: Counts.add(run_id, Runs.second(head), :link, name, fields)
+
+    :ok
   end
 
   @doc "What the copy recalls under `name` for the recorded value; `due_us` is the asking request's time."
@@ -366,7 +419,11 @@ defmodule Alternera.Testing.Simulator.Links do
   def wait(run_id, source, copy, max_ms) do
     case :ets.take(@table, {run_id, :waits, source, copy}) do
       [{_key, {name, recorded, due}}] ->
-        poll(run_id, copy, {name, recorded, due}, System.monotonic_time(:millisecond) + max_ms)
+        started = System.monotonic_time(:microsecond)
+        waited = poll(run_id, copy, {name, recorded, due}, div(started, 1000) + max_ms)
+        took = Counts.bucket(System.monotonic_time(:microsecond) - started)
+        count(run_id, name, [{:waited, 1}, {{:us, took}, 1}])
+        waited
 
       [] ->
         :ok
@@ -412,7 +469,7 @@ defmodule Alternera.Testing.Simulator.Links do
       {{run_id, :_}, :_},
       {{run_id, :_, :_}, :_},
       {{run_id, :_, :_, :_}, :_},
-      # A value, kept with its size.
+      # A value, kept with its size, and what a request recalled.
       {{run_id, :_, :_, :_, :_}, :_, :_}
     ]
   end

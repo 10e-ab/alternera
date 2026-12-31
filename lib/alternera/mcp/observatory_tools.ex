@@ -342,28 +342,13 @@ defmodule Alternera.Mcp.ObservatoryTools do
 
     action :run_load_test, :map do
       description """
-      Run load tests. Returns immediately with status to poll via list_test_runs / get_test_run.
+      Observatory load test of the proxy itself. Not a simulation: that is started with
+      start_simulation. Returns at once; poll list_test_runs / get_test_run.
 
-      Parameters:
-      - protocols: list of protocols to test (use list_load_test_options to see available)
-      - payloads: list of payload sizes (small, medium, large). Default: ["small"]
-      - methods: HTTP methods mixed into every run (get, post, put, patch, delete). Default: ["get"]. WebSocket protocols ignore it.
-      - warmup: warmup rounds before measuring (0-3). Default: "1"
-      - multiplier: request count multiplier (e.g. "2.0" doubles requests). Default: "1"
-      - preset: a pipeline preset (pipeline-smoke, pipeline-full-forward,
-        pipeline-full-reverse, pipeline-large, json-index, json-write,
-        json-validate, json-script): runs the load tests through
-        pipeline profiles at the forward and/or reverse door, in both
-        evaluation modes, one child run per combination labelled
-        pl-<profile>-<door>-<mode>-<protocol>. It supplies its own protocols,
-        payloads, methods and pipeline axes; any of those given here win. Its
-        runs take the configured scenarios, as every other load run does.
-      - pipeline_profiles, doors, modes: run through pipelines without a
-        preset, e.g. one profile at one door in one mode for a single
-        pipeline run. Without a profile it is a plain load run; doors
-        default to ["forward"] and modes to ["interpreted"]. Doors or modes without a
-        profile are refused. The reverse door takes only http, https and
-        http2; other protocols are skipped there.
+      A preset runs the load tests through pipeline profiles, one child run per combination,
+      and supplies its own protocols, payloads, methods and pipeline axes; any of those
+      given here win. pipeline_profiles does the same without a preset. Doors or modes
+      without a profile are refused. The reverse door takes only http, https and http2.
       """
 
       argument :protocols, {:array, :string} do
@@ -612,11 +597,9 @@ defmodule Alternera.Mcp.ObservatoryTools do
 
     action :list_test_runs, :map do
       description """
-      List test runs with optional filtering.
-
-      Returns run history with status, counts, timing, and config. A load run
-      with pipeline axes (spec 047) carries its door, pipeline_profile and
-      pipeline_mode; they are null for any other run.
+      Observatory runs only (system, load, conformance, download), newest first: status,
+      counts and times, with detail: true also each run's config. A simulation's runs are
+      not here: use list_simulation_runs.
       """
 
       argument :type, :atom do
@@ -650,6 +633,8 @@ defmodule Alternera.Mcp.ObservatoryTools do
         default 25
         constraints max: 100, min: 1
       end
+
+      argument :detail, :boolean, default: false, description: "Each run's config too"
 
       run fn input, context ->
         try do
@@ -687,7 +672,7 @@ defmodule Alternera.Mcp.ObservatoryTools do
             {:ok, runs} ->
               {:ok,
                %{
-                 runs: Enum.map(runs, &format_run_summary(&1, caller)),
+                 runs: Enum.map(runs, &short_summary(&1, caller, input.arguments[:detail])),
                  count: length(runs)
                }}
 
@@ -903,6 +888,12 @@ defmodule Alternera.Mcp.ObservatoryTools do
   end
 
   # ── Private Helpers ───────────────────────────────────────────────
+
+  # A list says which runs there are; `get_test_run` has what one was given.
+  defp short_summary(run, caller, true), do: format_run_summary(run, caller)
+
+  defp short_summary(run, caller, _short),
+    do: run |> format_run_summary(caller) |> Map.drop([:config, :target_snapshot])
 
   defp format_run_summary(run, caller) do
     config = redacted_config(run.config, caller)

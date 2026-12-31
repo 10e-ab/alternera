@@ -33,6 +33,9 @@ defmodule AlterneraWeb.Assistant.AppLinksTest do
 
       assert {:ok, "/migrations"} == link("app:/migrations")
 
+      for path <- ["/tests/simulations/#{@id}", "/tests/simulations/#{@id}/runs/#{@id}"],
+          do: assert({:ok, path} == link("app:" <> path))
+
       assert {:ok, "/pipelines?pipelines_row_expanded=#{@id}"} ==
                link("app:/pipelines?pipelines_row_expanded=#{@id}")
     end

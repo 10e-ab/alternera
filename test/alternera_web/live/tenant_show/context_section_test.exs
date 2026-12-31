@@ -60,7 +60,7 @@ defmodule AlterneraWeb.TenantShow.ContextSectionTest do
         data_access: Settings.get_assistant_data_access(tenant.id),
         notes: TenantConfig.get(tenant.id).notes,
         user_name: user.name || to_string(user.email),
-        available: &McpNormalizeInput.available_tools/1
+        available: &McpNormalizeInput.available_tools(&1, tenant.id)
       )
 
   test "the page renders every section with a size on each row", %{

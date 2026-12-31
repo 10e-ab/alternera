@@ -604,15 +604,17 @@ defmodule AlterneraWeb.SimulationRunLive.ResultTest do
       name: "Create order",
       hosts: ["shop.example.com"],
       failed: 0,
+      after_failed: 0,
       led_to: [%{hosts: ["erp.example.com"], failed: 1}]
     }
 
-    quiet = %{name: "Ping", hosts: [], failed: 0, led_to: []}
+    quiet = %{name: "Ping", hosts: [], failed: 0, after_failed: 0, led_to: []}
+    after_failed = %{quiet | name: "Pay", after_failed: 2}
 
     for text <- ["create", "SHOP", "erp"],
         do: assert([^row] = Result.filter_sent([row, quiet], text, false))
 
-    assert [^row] = Result.filter_sent([row, quiet], "", true)
+    assert [^row, ^after_failed] = Result.filter_sent([row, quiet, after_failed], "", true)
     assert [] = Result.filter_sent([row, quiet], "none", false)
   end
 

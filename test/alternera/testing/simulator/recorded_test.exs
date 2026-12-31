@@ -708,6 +708,24 @@ defmodule Alternera.Testing.Simulator.RecordedTest do
       assert read =~ ~r/x-order: 777/i
     end
 
+    test "what After recalls is counted too, and nothing of it is kept", ctx do
+      upstream =
+        start_upstream!(
+          body: ~s({"id":777}),
+          response_headers: [{"content-type", "application/json"}]
+        )
+
+      # The read recalls the order before it is sent, and again on its answer.
+      recall = """
+      if req.method == "GET" then recall("order", recorded.res.json.id) end
+      """
+
+      {result, _requests} = linked(ctx, upstream, recall <> @remember)
+
+      assert %{"sent" => 2, "failed" => 0, "after_failed" => 0} = result.totals
+      assert [%{"name" => "order", "remembered" => 1, "recalled" => 2}] = result.totals["links"]
+    end
+
     test "every copy of the read follows its own copy of the create", ctx do
       upstream =
         start_upstream!(
@@ -760,7 +778,9 @@ defmodule Alternera.Testing.Simulator.RecordedTest do
       assert %{"sent" => 1, "failed" => 1, "skipped" => 1} = result.totals
       assert [_create] = requests
 
-      problems = result.totals["rows"] |> Enum.flat_map(&Map.keys(&1["problems"] || %{}))
+      # The 500 is the request's failure; what After said of it stands apart.
+      assert result.totals["after_failed"] == 1
+      problems = result.totals["rows"] |> Enum.flat_map(&Map.keys(&1["after_problems"] || %{}))
       assert Enum.any?(problems, &(&1 =~ "On the answer: "))
     end
 

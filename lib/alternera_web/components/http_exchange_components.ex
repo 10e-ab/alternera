@@ -1499,7 +1499,15 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
                   id={"#{@dom_id_prefix}exchange-simulation-#{@response.id || @request.id}"}
                   class="text-sm text-gray-600 dark:text-gray-300 break-words"
                 >
-                  {simulated}
+                  <% run_id = Map.get(@full_exchange, :simulation_run_id) %>
+                  <.link
+                    :if={is_binary(run_id)}
+                    navigate={simulation_run_path(run_id, @tenant_id)}
+                    class="text-blue-600 dark:text-blue-400 hover:underline"
+                  >
+                    {simulated}
+                  </.link>
+                  <span :if={!is_binary(run_id)}>{simulated}</span>
                 </div>
               </.details_field>
 
@@ -4323,6 +4331,16 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
       ] ++ exchange_calls_range(exchange_id, timezone)
 
     "/monitor?" <> URI.encode_query(Enum.filter(query, fn {_key, value} -> value end))
+  end
+
+  @doc """
+  The page of a simulation's run, by the run alone, in `tenant_id`: a viewer
+  may look at the traffic of another tenant than their own.
+  """
+  @spec simulation_run_path(String.t(), String.t() | nil) :: String.t()
+  def simulation_run_path(run_id, tenant_id) do
+    path = "/tests/simulations/find/runs/#{run_id}"
+    if tenant_id, do: path <> "?" <> URI.encode_query(tenant_id: tenant_id), else: path
   end
 
   defp exchange_calls_range(exchange_id, timezone) do

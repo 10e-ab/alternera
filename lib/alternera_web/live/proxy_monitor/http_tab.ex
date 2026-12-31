@@ -33,6 +33,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   alias Alternera.Settings.Defaults
   alias Alternera.SettingsCache
   alias Alternera.TenantFeatures
+  alias Alternera.Testing.SimulationRun
   alias AlterneraWeb.Components.BlockedAddressNote
   alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.Components.PipelineExecutionsLink
@@ -50,6 +51,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   alias AlterneraWeb.ProxyMonitor.HttpTabStatistics
   alias AlterneraWeb.ProxyMonitor.PaginationHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.DatetimeHelpers
+  alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.RangeLimit
   alias AlterneraWeb.ProxyMonitor.Shared.RowExpansion
   alias AlterneraWeb.ProxyMonitor.Shared.ScanCap
@@ -70,7 +72,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   @page_param "http_page"
 
   import AlterneraWeb.Components.HttpExchangeComponents,
-    only: [http_exchange_table: 1]
+    only: [http_exchange_table: 1, simulation_run_path: 2]
 
   import AlterneraWeb.NotificationHelpers
 
@@ -3248,6 +3250,40 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     case QueryBuilder.parse_simulation_filter(value) do
       {:run, id} -> id
       _no_run -> nil
+    end
+  end
+
+  attr :run_id, :string, required: true
+  attr :tenant_id, :string, required: true
+  attr :current_user, :any, required: true
+  attr :timezone, :string, required: true
+
+  # The run's name is read here, not with the rows: only while the filter
+  # holds a run, and again only when that changes.
+  defp simulation_run_link(assigns) do
+    assigns = assign(assigns, :label, simulation_run_label(assigns))
+
+    ~H"""
+    <.link
+      id="simulation-run-link"
+      navigate={simulation_run_path(@run_id, @tenant_id)}
+      class="self-center text-sm text-blue-600 hover:underline dark:text-blue-400"
+    >
+      {@label}
+    </.link>
+    """
+  end
+
+  defp simulation_run_label(%{run_id: id, tenant_id: tenant_id} = assigns) do
+    opts = [actor: assigns.current_user, tenant: tenant_id, load: [:simulation], error?: false]
+
+    case Ash.get(SimulationRun, id, opts) do
+      {:ok, %{simulation: %{name: name}, started_at: at}} ->
+        "Run of #{name}, #{FormatHelpers.format_timestamp(at, assigns.timezone)}"
+
+      other ->
+        Logger.warning("[HTTP Tab] simulation run #{id} was not named: #{inspect(other)}")
+        "Open the simulation run"
     end
   end
 

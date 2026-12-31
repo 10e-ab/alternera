@@ -9,6 +9,9 @@ defmodule AlterneraWeb.SimulationRunLive do
   while: the run's node may be gone. A run that is over is drawn from its row
   alone.
 
+  `/tests/simulations/find/runs/:run_id` finds the simulation of a run and
+  goes to its page: an exchange knows its run alone.
+
   For those who may run simulations (`SimulationParts.check/3`).
   """
 
@@ -66,6 +69,28 @@ defmodule AlterneraWeb.SimulationRunLive do
   end
 
   @impl true
+  def handle_params(%{"id" => "find", "run_id" => run_id}, _uri, socket) do
+    %{current_user: user, tenant_id: tenant_id, tenant_query: query} = socket.assigns
+
+    with :ok <- check(user, tenant_id, "see a simulation's run"),
+         {:ok, run_id} <- cast(run_id),
+         {:ok, %{simulation_id: id}} when is_binary(id) <-
+           Ash.get(SimulationRun, run_id, [error?: false] ++ opts(socket)) do
+      {:noreply, push_navigate(socket, to: run_path(id, run_id, query))}
+    else
+      {:error, message} when is_binary(message) ->
+        {:noreply, socket |> put_flash(:error, message) |> push_navigate(to: list_path(query))}
+
+      other ->
+        Logger.warning("Run #{inspect(run_id)} was not found in #{tenant_id}: #{inspect(other)}")
+
+        {:noreply,
+         socket
+         |> put_flash(:error, "The run is gone. Its simulation may have been deleted.")
+         |> push_navigate(to: list_path(query))}
+    end
+  end
+
   def handle_params(%{"id" => id, "run_id" => run_id}, _uri, socket) do
     %{current_user: user, tenant_id: tenant_id, tenant_query: query} = socket.assigns
 
@@ -350,6 +375,7 @@ defmodule AlterneraWeb.SimulationRunLive do
         >
           <.help_link topic={:simulation_run} />
           <.run_pill id="run-status" status={@run.status} stop_reason={@run.stop_reason} />
+          <.outcome_pill id="run-outcome" status={@run.status} totals={@run.totals} />
         </.page_heading>
       </:heading>
       <:lede :if={@run}>
@@ -479,7 +505,9 @@ defmodule AlterneraWeb.SimulationRunLive do
           open={@open}
           monitor={monitor_path(assigns)}
           window?={Result.window(@run) != nil}
+          tenant_query={@tenant_query}
         />
+        <Tables.links rows={Result.links(@run)} />
         <Tables.answers rows={Result.filter_answers(@answers, @text, @only_failed, @only_slower)} />
         <Tables.sent_from rows={Result.sent_from(@run)} />
 

@@ -146,6 +146,7 @@ defmodule Alternera.Assistant.ConversationServer do
   alias Alternera.Assistant.PipelineSaveCard
   alias Alternera.Assistant.Recording
   alias Alternera.Assistant.RequestWork
+  alias Alternera.Assistant.SimulationCard
   alias Alternera.Assistant.SpecContext
   alias Alternera.Assistant.TenantConfig
   alias Alternera.Assistant.ToolScope
@@ -1242,6 +1243,7 @@ defmodule Alternera.Assistant.ConversationServer do
 
     opts = [
       user_name: user.name || to_string(user.email),
+      timezone: user.timezone,
       data_access: Settings.get_assistant_data_access(tenant_id),
       working_dir: nil,
       recipes: recipe_hint(text, tenant_id),
@@ -1368,6 +1370,7 @@ defmodule Alternera.Assistant.ConversationServer do
 
     opts = [
       user_name: user.name || to_string(user.email),
+      timezone: user.timezone,
       data_access: Settings.get_assistant_data_access(tenant_id),
       working_dir: working_dir,
       recipes: recipe_hint(text, context_tenant_id),
@@ -2144,6 +2147,15 @@ defmodule Alternera.Assistant.ConversationServer do
     end
   end
 
+  # The card says how much is sent and what answers; the call only which one.
+  defp card_details(state, @proxy_tool_prefix <> "start_simulation" = name, %{"input" => args})
+       when is_map(args) do
+    with nil <- SimulationCard.details(state.conversation.tenant_id, args) do
+      {target, change} = PermissionCard.arguments(args)
+      {proxy_title(name), target, change}
+    end
+  end
+
   # Playing a step sends a real request, and the call names only ids: the
   # card shows the step as the pipeline has it saved, which is what is sent.
   defp card_details(state, @proxy_tool_prefix <> "run_pipeline_step" = tool, %{"input" => args})
@@ -2258,6 +2270,7 @@ defmodule Alternera.Assistant.ConversationServer do
               @proxy_tool_prefix <> "delete_pipeline",
               @proxy_tool_prefix <> "discard_pipeline_draft",
               @proxy_tool_prefix <> "save_pipeline_text",
+              @proxy_tool_prefix <> "start_simulation",
               @proxy_tool_prefix <> "switch_migration",
               @proxy_tool_prefix <> "update_migration"
             ],

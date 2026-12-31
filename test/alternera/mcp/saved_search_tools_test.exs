@@ -560,7 +560,7 @@ defmodule Alternera.Mcp.SavedSearchToolsTest do
                run_tool(
                  ProxyTools,
                  :search_http_proxy_logs,
-                 %{hours: 1, url_contains: "needle"},
+                 %{hours: 1, url_contains: "needle", detail: true},
                  owner,
                  tenant
                )
@@ -711,7 +711,9 @@ defmodule Alternera.Mcp.SavedSearchToolsTest do
         assert {:ok, result} = run(:run_saved_search, %{id: saved.id, hours: 1}, owner, tenant),
                type
 
-        assert {:ok, expected} = run_tool(tool_module, tool, %{hours: 1}, owner, tenant), type
+        # A saved search answers whole rows, the traffic search when asked.
+        args = if type == "http", do: %{hours: 1, detail: true}, else: %{hours: 1}
+        assert {:ok, expected} = run_tool(tool_module, tool, args, owner, tenant), type
 
         assert [_ | _] = rows = Map.fetch!(result, key), type
         assert rows == Map.fetch!(expected, tool_key), type

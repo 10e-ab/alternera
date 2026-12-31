@@ -306,6 +306,8 @@ defmodule AlterneraWeb.Assistant.AppLinks do
       {AlterneraWeb.SpecsLive, :index} => [],
       {AlterneraWeb.SpecsLive.Show, :show} => [],
       {TestsLive, :history} => [],
+      {AlterneraWeb.SimulationLive, :show} => [],
+      {AlterneraWeb.SimulationRunLive, :show} => [],
       {TenantShowLive, :show} => ~w(group),
       # A page of the user guide; its heading goes in the fragment, see
       # guide_fragment/2.

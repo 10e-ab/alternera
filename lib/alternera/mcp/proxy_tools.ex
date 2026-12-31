@@ -19,6 +19,7 @@ defmodule Alternera.Mcp.ProxyTools do
   alias Alternera.Proxy.CorrelationHeader
   alias Alternera.Proxy.HttpExchange
   alias Alternera.Proxy.TraceContext
+  alias Alternera.Search.QueryBuilder
   alias Alternera.Search.Timeline
   require Ash.Query
   require Logger
@@ -37,41 +38,17 @@ defmodule Alternera.Mcp.ProxyTools do
   actions do
     action :search_http_proxy_logs, :map do
       description """
-      Search HTTP proxy traffic logs with advanced filtering.
+      Search recorded HTTP exchanges, newest first. Give request_id, or a time range:
+      hours, or date_from/date_to. Times are UTC. Text filters take | for OR.
 
-      REQUIRED: Either request_id, date range (date_from/date_to), or hours must be provided.
-
-      Supports filtering by:
-      - Request ID (string - exact match)
-      - Date range (ISO 8601 format strings for date_from and date_to)
-      - Hours (integer - convenience for "last N hours")
-      - HTTP methods (array of strings like ["GET", "POST"])
-      - Status codes (string like "200", "2xx", "4xx")
-      - URL content, query string excluded (string, supports | for OR: "orders|payments")
-      - Query parameters (string, supports | for OR)
-      - Headers content (string, supports | for OR)
-      - Body content (string, supports | for OR)
-      - Response time ranges (integers in milliseconds)
-      - Body size filters (strings like ">100KB", "<1MB")
-      - Client protocol (string like "HTTP/1.1" or "HTTP/2")
-      - Parent exchange (string - a UUID: only the calls that exchange's pipeline made
-        through Request steps; each such call carries `parent_exchange_id`)
-      - Trace (string - 32 hex digits, a UUID or a whole traceparent: every exchange of
-        one trace, the client's exchange and the calls its pipelines made at any depth;
-        each result carries its `trace_id`)
-      - Termination (string: "completed" | "client_aborted" | "upstream_aborted" |
-        "proxy_refused" | "proxy_error" | "terminated" (any of the four); rows recorded before terminations
-        existed count as completed)
-      - All fields search (string, supports | for OR - case-insensitive substring match over
-        method, URL, request and response headers, and request and response text bodies; the
-        URL match covers the URL a pipeline forwarded the request to as well)
-
-      Each result carries `forwarded_url` / `forwarded_host` when a pipeline sent the
-      request somewhere other than the URL / Host the client asked for (`url` keeps the
-      client's), and `dropped_request_headers` when a reverse site that states the
-      forwarded headers dropped forwarding headers the client sent (`X-Forwarded-Prefix`,
-      `X-Original-URL` and the like) before sign-in and the pipelines: no step and no
-      upstream saw them, and `headers` does not hold them.
+      Answers at most `limit` rows; `more: true` says that others match too. A row is
+      short: id, timestamp, method, url, status_code, response_time_us, termination, and
+      when they apply `correlation_id`, `forwarded_url` (where a pipeline sent it instead),
+      `parent_exchange_id` (the exchange whose pipeline made this call), `simulated` with
+      `simulation_run_id`, and `dropped_request_headers`: the names of forwarding headers a
+      reverse site dropped before sign-in and the pipelines. `detail: true`, or a
+      request_id, adds headers, query parameters, the client, the trace and the start of
+      each body.
       """
 
       argument :methods, {:array, :string} do
@@ -108,7 +85,7 @@ defmodule Alternera.Mcp.ProxyTools do
       end
 
       argument :date_from, :string do
-        description "Filter requests from this date (ISO 8601 format)"
+        description "ISO 8601, UTC without an offset: convert a time the user gave from their zone"
       end
 
       argument :date_to, :string do
@@ -144,6 +121,10 @@ defmodule Alternera.Mcp.ProxyTools do
                       "(the client's exchange and every call its pipelines made, at any depth)"
       end
 
+      argument :simulation, :string do
+        description "only: what simulations sent and the calls it led to; without: all but that; or one run's id"
+      end
+
       argument :correlation_id, :string do
         description "Exact value of the tenant's correlation_header"
       end
@@ -160,12 +141,18 @@ defmodule Alternera.Mcp.ProxyTools do
 
       argument :limit, :integer do
         description "Maximum number of results to return"
-        default 100
+        default 20
         constraints max: 1000, min: 1
       end
 
+      argument :detail, :boolean do
+        description "Headers, query parameters and body starts too, about 2 KB a row"
+        default false
+      end
+
       run fn input, context ->
-        with :ok <- QueryGuards.validate_bounded_query(input.arguments, [:request_id]) do
+        with :ok <- QueryGuards.validate_bounded_query(input.arguments, [:request_id]),
+             :ok <- known_simulation(input.arguments[:simulation]) do
           try do
             # Get the actor and tenant from the context
             actor = Map.get(context, :actor)
@@ -188,8 +175,14 @@ defmodule Alternera.Mcp.ProxyTools do
               {:ok, logs} ->
                 # Transform to response format, masked unless the caller
                 # may see the recorded values
-                results = format_results(logs, scope)
-                {:ok, %{logs: results, count: length(results)}}
+                {logs, rest} = Enum.split(logs, search_limit(input.arguments))
+                results = search_rows(logs, input.arguments, scope)
+
+                {:ok,
+                 if(rest == [],
+                   do: %{logs: results, count: length(results)},
+                   else: %{logs: results, count: length(results), more: true}
+                 )}
 
               {:error, error} ->
                 Logger.error("Failed to fetch HTTP logs: #{inspect(error)}")
@@ -207,7 +200,7 @@ defmodule Alternera.Mcp.ProxyTools do
     action :get_http_traffic_timeline, :map do
       description """
       Count the HTTP exchanges that match a search, in total and per time bucket: the Search
-      page's timeline. Takes the filters of search_http_proxy_logs (no limit, no request_id)
+      page's timeline. The filters are those of search_http_proxy_logs (no limit, no request_id)
       and counts every match in the range, so it answers "how many" where a search stops at
       its limit.
 
@@ -222,69 +215,72 @@ defmodule Alternera.Mcp.ProxyTools do
       """
 
       argument :methods, {:array, :string} do
-        description "Filter by HTTP methods (e.g., ['GET', 'POST'])"
+        description "GET, POST"
         default []
       end
 
       argument :status, :string do
-        description "Filter by status code or range (e.g., '200', '2xx', '4xx')"
+        description "200 or 4xx"
       end
 
       argument :url_contains, :string do
-        description "Filter by URL content, ignoring the query string; use query_params_contain for that (supports | for OR: 'orders|payments')"
+        description "URL contains, query string excluded"
       end
 
       argument :query_params_contain, :string do
-        description "Filter by query parameters (supports | for OR)"
+        description "Query string contains"
       end
 
       argument :headers_contain, :string do
-        description "Filter by headers content, dropped ones too (supports | for OR)"
+        description "Headers contain"
       end
 
       argument :body_contains, :string do
-        description "Filter by body content (supports | for OR)"
+        description "Body contains"
       end
 
       argument :all, :string do
-        description "Case-insensitive substring match over method, URL (and the URL a pipeline forwarded the request to), request and response headers, and request and response text bodies (supports | for OR)"
+        description "Any of them contains"
       end
 
       argument :date_from, :string do
-        description "Filter requests from this date (ISO 8601 format)"
+        description "ISO 8601, UTC without an offset: convert a time the user gave from their zone"
       end
 
       argument :date_to, :string do
-        description "Filter requests until this date (ISO 8601 format)"
+        description "As date_from"
       end
 
       argument :response_time_min, :integer do
-        description "Minimum response time in milliseconds"
+        description "Milliseconds"
       end
 
       argument :response_time_max, :integer do
-        description "Maximum response time in milliseconds"
+        description "Milliseconds"
       end
 
       argument :request_body_size, :string do
-        description "Filter request body size (e.g., '>100KB', '<1MB')"
+        description ">100KB or <1MB"
       end
 
       argument :response_body_size, :string do
-        description "Filter response body size (e.g., '>100KB', '<1MB')"
+        description ">100KB or <1MB"
       end
 
       argument :client_protocol, :string do
-        description "Filter by client protocol (e.g., 'HTTP/1.1', 'HTTP/2')"
+        description "HTTP/1.1 or HTTP/2"
       end
 
       argument :parent_exchange_id, :string do
-        description "Only the calls made by this exchange's pipeline through Request steps (the exchange UUID)"
+        description "Only the calls this exchange's pipeline made"
       end
 
       argument :trace_id, :string do
-        description "Only the exchanges of this trace: 32 hex digits, a UUID or a whole traceparent " <>
-                      "(the client's exchange and every call its pipelines made, at any depth)"
+        description "Only the exchanges of this trace"
+      end
+
+      argument :simulation, :string do
+        description "only, without, or a run's id"
       end
 
       argument :correlation_id, :string do
@@ -292,13 +288,11 @@ defmodule Alternera.Mcp.ProxyTools do
       end
 
       argument :termination, :string do
-        description "Filter by how the exchange ended: 'completed' (includes rows recorded " <>
-                      "before terminations existed), 'client_aborted', 'upstream_aborted', " <>
-                      "'proxy_refused', 'proxy_error', or 'terminated' (any of the four)"
+        description "'completed', 'client_aborted', 'upstream_aborted', 'proxy_refused', 'proxy_error' or 'terminated' (any but completed)"
       end
 
       argument :hours, :integer do
-        description "Convenience: count the last N hours (alternative to date_from/date_to)"
+        description "The last N hours"
       end
 
       argument :resolution, :string do
@@ -308,6 +302,7 @@ defmodule Alternera.Mcp.ProxyTools do
 
       run fn input, context ->
         with :ok <- QueryGuards.validate_bounded_query(input.arguments, []),
+             :ok <- known_simulation(input.arguments[:simulation]),
              {:ok, resolution} <- timeline_resolution(input.arguments[:resolution]) do
           traffic_timeline(input.arguments, resolution, context)
         end
@@ -547,10 +542,9 @@ defmodule Alternera.Mcp.ProxyTools do
   # `:timeline` keeps every match in the range and returns the range with it.
   defp build_filtered_query(arguments, tenant_id, scope, purpose) do
     import Ash.Query
-    alias Alternera.Search.QueryBuilder
-
     # Ensure limit is extracted properly
-    limit = Map.get(arguments, :limit) || Map.get(arguments, "limit") || 100
+    # One more than is answered, to say that there is more.
+    limit = search_limit(arguments) + 1
 
     # Parse date strings to DateTime, with hours fallback
     {from_date, to_date} =
@@ -576,6 +570,7 @@ defmodule Alternera.Mcp.ProxyTools do
         :client_protocol,
         :parent_exchange_id,
         :trace_id,
+        :simulation,
         :correlation_id,
         :termination,
         :all
@@ -628,12 +623,72 @@ defmodule Alternera.Mcp.ProxyTools do
       |> QueryBuilder.apply_client_protocol_filter(arguments[:client_protocol])
       |> QueryBuilder.apply_parent_exchange_filter(arguments[:parent_exchange_id])
       |> QueryBuilder.apply_trace_filter(arguments[:trace_id])
+      |> QueryBuilder.apply_simulation_filter(arguments[:simulation])
       |> QueryBuilder.apply_correlation_filter(arguments[:correlation_id])
       |> QueryBuilder.apply_termination_filter(arguments[:termination])
       |> QueryBuilder.apply_all_filter(arguments[:all])
 
     {query, from_date, to_date}
   end
+
+  # The query leaves out a filter it cannot read, and the answer would then be
+  # taken for a filtered one.
+  defp known_simulation(value) do
+    case QueryBuilder.parse_simulation_filter(value) do
+      :error ->
+        Logger.warning("[ProxyTools] refused the simulation filter #{inspect(value)}")
+
+        {:error,
+         "simulation #{inspect(value)} is not known: give only, without, or the id of a run"}
+
+      _known ->
+        :ok
+    end
+  end
+
+  defp search_limit(arguments),
+    do: Map.get(arguments, :limit) || Map.get(arguments, "limit") || 20
+
+  # One exchange asked for by its id is wanted whole.
+  defp search_rows(logs, arguments, scope) do
+    if arguments[:detail] == true or arguments[:request_id] not in [nil, ""],
+      do: format_results(logs, scope),
+      else: Enum.map(logs, &short_row(&1, scope))
+  end
+
+  defp short_row(exchange, scope) do
+    %{
+      id: exchange.id,
+      timestamp: exchange.requested_at,
+      method: exchange.method,
+      url: DataMasker.mask_url_query(exchange.url, scope),
+      status_code: exchange.status_code,
+      response_time_us: exchange.response_time_us
+    }
+    |> put_present(:termination, exchange.termination && to_string(exchange.termination))
+    |> put_present(:parent_exchange_id, exchange.parent_exchange_id)
+    |> put_present(:dropped_request_headers, dropped_names(exchange))
+    |> put_correlation_id(
+      exchange,
+      DataMasker.mask_headers(exchange.request_headers, scope)
+    )
+    |> put_forwarded_target(exchange, scope)
+    |> put_simulation(exchange)
+  end
+
+  defp put_present(row, _key, nil), do: row
+  defp put_present(row, key, value), do: Map.put(row, key, value)
+
+  defp dropped_names(%{dropped_request_headers: %{} = dropped}) when map_size(dropped) > 0,
+    do: Map.keys(dropped)
+
+  defp dropped_names(_exchange), do: nil
+
+  # A request a simulation sent, or a call it led to: no client's traffic.
+  defp put_simulation(row, %{simulation_run_id: run_id}) when is_binary(run_id),
+    do: Map.merge(row, %{simulated: true, simulation_run_id: run_id})
+
+  defp put_simulation(row, _exchange), do: row
 
   # Apply exact request ID filter (MCP uses exact match, not partial)
   defp apply_request_id_filter(query, nil), do: query
@@ -649,8 +704,6 @@ defmodule Alternera.Mcp.ProxyTools do
   defp parse_date_arg(""), do: nil
 
   defp parse_date_arg(date_str) do
-    alias Alternera.Search.QueryBuilder
-
     case QueryBuilder.parse_datetime(date_str) do
       {:ok, dt} -> dt
       _ -> nil
@@ -696,6 +749,8 @@ defmodule Alternera.Mcp.ProxyTools do
       # (`Proxy.ForwardedTarget`); omitted when NULL. The query is masked as
       # `url`'s is.
       result = put_forwarded_target(result, exchange, scope)
+
+      result = put_simulation(result, exchange)
 
       # The correlation header's value (`Proxy.CorrelationHeader`); omitted
       # when NULL, masked as that header is.

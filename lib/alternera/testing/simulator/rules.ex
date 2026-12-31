@@ -83,6 +83,37 @@ defmodule Alternera.Testing.Simulator.Rules do
   end
 
   @doc """
+  What of the requests in `sent`, `{host, method}` each, no rule covers. A
+  rule, given as its parsed host and its conditions, covers a request when its
+  host does, unless a condition on the method alone rules it out; `method` is
+  set then. Other conditions cannot be judged by so little, and count as holding.
+  """
+  @spec uncovered([{term(), [map()]}], [{String.t(), String.t()}]) :: [
+          %{host: String.t(), method: String.t() | nil, count: pos_integer()}
+        ]
+  def uncovered(rules, sent) do
+    rules = for {host, conditions} <- rules, do: {host, method_conditions(conditions)}
+
+    places =
+      for {host, method} <- sent,
+          on_host = Enum.filter(rules, fn {pattern, _} -> HostPattern.match?(pattern, host) end),
+          not Enum.any?(on_host, fn {_, conditions} ->
+            Matching.all?(conditions, %{method: method})
+          end) do
+        {host, if(on_host != [], do: method)}
+      end
+
+    for {host, method} = place <- Enum.uniq(places),
+        do: %{host: host, method: method, count: Enum.count(places, &(&1 == place))}
+  end
+
+  defp method_conditions(conditions) do
+    for %{"type" => "method"} = condition <- conditions,
+        not Matching.needs_variables?([condition]),
+        do: condition
+  end
+
+  @doc """
   Whether a request with `method` changes something at the other end, by the
   method alone: anything but GET, HEAD, OPTIONS and TRACE.
   """

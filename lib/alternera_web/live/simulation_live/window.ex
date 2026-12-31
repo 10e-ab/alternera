@@ -535,7 +535,7 @@ defmodule AlterneraWeb.SimulationLive.Window do
           size="sm"
           phx-click="add_recorded"
         >
-          Add rule
+          Add row
         </.alternera_button>
       </div>
     </div>

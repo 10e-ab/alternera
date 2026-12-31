@@ -16,7 +16,7 @@ defmodule Alternera.Testing.Simulator.Run do
     * somebody stopped it, or deleted its simulation, or who started it may
       no longer run it, or its tenant was disabled: `:stopped`
     * more than `stop_at_failed_percent` of the last ten seconds' requests
-      failed, the simulator was turned off, or a node joined the cluster that
+      failed, or of the last twenty in a slower run, the simulator was turned off, or a node joined the cluster that
       does not know the run: `:failing`
     * its node stops: `:interrupted`
 
@@ -279,8 +279,8 @@ defmodule Alternera.Testing.Simulator.Run do
       reason = rem(state.ticks, Limits.check_starter_s()) == 0 && ended_right(state.plan) ->
         end_run(state, :stopped, reason)
 
-      failing != nil and failing > state.plan.stop_at_failed_percent ->
-        end_run(state, :failing, "#{round(failing)}% of the last ten seconds' requests failed.")
+      failing != nil and elem(failing, 0) > state.plan.stop_at_failed_percent ->
+        end_run(state, :failing, failing_words(failing))
 
       # A request that never settles does not keep the run going.
       second > state.sending_until ->
@@ -335,6 +335,12 @@ defmodule Alternera.Testing.Simulator.Run do
   end
 
   def handle_info({:EXIT, _pid, _reason}, state), do: {:noreply, state}
+
+  defp failing_words({percent, :seconds}),
+    do: "#{round(percent)}% of the last ten seconds' requests failed."
+
+  defp failing_words({percent, :requests}),
+    do: "#{round(percent)}% of the last 20 requests failed."
 
   # Nobody watches a run that goes on for a day: it ends with the right of
   # who started it, or with its tenant. Nil when both stand, or cannot be

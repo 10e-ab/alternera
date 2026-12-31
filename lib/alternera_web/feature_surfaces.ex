@@ -10,7 +10,7 @@ defmodule AlterneraWeb.FeatureSurfaces do
   is closed only when all of them are off. Settings, clients, certificates,
   sites, recorded traffic and the version history belong to none. Releases
   and Migrations are parts of Pipelines, so their surfaces are closed when
-  either is off.
+  either is off; the simulator's are closed with Tests the same way.
   """
 
   alias Alternera.TenantFeatures
@@ -21,6 +21,9 @@ defmodule AlterneraWeb.FeatureSurfaces do
     "pipelines" => [:pipelines],
     "pipeline-releases" => [:releases],
     "migrations" => [:migrations],
+    "simulations" => [:simulator],
+    "simulation-runs" => [:simulator],
+    "saved-requests" => [:simulator],
     "pipeline-triggers" => [:pipelines],
     "pipeline-executions" => [:pipelines],
     "pipeline-compilation-status" => [:pipelines],
@@ -80,6 +83,7 @@ defmodule AlterneraWeb.FeatureSurfaces do
     Alternera.Mcp.PipelinePerformanceTools => [:pipelines],
     Alternera.Mcp.FlowCompareTools => [:pipelines],
     Alternera.Mcp.MigrationTools => [:migrations],
+    Alternera.Mcp.SimulationTools => [:simulator],
     Alternera.Mcp.PipelineRefactorTools => [:pipelines],
     Alternera.Mcp.ApiDefinitionTools => [:pipelines],
     Alternera.Mcp.ApiExampleTools => [:pipelines],
@@ -165,8 +169,7 @@ defmodule AlterneraWeb.FeatureSurfaces do
   @doc "The MCP tools `tenant_id` has none of the features of, by name."
   @spec tools_off(String.t() | nil) :: MapSet.t(atom())
   def tools_off(tenant_id) do
-    # The simulator has no tools, and is off for most tenants.
-    if TenantFeatures.off(tenant_id) -- ["simulator"] == [] do
+    if TenantFeatures.off(tenant_id) == [] do
       MapSet.new()
     else
       for tool <- AshAi.Info.tools(Alternera.Mcp),
@@ -201,6 +204,10 @@ defmodule AlterneraWeb.FeatureSurfaces do
   # A part of Pipelines: closed with it too.
   defp closed_by(tenant_id, [part]) when part in [:releases, :migrations],
     do: Enum.find([:pipelines, part], &TenantFeatures.off?(tenant_id, &1))
+
+  # The Simulations tab stands on the Tests page: closed with it too.
+  defp closed_by(tenant_id, [:simulator]),
+    do: Enum.find([:tests, :simulator], &TenantFeatures.off?(tenant_id, &1))
 
   defp closed_by(tenant_id, [first | _] = features),
     do: if(Enum.all?(features, &TenantFeatures.off?(tenant_id, &1)), do: first)

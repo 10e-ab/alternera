@@ -14,6 +14,7 @@ defmodule AlterneraWeb.SimulationLive.StartTest do
   import Phoenix.LiveViewTest
 
   alias Alternera.MaskingFixtures
+  alias Alternera.Proxy.HttpExchange
   alias Alternera.Testing.SimulationRun
   alias Alternera.Testing.Simulator
   alias Alternera.TrafficRepo
@@ -62,5 +63,43 @@ defmodule AlterneraWeb.SimulationLive.StartTest do
     :ok = Simulator.subscribe(run.id)
     :ok = Simulator.stop(run, "the test")
     assert %{status: :stopped} = await_end(run)
+  end
+
+  test "a mock made of a recorded answer answers its request, whatever test id it had", ctx do
+    exchange =
+      HttpExchange
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: ctx.tenant.id,
+        method: "GET",
+        url: "http://orders.example.com:8080/list?page=2",
+        status_code: 200,
+        client_ip: "127.0.0.1",
+        client_protocol: "HTTP/1.1",
+        request_headers: %{"alternera-test-id" => "recorded"},
+        response_headers: %{"content-type" => "text/plain"},
+        response_text_body: "two orders",
+        response_storage_type: :inline_text,
+        requested_at: DateTime.utc_now()
+      })
+      |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
+
+    saved =
+      saved_request(ctx, exchange.url, %{name: "List orders", source_exchange_id: exchange.id})
+
+    simulation = simulation(ctx, %{send_rows: [send_row(saved)]})
+    {:ok, view, _html} = live(ctx.conn, "/tests/simulations/#{simulation.id}")
+    view |> element("#simulation-uncovered-0-answer") |> render_click()
+    view |> form("#simulation-answer-form") |> render_submit()
+    view |> form("#simulation-form") |> render_submit()
+    view |> element("#simulation-start") |> render_click()
+    {to, _flash} = assert_redirect(view)
+
+    run =
+      Ash.get!(SimulationRun, Path.basename(to), actor: ctx.developer, tenant: ctx.tenant.id)
+
+    on_exit(fn -> Simulator.stop(run, "the test") end)
+    :ok = Simulator.subscribe(run.id)
+    assert %{totals: %{"sent" => sent, "failed" => 0}} = await_end(run)
+    assert sent > 0
   end
 end

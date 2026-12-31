@@ -26,6 +26,7 @@ defmodule AlterneraWeb.Tests.SimulationsTab do
   alias Alternera.Testing.Simulation
   alias Alternera.Testing.Simulation.Rows
   alias Alternera.Testing.SimulationRun
+  alias Alternera.Testing.Simulator.Plan
   alias Alternera.Testing.Simulator.Recording
   alias AlterneraWeb.SimulationLive.Window
   alias AlterneraWeb.Tests.SimulationParts
@@ -318,8 +319,8 @@ defmodule AlterneraWeb.Tests.SimulationsTab do
         |> Enum.sum()
         |> sends(Recording.ready?(simulation)),
       window: window(simulation, timezone),
-      runs_for: SimulationParts.duration(simulation.duration_seconds),
-      run: run && %{id: run.id, status: run.status, stop_reason: run.stop_reason},
+      runs_for: SimulationParts.duration(Plan.length_s(simulation)),
+      run: run && Map.take(run, [:id, :status, :stop_reason, :totals]),
       last: last(run, simulation, timezone),
       can_change?: can_change?
     }
@@ -434,8 +435,8 @@ defmodule AlterneraWeb.Tests.SimulationsTab do
       <div :if={@on?}>
         <div class="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <p class="min-w-0 flex-1 basis-64 text-sm text-gray-500 dark:text-gray-300">
-            A simulation sends saved requests at a steady rate, to mocks or to systems a tenant
-            admin has allowed.
+            A simulation sends saved requests at a steady rate, or plays recorded traffic again.
+            Mocks, recorded answers or the systems a tenant admin has allowed answer it.
           </p>
           <div class="flex items-center gap-2">
             <.help_link topic={:tests_simulations} />
@@ -484,7 +485,7 @@ defmodule AlterneraWeb.Tests.SimulationsTab do
             variant="card"
             icon="hero-play-circle"
             message="No simulations"
-            description="Choose New simulation to send saved requests at a steady rate."
+            description="Choose New simulation to send saved requests at a steady rate, or to play recorded traffic again."
           />
         </div>
 
@@ -537,6 +538,11 @@ defmodule AlterneraWeb.Tests.SimulationsTab do
                   :if={row.run}
                   status={row.run.status}
                   stop_reason={row.run.stop_reason}
+                />
+                <SimulationParts.outcome_pill
+                  :if={row.run}
+                  status={row.run.status}
+                  totals={row.run.totals}
                 />
                 <.alternera_badge :if={!row.run} color="gray">Not run yet</.alternera_badge>
                 <div class="mt-0.5 truncate text-xs text-gray-500 dark:text-gray-300" title={row.last}>

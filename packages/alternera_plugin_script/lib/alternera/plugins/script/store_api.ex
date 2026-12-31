@@ -159,6 +159,12 @@ defmodule Alternera.Plugins.Script.StoreApi do
 
   def lua_recall(_args, st), do: usage("recall(name, recorded)", st)
 
+  # What a saved request's script meets first: nothing was recorded for it.
+  defp fixed_text(nil),
+    do: ". A saved request has no recorded answer: give a fixed text, such as \"latest\""
+
+  defp fixed_text(_recorded), do: ""
+
   # `vars.simulation` is the request's place in a run, which the run sets and
   # signs (`Pipelines.PreparedRequest`); nil outside a run. In a run a
   # recorded value that is neither text nor a number is a mistake of the
@@ -181,7 +187,7 @@ defmodule Alternera.Plugins.Script.StoreApi do
           true ->
             raise_error(
               :store_invalid_value,
-              "#{call}: the recorded value of #{name} must be text or a number, got #{inspect(recorded)}",
+              "#{call}: the recorded value of #{name} must be text or a number, got #{inspect(recorded)}#{fixed_text(recorded)}",
               st
             )
         end

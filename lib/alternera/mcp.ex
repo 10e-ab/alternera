@@ -43,19 +43,12 @@ defmodule Alternera.Mcp do
   tools do
     tool :search_http_proxy_logs, Alternera.Mcp.ProxyTools, :search_http_proxy_logs do
       description """
-      Search HTTP proxy traffic logs with advanced filtering. Needs a time
-      range (hours, or date_from with an optional date_to) or a
-      request_id; the host is matched with url_contains.
-
-      Supports filtering by:
-      - HTTP methods (array of strings like ["GET", "POST"])
-      - Status codes (string like "200", "2xx", "4xx")
-      - URL content (string, supports | for OR: "orders|payments")
-      - Query parameters (string, supports | for OR)
-      - Headers content (string, supports | for OR)
-      - Body content (string, supports | for OR)
-      - Response time ranges (integers in milliseconds)
-      - Body size filters (strings like ">100KB", "<1MB")
+      Search recorded HTTP exchanges, newest first. Give request_id, or a time
+      range: hours, or date_from/date_to. Times are UTC. Text filters take |
+      for OR; the host is matched with url_contains. Rows are short, at most
+      `limit`; more: true says others match too, and get_http_traffic_timeline
+      counts them. detail: true, or a request_id, adds headers and bodies.
+      simulated rows were sent by a simulation, not by a client.
       """
     end
 
@@ -297,11 +290,8 @@ defmodule Alternera.Mcp do
     # Pipelines tools
     tool :list_pipelines, Alternera.Mcp.PipelinesTools, :list_pipelines do
       description """
-      List pipelines with optional filtering.
-
-      Supports filtering by:
-      - enabled: true or false
-      - limit: maximum number of results (default 100)
+      List pipelines, a short row each. To find the ones that match a host or
+      use something, use grep_pipelines.
       """
     end
 
@@ -757,7 +747,7 @@ defmodule Alternera.Mcp do
 
     tool :run_pipeline_tests, Alternera.Mcp.PipelinesTools, :run_pipeline_tests do
       description """
-      Run pipeline tests on the saved pipelines, in the proxy, sending nothing, and store the run (trigger api). scope: {\"test_id\": id}, {\"pipeline_id\": id}, {\"labels\": [[key, value], ...]} or {\"all\": true}; {\"request\", \"pipeline_id\"}: a request draft. Returns the run id, the counts and each result with its failing expectations, masked. The same as POST /tenants/:tenant_id/pipeline-tests/run.
+      Run pipeline tests on the saved pipelines, in the proxy, sending nothing, and store the run (trigger api). For when the user asks to run or verify tests, or after you changed the pipeline; not to explain past traffic. scope: {\"test_id\": id}, {\"pipeline_id\": id}, {\"labels\": [[key, value], ...]} or {\"all\": true}; {\"request\", \"pipeline_id\"}: a request draft. Returns the run id, the counts and each result with its failing expectations, masked. The same as POST /tenants/:tenant_id/pipeline-tests/run.
       """
     end
 
@@ -2704,8 +2694,8 @@ defmodule Alternera.Mcp do
 
     tool :run_saved_search, Alternera.Mcp.SavedSearchTools, :run_saved_search do
       description """
-      Run a saved search and return the matching rows, in the same shape as the search tool for its
-      type (search_http_proxy_logs, search_websocket_sessions, search_websocket_messages,
+      Run a saved search and return the matching rows whole, in the shape of the search tool for its
+      type (search_http_proxy_logs with detail, search_websocket_sessions, search_websocket_messages,
       search_inbound_connections, search_outbound_connections or search_certificate_errors) and
       masked the same way.
 
@@ -2742,6 +2732,61 @@ defmodule Alternera.Mcp do
     end
 
     # Observatory tools - Load Tests
+
+    # Simulated traffic (`Mcp.SimulationTools`).
+    tool :list_simulations, Alternera.Mcp.SimulationTools, :list_simulations do
+      description """
+      Simulations (Tests → Simulations) send saved requests at a steady rate or
+      play recorded traffic again: what each sends, for how long, its last run.
+      """
+    end
+
+    tool :get_simulation, Alternera.Mcp.SimulationTools, :get_simulation do
+      description """
+      One simulation: the requests it sends, the rules for what answers, why
+      it cannot start, and calls nothing would answer.
+      A mock that is off still answers the simulations that choose it.
+      """
+    end
+
+    tool :list_saved_requests, Alternera.Mcp.SimulationTools, :list_saved_requests do
+      description """
+      The requests saved in Replay, for a simulation to send: name, method and
+      host. Never their path, headers or body.
+      """
+    end
+
+    tool :save_simulation, Alternera.Mcp.SimulationTools, :save_simulation do
+      description """
+      Create or change a simulation. Starts nothing. Take the rate and the
+      length from the user; ask when they gave none.
+      """
+    end
+
+    tool :start_simulation, Alternera.Mcp.SimulationTools, :start_simulation do
+      description """
+      Start a run: real requests go through the proxy at the saved rate. Only
+      when the user asks for a run; they confirm each time. Answers the run id
+      at once, for get_simulation_run.
+      """
+    end
+
+    tool :stop_simulation_run, Alternera.Mcp.SimulationTools, :stop_simulation_run do
+      description "Stop a simulation's run at once."
+    end
+
+    tool :list_simulation_runs, Alternera.Mcp.SimulationTools, :list_simulation_runs do
+      description "A simulation's runs, newest first: status, sent, failed. Times are UTC."
+    end
+
+    tool :get_simulation_run, Alternera.Mcp.SimulationTools, :get_simulation_run do
+      description """
+      A run's result: how it ended, and for each row what failed and why, and
+      the calls it led to with what answered. The counts are whole; for single
+      exchanges filter search_http_proxy_logs with simulation.
+      """
+    end
+
     tool :list_load_test_options,
          Alternera.Mcp.ObservatoryTools,
          :list_load_test_options do
@@ -2749,7 +2794,7 @@ defmodule Alternera.Mcp do
     end
 
     tool :run_load_test, Alternera.Mcp.ObservatoryTools, :run_load_test do
-      description "Run load tests with protocols, payloads, warmup, and multiplier options."
+      description "Observatory load test of the proxy itself. Not a simulation: that is start_simulation."
     end
 
     # Observatory tools - Targets & Schedules (027)
@@ -2763,7 +2808,7 @@ defmodule Alternera.Mcp do
 
     # Observatory tools - Run History & Results
     tool :list_test_runs, Alternera.Mcp.ObservatoryTools, :list_test_runs do
-      description "List test runs with optional filtering by type (system/load) and status."
+      description "Observatory runs only (system, load, conformance, download). A simulation's runs are in list_simulation_runs."
     end
 
     tool :get_test_run, Alternera.Mcp.ObservatoryTools, :get_test_run do
@@ -2962,6 +3007,7 @@ defmodule Alternera.Mcp do
     resource Alternera.Mcp.PipelinePerformanceTools
     resource Alternera.Mcp.FlowCompareTools
     resource Alternera.Mcp.MigrationTools
+    resource Alternera.Mcp.SimulationTools
     resource Alternera.Mcp.PipelineRefactorTools
     resource Alternera.Mcp.EditingTools
     resource Alternera.Mcp.ReviewTools

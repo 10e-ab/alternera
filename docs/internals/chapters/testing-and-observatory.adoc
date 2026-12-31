@@ -1155,6 +1155,15 @@ page (`SimulationRunLive`) and the allowed hosts in the tenant settings
 (`TenantShow.SimulatorTab`). They call `Simulator.start/2` and `stop/2`, and
 `FeatureGate` closes them while the switch is off.
 
+A simulation's page makes saved requests and mocks of recorded traffic
+(`SimulationLive.FromRecorded`), where the tenant has Tests on too. A search
+reads the latest 500 exchanges in its range at most, within the monitor's scan
+cap, in a task, and groups them by method, host and path as the client sent
+them (`OriginalRequest`); a run's exchanges and calls made by pipelines are
+left out. A mock of a recorded answer is made with `TestFromExchange.params/4`,
+switched off, and with the method and path as its only conditions: the test id
+`params/4` asks for is one no simulated request sends.
+
 `send_rows` and `answer_rules` are lists of maps, checked by
 `Simulation.Rows` whenever they are saved. A send row names a saved request,
 a rate per second, minute or hour, a Volume the rate is multiplied by (0
@@ -1624,7 +1633,8 @@ stops it or deletes the simulation (seen at the next write of the result,
 within five seconds), when who started it may no longer run it or the tenant
 is disabled (`Simulator.may_go_on/1`, asked every 60 seconds,
 `check_starter_s`; what cannot be read then ends nothing), or by itself: when more than `stop_at_failed_percent` of the last
-ten seconds' requests failed (at least 20 of them), when the simulator is
+ten seconds' requests failed, or of the last 20 requests when those seconds
+held fewer (`Results.failing/2`), when the simulator is
 turned off, when its last share is lost (see <<simulator-load-nodes>>), or
 when a proxy node joins the cluster, which would take the run's
 calls for ordinary traffic. The nodes are those in the `:pg` group
@@ -1641,7 +1651,13 @@ node's registry (`SimulationHook.watch_end/2`) and closed. A run whose node was 
 Counts are numbers that can be added, answer times included: each falls in a
 bucket a quarter of a doubling wide, so a percentile is at most a fifth too
 high. A call is counted under its send row, whether it is the row's own
-request, and what answered it, with its method and host but never its path. A refused call is counted by
+request, and what answered it, with its method and host but never its path. A failure has two counts: `:failed` in the second it is known, which the stop
+rule reads, and `:failed_of` in the second its request was sent, which the chart
+reads, so a bar's failures are never of another bar's requests. An After section
+that fails is counted as `:after_failed` with its message under
+`{:after_problem, …}`, apart from the request's own outcome. `Links` counts what
+became of each name scripts remembered and recalled (`"links"` in the result).
+A refused call is counted by
 why, not by the status the proxy gave it, and a call held back under the rule
 that let it through.
 The sums by rule and by call are added up from those (`Results.totals/2`), so

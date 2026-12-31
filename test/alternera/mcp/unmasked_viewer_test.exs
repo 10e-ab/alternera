@@ -73,7 +73,13 @@ defmodule Alternera.Mcp.UnmaskedViewerTest do
       actor = with_api_key(ctx.admin, :tenant_admin)
 
       assert {:ok, %{logs: [log]}} =
-               run(ProxyTools, :search_http_proxy_logs, %{hours: 1}, actor, ctx.tenant)
+               run(
+                 ProxyTools,
+                 :search_http_proxy_logs,
+                 %{hours: 1, detail: true},
+                 actor,
+                 ctx.tenant
+               )
 
       assert log.headers["authorization"] == @bearer
       assert log.query_params["token"] == @secret
@@ -85,7 +91,13 @@ defmodule Alternera.Mcp.UnmaskedViewerTest do
       actor = with_api_key(ctx.admin, :log_viewer)
 
       assert {:ok, %{logs: [log]}} =
-               run(ProxyTools, :search_http_proxy_logs, %{hours: 1}, actor, ctx.tenant)
+               run(
+                 ProxyTools,
+                 :search_http_proxy_logs,
+                 %{hours: 1, detail: true},
+                 actor,
+                 ctx.tenant
+               )
 
       refute log.headers["authorization"] == @bearer
       refute log.query_params["token"] == @secret
@@ -97,7 +109,13 @@ defmodule Alternera.Mcp.UnmaskedViewerTest do
       actor = with_api_key(ctx.viewer, :log_viewer)
 
       assert {:ok, %{logs: [log]}} =
-               run(ProxyTools, :search_http_proxy_logs, %{hours: 1}, actor, ctx.tenant)
+               run(
+                 ProxyTools,
+                 :search_http_proxy_logs,
+                 %{hours: 1, detail: true},
+                 actor,
+                 ctx.tenant
+               )
 
       refute log.headers["authorization"] == @bearer
       refute log.request_body =~ @secret
@@ -229,7 +247,13 @@ defmodule Alternera.Mcp.UnmaskedViewerTest do
       actor = flagged_key(ctx.viewer)
 
       assert {:ok, %{logs: [log]}} =
-               run(ProxyTools, :search_http_proxy_logs, %{hours: 1}, actor, ctx.tenant)
+               run(
+                 ProxyTools,
+                 :search_http_proxy_logs,
+                 %{hours: 1, detail: true},
+                 actor,
+                 ctx.tenant
+               )
 
       assert log.headers["authorization"] == @bearer
       assert log.request_body =~ @secret
@@ -240,7 +264,13 @@ defmodule Alternera.Mcp.UnmaskedViewerTest do
       actor = flagged_key(ctx.viewer)
 
       assert {:ok, %{logs: [log]}} =
-               run(ProxyTools, :search_http_proxy_logs, %{hours: 1}, actor, ctx.tenant)
+               run(
+                 ProxyTools,
+                 :search_http_proxy_logs,
+                 %{hours: 1, detail: true},
+                 actor,
+                 ctx.tenant
+               )
 
       refute log.headers["authorization"] == @bearer
     end

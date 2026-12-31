@@ -41,6 +41,7 @@ defmodule AlterneraWeb.Components.EnabledSwitch do
   attr :checked, :boolean, required: true
   attr :read_only, :boolean, default: false
   attr :form, :string, default: nil, doc: "the form's id, for a switch outside it"
+  attr :off_note, :string, default: "matches no traffic", doc: "what being off means"
   attr :rest, :global
 
   slot :inner_block,
@@ -90,7 +91,7 @@ defmodule AlterneraWeb.Components.EnabledSwitch do
         id={"#{@id}-off"}
         class="alternera-pill alternera-pill-round alternera-pill-amber gap-1 peer-checked:hidden"
       >
-        <.icon name="hero-exclamation-triangle" class="h-3.5 w-3.5" /> Disabled · matches no traffic
+        <.icon name="hero-exclamation-triangle" class="h-3.5 w-3.5" /> Disabled · {@off_note}
       </span>
     </label>
     """

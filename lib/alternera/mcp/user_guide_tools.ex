@@ -22,7 +22,8 @@ defmodule Alternera.Mcp.UserGuideTools do
       link where it allows that screen (`AlterneraWeb.Assistant.AppLinks`).
       The `{tenant}` placeholder is filled with the caller's tenant.
 
-  A long page (the Pipelines page is ~170 KB) is cut at `@max_chars`: whole
+  A long page (the Pipelines page is ~170 KB) is cut at `@page_chars`, a
+  section asked for at `@max_chars`: whole
   sections are returned while they fit, and `omitted_sections` names the
   rest to ask for one by one. A first section longer than that on its own
   is clipped: `clipped` says which and where the rest starts, and the
@@ -45,6 +46,10 @@ defmodule Alternera.Mcp.UserGuideTools do
   # asking for one h2 mostly fits, and a whole long page never floods the
   # caller's context.
   @max_chars 40_000
+  # A whole page is asked for to see what it holds: its introduction and the
+  # first sections, then the anchors of the rest. A page read whole was
+  # mostly text the question did not need.
+  @page_chars 8_000
   @separator "\n\n"
   @clip_marker "\n\n…"
   @default_search_limit 10
@@ -191,7 +196,7 @@ defmodule Alternera.Mcp.UserGuideTools do
              chunk.markdown != "",
              do: %{chunk | markdown: fill_tenant(chunk.markdown, tenant_id)}
            ),
-         {:ok, fitted} <- fit(filled, offset) do
+         {:ok, fitted} <- fit(filled, offset, if(section, do: @max_chars, else: @page_chars)) do
       {:ok,
        page
        |> page_summary()
