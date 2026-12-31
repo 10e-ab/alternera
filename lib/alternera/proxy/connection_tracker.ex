@@ -56,14 +56,18 @@ defmodule Alternera.Proxy.ConnectionTracker do
   and needs no tag. The table exists for `close_client_connections/2`: a
   change to a client or to one of its credentials drops its cached
   sign-ins, and this is what reaches the connections that signed in before
-  the change.
+  the change. `close_gone_clients/0` reads the table too, for the clients
+  that another node removed.
   """
 
+  require Ash.Query
   require Logger
 
+  alias Alternera.Accounts.Client
   alias Alternera.Proxy.ConnectionAdmission
   alias Alternera.Settings.Defaults
   alias Alternera.SettingsCache
+  alias Alternera.SystemActor
 
   @table :proxy_connections
   @tenant_table :proxy_connection_tenants
@@ -573,6 +577,62 @@ defmodule Alternera.Proxy.ConnectionTracker do
     end
 
     :ok
+  end
+
+  @doc """
+  Closes the connections of every tagged client that may no longer sign in:
+  deleted, switched off, or of a disabled tenant. Runs from the forward
+  listener's 30-second sweep, as `close_disabled_tenants/0` does and for the
+  same reason: a change made through another node closes that node's
+  connections, and reaches this one by a message it may have missed. A
+  credential that changed while its client may still sign in is not found
+  here.
+
+  One database read, none when no connection is tagged; a read that fails is
+  logged and closes nothing.
+  """
+  @spec close_gone_clients() :: :ok
+  def close_gone_clients do
+    with [_ | _] = tagged <- tagged_clients(),
+         {:ok, active} <- active_clients(tagged) do
+      Enum.each(tagged -- active, &close_client_connections/1)
+    end
+
+    :ok
+  end
+
+  defp tagged_clients do
+    if tag_table_exists?(@client_table) do
+      @client_table
+      |> :ets.select([{{:_, :_, :"$1"}, [], [:"$1"]}])
+      |> Enum.uniq()
+      |> Enum.filter(&match?({:ok, _}, Ecto.UUID.cast(&1)))
+    else
+      []
+    end
+  end
+
+  defp active_clients(ids) do
+    Client
+    |> Ash.Query.filter(id in ^ids and active == true and tenant.disabled == false)
+    |> Ash.Query.select([:id])
+    |> Ash.read(actor: SystemActor.new())
+    |> case do
+      {:ok, clients} -> {:ok, Enum.map(clients, & &1.id)}
+      {:error, error} -> unread(inspect(error))
+    end
+  rescue
+    # A database that does not answer can raise.
+    error -> unread(Exception.message(error))
+  end
+
+  defp unread(why) do
+    Logger.error(
+      "[ConnectionTracker] which clients may still sign in could not be read, " <>
+        "no connection is closed: #{why}"
+    )
+
+    :unread
   end
 
   # The connection rows whose tag in `tag_table` is `value`.

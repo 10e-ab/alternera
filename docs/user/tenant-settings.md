@@ -145,7 +145,7 @@ also type the tenant's name.
 
 | Feature off | What happens |
 |---|---|
-| Pipelines | No pipeline runs, whether saved or in a live release. Requests go to their server unchanged. A site with no server behind it answers 404, unless a test answers. Schedules and queue triggers stop, and messages wait in their queues. Releases on an environment's git branch are read once it is on again. |
+| Pipelines | No pipeline runs, whether saved or in a live release. Requests go to their server unchanged. A site with no server behind it answers 404, unless a test answers. Schedules and queue triggers stop, and messages wait in their queues. A simulation run that prepares its requests with a pipeline ends. Releases on an environment's git branch are read once it is on again. |
 | Releases | The **Releases** tab goes away from Pipelines, and with it the release columns, the release settings of an environment and the **Git repository** entry. Everything saved is live, as it already was. |
 | Tests | Mocks stop answering, so those requests reach the real server. Checks on traffic and scheduled runs stop. |
 | Resources | The pages, API and tools go away. Pipelines keep reading the records. |
@@ -405,7 +405,8 @@ The **Large payload file storage** card on the
 patterns, in the same syntax, whose bodies above the inline threshold
 (64 KB unless the installation sets
 `ALTERNERA_BODY_INLINE_THRESHOLD_BYTES`) are written to files
-instead of being truncated at that size. A pipeline's
+instead of being truncated at that size, while the tenant is within its
+[storage limit](storage-and-retention.md#storage-limits). A pipeline's
 [Configuration step](pipelines.md#the-configuration-plugin) can replace
 the list for the exchanges it matches (**Large bodies**), and can turn
 recording off for them (**Record exchange**).

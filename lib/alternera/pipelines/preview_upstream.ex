@@ -67,6 +67,7 @@ defmodule Alternera.Pipelines.PreviewUpstream do
 
   alias Alternera.BodyStorage
   alias Alternera.Compression
+  alias Alternera.LogSafe
   alias Alternera.Pipelines.ExchangeSnapshot
   alias Alternera.Pipelines.SavedStepOutputs
   alias Alternera.Pipelines.WireSecrets
@@ -327,8 +328,8 @@ defmodule Alternera.Pipelines.PreviewUpstream do
     else
       {:error, message} ->
         Logger.warning(
-          "Pipeline preview: playing the upstream #{forwarded.method} #{forwarded.url} " <>
-            "failed: #{message}"
+          "Pipeline preview: playing the upstream #{forwarded.method} " <>
+            "#{LogSafe.url(forwarded.url)} failed: #{message}"
         )
 
         {:error, message}
@@ -358,8 +359,8 @@ defmodule Alternera.Pipelines.PreviewUpstream do
 
       {:error, message} ->
         Logger.warning(
-          "Pipeline preview: playing the upstream #{forwarded.method} #{forwarded.url} " <>
-            "failed: #{inspect(message)}"
+          "Pipeline preview: playing the upstream #{forwarded.method} " <>
+            "#{LogSafe.url(forwarded.url)} failed: #{inspect(message)}"
         )
 
         {:error, to_string(message)}

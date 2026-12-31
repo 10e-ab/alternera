@@ -25,6 +25,7 @@ defmodule AlterneraWeb.AlertsLive.Show do
   alias Alternera.Accounts.MemberName
   alias Alternera.Alerts.{About, Book, RecentCalls, SolvedBefore}
   alias Alternera.Landscape.{Links, People, Systems}
+  alias Alternera.MaskingAccess
   alias Alternera.Work.Tasks
   alias AlterneraWeb.Settings.Shared.TimezoneHelpers
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
@@ -269,9 +270,11 @@ defmodule AlterneraWeb.AlertsLive.Show do
     if connected?(socket) do
       %{alert: alert, tenant_id: tenant_id, systems: [system | _]} = socket.assigns
       matcher = Systems.matcher_of([system])
+      scope = MaskingAccess.scope(socket.assigns.current_user, tenant_id)
+      {from, to} = {alert.opened_at, alert.ended_at}
 
       start_async(socket, :calls, fn ->
-        case RecentCalls.read(tenant_id, matcher, system.id, alert.opened_at, alert.ended_at) do
+        case RecentCalls.read(tenant_id, matcher, system.id, from, to, scope) do
           {:ok, recent} -> {recent, pipeline_names(tenant_id)}
           {:error, error} -> {:error, error}
         end

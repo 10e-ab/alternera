@@ -34,15 +34,15 @@ defmodule Alternera.Accounts.ClientAuthCacheInvalidationTest do
 
   # The exact shape Authenticator writes for a basic-auth hit —
   # {client_id, tenant_id, display_name, mock_version, spy_version,
-  # auth_methods, auth_match}. Seeding a shorter tuple would
+  # auth_methods, auth_match, password mark}. Seeding a shorter tuple would
   # still be cleared by the match spec, so these tests would pass even if
-  # the 7-tuple clause were dropped from invalidate_client_cache/1 —
+  # the 8-tuple clause were dropped from invalidate_client_cache/1 —
   # the very regression that would silently restore the five-minute
   # revocation lag.
   defp seed_auth_cache(client_id) do
     :ets.insert(
       Authenticator.auth_table_name(),
-      {"cache-key-#{client_id}", {client_id, "tenant", "name", 1, 1, [:password], :any},
+      {"cache-key-#{client_id}", {client_id, "tenant", "name", 1, 1, [:password], :any, "mark"},
        far_future()}
     )
   end
@@ -259,6 +259,41 @@ defmodule Alternera.Accounts.ClientAuthCacheInvalidationTest do
         |> Ash.update(authorize?: false, tenant: ctx.tenant.id)
 
       refute ip_cached?(ctx.client.id)
+    end
+  end
+
+  # What a node the write hooks did not reach sees: the row changed, its
+  # cache not dropped.
+  describe "a change made on another node" do
+    defp basic(client, password),
+      do: %{"proxy-authorization" => "Basic " <> Base.encode64("#{client.username}:#{password}")}
+
+    defp elsewhere!(client, set) do
+      import Ecto.Query
+
+      {1, _} =
+        from(c in Alternera.Accounts.Client, where: c.id == ^client.id)
+        |> Alternera.Repo.update_all(set: set)
+    end
+
+    setup %{tenant: tenant} do
+      client = create_client(tenant, %{auth_methods: [:password], auth_match: :any})
+      headers = basic(client, client.__metadata__[:plaintext_password])
+      assert {:ok, _, _} = Authenticator.authenticate(headers, "203.0.113.9")
+      %{client: client, headers: headers}
+    end
+
+    test "a new password stops the old one at once", %{client: client, headers: headers} do
+      elsewhere!(client, password_hash: Bcrypt.hash_pwd_salt("another password"))
+      assert {:error, _} = Authenticator.authenticate(headers, "203.0.113.9")
+
+      assert {:ok, _, _} =
+               Authenticator.authenticate(basic(client, "another password"), "203.0.113.9")
+    end
+
+    test "a password sign-in switched off stops at once", %{client: client, headers: headers} do
+      elsewhere!(client, auth_methods: [:api_key])
+      assert {:error, _} = Authenticator.authenticate(headers, "203.0.113.9")
     end
   end
 end

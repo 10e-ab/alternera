@@ -85,8 +85,20 @@ defmodule Alternera.PluginHosts.ProtocolsTest do
     end
 
     test "a host whose pool has not started belongs to no tenant yet" do
+      # The registry drops a stopped pool a moment after it ended, so another
+      # test's may still be there.
+      await_no_pools(100)
       refute PluginHosts.allowed?(Camel, "plain", "tenant-1")
       assert PluginHosts.names_for(Camel, "tenant-1") == []
+    end
+
+    defp await_no_pools(0), do: :ok
+
+    defp await_no_pools(attempts) do
+      if PluginHosts.names_for(Camel, "tenant-1") != [] do
+        Process.sleep(20)
+        await_no_pools(attempts - 1)
+      end
     end
 
     test "no ready member means no TLS options or dial" do

@@ -11,6 +11,8 @@ defmodule Alternera.Testing.Test do
   require Ash.Query
   alias Alternera.BodyStorage
   alias Alternera.Compression
+  alias Alternera.StorageLimits
+  alias Alternera.StorageUsage
   alias Alternera.Testing.TestFromExchange
   alias Alternera.Testing.TestMatcher
   alias Alternera.Testing.TestsRuntime
@@ -678,16 +680,38 @@ defmodule Alternera.Testing.Test do
   end
 
   defp copy_body_file_into_mock_storage(changeset, source_path, tenant_id) do
-    case import_response_body_file(source_path, tenant_id) do
-      {:ok, %{path: destination, size: size}} ->
+    destination = mock_body_file_path(tenant_id)
+
+    case File.stat(source_path) do
+      {:ok, %File.Stat{size: size}} ->
         changeset
         |> Ash.Changeset.change_attribute(:response_body_file_path, destination)
         |> Ash.Changeset.change_attribute(:response_body_size, size)
         |> Ash.Changeset.change_attribute(:response_storage_type, :file)
+        |> with_new_body_file(
+          destination,
+          tenant_id,
+          &adopt(&1, source_path, destination, tenant_id)
+        )
 
-      # Already logged by import_response_body_file/2; keep the original path.
-      {:error, _reason} ->
+      # Keep the original path.
+      {:error, reason} ->
+        Logger.error("Mock response body #{source_path} cannot be read: #{inspect(reason)}")
         changeset
+    end
+  end
+
+  defp adopt(changeset, source_path, destination, tenant_id) do
+    case import_body_file(source_path, destination, tenant_id) do
+      {:ok, _stored} ->
+        changeset
+
+      {:error, {:no_room, message}} ->
+        Ash.Changeset.add_error(changeset, field: :response_body_file_path, message: message)
+
+      # Logged by import_body_file/3; keep the original path.
+      {:error, _reason} ->
+        Ash.Changeset.force_change_attribute(changeset, :response_body_file_path, source_path)
     end
   end
 
@@ -697,21 +721,32 @@ defmodule Alternera.Testing.Test do
   mock body directory, so the mock owns its bytes.
 
   Callers save the returned path as `response_body_file_path`; it is already
-  owned, so `adopt_foreign_response_body_file/1` leaves it alone. The source
-  is copied, not moved — `File.cp/2` streams (a mock body can be tens of MB
-  and must not be read into memory), LiveView deletes its temp file once the
-  upload is consumed, and the source may sit on another filesystem.
+  owned, so `adopt_foreign_response_body_file/1` leaves it alone.
+
+  The source is linked where it can be: it is never written to again, so a
+  second name for it is a copy that takes no space, however many mocks answer
+  with one recorded body, and it stays when retention removes the first. One
+  on another filesystem (an upload's temp file) is copied: `File.cp/2`
+  streams, as a mock body can be tens of MB and must not be read into memory.
+
+  Refused with `{:no_room, message}` when the tenant's limit on body files is
+  reached or the disk is low (`StorageUsage.claim/2`).
   """
   @spec import_response_body_file(Path.t(), String.t() | nil) ::
           {:ok, %{path: Path.t(), size: non_neg_integer()}} | {:error, term()}
-  def import_response_body_file(source_path, tenant_id) when is_binary(source_path) do
-    destination = mock_body_file_path(tenant_id)
+  def import_response_body_file(source_path, tenant_id) when is_binary(source_path),
+    do: import_body_file(source_path, mock_body_file_path(tenant_id), tenant_id)
 
-    with :ok <- File.mkdir_p(Path.dirname(destination)),
-         :ok <- File.cp(source_path, destination),
-         {:ok, %File.Stat{size: size}} <- File.stat(destination) do
+  defp import_body_file(source_path, destination, tenant_id) do
+    with {:ok, %File.Stat{size: size}} <- File.stat(source_path),
+         :ok <- claim_room(tenant_id, size),
+         :ok <- File.mkdir_p(Path.dirname(destination)),
+         :ok <- link_or_copy(source_path, destination, tenant_id, size) do
       {:ok, %{path: destination, size: size}}
     else
+      {:error, {:no_room, _message}} = refused ->
+        refused
+
       {:error, reason} ->
         Logger.error(
           "Failed to copy mock response body #{source_path} -> #{destination}: " <>
@@ -719,6 +754,42 @@ defmodule Alternera.Testing.Test do
         )
 
         {:error, reason}
+    end
+  end
+
+  # A link to one of the tenant's own files takes no space, so its claim goes
+  # back. An upload's temp file is not one: its name goes, and the bytes stay
+  # under the mock's.
+  defp link_or_copy(source, destination, tenant_id, size) do
+    case File.ln(source, destination) do
+      :ok ->
+        if BodyStorage.within_tenant_storage?(source, tenant_id),
+          do: StorageUsage.release(tenant_id, size),
+          else: :ok
+
+      {:error, _another_filesystem} ->
+        with {:error, reason} <- File.cp(source, destination) do
+          StorageUsage.release(tenant_id, size)
+          {:error, reason}
+        end
+    end
+  end
+
+  defp claim_room(tenant_id, bytes) do
+    case StorageUsage.claim(tenant_id, bytes) do
+      :ok ->
+        :ok
+
+      {:error, :tenant_full} ->
+        limit = StorageLimits.max_bytes(tenant_id, :recorded_files)
+
+        {:error,
+         {:no_room,
+          "does not fit: the tenant's stored body files may take " <>
+            "#{StorageLimits.said(limit)} in all"}}
+
+      {:error, :disk_low} ->
+        {:error, {:no_room, "cannot be stored now: the server's disk is almost full"}}
     end
   end
 
@@ -752,32 +823,84 @@ defmodule Alternera.Testing.Test do
 
       # Body exceeds threshold - store to file
       true ->
-        case store_response_body_to_file(body, tenant_id) do
-          {:ok, file_path} ->
-            changeset
-            |> Ash.Changeset.change_attribute(:response_body_file_path, file_path)
-            |> Ash.Changeset.change_attribute(:response_body_size, byte_size(body))
-            |> Ash.Changeset.change_attribute(:response_storage_type, :file)
-            |> Ash.Changeset.change_attribute(attribute, nil)
+        file_path = mock_body_file_path(tenant_id)
 
-          {:error, reason} ->
-            Logger.error(
-              "Failed to store large #{attribute} to file: #{inspect(reason)}. Keeping inline."
-            )
-
-            changeset
-        end
+        changeset
+        |> Ash.Changeset.change_attribute(:response_body_file_path, file_path)
+        |> Ash.Changeset.change_attribute(:response_body_size, byte_size(body))
+        |> Ash.Changeset.change_attribute(:response_storage_type, :file)
+        |> Ash.Changeset.change_attribute(attribute, nil)
+        |> with_new_body_file(
+          file_path,
+          tenant_id,
+          &spill(&1, attribute, body, tenant_id, file_path)
+        )
     end
   end
 
-  # Store response body to file and return the file path
-  defp store_response_body_to_file(body, tenant_id) do
-    file_path = mock_body_file_path(tenant_id)
-    File.mkdir_p!(Path.dirname(file_path))
+  defp spill(changeset, attribute, body, tenant_id, file_path) do
+    case write_body_file(file_path, body, tenant_id) do
+      :ok ->
+        changeset
 
-    case File.write(file_path, body) do
-      :ok -> {:ok, file_path}
-      {:error, reason} -> {:error, reason}
+      {:error, {:no_room, message}} ->
+        Ash.Changeset.add_error(changeset, field: attribute, message: message)
+
+      {:error, reason} ->
+        Logger.error(
+          "Failed to store large #{attribute} to file: #{inspect(reason)}. Keeping inline."
+        )
+
+        Ash.Changeset.force_change_attributes(changeset, %{
+          attribute => body,
+          response_body_file_path: nil,
+          response_storage_type:
+            if(attribute == :response_text_body, do: :inline_text, else: :inline_binary)
+        })
+    end
+  end
+
+  # The new file is written when the row is about to be, by `write`, and
+  # removed when the row is not written. So a changeset that a validation or
+  # a policy refuses, or that is only built (a form's), leaves nothing on disk.
+  defp with_new_body_file(changeset, file_path, tenant_id, write) do
+    changeset
+    |> Ash.Changeset.before_action(write)
+    |> Ash.Changeset.after_transaction(fn
+      _changeset, {:ok, record} ->
+        {:ok, record}
+
+      _changeset, {:error, error} ->
+        remove_unsaved_body_file(file_path, tenant_id)
+        {:error, error}
+    end)
+  end
+
+  defp remove_unsaved_body_file(file_path, tenant_id) do
+    case File.rm(file_path) do
+      :ok ->
+        StorageUsage.measure_soon(tenant_id)
+
+      {:error, :enoent} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error("Failed to delete unsaved mock body #{file_path}: #{inspect(reason)}")
+    end
+  end
+
+  defp write_body_file(file_path, body, tenant_id) do
+    with :ok <- claim_room(tenant_id, byte_size(body)) do
+      File.mkdir_p!(Path.dirname(file_path))
+
+      case File.write(file_path, body) do
+        :ok ->
+          :ok
+
+        {:error, reason} ->
+          StorageUsage.release(tenant_id, byte_size(body))
+          {:error, reason}
+      end
     end
   end
 
@@ -918,7 +1041,7 @@ defmodule Alternera.Testing.Test do
          not referenced_by_another_test?(path, tenant_id, test_id) do
       case File.rm(path) do
         :ok ->
-          :ok
+          StorageUsage.measure_soon(tenant_id)
 
         # Already gone (the editor's "missing file" state) — nothing to reclaim.
         {:error, :enoent} ->

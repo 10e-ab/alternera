@@ -15,6 +15,7 @@ defmodule Alternera.Mcp.ProxyTools do
   alias Alternera.MaskingAccess
   alias Alternera.Mcp.QueryGuards
   alias Alternera.Mcp.ToolFailure
+  alias Alternera.Partition.FileCleanup
   alias Alternera.Proxy.CorrelationHeader
   alias Alternera.Proxy.HttpExchange
   alias Alternera.Proxy.TraceContext
@@ -922,8 +923,7 @@ defmodule Alternera.Mcp.ProxyTools do
              BodyEgress.decompress(body_content, body_fields, scope),
            {body_content, masked?} = BodyEgress.mask_text(body_content, body_fields, scope),
            :ok <- export_has_room(tenant_id, byte_size(body_content)),
-           :ok <- ensure_directory_exists(file_path),
-           :ok <- write_body_file(file_path, body_content, body_type, body_fields.body_size) do
+           :ok <- write_new_file(file_path, body_content, body_type, body_fields.body_size) do
         {:ok,
          build_save_success_result(shown_path, body_fields, body_content, masked?, decompressed?)}
       end
@@ -968,6 +968,9 @@ defmodule Alternera.Mcp.ProxyTools do
     )
   end
 
+  @export_max_segments 4
+  @export_max_segment_bytes 200
+
   # `save_to_file` comes from the MCP client, so it is untrusted: an absolute
   # path or a `../` escape would let a caller overwrite any file the node can
   # write (API key files, seeds, config). Confine it to the tenant's folder
@@ -975,11 +978,17 @@ defmodule Alternera.Mcp.ProxyTools do
   # writes over another tenant's exports. The caller is told the path under
   # the export root, not where that root is on the server (the log says).
   defp resolve_export_path(requested_path, tenant_id) do
-    root = Path.join(mcp_export_dir(), tenant_id)
+    root = FileCleanup.mcp_export_dir(tenant_id)
 
     case Path.safe_relative(requested_path, root) do
       {:ok, relative} when relative not in ["", "."] ->
-        {:ok, Path.join(root, relative), Path.join(tenant_id, relative)}
+        if short_enough?(relative) do
+          {:ok, Path.join(root, relative), Path.join(tenant_id, relative)}
+        else
+          {:error,
+           "save_to_file may have #{@export_max_segments} parts between slashes at most, " <>
+             "each #{@export_max_segment_bytes} bytes at most"}
+        end
 
       _escape_or_empty ->
         Logger.error("Refusing MCP body export outside #{root}: #{inspect(requested_path)}")
@@ -990,9 +999,19 @@ defmodule Alternera.Mcp.ProxyTools do
     end
   end
 
-  # How much one tenant's folder of the export directory may hold. Nothing
-  # sweeps the folder: whoever runs the installation removes exports, and
-  # until then a full folder refuses further saves instead of filling the
+  # Before anything is created: a name the file system refuses would leave
+  # the folders above it, and each folder takes an inode of the volume.
+  defp short_enough?(relative) do
+    segments = Path.split(relative)
+
+    length(segments) <= @export_max_segments and
+      Enum.all?(segments, &(byte_size(&1) <= @export_max_segment_bytes))
+  end
+
+  # How much one tenant's folder of the export directory may hold, a folder
+  # in it counted as a file. Nothing sweeps the folder while the tenant
+  # exists (its deletion removes it): whoever runs the installation removes
+  # exports, and until then a full folder refuses further saves instead of filling the
   # volume it shares with body storage.
   @export_max_files 500
   @export_max_bytes 1_073_741_824
@@ -1001,7 +1020,7 @@ defmodule Alternera.Mcp.ProxyTools do
     limits = Application.get_env(:alternera, :mcp_export_limits, [])
     max_files = Keyword.get(limits, :max_files, @export_max_files)
     max_bytes = Keyword.get(limits, :max_bytes, @export_max_bytes)
-    {files, bytes} = export_usage(Path.join(mcp_export_dir(), tenant_id))
+    {files, bytes} = export_usage(FileCleanup.mcp_export_dir(tenant_id))
 
     cond do
       files >= max_files ->
@@ -1027,7 +1046,7 @@ defmodule Alternera.Mcp.ProxyTools do
     end
   end
 
-  # `{files, bytes}` under `dir`, links not followed.
+  # `{files, bytes}` under `dir`, links not followed; a folder is a file too.
   defp export_usage(dir) do
     case File.ls(dir) do
       {:ok, names} ->
@@ -1037,7 +1056,7 @@ defmodule Alternera.Mcp.ProxyTools do
           case File.lstat(path) do
             {:ok, %File.Stat{type: :directory}} ->
               {more_files, more_bytes} = export_usage(path)
-              {files + more_files, bytes + more_bytes}
+              {files + 1 + more_files, bytes + more_bytes}
 
             {:ok, %File.Stat{size: size}} ->
               {files + 1, bytes + size}
@@ -1055,15 +1074,6 @@ defmodule Alternera.Mcp.ProxyTools do
         Logger.warning("MCP export folder #{dir} not listed: #{inspect(reason)}")
         {0, 0}
     end
-  end
-
-  # Expanded, like BodyStorage.storage_root/0: the configured value is relative
-  # by default, and an unexpanded root would resolve against whatever cwd the
-  # release happens to launch with rather than a fixed directory.
-  defp mcp_export_dir do
-    (Application.get_env(:alternera, :storage_paths, [])[:mcp_export_dir] ||
-       "priv/mcp_exports")
-    |> Path.expand()
   end
 
   defp build_storage_result(body_fields) do
@@ -1094,6 +1104,29 @@ defmodule Alternera.Mcp.ProxyTools do
         Logger.error("Failed to retrieve body: #{inspect(reason)}")
         {:error, "Failed to retrieve body content"}
     end
+  end
+
+  # Leaves no folder behind when the file is not written.
+  defp write_new_file(file_path, body_content, body_type, body_size) do
+    missing = missing_folders(Path.dirname(file_path))
+
+    with :ok <- ensure_directory_exists(file_path),
+         :ok <- write_body_file(file_path, body_content, body_type, body_size) do
+      :ok
+    else
+      {:error, message} ->
+        # The deepest first. One another save has written to is not empty,
+        # which `rmdir` refuses.
+        Enum.each(missing, &File.rmdir/1)
+        {:error, message}
+    end
+  end
+
+  # The folders to `dir` that are not there yet, the deepest first.
+  defp missing_folders(dir) do
+    if File.exists?(dir) or Path.dirname(dir) == dir,
+      do: [],
+      else: [dir | missing_folders(Path.dirname(dir))]
   end
 
   defp ensure_directory_exists(file_path) do
@@ -1147,9 +1180,9 @@ defmodule Alternera.Mcp.ProxyTools do
   end
 
   # Format body content for MCP response, respecting size limits.
-  # Text bodies are masked per the tenant's mask_body_patterns before they
-  # leave the server — same display-time rule as the exchange UI. Binary
-  # bodies are best-effort (returned unmasked, like the UI's hex preview).
+  # Every body is masked per the tenant's mask_body_patterns before it leaves
+  # the server, as the exchange UI masks what it shows. The content type
+  # decides only how the masked bytes are written: as text or as base64.
   defp format_body_for_mcp(
          body_content,
          content_type,
@@ -1163,8 +1196,7 @@ defmodule Alternera.Mcp.ProxyTools do
     # Determine if content is binary
     is_binary_content = BodyStorage.is_binary_content?(body_content, content_type || "")
 
-    body_content =
-      if is_binary_content, do: body_content, else: DataMasker.mask_body(body_content, scope)
+    body_content = DataMasker.mask_body(body_content, scope)
 
     {content, encoding, returned_size, mcp_truncated} =
       if is_binary_content do

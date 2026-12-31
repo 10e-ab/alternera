@@ -83,6 +83,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
   alias Alternera.Proxy.HttpExchange
   alias Alternera.Proxy.RewrittenBodies
   alias Alternera.Settings
+  alias Alternera.StorageUsage
   alias Alternera.Testing
   alias Alternera.Testing.ConditionEvaluator
   alias Alternera.Testing.Environment
@@ -2549,7 +2550,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
                   )
                   |> sync_session()
 
-                remove_unsaved_body_file(stored.path)
+                remove_unsaved_body_file(stored.path, tenant_id)
                 {:postpone, {:failed, reason, back}}
             end
 
@@ -2564,6 +2565,9 @@ defmodule AlterneraWeb.TestsLive.Editor do
 
       [{:failed, reason, socket}] ->
         committed(socket, {:error, reason}, close?)
+
+      [{:import_failed, {:no_room, message}}] ->
+        {:noreply, assign(socket, :form_error, "The body file #{message}.")}
 
       [{:import_failed, reason}] ->
         Logger.error(
@@ -5797,7 +5801,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
                 {:ok, {:ok, saved}}
 
               {:error, error} ->
-                remove_unsaved_body_file(stored.path)
+                remove_unsaved_body_file(stored.path, tenant_id)
                 {:postpone, {:error, error}}
             end
 
@@ -5807,6 +5811,9 @@ defmodule AlterneraWeb.TestsLive.Editor do
       end)
 
     case consumed do
+      [{:error, {:import_failed, {:no_room, message}}}] ->
+        {:noreply, assign(socket, :form_error, "The body file #{message}.")}
+
       [result] ->
         finish_save(result, test, socket)
 
@@ -5838,10 +5845,10 @@ defmodule AlterneraWeb.TestsLive.Editor do
 
   # A copy that never made it into a row is ours to delete — the resource's
   # reclaim hook only ever sees paths that were actually saved.
-  defp remove_unsaved_body_file(path) do
+  defp remove_unsaved_body_file(path, tenant_id) do
     case File.rm(path) do
       :ok ->
-        :ok
+        StorageUsage.measure_soon(tenant_id)
 
       {:error, reason} ->
         Logger.error(

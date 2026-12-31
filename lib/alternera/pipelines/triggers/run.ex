@@ -33,6 +33,8 @@ defmodule Alternera.Pipelines.Triggers.Run do
 
   require Logger
 
+  alias Alternera.DataMasker
+  alias Alternera.DataRedactor
   alias Alternera.Pipelines.CallHarness
   alias Alternera.Pipelines.CallTargets
   alias Alternera.Pipelines.Engine
@@ -44,7 +46,7 @@ defmodule Alternera.Pipelines.Triggers.Run do
 
   @host "triggers.alternera"
 
-  # The most of a failed run's answer kept as its error.
+  # The most of a failed run's answer kept as its error, in characters.
   @error_bytes 500
 
   # A run's answer is read only to tell empty from done, and to keep a
@@ -182,7 +184,7 @@ defmodule Alternera.Pipelines.Triggers.Run do
 
     case OutboundCall.forward_call().request(call, exchange_id: exchange_id, cap: @answer_cap) do
       {:ok, %{status: status, body: body, exchange_id: id} = response} ->
-        {outcome, error} = outcome(status, body)
+        {outcome, error} = outcome(status, body, trigger)
         {outcome, error, id, status, Map.get(response, :headers, [])}
 
       # A failed pipeline's error answer, as the forward side made it.
@@ -195,12 +197,27 @@ defmodule Alternera.Pipelines.Triggers.Run do
     end
   end
 
-  defp outcome(status, body) when status >= 400 do
-    text = body |> answer_text() |> String.slice(0, @error_bytes)
+  # Every member reads a trigger's runs, so the answer's text is kept as the
+  # tenant's rules leave it: redacted, then masked whole, then cut. The run's
+  # exchange has the answer for whoever may see it unmasked. A trigger that
+  # records nothing keeps the status alone.
+  defp outcome(status, body, %{record_runs: false}) when status >= 400 do
+    Body.release(body)
+    {:failed, to_string(status)}
+  end
+
+  defp outcome(status, body, %{tenant_id: tenant_id}) when status >= 400 do
+    text =
+      body
+      |> answer_text()
+      |> DataRedactor.redact_body(tenant_id, :response)
+      |> DataMasker.mask_body(tenant_id)
+      |> String.slice(0, @error_bytes)
+
     {:failed, String.trim("#{status} #{text}")}
   end
 
-  defp outcome(_status, body) do
+  defp outcome(_status, body, _trigger) do
     empty? = body in [nil, ""] or match?({:inline, ""}, body)
     Body.release(body)
     if empty?, do: {:empty, nil}, else: {:done, nil}
@@ -209,7 +226,7 @@ defmodule Alternera.Pipelines.Triggers.Run do
   defp answer_text(body) when is_binary(body), do: body
 
   defp answer_text(body) do
-    text = Body.read_prefix(body, @error_bytes)
+    text = Body.read_prefix(body, @answer_cap)
     Body.release(body)
     text
   rescue

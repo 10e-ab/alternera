@@ -225,9 +225,15 @@ or none, leaves it on. A limiter in front sees the LiveView's websocket
 connection, not the password attempts sent over it, so it only replaces
 the per-address limit for the form POST.
 
+The current password `:change_password` and `:change_email` ask for is
+throttled too (`Validations.CurrentPassword`), or a borrowed session could
+guess it without limit. It uses the account rule alone, five failures and
+then a doubling wait, counted under an identity of its own
+(`current_password:<user id>`): wrong guesses here never hold back the
+owner's sign-in, and wrong sign-ins never hold back this.
+
 Changing one's own address is the `:change_email` action, gated on the
-current password by the same `PasswordValidation` `:change_password`
-uses. The `confirm_change` add-on holds the new address in its token
+current password by the validation `:change_password` uses. The `confirm_change` add-on holds the new address in its token
 rather than writing it (`inhibit_updates?`), so the stored login moves
 only when the link mailed to the new address is followed and an address
 nobody can read never becomes a login. The sender reads that address off
@@ -238,6 +244,16 @@ so whoever has it could otherwise redirect the login silently, but the
 commonest use of the feature is moving off the seeded
 `admin@example.com`, where that warning cannot be delivered and must not
 fail the confirmation.
+
+A stored address that changes, by whatever action, ends every link mailed
+to the old one: `Changes.RevokeLinksOnEmailChange` compares the address
+before and after the update and revokes the user's stored tokens for a
+sign-in link, an invitation, a confirmation or a password reset. Sessions
+stay. A password reset's token is stored with the purpose `user`, as a
+session's is, so `Changes.KeepTokenAct` keeps its `act` claim in the
+token row's `extra_data`, which is how the two are told apart; a reset
+token stored without the mark, by a version before it, is not found and
+runs until it expires.
 
 Following the link signs nobody in. The add-on's confirm action mints a
 sign-in token like every AshAuthentication action, and the stock
@@ -311,7 +327,9 @@ is off, and `SystemSettings.email_enabled?/0` also requires the
 applies on the next send on every instance sharing the database. All three
 senders deliver through `Alternera.Email.deliver/1`, which hands the
 stored SMTP settings to Swoosh per call and returns
-`{:error, :email_disabled}` when email is off.
+`{:error, :email_disabled}` when email is off. It marks every mail
+`Auto-Submitted: auto-generated` (and `X-Auto-Response-Suppress: OOF,
+AutoReply`), so a mailbox that answers by itself does not answer it.
 
 The same row holds the SSRF allowlist entered on Admin → Allowed addresses
 (`ssrf_allowlist`, written by `SystemSettings.put_ssrf_allowlist/1`, which
@@ -344,7 +362,10 @@ Free mode; a reset token minted earlier still works. The `confirm_change`
 sender completes the confirmation itself, calling the add-on's confirm
 action with the token it was handed, inside the `:change_email`
 transaction, so the new address is stored at once and no warning goes to
-the old one. `:change_email` still returns the record as it was before that
+the old one. That holds for a super admin only: `:change_email` refuses
+everyone else while email is off, since an address nobody has proved to
+read is what an invitation or a membership added by address is matched on,
+and the settings page shows a notice in place of the form. `:change_email` still returns the record as it was before that
 nested update, so callers reload it. The interface hides the confirmation
 status, the resend and reset actions and the sign-in page's reset toggle,
 and the members tab refuses to create an account for an unknown address,
@@ -579,6 +600,13 @@ member's `current_tenant_id`). `GuestLogins.only_here?/2` says whether a
 login is all its user has: made for a guest, no member membership, guest
 memberships only in this tenant and no other login.
 
+The password a guest chose ends when the user becomes more than a guest:
+at the first membership that is not a guest's, and when made a super admin
+(`Changes.EndGuestPassword`), `:clear_guest_password` removes it and ends
+the sessions. It was set through an invitation a tenant admin could read,
+so it must not open what a member or a super admin sees. The user sets a new
+one by password reset, or a super admin sets it.
+
 The reads these questions rest on fail closed. `guest_memberships/1`
 returns `{:error, message}` when the read fails, never an empty list, and
 each question answers as a refusal: `guest_only?/1` answers yes (the API
@@ -606,8 +634,12 @@ nothing up; a token still current but past its seven days says it has
 run out. "Go to my view" sets the name, the way of signing in
 (`:set_guest_password` hashes a chosen password with the password
 strategy's own change and, like every password-changing action, revokes
-the user's tokens, the invitation's included) and the person's mail
-choices. `GuestLogins.accept/2` then makes a new invitation token, whose
+the user's tokens, the invitation's included; it refuses a disabled user)
+and the person's mail
+choices. The page keeps the token and reads the login by it again at that
+click, and `accept/2` and `accept_signed_in/2` read it once more, so a page
+left open does not accept an invitation that was withdrawn or sent again
+meanwhile; a second click while the first signs in does nothing. `GuestLogins.accept/2` then makes a new invitation token, whose
 `jti` the login keeps, and, once the login is opened, stops the token in
 the mail (for a link guest it revokes its `jti`; a step that fails before
 leaves the mailed token good, so the guest can open the invitation
@@ -856,7 +888,8 @@ Each surface refuses in the code that establishes its identity:
 | `Plugs.RequireEnabledKeyTenant`, `Plugs.AuthorizeTenant`
 
 | MCP
-| No tenant context; tenant-scoped tools report a missing tenant
+| A key bound to the tenant: 403 with a JSON-RPC error. A super-admin key:
+  no tenant context, and tenant-scoped tools report a missing tenant
 | `Plugs.McpSessionTenant`
 
 | Web application
@@ -873,9 +906,11 @@ log, not in the response.
 How quickly this takes effect differs by credential type, and the difference
 is worth knowing before an incident. The basic-auth cache stores only the
 result of the expensive Bcrypt verification, never the user's continued
-right to authenticate: every cache hit re-checks the client's status
-against the database first, so revocation is immediate even on a node the
-write-hook invalidation never reached. IP authentication is the other shape.
+right to authenticate: every cache hit reads the client first, whether it
+is active, how it may sign in, and whether its password is still the one
+verified (the entry keeps a SHA-256 of the password's hash). So a
+revocation, a new password or password sign-in switched off is immediate
+even on a node the write-hook invalidation never reached. IP authentication is the other shape.
 It is served from a periodically refreshed table, so disabling is bound by
 that refresh rather than immediate.
 
@@ -885,8 +920,10 @@ authenticate by password, and a lookup the database could not answer all
 run `Bcrypt.no_user_verify/0`, which hashes and answers false, so the time
 a refusal takes does not tell them from a wrong password for a real user.
 
-The status re-check has three outcomes, not two. Active serves the cached
-entry, inactive drops it and refuses, and a database that cannot answer is
+The re-check has four outcomes. An active client with the same password
+serves the cached entry with the methods just read; one whose password or
+password sign-in changed drops it and verifies again; an inactive one drops
+it and refuses; and a database that cannot answer is
 treated as no evidence either way and serves the cached entry. A transient
 database failure must not lock out every authenticated client at once.
 
@@ -1042,7 +1079,10 @@ reconnects at once is refused. Other nodes find out through their settings:
 `SettingsCache` carries the `disabled` flag, and the forward listener's
 30-second sweep runs `ConnectionTracker.close_disabled_tenants/0` after
 `cleanup_stale/0`, closing the connections of every tagged tenant the cache
-reads as disabled. The tracker table and both sweeps belong to the forward
+reads as disabled. The same sweep runs
+`ConnectionTracker.close_gone_clients/0` in a task, which reads the tagged
+clients in the database and closes the connections of each that is gone or
+turned off, for a node the change's cast did not reach. The tracker table and both sweeps belong to the forward
 listener: a node started with `DISABLE_PROXY_SERVER=true` has no table, so
 its reverse connections are not tracked, and a disable reaches them neither
 through the hook nor through a sweep. Re-enabling the tenant reopens
@@ -1279,9 +1319,9 @@ apply it:
   enabled membership or the licensed bypass, and the membership row it
   reads is the one `OperationalApiAccess` takes the user's role from;
 * `Plugs.McpSessionTenant`, which gives a tenant-bound key its tenant only
-  while its effective role there is at least `:log_viewer`. A refused key
-  gets no tenant and no key in the actor's metadata, so every tool
-  refuses;
+  while its effective role there is at least `:log_viewer`. A key without
+  one is answered 403 before any tool runs, so a tool that needs no tenant
+  does not answer it either;
 * `MaskingAccess` (<<recording>>), which asks the role and, with the
   `:masking_access` feature, the `view_unmasked` flag of the membership
   and of the key.
@@ -1944,7 +1984,9 @@ would hold `ACCESS EXCLUSIVE` on all twelve global traffic parents until
 commit and could exhaust `max_locks_per_transaction` — every other tenant's
 traffic would stall behind one deletion; rows in the default partitions
 deleted), notifications, compiled modules, version rows,
-body files and pending jobs. The tables no foreign key ties to the tenant
+body files, the files its members saved over MCP, the history and stderr
+files of the assistant conversations in it
+(`Assistant.Changes.ForgetConversationsOnTenantDestroy`) and pending jobs. The tables no foreign key ties to the tenant
 (`@unlinked_purge_tables`: the paper-trail versions,
 `pipeline_metric_snapshots`, `alert_call_minutes`) and the tenant's own
 versions are purged in the same transaction but after the tenant row is

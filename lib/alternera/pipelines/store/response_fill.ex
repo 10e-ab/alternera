@@ -116,6 +116,7 @@ defmodule Alternera.Pipelines.Store.ResponseFill do
           on_overflow: :spill_to_file,
           threshold: threshold,
           file_mode: @file_mode,
+          counted: false,
           path: Path.join(dir, "fill-#{System.unique_integer([:positive])}.body")
         )
     }

@@ -114,7 +114,7 @@ flowchart LR
     subgraph infra["1. Infrastructure"]
         direction LR
         A1["Telemetry<br/>Repo · TrafficRepo<br/>ObanRepo · SearchRepo"]
-        A2["Vault · assistant stored path<br/>Email.OAuthToken · ClusterRelay :pg<br/>PubSub · SSL.CertificateManager<br/>Licensing.Loader<br/>Resource.Repo (when a package) · Resources.Cache<br/>SsrfAllowlist.Loader · TrustStore.Loader<br/>Oban · DNSCluster"]
+        A2["Vault · assistant stored path<br/>Email.OAuthToken · ClusterRelay :pg<br/>PubSub · StorageUsage<br/>SSL.CertificateManager<br/>Licensing.Loader<br/>Resource.Repo (when a package) · Resources.Cache<br/>SsrfAllowlist.Loader · TrustStore.Loader<br/>Oban · DNSCluster"]
         A3["LiveViewRegistry<br/>Editing / Review registries<br/>Editing.SessionSupervisor · EndedDrafts<br/>Assistant registry and supervisor<br/>TaskSupervisor · ProxyMonitorMetrics"]
         A4["Monitoring.<br/>InstanceHeartbeat"]
         A1 ~~~ A2 ~~~ A3 ~~~ A4
@@ -196,6 +196,10 @@ The children, in start order:
 * `ReverseProxy.Supervisor`, when the installation flag is on.
 
 Three placements in this tree are deliberate and worth calling out.
+
+`StorageUsage` (<<storage-limits>>), the count of the body files each
+tenant has on disk, starts right before it, ahead of everything that
+writes one.
 
 `SSL.CertificateManager` is a child here, right after PubSub, and does not
 own its leaf cache: `CertificateManager.init/0` creates `:ssl_cert_path_cache`

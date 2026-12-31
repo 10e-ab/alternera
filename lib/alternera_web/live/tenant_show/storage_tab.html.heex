@@ -362,6 +362,112 @@
       </div>
     <% end %>
 
+    <%!-- What the tenant stores against its limits --%>
+    <div id="storage-limits" class="alternera-card">
+      <div class="px-4 py-5 sm:p-6">
+        <div class="flex items-center justify-between mb-4">
+          <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
+            Storage Limits <.help_link topic={:storage} />
+          </h2>
+          <button
+            :if={@can_set_storage_limits and @editing_section != "storage_limits"}
+            id="edit-storage-limits"
+            type="button"
+            phx-click="edit_section"
+            phx-value-section="storage_limits"
+            phx-target={@myself}
+            data-palette-section="Actions"
+            data-palette-label="Edit storage limits"
+            data-palette-action
+            class="alternera-btn alternera-btn-secondary"
+          >
+            <.icon name="hero-pencil" class="w-4 h-4 inline mr-1.5" /> Edit
+          </button>
+        </div>
+
+        <.callout
+          :for={entry <- @storage_usage}
+          :if={entry.level != :ok}
+          id={"storage-limit-#{entry.kind}-callout"}
+          kind={if(entry.level == :full, do: :error, else: :warning)}
+          class="mb-4"
+        >
+          <:title>
+            {storage_kind_label(entry.kind)}: {if(entry.level == :full,
+              do: "the limit is reached",
+              else: "#{entry.percent} % of the limit is used"
+            )}
+          </:title>
+          {if(entry.level == :full, do: "Now", else: "When it is full,")} {when_storage_full(
+            entry.kind
+          )}. Nothing stored is deleted.
+        </.callout>
+
+        <%= if @editing_section == "storage_limits" do %>
+          <.alternera_inline_form
+            id="storage-limits-form"
+            for={%{}}
+            phx-submit="save_storage_limits"
+            phx-target={@myself}
+            on_cancel="cancel_edit"
+            on_cancel_target={@myself}
+            class="space-y-4"
+          >
+            <.callout :if={@error} id="storage-limits-error" kind={:error} size={:sm}>
+              {@error}
+            </.callout>
+            <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <.alternera_input
+                :for={kind <- StorageLimits.kinds()}
+                label={"#{storage_kind_label(kind)} (GB)"}
+                type="number"
+                step="any"
+                min="0"
+                name={to_string(StorageLimits.field(kind))}
+                placeholder={in_gb(StorageLimits.default_max_bytes(kind))}
+                help={"When it is full, #{when_storage_full(kind)}. Empty: the installation's default of #{StorageLimits.said(StorageLimits.default_max_bytes(kind))}. 0: no limit."}
+                value={Map.get(@form_data, to_string(StorageLimits.field(kind)), "")}
+              />
+            </div>
+            <div class="flex items-center gap-3 pt-4">
+              <button type="submit" class="alternera-btn alternera-btn-primary">
+                <.icon name="hero-check" class="w-4 h-4 inline mr-1.5" /> Save Storage Limits
+              </button>
+              <button
+                type="button"
+                phx-click="cancel_edit"
+                phx-target={@myself}
+                class="alternera-btn alternera-btn-secondary"
+              >
+                Cancel
+              </button>
+            </div>
+          </.alternera_inline_form>
+        <% else %>
+          <.alternera_detail_list
+            cols={3}
+            size="xs"
+            class="p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md"
+          >
+            <:item
+              :for={entry <- @storage_usage}
+              label={storage_kind_label(entry.kind)}
+              class="text-sm"
+            >
+              <span id={"storage-used-#{entry.kind}"}>
+                {StorageLimits.said(entry.used)}
+                <%= if entry.limit == 0 do %>
+                  (no limit)
+                <% else %>
+                  of {StorageLimits.said(entry.limit)} ({entry.percent} %)
+                <% end %>
+              </span>
+            </:item>
+          </.alternera_detail_list>
+        <% end %>
+      </div>
+    </div>
+
     <%!-- Storage Section --%>
     <div class="alternera-card">
       <div class="px-4 py-5 sm:p-6">

@@ -7,8 +7,8 @@ defmodule Alternera.Work.RequestFlow do
 
   require Logger
 
-  alias Alternera.Accounts.EffectiveRole
   alias Alternera.Conversations.Threads
+  alias Alternera.Intakes.Builder
   alias Alternera.Intakes.Checks
   alias Alternera.Intakes.Drafts
   alias Alternera.Intakes.Flow
@@ -67,7 +67,7 @@ defmodule Alternera.Work.RequestFlow do
   end
 
   defp reader(request, user) do
-    can_build = can_build?(user, request.tenant_id)
+    can_build = Builder.can_build?(user, request.tenant_id)
     members = Submissions.members(request.tenant_id)
 
     context = %{
@@ -145,18 +145,5 @@ defmodule Alternera.Work.RequestFlow do
 
   @doc "Whether `user` builds `request`, and so reads its plan: as on its page."
   @spec builder?(Intake.t(), term()) :: boolean()
-  def builder?(%{status: :draft}, _user), do: false
-
-  def builder?(request, %{id: id} = user) when is_binary(id),
-    do: request.assignee_id == id or can_build?(user, request.tenant_id)
-
-  def builder?(_request, _no_user), do: false
-
-  defp can_build?(user, tenant_id) do
-    # A failed read is logged by EffectiveRole and answers no.
-    case EffectiveRole.fetch(user, tenant_id, nil) do
-      {:ok, role} -> role in [:super_admin, :tenant_admin, :developer]
-      {:error, _error} -> false
-    end
-  end
+  defdelegate builder?(request, user), to: Builder
 end

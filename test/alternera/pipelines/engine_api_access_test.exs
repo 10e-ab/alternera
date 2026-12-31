@@ -106,6 +106,38 @@ defmodule Alternera.Pipelines.EngineApiAccessTest do
     refute get_in(applied, [:result, :refused])
   end
 
+  test "the grant is for the call as it arrived, not where a step sends it", %{tenant: tenant} do
+    insert_pipeline(%{
+      tenant_id: tenant.id,
+      name: "rewrites",
+      host_pattern: "shop.local",
+      enabled: true,
+      priority: 10,
+      conditions: [%{"type" => "path", "operator" => "equals", "pattern" => "/shop/health"}],
+      before: [
+        %{
+          "id" => "to-users",
+          "plugin" => "rewrite",
+          "settings" => %{
+            "rewrites" => [%{"type" => "path", "action" => "rewrite", "value" => "/shop/users"}]
+          }
+        }
+      ],
+      implementation: [%{"id" => "go", "type" => "continue"}]
+    })
+
+    Pipelines.Cache.clear(tenant.id, :test)
+
+    assert {:ok, tracked, [_rewrites, shop]} =
+             Pipelines.Engine.apply_pipelines(
+               request("shop.local", "GET", "/shop/health", monitor()),
+               tenant.id
+             )
+
+    assert shop.result.refused
+    assert tracked.pipeline_result.error.status == 403
+  end
+
   test "a client's groups are read for it when the request does not carry them", ctx do
     client =
       create_client(ctx.tenant, %{display_name: "Uptime", groups: ["monitoring"]})

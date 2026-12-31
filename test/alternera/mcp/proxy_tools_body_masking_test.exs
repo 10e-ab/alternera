@@ -5,15 +5,16 @@ defmodule Alternera.Mcp.ProxyToolsBodyMaskingTest do
 
   Headers/query params were already masked on the MCP surface, but bodies were
   returned raw regardless of the tenant's `mask_body_patterns` — a recorded
-  token-endpoint exchange handed out the real client_secret/access_token. Text
-  bodies must now be masked per tenant patterns before leaving the server;
-  binary bodies stay best-effort (unmasked), matching the UI's hex preview.
+  token-endpoint exchange handed out the real client_secret/access_token.
+  Every body is masked per tenant patterns before leaving the server, one
+  whose content type says it is binary included.
   """
 
   # SettingsCache is global state — keep this file sync.
   use Alternera.DataCase, async: false
 
   import Alternera.TestHelpers
+  import Alternera.ListFixtures, only: [create_http_exchange: 2]
 
   alias Alternera.Accounts.ApiKey
   alias Alternera.Mcp.ProxyTools
@@ -112,6 +113,33 @@ defmodule Alternera.Mcp.ProxyToolsBodyMaskingTest do
     assert response_content =~ "expires_in"
   end
 
+  # The type is the peer's word: a login form is multipart, and JSON may
+  # come as octet-stream. It decides the encoding, not the masking.
+  for type <- ["multipart/form-data; boundary=x", "application/octet-stream"] do
+    test "get_http_exchange_body masks a #{type} body", %{tenant: tenant} do
+      exchange =
+        create_http_exchange(tenant, %{
+          method: "POST",
+          request_storage_type: :inline_text,
+          request_text_body: "--x client_secret=#{@secret} --x",
+          request_body_size: byte_size("--x client_secret=#{@secret} --x"),
+          request_content_type: unquote(type)
+        })
+
+      args = %{exchange_id: exchange.id, body_type: "request"}
+
+      assert {:ok, %{content: content, encoding: "base64"}} =
+               run(:get_http_exchange_body, args, tenant)
+
+      refute Base.decode64!(content) =~ @secret
+
+      assert {:ok, %{content: content}} =
+               run(:get_http_exchange_body, args, tenant, :tenant_admin)
+
+      assert Base.decode64!(content) =~ @secret
+    end
+  end
+
   test "save_to_file writes the masked body", %{tenant: tenant, exchange: exchange} do
     relative = "mcp_masking_test_#{System.unique_integer([:positive])}"
     expected = Path.join([export_dir(), tenant.id, relative])
@@ -199,11 +227,33 @@ defmodule Alternera.Mcp.ProxyToolsBodyMaskingTest do
       refute File.exists?(Path.join(export_dir(), "shared-name.txt"))
     end
 
+    test "a save that fails leaves no folder, and a deep or long path is refused", %{
+      tenant: tenant,
+      exchange: exchange
+    } do
+      root = Path.join(export_dir(), tenant.id)
+
+      for path <- ["d1/" <> String.duplicate("x", 300), "a/b/c/d/e.txt"] do
+        assert {:error, error} = save(tenant, exchange, path)
+        assert Exception.message(error) =~ "4 parts"
+      end
+
+      refute File.exists?(root)
+
+      # The name is taken by a folder, so the write fails after its own
+      # folders are made; the one that was there stays.
+      assert {:ok, _} = save(tenant, exchange, "kept/1.txt")
+      assert {:error, _} = save(tenant, exchange, "kept/1.txt/new/2.txt")
+      assert File.ls!(root) == ["kept"]
+      assert File.ls!(Path.join(root, "kept")) == ["1.txt"]
+    end
+
     test "a full folder refuses further saves, by files and by bytes", %{
       tenant: tenant,
       exchange: exchange
     } do
-      Application.put_env(:alternera, :mcp_export_limits, max_files: 2)
+      # A folder counts as a file.
+      Application.put_env(:alternera, :mcp_export_limits, max_files: 4)
       assert {:ok, _} = save(tenant, exchange, "a/1.txt")
       assert {:ok, _} = save(tenant, exchange, "b/2.txt")
       assert {:error, error} = save(tenant, exchange, "c/3.txt")

@@ -15,8 +15,14 @@ defmodule Alternera.Testing.Simulator.RunTest do
   import Alternera.SimulatorFixtures
   import Alternera.TestHelpers
 
+  alias Alternera.Accounts.UsagePlan
   alias Alternera.H2TestClient
   alias Alternera.Pipelines.Cache, as: PipelineCache
+  alias Alternera.Pipelines.OutboundCall
+  alias Alternera.Pipelines.Triggers.MessageRun
+  alias Alternera.Proxy.ClientLimits
+  alias Alternera.Proxy.ClientLimits.Plans
+  alias Alternera.Proxy.Simulated
   alias Alternera.SettingsCache
   alias Alternera.SSL.TenantCaProvisioner
   alias Alternera.Testing.SimulationRun
@@ -61,9 +67,39 @@ defmodule Alternera.Testing.Simulator.RunTest do
     )
   end
 
-  defp client(ctx) do
-    user = create_client(ctx.tenant, %{auth_methods: [:password], auth_match: :any})
+  defp client(ctx),
+    do: login(create_client(ctx.tenant, %{auth_methods: [:password], auth_match: :any}))
 
+  # One request a minute.
+  defp limited_client(ctx, attrs \\ %{}) do
+    plan =
+      UsagePlan
+      |> Ash.Changeset.for_create(
+        :create,
+        %{tenant_id: ctx.tenant.id, name: "one", rate_requests: 1, rate_per_seconds: 60},
+        tenant: ctx.tenant.id
+      )
+      |> Ash.create!(authorize?: false)
+
+    user =
+      create_client(ctx.tenant, Map.merge(%{auth_methods: [:password], auth_match: :any}, attrs))
+
+    user
+    |> Ash.Changeset.for_update(:update, %{usage_plan_id: plan.id}, tenant: ctx.tenant.id)
+    |> Ash.update!(authorize?: false)
+
+    :ok = Plans.load(Plans.table(), ctx.tenant.id)
+
+    on_exit(fn ->
+      :ets.match_delete(Plans.table(), {{ctx.tenant.id, :_}, :_})
+      :ets.match_delete(Plans.table(), {{ctx.tenant.id, :_, :_}, :_})
+      ClientLimits.forget(ctx.tenant.id, "client:" <> user.id)
+    end)
+
+    user
+  end
+
+  defp login(user) do
     Alternera.SecureIngressTestHelpers.basic_auth_header(
       user.username,
       user.__metadata__[:plaintext_password]
@@ -227,6 +263,39 @@ defmodule Alternera.Testing.Simulator.RunTest do
       assert Enum.all?(upstream_requests(ctx.upstream), &(&1 =~ ~r/x-key: k3y-value/i))
       refute inspect(exchanges(ctx, 3)) =~ "k3y-value"
     end
+
+    test "ends the run when Pipelines are turned off; a run without one goes on", ctx do
+      prepare =
+        AlterneraWeb.ReplaySimulatorHost.private_pipeline(
+          ctx.tenant,
+          [AlterneraWeb.ReplaySimulatorHost.set_header("X-Key", "1")],
+          %{host_pattern: "sent.example"}
+        )
+
+      saved = saved_request(ctx, "http://sent.example/ping")
+
+      attrs = fn row ->
+        %{
+          duration_seconds: 60,
+          send_rows: [send_row(saved, Map.merge(%{"rate" => 1, "per" => "hour"}, row))],
+          rest_mock_ids: [mock(ctx).id]
+        }
+      end
+
+      plain = start_run!(ctx, attrs.(%{}))
+      prepared = start_run!(ctx, attrs.(%{"pipeline_id" => prepare.id}))
+      :ok = Simulator.subscribe(prepared.id)
+
+      {:ok, tenant} =
+        Alternera.TenantFeatures.put(ctx.tenant, :pipelines, false, Alternera.SystemActor.new())
+
+      SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+      ended = await_end(prepared)
+      assert ended.status == :failing
+      assert ended.stop_reason =~ "Pipelines were turned off"
+      assert Runs.active(ctx.tenant.id) == [plain.id]
+    end
   end
 
   describe "what a request needs before the rules are asked" do
@@ -279,14 +348,26 @@ defmodule Alternera.Testing.Simulator.RunTest do
       assert Enum.any?(exchanges(ctx, 4), &(&1.url =~ "/introspect"))
       assert Enum.all?(exchanges(ctx, 4), &(&1.simulation_run_id == run.id))
 
-      # What the mock said is not known to another run, nor to HTTP/2's door.
-      run = start_run!(ctx, Map.merge(setup, %{duration_seconds: 60, answer_rules: [real()]}))
+      # Whoever else sends a live run's trace id signs in as ordinary traffic:
+      # the provider is asked, not the mock that takes any token.
+      run = start_run!(ctx, Map.merge(setup, %{duration_seconds: 60, answer_rules: [answers]}))
       conn = H2TestClient.connect(ctx.tenant.id, auth_info: %{}, reverse: site.reverse)
       headers = H2TestClient.get_headers(host, "/orders")
       headers = headers ++ [{"authorization", "Bearer opaque"}, {"traceparent", traceparent(run)}]
       conn = H2TestClient.send_request(conn, 1, headers)
       assert {"401", _headers, _body, _conn} = response(conn, 1)
-      assert upstream_connection_count(ctx.upstream) == 0
+
+      {:ok, %{status: 401}} =
+        h1_request(site.http_port, "GET", "/orders", [
+          {"Host", host},
+          {"Authorization", "Bearer opaque"},
+          {"traceparent", traceparent(run)},
+          {"Connection", "close"}
+        ])
+
+      requests = upstream_requests(ctx.upstream)
+      assert requests != []
+      assert Enum.all?(requests, &(&1 =~ "/introspect"))
     end
 
     defp signed_in(attrs) do
@@ -354,7 +435,7 @@ defmodule Alternera.Testing.Simulator.RunTest do
         trusted_issuer_ids: [issuer.id]
       }
 
-      %{host: host, issuer: issuer, reverse: reverse}
+      %{host: host, issuer: issuer, reverse: reverse, http_port: ports.http_port}
     end
   end
 
@@ -376,6 +457,80 @@ defmodule Alternera.Testing.Simulator.RunTest do
       by_path = Map.new(exchanges(ctx, 3), &{URI.parse(&1.url).path, &1.simulation_run_id})
       assert by_path["/led-to"] == run.id
       assert by_path["/ordinary"] == nil
+    end
+
+    test "from outside is counted by its client's usage plan; the run's own is not counted",
+         ctx do
+      auth = login(limited_client(ctx))
+      mocked = rule("m", "mock", %{"host_pattern" => "127.0.0.1", "mock_ids" => [mock(ctx).id]})
+      run = open_run(ctx, [mocked])
+
+      assert %{status: 200} = call(ctx, auth, "/one", traceparent(run))
+      assert %{status: 429} = call(ctx, auth, "/two", traceparent(run))
+      assert %{status: 429} = call(ctx, auth, "/three", nil)
+
+      # The first arrival is the request the run sent; a later one is the
+      # run's own when the proxy gave it the trace.
+      trace = Ecto.UUID.generate()
+      :ok = Runs.expect(run.id, %{trace_id: trace, row: "s"})
+      own? = &(Simulated.put(nil, Simulated.arrive(ctx.tenant.id, trace, &1)) |> Simulated.own?())
+      assert [own?.(false), own?.(false), own?.(true)] == [true, false, true]
+
+      # What a pipeline calls for an outside request is no more the run's own.
+      outside = fn own? ->
+        auth_info = Simulated.put(nil, Simulated.arrive(ctx.tenant.id, trace, own?))
+        context = %{tenant_id: ctx.tenant.id, exchange_request: %{auth_info: auth_info}}
+        OutboundCall.context_fields(context).outside_trace
+      end
+
+      assert [outside.(false), outside.(true)] == [true, false]
+    end
+
+    test "a queue message with a run's trace is counted by its client's usage plan", ctx do
+      user = limited_client(ctx, %{pipelines_may_act_as: true})
+      run = open_run(ctx, [])
+
+      pipeline =
+        insert_pipeline(%{
+          tenant_id: ctx.tenant.id,
+          name: "work",
+          host_pattern: "queue.invalid",
+          enabled: true,
+          private: true,
+          implementation: [%{"id" => "r", "plugin" => "return", "settings" => %{"value" => ""}}],
+          parameters: [%{"name" => "message", "type" => "json", "required" => true}]
+        })
+
+      trigger =
+        Alternera.Pipelines.Trigger
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: ctx.tenant.id,
+            name: "orders",
+            pipeline_id: pipeline.id,
+            as_client_id: user.id,
+            mode: :source,
+            source: "memory_queue",
+            source_settings: %{"queue" => "orders"}
+          },
+          authorize?: false
+        )
+        |> Ash.create!(authorize?: false)
+
+      message = fn ->
+        %{
+          id: "m",
+          handle: "h",
+          body: "{}",
+          attributes: %{"traceparent" => traceparent(run)},
+          receive_count: 1,
+          sent_at: DateTime.utc_now()
+        }
+      end
+
+      assert %{outcome: :done, status: 200} = MessageRun.run(trigger, message.())
+      assert %{outcome: :failed, status: 429} = MessageRun.run(trigger, message.())
     end
 
     test "a write is left out until the rule lets writes through", ctx do

@@ -12,9 +12,13 @@ defmodule AlterneraWeb.TenantShow.StorageTab do
   alias Alternera.Partition.Manager, as: PartitionManager
   alias Alternera.Partition.Naming, as: PartitionNaming
   alias Alternera.Partition.Period
+  alias Alternera.Policies.SuperAdminCheck
   alias Alternera.Settings
   alias Alternera.Settings.Defaults
+  alias Alternera.StorageLimits
+  alias Alternera.StorageUsage
   alias Alternera.Workers.DataCleanupWorker
+  alias Alternera.Workers.StorageReport
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
 
   @impl true
@@ -27,6 +31,7 @@ defmodule AlterneraWeb.TenantShow.StorageTab do
       |> assign(:data_stats, nil)
       |> assign(:data_stats_loading, true)
       |> assign(:storage_stats, %{})
+      |> assign(:storage_usage, [])
       |> assign(:show_cleanup_confirmation, false)
       |> assign(:default_partition_rows, nil)
       |> assign(:expanded_tables, MapSet.new())
@@ -70,6 +75,7 @@ defmodule AlterneraWeb.TenantShow.StorageTab do
       |> assign(:tenant_id, tenant.id)
       |> assign(:current_user, current_user)
       |> assign(:can_manage_tenant_data, assigns[:can_manage_tenant_data] || false)
+      |> assign(:can_set_storage_limits, SuperAdminCheck.user?(current_user))
       |> assign(:data_stats, data_stats)
       |> assign(:data_stats_loading, data_stats_loading)
       |> assign(:default_partition_rows, default_partition_rows)
@@ -158,6 +164,31 @@ defmodule AlterneraWeb.TenantShow.StorageTab do
     end
   end
 
+  # The update's policies refuse anyone but a super admin.
+  def handle_event("save_storage_limits", params, socket) do
+    %{tenant: tenant, current_user: user} = socket.assigns
+
+    with {:ok, limits} <- parse_storage_limits(params, tenant),
+         {:ok, updated} <-
+           Ash.update(tenant, limits, action: :update_storage_limits, actor: user) do
+      Settings.update_tenant_settings(updated.id, updated)
+      notify_parent({:tenant_updated, updated})
+      notify_parent({:success, "Storage limits updated"})
+
+      {:noreply,
+       socket
+       |> assign(tenant: updated, editing_section: nil, form_data: %{}, error: nil)
+       |> load_storage_stats()}
+    else
+      {:error, message} when is_binary(message) ->
+        {:noreply, assign(socket, error: message, form_data: params)}
+
+      {:error, error} ->
+        Logger.error("Failed to update the storage limits of #{tenant.id}: #{inspect(error)}")
+        {:noreply, assign(socket, error: format_changeset_errors(error), form_data: params)}
+    end
+  end
+
   def handle_event("trigger_cleanup_job", _params, socket) do
     if manage_tenant_data?(socket) do
       do_trigger_cleanup_job(socket)
@@ -181,6 +212,7 @@ defmodule AlterneraWeb.TenantShow.StorageTab do
   end
 
   def handle_event("refresh_storage_stats", _params, socket) do
+    StorageUsage.measure(socket.assigns.tenant.id)
     socket = load_storage_stats(socket)
     notify_parent({:success, "Storage stats refreshed"})
     {:noreply, socket}
@@ -558,6 +590,7 @@ defmodule AlterneraWeb.TenantShow.StorageTab do
       [
         {Map.get(stats, :partitions_dropped, 0), "expired partition"},
         {Map.get(stats, :notifications_deleted, 0), "old notification"},
+        {Map.get(stats, :simulation_copies_deleted, 0), "simulation's recorded window"},
         {Map.get(stats, :compiled_versions_deleted, 0), "old compiled version"},
         {Map.get(stats, :source_versions_deleted, 0),
          {"version of a deleted pipeline, mock or spy",
@@ -615,12 +648,70 @@ defmodule AlterneraWeb.TenantShow.StorageTab do
     end)
   end
 
+  defp build_section_form_data("storage_limits", tenant) do
+    Map.new(StorageLimits.kinds(), fn kind ->
+      field = StorageLimits.field(kind)
+      {to_string(field), in_gb(Map.get(tenant, field))}
+    end)
+  end
+
   defp build_section_form_data(_section, _tenant), do: %{}
+
+  @gib 1_073_741_824
+
+  # The limits are bytes, given in GB: 0.5 is half of one. Empty is the
+  # installation's default. A box left as it was is not saved: it shows a
+  # limit set in bytes over the API rounded.
+  defp parse_storage_limits(params, tenant) do
+    Enum.reduce_while(StorageLimits.kinds(), {:ok, %{}}, fn kind, {:ok, limits} ->
+      field = StorageLimits.field(kind)
+      text = params |> Map.get(to_string(field), "") |> String.trim()
+
+      case text != in_gb(Map.get(tenant, field)) && parse_gb(text) do
+        false ->
+          {:cont, {:ok, limits}}
+
+        {:ok, bytes} ->
+          {:cont, {:ok, Map.put(limits, field, bytes)}}
+
+        :error ->
+          {:halt, {:error, "#{storage_kind_label(kind)}: give a number of GB, 0 or more."}}
+      end
+    end)
+  end
+
+  defp parse_gb(""), do: {:ok, nil}
+
+  # A petabyte is as good as no limit, and keeps the bytes in the column.
+  # Only 0 itself is no limit, not a number that rounds to it.
+  defp parse_gb(text) do
+    case Float.parse(text) do
+      {gb, ""} when gb == 0 -> {:ok, 0}
+      {gb, ""} when gb > 0 and gb <= 1_048_576 -> {:ok, max(round(gb * @gib), 1)}
+      _other -> :error
+    end
+  end
+
+  defp in_gb(nil), do: ""
+
+  defp in_gb(bytes) when rem(bytes, @gib) == 0, do: to_string(div(bytes, @gib))
+  defp in_gb(bytes), do: to_string(Float.round(bytes / @gib, 3))
+
+  defp storage_kind_label(:recorded_files), do: "Recorded body files"
+  defp storage_kind_label(:documents), do: "Uploaded documents"
+  defp storage_kind_label(:simulation_copies), do: "Simulations' recorded windows"
+
+  defp when_storage_full(:recorded_files), do: "large bodies are cut short"
+  defp when_storage_full(:documents), do: "new uploads are refused"
+  defp when_storage_full(:simulation_copies), do: "no new window is copied"
 
   defp load_storage_stats(socket) do
     tenant = socket.assigns.tenant
     {:ok, stats} = Alternera.BodyStorage.get_tenant_storage_stats(tenant.id)
-    assign(socket, :storage_stats, stats)
+
+    socket
+    |> assign(:storage_stats, stats)
+    |> assign(:storage_usage, StorageReport.usage(tenant.id))
   end
 
   defp parse_integer_field(nil), do: nil

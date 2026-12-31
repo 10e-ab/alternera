@@ -17,6 +17,7 @@ defmodule Alternera.Proxy.Connect do
   require Logger
   alias Alternera.CallCounts
   alias Alternera.HeaderUtils
+  alias Alternera.LogSafe
   alias Alternera.Proxy.BridgePolicy
   alias Alternera.Proxy.CertificateError
   alias Alternera.Proxy.CertificateErrorRecorder
@@ -2021,7 +2022,7 @@ defmodule Alternera.Proxy.Connect do
         touch_connection_activity()
 
         Logger.info(
-          "🎭 MOCKED HTTPS REQUEST: #{request_data.method} #{inspect(request_data.uri)} (using mock ID: #{mock_mock_id})"
+          "🎭 MOCKED HTTPS REQUEST: #{request_data.method} #{LogSafe.url(to_string(request_data.uri))} (using mock ID: #{mock_mock_id})"
         )
 
         # Always use the mock request ID from the CONNECT header
@@ -2789,7 +2790,7 @@ defmodule Alternera.Proxy.Connect do
               # Log if method looks suspicious
               if String.length(method) > 10 or String.contains?(method, "{") do
                 Logger.error(
-                  "Suspicious method detected: #{inspect(method)} for path: #{inspect(path)}"
+                  "Suspicious method detected: #{inspect(method)} for path: #{inspect(LogSafe.url(path))}"
                 )
               end
 

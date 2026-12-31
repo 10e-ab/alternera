@@ -66,8 +66,9 @@ you in their name:
   copy; a log viewer can write down what was said but not mail it. The
   mail names you. One member mails at most 20 copies an hour, and one
   person is mailed at most 5 an hour from everyone together, across all
-  tenants, so copies from another tenant can use up their hour. A message whose copy went can be
-  deleted only once the hour is over. When two people in People have the
+  tenants, so copies from another tenant can use up their hour. A copy kept for
+  their morning summary counts too, and deleting the message gives none
+  back. When two people in People have the
   same name, written differently, the name is kept as typed, linked to
   neither, and no copy goes.
 
@@ -119,7 +120,11 @@ Whoever runs the installation sets the domain the addresses are under and
 connects the mail server ([Receiving mail](installing.md#receiving-mail)).
 A mail is refused when it was not sent to a system's or a request's
 address here, when its sender cannot be verified (DMARC), and when it is an
-automatic reply such as an out-of-office message. A mail that only names an
+automatic reply such as an out-of-office message. Another automatic mail,
+such as a notice from a `noreply@` address, is added but mailed on to
+nobody. One address can send 60 mails an hour to a tenant, and one
+conversation takes 200 an hour from addresses that are neither a member's
+nor in People; a mail past that is held by the mail server and tried again. A mail that only names an
 address here in its **To** or **Cc** line, without being sent to it, is not
 added there.
 
@@ -130,7 +135,9 @@ the name with its kind, **Where it came from**, when it was added, and where
 else it shows.
 
 - **Add a file**, or drop files on the box under the list, uploads them as
-  they are, up to 10 MB each and five at a time. The name opens a download.
+  they are, up to 10 MB each and five at a time; one request, system or
+  person takes 200 files, and the tenant has a
+  [storage limit](storage-and-retention.md#storage-limits). The name opens a download.
 - **Write a page** adds a page and opens it: a decision, a note for whoever
   comes next, an example. Its name and its text are edited in place and
   saved as you leave them; the text is Markdown (see [Writing in

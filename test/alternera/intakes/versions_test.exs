@@ -431,6 +431,20 @@ defmodule Alternera.Intakes.VersionsTest do
       assert version == task.request_version
     end
 
+    test "with the builder gone from the tenant the task is made all the same, for nobody", ctx do
+      {:ok, intake} = Submissions.assign(ctx.intake, ctx.admin, ctx.anna.id)
+
+      Alternera.Accounts.UserTenantMembership
+      |> Ash.read!(authorize?: false, tenant: ctx.tenant.id)
+      |> Enum.filter(&(&1.user_id == ctx.anna.id))
+      |> Enum.each(&Ash.destroy!(&1, authorize?: false))
+
+      {:ok, %{intake: intake}} = Versions.write(intake, ctx.admin, %{"often" => "Hourly"})
+      {:ok, tasks} = Tasks.list(ctx.tenant.id, ctx.admin, %{intake_id: intake.id})
+      assert [task] = Enum.filter(tasks, &is_integer(&1.request_version))
+      assert task.assignee_user_id == nil
+    end
+
     test "built again, it is version 2", ctx do
       {:ok, %{intake: intake}} = Versions.write(ctx.intake, ctx.admin, %{"often" => "Hourly"})
       {:ok, intake} = Submissions.transition(intake, ctx.admin, :in_progress)

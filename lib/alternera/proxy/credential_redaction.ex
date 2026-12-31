@@ -31,6 +31,7 @@ defmodule Alternera.Proxy.CredentialRedaction do
 
   require Logger
 
+  alias Alternera.BodyStorage
   alias Alternera.DataRedactor
   alias Alternera.HeaderUtils
 
@@ -189,7 +190,7 @@ defmodule Alternera.Proxy.CredentialRedaction do
   end
 
   defp drop_staged_file({:ok, %{storage_type: :file, file_path: path}}) when is_binary(path) do
-    case File.rm(path) do
+    case BodyStorage.remove_counted(path) do
       :ok ->
         :ok
 

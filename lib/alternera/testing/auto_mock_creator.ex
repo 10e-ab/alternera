@@ -27,6 +27,7 @@ defmodule Alternera.Testing.AutoMockCreator do
   alias Alternera.HeaderUtils
   alias Alternera.HostPattern
   alias Alternera.HostPattern.Upgrade
+  alias Alternera.LogSafe
   alias Alternera.Pipelines.ExchangeSnapshot
   alias Alternera.Proxy.HttpExchange
   alias Alternera.RegexCache
@@ -238,14 +239,14 @@ defmodule Alternera.Testing.AutoMockCreator do
         Logger.warning(
           "[AutoMockCreator] Skipping - ALTERNERA-TEST-CREATE-MAX-DEPTH " <>
             "#{inspect(gate.create_max_depth)} is not a non-negative integer; refusing to " <>
-            "record #{exchange.url} rather than ignoring the limit"
+            "record #{LogSafe.url(exchange.url)} rather than ignoring the limit"
         )
 
         skip
 
       {:skipped, :too_deep} = skip ->
         Logger.debug(
-          "[AutoMockCreator] Skipping - #{exchange.url} is at depth " <>
+          "[AutoMockCreator] Skipping - #{LogSafe.url(exchange.url)} is at depth " <>
             "#{call_depth(gate.call_seq)}, past the requested max of #{gate.create_max_depth}"
         )
 
@@ -260,14 +261,14 @@ defmodule Alternera.Testing.AutoMockCreator do
     cond do
       gate.exclude_url != nil and url_matches_regex?(exchange.url, gate.exclude_url) ->
         Logger.debug(
-          "[AutoMockCreator] Skipping - URL #{exchange.url} matches exclude pattern #{gate.exclude_url}"
+          "[AutoMockCreator] Skipping - URL #{LogSafe.url(exchange.url)} matches exclude pattern #{gate.exclude_url}"
         )
 
         {:skipped, :excluded}
 
       gate.include_url != nil and not url_matches_regex?(exchange.url, gate.include_url) ->
         Logger.debug(
-          "[AutoMockCreator] Skipping - URL #{exchange.url} does not match include pattern #{gate.include_url}"
+          "[AutoMockCreator] Skipping - URL #{LogSafe.url(exchange.url)} does not match include pattern #{gate.include_url}"
         )
 
         {:skipped, :not_included}
@@ -276,7 +277,7 @@ defmodule Alternera.Testing.AutoMockCreator do
           test_of_type_already_exists?(gate.request_data, gate.tenant_id, gate.test_type) ->
         Logger.info(
           "[AutoMockCreator] Skipping - #{gate.test_type} already exists for " <>
-            "#{exchange.method} #{exchange.url}"
+            "#{exchange.method} #{LogSafe.url(exchange.url)}"
         )
 
         {:skipped, :already_exists}

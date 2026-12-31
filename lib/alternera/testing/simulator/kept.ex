@@ -76,6 +76,47 @@ defmodule Alternera.Testing.Simulator.Kept do
     |> Map.update!(:direction, &to_string/1)
   end
 
+  # What a kept row takes besides its headers and bodies, about.
+  @row_bytes 300
+
+  @doc "About how many bytes `rows` take, as `insert/1` stores them."
+  @spec bytes([map()]) :: non_neg_integer()
+  def bytes(rows), do: rows |> Enum.map(&row_bytes/1) |> Enum.sum()
+
+  defp row_bytes(row) do
+    @row_bytes + byte_size(row.request_body || <<>>) + byte_size(row.response_body || <<>>) +
+      :erlang.external_size(row.request_headers) + :erlang.external_size(row.response_headers)
+  end
+
+  @doc """
+  About how many bytes the tenant's simulations keep of recorded traffic. A
+  ready copy says so itself (`bytes` in the simulation's `recording`); the
+  rows of one made before that was written are summed.
+  """
+  @spec tenant_bytes(String.t()) :: non_neg_integer()
+  def tenant_bytes(tenant_id) do
+    %{rows: [[bytes]]} =
+      Repo.query!(
+        """
+        SELECT coalesce(sum(coalesce(
+          (s.recording->>'bytes')::bigint,
+          (SELECT sum(
+             $2::bigint + coalesce(octet_length(e.request_body), 0)
+             + coalesce(octet_length(e.response_body), 0)
+             + coalesce(pg_column_size(e.request_headers), 0)
+             + coalesce(pg_column_size(e.response_headers), 0))
+           FROM simulation_exchanges e WHERE e.simulation_id = s.id),
+          0)), 0)::bigint
+        FROM simulations s
+        WHERE s.tenant_id = $1
+        """,
+        [dump(tenant_id), @row_bytes],
+        timeout: :infinity
+      )
+
+    bytes
+  end
+
   @doc """
   Puts the flows together: which row is the client's request, which request
   each row belongs to, and each call's place among the calls like it.

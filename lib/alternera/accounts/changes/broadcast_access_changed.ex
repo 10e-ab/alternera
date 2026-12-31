@@ -19,10 +19,10 @@ defmodule Alternera.Accounts.Changes.BroadcastAccessChanged do
     * `subject: :user` — the record is a `User`; tells them when
       `is_super_admin` changes. (Disabling a user is
       `LogOutEverywhereOnDisable`'s, which signs them out instead.)
-    * `subject: :tenant` — the record is a `Tenant`; tells every member when
-      its `disabled` flag or what it masks changes. The monitor and the
-      search page read the mask lists when they mount, so a value the tenant
-      started masking stayed in clear on an open page.
+    * `subject: :tenant` — the record is a `Tenant`; tells every member
+      and guest when its `disabled` flag or what it masks changes. The monitor
+      and the search page read the mask lists when they mount, so a value the
+      tenant started masking stayed in clear on an open page.
 
   The actor who made the change is not told: it is their own page that
   saved it, and reloading it under them would lose their place.
@@ -96,6 +96,7 @@ defmodule Alternera.Accounts.Changes.BroadcastAccessChanged do
 
   defp user_ids(tenant, :tenant) do
     UserTenantMembership
+    |> Ash.Query.set_context(%{include_guests: true})
     |> Ash.Query.filter(tenant_id == ^tenant.id)
     |> Ash.Query.select([:user_id])
     |> Ash.read(authorize?: false, tenant: tenant.id)

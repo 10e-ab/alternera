@@ -42,6 +42,13 @@ defmodule Alternera.MaskedSearch do
   masking every body cost about 7x a plain body search, the raw-first form
   about 1.1x for a selective term and 3x for a one-letter one.
 
+  What is left is time: a row whose hidden value holds the term costs one
+  masking, a row without it none. A filter's terms and a query's conditions
+  are bounded and a repeated term counts once
+  (`QueryFilters.parse_or_terms/1`, `QueryValidator.max_conditions/0`), so
+  a guess cannot be repeated within one search to make that difference
+  readable.
+
   ## Pattern syntax
 
   Body patterns are written for Elixir's `Regex` (PCRE) and run in Postgres

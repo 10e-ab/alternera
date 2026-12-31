@@ -19,7 +19,8 @@ defmodule AlterneraWeb.MailInboundController do
 
   Answers 202 with what it was added to, 422 when the mail is refused (no
   DMARC pass, no recipient that names anything here, not one sender, an
-  automatic reply, or it cannot be read), 400 without a header, 401 on a
+  automatic reply, or it cannot be read), 429 past an hourly limit
+  (`Conversations.MailLimits`: hand it on again later), 400 without a header, 401 on a
   wrong secret and 503 when no secret is set. Each refusal is logged with
   its reason. The body is read up to 25 MB, and only once the headers are
   right.
@@ -61,6 +62,12 @@ defmodule AlterneraWeb.MailInboundController do
           conn
           |> put_status(:unprocessable_entity)
           |> json(%{error: "Automatic replies are not taken."})
+
+        # Not for good: the mail server keeps it and tries again.
+        {:error, :too_many} ->
+          conn
+          |> put_status(:too_many_requests)
+          |> json(%{error: "Too many mails in the last hour. Try again later."})
 
         {:error, :unreadable} ->
           conn

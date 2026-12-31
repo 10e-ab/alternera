@@ -3,7 +3,8 @@ defmodule AlterneraWeb.EmailDisabledSurfacesTest do
   What the UI stops offering while the installation sends no email
   (`Alternera.SystemSettings.email_enabled?/0` false): confirmation
   status, resend and reset controls, invitations — and the self-service email
-  change, which applies at once instead of mailing a link.
+  change, which only a super admin keeps, applied at once instead of mailing
+  a link.
 
   Each surface is checked both ways, so a regression that hides a control
   unconditionally fails too. The override is process-scoped (inherited by the
@@ -231,8 +232,25 @@ defmodule AlterneraWeb.EmailDisabledSurfacesTest do
       |> render_submit()
     end
 
-    test "applies at once while email is off, and the page shows the new address",
-         %{conn: conn, user: user} do
+    test "a super admin does it while email is off; everyone else is told whom to ask",
+         %{conn: conn} do
+      email_off()
+      {:ok, view, _html} = live(conn, "/settings?settings_tab=email")
+
+      assert has_element?(view, "#change-email-by-admin")
+      refute has_element?(view, "#change-email-form")
+    end
+
+    test "a super admin's applies at once while email is off, and the page shows the new address" do
+      user =
+        create_user(%{
+          email: "email-off-self-admin-#{unique()}@test.com",
+          password: @password,
+          is_super_admin: true,
+          current_tenant_id: create_tenant().id
+        })
+
+      conn = log_in_user(build_conn(), user)
       email_off()
       {:ok, view, html} = live(conn, "/settings?settings_tab=email")
       flush_emails()

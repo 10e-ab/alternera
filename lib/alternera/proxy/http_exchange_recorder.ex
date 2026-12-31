@@ -25,6 +25,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   alias Alternera.ContentTypeDetector
   alias Alternera.DataRedactor
   alias Alternera.HeaderUtils
+  alias Alternera.LogSafe
   alias Alternera.Proxy.ExchangeBuffer
   alias Alternera.Proxy.Interceptors.PipelineHook
   alias Alternera.Proxy.Interceptors.TestHook
@@ -209,7 +210,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
         rescue
           error ->
             Logger.error("Error recording HTTP exchange: #{inspect(error)}")
-            Logger.error("Stacktrace: #{Exception.format_stacktrace(__STACKTRACE__)}")
+            Logger.error("Stacktrace: #{LogSafe.stacktrace(__STACKTRACE__)}")
         end
       end)
     end
@@ -353,7 +354,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
         rescue
           error ->
             Logger.error("Error committing HTTP exchange: #{inspect(error)}")
-            Logger.error("Stacktrace: #{Exception.format_stacktrace(__STACKTRACE__)}")
+            Logger.error("Stacktrace: #{LogSafe.stacktrace(__STACKTRACE__)}")
         end
       end)
     end
@@ -372,7 +373,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   rescue
     error ->
       Logger.error("Failed to build HTTP exchange view: #{inspect(error)}")
-      Logger.error("Stacktrace: #{Exception.format_stacktrace(__STACKTRACE__)}")
+      Logger.error("Stacktrace: #{LogSafe.stacktrace(__STACKTRACE__)}")
       {:error, error}
   end
 
@@ -673,7 +674,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   rescue
     error ->
       Logger.error("Failed to record HTTP exchange: #{inspect(error)}")
-      Logger.error("Stacktrace: #{Exception.format_stacktrace(__STACKTRACE__)}")
+      Logger.error("Stacktrace: #{LogSafe.stacktrace(__STACKTRACE__)}")
       {:error, error}
   end
 
@@ -1331,7 +1332,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   defp realize_staged_body(_), do: :capture_failed
 
   defp delete_staged_body(path) do
-    case File.rm(path) do
+    case BodyStorage.remove_counted(path) do
       :ok ->
         :ok
 

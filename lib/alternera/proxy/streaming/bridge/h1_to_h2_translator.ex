@@ -30,6 +30,7 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2Translator do
   require Logger
 
   alias Alternera.HeaderUtils
+  alias Alternera.LogSafe
   alias Alternera.Proxy.DraftCall
   alias Alternera.Proxy.Interceptors.PipelineHook
   alias Alternera.Proxy.Streaming.BodyRewrite.Unheld
@@ -2985,7 +2986,8 @@ defmodule Alternera.Proxy.Streaming.Bridge.H1ToH2Translator do
     {method, target, _version} = state.request_line
 
     Logger.info(
-      "[H1ToH2Translator] response body transformation skipped (#{method} #{target}): #{reason}"
+      "[H1ToH2Translator] response body transformation skipped " <>
+        "(#{method} #{LogSafe.url(target)}): #{reason}"
     )
 
     %{state | response_rewrite_outcome: {:skipped, reason}}

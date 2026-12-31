@@ -74,6 +74,7 @@ defmodule Alternera.Assistant.Turn do
   require Logger
 
   alias Alternera.Assistant.Turn.Parser
+  alias Alternera.LogSafe
   alias Alternera.Observatory.ProcessTree
 
   @batch_ms 150
@@ -143,6 +144,24 @@ defmodule Alternera.Assistant.Turn do
 
     Process.send_after(self(), :ceiling, Keyword.get(opts, :ceiling_ms, @ceiling_ms))
     {:ok, state, {:continue, :spawn}}
+  end
+
+  # A crash report and `:sys.get_status/1` print the state: without what the
+  # agent is started with, which has the conversation's key, and its output.
+  @impl true
+  def format_status(status) do
+    LogSafe.status(status, fn
+      %{spec: _} = state ->
+        %{
+          state
+          | spec: LogSafe.redacted(),
+            buffer: byte_size(state.buffer),
+            text: length(state.text)
+        }
+
+      state ->
+        state
+    end)
   end
 
   @impl true

@@ -48,8 +48,10 @@ must have ended and is 24 hours at most. The page follows the copy and says
 when it is ready: how many requests from clients the window holds, and how many
 calls they led to.
 
-The simulation keeps a copy of its own, so it can be run after the recordings
-themselves are deleted. Requests that a simulation's run made are never
+The simulation keeps a copy of its own, which goes when recordings of its age
+do: once the window is older than the tenant's retention of HTTP exchanges.
+One window is copied at a time, and a window that does not fit in the tenant's
+[storage limit](storage-and-retention.md#storage-limits) is not copied. Requests that a simulation's run made are never
 copied. **Choose another window** replaces the copy, and **Remove the window**
 deletes it. Neither can be done while the simulation runs.
 
@@ -264,7 +266,8 @@ The slowest 5% is the time that 95 of 100 requests were faster than. The times
 are rounded up, by a fifth at most.
 
 A run ends by itself when its time is out, when too many requests fail, when
-the simulator is turned off, or when the one who started it may no longer run
+the simulator is turned off, when it prepares requests with a pipeline and
+Pipelines are turned off, or when the one who started it may no longer run
 simulations in the tenant. A tenant can have three runs going at once, and a
 proxy ten. The page then says why. Its setup and
 result are kept with the simulation, under **Runs**, until the simulation is
@@ -272,7 +275,10 @@ deleted.
 
 The requests are recorded like any others and marked **Simulated**.
 **Show in the monitor** lists the run's. They are left out of alerts, clients'
-usage and usage plans.
+usage and usage plans. A call that a system makes back into the proxy during a
+run is answered by the run's rules too, but it signs in with its own
+credential, checked as in ordinary traffic, and counts against its client's
+usage plan.
 
 When the recorder cannot keep up, it holds connections back, and the page says
 for how long. Response times from then are longer than the systems' own.

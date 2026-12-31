@@ -271,7 +271,8 @@ defmodule Alternera.Pipelines.Triggers.MessageRun do
   defp max_bytes(tenant_id),
     do: max(Settings.get_body_inspect_max_bytes(tenant_id), Location.max_var_bytes())
 
-  # A `traceparent` among the attributes puts the run in that trace.
+  # A `traceparent` among the attributes puts the run in that trace. The
+  # sender wrote it, so it makes the run no simulation's own.
   defp trace(message) do
     headers =
       for {name, value} <- Map.get(message, :attributes) || %{},
@@ -280,7 +281,12 @@ defmodule Alternera.Pipelines.Triggers.MessageRun do
 
     case TraceContext.parse_traceparent(headers) do
       {:ok, %{trace_id: trace_id, flags: flags}} ->
-        %{trace_id: trace_id, trace_flags: flags, tracestate: TraceContext.tracestate(headers)}
+        %{
+          trace_id: trace_id,
+          trace_flags: flags,
+          tracestate: TraceContext.tracestate(headers),
+          outside_trace: true
+        }
 
       _none_or_invalid ->
         %{}

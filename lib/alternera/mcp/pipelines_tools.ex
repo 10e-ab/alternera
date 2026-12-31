@@ -1099,15 +1099,11 @@ defmodule Alternera.Mcp.PipelinesTools do
         description "Words of the change, or the platform migrated from: recipes and migration guides that fit (no topic)"
       end
 
-      # A conversation whose agent holds the file and command tools on the
-      # proxy's machine reads the shipped guide: the tenant's edits of it
-      # are its admins' text (`Assistant.Folders.shipped_context_only?/1`).
+      # A super admin's own client, and a conversation whose agent holds the
+      # file and command tools on the proxy's machine, read the shipped
+      # guide: the tenant's edits of it are its admins' text (`Assistant.Folders.shipped_context_only?/1`).
       run fn input, context ->
-        tenant =
-          if Folders.shipped_context_only?(context.actor),
-            do: nil,
-            else: context.tenant
-
+        tenant = Folders.context_tenant(context.actor, context.tenant)
         PipelineGuide.guide(input.arguments[:topic], input.arguments[:query], tenant)
       end
     end

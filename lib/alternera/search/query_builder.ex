@@ -36,6 +36,7 @@ defmodule Alternera.Search.QueryBuilder do
   alias Alternera.Proxy.QueryFilters
   alias Alternera.Search.FieldOps
   alias Alternera.Search.Fields
+  alias Alternera.Search.QueryValidator
 
   # The jsonb header columns the simple `headers` filter and the all-fields
   # scan read: the headers as recorded and those a reverse site dropped
@@ -128,7 +129,8 @@ defmodule Alternera.Search.QueryBuilder do
   @doc """
   Validates a query structure: the combinator, that `conditions` is a list,
   and that every condition names an operator and a field the catalogue's
-  `valid_field?/1` accepts.
+  `valid_field?/1` accepts, and that the tree is no larger than
+  `QueryValidator.max_conditions/0`.
   """
   def validate_query(query_structure, catalogue) do
     errors = []
@@ -156,6 +158,12 @@ defmodule Alternera.Search.QueryBuilder do
 
         _ ->
           ["Conditions must be a list" | errors]
+      end
+
+    errors =
+      case QueryValidator.check_size(query_structure) do
+        :ok -> errors
+        {:error, message} -> [message | errors]
       end
 
     if errors == [] do

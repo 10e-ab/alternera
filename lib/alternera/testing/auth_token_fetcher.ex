@@ -50,6 +50,7 @@ defmodule Alternera.Testing.AuthTokenFetcher do
 
   require Logger
 
+  alias Alternera.LogSafe
   alias Alternera.Proxy.InternalHttpClient
   alias Alternera.Repo
   alias Alternera.Testing.AuthHostMatcher
@@ -348,7 +349,7 @@ defmodule Alternera.Testing.AuthTokenFetcher do
       # one-line ArgumentError for two days.
       Logger.error(
         "[AuthTokenFetcher] Token request crashed for tenant #{tenant_id}: #{inspect(error)}\n" <>
-          Exception.format_stacktrace(__STACKTRACE__)
+          LogSafe.stacktrace(__STACKTRACE__)
       )
 
       {:error, "token request crashed (#{inspect(error)})"}

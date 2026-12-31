@@ -1988,7 +1988,8 @@ anywhere else (by a step, or renamed by the recorder, which keeps it) is
 found by a sweep that every 2 seconds gives back the claims of files
 that are gone. The recording's own files (`Proxy.BodyTee` captures
 outside a spool) and a response cache's copies are stored bodies, kept
-until retention removes them, and are not counted. `set_limit/2`
+until retention removes them, and are not counted here; recordings count
+against the tenant's limit (<<storage-limits>>). `set_limit/2`
 replaces the limit of a running instance, in the budget's own process so
 two changes at once cannot lose one; a restart recreates the tables
 empty, so the files claimed before it go uncounted until they are

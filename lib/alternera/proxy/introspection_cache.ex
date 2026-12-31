@@ -52,6 +52,7 @@ defmodule Alternera.Proxy.IntrospectionCache do
 
   require Logger
 
+  alias Alternera.LogSafe
   alias Alternera.Proxy.Interceptors.TestHook
   alias Alternera.Proxy.InternalHttpClient
 
@@ -191,6 +192,16 @@ defmodule Alternera.Proxy.IntrospectionCache do
     # in_flight: issuer id => calls running.
     # full_warned: issuer id => {last warning, refused since}.
     {:ok, %{calls: %{}, refs: %{}, in_flight: %{}, full_warned: %{}}}
+  end
+
+  # A crash report and `:sys.get_status/1` print the state and the message
+  # at hand: without the token asked about and the issuers' own credentials.
+  @impl true
+  def format_status(status) do
+    LogSafe.status(status, fn
+      %{calls: calls} = state -> %{state | calls: map_size(calls), refs: map_size(state.refs)}
+      state -> state
+    end)
   end
 
   @impl true

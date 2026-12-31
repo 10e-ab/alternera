@@ -236,6 +236,67 @@ defmodule AlterneraWeb.GuestLoginTest do
            )
   end
 
+  describe "a welcome page left open" do
+    defp go(view) do
+      view |> form("#welcome-form", welcome: %{sign_in_with: "password"}) |> render_change()
+
+      view
+      |> form("#welcome-form",
+        welcome: %{
+          name: "Someone Else",
+          sign_in_with: "password",
+          password: "a good password",
+          password_confirmation: "a good password"
+        }
+      )
+      |> render_submit()
+    end
+
+    test "accepts nothing once the invitation was sent again", ctx do
+      {login, token, _mail} = invite!(ctx)
+      {:ok, view, _html} = live(ctx.conn, "/welcome/#{token}")
+      {:ok, _login} = Guests.send_again(ctx.sam, login, ctx.admin)
+
+      go(view)
+
+      assert has_element?(view, "#welcome-sign-in-link")
+      refute has_element?(view, "#welcome-sign-in[phx-trigger-action]")
+      refute GuestLogins.of_person(ctx.tenant.id, ctx.sam.id).opened_at
+      {:ok, user} = Ash.get(User, login.user_id, authorize?: false)
+      assert is_nil(user.hashed_password)
+      assert {:ok, %{name: "Sam Cole"}} = People.get(ctx.tenant.id, ctx.admin, ctx.sam.id)
+    end
+
+    test "accepts nothing once the invitation was withdrawn", ctx do
+      {login, token, _mail} = invite!(ctx)
+      {:ok, view, _html} = live(ctx.conn, "/welcome/#{token}")
+      :ok = GuestLogins.take_away(login, ctx.admin)
+
+      go(view)
+
+      assert has_element?(view, "#welcome-sign-in-link")
+      {:ok, user} = Ash.get(User, login.user_id, authorize?: false)
+      assert is_nil(user.hashed_password)
+      assert {:ok, []} = GuestLogins.guest_memberships(user.id)
+    end
+  end
+
+  test "disabling the tenant takes a guest off the page they have open", ctx do
+    {login, _token, _mail} = invite!(ctx)
+    {:ok, user, _token} = GuestLogins.accept(login, %{"sign_in_with" => "link"})
+    {:ok, user} = Ash.get(User, user.id, actor: SystemActor.new())
+    {:ok, view, _html} = live(log_in_user(build_conn(), user), "/guest")
+
+    Ash.update!(ctx.tenant, %{disabled: true}, action: :update, authorize?: false)
+
+    assert_redirect(view, "/guest")
+
+    assert :gone =
+             AlterneraWeb.GuestAuth.current_person(%{
+               assigns: %{current_user: user, tenant_id: ctx.tenant.id}
+             })
+  end
+
   test "asking for an invitation through the request route sends nothing", ctx do
     {_login, _token, _mail} = invite!(ctx)
     post(ctx.conn, "/auth/user/invitation/request", %{"user" => %{"email" => ctx.sam.email}})
@@ -848,6 +909,67 @@ defmodule AlterneraWeb.GuestLoginTest do
       assert {:ok, again_login, again} = Guests.send_again(ctx.sam, login, ctx.admin)
       refute again == url
       assert Enum.any?(again_login.events, &(&1["what"] =~ "sent again, not mailed"))
+    end
+
+    # Without mail the admin holds the invitation, and so may be who chose
+    # the password of an account for someone else's address.
+    test "a password chosen from it does not survive the user becoming a member", ctx do
+      {:ok, login, _url} =
+        Guests.invite(ctx.sam, ctx.admin, %{
+          "email" => ctx.sam.email,
+          "sign_in_with" => "password"
+        })
+
+      {:ok, user, _token} =
+        GuestLogins.accept(login, %{
+          "sign_in_with" => "password",
+          "password" => "the admin knows it",
+          "password_confirmation" => "the admin knows it"
+        })
+
+      {:ok, session, _claims} = Jwt.token_for_user(user, %{}, [])
+
+      create_membership(user, create_tenant(%{name: "Riverbank"}))
+
+      {:ok, user} = Ash.get(User, user.id, authorize?: false)
+      assert is_nil(user.hashed_password)
+      refute match?({:ok, _, _}, Jwt.verify(session, User))
+
+      # A password set for them after that stays when they join another tenant.
+      user =
+        user
+        |> Ash.Changeset.for_update(:set_guest_password, %{
+          password: "their own now",
+          password_confirmation: "their own now"
+        })
+        |> Ash.update!(authorize?: false)
+
+      create_membership(user, create_tenant(%{name: "Hillside"}))
+      {:ok, user} = Ash.get(User, user.id, authorize?: false)
+      assert user.hashed_password
+    end
+
+    test "nor the user becoming a super admin", ctx do
+      {:ok, login, _url} =
+        Guests.invite(ctx.sam, ctx.admin, %{
+          "email" => ctx.sam.email,
+          "sign_in_with" => "password"
+        })
+
+      {:ok, user, _token} =
+        GuestLogins.accept(login, %{
+          "sign_in_with" => "password",
+          "password" => "the admin knows it",
+          "password_confirmation" => "the admin knows it"
+        })
+
+      user =
+        Ash.update!(user, %{is_super_admin: true},
+          action: :update_admin_status,
+          authorize?: false
+        )
+
+      assert is_nil(user.hashed_password)
     end
 
     test "an invitation made for a link while mail worked is renewed with a password", ctx do

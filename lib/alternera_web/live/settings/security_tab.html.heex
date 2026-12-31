@@ -61,7 +61,16 @@
         active until you click that link.
       </.callout>
 
+      <.callout
+        :if={not @email_enabled and not @current_user.is_super_admin}
+        id="change-email-by-admin"
+        kind={:info}
+      >
+        This installation sends no mail, so a new address cannot be confirmed. Ask a super admin to change it for you.
+      </.callout>
+
       <.form
+        :if={@email_enabled or @current_user.is_super_admin}
         for={@email_form}
         id="change-email-form"
         phx-submit="change_email"

@@ -355,6 +355,10 @@ defmodule Alternera.Proxy.HttpProxyServer do
   defp cleanup_stale_connections do
     ConnectionTracker.cleanup_stale()
     ConnectionTracker.close_disabled_tenants()
+
+    # Not in this process, which has the listener: the read may wait for the
+    # database.
+    Task.Supervisor.start_child(Alternera.TaskSupervisor, &ConnectionTracker.close_gone_clients/0)
   end
 
   @doc """
@@ -2517,7 +2521,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
         {:ok, {:http_error, data}} ->
           # This can happen if the client sends malformed headers or
           # if we're trying to read HTTP headers from a PROXY protocol stream
-          Logger.warning("HTTP parsing error: #{inspect(data)}")
+          Logger.warning("HTTP parsing error in a line of #{IO.iodata_length(data)} bytes")
           {:error, {:http_error, data}}
 
         {:error, reason} ->

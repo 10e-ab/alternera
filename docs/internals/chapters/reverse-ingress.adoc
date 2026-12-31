@@ -1337,7 +1337,9 @@ the user stops its tokens within `client_api_key_cache_ttl_ms`. The
 identity is `method: :tenant_token`, the client, `api_key_id`, and the
 token's scopes the user still has in `token_scopes`. The `Authorization`
 header is always removed; `pass_token_upstream` is the `:jwt` method's
-only. A key the cached key set lacks, made on another node within its five
+only. At a site where a method reads `Authorization`, a request that sends
+it more than once fails to sign in (`ReverseSignIn`), since the copy that
+was checked and the copy the upstream reads could differ. A key the cached key set lacks, made on another node within its five
 seconds, refuses the token until the entry expires.
 
 ==== In the codecs

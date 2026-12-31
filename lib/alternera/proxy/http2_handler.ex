@@ -9,6 +9,7 @@ defmodule Alternera.Proxy.Http2Handler do
   """
 
   alias Alternera.HeaderUtils
+  alias Alternera.LogSafe
   alias Alternera.Proxy.Authenticator
   alias Alternera.Proxy.AuthRateLimiter
   alias Alternera.Proxy.ConnectionAdmission
@@ -234,7 +235,7 @@ defmodule Alternera.Proxy.Http2Handler do
         Logger.debug(fn ->
           "[StreamingH2Forward] peeked HEADERS: scheme=#{inspect(scheme)} " <>
             "authority=#{inspect(authority)} host=#{inspect(host_header)} " <>
-            "path=#{inspect(path)} prefix_size=#{byte_size(prefix_bytes)}"
+            "path=#{inspect(LogSafe.url(path))} prefix_size=#{byte_size(prefix_bytes)}"
         end)
 
         cond do
@@ -492,7 +493,7 @@ defmodule Alternera.Proxy.Http2Handler do
         Logger.debug(fn ->
           "[StreamingH2Forward] absolute-URI in :path — deferring to " <>
             "holder for per-request rewrite " <>
-            "(path=#{inspect(path)} authority=#{inspect(authority)})"
+            "(path=#{inspect(LogSafe.url(path))} authority=#{inspect(authority)})"
         end)
 
         run_streaming_or_close(

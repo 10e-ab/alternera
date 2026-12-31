@@ -32,7 +32,10 @@ defmodule AlterneraWeb.Markdown do
   security level, the docs bundle loaded on first use): only the diagram
   types that bundle is budgeted for
   (`AlterneraWeb.UserDocs.Builder.budgeted_mermaid?/1`); any other stays
-  a code block. The source is the element's text, escaped like any other.
+  a code block, as does one whose source has HTML, a node's `@{…}` settings
+  (which can name a picture) or a `%%{…}%%` directive: Mermaid draws those
+  as markup of the page. The source is the element's text, escaped like any
+  other.
 
   `prose/1` lets through `http(s)://` links, which open in a new tab with
   `rel="noopener noreferrer"`, and paths in the app (`/systems/…`, not
@@ -200,6 +203,12 @@ defmodule AlterneraWeb.Markdown do
       String.trim(previous) != "" and not Regex.match?(@table_row, previous)
   end
 
+  # `<br>` is how a label breaks its line; every other tag is refused.
+  defp plain_diagram?(source) do
+    source = String.replace(source, ~r/<br\s*\/?>/i, "")
+    not Regex.match?(~r/<[a-z\/!?]|@\{|%%\{/i, source)
+  end
+
   defp clean(nodes, opts) when is_list(nodes), do: Enum.map(nodes, &clean(&1, opts))
   defp clean(text, _opts) when is_binary(text), do: text
 
@@ -212,7 +221,7 @@ defmodule AlterneraWeb.Markdown do
   defp clean({"pre", _atts, [{"code", code_atts, [source], _}], _meta}, %{diagrams: true} = opts)
        when is_binary(source) do
     if attr(code_atts, "class") == "mermaid" and
-         Builder.budgeted_mermaid?(source) do
+         Builder.budgeted_mermaid?(source) and plain_diagram?(source) do
       {"pre",
        [
          {"id",

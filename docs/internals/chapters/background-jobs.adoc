@@ -65,8 +65,13 @@ pinned to it (<<boot-and-supervision>>).
   assistant conversations unused for the installation's retention period
   (<<assistant>>), then enqueues one job per tenant. The per-tenant job deletes acknowledged and
   recovered notifications older than 30 days, prunes the tenant's
-  `pipeline_metric_snapshots` past its performance-metrics retention and
-  its old compiled module versions, compiles again the environment sets whose compile was
+  `pipeline_metric_snapshots` past its performance-metrics retention, its
+  `scenario_executions` past its test-executions retention (a plain table
+  whose step results hold recorded requests; 0 keeps them) and
+  its old compiled module versions, removes the recorded windows of
+  simulations that ended before the oldest HTTP exchanges partition its
+  retention keeps (`Simulator.Recording.expire/2`; a retention of 0 and a
+  disabled tenant keep them), compiles again the environment sets whose compile was
   left undone (`EnvironmentCompiles.recover/1`, <<interception>>), removes the expired versions of deleted pipelines,
   mocks and spies (`DeletedVersionPruner`, <<interception>>), then removes
   the uploaded step files (`plugin_files`) nothing refers to any more and
@@ -101,7 +106,8 @@ pinned to it (<<boot-and-supervision>>).
 
 | `Workers.MorningMailWorker`
 | hourly; works at 07 on working days
-| When `PersonMail.morning?/1` holds (07:00 to 07:59, Monday to Friday, in
+| Every hour, `Conversations.MailLimits.prune/0` deletes the mail counts
+  older than an hour (<<conversations>>). When `PersonMail.morning?/1` holds (07:00 to 07:59, Monday to Friday, in
   `config :alternera, :mail_time_zone`, read from
   `ALTERNERA_MAIL_TIME_ZONE` at boot, which refuses an unknown zone; UTC
   when unset), first `Intakes.Mail.send_reminders/1`, then
@@ -120,6 +126,13 @@ pinned to it (<<boot-and-supervision>>).
 | Runs the health self-check and raises or clears notifications; `DOWN`
   raises at once, `DEGRADED` only after two consecutive observations
   (<<observability>>).
+
+| `Workers.StorageLimitChecker`
+| every 15 minutes
+| Per tenant and kind of stored data (`Workers.StorageReport`,
+  <<storage-limits>>), a notification with a warning from 80 % of the limit
+  and an error from 99 %, resolved below 80 %; one for the installation
+  while the disk has less free space than is to be kept.
 
 | `Resources.TenantSweeper`
 | 02:41 daily, and once at boot
@@ -485,8 +498,10 @@ rejects). An Async step's run
 (`async_caller/3`, `on_error: false`) keeps the rule of a call.
 
 The answer is read up to 1 048 576 bytes. A status of 400 or more is a
-failed run whose error keeps the first 500 bytes of the body; an empty body
-is an empty run; anything else is done.
+failed run whose error keeps the first 500 characters of the body,
+redacted and masked by the tenant's rules before the cut, because every
+member reads a trigger's runs; with `record_runs` off it keeps the status
+alone. An empty body is an empty run; anything else is done.
 
 With `record_runs` off the call carries `record_exchange: false` in its
 `auth_info`, which stops the exchange row, its live broadcast and its

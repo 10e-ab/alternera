@@ -59,6 +59,16 @@ defmodule Alternera.Proxy.ReplayExecutorDirectTest do
     assert request =~ ~r/host: 127\.0\.0\.1:#{ctx.port}/i
   end
 
+  test "a control character in the path or query is refused and nothing is sent", ctx do
+    for rest <- ["/x HTTP/1.1\r\nHost: other.test\r\n\r\nGET /i", "/x\ty", "/x?a=\0"] do
+      url = "http://127.0.0.1:#{ctx.port}" <> rest
+      assert {:error, message} = ReplayExecutor.replay(%{attrs(ctx.port) | url: url})
+      assert message =~ "control character"
+    end
+
+    refute_receive {:upstream_request, _request}, 100
+  end
+
   describe "a reverse site's exchange" do
     @tenant_id "11111111-1111-1111-1111-111111111111"
 

@@ -601,7 +601,11 @@ defmodule Alternera.Pipelines.TestRun do
     URI.decode_query(query)
   rescue
     error ->
-      Logger.debug("Pipeline test run: malformed query #{inspect(query)}: #{inspect(error)}")
+      Logger.debug(
+        "Pipeline test run: a malformed query of #{byte_size(query)} bytes: " <>
+          inspect(error.__struct__)
+      )
+
       %{}
   end
 

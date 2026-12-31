@@ -14,12 +14,11 @@ defmodule AlterneraWeb.TestBodyController do
   viewer `Alternera.MaskingAccess.unmasked?/2` allows gets the stored
   file, anyone else the body masked by the tenant's `mask_body_patterns`,
   decompressed first when it is stored compressed. A compressed body that
-  cannot be decompressed while patterns apply is refused; a binary body
-  cannot be masked and passes as stored.
+  cannot be decompressed while patterns apply is refused.
 
   The body is tenant-authored bytes on the admin origin, so the response
   must never be a script or a page the browser would run: the stored
-  content type is sent only when it is one of `@served_types` (data, text,
+  content type is sent only when `ServedContentType` allows it (data, text,
   raster images, PDF), anything else, JavaScript, HTML, SVG and XML
   included, goes as `application/octet-stream`; and the response carries
   `content-security-policy: default-src 'none'; sandbox` and
@@ -36,6 +35,7 @@ defmodule AlterneraWeb.TestBodyController do
   alias Alternera.DataMasker
   alias Alternera.MaskingAccess
   alias Alternera.Testing.Test, as: TestResource
+  alias AlterneraWeb.ServedContentType
 
   def download_response_body(conn, %{"id" => id}) do
     user = conn.assigns.current_user
@@ -50,7 +50,7 @@ defmodule AlterneraWeb.TestBodyController do
       |> put_resp_header("cross-origin-resource-policy", "same-origin")
       |> send_download(body,
         filename: download_filename(path, content_type),
-        content_type: served_content_type(content_type)
+        content_type: ServedContentType.of(content_type)
       )
     else
       {:error, reason} ->
@@ -134,28 +134,6 @@ defmodule AlterneraWeb.TestBodyController do
   end
 
   defp download_content_type(_test), do: "application/octet-stream"
-
-  @served_types ~w(application/json application/pdf application/octet-stream text/plain
-                   text/csv image/png image/jpeg image/gif image/webp)
-
-  # The content type put on the wire: the stored one when its media type is
-  # one of @served_types or a `+json` type, application/octet-stream
-  # otherwise, so the URL can never be loaded as a script or rendered as a
-  # page on the admin origin.
-  defp served_content_type(content_type) do
-    media_type =
-      content_type
-      |> String.split(";", parts: 2)
-      |> hd()
-      |> String.trim()
-      |> String.downcase()
-
-    if media_type in @served_types or
-         (String.starts_with?(media_type, "application/") and
-            String.ends_with?(media_type, "+json")),
-       do: content_type,
-       else: "application/octet-stream"
-  end
 
   # Files are stored as `mock_response_<ts>_<rand>.bin`; give the download an
   # extension that matches the content type so it opens sensibly.

@@ -110,6 +110,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
 
   alias Alternera.Accounts.User
   alias Alternera.Accounts.UserTenantMembership
+  alias Alternera.Changes.InTenant
   alias Alternera.Changes.Transaction
   alias Alternera.ErrorMessage
   alias Alternera.ExportImport.FlowDocs
@@ -226,7 +227,7 @@ defmodule Alternera.ExportImport.IntakeRecords do
       Enum.flat_map(types, fn type -> Enum.map(type.versions, & &1.author_id) end) ++
         Enum.flat_map(requests, fn intake ->
           [intake.requester_id, intake.assignee_id] ++
-            Enum.flat_map(intake.events, &[&1.actor_id, &1.details["assignee_id"]]) ++
+            Enum.flat_map(intake.events, &[&1.actor_id, named_assignee(&1, intake.tenant_id)]) ++
             Enum.map(intake.versions, & &1.saved_by_id) ++
             Enum.map(intake.links, & &1.created_by_id)
         end)
@@ -2126,8 +2127,17 @@ defmodule Alternera.ExportImport.IntakeRecords do
   defp old_status("done"), do: :built
   defp old_status(status), do: Flow.parse(status)
 
+  # `details` is a free map, so the id in it is looked up only when it is
+  # somebody of the tenant.
+  defp named_assignee(%{details: %{"assignee_id" => id}}, tenant_id) when is_binary(id),
+    do: if(InTenant.user?(id, tenant_id), do: id)
+
+  defp named_assignee(_event, _tenant_id), do: nil
+
   defp event_details(details, users) when is_map(details) do
-    case Map.pop(details, "assignee") do
+    # An id in the file is another installation's, or anybody's: only the
+    # address names a user, looked up among the tenant's members.
+    case details |> Map.delete("assignee_id") |> Map.pop("assignee") do
       {nil, details} -> details
       {email, details} -> Map.put(details, "assignee_id", Map.get(users, email(email)))
     end

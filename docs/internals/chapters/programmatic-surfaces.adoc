@@ -201,7 +201,8 @@ On `Spec`, `Intake`, `ExternalSystem`, `Person`, `Pipeline` and
 part of such a record (a scenario, a message, a task and its entries, an
 endpoint, a pipeline test, a trigger, an example, an API definition's
 release) runs `Changes.TouchParent` on every create, update and destroy: after the
-write, in its transaction, one `UPDATE` sets the record's `changed_at`.
+write, in its transaction, one `UPDATE` sets the record's `changed_at`,
+if the record is of the part's own tenant.
 `updated_at` is left alone, because an editor sends it back as
 `expected_updated_at` and somebody else's message must not refuse the
 save. No version is made and nothing is broadcast. A row the database
@@ -890,7 +891,12 @@ group, requires each field to be one `supported_fields/0` offers (not a
 retired alias), each operator to be one the field lists and each enum
 value to be one of its `:values`, refuses groups nested more than
 `QueryValidator.max_depth/0` (8) levels below the root, and returns every error with its path
-(`groups.0.conditions.1: ...`). The lax check would accept a wrong operator,
+(`groups.0.conditions.1: ...`). A tree without errors is then refused when it
+has more than `QueryValidator.max_conditions/0` (100) conditions, since each
+text condition is a scan of its own; the page's check refuses the same tree
+(`QueryValidator.check_size/1`). A filter's `|` alternatives are bounded
+too, by `QueryFilters.parse_or_terms/1`, which drops repeats and
+searches for the first 100. The lax check would accept a wrong operator,
 the catalogue would skip the condition, and the saved search would then match
 everything. The validator then fills in the defaults the page writes
 (`enabled`, `not`, empty lists, a condition `id` from

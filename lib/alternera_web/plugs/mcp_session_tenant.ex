@@ -8,6 +8,12 @@ defmodule AlterneraWeb.Plugs.McpSessionTenant do
   3. actor.current_tenant_id (if User)
   4. First active membership (if User)
 
+  A key bound to a tenant works in that tenant or not at all: when the
+  tenant is disabled, cannot be read, or its user no longer stands in it,
+  the request is answered 403. With no tenant the tools that need none would
+  still run, for every tenant the user is in. Any other key goes on without
+  a tenant.
+
   Sets the resolved tenant via Ash.PlugHelpers.set_tenant/2 and injects
   session_id into Ash context so tools can update session state.
   """
@@ -37,28 +43,54 @@ defmodule AlterneraWeb.Plugs.McpSessionTenant do
       {tenant_id, api_key} = resolve_tenant(actor, session_id)
       tenant_id = refuse_disabled_tenant(tenant_id)
 
-      conn =
-        if tenant_id do
-          if session_id && reads_session_tenant?(api_key) do
-            # A refusal at capacity is logged by the store; this request still
-            # runs in the tenant it resolved, only the next one re-resolves.
-            # So is one for a session id that is another user's.
-            SessionStore.set_tenant(session_id, actor.id, tenant_id)
-          end
+      if is_nil(tenant_id) and bound?(api_key),
+        do: refuse(conn),
+        else: go_on(conn, actor, api_key, session_id, tenant_id)
+    end
+  end
 
-          conn
-          |> Ash.PlugHelpers.set_tenant(tenant_id)
-          |> maybe_set_api_key_metadata(actor, api_key)
-        else
-          conn
+  defp bound?(api_key), do: api_key != nil and api_key.tenant_id != nil
+
+  # Why is logged where the tenant was refused.
+  defp refuse(conn) do
+    body = %{
+      jsonrpc: "2.0",
+      id: nil,
+      error: %{
+        code: -32_600,
+        message:
+          "This API key belongs to a tenant that is disabled, or that its user is no longer in."
+      }
+    }
+
+    conn
+    |> Plug.Conn.put_resp_content_type("application/json")
+    |> Plug.Conn.send_resp(403, Jason.encode!(body))
+    |> Plug.Conn.halt()
+  end
+
+  defp go_on(conn, actor, api_key, session_id, tenant_id) do
+    conn =
+      if tenant_id do
+        if session_id && reads_session_tenant?(api_key) do
+          # A refusal at capacity is logged by the store; this request still
+          # runs in the tenant it resolved, only the next one re-resolves.
+          # So is one for a session id that is another user's.
+          SessionStore.set_tenant(session_id, actor.id, tenant_id)
         end
 
-      if session_id do
-        existing_context = Ash.PlugHelpers.get_context(conn) || %{}
-        Ash.PlugHelpers.set_context(conn, Map.merge(existing_context, %{session_id: session_id}))
+        conn
+        |> Ash.PlugHelpers.set_tenant(tenant_id)
+        |> maybe_set_api_key_metadata(actor, api_key)
       else
         conn
       end
+
+    if session_id do
+      existing_context = Ash.PlugHelpers.get_context(conn) || %{}
+      Ash.PlugHelpers.set_context(conn, Map.merge(existing_context, %{session_id: session_id}))
+    else
+      conn
     end
   end
 
@@ -134,13 +166,13 @@ defmodule AlterneraWeb.Plugs.McpSessionTenant do
 
   # A disabled tenant is not a context anyone works in (same rule as
   # `LiveUserAuth.resolve_tenant_from_params/2`): whatever source resolved
-  # it — pinned key, session, default, membership fallback — the request
+  # it — session, default, membership fallback — the request
   # proceeds with NO tenant context, so tenant-scoped tools fail with their
   # usual missing-tenant error instead of quietly operating on a disabled
-  # tenant. Fails closed when the tenant cannot be read. Re-enabling over
-  # MCP is not possible (update_tenant_basic needs the tenant as context) —
-  # use the tenant admin page, `PATCH /api/json/tenants/:id/basic`, or
-  # `/api/system/tenants/:id`.
+  # tenant; a pinned key's is refused outright (`refuse/1`). Fails closed
+  # when the tenant cannot be read. Re-enabling over MCP is not possible
+  # (update_tenant_basic needs the tenant as context) — use the tenant admin
+  # page, `PATCH /api/json/tenants/:id/basic`, or `/api/system/tenants/:id`.
   defp refuse_disabled_tenant(nil), do: nil
 
   defp refuse_disabled_tenant(tenant_id) do

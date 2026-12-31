@@ -33,6 +33,7 @@ defmodule Alternera.Mcp.WorkTools do
 
   alias Alternera.Accounts.ApiKey
   alias Alternera.Accounts.MemberName
+  alias Alternera.Changes.InTenant
   alias Alternera.Changes.Transaction
   alias Alternera.ErrorMessage
   alias Alternera.Intakes.Drafts
@@ -536,11 +537,11 @@ defmodule Alternera.Mcp.WorkTools do
 
   defp assigned_person(tenant_id, actor, name, addresses?) do
     case People.get(tenant_id, actor, name) do
-      {:ok, %{user_id: user_id}} when is_binary(user_id) ->
-        {:ok, %{assignee_user_id: user_id}}
-
-      {:ok, %{id: id}} ->
-        {:ok, %{assignee_person_id: id}}
+      # Their user, unless their login here was taken away.
+      {:ok, %{id: id, user_id: user_id}} ->
+        if InTenant.user?(user_id, tenant_id),
+          do: {:ok, %{assignee_user_id: user_id}},
+          else: {:ok, %{assignee_person_id: id}}
 
       {:ok, nil} ->
         {:error,

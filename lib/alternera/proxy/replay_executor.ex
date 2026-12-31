@@ -135,7 +135,8 @@ defmodule Alternera.Proxy.ReplayExecutor do
     mode = route(attrs)
     uri = URI.parse(attrs.url || "")
 
-    with {:ok, site} <- site_origin(mode, attrs, uri),
+    with :ok <- printable_target(uri),
+         {:ok, site} <- site_origin(mode, attrs, uri),
          uri = dial_uri(uri, site),
          {:ok, scheme} <- scheme_atom(uri.scheme),
          {:ok, host} <- require_host(uri.host),
@@ -717,6 +718,18 @@ defmodule Alternera.Proxy.ReplayExecutor do
 
   defp require_host(host) when is_binary(host) and host != "", do: {:ok, host}
   defp require_host(_), do: {:error, "URL is missing a host"}
+
+  # A line break in the path would end the request line, and what follows be
+  # read as headers, a `Host` of another tenant's site among them. The HTTP
+  # client refuses one too; this does not rest on it.
+  defp printable_target(%URI{path: path, query: query}) do
+    if "#{path}#{query}" =~ ~r/[\x00-\x1f\x7f]/ do
+      Logger.warning("Replay refused: the URL's path or query holds a control character")
+      {:error, "The URL's path or query holds a line break or another control character."}
+    else
+      :ok
+    end
+  end
 
   defp path_with_query(%URI{path: path, query: query}) do
     base = path || "/"

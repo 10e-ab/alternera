@@ -15,6 +15,7 @@ defmodule AlterneraWeb.SearchLive do
   use AlterneraWeb.PaletteAction
   require Logger
   require Ash.Query
+  require Ash.Sort
   alias Alternera.Partition.UUIDv7
 
   alias Alternera.Search.{QueryBuilder, QueryEncoder, QueryHelper, SavedSearch, Timeline}
@@ -232,6 +233,9 @@ defmodule AlterneraWeb.SearchLive do
   @tree_expanded_param "search_tree_expanded"
   @tree_exchanges_param "search_tree_exchanges"
   @expansion_params [@expanded_rows_param, @tree_expanded_param, @tree_exchanges_param]
+
+  # The sort fields that hold a URL (`sort_expression/1`).
+  @url_sort_fields [:url, :forwarded_url]
 
   @sort_param "search_sort"
   @sort_dir_param "search_dir"
@@ -4088,6 +4092,7 @@ defmodule AlterneraWeb.SearchLive do
     case Map.get(row, field) do
       nil -> {1, nil}
       %DateTime{} = dt -> {0, DateTime.to_unix(dt, :microsecond)}
+      url when field in @url_sort_fields -> {0, QueryBuilder.url_path(url)}
       value -> {0, value}
     end
   end
@@ -4375,11 +4380,19 @@ defmodule AlterneraWeb.SearchLive do
 
     query
     |> Ash.Query.select(target.select_fields(assigns[:filters] || %{}))
-    |> Ash.Query.sort([{sort_field, sort_direction}, {:id, :desc}])
+    |> Ash.Query.sort([{sort_expression(sort_field), sort_direction}, {:id, :desc}])
     |> Ash.Query.limit(per_page)
     |> Ash.Query.offset(offset)
     |> Ash.Query.load(target.row_loads())
   end
+
+  # A URL sorts by what its column shows, the URL without its query string:
+  # ordered on the whole, a row's place among the reader's own calls to the
+  # same path would tell its masked query values.
+  defp sort_expression(field) when field in @url_sort_fields,
+    do: Ash.Sort.expr_sort(fragment("split_part(?, ?, 1)", ^Ash.Expr.ref(field), "?"), :string)
+
+  defp sort_expression(field), do: field
 
   defp log_search_results(rows, current_page, assigns) do
     target = assigns.target

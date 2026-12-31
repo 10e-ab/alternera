@@ -32,9 +32,9 @@ defmodule Alternera.Alerts.RecentCallsTest do
     {:ok, tenant: tenant, admin: admin, erp: erp, admin_port: admin_port}
   end
 
-  defp read(ctx, opened_at, ended_at \\ nil) do
+  defp read(ctx, opened_at, ended_at \\ nil, scope \\ :unmasked) do
     {:ok, matcher} = Systems.matcher(ctx.tenant.id, ctx.admin)
-    RecentCalls.read(ctx.tenant.id, matcher, ctx.erp.id, opened_at, ended_at)
+    RecentCalls.read(ctx.tenant.id, matcher, ctx.erp.id, opened_at, ended_at, scope)
   end
 
   test "counts the hour per minute, the flows, and the last refused call", ctx do
@@ -96,6 +96,34 @@ defmodule Alternera.Alerts.RecentCallsTest do
     assert id == last.id
   end
 
+  test "the last answer is masked whole, then cut", ctx do
+    tenant =
+      ctx.tenant
+      |> Ash.Changeset.for_update(:update, %{mask_body_patterns: [~s("password":"[^"]*")]})
+      |> Ash.update!(authorize?: false)
+
+    Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+    # The value starts before the cut and ends after it.
+    body = String.duplicate("x", 280) <> ~s("password":"S3cret-that-is-long-enough")
+
+    create_http_exchange(ctx.tenant, %{
+      url: "https://api.erp.example/a",
+      status_code: 503,
+      response_storage_type: :inline_text,
+      response_text_body: body
+    })
+
+    opened_at = DateTime.add(DateTime.utc_now(), -1, :minute)
+
+    assert {:ok, %{last_refused: %{body: masked}}} = read(ctx, opened_at, nil, tenant.id)
+    refute masked =~ "S3c"
+    assert masked =~ "***"
+
+    assert {:ok, %{last_refused: %{body: stored}}} = read(ctx, opened_at)
+    assert stored == String.slice(body, 0, 300)
+  end
+
   test "counts the refused since the alert opened, and reads nothing for a quiet system",
        ctx do
     create_http_exchange(ctx.tenant, %{url: "https://api.erp.example/early", status_code: 503})
@@ -112,7 +140,14 @@ defmodule Alternera.Alerts.RecentCallsTest do
     {:ok, matcher} = Systems.matcher(ctx.tenant.id, ctx.admin)
 
     assert {:ok, quiet} =
-             RecentCalls.read(ctx.tenant.id, matcher, Ecto.UUID.generate(), opened_at, nil)
+             RecentCalls.read(
+               ctx.tenant.id,
+               matcher,
+               Ecto.UUID.generate(),
+               opened_at,
+               nil,
+               :unmasked
+             )
 
     assert quiet.calls == 0
     assert quiet.hosts == []

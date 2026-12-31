@@ -551,36 +551,57 @@ defmodule AlterneraWeb.SaidByTest do
     assert length(people) == 2
   end
 
-  test "a message whose copy went is kept for the hour, so deleting it gives no copies back",
-       ctx do
-    {:ok, copied, :sent} =
-      Threads.record_said(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id}, %{
-        name: "Sam Cole",
-        how: :call,
-        body: "Kept.",
-        copy: true
-      })
+  test "deleting what the copies were on gives no copies back", ctx do
+    {:ok, types} = Types.list(ctx.tenant.id, ctx.admin)
+    type = Enum.find(types, &(&1.default_key == "new_integration"))
 
-    assert {:error, error} = Threads.delete_message(copied, ctx.admin)
-    assert Exception.message(error) =~ ~r"less than an hour ago; it can be deleted in \d+ min"
+    say = fn ->
+      request =
+        Ash.create!(
+          Alternera.Intakes.Intake,
+          %{intake_type_id: type.id, title: "Thrown away"},
+          action: :start,
+          actor: ctx.admin,
+          tenant: ctx.tenant.id
+        )
 
-    {:ok, uncopied, :none} =
-      Threads.record_said(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id}, %{
-        name: "Sam Cole",
-        how: :call,
-        body: "No copy."
-      })
+      {:ok, message, copy} =
+        Threads.record_said(ctx.tenant.id, ctx.admin, {:intake, request.id}, %{
+          name: "Sam Cole",
+          how: :call,
+          body: "Again.",
+          copy: true
+        })
 
-    assert :ok = Threads.delete_message(uncopied, ctx.admin)
+      {request, message, copy}
+    end
 
-    {:ok, old} =
-      Ash.update(copied, %{copy_sent_at: DateTime.add(DateTime.utc_now(), -3601, :second)},
-        action: :copy_sent,
-        authorize?: false,
-        tenant: ctx.tenant.id
-      )
+    for _ <- 1..5 do
+      {request, message, :sent} = say.()
+      assert :ok = Threads.delete_message(message, ctx.admin)
+      assert :ok = Ash.destroy(request, actor: ctx.admin, tenant: ctx.tenant.id)
+    end
 
-    assert :ok = Threads.delete_message(old, ctx.admin)
+    assert {_request, _message, {:not_sent, :person_limit}} = say.()
+  end
+
+  test "a copy kept for the morning counts like one sent", ctx do
+    {:ok, _} = People.update(ctx.sam, ctx.admin, %{mail_conversation: :summary})
+
+    say = fn ->
+      {:ok, _message, copy} =
+        Threads.record_said(ctx.tenant.id, ctx.admin, {:intake, ctx.request.id}, %{
+          name: "Sam Cole",
+          how: :call,
+          body: "In the morning.",
+          copy: true
+        })
+
+      copy
+    end
+
+    for _ <- 1..5, do: assert(say.() == :queued)
+    assert say.() == {:not_sent, :person_limit}
   end
 
   test "one member mails at most 20 copies an hour", ctx do

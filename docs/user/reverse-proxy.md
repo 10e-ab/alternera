@@ -373,7 +373,8 @@ Under Optional, a bearer token that is neither a key nor a token of a
 trusted issuer or of the tenant is meant for the upstream and goes there as it came. A
 credential that is presented and does not sign in is refused, whatever
 else the request carries, and so are two credentials of different
-clients.
+clients. At a site that reads the `Authorization` header, a request that
+sends it twice is refused.
 
 A credential signs in when it is valid (a key on and not past its expiry,
 a token unexpired, signed by the issuer and for one of its audiences, a

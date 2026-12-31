@@ -13,6 +13,7 @@ defmodule Alternera.Work.TasksTest do
   alias Alternera.Assistant.Conversations
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Types
+  alias Alternera.Landscape.ExternalSystem
   alias Alternera.Landscape.People
   alias Alternera.Landscape.Systems
   alias Alternera.Work.Tasks
@@ -68,6 +69,60 @@ defmodule Alternera.Work.TasksTest do
     assert {:ok, [listed]} = Tasks.list(ctx.tenant.id, ctx.admin, %{intake_id: ctx.request.id})
     assert listed.id == task.id
     assert {:ok, [_]} = Tasks.list(ctx.tenant.id, ctx.admin, %{person: {sam.id, ctx.admin.id}})
+  end
+
+  test "a task names nothing of another tenant", ctx do
+    other = create_tenant()
+    other_admin = create_user(%{current_tenant_id: other.id})
+    {:ok, their_system} = Systems.create(other.id, other_admin, %{key: "crm", name: "CRM"})
+    {:ok, their_person} = People.create(other.id, other_admin, %{name: "Ada Park"})
+    {:ok, their_task} = Tasks.add(other.id, other_admin, %{title: "Theirs"})
+
+    changed_at = fn ->
+      Ash.get!(ExternalSystem, their_system.id, authorize?: false, tenant: other.id).changed_at
+    end
+
+    before = changed_at.()
+
+    foreign = [
+      system_id: their_system.id,
+      assignee_person_id: their_person.id,
+      assignee_user_id: other_admin.id,
+      waits_on_ids: [their_task.id],
+      intake_id: Ecto.UUID.generate(),
+      alert_id: Ecto.UUID.generate()
+    ]
+
+    for {field, id} <- foreign do
+      assert {:error, %Ash.Error.Invalid{} = error} =
+               Tasks.add(ctx.tenant.id, ctx.admin, %{field => id, title: "Peek"}),
+             "#{field}"
+
+      assert Exception.message(error) =~ "this tenant"
+    end
+
+    assert changed_at.() == before
+
+    # Nor does a part that reaches its record through a row of the other tenant.
+    {:ok, on_it} = Tasks.add(other.id, other_admin, %{title: "On it", system_id: their_system.id})
+
+    before = changed_at.()
+
+    Alternera.Work.TimeEntry
+    |> Ash.Changeset.for_create(:import, %{task_id: on_it.id, minutes: 5},
+      tenant: ctx.tenant.id,
+      authorize?: false
+    )
+    |> Ash.create(authorize?: false)
+
+    assert changed_at.() == before
+    {:ok, task} = Tasks.add(ctx.tenant.id, ctx.admin, %{title: "Ours"})
+
+    for field <- [:assignee_person_id, :assignee_user_id, :waits_on_ids] do
+      assert {:error, _} = Tasks.edit(task, ctx.admin, %{field => foreign[field]})
+    end
+
+    assert changed_at.() == before
   end
 
   test "finishing records people's minutes; opening again clears done", ctx do

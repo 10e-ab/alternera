@@ -741,7 +741,8 @@ flowchart TD
 ```
 
 Verified credentials are cached for five minutes per node, and the
-client's active flag is re-checked on every cached hit. TLS on the proxy
+client's active flag, its password and whether it may sign in with one are
+re-checked on every cached hit. TLS on the proxy
 port, and the certificate method, are covered under
 [TLS to the proxy](connecting-clients.md#tls-to-the-proxy).
 

@@ -62,6 +62,7 @@ defmodule Alternera.Accounts.Token do
       accept [:extra_data, :purpose]
       argument :token, :string, allow_nil?: false, sensitive?: true
       change AshAuthentication.TokenResource.StoreTokenChange
+      change Alternera.Accounts.Changes.KeepTokenAct
     end
 
     destroy :expunge_expired do

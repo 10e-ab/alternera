@@ -28,7 +28,8 @@ defmodule AlterneraWeb.Plugs.McpNormalizeInput do
 
   A `tools/list` answer is sent with each tool's description as the
   request's tenant edited it (`Alternera.Assistant.ContextOverrides`,
-  `rewrite_tool_descriptions/2`), for every client alike, and without the
+  `rewrite_tool_descriptions/2`), for every client but those of
+  `Folders.shipped_context_only?/1`, and without the
   tools the tenant turned off (`Assistant.ContextSwitch`): those leave the
   allowlist, so they are neither listed nor callable.
 
@@ -241,11 +242,11 @@ defmodule AlterneraWeb.Plugs.McpNormalizeInput do
   # as JSON or as one SSE `data:` frame; both are rewritten in place, and
   # an answer that does not decode is sent as it was.
   #
-  # One list is not rewritten: that of a conversation whose agent holds the
-  # file and command tools on the proxy's machine (a super admin's, with a
-  # working folder: `Assistant.Folders.shipped_context_only?/1`). A tenant's admins
-  # write these descriptions, and their text must not steer tools they may
-  # never have, so that conversation reads the shipped ones.
+  # Two lists are not rewritten (`Assistant.Folders.shipped_context_only?/1`):
+  # that of a super admin's own key, and that of a super admin's conversation
+  # whose agent holds the file and command tools on the proxy's machine. A
+  # tenant's admins write these descriptions, and their text must not steer
+  # tools they may never have.
   defp with_tenant_tool_descriptions(conn, params) do
     tenant_id = Ash.PlugHelpers.get_tenant(conn)
 

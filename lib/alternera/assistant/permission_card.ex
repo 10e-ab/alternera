@@ -174,9 +174,10 @@ defmodule Alternera.Assistant.PermissionCard do
   """
   @spec grant(String.t(), String.t() | nil, {term(), term()}) :: term()
   # Allowing saves to request drafts must not allow saves of pipelines, which
-  # serve traffic at once, nor the other way round.
+  # serve traffic at once, nor the other way round. Only the `request` under
+  # "input" makes it a draft's: the tool reads none beside it.
   def grant(@proxy_tool_prefix <> "save_pipeline_text" = tool, _target, {input, _change}) do
-    case arguments_of(input) do
+    case input["input"] do
       %{"request" => id} when is_binary(id) and id != "" -> {tool, :request_draft}
       _pipeline -> tool
     end
@@ -191,8 +192,45 @@ defmodule Alternera.Assistant.PermissionCard do
   def grant("mcp__" <> _ = tool, _target, _call), do: tool
   def grant(tool, target, _call), do: {tool, target}
 
-  defp arguments_of(%{"input" => %{} = args}), do: Map.delete(args, "token")
-  defp arguments_of(input), do: input
+  defp arguments_of(input), do: input |> shown_arguments() |> Map.delete("token")
+
+  @doc """
+  A tool call's `input` in the one form the card, the grant and the call
+  itself then share. A proxy tool takes its arguments under `"input"`,
+  which the MCP endpoint also reads from a JSON text
+  (`Plugs.McpNormalizeInput`): that text becomes the object it holds.
+  `:error` for a proxy tool's `"input"` that is no object either way, which
+  no card could show. Another tool's input is returned as it is.
+  """
+  @spec call_input(String.t(), map()) :: {:ok, map()} | :error
+  def call_input(@proxy_tool_prefix <> _, %{"input" => %{}} = input), do: {:ok, input}
+
+  def call_input(@proxy_tool_prefix <> _, %{"input" => text} = input) when is_binary(text) do
+    case Jason.decode(text) do
+      {:ok, %{} = args} -> {:ok, %{input | "input" => args}}
+      _not_an_object -> :error
+    end
+  end
+
+  def call_input(@proxy_tool_prefix <> _, %{"input" => other}) when other != nil, do: :error
+  def call_input(_tool, input), do: {:ok, input}
+
+  @doc """
+  Every argument of an MCP tool's call: those under `"input"` with the ones
+  beside it (the id of the record an update or a delete is about). When a
+  name stands in both places, the input as it is, so that neither hides the
+  other.
+  """
+  @spec shown_arguments(map()) :: map()
+  def shown_arguments(%{"input" => %{} = args} = input) do
+    beside = Map.delete(input, "input")
+
+    if Enum.any?(beside, fn {key, _value} -> is_map_key(args, key) end),
+      do: input,
+      else: Map.merge(beside, args)
+  end
+
+  def shown_arguments(input), do: input
 
   defp card_group(name) do
     ToolScope.card_groups()

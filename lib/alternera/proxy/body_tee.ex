@@ -68,6 +68,7 @@ defmodule Alternera.Proxy.BodyTee do
 
   alias Alternera.BodyStorage
   alias Alternera.HeaderUtils
+  alias Alternera.StorageUsage
   alias Alternera.TextCheck
 
   @type on_overflow :: :spill_to_file | :truncate | :discard
@@ -92,6 +93,7 @@ defmodule Alternera.Proxy.BodyTee do
     :file_mode,
     :max_size,
     :path,
+    counted?: true,
     acc: [],
     acc_size: 0,
     total_size: 0,
@@ -111,6 +113,7 @@ defmodule Alternera.Proxy.BodyTee do
           file_mode: non_neg_integer() | nil,
           max_size: pos_integer() | nil,
           path: String.t() | nil,
+          counted?: boolean(),
           fd: :file.io_device() | nil,
           acc: iodata(),
           acc_size: non_neg_integer(),
@@ -139,6 +142,12 @@ defmodule Alternera.Proxy.BodyTee do
     * `:path`          — the file to spill to, in place of `BodyStorage`'s
       path for the recording (`Pipelines.Store.ResponseFill`: a response
       cache's spill file); its directory must exist
+    * `:counted`       — whether the file's bytes count against the tenant's
+      limit on body files (`StorageUsage`), as a recording's do: the
+      default. Refused at the spill, the start in memory is kept as
+      `:truncate` keeps it; refused later, the file stops where it is, as
+      at `:max_size`. `false` for a file with a budget of its own
+      (`Proxy.BodySpool`, `Pipelines.Store.ResponseFill`)
 
   When `on_overflow: :discard`, captures nothing — `capture/2` is a no-op
   except for size accounting and `finalize/1` returns `{:discarded, size}`.
@@ -176,7 +185,8 @@ defmodule Alternera.Proxy.BodyTee do
           url: Keyword.get(opts, :url),
           content_type: Keyword.get(opts, :content_type),
           file_mode: Keyword.get(opts, :file_mode),
-          path: Keyword.get(opts, :path)
+          path: Keyword.get(opts, :path),
+          counted?: Keyword.get(opts, :counted, true)
         }
     end
   end
@@ -279,7 +289,27 @@ defmodule Alternera.Proxy.BodyTee do
 
   defp write_file(tee, <<>>), do: tee
 
-  defp write_file(%__MODULE__{mode: :file, fd: fd, total_size: total} = tee, bytes) do
+  defp write_file(%__MODULE__{mode: :file} = tee, bytes) do
+    case claim(tee, byte_size(bytes)) do
+      :ok ->
+        append(tee, bytes)
+
+      {:error, _full} ->
+        tee = stop_here(tee)
+        %{tee | total_size: tee.total_size + byte_size(bytes)}
+    end
+  end
+
+  defp claim(%__MODULE__{counted?: false}, _bytes), do: :ok
+  defp claim(%__MODULE__{tenant_id: tenant_id}, bytes), do: StorageUsage.claim(tenant_id, bytes)
+
+  # What a removed file had claimed goes back.
+  defp release(%__MODULE__{counted?: false}, _bytes), do: :ok
+
+  defp release(%__MODULE__{tenant_id: tenant_id}, bytes),
+    do: StorageUsage.release(tenant_id, bytes)
+
+  defp append(%__MODULE__{fd: fd, total_size: total} = tee, bytes) do
     # :file.write/2 (not IO.binwrite/2): the fd is a :raw device, and
     # IO.binwrite raises ErlangError on write failure instead of
     # returning an error tuple — which would crash the capture instead
@@ -306,6 +336,7 @@ defmodule Alternera.Proxy.BodyTee do
         # true size.
         _ = File.close(fd)
         _ = File.rm(tee.file_path)
+        release(tee, total + byte_size(bytes))
 
         %{
           tee
@@ -334,6 +365,13 @@ defmodule Alternera.Proxy.BodyTee do
   end
 
   defp handle_overflow(%__MODULE__{on_overflow: :spill_to_file} = tee, suffix) do
+    case claim(tee, tee.acc_size) do
+      :ok -> spill(tee, suffix)
+      {:error, _full} -> %{tee | truncated?: true}
+    end
+  end
+
+  defp spill(tee, suffix) do
     case open_overflow_file(tee) do
       {:ok, fd, path} ->
         # Flush the in-memory accumulator (which is now exactly `threshold`
@@ -354,6 +392,7 @@ defmodule Alternera.Proxy.BodyTee do
 
             _ = File.close(fd)
             _ = File.rm(path)
+            release(tee, tee.acc_size)
             %{tee | truncated?: true}
         end
 
@@ -361,6 +400,8 @@ defmodule Alternera.Proxy.BodyTee do
         Logger.error(
           "[BodyTee] failed to open overflow file: #{inspect(reason)} — degrading to truncate"
         )
+
+        release(tee, tee.acc_size)
 
         %{tee | truncated?: true}
     end
@@ -497,18 +538,22 @@ defmodule Alternera.Proxy.BodyTee do
   crash / abort paths where `finalize/1` is not reached.
   """
   @spec discard(t()) :: :ok
-  def discard(%__MODULE__{mode: :file, fd: fd, file_path: path}) do
+  def discard(%__MODULE__{mode: :file, fd: fd} = tee) do
     _ = File.close(fd)
-    _ = File.rm(path)
-    :ok
+    remove(tee)
   end
 
-  def discard(%__MODULE__{mode: :capped, file_path: path}) do
-    _ = File.rm(path)
-    :ok
-  end
+  def discard(%__MODULE__{mode: :capped} = tee), do: remove(tee)
 
   def discard(%__MODULE__{}), do: :ok
+
+  # A capped file holds its first `max_size` bytes.
+  defp remove(%__MODULE__{file_path: path} = tee) do
+    if File.rm(path) == :ok,
+      do: release(tee, if(tee.mode == :capped, do: tee.max_size, else: tee.total_size))
+
+    :ok
+  end
 
   @doc """
   Finalize a tee and shape the result for the recording pipeline.

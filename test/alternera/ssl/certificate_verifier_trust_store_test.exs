@@ -158,4 +158,16 @@ defmodule Alternera.SSL.CertificateVerifierTrustStoreTest do
     assert {:fail, {:bad_cert, :unfingerprintable}} =
              CertificateVerifier.verify_not_distrusted(:not_a_certificate, :valid, state)
   end
+
+  # With no `cacerts` at all Mint adds the operating system's roots, so a
+  # tenant that trusts its own CAs only would trust every public one.
+  test "a tenant that trusts its own CAs only, and has none, trusts nothing" do
+    tenant =
+      Alternera.TestHelpers.create_tenant(%{ssl_verification_mode: :verify_peer_custom_ca})
+
+    {:ok, opts} =
+      CertificateVerifier.get_ssl_options(tenant.id, "localhost", cache_ssl_settings?: false)
+
+    assert Keyword.fetch(opts, :cacerts) == {:ok, []}
+  end
 end

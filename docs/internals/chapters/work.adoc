@@ -144,6 +144,12 @@ the task itself and repeats taken out of what it waits on; more than 50
 of either is refused. `Tasks.parse_minutes/1` reads an estimate written as `90`, `2 h`,
 `1 h 30` or `1.5 h`, and `:error` for anything else, which the page
 refuses with a message instead of clearing the estimate.
+What a task is on, waits on and is given to must be of its own tenant
+(`Alternera.Changes.InTenant`, on `:add` and `:edit`; the documents of a
+conversation use it too): a foreign key checks only that a row exists. The
+one it is given to is a member or a guest of the tenant, or a super admin; a
+task about a request whose builder has left the tenant is given to nobody. Only what the write adds is
+checked.
 
 `Work.TaskEntry` (table `work_task_entries`) is a task's activity, and
 the comments of a task with no request or system. `Tasks.add/3`, `edit/3`, `set_state/4`, `remind/2` and

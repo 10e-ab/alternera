@@ -137,6 +137,22 @@ Paths are relative to the working directory unless set otherwise:
 | `MCP_EXPORT_DIR` | `priv/mcp_exports` | Files the MCP tools save |
 | `ASSISTANT_DIR` | `priv/assistant` | The assistant's working files |
 
+What a tenant may store is limited, so that one tenant cannot fill the
+disk. A super admin can give a tenant other limits on its
+[**Storage** page](storage-and-retention.md#storage-limits). Sizes are in
+bytes, and `0` is no limit:
+
+| Variable | Default | What it limits |
+|---|---|---|
+| `ALTERNERA_STORAGE_RECORDED_FILES_MAX_BYTES` | 53687091200 (50 GB) | A tenant's body files, recorded and mocks' |
+| `ALTERNERA_STORAGE_DOCUMENTS_MAX_BYTES` | 5368709120 (5 GB) | A tenant's uploaded documents |
+| `ALTERNERA_STORAGE_SIMULATION_COPIES_MAX_BYTES` | 5368709120 (5 GB) | A tenant's recorded windows kept for simulations |
+| `ALTERNERA_STORAGE_DOCUMENTS_PER_SUBJECT` | 200 | Files on one request, system or person |
+| `ALTERNERA_STORAGE_MIN_FREE_DISK_BYTES` | 5368709120 (5 GB) | Disk space kept free: below it, large bodies are cut short in every tenant |
+
+A tenant that already stores more than a limit when you upgrade keeps what
+it has, and its new large bodies are cut short until it is below.
+
 Tenant CAs and reverse proxy server certificates are stored in the
 database and written out from it when needed; stored body files exist
 only on disk. `docker-compose.prod.yml` mounts one volume at `/app/priv`
@@ -394,6 +410,8 @@ sender can write that header too.
 The endpoint answers 202 when the mail was added; 422 when it was refused:
 DMARC did not pass, no recipient names anything here, the mail does not
 name exactly one sender, it is an automatic reply, or it cannot be read;
+429 when the sender or the conversation has reached its hourly limit, so
+have the mail server keep the mail and hand it on again later;
 400 when a header is missing; 401 on a wrong secret and 503 when no secret
 is set. The log has a warning with the reason for each refusal.
 

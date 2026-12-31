@@ -40,6 +40,7 @@ defmodule Alternera.Workers.CronUniquenessTest do
     {Alternera.Observatory.ScheduleWorker, 60},
     {Alternera.Observatory.StuckRunCleanupWorker, 5 * 60},
     {Alternera.Workers.HealthCheckWorker, 5 * 60},
+    {Alternera.Workers.StorageLimitChecker, 15 * 60},
     {Alternera.Resources.TenantSweeper, 24 * @hourly},
     {Alternera.Pipelines.EnvironmentGitPoll, 60}
   ]

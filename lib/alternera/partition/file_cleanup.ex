@@ -29,6 +29,7 @@ defmodule Alternera.Partition.FileCleanup do
   alias Alternera.BodyStorage
   alias Alternera.Partition.Naming
   alias Alternera.Partition.Period
+  alias Alternera.StorageUsage
 
   # Date-tree subdirectory per table type (nil = directly under the tenant
   # directory). Table types absent from this map store no body files.
@@ -235,6 +236,8 @@ defmodule Alternera.Partition.FileCleanup do
         "Deleted #{table_type} body files for tenant #{tenant_id} " <>
           "#{Period.name_suffix(period)}: #{count} day director#{if count == 1, do: "y", else: "ies"}"
       )
+
+      StorageUsage.measure_soon(tenant_id)
     end
 
     if error, do: {:error, error}, else: :ok
@@ -247,5 +250,17 @@ defmodule Alternera.Partition.FileCleanup do
   def get_storage_dir do
     Application.get_env(:alternera, :storage_paths, [])
     |> Keyword.get(:body_storage_dir, "/tmp/proxy_data/body_storage")
+  end
+
+  @doc """
+  The folder the MCP body tools save a tenant's exports in. Expanded: the
+  configured value is relative by default, and would otherwise resolve
+  against whatever folder the release is started in.
+  """
+  @spec mcp_export_dir(String.t()) :: String.t()
+  def mcp_export_dir(tenant_id) do
+    (Application.get_env(:alternera, :storage_paths, [])[:mcp_export_dir] || "priv/mcp_exports")
+    |> Path.join(tenant_id)
+    |> Path.expand()
   end
 end

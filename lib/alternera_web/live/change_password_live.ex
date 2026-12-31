@@ -15,7 +15,9 @@ defmodule AlterneraWeb.ChangePasswordLive do
 
   require Logger
 
+  alias Alternera.Accounts.Errors.SignInThrottled
   alias Alternera.Accounts.User
+  alias Alternera.ErrorMessage
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_password_change}
 
@@ -46,7 +48,7 @@ defmodule AlterneraWeb.ChangePasswordLive do
       {:error, error} ->
         Logger.warning(
           "Password change failed for user #{current_user.id}: " <>
-            Alternera.ErrorMessage.loggable(error, params)
+            ErrorMessage.loggable(error, params)
         )
 
         {:noreply, assign(socket, :error_message, error_message(error))}
@@ -61,7 +63,7 @@ defmodule AlterneraWeb.ChangePasswordLive do
     end)
   end
 
-  defp error_message(_error), do: "Current password is incorrect"
+  defp error_message(error), do: SignInThrottled.text(error) || "Current password is incorrect"
 
   @impl true
   def render(assigns) do

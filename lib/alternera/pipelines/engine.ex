@@ -164,11 +164,12 @@ defmodule Alternera.Pipelines.Engine do
   end
 
   # A simulated call no pipeline matched is prepared all the same
-  # (`Pipelines.SimulatedCall`): its pipeline runs alone.
+  # (`Pipelines.SimulatedCall`): its pipeline runs alone. Not with the
+  # tenant's pipelines off: the run it is of ends at its next check.
   defp prepare_unmatched({:ok, tracked, []} = none, tenant_id, opts) do
     prepared = not is_map_key(tracked, :pipeline_result) and SimulatedCall.pipeline(tracked)
 
-    if prepared do
+    if prepared && not TenantFeatures.off?(tenant_id, :pipelines) do
       steps_possible!(opts)
       started = System.monotonic_time(:microsecond)
       input = with_targets(tracked, tenant_id)
@@ -459,7 +460,7 @@ defmodule Alternera.Pipelines.Engine do
   defp tenants_live?(_tenant_id, {:saves, _environment_id}), do: false
 
   # None where an API granted the call Live: its blocks step aside there.
-  defp live_blocks(_pipelines, %{api_access: api}) when is_binary(api), do: %{}
+  defp live_blocks(_pipelines, %{api_access: {_api_id, _target}}), do: %{}
 
   defp live_blocks(pipelines, _request) do
     for pipeline <- pipelines,
@@ -536,7 +537,7 @@ defmodule Alternera.Pipelines.Engine do
     )
   end
 
-  defp apply_off(%{api_access: api} = request, _tenant_id, _served) when is_binary(api),
+  defp apply_off(%{api_access: {_api_id, _target}} = request, _tenant_id, _served),
     do: refuse_before_pipelines(request, pipelines_off())
 
   defp apply_off(request, tenant_id, served) do
@@ -661,7 +662,7 @@ defmodule Alternera.Pipelines.Engine do
         # operation leaves their access blocks in force.
         case ApiDefinitions.Access.decide(hosted, request) do
           {:granted, entry} ->
-            Map.put(request, :api_access, entry.id)
+            Pipelines.Access.grant(request, entry.id)
 
           :pass ->
             request
@@ -1422,14 +1423,17 @@ defmodule Alternera.Pipelines.Engine do
     end
   end
 
+  # The builder before may have stored its list and let go between this
+  # request's miss and its claim: that list is current, so it is taken rather
+  # than built again.
   defp build_and_store(tenant_id, claim) do
-    case read_pipelines(tenant_id) do
-      {:ok, prepared} ->
-        store_pipelines(tenant_id, prepared, claim)
-        prepared
-
-      :error ->
-        last_served(tenant_id)
+    with :miss <- cached_pipelines(tenant_id),
+         {:ok, prepared} <- read_pipelines(tenant_id) do
+      store_pipelines(tenant_id, prepared, claim)
+      prepared
+    else
+      :error -> last_served(tenant_id)
+      stored when is_list(stored) -> stored
     end
   after
     SingleFlight.release(:pipelines_cache, claim)

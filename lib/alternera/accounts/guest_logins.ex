@@ -56,7 +56,15 @@ defmodule Alternera.Accounts.GuestLogins do
 
   import Swoosh.Email
 
-  alias Alternera.Accounts.{GuestLogin, TenantRole, Token, User, UserTenantMembership}
+  alias Alternera.Accounts.{
+    Errors.SignInThrottled,
+    GuestLogin,
+    TenantRole,
+    Token,
+    User,
+    UserTenantMembership
+  }
+
   alias Alternera.{Email, EndpointConfig, Licensing, SystemActor, SystemSettings}
   alias AshAuthentication.{Jwt, TokenResource}
   alias AshAuthentication.Strategy.MagicLink
@@ -578,7 +586,8 @@ defmodule Alternera.Accounts.GuestLogins do
   def accept(%GuestLogin{} = login, params) do
     way = if params["sign_in_with"] == "password", do: :password, else: :link
 
-    with :ok <- first_way_in(login),
+    with {:ok, login} <- still_open(login),
+         :ok <- first_way_in(login),
          {:ok, user} <- user(login.user_id),
          {:ok, user} <- rename(user, params["name"]),
          {:ok, user} <- set_password(user, way, params),
@@ -657,6 +666,23 @@ defmodule Alternera.Accounts.GuestLogins do
     end
   end
 
+  # The login as it is now, when `login` still holds the invitation that is
+  # good: one sent again, withdrawn or opened since a welcome page read it
+  # lets nobody in.
+  defp still_open(%GuestLogin{id: id, invitation_jti: jti}) do
+    case read(GuestLogin |> Ash.Query.filter(id == ^id) |> Ash.Query.load(:user)) do
+      {:ok, [%GuestLogin{invitation_jti: ^jti, opened_at: nil} = login]} when is_binary(jti) ->
+        {:ok, login}
+
+      {:ok, _another_or_none} ->
+        Logger.warning("Guest logins: an invitation of #{id} that no longer holds was accepted")
+        {:error, "This invitation no longer works. Open the newest one you were sent."}
+
+      {:error, _logged} ->
+        {:error, "The invitation could not be read. Try again."}
+    end
+  end
+
   defp first_way_in(login) do
     if first_way_in?(login),
       do: :ok,
@@ -682,7 +708,8 @@ defmodule Alternera.Accounts.GuestLogins do
   end
 
   def accept_signed_in(%GuestLogin{user_id: user_id} = login, %User{id: user_id}) do
-    with :ok <- add_guest_membership(login),
+    with {:ok, login} <- still_open(login),
+         :ok <- add_guest_membership(login),
          {:ok, _login} <-
            update(
              login,
@@ -818,10 +845,14 @@ defmodule Alternera.Accounts.GuestLogins do
             "Guest logins: the new password of #{user.id} was refused: #{inspect(error)}"
           )
 
-          {:error,
-           "The current password is wrong, or the new one is shorter than 8 characters or not typed the same twice."}
+          {:error, password_refused(error)}
       end
     end
+  end
+
+  defp password_refused(error) do
+    SignInThrottled.text(error) ||
+      "The current password is wrong, or the new one is shorter than 8 characters or not typed the same twice."
   end
 
   @doc """
@@ -840,7 +871,6 @@ defmodule Alternera.Accounts.GuestLogins do
       |> Ash.update(actor: SystemActor.new())
       |> case do
         {:ok, user} ->
-          broadcast_signed_out(user)
           tell_by_mail(user, :link)
 
         {:error, error} ->

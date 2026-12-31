@@ -144,7 +144,10 @@ defmodule Alternera.Integration.HandshakeTokenExhaustionTest do
     end)
   end
 
-  defp closed?(socket), do: :gen_tcp.recv(socket, 0, 0) == {:error, :closed}
+  # Only the first read of a closed socket says `:closed`, later ones say
+  # `:enotconn`: sockets seen closed in an earlier poll must still count.
+  defp closed?(socket),
+    do: :gen_tcp.recv(socket, 0, 0) in [{:error, :closed}, {:error, :enotconn}]
 
   defp wait_until(fun, timeout) do
     deadline = System.monotonic_time(:millisecond) + timeout

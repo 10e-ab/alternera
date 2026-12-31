@@ -31,6 +31,15 @@ defmodule Alternera.Conversations.Document do
   @members [:tenant_admin, :developer, :log_viewer]
   @max_bytes 10 * 1024 * 1024
 
+  @in_tenant [
+    ids: [
+      intake_id: "intakes",
+      system_id: "external_systems",
+      person_id: "people",
+      message_id: "conversation_messages"
+    ]
+  ]
+
   postgres do
     table "conversation_documents"
     repo Alternera.Repo
@@ -89,7 +98,9 @@ defmodule Alternera.Conversations.Document do
       change {Alternera.Intakes.Changes.SetActorUser, attribute: :author_user_id}
       change Changes.DocumentAuthor
       change Changes.MeasureData
+      change Changes.WithinDocumentLimits
       validate Validations.OneSubject
+      validate {Alternera.Changes.InTenant, @in_tenant}
     end
 
     create :write do
@@ -101,6 +112,7 @@ defmodule Alternera.Conversations.Document do
       change Changes.DocumentAuthor
       change Changes.MarkPageDrafted
       validate Validations.OneSubject
+      validate {Alternera.Changes.InTenant, @in_tenant}
     end
 
     create :generate do
@@ -112,6 +124,7 @@ defmodule Alternera.Conversations.Document do
       change Changes.DocumentAuthor
       validate present(:generated_from)
       validate Validations.OneSubject
+      validate {Alternera.Changes.InTenant, @in_tenant}
     end
 
     create :import do
@@ -135,6 +148,7 @@ defmodule Alternera.Conversations.Document do
       ]
 
       change Changes.MeasureData
+      change Changes.WithinDocumentLimits
       validate Validations.OneSubject
     end
 
@@ -156,6 +170,7 @@ defmodule Alternera.Conversations.Document do
 
       require_atomic? false
       change Changes.MeasureData
+      change Changes.WithinDocumentLimits
     end
 
     update :edit_page do

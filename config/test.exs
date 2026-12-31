@@ -165,6 +165,10 @@ config :alternera, :user_hash_provider, Alternera.Test.MemoHashProvider
 config :alternera, :storage_paths,
   body_storage_dir: "tmp/test_body_storage#{System.get_env("MIX_TEST_PARTITION")}"
 
+# A developer's or a runner's disk may have less free than an installation
+# keeps, which would cut every spilled body short.
+config :alternera, :storage_limits, min_free_disk_bytes: 0
+
 config :ash, policies: [show_policy_breakdowns?: true], disable_async?: true
 
 # Disable proxy server in test environment

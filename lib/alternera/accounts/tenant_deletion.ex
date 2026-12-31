@@ -332,13 +332,14 @@ defmodule Alternera.Accounts.TenantDeletion do
 
   @doc """
   Removes the tenant's files: body storage (current `tenants/<id>` and legacy
-  `<id>` layouts) and leftover SSL material under `priv/ssl/tenants/<id>`
+  `<id>` layouts), leftover SSL material under `priv/ssl/tenants/<id>`
   (the certificate rows themselves are blockers; this catches generated
-  domain certs and the `active/` bundle).
+  domain certs and the `active/` bundle) and the bodies its MCP clients
+  exported (`FileCleanup.mcp_export_dir/1`).
   """
   @spec purge_files(String.t()) :: :ok
   def purge_files(tenant_id) do
-    # The id is joined into three `rm_rf` targets; only a UUID is safe there.
+    # The id is joined into four `rm_rf` targets; only a UUID is safe there.
     case Ecto.UUID.cast(tenant_id) do
       {:ok, uuid} ->
         purge_tenant_trees(uuid)
@@ -362,6 +363,7 @@ defmodule Alternera.Accounts.TenantDeletion do
 
     rm_rf(Path.join(FileCleanup.get_storage_dir(), tenant_id))
     rm_rf(Path.join([ssl_base_dir(), "tenants", tenant_id]))
+    rm_rf(FileCleanup.mcp_export_dir(tenant_id))
     :ok
   end
 

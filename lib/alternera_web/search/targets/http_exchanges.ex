@@ -467,7 +467,9 @@ defmodule AlterneraWeb.Search.Targets.HttpExchanges do
   end
 
   @impl true
-  def tree_leaf_sort_key(:url, exchange), do: String.downcase(exchange.url || "")
+  def tree_leaf_sort_key(:url, exchange),
+    do: exchange.url |> QueryBuilder.url_path() |> String.downcase()
+
   def tree_leaf_sort_key(:host, exchange), do: tree_group_value("host", exchange)
   def tree_leaf_sort_key(:path, exchange), do: String.downcase(tree_group_value("path", exchange))
   def tree_leaf_sort_key(:method, exchange), do: String.upcase(to_string(exchange.method || ""))

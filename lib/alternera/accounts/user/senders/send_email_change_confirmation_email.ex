@@ -21,7 +21,8 @@ defmodule Alternera.Accounts.User.Senders.SendEmailChangeConfirmationEmail do
   ## Email disabled
 
   When email is disabled (`Alternera.SystemSettings.email_enabled?/0`
-  false) there is no way to click a confirmation link, so this sender
+  false) there is no way to click a confirmation link. `:change_email` then
+  takes a super admin's change alone, and this sender
   applies the change immediately instead of mailing anything: it calls
   `AshAuthentication.AddOn.Confirmation.Actions.confirm/3` with the very
   token it was just handed, which performs the SAME update the confirmation

@@ -89,13 +89,18 @@ password is incorrect" otherwise), and changes nothing until you press
 its button. A blank address or one without `@`
 is refused, and you can ask once a minute ("Wait a minute before
 requesting another email change"), since what you type here decides
-where the application sends mail.
+where the application sends mail. After five wrong passwords, here or
+under **Password**, you wait before the next try, longer each time, up to
+five minutes. When your address changes, links mailed to the old one
+stop working.
 
 What happens next depends on whether the installation sends email (the
 Admin page's [**Email**](app:/admin?admin_tab=email) page; see
 [what turning email off changes](admin-users-and-tenants.md#what-turning-email-off-changes)):
 
-- **Email off.** The button reads **Change Email Address** and the
+- **Email off.** Nobody can prove that they read a new address, so only a
+  super admin changes their own; for everyone else the page says to ask
+  one. For a super admin the button reads **Change Email Address** and the
   change applies at once: the new address is your login as soon as the
   password is accepted, the page toasts "Email address changed to …" and
   shows the new address, and you stay signed in. Check the address before

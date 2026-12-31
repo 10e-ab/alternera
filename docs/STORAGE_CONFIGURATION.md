@@ -109,7 +109,7 @@ For production deployments:
 
 3. **Backup**: Tenant CAs live in the database; the files under the SSL base directory are materialised copies and are recreated on demand. Back up the database. If a tenant CA is lost, every client that trusts it must install its replacement.
 
-4. **Disk Space**: Monitor disk usage for the body storage directory, especially if proxying large files.
+4. **Disk Space**: Each tenant's body files are limited (50 GB by default), and large bodies are cut short while less than 5 GB of the disk is free; `docs/user/installing.md` lists the `ALTERNERA_STORAGE_*` variables. Size the disk for your tenants' limits together, or monitor it.
 
 5. **Docker/Kubernetes**: Mount volumes for storage directories to persist data across container restarts. The paths on the right are whatever the configuration above names:
    ```yaml

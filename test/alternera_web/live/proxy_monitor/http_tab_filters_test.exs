@@ -55,6 +55,21 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabFiltersTest do
     end
   end
 
+  # A header or a query value is whatever bytes the client sent, and a row
+  # that raised here took the whole view down with it.
+  test "a value that is not UTF-8 is matched like another" do
+    row =
+      make_exchange(%{
+        request_headers: %{"x-name" => <<0xFF, "ann">>},
+        query_params: %{"q" => <<0xFF, "bob">>}
+      })
+
+    assert passes?(row, %{"headers" => "x-name"})
+    refute passes?(row, %{"headers" => "x-other"})
+    assert passes?(row, %{"query_params" => "q"})
+    refute passes?(row, %{"query_params" => "zz"})
+  end
+
   describe "method filter" do
     test "matches when method is in list" do
       assert passes?(make_exchange(%{method: "GET"}), %{"methods" => ["GET", "POST"]})

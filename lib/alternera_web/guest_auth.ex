@@ -12,7 +12,8 @@ defmodule AlterneraWeb.GuestAuth do
   not touched, so a member of one tenant who is a guest of another keeps
   their member tenant everywhere else (the MCP door included). The page
   dies when the guest is signed out everywhere (`"user_status:<id>"`, as
-  for members), leaves the tenant when the login there is taken away
+  for members), leaves the tenant when it is disabled (`:access_changed`)
+  or the login there is taken away
   (`{:guest_access_removed, tenant_id}`), and mounts again when a part of
   the person is given, changed or taken away (`{:guest_view_changed,
   tenant_id}`, from `Landscape.People`).
@@ -165,6 +166,15 @@ defmodule AlterneraWeb.GuestAuth do
      |> redirect(to: "/guest")}
   end
 
+  # A role, the tenant's `disabled` or what it masks changed. Only a guest no
+  # longer let into this tenant is moved: the others keep what they are
+  # writing.
+  defp status(:access_changed, socket) do
+    if let_in?(socket.assigns.current_user.id, socket.assigns.tenant_id),
+      do: {:halt, socket},
+      else: {:halt, redirect(socket, to: "/guest")}
+  end
+
   # The tenant turned Requests off, and the guest pages with it.
   defp status(
          {:tenant_features_changed, tenant_id, :requests, false},
@@ -199,13 +209,15 @@ defmodule AlterneraWeb.GuestAuth do
 
   @doc """
   The person of the page's login, read again with its parts, or `:gone`
-  when the login or the person is no longer there.
+  when the login or the person is no longer there, or the tenant lets the
+  guest in no longer.
   """
   @spec current_person(Phoenix.LiveView.Socket.t()) :: {:ok, term()} | :gone
   def current_person(socket) do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
 
-    with %{} = login <- GuestLogins.of_user_in(user.id, tenant_id),
+    with true <- let_in?(user.id, tenant_id),
+         %{} = login <- GuestLogins.of_user_in(user.id, tenant_id),
          {:ok, person} <- Guests.person_of(login) do
       {:ok, person}
     else
@@ -215,6 +227,15 @@ defmodule AlterneraWeb.GuestAuth do
         )
 
         :gone
+    end
+  end
+
+  # An enabled guest membership in the tenant, itself enabled. A failed read,
+  # logged by `guest_memberships/1`, lets nobody in.
+  defp let_in?(user_id, tenant_id) do
+    case GuestLogins.guest_memberships(user_id) do
+      {:ok, memberships} -> Enum.any?(memberships, &(&1.tenant_id == tenant_id))
+      {:error, _message} -> false
     end
   end
 end

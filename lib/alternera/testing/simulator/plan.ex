@@ -46,6 +46,7 @@ defmodule Alternera.Testing.Simulator.Plan do
           stop_at_failed_percent: pos_integer(),
           rows: [row()],
           recorded: map() | nil,
+          prepares?: boolean(),
           parts: map(),
           setup: map()
         }
@@ -91,6 +92,8 @@ defmodule Alternera.Testing.Simulator.Plan do
            stop_at_failed_percent: simulation.stop_at_failed_percent,
            rows: rows,
            recorded: recorded,
+           # Whether a pipeline runs for it, which ends with the feature.
+           prepares?: compiled != %{},
            parts: simulation |> parts(compiled, mocks) |> Map.put(:variables, variables),
            setup:
              simulation

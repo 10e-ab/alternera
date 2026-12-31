@@ -68,6 +68,32 @@ defmodule Alternera.Proxy.ReverseSignInTest do
     issuer
   end
 
+  describe "Authorization sent twice" do
+    test "signs nobody in: the upstream might read the other one", ctx do
+      good = bearer(token(ctx.key, claims(ctx)))
+      other = [{"authorization", "Bearer something-else"}]
+      passing = Map.put(ctx.reverse, :pass_token_upstream, true)
+
+      for headers <- [good ++ other, other ++ good, good ++ good],
+          policy <- [:required, :optional] do
+        assert {:failed, detail} = check(ctx, headers, %{passing | sign_in: policy})
+        assert detail =~ "more than once"
+      end
+    end
+
+    test "is not looked at where the site reads no credential from it", ctx do
+      reverse = %{
+        ctx.reverse
+        | sign_in: :optional,
+          sign_in_methods: [:api_key],
+          api_key_header: "x-api-key"
+      }
+
+      twice = [{"authorization", "Basic a"}, {"authorization", "Basic b"}]
+      assert :anonymous = check(ctx, twice, reverse)
+    end
+  end
+
   describe "a JWT" do
     test "of a mapped subject signs in as its client, with its scopes", ctx do
       token = token(ctx.key, claims(ctx, %{"scope" => "orders:read orders:write"}))

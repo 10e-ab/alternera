@@ -30,6 +30,7 @@ defmodule Alternera.Pipelines.PipelineFromExchange do
 
   alias Alternera.HostPattern
   alias Alternera.HostPattern.Upgrade
+  alias Alternera.LogSafe
   alias Alternera.Pipelines.Flow
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.SiteUpstream
@@ -108,7 +109,7 @@ defmodule Alternera.Pipelines.PipelineFromExchange do
           :error ->
             Logger.warning(
               "Exchange #{inspect(Map.get(exchange, :id))} keeps an original request " <>
-                "without a URL with a host (#{inspect(url)}); seeding the pipeline " <>
+                "without a URL with a host (#{inspect(LogSafe.url(url))}); seeding the pipeline " <>
                 "from the request as forwarded"
             )
 

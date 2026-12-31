@@ -72,9 +72,10 @@ Which tenant a tool works in is resolved per request:
 2. A super-admin key uses the session's tenant if one was chosen,
    otherwise the key's **Default Tenant**, otherwise the user's current
    tenant or first enabled membership.
-3. A disabled tenant is never used as context: the request proceeds
-   with no tenant, and tenant-scoped tools fail with their
-   missing-tenant error rather than operating on it.
+3. A disabled tenant is never used as context. A key bound to it, or to a
+   tenant its owner no longer belongs to, is refused with `403`. A
+   super-admin key goes on with no tenant, and tenant-scoped tools fail
+   with their missing-tenant error rather than operating on it.
 
 The session tools `list_my_tenants`, `get_current_tenant` and
 `switch_tenant` let a super-admin key move between tenants
@@ -699,7 +700,8 @@ guide's core and topics, for their tenant on the Assistant group's
 [Context](assistant.md#context-and-notes) page. The list a client
 gets from `tools/list` in that tenant carries those descriptions, and
 `get_pipeline_guide` those texts, for every client alike, so the agents
-other members connect with their own keys read the edited texts too; the
+other members connect with their own keys read the edited texts too (a
+super admin's own key reads the shipped ones); the
 same holds for the tenant's notes on a plugin, which `get_pipeline_guide`
 adds after the plugin's topic. A
 tool's input schema and what it does are never changed: a description

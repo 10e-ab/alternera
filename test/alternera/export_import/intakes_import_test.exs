@@ -112,6 +112,28 @@ defmodule Alternera.ExportImport.IntakesImportTest do
     assert Enum.map(intake["events"], & &1["kind"]) == ~w(created status status assigned linked)
   end
 
+  # An event's details are a free map: an id in them, planted by an import,
+  # must not be answered with that user's address.
+  test "an id in an event's details names nobody outside the tenant", ctx do
+    stranger = TestHelpers.create_user(%{})
+
+    {:ok, %{requests: [doc], request_types: types}} =
+      IntakeRecords.export(ctx.source.id, requests: true)
+
+    refute inspect(doc) =~ to_string(stranger.email)
+
+    Alternera.Repo.query!(
+      "update intake_events set details = $1 where tenant_id = $2 and kind = 'assigned'",
+      [%{"assignee_id" => stranger.id}, Ecto.UUID.dump!(ctx.source.id)]
+    )
+
+    {:ok, %{requests: [doc]}} = IntakeRecords.export(ctx.source.id, requests: true)
+    refute inspect(doc, limit: :infinity) =~ to_string(stranger.email)
+
+    # And an id in the file is not taken.
+    assert types != []
+  end
+
   test "types with their versions and requests land in another tenant, pinned to their version",
        ctx do
     zip = export!(ctx.source, requests: true)

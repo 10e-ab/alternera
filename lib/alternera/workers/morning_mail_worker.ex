@@ -8,7 +8,8 @@ defmodule Alternera.Workers.MorningMailWorker do
   they take in it (`PersonMail.send_summaries/0`).
 
   The cron runs it every hour, so that the zone decides the hour; outside
-  07:00 on a working day it does nothing. Running twice in the hour sends
+  07:00 on a working day it only deletes the counts of the hourly mail
+  limits that are over an hour old (`Conversations.MailLimits`). Running twice in the hour sends
   nothing twice: a summary marks what it held sent, and a reminder waits
   three days.
   """
@@ -20,11 +21,13 @@ defmodule Alternera.Workers.MorningMailWorker do
 
   require Logger
 
+  alias Alternera.Conversations.MailLimits
   alias Alternera.Intakes
   alias Alternera.Landscape.PersonMail
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: args}) do
+    MailLimits.prune()
     now = DateTime.utc_now()
 
     if args["now"] == true or PersonMail.morning?(now) do

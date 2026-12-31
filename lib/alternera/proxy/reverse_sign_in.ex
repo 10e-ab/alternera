@@ -173,7 +173,24 @@ defmodule Alternera.Proxy.ReverseSignIn do
     end
   end
 
+  # Only the first Authorization is read, and with the token passed on both
+  # reach the upstream, which may read the other: it would then answer a
+  # client that nobody checked.
   defp decide(policy, reverse, headers, tenant_id) do
+    if reads_authorization?(reverse) and
+         Enum.count(headers, fn {name, _value} -> name == "authorization" end) > 1,
+       do: {:failed, "Authorization sent more than once"},
+       else: sign_in(policy, reverse, headers, tenant_id)
+  end
+
+  defp reads_authorization?(reverse) do
+    Enum.any?(accepted(reverse), fn
+      :api_key -> ApiKeySignIn.key_header(reverse) == "authorization"
+      method -> method in [:jwt, :tenant_token]
+    end)
+  end
+
+  defp sign_in(policy, reverse, headers, tenant_id) do
     {address, presented} = Enum.split_with(accepted(reverse), &(&1 == :client_address))
     results = Enum.map(presented, &attempt(&1, reverse, headers, tenant_id))
 

@@ -130,6 +130,30 @@ defmodule Alternera.Landscape.PicturesTest do
   end
 
   describe "SVG cleaning" do
+    test "a style is checked whole, whatever splits its words" do
+      for css <- [
+            "@imp<!-- -->ort 'https://example.com/x.css';",
+            "rect{fill:ur<!-- -->l(https://example.com/p.png)}",
+            "@imp<![CDATA[ort 'https://example.com/x.css';]]>",
+            "@imp<?x ?>ort 'https://example.com/x.css';"
+          ] do
+        assert {:ok, clean} = PictureFile.clean_svg("<svg><style>#{css}</style><rect/></svg>")
+        refute clean =~ "example.com", css
+        assert clean =~ "<rect"
+      end
+
+      # What a drawing program writes is kept.
+      assert {:ok, clean} =
+               PictureFile.clean_svg(
+                 "<svg><style><!-- a --><![CDATA[.a{fill:red}]]></style><rect/></svg>"
+               )
+
+      assert clean =~ "<style>.a{fill:red}</style>"
+
+      assert {:error, _} = PictureFile.clean_svg("<svg><style>a{}<g/></style></svg>")
+      assert {:error, _} = PictureFile.clean_svg("<svg><style>a{}")
+    end
+
     test "a style is checked with its entities decoded" do
       for css <- [
             "&#64;import url(#a); rect{fill:red}",

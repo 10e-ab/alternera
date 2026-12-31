@@ -271,6 +271,9 @@ defmodule Alternera.Testing.Simulator.Run do
       TenantFeatures.off?(state.plan.tenant_id, :simulator) ->
         end_run(state, :failing, "The simulator was turned off for this tenant.")
 
+      state.plan.prepares? and TenantFeatures.off?(state.plan.tenant_id, :pipelines) ->
+        end_run(state, :failing, "Pipelines were turned off for this tenant.")
+
       reason = rem(state.ticks, Limits.check_starter_s()) == 0 && ended_right(state.plan) ->
         end_run(state, :stopped, reason)
 

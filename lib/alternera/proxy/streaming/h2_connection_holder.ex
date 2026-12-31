@@ -29,6 +29,7 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
 
   require Logger
 
+  alias Alternera.LogSafe
   alias Alternera.Proxy.ConnectionRecorder
   alias Alternera.Proxy.PoolManager
   alias Alternera.Proxy.SiteCache
@@ -1408,6 +1409,38 @@ defmodule Alternera.Proxy.Streaming.H2ConnectionHolder do
 
         {:stop, {:activate_failed, reason}}
     end
+  end
+
+  # A crash report and `:sys.get_status/1` print the state and the message
+  # at hand. The header compression tables hold the last requests'
+  # credentials, and the streams, the unread bytes and the frames to write
+  # hold the traffic itself: only what describes the connection is kept.
+  @described [
+    :tenant_id,
+    :host,
+    :port,
+    :scheme,
+    :next_upstream_id,
+    :draining?,
+    :peer_last_stream_id,
+    :close_when_idle?,
+    :goaway_error_code,
+    :streams_total,
+    :outbound_record_id,
+    :pending_send_total,
+    :out_frames,
+    :out_bytes
+  ]
+
+  @impl true
+  def format_status(status) do
+    LogSafe.status(status, fn
+      %{streams: streams} = state ->
+        state |> Map.take(@described) |> Map.put(:open_streams, map_size(streams))
+
+      state ->
+        state
+    end)
   end
 
   @impl true
