@@ -23,6 +23,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
 
   alias Alternera.Proxy.Streaming.{
     Forwarder,
+    H1Grammar,
     H1PoolForwarder,
     HeaderFold,
     Http1Head,
@@ -2283,7 +2284,7 @@ defmodule Alternera.Proxy.HttpProxyServer do
         {:ok, method, uri, version, remaining} ->
           # Now read headers from socket (they might be in remaining data)
           # Body reading is deferred until after authentication
-          case read_headers_with_buffer(socket, remaining, connection_id) do
+          case read_headers_with_buffer(socket, remaining) do
             {:ok, headers, body_buffer} ->
               request_data = %{
                 method: method,
@@ -2396,87 +2397,131 @@ defmodule Alternera.Proxy.HttpProxyServer do
     uri_str
   end
 
-  # Read headers with a buffer of already-read data
-  # Returns {:ok, headers, body_buffer} where body_buffer contains any body data already read
-  defp read_headers_with_buffer(socket, buffer, connection_id) do
-    # Try to parse headers from buffer first
+  # The header lines after the request line, from the bytes already read and,
+  # when the blank line is not among them, from the socket. Returns
+  # {:ok, headers, body_buffer}; body_buffer is what the same read held past
+  # the blank line.
+  defp read_headers_with_buffer(socket, buffer) do
     case parse_headers_from_buffer(buffer) do
-      {:ok, headers, remaining_buffer} ->
-        # Return the remaining buffer (likely contains body data)
-        {:ok, headers, remaining_buffer}
-
-      {:error, reason} ->
-        # Header parsing failed (too many headers, header too large, etc.)
-        {:error, reason}
-
-      {:need_more_data, _partial_headers} ->
-        # Need to read more from socket
-        case read_remaining_headers(socket, connection_id) do
-          {:ok, headers} -> {:ok, headers, ""}
-          error -> error
-        end
+      :need_more_data -> read_rest_of_head(socket, buffer, 0, header_line_deadline())
+      result -> result
     end
   end
 
-  defp parse_headers_from_buffer(buffer) do
-    max_header_count = get_security_config(:max_header_count, 100)
-    max_header_size = get_security_config(:max_header_size_bytes, 8192)
+  # Reads until the blank line, keeping every byte: the cut between two
+  # segments can be anywhere, inside a header line too. A line has
+  # `headers_timeout_ms` to end, inside what is left of the head's one budget,
+  # so a read that ends no line does not renew it. `lines` is how many have
+  # ended. The limits are applied to what has arrived, before the next read.
+  defp read_rest_of_head(socket, buffer, lines, deadline) do
+    with :ok <- check_unfinished_head(buffer),
+         {:ok, more} <- recv_head_bytes(socket, deadline) do
+      buffer = buffer <> more
 
+      case parse_headers_from_buffer(buffer) do
+        :need_more_data ->
+          ended = length(:binary.matches(buffer, "\r\n"))
+          deadline = if ended > lines, do: header_line_deadline(), else: deadline
+          read_rest_of_head(socket, buffer, ended, deadline)
+
+        {:ok, headers, rest} ->
+          give_back(socket, headers, rest)
+
+        {:error, _reason} = error ->
+          error
+      end
+    end
+  end
+
+  defp header_line_deadline do
+    System.monotonic_time(:millisecond) +
+      ProxyHelpers.get_inbound_timeout(:headers_timeout_ms, 10_000)
+  end
+
+  defp recv_head_bytes(socket, deadline) do
+    line_timeout = max(deadline - System.monotonic_time(:millisecond), 0)
+    :inet.setopts(socket, [{:packet, :raw}, {:active, false}])
+    :gen_tcp.recv(socket, 0, min(line_timeout, plain_head_timeout()))
+  end
+
+  defp check_unfinished_head(buffer) when byte_size(buffer) >= @max_request_head_bytes,
+    do: {:error, :header_too_large}
+
+  defp check_unfinished_head(buffer) do
+    # What follows the last line end is a line in the making, unless it is
+    # nothing or the first byte of the blank line.
+    {ended, [last]} = buffer |> String.split("\r\n") |> Enum.split(-1)
+
+    case String.trim_trailing(last, "\r") do
+      "" -> check_head_limits(ended)
+      unfinished -> check_head_limits(ended ++ [unfinished])
+    end
+  end
+
+  # What a client sent right behind its head belongs to the tunnel, which
+  # reads it from the socket.
+  defp give_back(_socket, headers, ""), do: {:ok, headers, ""}
+
+  defp give_back(socket, headers, rest) do
+    case :gen_tcp.unrecv(socket, rest) do
+      :ok ->
+        {:ok, headers, ""}
+
+      {:error, reason} = error ->
+        Logger.warning(
+          "Could not push back #{byte_size(rest)} bytes read past a CONNECT head: #{inspect(reason)}"
+        )
+
+        error
+    end
+  end
+
+  # A head with no header line: the blank line follows the request line.
+  defp parse_headers_from_buffer("\r\n" <> rest), do: {:ok, %{}, rest}
+
+  defp parse_headers_from_buffer(buffer) do
     case String.split(buffer, "\r\n\r\n", parts: 2) do
       [headers_str, rest] ->
         lines = String.split(headers_str, "\r\n")
 
-        case parse_header_lines_with_limits(lines, max_header_count, max_header_size) do
-          {:ok, headers} -> {:ok, headers, rest}
-          {:error, reason} -> {:error, reason}
+        with :ok <- check_head_limits(lines) do
+          {:ok, header_map(lines), rest}
         end
 
       _ ->
-        {:need_more_data, buffer}
+        :need_more_data
     end
   end
 
-  defp parse_header_lines_with_limits(lines, max_count, max_size) do
-    # F12 (CONNECT/MITM door): count and measure EVERY head line — colon-less
-    # junk included — matching `Http1Head.validate_head_limits/2` semantics at
-    # the forwarding doors. Filtering to parseable lines FIRST let a head-bomb
-    # of unparseable lines walk past both operator-configured limits on this
-    # door only.
+  # F12 (CONNECT/MITM door): count and measure EVERY head line — colon-less
+  # junk included — matching `Http1Head.validate_head_limits/2` semantics at
+  # the forwarding doors. Filtering to parseable lines FIRST let a head-bomb
+  # of unparseable lines walk past both operator-configured limits on this
+  # door only.
+  defp check_head_limits(lines) do
+    max_count = get_security_config(:max_header_count, 100)
+    max_size = get_security_config(:max_header_size_bytes, 8192)
+
     cond do
-      length(lines) > max_count ->
-        {:error, :too_many_headers}
-
-      Enum.any?(lines, fn line -> byte_size(line) > max_size end) ->
-        {:error, :header_too_large}
-
-      true ->
-        header_lines = Enum.filter(lines, fn line -> String.contains?(line, ": ") end)
-
-        headers =
-          Enum.reduce(header_lines, %{}, fn line, acc ->
-            case String.split(line, ": ", parts: 2) do
-              [key, value] ->
-                # HTTP/1.1 allows multiple headers with same name
-                # Combine them with comma separator per RFC 7230 Section 3.2.2
-                case Map.get(acc, key) do
-                  nil -> Map.put(acc, key, value)
-                  existing -> Map.put(acc, key, HeaderFold.join(key, existing, value))
-                end
-
-              _ ->
-                acc
-            end
-          end)
-
-        {:ok, headers}
+      length(lines) > max_count -> {:error, :too_many_headers}
+      Enum.any?(lines, &(byte_size(&1) > max_size)) -> {:error, :header_too_large}
+      true -> :ok
     end
   end
 
-  defp read_remaining_headers(socket, connection_id) do
-    # Set socket to header reading mode and continue
-    # Increase packet size limit for long header values (cookies, auth tokens, etc.)
-    :inet.setopts(socket, [{:packet, :httph_bin}, {:packet_size, 65_536}])
-    read_headers(socket, connection_id)
+  defp header_map(lines) do
+    Enum.reduce(lines, %{}, fn line, acc ->
+      case String.split(line, ":", parts: 2) do
+        [key, value] ->
+          # HTTP/1.1 allows multiple headers with same name
+          # Combine them with comma separator per RFC 7230 Section 3.2.2
+          value = H1Grammar.trim_ows(value)
+          Map.update(acc, key, value, &HeaderFold.join(key, &1, value))
+
+        _ ->
+          acc
+      end
+    end)
   end
 
   defp read_headers(socket, connection_id) do

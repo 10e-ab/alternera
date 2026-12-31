@@ -332,7 +332,12 @@ reads the rest: the dispatcher's retry loop (`read_more_request_head/2`),
 which closes the connection when it runs out, and the parse front door a
 `CONNECT` takes, where each header line keeps its own `headers_timeout_ms`
 (10 s) inside it and running out is answered 408. It is cleared once the
-head is complete. On the TLS leg `read_more_request_head_ssl/2` carries
+head is complete. That front door keeps every byte it has read
+(`read_headers_with_buffer/2`), so a `CONNECT` head may be cut between two
+segments anywhere, inside a header line too. It applies the header-count and
+header-size limits and the 64 KiB bound to what has arrived before each
+further read, answers 431 when one is exceeded, and pushes what such a read
+held past the blank line back onto the socket for the tunnel. On the TLS leg `read_more_request_head_ssl/2` carries
 the same kind of deadline, as does `SecureIngress.read_connect_head/2` for
 a `CONNECT` head. That read is also capped in bytes: a `CONNECT` head that
 grows past 16,384 bytes (`@connect_head_cap_bytes`) without its blank line

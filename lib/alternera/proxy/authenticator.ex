@@ -508,8 +508,12 @@ defmodule Alternera.Proxy.Authenticator do
   # Private functions
 
   defp get_proxy_authorization(headers) do
-    # Headers can be a map with string keys
-    Map.get(headers, "proxy-authorization") || Map.get(headers, "Proxy-Authorization")
+    # The names are lower case where the streaming doors parsed the head, and
+    # as the client spelled them on a plain-leg CONNECT.
+    Map.get(headers, "proxy-authorization") ||
+      Enum.find_value(headers, fn {name, value} ->
+        if HeaderUtils.lower?(name, "proxy-authorization"), do: value
+      end)
   end
 
   # Returns {:ok, client_id, auth_info} for a valid internal token on a
