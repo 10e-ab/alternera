@@ -84,6 +84,8 @@ The optional ones an installation most often sets:
 | `ALTERNERA_PROXY_PORT` | `8888` | The forward proxy port |
 | `ALTERNERA_REVERSE_PROXY_ENABLED` | off | `true` opens the two reverse proxy listeners |
 | `ALTERNERA_REVERSE_PROXY_TLS_PORT`, `ALTERNERA_REVERSE_PROXY_HTTP_PORT` | `8443`, `8080` | Their ports |
+| `PROXY_PROTOCOL_ENABLED` | off | `true` takes a client's address on the forward proxy port from the PROXY protocol header of a load balancer (see [Running more than one instance](#running-more-than-one-instance)) |
+| `ALTERNERA_REVERSE_PROXY_PROXY_PROTOCOL` | off | `true` does the same on the two reverse proxy ports. `PROXY_PROTOCOL_ENABLED` does not cover them |
 | `SECURE_INGRESS_CERTFILE`, `SECURE_INGRESS_KEYFILE` | unset | The certificate and key for TLS to the forward proxy port; without them the server generates a self-signed one for `SECURE_INGRESS_HOSTNAMES` (default `localhost`) |
 | `SECURE_INGRESS_PLAINTEXT` | `allow` | `deny` refuses unencrypted connections to the forward proxy port |
 | `POOL_SIZE`, `TRAFFIC_POOL_SIZE`, `SEARCH_POOL_SIZE`, `OBAN_POOL_SIZE` | `10`, `20`, `3`, `10` | Database connections per pool. One instance opens their sum; size the database's `max_connections` for it |
@@ -490,11 +492,26 @@ background jobs, and takes no share of the synchronized stores.
 - A load node can do everything an instance can. Run it only on machines
   you trust, on the same private network, with the same version.
 
-A load balancer in front of the proxy port hides the clients' addresses,
-which the proxy needs to identify a client by address:
-`PROXY_PROTOCOL_ENABLED=true` makes the proxy port read a PROXY protocol
-v1 header from the balancer instead. In front of the web port, name the
-balancer in `WEB_TRUSTED_PROXIES`.
+A load balancer hides the clients' addresses. The proxy then takes
+all of them for one client: they share the 1,000 connections an instance
+accepts from one address (`ALTERNERA_MAX_CONNECTIONS_PER_IP`, the forward
+and the reverse ports counted together), one client's failed sign-ins block
+the others, every recording names the balancer, and no client can sign in by
+its address. Each port has its own way to get the addresses back:
+
+| Port | What to set | What the balancer does |
+|---|---|---|
+| Forward proxy, `8888` | `PROXY_PROTOCOL_ENABLED=true` | Passes TCP through and sends a PROXY protocol v1 header (`send-proxy` in HAProxy) |
+| Reverse proxy, `8443` and `8080` | `ALTERNERA_REVERSE_PROXY_PROXY_PROTOCOL=true` | The same, on both ports. TLS still ends at the proxy |
+| Web, `4000` | `WEB_TRUSTED_PROXIES` naming the balancer | Sends `X-Forwarded-For` |
+
+Turn on a PROXY protocol setting only when nothing but the balancer can
+reach the ports it covers. The proxy believes the header from whoever sends
+it, so a client that reaches the port directly could claim any address,
+that of a client that signs in by address included. Version 2 of the
+protocol (`send-proxy-v2`) is not read. Set up the balancer before or
+together with the setting: with the setting off, a connection that starts
+with the header is refused.
 
 `deploy/ha-example/` in the repository is a runnable demonstration of
 this on one machine: two instances behind a load balancer, against a

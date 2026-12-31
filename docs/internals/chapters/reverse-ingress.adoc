@@ -293,7 +293,25 @@ handshake or head read, the handler takes a handshake token from
 `max_pending_handshakes` cap, shared with the forward door, with the
 fair-share reclaim described in <<inbound-lifecycle>>) and then a per-IP
 slot from `request_admission_for_ip/2`; either refusal closes the raw socket
-with no bytes sent, because there is no protocol yet to answer in. The handler
+with no bytes sent, because there is no protocol yet to answer in.
+
+Between the two, with `ALTERNERA_REVERSE_PROXY_PROXY_PROTOCOL` on, it reads
+the PROXY protocol header a load balancer puts in front of the connection
+(`Listener.resolve_client_ip/2`; the header, and why this is a setting apart
+from the forward port's, in <<inbound-lifecycle>>). The read is in the
+handler, never in the accept worker, and it holds a token under the peer's
+address so that the connections waiting for a header are bounded. When the
+header names another address, that token is exchanged for one under the
+client's: tokens are shared out per address, and a client that sends nothing
+after its header would otherwise hold them in the name of everyone behind the
+balancer. The per-IP slot, the TLS handshake and all that follows use the
+client's address, which goes to the ingress as `client_ip` and from there
+to the recording, `X-Forwarded-For`, sign-in and its limits; nothing after
+the listener asks the socket for its peer address. A connection that starts
+without a header keeps the peer's address, and one with a malformed header
+is closed.
+
+The handler
 then registers in `ConnectionTracker` for the whole connection, which is
 what makes `max_total_connections` the binding cap, and releases the
 handshake token as soon as the transient phase ends: right after
@@ -585,7 +603,8 @@ listener emits an accept event before admission, so accepts and refusals
 always add up, a handshake event whose duration spans SNI resolution,
 certificate materialisation and the crypto, and a handshake-refusal event
 (`[:alternera, :reverse_proxy, :handshake_refused]`) carrying the
-reason: `:overloaded` and `:ip_limit` at admission on either listener;
+reason: `:overloaded`, `:ip_limit` and `:invalid_proxy_header` (a malformed
+PROXY protocol header) at admission on either listener;
 on the TLS listener `:hello_failed` (the paused hello failed),
 `:no_sni_match`, `:cert_unavailable` or `:client_ca_unavailable` (the
 matched site's certificate or client CA could not be loaded), and
@@ -848,8 +867,9 @@ A client that signed in is then held to its client's own methods
 
 Only `{:failed, detail}` counts: the codecs record it against the client
 address in `Proxy.AuthRateLimiter` (the reverse context's `client_ip`, else
-the codec's; both are the socket's peer, as the reverse ports read no PROXY
-header, so behind a balancer every client shares its address), the limiter the
+the codec's; both are the address the listener resolved, so behind a balancer
+that sends no PROXY protocol header, or with the setting for it off, every
+client shares the balancer's), the limiter the
 forward door counts wrong passwords in, with the same
 `failed_auth_max_attempts` (10) and `failed_auth_block_duration_ms`
 (60,000), but in a bucket of the site's own
@@ -861,7 +881,7 @@ as the forward door counts it: itself, and an IPv6 address also at its
 have failed. At a site that
 signs clients in (`ReverseSignIn.signs_in?/1`), a request from a blocked
 address goes to `ReverseSignIn.check_blocked/4`: a credential that signs in
-goes on, since every client behind a balancer shares the address and a key
+goes on, since every client behind a balancer or a NAT may share the address and a key
 (minted with 192 random bits) or a signed token is no guess. A key not in
 `ApiKeySignIn`'s cache costs a database read and an unknown key is never
 cached, so a blocked bucket may read at most five such keys a second
@@ -971,8 +991,8 @@ a reverse site checks (`SignInMethods.reverse/1`), and
 `ClientNetworks.site_allowed/2` lets it in at the site. Anything else is `:absent`, so under `:required` the request
 gets the 401 for no credential and nothing is counted. The identity's
 `method` is `:client_address`; it adds no `WWW-Authenticate` challenge. The
-address is the socket's peer, as for the limiter above, so behind a
-balancer it is the balancer's; the site form warns when the method is
+address is the one the listener resolved, as for the limiter above, so behind a
+balancer without PROXY protocol it is the balancer's; the site form warns when the method is
 ticked.
 
 ==== API keys

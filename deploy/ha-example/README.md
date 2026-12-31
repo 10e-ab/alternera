@@ -4,7 +4,7 @@ A runnable, single-machine demonstration of the round-one production topology
 (the decisions behind it are in the design record
 `docs/design/MULTI_INSTANCE_DEPLOYMENT_PLAN.md`, "Production LB rollout"):
 HAProxy load-balancing **two** alternera instances, with PROXY protocol
-v1 on the proxy port and cookie-sticky HTTP (WebSocket-ready) for the web UI.
+v1 on the proxy port and the two reverse proxy ports, and cookie-sticky HTTP (WebSocket-ready) for the web UI.
 
 The database is deliberately **not** part of this stack: both instances
 connect to the already-running dev Postgres container
@@ -16,7 +16,9 @@ PR #66 (instance identity + orphan sweeps) made safe.
                  ┌──────────────────────────────┐
   curl/browser ─▶│ HAProxy (alternera_ha_lb)           │
    :8888 proxy   │  :8888 tcp, send-proxy,      │
-   :4000 UI      │        leastconn             │
+   :8443, :8080  │        leastconn             │
+   reverse proxy │  :8443, :8080 the same       │
+   :4000 UI      │                              │
    :8404 stats   │  :4000 http, cookie sticky   │
    :9999 API     │                              │
                  └───────┬──────────────┬───────┘
@@ -53,6 +55,9 @@ phx.server`) to create it.
 - Web UI through the LB: http://localhost:4000 (dev credentials work — same DB)
 - Proxy through the LB: `curl -x http://localhost:8888 https://example.com`
   (authenticate with a client from the dev DB: `curl -x http://USER:PASS@localhost:8888 ...`)
+- A reverse site through the LB (a site served on `api.example.com`, with
+  reverse proxy switched on for its tenant):
+  `curl -k --resolve api.example.com:8443:127.0.0.1 https://api.example.com:8443/`
 - HAProxy stats: http://localhost:8404/stats — watch which node takes traffic
 
 Unlike `docker-compose.prod.yml`, which binds the web port to `127.0.0.1`,
@@ -61,7 +66,7 @@ interfaces are the container's own, and HAProxy needs them. On separate hosts,
 set `WEB_BIND_ADDRESS` to each host's private address and `WEB_TRUSTED_PROXIES`
 to the balancer's, so that only the balancer can reach `:4000`.
 
-⚠️ HAProxy publishes the **standard ports** (`8888`/`4000`) — stop the native
+⚠️ HAProxy publishes the **standard ports** (`8888`/`8443`/`8080`/`4000`) — stop the native
 dev server first; the two cannot run at the same time.
 
 ## Things to try
@@ -172,8 +177,11 @@ Two things to know about that check:
 
 ## Gotchas
 
-- **Don't connect directly to an instance's :8888.** `PROXY_PROTOCOL_ENABLED=true`
-  means the listener expects a PROXY header; only HAProxy sends one.
+- **Keep the instances' own ports closed to everyone but HAProxy.**
+  `PROXY_PROTOCOL_ENABLED=true` (`:8888`) and
+  `ALTERNERA_REVERSE_PROXY_PROXY_PROTOCOL=true` (`:8443`, `:8080`) make the
+  listeners believe the client address in a PROXY header, whoever sends it. A
+  connection without a header is served, under its own address.
 - **Certificate/body storage is ephemeral** (inside the containers). Leaf
   certs are a cache and regenerate; recorded bodies above the disk threshold
   vanish on container recreation. Fine for a demo.

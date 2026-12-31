@@ -11,8 +11,9 @@
 #   docker compose up -d
 #
 # Entry points (standard ports — the native dev server must NOT be running,
-# HAProxy takes its place on 8888/4000):
+# HAProxy takes its place on 8888/8443/8080/4000):
 #   http://localhost:8888   - proxy (goes through HAProxy, PROXY protocol v1)
+#   localhost:8443 and :8080 - reverse proxy, TLS and plain (the same way)
 #   http://localhost:4000   - web UI (mode http, cookie stickiness, WS-ready)
 #   http://localhost:8404/stats - HAProxy stats (watch failover live)
 #   localhost:9999          - HAProxy runtime API (drain/ready/maint via nc)
@@ -81,9 +82,13 @@ x-proxy-env: &proxy-env
   RELEASE_DISTRIBUTION: name
   RELEASE_COOKIE: ${RELEASE_COOKIE:?export a long random value, see README}
   # HAProxy sends PROXY protocol v1 (send-proxy) so instances see real client
-  # IPs. NOTE: with this enabled, connecting directly to an instance's :8888
-  # (bypassing HAProxy) will NOT work — the listener expects the PROXY header.
+  # IPs. NOTE: with this enabled, whoever reaches an instance's port directly
+  # (bypassing HAProxy) can claim any address in a header of its own.
   PROXY_PROTOCOL_ENABLED: "true"
+  # The reverse proxy's two ports, and the same for them: they have a setting
+  # of their own.
+  ALTERNERA_REVERSE_PROXY_ENABLED: "true"
+  ALTERNERA_REVERSE_PROXY_PROXY_PROTOCOL: "true"
   ALTERNERA_SHUTDOWN_DRAIN_SECONDS: "20"
   # Pre-stop hold: on SIGTERM the node marks itself draining (/up -> 503) and
   # keeps serving for this long so HAProxy (inter 2s, fall 2 => ~4s) takes it
@@ -108,6 +113,8 @@ services:
     # header, so these ports must not be reachable from other machines.
     ports:
       - "127.0.0.1:18881:8888"
+      - "127.0.0.1:18841:8443"
+      - "127.0.0.1:18801:8080"
       - "127.0.0.1:14001:4000"
 
   rp2:
@@ -118,6 +125,8 @@ services:
       INSTANCE_ID: rp2
     ports:
       - "127.0.0.1:18882:8888"
+      - "127.0.0.1:18842:8443"
+      - "127.0.0.1:18802:8080"
       - "127.0.0.1:14002:4000"
 
   # OPTIONAL containerized LB (docker compose --profile containerized-lb up -d).
@@ -135,6 +144,8 @@ services:
       - ./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
     ports:
       - "8888:8888" # proxy (same port as the native dev server — stop it first)
+      - "8443:8443" # reverse proxy, TLS
+      - "8080:8080" # reverse proxy, plain
       - "4000:4000" # web UI
       - "8404:8404" # stats
       - "9999:9999" # runtime API (drain/ready/maint via `nc localhost 9999`)

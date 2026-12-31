@@ -215,7 +215,9 @@ config :alternera, storage_paths: storage_paths
 
 # PROXY protocol configuration
 # Set PROXY_PROTOCOL_ENABLED=true to enable PROXY protocol v1 header parsing
-# This is typically needed when running behind a load balancer like Fly.io's proxy
+# on the forward port. This is typically needed when running behind a load
+# balancer like Fly.io's proxy. The reverse listeners do not follow it: they
+# have ALTERNERA_REVERSE_PROXY_PROXY_PROTOCOL, below.
 config :alternera,
   proxy_protocol_enabled: System.get_env("PROXY_PROTOCOL_ENABLED") == "true"
 
@@ -628,6 +630,21 @@ reverse_proxy_overrides =
 
       other ->
         raise "ALTERNERA_REVERSE_PROXY_SESSION_RESUMPTION must be \"true\" or \"false\", got: #{inspect(other)}"
+    end,
+    # Apart from PROXY_PROTOCOL_ENABLED, the forward port's: the header is
+    # believed from whoever sends it, so each door is the operator's choice.
+    case System.get_env("ALTERNERA_REVERSE_PROXY_PROXY_PROTOCOL") do
+      nil ->
+        nil
+
+      "true" ->
+        {:proxy_protocol, true}
+
+      "false" ->
+        {:proxy_protocol, false}
+
+      other ->
+        raise "ALTERNERA_REVERSE_PROXY_PROXY_PROTOCOL must be \"true\" or \"false\", got: #{inspect(other)}"
     end
   ]
   |> Enum.reject(&is_nil/1)

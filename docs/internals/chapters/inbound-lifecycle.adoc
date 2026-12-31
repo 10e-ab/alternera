@@ -99,7 +99,9 @@ per attacker: a flood from many addresses gets one share each and can still
 fill the pool, and IPv6 addresses are counted individually, not per prefix,
 so one /64 is effectively unlimited addresses. On the forward port the
 token is taken before a PROXY protocol header is read, so with
-`proxy_protocol_enabled` every client shares the front's address. The
+`proxy_protocol_enabled` every client shares the front's address; the
+reverse listeners exchange the token for one under the client's address once
+they have read theirs (<<reverse-ingress>>). The
 biggest holder comes from a `:gb_sets` index of `{count, address}`, so a
 reclaim costs O(log n) in the number of addresses holding tokens.
 
@@ -132,30 +134,52 @@ parked in `accept/2` cannot service its mailbox.
 
 ==== The PROXY protocol header
 
-With `PROXY_PROTOCOL_ENABLED` set, the listener reads a PROXY protocol v1
-header before anything else and believes the source address it carries.
-Version 2, the binary form, is not parsed. `ProxyProtocol.read_header/1`
+With `PROXY_PROTOCOL_ENABLED` set, the forward listener reads a PROXY
+protocol v1 header before anything else and believes the source address it
+carries. The two reverse listeners do the same under a setting of their own,
+`ALTERNERA_REVERSE_PROXY_PROXY_PROTOCOL` (`proxy_protocol` under
+`config :alternera, :reverse_proxy`), and do not follow the forward port's:
+an installation whose balancer fronts the forward port alone would otherwise
+begin to believe whoever reaches its reverse ports. Both are off by default.
+Version 2, the binary form, is not parsed. `ProxyProtocol.read_header/2`
 reads the line a byte at a time, since what follows it belongs to the
 protocol detector, and gives up at the 107 bytes the protocol allows a v1
-line. It waits 100 ms for the six-byte `PROXY ` signature
-(`@signature_timeout_ms`) and then 1 s for each further byte
-(`@byte_timeout_ms`). A signature that times out counts as no header, and
+line. On the forward port it waits 100 ms for the six-byte `PROXY `
+signature (`@signature_timeout_ms`), on the reverse ones 5 s
+(`Listener`'s `@proxy_header_timeout_ms`), and then 1 s for the whole rest of
+the line (`@line_timeout_ms`), so a client that sends a byte at a time gains
+nothing by it. A signature that times out counts as no header, and
 the socket's own address is used; bytes that arrive in its place are
-pushed back onto the socket for the detector. The source is taken only
+pushed back onto the socket for the detector. The node's own requests
+through its ports (`InternalHttpClient`: token fetches, replays, probes)
+arrive that way: they dial loopback and send no header. The pushed-back bytes
+come out of the socket as a read of their own, so the detector sees six
+bytes first, and for a `CONNECT` those end inside the method. The dispatch
+reads on until it can tell, and hands every byte it has read to the parse
+front door with `{:continue, data}`. A line that says `PROXY UNKNOWN`, which
+a balancer sends for a connection of its own, names no client and leaves the
+socket's address standing. The source is taken only
 when it parses strictly as an address of the family the line names
 (`TCP4` or `TCP6`), and is returned in the form
 `:inet.ntoa/1` gives a socket's own peer address, because it becomes an ETS
-key, a log field and a recorded column. A line that is too long, ends
-wrongly or names no such address is not believed: the connection goes on
-under the socket's own address, minus the bytes the reader consumed.
+key, a log field and a recorded column. An IPv4-mapped source
+(`::ffff:203.0.113.7`), which is how a balancer listening on a dual-stack
+socket names an IPv4 client, is folded to its IPv4 form, or it would not
+match the address reserved to that client. A line that is too long, ends
+wrongly or names no such address is not believed: on the forward port the
+connection goes on under the socket's own address, minus the bytes the reader
+consumed; a reverse listener closes it, counted as `:invalid_proxy_header`.
+
+Only the address is taken from the line. The `client_port` of a recorded
+connection is the socket's, so behind a balancer it is the balancer's port.
 
 This is a trust boundary, and it is not defended in code because it cannot
 be: the header is authoritative by design, so anything that can reach the
 port can send `PROXY TCP4 127.0.0.1 …` and present itself as any address it
 likes. Since a client may be authorised by source IP, that is enough to
-impersonate one. The flag is therefore safe only where the port is reachable
-from the load balancer alone. On a directly reachable port it must stay off,
-and it is off by default.
+impersonate one. Each flag is therefore safe only where its ports are
+reachable from the load balancer alone. On a directly reachable port it must
+stay off.
 
 === Classification
 

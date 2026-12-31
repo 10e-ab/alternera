@@ -47,6 +47,8 @@ x-hostnet-env: &hostnet-env
   TOKEN_SIGNING_SECRET: ${TOKEN_SIGNING_SECRET:?export it from ../../.dev_secrets/token_signing_secret, see README}
   CLOAK_KEY: ZGV2LW9ubHktY2xvYWsta2V5LTMyLWJ5dGVzLWxvbmc=
   PROXY_PROTOCOL_ENABLED: "true"
+  ALTERNERA_REVERSE_PROXY_ENABLED: "true"
+  ALTERNERA_REVERSE_PROXY_PROXY_PROTOCOL: "true"
   # Host networking makes both containers share the VM's EPMD, so identical
   # distributed node names collide. This experiment doesn't need clustering.
   RELEASE_DISTRIBUTION: "none"
@@ -68,6 +70,8 @@ services:
       <<: *hostnet-env
       INSTANCE_ID: rp1
       ALTERNERA_PROXY_PORT: "18881"
+      ALTERNERA_REVERSE_PROXY_TLS_PORT: "18841"
+      ALTERNERA_REVERSE_PROXY_HTTP_PORT: "18801"
       PORT: "14001"
 
   rp2:
@@ -77,4 +81,6 @@ services:
       <<: *hostnet-env
       INSTANCE_ID: rp2
       ALTERNERA_PROXY_PORT: "18882"
+      ALTERNERA_REVERSE_PROXY_TLS_PORT: "18842"
+      ALTERNERA_REVERSE_PROXY_HTTP_PORT: "18802"
       PORT: "14002"

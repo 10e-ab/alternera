@@ -48,7 +48,8 @@ defmodule Alternera.TrustedProxies do
   installation with nothing in front is unaffected and can never be talked
   into believing a forged header. This mirrors the proxy port, where
   `PROXY_PROTOCOL_ENABLED` is likewise the operator saying a balancer is in
-  front (`HttpProxyServer.read_proxy_protocol_header/1`).
+  front (`HttpProxyServer.resolve_client_ip/1`), and the reverse ports, where
+  `ALTERNERA_REVERSE_PROXY_PROXY_PROTOCOL` is.
 
   An address in the list is trusted to report addresses, so list the balancer,
   not the internet.
