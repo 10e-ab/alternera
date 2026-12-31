@@ -128,7 +128,10 @@ defmodule LoadTest.ProxySampler do
           summary &&
             summary
             |> put_if(:baseline_spool_files, baseline_spool && baseline_spool.files)
-            |> put_if(:baseline_outside_cpu_ms, baseline_outside_cpu && baseline_outside_cpu.cpu_ms)
+            |> put_if(
+              :baseline_outside_cpu_ms,
+              baseline_outside_cpu && baseline_outside_cpu.cpu_ms
+            )
             |> put_if(:outside_cpu_ms, outside_cpu_since(baseline_outside_cpu))
 
         {result, summary}

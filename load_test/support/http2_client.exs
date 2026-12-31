@@ -11,6 +11,10 @@ defmodule LoadTest.Http2Client do
   alias LoadTest.Common
   alias LoadTest.ConnectionTracker.Http2, as: Tracker
 
+  # A connection that gets no answer for this long is given up. It is also the
+  # longest one iteration may take, whatever arrives.
+  @answer_wait_ms 60_000
+
   # Environment variable support for remote testing
   @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
   @proxy_port String.to_integer(System.get_env("PROXY_PORT", "8888"))
@@ -61,7 +65,9 @@ defmodule LoadTest.Http2Client do
       end
 
     # Wait for all workers to complete all iterations
-    all_results = Enum.flat_map(tasks, &Task.await(&1, 120_000 * iterations))
+    # A delayed run lasts at least a delay per request
+    timeout = (120_000 + requests_per_task * delay_ms) * iterations
+    all_results = Enum.flat_map(tasks, &Task.await(&1, timeout))
 
     end_time = System.monotonic_time(:millisecond)
     duration = end_time - start_time
@@ -94,37 +100,27 @@ defmodule LoadTest.Http2Client do
       {:ok, conn} ->
         Tracker.increment_connections()
 
-        # Run all iterations on this single connection
+        # One batch for all iterations: a batch per iteration let every
+        # connection run empty before its next one started.
+        requests =
+          for i <- 1..(requests_per_iteration * iterations) do
+            request_index = worker_id * requests_per_iteration + i
+            {method, path, body} = pick_request(request_index, http_methods, payload_mode)
+            {assigned_port, method, path, body, i}
+          end
+
         {results, final_conn} =
-          Enum.reduce(1..iterations, {[], conn}, fn iteration, {acc_results, conn} ->
-            # Log progress for long-running workers
-            if iterations > 1 and worker_id == 1 and rem(iteration, 5) == 0 do
-              IO.puts("        Worker 1: iteration #{iteration}/#{iterations}...")
-            end
-
-            # Build requests for this iteration
-            requests =
-              1..requests_per_iteration
-              |> Enum.map(fn i ->
-                request_index = worker_id * requests_per_iteration + i
-                {method, path, body} = pick_request(request_index, http_methods, payload_mode)
-                {assigned_port, method, path, body, i}
-              end)
-
-            # Run requests on the existing connection
-            {iter_results, conn} =
-              run_multiplexed_on_connection(
-                conn,
-                requests,
-                worker_id,
-                assigned_port,
-                mode,
-                delay_ms,
-                scheme
-              )
-
-            {acc_results ++ iter_results, conn}
-          end)
+          run_multiplexed_on_connection(
+            conn,
+            requests,
+            worker_id,
+            assigned_port,
+            mode,
+            delay_ms,
+            scheme,
+            System.monotonic_time(:millisecond) +
+              (@answer_wait_ms + requests_per_iteration * delay_ms) * iterations
+          )
 
         # Close connection only after ALL iterations complete
         if final_conn && Mint.HTTP.open?(final_conn) do
@@ -157,13 +153,22 @@ defmodule LoadTest.Http2Client do
 
   # Run multiple requests on an existing connection using HTTP/2 multiplexing
   # Returns {results, updated_conn} for connection reuse
-  defp run_multiplexed_on_connection(conn, requests, worker_id, port, mode, delay_ms, scheme) do
+  defp run_multiplexed_on_connection(
+         conn,
+         requests,
+         worker_id,
+         port,
+         mode,
+         delay_ms,
+         scheme,
+         stop_at
+       ) do
     conn = ensure_h2_connection(conn, mode, port, scheme)
 
     if conn == nil do
       {connection_lost_results(requests, port, worker_id, mode), nil}
     else
-      send_and_collect_requests(conn, requests, worker_id, port, mode, delay_ms)
+      send_and_collect_requests(conn, requests, worker_id, port, mode, delay_ms, stop_at)
     end
   end
 
@@ -199,36 +204,120 @@ defmodule LoadTest.Http2Client do
     end)
   end
 
-  defp send_and_collect_requests(conn, requests, worker_id, port, mode, delay_ms) do
+  defp send_and_collect_requests(conn, requests, worker_id, port, mode, 0, stop_at) do
     {conn, pending_requests, send_errors, deferred_requests} =
-      Enum.with_index(requests)
-      |> Enum.reduce({conn, [], [], []}, fn {req, idx}, acc ->
-        send_one_request(req, idx, acc, worker_id, port, mode, delay_ms)
+      Enum.reduce(requests, {conn, [], [], []}, fn req, acc ->
+        send_one_request(req, acc, worker_id, port, mode)
       end)
 
     {conn, results} =
       stream_and_collect(
         conn,
-        pending_requests,
+        build_pending_bodies(pending_requests),
+        build_pending_responses(pending_requests),
         Enum.reverse(deferred_requests),
         worker_id,
         port,
-        mode
+        mode,
+        stop_at
       )
 
     {results ++ send_errors, conn}
   end
 
+  # With a delay, answers are read while waiting for the next send. Sleeping
+  # through it left them in the mailbox until the last request was sent: their
+  # slots stayed taken and their response times grew by the whole wait.
+  defp send_and_collect_requests(conn, requests, worker_id, port, mode, delay_ms, stop_at) do
+    {conn, bodies, responses, errors} =
+      requests
+      |> Enum.with_index()
+      |> Enum.reduce({conn, %{}, %{}, []}, fn {req, idx}, {conn, bodies, responses, errors} ->
+        wait_ms = if idx > 0, do: delay_ms, else: 0
+        until = System.monotonic_time(:millisecond) + wait_ms
+        {conn, bodies, responses} = read_until(conn, bodies, responses, until)
+        send_paced_request(req, {conn, bodies, responses, errors}, worker_id, port, mode)
+      end)
+
+    {conn, results} =
+      stream_and_collect(conn, bodies, responses, [], worker_id, port, mode, stop_at)
+
+    {results ++ errors, conn}
+  end
+
+  # Sends one request, first waiting for a free stream when there is none.
+  defp send_paced_request(req, acc, worker_id, port, mode) do
+    {_req_port, _method, _path, _body, i} = req
+    {conn, bodies, responses, errors} = acc
+    give_up_at = System.monotonic_time(:millisecond) + 60_000
+    {conn, bodies, responses} = await_free_stream(conn, bodies, responses, give_up_at)
+
+    case send_one_request(req, {conn, [], [], []}, worker_id, port, mode) do
+      {conn, sent, send_errors, []} ->
+        {conn, Map.merge(bodies, build_pending_bodies(sent)),
+         Map.merge(responses, build_pending_responses(sent)), send_errors ++ errors}
+
+      {conn, [], [], [{method, path, _headers, _body, ^i}]} ->
+        error =
+          send_error_result(:no_free_stream_in_60s, method, path, port, worker_id, i, mode)
+
+        {conn, bodies, responses, [error | errors]}
+    end
+  end
+
+  defp await_free_stream(conn, bodies, responses, give_up_at) do
+    now = System.monotonic_time(:millisecond)
+
+    if now >= give_up_at or not Mint.HTTP.open?(conn, :write) or
+         Mint.HTTP2.open_request_count(conn) <
+           Mint.HTTP2.get_server_setting(conn, :max_concurrent_streams) do
+      {conn, bodies, responses}
+    else
+      {conn, bodies, responses} = read_once(conn, bodies, responses, 10)
+      await_free_stream(conn, bodies, responses, give_up_at)
+    end
+  end
+
+  # Reads answers and streams request bodies until `until`; returns at once
+  # when the connection is gone.
+  defp read_until(conn, bodies, responses, until) do
+    remaining = until - System.monotonic_time(:millisecond)
+
+    if remaining <= 0 or not Mint.HTTP.open?(conn) do
+      {conn, bodies, responses}
+    else
+      {conn, bodies, responses} = read_once(conn, bodies, responses, remaining)
+      read_until(conn, bodies, responses, until)
+    end
+  end
+
+  defp read_once(conn, bodies, responses, wait_ms) do
+    {conn, bodies} = try_send_body_chunks(conn, bodies, responses)
+    # Each call sends one chunk of a body, so do not wait long with one unsent
+    wait_ms = if map_size(bodies) > 0, do: min(wait_ms, 1), else: wait_ms
+
+    {conn, responses} =
+      receive do
+        msg ->
+          case Mint.HTTP.stream(conn, msg) do
+            {:ok, conn, received} -> {conn, process_responses(responses, received)}
+            {:error, conn, _reason, received} -> {conn, process_responses(responses, received)}
+            :unknown -> {conn, responses}
+          end
+      after
+        wait_ms -> {conn, responses}
+      end
+
+    {conn, bodies, responses}
+  end
+
   defp send_one_request(
          {req_port, method, path, body, i},
-         idx,
          {conn, pending, errors, deferred},
          worker_id,
          port,
-         mode,
-         delay_ms
+         mode
        ) do
-    if delay_ms > 0 and idx > 0, do: Process.sleep(delay_ms)
     headers = build_h2_request_headers(req_port, body)
     req_start = System.monotonic_time(:millisecond)
 
@@ -285,12 +374,19 @@ defmodule LoadTest.Http2Client do
   # This handles HTTP/2's bidirectional nature properly.
   # deferred_requests: requests that couldn't be sent due to max_concurrent_streams limit.
   #   They'll be sent as stream slots free up (from completed responses or SETTINGS updates).
-  defp stream_and_collect(conn, pending_requests, deferred_requests, worker_id, port, mode) do
-    pending_bodies = build_pending_bodies(pending_requests)
-    pending_responses = build_pending_responses(pending_requests)
-    deadline = System.monotonic_time(:millisecond) + 60_000
+  defp stream_and_collect(
+         conn,
+         pending_bodies,
+         pending_responses,
+         deferred_requests,
+         worker_id,
+         port,
+         mode,
+         stop_at
+       ) do
+    deadline = next_deadline(stop_at)
 
-    {final_conn, _final_bodies, final_responses, _remaining_deferred} =
+    {final_conn, _final_bodies, final_responses, unsent} =
       stream_and_collect_loop(
         conn,
         pending_bodies,
@@ -304,8 +400,22 @@ defmodule LoadTest.Http2Client do
         response_to_result(info, port, worker_id, mode)
       end)
 
-    {final_conn, results}
+    unsent_results =
+      Enum.map(unsent, fn {method, path, _headers, _body, i} ->
+        send_error_result(:not_sent, method, path, port, worker_id, i, mode)
+      end)
+
+    {final_conn, unsent_results ++ results}
   end
+
+  # `{give_up_at, stop_at}`: the first moves on with every answer, the second
+  # stays.
+  defp next_deadline(stop_at),
+    do: {min(System.monotonic_time(:millisecond) + @answer_wait_ms, stop_at), stop_at}
+
+  # Only what the server sends on a stream counts, not a ping or a settings frame.
+  defp renew_deadline(deadline, []), do: deadline
+  defp renew_deadline({_give_up_at, stop_at}, _responses), do: next_deadline(stop_at)
 
   defp build_pending_bodies(pending_requests) do
     pending_requests
@@ -378,6 +488,7 @@ defmodule LoadTest.Http2Client do
     if is_integer(status_code) and status_code >= 200 and status_code < 300 do
       %{
         status: :success,
+        ended_at: end_time,
         response_time: end_time - info.start_time,
         status_code: status_code,
         bytes_received: info.bytes_received,
@@ -408,12 +519,14 @@ defmodule LoadTest.Http2Client do
   # regression detector: a proxy that refuses streams must show up as errors
   # in the report, not be silently absorbed by retries.
   defp stream_and_collect_loop(conn, pending_bodies, pending_responses, deferred, deadline) do
-    remaining = max(deadline - System.monotonic_time(:millisecond), 0)
+    {give_up_at, _stop_at} = deadline
+    remaining = max(give_up_at - System.monotonic_time(:millisecond), 0)
 
     if collect_done?(pending_responses, deferred) or remaining <= 0 do
       {conn, pending_bodies, pending_responses, deferred}
     else
-      {conn, pending_responses} = drain_all_messages(conn, pending_responses)
+      {conn, pending_responses, deadline} =
+        drain_all_messages(conn, pending_responses, deadline)
 
       {conn, pending_bodies, pending_responses, deferred} =
         try_send_deferred(conn, pending_bodies, pending_responses, deferred)
@@ -476,6 +589,7 @@ defmodule LoadTest.Http2Client do
     case Mint.HTTP.stream(conn, msg) do
       {:ok, conn, responses} ->
         pending_responses = process_responses(pending_responses, responses)
+        deadline = renew_deadline(deadline, responses)
         stream_and_collect_loop(conn, pending_bodies, pending_responses, deferred, deadline)
 
       {:error, conn, _reason, _responses} ->
@@ -523,9 +637,22 @@ defmodule LoadTest.Http2Client do
         {conn, pending_bodies, pending_responses, deferred}
 
       {:error, conn, reason} ->
-        # Record error for this request and try the next
+        # Record the error as this request's result and try the next
         IO.puts("⚠️  Deferred request ##{i} failed: #{inspect(reason)}")
-        Tracker.increment_errors()
+        now = System.monotonic_time(:millisecond)
+
+        failed = %{
+          path: "#{method} #{path}",
+          request_id: i,
+          start_time: now,
+          end_time: now,
+          status: nil,
+          done: true,
+          bytes_received: 0,
+          stream_error: reason
+        }
+
+        pending_responses = Map.put(pending_responses, make_ref(), failed)
         try_send_deferred(conn, pending_bodies, pending_responses, rest)
     end
   end
@@ -591,22 +718,22 @@ defmodule LoadTest.Http2Client do
   end
 
   # Drain all pending socket messages to process WINDOW_UPDATE and responses
-  defp drain_all_messages(conn, pending_responses) do
+  defp drain_all_messages(conn, pending_responses, deadline) do
     receive do
       msg ->
         case Mint.HTTP.stream(conn, msg) do
           {:ok, conn, responses} ->
             pending_responses = process_responses(pending_responses, responses)
-            drain_all_messages(conn, pending_responses)
+            drain_all_messages(conn, pending_responses, renew_deadline(deadline, responses))
 
           {:error, conn, _reason, _responses} ->
-            {conn, pending_responses}
+            {conn, pending_responses, deadline}
 
           :unknown ->
-            drain_all_messages(conn, pending_responses)
+            drain_all_messages(conn, pending_responses, deadline)
         end
     after
-      0 -> {conn, pending_responses}
+      0 -> {conn, pending_responses, deadline}
     end
   end
 
@@ -628,7 +755,7 @@ defmodule LoadTest.Http2Client do
 
         {:error, ref, reason} ->
           # Stream reset by server (RST_STREAM) — mark done with error so we don't
-          # wait the full 60s deadline. This includes REFUSED_STREAM from budget
+          # wait until the deadline. This includes REFUSED_STREAM from budget
           # exhaustion and other stream-level errors.
           update_pending_map(acc, ref, fn info ->
             %{

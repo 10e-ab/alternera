@@ -7,14 +7,16 @@ defmodule Alternera.Testing.LoadTestSetupTest do
   """
   # async: false — the profile is installed compiled, which compiles off the
   # test process (the sandbox must be shared) and loads a module into the one
-  # global code server.
+  # global code server. The stream limit it holds is application-wide too.
   use Alternera.DataCase, async: false
 
   import Alternera.TestHelpers
 
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Storage
+  alias Alternera.Proxy.ConnectionAdmission
   alias Alternera.ScopedEnv
+  alias Alternera.Settings.Defaults
   alias Alternera.SystemActor
   alias Alternera.Testing.LoadTestSetup
   alias Alternera.Testing.PipelineProbe
@@ -64,6 +66,58 @@ defmodule Alternera.Testing.LoadTestSetupTest do
     after
       PipelineProbe.set_budget_limit(before)
     end
+  end
+
+  describe "hold_http2_streams/1" do
+    setup do
+      inbound = Application.get_env(:alternera, :inbound, [])
+      on_exit(fn -> Application.put_env(:alternera, :inbound, inbound) end)
+      %{inbound: inbound}
+    end
+
+    test "sets the first limit and the ceiling, and the reset puts both back", %{inbound: inbound} do
+      tenant_id = create_tenant(%{name: "Load Test"}).id
+
+      assert :ok = LoadTestSetup.hold_http2_streams(16)
+      # A second change in the same run must not become the value put back.
+      assert :ok = LoadTestSetup.configure_http2_initial_max_streams(12)
+
+      assert Alternera.SettingsCache.get_settings(tenant_id).inbound_http2_max_concurrent_streams ==
+               16
+
+      assert Application.get_env(:alternera, :inbound)[:http2_initial_max_concurrent_streams] ==
+               12
+
+      assert {:ok, tenant} = LoadTestSetup.reset_tenant_settings(tenant_id)
+      assert tenant.inbound_http2_max_concurrent_streams == nil
+      assert Enum.sort(Application.get_env(:alternera, :inbound)) == Enum.sort(inbound)
+    end
+
+    test "without a Load Test tenant it changes nothing", %{inbound: inbound} do
+      assert {:error, :tenant_not_found} = LoadTestSetup.hold_http2_streams(16)
+      assert Application.get_env(:alternera, :inbound, []) == inbound
+    end
+  end
+
+  test "raise_connections_per_ip/1 raises the limit per address, and the reset puts it back" do
+    tenant_id = create_tenant(%{name: "Load Test"}).id
+
+    limit = fn ->
+      :persistent_term.get({ConnectionAdmission, :max_connections_per_ip})
+    end
+
+    configured = Defaults.max_connections_per_ip()
+    on_exit(&ConnectionAdmission.restore_max_connections_per_ip/0)
+
+    assert :ok = LoadTestSetup.raise_connections_per_ip(configured + 1)
+    assert limit.() == configured + 1
+
+    assert :ok = LoadTestSetup.raise_connections_per_ip(1)
+    assert limit.() == configured
+
+    assert :ok = LoadTestSetup.raise_connections_per_ip(configured + 1)
+    assert {:ok, _tenant} = LoadTestSetup.reset_tenant_settings(tenant_id)
+    assert limit.() == configured
   end
 
   describe "the API key file" do

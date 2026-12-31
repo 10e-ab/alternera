@@ -41,37 +41,33 @@ defmodule LoadTest.Http1Client do
 
     IO.puts("      Running #{iterations} iteration(s) of #{requests_per_task} requests/worker...")
 
-    # Run iterations to achieve total requests while maintaining same load pattern
-    all_results =
-      Enum.flat_map(1..iterations, fn iteration ->
-        if iterations > 1 and rem(iteration, 5) == 0 do
-          IO.puts("        Iteration #{iteration}/#{iterations}...")
-        end
+    # Every worker keeps its connection for all iterations. Starting the workers
+    # again for each one closed every connection, waited for the slowest and let
+    # the proxy catch up in between, which a longer run is there to prevent.
+    tasks =
+      for i <- 1..concurrency do
+        # Assign worker to a specific port (round-robin)
+        assigned_port = Enum.at(active_ports, rem(i - 1, length(active_ports)))
 
-        # Create tasks for concurrent requests
-        # Each worker is assigned to a specific port for maximum connection reuse
-        tasks =
-          for i <- 1..concurrency do
-            # Assign worker to a specific port (round-robin)
-            assigned_port = Enum.at(active_ports, rem(i - 1, length(active_ports)))
+        Task.async(fn ->
+          Process.sleep(connect_wait_ms(i))
 
-            Task.async(fn ->
-              run_requests(
-                protocol,
-                requests_per_task,
-                i,
-                assigned_port,
-                mode,
-                delay_ms,
-                http_methods,
-                payload_mode
-              )
-            end)
-          end
+          run_requests(
+            protocol,
+            requests_per_task * iterations,
+            i,
+            assigned_port,
+            mode,
+            delay_ms,
+            http_methods,
+            payload_mode
+          )
+        end)
+      end
 
-        # Wait for all tasks in this iteration
-        Enum.flat_map(tasks, &Task.await(&1, 120_000))
-      end)
+    # A delayed run lasts at least a delay per request
+    timeout = (120_000 + requests_per_task * delay_ms) * iterations
+    all_results = Enum.flat_map(tasks, &Task.await(&1, timeout))
 
     end_time = System.monotonic_time(:millisecond)
     duration = end_time - start_time
@@ -83,6 +79,10 @@ defmodule LoadTest.Http1Client do
 
     Common.analyze_results([all_results], duration, actual_total, conn_stats)
   end
+
+  # Connections open 250 at a time, 20 ms apart. A kernel queues a limited number
+  # until the server accepts them (1,024 on macOS) and resets the rest.
+  defp connect_wait_ms(worker_id), do: div(worker_id - 1, 250) * 20
 
   defp run_requests(
          protocol,
@@ -188,6 +188,7 @@ defmodule LoadTest.Http1Client do
     if success? do
       %{
         status: :success,
+        ended_at: end_time,
         response_time: end_time - start_time,
         status_code: status_code,
         bytes_received: bytes_received,

@@ -679,126 +679,57 @@ defmodule LoadTest.Scenarios do
   # Small Payload Scenarios (throughput testing - requests/s)
   # =============================================================================
 
-  def for_protocol(:http) do
-    [
-      {"Light load", 10, 100, 10},
-      {"Medium load", 25, 500, 10},
-      {"Heavy load", 100, 5000, 50},
-      {"Peak load", 300, 10_000, 100},
-      {"Overload", 1000, 10_000, 100}
-    ]
-  end
-
-  def for_protocol(:https) do
-    [
-      {"Light load", 10, 100, 10},
-      {"Medium load", 25, 500, 25},
-      {"Heavy load", 100, 5000, 50},
-      {"Peak load", 250, 10_000, 100},
-      {"Overload", 600, 10_000, 100}
-    ]
-  end
-
-  # HTTPS1_HTTPS2: HTTPS/1 inbound → HTTP/2 outbound
-  # Uses same scenarios as HTTPS since client-side is HTTP/1.1
-  def for_protocol(:https1_https2) do
-    [
-      {"Light load", 10, 100, 10},
-      {"Medium load", 25, 500, 25},
-      {"Heavy load", 60, 3000, 50},
-      {"Peak load", 250, 10_000, 100},
-      {"Overload", 600, 10_000, 100}
-    ]
-  end
-
-  # HTTP1_HTTP2: HTTP/1 inbound → HTTP/2 outbound
-  # Client uses HTTP/1.1, proxy upgrades to HTTP/2 for upstream
-  def for_protocol(:http1_http2) do
-    [
-      {"Light load", 10, 100, 10},
-      {"Medium load", 25, 500, 10},
-      {"Heavy load", 100, 5000, 50},
-      {"Peak load", 300, 10_000, 100},
-      {"Overload", 1000, 10_000, 100}
-    ]
-  end
-
-  # HTTP2_HTTP1: HTTP/2 inbound → HTTP/1 outbound
-  # Client uses HTTP/2, proxy downgrades to HTTP/1.1 for upstream
+  # The HTTP tables are set so that Peak is the proxy's highest throughput, with
+  # recording on, and Overload is just past it: throughput stands still or falls
+  # and response times grow. Measured on 4 cores (devbox) and 18 (Mac), 2026-12-31.
   #
-  # BOTTLENECK: HTTP/1.1 pool size = 20. The proxy dynamically lowers
-  # max_concurrent_streams as pool slots fill; the pending-stream queue lets
-  # streams wait for a slot rather than being refused immediately.
-  #
-  # Measured (10-core reference; scales linearly, 4-core = 0.4x): the H1-pool
-  # bottleneck makes the proxy throughput knee ~c=80 (≈3.0k req/s, 100% success).
-  # Past it throughput declines and beyond ~c=180 the pending queue overflows and
-  # success collapses to ~70-85%. Peak sits at 0.4x = c=80 (the knee); Overload at
-  # c=200 is firmly beyond it (lower throughput, ~3x latency, refusals begin).
-  def for_protocol(:http2_http1) do
+  # A connection waits for the mock (0 to 50 ms, 24 ms on average), so N requests
+  # in flight cannot pass N / 0.024 req/s: the number of connections decides how
+  # busy the proxy gets.
+
+  # HTTP/1.1 inbound. Every connection sends 100 requests, one at a time.
+  def for_protocol(protocol) when protocol in [:http, :http1_http2] do
     [
-      {"Light load", 25, 2500, 25},
-      {"Medium load", 50, 5000, 50},
-      {"Heavy load", 120, 12_000, 100},
-      {"Peak load", 200, 20_000, 100},
-      {"Overload", 500, 50_000, 100}
+      {"Light load", 40, 4000, 40},
+      {"Medium load", 100, 10_000, 100},
+      {"Heavy load", 240, 24_000, 100},
+      {"Peak load", 550, 55_000, 100},
+      {"Overload", 880, 88_000, 100}
     ]
   end
 
-  # HTTPS2_HTTPS1: HTTPS/2 inbound → HTTPS/1 outbound
-  # Client uses HTTP/2 over TLS, proxy downgrades to HTTP/1.1 for upstream
-  #
-  # BOTTLENECK: HTTP/1.1 pool size = 20, same as http2_http1.
-  # TLS cost is per-connection but H2 multiplexes many requests over few
-  # connections, so TLS overhead amortizes well. Match http2_http1 numbers
-  # (knee ~c=80 at 0.4x, overload beyond at c=200).
+  # The same with TLS towards the client, which costs the proxy more.
+  def for_protocol(protocol) when protocol in [:https, :https1_https2] do
+    [
+      {"Light load", 40, 4000, 40},
+      {"Medium load", 100, 10_000, 100},
+      {"Heavy load", 240, 24_000, 100},
+      {"Peak load", 500, 50_000, 100},
+      {"Overload", 800, 80_000, 100}
+    ]
+  end
+
+  # TLS on both sides fills the proxy with fewer.
   def for_protocol(:https2_https1) do
     [
-      {"Light load", 25, 2500, 25},
-      {"Medium load", 50, 5000, 50},
-      {"Heavy load", 120, 12_000, 100},
-      {"Peak load", 200, 20_000, 100},
-      {"Overload", 500, 50_000, 100}
+      {"Light load", 3, 3000, 3},
+      {"Medium load", 6, 6000, 6},
+      {"Heavy load", 12, 12_000, 12},
+      {"Peak load", 22, 22_000, 22},
+      {"Overload", 40, 40_000, 40}
     ]
   end
 
-  def for_protocol(:http2) do
-    # HTTP/2 scenarios: workers are assigned to specific ports (round-robin).
-    # Each worker creates ONE connection to their assigned port, so
-    # workers/port = concurrency / num_ports and multiplex ratio = requests / conns.
-    #
-    # Tuned to the measured throughput curve (10-core reference; scales down
-    # linearly). On a 4-core box (0.4x) the proxy h2c throughput knee is ~c=120
-    # (≈4.3k req/s, 100% success) and it degrades past c=240 (throughput flat,
-    # success drops to ~91% as the pending-stream queue overflows). Peak/Overload
-    # below sit at 0.4x = c=120 / c=240 respectively, so Peak marks the capacity
-    # knee and Overload is genuinely beyond it (flat throughput + refusals + ~5x
-    # latency). The old "≤1 worker/port" rule is obsolete: the streaming path's
-    # pending-stream queue makes 3+ workers/port run clean up to the knee.
+  # HTTP/2 inbound, whatever the upstream speaks. A connection carries 16 requests
+  # at a time (`configure_http2_streams/2`), so it loads the proxy like 16
+  # HTTP/1.1 ones and a few are enough.
+  def for_protocol(protocol) when protocol in [:http2, :http2c, :http2_http1] do
     [
-      {"Light load", 25, 2500, 25},
-      {"Medium load", 60, 6000, 60},
-      {"Heavy load", 150, 15_000, 100},
-      {"Peak load", 300, 30_000, 100},
-      {"Overload", 600, 60_000, 100}
-    ]
-  end
-
-  # HTTP/2 cleartext (h2c): its OWN table now (previously shared :http2's). This
-  # is the cleartext H2->H2 holder path, tuned independently of the TLS :http2
-  # path. The codec advertises a LOW initial MAX_CONCURRENT_STREAMS and the
-  # StreamBudget governor grows each connection toward its fair share
-  # (min(ceiling, budget/connections)), so a many-connection burst throttles
-  # gracefully instead of overrunning the per-tenant budget with
-  # RST_STREAM(REFUSED_STREAM). Kept at the :http2 values as the starting point;
-  # adjust here without touching the TLS path.
-  def for_protocol(:http2c) do
-    [
-      {"Light load", 25, 2500, 25},
-      {"Medium load", 60, 6000, 60},
-      {"Heavy load", 150, 15_000, 100},
-      {"Peak load", 300, 30_000, 100},
-      {"Overload", 600, 60_000, 100}
+      {"Light load", 3, 3000, 3},
+      {"Medium load", 8, 8000, 8},
+      {"Heavy load", 20, 20_000, 20},
+      {"Peak load", 40, 40_000, 40},
+      {"Overload", 70, 70_000, 70}
     ]
   end
 
@@ -809,18 +740,18 @@ defmodule LoadTest.Scenarios do
     # websocket_client.exs divides). Throughput here is messages/sec;
     # concurrency = concurrent conns.
     #
-    # Messages-per-connection is held constant at 500 across tiers (the
-    # historical Peak workload) so the only variable is concurrent
-    # connections and every tier measures sustained relay throughput, not
-    # connection setup. An earlier retune set the third element to 2000
-    # believing it was per-connection; with the divide that made every tier a
-    # 2000-message total (Overload = 5 msgs/conn), so the throughput curve
-    # noted then (plateau ~c=32-64, collapse past c=96) measured connection
-    # churn and is superseded by these shapes.
+    # The mock echoes at once, so a single connection already keeps the proxy
+    # busy: 5 connections use 2 of 18 cores, 20 use 8, 160 use 15. Light to
+    # Heavy are on that slope; they were 40 to 120 connections, all near the top.
+    #
+    # Each message is two recorded rows. Up to Peak they fit in the recorder's
+    # buffer (200,000 rows, `WebSocketMessageBuffer`), so those scenarios read
+    # the relay. Overload does not fit: the proxy holds the senders while the
+    # database catches up, and its throughput is the database's.
     [
-      {"Light load", 40, 20_000, 40},
-      {"Medium load", 80, 40_000, 80},
-      {"Heavy load", 120, 60_000, 100},
+      {"Light load", 4, 20_000, 4},
+      {"Medium load", 8, 40_000, 8},
+      {"Heavy load", 20, 60_000, 20},
       {"Peak load", 160, 80_000, 100},
       {"Overload", 400, 200_000, 100}
     ]
@@ -834,7 +765,6 @@ defmodule LoadTest.Scenarios do
   end
 
   # Passthrough scenarios test traffic that bypasses recording
-  # The connection counts are the HTTP/HTTPS ones, but traffic is not recorded.
   #
   # Every connection sends 100 requests, one at a time. It was 5 to 50, and 10
   # at Peak and Overload, which then ended in 0.3 to 1 s, much of it opening
@@ -897,7 +827,40 @@ defmodule LoadTest.Scenarios do
   #   * H1-INBOUND (http/https/*_http2), passthrough and websocket degrade
   #     gracefully at 73KB — a broad throughput plateau at 100% success, bounded
   #     by latency rather than refusals, i.e. the same shape as the small ramp.
-  #     They reuse the small table via the fallback clause below.
+  #     Passthrough and websocket reuse the small table (the fallback clause below).
+  #
+  # The H1 tables here are not the small ones: those send 100 requests per
+  # connection, and 73 KB each would make a run of several gigabytes.
+  def for_protocol_medium(protocol) when protocol in [:http, :http1_http2] do
+    [
+      {"Light load", 10, 100, 10},
+      {"Medium load", 25, 500, 10},
+      {"Heavy load", 100, 5000, 50},
+      {"Peak load", 300, 10_000, 100},
+      {"Overload", 1000, 10_000, 100}
+    ]
+  end
+
+  def for_protocol_medium(:https) do
+    [
+      {"Light load", 10, 100, 10},
+      {"Medium load", 25, 500, 25},
+      {"Heavy load", 100, 5000, 50},
+      {"Peak load", 250, 10_000, 100},
+      {"Overload", 600, 10_000, 100}
+    ]
+  end
+
+  def for_protocol_medium(:https1_https2) do
+    [
+      {"Light load", 10, 100, 10},
+      {"Medium load", 25, 500, 25},
+      {"Heavy load", 60, 3000, 50},
+      {"Peak load", 250, 10_000, 100},
+      {"Overload", 600, 10_000, 100}
+    ]
+  end
+
   def for_protocol_medium(:http2) do
     [
       {"Light load", 25, 2500, 25},
@@ -938,7 +901,7 @@ defmodule LoadTest.Scenarios do
 
   def for_protocol_medium(:https2_https1), do: for_protocol_medium(:http2_http1)
 
-  # Everything else (H1 inbound, passthrough, websocket) reuses the small ramp.
+  # Everything else (passthrough, websocket) reuses the small ramp.
   def for_protocol_medium(protocol), do: for_protocol(protocol)
 
   # =============================================================================
@@ -1070,7 +1033,7 @@ defmodule LoadTest.Scenarios do
   def list(protocol, payload_mode \\ :small, cores_override \\ nil) do
     scenarios =
       get_scenarios(protocol, payload_mode)
-      |> scale_for_cores(cores_override, payload_mode)
+      |> scale_for_cores(protocol, cores_override, payload_mode)
 
     mode_label =
       case payload_mode do
@@ -1283,26 +1246,103 @@ defmodule LoadTest.Scenarios do
 
   @doc """
   Auto-scale scenarios based on available CPU cores.
-  Scenarios are tuned for 10 cores. Machines with fewer cores get scaled-down scenarios.
+  Scenarios are tuned for 10 cores. Machines with fewer cores get scaled-down scenarios;
+  machines with more get the table as it is. The small tables in `@peak_tuned` scale both
+  ways, and the small WebSocket ones neither: 160 connections give the highest throughput
+  on 4 cores and on 18.
   cores_override replaces System.schedulers_online() detection when set.
   """
   @reference_cores 10
 
-  def scale_for_cores(scenarios, cores_override, payload_mode) do
+  # Every connection of a run comes from one source address. The run raises what
+  # the proxy accepts from one (`max_connections_per_ip`, 1,000) to this.
+  @max_concurrency 2500
+  @default_connections_per_ip 1000
+
+  def max_concurrency, do: @max_concurrency
+
+  @doc """
+  Caps the scenarios at the connections the proxy accepts from one address by
+  default, for a run that could not raise that limit: the rest would be refused
+  and read as the proxy's failures. The requests per connection stay.
+  """
+  def cap_at_default_connections(scenarios) do
+    capped =
+      Enum.map(scenarios, fn
+        {name, concurrency, total, ports} when concurrency > @default_connections_per_ip ->
+          {name, @default_connections_per_ip,
+           @default_connections_per_ip * div(total, concurrency), ports}
+
+        scenario ->
+          scenario
+      end)
+
+    if capped != scenarios do
+      IO.puts(
+        "⚠️  The proxy's limit of connections per address could not be raised: " <>
+          "scenarios are capped at #{@default_connections_per_ip} connections"
+      )
+    end
+
+    capped
+  end
+
+  # Mock servers started per protocol.
+  @mock_ports 100
+
+  # The small tables with Peak at the proxy's highest throughput. The load that
+  # takes grows faster than the number of cores: about 11 HTTP/2 connections on
+  # 4 cores and 90 on 18, the two machines measured. The 4 cores also run the
+  # clients and the database, and each does about half the work of the 18's.
+  @peak_tuned [
+    :http,
+    :https,
+    :http1_http2,
+    :https1_https2,
+    :http2,
+    :http2c,
+    :http2_http1,
+    :https2_https1
+  ]
+  @peak_tuned_exponent 1.4
+
+  def scale_for_cores(scenarios, protocol, cores_override, payload_mode) do
     current_cores = cores_override || System.schedulers_online()
     scale = current_cores / @reference_cores
 
-    if scale >= 1.0 do
-      scenarios
-    else
-      IO.puts(
-        "\n\u2699\uFE0F  Auto-scaling for #{current_cores} cores (reference: #{@reference_cores}, factor: #{Float.round(scale, 2)}x)"
-      )
+    cond do
+      current_cores == @reference_cores ->
+        scenarios
 
-      Enum.map(scenarios, fn scenario ->
-        scale_scenario(scenario, scale, payload_mode)
-      end)
+      payload_mode == :small and protocol in @peak_tuned ->
+        scale = :math.pow(scale, @peak_tuned_exponent)
+        announce_scaling(current_cores, scale)
+        Enum.map(scenarios, &scale_peak_tuned(&1, scale))
+
+      scale > 1.0 or (payload_mode == :small and protocol in [:websocket, :websocket_tls]) ->
+        scenarios
+
+      true ->
+        announce_scaling(current_cores, scale)
+        Enum.map(scenarios, &scale_scenario(&1, scale, payload_mode))
     end
+  end
+
+  defp announce_scaling(cores, scale) do
+    IO.puts(
+      "\n\u2699\uFE0F  Auto-scaling for #{cores} cores (reference: #{@reference_cores}, factor: #{Float.round(scale, 2)}x)"
+    )
+  end
+
+  # The requests per connection stay as they are, also when the connections
+  # reach the limit. The ports go with the connections, up to the 100 mock
+  # servers there are: two HTTP/2 connections on one HTTP/1.1 origin have more
+  # requests in flight than its pool has connections (16), and would measure the
+  # wait for one.
+  defp scale_peak_tuned({name, concurrency, total, ports}, scale) do
+    scaled_concurrency = (concurrency * scale) |> round() |> max(1) |> min(@max_concurrency)
+    scaled_ports = (ports * scale) |> round() |> max(1) |> min(@mock_ports)
+    {name, scaled_concurrency, scaled_concurrency * div(total, concurrency), scaled_ports}
   end
 
   defp scale_scenario({name, concurrency, total, ports}, scale, mode)
@@ -1402,7 +1442,10 @@ defmodule LoadTest.Runner do
     Process.sleep(500)
     start_tracker(protocol)
 
-    proxy_available = check_and_configure_proxy(protocol)
+    {proxy_available, connections_raised?} =
+      check_and_configure_proxy(protocol, cfg.payload_mode)
+
+    cfg = Map.put(cfg, :cap_connections?, proxy_available and not connections_raised?)
     pipeline = if proxy_available, do: setup_pipeline_axes(cfg, ports), else: %{}
     cfg = Map.put(cfg, :compiled_version, pipeline[:compiled_version])
     scenarios = build_scenarios(cfg)
@@ -1761,7 +1804,29 @@ defmodule LoadTest.Runner do
     {ports, mock_servers, base_port}
   end
 
-  defp check_and_configure_proxy(protocol) do
+  # Requests in flight on each HTTP/2 connection of a small-payload run, the
+  # size of the proxy's HTTP/1.1 pool per origin.
+  @h2_requests_in_flight 16
+
+  @h2_inbound_protocols [:http2, :http2c, :http2_http1, :https2_https1]
+
+  # Left alone, a connection starts at 10 streams and the proxy raises it to
+  # 128 after about four seconds when there are few: the load would change in
+  # the middle of a scenario.
+  defp configure_http2_streams(protocol, :small) when protocol in @h2_inbound_protocols,
+    do: rpc_proxy_limit(:hold_http2_streams, @h2_requests_in_flight)
+
+  # The larger payloads have many connections and their tables were tuned with
+  # the proxy's own limit; the bridge starts them at the tenant's pool size.
+  defp configure_http2_streams(protocol, _payload_mode)
+       when protocol in [:http2_http1, :https2_https1] do
+    pool_size = get_tenant_http1_pool_size()
+    if pool_size, do: rpc_proxy_limit(:configure_http2_initial_max_streams, pool_size)
+  end
+
+  defp configure_http2_streams(_protocol, _payload_mode), do: :ok
+
+  defp check_and_configure_proxy(protocol, payload_mode) do
     proxy_available = Common.check_proxy()
 
     if not proxy_available do
@@ -1771,16 +1836,11 @@ defmodule LoadTest.Runner do
 
     if proxy_available do
       configure_tenant_for_protocol(protocol)
-
-      # For HTTP/2 inbound + HTTP/1 outbound protocols, set a higher initial
-      # max_concurrent_streams to match the tenant's actual HTTP/1 pool size.
-      if protocol in [:http2_http1, :https2_https1] do
-        pool_size = get_tenant_http1_pool_size()
-        if pool_size, do: configure_http2_initial_max_streams(pool_size)
-      end
+      configure_http2_streams(protocol, payload_mode)
+      {true, rpc_proxy_limit(:raise_connections_per_ip, Scenarios.max_concurrency())}
+    else
+      {false, false}
     end
-
-    proxy_available
   end
 
   defp build_scenarios(cfg) do
@@ -1788,7 +1848,8 @@ defmodule LoadTest.Runner do
       cfg.protocol
       |> profile_scenarios(cfg.payload_mode, cfg)
       |> Scenarios.filter(cfg.scenario_filter)
-      |> Scenarios.scale_for_cores(cfg.cores_override, cfg.payload_mode)
+      |> Scenarios.scale_for_cores(cfg.protocol, cfg.cores_override, cfg.payload_mode)
+      |> then(&if(cfg.cap_connections?, do: Scenarios.cap_at_default_connections(&1), else: &1))
       |> Scenarios.apply_multiplier(cfg.request_multiplier, cfg.payload_mode)
       |> one_port_at_the_reverse_door(cfg.door)
 
@@ -1991,7 +2052,8 @@ defmodule LoadTest.Runner do
     end
   end
 
-  defp configure_http2_initial_max_streams(max_streams) do
+  # Returns whether the proxy took the limit.
+  defp rpc_proxy_limit(function, limit) do
     if Node.alive?() do
       server_node = LoadTest.Common.proxy_node()
 
@@ -2001,25 +2063,35 @@ defmodule LoadTest.Runner do
             :rpc.call(
               server_node,
               Alternera.Testing.LoadTestSetup,
-              :configure_http2_initial_max_streams,
-              [max_streams]
+              function,
+              [limit]
             )
 
           case result do
             :ok ->
-              IO.puts("✅ HTTP/2 initial max_concurrent_streams set to #{max_streams}")
+              IO.puts("✅ Proxy limit for the run: #{limit} (#{function})")
+              true
+
+            {:error, reason} ->
+              IO.puts("⚠️  Failed to set a proxy limit: #{inspect(reason)}")
+              false
 
             {:badrpc, reason} ->
-              IO.puts("⚠️  RPC error configuring initial max streams: #{inspect(reason)}")
+              IO.puts("⚠️  RPC error setting a proxy limit: #{inspect(reason)}")
+              false
           end
 
         _ ->
-          IO.puts("⚠️  Could not connect to server to configure initial max streams")
+          IO.puts("⚠️  Could not connect to server to set a proxy limit")
+          false
       end
+    else
+      false
     end
   rescue
     e ->
-      IO.puts("⚠️  Error configuring initial max streams: #{inspect(e)}")
+      IO.puts("⚠️  Error setting a proxy limit: #{inspect(e)}")
+      false
   end
 
   defp reset_tenant_settings do
@@ -2325,6 +2397,7 @@ defmodule LoadTest.Runner do
     Common.set_scenario_context(nil)
 
     show_error_summary(direct_results, proxy_results)
+    if iterations > 1, do: Common.print_over_time(proxy_results)
     cleanup_after_scenario(concurrency, ctx.payload_mode)
 
     # Read again once the sockets are gone: growth that outlives the cleanup
@@ -2661,7 +2734,7 @@ defmodule LoadTest.Runner do
         # Baseline: HTTP/1.1 to HTTP upstream (what user gets without proxy)
         Http1Client.run_scenario(
           :http,
-          concurrency,
+          direct_h1_concurrency(concurrency, payload_mode),
           total,
           num_ports,
           iterations,
@@ -2689,6 +2762,15 @@ defmodule LoadTest.Runner do
     end
   end
 
+  # The proxy run of an HTTP/2 client has 16 requests in flight on each
+  # connection; the direct HTTP/1.1 run needs as many connections for the two
+  # to be the same load. With one each it read a sixteenth of it, and the
+  # proxy came out as "faster". Medium payloads keep one: their
+  # tables have hundreds of connections.
+  defp direct_h1_concurrency(concurrency, :small), do: concurrency * @h2_requests_in_flight
+
+  defp direct_h1_concurrency(concurrency, _payload_mode), do: concurrency
+
   # HTTPS2_HTTPS1: HTTP/2 client (over TLS) to proxy, proxy uses HTTP/1.1 to upstream HTTPS servers
   # Direct baseline uses HTTP/1.1 (what a user would get without the proxy, since upstream is HTTP/1)
   # Proxy test uses HTTP/2 client → proxy → HTTP/1.1 to upstream
@@ -2709,7 +2791,7 @@ defmodule LoadTest.Runner do
         # Baseline: HTTP/1.1 to HTTPS upstream (what user gets without proxy)
         Http1Client.run_scenario(
           :https,
-          concurrency,
+          direct_h1_concurrency(concurrency, payload_mode),
           total,
           num_ports,
           iterations,
