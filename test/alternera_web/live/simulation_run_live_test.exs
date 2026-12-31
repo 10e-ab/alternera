@@ -192,6 +192,19 @@ defmodule AlterneraWeb.SimulationRunLiveTest do
     refute html =~ "/orders?"
   end
 
+  test "the sidebar has the simulation's sections and its latest runs", ctx do
+    old = stored_run(ctx)
+    for n <- 1..9, do: stored_run(ctx, %{}, DateTime.add(@started, n, :hour))
+    {:ok, view, _html} = open(ctx, old)
+
+    assert has_element?(view, "#simulation-nav-runs[aria-current]")
+    # An older run than those listed is there too, as the one shown.
+    assert has_element?(view, "#simulation-latest-#{old.id}[aria-current=page]", "200 sent")
+
+    view |> element("#simulation-nav-setup") |> render_click()
+    assert_redirect(view, "/tests/simulations/#{ctx.simulation.id}")
+  end
+
   test "a run that played a recorded window says so, with the recorded times", ctx do
     window = %{
       "from" => "2026-11-30T09:00:00Z",

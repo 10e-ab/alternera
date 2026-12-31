@@ -28,16 +28,21 @@ defmodule AlterneraWeb.SimulationRunLive do
   alias AlterneraWeb.Settings.Shared.TimezoneHelpers
   alias AlterneraWeb.SimulationRunLive.Result
   alias AlterneraWeb.SimulationRunLive.Tables
+  alias AlterneraWeb.Tests.SimulationFrame
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
 
   @quiet_ms 15_000
 
+  # The runs the sidebar lists; Runs has them all.
+  @latest_shown 8
+
   @events %{
     "stop" => "stop this run",
     "run_again" => "start a simulation",
     "filter" => "read this run",
-    "toggle" => "read this run"
+    "toggle" => "read this run",
+    "section" => "open a simulation"
   }
 
   @impl true
@@ -56,6 +61,7 @@ defmodule AlterneraWeb.SimulationRunLive do
      |> assign(:tenant_query, tenant_query)
      |> assign(:timezone, TimezoneHelpers.user_timezone(user))
      |> assign(run: nil, heard_at: nil, stopping: false, refused: nil, unread?: false)
+     |> assign(:latest, [])
      |> assign(text: "", only_failed: false, only_slower: false, open: MapSet.new())}
   end
 
@@ -68,7 +74,7 @@ defmodule AlterneraWeb.SimulationRunLive do
          {:ok, run_id} <- cast(run_id),
          :ok <- subscribe(socket, run_id),
          {:ok, run} <- read(socket, id, run_id) do
-      {:noreply, socket |> show(run) |> listen()}
+      {:noreply, socket |> show(run) |> load_latest() |> listen()}
     else
       {:error, message} ->
         {:noreply, socket |> put_flash(:error, message) |> push_navigate(to: list_path(query))}
@@ -128,6 +134,34 @@ defmodule AlterneraWeb.SimulationRunLive do
     )
   end
 
+  # The simulation's newest runs, for the sidebar, without their setups. Read
+  # when the page's own run begins or ends.
+  defp load_latest(%{assigns: %{run: run}} = socket) do
+    query = Ash.Query.select(SimulationRun, [:id, :status, :stop_reason, :started_at, :totals])
+
+    case SimulationRun.list_for(
+           run.simulation_id,
+           opts(socket) ++ [query: query, page: [limit: @latest_shown]]
+         ) do
+      {:ok, %{results: rows}} ->
+        assign(socket, :latest, rows)
+
+      {:error, error} ->
+        Logger.error(
+          "The runs of simulation #{run.simulation_id} were not read: #{inspect(error)}"
+        )
+
+        socket
+    end
+  end
+
+  # The page's run as it is now, among them or, an older one, after them.
+  defp with_current(latest, run) do
+    if Enum.any?(latest, &(&1.id == run.id)),
+      do: Enum.map(latest, &if(&1.id == run.id, do: run, else: &1)),
+      else: latest ++ [run]
+  end
+
   # Asks for a look at the row when the run has been quiet, or stops
   # listening once it is over.
   defp listen(%{assigns: %{run: %{status: :running}}} = socket) do
@@ -148,7 +182,9 @@ defmodule AlterneraWeb.SimulationRunLive do
         %{assigns: %{run: %{id: id, status: :running} = run}} = socket
       ) do
     socket = socket |> show(struct(run, result)) |> assign(:heard_at, now())
-    {:noreply, if(result.status == :running, do: socket, else: listen(socket))}
+
+    {:noreply,
+     if(result.status == :running, do: socket, else: socket |> load_latest() |> listen())}
   end
 
   def handle_info(:quiet?, %{assigns: %{run: %{status: :running}}} = socket) do
@@ -168,7 +204,7 @@ defmodule AlterneraWeb.SimulationRunLive do
   defp reread(%{assigns: %{run: run, tenant_query: query}} = socket) do
     case read(socket, run.simulation_id, run.id) do
       {:ok, run} ->
-        socket |> show(run) |> listen()
+        socket |> show(run) |> load_latest() |> listen()
 
       # It may be going all the same: the page stays, and tries again.
       {:error, _logged} ->
@@ -231,6 +267,13 @@ defmodule AlterneraWeb.SimulationRunLive do
   # The run ended, or began to, under an open page.
   defp event(event, _params, socket) when event in ["stop", "run_again"], do: {:noreply, socket}
 
+  defp event("section", %{"tab" => tab}, socket) when tab in ~w(setup runs) do
+    %{run: run, tenant_query: query} = socket.assigns
+    {:noreply, push_navigate(socket, to: section_path(run.simulation_id, tab, query))}
+  end
+
+  defp event("section", _params, socket), do: {:noreply, socket}
+
   defp event("filter", params, socket) do
     text = if is_binary(params["text"]), do: String.slice(params["text"], 0, 200), else: ""
 
@@ -267,7 +310,7 @@ defmodule AlterneraWeb.SimulationRunLive do
   def render(assigns) do
     ~H"""
     <Layouts.app
-      page={:record}
+      page={:workspace}
       flash={@flash}
       current_scope={@current_scope}
       current_user={@current_user}
@@ -279,6 +322,19 @@ defmodule AlterneraWeb.SimulationRunLive do
       current_uri={list_path(@tenant_query)}
       active_section={:tests}
     >
+      <:sections :if={@run} title={@run.simulation.name} kind="Simulation">
+        <SimulationFrame.sections
+          active="runs"
+          running?={@run.status == :running or Enum.any?(@latest, &(&1.status == :running))}
+        />
+        <SimulationFrame.latest
+          runs={with_current(@latest, @run)}
+          current={@run.id}
+          simulation_id={@run.simulation_id}
+          timezone={@timezone}
+          tenant_query={@tenant_query}
+        />
+      </:sections>
       <:heading
         :let={crumbs}
         :if={@run}
@@ -320,13 +376,6 @@ defmodule AlterneraWeb.SimulationRunLive do
           class="alternera-btn alternera-btn-secondary alternera-btn-sm"
         >
           Show in the monitor
-        </.link>
-        <.link
-          id="run-setup"
-          navigate={simulation_path(@run.simulation_id, @tenant_query)}
-          class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-        >
-          Setup
         </.link>
         <.alternera_button
           :if={@run.status != :running}

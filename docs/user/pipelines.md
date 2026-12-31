@@ -1612,7 +1612,7 @@ would pass.
 The flow view draws it as a call: a dashed frame round the diagram, a
 **Private** tag at the right end of the bar above it saying how many
 pipelines call it (its tooltip says how it runs), **Called
-by** under the Pipeline card with a link to each caller's flow, **Call
+by** in the [Summary](#the-summary) with a link to each caller's flow, **Call
 in** and **Return** in place of **Request** and **Response**, and a
 **Parameters** box (each parameter's type, whether it is required and,
 on a preview, the value passed) in place of the **Match** box. Its
@@ -3177,8 +3177,8 @@ pipeline recorded on the previewed exchange when it is shown unmasked,
 else empty. Change a value, add or remove a row; an empty value passes
 nothing.
 
-The [flow view](#the-flow-view) shows the same thing on the diagram: the
-Pipeline card lists the names the pipeline declares, and each step shows
+The [flow view](#the-flow-view) shows the same thing: the
+[Summary](#the-summary) lists the names the pipeline declares, and each step shows
 the context it writes (`→ request_id`) and reads (`← request_id`).
 
 ## The pipelines list
@@ -4408,8 +4408,7 @@ per branch (labelled with its description or When), then
 **Otherwise**; a try its body, then a lane per catch; a cache the steps
 it runs on a miss. Hover a lane label for a long condition in full.
 
-The Pipeline card lists the declared **Parameters** and **Context**
-(three names and a count; hover for all). Each step shows the
+Each step shows the
 [context](#context) it uses as chips: `→ request_id` written,
 `← request_id` read (three, then a count; hover for words and the rest).
 A Call step, and a choice, try or cache on its heading, show what they
@@ -4423,6 +4422,27 @@ Click a step or a container's heading to open its details beside the
 diagram: section, description, summary, called pipeline, error policy,
 timeout, a choice's branches with their whole When.
 
+### The Summary
+
+The left menu has the pipeline's **Summary** under its sections; in a
+Workbench tab it stands left of the diagram, and a click on **Summary**
+folds it. While the menu is a strip of icons, its **Summary** button opens
+it over the page. It is not shown in Parallel and Text.
+
+- **Settings** says whether the pipeline is **Enabled**, its priority,
+  deadline, connected exchange and labels, and the **Parameters** and
+  **Context** it declares (three names and a count; hover for all). Click
+  it for all the settings: also description, body limit, over-the-limit
+  policy, failure logging and body index. From Tests and Alerts it takes
+  you to Configuration.
+- **Wrapped by**, **Called by** and **Calls** list the pipelines around
+  this one, each a link to its flow, and say which are on the canvas.
+- **Triggers** lists the triggers that run it, **API** the API definitions
+  that cover its host and path, and **Possible responses** the statuses it
+  can answer with.
+
+It follows the draft, so it says what a save would.
+
 ### Editing in the flow
 
 [**New Pipeline**](app:/pipelines/new/flow) on the
@@ -4432,17 +4452,14 @@ Implementation empty until you pick **Continue**, **Upstream** or own
 steps there (an enabled pipeline is not created before something there
 makes the response; a disabled one may be), in its own draft, in the layout you last
 picked or your default. All four layouts share the draft. Give it a
-name and a host (the Pipeline card's settings and **Match** on the
+name and a host (**Settings** in the Summary and **Match** on the
 canvas; the line at the foot names what is missing) and add steps.
 **Create** saves it in any layout, and the flow becomes the new
 pipeline's. When someone else in the draft creates it, your flow follows
 and says who did; when they discard it, the flow closes. A new pipeline
 has no **Tests**, **Alerts**, **Executions**, **History**, wrappers or last match.
 
-Above the diagram a card shows the pipeline's name, enabled state,
-priority, deadline, connected exchange and labels; click it for all its
-settings (also description, body limit, over-the-limit policy, failure
-logging, body index, parameters, context). Between **Request** and **Before**, a
+Between **Request** and **Before**, a
 **Match** box shows the host and conditions on one line; click it for
 the list.
 
@@ -4466,8 +4483,8 @@ and close** (a new pipeline: the first two). On the flow page the
 browser asks before you leave.
 
 With a step picked on **Configuration**, the right panel has two tabs,
-**Pipeline** (the pipeline's settings, as a click on the Pipeline card
-shows them) and the step's details.
+**Pipeline** (the pipeline's settings, as a click on **Settings** in the
+Summary shows them) and the step's details.
 
 In edit mode:
 
@@ -4572,8 +4589,16 @@ saved pipeline. Steps that reach outside use what they recorded, the
 upstream's response is the recorded one, and wrappers show what they
 recorded.
 
-The **Preview** menu at the foot names the exchange in use and picks
-another:
+Under the diagram a strip shows what the preview gave: the status and
+response time, how many steps changed the exchange, each step that ran
+with its outcome and time, and **What the client gets** (for a private
+pipeline, **What the caller gets**) with the body. Click a row to pick
+that step on the diagram. The arrow at the strip's right end folds it to
+its first row, which the browser remembers. Parallel and Text show the
+preview in a column of its own instead.
+
+The **Preview** menu at the start of the strip names the exchange in use
+and picks another:
 
 - It offers **Connected exchange** (or *none*), **Linked exchange** (the
   one you opened the flow from: an exchange or one of its executions)
@@ -4582,7 +4607,7 @@ another:
   last match.
 - **Look up the last match again** looks for a newer match, and a
   preview on **Last match** moves to it.
-- The Pipeline card's settings show the last match, or **No match in the
+- The pipeline's settings show the last match, or **No match in the
   last day**, with a button that looks again.
 - With no exchange, the **Request** end says how to get one.
 
@@ -4670,8 +4695,8 @@ The **Request** end:
   the editor (**Add** or remove context rows; **Reset to the recorded
   values**); the changes are for the preview only and go when you switch
   exchange (connecting the current one keeps them).
-- **Editing the request.** **Inputs**, in the page's bar, opens the **Request**
-  end anywhere in the flow, with the request itself editable: method,
+- **Editing the request.** **Inputs**, beside the **Preview** menu, opens the
+  **Request** end whatever is selected, with the request itself editable: method,
   URL, headers, body (**Find in body** on its label's line marks every
   match). A value left as shown keeps the recorded one. Nothing is sent
   and the response stays the recorded one.
@@ -4843,7 +4868,7 @@ and a line saying what is drawn:
   revision, or an earlier one (newest first; the one the execution ran
   on says **recorded**). It is a dry run, as in **Configuration**:
   nothing is sent or stored, response caches are read unless you switch
-  on **Ignore cached entries**, and **Inputs** is there. The line reads
+  on **Ignore cached entries**, and **Inputs** is on. The line reads
   **Preview · rev 5 · on the exchange of ‹time›**. Wrappers are not run
   by a preview: drawn around it, each is marked **recorded**.
 
@@ -4978,8 +5003,13 @@ first on the page. Its run is drawn on the flow:
 
 A switched-off assertion is not counted.
 
+The strip under the diagram has the picked test's run: how it ended,
+**Run again**, each expectation that failed and why, and every step with
+its outcome and time (**did not run** for one the request did not
+reach). Click a step's row to pick it.
+
 The picked test's details on the right show the request, the outcome,
-the failed expectations (shown as the mask for a member who sees values
+the failed expectations in Parallel (there and in the strip, shown as the mask for a member who sees values
 masked; for anyone else, each value the tenant's lists hide reads as its
 token, in review too), **History**, **Check staleness**, **Delete** and
 **Edit** (**View** if you may not change tests); a clicked step gets a
@@ -4998,8 +5028,9 @@ own settings stay on **Configuration**:
 - **Response**: the test's expectations with their latest results.
 - **No node**: the test's name, labels, enabled state, **Store seed**
   and **Ignore** tabs, **Last run**, **History** and **Check
-  staleness**; a failed run lists each expectation and why, with
-  **Expected and actual** (JSON or XML formatted, with a copy button).
+  staleness**. The strip under the diagram lists each expectation that
+  failed and why, with **Expected and actual** (JSON or XML formatted,
+  with a copy button).
 
 **Edit** (only for members who may change tests) does three things:
 
@@ -5114,7 +5145,7 @@ outlined in blue. A wrapper marked **wraps** takes every request this
 pipeline takes; **may wrap** takes some, depending on a header, query
 parameter or pattern, decided per request. A wrapper's name opens its
 flow. With no wrappers **Show** says so instead of offering the
-switch. **Wrapped by** under the pipeline's card lists them, each a link
+switch. **Wrapped by** in the [Summary](#the-summary) lists them, each a link
 to its flow with the inner parameters it takes (what an **Outer pipeline
 parameter** here may write) and **Show around**, which draws that one around
 the flow; **Hide** on a drawn wrapper's frame takes it off again. The
@@ -5171,13 +5202,14 @@ last stored run on that draft. The request's title opens its draft there.
   open**) and how many alert rules a request's draft changes (**1
   changed**); one that cannot be opened now says why when you point at
   it. **Main menu** above them goes back to the app's own menu.
-- The page's bar has the way back to the list, the layout switch,
-  **Inputs** and **Send request**, in every layout and section. Where the
-  bar is narrow they show their icons only. The foot has what is saved,
-  what is not, the **Preview** menu, **Discard** and **Save**.
+- The page's bar has the way back to the list, the layout switch
+  and **Send request**, in every layout and section. Where the bar is
+  narrow they show their icons only. The foot has what is saved, what is
+  not, **Discard** and **Save**. The **Preview** menu and **Inputs** are
+  in the strip under the diagram.
 - A pipeline opened in the [Workbench](workbench.md) has the sections and
   the layout switch in a row at the top of its tab instead, with the
-  saved revision and the **Preview** menu under them.
+  saved revision under them.
 - **Horizontal** and **Vertical** turn the flow left to right or top to
   bottom (in vertical, a container's lanes sit side by side).
 - **Parallel** shows [the Parallel layout](#the-parallel-layout) instead of the
@@ -5238,6 +5270,10 @@ last stored run on that draft. The request's title opens its draft there.
 - Drag a side panel's inner edge to resize it (or focus it and use the
   arrow keys; double-click for the default). The widths are kept in this
   browser, and the test editor's flow works the same way.
+- On a narrow page, or with the assistant open, the panel right of the
+  canvas takes less room by itself. Where there is no room for both, it
+  lies over the canvas, and **Details** at the right edge folds it away
+  and brings it back; so does a click on a step.
 - Drag the canvas to move it; **Ctrl** (**Cmd** on a Mac) with the wheel,
   or a pinch, zooms at the pointer. The keys **+**, **-**, **0**, **F**
   and the arrows do the same with the canvas focused. The view stays as

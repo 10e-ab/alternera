@@ -57,7 +57,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
   test "opens a blank pipeline in edit mode, with Create", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/pipelines/new/flow")
 
-    assert has_element?(view, ~s|[data-flow-node="pipeline"]|, "New pipeline")
+    assert has_element?(view, ~s|h1|, "New pipeline")
     assert has_element?(view, "#pipeline-flow-actions #pipeline-flow-edit-save", "Create")
     refute has_element?(view, "#pipeline-flow-edit-discard")
     refute has_element?(view, "#pipeline-flow-edit-done")
@@ -278,7 +278,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
 
       view |> element("#pipeline-flow") |> render_hook("flow_layout", %{"layout" => "canvas"})
       assert has_element?(view, "#pipeline-flow[data-layout='canvas']")
-      assert has_element?(view, ~s|[data-flow-node="pipeline"]|, "Typed in the cards")
+      assert has_element?(view, ~s|[id$="-node-pipeline"]|, "Typed in the cards")
       flow = :sys.get_state(view.pid).socket.assigns.flow
       assert flow.editing?
       assert flow.draft.dirty?
@@ -287,7 +287,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
       edit_text(view, %{"name" => "Typed in the text", "host_pattern" => "text.example.com"})
 
       view |> element("#pipeline-flow") |> render_hook("flow_layout", %{"layout" => "canvas"})
-      assert has_element?(view, ~s|[data-flow-node="pipeline"]|, "Typed in the text")
+      assert has_element?(view, ~s|[id$="-node-pipeline"]|, "Typed in the text")
     end
 
     test "a step added in the draft and gone into in the editor is selected on the canvas",
@@ -770,7 +770,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
       view |> element("#{flow}-close-stay") |> render_click()
 
       view |> element(flow) |> render_hook("flow_layout", %{"layout" => "canvas"})
-      assert has_element?(view, ~s|#{flow} [data-flow-node="pipeline"]|, "In the tab")
+      assert has_element?(view, ~s|#{flow} [id$="-node-pipeline"]|, "In the tab")
 
       render_hook(view, "close", %{"key" => key})
       view |> element("#{flow}-close-discard") |> render_click()
@@ -885,7 +885,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
 
       assert log =~ "Failed to load exchange"
       assert has_element?(view, "#pipeline-flow-seed-notice", "Request not found.")
-      assert has_element?(view, ~s|[data-flow-node="pipeline"]|, "New pipeline")
+      assert has_element?(view, ~s|h1|, "New pipeline")
     end
 
     test "the tab opens on the seed, and the same seed again is that tab",

@@ -182,7 +182,7 @@ developers can accept and delete; every member who can open the flow
 can run tests.
 
 One failure can be fixed on its own, without the review or the editor.
-In the picked test's **Last run** table and under the diff of a failed
+In the picked test's run, in the strip under the diagram, and under the diff of a failed
 expectation (the **Response** end, or a step's spy), **Accept** makes
 the actual value that expectation's, and **Ignore header** or **Ignore**
 a JSON path adds an ignore rule to the test. Each saves the test at once

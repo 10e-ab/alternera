@@ -38,8 +38,6 @@ defmodule AlterneraWeb.PageTypesTest do
       Web.PipelinesLive.ApiDocsLive,
       Web.RequestLive.New,
       Web.RequestLive.Show,
-      Web.SimulationLive,
-      Web.SimulationRunLive,
       Web.SolvedBeforeLive.Entry,
       Web.SpecsLive.Show,
       Web.SystemsLive.Show,
@@ -53,7 +51,7 @@ defmodule AlterneraWeb.PageTypesTest do
       Web.RequestLive.Types,
       Web.SettingsLive
     ],
-    workspace: [Web.PipelinesLive.Flow],
+    workspace: [Web.PipelinesLive.Flow, Web.SimulationLive, Web.SimulationRunLive],
     guide: [Web.DocsLive]
   }
 

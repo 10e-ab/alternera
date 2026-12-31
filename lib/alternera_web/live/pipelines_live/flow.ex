@@ -104,6 +104,7 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   alias AlterneraWeb.PipelinesLive.FlowRuns
   alias AlterneraWeb.PipelinesLive.FlowSections
   alias AlterneraWeb.PipelinesLive.FlowState
+  alias AlterneraWeb.PipelinesLive.FlowSummary
   alias AlterneraWeb.PipelinesLive.FlowTestActions
   alias AlterneraWeb.PipelinesLive.FlowTestEditing
   alias AlterneraWeb.PipelinesLive.FlowTests
@@ -673,6 +674,17 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
     {:noreply, push_patch(socket, to: path <> "?" <> URI.encode_query(query), replace: true)}
   end
 
+  # The Summary's Settings card (`FlowSummary`), which may change the tab.
+  def handle_event("select_node", %{"path" => "pipeline"}, socket) do
+    user = socket.assigns.current_user
+
+    {:noreply,
+     socket
+     |> update(:flow, &FlowTestEditing.open_settings(&1, user))
+     |> patch_url_params()
+     |> run_background()}
+  end
+
   # A step selected As recorded starts the dry run for its editor's
   # template values (`FlowState.take_dry_run/2`).
   def handle_event("select_node", %{"path" => path}, socket) do
@@ -1028,6 +1040,7 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
 
     if to_string(tenant_id) == to_string(flow_tenant) do
       ApiSection.refresh(ApiSection.section_id("pipeline-flow"))
+      FlowSummary.refresh("pipeline-flow")
       if pipeline.id, do: ApiSection.refresh(ApiSection.editor_section_id("", pipeline.id))
     end
 
@@ -1127,6 +1140,13 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
         kind="Pipeline"
       >
         <.live_component module={FlowSections} id="pipeline-flow" flow={@flow} />
+        <.live_component
+          module={FlowSummary}
+          id={FlowSummary.summary_id("pipeline-flow")}
+          flow_id="pipeline-flow"
+          flow={@flow}
+          current_user={@current_user}
+        />
       </:sections>
       <:heading :let={crumbs} crumbs={[{"Pipelines", ~p"/pipelines"}]}>
         <.flow_heading

@@ -11,6 +11,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepChanges do
 
   use Phoenix.Component
 
+  alias Alternera.Pipelines.Preview
   alias Alternera.Testing.ResponseDiffer
   alias AlterneraWeb.Components.BeforeAfterComponents
   alias AlterneraWeb.Components.PipelineExecutionComponents
@@ -251,6 +252,58 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepChanges do
     </section>
     """
   end
+
+  @doc """
+  What the client gets, from the dry run's masked result: the response as
+  it leaves the pipelines around this one when they ran their way out, else
+  as this pipeline leaves it (`Preview.final/1`), with its `body` (nil when
+  the preview holds none, and `reason` why when it knows) and the `error`
+  that ended it. nil when the run ended with no response.
+  """
+  @spec client_answer(map()) ::
+          %{
+            status: integer() | nil,
+            content_type: String.t() | nil,
+            body: binary() | nil,
+            reason: String.t() | nil,
+            error: String.t() | nil
+          }
+          | nil
+  def client_answer(result) do
+    final = Preview.final(result)
+
+    case {result, final.status} do
+      {_result, nil} ->
+        nil
+
+      {%{way_out: %{response: %{after: head}, body: body}}, status} ->
+        client_answer(status, head, binary_or_nil(body.after), nil, final)
+
+      {%{response: %{after: head}}, status} ->
+        passed = get_in(result, [:passed, :response])
+
+        client_answer(
+          status,
+          head,
+          body_of(get_in(result, [:bodies, :response]), :after, passed),
+          is_map(passed) && Map.get(passed, :unavailable),
+          final
+        )
+    end
+  end
+
+  defp client_answer(status, head, body, reason, final) do
+    %{
+      status: status,
+      content_type: header(head.headers, "content-type"),
+      body: body,
+      reason: reason || nil,
+      error: final.error && "#{final.error.type}: #{final.error.message}"
+    }
+  end
+
+  defp binary_or_nil(body) when is_binary(body), do: body
+  defp binary_or_nil(_none), do: nil
 
   # A side's body at `at` (`:before` or `:after`): the body steps' result
   # when they ran, else the body as it passed untouched.

@@ -1,4 +1,5 @@
 import { loadSeenMarks, saveSeenMarks } from "./editing_focus";
+import { detailsRoom, foldedAfter, visibleRight } from "../flow_details";
 import { clampDrag, nearestCorner, nextCorner, readCorner, writeCorner } from "../flow_toolbar";
 
 // FlowCanvas: the pipeline flow view's canvas (PipelinesLive.Flow), and the
@@ -19,6 +20,11 @@ import { clampDrag, nearestCorner, nextCorner, readCorner, writeCorner } from ".
 //     editor's [data-flow-widths] that also holds its form (the panels'
 //     CSS reads it), kept out of patches and remembered per browser in
 //     localStorage.
+//   * the details right of the canvas: data-details-room on the hook element
+//     says whether they have room beside it (flow_details.js). Where they
+//     have not, [data-flow-details-toggle] opens them over it and folds
+//     them (data-details-folded); a pick opens them, as does a click on what
+//     picks the same thing again ([data-flow-opens-details]).
 //   * the toolbar over the canvas [data-flow-toolbar]: its handle
 //     ([data-flow-toolbar-grip]) drags it to a corner, a click or Enter
 //     moves it to the next; data-corner on it, remembered per browser
@@ -97,6 +103,50 @@ const PAIR_STEP = 14;
 const PAIR_RADIUS = 6;
 
 const STORAGE_KEY = "pipeline-flow-orientation";
+
+// Whether the results strip under the canvas is folded to its first row.
+const RESULTS_FOLDED_KEY = "pipeline-flow-results-folded";
+
+function readResultsFolded() {
+  try {
+    return localStorage.getItem(RESULTS_FOLDED_KEY) === "true";
+  } catch (err) {
+    console.warn("FlowCanvas: could not read whether the results are folded", err);
+    return false;
+  }
+}
+
+function writeResultsFolded(folded) {
+  try {
+    localStorage.setItem(RESULTS_FOLDED_KEY, String(folded));
+  } catch (err) {
+    console.warn("FlowCanvas: could not remember whether the results are folded", err);
+  }
+}
+
+// Whether the Summary beside the canvas (a Workbench tab's) is folded to a
+// strip: by the user's last word on Configuration and on the other tabs, which
+// have a list of their own there; until then only where there is room.
+const SUMMARY_FOLDED_KEY = "pipeline-flow-summary-folded";
+const SUMMARY_ROOM = 1280;
+
+function readSummaryFolded(place) {
+  try {
+    const value = localStorage.getItem(`${SUMMARY_FOLDED_KEY}-${place}`);
+    return value === null ? null : value === "true";
+  } catch (err) {
+    console.warn("FlowCanvas: could not read whether the Summary is folded", err);
+    return null;
+  }
+}
+
+function writeSummaryFolded(place, folded) {
+  try {
+    localStorage.setItem(`${SUMMARY_FOLDED_KEY}-${place}`, String(folded));
+  } catch (err) {
+    console.warn("FlowCanvas: could not remember whether the Summary is folded", err);
+  }
+}
 
 // The layouts that draw the pipeline editor in place of the canvas.
 function editorLayout(layout) {
@@ -266,6 +316,28 @@ export default {
     };
 
     this.corner = readCorner(window.localStorage);
+    this.resultsFolded = readResultsFolded();
+    this.summaryFolded = { configuration: readSummaryFolded("configuration"), other: readSummaryFolded("other") };
+    this.detailsPick = this.pickShown();
+    this.detailsFolded = !this.detailsPick;
+    this.onResultsToggle = (e) => {
+      if (e.target.closest("[data-flow-details-toggle]")) {
+        this.foldDetails(!this.detailsFolded);
+        return;
+      }
+      if (e.target.closest("[data-flow-summary-toggle]")) {
+        const place = this.summaryPlace();
+        this.summaryFolded[place] = !this.isSummaryFolded();
+        writeSummaryFolded(place, this.summaryFolded[place]);
+        this.applySummaryFold();
+        return;
+      }
+      if (!e.target.closest("[data-flow-results-toggle]")) return;
+      this.resultsFolded = !this.resultsFolded;
+      writeResultsFolded(this.resultsFolded);
+      this.applyResultsFold();
+    };
+    this.el.addEventListener("click", this.onResultsToggle);
     this.onToolbarDown = (e) => this.toolbarDown(e);
     this.onToolbarMove = (e) => this.toolbarMove(e);
     this.onToolbarUp = () => this.toolbarUp();
@@ -283,6 +355,8 @@ export default {
     // (`[data-flow-controls-for]` naming this canvas: the page's bar's, the
     // test editor's).
     this.onOuterClick = (e) => {
+      const opener = e.target.closest("[data-flow-opens-details]");
+      if (opener && opener.dataset.flowOpensDetails === this.el.id) this.foldDetails(false);
       const outer = e.target.closest("[data-flow-controls-for]");
       if (outer && outer.dataset.flowControlsFor === this.el.id && !this.el.contains(outer)) this.control(e);
     };
@@ -297,6 +371,9 @@ export default {
 
     this.layout = this.el.dataset.layout;
     this.applyCorner();
+    this.applyResultsFold();
+    this.applySummaryFold();
+    this.applyDetails();
     this.applyOrientation();
     this.applyResultSize();
     this.syncResizeValues();
@@ -336,6 +413,12 @@ export default {
     const selectedBefore = this.selected;
     this.selected = this.el.dataset.flowSelected || null;
     this.applyCorner();
+    this.applyResultsFold();
+    this.applySummaryFold();
+    const pick = this.pickShown();
+    this.detailsFolded = foldedAfter(this.detailsPick, pick, this.detailsFolded);
+    this.detailsPick = pick;
+    this.applyDetails();
     this.applyOrientation();
     this.apply();
     this.observeSizes();
@@ -361,6 +444,7 @@ export default {
 
   destroyed() {
     if (this.onMarkSeen) this.el.removeEventListener("click", this.onMarkSeen);
+    this.el.removeEventListener("click", this.onResultsToggle);
     this.keepView();
     this.sized.disconnect();
     cancelAnimationFrame(this.sizedFrame);
@@ -373,6 +457,78 @@ export default {
     document.removeEventListener("click", this.onOuterClick);
     window.removeEventListener("pointermove", this.onPointerMove);
     window.removeEventListener("pointerup", this.onPointerUp);
+  },
+
+  // The server draws the strip unfolded; a patch puts that back.
+  applyResultsFold() {
+    const strip = this.el.querySelector("[data-flow-results]");
+    if (!strip) return;
+    const toggle = strip.querySelector("[data-flow-results-toggle]");
+    // Nothing under its row to fold.
+    const folded = this.resultsFolded && !!toggle;
+    strip.toggleAttribute("data-folded", folded);
+    if (!toggle) return;
+    toggle.setAttribute("aria-expanded", String(!folded));
+    const chevron = toggle.querySelector(".alternera-chevron");
+    if (chevron) chevron.toggleAttribute("data-open", !folded);
+  },
+
+  summaryPlace() {
+    return this.el.dataset.pipelineTab ? "other" : "configuration";
+  },
+
+  isSummaryFolded() {
+    const place = this.summaryPlace();
+    return this.summaryFolded[place] ?? (place === "other" || this.el.clientWidth < SUMMARY_ROOM);
+  },
+
+  // The server draws the Summary unfolded, as it does the strip.
+  applySummaryFold() {
+    const rail = this.el.querySelector("[data-flow-summary]");
+    if (!rail) return;
+    const folded = this.isSummaryFolded();
+    rail.toggleAttribute("data-folded", folded);
+    const toggle = rail.querySelector("[data-flow-summary-toggle]");
+    if (!toggle) return;
+    toggle.setAttribute("aria-expanded", String(!folded));
+    const chevron = toggle.querySelector(".alternera-chevron");
+    if (chevron) chevron.toggleAttribute("data-open", !folded);
+  },
+
+  // What the user asked to see in the details, a pick, a test's form or a
+  // step of it, by the server's word.
+  pickShown() {
+    const { testEditing, flowSelected } = this.el.dataset;
+    return [testEditing && "test", flowSelected].filter(Boolean).join(" ") || null;
+  },
+
+  // The server knows neither, so a patch takes both off.
+  applyDetails() {
+    this.el.dataset.detailsRoom = detailsRoom(this.el.clientWidth);
+    this.el.toggleAttribute("data-details-folded", this.detailsFolded);
+    const toggle = this.el.querySelector("[data-flow-details-toggle]");
+    if (!toggle) return;
+    toggle.setAttribute("aria-expanded", String(!this.detailsFolded));
+  },
+
+  foldDetails(folded) {
+    if (folded === this.detailsFolded) return;
+    this.detailsFolded = folded;
+    this.applyDetails();
+    if (this.el.dataset.detailsRoom !== "over") return;
+    // A CodeMirror editor drawn while hidden measures itself on this.
+    window.dispatchEvent(new Event("resize"));
+    if (!folded) this.reveal();
+  },
+
+  // The details where they lie over the canvas, or null. The two places are
+  // app.css's too; flow_summary_test.exs holds the markup to them.
+  detailsOver() {
+    if (this.el.dataset.detailsRoom !== "over" || this.detailsFolded) return null;
+    const panel = this.el.querySelector(
+      ".alternera-flow-body > .alternera-flow-details-tabbed, .alternera-flow-body > .contents > .alternera-flow-details",
+    );
+    return panel && getComputedStyle(panel).position === "absolute" ? panel.getBoundingClientRect() : null;
   },
 
   // ---- The toolbar over the canvas ----
@@ -808,6 +964,9 @@ export default {
     if (this.observed && this.observed.viewport === this.viewport && this.observed.world === world) return;
     this.sized.disconnect();
     this.observed = { viewport: this.viewport, world };
+    // The flow's own width decides the details' room; details over the canvas
+    // leave the canvas's size alone.
+    this.sized.observe(this.el);
     if (this.viewport) this.sized.observe(this.viewport);
     if (world) this.sized.observe(world);
   },
@@ -816,6 +975,8 @@ export default {
   // under the user at every pick would lose their place, so it only pans.
   // Closing the panel fits again.
   sizeChanged() {
+    this.applySummaryFold();
+    this.applyDetails();
     this.drawPairLines();
     if (this.selected) this.reveal();
     else if (!this.moved) this.fit();
@@ -831,7 +992,7 @@ export default {
     const view = this.viewRect();
     const box = node.getBoundingClientRect();
     if (!view.width || !view.height) return;
-    this.x += panBy(box.left, box.right, view.left, view.right);
+    this.x += panBy(box.left, box.right, view.left, visibleRight(view, box, this.detailsOver()));
     this.y += panBy(box.top, box.bottom, view.top, view.bottom);
     this.apply();
   },
@@ -937,6 +1098,7 @@ export default {
       this.selected = node.dataset.flowNode;
       this.markSelected();
       this.pushEventTo(this.el, "select_node", { path: this.selected });
+      if (this.selected === this.el.dataset.flowSelected) this.foldDetails(false);
       // Picked with the panel already open, the viewport keeps its size.
       this.reveal();
     }

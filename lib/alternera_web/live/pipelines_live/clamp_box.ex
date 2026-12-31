@@ -1,6 +1,6 @@
 defmodule AlterneraWeb.PipelinesLive.ClampBox do
   @moduledoc """
-  The rows of a box beside the flow's Pipeline card (Called by, Wrapped
+  The rows of a list in the flow's Summary (`FlowSummary`: Called by, Wrapped
   by, Calls), or a Script step's callees on its card, held at a
   set height so a long list does not stretch the canvas: past it they fade
   out and **Show more** opens them whole (**Show less** folds them again).

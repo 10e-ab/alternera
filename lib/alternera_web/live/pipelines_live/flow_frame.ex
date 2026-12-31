@@ -5,9 +5,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowFrame do
 
   On the flow page (`PipelinesLive.Flow`) the app's frame holds it: the
   sections (Configuration, Tests, Alerts, Executions, History) are the
-  sidebar's (`FlowSections`), the layout switch, Inputs and Send request the
-  page's bar's (`bar_actions/1`), and the status and the preview's exchange
-  the bar's at the foot (`status/1`), beside Save. A Workbench tab has
+  sidebar's (`FlowSections`), the layout switch and Send request the page's
+  bar's (`bar_actions/1`), and the status the bar's at the foot
+  (`status/1`), beside Save. A Workbench tab has
   neither sidebar nor bar, so `flow_view/1` draws the same pieces as rows
   over the canvas (`section_row/1` for the sections).
 
@@ -15,6 +15,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowFrame do
   what the canvas shows. The `FlowCanvas` hook moves it from corner to
   corner; it is inside the canvas, so a panel beside the canvas never
   covers it.
+
+  Under the canvas, the results strip (`FlowResults`) has the preview's
+  exchange (`preview_choice/1`) and Inputs (`inputs_button/1`).
 
   The ids are the flow's (`id`) with a suffix, the same in both places.
   """
@@ -196,9 +199,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowFrame do
   end
 
   @doc """
-  The layout switch, Inputs and Send request: the end of the page's bar, or
-  of the Workbench tab's first row. Every layout and section has Inputs, with
-  its reason when it is off, so the switch before it never moves.
+  The layout switch and Send request: the end of the page's bar, or of the
+  Workbench tab's first row. Inputs is with the preview it feeds
+  (`inputs_button/1`).
   """
   attr :id, :string, required: true, doc: "the flow's DOM id"
   attr :state, :map, required: true
@@ -206,32 +209,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowFrame do
   attr :current_user, :any, required: true
 
   def bar_actions(assigns) do
-    assigns = assign(assigns, :inputs_off, inputs_off(assigns.state))
-
     ~H"""
     <.layout_switch id={@id} state={@state} target={@target} />
-    <%!-- The way to what the dry run takes, wherever the selection is. --%>
-    <button
-      type="button"
-      id={"#{@id}-inputs-button"}
-      phx-click="preview_open_inputs"
-      phx-target={@target || "##{@id}"}
-      disabled={@inputs_off != nil}
-      title={@inputs_off || "What the preview is given: the request, parameters and context"}
-      class="alternera-btn alternera-btn-secondary alternera-btn-sm shrink-0"
-    >
-      <.icon name="hero-adjustments-horizontal" class="w-4 h-4" />
-      <span class="alternera-bar-label ml-1">Inputs</span>
-      <.alternera_badge
-        :if={@inputs_off == nil and FlowInputs.edited?(@state.preview)}
-        id={"#{@id}-inputs-edited"}
-        color="amber"
-        variant="small"
-        class="ml-1"
-      >
-        edited
-      </.alternera_badge>
-    </button>
     <.send_through id={@id} state={@state} target={@target} current_user={@current_user} />
     <%!-- The picked execution's request, else the chooser of the pipelines
          list (`FlowExecutions.replay/3`). --%>
@@ -258,15 +237,46 @@ defmodule AlterneraWeb.PipelinesLive.FlowFrame do
     """
   end
 
+  @doc """
+  Inputs, beside the exchange the preview runs against: the results strip
+  (`FlowResults`) on Configuration, the bar over the diagram on Executions
+  (`FlowExecutionsPanel.mode_bar/1`), there with its reason when it is off.
+  """
+  attr :id, :string, required: true, doc: "the flow's DOM id"
+  attr :state, :map, required: true
+  attr :target, :any, default: nil
+
+  def inputs_button(assigns) do
+    assigns = assign(assigns, :inputs_off, inputs_off(assigns.state))
+
+    ~H"""
+    <button
+      type="button"
+      id={"#{@id}-inputs-button"}
+      phx-click="preview_open_inputs"
+      phx-target={@target || "##{@id}"}
+      data-flow-opens-details={@id}
+      disabled={@inputs_off != nil}
+      title={@inputs_off || "What the preview is given: the request, parameters and context"}
+      class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"
+    >
+      <.icon name="hero-adjustments-horizontal" class="mr-1 h-3.5 w-3.5" /> Inputs
+      <.alternera_badge
+        :if={@inputs_off == nil and FlowInputs.edited?(@state.preview)}
+        id={"#{@id}-inputs-edited"}
+        color="amber"
+        variant="small"
+        class="ml-1"
+      >
+        edited
+      </.alternera_badge>
+    </button>
+    """
+  end
+
   # Why the preview's inputs cannot be opened, nil when they can.
   defp inputs_off(state) do
     cond do
-      state.details_tab in [:tests, :alerts, :history] ->
-        "The preview's inputs are on Configuration and Executions"
-
-      FlowParallel.shown?(state) ->
-        "In Parallel and Text the inputs are in the Preview column"
-
       FlowState.recorded_view?(state) ->
         "As recorded runs nothing: Preview takes inputs"
 
@@ -572,7 +582,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowFrame do
   The status line: the saved revision, when and by whom (`FlowState.saved`),
   whether editing or not; while editing also what the draft holds and its
   save check (the buttons are `FlowComponents.edit_actions/1`); the last
-  notice; the exchange the preview runs against; and that the pipeline is
+  notice; on Executions the response cache switches; and that the pipeline is
   private. At the foot of the page, a row over the canvas in the Workbench.
   """
   attr :id, :string, required: true, doc: "the flow's DOM id"
@@ -588,7 +598,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowFrame do
     >
       <.status_line id={@id} state={@state} target={@target} current_user={@current_user} />
       <.preview_choice
-        :if={not FlowParallel.shown?(@state)}
+        :if={@state.details_tab == :executions and not FlowParallel.shown?(@state)}
         id={@id}
         state={@state}
         target={@target}
@@ -753,18 +763,22 @@ defmodule AlterneraWeb.PipelinesLive.FlowFrame do
     """
   end
 
-  # The exchange the preview runs against, a menu (`PreviewPanel.menu/1`),
-  # and for a pipeline with a response cache what the dry run does with it:
-  # it reads the entries (it never writes one), the switch runs it as if
-  # none were stored, Clear empties the saved pipeline's on this instance
-  # (`FlowState.clear_response_caches/1`). Executions previews the execution
-  # picked, and Parallel and Text have the choice in their Preview column.
+  @doc """
+  The exchange the preview runs against, a menu (`PreviewPanel.menu/1`),
+  and for a pipeline with a response cache what the dry run does with it:
+  it reads the entries (it never writes one), the switch runs it as if
+  none were stored, Clear empties the saved pipeline's on this instance
+  (`FlowState.clear_response_caches/1`). In the results strip
+  (`FlowResults`) on Configuration. Executions previews the execution
+  picked, so it has the cache's switches alone, on the status line;
+  Parallel and Text have the choice in their Preview column.
+  """
   attr :id, :string, required: true
   attr :state, :map, required: true
   attr :target, :any, required: true
   attr :current_user, :any, required: true
 
-  defp preview_choice(assigns) do
+  def preview_choice(assigns) do
     %{state: state} = assigns
     preview? = state.preview not in [nil, :none]
 

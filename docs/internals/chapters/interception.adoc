@@ -3253,8 +3253,8 @@ with SQL, as `EnvironmentReleases` reads them, and kept under
 `{tenant_id, :api_access, :environments}`, dropped with the tables and
 by `AccessTable.forget_environments/1` when an environment is created,
 changed or deleted, so coverage asked for while rendering reads ETS. The editor and the flow's panel
-show `AccessFields.api_note/1` from it, and the canvas's Pipeline card
-`FlowComponents`' `api_shield/1`; `AccessFields.covered_whole?/1`
+show `AccessFields.api_note/1` from it, and the flow's Summary
+`FlowSummary`'s `api_shield/1`; `AccessFields.covered_whole?/1`
 (`decides?` and `live?`) hides the block's fields, posting the stored
 block unchanged. Drift skips the `:security`
 fact for a definition with `access_check` on. The Clients tab's

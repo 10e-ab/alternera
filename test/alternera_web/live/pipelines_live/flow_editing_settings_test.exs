@@ -28,8 +28,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditingSettingsTest do
     } do
       view = open(conn, pipeline)
 
-      assert has_element?(view, ~s|[data-flow-node="pipeline"]|, pipeline.name)
-      assert has_element?(view, ~s|[data-flow-node="pipeline"]|, "team=core")
+      assert has_element?(view, ~s|h1|, pipeline.name)
+      assert has_element?(view, ~s|[id$="-node-pipeline"]|, "team=core")
       assert has_element?(view, ~s|[data-flow-node="match"]|, "flow-edit-")
       assert has_element?(view, ~s|[data-flow-node="match"]|, "every request")
 

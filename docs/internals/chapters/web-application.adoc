@@ -1176,6 +1176,23 @@ The side panels' widths are the hook's too: dragging a
 the test editor's `data-flow-widths` wrapper that also holds its form,
 which the panels' CSS reads, kept out of patches and stored per browser
 (`pipeline-flow-panel-widths`). The server never sees them.
+
+How much room the details column gets follows the width of the flow
+itself, not of the window, since the open assistant, the sidebar and a
+Workbench split all take from it. `FlowCanvas` measures its element with
+its `ResizeObserver` and writes `data-details-room` (`detailsRoom/1` in
+`assets/js/flow_details.js`): `wide` over 1024 pixels, where a pick's
+details are 30rem; `narrow` over 896, where they are 24rem unless
+the user dragged them (an execution's or a version's panel is 20rem in both); and `over` below that, where the column lies over the
+canvas, which keeps its size, and the `data-flow-details-toggle` strip
+folds it (`data-details-folded`). A new pick or a test opened for editing
+unfolds it, no pick folds it (`foldedAfter/3`), and a click on what is
+picked already, on the canvas or on an element with
+`data-flow-opens-details`, unfolds it in the browser alone. The fold is not
+stored. Under 640 pixels of window the column stands below the canvas as
+before, and Parallel and Text have none. The test editor's own flow keeps
+its form beside the canvas.
+
 The hook keeps the diagram in view with a `ResizeObserver` on the viewport
 and the world, which covers a side panel, a Workbench split and a world
 that grows as nodes measure. On a size change it pans a selected node into
@@ -1533,7 +1550,7 @@ Parallel and Text. On the page the status line's `UnsavedGuard` asks the browser
 What stands around the canvas is `PipelinesLive.FlowFrame`'s, the same
 pieces with the same ids in both places a flow is drawn. On the page
 (`PipelinesLive.Flow`, `Layouts.app` with `fill`) the sections are the
-sidebar's `<.side_nav>`, the layout switch, Inputs and Send request
+sidebar's `<.side_nav>`, the layout switch and Send request
 (`bar_actions/1`) are the page bar's `:actions` slot, and `status/1` is in
 the foot beside `edit_actions/1`. A Workbench tab has neither sidebar nor
 bar, so `flow_view/1` draws `section_row/1`, `bar_actions/1` and
@@ -1546,6 +1563,45 @@ component's assigns are equal and send nothing. The layout switch is
 outside the hook element, so its wrapper names the canvas in
 `data-flow-controls-for`, and `FlowCanvas` answers and marks the controls
 of every element naming it.
+
+The pipeline's settings and what is around it are not on the canvas but in
+the Summary (`PipelinesLive.FlowSummary`): under `FlowSections` in the
+sidebar on the page (`Components.SidebarSummary`), a rail in the Workbench
+tab's flow, whose fold `FlowCanvas` keeps in the browser. It is a component
+for the reason `FlowSections` is, and it keeps what it reads or works out:
+the API definitions (`PipelineStatus.of/3`, a drift report for each
+definition on the host, made by a task so the flow does not wait for it)
+once per saved pipeline, read again on `:api_definitions_changed` through `refresh/1`, and the possible
+responses until the drawn pipeline or those around it change. Its Settings
+card sends the canvas's `select_node` with the path `pipeline`; on Tests
+and Alerts, which have no place for the settings, that shows Configuration
+first (`FlowTestEditing.open_settings/2`). It is not
+drawn while Parallel or Text is. A folded sidebar has no room for it, so
+`SidebarSummary` draws a button there that opens it over the page; opening
+and closing are attributes the browser sets, which patches keep.
+
+A simulation's page and a run's have the same frame from
+`Tests.SimulationFrame`: Setup and Runs as sections, the setup's Summary or
+the latest runs under them. `SimulationLive` is one LiveView for both
+sections (`simulation_tab=runs` is a patch) and only hides the form on Runs,
+so what is typed stays. It fills the window, and its form scrolls
+(`.alternera-page-fill-scroll`) over the latest run's strip and the foot
+(`.alternera-page-foot`) with Discard and Save.
+
+Under the canvas, in the same `.alternera-flow-stage` column, is the results
+strip (`PipelinesLive.FlowResults`), on Configuration and on Tests with a
+test shown on the diagram. On Configuration it holds the preview's exchange
+and cache switches (`FlowFrame.preview_choice/1`), Inputs
+(`FlowFrame.inputs_button/1`), the steps that ran and the answer
+(`FlowStepChanges.client_answer/1`); on Tests the shown run, the failed
+expectations (`FlowTestsPanel.failures/1`, which the test's panel draws
+where the strip does not, `FlowResults.failures?/1`) and every step. Its
+outcomes and times are the ones the canvas is drawn from
+(`FlowState.outcomes/1`, `FlowTimings`), and a row sends the canvas's own
+`select_node`. On Executions, Inputs is in `FlowExecutionsPanel.mode_bar/1`
+and the cache switches stay in `status/1`. `FlowCanvas` folds the strip
+(`data-folded`), again after each patch, from the browser's
+`pipeline-flow-results-folded`.
 
 `toolbar/1` (zoom, Fit, Fullscreen, the Show menu) is inside
 `.alternera-flow-viewport`, so a panel beside the canvas never covers it
@@ -3309,7 +3365,7 @@ does. A check or save still running when the tab is left is lost with
 the component, and the wizard reopens saying so. A saved, non-private
 pipeline's API section (`PipelinesLive.ApiSection`, a LiveComponent) is
 drawn in the flow's Pipeline panel (`FlowPipelinePanel`, which the
-pipeline's card opens), after its Triggers and before its Possible
+Summary's Settings card opens), after its Triggers and before its Possible
 responses (not while Parallel or Text hide the canvas, nor at an earlier
 revision), and at the end of the editor's Details column in the same
 order, so the canvas layouts and Parallel show one. It is mounted only
@@ -3318,7 +3374,7 @@ sections of the sidebar drawn as its Parameters and Context are
 (`PipelinesLive.PipelineSideSections`: a rule above, a heading with its
 buttons on the right), their rows in full: the sidebar scrolls, so
 nothing is held at a height. The rows of Called by, Wrapped by and Calls
-beside the Pipeline card and a Script step's callees sit in
+in the flow's Summary and a Script step's callees sit in
 `PipelinesLive.ClampBox.clamp_box/1`: held at `--alternera-clamp-max`
 (6rem, about five rows) with a fade, and a Show more that the
 `FlowBoxClamp` hook shows only when they pass it by more than `SLACK_PX`
@@ -4897,7 +4953,8 @@ the bar, where it shows while the sidebar is folded (or a drawer, on a page with
 the page's own name is the same.
 
 A page names its type in the required `page` attribute: `:list`,
-`:record`, `:settings`, `:workspace` (the pipeline's flow) or `:guide`. It
+`:record`, `:settings`, `:workspace` (the pipeline's flow, a simulation)
+or `:guide`. It
 is on `<main>` as `data-page`, where `app.css` keeps the cards of a
 settings page without a table at 56rem. `AlterneraWeb.PageTypesTest` holds the type of
 every route.

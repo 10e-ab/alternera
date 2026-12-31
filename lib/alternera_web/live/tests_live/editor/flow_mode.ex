@@ -775,7 +775,7 @@ defmodule AlterneraWeb.TestsLive.Editor.FlowMode do
 
   defp sheet(assigns) do
     ~H"""
-    <%!-- What the test is, over its flow: the Pipeline card's counterpart. --%>
+    <%!-- What the test is, over its flow: as a pipeline's Settings card says it. --%>
     <button
       type="button"
       id={@id <> "-node-test"}

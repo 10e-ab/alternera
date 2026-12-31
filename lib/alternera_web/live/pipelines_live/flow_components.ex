@@ -24,11 +24,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   import AlterneraWeb.Components.EnabledSwitch, only: [switch_button: 1]
   import AlterneraWeb.Components.HelpLink, only: [help_link: 1]
 
-  alias Alternera.Pipelines.ApiDefinitions.AccessTable
-  alias Alternera.Pipelines.ContextDeclarations
-  alias Alternera.Pipelines.Declarations
   alias Alternera.Pipelines.Flow
-  alias Alternera.Pipelines.Nesting
   alias Alternera.Pipelines.Node
   alias Alternera.Pipelines.PreviewInputs
   alias Alternera.Pipelines.Releases
@@ -40,7 +36,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   alias AlterneraWeb.Live.Shared.PipelineEditorHost
   alias AlterneraWeb.PipelinesLive.ClampBox
   alias AlterneraWeb.PipelinesLive.EditingPresence
-  alias AlterneraWeb.PipelinesLive.Editor.AccessFields
   alias AlterneraWeb.PipelinesLive.Editor.StepFields
   alias AlterneraWeb.PipelinesLive.ExchangePairs
   alias AlterneraWeb.PipelinesLive.FlowAddPanel
@@ -59,9 +54,11 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   alias AlterneraWeb.PipelinesLive.FlowRequest
   alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.FlowRequestForm
+  alias AlterneraWeb.PipelinesLive.FlowResults
   alias AlterneraWeb.PipelinesLive.FlowRuns
   alias AlterneraWeb.PipelinesLive.FlowState
   alias AlterneraWeb.PipelinesLive.FlowStepChanges
+  alias AlterneraWeb.PipelinesLive.FlowSummary
   alias AlterneraWeb.PipelinesLive.FlowTestEditing
   alias AlterneraWeb.PipelinesLive.FlowTestFacts
   alias AlterneraWeb.PipelinesLive.FlowTests
@@ -266,6 +263,9 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
         # The editor is kept, hidden, while History draws a version.
         editor?: FlowParallel.parallel?(assigns.state),
         parallel?: FlowParallel.shown?(assigns.state),
+        canvas_hidden?:
+          history_text?(assigns.state) or FlowParallel.shown?(assigns.state) or
+            FlowTestEditing.layout(assigns.state) != :canvas,
         # Parallel: the editor holds the steps, the details have no pick.
         # Tests shows the test in the column (`FlowTestSidebar`), never a
         # step's own details, even with no test to show.
@@ -286,6 +286,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
           context_values: FlowState.context_values(assigns.state),
           call_inputs: FlowState.call_inputs(assigns.state),
           timings: FlowTimings.build(assigns.state),
+          upstream_state: upstream_state(assigns.state),
           current_user: assigns.current_user,
           diff: history_diff(assigns.state),
           match: FlowState.dry_match(assigns.state),
@@ -323,7 +324,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
           target: assigns.target,
           raises: raises_summary(assigns.state),
           responses: responses_summary(assigns.state),
-          raises_source_attrs: raises_source_attrs(assigns.target),
+          raises_source_attrs: raises_source_attrs(assigns.id, assigns.target),
           test_result: FlowTests.shown_run(assigns.state),
           # The steps' Play buttons (`FlowRuns.play_button/1`); nil when
           # the steps cannot be run.
@@ -394,9 +395,26 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
           :if={@host_tag}
           class="alternera-flow-header flex flex-wrap items-center gap-2 border-b border-gray-200 px-3 py-2 dark:border-gray-700"
         >
-          <FlowVersions.switcher id={@id} state={@state} workbench? />
           <FlowFrame.section_row id={@id} state={@state} target={@target} />
-          <span class="flex-1"></span>
+          <%!-- What is open: its whole name (the tab above cuts it) and the
+               version, centred between the sections and the controls. --%>
+          <div class="flex min-w-48 flex-1 items-center justify-center gap-2">
+            <span
+              id={"#{@id}-name"}
+              class="min-w-0 truncate text-sm font-semibold text-gray-900 dark:text-white"
+              title={pipeline_name(@state)}
+            >
+              {pipeline_name(@state)}
+            </span>
+            <FlowVersions.switcher id={@id} state={@state} workbench? />
+            <span
+              :if={@state.pipeline.enabled == false}
+              id={"#{@id}-disabled"}
+              class="alternera-pill alternera-pill-gray shrink-0"
+            >
+              Disabled
+            </span>
+          </div>
           <FlowFrame.bar_actions
             id={@id}
             state={@state}
@@ -514,6 +532,17 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
           "alternera-flow-body",
           (@parallel? and @state.details_tab == :configuration) && "hidden"
         ]}>
+          <%!-- A Workbench tab has no sidebar for the Summary (`FlowSummary`). --%>
+          <.live_component
+            :if={@host_tag && FlowSummary.shown?(@state)}
+            module={FlowSummary}
+            id={FlowSummary.summary_id(@id)}
+            flow_id={@id}
+            flow={@state}
+            place={:rail}
+            target={@target}
+            current_user={@current_user}
+          />
           <%!-- History (`FlowHistory`): the versions left of the diagram,
              and the comparison as text in its place (the canvas stays,
              hidden, for its hook). --%>
@@ -566,89 +595,66 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
             id={@id}
             flow={@state}
           />
-          <div
-            class={[
-              "alternera-flow-viewport",
-              (history_text?(@state) or @parallel? or @test_layout != :canvas) && "hidden"
-            ]}
-            data-flow-viewport
-            data-palette-section="Steps"
-            tabindex="0"
-            aria-label="Pipeline flow. Drag to pan, Ctrl or Cmd and the wheel to zoom."
-          >
-            <FlowFrame.toolbar :if={not @parallel?} id={@id} state={@state} target={@target} />
-            <div class="alternera-flow-world" data-flow-world>
-              <%!-- The pipeline's card, and under it what is around it:
-                   Called by (a private pipeline) or Wrapped by, then Calls.
-                   Its triggers, the API definitions and its possible
-                   responses are in the Pipeline panel the card opens
-                   (`FlowPipelinePanel`). --%>
-              <div class="alternera-flow-sheets-row">
-                <div class="alternera-flow-sheets">
-                  <.pipeline_box
-                    pipeline={@state.drawn_from}
-                    linked={FlowState.linked_exchange_id(@state)}
-                    api_coverage={
-                      if(not @ctx.private?,
-                        do: AccessTable.coverage(@state.tenant_id, access_subject(@state.drawn_from))
-                      )
-                    }
+          <%!-- The canvas and under it what the steps did (`FlowResults`). --%>
+          <div class={["alternera-flow-stage", @canvas_hidden? && "hidden"]}>
+            <div
+              class={[
+                "alternera-flow-viewport",
+                @canvas_hidden? && "hidden"
+              ]}
+              data-flow-viewport
+              data-palette-section="Steps"
+              tabindex="0"
+              aria-label="Pipeline flow. Drag to pan, Ctrl or Cmd and the wheel to zoom."
+            >
+              <FlowFrame.toolbar :if={not @parallel?} id={@id} state={@state} target={@target} />
+              <div class="alternera-flow-world" data-flow-world>
+                <%= if @frames == [] do %>
+                  <div class="alternera-flow-seq alternera-flow-main" style={pair_room(@pair_lines)}>
+                    <.terminal side="request" ctx={@ctx} />
+                    <div class="alternera-flow-arrow" aria-hidden="true"></div>
+                    <%= if @ctx.private? do %>
+                      <.parameters_box pipeline={@state.drawn_from} ctx={@ctx} />
+                    <% else %>
+                      <.match_box pipeline={@state.drawn_from} ctx={@ctx} />
+                    <% end %>
+                    <%= for section <- @state.flow.sections do %>
+                      <div class="alternera-flow-arrow" aria-hidden="true"></div>
+                      <.flow_section
+                        section={section}
+                        inner={[]}
+                        ctx={@ctx}
+                      />
+                    <% end %>
+                    <div class="alternera-flow-arrow" aria-hidden="true"></div>
+                    <.terminal side="response" ctx={@ctx} />
+                  </div>
+                  <.flow_section
+                    section={@state.flow.on_error}
+                    raises={@ctx.raises}
+                    inner={[]}
                     ctx={@ctx}
                   />
-                  <.called_by :if={@ctx.private?} id={@id} callers={@state.callers} flow={@state} />
-                  <.wrapped_by
-                    :if={wrappers_offered?(@state)}
-                    id={@id}
-                    wrappers={@state.wrappers}
-                    flow={@state}
-                    target={@target}
-                  />
-                  <.calls_box
-                    :if={calls_offered?(@state)}
-                    id={@id}
-                    calls={top_calls(@state)}
-                    flow={@state}
-                    target={@target}
-                  />
-                </div>
-              </div>
-              <%= if @frames == [] do %>
-                <div class="alternera-flow-seq alternera-flow-main" style={pair_room(@pair_lines)}>
-                  <.terminal side="request" ctx={@ctx} />
-                  <div class="alternera-flow-arrow" aria-hidden="true"></div>
-                  <%= if @ctx.private? do %>
-                    <.parameters_box pipeline={@state.drawn_from} ctx={@ctx} />
-                  <% else %>
-                    <.match_box pipeline={@state.drawn_from} ctx={@ctx} />
-                  <% end %>
-                  <%= for section <- @state.flow.sections do %>
+                <% else %>
+                  <div class="alternera-flow-seq alternera-flow-main">
+                    <.terminal side="request" ctx={@ctx} />
                     <div class="alternera-flow-arrow" aria-hidden="true"></div>
-                    <.flow_section
-                      section={section}
-                      inner={[]}
-                      ctx={@ctx}
-                    />
-                  <% end %>
-                  <div class="alternera-flow-arrow" aria-hidden="true"></div>
-                  <.terminal side="response" ctx={@ctx} />
-                </div>
-                <.flow_section
-                  section={@state.flow.on_error}
-                  raises={@ctx.raises}
-                  inner={[]}
-                  ctx={@ctx}
-                />
-              <% else %>
-                <div class="alternera-flow-seq alternera-flow-main">
-                  <.terminal side="request" ctx={@ctx} />
-                  <div class="alternera-flow-arrow" aria-hidden="true"></div>
-                  <.flow_frame frame={hd(@frames)} inner={tl(@frames)} ctx={@ctx} />
-                  <div class="alternera-flow-arrow" aria-hidden="true"></div>
-                  <.terminal side="response" ctx={@ctx} />
-                </div>
-              <% end %>
-              <.pair_lines id={@ctx.id} lines={@pair_lines} />
+                    <.flow_frame frame={hd(@frames)} inner={tl(@frames)} ctx={@ctx} />
+                    <div class="alternera-flow-arrow" aria-hidden="true"></div>
+                    <.terminal side="response" ctx={@ctx} />
+                  </div>
+                <% end %>
+                <.pair_lines id={@ctx.id} lines={@pair_lines} />
+              </div>
             </div>
+            <FlowResults.strip
+              :if={FlowResults.shown?(@state)}
+              id={@id}
+              state={@state}
+              ctx={@ctx}
+              target={@target}
+              current_user={@current_user}
+            />
           </div>
           <.resize_handle edge="details" />
           <%!-- History with something picked: the revision's panel and the
@@ -656,6 +662,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
              (`FlowHistory.show_panel/2`). Without tabs the wrapper is
              `display: contents`, out of the layout. --%>
           <div
+            id={"#{@id}-details-column"}
             class={if(@tabbed?, do: "alternera-flow-details-tabbed", else: "contents")}
             data-palette-section="Details"
           >
@@ -786,6 +793,20 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
               collab={@ctx.collab}
             />
           </div>
+          <%!-- Where the details have no room beside the canvas, this opens
+             and folds them; CSS shows it only there, `FlowCanvas` keeps it. --%>
+          <button
+            type="button"
+            id={"#{@id}-details-toggle"}
+            class="alternera-flow-details-strip"
+            data-flow-details-toggle
+            aria-expanded="true"
+            aria-controls={"#{@id}-details-column"}
+            title="Show or fold the details"
+          >
+            <.disclosure_chevron open={false} size={:sm} spin={false} />
+            <span>Details</span>
+          </button>
         </div>
         <%!-- Parallel: the editor's cards, under the tab's list (Tests,
            History) and in place of the canvas. --%>
@@ -841,8 +862,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
     """
   end
 
-  # The pipeline's own settings as a card above the flow: a click opens
-  # them in the details (`FlowPipelinePanel`).
+  # Whose answer the dry run's response side ran on (`PreviewUpstream`).
+  defp upstream_state(%{preview: %{dry: {:ok, %{upstream: %{state: state}}}}}), do: state
+  defp upstream_state(_state), do: nil
+
   @doc """
   The drag handle on a side panel's inner edge, `FlowCanvas`'s; CSS shows it
   only beside a panel. `edge` is the panel it sizes: "list" the one before
@@ -868,207 +891,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
       tabindex="0"
     >
     </div>
-    """
-  end
-
-  attr :pipeline, :map, required: true, doc: "the pipeline as drawn (`drawn_from`)"
-
-  attr :linked, :string,
-    default: nil,
-    doc: "the exchange it links (`FlowState.linked_exchange_id/1`)"
-
-  attr :api_coverage, :any,
-    default: nil,
-    doc: "an API that checks access and covers the pipeline (`AccessTable.coverage/2`)"
-
-  attr :ctx, :map, required: true
-
-  defp pipeline_box(assigns) do
-    labels = (field(assigns.pipeline, :labels) || %{}) |> Enum.sort_by(&elem(&1, 0))
-
-    assigns =
-      assign(assigns,
-        name:
-          case field(assigns.pipeline, :name) do
-            name when name in [nil, ""] -> "New pipeline"
-            name -> name
-          end,
-        enabled?: field(assigns.pipeline, :enabled) != false,
-        priority: field(assigns.pipeline, :priority),
-        deadline: field(assigns.pipeline, :deadline_ms),
-        labels: Enum.take(labels, 3),
-        more_labels: max(length(labels) - 3, 0),
-        parameters: declared(Declarations.names(field(assigns.pipeline, :parameters))),
-        context: declared(ContextDeclarations.names(field(assigns.pipeline, :context)))
-      )
-
-    ~H"""
-    <%!-- A settings sheet, not a step: a filled band naming the pipeline
-         over its settings as rows (`alternera-flow-sheet`). --%>
-    <button
-      type="button"
-      id={"#{@ctx.id}-node-pipeline"}
-      data-flow-node="pipeline"
-      class={["alternera-flow-sheet", EditingPresence.node_accent(@ctx.collab, "meta")]}
-      title="The pipeline's own settings"
-    >
-      <EditingPresence.node_badges
-        id={"#{@ctx.id}-node-pipeline-editing"}
-        node="meta"
-        collab={@ctx.collab}
-      />
-      <span class="alternera-flow-sheet-band">
-        <span class="alternera-flow-sheet-kind">
-          <.icon name="hero-cog-6-tooth" class="h-3 w-3" /> Pipeline
-          <span :if={@ctx.private?}>· Private</span>
-          <.api_shield
-            :if={@api_coverage}
-            id={"#{@ctx.id}-pipeline-api-shield"}
-            coverage={@api_coverage}
-          />
-        </span>
-        <span class="alternera-flow-sheet-name">{@name}</span>
-        <FlowHistoryPanel.diff_badge
-          :if={@ctx.diff && @ctx.diff.meta != []}
-          mark={:changed}
-          id={"#{@ctx.id}-node-pipeline-diff"}
-          title={"Changed: " <> Enum.map_join(@ctx.diff.meta, ", ", &to_string/1)}
-        />
-      </span>
-      <span class="alternera-flow-sheet-body">
-        <span class="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <span class={[
-            "alternera-pill",
-            if(@enabled?, do: "alternera-pill-sky", else: "alternera-pill-gray")
-          ]}>
-            {if @enabled?, do: "Enabled", else: "Disabled"}
-          </span>
-          <%!-- Priority orders matching; a private pipeline matches nothing. --%>
-          <span :if={@priority && not @ctx.private?}>
-            <span class="alternera-flow-sheet-label">Priority</span> {@priority}
-          </span>
-          <span :if={@deadline}>
-            <span class="alternera-flow-sheet-label">Deadline</span> {@deadline} ms
-          </span>
-        </span>
-        <span id={"#{@ctx.id}-pipeline-linked"} class="block" title={@linked}>
-          <span class="alternera-flow-sheet-label">Connected exchange</span>
-          <span class="font-mono">{if @linked, do: String.slice(@linked, 0, 8), else: "none"}</span>
-        </span>
-        <span :if={@labels != []} class="flex flex-wrap gap-1">
-          <span :for={{key, value} <- @labels} class="alternera-pill alternera-pill-gray font-mono">
-            {key}{if value not in [nil, ""], do: "=" <> to_string(value)}
-          </span>
-          <span :if={@more_labels > 0} class="alternera-flow-sheet-label">+{@more_labels}</span>
-        </span>
-        <.declared_row
-          id={"#{@ctx.id}-pipeline-card-parameters"}
-          label="Parameters"
-          names={@parameters}
-        />
-        <.declared_row id={"#{@ctx.id}-pipeline-card-context"} label="Context" names={@context} />
-      </span>
-    </button>
-    """
-  end
-
-  attr :id, :string, required: true
-  attr :coverage, :any, required: true
-
-  # The Pipeline card's mark for an API that checks access ahead of it
-  # (`AccessFields.api_note/1` says the same in the Pipeline panel): a
-  # sky shield when the API decides every request the pipeline takes, a
-  # grey one when its own block still decides some (an open operation, a
-  # change not released yet, or a pipeline the API covers in part); the
-  # API named in words either way.
-  defp api_shield(%{coverage: {kind, entry}} = assigns) do
-    whole? = AccessFields.covered_whole?(assigns.coverage)
-
-    {state, title} =
-      cond do
-        whole? ->
-          {"all", "Covered by the API #{entry.name}: it decides who may run this pipeline"}
-
-        kind == :all and not Map.get(entry, :live?, true) ->
-          {"pending",
-           "Covered by the API #{entry.name} once the releases in force hold its access; until then " <>
-             "this pipeline's own block decides"}
-
-        kind == :all ->
-          {"open",
-           "Covered by the API #{entry.name}, which checks every request first; its open " <>
-             "operations still meet this pipeline's own block"}
-
-        true ->
-          {"some",
-           "Partly covered by the API #{entry.name}: it decides some of the requests this " <>
-             "pipeline takes; its own block decides the rest"}
-      end
-
-    assigns =
-      assign(assigns,
-        name: entry.name,
-        whole?: whole?,
-        state: state,
-        title: title,
-        suffix: if(kind == :some, do: " (partly)", else: "")
-      )
-
-    ~H"""
-    <span
-      id={@id}
-      data-api-shield={@state}
-      title={@title}
-      class={[
-        "ml-1 inline-flex min-w-0 items-center gap-0.5 normal-case tracking-normal",
-        if(@whole?,
-          do: "text-sky-700 dark:text-sky-300",
-          else: "text-gray-600 dark:text-gray-300"
-        )
-      ]}
-    >
-      · <.icon name="hero-shield-check" class="h-3.5 w-3.5 shrink-0" />
-      <span class="max-w-[12rem] truncate">
-        <span class="sr-only">{@title}.</span>
-        <span aria-hidden="true">API {@name}{@suffix}</span>
-      </span>
-    </span>
-    """
-  end
-
-  # The pipeline as `AccessTable.coverage/2` reads it: its host and path.
-  defp access_subject(pipeline),
-    do: %{host_pattern: field(pipeline, :host_pattern), conditions: field(pipeline, :conditions)}
-
-  # The names as a row shows them: a row of a draft may have none yet, or
-  # one a second row repeats until the save refuses it.
-  defp declared(names), do: names |> Enum.reject(&(&1 in [nil, ""])) |> Enum.uniq()
-
-  attr :id, :string, required: true
-  attr :label, :string, required: true
-  attr :names, :list, required: true
-
-  # A row of the Pipeline card naming what is declared; none when nothing is.
-  defp declared_row(assigns) do
-    assigns = assign(assigns, shown: Enum.take(assigns.names, 3), more: length(assigns.names) - 3)
-
-    ~H"""
-    <span
-      :if={@names != []}
-      id={@id}
-      class="flex flex-wrap items-center gap-1"
-      title={Enum.join(@names, ", ")}
-    >
-      <span class="alternera-flow-sheet-label">{@label}</span>
-      <span
-        :for={name <- @shown}
-        id={"#{@id}-#{name}"}
-        class="alternera-pill alternera-pill-gray alternera-flow-name-pill font-mono"
-      >
-        {name}
-      </span>
-      <span :if={@more > 0} id={"#{@id}-more"} class="alternera-flow-sheet-label">+{@more}</span>
-    </span>
     """
   end
 
@@ -1189,139 +1011,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
     """
   end
 
-  # A private pipeline's callers, under its card: each a link to its flow,
-  # previewing the same exchange.
-  attr :id, :string, required: true
-  attr :callers, :list, required: true
-  attr :flow, :map, required: true
-
-  defp called_by(assigns) do
-    ~H"""
-    <div id={"#{@id}-called-by"} class="alternera-flow-called-by">
-      <span class="alternera-flow-sheet-label">Called by</span>
-      <ClampBox.clamp_box id={"#{@id}-called-by-rows"} label="Called by">
-        <span :if={@callers == []} class="text-gray-500 dark:text-gray-400">
-          no pipeline: a Call step or a Script's pipeline.call names it by id or name
-        </span>
-        <.item_link
-          :for={caller <- @callers}
-          id={"#{@id}-called-by-#{caller.id}"}
-          item={workbench_key(caller.id, FlowState.link_exchange(@flow), @flow.details_tab)}
-          class="block truncate text-blue-600 hover:underline dark:text-blue-400"
-        >
-          ↳ {caller.name}
-        </.item_link>
-      </ClampBox.clamp_box>
-    </div>
-    """
-  end
-
-  # The pipelines that wrap this one, under its card as a private
-  # pipeline's callers are: each a link to its flow, previewing the same
-  # exchange, with the inner parameters it takes (what an Outer pipeline
-  # parameter target here may write), and the switch's action to draw them
-  # around the flow.
-  attr :id, :string, required: true
-  attr :wrappers, :list, required: true
-  attr :flow, :map, required: true
-  attr :target, :any, default: nil
-
-  defp wrapped_by(assigns) do
-    ~H"""
-    <div id={"#{@id}-wrapped-by"} class="alternera-flow-called-by">
-      <span class="alternera-flow-sheet-label">Wrapped by</span>
-      <ClampBox.clamp_box id={"#{@id}-wrapped-by-rows"} label="Wrapped by">
-        <div
-          :for={wrapper <- @wrappers}
-          id={"#{@id}-wrapped-by-#{wrapper.pipeline.id}"}
-          data-palette-scope={wrapper.pipeline.name}
-        >
-          <div class="flex items-center gap-2">
-            <.item_link
-              item={
-                workbench_key(wrapper.pipeline.id, FlowState.link_exchange(@flow), @flow.details_tab)
-              }
-              class="min-w-0 flex-1 truncate text-blue-600 hover:underline dark:text-blue-400"
-            >
-              ↰ {wrapper.pipeline.name}
-            </.item_link>
-            <span
-              :if={FlowState.wrapper_shown?(@flow, to_string(wrapper.pipeline.id))}
-              class="shrink-0 text-gray-500 dark:text-gray-400"
-            >
-              on the canvas
-            </span>
-            <button
-              :if={not FlowState.wrapper_shown?(@flow, to_string(wrapper.pipeline.id))}
-              type="button"
-              id={"#{@id}-wrapped-by-#{wrapper.pipeline.id}-show"}
-              phx-click="show_wrapper"
-              phx-value-id={wrapper.pipeline.id}
-              phx-target={@target}
-              title="Draw this pipeline around the flow (its name opens its own flow)"
-              class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"
-            >
-              Show around
-            </button>
-          </div>
-          <span
-            :if={inner_names(wrapper) != []}
-            class="block truncate pl-4 text-gray-500 dark:text-gray-400"
-          >
-            takes <span class="font-mono">{Enum.join(inner_names(wrapper), ", ")}</span>
-          </span>
-        </div>
-      </ClampBox.clamp_box>
-    </div>
-    """
-  end
-
-  # The pipelines this one's own steps call (not those a callee calls in
-  # turn): a Call step's, and each `pipeline.call` of a Script, in the
-  # flow's order, each a link to its flow and Show inline, which draws it inside
-  # its step (`FlowState.toggle_call/2`), as Wrapped by
-  # does for the wrappers.
-  attr :id, :string, required: true
-  attr :calls, :list, required: true
-  attr :flow, :map, required: true
-  attr :target, :any, default: nil
-
-  defp calls_box(assigns) do
-    ~H"""
-    <div id={"#{@id}-calls-box"} class="alternera-flow-called-by">
-      <span class="alternera-flow-sheet-label">Calls</span>
-      <ClampBox.clamp_box id={"#{@id}-calls-box-rows"} label="Calls">
-        <div :for={call <- @calls} id={"#{@id}-calls-box-#{call.dom}"} class="flex items-center gap-2">
-          <.item_link
-            item={workbench_key(call.pipeline.id, FlowState.link_exchange(@flow), @flow.details_tab)}
-            class="min-w-0 flex-1 truncate text-blue-600 hover:underline dark:text-blue-400"
-            title={"Called from step #{call.step}"}
-          >
-            ↳ {call.pipeline.name}
-          </.item_link>
-          <span :if={call.open?} class="shrink-0 text-gray-500 dark:text-gray-400">
-            on the canvas
-          </span>
-          <button
-            :if={not call.open?}
-            type="button"
-            id={"#{@id}-calls-box-#{call.dom}-show"}
-            phx-click="toggle_call"
-            phx-value-path={call.owner}
-            phx-target={@target}
-            title="Draw this pipeline inline, inside the step that calls it"
-            class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"
-          >
-            Show inline
-          </button>
-        </div>
-      </ClampBox.clamp_box>
-    </div>
-    """
-  end
-
-  # Whether the Calls box has a call to offer: one not drawn yet.
-  defp calls_offered?(state), do: Enum.any?(top_calls(state), &(not &1.open?))
+  defp pipeline_name(%{pipeline: %{name: name}}) when is_binary(name) and name != "", do: name
+  defp pipeline_name(_state), do: "New pipeline"
 
   # Whether the canvas draws the API section: a saved pipeline as it is
   # now (not an earlier revision), one requests reach (not private).
@@ -1330,36 +1021,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
       not parallel? and not ctx.private? and not FlowState.new?(state) and
         not FlowRequestDraft.draft?(state) and
         not FlowState.historical?(state)
-
-  # Whether Wrapped by has a wrapper to offer: one not drawn yet.
-  defp wrappers_offered?(state),
-    do:
-      Enum.any?(state.wrappers, &(not FlowState.wrapper_shown?(state, to_string(&1.pipeline.id))))
-
-  # One row per step of the pipeline itself that calls (a Script calling
-  # several pipelines is one row each), in path order.
-  defp top_calls(state) do
-    for {key, frame} <- Enum.sort_by(state.calls, &elem(&1, 0)),
-        owner = FlowGraph.callee_owner(key),
-        match?({nil, _local}, FlowState.split_scope(owner)) do
-      %{
-        pipeline: frame.pipeline,
-        owner: owner,
-        step: step_name(state.flow, owner),
-        dom: String.replace(key, ~r/[^A-Za-z0-9_-]/, "-"),
-        open?: FlowState.call_open?(state, key)
-      }
-    end
-  end
-
-  defp step_name(flow, path) do
-    Enum.find_value(FlowGraph.all_nodes(flow), path, fn node ->
-      if Map.get(node, :path) == path, do: Map.get(node, :id) || path
-    end)
-  end
-
-  defp inner_names(%{pipeline: pipeline}),
-    do: pipeline |> Nesting.inner_parameters() |> Declarations.names()
 
   # While editing, an empty host field is a host still to be typed, which
   # the save check refuses; it is any host only in a pipeline already stored.
@@ -1924,9 +1585,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   end
 
   # A step the list names is picked on the canvas, as a click on it does.
-  defp raises_source_attrs(target) do
+  defp raises_source_attrs(id, target) do
     fn source ->
-      ["phx-click": "select_node", "phx-value-path": source.path, "phx-target": target]
+      [
+        "phx-click": "select_node",
+        "phx-value-path": source.path,
+        "phx-target": target,
+        "data-flow-opens-details": id
+      ]
     end
   end
 
@@ -2086,6 +1752,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
       phx-value-list={@list}
       phx-value-index={@index}
       phx-target={@ctx.target}
+      data-flow-opens-details={@ctx.id}
       aria-label={@label}
       title="Add a step here, or drop a step here to move it"
     >

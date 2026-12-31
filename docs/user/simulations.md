@@ -28,8 +28,15 @@ window is played, not the window: copy the window again on the copy's page.
 
 ## Setting up a simulation
 
-Choose **New simulation**, or a simulation's name. The page is saved with
-**Save**; **Start** saves nothing, so save your changes first. When someone else
+Choose **New simulation**, or a simulation's name. Its page has two sections in
+the left menu: **Setup**, described here, and **Runs**, which lists
+[its runs](#a-run). Under them the **Summary** says what a run of the setup would
+do, as you edit it: how long it runs, how much it sends, what answers and how
+many warnings there are. Choose a part's name to go to it.
+
+The setup is saved with **Save** at the foot of the page, where **Discard** takes
+back what you have not saved. Looking at **Runs** keeps it. **Start** saves
+nothing, so save your changes first. When someone else
 has saved it after you opened it, neither goes ahead: the page says so and
 shows, or offers to load, what is saved now.
 
@@ -237,7 +244,9 @@ chosen environment runs, in the versions it runs.
 
 **Start** opens the run's page, which follows it second by second. One run of a
 simulation goes at a time. **Stop** ends it at once: nothing more is sent, and
-the requests that wait for an answer are cut off.
+the requests that wait for an answer are cut off. The line under the setup says
+how the latest run goes or went, with **Watch** or **Open**, and **Stop** while
+it goes. On a run's page the left menu lists the latest runs.
 
 - **Time**, **Sent** and **Rate** say how far it has come. **Pace** says whether
   the requests leave at their planned times. When it is **Behind**, the proxy
