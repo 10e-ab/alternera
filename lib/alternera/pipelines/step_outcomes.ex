@@ -130,6 +130,10 @@ defmodule Alternera.Pipelines.StepOutcomes do
   Marks execution data whose `summary.steps` is not built: the entries come
   from the pipeline's `step_outcomes` and what `record/3` adds, when
   `build/1` is asked for them.
+
+  Until then `summary.steps` reads as `[]`, with no sign that a step ran: a
+  reader of the entries calls `build/1` first (it returns built data as it
+  is), or takes the rows from `Engine.execution_rows/2`.
   """
   @spec defer(map()) :: map()
   def defer(execution_data), do: Map.put(execution_data, :deferred, [])
