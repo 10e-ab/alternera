@@ -17,6 +17,7 @@ defmodule Alternera.Testing.LoadTestSetup do
   alias Alternera.Accounts.UserTenantMembership
   alias Alternera.Conformance.Fixtures
   alias Alternera.EndpointConfig
+  alias Alternera.Proxy.ConnectionAdmission
   alias Alternera.ScopedEnv
   alias Alternera.Testing.PipelineProbe
   alias Alternera.Testing.PipelineProfiles
@@ -26,6 +27,9 @@ defmodule Alternera.Testing.LoadTestSetup do
   @api_key_name "Load Test Runner API Key"
   @load_test_ip "127.0.0.4"
   @reverse_host "load-reverse.test"
+
+  # App env key holding the initial stream limit from before a run.
+  @initial_streams_before :load_test_http2_initial_streams_before
 
   @all_inbound_protocols [:http1, :https1, :h2c, :h2, :ws, :wss]
   @all_outbound_protocols [:http1, :https1, :h2c, :h2]
@@ -54,7 +58,9 @@ defmodule Alternera.Testing.LoadTestSetup do
     recording_mode: :record_all,
     recorded_hosts: [],
     # A pipeline profile switches it on for its body steps (PipelineProfiles).
-    body_transformations_enabled: false
+    body_transformations_enabled: false,
+    # A small-payload HTTP/2 run holds it down (hold_http2_streams/1).
+    inbound_http2_max_concurrent_streams: nil
   }
 
   @doc """
@@ -195,12 +201,74 @@ defmodule Alternera.Testing.LoadTestSetup do
 
     inbound_config = Application.get_env(:alternera, :inbound, [])
 
+    # The first change of a run remembers the installation's value, which the
+    # Load Test tenant's reset puts back.
+    if Application.get_env(:alternera, @initial_streams_before) == nil do
+      before = Keyword.fetch(inbound_config, :http2_initial_max_concurrent_streams)
+      Application.put_env(:alternera, @initial_streams_before, before)
+    end
+
     updated_config =
       Keyword.put(inbound_config, :http2_initial_max_concurrent_streams, max_streams)
 
     Application.put_env(:alternera, :inbound, updated_config)
 
     :ok
+  end
+
+  @doc """
+  Holds every HTTP/2 connection of the Load Test tenant at `max_streams`
+  requests at a time: the limit a connection starts with, and the tenant's
+  ceiling, which `StreamBudget` would otherwise raise it to a few seconds into
+  the run. The tenant's reset puts both back.
+  """
+  def hold_http2_streams(max_streams) when is_integer(max_streams) and max_streams > 0 do
+    with {:ok, %Tenant{} = tenant} <- get_tenant(),
+         {:ok, updated_tenant} <-
+           Tenant.update(tenant, %{inbound_http2_max_concurrent_streams: max_streams},
+             authorize?: false
+           ) do
+      Alternera.SettingsCache.update_tenant_settings_sync(updated_tenant.id, updated_tenant)
+      configure_http2_initial_max_streams(max_streams)
+    else
+      {:ok, nil} ->
+        {:error, :tenant_not_found}
+
+      {:error, reason} ->
+        Logger.error("Could not hold the Load Test tenant's HTTP/2 streams: #{inspect(reason)}")
+        {:error, reason}
+    end
+  end
+
+  @doc """
+  Raises the connections the proxy accepts from one address for the run: its
+  clients all share the Load Test IP. The limit is the whole node's, so other
+  clients have it too until the Load Test tenant's reset puts the configured
+  one back.
+  """
+  def raise_connections_per_ip(limit) do
+    Logger.info("Raising connections per address to #{limit} for the load test")
+    ConnectionAdmission.raise_max_connections_per_ip(limit)
+  end
+
+  defp restore_http2_initial_max_streams do
+    inbound_config = Application.get_env(:alternera, :inbound, [])
+
+    case Application.get_env(:alternera, @initial_streams_before) do
+      nil ->
+        :ok
+
+      {:ok, value} ->
+        put_inbound(Keyword.put(inbound_config, :http2_initial_max_concurrent_streams, value))
+
+      :error ->
+        put_inbound(Keyword.delete(inbound_config, :http2_initial_max_concurrent_streams))
+    end
+  end
+
+  defp put_inbound(config) do
+    Application.put_env(:alternera, :inbound, config)
+    Application.delete_env(:alternera, @initial_streams_before)
   end
 
   @doc """
@@ -226,7 +294,7 @@ defmodule Alternera.Testing.LoadTestSetup do
               updated_tenant
             )
 
-            remove_pipeline_profiles(updated_tenant)
+            undo_run_setup(updated_tenant)
             Logger.info("Load Test tenant reset to default settings")
             {:ok, updated_tenant}
 
@@ -420,7 +488,10 @@ defmodule Alternera.Testing.LoadTestSetup do
   # tenant's reset must not do. Both need test mode; without it nothing could
   # have installed or cut them, so a reset skips them rather than log a
   # refusal. A failure is logged; the reset stands.
-  defp remove_pipeline_profiles(%{name: @tenant_name} = tenant) do
+  defp undo_run_setup(%{name: @tenant_name} = tenant) do
+    restore_http2_initial_max_streams()
+    ConnectionAdmission.restore_max_connections_per_ip()
+
     if ScopedEnv.get(:test_mode_enabled, false) == true do
       remove_profiles(tenant.id)
       reset_held_budget()
@@ -429,7 +500,7 @@ defmodule Alternera.Testing.LoadTestSetup do
     :ok
   end
 
-  defp remove_pipeline_profiles(_other_tenant), do: :ok
+  defp undo_run_setup(_other_tenant), do: :ok
 
   defp remove_profiles(tenant_id) do
     case PipelineProfiles.remove_all(tenant_id) do
@@ -1115,7 +1186,7 @@ defmodule Alternera.Testing.LoadTestSetup do
               updated_tenant
             )
 
-            remove_pipeline_profiles(updated_tenant)
+            undo_run_setup(updated_tenant)
             {:ok, updated_tenant}
 
           error ->

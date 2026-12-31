@@ -304,6 +304,24 @@ defmodule Alternera.Proxy.ConnectionAdmission do
   def unauthenticated_connection_count, do: unauthenticated_count(:total)
 
   @doc """
+  Raises the connections one address may hold to `limit`, until
+  `restore_max_connections_per_ip/0` or a restart. For load tests, whose
+  clients all come from one address. A configured limit above `limit` stays.
+  """
+  @spec raise_max_connections_per_ip(pos_integer()) :: :ok
+  def raise_max_connections_per_ip(limit) when is_integer(limit) and limit > 0 do
+    put_max_connections_per_ip(max(limit, get_config(:max_connections_per_ip)))
+  end
+
+  @doc "Puts the configured connections per address back."
+  @spec restore_max_connections_per_ip() :: :ok
+  def restore_max_connections_per_ip,
+    do: put_max_connections_per_ip(get_config(:max_connections_per_ip))
+
+  defp put_max_connections_per_ip(limit),
+    do: :persistent_term.put({__MODULE__, :max_connections_per_ip}, limit)
+
+  @doc """
   Empty the unauthenticated-connection counts. For tests.
   """
   @spec reset_unauthenticated_counts() :: :ok
@@ -690,7 +708,7 @@ defmodule Alternera.Proxy.ConnectionAdmission do
     # Cache max_connections_per_ip in persistent_term for zero-cost reads.
     # request_admission_for_ip/2 is called directly from connection handlers
     # (not via GenServer), so GenServer state caching is not an option.
-    :persistent_term.put({__MODULE__, :max_connections_per_ip}, max_per_ip)
+    put_max_connections_per_ip(max_per_ip)
     # Half the node's connections at most go to clients nobody has identified.
     :persistent_term.put({__MODULE__, :unauthenticated_budget}, div(max_total, 2))
 

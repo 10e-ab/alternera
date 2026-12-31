@@ -31,13 +31,84 @@ The Alternera load test suite is a comprehensive performance testing framework t
 
 Each protocol has 5 load scenarios with increasing intensity:
 
-| # | Scenario | Typical Concurrency | Purpose |
-|---|----------|---------------------|---------|
-| 1 | Light load | 10 workers | Baseline performance |
-| 2 | Medium load | 25 workers | Normal traffic simulation |
-| 3 | Heavy load | 50 workers | High traffic conditions |
-| 4 | Peak load | 100 workers | At capacity limit |
-| 5 | Overload | 1000+ workers | Beyond normal capacity |
+| # | Scenario | Purpose |
+|---|----------|---------|
+| 1 | Light load | Baseline performance |
+| 2 | Medium load | Normal traffic |
+| 3 | Heavy load | High traffic |
+| 4 | Peak load | The highest throughput |
+| 5 | Overload | Just past it: no more throughput, longer response times |
+
+The connections and requests of each differ per protocol
+(`LoadTest.Scenarios` in `load_test.exs`). They are given for a machine with
+10 cores. With small payloads the HTTP protocols scale down and up from there,
+by (cores / 10) to the power of 1.4, to at most 2,500 connections: Peak and
+Overload were set on a 4-core and an 18-core machine, and the load that gives
+the highest throughput grows faster than the number of cores. WebSocket with small payloads does not scale.
+Passthrough, and every protocol with medium or large payloads, scale down in
+proportion to the cores and not up. The connections of each:
+
+| Protocols | Machine | Light | Medium | Heavy | Peak | Overload |
+|---|---|---|---|---|---|---|
+| `http`, `http1_http2` | 4 cores | 11 | 28 | 67 | 152 | 244 |
+| | 10 cores | 40 | 100 | 240 | 550 | 880 |
+| | 18 cores | 91 | 228 | 547 | 1,252 | 2,004 |
+| `https`, `https1_https2` | 4 cores | 11 | 28 | 67 | 139 | 222 |
+| | 10 cores | 40 | 100 | 240 | 500 | 800 |
+| | 18 cores | 91 | 228 | 547 | 1,139 | 1,822 |
+| `http2`, `http2c`, `http2_http1` | 4 cores | 1 | 2 | 6 | 11 | 19 |
+| | 10 cores | 3 | 8 | 20 | 40 | 70 |
+| | 18 cores | 7 | 18 | 46 | 91 | 159 |
+| `https2_https1` | 4 cores | 1 | 2 | 3 | 6 | 11 |
+| | 10 cores | 3 | 6 | 12 | 22 | 40 |
+| | 18 cores | 7 | 14 | 27 | 50 | 91 |
+| `websocket`, `websocket_tls` | any | 4 | 8 | 20 | 160 | 400 |
+
+An HTTP/1.1 connection sends 100 requests, one at a time. An HTTP/2 connection
+sends 1,000, 16 at a time: the run holds the proxy's stream limit there, for
+the Load Test tenant, and puts it back afterwards. The mock server waits before
+it answers, 24 ms on average, so N requests in flight cannot pass N / 0.024
+requests per second, however fast the proxy is: when the proxy keeps up with
+the direct run and its CPU is low, the scenario is limited by its connections,
+not by the proxy. The report's "cores busy" line shows which.
+
+The proxy accepts 1,000 connections from one address
+(`ALTERNERA_MAX_CONNECTIONS_PER_IP`), and a load test opens all of its from
+one. A run therefore raises that limit to 2,500 on the node under test, for
+every address, and the tenant reset at the end puts it back, also after a run
+that failed or was stopped. When the limit cannot be raised, because the run has
+no Erlang connection to the node, the scenarios stop at 1,000 connections and
+the report says so. HTTP/1.1 connections open 250 at a time, because
+the kernel queues a limited number until the server accepts them (1,024 on
+macOS) and resets the rest.
+
+How to read two of the comparisons with the direct run:
+
+- `http2` and `http2c`: the direct run is not held to 16 requests at a time per
+  connection, so it is a heavier load than the proxy run and the overhead
+  percentage says little. Compare proxy runs with each other.
+- `http2_http1` and `https2_https1`: the direct run is HTTP/1.1 with 16
+  connections for each HTTP/2 one, so both have the same requests in flight.
+  With `-d` they do not: the delay is per connection, and the direct run has
+  16 times as many.
+
+A WebSocket mock echoes at once, so nothing holds the clients back. Every
+message is two recorded rows. Up to Peak they fit in the recorder's buffer and
+the result is the relay's. Overload does not fit: the proxy holds the senders
+while the database catches up, and the result is the database's.
+
+### Longer runs
+
+`-m 10` makes every scenario ten times as long. With small payloads each
+connection stays open and keeps sending for the whole run, so nothing gives
+the proxy a pause to catch up in, and the report adds the throughput and the
+median response time in ten equal parts of the run. A total that hides a
+slowdown shows it there. An HTTP/2 connection is given up after 60 seconds
+without an answer; what it had not sent yet counts as failed. Large files, and WebSocket with medium or large
+messages, still start their workers again for each iteration.
+
+Runs of these protocols from before 2026-12-31 used other scenarios and are not
+comparable. Passthrough kept its own.
 
 ### Metrics Collected
 
@@ -94,8 +165,8 @@ See `env.test.example` in the project root for all configuration options.
 ./load_test/run_load_test.sh http -s heavy    # By name
 
 # Increase request count
-./load_test/run_load_test.sh http -m 2.0      # Double requests (2 iterations)
-./load_test/run_load_test.sh http -s 5 -m 3.0 # Overload with 3x multiplier
+./load_test/run_load_test.sh http -m 2.0      # Twice as long
+./load_test/run_load_test.sh http -s 5 -m 3.0 # Overload, three times as long
 
 # Warmup before measuring (uses highest scenario settings)
 ./load_test/run_load_test.sh http -w 1        # 1 warmup round

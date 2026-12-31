@@ -625,15 +625,22 @@ of deleting them, so the executions the run recorded, which hold only a
 pipeline id, still show a name and an Edit link; it deletes the variable
 and the client and leaves the tenant interpreted) and puts
 the held-bytes budget back to its configured value
-(`PipelineProbe.reset_budget_limit/1`). Both happen on the Load Test
-tenant's reset only: profiles are installed there alone, the budget is the
-whole instance's, and removing a profile drops the tenant's compiled
-version, which another tenant's reset must not do. Both also need test
+(`PipelineProbe.reset_budget_limit/1`). The same reset puts back two limits
+that a run of any protocol may have changed on the node: the initial HTTP/2
+stream limit (`LoadTestSetup.hold_http2_streams/1` holds connections at 16
+streams) and `max_connections_per_ip`
+(`LoadTestSetup.raise_connections_per_ip/1` raises it to 2,500, because a
+load test opens every connection from one address). All of it happens on the
+Load Test tenant's reset only: profiles are installed there alone, the budget
+and the two limits are the whole instance's, and removing a profile drops the
+tenant's compiled version, which another tenant's reset must not do. The
+profiles and the budget also need test
 mode, so a reset without it skips them: nothing could have installed a
 profile or cut the budget. A profile whose install fails partway disables
 every profile pipeline again. `run_load_test.sh` sets an `EXIT`
-trap that calls the test API's tenant reset, which runs the same code, so
-an interrupted or failed run leaves no profile and no cut budget behind.
+trap for every run that stops the load test and calls the test API's tenant
+reset, which runs the same code, so an interrupted or failed run leaves no
+profile, no cut budget and no changed limit behind.
 
 Every body the load clients send and the mock answers is a JSON array, so
 the body profiles have records to work on at every size: GETs answer with

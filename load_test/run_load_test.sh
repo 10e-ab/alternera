@@ -151,7 +151,9 @@ show_usage() {
     echo "  -M, --methods <methods>   HTTP methods: get, post, put, patch, delete, or 'all'"
     echo "                            Comma-separated for multiple (default: get)"
     echo "  -c, --cores <n>           Override detected CPU core count for auto-scaling"
-    echo "                            Scenarios are tuned for 10 cores and scale down proportionally."
+    echo "                            Scenarios are tuned for 10 cores and scale down on fewer;"
+    echo "                            with small payloads the HTTP protocols also scale up,"
+    echo "                            and WebSocket does not scale."
     echo "                            Env: LOAD_TEST_CORES"
     echo "  -S, --summary             Show summary/tips at end of test (default: off)"
     echo "  -n, --no-metrics          Skip PerformanceMetrics collection and reporting"
@@ -627,12 +629,26 @@ else
     exit 1
 fi
 
-# A pipeline profile (load_test.exs installs it over RPC) must not outlive the
-# run, also when the run fails or is interrupted: the reset removes it and
-# leaves the tenant interpreted. load_test.exs resets too on a normal end.
-if [ -n "$PIPELINE_ARGS" ]; then
-    trap 'api_call POST "/api/test/tenants/${LOAD_TEST_TENANT_ID}/reset" "" > /dev/null || true' EXIT
-fi
+# What load_test.exs sets on the proxy for the run must not outlive it, also
+# when it fails or is interrupted: a pipeline profile, the raised limit of
+# connections per address and the HTTP/2 stream limits. The reset removes them
+# all. load_test.exs resets too on a normal end. An interrupted run is stopped
+# first (on macOS it runs in the background, where Ctrl-C does not reach it).
+ELIXIR_PID=""
+TAIL_PID=""
+undo_run() {
+    trap - EXIT
+    if [ -n "$TAIL_PID" ]; then kill "$TAIL_PID" 2>/dev/null || true; fi
+    if [ -n "$ELIXIR_PID" ] && kill "$ELIXIR_PID" 2>/dev/null; then
+        wait "$ELIXIR_PID" 2>/dev/null || true
+    fi
+    local result
+    result=$(api_call POST "/api/test/tenants/${LOAD_TEST_TENANT_ID}/reset" "") || true
+    if ! echo "$result" | grep -q '"success":true'; then
+        echo "✗ Failed to reset the tenant after the run: $result"
+    fi
+}
+trap undo_run EXIT
 
 # Configure Load Test tenant for the protocol
 echo ""
@@ -738,6 +754,8 @@ if [[ "$(uname)" == "Darwin" ]]; then
     sleep 1
     kill "$TAIL_PID" 2>/dev/null
     wait "$TAIL_PID" 2>/dev/null || true
+    ELIXIR_PID=""
+    TAIL_PID=""
 else
     elixir --name "loadtest_${$}@127.0.0.1" --cookie "$PROXY_COOKIE" --erl "-kernel inet_dist_use_interface {127,0,0,1}" \
         load_test/load_test.exs --protocol "$BASE_PROTOCOL" $INGRESS_ARGS $EXTRA_ARGS 2>&1 | tee "$REPORT_FILE"
@@ -758,6 +776,9 @@ if [[ "$BASE_PROTOCOL" == "http_passthrough" || "$BASE_PROTOCOL" == "https_passt
         echo "Note: Could not clear passthrough hosts: $result"
     fi
 fi
+
+# Before the sentinel below: Observatory starts the next run when it reads it.
+undo_run
 
 echo ""
 echo "Test complete"

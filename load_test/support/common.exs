@@ -200,9 +200,57 @@ defmodule LoadTest.Common do
         mb_per_sec: Float.round(mb_per_sec, 3)
       }
       |> Map.merge(response_stats)
+      |> Map.put(:over_time, over_time(all_results))
 
     Map.merge(base_stats, extra_stats)
   end
+
+  @time_slices 10
+
+  # Throughput and median response time in ten equal parts of the run, in order:
+  # a long run that slows down as something fills up shows it here, where the
+  # average hides it. Empty for results without `:ended_at`.
+  defp over_time(results) do
+    ended = for %{status: :success, ended_at: at, response_time: ms} <- results, do: {at, ms}
+
+    if ended == [] do
+      []
+    else
+      first = ended |> Enum.map(fn {at, ms} -> at - ms end) |> Enum.min()
+      last = ended |> Enum.map(&elem(&1, 0)) |> Enum.max()
+      slice_ms = max(last - first, 1) / @time_slices
+
+      slices =
+        Enum.group_by(
+          ended,
+          fn {at, _ms} -> min(trunc((at - first) / slice_ms), @time_slices - 1) end,
+          &elem(&1, 1)
+        )
+
+      for i <- 0..(@time_slices - 1) do
+        times = slices |> Map.get(i, []) |> Enum.sort()
+
+        %{
+          from_sec: Float.round(i * slice_ms / 1000, 1),
+          requests_per_sec: round(length(times) / slice_ms * 1000),
+          median_response: Enum.at(times, div(length(times), 2)) || 0
+        }
+      end
+    end
+  end
+
+  @doc "Prints `:over_time` of a scenario's stats, for a run of several iterations."
+  def print_over_time(%{over_time: [_ | _] = slices}) do
+    IO.puts("      Over time (from second: req/s, median ms):")
+
+    for s <- slices,
+        do:
+          IO.puts("        #{s.from_sec}s: #{s.requests_per_sec} req/s, #{s.median_response} ms")
+
+    :ok
+  end
+
+  def print_over_time(_stats), do: :ok
 
   defp compute_response_stats(all_results) do
     response_times =
