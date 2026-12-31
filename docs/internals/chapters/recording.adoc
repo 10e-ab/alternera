@@ -981,6 +981,8 @@ response delay are not in it. `test_matching_mode` says how the last lookup
 was answered: `compiled` or `interpreted` when tests were evaluated,
 `no_host_tests` when the host no-match cache, the compiled module's host
 index or the interpreted host pre-filter said no before any evaluation,
+or when the tenant has no test at all (`TestHook.no_tests?/2`, on HTTP/1.1,
+with a time of 0),
 and `skipped` with a nil time when the request never reached matching (the
 pipelines answered it, an auto-mock mutation, a stream or request refused
 before dispatch, a tenant-less request). The H1 forwarder and the H2 codec

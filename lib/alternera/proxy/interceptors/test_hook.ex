@@ -25,6 +25,7 @@ defmodule Alternera.Proxy.Interceptors.TestHook do
 
   # Matching and answering.
   @callback decide(map(), binary() | nil, boolean()) :: term()
+  @callback no_tests?(map() | nil, binary()) :: boolean()
   @callback find_match_measured(map(), binary() | nil) :: {term(), non_neg_integer(), atom()}
   @callback execute(map(), binary() | nil) :: term()
   @callback execute_timed(map(), binary() | nil) :: {term(), non_neg_integer(), atom()}
@@ -112,6 +113,16 @@ defmodule Alternera.Proxy.Interceptors.TestHook do
   def control_header_key?(_key), do: false
 
   def decide(request, tenant_id, body?), do: impl().decide(request, tenant_id, body?)
+
+  @doc """
+  Whether no mock or spy of the tenant can match a request of the client
+  `auth_info` names, whatever the request: the codec then neither builds the
+  request the matcher reads nor asks it. A miss is reported as the matcher
+  reports one.
+  """
+  @spec no_tests?(map() | nil, binary()) :: boolean()
+  def no_tests?(auth_info, tenant_id), do: impl().no_tests?(auth_info, tenant_id)
+
   def find_match_measured(request, tenant_id), do: impl().find_match_measured(request, tenant_id)
   def execute(request, tenant_id), do: impl().execute(request, tenant_id)
   def execute_timed(request, tenant_id), do: impl().execute_timed(request, tenant_id)

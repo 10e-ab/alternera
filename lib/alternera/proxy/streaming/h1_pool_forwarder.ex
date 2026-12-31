@@ -1205,6 +1205,11 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       is_nil(state.tenant_id) ->
         dispatch_url_header_mock(state, parsed)
 
+      # Nothing to match: the request the matcher reads is not built. The
+      # request records the miss the matcher would have answered.
+      TestHook.no_tests?(state.auth_info, state.tenant_id) ->
+        forward_after_mock_check(state, add_test_matching(parsed, 0, :no_host_tests))
+
       true ->
         head_match = head_match(state, parsed)
         dispatch_head_match(state, put_head_match_timing(parsed, head_match), head_match)

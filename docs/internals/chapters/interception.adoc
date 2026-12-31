@@ -12633,6 +12633,18 @@ finds no claim and no list (the claimer's list went stale) claims and
 loads itself; one that loses that claim to another waiter goes on waiting
 against the same 500 ms deadline.
 
+The HTTP/1.1 codec asks one question before any of this, for a request
+whose pipelines are done: `TestHook.no_tests?/2`. It is true when the
+tenant's cached row holds an empty index and no compiled mock or spy
+version is active (`TestMatcher.no_tests?/2`), and then the request map the
+matcher reads is not built and the matcher is not asked. It reads the same
+row, so what deletes the row also ends the answer: a test created, enabled
+or activated is asked for by the next request, on an open connection too.
+It is false while the row is not cached (the matcher then loads it), for a
+client pinned to a mock or spy version, for a simulated request and for one
+that carries credentials. The request is recorded and counted as a miss,
+`no_host_tests` with a time of 0.
+
 The per-host no-match cache, `:test_no_match_cache`, keyed
 `{tenant_id, host, version_override}`, is checked first on every request
 but written only for a tenant whose index has pattern-tier or any-host

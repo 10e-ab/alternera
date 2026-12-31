@@ -293,6 +293,9 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
   def step_timeouts(pipelines), do: impl().step_timeouts(pipelines)
 
   def response_fills(exchange), do: impl().response_fills(exchange)
+
+  # Asked three times for every exchange, most of which decided nothing.
+  def abandon_response_fills(%{decisions: decisions}) when decisions == %{}, do: :ok
   def abandon_response_fills(exchange), do: impl().abandon_response_fills(exchange)
   def store_local_fills(exchange, body), do: impl().store_local_fills(exchange, body)
 
