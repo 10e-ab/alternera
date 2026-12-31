@@ -82,6 +82,12 @@ defmodule Alternera.Assistant.Turn.ToolProfile do
       explain_exchange_performance get_pipeline_performance find_costly_exchanges
       compare_traffic_with_pipeline
     ),
+    # A migration's page and the list of them.
+    migrations: ~w(
+      list_migrations get_migration create_migration update_migration
+      compare_migration decide_migration_differences switch_migration
+      compare_traffic_with_pipeline list_reverse_sites list_pipeline_releases
+    ),
     # A spec's page and the list of them: reading, drafting, asking,
     # linking the tests that prove a scenario.
     specs: ~w(
@@ -217,6 +223,7 @@ defmodule Alternera.Assistant.Turn.ToolProfile do
 
   def area(%PageContext{page: :pipelines}), do: :pipelines
   def area(%PageContext{path: "/specs" <> _}), do: :specs
+  def area(%PageContext{path: "/migrations" <> _}), do: :migrations
   def area(%PageContext{intake_id: id}) when is_binary(id), do: :requests
   def area(%PageContext{page: :tenant_admin, tab: tab}), do: Map.get(@tenant_tabs, to_string(tab))
   def area(_context), do: nil

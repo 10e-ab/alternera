@@ -7704,8 +7704,8 @@ before it answers.
 enabled, and in the environment's release where one decides. The check is
 `MigrationSwitch.blocked/3`, which `Testing.MigrationState.read/2` also asks for
 each site where the old platform answers, with what the environments run
-(`MigrationSwitch.runs/1`) read once for the tenant. The migration pages say what it
-answers before anyone asks for the switch. A site where it
+(`MigrationSwitch.runs/1`) read once for the tenant. The migration pages and the
+MCP tools say what it answers before anyone asks for the switch. A site where it
 answers can be marked `done`, which ends comparing there and goes when the
 old platform is made to answer again. Nothing else may
 change who answers: an enabled pipeline that some environment holds is not let
@@ -7753,7 +7753,8 @@ is not compared (`FlowComparison.calls_unrecorded?/1`, asked for with
 pipeline's. Its one finding has `where` `recording`. The key of a status difference
 has both statuses, so each pair is decided by itself. A status that becomes a 4xx or
 5xx of a higher class than the old one is stored with the outcome `failed`, as a failed
-step is; the page asks again before such a finding is accepted or ignored.
+step is; the page asks again before such a finding is accepted or ignored, and
+`decide_migration_differences` refuses it without `confirm_failure`.
 `MigrationComparison.counts/2` counts requests as `same` only without a finding,
 `decided` when all of theirs are accepted or ignored, and `failing` whatever was decided,
 which the screens go on saying.

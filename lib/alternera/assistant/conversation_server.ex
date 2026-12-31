@@ -137,6 +137,7 @@ defmodule Alternera.Assistant.ConversationServer do
   alias Alternera.Assistant.Conversations
   alias Alternera.Assistant.Folders
   alias Alternera.Assistant.Message
+  alias Alternera.Assistant.MigrationCard
   alias Alternera.Assistant.MigrationGuides
   alias Alternera.Assistant.PageContext
   alias Alternera.Assistant.Paths
@@ -1877,7 +1878,9 @@ defmodule Alternera.Assistant.ConversationServer do
 
   # --- Permission cards ----------------------------------------------------
 
-  defp open_card(state, request, {title, target, change}, from) do
+  # `every_time?` is for a call no session grant covers
+  # (`RequestWork.always_asks?/3`): the card then offers none.
+  defp open_card(state, request, {title, target, change}, from, every_time? \\ false) do
     req_id = Ecto.UUID.generate()
     timeout = Permissions.timeout_ms()
     expires_at = DateTime.add(DateTime.utc_now(), timeout, :millisecond)
@@ -1899,6 +1902,7 @@ defmodule Alternera.Assistant.ConversationServer do
       target: target,
       change: change,
       expires_at: expires_at,
+      every_time?: every_time?,
       message_id: row && row.id,
       questions: card_questions(request.tool_name, request.input)
     }
@@ -1941,7 +1945,7 @@ defmodule Alternera.Assistant.ConversationServer do
 
           true ->
             details = card_details(state, request.tool_name, request.input)
-            state = open_card(state, request, details, from)
+            state = open_card(state, request, details, from, true)
             {:noreply, put_in(state.pending[:asked_call], {name, args})}
         end
 
@@ -1957,7 +1961,8 @@ defmodule Alternera.Assistant.ConversationServer do
     RequestWork.refusal(work, name, args) ||
       RequestWork.persons_step(name, args, user, tenant_id) ||
       RequestWork.unplanned(name, args, user, tenant_id) ||
-      RequestWork.untested(name, args, user, tenant_id)
+      RequestWork.untested(name, args, user, tenant_id) ||
+      MigrationCard.refusal(tenant_id, name, args)
   end
 
   # A JSON text was decoded when the question came (`PermissionCard.call_input/2`).
@@ -2125,6 +2130,20 @@ defmodule Alternera.Assistant.ConversationServer do
        when is_map(args),
        do: PipelineSaveCard.discard_details(state.conversation.tenant_id, args)
 
+  # Ids of differences, or an environment's name: the card says what they are.
+  defp card_details(state, @proxy_tool_prefix <> tool = name, %{"input" => args} = input)
+       when tool in [
+              "compare_migration",
+              "decide_migration_differences",
+              "switch_migration",
+              "update_migration"
+            ] and is_map(args) do
+    with nil <- MigrationCard.details(state.conversation.tenant_id, tool, args) do
+      {target, change} = input |> PermissionCard.shown_arguments() |> PermissionCard.arguments()
+      {proxy_title(name), target, change}
+    end
+  end
+
   # Playing a step sends a real request, and the call names only ids: the
   # card shows the step as the pipeline has it saved, which is what is sent.
   defp card_details(state, @proxy_tool_prefix <> "run_pipeline_step" = tool, %{"input" => args})
@@ -2234,9 +2253,13 @@ defmodule Alternera.Assistant.ConversationServer do
   defp row_summary(%{tool_name: tool}, title, target)
        when tool in [
               @proxy_tool_prefix <> "commit_editing_session",
+              @proxy_tool_prefix <> "compare_migration",
+              @proxy_tool_prefix <> "decide_migration_differences",
               @proxy_tool_prefix <> "delete_pipeline",
               @proxy_tool_prefix <> "discard_pipeline_draft",
-              @proxy_tool_prefix <> "save_pipeline_text"
+              @proxy_tool_prefix <> "save_pipeline_text",
+              @proxy_tool_prefix <> "switch_migration",
+              @proxy_tool_prefix <> "update_migration"
             ],
        do: Enum.join(Enum.reject([title, target], &is_nil/1), " ")
 

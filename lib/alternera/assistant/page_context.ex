@@ -595,6 +595,7 @@ defmodule Alternera.Assistant.PageContext do
 
     (pipeline || "") <>
       spec_hint(context) <>
+      migration_hint(context, opts[:data_access]) <>
       (intake || "") <>
       (review || "") <>
       (exchange_hint(context, opts[:data_access]) || "") <>
@@ -608,6 +609,23 @@ defmodule Alternera.Assistant.PageContext do
       nil -> ""
     end
   end
+
+  # A migration's page (`AlterneraWeb.Router`: `/migrations/:id`). Its
+  # differences are found in recorded traffic, which not every level reads.
+  defp migration_hint(%{path: "/migrations/" <> rest}, data_access) do
+    case rest |> String.split(["/", "?"]) |> hd() |> Ecto.UUID.cast() do
+      {:ok, id} when data_access in [:masked, :unmasked] ->
+        " Read that migration with get_migration (migration = #{id})."
+
+      {:ok, id} ->
+        " That migration is in list_migrations (id #{id})."
+
+      :error ->
+        ""
+    end
+  end
+
+  defp migration_hint(_context, _data_access), do: ""
 
   # Where the user last was (`t:place/0`), as the UI labels it: quoted, as
   # data, since names other people wrote can be among them. A crumb or field
@@ -1096,6 +1114,7 @@ defmodule Alternera.Assistant.PageContext do
           "a pipeline [text](app:/pipelines/<pipeline id>/flow), " <>
             "on one step [text](app:/pipelines/<pipeline id>/flow?step=<step id>)",
           "a test [text](app:/tests/<test id>/edit)",
+          "a migration [text](app:/migrations/<id>), request (/requests/<id>) or spec (/specs/<id>)",
           "a settings group [text](app:/tenants/{tenant}?tenants_tab=settings&group=<group>), " <>
             "the groups: basic, masking, redaction, proxy, file_storage, rate_limits, pool_tuning, " <>
             "storage_tuning, monitor, tree_views, testing",

@@ -442,7 +442,8 @@ the editor and save.
 ## Migration guides
 
 A migration guide is what the assistant reads when you bring an
-integration from another platform: a gateway's configuration, a
+integration from another platform (it is not a [migration](migrations.md), which
+follows one such integration until it answers here): a gateway's configuration, a
 hand-written reverse proxy file, a collection of saved requests. It maps
 that platform's pieces onto this proxy's (its routes onto sites and
 pipeline conditions, its policies onto steps, its rate limits onto
@@ -746,7 +747,8 @@ also stops asking for that kind of action: every further use of the
 same proxy tool (allowing one pipeline's delete allows the next ones),
 or that exact command or file for a command or file tool. A tool that
 sends a request from the proxy, or changes trust, access or routing, is
-allowed again only for the very same call. The card shows every
+allowed again only for the very same call. What is asked about every time,
+such as a migration's switch, has no such button. The card shows every
 argument of the call, and the whole input below when a value is too
 long for its line; saving a draft shows what the save changes, and
 playing a pipeline step shows the step as it is saved, with the address
@@ -897,7 +899,7 @@ has been reviewed for this list.
 ## Links and prepared settings
 
 When the agent talks about something you can open, such as an exchange,
-a pipeline or one of its steps, a test or a group of your tenant's
+a pipeline or one of its steps, a test, a migration, a spec, a request or a group of your tenant's
 settings, it links to it, and the link opens that screen. It can also
 link to a list of exchanges on
 [**Search**](app:/search?search_type=http) or the

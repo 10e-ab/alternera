@@ -25,6 +25,7 @@ defmodule Alternera.Assistant.ConversationServerTest do
   alias Alternera.Assistant.Message
   alias Alternera.Assistant.PageContext
   alias Alternera.Assistant.Permissions
+  alias Alternera.Assistant.RequestWork
   alias Alternera.Assistant.TenantConfig
   alias Alternera.Editing.Session
   alias Alternera.Editing.Sessions
@@ -927,12 +928,14 @@ defmodule Alternera.Assistant.ConversationServerTest do
     open(ctx, "simple_text")
 
     {:ok, _user} =
-      Ash.update(ctx.admin, %{assistant_auto_approve: [:writes, :deletes]},
+      Ash.update(ctx.admin, %{assistant_auto_approve: [:writes, :deletes, :trust]},
         action: :update_assistant_preferences,
         actor: ctx.admin
       )
 
-    for tool <- ~w(submit_request change_request_status discard_pipeline_draft), _time <- 1..2 do
+    for tool <-
+          ~w(submit_request change_request_status discard_pipeline_draft switch_migration),
+        _time <- 1..2 do
       call =
         Task.async(fn ->
           Permissions.ask(ctx.conversation.id, %{
@@ -948,6 +951,25 @@ defmodule Alternera.Assistant.ConversationServerTest do
       :ok = Permissions.answer(ctx.conversation.id, card.req_id, :allow_session, ctx.admin)
       assert {:ok, :allowed} = Task.await(call)
     end
+  end
+
+  test "accepting a failure of a migration asks every time; other decisions as allowed", ctx do
+    args = %{"migration" => Ecto.UUID.generate(), "decisions" => []}
+    ask? = &RequestWork.always_asks?(nil, "decide_migration_differences", &1)
+    refute ask?.(args)
+    assert ask?.(Map.put(args, "confirm_failure", true))
+    assert ask?.(Map.put(args, "confirm_failure", "true"))
+
+    # And where the call arrives, no card means no call.
+    assert {:error, "Nothing was done" <> _} =
+             RequestWork.person_allowed(
+               ctx.conversation.id,
+               "decide_migration_differences",
+               Map.put(args, "confirm_failure", true)
+             )
+
+    assert :not_asked =
+             RequestWork.person_allowed(ctx.conversation.id, "decide_migration_differences", args)
   end
 
   test "starting without a reviewed plan asks every time; starting as usual never does", ctx do

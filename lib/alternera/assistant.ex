@@ -31,6 +31,7 @@ defmodule Alternera.Assistant do
         Proxy,
         SSL,
         Specs,
+        Testing,
         Work
       }
     ],

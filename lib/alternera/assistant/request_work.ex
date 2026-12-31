@@ -72,7 +72,8 @@ defmodule Alternera.Assistant.RequestWork do
                  ignore_pipeline_test_field)
   @answer_tools ~w(update_pipeline_test_answer ignore_pipeline_test_update_field)
   @rule_tools ~w(save_own_alert_rule own_alert_rules)
-  @moves ~w(discard_pipeline_draft submit_request change_request_status)
+  # `switch_migration` decides who answers clients.
+  @moves ~w(discard_pipeline_draft submit_request change_request_status switch_migration)
   # What changes which pipelines there are or serve traffic, past any draft.
   @live_tools ~w(create_pipeline_release activate_pipeline_release discard_pipeline_release
                  set_pipeline_release_control delete_pipeline create_pipeline_from_exchange
@@ -235,6 +236,7 @@ defmodule Alternera.Assistant.RequestWork do
   @doc """
   Whether a call the user must see goes to a card whatever they allowed
   before: a discard of a request's draft, a request submitted or moved,
+  a migration switched (who answers clients), a failure of one decided,
   drafts started without a reviewed plan, a draft changed before its tests
   are agreed on, and, while the conversation works
   on `request`, a change of the pipeline itself, a new pipeline, a pipeline
@@ -247,6 +249,10 @@ defmodule Alternera.Assistant.RequestWork do
 
   def always_asks?(_request, "create_pipeline_draft", args),
     do: true?(get(args, :without_plan))
+
+  # A failure clients would get is accepted by a person, not by a grant.
+  def always_asks?(_request, "decide_migration_differences", args),
+    do: true?(get(args, :confirm_failure))
 
   def always_asks?(work, "save_pipeline_text", args) do
     without_agreed_tests?(args) or
@@ -278,7 +284,11 @@ defmodule Alternera.Assistant.RequestWork do
   @spec person_allowed(String.t(), String.t(), map()) ::
           :not_asked | :allowed | {:error, String.t()}
   def person_allowed(conversation_id, tool, args) do
-    with true <- tool in ["create_pipeline_draft" | @moves ++ @live_tools ++ guarded_tools()],
+    with true <-
+           tool in [
+             "create_pipeline_draft",
+             "decide_migration_differences" | @moves ++ @live_tools ++ guarded_tools()
+           ],
          {:ok, work} <- of_conversation(conversation_id),
          true <- always_asks?(work, tool, args) do
       if Permissions.take(conversation_id, tool, args) do

@@ -173,3 +173,13 @@ spec should say. It becomes a scenario that the request adds, gets the request's
 usual approval, and reaches the spec when the request is built. A migration that
 belongs to a spec gets a new request for it. **Undo** or **Open again** takes the
 sentence off the request, unless it was built.
+
+## With the assistant or a script
+
+The [assistant](assistant.md) and [MCP clients](mcp.md) can do what these screens
+do: list the migrations, read one with its differences, start and change one,
+compare, decide differences and switch. The assistant asks you before it changes
+a migration, compares one or decides a difference, and it asks **each time** before it switches,
+and before it accepts or ignores a failure, whatever you allowed before. The card names the pipeline, the host and what is
+still open. It sees the values that differ only where the tenant lets it
+[read traffic](assistant.md#what-the-agent-may-read).

@@ -58,6 +58,10 @@ defmodule Alternera.Assistant.ToolScope do
     :check_api_definition_traffic,
     # Recorded requests run through a pipeline: the values that differ.
     :compare_traffic_with_pipeline,
+    # A migration's differences, found in recorded requests the same way.
+    :get_migration,
+    :compare_migration,
+    :decide_migration_differences,
     # The pipeline store's keys and values hold what pipelines kept of
     # requests and responses.
     :get_store_entry,
@@ -233,6 +237,11 @@ defmodule Alternera.Assistant.ToolScope do
     :extract_pipeline,
     :inline_pipeline,
     :save_pipeline_changes,
+    # Migrations: who answers where, with counts and no recorded value.
+    :list_migrations,
+    :create_migration,
+    :update_migration,
+    :switch_migration,
     # Pipeline tests (spec 067) that answer no recorded value.
     :list_pipeline_tests,
     :list_pipeline_releases,
@@ -655,6 +664,11 @@ defmodule Alternera.Assistant.ToolScope do
       :save_spec_flow,
       :save_spec_data,
       :undo_spec_change,
+      # A migration's pipeline answers no client until the switch, so tying
+      # one to it takes it from live traffic; a decision hides a difference.
+      :create_migration,
+      :update_migration,
+      :decide_migration_differences,
       :unlink_spec,
       :unlink_scenario_test
     ],
@@ -721,6 +735,8 @@ defmodule Alternera.Assistant.ToolScope do
     trust: [
       # Release control decides whether a save is live at once
       :set_pipeline_release_control,
+      # Who answers clients, asked each time (`RequestWork.always_asks?/3`)
+      :switch_migration,
       :update_client_api_key,
       # A new issuer's tokens, or a subject mapped to a client, sign
       # clients in; a new plan sets their limits
@@ -768,6 +784,9 @@ defmodule Alternera.Assistant.ToolScope do
     # agent's words, to the people with a part in the system it is about,
     # and a person's address and parts say who that is.
     outbound: [
+      # Where the pipeline answers, it sends copies of clients' requests to
+      # the old platform.
+      :compare_migration,
       :run_scenario,
       :run_pipeline_step,
       :raise_alert,

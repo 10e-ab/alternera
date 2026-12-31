@@ -41,4 +41,14 @@ defmodule Alternera.Assistant.PageContextLinksTest do
       assert prompt(level) =~ "[text](app:/docs/<slug>#<anchor>)"
     end
   end
+
+  test "a migration's page names get_migration only where traffic may be read" do
+    id = Ecto.UUID.generate()
+    page = PageContext.new(tenant_id: "t", page: :migrations, path: "/migrations/#{id}")
+    message = &inspect(PageContext.api_message(page, "How is it going?", data_access: &1))
+
+    assert message.(:masked) =~ "get_migration (migration = #{id})"
+    refute message.(:config_only) =~ "get_migration"
+    assert message.(:config_only) =~ "list_migrations (id #{id})"
+  end
 end
