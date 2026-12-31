@@ -21,8 +21,10 @@ defmodule Alternera.Intakes.Submissions do
   """
 
   require Ash.Query
+  require Logger
 
   alias Alternera.Accounts.MemberName
+  alias Alternera.Accounts.User
   alias Alternera.Intakes.Answers
   alias Alternera.Intakes.Estimate
   alias Alternera.Intakes.Flow
@@ -64,6 +66,68 @@ defmodule Alternera.Intakes.Submissions do
     |> Ash.Query.deselect([:search_text])
     |> Ash.Query.load([:intake_type, :requester, :assignee])
     |> Ash.read(actor: actor, tenant: tenant_id)
+    |> case do
+      {:ok, intakes} -> {:ok, name_people(intakes, tenant_id)}
+      {:error, error} -> {:error, error}
+    end
+  end
+
+  # Only a tenant admin reads the other members' accounts, so to anyone else
+  # a requester or a builder loads as nil, which reads as nobody. Every role
+  # may see the name (`MemberName`): such a one gets it, and nothing more.
+  defp name_people(intakes, tenant_id) do
+    if Enum.any?(intakes, &(unread?(&1, :requester) or unread?(&1, :assignee))) do
+      names = Map.new(members(tenant_id), &{&1.id, &1.name})
+      Enum.map(intakes, &(&1 |> name_person(:requester, names) |> name_person(:assignee, names)))
+    else
+      intakes
+    end
+  end
+
+  @doc """
+  `intakes` with the history of those being built or built, for what a list
+  says of them (`sent_back/1`, `Checks.same_person?/2`). A failed read is
+  logged and leaves them as they are.
+  """
+  @spec with_moves([Intake.t()], term(), String.t()) :: [Intake.t()]
+  def with_moves(intakes, actor, tenant_id) do
+    moved = Enum.filter(intakes, &(&1.status in [:in_progress, :built]))
+
+    case Ash.load(moved, [:events], actor: actor, tenant: tenant_id) do
+      {:ok, moved} ->
+        by_id = Map.new(moved, &{&1.id, &1.events})
+        Enum.map(intakes, &%{&1 | events: Map.get(by_id, &1.id, &1.events)})
+
+      {:error, error} ->
+        Logger.error("Requests: failed to read the history of a list: #{inspect(error)}")
+        intakes
+    end
+  end
+
+  # The same for one request, with who did what in its history.
+  defp name_all(intake, tenant_id) do
+    [intake] = name_people([intake], tenant_id)
+
+    if Enum.any?(intake.events, &unread?(&1, :actor)) do
+      names = Map.new(members(tenant_id), &{&1.id, &1.name})
+      Map.update!(intake, :events, fn all -> Enum.map(all, &name_person(&1, :actor, names)) end)
+    else
+      intake
+    end
+  end
+
+  @ids %{requester: :requester_id, assignee: :assignee_id, actor: :actor_id}
+
+  defp unread?(record, key),
+    do: is_nil(Map.fetch!(record, key)) and Map.fetch!(record, @ids[key]) != nil
+
+  defp name_person(record, key, names) do
+    if unread?(record, key) do
+      id = Map.fetch!(record, @ids[key])
+      Map.put(record, key, %User{id: id, name: names[id]})
+    else
+      record
+    end
   end
 
   @doc "How many intakes `list/3` would read with `filters`, without its cap."
@@ -261,6 +325,10 @@ defmodule Alternera.Intakes.Submissions do
           links: [:created_by]
         ])
         |> Ash.read_one(actor: actor, tenant: tenant_id)
+        |> case do
+          {:ok, %Intake{} = intake} -> {:ok, name_all(intake, tenant_id)}
+          other -> other
+        end
 
       :error ->
         {:ok, nil}
@@ -369,6 +437,39 @@ defmodule Alternera.Intakes.Submissions do
   @spec confirm(Intake.t(), term()) :: {:ok, Intake.t()} | {:error, term()}
   def confirm(%Intake{} = intake, actor),
     do: Ash.update(intake, %{}, action: :confirm, actor: actor, tenant: intake.tenant_id)
+
+  @doc """
+  The requester (or a tenant admin) says that what was built does not work:
+  back to in progress, with `comment` in the history (`:send_back`). The page
+  calls `Conversations.Threads.send_back/3`, which also writes it in the
+  conversation.
+  """
+  @spec send_back(Intake.t(), term(), String.t()) :: {:ok, Intake.t()} | {:error, term()}
+  def send_back(%Intake{} = intake, actor, comment),
+    do:
+      Ash.update(intake, %{comment: comment},
+        action: :send_back,
+        actor: actor,
+        tenant: intake.tenant_id
+      )
+
+  @doc """
+  Why a request in progress is being built again: the move that sent it back
+  (its `note`, `actor`, `inserted_at` and `details["sent_back"]`), or nil when
+  the building was started any other way.
+  """
+  @spec sent_back(Intake.t()) :: map() | nil
+  def sent_back(%Intake{status: :in_progress, events: events}) when is_list(events) do
+    events
+    |> Enum.filter(&(&1.kind == :status and &1.to_status == :in_progress))
+    |> Enum.max_by(& &1.inserted_at, DateTime, fn -> nil end)
+    |> case do
+      %{details: %{"sent_back" => _build}} = event -> event
+      _started -> nil
+    end
+  end
+
+  def sent_back(_intake), do: nil
 
   @doc "Whether `actor` may confirm the request now: its requester or a tenant admin, once built."
   @spec may_confirm?(Intake.t(), term()) :: boolean()

@@ -32,6 +32,7 @@ import ReplayLayout from "./hooks/replay_layout";
 import ReplaySend from "./hooks/replay_send";
 import { InlineEdit, SavedMark, PictureExport, PictureSetting } from "./hooks/record_page";
 import { ProseEdit } from "./hooks/prose_edit";
+import { NextStepBar } from "./hooks/next_step_bar";
 import ResetPicker from "./hooks/reset_picker";
 import AccessPicker from "./hooks/access_picker";
 import FileDragHint from "./hooks/file_drag_hint";
@@ -2324,6 +2325,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     CopyContent: CopyContent,
     InlineEdit,
     ProseEdit,
+    NextStepBar,
     SavedMark,
     PictureExport,
     PictureSetting,

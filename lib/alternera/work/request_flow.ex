@@ -12,6 +12,7 @@ defmodule Alternera.Work.RequestFlow do
   alias Alternera.Intakes.Checks
   alias Alternera.Intakes.Drafts
   alias Alternera.Intakes.Flow
+  alias Alternera.Intakes.GoingLive
   alias Alternera.Intakes.Intake
   alias Alternera.Intakes.Owners
   alias Alternera.Intakes.Plan
@@ -39,7 +40,7 @@ defmodule Alternera.Work.RequestFlow do
       facts = %{links: links, drafts: drafts, asks: asks, tasks: tasks, view: view}
 
       request
-      |> Steps.flow(Map.merge(facts, reader(request, user)))
+      |> Steps.flow(Map.merge(facts, reader(request, user, links)))
       |> Steps.told(request, drafts)
     else
       {:error, error} ->
@@ -66,7 +67,7 @@ defmodule Alternera.Work.RequestFlow do
     end
   end
 
-  defp reader(request, user) do
+  defp reader(request, user, links) do
     can_build = Builder.can_build?(user, request.tenant_id)
     members = Submissions.members(request.tenant_id)
 
@@ -96,6 +97,7 @@ defmodule Alternera.Work.RequestFlow do
       can_accept_estimate: Submissions.may_accept_estimate?(request, user),
       start: start(request),
       release_control: Releases.control?(request.tenant_id),
+      going: GoingLive.read(request, links),
       word: TestTurns.reader(request, user, can_build),
       can_confirm: Submissions.may_confirm?(request, user)
     }

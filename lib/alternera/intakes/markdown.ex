@@ -371,6 +371,11 @@ defmodule Alternera.Intakes.Markdown do
   @spec describe(map(), map(), map()) :: String.t()
   def describe(%{kind: :created}, _labels, _members), do: "started the request"
 
+  def describe(%{kind: :status, details: %{"sent_back" => build}} = event, _labels, _members) do
+    said = "said that version #{build} doesn't work, and sent it back to Build"
+    if event.note in [nil, ""], do: said, else: said <> ": " <> event.note
+  end
+
   def describe(%{kind: :status} = event, _labels, _members) do
     move = "moved it from #{Flow.label(event.from_status)} to #{Flow.label(event.to_status)}"
     if event.note in [nil, ""], do: move, else: move <> ": " <> event.note

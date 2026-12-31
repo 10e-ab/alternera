@@ -942,7 +942,7 @@ defmodule AlterneraWeb.WorkTasksLiveTest do
     assert has_element?(
              others,
              "#request-step-confirm[data-mine=false]",
-             "The requester does this."
+             "Ada Asker does this."
            )
 
     refute has_element?(others, "#request-confirm")

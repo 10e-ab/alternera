@@ -402,6 +402,33 @@
       @apply hidden;
     }
   }
+  /* A request's next step in its bar, once the card has scrolled away
+   * (NextStepBar). It takes the crumbs' room; on a phone there is none. */
+  .alternera-bar-next {
+    @apply hidden min-w-0 items-center gap-2 border-l-[3px] border-blue-600 pl-3 text-sm text-gray-900 dark:border-blue-400 dark:text-white;
+  }
+  .alternera-bar-next[data-on] {
+    @apply flex;
+  }
+  .alternera-bar-next-stage {
+    @apply text-xs text-gray-600 dark:text-gray-300;
+  }
+  .alternera-page-bar-row:has(.alternera-bar-next[data-on]) {
+    .alternera-page-bar-actions {
+      @apply shrink;
+    }
+    .alternera-bar-crumbs {
+      @apply hidden;
+    }
+    .alternera-page-bar-actions > :not(.alternera-bar-next) {
+      @apply shrink-0;
+    }
+  }
+  @container alternera-page-bar (width < 50rem) {
+    .alternera-bar-next-stage {
+      @apply hidden;
+    }
+  }
   /* What opens a page under the bar: a sentence on it, or a record's facts. */
   .alternera-lede {
     @apply text-sm text-gray-600 dark:text-gray-300;
@@ -3701,12 +3728,32 @@ html:has([data-modal-panel]) {
   .alternera-page-meta strong { color: var(--alternera-page-text); font-weight: 500; }
   .alternera-page-grid { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 28px; align-items: start; }
   .alternera-page-grid-wide { grid-template-columns: minmax(0, 1fr); }
-  /* A request's Next step card, first in the right-hand column. It comes
-     first in the page too, so that it is above the section on a narrow page. */
-  .alternera-page-grid > .alternera-next-step { grid-column: 2; grid-row: 1; padding: 16px; }
-  .alternera-page-grid:has(> .alternera-next-step) { grid-template-rows: auto 1fr; row-gap: 16px; }
-  .alternera-page-grid > .alternera-next-step ~ .alternera-page-section { grid-column: 1; grid-row: 1 / span 2; min-width: 0; }
-  .alternera-page-grid > .alternera-next-step ~ .alternera-rail { grid-column: 2; grid-row: 2; }
+  /* A request: its status card, the Next step card at its right, the section
+     and the rail under them, in that order on a narrow page too. The Next step
+     card is as tall as the status card; one that is taller goes on down beside
+     the section. The gaps down are margins: a gap between rows would count in
+     the height of a card that spans two of them. */
+  .alternera-page-grid:has(> .alternera-status-card) { grid-template-rows: auto auto 1fr; row-gap: 0; }
+  .alternera-status-card { padding: 16px; margin-bottom: 16px; min-width: 0; }
+  .alternera-page-grid > .alternera-next-step { grid-column: 2; grid-row: 1 / span 2; align-self: stretch; padding: 16px; margin-bottom: 16px; min-width: 0; }
+  .alternera-page-grid > .alternera-next-step ~ .alternera-page-section { grid-column: 1; grid-row: 2 / span 2; min-width: 0; }
+  .alternera-page-grid > .alternera-next-step ~ .alternera-rail { grid-column: 2; grid-row: 3; }
+  .alternera-page-grid:has(> .alternera-next-step) > .alternera-status-card { grid-column: 1; grid-row: 1; align-self: stretch; }
+  .alternera-status-facts { display: flex; flex-wrap: wrap; gap: 12px 32px; margin: 0 0 16px; padding-bottom: 14px; border-bottom: 1px solid var(--alternera-page-line); font-size: 13px; color: var(--alternera-page-muted); }
+  .alternera-status-facts > div { min-width: 0; }
+  .alternera-status-facts dt { font-size: 12px; margin-bottom: 4px; }
+  .alternera-status-facts dd { margin: 0; min-height: 24px; }
+  .alternera-status-facts strong { color: var(--alternera-page-text); font-weight: 600; }
+  /* A request's stages: behind it ticked, where it is dark and bold, to come
+     grey. The words say it too, never the colour alone. */
+  .alternera-stage-blocks { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+  .alternera-stage-blocks > li { min-width: 0; padding-top: 8px; border-top: 5px solid var(--alternera-page-line-strong); color: var(--alternera-page-muted); }
+  .alternera-stage-blocks > li[data-stage="done"] { border-top-color: color-mix(in srgb, #2563eb 45%, var(--alternera-page-card)); }
+  .alternera-stage-blocks > li[data-stage="current"] { border-top-color: #2563eb; }
+  .alternera-stage-blocks b { display: flex; align-items: center; gap: 4px; font-weight: 500; }
+  .alternera-stage-blocks > li:not([data-stage="later"]) b { color: var(--alternera-page-text); }
+  .alternera-stage-blocks > li[data-stage="current"] b { font-weight: 700; }
+  .alternera-stage-blocks small { display: block; margin-top: 2px; font-size: 12.5px; overflow-wrap: anywhere; }
   /* The request's main column measures itself: with the assistant panel
      open beside the side nav it is narrower than the window says, and the
      right-hand column goes under the section instead of crushing it. */
@@ -3716,7 +3763,8 @@ html:has([data-modal-panel]) {
   .alternera-rail-wrapped { display: none; }
   @container alternera-request-main (max-width: 48rem) {
     .alternera-page-grid { grid-template-columns: minmax(0, 1fr); }
-    .alternera-page-grid:has(> .alternera-next-step) { grid-template-rows: none; }
+    .alternera-page-grid:has(> .alternera-status-card) { grid-template-rows: none; }
+    .alternera-page-grid:has(> .alternera-next-step) > .alternera-status-card,
     .alternera-page-grid > .alternera-next-step,
     .alternera-page-grid > .alternera-next-step ~ .alternera-page-section,
     .alternera-page-grid > .alternera-next-step ~ .alternera-rail { grid-column: 1; grid-row: auto; }
@@ -3725,7 +3773,8 @@ html:has([data-modal-panel]) {
   }
   @media (max-width: 1023px) {
     .alternera-page-grid { grid-template-columns: minmax(0, 1fr); }
-    .alternera-page-grid:has(> .alternera-next-step) { grid-template-rows: none; }
+    .alternera-page-grid:has(> .alternera-status-card) { grid-template-rows: none; }
+    .alternera-page-grid:has(> .alternera-next-step) > .alternera-status-card,
     .alternera-page-grid > .alternera-next-step,
     .alternera-page-grid > .alternera-next-step ~ .alternera-page-section,
     .alternera-page-grid > .alternera-next-step ~ .alternera-rail { grid-column: 1; grid-row: auto; }
@@ -3826,8 +3875,13 @@ html:has([data-modal-panel]) {
   .alternera-check-option input { margin-top: 0.2rem; }
   /* The request's Next step card: the rail's one card to act on, framed
      in blue all round. The dark rule outranks the card's dark border. */
-  .alternera-next-step { border: 2px solid var(--color-blue-500); }
-  [data-theme="dark"] .alternera-next-step { border-color: var(--color-blue-400); }
+  .alternera-next-step:not([data-over]) { border: 2px solid var(--color-blue-500); }
+  [data-theme="dark"] .alternera-next-step:not([data-over]) { border-color: var(--color-blue-400); }
+  /* What the requester sent it back with, first in the card. */
+  .alternera-they-said { margin: 0 0 14px; padding: 2px 0 2px 10px; border-left: 4px solid #f97316; font-size: 13px; }
+  .alternera-they-said small { display: block; font-size: 12px; color: var(--alternera-page-muted); }
+  .alternera-they-said q { display: -webkit-box; margin: 2px 0 4px; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; quotes: none; color: var(--alternera-page-text); }
+  .alternera-they-said .alternera-link-btn { text-decoration: underline; text-underline-offset: 3px; }
   /* A request's pipeline changes: the version a group of revisions went into. */
   .alternera-table th.alternera-pipeline-work-group { text-transform: none; letter-spacing: 0; font-size: 0.75rem; font-weight: 600; color: #374151; background: #f9fafb; }
   [data-theme="dark"] .alternera-table th.alternera-pipeline-work-group { color: #e5e7eb; background: rgb(17 24 39 / 0.5); }

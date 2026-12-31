@@ -4,6 +4,8 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
   import Alternera.TestHelpers
   import Phoenix.LiveViewTest
 
+  alias Alternera.Intakes.Submissions
+  alias Alternera.Intakes.Types
   alias Alternera.Pipelines.ApiDefinition
   alias Alternera.Pipelines.ApiDefinitions.Versions
   alias Alternera.Pipelines.EnvironmentCompiles
@@ -12,6 +14,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Releases
   alias Alternera.Repo
+  alias Alternera.SpecsFixtures
   alias Alternera.SystemActor
   alias Alternera.Testing.Environment
 
@@ -46,6 +49,49 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
   defp newest(ctx) do
     {:ok, [release | _older]} = Releases.list(ctx.tenant.id, ctx.user)
     release
+  end
+
+  # A request of someone else's, built with a save of the pipeline.
+  defp built_for_someone!(ctx, tenant) do
+    asker = SpecsFixtures.member(tenant, "log_viewer")
+
+    {:ok, type} =
+      Types.create(tenant.id, ctx.user, %{key: "request", name: "Request"}, [
+        %{"key" => "purpose", "label" => "Purpose", "type" => "long_text"}
+      ])
+
+    {:ok, request} = Submissions.start(tenant.id, asker, type.id, "Retry the orders", %{})
+    {:ok, _} = Submissions.submit(request, asker, %{})
+    {:ok, _} = Submissions.link(request, ctx.user, :pipeline, ctx.pipeline.id)
+
+    move = fn to ->
+      {:ok, now} = Submissions.get(tenant.id, ctx.user, request.id)
+      {:ok, _} = Submissions.transition(now, ctx.user, to)
+    end
+
+    Enum.each([:approved, :in_progress], move)
+
+    ctx.pipeline
+    |> Ash.Changeset.for_update(:update, %{priority: 5}, tenant: tenant.id, actor: ctx.user)
+    |> Ash.update!(tenant: tenant.id)
+
+    move.(:built)
+    {asker, request}
+  end
+
+  test "the question before activating names a request nobody has confirmed", ctx do
+    {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+    {asker, request} = built_for_someone!(ctx, tenant)
+    {:ok, release} = Releases.create(tenant.id, ctx.user)
+    button = "#release-activate-#{release.id}"
+
+    assert has_element?(open(ctx.conn), button <> ~s([data-confirm*="Retry the orders"]))
+
+    {:ok, built} = Submissions.get(tenant.id, ctx.user, request.id)
+    {:ok, _} = Submissions.confirm(built, asker)
+    view = open(ctx.conn)
+    assert has_element?(view, button)
+    refute has_element?(view, button <> ~s([data-confirm*="Retry the orders"]))
   end
 
   test "turning control on, saving, creating and activating", ctx do
@@ -502,6 +548,57 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTabTest do
       assert view |> element("#pipeline-env-#{id}-#{ctx.qa.id}") |> render() =~ "r2"
       refute has_element?(view, "#pipeline-env-lags-#{id}-#{ctx.qa.id}")
       assert has_element?(view, "#pipeline-promote-#{id}-#{ctx.qa.id}")
+    end
+
+    test "the question before a pipeline is promoted to live names the request too", ctx do
+      licence(true)
+      {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+      {:ok, dev} = Environment.saved(ctx.tenant.id)
+      {asker, request} = built_for_someone!(ctx, tenant)
+      id = ctx.pipeline.id
+      {:ok, view, _html} = live(ctx.conn, "/pipelines?pipelines_view=table")
+      named = ~s([data-confirm*="Retry the orders"])
+
+      # Into QA it is only tried.
+      assert has_element?(view, "#pipeline-promote-#{id}-#{dev.id}")
+      refute has_element?(view, "#pipeline-promote-#{id}-#{dev.id}" <> named)
+      view |> element("#pipeline-promote-#{id}-#{dev.id}") |> render_click()
+      assert has_element?(view, "#pipeline-promote-#{id}-#{ctx.qa.id}" <> named)
+
+      {:ok, built} = Submissions.get(tenant.id, ctx.user, request.id)
+      {:ok, _} = Submissions.confirm(built, asker)
+      {:ok, view, _html} = live(ctx.conn, "/pipelines?pipelines_view=table")
+      assert has_element?(view, "#pipeline-promote-#{id}-#{ctx.qa.id}")
+      refute has_element?(view, "#pipeline-promote-#{id}-#{ctx.qa.id}" <> named)
+    end
+
+    test "an open request says where to try it once an environment runs it", ctx do
+      licence(true)
+      {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+      {asker, request} = built_for_someone!(ctx, tenant)
+
+      # QA before Saved, which runs every save.
+      Repo.query!("UPDATE environments SET position = -1 WHERE id = $1", [
+        Ecto.UUID.dump!(ctx.qa.id)
+      ])
+
+      {:ok, release} = Releases.create(tenant.id, ctx.user)
+      path = "/requests/#{request.id}?tab=request"
+      {:ok, page, _html} = build_conn() |> log_in_user(asker) |> live(path)
+      in_qa? = fn -> has_element?(page, "#request-step-confirm-text", "Try it in QA") end
+      refute in_qa?.()
+
+      {:ok, _} = EnvironmentReleases.activate(tenant.id, release.id, ctx.qa.id, ctx.user)
+      assert_eventually(in_qa?)
+
+      # Promoted from Saved, right before Live here, it is named too.
+      {:ok, dev} = Environment.saved(tenant.id)
+      {:ok, view, _html} = live(ctx.conn, "/pipelines?pipelines_view=table")
+      named = ~s([data-confirm*="Retry the orders"])
+
+      for from <- [dev.id, ctx.qa.id] do
+        assert has_element?(view, "#pipeline-promote-#{ctx.pipeline.id}-#{from}" <> named)
+      end
     end
 
     test "an open list drops Promote when Releases is turned off", ctx do

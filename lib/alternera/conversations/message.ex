@@ -5,6 +5,8 @@ defmodule Alternera.Conversations.Message do
 
     * `:note`: written here, in Alternera.
     * `:question`: a question written here, for the requester.
+    * `:not_working`: the requester's word that what was built does not work,
+      which sent the request back to Build (`Threads.send_back/3`).
     * `:mail`: a mail someone pasted or forwarded; `subject`, and who
       forwarded it in `forwarded_by`.
     * `:chat`: a chat excerpt someone pasted, or what someone said in a chat.
@@ -48,7 +50,7 @@ defmodule Alternera.Conversations.Message do
   alias Alternera.Conversations.Changes
   alias Alternera.Conversations.Validations
 
-  @kinds [:note, :question, :mail, :chat, :call, :meeting, :pasted, :assistant]
+  @kinds [:note, :question, :not_working, :mail, :chat, :call, :meeting, :pasted, :assistant]
   @members [:tenant_admin, :developer, :log_viewer]
   # Who may mail a person a copy: a log viewer may record what was said,
   # not mail an outsider in the tenant's name.
@@ -291,7 +293,7 @@ defmodule Alternera.Conversations.Message do
       default :note
       constraints one_of: @kinds
 
-      description "Where it came from: note, question, mail, chat, call, meeting, pasted (what a request was started from) or assistant."
+      description "Where it came from: note, question, not_working (what was built does not work), mail, chat, call, meeting, pasted (what a request was started from) or assistant."
     end
 
     attribute :author_name, :string do

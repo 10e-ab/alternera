@@ -389,6 +389,22 @@ defmodule Alternera.Intakes.Intake do
       change {Changes.RecordEvent, kind: :confirmed}
     end
 
+    update :send_back do
+      description "The requester (or a tenant admin) says that what was built does not work as asked: the request goes back to in progress, with what they said in the history. Only while it is built and not confirmed. `Conversations.Threads.send_back/3` also writes it in the conversation."
+      accept []
+      require_atomic? false
+
+      argument :comment, :string do
+        allow_nil? false
+        constraints max_length: 100_000, trim?: true, allow_empty?: false
+      end
+
+      validate Alternera.Intakes.Validations.NotByAssistant
+      change Changes.SendBack
+      change {Changes.RecordEvent, kind: :sent_back}
+      change Changes.AnnounceDrafts
+    end
+
     update :accept_estimate do
       description "The requester's word that the builder's estimate is accepted: who, when and the values accepted. Only the requester or a tenant admin, never an API key or the assistant, only when an estimate is given, from submitted until in progress."
       accept []
@@ -532,9 +548,9 @@ defmodule Alternera.Intakes.Intake do
                    )
     end
 
-    # The requester says it works, or accepts the estimate; a tenant admin
+    # The requester says it works or does not, or accepts the estimate; a tenant admin
     # may say either for them.
-    policy action([:confirm, :accept_estimate]) do
+    policy action([:confirm, :send_back, :accept_estimate]) do
       forbid_if Alternera.Checks.ViaApiKey
 
       authorize_if expr(

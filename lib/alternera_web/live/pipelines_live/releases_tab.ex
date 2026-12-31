@@ -50,6 +50,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
   alias Alternera.ExportImport.Exporter
   alias Alternera.ExportImport.Picks
   alias Alternera.ExportImport.ReleaseDirectory
+  alias Alternera.Intakes.GoingLive
   alias Alternera.Intakes.ReleaseGate
   alias Alternera.Licensing
   alias Alternera.MaskingAccess
@@ -82,6 +83,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
      |> assign(:add_to, nil)
      |> assign(:compare_with, "live")
      |> assign(:variable_checks, %{})
+     |> assign(:unconfirmed, %{})
      |> assign(:variables_for, nil)
      |> assign(:added, [])
      |> assign(:call_graph, %{})
@@ -733,7 +735,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
                         phx-click="activate"
                         phx-value-id={release.id}
                         phx-target={@myself}
-                        data-confirm={"Everyone gets #{ref(release)}'s pipelines. Activate?"}
+                        data-confirm={activate_confirm(release, @unconfirmed)}
                         class="alternera-btn alternera-btn-primary alternera-btn-xs"
                       >
                         Activate
@@ -749,7 +751,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
                       phx-click="promote"
                       phx-value-id={release.id}
                       phx-target={@myself}
-                      data-confirm={promote_confirm(release, target, @variable_checks)}
+                      data-confirm={promote_confirm(release, target, @variable_checks, @unconfirmed)}
                       class="alternera-btn alternera-btn-secondary alternera-btn-xs"
                     >
                       Promote to {target.name}
@@ -955,7 +957,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
                   if VariableManifest.missing(panel.items) != [],
                     do: "Fill in the missing variables first"
                 }
-                data-confirm={"Everyone gets #{ref(panel.release)}'s pipelines. Activate?"}
+                data-confirm={activate_confirm(panel.release, @unconfirmed)}
                 class="alternera-btn alternera-btn-primary"
               >
                 Activate
@@ -1875,8 +1877,28 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
     end
   end
 
-  defp promote_confirm(release, target, checks) do
-    base = "#{target.name} gets #{ref(release)}'s pipelines."
+  defp activate_confirm(release, unconfirmed),
+    do:
+      "Everyone gets #{ref(release)}'s pipelines.#{unconfirmed_text(unconfirmed[release.id])} Activate?"
+
+  @doc """
+  What the question before something goes live says of the requests (`titles`,
+  `Intakes.GoingLive.unconfirmed/3`) that the one who asked has not confirmed;
+  empty without any. The Pipelines list's Promote asks with it too.
+  """
+  @spec unconfirmed_text([String.t()] | nil) :: String.t()
+  def unconfirmed_text(titles) do
+    case titles || [] do
+      [] -> ""
+      [title] -> " Nobody has confirmed yet that \"#{title}\" works as asked."
+      titles -> " Nobody has confirmed yet that these work as asked: #{Enum.join(titles, ", ")}."
+    end
+  end
+
+  defp promote_confirm(release, target, checks, unconfirmed) do
+    base =
+      "#{target.name} gets #{ref(release)}'s pipelines." <>
+        if(target.key == :default, do: unconfirmed_text(unconfirmed[release.id]), else: "")
 
     case missing_count(checks, release) do
       0 -> base <> " Promote?"
@@ -1994,11 +2016,17 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
     socket
     |> assign(:releases, releases)
     |> assign(:variable_checks, checks)
+    |> assign(:unconfirmed, unconfirmed(ready, current))
     |> assign(:ready, ready)
     |> assign(:add_to, add_to)
     |> assign(:current_id, current && current.id)
     |> assign(:previous_id, previous && previous.id)
   end
+
+  defp unconfirmed([], _current), do: %{}
+
+  defp unconfirmed([%{tenant_id: tenant_id} | _] = ready, current),
+    do: GoingLive.unconfirmed(tenant_id, ready, (current && current.items) || %{})
 
   # The two sides Compare opens for a release's row: a ready or an earlier
   # release against what is live, the active one against the one before it
@@ -2283,7 +2311,7 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
     %{
       event: "activate",
       verb: "Activate",
-      confirm: "Everyone gets #{ref(release)}'s pipelines. Activate?",
+      confirm: activate_confirm(release, assigns.unconfirmed),
       blocked: if(missing?, do: "Fill in the missing variables first")
     }
   end
@@ -2305,7 +2333,8 @@ defmodule AlterneraWeb.PipelinesLive.ReleasesTab do
     %{
       event: "promote",
       verb: "Promote to #{where}",
-      confirm: target && promote_confirm(release, target, assigns.variable_checks),
+      confirm:
+        target && promote_confirm(release, target, assigns.variable_checks, assigns.unconfirmed),
       blocked: nil
     }
   end

@@ -174,8 +174,12 @@ export const ProseEdit = {
           }),
         );
       });
-      this.handleEvent("prose-reset", ({ id, value }) => {
-        if (id === this.el.id) this.setText(value || "");
+      this.handleEvent("prose-reset", ({ id, value, focus }) => {
+        if (id !== this.el.id) return;
+        this.setText(value || "");
+        if (!focus) return;
+        this.el.scrollIntoView({ block: "center" });
+        this.el.dispatchEvent(new CustomEvent("prose:focus"));
       });
     }
 

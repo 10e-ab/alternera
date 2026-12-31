@@ -24,6 +24,7 @@ defmodule Alternera.Conversations.Threads do
   alias Alternera.Conversations.MailLimits
   alias Alternera.Conversations.Message
   alias Alternera.Email
+  alias Alternera.Intakes.Intake
   alias Alternera.Intakes.Markdown
   alias Alternera.Intakes.Submissions
   alias Alternera.Intakes.Versions
@@ -32,6 +33,7 @@ defmodule Alternera.Conversations.Threads do
   alias Alternera.Landscape.PersonMail
   alias Alternera.Landscape.Systems
   alias Alternera.MailAddresses
+  alias Alternera.SystemActor
   alias Alternera.SystemSettings
 
   @type subject :: {:intake | :system | :person, String.t()}
@@ -274,6 +276,63 @@ defmodule Alternera.Conversations.Threads do
       tenant: tenant_id,
       context: %{mail: Keyword.get(opts, :mail, %{})}
     )
+  end
+
+  @doc """
+  The requester's (or a tenant admin's) word that what was built for
+  `request` does not work: it goes back to Build (`Submissions.send_back/3`)
+  and `body`, Markdown, is written in its conversation as a `:not_working`
+  message, which its builder is mailed too, as they chose. The move comes
+  first: one that is refused writes nothing. `{:ok, request, nil}` when the
+  move was made and the message was not (logged): the history has the words.
+  """
+  @spec send_back(Intake.t(), term(), String.t()) ::
+          {:ok, Intake.t(), Message.t() | nil} | {:error, term()}
+  def send_back(%Intake{} = request, actor, body) do
+    with {:ok, moved} <- Submissions.send_back(request, actor, body) do
+      case add_message(
+             request.tenant_id,
+             actor,
+             {:intake, request.id},
+             %{kind: :not_working, body: body},
+             mail: %{tell: builder(request)}
+           ) do
+        {:ok, message} ->
+          {:ok, moved, message}
+
+        {:error, error} ->
+          Logger.error(
+            "Conversation: #{request.id} was sent back, but its message was not added: #{inspect(error)}"
+          )
+
+          {:ok, moved, nil}
+      end
+    end
+  end
+
+  @doc "What someone is told who sends a request back without a word."
+  @spec empty_send_back_text() :: String.t()
+  def empty_send_back_text, do: "Write something first, so the builder knows what to fix."
+
+  # The builder's id in People, when they are there.
+  defp builder(%{assignee_id: nil}), do: []
+
+  defp builder(request) do
+    Person
+    |> Ash.Query.filter(user_id == ^request.assignee_id)
+    |> Ash.Query.select([:id])
+    |> Ash.read(actor: SystemActor.new(), tenant: request.tenant_id)
+    |> case do
+      {:ok, people} ->
+        Enum.map(people, & &1.id)
+
+      {:error, error} ->
+        Logger.error(
+          "Conversation: reading the builder of #{request.id} failed: #{inspect(error)}"
+        )
+
+        []
+    end
   end
 
   @doc """

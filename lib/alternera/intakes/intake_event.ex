@@ -163,7 +163,8 @@ defmodule Alternera.Intakes.IntakeEvent do
 
       description "answers_changed: key to %{from, to}; assigned: the assignee's name; " <>
                     "linked/unlinked: kind and name; estimated: the estimate; " <>
-                    "estimate_changed: %{from, to}; confirmed: the built revision."
+                    "estimate_changed: %{from, to}; confirmed: the built revision; " <>
+                    "status: sent_back, the build that did not work, when it was sent back."
     end
 
     attribute :inserted_at, :utc_datetime_usec do

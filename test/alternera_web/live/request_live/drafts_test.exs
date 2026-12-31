@@ -292,7 +292,7 @@ defmodule AlterneraWeb.RequestLive.DraftsTest do
       request = answer!(ctx, ctx.request)
       view = open(as(ctx, "log_viewer"), request, "systems")
       submit = "#request-step-submit[data-mine=false]"
-      assert has_element?(view, submit, "The requester submits it.")
+      assert has_element?(view, submit, "#{Submissions.user_name(ctx.admin)} submits it.")
       refute has_element?(view, "#request-next-step button")
     end
   end
