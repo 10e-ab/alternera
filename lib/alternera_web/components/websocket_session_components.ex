@@ -31,6 +31,10 @@ defmodule AlterneraWeb.Components.WebSocketSessionComponents do
   Sorting is opt-in: without a `sort_event` the Connected At, Status and
   Upstream Host headers render as plain labels, as the monitor shows them.
   """
+  attr :dom_prefix, :string,
+    default: "",
+    doc: "goes before every DOM id, for a second one on the page"
+
   attr :stream, :any, required: true
   attr :id, :string, default: "websocket-sessions-stream"
   attr :timezone, :string, default: "UTC"
@@ -137,6 +141,7 @@ defmodule AlterneraWeb.Components.WebSocketSessionComponents do
       </:col>
       <:expanded :let={session}>
         <.websocket_session_details
+          dom_prefix={@dom_prefix}
           session={session}
           timezone={@timezone}
           target={@target}
@@ -149,6 +154,10 @@ defmodule AlterneraWeb.Components.WebSocketSessionComponents do
   end
 
   @doc "The expanded details of one session."
+  attr :dom_prefix, :string,
+    default: "",
+    doc: "goes before every DOM id, for a second one on the page"
+
   attr :session, :map, required: true
   attr :timezone, :string, default: "UTC"
   attr :target, :any, default: nil
@@ -165,7 +174,7 @@ defmodule AlterneraWeb.Components.WebSocketSessionComponents do
     assigns = assign_url_peek(assigns)
 
     ~H"""
-    <div id={"ws-session-details-#{@session.id}"}>
+    <div id={"#{@dom_prefix}ws-session-details-#{@session.id}"}>
       <.details_grid>
         <%!-- Left Column: Session Details --%>
         <.details_section title="Session Details">
@@ -175,7 +184,7 @@ defmodule AlterneraWeb.Components.WebSocketSessionComponents do
           <.details_field
             label="ID"
             value={@session.id}
-            id={"copy-session-uuid-#{@session.id}"}
+            id={"#{@dom_prefix}copy-session-uuid-#{@session.id}"}
             monospace
             copy
           />
@@ -183,7 +192,7 @@ defmodule AlterneraWeb.Components.WebSocketSessionComponents do
           <.details_field
             label="Session ID"
             value={@session.session_id}
-            id={"copy-session-id-#{@session.id}"}
+            id={"#{@dom_prefix}copy-session-id-#{@session.id}"}
             monospace
             copy
           />
@@ -220,7 +229,7 @@ defmodule AlterneraWeb.Components.WebSocketSessionComponents do
           <.details_field
             label="URL"
             value={@url_shown}
-            id={"copy-session-url-#{@session.id}"}
+            id={"#{@dom_prefix}copy-session-url-#{@session.id}"}
             copy_value={@url_copied}
             peek_ref={@url_peek != :none && @url_ref}
             peek_shown={@url_peek == :shown}
@@ -283,7 +292,7 @@ defmodule AlterneraWeb.Components.WebSocketSessionComponents do
               value_class_fn={&HttpExchangeComponents.masked_value_class/1}
               peek={@peek}
               peek_ref={@peek && session_peek_ref(@session, "query_param")}
-              id={"ws-session-query-params-#{@session.id}"}
+              id={"#{@dom_prefix}ws-session-query-params-#{@session.id}"}
               label="Query Parameters"
               copy_pair_sep="="
               copy_line_sep="&"
@@ -295,7 +304,7 @@ defmodule AlterneraWeb.Components.WebSocketSessionComponents do
               value_class_fn={&HttpExchangeComponents.masked_value_class/1}
               peek={@peek}
               peek_ref={@peek && session_peek_ref(@session, "header")}
-              id={"ws-session-headers-#{@session.id}"}
+              id={"#{@dom_prefix}ws-session-headers-#{@session.id}"}
               label="Headers"
             />
 
@@ -308,7 +317,7 @@ defmodule AlterneraWeb.Components.WebSocketSessionComponents do
             <.details_collapsible
               :if={@session.metadata && map_size(@session.metadata) > 0}
               title="Metadata"
-              id={"ws-session-metadata-#{@session.id}"}
+              id={"#{@dom_prefix}ws-session-metadata-#{@session.id}"}
               copy_text={Jason.encode!(@session.metadata, pretty: true)}
             >
               <pre class="text-xs text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words font-mono">{Jason.encode!(@session.metadata, pretty: true)}</pre>
@@ -356,7 +365,7 @@ defmodule AlterneraWeb.Components.WebSocketSessionComponents do
         <.link
           :if={!@actions}
           navigate={messages_search_path(@session, @timezone)}
-          id={"ws-session-messages-link-#{@session.id}"}
+          id={"#{@dom_prefix}ws-session-messages-link-#{@session.id}"}
           class="alternera-btn alternera-btn-primary"
         >
           View Messages

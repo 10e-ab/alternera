@@ -33,6 +33,7 @@ defmodule AlterneraWeb.Search.Targets.SslErrors do
   alias Alternera.Proxy.CertificateError
   alias Alternera.Search.{Fields, QueryBuilder, Timeline, TimelineErrorDirections}
   alias Alternera.Search.Types
+  alias AlterneraWeb.Filters.FilterField
   alias AlterneraWeb.ProxyMonitor.FilterHelpers
   alias AlterneraWeb.Search.ExtraColumns
 
@@ -303,6 +304,7 @@ defmodule AlterneraWeb.Search.Targets.SslErrors do
 
   # -- rendering --
 
+  attr :dom_prefix, :string, default: ""
   attr :filters, :map, required: true
   attr :filter_errors, :map, default: %{}
 
@@ -319,12 +321,14 @@ defmodule AlterneraWeb.Search.Targets.SslErrors do
     ~H"""
     <.alternera_filter_text_input
       label="Host"
+      id={FilterField.dom_id(@dom_prefix, "filters[host]")}
       name="filters[host]"
       value={@filters["host"] || ""}
       placeholder="api.example.com|cdn"
     />
     <.alternera_filter_text_input
       label="Error Message"
+      id={FilterField.dom_id(@dom_prefix, "filters[message]")}
       name="filters[message]"
       value={@filters["message"] || ""}
       placeholder="issuer|expired"
@@ -334,17 +338,18 @@ defmodule AlterneraWeb.Search.Targets.SslErrors do
       name="filters[error_type]"
       value={@filters["error_type"] || ""}
       options={@error_type_options}
-      id="ssl-error-type-filter"
+      id={@dom_prefix <> "ssl-error-type-filter"}
     />
     <.alternera_filter_select
       label="Direction"
       name="filters[direction]"
       value={@filters["direction"] || ""}
       options={[{"All", ""}, {"Upstream", "upstream"}, {"Client", "client_handshake"}]}
-      id="ssl-direction-filter"
+      id={@dom_prefix <> "ssl-direction-filter"}
     />
     <.alternera_filter_text_input
       label="Inbound Conn ID"
+      id={FilterField.dom_id(@dom_prefix, "filters[inbound_connection_id]")}
       name="filters[inbound_connection_id]"
       value={@filters["inbound_connection_id"] || ""}
       placeholder="UUID..."
@@ -352,6 +357,7 @@ defmodule AlterneraWeb.Search.Targets.SslErrors do
     />
     <.alternera_filter_text_input
       label="Error ID"
+      id={FilterField.dom_id(@dom_prefix, "filters[id]")}
       name="filters[id]"
       value={@filters["id"] || ""}
       placeholder="UUID..."
@@ -360,6 +366,8 @@ defmodule AlterneraWeb.Search.Targets.SslErrors do
     """
   end
 
+  attr :dom_prefix, :string, default: ""
+  attr :open_rows?, :boolean, default: false
   attr :stream, :any, required: true
   attr :timezone, :string, required: true
   attr :displayed_count, :integer, required: true
@@ -376,10 +384,11 @@ defmodule AlterneraWeb.Search.Targets.SslErrors do
   def results_table(assigns) do
     ~H"""
     <.certificate_error_table
+      dom_prefix={@dom_prefix}
       table_layout={@table_layout}
       column_widths_event={@column_widths_event}
       extra_columns={ExtraColumns.of(table_columns())}
-      id="ssl-errors-stream"
+      id={@dom_prefix <> "ssl-errors-stream"}
       stream={@stream}
       timezone={@timezone}
       displayed_count={@displayed_count}
@@ -431,6 +440,7 @@ defmodule AlterneraWeb.Search.Targets.SslErrors do
     """
   end
 
+  attr :dom_prefix, :string, default: ""
   attr :row, :map, required: true
   attr :timezone, :string, required: true
   attr :rest, :global, include: ~w()
@@ -438,7 +448,12 @@ defmodule AlterneraWeb.Search.Targets.SslErrors do
   @impl true
   def row_details(assigns) do
     ~H"""
-    <.certificate_error_details error={@row} timezone={@timezone} actions={false} />
+    <.certificate_error_details
+      dom_prefix={@dom_prefix}
+      error={@row}
+      timezone={@timezone}
+      actions={false}
+    />
     """
   end
 

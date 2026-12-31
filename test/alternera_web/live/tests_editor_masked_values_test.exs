@@ -262,7 +262,7 @@ defmodule AlterneraWeb.TestsEditorMaskedValuesTest do
         html =
           capture_log_html(fn ->
             view
-            |> with_target("[id^='test-editor-component-']")
+            |> with_target("[id*='test-editor-component-']")
             |> render_click("reveal_masked_value", %{"row" => ref})
           end)
 

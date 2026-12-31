@@ -54,6 +54,7 @@ defmodule AlterneraWeb.Components.ItemLinkTest do
     "replay:#{@a}?pipeline=#{@b}" => "/replay/#{@a}?pipeline=#{@b}",
     "replay:new?pipeline=#{@b}" => "/replay/new?pipeline=#{@b}",
     "replay:saved:#{@a}" => "/replay/saved/#{@a}",
+    "search:new?url=orders&from=#{@b}" => "/search?url=orders",
     "resource-ui:#{@a}:finance:rates" => "/resources/items/finance/rates?tenant_id=#{@a}",
     "resource-ui:#{@a}:finance:converter?arg=KG&p_from=G" =>
       "/resources/items/finance/converter?arg=KG&p_from=G&tenant_id=#{@a}"

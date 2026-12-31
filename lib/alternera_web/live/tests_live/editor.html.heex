@@ -1,7 +1,7 @@
 <%!-- The component's root carries the test in its id, so a live patch to
      another test's editor replaces the component instead of morphing its
      root into the next one's (see the pipeline editor's root). --%>
-<div id={"test-editor-component-#{@id}"} class="contents">
+<div id={@dom_prefix <> "test-editor-component-#{@id}"} class="contents">
   <div id={@dom_prefix <> "test-editor"} class="relative">
     <.callout
       :if={@editing_watching && not @read_only_access}

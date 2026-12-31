@@ -88,6 +88,7 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.RequestDraft
   alias Alternera.Pipelines.Triggers
+  alias AlterneraWeb.Components.ItemLink
   alias AlterneraWeb.PipelinesLive.ApiSection
   alias AlterneraWeb.PipelinesLive.Editor
   alias AlterneraWeb.PipelinesLive.FlowAlerts
@@ -111,6 +112,7 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   alias AlterneraWeb.PipelinesLive.OtherPipelines
   alias AlterneraWeb.PipelinesLive.ReplayHost
   alias AlterneraWeb.PipelineWriteAccess
+  alias AlterneraWeb.Workbench.PipelineFlowItem
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
 
@@ -938,7 +940,7 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
       user = socket.assigns.current_user
 
       {:noreply,
-       socket |> update(:flow, &FlowState.follow_scheduled(&1, user)) |> run_background()}
+       socket |> update(:flow, &FlowEditing.follow_scheduled(&1, user)) |> run_background()}
     else
       {:noreply, socket}
     end
@@ -1092,6 +1094,16 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
     end)
   end
 
+  # The pipeline's own changes are in its draft, which the tab opens too; a
+  # new one's, and a test's on the flow, are this page's alone.
+  defp no_tab_why(flow) do
+    cond do
+      FlowState.new?(flow) -> "Create the pipeline first"
+      FlowTestEditing.dirty?(flow) -> "Save or discard the test's changes first"
+      true -> nil
+    end
+  end
+
   @impl true
   def render(assigns) do
     ~H"""
@@ -1131,6 +1143,12 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
           state={@flow}
         />
         <FlowFrame.bar_actions id="pipeline-flow" state={@flow} current_user={@current_user} />
+        <ItemLink.open_in_workbench
+          id="pipeline-flow-open-in-workbench"
+          item={PipelineFlowItem.storage_key(@flow)}
+          disabled_why={no_tab_why(@flow)}
+          compact
+        />
       </:actions>
 
       <%= if @flow do %>

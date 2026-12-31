@@ -4,6 +4,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   Used by both ProxyMonitorLive and SearchLive to maintain consistency.
   """
   use Phoenix.Component
+  import AlterneraWeb.Search.RowOpen, only: [row_open: 1]
   import AlterneraWeb.Components.ItemLink, only: [item_link: 1]
   import AlterneraWeb.Components.Duration, only: [format_us: 1, format_us: 2]
   import AlterneraWeb.Components.OutsideMark, only: [outside_mark: 1]
@@ -440,6 +441,14 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   - `show_ignore_buttons` - Whether to show ignore buttons (monitor only)
   - `id` - Optional table ID
   """
+  attr :open_rows?, :boolean,
+    default: false,
+    doc: "a button per row that opens the exchange as a tab"
+
+  attr :dom_prefix, :string,
+    default: "",
+    doc: "goes before every DOM id, for a second one on the page"
+
   attr :stream, :any, required: true
   attr :timezone, :string, default: "UTC"
   attr :displayed_count, :integer, default: 0
@@ -512,7 +521,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   def http_exchange_table(assigns) do
     ~H"""
     <.alternera_expandable_table
-      id={@id}
+      id={@dom_prefix <> @id}
       rows={@stream}
       row_id={&get_row_id_for_expand/1}
       empty_message={@empty_message}
@@ -565,18 +574,18 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
             :if={exchange.status_code}
             status_code={exchange.status_code}
             outcome={Map.get(exchange, :termination)}
-            id={if !completed?(exchange), do: "status-aborted-#{exchange.id}"}
+            id={if !completed?(exchange), do: "#{@dom_prefix}status-aborted-#{exchange.id}"}
           />
           <span
             :if={!exchange.status_code && is_nil(Map.get(exchange, :termination))}
-            id={"status-pending-#{exchange.id}"}
+            id={"#{@dom_prefix}status-pending-#{exchange.id}"}
             class="alternera-pill alternera-pill-round alternera-pill-yellow animate-pulse"
           >
             Pending
           </span>
           <span
             :if={!exchange.status_code && !completed?(exchange)}
-            id={"status-no-response-#{exchange.id}"}
+            id={"#{@dom_prefix}status-no-response-#{exchange.id}"}
             title={termination_label(Map.get(exchange, :termination))}
             class="alternera-pill alternera-pill-round alternera-pill-yellow"
           >
@@ -632,7 +641,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
         </span>
         <span
           :if={!Map.has_key?(exchange, :response_time_us) && !exchange.status_code}
-          id={"pending-timer-#{exchange.id}"}
+          id={"#{@dom_prefix}pending-timer-#{exchange.id}"}
           phx-hook="PendingTimer"
           data-requested-at={exchange.requested_at && DateTime.to_iso8601(exchange.requested_at)}
           class="font-mono text-xs text-yellow-600 dark:text-yellow-400 italic"
@@ -659,6 +668,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
               table layout that shows the column on a narrower window (by
               forcing display: flex) keeps it a column. --%>
         <.pipelines_applied_badge
+          dom_prefix={@dom_prefix}
           compact={pipelines_cell_compact?(exchange)}
           pipelines_applied={Map.get(exchange, :pipelines_applied, false)}
           pipeline_mode={Map.get(exchange, :pipeline_evaluation_mode)}
@@ -676,10 +686,12 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
           compact={pipelines_cell_compact?(exchange)}
         />
         <.draft_pill
+          dom_prefix={@dom_prefix}
           draft={ExchangeMetadata.get(Map.get(exchange, :metadata), :draft)}
           exchange_id={Map.get(exchange, :id)}
         />
         <.simulated_pill
+          dom_prefix={@dom_prefix}
           simulation={ExchangeMetadata.get(Map.get(exchange, :metadata), :simulation)}
           run_id={Map.get(exchange, :simulation_run_id)}
           exchange_id={Map.get(exchange, :id)}
@@ -708,8 +720,15 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
       >
         <AlterneraWeb.Search.ExtraColumns.cell column={extra} row={row} timezone={@timezone} />
       </:col>
+      <:row_action :let={exchange} :if={@open_rows?} wide>
+        <.row_open
+          item={"exchange:#{exchange.id}"}
+          what={"#{exchange.method} #{display_url(exchange.url || "")}"}
+        />
+      </:row_action>
       <:expanded :let={exchange}>
         <.http_exchange_details
+          dom_id_prefix={@dom_prefix}
           exchange={exchange}
           timezone={@timezone}
           show_ignore_buttons={@show_ignore_buttons}
@@ -1170,6 +1189,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
 
             <.exchange_trace_panel
               :if={@call_links && trace_panel?(@full_exchange)}
+              dom_prefix={@dom_id_prefix}
               exchange={@full_exchange}
               count={@full_exchange.trace_count}
               target={@target}
@@ -1827,6 +1847,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
               table filtered to them. --%>
         <.exchange_calls_line
           :if={@call_links && @call_count > 0}
+          dom_prefix={@dom_id_prefix}
           exchange_id={@exchange.id}
           call_count={@call_count}
           tenant_id={Map.get(@exchange, :tenant_id) || @tenant_id}
@@ -1929,6 +1950,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
       collapsed={@collapsed}
     >
       <.exchange_calls_line
+        dom_prefix={@dom_id_prefix}
         exchange_id={@exchange.id}
         call_count={@call_count}
         tenant_id={Map.get(@exchange, :tenant_id) || @tenant_id}
@@ -3024,6 +3046,10 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   @doc """
   Renders a badge indicating whether pipelines were applied to the exchange.
   """
+  attr :dom_prefix, :string,
+    default: "",
+    doc: "goes before every DOM id, for a second one on the page"
+
   attr :pipelines_applied, :boolean, required: true
   attr :pipeline_mode, :atom, default: nil
 
@@ -3069,7 +3095,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
              (data-no-expand only guards client-side mode). --%>
         <button
           type="button"
-          id={"pipelines-badge-#{@exchange_id}"}
+          id={"#{@dom_prefix}pipelines-badge-#{@exchange_id}"}
           phx-click="show_exchange_pipeline"
           phx-value-exchange-id={@exchange_id}
           phx-target={@target}
@@ -3487,6 +3513,10 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   (`Proxy.DraftCall.recorded/1`). Nothing for every other exchange. Written
   out, as `upstream_badge/1` is, because it renders in stream rows.
   """
+  attr :dom_prefix, :string,
+    default: "",
+    doc: "goes before every DOM id, for a second one on the page"
+
   attr :draft, :map, default: nil
   attr :exchange_id, :string, default: nil
 
@@ -3496,7 +3526,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
       <% draft_words(@draft) == nil -> %>
       <% draft_refusal(@draft) -> %>
         <span
-          id={"draft-pill-#{@exchange_id}"}
+          id={"#{@dom_prefix}draft-pill-#{@exchange_id}"}
           class="alternera-pill alternera-pill-orange px-1 py-0 text-[10px] leading-tight whitespace-nowrap"
           title={draft_words(@draft)}
         >
@@ -3504,7 +3534,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
         </span>
       <% true -> %>
         <span
-          id={"draft-pill-#{@exchange_id}"}
+          id={"#{@dom_prefix}draft-pill-#{@exchange_id}"}
           class="alternera-pill alternera-pill-purple px-1 py-0 text-[10px] leading-tight whitespace-nowrap"
           title={"#{draft_words(@draft)} ran, not what is live"}
         >
@@ -3534,6 +3564,10 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   call one of its requests led to, which its title says (`simulated_words/2`).
   Nothing for ordinary traffic. Written out, as `draft_pill/1` is.
   """
+  attr :dom_prefix, :string,
+    default: "",
+    doc: "goes before every DOM id, for a second one on the page"
+
   attr :simulation, :map, default: nil
   attr :run_id, :string, default: nil
   attr :exchange_id, :string, default: nil
@@ -3542,7 +3576,7 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
     ~H"""
     <span
       :if={simulated_words(@simulation, @run_id)}
-      id={"simulated-pill-#{@exchange_id}"}
+      id={"#{@dom_prefix}simulated-pill-#{@exchange_id}"}
       class="alternera-pill alternera-pill-teal px-1 py-0 text-[10px] leading-tight whitespace-nowrap"
       title={simulated_words(@simulation, @run_id)}
     >
@@ -4207,10 +4241,10 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
       group="called_by"
       collapsed={@collapsed}
     >
-      <div id={"exchange-call-links-#{@exchange.id}"} class="flex items-center gap-2">
+      <div id={"#{@dom_id_prefix}exchange-call-links-#{@exchange.id}"} class="flex items-center gap-2">
         <button
           type="button"
-          id={"exchange-called-by-#{@exchange.id}"}
+          id={"#{@dom_id_prefix}exchange-called-by-#{@exchange.id}"}
           data-no-expand
           title={"Open exchange #{@parent_id}"}
           phx-click="show_parent_exchange"
@@ -4238,6 +4272,10 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   plain link and no `item_link`: the page it leaves stays as it
   was, and the Workbench's hook has nothing to catch.
   """
+  attr :dom_prefix, :string,
+    default: "",
+    doc: "goes before every DOM id, for a second one on the page"
+
   attr :exchange_id, :string, required: true
   attr :call_count, :integer, required: true
   attr :tenant_id, :string, default: nil
@@ -4245,10 +4283,13 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
 
   def exchange_calls_line(assigns) do
     ~H"""
-    <div id={"exchange-calls-line-#{@exchange_id}"} class="mt-1 flex flex-wrap items-center gap-2">
+    <div
+      id={"#{@dom_prefix}exchange-calls-line-#{@exchange_id}"}
+      class="mt-1 flex flex-wrap items-center gap-2"
+    >
       <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Calls:</span>
       <a
-        id={"exchange-calls-#{@exchange_id}"}
+        id={"#{@dom_prefix}exchange-calls-#{@exchange_id}"}
         href={exchange_calls_path(@exchange_id, @tenant_id, @timezone)}
         target="_blank"
         rel="noopener"
@@ -4374,6 +4415,10 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
   indexed count otherwise. The panel itself reads nothing; the members are
   read once, when the tab is opened.
   """
+  attr :dom_prefix, :string,
+    default: "",
+    doc: "goes before every DOM id, for a second one on the page"
+
   attr :exchange, :map, required: true
   attr :count, :integer, required: true
   attr :target, :any, default: nil
@@ -4385,29 +4430,29 @@ defmodule AlterneraWeb.Components.HttpExchangeComponents do
       |> assign(:trace_hex, assigns.exchange |> TraceContext.effective() |> TraceContext.to_hex())
 
     ~H"""
-    <div id={"exchange-trace-#{@exchange_id}"} class="mt-4">
+    <div id={"#{@dom_prefix}exchange-trace-#{@exchange_id}"} class="mt-4">
       <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
         Trace
       </h4>
       <div class="flex flex-wrap items-center gap-2">
         <code
-          id={"exchange-trace-id-#{@exchange_id}"}
+          id={"#{@dom_prefix}exchange-trace-id-#{@exchange_id}"}
           class="font-mono text-xs text-gray-700 dark:text-gray-300 break-all"
         >{@trace_hex}</code>
         <.copy_button
-          id={"copy-trace-id-#{@exchange_id}"}
+          id={"#{@dom_prefix}copy-trace-id-#{@exchange_id}"}
           text={@trace_hex}
           title="Copy the trace id to clipboard"
         />
         <span
-          id={"exchange-trace-count-#{@exchange_id}"}
+          id={"#{@dom_prefix}exchange-trace-count-#{@exchange_id}"}
           class="text-xs text-gray-500 dark:text-gray-400"
         >
           {@count} {if @count == 1, do: "exchange", else: "exchanges"}
         </span>
         <.item_link
           :if={@count > 1}
-          id={"exchange-trace-show-#{@exchange_id}"}
+          id={"#{@dom_prefix}exchange-trace-show-#{@exchange_id}"}
           data-no-expand
           title="Show this trace's exchanges"
           item={"trace:#{@exchange_id}"}

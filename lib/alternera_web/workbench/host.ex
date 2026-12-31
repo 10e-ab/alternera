@@ -122,6 +122,7 @@ defmodule AlterneraWeb.Workbench.Host do
   attr :current_user, :any, required: true
   attr :timezone, :string, required: true
   attr :return_to, :string, default: nil
+  attr :shown, :list, default: [], doc: "for a search: the keys the other panes show"
 
   @doc "The item itself: its module, as the live component it is."
   def body(assigns) do
@@ -135,6 +136,7 @@ defmodule AlterneraWeb.Workbench.Host do
       current_user={@current_user}
       timezone={@timezone}
       return_to={@return_to}
+      shown={@shown}
     />
     """
   end

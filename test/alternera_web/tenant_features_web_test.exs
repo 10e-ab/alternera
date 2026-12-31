@@ -366,7 +366,7 @@ defmodule AlterneraWeb.TenantFeaturesWebTest do
     assert FeatureSurfaces.tabs() -- types == []
 
     # A new tab type is a feature's, or one of these.
-    assert (types -- FeatureSurfaces.tabs()) -- ~w(client exchange replay reverse-site trace) ==
-             []
+    assert (types -- FeatureSurfaces.tabs()) --
+             ~w(client exchange replay reverse-site search trace) == []
   end
 end

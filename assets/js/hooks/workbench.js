@@ -112,10 +112,68 @@ document.addEventListener(
     e.target.dispatchEvent(new CustomEvent("workbench:taken", { bubbles: true }));
     e.preventDefault();
     e.stopImmediatePropagation();
-    active.pushEvent("open", { item });
+    // An item page's Open in Workbench, with none chosen: which one?
+    const own = e.target.closest("[data-workbench-choose]");
+    const stays = own && own.hasAttribute("data-workbench-stay");
+    if (own && !stays && !mayLeaveText()) return;
+    const params = own ? { item, behind: stays ? null : behind() } : { item };
+    if (own && document.documentElement.dataset.workbenchNone) toggleSwitcher(own, params);
+    else active.pushEvent("open", params);
   },
   true,
 );
+
+// The page a link or the server left for this one; none after Back or Forward.
+// Nor after `workbench:behind`, which leaves the page of an item now a tab.
+let cameFrom = null;
+let leaving = null;
+let movingBehind = false;
+
+window.addEventListener("phx:page-loading-start", ({ detail }) => {
+  if (detail && detail.kind === "redirect") leaving = window.location.href;
+});
+
+window.addEventListener("phx:navigate", ({ detail }) => {
+  if (!detail || detail.patch) return;
+  cameFrom = detail.pop || movingBehind ? null : leaving;
+  movingBehind = false;
+});
+
+// The page goes elsewhere once its item is a tab, which opens from the draft.
+// Text of the page's that does not read is in no draft (`YamlTextEditor`), so
+// it asks as leaving by a link does, before anything opens.
+function mayLeaveText() {
+  const text = [...document.querySelectorAll("[data-unsaved-text]")].find(
+    (el) => !active.el.contains(el),
+  );
+  return !text || window.confirm(text.dataset.message);
+}
+
+function behind() {
+  const list = document.querySelector("#sidebar-back, #sidebar-menu-back");
+  return S.pageBehind(
+    window.location.href,
+    cameFrom,
+    list && list.getAttribute("href"),
+    active.el.dataset.ownTenant,
+  );
+}
+
+// The panel opens under the button, kept inside the window (its width is
+// 20rem, w-80, with a 1rem gutter). `item` is what the Workbench picked in it
+// opens, `behind` where the page then goes.
+function toggleSwitcher(button, params = {}) {
+  const rect = button.getBoundingClientRect();
+  const width = Math.min(320, window.innerWidth - 32);
+  const left = Math.max(16, Math.min(rect.left, window.innerWidth - width - 16));
+  // Above it, when the button is in the window's lower half (the sidebar's
+  // foot), where there is no room under it.
+  const edge =
+    rect.top > window.innerHeight / 2
+      ? { bottom: Math.round(window.innerHeight - rect.top + 6) }
+      : { top: Math.round(rect.bottom + 6) };
+  active.pushEvent("toggle_switcher", { left: Math.round(left), ...edge, ...params });
+}
 
 // The Workbench switcher's buttons (`data-workbench-switcher`: the sidebar's
 // Workbench button and the name button in the Workbench's top bar) open
@@ -130,18 +188,7 @@ document.addEventListener(
     if (!button) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    // The panel opens under the button, kept inside the window (its width
-    // is 20rem, w-80, with a 1rem gutter).
-    const rect = button.getBoundingClientRect();
-    const width = Math.min(320, window.innerWidth - 32);
-    const left = Math.max(16, Math.min(rect.left, window.innerWidth - width - 16));
-    // Above it, when the button is in the window's lower half (the
-    // sidebar's foot), where there is no room under it.
-    const edge =
-      rect.top > window.innerHeight / 2
-        ? { bottom: Math.round(window.innerHeight - rect.top + 6) }
-        : { top: Math.round(rect.bottom + 6) };
-    active.pushEvent("toggle_switcher", { left: Math.round(left), ...edge });
+    toggleSwitcher(button);
     // Stopped above, so the phone's drawer does not see its row pressed.
     if (button.closest("#app-sidebar")) window.dispatchEvent(new Event("sidebar:close"));
   },
@@ -362,6 +409,7 @@ const Workbench = {
     this.handleEvent("workbench:choice", (payload) => writeChoice(this.userId, payload));
     this.handleEvent("workbench:persist", (payload) => {
       this.none = Boolean(payload.none);
+      this.shown = payload;
       writeStored(this.userId, payload);
       markEntry(payload);
     });
@@ -382,6 +430,16 @@ const Workbench = {
     });
     this.handleEvent("workbench:navigate", ({ href }) => {
       if (href && !heldBack(href)) this.js().navigate(href);
+    });
+    // The page whose item is a tab now goes back to its list, in its own
+    // history entry, which then has the tab on screen.
+    this.handleEvent("workbench:behind", ({ href }) => {
+      if (heldBack(href)) return;
+      window.addEventListener("phx:navigate", () => this.shown && markEntry(this.shown), {
+        once: true,
+      });
+      movingBehind = true;
+      this.js().navigate(href, { replace: true });
     });
     // The tab a link just opened or brought forward pulses once. A JS
     // transition, so a patch while it runs keeps the class.

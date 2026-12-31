@@ -184,6 +184,25 @@ defmodule AlterneraWeb.WorkbenchSplitTest do
       open(view, ctx.b)
       assert has_element?(view, "#workbench-split-right", "Split right")
       assert has_element?(view, "#workbench-split-down", "Split down")
+
+      assert has_element?(
+               view,
+               "#workbench-name[title^='Scratch'] .alternera-bar-label",
+               "Scratch"
+             )
+
+      # Every button of the bar has an icon, which stands alone where it is
+      # narrow, and says what it does.
+      for {id, icon, label} <- [
+            {"split-right", "hero-view-columns", "Split right"},
+            {"split-down", "hero-view-columns", "Split down"},
+            {"minimise", "hero-minus", "Minimise"},
+            {"close-all", "hero-x-circle-mini", "Close all"}
+          ] do
+        assert has_element?(view, "#workbench-#{id}[title^='#{label}'] .#{icon}")
+        assert has_element?(view, "#workbench-#{id} .alternera-bar-label", label)
+      end
+
       refute has_element?(view, "#workbench-unsplit")
     end
 

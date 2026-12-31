@@ -1,5 +1,7 @@
-<Layouts.app
+<.search_frame
   page={:list}
+  in_tab?={@in_tab?}
+  dom_prefix={@dom_prefix}
   flash={@flash}
   current_scope={@current_scope}
   current_user={@current_user}
@@ -75,167 +77,222 @@
       <:tab id="pipeline_executions" label="Pipeline Executions" group="" icon="hero-play" />
     </.side_nav>
   </:sections>
-  <div phx-hook="PageVisibility" id="page-visibility"></div>
+  <div phx-hook="PageVisibility" id={@dom_prefix <> "page-visibility"}></div>
   <div
     phx-hook="Download"
-    id="search-download-hook"
+    id={@dom_prefix <> "search-download-hook"}
   >
-    <%!-- Timeline Chart --%>
-    <.timeline_chart
-      id="timeline-chart"
-      collapsed={@timeline_collapsed}
-      loading={@timeline_loading}
-      has_data={@timeline_has_data}
-      resolution={@timeline_resolution}
-      bucket_duration={@timeline_bucket_duration}
-      graph={@timeline_graph}
-      can_unzoom={@zoom_history != []}
-      graph_types={@target.timeline_graphs()}
-      outside_note={timeline_outside_note(@timeline_graph, @timeline_outside)}
+    <.tab_summary
+      :if={@in_tab?}
+      dom_prefix={@dom_prefix}
+      target={@target}
+      filters={@filters}
+      mode={@search_mode}
+      query_structure={@query_structure}
+      timezone={@timezone}
+      filters_open?={@filters_open?}
+      filter_errors={@filter_errors}
+      searched_at={@searched_at}
+      loading?={@search_loading or @timeline_loading}
+      count={if(is_integer(@total_count), do: @total_count, else: @displayed_count)}
+      exact?={is_integer(@total_count) or @scan_complete}
     />
+    <%!-- A tab that has not searched yet: its filters were kept, no rows. --%>
+    <div
+      :if={@in_tab? and not searched?(assigns) and not @filters_open?}
+      id={@dom_prefix <> "search-tab-not-searched"}
+    >
+      <.alternera_empty_state
+        variant="card"
+        icon="hero-magnifying-glass"
+        message="Not searched yet"
+        description="This Workbench kept the filters, not the rows. Search to find what matches now."
+      />
+    </div>
 
-    <%!-- Conditional render based on search mode --%>
-    <%= if @search_mode == "simple" do %>
-      <.live_component
-        module={AlterneraWeb.Search.SimpleSearchTab}
-        id="simple-search-tab"
-        target={@target}
-        filters={@filters}
-        active_filter_count={@active_filter_count}
-        search_filters_collapsed={@search_filters_collapsed}
-        timezone={@timezone}
-        displayed_count={@displayed_count}
-        total_count={@total_count}
-        timeline_loading={@timeline_loading}
-        search_loading={@search_loading}
-        chunked_search_active={@chunked_search_active and not @whole_set_sort_active}
-        rows_scanned={
-          rows_scanned_estimate(%{
-            search_loading: @search_loading,
-            rows_scanned: @rows_scanned,
-            next_chunk_upper: @next_chunk_upper,
-            current_chunk_size: @current_chunk_size
-          })
-        }
-        accumulated_count={@accumulated_count}
-        scan_complete={@scan_complete}
-        search_elapsed_ms={@search_elapsed_ms}
-        timeline_elapsed_ms={@timeline_elapsed_ms}
-        timeline_pending={@timeline_pending_request != nil}
-        filter_errors={@filter_errors}
+    <%!-- Timeline Chart --%>
+    <div :if={not @in_tab? or searched?(assigns)} class={@in_tab? && "@max-3xl/search-tab:hidden"}>
+      <.timeline_chart
+        id={@dom_prefix <> "timeline-chart"}
+        own_events
+        collapsed={@timeline_collapsed}
+        loading={@timeline_loading}
+        has_data={@timeline_has_data}
+        resolution={@timeline_resolution}
+        bucket_duration={@timeline_bucket_duration}
+        graph={@timeline_graph}
+        can_unzoom={@zoom_history != []}
+        graph_types={@target.timeline_graphs()}
+        outside_note={timeline_outside_note(@timeline_graph, @timeline_outside)}
       />
-    <% else %>
-      <.live_component
-        module={AlterneraWeb.Search.AdvancedSearchTab}
-        id="advanced-search-tab"
-        target={@target}
-        query_structure={@query_structure}
-        filters={@filters}
-        search_filters_collapsed={@search_filters_collapsed}
-        timezone={@timezone}
-        displayed_count={@displayed_count}
-        total_count={@total_count}
-        timeline_loading={@timeline_loading}
-        search_loading={@search_loading}
-        current_saved_search={@current_saved_search}
-        query_modified={@query_modified}
-        table_layout={@table_layout}
-        saved_searches={Enum.filter(@saved_searches, &(&1.search_type == @search_type))}
-        show_save_dialog={@show_save_dialog}
-        show_load_dialog={@show_load_dialog}
-        save_form={@save_form}
-        current_user={@current_user}
-        current_tenant_id={@current_tenant_id}
-        chunked_search_active={@chunked_search_active and not @whole_set_sort_active}
-        rows_scanned={
-          rows_scanned_estimate(%{
-            search_loading: @search_loading,
-            rows_scanned: @rows_scanned,
-            next_chunk_upper: @next_chunk_upper,
-            current_chunk_size: @current_chunk_size
-          })
-        }
-        accumulated_count={@accumulated_count}
-        scan_complete={@scan_complete}
-        search_elapsed_ms={@search_elapsed_ms}
-        timeline_elapsed_ms={@timeline_elapsed_ms}
-        timeline_pending={@timeline_pending_request != nil}
-        filter_errors={@filter_errors}
-      />
+    </div>
+
+    <%!-- The filter form, by search mode; in a tab behind Change filters --%>
+    <%= cond do %>
+      <% @in_tab? and not @filters_open? -> %>
+      <% @search_mode == "simple" -> %>
+        <.live_component
+          module={AlterneraWeb.Search.SimpleSearchTab}
+          id="simple-search-tab"
+          dom_prefix={@dom_prefix}
+          target={@target}
+          filters={@filters}
+          active_filter_count={@active_filter_count}
+          search_filters_collapsed={@search_filters_collapsed and not @in_tab?}
+          timezone={@timezone}
+          displayed_count={@displayed_count}
+          total_count={@total_count}
+          timeline_loading={@timeline_loading}
+          search_loading={@search_loading}
+          chunked_search_active={@chunked_search_active and not @whole_set_sort_active}
+          rows_scanned={
+            rows_scanned_estimate(%{
+              search_loading: @search_loading,
+              rows_scanned: @rows_scanned,
+              next_chunk_upper: @next_chunk_upper,
+              current_chunk_size: @current_chunk_size
+            })
+          }
+          accumulated_count={@accumulated_count}
+          scan_complete={@scan_complete}
+          search_elapsed_ms={@search_elapsed_ms}
+          timeline_elapsed_ms={@timeline_elapsed_ms}
+          timeline_pending={@timeline_pending_request != nil}
+          filter_errors={@filter_errors}
+        />
+      <% true -> %>
+        <.live_component
+          module={AlterneraWeb.Search.AdvancedSearchTab}
+          id="advanced-search-tab"
+          dom_prefix={@dom_prefix}
+          target={@target}
+          query_structure={@query_structure}
+          filters={@filters}
+          search_filters_collapsed={@search_filters_collapsed and not @in_tab?}
+          timezone={@timezone}
+          displayed_count={@displayed_count}
+          total_count={@total_count}
+          timeline_loading={@timeline_loading}
+          search_loading={@search_loading}
+          current_saved_search={@current_saved_search}
+          query_modified={@query_modified}
+          table_layout={@table_layout}
+          saved_searches={Enum.filter(@saved_searches, &(&1.search_type == @search_type))}
+          show_save_dialog={@show_save_dialog}
+          show_load_dialog={@show_load_dialog}
+          save_form={@save_form}
+          current_user={@current_user}
+          current_tenant_id={@current_tenant_id}
+          chunked_search_active={@chunked_search_active and not @whole_set_sort_active}
+          rows_scanned={
+            rows_scanned_estimate(%{
+              search_loading: @search_loading,
+              rows_scanned: @rows_scanned,
+              next_chunk_upper: @next_chunk_upper,
+              current_chunk_size: @current_chunk_size
+            })
+          }
+          accumulated_count={@accumulated_count}
+          scan_complete={@scan_complete}
+          search_elapsed_ms={@search_elapsed_ms}
+          timeline_elapsed_ms={@timeline_elapsed_ms}
+          timeline_pending={@timeline_pending_request != nil}
+          filter_errors={@filter_errors}
+        />
     <% end %>
 
     <%!-- View Mode Toggle & Organize By (tree mode) --%>
     <div
+      :if={not @in_tab? or searched?(assigns)}
       class="flex flex-wrap items-center justify-between gap-2 mb-3"
       data-palette-section="View"
     >
-      <%!-- Group-by key selector (tree view only) --%>
-      <div :if={@view_mode == :tree} class="flex items-center gap-2 flex-wrap">
-        <.organize_by
-          id="search-group-by-keys"
-          form_id="search-add-group-key-form"
-          keys={@tree_group_keys}
-          unused={Enum.reject(@target.tree_dimensions(), &(&1 in @tree_group_keys))}
-          add_event="add_group_key"
-          remove_id_prefix="search-remove-group-key-"
-          collapse_event="collapse_all_tree_nodes"
-          collapse_id="search-tree-collapse-all"
-          can_collapse={MapSet.size(@tree_expanded) > 0}
-        >
-          <form
-            id="search-tree-sort-form"
-            phx-change="set_tree_sort"
-            class="inline-flex items-center gap-1.5"
+      <div class="flex flex-wrap items-center gap-2">
+        <%!-- Group-by key selector (tree view only) --%>
+        <div :if={@view_mode == :tree} class="flex items-center gap-2 flex-wrap">
+          <.organize_by
+            id={@dom_prefix <> "search-group-by-keys"}
+            form_id={@dom_prefix <> "search-add-group-key-form"}
+            keys={@tree_group_keys}
+            unused={Enum.reject(@target.tree_dimensions(), &(&1 in @tree_group_keys))}
+            add_event="add_group_key"
+            remove_id_prefix={@dom_prefix <> "search-remove-group-key-"}
+            collapse_event="collapse_all_tree_nodes"
+            collapse_id={@dom_prefix <> "search-tree-collapse-all"}
+            can_collapse={MapSet.size(@tree_expanded) > 0}
           >
-            <span class="text-xs text-gray-500 dark:text-gray-300">Sort page by:</span>
-            <select
-              name="sort"
-              aria-label="Sort page by"
-              class="alternera-input-xs"
+            <form
+              id={@dom_prefix <> "search-tree-sort-form"}
+              phx-change="set_tree_sort"
+              class="inline-flex items-center gap-1.5"
             >
-              <option
-                :for={{sort, label} <- @target.tree_sorts()}
-                value={sort}
-                selected={@tree_sort == sort}
+              <span class="text-xs text-gray-500 dark:text-gray-300">Sort page by:</span>
+              <select
+                name="sort"
+                aria-label="Sort page by"
+                class="alternera-input-xs"
               >
-                {label}
-              </option>
-            </select>
-            <button
-              type="button"
-              id="search-tree-sort-dir"
-              phx-click="toggle_tree_sort_dir"
-              title={
-                if @tree_sort_dir == :asc,
-                  do: "Ascending — click for descending",
-                  else: "Descending — click for ascending"
-              }
-              class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-            >
-              <.icon
-                name={
-                  if(@tree_sort_dir == :asc,
-                    do: "hero-bars-arrow-up",
-                    else: "hero-bars-arrow-down"
-                  )
+                <option
+                  :for={{sort, label} <- @target.tree_sorts()}
+                  value={sort}
+                  selected={@tree_sort == sort}
+                >
+                  {label}
+                </option>
+              </select>
+              <button
+                type="button"
+                id={@dom_prefix <> "search-tree-sort-dir"}
+                phx-click="toggle_tree_sort_dir"
+                title={
+                  if @tree_sort_dir == :asc,
+                    do: "Ascending — click for descending",
+                    else: "Descending — click for ascending"
                 }
-                class="w-3.5 h-3.5"
-              />
-            </button>
-          </form>
-        </.organize_by>
-      </div>
-      <%!-- Table view: the Columns button, where the tree has its grouping. --%>
-      <div :if={@view_mode != :tree} class="flex items-center gap-2">
-        <.columns_button
-          :if={TableLayouts.available?(@target)}
-          table_layout={@table_layout}
-          modified={@table_layout_modified}
-        />
-        <.save_columns_button
-          :if={TableLayouts.available?(@target) and @table_layout_modified}
-          table_layout={@table_layout}
-          current_user={@current_user}
+                class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+              >
+                <.icon
+                  name={
+                    if(@tree_sort_dir == :asc,
+                      do: "hero-bars-arrow-up",
+                      else: "hero-bars-arrow-down"
+                    )
+                  }
+                  class="w-3.5 h-3.5"
+                />
+              </button>
+            </form>
+          </.organize_by>
+        </div>
+        <%!-- Table view: the Columns button, where the tree has its grouping. --%>
+        <div :if={@view_mode != :tree} class="flex items-center gap-2">
+          <.columns_button
+            :if={TableLayouts.available?(@target)}
+            dom_prefix={@dom_prefix}
+            table_layout={@table_layout}
+            modified={@table_layout_modified}
+          />
+          <.save_columns_button
+            :if={TableLayouts.available?(@target) and @table_layout_modified}
+            dom_prefix={@dom_prefix}
+            table_layout={@table_layout}
+            current_user={@current_user}
+          />
+        </div>
+        <%!-- This search as a tab, with the rows found. The page stays. --%>
+        <ItemLink.open_in_workbench
+          :if={not @in_tab?}
+          id="search-open-in-workbench"
+          item={
+            SearchItem.new_key(
+              @current_uri,
+              @browser_tab_id,
+              @search_loading or @timeline_loading
+            )
+          }
+          stay
+          small
+          compact={@view_mode == :tree}
         />
       </div>
 
@@ -244,7 +301,7 @@
           mode={@view_mode}
           tree_mode={:tree}
           event="set_view_mode"
-          id_prefix="search-view-toggle"
+          id_prefix={@dom_prefix <> "search-view-toggle"}
         />
       </div>
     </div>
@@ -253,13 +310,13 @@
     <%!-- data-collapsed-groups drives detail sub-group visibility via CSS,
           same as on the table container below --%>
     <div
-      :if={@view_mode == :tree}
-      id="search-tree-view"
+      :if={@view_mode == :tree and (not @in_tab? or searched?(assigns))}
+      id={@dom_prefix <> "search-tree-view"}
       data-palette-section="Tree View"
       phx-hook="CollapseLabelContainer"
       data-collapsed-groups={Enum.join(@details_collapsed_groups, " ")}
     >
-      <div id="search-tree" phx-hook="TreeRecursiveToggle">
+      <div id={@dom_prefix <> "search-tree"} phx-hook="TreeRecursiveToggle">
         <%= if @tree_nodes == [] do %>
           <.alternera_empty_state
             variant="card"
@@ -277,6 +334,8 @@
             <:col class="text-right">Errors</:col>
             <:col class="text-right">Exchanges</:col>
             <.search_tree_nodes
+              dom_prefix={@dom_prefix}
+              open_rows?={@in_tab?}
               target={@target}
               entries={
                 tree_entries(
@@ -319,8 +378,8 @@
           expanded rows via CSS (see the target's row details component);
           it must sit outside the stream. --%>
     <div
-      :if={@view_mode == :table}
-      id="search-table-view"
+      :if={@view_mode == :table and (not @in_tab? or searched?(assigns))}
+      id={@dom_prefix <> "search-table-view"}
       data-palette-section="Tables"
       data-palette-table
       phx-hook="CollapseLabelContainer"
@@ -329,6 +388,8 @@
       <.target_component
         target={@target}
         fun={:results_table}
+        dom_prefix={@dom_prefix}
+        open_rows?={@in_tab?}
         stream={@streams.search_results}
         timezone={@timezone}
         displayed_count={@displayed_count}
@@ -365,6 +426,7 @@
 
     <.columns_modal
       :if={@show_columns_modal}
+      dom_prefix={@dom_prefix}
       table_layouts={@table_layouts}
       table_layout={@table_layout}
       default_id={@table_layout_default_id}
@@ -380,7 +442,7 @@
     <%!-- `pipeline_executions` in the URL (spec 066) opens a Workbench tab. --%>
     <.live_component
       module={AlterneraWeb.Components.PipelineExecutionsLink}
-      id="search-pipeline-executions-link"
+      id={@dom_prefix <> "search-pipeline-executions-link"}
       param={@url_params["pipeline_executions"]}
     />
 
@@ -388,4 +450,4 @@
           ran on the exchange (SavePipelineTest). --%>
     <SavePipelineTest.owner_choice_modal choice={@pipeline_test_owner_choice} />
   </div>
-</Layouts.app>
+</.search_frame>

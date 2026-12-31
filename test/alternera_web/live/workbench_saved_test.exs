@@ -601,6 +601,75 @@ defmodule AlterneraWeb.WorkbenchSavedTest do
       refute_received {:workbench_item, ^item, _message}
     end
 
+    # What the hook pushes for a page's Open in Workbench.
+    defp ask_which(view, exchange),
+      do: render_hook(view, "toggle_switcher", %{"item" => key(exchange)})
+
+    test "an item's page asks which Workbench it opens in, and opens there", ctx do
+      {:ok, erp} = Saved.create(ctx.user, ctx.tenant.id, "erp", %{})
+      view = mount_workbench(ctx.conn)
+      switch_to(view, "none")
+
+      ask_which(view, ctx.one)
+      assert has_element?(view, "#workbench-switcher[aria-label='Open in Workbench']")
+      refute has_element?(view, "#workbench-switch-none")
+      refute has_element?(view, "#workbench-activate-scratch")
+
+      view |> element("#workbench-switch-#{erp.id}") |> render_click()
+      refute has_element?(view, "#workbench-switcher")
+      assert has_element?(view, "#workbench-state[data-name='erp'][data-state='open']")
+      assert tab_keys(view) == [key(ctx.one)]
+    end
+
+    test "an item's page opens in Scratch beside the tabs kept there", ctx do
+      view = mount_workbench(ctx.conn)
+      open(view, ctx.two)
+      switch_to(view, "none")
+
+      ask_which(view, ctx.one)
+      view |> element("#workbench-switch-scratch") |> render_click()
+      assert Enum.sort(tab_keys(view)) == Enum.sort([key(ctx.one), key(ctx.two)])
+    end
+
+    test "an item's page opens in a Workbench named there and then", ctx do
+      view = mount_workbench(ctx.conn)
+      switch_to(view, "none")
+      ask_which(view, ctx.one)
+      view |> element("#workbench-new") |> render_click()
+      view |> form("#workbench-name-form", workbench: %{name: "fresh"}) |> render_submit()
+
+      assert has_element?(view, "#workbench-state[data-name='fresh'][data-count='1']")
+      assert tab_keys(view) == [key(ctx.one)]
+    end
+
+    test "the page whose item is a tab now goes back to its list", ctx do
+      view = mount_workbench(ctx.conn)
+      from_page = %{"item" => key(ctx.one), "behind" => "/search?q=a"}
+      render_hook(view, "open", from_page)
+      assert_push_event(view, "workbench:behind", %{href: "/search?q=a"})
+      assert tab_keys(view) == [key(ctx.one)]
+
+      switch_to(view, "none")
+      render_hook(view, "toggle_switcher", %{from_page | "behind" => "/monitor"})
+      view |> element("#workbench-switch-scratch") |> render_click()
+      assert_push_event(view, "workbench:behind", %{href: "/monitor"})
+
+      # Not when there is no tab: the page is then the only one.
+      gone = "exchange:#{Ecto.UUID.generate()}"
+      capture_log(fn -> render_hook(view, "open", %{"item" => gone, "behind" => "/tests"}) end)
+      refute_push_event(view, "workbench:behind", %{href: "/tests"})
+    end
+
+    test "closing the question forgets the item", ctx do
+      view = mount_workbench(ctx.conn)
+      switch_to(view, "none")
+      ask_which(view, ctx.one)
+      view |> element("#workbench-switcher-close") |> render_click()
+
+      switch_to(view, "scratch")
+      assert tab_keys(view) == []
+    end
+
     test "what no page asked for is dropped when a Workbench is chosen", ctx do
       view = mount_workbench(ctx.conn)
       view |> element("#workbench-palette-switch-none") |> render_click()

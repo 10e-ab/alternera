@@ -225,6 +225,43 @@ defmodule AlterneraWeb.EditingCuesInLayoutsTest do
       assert has_element?(view, "[id$='editing-presence-row'].alternera-flow-fullscreen-only")
     end
 
+    test "the page opens in a Workbench, as its own tab", ctx do
+      {:ok, view, _html} = live(ctx.conn, ~p"/pipelines/#{ctx.pipeline}/flow")
+      button = "#pipeline-flow-open-in-workbench[data-workbench-choose]"
+
+      assert has_element?(
+               view,
+               "#{button}[data-workbench-open^='pipeline-flow:#{ctx.pipeline.id}']:not([disabled])"
+             )
+
+      {:ok, view, _html} = live(ctx.conn, ~p"/pipelines/new/flow")
+      assert has_element?(view, "#{button}[disabled][title='Create the pipeline first']")
+    end
+
+    test "a tab keeps showing the draft when the page it was opened from leaves", ctx do
+      {:ok, page, _html} = live(ctx.conn, ~p"/pipelines/#{ctx.pipeline}/flow")
+      render(page)
+      session = Sessions.lookup(ctx.key)
+      assert eventually(fn -> Session.participant_of(session, ctx.ada) end)
+      me = Session.participant_of(session, ctx.ada)
+
+      {:ok, _rev} =
+        Session.apply(session, me, %{"type" => "set_meta", "field" => "priority", "value" => 41})
+
+      {:ok, tab, _html} = live_isolated(ctx.conn, AlterneraWeb.WorkbenchLive, session: %{})
+      render_hook(tab, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})
+      render_hook(tab, "open", %{"item" => "pipeline-flow:#{ctx.pipeline.id}"})
+      node = "[id$='flow-node-pipeline']"
+      assert has_element?(tab, node, "41")
+
+      GenServer.stop(page.pid)
+
+      # The tab takes a place of its own, and is still drawn from the draft
+      # once it has followed the page's leaving.
+      assert eventually(fn -> Session.participant_of(session, ctx.ada) not in [nil, me] end)
+      assert has_element?(tab, node, "41")
+    end
+
     test "marks where an agent is, and clears a change seen", ctx do
       {:ok, view, _html} = live(ctx.conn, ~p"/pipelines/#{ctx.pipeline}/flow")
       view |> element("#pipeline-flow-layout-text") |> render_click()

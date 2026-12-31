@@ -8,6 +8,7 @@ defmodule AlterneraWeb.Search.AdvancedSearchTab do
 
   alias Alternera.Search.{QueryHelper, SavedSearch}
   alias Alternera.TenantFeatures
+  alias AlterneraWeb.Filters.FilterField
   alias AlterneraWeb.Search.TimeRangeFilters
 
   import AlterneraWeb.Components.AdvancedSearch
@@ -24,6 +25,7 @@ defmodule AlterneraWeb.Search.AdvancedSearchTab do
     socket =
       socket
       |> assign(:target, assigns.target)
+      |> assign(:dom_prefix, Map.get(assigns, :dom_prefix, ""))
       |> assign(:query_structure, assigns.query_structure)
       |> assign(:filters, assigns.filters)
       |> assign(:search_filters_collapsed, assigns.search_filters_collapsed)

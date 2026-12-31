@@ -8,10 +8,11 @@ defmodule AlterneraWeb.Components.ApiDocsPanel do
 
     * **Version**: the saved definition, or a release of it
       (`Versions.index/1`), read again when `revision` changes (a save).
-      The panel starts on `version`; in a Workbench tab, which draws it
-      again each time it is selected, `keep_version` (the tab's key) gets
-      `{:api_docs_version, key, version}` on each pick, for the tab to
-      keep and give back.
+      The panel starts on `version`, and moves when it is given another. A
+      host that keeps the pick gives a `keep_version`, which comes back as
+      `{:api_docs_version, keep_version, version}` on each: a Workbench
+      tab, which draws the panel again each time it is selected (its key),
+      and the page, whose Open in Workbench opens the tab at it.
     * **The docs**: the `ApiDocs` hook (`assets/js/hooks/api_docs.js`) loads
       the separate bundle (`assets/js/api_docs.js`), asks for the document
       (`api_docs_document`) and draws it. The document is what a Serve API
@@ -65,6 +66,7 @@ defmodule AlterneraWeb.Components.ApiDocsPanel do
       {:ok,
        assign(socket,
          version: nil,
+         given_version: nil,
          versions: [],
          read_for: nil,
          can_try?: false,
@@ -82,20 +84,24 @@ defmodule AlterneraWeb.Components.ApiDocsPanel do
       |> assign(:show_heading, Map.get(assigns, :show_heading, true))
       |> assign(:keep_version, Map.get(assigns, :keep_version))
 
-    # First drawn: the version the host kept, if it is still a release.
+    # The version the host kept, or was asked for since. Only a change of it:
+    # drawn again before the host has heard of a pick, it still gives the old.
+    given = Map.get(assigns, :version)
+
     socket =
-      if socket.assigns.read_for == nil,
-        do: assign(socket, :version, Map.get(assigns, :version)),
-        else: socket
+      if given == socket.assigns.given_version,
+        do: socket,
+        else: assign(socket, version: given, given_version: given)
 
     # The releases and the role are read once per revision of the
     # definition: a save may have made a release.
     socket =
       if socket.assigns.read_for == {socket.assigns.definition_id, socket.assigns.revision} do
-        socket
+        # Still a release, or the saved definition.
+        assign(socket, :version, release(socket.assigns.version, socket.assigns.versions))
       else
         versions = versions(socket.assigns.tenant_id, socket.assigns.definition_id)
-        version = if socket.assigns.version in versions, do: socket.assigns.version
+        version = release(socket.assigns.version, versions)
 
         environments =
           ApiDocsTry.environments(socket.assigns.tenant_id, socket.assigns.current_user)
@@ -121,6 +127,8 @@ defmodule AlterneraWeb.Components.ApiDocsPanel do
     {:ok, socket}
   end
 
+  defp release(version, versions), do: if(version in versions, do: version)
+
   # The environment a Try runs in, when there were environments to pick.
   defp chosen_environment(%{environments: []}), do: nil
   defp chosen_environment(%{environment: id}), do: {:chosen, id}
@@ -129,7 +137,7 @@ defmodule AlterneraWeb.Components.ApiDocsPanel do
 
   @impl true
   def handle_event("docs_version", %{"version" => version}, socket) when is_binary(version) do
-    version = if version in socket.assigns.versions, do: version
+    version = release(version, socket.assigns.versions)
 
     if key = socket.assigns.keep_version do
       send(self(), {:api_docs_version, key, version})

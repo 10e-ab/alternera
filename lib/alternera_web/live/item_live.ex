@@ -52,6 +52,7 @@ defmodule AlterneraWeb.ItemLive do
 
   require Logger
 
+  alias AlterneraWeb.Components.ItemLink
   alias AlterneraWeb.TestWriteAccess
   alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.Host
@@ -528,16 +529,11 @@ defmodule AlterneraWeb.ItemLive do
       <:actions>
         <div id="item-page-actions" class="alternera-item-actions">
           <Host.actions :if={!@kind[:editor?]} tab={@tab} pane={:page} />
-          <button
-            type="button"
+          <ItemLink.open_in_workbench
             id="item-page-open-in-workbench"
-            data-workbench-open={@tab.key}
-            class="alternera-btn alternera-btn-secondary alternera-workbench-only"
-            disabled={@unsaved == :lost}
-            title={@unsaved == :lost && "Save or discard your changes first"}
-          >
-            <.icon name="hero-briefcase" class="w-4 h-4 mr-1.5" /> Open in Workbench
-          </button>
+            item={@tab.key}
+            disabled_why={if(@unsaved == :lost, do: "Save or discard your changes first")}
+          />
         </div>
       </:actions>
       <div

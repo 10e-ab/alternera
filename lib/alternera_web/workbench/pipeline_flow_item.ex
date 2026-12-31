@@ -579,7 +579,7 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
   def handle_info({:flow_follow_draft, key}, %{state: state}, ctx) do
     cond do
       key != FlowState.draft_key(state) -> :unhandled
-      ctx.shown? -> {:ok, FlowState.follow_scheduled(state, ctx.current_user), []}
+      ctx.shown? -> {:ok, FlowEditing.follow_scheduled(state, ctx.current_user), []}
       true -> {:ok, %{state | follow_timer: nil}, []}
     end
   end

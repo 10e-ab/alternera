@@ -362,7 +362,7 @@ defmodule AlterneraWeb.Live.Shared.MaskingReveal do
   defp push_display(socket, ref, parsed, %{body: body, shown: shown?}) do
     socket
     |> push_event("update_body_display", %{
-      "body_id" => body_dom_id(parsed),
+      "body_id" => dom_prefix(socket) <> body_dom_id(parsed),
       "swap_content" => true,
       "content" => body,
       "prettified" => prettified(body)
@@ -370,8 +370,13 @@ defmodule AlterneraWeb.Live.Shared.MaskingReveal do
     |> push_event("peek_value", %{ref: ref, shown: shown?})
   end
 
-  defp push_display(socket, ref, _parsed, display),
-    do: push_event(socket, "peek_value", Map.put(display, :ref, ref))
+  defp push_display(socket, ref, _parsed, display) do
+    display = Map.replace_lazy(display, :copy_id, &(dom_prefix(socket) <> &1))
+    push_event(socket, "peek_value", Map.put(display, :ref, ref))
+  end
+
+  # A search in a Workbench tab puts its pane's prefix before every id.
+  defp dom_prefix(socket), do: socket.assigns[:dom_prefix] || ""
 
   # The DOM ids the components give these elements
   # (AlterneraDetailsView.body_display/1, WebSocketMessageComponents,

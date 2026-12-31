@@ -37,6 +37,10 @@ defmodule AlterneraWeb.Components.WebSocketMessageComponents do
   - `sort_field`, `sort_direction`, `sort_event`, `sort_restricted`,
     `unrestricted_sort_fields` - see `alternera_expandable_table/1`
   """
+  attr :dom_prefix, :string,
+    default: "",
+    doc: "goes before every DOM id, for a second one on the page"
+
   attr :stream, :any, required: true
   attr :timezone, :string, default: "UTC"
   attr :displayed_count, :integer, default: 0
@@ -140,6 +144,7 @@ defmodule AlterneraWeb.Components.WebSocketMessageComponents do
       </:col>
       <:expanded :let={message}>
         <.websocket_message_details
+          dom_prefix={@dom_prefix}
           message={message}
           timezone={@timezone}
           target={@target}
@@ -160,6 +165,10 @@ defmodule AlterneraWeb.Components.WebSocketMessageComponents do
   are loaded; a row fresh from the list query has no `:opcode` or
   `:payload_text` to show.
   """
+  attr :dom_prefix, :string,
+    default: "",
+    doc: "goes before every DOM id, for a second one on the page"
+
   attr :message, :map, required: true
   attr :timezone, :string, default: "UTC"
 
@@ -193,11 +202,11 @@ defmodule AlterneraWeb.Components.WebSocketMessageComponents do
     <%= if Map.get(@message, :expanded, false) do %>
       <.details_grid>
         <%!-- Left Column: Message Details --%>
-        <.details_section title="Message Details" id={"ws-details-#{@message.id}"}>
+        <.details_section title="Message Details" id={"#{@dom_prefix}ws-details-#{@message.id}"}>
           <.details_field
             label="Message ID"
             value={@message.id}
-            id={"copy-ws-message-id-#{@message.id}"}
+            id={"#{@dom_prefix}copy-ws-message-id-#{@message.id}"}
             monospace
             copy
           />
@@ -205,7 +214,7 @@ defmodule AlterneraWeb.Components.WebSocketMessageComponents do
           <.details_field
             label="Session ID"
             value={@message.session_id}
-            id={"copy-ws-session-id-#{@message.id}"}
+            id={"#{@dom_prefix}copy-ws-session-id-#{@message.id}"}
             monospace
             copy
           />
@@ -249,7 +258,7 @@ defmodule AlterneraWeb.Components.WebSocketMessageComponents do
             :if={@message.session}
             label="URL"
             value={format_session_url(@message.session)}
-            id={"copy-ws-url-#{@message.id}"}
+            id={"#{@dom_prefix}copy-ws-url-#{@message.id}"}
             monospace
             break_all
             copy
@@ -264,7 +273,7 @@ defmodule AlterneraWeb.Components.WebSocketMessageComponents do
             value_class_fn={&HttpExchangeComponents.masked_value_class/1}
             peek={@peek}
             peek_ref={@peek && session_peek_ref(@message, "query_param")}
-            id={"ws-query-params-#{@message.id}"}
+            id={"#{@dom_prefix}ws-query-params-#{@message.id}"}
             label="Query Parameters"
             copy_pair_sep="="
             copy_line_sep="&"
@@ -279,7 +288,7 @@ defmodule AlterneraWeb.Components.WebSocketMessageComponents do
             value_class_fn={&HttpExchangeComponents.masked_value_class/1}
             peek={@peek}
             peek_ref={@peek && session_peek_ref(@message, "header")}
-            id={"ws-headers-#{@message.id}"}
+            id={"#{@dom_prefix}ws-headers-#{@message.id}"}
             label="Headers"
           />
         </.details_section>
@@ -288,7 +297,7 @@ defmodule AlterneraWeb.Components.WebSocketMessageComponents do
         <.details_section title="Payload">
           <.details_block
             label="Size"
-            id={"ws-payload-container-#{@message.id}"}
+            id={"#{@dom_prefix}ws-payload-container-#{@message.id}"}
             info={format_bytes(@message.payload_size)}
             copy
             warning={
@@ -302,14 +311,14 @@ defmodule AlterneraWeb.Components.WebSocketMessageComponents do
               <div class="flex items-start gap-2">
                 <MaskedValue.peek_button
                   :if={@payload_peek != :none}
-                  id={"peek-ws-payload-#{@message.id}"}
+                  id={"#{@dom_prefix}peek-ws-payload-#{@message.id}"}
                   ref={@payload_ref}
                   shown={@payload_peek == :shown}
                   target={@peek.target}
                   class="mb-2"
                 />
                 <.details_body_controls
-                  body_id={"ws-payload-#{@message.id}"}
+                  body_id={"#{@dom_prefix}ws-payload-#{@message.id}"}
                   record_id={@message.id}
                   record_type="websocket_message"
                   is_json={get_payload_info(@shown, :is_json)}
@@ -320,8 +329,8 @@ defmodule AlterneraWeb.Components.WebSocketMessageComponents do
                 <%!-- Marks every match in the payload as shown (the
                   EditorFind hook in its text mode). --%>
                 <EditorFind.editor_find
-                  id={"ws-payload-#{@message.id}-find"}
-                  target_id={"ws-payload-#{@message.id}"}
+                  id={"#{@dom_prefix}ws-payload-#{@message.id}-find"}
+                  target_id={"#{@dom_prefix}ws-payload-#{@message.id}"}
                   mode="text"
                   placeholder="Find in payload"
                   input_class="w-44"
@@ -330,7 +339,7 @@ defmodule AlterneraWeb.Components.WebSocketMessageComponents do
               </div>
             </:controls>
             <.details_body_display
-              id={"ws-payload-#{@message.id}"}
+              id={"#{@dom_prefix}ws-payload-#{@message.id}"}
               content={format_full_payload(@shown)}
               record_id={@message.id}
               record_type="websocket_message"
@@ -345,7 +354,7 @@ defmodule AlterneraWeb.Components.WebSocketMessageComponents do
           <.details_collapsible
             :if={@message.metadata && map_size(@message.metadata) > 0}
             title="Metadata"
-            id={"ws-metadata-#{@message.id}"}
+            id={"#{@dom_prefix}ws-metadata-#{@message.id}"}
             copy_text={format_metadata(@message.metadata)}
           >
             <pre class="text-xs text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-words font-mono"><%= format_metadata(@message.metadata) %></pre>

@@ -78,6 +78,33 @@ At its foot:
   the exchange and minimises the Workbench.
 - **Replay** opens the [Replay](replay.md) tab.
 
+### Search tabs
+
+**Open in Workbench** above the results on [Search](app:/search) opens the
+search as a tab, with the rows it found and without searching again. The
+page stays as it is. The tab is titled after its filters
+(**Search · 5xx orders**), and each click opens a tab of its own, so you can
+keep several searches side by side.
+
+- One line shows the filters, how many results there are and when they were
+  found. **Change filters** opens the form of the page, and searching hides
+  it. **Search again** runs the same filters now.
+- Switch tabs and the search is as you left it: its rows, sorting, grouping
+  and what you opened in it. The same comes along from the page. Filters you
+  changed but have not searched yet stay changed, over the rows of the last
+  search.
+- Click a row for its details under it, as on the page. **Open** at its end
+  opens an exchange as a tab, or a pipeline execution's exchange with its
+  executions. The other traffic types have details only.
+- With the Workbench [split](#splitting-into-panes), what you open goes to the
+  other pane and the search stays in sight. The row then says **Shown**. A
+  narrow pane leaves out the timeline and the **Method** and **Time**
+  columns.
+- **Show on Search page** moves the page behind to the same search.
+
+A reload, and a named Workbench, keep a search tab's filters but not its
+rows: the tab says **Not searched yet** until you click **Search**.
+
 ## An item as a page
 
 What a tab shows has an address of its own, to bookmark or to send to
@@ -113,7 +140,12 @@ always shows the page.
 
 The page shows what the tab shows, with the same buttons, in the bar at
 the top instead of at the foot. **Open in Workbench** opens the item as a
-tab too, and is left out with No Workbench chosen. What you open from the
+tab too; with No Workbench chosen it first asks which Workbench, or lets
+you name a new one, and that one is then chosen. On a pipeline's page it is
+the briefcase beside **Send request**. The page behind the tab then goes
+back to where you came from, or to the item's list, so the item is open
+once. Text with errors is not in the draft and would be lost, so you are
+asked first. API docs open at the version you picked. What you open from the
 page, such as an exchange's trace, opens as it does from any other page;
 other sides of a release comparison take the page's
 place. Add `?tenant_id=<tenant id>` to an address for a tenant
@@ -205,6 +237,9 @@ there is nothing to save; **Discard** asks first.
 **Minimise** or **Escape** hides the Workbench and keeps every tab. So
 does the × at the frame's top right, which a Workbench split into panes
 does not have. A click beside the frame does nothing.
+
+Where the frame is narrow, the buttons at its top, the Workbench's name
+among them, show only their icons. Point at one to see its name.
 
 Minimised, the Workbench is one click away: the **Workbench** button in
 the sidebar opens the list, and a click on the Workbench you are

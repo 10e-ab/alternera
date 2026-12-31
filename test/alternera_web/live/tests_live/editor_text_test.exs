@@ -318,7 +318,7 @@ defmodule AlterneraWeb.TestsLive.EditorTextTest do
       assert view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query(rows) |> Enum.count() ==
                1
 
-      editor = with_target(view, "#test-editor-component-#{ctx.mock.id}")
+      editor = with_target(view, "#p0-test-editor-component-#{ctx.mock.id}")
 
       render_click(editor, "test_executions_range", %{"time_range" => "custom"})
       assert has_element?(view, "#p0-test-executions-date-from")
@@ -462,7 +462,7 @@ defmodule AlterneraWeb.TestsLive.EditorTextTest do
       refute has_element?(view, "#p0-test-history-restore")
 
       view
-      |> with_target("#test-editor-component-#{ctx.mock.id}")
+      |> with_target("#p0-test-editor-component-#{ctx.mock.id}")
       |> render_click("test_history_restore", %{"revision" => "1"})
 
       assert stored(ctx).status_code == 202

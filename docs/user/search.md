@@ -840,6 +840,12 @@ address bar reproduces it for another member of the tenant:
 | `table_layout`                      | The [table layout](#table-layouts)'s id, or `default` for the built-in columns; omitted when it is your default. A reader who cannot read the layout gets the built-in columns; unsaved changes are not in the URL |
 | `timeline_graph`, `timeline_collapsed`, `search_filters_collapsed`, `details_collapsed` | Chart and panel state |
 
+### Keeping a search open
+
+**Open in Workbench** above the results opens the search, with the rows
+found, as a [Workbench tab](workbench.md#search-tabs): you can move to
+another page, or open a row beside the results, without losing them.
+
 ### Linking to one exchange
 
 To point a colleague at a single exchange, expand it on the monitor or

@@ -24,6 +24,7 @@ defmodule AlterneraWeb.Search.Targets.OutboundConnections do
   alias Alternera.Proxy.OutboundConnection
   alias Alternera.Search.{Fields, Timeline, TimelineTransferBytes}
   alias Alternera.Search.Types
+  alias AlterneraWeb.Filters.FilterField
   alias AlterneraWeb.ProxyMonitor.FilterHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraWeb.Search.ExtraColumns
@@ -251,6 +252,7 @@ defmodule AlterneraWeb.Search.Targets.OutboundConnections do
 
   # -- rendering --
 
+  attr :dom_prefix, :string, default: ""
   attr :filters, :map, required: true
   attr :filter_errors, :map, default: %{}
 
@@ -259,6 +261,7 @@ defmodule AlterneraWeb.Search.Targets.OutboundConnections do
     ~H"""
     <.alternera_filter_text_input
       label="Host"
+      id={FilterField.dom_id(@dom_prefix, "filters[host]")}
       name="filters[host]"
       value={@filters["host"] || ""}
       placeholder="api.example.com|cdn"
@@ -274,23 +277,25 @@ defmodule AlterneraWeb.Search.Targets.OutboundConnections do
         {"Streaming H1", "streaming_h1_pool"},
         {"Streaming H2", "streaming_h2_holder"}
       ]}
-      id="outbound-pool-filter"
+      id={@dom_prefix <> "outbound-pool-filter"}
     />
     <.alternera_filter_select
       label="Status"
       name="filters[status]"
       value={@filters["status"] || ""}
       options={[{"All", ""}, {"Open", "open"}, {"Closed", "closed"}]}
-      id="outbound-status-filter"
+      id={@dom_prefix <> "outbound-status-filter"}
     />
     <.alternera_filter_text_input
       label="Close Reason"
+      id={FilterField.dom_id(@dom_prefix, "filters[close_reason]")}
       name="filters[close_reason]"
       value={@filters["close_reason"] || ""}
       placeholder="normal|closed"
     />
     <.alternera_filter_text_input
       label="Connection ID"
+      id={FilterField.dom_id(@dom_prefix, "filters[id]")}
       name="filters[id]"
       value={@filters["id"] || ""}
       placeholder="UUID..."
@@ -299,6 +304,8 @@ defmodule AlterneraWeb.Search.Targets.OutboundConnections do
     """
   end
 
+  attr :dom_prefix, :string, default: ""
+  attr :open_rows?, :boolean, default: false
   attr :stream, :any, required: true
   attr :timezone, :string, required: true
   attr :displayed_count, :integer, required: true
@@ -315,6 +322,7 @@ defmodule AlterneraWeb.Search.Targets.OutboundConnections do
   def results_table(assigns) do
     ~H"""
     <.outbound_connection_table
+      dom_prefix={@dom_prefix}
       table_layout={@table_layout}
       column_widths_event={@column_widths_event}
       extra_columns={ExtraColumns.of(table_columns())}
@@ -393,6 +401,7 @@ defmodule AlterneraWeb.Search.Targets.OutboundConnections do
     """
   end
 
+  attr :dom_prefix, :string, default: ""
   attr :row, :map, required: true
   attr :timezone, :string, required: true
   attr :rest, :global, include: ~w()
@@ -400,7 +409,12 @@ defmodule AlterneraWeb.Search.Targets.OutboundConnections do
   @impl true
   def row_details(assigns) do
     ~H"""
-    <.outbound_connection_details conn={@row} timezone={@timezone} actions={false} />
+    <.outbound_connection_details
+      dom_prefix={@dom_prefix}
+      conn={@row}
+      timezone={@timezone}
+      actions={false}
+    />
     """
   end
 end

@@ -341,3 +341,42 @@ test("No Workbench is the browser tab's own choice, else the user's last", () =>
   assert.equal(S.noneChosen(null, null, "u1"), false);
   assert.equal(S.noneChosen("{not json", last(true), "u2"), false);
 });
+
+test("the page behind a new tab goes where the user came from, or to the list", () => {
+  const at = "http://localhost/tests/1/edit";
+  assert.equal(S.pageBehind(at, "http://localhost/search?q=a", "/tests"), "/search?q=a");
+  assert.equal(S.pageBehind(at, null, "/tests"), "/tests");
+  assert.equal(S.pageBehind(at, at + "?x=1", "/tests"), "/tests");
+  assert.equal(S.pageBehind(at, null, null), null);
+});
+
+test("the page behind a new tab stays in the page's tenant", () => {
+  const at = "http://localhost/tests/1/edit?tenant_id=b";
+  assert.equal(S.pageBehind(at, "http://localhost/search", "/tests"), "/tests?tenant_id=b");
+  assert.equal(
+    S.pageBehind(at, "http://localhost/search?tenant_id=b", "/tests"),
+    "/search?tenant_id=b",
+  );
+});
+
+test("an address without a tenant is in the user's own", () => {
+  const at = "http://localhost/tests/1/edit";
+  const inB = at + "?tenant_id=b";
+  assert.equal(S.pageBehind(inB, "http://localhost/search?q=a", "/tests", "b"), "/search?q=a");
+  assert.equal(
+    S.pageBehind(at, "http://localhost/search?tenant_id=b", "/tests", "b"),
+    "/search?tenant_id=b",
+  );
+  assert.equal(
+    S.pageBehind(inB, "http://localhost/search?q=a", "/tests", "c"),
+    "/tests?tenant_id=b",
+  );
+});
+
+test("the page behind is never one that makes something new", () => {
+  const at = "http://localhost/pipelines/1/flow";
+  for (const made of ["/pipelines/new/flow", "/tests/new?type=mock"]) {
+    assert.equal(S.pageBehind(at, "http://localhost" + made, "/pipelines"), "/pipelines");
+  }
+  assert.equal(S.pageBehind(at, "http://localhost/search?q=new", "/pipelines"), "/search?q=new");
+});

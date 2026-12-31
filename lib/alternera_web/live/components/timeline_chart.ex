@@ -76,6 +76,11 @@ defmodule AlterneraWeb.Components.TimelineChart do
 
   """
   attr :id, :string, required: true
+
+  attr :own_events, :boolean,
+    default: false,
+    doc: "hears only `timeline:*` events that name it (`chart_id`), beside another chart"
+
   attr :collapsed, :boolean, default: false
   attr :loading, :boolean, default: false
   attr :has_data, :boolean, default: false
@@ -259,6 +264,7 @@ defmodule AlterneraWeb.Components.TimelineChart do
           <div
             id={@id}
             phx-hook="TimelineChart"
+            data-own-events={@own_events}
             phx-update="ignore"
             data-has-data={to_string(@has_data)}
             class="h-44 w-full relative overflow-x-clip"

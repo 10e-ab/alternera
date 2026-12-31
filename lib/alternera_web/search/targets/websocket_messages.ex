@@ -17,6 +17,7 @@ defmodule AlterneraWeb.Search.Targets.WebSocketMessages do
   use AlterneraWeb, :html
   use AlterneraWeb.Search.Target
 
+  alias AlterneraWeb.Filters.FilterField
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
 
   import AlterneraWeb.Components.WebSocketMessageComponents,
@@ -338,6 +339,7 @@ defmodule AlterneraWeb.Search.Targets.WebSocketMessages do
 
   # -- rendering --
 
+  attr :dom_prefix, :string, default: ""
   attr :filters, :map, required: true
   attr :filter_errors, :map, default: %{}
 
@@ -346,18 +348,21 @@ defmodule AlterneraWeb.Search.Targets.WebSocketMessages do
     ~H"""
     <.alternera_filter_text_input
       label="URL"
+      id={FilterField.dom_id(@dom_prefix, "filters[url]")}
       name="filters[url]"
       value={@filters["url"] || ""}
       placeholder="wss://echo|chat"
     />
     <.alternera_filter_text_input
       label="Payload"
+      id={FilterField.dom_id(@dom_prefix, "filters[payload]")}
       name="filters[payload]"
       value={@filters["payload"] || ""}
       placeholder="error|success"
     />
     <.alternera_filter_text_input
       label="Size"
+      id={FilterField.dom_id(@dom_prefix, "filters[payload_size]")}
       name="filters[payload_size]"
       value={@filters["payload_size"] || ""}
       placeholder=">100&<1MB"
@@ -365,6 +370,7 @@ defmodule AlterneraWeb.Search.Targets.WebSocketMessages do
     />
     <.alternera_filter_text_input
       label="Session ID"
+      id={FilterField.dom_id(@dom_prefix, "filters[session_id]")}
       name="filters[session_id]"
       value={@filters["session_id"] || ""}
       placeholder="UUID..."
@@ -372,6 +378,7 @@ defmodule AlterneraWeb.Search.Targets.WebSocketMessages do
     />
     <.alternera_filter_text_input
       label="Message ID"
+      id={FilterField.dom_id(@dom_prefix, "filters[id]")}
       name="filters[id]"
       value={@filters["id"] || ""}
       placeholder="UUID..."
@@ -386,18 +393,20 @@ defmodule AlterneraWeb.Search.Targets.WebSocketMessages do
         {"Client → Server", "client_to_server"},
         {"Server → Client", "server_to_client"}
       ]}
-      id="ws-direction-filter"
+      id={@dom_prefix <> "ws-direction-filter"}
     />
     <.alternera_filter_select
       label="Type"
       name="filters[message_type]"
       value={@filters["message_type"] || ""}
       options={[{"All", ""}, {"Text", "text"}, {"Binary", "binary"}]}
-      id="ws-message-type-filter"
+      id={@dom_prefix <> "ws-message-type-filter"}
     />
     """
   end
 
+  attr :dom_prefix, :string, default: ""
+  attr :open_rows?, :boolean, default: false
   attr :stream, :any, required: true
   attr :timezone, :string, required: true
   attr :displayed_count, :integer, required: true
@@ -415,10 +424,11 @@ defmodule AlterneraWeb.Search.Targets.WebSocketMessages do
   def results_table(assigns) do
     ~H"""
     <.websocket_message_table
+      dom_prefix={@dom_prefix}
       table_layout={@table_layout}
       column_widths_event={@column_widths_event}
       extra_columns={ExtraColumns.of(table_columns())}
-      id="ws-messages-stream"
+      id={@dom_prefix <> "ws-messages-stream"}
       stream={@stream}
       timezone={@timezone}
       displayed_count={@displayed_count}
@@ -477,6 +487,7 @@ defmodule AlterneraWeb.Search.Targets.WebSocketMessages do
     """
   end
 
+  attr :dom_prefix, :string, default: ""
   attr :row, :map, required: true
   attr :timezone, :string, required: true
   attr :peek, :map, default: nil
@@ -485,7 +496,12 @@ defmodule AlterneraWeb.Search.Targets.WebSocketMessages do
   @impl true
   def row_details(assigns) do
     ~H"""
-    <.websocket_message_details message={@row} timezone={@timezone} peek={assigns[:peek]} />
+    <.websocket_message_details
+      dom_prefix={@dom_prefix}
+      message={@row}
+      timezone={@timezone}
+      peek={assigns[:peek]}
+    />
     """
   end
 

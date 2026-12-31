@@ -87,13 +87,18 @@ defmodule AlterneraWeb.PageTypesTest do
         do: view
   end
 
+  # `search_frame` is `Layouts.app` on the page (`Search.TabComponents`).
   defp asked(view) do
     source = view.module_info(:compile)[:source] |> to_string()
 
     [source, String.replace_suffix(source, ".ex", ".html.heex")]
     |> Enum.filter(&File.exists?/1)
     |> Enum.map_join("\n", &File.read!/1)
-    |> then(&Regex.scan(~r/<Layouts\.app\s+(page=\{.*\})/, &1, capture: :all_but_first))
+    |> then(
+      &Regex.scan(~r/<(?:Layouts\.app|\.search_frame)\s+(page=\{.*\})/, &1,
+        capture: :all_but_first
+      )
+    )
     |> List.flatten()
   end
 end

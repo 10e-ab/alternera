@@ -8,6 +8,10 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
 
   alias AlterneraWeb.Search.TableLayouts
 
+  attr :dom_prefix, :string,
+    default: "",
+    doc: "goes before every DOM id, for a second one on the page"
+
   attr :table_layout, :any, required: true
   attr :modified, :boolean, required: true
 
@@ -16,7 +20,7 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
     ~H"""
     <button
       type="button"
-      id="search-columns-button"
+      id={@dom_prefix <> "search-columns-button"}
       phx-click="open_columns_modal"
       title="Choose, order and size the table's columns"
       class="alternera-btn alternera-btn-secondary alternera-btn-sm gap-1"
@@ -28,7 +32,7 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
       </span>
       <span
         :if={@modified}
-        id="search-columns-modified"
+        id={@dom_prefix <> "search-columns-modified"}
         class="text-amber-600 dark:text-amber-400"
         title="Unsaved column changes"
       >
@@ -37,6 +41,10 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
     </button>
     """
   end
+
+  attr :dom_prefix, :string,
+    default: "",
+    doc: "goes before every DOM id, for a second one on the page"
 
   attr :table_layout, :any, required: true
   attr :current_user, :any, required: true
@@ -53,7 +61,7 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
     ~H"""
     <button
       type="button"
-      id="search-columns-save"
+      id={@dom_prefix <> "search-columns-save"}
       phx-click="save_table_layout_changes"
       title={
         if @owned?,
@@ -67,6 +75,10 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
     </button>
     """
   end
+
+  attr :dom_prefix, :string,
+    default: "",
+    doc: "goes before every DOM id, for a second one on the page"
 
   attr :table_layouts, :list, required: true
   attr :table_layout, :any, required: true
@@ -92,7 +104,7 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
 
     ~H"""
     <.alternera_modal
-      id="search-columns-modal"
+      id={@dom_prefix <> "search-columns-modal"}
       title="Table columns"
       size="2xl"
       on_cancel="cancel_columns_modal"
@@ -100,13 +112,19 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
       <:body>
         <div class="space-y-5">
           <%!-- Opened by the toolbar's Save: naming the layout comes first. --%>
-          <.save_as_form :if={@save_as} form={@form} sharing?={@sharing?} save_as={true} />
-          <form id="table-layout-select-form" phx-change="select_table_layout">
+          <.save_as_form
+            :if={@save_as}
+            dom_prefix={@dom_prefix}
+            form={@form}
+            sharing?={@sharing?}
+            save_as={true}
+          />
+          <form id={@dom_prefix <> "table-layout-select-form"} phx-change="select_table_layout">
             <div class="flex items-end gap-2">
               <div class="flex-1">
                 <.input
                   type="select"
-                  id="table-layout-select"
+                  id={@dom_prefix <> "table-layout-select"}
                   name="layout_id"
                   label="Layout"
                   value={@selected_id || ""}
@@ -115,7 +133,7 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
               </div>
               <span
                 :if={@modified}
-                id="table-layout-modified"
+                id={@dom_prefix <> "table-layout-modified"}
                 class="alternera-pill alternera-pill-round alternera-pill-amber"
               >
                 Unsaved changes
@@ -139,13 +157,13 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
                   Shown, in order
                 </p>
                 <ul
-                  id="table-layout-columns"
+                  id={@dom_prefix <> "table-layout-columns"}
                   phx-hook="SortableColumns"
                   class="flex-1 min-h-0 overflow-y-auto divide-y divide-gray-200 dark:divide-gray-700 border border-gray-200 dark:border-gray-700 rounded-md"
                 >
                   <li
                     :for={column <- Enum.filter(@columns, & &1.shown?)}
-                    id={"table-layout-column-#{column.key}"}
+                    id={"#{@dom_prefix}table-layout-column-#{column.key}"}
                     data-key={column.key}
                     data-shown="true"
                     class="table-layout-column flex items-center gap-2 px-3 py-1.5 text-sm bg-white dark:bg-gray-800"
@@ -158,7 +176,7 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
                     </span>
                     <button
                       type="button"
-                      id={"table-layout-fill-#{column.key}"}
+                      id={"#{@dom_prefix}table-layout-fill-#{column.key}"}
                       phx-click="set_table_fill"
                       phx-value-key={column.key}
                       aria-pressed={to_string(column.key == @fill_key)}
@@ -180,7 +198,7 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
                     </button>
                     <button
                       type="button"
-                      id={"table-layout-up-#{column.key}"}
+                      id={"#{@dom_prefix}table-layout-up-#{column.key}"}
                       phx-click="move_table_column"
                       phx-value-key={column.key}
                       phx-value-direction="up"
@@ -192,7 +210,7 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
                     </button>
                     <button
                       type="button"
-                      id={"table-layout-down-#{column.key}"}
+                      id={"#{@dom_prefix}table-layout-down-#{column.key}"}
                       phx-click="move_table_column"
                       phx-value-key={column.key}
                       phx-value-direction="down"
@@ -204,7 +222,7 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
                     </button>
                     <button
                       type="button"
-                      id={"table-layout-toggle-#{column.key}"}
+                      id={"#{@dom_prefix}table-layout-toggle-#{column.key}"}
                       phx-click="toggle_table_column"
                       phx-value-key={column.key}
                       aria-label={"Remove #{column.label}"}
@@ -221,19 +239,19 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
                 <p class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Available</p>
                 <% available = Enum.reject(@columns, & &1.shown?) %>
                 <ul
-                  id="table-layout-available"
+                  id={@dom_prefix <> "table-layout-available"}
                   class="flex-1 min-h-0 overflow-y-auto divide-y divide-gray-200 dark:divide-gray-700 border border-gray-200 dark:border-gray-700 rounded-md"
                 >
                   <%= for column <- available do %>
                     <li
-                      id={"table-layout-column-#{column.key}"}
+                      id={"#{@dom_prefix}table-layout-column-#{column.key}"}
                       data-key={column.key}
                       data-shown="false"
                       class="table-layout-available bg-white dark:bg-gray-800"
                     >
                       <button
                         type="button"
-                        id={"table-layout-toggle-#{column.key}"}
+                        id={"#{@dom_prefix}table-layout-toggle-#{column.key}"}
                         phx-click="toggle_table_column"
                         phx-value-key={column.key}
                         title={"Show #{column.label}"}
@@ -246,7 +264,7 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
                   <% end %>
                   <li
                     :if={available == []}
-                    id="table-layout-available-empty"
+                    id={@dom_prefix <> "table-layout-available-empty"}
                     class="px-3 py-6 text-center text-sm text-gray-500 dark:text-gray-300"
                   >
                     Every column is shown
@@ -256,7 +274,7 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
             </div>
           </div>
 
-          <form id="table-layout-fit-form" phx-change="set_table_fit">
+          <form id={@dom_prefix <> "table-layout-fit-form"} phx-change="set_table_fit">
             <p class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
               When the columns are wider than the window
             </p>
@@ -264,7 +282,7 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
               <label class="inline-flex items-start gap-2">
                 <input
                   type="radio"
-                  id="table-layout-fit-window"
+                  id={@dom_prefix <> "table-layout-fit-window"}
                   name="fit"
                   value="window"
                   checked={@fit == "window"}
@@ -280,7 +298,7 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
               <label class="inline-flex items-start gap-2">
                 <input
                   type="radio"
-                  id="table-layout-fit-scroll"
+                  id={@dom_prefix <> "table-layout-fit-scroll"}
                   name="fit"
                   value="scroll"
                   checked={@fit == "scroll"}
@@ -300,7 +318,7 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
             <button
               :if={@owned? and @modified}
               type="button"
-              id="table-layout-save"
+              id={@dom_prefix <> "table-layout-save"}
               phx-click="save_table_layout"
               class="alternera-btn alternera-btn-primary alternera-btn-sm text-sm"
             >
@@ -309,7 +327,7 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
             <button
               :if={@modified}
               type="button"
-              id="table-layout-discard"
+              id={@dom_prefix <> "table-layout-discard"}
               phx-click="discard_table_layout_changes"
               class="alternera-btn alternera-btn-secondary alternera-btn-sm text-sm"
             >
@@ -317,7 +335,7 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
             </button>
             <%= if @selected_id == @default_id do %>
               <span
-                id="table-layout-is-default"
+                id={@dom_prefix <> "table-layout-is-default"}
                 class="text-xs text-gray-500 dark:text-gray-300"
               >
                 <.icon name="hero-star-solid" class="w-3.5 h-3.5 text-amber-500" />
@@ -326,7 +344,7 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
             <% else %>
               <button
                 type="button"
-                id="table-layout-set-default"
+                id={@dom_prefix <> "table-layout-set-default"}
                 phx-click="set_default_table_layout"
                 class="alternera-btn alternera-btn-secondary alternera-btn-sm text-sm"
               >
@@ -336,7 +354,7 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
             <button
               :if={@owned?}
               type="button"
-              id="table-layout-delete"
+              id={@dom_prefix <> "table-layout-delete"}
               phx-click="delete_table_layout"
               data-confirm={"Delete the table layout \"#{@table_layout.name}\"? Saved searches that open with it fall back to each viewer's default."}
               class="ml-auto px-3 py-1.5 text-sm font-medium rounded-md text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-gray-700"
@@ -347,13 +365,19 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
 
           <p
             :if={@table_layout && !@owned?}
-            id="table-layout-not-owned"
+            id={@dom_prefix <> "table-layout-not-owned"}
             class="text-xs text-gray-500 dark:text-gray-300"
           >
             This layout is shared by another user. Your changes can be saved as a new layout.
           </p>
 
-          <.save_as_form :if={!@save_as} form={@form} sharing?={@sharing?} save_as={false} />
+          <.save_as_form
+            :if={!@save_as}
+            dom_prefix={@dom_prefix}
+            form={@form}
+            sharing?={@sharing?}
+            save_as={false}
+          />
         </div>
       </:body>
       <:actions>
@@ -363,7 +387,7 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
              its actions out right to left: Use is the rightmost. --%>
         <button
           type="button"
-          id="table-layout-use"
+          id={@dom_prefix <> "table-layout-use"}
           phx-click="close_columns_modal"
           class="alternera-btn alternera-btn-primary"
         >
@@ -371,7 +395,7 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
         </button>
         <button
           type="button"
-          id="table-layout-cancel"
+          id={@dom_prefix <> "table-layout-cancel"}
           phx-click="cancel_columns_modal"
           class="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 rounded-md transition-colors"
         >
@@ -382,6 +406,10 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
     """
   end
 
+  attr :dom_prefix, :string,
+    default: "",
+    doc: "goes before every DOM id, for a second one on the page"
+
   attr :form, :any, required: true
   attr :sharing?, :boolean, required: true
   attr :save_as, :boolean, required: true
@@ -390,7 +418,7 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
     ~H"""
     <.form
       for={@form}
-      id="table-layout-save-as-form"
+      id={@dom_prefix <> "table-layout-save-as-form"}
       phx-submit="save_table_layout_as"
       class={[
         "space-y-3",
@@ -417,7 +445,7 @@ defmodule AlterneraWeb.Search.TableLayoutComponents do
       />
       <button
         type="submit"
-        id="table-layout-save-as"
+        id={@dom_prefix <> "table-layout-save-as"}
         class="alternera-btn alternera-btn-primary alternera-btn-sm text-sm"
       >
         Save as new

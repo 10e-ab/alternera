@@ -185,6 +185,19 @@ defmodule AlterneraWeb.PipelinesLive.FlowEditing do
     end
   end
 
+  @doc """
+  The draft drawn again once its changes stop coming
+  (`FlowState.follow_scheduled/2`). A flow that draws it as a participant of
+  the same user's other page or tab joins it first when that one has left:
+  without a participant the saved pipeline would be drawn, as if the unsaved
+  changes were gone.
+  """
+  @spec follow_scheduled(FlowState.t(), term()) :: FlowState.t()
+  def follow_scheduled(%{draft: nil} = state, user), do: FlowState.follow_scheduled(state, user)
+
+  def follow_scheduled(state, user),
+    do: state |> rejoin(user) |> FlowState.follow_scheduled(user)
+
   @doc "Leaves edit mode. The draft stays, for the editor or Configuration."
   @spec stop(FlowState.t()) :: FlowState.t()
   def stop(state) do
