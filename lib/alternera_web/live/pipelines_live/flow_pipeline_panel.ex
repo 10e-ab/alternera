@@ -1,7 +1,7 @@
 defmodule AlterneraWeb.PipelinesLive.FlowPipelinePanel do
   @moduledoc """
   The pipeline's own settings in the flow's details (`FlowComponents`),
-  opened by the Pipeline card above the canvas: what the editor's Details column
+  opened by the Settings card of the Summary (`FlowSummary`): what the editor's Details column
   holds. Drawn from what the flow draws (`FlowState`'s `drawn_from`: the
   draft while there is one, else the saved pipeline).
 

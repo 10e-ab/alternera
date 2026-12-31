@@ -266,8 +266,9 @@ defmodule AlterneraWeb.PipelinesLive.ResponsesList do
 
   defp section_label(%{section: section}), do: Map.get(@section_labels, section, section)
 
-  # Every three-digit status the list names, once, in order.
-  defp statuses(summary) do
+  @doc "Every three-digit status the list names, once, in order."
+  @spec statuses(summary()) :: [String.t()]
+  def statuses(summary) do
     own = summary.own
     around = Enum.map(summary.around, & &1.responses)
 

@@ -26,6 +26,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestsPanel do
   alias Alternera.Pipelines.TestRun
   alias AlterneraWeb.PipelinesLive.FlowComponents
   alias AlterneraWeb.PipelinesLive.FlowRequestDraft
+  alias AlterneraWeb.PipelinesLive.FlowResults
   alias AlterneraWeb.PipelinesLive.FlowTestActions
   alias AlterneraWeb.PipelinesLive.FlowTestEditing
   alias AlterneraWeb.PipelinesLive.FlowTestProves
@@ -451,7 +452,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestsPanel do
         rows: Map.get(history, test.id),
         saved: tests.saved[test.id],
         can_write?: Map.get(tests, :can_write?, false) and FlowTests.own?(assigns.flow, test),
-        fixable?: fixable?(assigns.flow, tests),
         checking: Map.get(tests, :checking),
         updates: Map.get(Map.get(tests, :updates, %{}), to_string(test.id), 0),
         timezone: (assigns.current_user && Map.get(assigns.current_user, :timezone)) || "UTC"
@@ -473,59 +473,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestsPanel do
           </p>
           <.timings id={"#{@id}-test-panel-timings"} run={@result || @saved} />
         </section>
-        <TestsPanel.result_detail
-          :if={@result}
-          dom_id={@row_id}
-          result={@result}
-          masked={@tests.masked?}
-          tenant_id={@test.tenant_id}
-          test={@test}
-        >
-          <%!-- Each failure fixed on its own, saved at once
-               (`FlowTestActions.fix_accept/4`, `fix_ignore/6`): not on a
-               draft's run, which the saved test must not take. --%>
-          <:failure_actions :let={failure}>
-            <div
-              :if={@fixable? and failure[:id]}
-              id={"#{@row_id}-fix-#{failure[:id]}"}
-              class="flex flex-col items-stretch gap-1"
-            >
-              <.alternera_button
-                id={"#{@row_id}-fix-#{failure[:id]}-accept"}
-                variant="outline"
-                size="xs"
-                phx-click="flow_test_fix_accept"
-                phx-value-test={@test.id}
-                phx-value-failure={failure[:id]}
-                phx-target={@target}
-                title="Make the actual value this expectation's, and save the test"
-                class="whitespace-nowrap"
-                busy
-              >
-                Accept
-              </.alternera_button>
-              <.alternera_button
-                :for={
-                  {{kind, name}, n} <- Enum.with_index(FlowTestActions.ignore_options(@test, failure))
-                }
-                id={"#{@row_id}-fix-#{failure[:id]}-ignore-#{n}"}
-                variant="outline"
-                size="xs"
-                phx-click="flow_test_fix_ignore"
-                phx-value-test={@test.id}
-                phx-value-failure={failure[:id]}
-                phx-value-kind={kind}
-                phx-value-name={name}
-                phx-target={@target}
-                title={"Add an ignore rule to this test for #{name}, and save it"}
-                class="whitespace-nowrap"
-                busy
-              >
-                {if kind == "header", do: "Ignore header", else: "Ignore #{name}"}
-              </.alternera_button>
-            </div>
-          </:failure_actions>
-        </TestsPanel.result_detail>
+        <%!-- On the diagram the strip under it has them (`FlowResults`). --%>
+        <.failures :if={not FlowResults.failures?(@flow)} id={@id} flow={@flow} target={@target} />
         <FlowTestProves.section
           id={@id}
           test={@test}
@@ -587,6 +536,84 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestsPanel do
         </section>
       </div>
     </div>
+    """
+  end
+
+  @doc """
+  What did not hold in the picked test's run here, each expectation with
+  Accept and Ignore for a member who may (`fixable?/2`); nothing for a run
+  that passed. In the results strip under the diagram (`FlowResults`), else
+  in the test's panel.
+  """
+  attr :id, :string, required: true, doc: "the flow's DOM id"
+  attr :flow, :map, required: true
+  attr :target, :any, default: nil
+
+  def failures(assigns) do
+    {test, result} = FlowTests.picked(assigns.flow) || {nil, nil}
+
+    assigns =
+      assign(assigns,
+        test: test,
+        result: result,
+        row_id: "#{assigns.id}-test-#{test && test.id}",
+        fixable?: fixable?(assigns.flow, assigns.flow.tests)
+      )
+
+    ~H"""
+    <TestsPanel.result_detail
+      :if={@result}
+      dom_id={@row_id}
+      result={@result}
+      masked={@flow.tests.masked?}
+      tenant_id={@test.tenant_id}
+      test={@test}
+    >
+      <%!-- Each failure fixed on its own, saved at once
+           (`FlowTestActions.fix_accept/4`, `fix_ignore/6`): not on a
+           draft's run, which the saved test must not take. --%>
+      <:failure_actions :let={failure}>
+        <div
+          :if={@fixable? and failure[:id]}
+          id={"#{@row_id}-fix-#{failure[:id]}"}
+          class="flex flex-col items-stretch gap-1"
+        >
+          <.alternera_button
+            id={"#{@row_id}-fix-#{failure[:id]}-accept"}
+            variant="outline"
+            size="xs"
+            phx-click="flow_test_fix_accept"
+            phx-value-test={@test.id}
+            phx-value-failure={failure[:id]}
+            phx-target={@target}
+            title="Make the actual value this expectation's, and save the test"
+            class="whitespace-nowrap"
+            busy
+          >
+            Accept
+          </.alternera_button>
+          <.alternera_button
+            :for={
+              {{kind, name}, n} <- Enum.with_index(FlowTestActions.ignore_options(@test, failure))
+            }
+            id={"#{@row_id}-fix-#{failure[:id]}-ignore-#{n}"}
+            variant="outline"
+            size="xs"
+            phx-click="flow_test_fix_ignore"
+            phx-value-test={@test.id}
+            phx-value-failure={failure[:id]}
+            phx-value-kind={kind}
+            phx-value-name={name}
+            phx-target={@target}
+            title={"Add an ignore rule to this test for #{name}, and save it"}
+            class="whitespace-nowrap"
+            busy
+          >
+            {if kind == "header", do: "Ignore header", else: "Ignore #{name}"}
+          </.alternera_button>
+        </div>
+      </:failure_actions>
+    </TestsPanel.result_detail>
     """
   end
 

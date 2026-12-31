@@ -37,6 +37,7 @@ defmodule AlterneraWeb.SimulationLive do
   import AlterneraWeb.SimulationLive.Components
   import AlterneraWeb.SimulationLive.Window
 
+  alias Alternera.Accounts.MemberName
   alias Alternera.ErrorMessage
   alias Alternera.Testing.SavedRequest
   alias Alternera.Testing.Simulation
@@ -52,14 +53,17 @@ defmodule AlterneraWeb.SimulationLive do
   alias AlterneraWeb.Components.ReplayPrepared
   alias AlterneraWeb.ProxyMonitor.FilterHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.DatetimeHelpers
+  alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraWeb.Settings.Shared.TimezoneHelpers
   alias AlterneraWeb.SimulationLive.Form
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
+  alias AlterneraWeb.Tests.SimulationFrame
   alias AlterneraWeb.Tests.SimulationParts
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
 
   @runs_shown 25
+  @sections ~w(setup runs)
   @refresh_ms 5_000
 
   @draft_salt "simulation draft"
@@ -115,6 +119,7 @@ defmodule AlterneraWeb.SimulationLive do
      |> assign(outline: nil, outline_of: nil, outline_waits?: false, watching: nil)
      |> assign(outline_running: nil, outline_state: nil)
      |> assign(:load_nodes, load_nodes())
+     |> assign(section: "setup", latest_run: nil, stopping: nil)
      |> assign(:runs, %{rows: [], page: 0, more?: false, error: nil})}
   end
 
@@ -125,8 +130,9 @@ defmodule AlterneraWeb.SimulationLive do
   # -- loading ---------------------------------------------------------------
 
   @impl true
-  def handle_params(%{"id" => id}, _uri, socket) do
+  def handle_params(%{"id" => id} = params, _uri, socket) do
     %{current_user: user, tenant_id: tenant_id, simulation: shown} = socket.assigns
+    socket = assign(socket, :section, section(id, params["simulation_tab"]))
 
     with :ok <- SimulationParts.check(user, tenant_id, "open a simulation"),
          {:ok, simulation} <- fetch(socket, id) do
@@ -142,6 +148,11 @@ defmodule AlterneraWeb.SimulationLive do
          |> push_navigate(to: SimulationParts.list_path(socket.assigns.tenant_query))}
     end
   end
+
+  # One not saved yet has no runs.
+  defp section("new", _tab), do: "setup"
+  defp section(_id, tab) when tab in @sections, do: tab
+  defp section(_id, _none), do: "setup"
 
   defp fetch(_socket, "new"), do: {:ok, nil}
 
@@ -329,13 +340,29 @@ defmodule AlterneraWeb.SimulationLive do
 
     case SimulationRun.list_for(simulation.id, options) do
       {:ok, %{results: rows, more?: more?}} ->
-        socket |> assign(:runs, %{runs | rows: rows, more?: more?, error: nil}) |> follow()
+        socket
+        |> assign(:runs, %{runs | rows: rows, more?: more?, error: nil})
+        |> put_latest_run(page, rows)
+        |> follow()
 
       {:error, error} ->
         Logger.error("The runs of simulation #{simulation.id} were not read: #{inspect(error)}")
         socket |> assign(:runs, %{runs | error: "The runs could not be read."}) |> follow()
     end
   end
+
+  # The strip under the setup shows the newest, whichever page the list is on.
+  defp put_latest_run(socket, 0, rows) do
+    latest = List.first(rows)
+    stopping = socket.assigns.stopping
+
+    assign(socket,
+      latest_run: latest,
+      stopping: if(latest && latest.status == :running && latest.id == stopping, do: stopping)
+    )
+  end
+
+  defp put_latest_run(socket, _older_page, _rows), do: socket
 
   # Read again while one goes, or after a read that failed. One timer at a time.
   defp follow(socket) do
@@ -461,7 +488,14 @@ defmodule AlterneraWeb.SimulationLive do
   @impl true
   def handle_event(event, params, socket) do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
-    what = if event == "start", do: "start a simulation", else: "change a simulation"
+
+    what =
+      case event do
+        "start" -> "start a simulation"
+        "stop_run" -> "stop a run"
+        "section" -> "open a simulation"
+        _edit -> "change a simulation"
+      end
 
     case SimulationParts.check(user, tenant_id, what) do
       :ok -> {:noreply, event(event, params, socket)}
@@ -520,6 +554,34 @@ defmodule AlterneraWeb.SimulationLive do
         assign(socket, :problems, {"Not started", messages})
     end
   end
+
+  defp event("section", %{"tab" => tab}, %{assigns: %{simulation: %{id: id}}} = socket)
+       when tab in @sections,
+       do:
+         push_patch(socket,
+           to: SimulationParts.section_path(id, tab, socket.assigns.tenant_query)
+         )
+
+  # One not saved yet is its setup alone.
+  defp event("section", _params, socket), do: socket
+
+  defp event("stop_run", _params, %{assigns: %{latest_run: %{status: :running} = run}} = socket) do
+    case Simulator.stop(run, MemberName.shown(socket.assigns.current_user)) do
+      :ok ->
+        # The list is read again every few seconds, and says how it ended.
+        assign(socket, :stopping, run.id)
+
+      {:error, :not_running} ->
+        Logger.warning("Run #{run.id} was not stopped: it is not running")
+        load_runs(socket)
+    end
+  end
+
+  # It ended under an open page.
+  defp event("stop_run", _params, socket), do: socket
+
+  defp event("discard", _params, %{assigns: %{simulation: nil}} = socket), do: open(socket, nil)
+  defp event("discard", params, socket), do: event("reload", params, socket)
 
   # What is saved, in place of what is on the page.
   defp event("reload", _params, %{assigns: %{simulation: %{id: id}}} = socket) do
@@ -991,7 +1053,7 @@ defmodule AlterneraWeb.SimulationLive do
   def render(assigns) do
     ~H"""
     <Layouts.app
-      page={:record}
+      page={:workspace}
       flash={@flash}
       current_scope={@current_scope}
       current_user={@current_user}
@@ -1002,7 +1064,24 @@ defmodule AlterneraWeb.SimulationLive do
       alerts_count={assigns[:alerts_count]}
       current_uri={SimulationParts.list_path(@tenant_query)}
       active_section={:tests}
+      fill
     >
+      <:sections :if={@form} title={@page_title} kind="Simulation">
+        <SimulationFrame.sections
+          active={@section}
+          saved?={@simulation != nil}
+          running?={@latest_run != nil and @latest_run.status == :running}
+        />
+        <SimulationFrame.summary
+          form={@form}
+          requests={@requests}
+          hosts={@hosts}
+          environments={@environments}
+          window={window_words(@simulation, @timezone)}
+          window_seconds={window_seconds(@simulation, @form)}
+          links?={@section == "setup"}
+        />
+      </:sections>
       <:heading
         :let={crumbs}
         :if={@form}
@@ -1028,16 +1107,6 @@ defmodule AlterneraWeb.SimulationLive do
           {why_not_start(assigns)}
         </span>
         <.alternera_button
-          id="simulation-save"
-          size="small"
-          type="submit"
-          variant="secondary"
-          form="simulation-form"
-          phx-disable-with="Saving…"
-        >
-          Save
-        </.alternera_button>
-        <.alternera_button
           id="simulation-start"
           size="small"
           phx-click="start"
@@ -1048,7 +1117,11 @@ defmodule AlterneraWeb.SimulationLive do
           Start
         </.alternera_button>
       </:actions>
-      <div :if={@form} id="simulation-page" class="space-y-5">
+      <div
+        :if={@form}
+        id="simulation-page"
+        class="alternera-page-fill-scroll space-y-5 bg-gray-50 px-4 py-4 sm:px-6 dark:bg-gray-900"
+      >
         <% shown_errors = if @tried?, do: @errors, else: Form.typing_errors(@errors) %>
         <% window? = @simulation != nil and @simulation.recorded_from != nil %>
         <% ready? = @simulation != nil and Recording.ready?(@simulation) %>
@@ -1091,7 +1164,7 @@ defmodule AlterneraWeb.SimulationLive do
           phx-submit="save"
           phx-auto-recover="recover"
           autocomplete="off"
-          class="space-y-5"
+          class={["space-y-5", @section != "setup" && "hidden"]}
         >
           <input type="hidden" id="simulation-draft" name="draft" value={draft(assigns)} />
           <.settings
@@ -1154,18 +1227,82 @@ defmodule AlterneraWeb.SimulationLive do
         </form>
 
         <.runs
-          :if={@simulation}
+          :if={@simulation && @section == "runs"}
           runs={@runs}
           simulation_id={@simulation.id}
           timezone={@timezone}
           tenant_query={@tenant_query}
         />
       </div>
+      <SimulationFrame.strip
+        :if={@form && @section == "setup" && @latest_run}
+        run={@latest_run}
+        simulation_id={@simulation.id}
+        timezone={@timezone}
+        tenant_query={@tenant_query}
+        stopping?={@stopping == @latest_run.id}
+      />
+      <div :if={@form && @section == "setup"} id="simulation-foot" class="alternera-page-foot">
+        <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-600 dark:text-gray-300">
+          <span :if={@changed?} id="simulation-unsaved" class="alternera-pill alternera-pill-amber">
+            Unsaved changes
+          </span>
+          <span :if={@simulation == nil}>Not saved yet</span>
+          <span :if={@simulation} id="simulation-saved-at">
+            Saved {FormatHelpers.format_timestamp(@simulation.updated_at, @timezone)}
+          </span>
+          <span :if={@changed? and @latest_run != nil and @latest_run.status == :running}>
+            · the run that goes keeps the setup it started with
+          </span>
+        </div>
+        <div class="ml-auto flex items-center gap-2">
+          <.alternera_button
+            :if={@changed?}
+            id="simulation-discard"
+            variant="danger-outline"
+            phx-click="discard"
+            data-confirm="Discard the changes you made on this page?"
+          >
+            Discard
+          </.alternera_button>
+          <.alternera_button
+            id="simulation-save"
+            type="submit"
+            form="simulation-form"
+            phx-disable-with="Saving…"
+          >
+            Save
+          </.alternera_button>
+        </div>
+      </div>
 
       <.request_dialog :if={match?(%{kind: :requests}, @dialog)} dialog={@dialog} />
       <.mock_dialog :if={match?(%{kind: :mocks}, @dialog)} dialog={@dialog} />
     </Layouts.app>
     """
+  end
+
+  # The recorded window it holds a copy of, in words; nil without one.
+  defp window_words(
+         %{recorded_from: %DateTime{} = from, recorded_to: %DateTime{} = to},
+         timezone
+       ),
+       do:
+         "#{FormatHelpers.format_timestamp(from, timezone)} to " <>
+           FormatHelpers.format_timestamp(to, timezone)
+
+  defp window_words(_no_window, _timezone), do: nil
+
+  # How long the window is played, once it is copied and something of it is.
+  defp window_seconds(nil, _form), do: nil
+
+  defp window_seconds(simulation, form) do
+    with true <- Recording.ready?(simulation) and Form.plays?(form),
+         {_pass, seconds} <- Form.played(form, Recording.window_us(simulation) / 1_000_000) do
+      seconds
+    else
+      _not_played -> nil
+    end
   end
 
   defp why_not_start(%{simulation: nil}), do: "Save it before you start it"

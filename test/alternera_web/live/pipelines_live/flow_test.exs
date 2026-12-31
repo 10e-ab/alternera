@@ -742,15 +742,16 @@ defmodule AlterneraWeb.PipelinesLive.FlowTest do
       view |> element("##{show}") |> render_click()
 
       assert has_element?(view, "[id='pipeline-flow-node-after/0'] #pipeline-flow-frame-c0")
-      # Every call is drawn: nothing left to show.
-      refute has_element?(view, "#pipeline-flow-calls-box")
+      # Every call is drawn: the list stays, with nothing left to show.
+      assert has_element?(view, "#pipeline-flow-calls-box", "on the canvas")
+      refute has_element?(view, "##{show}")
 
       hide = "[id='pipeline-flow-call-toggle-after/0']"
       assert view |> element(hide) |> render() =~ "Hide"
       view |> element(hide) |> render_click()
 
       refute has_element?(view, "#pipeline-flow-frame-c0")
-      assert has_element?(view, "#pipeline-flow-calls-box", callee.name)
+      assert has_element?(view, "##{show}")
     end
 
     test "a Call step's Preview shows the inputs it gave its callee", %{

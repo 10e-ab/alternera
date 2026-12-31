@@ -32,6 +32,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionsPanel do
   alias AlterneraWeb.Filters.RangeSelect
   alias AlterneraWeb.PipelinesLive.FlowExecutionMode
   alias AlterneraWeb.PipelinesLive.FlowExecutions
+  alias AlterneraWeb.PipelinesLive.FlowFrame
   alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.FlowState
   alias AlterneraWeb.PipelinesLive.LastMatch
@@ -530,6 +531,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowExecutionsPanel do
             Preview · {label}<span :if={at}> · on the exchange of {at_text(at, @current_user)}</span>
         <% end %>
       </span>
+      <FlowFrame.inputs_button id={@id} state={@flow} target={@target} />
     </div>
     """
   end

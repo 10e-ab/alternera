@@ -97,6 +97,12 @@ defmodule AlterneraWeb.SimulationLiveTest do
       assert has_element?(view, "#simulation-start[disabled]")
       assert has_element?(view, "#simulation-start-why", "Save it before you start it")
       refute has_element?(view, "#simulation-runs")
+
+      assert has_element?(
+               view,
+               "#simulation-nav-runs[aria-disabled=true], #simulation-nav-runs[disabled]"
+             )
+
       refute has_element?(view, "#simulation-unsaved-guard")
 
       add_request(view, saved)
@@ -149,7 +155,11 @@ defmodule AlterneraWeb.SimulationLiveTest do
       assert has_element?(view, "h1", "Black Friday")
       refute has_element?(view, "#simulation-start[disabled]")
       refute has_element?(view, "#simulation-unsaved-guard")
+      assert has_element?(view, "#simulation-saved-at")
+      refute has_element?(view, "#simulation-latest-run")
+      click(view, "#simulation-nav-runs")
       assert has_element?(view, "#simulation-runs-empty")
+      click(view, "#simulation-nav-setup")
 
       assert %{
                name: "Black Friday",
@@ -425,6 +435,7 @@ defmodule AlterneraWeb.SimulationLiveTest do
 
     test "reads its runs again after a read that failed", ctx do
       view = open(ctx, ctx.simulation.id)
+      click(view, "#simulation-nav-runs")
 
       read = fn tenant_id ->
         :sys.replace_state(view.pid, &put_in(&1.socket.assigns.tenant_id, tenant_id))
@@ -437,6 +448,54 @@ defmodule AlterneraWeb.SimulationLiveTest do
       assert has_element?(view, "#simulation-runs-error")
       assert read.(ctx.tenant.id) == nil
       refute has_element?(view, "#simulation-runs-error")
+    end
+
+    test "keeps what is typed while Runs is looked at, and discards it when asked", ctx do
+      view = open(ctx, ctx.simulation.id)
+      assert has_element?(view, "#simulation-summary-sent")
+      refute has_element?(view, "#simulation-discard")
+
+      type(view, %{"simulation" => %{"stop" => "42"}})
+      assert has_element?(view, "#simulation-foot #simulation-unsaved")
+      assert has_element?(view, "#simulation-summary", "42% failed")
+
+      click(view, "#simulation-nav-runs")
+      assert has_element?(view, "#simulation-form.hidden")
+      refute has_element?(view, "#simulation-foot")
+      click(view, "#simulation-nav-setup")
+      refute has_element?(view, "#simulation-form.hidden")
+      assert has_element?(view, "#simulation-summary", "42% failed")
+
+      click(view, "#simulation-discard")
+      refute has_element?(view, "#simulation-unsaved")
+
+      assert has_element?(
+               view,
+               "#simulation-summary",
+               "#{ctx.simulation.stop_at_failed_percent}% failed"
+             )
+    end
+
+    test "a stop of a run that is over says nothing went", ctx do
+      {:ok, _run} =
+        SimulationRun.create(
+          %{
+            tenant_id: ctx.tenant.id,
+            simulation_id: ctx.simulation.id,
+            started_by_id: ctx.developer.id,
+            setup: %{"name" => "setup"},
+            node: "test",
+            started_at: DateTime.utc_now(),
+            totals: %{}
+          },
+          actor: SystemActor.new(),
+          tenant: ctx.tenant.id
+        )
+
+      view = open(ctx, ctx.simulation.id)
+      click(view, "#simulation-latest-run-stop")
+      # No process sends it, so it is not shown as being stopped.
+      assert has_element?(view, "#simulation-latest-run-stop:not([disabled])", "Stop")
     end
 
     test "leads back to the tests of the tenant in its address", ctx do
@@ -544,6 +603,15 @@ defmodule AlterneraWeb.SimulationLiveTest do
         end
 
       view = open(ctx, ctx.simulation.id)
+      # The setup says how the latest one goes; Runs lists them.
+      assert has_element?(view, "#simulation-latest-run", "1,027 sent · 27 failed")
+      assert has_element?(view, "#simulation-latest-run-open", "Watch")
+      assert has_element?(view, "#simulation-latest-run-stop")
+      refute has_element?(view, "#simulation-runs")
+      click(view, "#simulation-nav-runs")
+      assert_patch(view, "/tests/simulations/#{ctx.simulation.id}?simulation_tab=runs")
+      refute has_element?(view, "#simulation-latest-run")
+
       newest = "#simulation-run-#{List.last(runs).id}"
       assert has_element?(view, "#{newest}", "2026-12-01 10:27:00")
       assert has_element?(view, "#{newest}", "Kim")

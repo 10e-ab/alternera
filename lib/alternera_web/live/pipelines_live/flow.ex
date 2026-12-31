@@ -104,6 +104,7 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
   alias AlterneraWeb.PipelinesLive.FlowRuns
   alias AlterneraWeb.PipelinesLive.FlowSections
   alias AlterneraWeb.PipelinesLive.FlowState
+  alias AlterneraWeb.PipelinesLive.FlowSummary
   alias AlterneraWeb.PipelinesLive.FlowTestActions
   alias AlterneraWeb.PipelinesLive.FlowTestEditing
   alias AlterneraWeb.PipelinesLive.FlowTests
@@ -1028,6 +1029,7 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
 
     if to_string(tenant_id) == to_string(flow_tenant) do
       ApiSection.refresh(ApiSection.section_id("pipeline-flow"))
+      FlowSummary.refresh("pipeline-flow")
       if pipeline.id, do: ApiSection.refresh(ApiSection.editor_section_id("", pipeline.id))
     end
 
@@ -1127,6 +1129,13 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
         kind="Pipeline"
       >
         <.live_component module={FlowSections} id="pipeline-flow" flow={@flow} />
+        <.live_component
+          module={FlowSummary}
+          id={FlowSummary.summary_id("pipeline-flow")}
+          flow_id="pipeline-flow"
+          flow={@flow}
+          current_user={@current_user}
+        />
       </:sections>
       <:heading :let={crumbs} crumbs={[{"Pipelines", ~p"/pipelines"}]}>
         <.flow_heading

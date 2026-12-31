@@ -1398,12 +1398,14 @@
   .alternera-flow:fullscreen {
     @apply flex flex-col rounded-none;
   }
-  /* The flow page's foot (`FlowFrame.status/1`, Save and Discard). */
+  /* A workspace's foot: what state it is in, Save and Discard
+   * (`FlowFrame.status/1` on the flow page). */
+  .alternera-page-foot,
   .alternera-flow-foot {
     @apply sticky bottom-0 z-20 flex min-h-14 flex-none flex-wrap items-center gap-x-4 gap-y-2 border-t border-gray-200 bg-white px-4 py-2 dark:border-gray-700 dark:bg-gray-800;
   }
   /* The status wraps within itself, beside the buttons. */
-  .alternera-flow-foot > :first-child {
+  :is(.alternera-page-foot, .alternera-flow-foot) > :first-child {
     @apply min-w-[min(100%,20rem)] flex-1;
   }
   /* A page that fills the window (`Layouts.app`'s `fill`): the column under
@@ -1430,6 +1432,10 @@
     }
     .alternera-shell[data-fill] .alternera-flow-top {
       flex: none;
+    }
+    /* A workspace of forms: they scroll between the bar and the foot. */
+    .alternera-page-fill-scroll {
+      @apply min-h-0 flex-1 overflow-y-auto;
     }
     .alternera-shell[data-fill] .alternera-flow-body {
       @apply min-h-0 flex-1;
@@ -1510,8 +1516,86 @@
   }
   /* The canvas keeps room for its toolbar: the panels beside it give way
    * first, whatever their widths say. */
-  .alternera-flow-body > .alternera-flow-viewport {
+  .alternera-flow-body > :is(.alternera-flow-viewport, .alternera-flow-stage) {
     @apply min-w-0 flex-1 sm:min-w-[min(21rem,40%)];
+  }
+  /* The canvas over the results strip (`FlowResults`), which takes its own
+   * height and leaves the canvas the rest. */
+  .alternera-flow-stage {
+    @apply flex flex-col;
+  }
+  .alternera-flow-stage.hidden {
+    display: none;
+  }
+  .alternera-flow-stage > .alternera-flow-viewport {
+    flex: 1 1 auto;
+  }
+  .alternera-flow-results {
+    @apply flex-none border-t border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800;
+    container: alternera-flow-results / inline-size;
+  }
+  .alternera-flow-results-head {
+    @apply flex items-start gap-2 bg-gray-50 px-3 py-1.5 dark:bg-gray-900/40;
+  }
+  .alternera-flow-results-body {
+    @apply grid max-h-56 overflow-y-auto border-t border-gray-200 dark:border-gray-700;
+  }
+  .alternera-flow-results-body > div {
+    @apply min-w-0 px-3 py-2;
+  }
+  .alternera-flow-results-body > div + div {
+    @apply border-t border-gray-200 dark:border-gray-700;
+  }
+  /* Beside each other where both have room, each scrolling by itself. */
+  @container alternera-flow-results (min-width: 44rem) {
+    .alternera-flow-results-body:has(> div + div) {
+      @apply overflow-hidden;
+      grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr);
+    }
+    .alternera-flow-results-body > div {
+      @apply max-h-56 overflow-y-auto;
+    }
+    .alternera-flow-results-body > div + div {
+      @apply border-t-0 border-l;
+    }
+  }
+  @media (max-height: 820px) {
+    .alternera-flow-results-body,
+    .alternera-flow-results-body > div {
+      @apply max-h-44;
+    }
+  }
+  /* The column scrolls, so the body in it does not (over its own
+   * `max-h-96`, a utility). */
+  .alternera-flow-results-body pre {
+    max-height: none !important;
+  }
+  /* A failed expectation takes the column's width: what it expects, why it
+   * failed, its buttons, under each other. */
+  .alternera-flow-results-failures > table > thead {
+    @apply sr-only;
+  }
+  .alternera-flow-results-failures > table > tbody > tr {
+    @apply block py-1.5;
+  }
+  .alternera-flow-results-failures > table > tbody > tr > td {
+    @apply block px-0 py-0.5;
+  }
+  .alternera-flow-results-failures > table > tbody > tr > td:first-child {
+    @apply font-semibold;
+  }
+  .alternera-flow-results-failures > table > tbody > tr > td:last-child > div {
+    flex-flow: row wrap !important;
+  }
+  .alternera-flow-results[data-folded] .alternera-flow-results-body {
+    display: none;
+  }
+  .alternera-flow-results-row {
+    @apply cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/50;
+  }
+  .alternera-flow-results-row[aria-current="true"] {
+    @apply bg-blue-50 dark:bg-blue-900/30;
   }
   .alternera-flow-body
     > :is(
@@ -1528,6 +1612,48 @@
   }
   .alternera-flow:fullscreen .alternera-flow-details {
     @apply max-h-none;
+  }
+  /* The details by the room the flow has (`FlowCanvas`, flow_details.js):
+   * narrower beside the canvas, then over it, opened and folded by the strip
+   * at the right edge, so the canvas keeps its size. A width the user dragged
+   * holds. A phone has them under the canvas; Parallel and Text have none. */
+  .alternera-flow-details-strip {
+    display: none;
+  }
+  @media (width >= 40rem) {
+    .alternera-flow:is([data-details-room="narrow"], [data-details-room="over"])
+      :is(.alternera-flow-details, .alternera-flow-details-tabbed) {
+      width: var(--flow-details-width, 24rem);
+    }
+    .alternera-flow[data-details-room="over"]:not([data-layout="parallel"], [data-layout="text"]) {
+      & .alternera-flow-body {
+        @apply relative;
+      }
+      & .alternera-flow-body:has(> .contents > .alternera-flow-details, > .alternera-flow-details-tabbed)
+        > .alternera-flow-details-strip {
+        @apply flex w-9 flex-none flex-col items-center gap-1.5 border-l border-gray-200 bg-white py-3 text-xs font-semibold text-gray-700 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700;
+      }
+      & .alternera-flow-details-strip > :last-child {
+        writing-mode: vertical-rl;
+      }
+      /* The way the details move: out from the edge, back to it. */
+      & .alternera-flow-details-strip[aria-expanded="false"] > .alternera-chevron {
+        @apply rotate-180;
+      }
+      & .alternera-flow-body > .contents > .alternera-flow-details,
+      & .alternera-flow-body > .alternera-flow-details-tabbed {
+        @apply absolute inset-y-0 right-9 z-25 max-h-none shadow-lg;
+        max-width: calc(100% - 4.5rem);
+      }
+      &[data-details-folded] .alternera-flow-body > .contents > .alternera-flow-details,
+      &[data-details-folded] .alternera-flow-body > .alternera-flow-details-tabbed {
+        display: none;
+      }
+      /* It would stand at the strip, not at the panel's edge. */
+      & .alternera-flow-body > .alternera-flow-resize:is(:has(+ .contents), :has(+ .alternera-flow-details-tabbed)) {
+        display: none;
+      }
+    }
   }
   /* The handle on a side panel's inner edge (the `FlowCanvas` hook sets the
    * width, `--flow-*-width` on the flow's root). Drawn only beside a panel,
@@ -2026,9 +2152,10 @@
   .alternera-flow[data-moving] [data-flow-moving] {
     @apply opacity-40;
   }
-  /* The pipeline's settings, a card above the flow, and its match, the
-   * gate between Request and Before (`FlowComponents`). */
-  /* The pipeline's own settings: a sheet, not a step (no step's border
+  /* The pipeline's match, the gate between Request and Before
+   * (`FlowComponents`). */
+  /* A mock's or spy's own settings on its canvas
+   * (`TestsLive.Editor.FlowMode`): a sheet, not a step (no step's border
    * or width), a filled band with its name over rows of settings. */
   .alternera-flow-sheet {
     @apply flex w-80 flex-none cursor-pointer flex-col overflow-hidden rounded-lg border border-gray-300 bg-white text-left shadow-sm transition-colors hover:border-gray-400 dark:border-gray-600 dark:bg-gray-800 dark:hover:border-gray-500;
@@ -2051,6 +2178,79 @@
   .alternera-flow-sheet-label {
     @apply text-gray-500 dark:text-gray-400;
   }
+  /* A page's Summary (`Components.SidebarSummary`), such as a flow's
+   * (`FlowSummary`): its settings as a card, then short lists. Under the sections in the page's sidebar; while that is a strip
+   * of icons, over the page beside it, opened by its own button. In a
+   * Workbench tab a rail left of the canvas, which folds to a strip
+   * (`FlowCanvas`). */
+  .alternera-summary {
+    @apply mt-2 border-t border-gray-200 pt-2 dark:border-gray-700;
+  }
+  .alternera-summary-panel {
+    @apply flex flex-col gap-3 text-xs text-gray-700 dark:text-gray-200;
+  }
+  .alternera-summary > .alternera-summary-panel {
+    @apply px-2 pb-2;
+    @variant folded {
+      @apply hidden;
+      &[data-peek] {
+        @apply fixed left-14 z-50 flex w-72 overflow-y-auto rounded-r-lg border border-gray-300 bg-white p-3 shadow-lg dark:border-gray-600 dark:bg-gray-800;
+        top: var(--alternera-page-bar);
+        max-height: calc(100dvh - var(--alternera-page-bar) - 1rem);
+      }
+    }
+  }
+  .alternera-summary-peek {
+    display: none;
+    @variant folded {
+      display: flex;
+    }
+  }
+  .alternera-summary-title {
+    @apply -mb-1 text-[11px] font-semibold uppercase leading-4 tracking-wider text-gray-500 dark:text-gray-300;
+  }
+  .alternera-summary-heading {
+    @apply mb-0.5 text-xs font-semibold text-gray-900 dark:text-white;
+  }
+  .alternera-summary-none {
+    @apply text-gray-500 dark:text-gray-400;
+  }
+  .alternera-summary-row {
+    @apply flex flex-col gap-0.5 rounded-md px-2 py-1.5 hover:bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 dark:hover:bg-gray-700;
+  }
+  .alternera-summary-row[aria-current="page"] {
+    @apply bg-blue-50 dark:bg-blue-900/40;
+    box-shadow: inset 3px 0 0 var(--color-blue-500);
+  }
+  .alternera-summary-card {
+    @apply flex w-full min-w-0 flex-col items-start gap-1.5 rounded-md border border-gray-300 bg-white p-2 text-left hover:border-gray-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-gray-600 dark:bg-gray-800 dark:hover:border-gray-500;
+  }
+  .alternera-summary-card[aria-current="true"] {
+    @apply border-blue-500 bg-blue-50 dark:border-blue-400 dark:bg-blue-900/40;
+  }
+  .alternera-summary-rail {
+    @apply flex w-64 flex-none flex-col border-r border-gray-200 bg-white max-sm:w-full max-sm:border-r-0 max-sm:border-b dark:border-gray-700 dark:bg-gray-800;
+  }
+  .alternera-summary-rail > .alternera-summary-panel {
+    @apply min-h-0 flex-1 overflow-y-auto p-3 pt-1;
+  }
+  .alternera-summary-toggle {
+    @apply flex flex-none items-center gap-1.5 px-3 py-2 text-left text-xs font-semibold text-gray-700 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 dark:text-gray-200 dark:hover:bg-gray-700/50;
+  }
+  .alternera-summary-rail[data-folded] > .alternera-summary-panel {
+    display: none;
+  }
+  @media (width >= 40rem) {
+    .alternera-summary-rail[data-folded] {
+      @apply w-9;
+    }
+    .alternera-summary-rail[data-folded] > .alternera-summary-toggle {
+      @apply flex-1 flex-col px-0 py-3;
+    }
+    .alternera-summary-rail[data-folded] > .alternera-summary-toggle > :last-child {
+      writing-mode: vertical-rl;
+    }
+  }
   .alternera-flow-match {
     @apply w-44 border-dashed;
   }
@@ -2066,9 +2266,6 @@
   .alternera-flow[data-private] .alternera-flow-viewport {
     @apply m-2 rounded-md;
     border: 2px dashed var(--color-indigo-400);
-  }
-  .alternera-flow-called-by {
-    @apply w-80 space-y-0.5 rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs dark:border-gray-700 dark:bg-gray-800;
   }
   /* A box's rows held at a height (`ClampBox`), with Show more when they
    * overflow it (the `FlowBoxClamp` hook sets `data-overflows`) and a fade
@@ -2099,15 +2296,6 @@
   .alternera-flow-clamp[data-expanded] .alternera-flow-clamp-more,
   .alternera-flow-clamp:not([data-expanded]) .alternera-flow-clamp-less {
     @apply hidden;
-  }
-  /* Triggers and API in a column right of the pipeline's card column. */
-  .alternera-flow-sheets-row {
-    @apply flex flex-row items-start gap-2;
-  }
-  /* The pipeline's card and the boxes under it (Called by or Wrapped by,
-   * then Calls): one column, evenly apart. */
-  .alternera-flow-sheets {
-    @apply flex flex-col items-start gap-2;
   }
   .alternera-flow-params {
     @apply w-48 border-indigo-300 dark:border-indigo-700;
@@ -3158,10 +3346,19 @@ body:has(#assistant-sidebar[data-state="open"]) .modal-assistant-toggle {
     & > [data-workbench-item] > .alternera-flow > .alternera-flow-main > .alternera-flow-body {
       flex: 1 1 auto;
     }
-    & .alternera-flow-body > .alternera-flow-viewport,
+    & .alternera-flow-stage > .alternera-flow-viewport,
     & .alternera-flow-body > .alternera-flow-history-text {
       height: auto;
       min-height: 24rem;
+    }
+    /* The results strip is read to its last row, so it stands above the
+       floating Close and Save; the canvas gives it that height. */
+    & .alternera-flow-stage:has(> .alternera-flow-results) {
+      @apply bg-white dark:bg-gray-800;
+      padding-bottom: 3.5rem;
+      & > .alternera-flow-viewport {
+        min-height: 15rem;
+      }
     }
     /* The columns beside the canvas (a pick's details, the Tests and
        History lists, History's text) take the row's height and scroll
@@ -3170,6 +3367,7 @@ body:has(#assistant-sidebar[data-state="open"]) .modal-assistant-toggle {
        out of the sizing. Without tabs the details sit in a `contents`
        wrapper, out of the layout but not of the selector. */
     & :is(.alternera-flow-body, .alternera-flow-body > .contents) > :is(
+        .alternera-summary-rail,
         .alternera-flow-details,
         .alternera-flow-details-tabbed,
         .alternera-flow-tests-list,

@@ -97,6 +97,7 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
   alias AlterneraWeb.PipelinesLive.FlowRequestDraft
   alias AlterneraWeb.PipelinesLive.FlowRuns
   alias AlterneraWeb.PipelinesLive.FlowState
+  alias AlterneraWeb.PipelinesLive.FlowSummary
   alias AlterneraWeb.PipelinesLive.FlowTestActions
   alias AlterneraWeb.PipelinesLive.FlowTestEditing
   alias AlterneraWeb.PipelinesLive.FlowTests
@@ -608,6 +609,7 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
   def handle_info({:api_definitions_changed, tenant_id}, %{key: key, state: state}, ctx) do
     if to_string(tenant_id) == to_string(state.tenant_id) do
       ApiSection.refresh(ApiSection.section_id(Workbench.item_dom_id(key) <> "-flow"))
+      FlowSummary.refresh(Workbench.item_dom_id(key) <> "-flow")
 
       if state.pipeline.id && ctx.pane do
         ApiSection.refresh(

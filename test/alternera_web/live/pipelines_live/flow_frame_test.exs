@@ -48,7 +48,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowFrameTest do
     assert has_element?(view, "#page-bar h1", pipeline.name)
     assert has_element?(view, "#page-bar a[href='/pipelines']", "Pipelines")
 
-    for control <- ~w(layout inputs-button send-request) do
+    for control <- ~w(layout send-request) do
       assert has_element?(view, "#page-bar #pipeline-flow-#{control}")
     end
 
@@ -58,7 +58,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowFrameTest do
     refute has_element?(view, "#pipeline-flow .alternera-flow-header")
   end
 
-  test "the switch, Inputs and Send request stay in the bar in every layout",
+  test "the switch and Send request stay in the bar in every layout",
        %{conn: conn, pipeline: pipeline} do
     {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
 
@@ -67,7 +67,6 @@ defmodule AlterneraWeb.PipelinesLive.FlowFrameTest do
       assert has_element?(view, "#pipeline-flow[data-layout=#{layout}]")
       assert has_element?(view, "#page-bar #pipeline-flow-layout")
       assert has_element?(view, "#page-bar #pipeline-flow-send-request")
-      assert has_element?(view, "#page-bar #pipeline-flow-inputs-button[disabled][title]")
       # No canvas, so nothing to zoom.
       refute has_element?(view, "#pipeline-flow-toolbar")
       assert has_element?(view, "#pipeline-flow-foot #pipeline-flow-saved-revision")

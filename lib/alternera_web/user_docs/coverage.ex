@@ -90,6 +90,7 @@ defmodule AlterneraWeb.UserDocs.Coverage do
   @search_bar "search_live.html.heex"
   @pipelines_bar "pipelines_live/index.html.heex"
   @tests_bar "tests_live.html.heex"
+  @simulation_bar "tests/simulation_frame.ex"
   @settings_bar "settings_live.html.heex"
   @admin_bar "admin_live.html.heex"
   @tenant_bar "tenant_show_live.html.heex"
@@ -895,6 +896,22 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       :simulation,
       AlterneraWeb.SimulationLive,
       "/tests/simulations/:id",
+      :simulation,
+      "simulation_live.ex"
+    ),
+    tab.(
+      :simulation_setup,
+      @simulation_bar,
+      "setup",
+      "/tests/simulations/:id",
+      :simulation,
+      "simulation_live.ex"
+    ),
+    tab.(
+      :simulation_runs,
+      @simulation_bar,
+      "runs",
+      "/tests/simulations/:id?simulation_tab=runs",
       :simulation,
       "simulation_live.ex"
     ),

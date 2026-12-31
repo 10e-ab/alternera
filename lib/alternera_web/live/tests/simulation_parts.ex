@@ -50,6 +50,13 @@ defmodule AlterneraWeb.Tests.SimulationParts do
   @spec simulation_path(String.t(), map()) :: String.t()
   def simulation_path(id, query \\ %{}), do: with_query("/tests/simulations/#{id}", query)
 
+  @doc "A section of a simulation's page: its `setup`, which is the page itself, or its `runs`."
+  @spec section_path(String.t(), String.t(), map()) :: String.t()
+  def section_path(id, "setup", query), do: simulation_path(id, query)
+
+  def section_path(id, "runs", query),
+    do: simulation_path(id, Map.put(query, "simulation_tab", "runs"))
+
   @doc "A run's page."
   @spec run_path(String.t(), String.t(), map()) :: String.t()
   def run_path(simulation_id, run_id, query \\ %{}),
