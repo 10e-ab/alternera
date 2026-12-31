@@ -70,15 +70,18 @@ defmodule Alternera.Mcp.UserGuideToolsTest do
   end
 
   describe "get_user_doc" do
-    test "returns a whole page as Markdown with its headings", ctx do
+    test "returns a page's start as Markdown, its headings and what is left to ask for", ctx do
       assert {:ok, doc} = run(:get_user_doc, %{slug: "getting-started"}, ctx)
 
       assert doc.title == "Getting started"
       assert doc.section_anchor == nil
       assert doc.markdown =~ "## Send the first request"
       refute doc.markdown =~ "verified:", "front matter is not part of the Markdown"
-      refute doc.truncated
       assert doc.clipped == nil
+      # Every heading is there; the text goes on by section.
+      assert doc.truncated
+      assert String.length(doc.markdown) <= 8_000
+      assert doc.omitted_sections -- Enum.map(doc.headings, & &1.anchor) == []
 
       assert %{anchor: "send-the-first-request", level: 2, gated: false} =
                Enum.find(doc.headings, &(&1.heading == "Send the first request"))

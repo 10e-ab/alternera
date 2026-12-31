@@ -197,26 +197,11 @@ defmodule AlterneraWeb.Components.ReplayModal do
   alias AlterneraWeb.TestWriteAccess
   alias AlterneraWeb.Workbench.ExampleItem
 
-  # Headers not surfaced for editing: framing headers are recomputed by the
-  # transport (Mint sets content-length from the actual body) and proxy-control
-  # headers are added by the proxy hop. Host and User-Agent ARE kept (recorded
-  # casing/value preserved), and so are ALTERNERA-* headers: the client
-  # sent them, and a replay sends them again unless the row is disabled.
-  @excluded_headers ~w(content-length transfer-encoding connection proxy-connection proxy-authorization keep-alive upgrade)
-
-  # Recorded headers that make the proxy act rather than identify the
-  # request: create, update or delete tests (`AutoMockCreator`), or tie the
-  # exchange to a scenario run (`HttpExchangeRecorder`). A replay made to
-  # look at a status code must not do that again, so their rows start
-  # unchecked. ALTERNERA-TEST-ID only says which mock or spy the request
-  # is for, and stays checked.
-  @control_headers ~w(alternera-test-create alternera-test-update alternera-test-delete alternera-scenario-execution-id)
-
   # Header names offered in the name inputs: the proxy's own request-side
   # ALTERNERA-TEST-* headers (read by `TestExecutor`,
   # `AutoMockCreator` and `TestFromExchange`) first, then the common request
   # headers (`HeaderSuggestions`, which leaves out the framing headers in
-  # @excluded_headers: the transport sets them).
+  # `ReplaySaved.replayable_header?/1` refuses: the transport sets them).
   @test_header_names ~w(
     alternera-test-id alternera-test-seq alternera-test-labels
     alternera-test-create alternera-test-update alternera-test-delete
@@ -977,7 +962,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
       name = to_string(name)
 
       if replayable_header?(name) do
-        enabled? = not HeaderUtils.lower_in?(name, @control_headers)
+        enabled? = not ReplaySaved.acts_on_proxy?(name)
         for value <- List.wrap(value), do: header_row(name, to_string(value), enabled?, assigns)
       else
         []
@@ -1009,7 +994,7 @@ defmodule AlterneraWeb.Components.ReplayModal do
     }
   end
 
-  defp replayable_header?(name), do: String.downcase(name) not in @excluded_headers
+  defp replayable_header?(name), do: ReplaySaved.replayable_header?(name)
 
   # Masking follows the TENANT'S configured mask list only (shared rule in
   # DataMasker.config_masked_key?/3) — the always-on built-in sensitive-key

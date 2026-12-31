@@ -14,6 +14,11 @@ systems that a tenant admin has allowed. Use it to see how a pipeline or a site
 holds up under a load you choose, without the load reaching a system you did
 not choose.
 
+A request to send can be picked [from recorded traffic](#from-recorded-traffic)
+on the simulation's own page. To change it before it is saved, open the recorded
+one, choose **Replay** in its details and then **Save request**
+([Replaying an exchange](replay.md#saving-a-request)).
+
 The [**Simulations**](app:/tests?tests_tab=simulations) tab lists them. It is
 there once a tenant admin turns on **Simulator** under the tenant's
 [Features](tenant-settings.md#features), for the roles that may replay a
@@ -22,7 +27,10 @@ simulations, stops the ones that run and deletes nothing.
 
 The list shows each simulation's environment, how much it sends, how long it
 runs and how its last run went, and the recorded window of one that has one.
-**Search** finds one by its name. **Copy** in a row's menu saves a copy, such as
+**Watch** opens a run that is going, and **Last run** the latest one, with a
+badge that says how many of its requests failed. **Search** finds one by its
+name. A row's menu has **Open**, **Copy** and **Delete**; deleting a simulation
+deletes its runs. **Copy** saves a copy, such as
 "Peak hour (copy)", and opens it. A copy takes the rows, the rules and how a
 window is played, not the window: copy the window again on the copy's page.
 
@@ -35,16 +43,17 @@ do, as you edit it: how long it runs, how much it sends, what answers and how
 many warnings there are. Choose a part's name to go to it.
 
 The setup is saved with **Save** at the foot of the page, where **Discard** takes
-back what you have not saved. Looking at **Runs** keeps it. **Start** saves
-nothing, so save your changes first. When someone else
-has saved it after you opened it, neither goes ahead: the page says so and
+back what you have not saved. Looking at **Runs** keeps it. **Start** is offered
+once the page is saved. While a run goes, the page says so and has **Watch the
+run** in its place. When someone else has saved
+the simulation after you opened it, neither goes ahead: the page says so and
 shows, or offers to load, what is saved now.
 
 | Setting                  | What it does                                                        |
 |--------------------------|---------------------------------------------------------------------|
-| **Runs for**             | How long the run sends, in minutes: 24 hours at most. Not used by a run that plays a recorded window |
+| **Runs for**             | How long the run sends, in minutes: 10 unless you change it, and 24 hours at most. Not used by a run that plays a recorded window |
 | **Environment**          | Whose variables and pinned versions the run uses. **Saved** unless you choose another. Live is never offered |
-| **Stops by itself when** | The run ends when more than this share of the last ten seconds' requests failed, counted from 20 requests |
+| **Stops by itself when** | The run ends when more than this share of the last ten seconds' requests failed: 50 % unless you change it. A run that sends fewer than 20 requests in ten seconds is judged by its last 20 requests |
 
 ### A recorded window
 
@@ -104,7 +113,30 @@ arrows. **Everything else** takes the requests no row matches.
   takes, and how many one pass sends at its Volume.
 
 Under **Saved requests at a steady rate**, a simulation can send saved
-requests as well, with or without a window.
+requests as well, with or without a window. **Add saved request** adds a row for
+one; the same request can be added more than once.
+
+- **Rate** is how many are sent a second, a minute or an hour, at even
+  intervals. It is above 0 and at most 100,000, and a run sends 1,000 requests a
+  second at most.
+- **Volume** multiplies the rate: set every Volume to 2 to try twice the load,
+  or one to 0 to leave a request out. The line under the table says what the
+  rows send together.
+- A saved request is sent through the door it was recorded at. An instance that
+  does not serve that door cannot send it, and the row says so.
+
+### From recorded traffic
+
+**Add saved request** has a second tab, **From recorded traffic**: the requests
+clients made in the last hour, day or week, found by host or path. Requests with
+the same method, host and path are listed once, with the latest answer and how
+many there were. What simulations sent and what pipelines called is left out.
+
+**Choose** one, name it and press **Save and add**. It is saved with its headers
+and body as recorded, the credentials in them too, and is listed under
+[Saved requests](tests.md#saved-requests) from then on. A request whose body was
+not recorded, or only in part, cannot be saved. The tab is there when **Tests** is
+turned on in the tenant's features.
 
 ### Requests that depend on each other
 
@@ -152,7 +184,7 @@ recorded value. So call `remember` wherever the recorded answer has the
 value, whatever the new answer looks like.
 
 An After section that fails shows among the row's notes on the run page,
-with its error. An answer larger than 1 MB is not read: its After section
+with its error. The request itself is not counted as failed for it. An answer larger than 1 MB is not read: its After section
 does not run, and the requests that recall its values are skipped. A
 remembered value may be 64 KB at most, and a run's values 64 MB together.
 A script that has read a store marked secret cannot remember anything,
@@ -161,9 +193,50 @@ check ([secret stores](caching-and-store.md#secret-stores)). The After
 section is a run of its own: the variables the Before section set are not
 there.
 
-Saved requests at a steady rate have no copies and no recorded answer: they
-share one set of remembered values, `recorded` is nil, and a `recall` never
-waits. Outside a simulation's run, in Replay and in a preview, `remember`
+`res` in After has `headers`, `body`, `json` and `content_type`, but no
+`status`; `recorded.res` has `status` as well.
+
+Saved requests at a steady rate have no copies and no recorded answer:
+`recorded` is nil, and they share one set of remembered values. Give a fixed
+text where the recorded value stands, the same in both:
+
+```lua
+-- After, on the answer to the create
+remember("order", "latest", res.json and res.json.id)
+
+-- Before, on the read
+return "/orders/" .. recall("order", "latest")
+```
+
+The read then gets the order that the latest create made. A `recall` there
+never waits and its request is never skipped: before the first value is
+remembered, or when a create fails, it gives the latest value there is, or else
+the fixed text.
+
+The pipeline under **Prepared by** is a private one. It runs as last saved and
+needs no release. Its Implementation is a **Continue** step, `recall` goes in a
+Script step under Before and `remember` in one under After:
+
+```yaml
+name: Read the latest order
+private: true
+host_pattern: '*'
+before:
+- id: order-path
+  plugin: script
+  settings:
+    source: return "/orders/" .. recall("order", "latest")
+    targets:
+    - output: body
+      to:
+        in: url
+        name: path
+implementation:
+- id: continue
+  type: continue
+```
+
+Outside a simulation's run, in Replay and in a preview, `remember`
 does nothing and `recall` gives the recorded value back.
 
 ### What answers
@@ -177,7 +250,9 @@ body is read.
 
 - **Mock** answers with the [mocks](mocks.md) you choose. A mock that is
   switched **off** can be chosen too, and then answers simulations alone. One
-  that is **on** goes on answering ordinary traffic as well.
+  that is **on** goes on answering ordinary traffic as well. A mock answers the
+  calls its conditions match: one without conditions answers nothing, and
+  **Start** refuses it.
 - **Real system** lets the call through, if the host is one a tenant admin has
   [allowed](#allowed-hosts). **Prepared by** runs a private pipeline on each call
   just before it goes out. A request that may change something (any method but
@@ -216,6 +291,15 @@ copied again.
 | **Sequence header**     | The request header in which another system numbers its calls, such as 1, 2 and 2.1 |
 | **Correlation headers** | Request headers whose value ties a request to the calls made for it, with commas between them |
 
+When no rule covers a saved request, the page says so before you start:
+
+- **Answer with the recorded answer…** makes a mock of the answer the request got
+  when it was recorded, and adds a rule that uses it: for its path only, or for
+  every path of the host. The mock is switched off, so it answers no ordinary
+  traffic, only simulations that choose it. Without the button, the recorded
+  answer is no longer stored, or **Tests** is turned off.
+- **Add an empty rule** adds a rule for the host, for you to say what answers.
+
 ### What the rules mean for each call
 
 For a simulation with a recorded window, this list shows every request the
@@ -244,20 +328,41 @@ chosen environment runs, in the versions it runs.
 
 **Start** opens the run's page, which follows it second by second. One run of a
 simulation goes at a time. **Stop** ends it at once: nothing more is sent, and
-the requests that wait for an answer are cut off. The line under the setup says
-how the latest run goes or went, with **Watch** or **Open**, and **Stop** while
-it goes. On a run's page the left menu lists the latest runs.
+the requests that wait for an answer are cut off. **Run again** starts a new run
+of the simulation as it is saved now, and **Setup** in the left menu opens the
+simulation. The menu lists the latest runs too. Under a simulation's setup, a
+line says how the latest run goes or went, with **Watch** or **Open**, and
+**Stop** while it goes.
+
+**Start** is refused, with every reason, when nothing would be sent, when a
+chosen mock has no conditions, when a saved request cannot be sent from this
+instance, when the rates are above what a run may send, and when the simulation
+runs already.
+
+A badge beside the run's status says how its requests went: **None failed**,
+how many failed, or **All failed**. A run that is **Finished** ran to its end,
+whatever the answers were.
 
 - **Time**, **Sent** and **Rate** say how far it has come. **Pace** says whether
-  the requests leave at their planned times. When it is **Behind**, the proxy
-  could not send as fast as planned.
+  the requests leave at their planned times. It is **Behind** when 5 of 100
+  requests of a row left later than they may: 100 ms, or for a row that sends
+  seldom a quarter of the time between its requests, one second at most.
 - The chart shows what was sent over time, with the failures at the bottom of
-  each bar.
+  each bar. A failure stands at the second its request was sent.
+- The box above the tables keeps the rows whose name or host has the text you
+  write, and **Only with failures** those where something failed.
 - **What was sent** has a row for each saved request, each row of recorded
   requests and **Everything else**. Open it for the calls its
   requests led to. **Requests** opens the monitor on the run's requests with the
-  row's method and host, so those of another row can be among them. A request has failed when it got no answer or a status of 400
-  or more.
+  row's method and host, so those of another row can be among them, and **Failures** on those answered
+  400 or higher. A request has failed when it got no answer or a status of 400
+  or more. A pipeline that prepares the row is named under it.
+- **Values passed between requests** is there when scripts remembered or
+  recalled values. It has a row for each name: how many values were
+  **Remembered**, how many requests **Recalled** one, how many found none and
+  went out with the recorded value (**Not found**), and how many **Waited** or
+  were **Skipped**. A name that is recalled and never remembered is often
+  misspelled in one of the scripts.
 - **What answered** has a row for each rule, and says when a host's highest rate
   held calls back.
 
@@ -283,7 +388,9 @@ result are kept with the simulation, under **Runs**, until the simulation is
 deleted.
 
 The requests are recorded like any others and marked **Simulated**.
-**Show in the monitor** lists the run's. They are left out of alerts, clients'
+**Show in the monitor** lists the run's, and there the run's name opens its page
+again; the **Simulation** filter
+([Recording](recording.md)) finds what simulations sent. They are left out of alerts, clients'
 usage and usage plans. A call that a system makes back into the proxy during a
 run is answered by the run's rules too, but it signs in with its own
 credential, checked as in ordinary traffic, and counts against its client's
@@ -321,6 +428,14 @@ is started later joins the next run.
   keeps in a store that is local to each instance counts on each load node
   apart, so two load nodes hand out the same numbers. Use a synchronized or
   persistent store for a number that must not repeat.
+
+## With the assistant
+
+The [assistant](assistant.md) can list the simulations and their runs, say how
+a run went and why its requests failed, and set one up from requests you have
+saved. It asks you before each start, on a card that says how much is sent, for
+how long and which real systems answer. It can stop a run that you started. It
+cannot copy a recorded window or allow a host.
 
 ## Allowed hosts
 

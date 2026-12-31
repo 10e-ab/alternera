@@ -440,7 +440,9 @@ defmodule Alternera.Assistant.PageContext do
 
   @doc """
   The user message of a turn, on every backend: `text` after a bracketed line
-  saying where the user is (`opts` as for `system_prompt/2`) and, with
+  saying where the user is (`opts` as for `system_prompt/2`), with
+  `opts[:timezone]` (the user's) what their clock says beside UTC, which the
+  tools take and answer, and, with
   `opts[:recipes]` (`[{slug, title}]`), the recipes that may fit, and with
   `opts[:migration_guides]` (`[{slug, platform}]`), the migration guides
   whose platform the message names (`Assistant.MigrationGuides.hint/2`),
@@ -454,7 +456,12 @@ defmodule Alternera.Assistant.PageContext do
   @spec api_message(t() | nil, String.t(), keyword()) :: String.t()
   def api_message(context, text, opts \\ []) do
     line =
-      [where(context, opts), recipes_line(opts[:recipes]), guides_line(opts[:migration_guides])]
+      [
+        where(context, opts),
+        clock_line(opts[:timezone]),
+        recipes_line(opts[:recipes]),
+        guides_line(opts[:migration_guides])
+      ]
       |> Enum.reject(&(&1 == ""))
       |> Enum.join(" ")
 
@@ -493,6 +500,23 @@ defmodule Alternera.Assistant.PageContext do
   end
 
   defp spec_page(_path), do: nil
+
+  # The screens show the user's own time. A user on UTC needs no line.
+  defp clock_line(zone) when zone in [nil, "", "UTC", "Etc/UTC"], do: ""
+
+  defp clock_line(zone) do
+    now = DateTime.utc_now()
+
+    case DateTime.shift_zone(now, zone) do
+      {:ok, there} ->
+        "The user's clock (#{zone}) says #{Calendar.strftime(there, "%Y-%m-%d %H:%M")}, " <>
+          "UTC #{Calendar.strftime(now, "%H:%M")}: times they give are in it, the tools' in UTC."
+
+      {:error, reason} ->
+        Logger.warning("The user's time zone #{inspect(zone)} is not known: #{inspect(reason)}")
+        ""
+    end
+  end
 
   # The recipes that fit the message (`Pipelines.RecipeIndex.hint/1`), as
   # `{slug, title}`: a model that knew of the recipes only from the guide's
@@ -596,6 +620,7 @@ defmodule Alternera.Assistant.PageContext do
     (pipeline || "") <>
       spec_hint(context) <>
       migration_hint(context, opts[:data_access]) <>
+      simulation_hint(context, opts[:data_access]) <>
       (intake || "") <>
       (review || "") <>
       (exchange_hint(context, opts[:data_access]) || "") <>
@@ -626,6 +651,26 @@ defmodule Alternera.Assistant.PageContext do
   end
 
   defp migration_hint(_context, _data_access), do: ""
+
+  # A simulation's page or a run's (`/tests/simulations/:id`, `.../runs/:run_id`).
+  defp simulation_hint(%{path: "/tests/simulations/" <> rest}, data_access) do
+    ids =
+      for part <- String.split(rest, ["/", "?"]), {:ok, id} <- [Ecto.UUID.cast(part)], do: id
+
+    case ids do
+      [id, run_id | _] when data_access in [:masked, :unmasked] ->
+        " Read that simulation's run with get_simulation_run (run = #{run_id}), and what it " <>
+          "was set up from with get_simulation (simulation = #{id})."
+
+      [id | _] ->
+        " Read that simulation with get_simulation (simulation = #{id})."
+
+      [] ->
+        ""
+    end
+  end
+
+  defp simulation_hint(_context, _data_access), do: ""
 
   # Where the user last was (`t:place/0`), as the UI labels it: quoted, as
   # data, since names other people wrote can be among them. A crumb or field

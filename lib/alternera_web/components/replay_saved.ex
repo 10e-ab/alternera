@@ -15,6 +15,7 @@ defmodule AlterneraWeb.Components.ReplaySaved do
 
   require Logger
 
+  alias Alternera.HeaderUtils
   alias Alternera.TenantFeatures
   alias Alternera.Testing.SavedRequest
 
@@ -31,6 +32,27 @@ defmodule AlterneraWeb.Components.ReplaySaved do
 
   def allowed?(user, tenant_id),
     do: Ash.can?({SavedRequest, :create, %{tenant_id: tenant_id}}, user, tenant: tenant_id)
+
+  # Framing headers are recomputed by the transport, which sets content-length
+  # from the actual body, and proxy-control headers are added by the proxy
+  # hop. Host and User-Agent are kept, and so are ALTERNERA-* headers: the
+  # client sent them, and a request sent again carries them again.
+  @framing_headers ~w(content-length transfer-encoding connection proxy-connection proxy-authorization keep-alive upgrade)
+
+  # Recorded headers that make the proxy act rather than identify the
+  # request: create, update or delete tests (`AutoMockCreator`), or tie the
+  # exchange to a scenario run (`HttpExchangeRecorder`). A request sent again
+  # to look at a status code must not do that again. ALTERNERA-TEST-ID only
+  # says which mock or spy the request is for, and is not among them.
+  @control_headers ~w(alternera-test-create alternera-test-update alternera-test-delete alternera-scenario-execution-id)
+
+  @doc "Whether a recorded header is one a request sent again carries (any case)."
+  @spec replayable_header?(String.t()) :: boolean()
+  def replayable_header?(name), do: not HeaderUtils.lower_in?(name, @framing_headers)
+
+  @doc "Whether a recorded header makes the proxy act, and so starts switched off."
+  @spec acts_on_proxy?(String.t()) :: boolean()
+  def acts_on_proxy?(name), do: HeaderUtils.lower_in?(name, @control_headers)
 
   @doc "The saved request `id` and its content, as `user` reads it."
   @spec read(String.t(), term(), String.t()) ::

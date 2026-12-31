@@ -75,7 +75,7 @@ defmodule Alternera.Testing.Simulator.Plan do
     {rows, e4} = rows(sent, requests, compiled, ctx)
     {variables, e5} = variables(simulation.answer_rules ++ from_window, environment, ctx)
     recorded = if played?, do: recorded(simulation, from_window, compiled, variables)
-    duration_s = duration_s(simulation, recorded)
+    duration_s = length_s(simulation)
 
     e6 = recorded_answer_errors(simulation, played?)
 
@@ -160,10 +160,13 @@ defmodule Alternera.Testing.Simulator.Plan do
 
   # -- the recorded window ---------------------------------------------------
 
-  # The window is played when its copy is ready and something of it would be
-  # sent. A simulation with a window that sends nothing of it runs as one
-  # without: for its own length, with its saved requests.
-  defp played?(simulation) do
+  @doc """
+  Whether a run of `simulation` plays its recorded window: its copy is ready
+  and something of it would be sent. One with a window that sends nothing of
+  it runs as one without: for its own length, with its saved requests.
+  """
+  @spec played?(struct()) :: boolean()
+  def played?(simulation) do
     Recording.ready?(simulation) and
       (simulation.rest_volume > 0 or
          Enum.any?(simulation.send_rows, &(Rows.recorded?(&1) and &1["volume"] > 0)))
@@ -209,13 +212,23 @@ defmodule Alternera.Testing.Simulator.Plan do
     }
   end
 
-  # A window lasts its own length, at the playback speed, once for each
-  # repeat. Longer than a day it is cut, and the run says so.
-  defp duration_s(simulation, nil), do: simulation.duration_seconds
+  @doc """
+  How long a run of `simulation` lasts, in seconds. A window lasts its own
+  length, at the playback speed, once for each repeat. Longer than a day it is
+  cut, and the run says so.
+  """
+  @spec length_s(struct()) :: pos_integer()
+  def length_s(simulation) do
+    if played?(simulation) do
+      window_s = Recording.window_us(simulation) / 1_000_000
 
-  defp duration_s(_simulation, recorded) do
-    seconds = ceil(recorded.window_us / 1_000_000 / recorded.speed * recorded.repeat)
-    seconds |> max(1) |> min(Simulation.max_duration_s())
+      (window_s / simulation.playback_speed * simulation.repeat)
+      |> ceil()
+      |> max(1)
+      |> min(Simulation.max_duration_s())
+    else
+      simulation.duration_seconds
+    end
   end
 
   defp window_setup(_simulation, nil, _duration_s), do: %{}
@@ -291,8 +304,12 @@ defmodule Alternera.Testing.Simulator.Plan do
     if ReplayExecutor.listening?(saved.direction),
       do: :ok,
       else:
-        {:error, "#{saved.name} cannot be sent from here: this node does not listen at its door."}
+        {:error,
+         "#{saved.name} cannot be sent from this node: it was recorded at #{door_name(saved.direction)}, which this node does not serve. Start the run on a node that does, or save the request again here."}
   end
+
+  defp door_name(:reverse), do: "a reverse site"
+  defp door_name(_forward), do: "the forward proxy"
 
   # The window's part is its average: the most any of its rows sends of a
   # request, times its requests, over the run's length. A burst within it may

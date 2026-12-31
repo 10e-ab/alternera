@@ -59,7 +59,9 @@ defmodule Alternera.Proxy.HttpExchangeTraceSearchTest do
 
     {:ok, %{logs: logs}} =
       ProxyTools
-      |> Ash.ActionInput.for_action(:search_http_proxy_logs, Map.put(args, :hours, 1),
+      |> Ash.ActionInput.for_action(
+        :search_http_proxy_logs,
+        Map.merge(args, %{hours: 1, detail: true}),
         actor: actor,
         tenant: ctx.tenant.id
       )

@@ -119,6 +119,7 @@ defmodule Alternera.Plugins.Script do
   alias Alternera.Plugin.Variables
   alias Alternera.Plugins.Script.DeclaredOutputs
   alias Alternera.Plugins.Script.Filter
+  alias Alternera.Plugins.Script.LinkNames
   alias Alternera.Plugins.Script.LogText
   alias Alternera.Plugins.Script.Lua
   alias Alternera.Plugins.Script.Omit
@@ -248,9 +249,10 @@ defmodule Alternera.Plugins.Script do
   end
 
   # Where the declared named values and the script's `outputs.<name> =`
-  # disagree, and a nudge to declare them (`Script.DeclaredOutputs`).
+  # disagree, and a nudge to declare them (`Script.DeclaredOutputs`), and
+  # names a simulation's run refuses.
   @impl Alternera.Plugin.Provisional.Analysis
-  def warnings(settings), do: DeclaredOutputs.warnings(settings)
+  def warnings(settings), do: DeclaredOutputs.warnings(settings) ++ LinkNames.warnings(settings)
 
   # A declared named value renamed in the list (`Script.DeclaredOutputs`).
   @impl Alternera.Plugin.Provisional.Analysis

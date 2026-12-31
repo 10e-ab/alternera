@@ -72,7 +72,7 @@ defmodule Alternera.Mcp.ProxyToolsTerminationTest do
   end
 
   test "termination: client_aborted returns the aborted row with its fields", %{tenant: tenant} do
-    assert {:ok, %{logs: [log]}} = run(%{termination: "client_aborted"}, tenant)
+    assert {:ok, %{logs: [log]}} = run(%{termination: "client_aborted", detail: true}, tenant)
 
     assert log.url == "https://api.example.com/gone"
     assert log.termination == "client_aborted"

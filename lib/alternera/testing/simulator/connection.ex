@@ -77,8 +77,10 @@ defmodule Alternera.Testing.Simulator.Connection do
   defp run(row, at, state) do
     link = link(row, at, state.context)
     declare(link, row, state.context)
+    prepared = prepared(row, state.context, link)
+    recalled(link, state.context)
 
-    with {:ok, request, secret_token} <- prepared(row, state.context, link),
+    with {:ok, request, secret_token} <- prepared,
          {:ok, uri} <- uri(request.url),
          :ok <- own_site(row.direction, uri, request.headers, state.context.tenant_id),
          {:ok, request} <- authorized(row, request, state.context),
@@ -111,7 +113,7 @@ defmodule Alternera.Testing.Simulator.Connection do
 
       {:error, problem} ->
         finish(link, state.context, false)
-        count(state, row, [{:not_sent, 1}, {:failed, 1}, {{:problem, problem}, 1}])
+        count(state, row, [{{:problem, problem}, 1} | not_sent()])
         state
     end
   end
@@ -128,6 +130,8 @@ defmodule Alternera.Testing.Simulator.Connection do
     after? = compiled.answered != nil
 
     %{
+      # Without the separator of a place (`Links.place/6`).
+      row: String.replace(row.id, "|", " "),
       copy: row[:copy] || "0.0",
       due: at - context.start,
       source: source,
@@ -137,7 +141,7 @@ defmodule Alternera.Testing.Simulator.Connection do
   end
 
   defp place(link, context, mode),
-    do: Links.place(context.run_id, link.copy, link.source, link.due, mode)
+    do: Links.place(context.run_id, link.copy, link.source, link.due, mode, link.row)
 
   # The first time a kept row is sent, its pipeline's After runs on the
   # recorded answer, as a dry run in which `remember` only says what it would
@@ -187,6 +191,21 @@ defmodule Alternera.Testing.Simulator.Connection do
   end
 
   defp finish(_link, _context, _ok?), do: :ok
+
+  # Counts what the request's pipeline recalled (`Links.settle/2`), once its
+  # Before has run for the last time and again after its After. Nothing waits
+  # for it.
+  defp recalled(nil, _context), do: :ok
+
+  defp recalled(link, %{owner: owner, run_id: run_id}) do
+    args = [run_id, {link.row, link.copy, link.due}]
+
+    if owner == node(),
+      do: apply(Links, :settle, args),
+      else: :erpc.cast(owner, Links, :settle, args)
+
+    :ok
+  end
 
   # The values are kept on the run's node.
   defp at_owner(%{owner: owner}, function, args) when owner == node(),
@@ -458,12 +477,19 @@ defmodule Alternera.Testing.Simulator.Connection do
     case connected(row.direction, uri, timeout, state) do
       {:ok, state} ->
         started = System.monotonic_time(:microsecond)
+        left_in = second(state)
         late = Counts.bucket(max(started - at, 0))
         count(state, row, [{:sent, 1}, {{:late, late}, 1}])
 
         {result, conn} = exchange(state.conn, request, path(uri), headers, {timeout, reads?})
         took = System.monotonic_time(:microsecond) - started
-        count(state, row, [{{:us, Counts.bucket(took)}, 1} | outcome(result)])
+        outcome = outcome(result)
+        count(state, row, [{{:us, Counts.bucket(took)}, 1} | outcome])
+
+        # Over time a failure belongs to the second its request left in, so
+        # that no second shows a request that failed as one that did not.
+        if List.keymember?(outcome, :failed, 0),
+          do: count(state, row, [{:failed_of, 1}], left_in)
 
         if reads?, do: after_answer(row, link, prepared, result, state)
 
@@ -471,15 +497,20 @@ defmodule Alternera.Testing.Simulator.Connection do
 
       {:error, problem, state} ->
         finish(link, state.context, false)
-        count(state, row, [{:not_sent, 1}, {:failed, 1}, {{:problem, problem}, 1}])
+        count(state, row, [{{:problem, problem}, 1} | not_sent()])
         state
     end
   end
 
-  # A failing After is a problem of the row: the requests that recall what
-  # this one makes are skipped, and the run page says why.
+  # A failing After is counted beside the answers, not as a failed request:
+  # the request was answered. Those of the window that recall what this one
+  # makes are skipped, and the run page says why.
   defp after_answer(row, link, prepared, result, state) do
-    case answered(row, prepared, result, link, state.context) do
+    became = answered(row, prepared, result, link, state.context)
+    # What After recalled, beside what was counted before the request left.
+    recalled(link, state.context)
+
+    case became do
       :ok ->
         finish(link, state.context, true)
 
@@ -487,7 +518,7 @@ defmodule Alternera.Testing.Simulator.Connection do
         finish(link, state.context, false)
 
       {:error, problem} ->
-        count(state, row, [{{:problem, problem}, 1}])
+        count(state, row, [{:after_failed, 1}, {{:after_problem, problem}, 1}])
         finish(link, state.context, false)
     end
   end
@@ -496,6 +527,9 @@ defmodule Alternera.Testing.Simulator.Connection do
   defp outcome({:ok, status}) when status >= 400, do: [{:failed, 1}, {{:status, status}, 1}]
   defp outcome({:ok, status}), do: [{:answered, 1}, {{:status, status}, 1}]
   defp outcome({:error, problem}), do: [{:failed, 1}, {{:problem, problem}, 1}]
+
+  # It failed before it left: one request, not a failed one and an unsent one.
+  defp not_sent, do: [{:not_sent, 1}, {:failed, 1}, {:failed_of, 1}, {:failed_unsent, 1}]
 
   defp path(%URI{path: path, query: nil}), do: path || "/"
   defp path(%URI{path: path, query: query}), do: "#{path || "/"}?#{query}"
@@ -634,8 +668,15 @@ defmodule Alternera.Testing.Simulator.Connection do
     :ok
   end
 
-  defp count(%{context: %{run_id: run_id}}, row, fields) do
-    with %{} = head <- Runs.part(run_id, :head),
-         do: Counts.add(run_id, Runs.second(head), :sent, row.id, fields)
+  defp count(state, row, fields), do: count(state, row, fields, second(state))
+
+  # The run is gone: nobody takes its counts.
+  defp count(_state, _row, _fields, nil), do: :ok
+
+  defp count(%{context: %{run_id: run_id}}, row, fields, second),
+    do: Counts.add(run_id, second, :sent, row.id, fields)
+
+  defp second(%{context: %{run_id: run_id}}) do
+    with %{} = head <- Runs.part(run_id, :head), do: Runs.second(head)
   end
 end

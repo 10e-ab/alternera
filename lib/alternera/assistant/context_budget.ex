@@ -256,8 +256,13 @@ defmodule Alternera.Assistant.ContextBudget do
     # assistant says where a move from another platform stands and does the
     # page's steps, where it had no way to see one. About 2,750 and 4,500
     # bytes (221,319 and 263,480 measured).
-    config_only: %{tools: 221_500, count: 306},
-    masked: %{tools: 263_650, count: 352},
+    # 313 and 360 on 2026-12-31: the eight simulation tools, for a tenant with
+    # the simulator on (the budget is measured with it on since then), so the
+    # assistant can say how a run went, where it guessed from recorded traffic.
+    # The traffic and Observatory tools say less in return (224,616 and
+    # 266,572 measured).
+    config_only: %{tools: 224_800, count: 313},
+    masked: %{tools: 266_750, count: 360},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and

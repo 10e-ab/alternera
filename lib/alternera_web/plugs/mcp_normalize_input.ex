@@ -408,6 +408,13 @@ defmodule AlterneraWeb.Plugs.McpNormalizeInput do
 
   def available_tools(tools), do: tools
 
+  @doc "`available_tools/1`, without those of the features `tenant_id` has off."
+  @spec available_tools(list(atom()), String.t()) :: list(atom())
+  def available_tools(tools, tenant_id) do
+    closed = FeatureSurfaces.tools_off(tenant_id)
+    tools |> available_tools() |> Enum.reject(&MapSet.member?(closed, &1))
+  end
+
   # The router lists the proxy's own tools; a plugin's (`Pipelines.PluginTools`)
   # join here, those of the plugins installed now, so the router does not
   # recompile with every plugin.

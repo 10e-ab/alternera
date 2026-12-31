@@ -9,6 +9,8 @@ defmodule AlterneraWeb.SimulationLive.Components do
 
   use AlterneraWeb, :html
 
+  import AlterneraWeb.SimulationLive.RecordedDialogs, only: [recorded_requests: 1]
+
   alias Alternera.Intakes.Submissions
   alias Alternera.Matching.Conditions
   alias Alternera.Testing.Simulator.Limits
@@ -101,13 +103,23 @@ defmodule AlterneraWeb.SimulationLive.Components do
           </div>
           <.field_error id="simulation-stop-error" text={@errors[:stop]} />
           <.hint id="simulation-stop-help">
-            Counted over the last ten seconds, from 20 requests
+            {stop_help(@form, @plays?)}
           </.hint>
         </div>
       </div>
       <.sent_from nodes={@load_nodes} />
     </div>
     """
+  end
+
+  # The rule needs twenty requests, which a small run never sends.
+  defp stop_help(form, plays?) do
+    seconds = Form.seconds(form)
+
+    if not plays? and form.sends != [] and seconds != nil and
+         Form.total_to_send(form, seconds) < 20,
+       do: "Not used: it needs 20 requests, and this run sends fewer",
+       else: "Counted over the last ten seconds, or the last 20 requests in a slower run"
   end
 
   attr :nodes, :list, required: true
@@ -149,6 +161,10 @@ defmodule AlterneraWeb.SimulationLive.Components do
   attr :requests, :map, required: true
   attr :hosts, :list, required: true
 
+  attr :may_record?, :boolean,
+    default: false,
+    doc: "whether mocks may be made of recorded answers here"
+
   @doc "What would fail with the form as it is, said before it is run."
   def warnings(assigns) do
     assigns =
@@ -182,11 +198,62 @@ defmodule AlterneraWeb.SimulationLive.Components do
           No rule covers {[place.method, place.host] |> Enum.filter(& &1) |> Enum.join(" ")}
         </:title>
         {falls_under(place.count, @form)}
+        <.answer_it
+          index={index}
+          place={place}
+          sent={Enum.map(Form.sent_to(@form, @requests, place), &@requests[&1])}
+          may_record?={@may_record?}
+        />
       </.callout>
       <.callout :for={rule <- @not_allowed} kind={:warning} id={"simulation-not-allowed-#{rule.key}"}>
         <:title>{rule.host} is not an allowed host</:title>
         Until a tenant admin allows it, every call to it fails.
       </.callout>
+    </div>
+    """
+  end
+
+  attr :index, :integer, required: true
+  attr :place, :map, required: true
+  attr :sent, :list, required: true, doc: "the saved requests that go there"
+  attr :may_record?, :boolean, required: true
+
+  defp answer_it(assigns) do
+    assigns = assign(assigns, :recorded, Enum.count(assigns.sent, & &1.recorded?))
+
+    ~H"""
+    <span
+      :if={@may_record? and @recorded == 0 and Enum.any?(@sent, & &1.from_recording?)}
+      id={"simulation-uncovered-#{@index}-gone"}
+    >
+      {if length(@sent) == 1, do: "Its recorded answer is", else: "Their recorded answers are"} no longer stored.
+    </span>
+    <div class="mt-3 flex flex-wrap gap-2">
+      <.alternera_button
+        :if={@may_record? and @recorded > 0}
+        id={"simulation-uncovered-#{@index}-answer"}
+        type="button"
+        variant="secondary"
+        size="sm"
+        phx-click="open_answers"
+        phx-value-host={@place.host}
+        phx-value-method={@place.method}
+      >
+        {if @recorded == 1,
+          do: "Answer with the recorded answer…",
+          else: "Answer with the recorded answers…"}
+      </.alternera_button>
+      <.alternera_button
+        id={"simulation-uncovered-#{@index}-rule"}
+        type="button"
+        variant="secondary"
+        size="sm"
+        phx-click="add_rule_for"
+        phx-value-host={@place.host}
+        phx-value-method={@place.method}
+      >
+        Add an empty rule
+      </.alternera_button>
     </div>
     """
   end
@@ -244,7 +311,7 @@ defmodule AlterneraWeb.SimulationLive.Components do
         description={
           if @recorded == [],
             do:
-              "Each saved request goes out at its own steady rate, times its Volume. Requests are sent at their planned times and never wait for earlier answers.",
+              "Each saved request goes out at its own steady rate, times its Volume: change every Volume to try another load and keep the rates. Requests are sent at their planned times and never wait for earlier answers.",
             else:
               "The first row that matches a recorded request decides. A row's pipeline changes each of its requests just before it is sent, such as a new order number or today's date. Only requests that clients made are sent; the calls they led to happen again when the request runs."
         }
@@ -271,7 +338,7 @@ defmodule AlterneraWeb.SimulationLive.Components do
         </p>
         <p :if={@form.sends == []} id="simulation-sent-empty" class="text-sm">
           {if @recorded == [],
-            do: "Nothing is sent yet. Add a request you have saved in Replay.",
+            do: "Nothing is sent yet. Add a saved request, or one from recorded traffic.",
             else: "No saved request is sent."}
         </p>
         <div :if={@form.sends != []} class="overflow-x-auto">
@@ -349,6 +416,13 @@ defmodule AlterneraWeb.SimulationLive.Components do
         <div :if={@saved} id={"#{@id}-call"} class="break-all font-mono text-xs">
           {@saved.method} {@saved.host || "(its host could not be read)"}
         </div>
+        <p
+          :if={@saved && !Map.get(@saved, :sendable?, true)}
+          id={"#{@id}-unsendable"}
+          class="text-xs text-gray-600 dark:text-gray-300"
+        >
+          This node does not serve the door it was recorded at, so the simulation does not start here.
+        </p>
         <p :if={!@saved} id={"#{@id}-gone"} class="text-xs text-gray-600 dark:text-gray-300">
           The saved request is gone. Remove it, or the simulation does not start.
         </p>
@@ -441,6 +515,7 @@ defmodule AlterneraWeb.SimulationLive.Components do
   attr :clients, :list, required: true
   attr :open, :string, default: nil, doc: "the key of the rule being edited"
   attr :window?, :boolean, default: false, doc: "whether the simulation has a recorded window"
+  attr :tenant_query, :map, required: true
 
   def answers(assigns) do
     assigns =
@@ -468,6 +543,7 @@ defmodule AlterneraWeb.SimulationLive.Components do
               <%= for {rule, number} <- Enum.with_index(@form.rules, 1) do %>
                 <.rule_row
                   rule={rule}
+                  tenant_query={@tenant_query}
                   number={number}
                   last?={number == @last}
                   open?={@open == rule.key}
@@ -519,6 +595,7 @@ defmodule AlterneraWeb.SimulationLive.Components do
                     label="everything else"
                     ids={@form.rest_mock_ids}
                     mocks={@mocks}
+                    tenant_query={@tenant_query}
                     error={@errors[{"rest", :mocks}]}
                   />
                   <span :if={@form.rest == "none"}>The call fails and is counted.</span>
@@ -542,6 +619,7 @@ defmodule AlterneraWeb.SimulationLive.Components do
   end
 
   attr :rule, :map, required: true
+  attr :tenant_query, :map, required: true
   attr :number, :integer, required: true
   attr :last?, :boolean, required: true
   attr :open?, :boolean, required: true
@@ -608,6 +686,7 @@ defmodule AlterneraWeb.SimulationLive.Components do
           label={@label}
           ids={@rule.mock_ids}
           mocks={@mocks}
+          tenant_query={@tenant_query}
           error={@errors[{@rule.key, :mocks}]}
         />
         <div :if={@rule.answer == "real"} class="space-y-3">
@@ -838,7 +917,11 @@ defmodule AlterneraWeb.SimulationLive.Components do
 
   @doc "The host a rule or a row of recorded requests matches, as it is shown."
   @spec host(map()) :: String.t()
-  def host(rule), do: HostPatternField.display(if(rule.any_host, do: nil, else: rule.host))
+  def host(%{any_host: true}), do: HostPatternField.display(nil)
+
+  # Being typed: "any host" would say what was not chosen.
+  def host(%{host: host}),
+    do: if(String.trim(host || "") == "", do: "no host yet", else: HostPatternField.display(host))
 
   attr :id, :string, required: true
   attr :reach, :any, required: true
@@ -878,6 +961,7 @@ defmodule AlterneraWeb.SimulationLive.Components do
   attr :label, :string, required: true
   attr :ids, :list, required: true
   attr :mocks, :map, required: true
+  attr :tenant_query, :map, required: true
   attr :error, :string, default: nil
 
   defp chosen_mocks(assigns) do
@@ -892,6 +976,7 @@ defmodule AlterneraWeb.SimulationLive.Components do
           <% mock -> %>
             <span class="break-words font-semibold text-gray-900 dark:text-white">{mock.name}</span>
             <.on_off enabled={mock.enabled} />
+            <.silent mock={mock} tenant_query={@tenant_query} />
         <% end %>
       </div>
       <.alternera_button
@@ -906,6 +991,25 @@ defmodule AlterneraWeb.SimulationLive.Components do
       </.alternera_button>
       <.field_error id={"simulation-mocks-#{@key}-error"} text={@error} />
     </div>
+    """
+  end
+
+  attr :mock, :map, required: true
+  attr :tenant_query, :map, required: true
+
+  # A run with such a mock does not start (`Simulator.Plan`).
+  defp silent(assigns) do
+    ~H"""
+    <span :if={Map.get(@mock, :silent?, false)} class="inline-flex flex-wrap items-center gap-2">
+      <.alternera_badge color="orange">No conditions</.alternera_badge>
+      <.link
+        href={SystemsComponents.href(@tenant_query, "/tests/#{@mock.id}/edit")}
+        target="_blank"
+        class="text-xs text-blue-600 hover:underline dark:text-blue-400"
+      >
+        It answers nothing until it has one
+      </.link>
+    </span>
     """
   end
 
@@ -1078,6 +1182,7 @@ defmodule AlterneraWeb.SimulationLive.Components do
                 <td>{Submissions.user_name(run.started_by)}</td>
                 <td>
                   <SimulationParts.run_pill status={run.status} stop_reason={run.stop_reason} />
+                  <SimulationParts.outcome_pill status={run.status} totals={run.totals} />
                 </td>
                 <td class="text-right tabular-nums">{SimulationParts.number(run.totals["sent"])}</td>
                 <td class="text-right tabular-nums">
@@ -1131,7 +1236,13 @@ defmodule AlterneraWeb.SimulationLive.Components do
 
   # -- the dialogs -----------------------------------------------------------
 
-  attr :dialog, :map, required: true, doc: "`find` and the tenant's saved requests, `all`"
+  attr :dialog, :map,
+    required: true,
+    doc:
+      "`find`, the tenant's saved requests, `all`, the `tab`, and `recorded`: nil where none may be saved"
+
+  attr :timezone, :string, required: true
+  attr :tenant_query, :map, required: true
 
   def request_dialog(assigns) do
     found = found(assigns.dialog.all, assigns.dialog.find)
@@ -1146,37 +1257,28 @@ defmodule AlterneraWeb.SimulationLive.Components do
       on_cancel="close_dialog"
     >
       <:body>
-        <.dialog_search
-          :if={@dialog.all != []}
-          id="simulation-requests-find"
-          label="Search saved requests by name"
-          find={@dialog.find}
-        />
-        <p :if={@dialog.all == []} id="simulation-requests-none" class="text-sm">
-          There are no saved requests. Open a recorded request in Replay and choose Save request.
-        </p>
-        <ul
-          :if={@shown != []}
-          id="simulation-requests-list"
-          class="divide-y divide-gray-200 dark:divide-gray-700"
+        <.alternera_tabs
+          :if={@dialog.recorded}
+          id="simulation-requests-tabs"
+          active={@dialog.tab}
+          on_change="requests_tab"
+          class="mb-4"
         >
-          <li :for={saved <- @shown} class="flex items-center justify-between gap-3 py-2 text-sm">
-            <span class="min-w-0 break-words">
-              <span class="font-mono text-xs">{saved.method}</span> {saved.name}
-            </span>
-            <.alternera_button
-              id={"simulation-requests-add-#{saved.id}"}
-              variant="secondary"
-              size="sm"
-              phx-click="add_request"
-              phx-value-id={saved.id}
-              aria-label={"Add #{saved.name}"}
-            >
-              Add
-            </.alternera_button>
-          </li>
-        </ul>
-        <.listed total={length(@dialog.all)} count={@count} />
+          <:tab id="saved" label="Saved requests" />
+          <:tab id="recorded" label="From recorded traffic" />
+        </.alternera_tabs>
+        <.recorded_requests
+          :if={@dialog.tab == "recorded"}
+          recorded={@dialog.recorded}
+          timezone={@timezone}
+        />
+        <.saved_requests
+          :if={@dialog.tab == "saved"}
+          dialog={@dialog}
+          shown={@shown}
+          count={@count}
+          tenant_query={@tenant_query}
+        />
       </:body>
       <:actions>
         <.alternera_button variant="secondary" phx-click="close_dialog">Cancel</.alternera_button>
@@ -1185,9 +1287,76 @@ defmodule AlterneraWeb.SimulationLive.Components do
     """
   end
 
+  attr :dialog, :map, required: true
+  attr :shown, :list, required: true
+  attr :count, :integer, required: true
+  attr :tenant_query, :map, required: true
+
+  defp saved_requests(assigns) do
+    ~H"""
+    <.dialog_search
+      :if={@dialog.all != []}
+      id="simulation-requests-find"
+      label="Search saved requests by name"
+      find={@dialog.find}
+    />
+    <p
+      :if={@dialog.all == [] and @dialog.recorded != nil}
+      id="simulation-requests-none"
+      class="text-sm"
+    >
+      There are no saved requests yet. <button
+        type="button"
+        id="simulation-requests-pick"
+        phx-click="requests_tab"
+        phx-value-tab="recorded"
+        class="text-blue-600 hover:underline dark:text-blue-400"
+      >Pick one from recorded traffic</button>.
+    </p>
+    <p
+      :if={@dialog.all == [] and @dialog.recorded == nil}
+      id="simulation-requests-none"
+      class="text-sm"
+    >
+      There are no saved requests. Open a recorded request <.link
+        href={SystemsComponents.href(@tenant_query, "/monitor?monitor_tab=http")}
+        target="_blank"
+        class="text-blue-600 hover:underline dark:text-blue-400"
+      >in the monitor</.link>, choose Replay, then Save request.
+    </p>
+    <ul
+      :if={@shown != []}
+      id="simulation-requests-list"
+      class="divide-y divide-gray-200 dark:divide-gray-700"
+    >
+      <li :for={saved <- @shown} class="flex items-center justify-between gap-3 py-2 text-sm">
+        <span class="min-w-0 break-words">
+          <span class="font-mono text-xs">{saved.method}</span> {saved.name}
+          <.hint :if={!Map.get(saved, :sendable?, true)}>
+            Cannot be sent from this node, which does not serve the door it was recorded at
+          </.hint>
+        </span>
+        <.alternera_button
+          id={"simulation-requests-add-#{saved.id}"}
+          variant="secondary"
+          size="sm"
+          phx-click="add_request"
+          phx-value-id={saved.id}
+          aria-label={"Add #{saved.name}"}
+        >
+          Add
+        </.alternera_button>
+      </li>
+    </ul>
+    <.listed total={length(@dialog.all)} count={@count} />
+    """
+  end
+
   attr :dialog, :map,
     required: true,
     doc: "`find`, the tenant's mocks, `all`, and the `chosen` ids"
+
+  attr :tenant_query, :map, required: true
 
   def mock_dialog(assigns) do
     found = found(assigns.dialog.all, assigns.dialog.find)
@@ -1229,6 +1398,7 @@ defmodule AlterneraWeb.SimulationLive.Components do
               <span class="min-w-0 break-words font-medium">{mock.name}</span>
             </label>
             <.on_off enabled={mock.enabled} />
+            <.silent mock={mock} tenant_query={@tenant_query} />
           </li>
         </ul>
         <.listed total={length(@dialog.all)} count={@count} />
@@ -1332,6 +1502,21 @@ defmodule AlterneraWeb.SimulationLive.Components do
         {pipeline.name}{if !pipeline.enabled, do: " (off)"}
       </option>
     </select>
+    <%!-- In a tab of its own: this page may have changes that are not saved. --%>
+    <.link
+      :if={@value != "" and !@gone?}
+      id={"#{@id}-open"}
+      href={
+        SystemsComponents.href(
+          Map.get(@prepare, :tenant_query, %{}),
+          "/pipelines/#{@value}/flow"
+        )
+      }
+      target="_blank"
+      class="mt-1 inline-block text-xs text-blue-600 hover:underline dark:text-blue-400"
+    >
+      Open the pipeline
+    </.link>
     """
   end
 

@@ -598,7 +598,9 @@ a draft, and several people can edit one test at once
 The heading stays in view while the editor scrolls, on every tab and in
 every layout. The **Enabled** switch sits in it beside the title. Off,
 it reads **Disabled · matches no traffic** and the heading's bottom edge
-turns amber: a disabled test never matches and never runs. It saves with
+turns amber: a disabled test never matches and never runs. While the tenant has
+**Simulator** on, a disabled mock reads **answers only simulations that choose
+it**. It saves with
 the rest of the form.
 
 Under the heading is the toolbar, with the editor's tabs on the left:
@@ -1074,7 +1076,7 @@ nothing.
 
 The list leaves the URL out, because a URL can hold credentials.
 The list follows what is saved in Replay by itself. A
-[simulation](simulations.md) sends saved requests at a steady rate. **Search** finds a request
+[simulation](simulations.md) sends saved requests at a steady rate, beside or instead of a recorded window. **Search** finds a request
 by its name or its pipeline's. A click on a row, or **Open in Replay** in its
 menu, opens the request in Replay. **Delete** in the same menu deletes it
 for good.

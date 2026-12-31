@@ -35,10 +35,12 @@ defmodule AlterneraWeb.SimulationLive do
   require Logger
 
   import AlterneraWeb.SimulationLive.Components
+  import AlterneraWeb.SimulationLive.RecordedDialogs, only: [answer_dialog: 1, made: 1]
   import AlterneraWeb.SimulationLive.Window
 
   alias Alternera.Accounts.MemberName
   alias Alternera.ErrorMessage
+  alias Alternera.Proxy.ReplayExecutor
   alias Alternera.Testing.SavedRequest
   alias Alternera.Testing.Simulation
   alias Alternera.Testing.SimulationRun
@@ -51,11 +53,14 @@ defmodule AlterneraWeb.SimulationLive do
   alias AlterneraWeb.Components.ClientCondition
   alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.Components.ReplayPrepared
+  alias AlterneraWeb.Components.ReplaySaved
   alias AlterneraWeb.ProxyMonitor.FilterHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraWeb.Settings.Shared.TimezoneHelpers
   alias AlterneraWeb.SimulationLive.Form
+  alias AlterneraWeb.SimulationLive.FromRecorded
+  alias AlterneraWeb.SimulationLive.RecordedDialogs
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
   alias AlterneraWeb.Tests.SimulationFrame
   alias AlterneraWeb.Tests.SimulationParts
@@ -113,6 +118,7 @@ defmodule AlterneraWeb.SimulationLive do
      |> assign(:tenant_query, tenant_query)
      |> assign(:timezone, TimezoneHelpers.user_timezone(user))
      |> assign(simulation: nil, form: nil, open_rule: nil, dialog: nil)
+     |> assign(made: [], may_record?: false)
      |> assign(tried?: false, problems: nil, refresh: nil)
      |> assign(opened: nil, stale?: false, steps_of: nil)
      |> assign(typed: %{from: "", to: ""}, choosing?: false, window_problems: nil)
@@ -206,10 +212,13 @@ defmodule AlterneraWeb.SimulationLive do
         offered?: ReplayPrepared.offered?(tenant_id),
         may?: ReplayPrepared.may_prepare?(user, tenant_id),
         pipelines: pipelines,
-        read?: read
+        read?: read,
+        tenant_query: socket.assigns.tenant_query
       },
       requests: requests,
       mocks: mocks,
+      made: [],
+      may_record?: may_record?(user, tenant_id),
       hosts: Hosts.load(tenant_id),
       clients: ClientCondition.options(tenant_id, user),
       unread: Enum.filter([requests_unread, mocks_unread], & &1),
@@ -220,6 +229,10 @@ defmodule AlterneraWeb.SimulationLive do
     |> watch()
     |> put_form(form)
   end
+
+  # Whether recorded traffic may become saved requests and mocks here.
+  defp may_record?(user, tenant_id),
+    do: ReplaySaved.offered?(tenant_id) and ReplaySaved.allowed?(user, tenant_id)
 
   # Hears how the copy of the simulation's window goes, once it is saved.
   defp watch(%{assigns: %{simulation: %{id: id}, watching: watching}} = socket)
@@ -283,7 +296,8 @@ defmodule AlterneraWeb.SimulationLive do
 
     case SavedRequest |> Ash.Query.filter(id in ^ids) |> Ash.read(opts(socket)) do
       {:ok, saved} ->
-        {Map.new(saved, &{&1.id, saved_request(&1)}), nil}
+        answered = answered(socket, saved)
+        {Map.new(saved, &{&1.id, saved_request(&1, answered)}), nil}
 
       {:error, error} ->
         Logger.error("The saved requests of a simulation were not read: #{inspect(error)}")
@@ -291,21 +305,41 @@ defmodule AlterneraWeb.SimulationLive do
     end
   end
 
+  # The exchanges they were saved from that still have an answer.
+  defp answered(socket, saved) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+
+    saved
+    |> Enum.map(& &1.source_exchange_id)
+    |> Enum.reject(&is_nil/1)
+    |> FromRecorded.answered(user, tenant_id)
+  end
+
   # The host alone of its URL: the rest can hold a credential.
-  defp saved_request(saved) do
+  defp saved_request(saved, answered) do
     host =
       case SavedRequest.content(saved) do
         {:ok, %{url: url}} -> URI.parse(url).host
         {:error, _logged} -> nil
       end
 
-    %{name: saved.name, method: saved.method, host: if(host != "", do: host)}
+    %{
+      name: saved.name,
+      method: saved.method,
+      host: if(host != "", do: host),
+      sendable?: sendable?(saved),
+      from_recording?: saved.source_exchange_id != nil,
+      recorded?: saved.source_exchange_id in answered
+    }
   end
+
+  # Whether this node serves the door the request was recorded at.
+  defp sendable?(saved), do: ReplayExecutor.listening?(saved.direction)
 
   defp mocks(socket) do
     Test
     |> Ash.Query.filter(type == :mock)
-    |> Ash.Query.select([:id, :name, :type, :enabled])
+    |> Ash.Query.select([:id, :name, :type, :enabled, :conditions])
     |> Ash.Query.sort(name: :asc, id: :asc)
     |> Ash.read(opts(socket))
     |> case do
@@ -319,7 +353,13 @@ defmodule AlterneraWeb.SimulationLive do
   end
 
   defp mock(test),
-    do: %{id: test.id, name: test.name || "Unnamed mock", enabled: test.enabled == true}
+    do: %{
+      id: test.id,
+      name: test.name || "Unnamed mock",
+      enabled: test.enabled == true,
+      # It answers nothing, and a run with it does not start.
+      silent?: test.conditions in [nil, %{}, []]
+    }
 
   # Without a run's setup and series: the list shows neither.
   defp load_runs(%{assigns: %{simulation: nil}} = socket), do: socket
@@ -486,6 +526,26 @@ defmodule AlterneraWeb.SimulationLive do
     {:noreply, outline_made(socket, result, ran, wanted)}
   end
 
+  # The dialog may have been closed while the search went, and opened again:
+  # one that has not searched yet takes no result of the one before it.
+  def handle_async(:recorded, result, socket) do
+    case {socket.assigns.dialog, result} do
+      {%{kind: :requests, recorded: %{state: :loading}}, {:ok, {:ok, found}}} ->
+        {:noreply, put_recorded(socket, Map.put(found, :state, :ready))}
+
+      {%{kind: :requests, recorded: %{state: :loading}}, failed} ->
+        # An error answer is logged where the search failed.
+        with {:exit, reason} <- failed do
+          Logger.error("A search of recorded traffic ended: #{Exception.format_exit(reason)}")
+        end
+
+        {:noreply, put_recorded(socket, %{state: :failed, rows: []})}
+
+      _closed ->
+        {:noreply, socket}
+    end
+  end
+
   # The window was removed while the task went.
   defp outline_made(socket, _result, _ran, nil), do: socket
 
@@ -537,7 +597,7 @@ defmodule AlterneraWeb.SimulationLive do
         assign(
           socket,
           :problems,
-          {"Not saved", ["Some of the fields need another value. Each says what."]}
+          {"Not saved", Form.problems(form)}
         )
     end
   end
@@ -570,7 +630,8 @@ defmodule AlterneraWeb.SimulationLive do
           "Simulation #{socket.assigns.simulation.id} was not started: #{Enum.join(messages, " ")}"
         )
 
-        assign(socket, :problems, {"Not started", messages})
+        # One that goes was perhaps started elsewhere: Watch takes Start's place.
+        socket |> load_runs() |> assign(:problems, {"Not started", messages})
     end
   end
 
@@ -640,8 +701,19 @@ defmodule AlterneraWeb.SimulationLive do
   defp event("open_requests", _params, socket) do
     case SavedRequest.list(opts(socket)) do
       {:ok, saved} ->
-        all = Enum.map(saved, &%{id: &1.id, name: &1.name, method: &1.method})
-        assign(socket, :dialog, %{kind: :requests, find: "", all: all})
+        all =
+          Enum.map(
+            saved,
+            &%{id: &1.id, name: &1.name, method: &1.method, sendable?: sendable?(&1)}
+          )
+
+        assign(socket, :dialog, %{
+          kind: :requests,
+          tab: "saved",
+          find: "",
+          all: all,
+          recorded: if(socket.assigns.may_record?, do: searched())
+        })
 
       {:error, error} ->
         Logger.error("The saved requests were not listed: #{inspect(error)}")
@@ -653,16 +725,117 @@ defmodule AlterneraWeb.SimulationLive do
     with {:ok, id} <- Ecto.UUID.cast(id),
          {:ok, %SavedRequest{} = saved} <-
            SavedRequest |> Ash.Query.filter(id == ^id) |> Ash.read_one(opts(socket)) do
-      socket
-      |> assign(:dialog, nil)
-      |> update(:requests, &Map.put(&1, saved.id, saved_request(saved)))
-      |> put_form(
-        Form.add_request(socket.assigns.form, saved.id, pipeline_of(saved, known(socket)))
-      )
+      add_request(socket, saved)
     else
       other ->
         Logger.warning("Saved request #{inspect(id)} was not added: #{inspect(other)}")
         put_flash(socket, :error, "That saved request is gone.")
+    end
+  end
+
+  defp event(
+         "requests_tab",
+         %{"tab" => tab},
+         %{assigns: %{dialog: %{kind: :requests, recorded: %{} = recorded} = dialog}} = socket
+       )
+       when tab in ["saved", "recorded"] do
+    socket = assign(socket, :dialog, %{dialog | tab: tab})
+    if tab == "recorded" and recorded.state == nil, do: search_recorded(socket), else: socket
+  end
+
+  defp event(
+         "find_recorded",
+         %{"find" => find, "hours" => hours},
+         %{assigns: %{dialog: %{kind: :requests, recorded: %{}}}} = socket
+       )
+       when is_binary(find) do
+    if FromRecorded.range?(hours),
+      do: socket |> put_recorded(%{find: find, hours: hours, chosen: nil}) |> search_recorded(),
+      else: socket
+  end
+
+  # An empty id takes the choice back.
+  defp event(
+         "choose_recorded",
+         %{"id" => id},
+         %{assigns: %{dialog: %{kind: :requests, recorded: %{rows: rows}}}} = socket
+       ) do
+    case Enum.find(rows, &(&1.id == id)) do
+      nil -> put_recorded(socket, %{chosen: nil, error: nil})
+      row -> put_recorded(socket, %{chosen: id, name: FromRecorded.name(row), error: nil})
+    end
+  end
+
+  defp event(
+         "save_recorded",
+         %{"name" => name},
+         %{assigns: %{dialog: %{kind: :requests, recorded: %{chosen: id}}}} = socket
+       )
+       when is_binary(name) and is_binary(id) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+
+    if may_record?(user, tenant_id) do
+      case FromRecorded.save(id, name, user, tenant_id) do
+        {:ok, saved, redacted?} ->
+          socket |> add_request(saved) |> say_redacted(redacted?)
+
+        {:error, message} ->
+          put_recorded(socket, %{name: name, error: message})
+      end
+    else
+      refuse_recorded(socket)
+    end
+  end
+
+  defp event("open_answers", params, socket) do
+    %{form: form, requests: requests, current_user: user, tenant_id: tenant_id} = socket.assigns
+
+    with {:may, true} <- {:may, may_record?(user, tenant_id)},
+         %{} = place <- uncovered(socket, params),
+         sent = Form.sent_to(form, requests, place),
+         {:ok, [_ | _] = answers} <- FromRecorded.answers(sent, user, tenant_id) do
+      assign(socket, :dialog, %{
+        kind: :answers,
+        answers: Enum.uniq_by(answers, &{&1.method, &1.path}),
+        names: Map.new(answers, &{&1.saved_request_id, mock_name(&1)}),
+        reach: "path",
+        without: length(sent) - length(answers),
+        error: nil
+      })
+    else
+      {:may, false} -> refuse_recorded(socket)
+      # A rule covers it since.
+      nil -> socket
+      {:ok, []} -> put_flash(socket, :error, "The recorded answer is no longer stored.")
+      {:error, message} -> put_flash(socket, :error, message)
+    end
+  end
+
+  defp event("change_answer", params, %{assigns: %{dialog: %{kind: :answers}}} = socket),
+    do: assign(socket, :dialog, answer_posted(socket.assigns.dialog, params))
+
+  defp event("create_mocks", params, %{assigns: %{dialog: %{kind: :answers}}} = socket) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+    dialog = answer_posted(socket.assigns.dialog, params)
+
+    if may_record?(user, tenant_id),
+      do: create_mocks(assign(socket, :dialog, dialog), RecordedDialogs.rows(dialog)),
+      else: refuse_recorded(socket)
+  end
+
+  defp event("add_rule_for", params, socket) do
+    case uncovered(socket, params) do
+      nil ->
+        socket
+
+      %{host: host, method: method} ->
+        conditions =
+          if method,
+            do: %{"0" => %{"type" => "method", "operator" => "equals", "value" => method}},
+            else: %{}
+
+        {form, key} = Form.add_rule(socket.assigns.form, host, conditions, [])
+        socket |> assign(:open_rule, key) |> put_form(form)
     end
   end
 
@@ -842,6 +1015,119 @@ defmodule AlterneraWeb.SimulationLive do
     socket
   end
 
+  # -- from recorded traffic -------------------------------------------------
+
+  # A search of recorded traffic not made yet: `state` is then `:loading`,
+  # `:ready` or `:failed`. `chosen` is the exchange that is being named.
+  defp searched do
+    %{
+      find: "",
+      hours: "1",
+      state: nil,
+      rows: [],
+      among: "",
+      partial?: false,
+      chosen: nil,
+      name: "",
+      error: nil
+    }
+  end
+
+  defp put_recorded(socket, changes),
+    do:
+      update(socket, :dialog, fn dialog ->
+        %{dialog | recorded: Map.merge(dialog.recorded, changes)}
+      end)
+
+  # In a task: a day of traffic takes its time. Only the last one asked for
+  # is answered to (`start_async/3`). The rows there are stay until it is.
+  defp search_recorded(socket) do
+    %{current_user: user, tenant_id: tenant_id, dialog: %{recorded: recorded}} = socket.assigns
+    %{find: find, hours: hours} = recorded
+
+    socket
+    |> put_recorded(%{state: :loading})
+    |> start_async(:recorded, fn -> FromRecorded.list(find, hours, user, tenant_id) end)
+  end
+
+  defp add_request(socket, saved) do
+    answered = answered(socket, [saved])
+
+    socket
+    |> assign(:dialog, nil)
+    |> update(:requests, &Map.put(&1, saved.id, saved_request(saved, answered)))
+    |> put_form(
+      Form.add_request(socket.assigns.form, saved.id, pipeline_of(saved, known(socket)))
+    )
+  end
+
+  defp say_redacted(socket, false), do: socket
+
+  defp say_redacted(socket, true) do
+    put_flash(
+      socket,
+      :info,
+      "The request was saved. A value in it was redacted when it was recorded, and is sent as the redaction mark: open it in Replay to give the real one."
+    )
+  end
+
+  defp refuse_recorded(socket) do
+    Logger.warning(
+      "Refused to use recorded traffic in a simulation of tenant #{socket.assigns.tenant_id}"
+    )
+
+    socket
+    |> assign(dialog: nil, may_record?: false)
+    |> put_flash(:error, "Requests and mocks cannot be made in this tenant, or not by you.")
+  end
+
+  # What the button named, if no rule covers it still.
+  defp uncovered(socket, params) do
+    socket.assigns.form
+    |> Form.uncovered(socket.assigns.requests)
+    |> Enum.find(&(&1.host == params["host"] and &1.method == params["method"]))
+  end
+
+  defp mock_name(answer), do: String.slice(answer.request, 0, 185) <> " (simulation)"
+
+  defp answer_posted(dialog, params) do
+    names = if is_map(params["names"]), do: params["names"], else: %{}
+
+    %{
+      dialog
+      | names: Map.new(dialog.names, fn {id, name} -> {id, text(names[id], name)} end),
+        reach: if(params["reach"] in ["path", "host"], do: params["reach"], else: dialog.reach)
+    }
+  end
+
+  defp text(text, _before) when is_binary(text), do: text
+  defp text(_none, before), do: before
+
+  # One at a time, each with its rule: one that fails leaves the others made.
+  defp create_mocks(socket, []), do: assign(socket, :dialog, nil)
+
+  defp create_mocks(socket, [answer | rest]) do
+    %{current_user: user, tenant_id: tenant_id, dialog: dialog} = socket.assigns
+    reach = if dialog.reach == "host", do: :host, else: :path
+    name = dialog.names[answer.saved_request_id]
+
+    case FromRecorded.create_mock(answer, name, reach, {user, tenant_id}) do
+      {:ok, mock} ->
+        conditions = FromRecorded.conditions(answer, reach)
+        {form, _key} = Form.add_rule(socket.assigns.form, answer.host, conditions, [mock.id])
+
+        socket
+        |> update(:mocks, &Map.put(&1, mock.id, mock(mock)))
+        |> update(:made, &(&1 ++ [%{id: mock.id, name: mock.name}]))
+        |> assign(:dialog, %{dialog | answers: List.delete(dialog.answers, answer)})
+        |> put_form(form)
+        |> create_mocks(rest)
+
+      {:error, message} ->
+        assign(socket, :dialog, %{dialog | error: "#{name} was not created. #{message}"})
+    end
+  end
+
   # The form as the browser keeps it, for a page mounted again.
   defp draft(assigns) do
     Phoenix.Token.sign(AlterneraWeb.Endpoint, @draft_salt, %{
@@ -997,6 +1283,7 @@ defmodule AlterneraWeb.SimulationLive do
       stale?: false,
       page_title: simulation.name,
       baseline: form,
+      made: [],
       tried?: false
     )
     |> put_form(form)
@@ -1115,17 +1402,31 @@ defmodule AlterneraWeb.SimulationLive do
           crumbs={crumbs}
         >
           <.help_link topic={:simulation} />
+          <SimulationParts.run_pill
+            :if={running(@latest_run)}
+            id="simulation-running"
+            status={:running}
+          />
         </.page_heading>
       </:heading>
       <:actions :if={@form}>
         <span
-          :if={why_not_start(assigns)}
+          :if={why_not_start(assigns) && !running(@latest_run)}
           id="simulation-start-why"
           class="text-sm text-gray-600 dark:text-gray-300"
         >
           {why_not_start(assigns)}
         </span>
+        <.link
+          :if={running(@latest_run)}
+          id="simulation-watch"
+          navigate={SimulationParts.run_path(@simulation.id, running(@latest_run).id, @tenant_query)}
+          class="alternera-btn alternera-btn-primary alternera-btn-sm"
+        >
+          Watch the run
+        </.link>
         <.alternera_button
+          :if={!running(@latest_run)}
           id="simulation-start"
           size="small"
           phx-click="start"
@@ -1202,7 +1503,13 @@ defmodule AlterneraWeb.SimulationLive do
             problems={@window_problems}
             timezone={@timezone}
           />
-          <.warnings form={@form} requests={@requests} hosts={@hosts} />
+          <.warnings
+            form={@form}
+            requests={@requests}
+            hosts={@hosts}
+            may_record?={@may_record?}
+          />
+          <.made made={@made} tenant_query={@tenant_query} />
           <.sent
             form={@form}
             errors={shown_errors}
@@ -1232,6 +1539,7 @@ defmodule AlterneraWeb.SimulationLive do
             clients={@clients}
             open={@open_rule}
             window?={window?}
+            tenant_query={@tenant_query}
           />
           <.outline
             :if={@outline || @outline_state == :building}
@@ -1295,8 +1603,18 @@ defmodule AlterneraWeb.SimulationLive do
         </div>
       </div>
 
-      <.request_dialog :if={match?(%{kind: :requests}, @dialog)} dialog={@dialog} />
-      <.mock_dialog :if={match?(%{kind: :mocks}, @dialog)} dialog={@dialog} />
+      <.request_dialog
+        :if={match?(%{kind: :requests}, @dialog)}
+        dialog={@dialog}
+        timezone={@timezone}
+        tenant_query={@tenant_query}
+      />
+      <.answer_dialog :if={match?(%{kind: :answers}, @dialog)} dialog={@dialog} />
+      <.mock_dialog
+        :if={match?(%{kind: :mocks}, @dialog)}
+        dialog={@dialog}
+        tenant_query={@tenant_query}
+      />
     </Layouts.app>
     """
   end
@@ -1323,6 +1641,10 @@ defmodule AlterneraWeb.SimulationLive do
       _not_played -> nil
     end
   end
+
+  # The run that goes: a simulation has one at most, and it is the newest.
+  defp running(%{status: :running} = run), do: run
+  defp running(_ended_or_none), do: nil
 
   defp why_not_start(%{simulation: nil}), do: "Save it before you start it"
   defp why_not_start(%{changed?: true}), do: "Save your changes before you start"

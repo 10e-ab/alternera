@@ -415,7 +415,8 @@
     </:hidden_fields>
     <%!-- Filters with no field of their own, set by a link or the URL: the
          calls one exchange's pipeline made, one trace's exchanges, one value
-         of the tenant's correlation header, one simulation run. --%>
+         of the tenant's correlation header. Beside them, the way back to the
+         simulation run whose exchanges the Simulation filter holds. --%>
     <:chips>
       <.filter_chip
         :if={(@filters["parent_exchange_id"] || "") != ""}
@@ -452,6 +453,13 @@
         remove_id="remove-correlation-filter"
         on_remove="remove_correlation_filter"
         target={@myself}
+      />
+      <.simulation_run_link
+        :if={@simulator && simulation_run(@filters["simulation"])}
+        run_id={simulation_run(@filters["simulation"])}
+        tenant_id={@tenant_id}
+        current_user={@current_user}
+        timezone={@timezone}
       />
     </:chips>
     <:help><.help_link topic={:exchange_filters} /></:help>

@@ -62,6 +62,8 @@ defmodule Alternera.Assistant.ToolScope do
     :get_migration,
     :compare_migration,
     :decide_migration_differences,
+    # A run's failures in words, a script's own message among them.
+    :get_simulation_run,
     # The pipeline store's keys and values hold what pipelines kept of
     # requests and responses.
     :get_store_entry,
@@ -242,6 +244,15 @@ defmodule Alternera.Assistant.ToolScope do
     :create_migration,
     :update_migration,
     :switch_migration,
+    # Simulations: what is sent by name, method and host, and counts. A stop
+    # is its user's own run alone.
+    :list_simulations,
+    :get_simulation,
+    :list_saved_requests,
+    :save_simulation,
+    :start_simulation,
+    :stop_simulation_run,
+    :list_simulation_runs,
     # Pipeline tests (spec 067) that answer no recorded value.
     :list_pipeline_tests,
     :list_pipeline_releases,
@@ -669,6 +680,8 @@ defmodule Alternera.Assistant.ToolScope do
       :create_migration,
       :update_migration,
       :decide_migration_differences,
+      # What the next run sends, and to which systems.
+      :save_simulation,
       :unlink_spec,
       :unlink_scenario_test
     ],
@@ -787,6 +800,8 @@ defmodule Alternera.Assistant.ToolScope do
       # Where the pipeline answers, it sends copies of clients' requests to
       # the old platform.
       :compare_migration,
+      # A load, asked each time (`RequestWork.always_asks?/3`)
+      :start_simulation,
       :run_scenario,
       :run_pipeline_step,
       :raise_alert,

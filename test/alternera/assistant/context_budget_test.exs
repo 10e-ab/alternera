@@ -69,7 +69,8 @@ defmodule Alternera.Assistant.ContextBudgetTest do
 
     on_exit(fn -> SystemSettings.delete_test_override(:assistant) end)
 
-    tenant = create_tenant()
+    # With the simulator on, which adds its tools: the most a tenant sends.
+    tenant = Alternera.SimulatorFixtures.switch_simulator(create_tenant(), true)
     # The name the system prompt budget is measured with.
     admin = create_user(%{is_super_admin: true, name: ContextBudget.reference_name()})
     create_membership(admin, tenant, "tenant_admin")
@@ -175,7 +176,7 @@ defmodule Alternera.Assistant.ContextBudgetTest do
       ContextReport.build(ctx.tenant.id, ctx.admin,
         data_access: :masked,
         user_name: "Ada",
-        available: &McpNormalizeInput.available_tools/1
+        available: &McpNormalizeInput.available_tools(&1, ctx.tenant.id)
       )
 
     [prompt, line, tools] = report.every_request

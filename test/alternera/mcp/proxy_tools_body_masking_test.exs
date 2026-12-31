@@ -81,7 +81,7 @@ defmodule Alternera.Mcp.ProxyToolsBodyMaskingTest do
   end
 
   test "search_http_proxy_logs masks body summaries per tenant patterns", %{tenant: tenant} do
-    assert {:ok, %{logs: [log]}} = run(:search_http_proxy_logs, %{hours: 1}, tenant)
+    assert {:ok, %{logs: [log]}} = run(:search_http_proxy_logs, %{hours: 1, detail: true}, tenant)
 
     refute log.request_body =~ @secret
     assert log.request_body =~ "grant_type=client_credentials"

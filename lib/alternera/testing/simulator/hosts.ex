@@ -60,6 +60,37 @@ defmodule Alternera.Testing.Simulator.Hosts do
     end
   end
 
+  @doc """
+  Whether the allowed `hosts` let the calls to a rule's host `pattern`
+  (`Alternera.HostPattern.parse/1`) through: `{:allowed, max_per_second}`,
+  `:not_allowed`, or `:some` for a pattern that takes in more hosts than those
+  allowed.
+  """
+  @spec reach([host()], term()) :: {:allowed, pos_integer() | nil} | :some | :not_allowed
+  def reach(_hosts, :any), do: :some
+  def reach(hosts, {:exact, host, _port}), do: allowed(hosts, host) || :not_allowed
+
+  # Every host below the suffix is allowed when any one of them is by a
+  # suffix of its own.
+  def reach(hosts, {:suffix, suffix, _port}) do
+    wide = Enum.filter(hosts, &match?({:suffix, _suffix, _port}, &1.pattern))
+
+    cond do
+      allowed = allowed(wide, "any." <> suffix) -> allowed
+      Enum.any?(hosts, &below?(&1.pattern, suffix)) -> :some
+      true -> :not_allowed
+    end
+  end
+
+  defp below?({_tier, host, _port}, suffix) when is_binary(host),
+    do: String.ends_with?(host, "." <> suffix)
+
+  defp below?(_pattern, _suffix), do: false
+
+  defp allowed(hosts, host) do
+    with %{max_per_second: max} <- find(hosts, host), do: {:allowed, max}
+  end
+
   @doc "The allowed host that covers `host`, or nil."
   @spec find([host()], String.t()) :: host() | nil
   def find(hosts, host) do

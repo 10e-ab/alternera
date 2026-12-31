@@ -67,7 +67,7 @@ defmodule Alternera.Assistant.MaskingTest do
   defp authorization_seen(actor, tenant) do
     {:ok, %{logs: [log]}} =
       ProxyTools
-      |> Ash.ActionInput.for_action(:search_http_proxy_logs, %{hours: 1},
+      |> Ash.ActionInput.for_action(:search_http_proxy_logs, %{hours: 1, detail: true},
         actor: actor,
         tenant: tenant.id
       )

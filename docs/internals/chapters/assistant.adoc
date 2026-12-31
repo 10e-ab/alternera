@@ -1551,7 +1551,9 @@ have been shown. An Allow puts the tool and its arguments in the server's
 `allowed_calls`. A `switch_migration`, which decides who answers clients, is always such
 a call, and its card (`MigrationCard`) names the pipeline, the host and the open
 differences instead of the call's ids. So is a `decide_migration_differences` with
-`confirm_failure`. Such a card (`every_time?`) offers no *Allow in this session*,
+`confirm_failure`, and a `start_simulation`, which sends requests: its card
+(`SimulationCard`) says how many, for how long and which real systems answer.
+Such a card (`every_time?`) offers no *Allow in this session*,
 and a switch that cannot work yet is refused without a card
 (`MigrationCard.refusal/3`). When the call arrives, `McpNormalizeInput` asks
 `RequestWork.person_allowed/3`, which takes that entry (`Permissions.take/3`):

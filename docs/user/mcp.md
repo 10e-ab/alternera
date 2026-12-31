@@ -102,6 +102,7 @@ The full list, with every argument, is generated from the code on
 | Pipeline tests            | `list_pipeline_tests`, `create_pipeline_test`, `run_pipeline_tests`, `set_pipeline_test_schedule` | Reads any role; writes and runs `developer` or above |
 | Pipeline releases         | `list_pipeline_releases`, `create_pipeline_release`, `activate_pipeline_release` (`environment_id` for one environment), `promote_pipeline_release`, `roll_back_pipeline_release`, `list_environments`, `export_pipeline_release`, `discard_pipeline_release`, `set_pipeline_release_control` | Reads any role; writes `developer` or above; `set_pipeline_release_control` changes a tenant setting and needs `tenant_admin` |
 | Pipelines                 | `list_pipelines`, `grep_pipelines`, `find_pipeline_references`, `lint_pipelines`, `check_pipeline_changes`, `rename_in_pipelines`, `replace_in_pipelines`, `extract_pipeline`, `inline_pipeline`, `save_pipeline_changes`, `create_pipeline_tests_from_traffic`, `explain_exchange_performance`, `get_pipeline_performance`, `find_costly_exchanges`, `compare_traffic_with_pipeline`, `get_pipeline_guide`, `describe_pipelines`, `list_pipeline_plugins`, `get_pipeline_text`, `check_pipeline_text`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `save_pipeline_text`, `run_pipeline_step`, `compile_pipelines`, `list_recipes`, `save_recipe`, `delete_recipe` | Reads any role; writes, `run_pipeline_step`, a `preview_pipeline` given steps (rather than a saved pipeline as it is) `compare_traffic_with_pipeline` and `create_pipeline_tests_from_traffic` `developer` or above |
+| Simulations               | `list_simulations`, `get_simulation`, `list_saved_requests`, `save_simulation`, `start_simulation`, `stop_simulation_run`, `list_simulation_runs`, `get_simulation_run` | Reads any role; writes, starting and stopping `developer` or above. Only while the tenant has **Simulator** on |
 | Migrations                | `list_migrations`, `get_migration`, `create_migration`, `update_migration`, `compare_migration`, `decide_migration_differences`, `switch_migration` | Reads any role; writes and `compare_migration` `developer` or above; the values that differ `developer` or above |
 | Stores                    | `list_stores`, `list_store_keys`, `get_store_entry`, `clear_store`, `update_store_config` | Reads any role; writes `developer` or above; `secret` in `update_store_config` takes `tenant_admin` |
 | Tenant settings           | `get_tenant_settings`, one `update_tenant_<group>` tool per settings group       | Reads any role; writes `tenant_admin`        |
@@ -540,6 +541,16 @@ differs in the newest ones to the same host, each difference counted once
 with up to five exchange ids. Values are masked as you see recorded
 traffic, and cut at 300 characters (a text diff at 1,000). Over HTTP it is
 `POST /pipelines/compare-traffic`.
+
+`search_http_proxy_logs` answers short rows, 20 unless you give `limit`, and
+`more: true` when others match too. `detail: true`, or a `request_id`, adds
+headers, query parameters and the start of each body. `simulation` keeps what
+[simulations](simulations.md) sent (`only`), leaves it out (`without`) or keeps
+one run's (its id).
+
+`start_simulation` sends real requests: `get_simulation` says how many, what
+answers them, what would keep it from starting (`cannot_start`) and what would
+fail (`warnings`).
 
 The migration tools do what the [Migrations](migrations.md) page does.
 `list_migrations` says who answers in each environment, what the last comparison

@@ -24,8 +24,11 @@ defmodule AlterneraWeb.SimulationRunLive.Result do
   alias Plug.Conn.Status
 
   # Requests that leave later than this are behind: well above what a busy
-  # node's scheduling costs, well below what changes the load a second.
+  # node's scheduling costs, well below what changes the load a second. A row
+  # that sends seldom may be later, by a quarter of the time between two of
+  # its requests: its first one, which finds nothing warm, is among the few.
   @behind_ms 100
+  @most_behind_ms 1_000
 
   # What the sender says of requests whose time ran out before they left.
   @behind "Behind."
@@ -202,21 +205,33 @@ defmodule AlterneraWeb.SimulationRunLive.Result do
 
   defp planned(setup_row, run), do: ceil(Rows.per_second(setup_row) * duration_s(run))
 
+  defp failed_words(0, 0), do: "None failed"
+  defp failed_words(0, _unsent), do: nil
+  defp failed_words(failed, _unsent), do: "#{number(failed)} failed"
+
   defp sent_detail(totals) do
-    failed = totals["failed"] || 0
-    not_sent = totals["not_sent"] || 0
+    unsent = totals["failed_unsent"] || 0
+    failed = (totals["failed"] || 0) - unsent
+    not_sent = (totals["not_sent"] || 0) - unsent
     skipped = totals["skipped"] || 0
+    after_failed = totals["after_failed"] || 0
 
     [
-      if(failed == 0, do: "None failed", else: "#{number(failed)} failed"),
+      failed_words(failed, unsent),
+      unsent > 0 && "#{number(unsent)} could not be sent",
       not_sent > 0 && "#{number(not_sent)} not sent",
-      skipped > 0 && "#{number(skipped)} skipped"
+      skipped > 0 && "#{number(skipped)} skipped",
+      after_failed > 0 && "After failed on #{counted(after_failed, "answer")}"
     ]
     |> Enum.filter(& &1)
     |> Enum.join(", ")
   end
 
-  @doc "The requests a second over the last points whose time is over, or nil before the first."
+  @doc """
+  The requests a second over the last points whose time is over. Nil before the
+  first, and while a slow run is too young to have a rate: two requests in its
+  first seconds are not twice what is planned.
+  """
   @spec rate_now(map()) :: float() | nil
   def rate_now(run) do
     point = point_s(run)
@@ -226,7 +241,9 @@ defmodule AlterneraWeb.SimulationRunLive.Result do
     window = ceil(max(@rate_window_s, slow) / point) * point
     from = max(until - window, 0)
 
-    if until > 0 do
+    young? = until < @rate_window_s and planned * until < @rate_window_requests
+
+    if until > 0 and not young? do
       sent = for %{"second" => at, "sent" => n} <- run.series, at >= from, at < until, do: n
       Enum.sum(sent) / (until - from)
     end
@@ -244,16 +261,17 @@ defmodule AlterneraWeb.SimulationRunLive.Result do
   @spec pace(map()) :: %{value: String.t(), detail: String.t()}
   def pace(run) do
     rows = list(run.totals, "rows")
-
-    late =
-      rows |> Enum.map(& &1["late_p95_ms"]) |> Enum.reject(&is_nil/1) |> Enum.max(fn -> nil end)
+    planned = run.setup |> list("sent") |> Map.new(&{&1["id"], &1})
+    late_rows = Enum.reject(rows, &is_nil(&1["late_p95_ms"]))
+    late = late_rows |> Enum.map(& &1["late_p95_ms"]) |> Enum.max(fn -> nil end)
+    behind? = Enum.any?(late_rows, &(&1["late_p95_ms"] > may_be_late_ms(planned[&1["id"]])))
 
     left_out = rows |> Enum.map(&behind/1) |> Enum.sum()
 
     %{
       value:
         cond do
-          left_out > 0 or (late || 0) > @behind_ms -> "Behind"
+          left_out > 0 or behind? -> "Behind"
           late == nil -> "–"
           true -> "On time"
         end,
@@ -269,6 +287,17 @@ defmodule AlterneraWeb.SimulationRunLive.Result do
         |> Enum.filter(& &1)
         |> Enum.join(", ")
     }
+  end
+
+  # A recorded row has no rate of its own.
+  defp may_be_late_ms(nil), do: @behind_ms
+
+  defp may_be_late_ms(setup_row) do
+    per_second = if Rows.recorded?(setup_row), do: 0, else: Rows.per_second(setup_row)
+
+    if per_second > 0,
+      do: (250 / per_second) |> max(@behind_ms) |> min(@most_behind_ms),
+      else: @behind_ms
   end
 
   defp behind(row), do: map(row, "problems")[@behind] || 0
@@ -375,6 +404,10 @@ defmodule AlterneraWeb.SimulationRunLive.Result do
         planned: row["planned"] || planned(setup_row, run),
         sent: row["sent"] || 0,
         failed: row["failed"] || 0,
+        after_failed: row["after_failed"] || 0,
+        prepared_by: prepared_by(setup_row),
+        # The monitor's filters for its answers of 400 and up, where it had any.
+        failing: if(bad_statuses(row) != [], do: Map.put(narrow(targets), "status", "4xx|5xx")),
         p50_ms: row["p50_ms"],
         p95_ms: row["p95_ms"],
         recorded_p50_ms: row["recorded_p50_ms"],
@@ -409,6 +442,14 @@ defmodule AlterneraWeb.SimulationRunLive.Result do
   end
 
   defp sent_name(row), do: row["name"] || "A saved request"
+
+  # The private pipeline that changes the row's requests, or nil. Two rows may
+  # send the same request, told apart by it.
+  defp prepared_by(%{"pipeline_id" => id, "pipeline" => name})
+       when is_binary(id) and is_binary(name),
+       do: %{id: id, name: name}
+
+  defp prepared_by(_setup_row), do: nil
 
   # Whether half of them, or the slowest of them, took longer than recorded.
   defp slower?(counts) do
@@ -493,7 +534,51 @@ defmodule AlterneraWeb.SimulationRunLive.Result do
         n -> ["#{number(n)} not sent: the run was behind"]
       end
 
-    words(sent_failures(row)) ++ behind ++ skipped ++ left_out
+    words(sent_failures(row)) ++ after_words(row) ++ behind ++ skipped ++ left_out
+  end
+
+  # The request was answered, so it is not among the failed.
+  defp after_words(row) do
+    for {text, n} <- row |> map("after_problems") |> Enum.sort_by(&elem(&1, 1), :desc) do
+      what = text |> String.replace_prefix("On the answer: ", "") |> String.trim_trailing(".")
+      "The After section failed on #{counted(n, "answer")}: #{what}"
+    end
+  end
+
+  # -- values passed between requests -----------------------------------------
+
+  @doc """
+  A row for each name a script gave a value it passed on (`Simulator.Links`),
+  or `[]` when the run passed none.
+  """
+  @spec links(map()) :: [map()]
+  def links(run) do
+    for {link, index} <- run.totals |> list("links") |> Enum.with_index() do
+      %{
+        dom_id: "link-#{index}",
+        name: link["name"],
+        remembered: link["remembered"] || 0,
+        recalled: link["recalled"] || 0,
+        fallback: link["fallback"] || 0,
+        skipped: link["skipped"] || 0,
+        waited: link["waited"] || 0,
+        notes: link_notes(link)
+      }
+    end
+  end
+
+  defp link_notes(link) do
+    remembered = link["remembered"] || 0
+    made_none = link["made_none"] || 0
+    waited = link["waited"] || 0
+
+    [
+      (remembered == 0 and (link["fallback"] || 0) > 0) &&
+        "Recalled but never remembered: check the name and the recorded value",
+      made_none > 0 && "#{counted(made_none, "answer")} held no value to remember",
+      waited > 0 && "Longest wait #{ms(link["longest_wait_ms"])}"
+    ]
+    |> Enum.filter(& &1)
   end
 
   # -- failures in words -----------------------------------------------------
@@ -691,7 +776,8 @@ defmodule AlterneraWeb.SimulationRunLive.Result do
   def filter_sent(rows, text, only_failed?, only_slower? \\ false) do
     Enum.filter(rows, fn row ->
       contains?([row.name | row.hosts] ++ Enum.flat_map(row.led_to, & &1.hosts), text) and
-        (not only_failed? or row.failed > 0 or Enum.any?(row.led_to, &(&1.failed > 0))) and
+        (not only_failed? or row.failed > 0 or row.after_failed > 0 or
+           Enum.any?(row.led_to, &(&1.failed > 0))) and
         (not only_slower? or row.slower? or Enum.any?(row.led_to, & &1.slower?))
     end)
   end

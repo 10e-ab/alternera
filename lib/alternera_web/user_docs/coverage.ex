@@ -888,7 +888,7 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       :tests_simulations,
       @tests_bar,
       "simulations",
-      "/tests?tab=simulations",
+      "/tests?tests_tab=simulations",
       :tests_simulations,
       "tests/simulations_tab.ex"
     ),
@@ -912,6 +912,23 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       @simulation_bar,
       "runs",
       "/tests/simulations/:id?simulation_tab=runs",
+      :simulation,
+      "simulation_live.ex"
+    ),
+    # The two tabs of the page's Add saved request dialog.
+    tab.(
+      :simulation_requests_saved,
+      "simulation_live/components.ex",
+      "saved",
+      "/tests/simulations/:id",
+      :simulation,
+      "simulation_live.ex"
+    ),
+    tab.(
+      :simulation_requests_recorded,
+      "simulation_live/components.ex",
+      "recorded",
+      "/tests/simulations/:id",
       :simulation,
       "simulation_live.ex"
     ),

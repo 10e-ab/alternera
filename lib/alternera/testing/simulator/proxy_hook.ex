@@ -187,14 +187,13 @@ defmodule Alternera.Testing.Simulator.ProxyHook do
           :ok
 
         true ->
-          at(owner, :remember, [
-            place.run_id,
-            place.copy,
-            place.source,
-            place.name,
-            recorded,
-            value
-          ])
+          args = [place.run_id, place.copy, place.source, place.name, recorded, value]
+
+          with :ok <- at(owner, :remember, args) do
+            made = if is_nil(value), do: :made_none, else: :remembered
+            count(place.run_id, :link, place.name, [{made, 1}])
+            :ok
+          end
       end
     else
       _not_a_run_of_the_tenant -> :error

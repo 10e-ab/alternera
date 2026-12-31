@@ -5,14 +5,17 @@ defmodule AlterneraWeb.SimulationRunLive.Tables do
 
   import AlterneraWeb.Tests.SimulationParts, only: [ms: 1, number: 1, status_colour: 1]
 
+  alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
+
   attr :rows, :list, required: true, doc: "`Result.filter_sent/3`"
   attr :open, :any, required: true, doc: "the ids of the rows that are open"
   attr :monitor, :any, required: true, doc: "a row's filters to the monitor's address"
   attr :window?, :boolean, default: false, doc: "whether the run played a recorded window"
+  attr :tenant_query, :map, default: %{}
 
   def sent(assigns) do
     ~H"""
-    <section id="run-sent" class="alternera-card overflow-x-auto">
+    <section id="run-sent" class="alternera-card relative overflow-x-auto">
       <div class="space-y-1 p-4 pb-3">
         <h2 class="text-sm font-semibold text-gray-900 dark:text-white">What was sent</h2>
         <p class="text-xs text-gray-600 dark:text-gray-300">
@@ -56,10 +59,36 @@ defmodule AlterneraWeb.SimulationRunLive.Tables do
                   </button>
                   <span :if={row.led_to == []} class="w-[18px] shrink-0" aria-hidden="true"></span>
                   <div class="min-w-0">
-                    <div class="break-words font-semibold text-gray-900 dark:text-white">
+                    <%!-- The name opens the row too; the chevron is the one read out. --%>
+                    <div
+                      class={[
+                        "break-words font-semibold text-gray-900 dark:text-white",
+                        row.led_to != [] && "cursor-pointer"
+                      ]}
+                      phx-click={row.led_to != [] && "toggle"}
+                      phx-value-row={row.id}
+                    >
                       {row.name}
                     </div>
                     <.target text={row.target} />
+                    <div
+                      :if={row.prepared_by}
+                      id={"#{row.dom_id}-prepared-by"}
+                      class="break-words text-xs leading-5 text-gray-600 dark:text-gray-300"
+                    >
+                      Prepared by
+                      <.link
+                        navigate={
+                          SystemsComponents.href(
+                            @tenant_query,
+                            "/pipelines/#{row.prepared_by.id}/flow"
+                          )
+                        }
+                        class="text-blue-600 hover:underline dark:text-blue-400"
+                      >
+                        {row.prepared_by.name}
+                      </.link>
+                    </div>
                     <.notes notes={row.notes} />
                   </div>
                 </div>
@@ -69,7 +98,17 @@ defmodule AlterneraWeb.SimulationRunLive.Tables do
               <.count value={row.failed} />
               <.time value={row.p50_ms} recorded={@window? && {row.recorded_p50_ms}} />
               <.time value={row.p95_ms} recorded={@window? && {row.recorded_p95_ms}} />
-              <td class="text-right">
+              <td class="whitespace-nowrap text-right">
+                <.link
+                  :if={row.failing}
+                  id={"#{row.dom_id}-failures"}
+                  navigate={@monitor.(row.failing)}
+                  class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+                  title="Show the ones answered 400 or higher in the monitor"
+                  aria-label={"Failures of #{row.name}: show the ones answered 400 or higher in the monitor"}
+                >
+                  Failures
+                </.link>
                 <.link
                   :if={row.sent > 0}
                   id={"#{row.dom_id}-requests"}
@@ -114,12 +153,59 @@ defmodule AlterneraWeb.SimulationRunLive.Tables do
     """
   end
 
+  attr :rows, :list, required: true, doc: "`Result.links/1`: nothing is drawn for `[]`"
+
+  def links(assigns) do
+    ~H"""
+    <section :if={@rows != []} id="run-links" class="alternera-card relative overflow-x-auto">
+      <div class="space-y-1 p-4 pb-3">
+        <h2 class="text-sm font-semibold text-gray-900 dark:text-white">
+          Values passed between requests
+        </h2>
+        <p class="text-xs text-gray-600 dark:text-gray-300">
+          What scripts remembered from an answer, and what later requests recalled. Not found: no
+          request had made the value, so the request went out with the recorded value.
+        </p>
+      </div>
+      <table id="run-links-table" class="alternera-table w-full min-w-[720px]">
+        <thead>
+          <tr>
+            <th scope="col">Name</th>
+            <th scope="col" class="text-right">Remembered</th>
+            <th scope="col" class="text-right">Recalled</th>
+            <th scope="col" class="text-right">Not found</th>
+            <th scope="col" class="text-right">Skipped</th>
+            <th scope="col" class="text-right">Waited</th>
+            <th scope="col" class="w-1/3">Note</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr :for={row <- @rows} id={row.dom_id} class="align-top">
+            <td class="min-w-[10rem] break-words font-mono text-xs font-semibold">{row.name}</td>
+            <.count value={row.remembered} />
+            <.count value={row.recalled} />
+            <.count value={row.fallback} />
+            <.count value={row.skipped} />
+            <.count value={row.waited} />
+            <td><.notes notes={row.notes} /></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+    """
+  end
+
   attr :rows, :list, required: true, doc: "`Result.filter_answers/3`"
 
   def answers(assigns) do
     ~H"""
-    <section id="run-answers" class="alternera-card overflow-x-auto">
-      <h2 class="p-4 pb-3 text-sm font-semibold text-gray-900 dark:text-white">What answered</h2>
+    <section id="run-answers" class="alternera-card relative overflow-x-auto">
+      <div class="space-y-1 p-4 pb-3">
+        <h2 class="text-sm font-semibold text-gray-900 dark:text-white">What answered</h2>
+        <p class="text-xs text-gray-600 dark:text-gray-300">
+          Calls counts the requests that were sent and the calls they led to.
+        </p>
+      </div>
       <table id="run-answers-table" class="alternera-table w-full min-w-[960px]">
         <thead>
           <tr>
@@ -166,7 +252,11 @@ defmodule AlterneraWeb.SimulationRunLive.Tables do
 
   def sent_from(assigns) do
     ~H"""
-    <section :if={@rows != []} id="simulation-run-sent-from" class="alternera-card overflow-x-auto">
+    <section
+      :if={@rows != []}
+      id="simulation-run-sent-from"
+      class="alternera-card relative overflow-x-auto"
+    >
       <div class="space-y-1 p-4 pb-3">
         <h2 class="text-sm font-semibold text-gray-900 dark:text-white">Sent from</h2>
         <p class="text-xs text-gray-600 dark:text-gray-300">

@@ -240,9 +240,56 @@ defmodule Alternera.Testing.Simulator.RulesAndResultsTest do
       failed = fn n -> [{{5, :sent, "a", :failed}, n}, {{5, :sent, "a", :answered}, n}] end
       results = Results.new(plan(60))
       assert results |> Results.add(failed.(9)) |> Results.failing(6) == nil
-      assert results |> Results.add(failed.(10)) |> Results.failing(6) == 50.0
-      # Ten seconds later they are out of the window.
-      assert results |> Results.add(failed.(10)) |> Results.failing(16) == nil
+      assert results |> Results.add(failed.(10)) |> Results.failing(6) == {50.0, :seconds}
+      # Ten seconds later they are out of the window, and still the last twenty.
+      assert results |> Results.add(failed.(10)) |> Results.failing(16) == {50.0, :requests}
+    end
+
+    test "a run too slow for twenty requests in ten seconds is judged by its last twenty" do
+      counts = for second <- 0..19, do: {{second * 4, :sent, "a", :failed}, 1}
+      results = Results.new(plan(600))
+      assert results |> Results.add(Enum.take(counts, 19)) |> Results.failing(77) == nil
+      assert results |> Results.add(counts) |> Results.failing(81) == {100.0, :requests}
+    end
+
+    test "a failure stands in the second its request left, not the one it was known in" do
+      counts = [
+        {{2, :sent, "a", :sent}, 1},
+        {{2, :sent, "a", :failed_of}, 1},
+        {{7, :sent, "a", :failed}, 1}
+      ]
+
+      results = plan(60) |> Results.new() |> Results.add(counts)
+      series = Results.series(results)
+      assert %{"sent" => 1, "failed" => 1} = Enum.find(series, &(&1["second"] == 2))
+      refute Enum.any?(series, &(&1["second"] == 7 and &1["failed"] > 0))
+      assert %{"failed" => 1} = Results.totals(results, 10)
+    end
+
+    test "says what became of the values scripts passed on" do
+      counts = [
+        {{1, :link, "order", :remembered}, 2},
+        {{2, :link, "order", :recalled}, 1},
+        {{3, :link, "ordr", :fallback}, 3},
+        {{2, :sent, "a", :sent}, 1},
+        {{2, :sent, "a", :after_failed}, 1},
+        {{2, :sent, "a", {:after_problem, "On the answer: no order"}}, 1}
+      ]
+
+      totals = plan(60) |> Results.new() |> Results.add(counts) |> Results.totals(10)
+
+      assert [
+               %{"name" => "order", "remembered" => 2, "recalled" => 1, "fallback" => 0},
+               %{"name" => "ordr", "remembered" => 0, "fallback" => 3}
+             ] = Enum.sort_by(totals["links"], & &1["name"])
+
+      # The request was answered: its After section is told apart.
+      assert %{"failed" => 0, "after_failed" => 1} = totals
+
+      assert [%{"after_problems" => %{"On the answer: no order" => 1}, "problems" => none}] =
+               totals["rows"]
+
+      assert none == %{}
     end
   end
 

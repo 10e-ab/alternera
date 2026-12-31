@@ -138,11 +138,12 @@ defmodule Alternera.Testing.Simulator.LinksTest do
 
   describe "the place a script names" do
     test "is read back, with the name and the recorded value", %{run: run} do
-      place = Links.place(run, "0.3", "kept-row", 1_500, "run")
+      place = Links.place(run, "0.3", "kept-row", 1_500, "run", "invoice")
 
       assert {:ok,
               %{
                 run_id: ^run,
+                row: "invoice",
                 copy: "0.3",
                 source: "kept-row",
                 due: 1_500,
@@ -160,7 +161,7 @@ defmodule Alternera.Testing.Simulator.LinksTest do
       other = String.replace(place, "0.3", "0.4")
 
       assert Links.parse(Links.key(other, "order", 100)) == :error
-      assert Links.parse("#{run}|0.0||0|run||order|100") == :error
+      assert Links.parse("#{run}|0.0||0|run|||order|100") == :error
       assert Links.parse("order") == :error
       assert Links.parse(nil) == :error
     end

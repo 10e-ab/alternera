@@ -504,7 +504,11 @@ defmodule Alternera.SystemTest.SecureIngressInterceptionTest do
   defp search_logs(api_key, path_fragment) do
     data =
       assert_mcp_success(
-        mcp_call("search_http_proxy_logs", %{hours: 1, url_contains: path_fragment}, api_key)
+        mcp_call(
+          "search_http_proxy_logs",
+          %{hours: 1, url_contains: path_fragment, detail: true},
+          api_key
+        )
       )
 
     data["logs"] || []

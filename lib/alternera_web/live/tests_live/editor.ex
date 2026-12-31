@@ -84,6 +84,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
   alias Alternera.Proxy.RewrittenBodies
   alias Alternera.Settings
   alias Alternera.StorageUsage
+  alias Alternera.TenantFeatures
   alias Alternera.Testing
   alias Alternera.Testing.ConditionEvaluator
   alias Alternera.Testing.Environment
@@ -8474,10 +8475,21 @@ defmodule AlterneraWeb.TestsLive.Editor do
         name="test[enabled]"
         checked={Map.get(@test, :enabled, true) != false}
         read_only={@read_only}
+        off_note={off_note(@test)}
       />
     </div>
     """
   end
+
+  # A simulation can choose a mock that is off to answer its calls.
+  defp off_note(%{type: type, tenant_id: tenant_id})
+       when type in [:mock, "mock"] and is_binary(tenant_id) do
+    if TenantFeatures.on?(tenant_id, :simulator),
+      do: "answers only simulations that choose it",
+      else: "matches no traffic"
+  end
+
+  defp off_note(_test), do: "matches no traffic"
 
   @doc """
   Renders the labels editor for adding/removing key:value labels.

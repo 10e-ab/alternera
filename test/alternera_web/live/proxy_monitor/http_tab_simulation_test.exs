@@ -87,7 +87,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabSimulationTest do
       refute has_element?(view, "#simulated-pill-#{ctx.rows.plain.id}")
     end
 
-    test "has the field expanded, with no link", ctx do
+    test "has the field expanded, which opens the run", ctx do
       view = monitor(ctx.conn)
 
       for name <- [:sent, :plain] do
@@ -98,7 +98,12 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTabSimulationTest do
 
       field = "#exchange-simulation-#{ctx.rows.sent.id}"
       assert has_element?(view, field, "Sent by a simulation run")
-      refute has_element?(view, field <> " a")
+
+      assert has_element?(
+               view,
+               ~s|#{field} a[href*="/tests/simulations/find/runs/#{@run}?tenant_id="]|
+             )
+
       refute has_element?(view, "#exchange-simulation-#{ctx.rows.plain.id}")
     end
 
