@@ -33,7 +33,12 @@ defmodule Alternera.Mcp.SystemToolsTest do
                ctx
              )
 
-    assert {:ok, %{count: 1, systems: [%{id: ^id}]}} = run(:list_systems, %{}, ctx)
+    # In short: what tells systems apart. The rest is get_system's.
+    assert {:ok, %{count: 1, systems: [%{id: ^id, key: "erp-sap"} = listed]}} =
+             run(:list_systems, %{}, ctx)
+
+    assert listed.hosts == ["api.erp.example"]
+    refute Map.has_key?(listed, :people)
 
     PipelineFactory.insert_pipeline(%{
       tenant_id: ctx.tenant.id,

@@ -279,7 +279,8 @@ defmodule Alternera.Mcp.SpecTools do
         allow_nil? false
       end
 
-      argument :role, :string, description: "A system's role in the spec: " <> @roles_doc
+      argument :role, :string,
+        description: "A system's role in the spec: " <> @roles_doc <> ". A caller only sends"
 
       run fn input, context ->
         with_context(context, "link_spec", fn tenant_id, actor ->
@@ -345,7 +346,8 @@ defmodule Alternera.Mcp.SpecTools do
       and every other system, empty Alternera itself. comes_through and
       goes_through name a linked system with role between that the flow
       passes on its way into or out of Alternera. pipeline is the
-      pipeline that runs the flow: with one it is built, without planned.
+      pipeline that runs the flow; naming one draws the flow as built and
+      proves nothing: the scenarios' tests do.
       """
 
       argument :spec, :string do
@@ -366,8 +368,9 @@ defmodule Alternera.Mcp.SpecTools do
         constraints allow_empty?: true
       end
 
-      argument :from, {:array, :string}, description: "Systems it starts at: id or name"
-      argument :to, {:array, :string}, description: "Systems it goes to: id or name"
+      argument :from, {:array, :string}, description: "Systems it starts at: id, key or name"
+
+      argument :to, {:array, :string}, description: "Systems it goes to: id, key or name"
 
       argument :comes_through, :string do
         description "A between system on the way in; empty clears"
@@ -382,7 +385,7 @@ defmodule Alternera.Mcp.SpecTools do
       argument :no_caller, :boolean, description: "Nothing is known to start it yet"
 
       argument :pipeline, :string do
-        description "Pipeline id or name; empty clears (planned)"
+        description "Id or name; then drawn as built. Empty clears"
         constraints allow_empty?: true
       end
 
@@ -890,7 +893,7 @@ defmodule Alternera.Mcp.SpecTools do
   defp save_spec_flow(tenant_id, actor, args) do
     with {:ok, view} <- view_of(tenant_id, actor, args.spec),
          {:ok, row} <- row_to_save(view.flows, "name", args[:flow], args[:name], "flow"),
-         {:ok, ends} <- flow_ends(view, args),
+         {:ok, ends} <- flow_ends(tenant_id, actor, view, args),
          {:ok, pipeline} <- flow_pipeline(tenant_id, actor, args[:pipeline]),
          row =
            row
@@ -932,9 +935,11 @@ defmodule Alternera.Mcp.SpecTools do
   defp no_caller(false), do: %{"no_caller" => ""}
 
   # The systems the arguments name, among the spec's own, as their ids.
-  defp flow_ends(view, args) do
+  defp flow_ends(tenant_id, actor, view, args) do
+    find = &linked_system(tenant_id, actor, view, &1)
+
     Enum.reduce_while(@flow_ends, {:ok, %{}}, fn key, {:ok, ends} ->
-      case flow_end(view.systems, args[key]) do
+      case flow_end(find, args[key]) do
         :none -> {:cont, {:ok, ends}}
         {:ok, value} -> {:cont, {:ok, Map.put(ends, Atom.to_string(key), value)}}
         {:error, error} -> {:halt, {:error, error}}
@@ -942,22 +947,38 @@ defmodule Alternera.Mcp.SpecTools do
     end)
   end
 
-  defp flow_end(_systems, nil), do: :none
-  defp flow_end(_systems, ""), do: {:ok, ""}
+  defp flow_end(_find, nil), do: :none
+  defp flow_end(_find, ""), do: {:ok, ""}
+  defp flow_end(find, value) when is_binary(value), do: find.(value)
 
-  defp flow_end(systems, value) when is_binary(value) do
-    with {:ok, system} <- SpecRefs.pick(systems, value, "system of the spec"),
-         do: {:ok, system.id}
-  end
-
-  defp flow_end(systems, values) when is_list(values) do
+  defp flow_end(find, values) when is_list(values) do
     Enum.reduce_while(values, {:ok, []}, fn value, {:ok, ids} ->
-      case flow_end(systems, value) do
+      case flow_end(find, value) do
         {:ok, id} when id != "" -> {:cont, {:ok, ids ++ [id]}}
         {:ok, ""} -> {:cont, {:ok, ids}}
         {:error, error} -> {:halt, {:error, error}}
       end
     end)
+  end
+
+  # By what the spec's links hold (id, name) first, so a system that is
+  # gone is still found; else in the registry, which knows the keys.
+  defp linked_system(tenant_id, actor, view, value) do
+    with {:error, message} <- SpecRefs.pick(view.systems, value, "system of the spec"),
+         {:ok, id} <- registered(tenant_id, actor, value, message) do
+      if Enum.any?(view.systems, &(&1.id == id)),
+        do: {:ok, id},
+        else: {:error, "The system #{inspect(value)} is not linked to the spec: link_spec first"}
+    else
+      {:ok, %{id: id}} -> {:ok, id}
+      {:error, message} -> {:error, message}
+    end
+  end
+
+  # Unknown there too: the refusal is about the spec's systems.
+  defp registered(tenant_id, actor, value, message) do
+    with {:error, _unknown} <- SpecRefs.target(tenant_id, actor, :system, value),
+         do: {:error, message}
   end
 
   defp flow_pipeline(_tenant_id, _actor, nil), do: {:ok, %{}}
@@ -1011,8 +1032,11 @@ defmodule Alternera.Mcp.SpecTools do
       name: name,
       scenarios:
         Enum.map(scenarios, fn %{scenario: scenario, proof: proof, tests: tests} ->
+          # The spec and the feature are what it is listed under, and its
+          # place is its place in the list.
           scenario
           |> scenario()
+          |> Map.drop([:spec_id, :feature, :position])
           |> Map.merge(%{proof: proof, tests: Enum.map(tests, &test/1)})
         end)
     }

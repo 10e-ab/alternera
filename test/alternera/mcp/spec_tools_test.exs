@@ -625,6 +625,19 @@ defmodule Alternera.Mcp.SpecToolsTest do
       assert message(run(:save_spec_flow, %{spec: ctx.spec.id, name: "X", from: ["wms"]}, ctx)) =~
                "No system of the spec has the id or name"
 
+      # A linked system by its key; one the spec does not link to is named as such.
+      assert {:ok, %{"from" => from}} =
+               run(:save_spec_flow, %{spec: ctx.spec.id, flow: id, from: [ctx.crm.key]}, ctx)
+
+      assert from == [ctx.crm.id]
+
+      {:ok, other} =
+        Systems.create(ctx.tenant.id, ctx.actor, %{key: "wms-1", name: "Warehouse"}, [])
+
+      assert message(
+               run(:save_spec_flow, %{spec: ctx.spec.id, name: "X", from: [other.key]}, ctx)
+             ) =~ "is not linked to the spec: link_spec first"
+
       assert message(run(:save_spec_flow, %{spec: ctx.spec.id, does: "Nothing"}, ctx)) =~
                "Give name to add a flow"
 
@@ -828,16 +841,15 @@ defmodule Alternera.Mcp.SpecToolsTest do
                )
     end
 
-    test "no description says feature without saying feature, and none says integration" do
+    test "a feature is called a feature, never a topic, and nothing an integration" do
       for action <- Ash.Resource.Info.actions(SpecTools),
           text <- [action.description | Enum.map(action.arguments, & &1.description)],
           is_binary(text) do
-        refute text =~ ~r/integration/i, text
-        if text =~ ~r/feature/i, do: assert(text =~ "feature", text)
+        refute text =~ ~r/\btopics?\b|integration/i, text
       end
 
       for tool <- AshAi.Info.tools(Alternera.Mcp), tool.resource == SpecTools do
-        refute tool.description =~ ~r/feature|integration/i, tool.description
+        refute tool.description =~ ~r/\btopics?\b|integration/i, tool.description
       end
     end
   end

@@ -151,7 +151,8 @@ defmodule Alternera.Mcp.WorkTools do
       argument :priority, :atom, constraints: [one_of: [:low, :normal, :high]]
       argument :estimate_minutes, :integer
 
-      argument :steps, {:array, :map}, description: "In full: {text, done}"
+      argument :steps, {:array, :map},
+        description: "In full: {text, done}. New wording reopens plan review"
 
       argument :waits_on, {:array, :string}, description: "Task ids, in full"
 
@@ -402,13 +403,11 @@ defmodule Alternera.Mcp.WorkTools do
 
       argument :scenarios, {:array, :map},
         description:
-          "What the request changes in its spec's scenarios, written there when built. " <>
-            "Each: {kind: added | reworded | removed, scenario (the spec scenario's id, for reworded " <>
-            "and removed), feature (the spec's or a new one; an added one without it stops the " <>
-            "build), text (one sentence), given, then (lists), when, question, why, tests (ids of " <>
-            "tests of the request's linked pipelines that prove it), note (what else shows it)}. " <>
-            "With id (a row of get_request's scenario_changes) only the keys given change; " <>
-            "{id, drop: true} removes the row."
+          "Changes to the spec's scenarios, written there when built: {kind: added | reworded | " <>
+            "removed, scenario (the spec scenario's id; not for added), feature (needed to build), " <>
+            "text, given [], when, then [], question, why, tests (ids, of the request's pipelines " <>
+            "or drafts), note (what else shows it)}. With id (a row of get_request's " <>
+            "scenario_changes) only the keys given change; {id, drop: true} removes the row."
 
       run fn input, context ->
         with_context(context, "plan_request", fn tenant_id, actor ->

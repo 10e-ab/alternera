@@ -1461,7 +1461,7 @@ defmodule Alternera.Mcp do
     end
 
     tool :list_systems, Alternera.Mcp.SystemTools, :list_systems do
-      description "List the tenant's systems (the external systems it connects) with their endpoints."
+      description "List the tenant's external systems in short, with their hosts."
     end
 
     tool :get_system, Alternera.Mcp.SystemTools, :get_system do
@@ -1516,11 +1516,11 @@ defmodule Alternera.Mcp do
     end
 
     tool :get_spec, Alternera.Mcp.SpecTools, :get_spec do
-      description "Read a spec by id or name: its scenarios under their topics, as short Markdown or as JSON with ids."
+      description "Read a spec by id or name: its scenarios under their features, as Markdown or JSON with ids."
     end
 
     tool :save_spec, Alternera.Mcp.SpecTools, :save_spec do
-      description "Create a spec, or bring one up to a document of topics and scenarios; its links stay."
+      description "Create a spec, or bring one up to a document of features; its links stay. Then link_spec, save_spec_flow, save_spec_data."
     end
 
     tool :delete_spec, Alternera.Mcp.SpecTools, :delete_spec do
@@ -1528,7 +1528,7 @@ defmodule Alternera.Mcp do
     end
 
     tool :save_spec_scenario, Alternera.Mcp.SpecTools, :save_spec_scenario do
-      description "Add a scenario to a spec, or change one: its sentence, Given, When, Then, topic or place."
+      description "Add or change a spec's scenario: sentence, Given, When, Then, feature or place."
     end
 
     tool :remove_spec_scenario, Alternera.Mcp.SpecTools, :remove_spec_scenario do
@@ -1572,7 +1572,7 @@ defmodule Alternera.Mcp do
     end
 
     tool :link_scenario_test, Alternera.Mcp.SpecTools, :link_scenario_test do
-      description "Say that a pipeline test proves a spec's scenario. For a request's scenario: plan_request."
+      description "Say that a pipeline test proves a spec's scenario. For a request's scenario or draft: plan_request."
     end
 
     tool :unlink_scenario_test, Alternera.Mcp.SpecTools, :unlink_scenario_test do
