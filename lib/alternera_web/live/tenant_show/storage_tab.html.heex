@@ -128,7 +128,7 @@
 
           <p class="text-sm text-gray-500 dark:text-gray-300 mb-4">
             Configure automatic data retention policies. The cleanup worker checks all tenants every
-            three hours, but each tenant can control how frequently their data is actually cleaned up.
+            three hours, and tenants with hourly partitions every hour, but each tenant can control how frequently their data is actually cleaned up.
             Set retention to 0 to keep that data type forever (no automatic cleanup).
           </p>
 
@@ -195,6 +195,9 @@
                       name="partition_interval"
                       class="alternera-input w-full"
                     >
+                      <option value="hour" selected={editing_interval == :hour}>
+                        Hourly (retention in hours)
+                      </option>
                       <option value="day" selected={editing_interval == :day}>
                         Daily (retention in days)
                       </option>
@@ -207,6 +210,13 @@
                     </select>
                     <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
                       Changing interval affects new partitions going forward. When the interval changes, retention values are automatically converted (approximated). Review them before saving.
+                    </p>
+                    <p
+                      :if={editing_interval == :hour}
+                      id="partition-interval-hour-note"
+                      class="mt-1 text-xs text-gray-500 dark:text-gray-300"
+                    >
+                      Hourly is for tenants so busy that one day's partition is too large. Retention can be at most {ret_max} hours. Test executions, passthrough stats, certificate errors and performance metrics keep daily partitions, which are dropped once the whole day is past their retention.
                     </p>
                   </div>
 
@@ -242,7 +252,7 @@
                       Map.get(
                         @form_data,
                         "http_exchanges_retention",
-                        @tenant.http_exchanges_retention
+                        free_retention(@tenant)
                       )
                     }
                   />
@@ -302,11 +312,7 @@
                 <:item label="Partition Interval" class="text-sm">
                   <span class={[
                     "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
-                    (effective_interval(@tenant) == :day &&
-                       "alternera-pill-blue") ||
-                      (effective_interval(@tenant) == :month &&
-                         "alternera-pill-purple") ||
-                      "alternera-pill-gray"
+                    interval_pill(effective_interval(@tenant))
                   ]}>
                     {format_partition_interval(effective_interval(@tenant))}
                   </span>
@@ -334,10 +340,10 @@
                 class="p-4 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-md"
               >
                 <:item label="Retention" class="text-sm">
-                  <%= if @tenant.http_exchanges_retention in [0, nil] do %>
+                  <%= if free_retention(@tenant) == 0 do %>
                     Keep forever
                   <% else %>
-                    {@tenant.http_exchanges_retention} week(s), applied to all data
+                    {free_retention(@tenant)} week(s), applied to all data
                   <% end %>
                 </:item>
               </.alternera_detail_list>
@@ -549,11 +555,7 @@
               </h2>
               <span class={[
                 "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
-                (effective_interval(@tenant) == :day &&
-                   "alternera-pill-blue") ||
-                  (effective_interval(@tenant) == :month &&
-                     "alternera-pill-purple") ||
-                  "alternera-pill-gray"
+                interval_pill(effective_interval(@tenant))
               ]}>
                 {format_partition_interval(effective_interval(@tenant))} partitions
               </span>

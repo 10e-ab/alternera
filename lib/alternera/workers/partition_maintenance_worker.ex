@@ -4,7 +4,7 @@ defmodule Alternera.Workers.PartitionMaintenanceWorker do
 
   Runs every three hours to:
   1. Ensure tenant partitions exist for all active tenants
-  2. Create period partitions ahead (28 days, 4 weeks or 2 months)
+  2. Create period partitions ahead (48 hours, 28 days, 4 weeks or 2 months)
   3. Move any misrouted rows from the default partition to correct partitions
 
   ## Usage
@@ -155,7 +155,7 @@ defmodule Alternera.Workers.PartitionMaintenanceWorker do
   end
 
   defp maintain_table_for_tenant(table_type, tenant_id) do
-    interval = get_tenant_interval(tenant_id)
+    interval = Naming.table_interval(table_type, get_tenant_interval(tenant_id))
     periods_ahead = Period.default_periods_ahead(interval)
 
     case Manager.create_tenant_partition_for_live_tenant(table_type, tenant_id) do
@@ -398,16 +398,26 @@ defmodule Alternera.Workers.PartitionMaintenanceWorker do
     rows
     |> Enum.group_by(fn [tenant_id, _date] -> tenant_id end)
     |> Enum.reduce(0, fn {tenant_id, tenant_rows}, count ->
-      interval = get_tenant_interval(tenant_id)
+      interval = Naming.table_interval(table_type, get_tenant_interval(tenant_id))
 
-      # Get unique periods for this tenant
-      periods =
-        tenant_rows
-        |> Enum.map(fn [_tid, date] -> Period.from_date(interval, date) end)
-        |> Enum.uniq_by(& &1.start_date)
+      # The unique periods for this tenant, in the groups that are moved together.
+      # Hours go in one move: the tenant's partition cannot be created while the
+      # default partition holds any row of the tenant, and its rows almost always
+      # span more than one hour.
+      moves =
+        case interval do
+          :hour ->
+            [misrouted_hours(table_type, tenant_id)]
 
-      Enum.reduce(periods, count, fn period, acc ->
-        case move_partition_rows(table_type, tenant_id, period) do
+          interval ->
+            tenant_rows
+            |> Enum.map(fn [_tid, date] -> Period.from_date(interval, date) end)
+            |> Enum.uniq_by(& &1.start_date)
+            |> Enum.map(&[&1])
+        end
+
+      Enum.reduce(moves, count, fn periods, acc ->
+        case move_partition_rows(table_type, tenant_id, periods) do
           {:ok, moved} -> acc + moved
           {:error, _} -> acc
         end
@@ -415,17 +425,48 @@ defmodule Alternera.Workers.PartitionMaintenanceWorker do
     end)
   end
 
-  defp move_partition_rows(table_type, tenant_id, %Period{} = period) do
+  # The hours the tenant's rows in the default partition fall in. The dates
+  # above are too coarse here: a partition for each hour of them would mostly
+  # be created for hours without a row.
+  defp misrouted_hours(table_type, tenant_id) do
+    sql = """
+    SELECT DISTINCT floor(extract(epoch FROM uuid_extract_timestamp(id)) / 3600)::bigint
+    FROM #{Naming.default_partition(table_type)}
+    WHERE tenant_id = $1
+      AND uuid_extract_timestamp(id) IS NOT NULL
+    ORDER BY 1
+    LIMIT 1000
+    """
+
+    case Repo.query(sql, [Ecto.UUID.dump!(tenant_id)]) do
+      {:ok, %{rows: rows}} ->
+        Enum.map(rows, fn [hour] -> Period.new(:hour, DateTime.from_unix!(hour * 3600)) end)
+
+      {:error, reason} ->
+        Logger.error(
+          "Failed to read the hours of misrouted #{table_type} rows for tenant #{tenant_id}: " <>
+            inspect(reason)
+        )
+
+        []
+    end
+  end
+
+  # Moves the rows from the start of the first period to the end of the last.
+  defp move_partition_rows(_table_type, _tenant_id, []), do: {:ok, 0}
+
+  defp move_partition_rows(table_type, tenant_id, periods) do
     default_table = Naming.default_partition(table_type)
     parent_table = Naming.parent_table(table_type)
 
-    {range_start, range_end} = Period.date_range(period)
+    {range_start, _} = periods |> List.first() |> Period.time_range()
+    {_, range_end} = periods |> List.last() |> Period.time_range()
 
     # Convert string UUIDs to 16-byte binaries — Postgrex strictly typechecks
     # `uuid` parameters and will reject the string form even with an `::uuid` cast.
     {:ok, tenant_uuid_binary} = Ecto.UUID.dump(tenant_id)
-    {:ok, uuid_start} = Ecto.UUID.dump(UUIDv7.from_date(range_start))
-    {:ok, uuid_end} = Ecto.UUID.dump(UUIDv7.from_date(range_end))
+    {:ok, uuid_start} = Ecto.UUID.dump(UUIDv7.from_datetime(range_start))
+    {:ok, uuid_end} = Ecto.UUID.dump(UUIDv7.from_datetime(range_end))
 
     # Check if rows exist in the default partition for this tenant/period
     count_sql = """
@@ -442,7 +483,7 @@ defmodule Alternera.Workers.PartitionMaintenanceWorker do
         # been deleted since the group SELECT above listed it — recreating its
         # partition here would leave an orphan subtree behind the delete.
         with :ok <- Manager.create_tenant_partition_for_live_tenant(table_type, tenant_id),
-             :ok <- Manager.create_time_partition(table_type, tenant_id, period) do
+             :ok <- create_time_partitions(table_type, tenant_id, periods) do
           {:ok, 0}
         else
           {:error, :tenant_not_found} -> {:ok, 0}
@@ -452,14 +493,14 @@ defmodule Alternera.Workers.PartitionMaintenanceWorker do
       {:ok, %{rows: [[row_count]]}} ->
         # Rows exist - must move them before creating partition
         Logger.info(
-          "Moving #{row_count} rows from #{default_table} for tenant #{tenant_id} period #{Period.name_suffix(period)}"
+          "Moving #{row_count} rows from #{default_table} for tenant #{tenant_id} period #{period_names(periods)}"
         )
 
         move_rows_via_temp_table(
           table_type,
           tenant_id,
           tenant_uuid_binary,
-          period,
+          periods,
           default_table,
           parent_table,
           uuid_start,
@@ -485,7 +526,7 @@ defmodule Alternera.Workers.PartitionMaintenanceWorker do
          table_type,
          tenant_id,
          tenant_uuid_binary,
-         %Period{} = period,
+         periods,
          default_table,
          parent_table,
          uuid_start,
@@ -520,7 +561,7 @@ defmodule Alternera.Workers.PartitionMaintenanceWorker do
           place_staged_rows(
             table_type,
             tenant_id,
-            period,
+            periods,
             staging_table,
             parent_table,
             total_moved
@@ -535,15 +576,22 @@ defmodule Alternera.Workers.PartitionMaintenanceWorker do
     end
   end
 
-  defp place_staged_rows(table_type, tenant_id, period, staging_table, parent_table, total_moved) do
+  defp place_staged_rows(
+         table_type,
+         tenant_id,
+         periods,
+         staging_table,
+         parent_table,
+         total_moved
+       ) do
     # 3. Create partitions (now that default is cleared for this tenant/period)
     with :ok <- Manager.create_tenant_partition_for_live_tenant(table_type, tenant_id),
-         :ok <- Manager.create_time_partition(table_type, tenant_id, period) do
+         :ok <- create_time_partitions(table_type, tenant_id, periods) do
       # 4. Insert from staging to parent (routes to new partition)
       case insert_from_staging_in_batches(staging_table, parent_table) do
         {:ok, insert_back_count} ->
           Logger.info(
-            "Moved #{insert_back_count} rows to partition for tenant #{tenant_id} period #{Period.name_suffix(period)}"
+            "Moved #{insert_back_count} rows to partition for tenant #{tenant_id} period #{period_names(periods)}"
           )
 
           {:ok, insert_back_count}
@@ -579,6 +627,20 @@ defmodule Alternera.Workers.PartitionMaintenanceWorker do
         {:error, reason}
     end
   end
+
+  defp create_time_partitions(table_type, tenant_id, periods) do
+    Enum.reduce_while(periods, :ok, fn period, :ok ->
+      case Manager.create_time_partition(table_type, tenant_id, period) do
+        :ok -> {:cont, :ok}
+        {:error, _reason} = error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp period_names([period]), do: Period.name_suffix(period)
+
+  defp period_names([first | _] = periods),
+    do: "#{Period.name_suffix(first)} to #{Period.name_suffix(List.last(periods))}"
 
   defp discard_staged_rows(staging_table, table_type, tenant_id, total_moved) do
     case Repo.query("DELETE FROM #{staging_table}") do

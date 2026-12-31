@@ -43,19 +43,24 @@ pinned to it (<<boot-and-supervision>>).
 | `Workers.PartitionMaintenanceWorker`
 | every 3 hours
 | Ensures tenant partitions exist, creates periods ahead by the tenant's
-  partition interval (28 days, 4 weeks or 2 months), moves misrouted rows
+  partition interval (48 hours, 28 days, 4 weeks or 2 months), moves misrouted rows
   out of the default partition.
 
 | `Workers.PartitionCleanupWorker`
-| every 3 hours, then per tenant
-| The cron tick enqueues one job per enabled tenant. Each job drops
+| every 3 hours, every hour for hourly tenants, then per tenant
+| The cron tick enqueues one job per enabled tenant; a second entry with
+  `partition_interval: "hour"` in its args does so every hour for the
+  tenants with hour partitions alone. Each job drops
   partitions past that tenant's retention per table type and deletes the
   matching body directories, but skips itself unless the tenant's
-  `cleanup_interval_hours` has elapsed since its last completed run. A
+  `cleanup_interval_hours` has elapsed since its last completed run. For an
+  hourly tenant ten minutes short of it counts as elapsed, and a skipped job
+  ends `cancelled`, since a completed one would count as the last run. A
   retention of 0 means keep forever and disables the drop for that table.
   Per-table retention and the cadence are the licensed
   `:advanced_retention` feature: unlicensed, every table uses
-  `http_exchanges_retention` and the cadence is the one-hour default.
+  `http_exchanges_retention`, converted to weeks, and the cadence is the
+  one-hour default.
 
 | `Workers.DataCleanupWorker`
 | hourly tick, then per tenant

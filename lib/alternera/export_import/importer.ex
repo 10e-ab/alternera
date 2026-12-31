@@ -32,6 +32,7 @@ defmodule Alternera.ExportImport.Importer do
 
   alias Alternera.HostPattern.Upgrade
   alias Alternera.MaskingAccess
+  alias Alternera.Partition.Period
   alias Alternera.Pipelines.ApiDefinitions
   alias Alternera.Pipelines.ApiDefinitions.ApiVersions
   alias Alternera.Pipelines.ApiDefinitions.StepSettings
@@ -1183,6 +1184,7 @@ defmodule Alternera.ExportImport.Importer do
     case Ash.get(Tenant, tenant_id, authorize?: false) do
       {:ok, tenant} ->
         for section <- @settings_sections, %{} = fields <- [Map.get(settings, section)] do
+          fields = if section == "retention", do: retention_here(fields, tenant), else: fields
           %{section: section, fields: changed_settings(fields, tenant)}
         end ++
           assistant_changes(Map.get(settings, @assistant_section), tenant_id) ++
@@ -1212,11 +1214,43 @@ defmodule Alternera.ExportImport.Importer do
     written
     |> Enum.sort()
     |> Enum.flat_map(fn {field, value} ->
-      from = comparable(Map.get(tenant, field))
+      from = comparable(current_setting(tenant, field))
       to = comparable(value)
       if from == to, do: [], else: [%{field: Atom.to_string(field), from: from, to: to}]
     end)
   end
+
+  # Without a licence the stored retention can be in another unit than the
+  # weeks the file's was converted to.
+  defp current_setting(tenant, :http_exchanges_retention = field),
+    do: Tenant.effective_retention(tenant, field)
+
+  defp current_setting(tenant, field), do: Map.get(tenant, field)
+
+  @retention_period_keys Enum.map(Tenant.retention_period_fields(), &Atom.to_string/1)
+
+  # The file's retentions counted in the interval in force here. A file from
+  # before the interval was exported does not say what its numbers count: they
+  # are taken as they are, except by an hourly tenant, which no such file came
+  # from. There they are read as weeks, the usual interval, for 4 of anything
+  # else is not 4 hours.
+  defp retention_here(%{} = retention, tenant) do
+    {interval, retention} = Map.pop(retention, "partition_interval")
+    here = Tenant.effective_partition_interval(tenant)
+
+    case Enum.find(Period.intervals(), &(to_string(&1) == to_string(interval))) do
+      nil when here != :hour -> retention
+      from -> Map.new(retention, &retention_in(&1, from || :week, here))
+    end
+  end
+
+  defp retention_here(none_or_malformed, _tenant), do: none_or_malformed
+
+  defp retention_in({key, value}, from, to)
+       when key in @retention_period_keys and is_integer(value) and value > 0,
+       do: {key, Period.convert_retention(value, from, to)}
+
+  defp retention_in(field, _from, _to), do: field
 
   # The file's `assistant` section (format version 9): the tenant's own
   # texts for what the assistant reads, by part, each against the text the
@@ -5135,7 +5169,8 @@ defmodule Alternera.ExportImport.Importer do
       # export written before the block existed has no "redaction" key and
       # imports the mask lists alone, exactly as before.
       {:update_masking, merge_settings(settings["masking"], settings["redaction"] || %{})},
-      {:update_retention, merge_settings(settings["retention"], storage_caps)},
+      {:update_retention,
+       merge_settings(retention_here(settings["retention"], tenant), storage_caps)},
       {:update_storage_settings, storage_tuning},
       {:update_connection_quota, settings["connection_quota"]},
       {:update_monitor, settings["monitor"]},

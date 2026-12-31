@@ -5327,8 +5327,8 @@ arrive live, twenty per page; **Pause** freezes the window and counts
 when rows land while you are on a later page. Filters, range, expanded
 rows and page are kept in the URL; a page past the end opens the last
 one, and a filter change returns to page 1. With text filters set, the
-scan is capped to the most recent rows and a notice names the cap and
-points to [Search](app:/search) for older history; a query over five
+scan is capped to the most recent rows and a notice gives the times
+searched and points to [Search](app:/search) for older history; a query over five
 seconds is abandoned with a message.
 
 **Open in Search** takes the filters and the range to the Search page's

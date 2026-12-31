@@ -96,6 +96,30 @@ mid-query takes its sandboxed connection with it. The Search page reads no
 list on mount (a search runs on request), and its table layouts stay on
 both renders because they decide the columns the HTML draws.
 
+[[live-range-limit]]
+*How wide a range Live reads.* `ProxyMonitor.Shared.RangeLimit` holds the
+monitor to 1,440 minutes for a tenant whose effective partition interval
+is `:hour` and 43,200 (`Periods.max_minutes/0`) for any other, because the
+planner opens and locks every partition in the range before the row cap
+(`ScanCap`) has any effect. The limit is read on mount and on a tenant
+change. `ProxyMonitorLive` runs the URL's parameters through
+`RangeLimit.params/3` first in `mount/3` and `handle_params/3`: a preset
+that is too long becomes the limit in minutes with its end kept, and a
+custom range keeps `date_to` and has `date_from` moved up, counted on the
+viewer's clock. A `date_to` in the future is counted from now (from the pause
+on a paused page) and becomes the next whole minute, so that `date_from` does
+not move with every later patch. A range with one date missing stays as it is
+in the URL, and the tab's query takes the missing end as now, or the missing
+start as the limit before the end. What it did is `range_notice`, shown until the range
+changes. A tab reads before the URL has come round, so it shortens the
+window of its own query as well (`RangeLimit.range/2`, `window/5`) and
+sends the parent the dates as picked, which is how the notice knows.
+`range_select` takes the limit as `limit` and disables the options past
+it; Search, Alerts, Tests and Pipelines pass none. The Connections and
+WebSocket Sessions lists also match rows opened before the range and still
+open, so their queries have no lower id bound and read every partition
+whatever the limit.
+
 === Live data
 
 Live pages never subscribe to PubSub topics directly for traffic. They
@@ -2445,7 +2469,8 @@ a time range. `LimitDefaultDateRange` gives the UI search actions a
 24-hour default window and a scan cap. `DefaultTrafficWindow` covers the
 named reads that carry a filter of their own but no bound, which is
 exactly the case `LimitDefaultDateRange` skips; its default is one unit of
-the tenant's partition interval, a day, a week or a month, with no scan
+the tenant's partition interval, a day, a week or a month (a day for an
+hourly tenant too, `TrafficQuery.default_window_start/2`), with no scan
 cap, and where the read exists because of another row it uses that row's
 own id as the floor instead. Neither preparation adds its default window
 to a query whose caller passed `date_from` or `date_to`;
@@ -2482,7 +2507,7 @@ the range the user selected, and its UUIDv7 id records only the moment it
 opened, so `WebSocketTab.build_session_query/5` and
 `ConnectionsTab.base_connection_query/4` keep a row when its id is inside
 the window, when it is still open, or when it closed inside the window.
-The id floor still prunes weekly partitions for the common case; the
+The id floor still prunes partitions for the common case; the
 `disconnected_at` indexes on `websocket_sessions`, `inbound_connections`
 and `outbound_connections` serve the other two branches, which would
 otherwise scan every retained partition. Message and exchange rows need

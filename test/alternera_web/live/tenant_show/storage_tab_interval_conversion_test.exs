@@ -35,4 +35,40 @@ defmodule AlterneraWeb.TenantShow.StorageTabIntervalConversionTest do
     assert has_element?(view, "input[name='pipeline_executions_retention'][value='14']")
     assert has_element?(view, "input[name='compiled_versions_to_keep'][value='7']")
   end
+
+  test "hourly can be chosen, converts to hours and is saved", %{conn: conn, tenant: tenant} do
+    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=storage")
+
+    view
+    |> element("button[phx-click='edit_section'][phx-value-section='retention_policies']")
+    |> render_click()
+
+    refute has_element?(view, "#partition-interval-hour-note")
+
+    form = form(view, "#edit-retention-policies-form", %{"partition_interval" => "hour"})
+    render_change(form, %{"http_exchanges_retention" => "1"})
+
+    assert has_element?(view, "#partition-interval-hour-note")
+    assert has_element?(view, "input[name='http_exchanges_retention'][value='168']")
+
+    retention =
+      Map.new(
+        ~w(http_exchanges websocket_sessions pipeline_executions test_executions
+           passthrough_stats certificate_errors performance_metrics inbound_connections
+           outbound_connections),
+        &{"#{&1}_retention", "72"}
+      )
+
+    view
+    |> form(
+      "#edit-retention-policies-form",
+      Map.put(retention, "partition_interval", "hour")
+    )
+    |> render_submit()
+
+    saved = Ash.get!(Alternera.Accounts.Tenant, tenant.id, authorize?: false)
+    assert saved.partition_interval == :hour
+    assert saved.http_exchanges_retention == 72
+    assert has_element?(view, ".alternera-pill-teal", "Hourly")
+  end
 end

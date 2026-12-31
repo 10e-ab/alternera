@@ -31,6 +31,7 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketTab do
   alias AlterneraWeb.ProxyMonitor.PaginationHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.InitialLoad
+  alias AlterneraWeb.ProxyMonitor.Shared.RangeLimit
   alias AlterneraWeb.ProxyMonitor.Shared.RowExpansion
   alias AlterneraWeb.ProxyMonitor.Shared.ScanCap
   alias AlterneraWeb.ProxyMonitor.Shared.StatsRefresh
@@ -93,6 +94,7 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketTab do
      |> assign(:ws_row_ids, [])
      |> assign(:ws_window_to_id, nil)
      |> assign(:scan_capped_from, nil)
+     |> assign(:scan_capped_to, nil)
      |> assign(:scan_cap_limit, nil)
      |> stream(:websocket_sessions, [])}
   end
@@ -217,6 +219,7 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketTab do
       |> assign(:tenant_id, assigns.tenant_id)
       |> assign(:current_user, assigns[:current_user])
       |> assign(:timezone, assigns[:timezone] || "UTC")
+      |> assign(:range_limit, assigns[:range_limit] || RangeLimit.default_minutes())
       |> assign(:stats_collapsed, assigns[:stats_collapsed] || false)
       # Parent tracks paused and pending_updates globally
       |> assign(:paused, assigns[:initial_paused] || false)
@@ -255,10 +258,12 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketTab do
 
       {initial_date_from, initial_date_to} =
         if initial_time_range == :custom do
-          FilterHelpers.default_custom_date_range(
+          RangeLimit.default_dates(
             initial_date_from,
             initial_date_to,
-            assigns[:timezone] || "UTC"
+            assigns[:range_limit],
+            assigns[:timezone] || "UTC",
+            assigns[:paused_at]
           )
         else
           {initial_date_from, initial_date_to}
@@ -707,6 +712,19 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketTab do
   end
 
   defp handle_date_range_change(socket, date_from, date_to) do
+    # The URL is sent the dates as they were picked, so the page can say that
+    # it shortened them; the tab shows and reads the shortened ones.
+    {picked_from, picked_to} = {date_from, date_to}
+
+    {date_from, date_to} =
+      RangeLimit.dates(
+        date_from,
+        date_to,
+        socket.assigns.range_limit,
+        socket.assigns.timezone,
+        socket.assigns[:paused_at]
+      )
+
     filter_errors =
       FilterHelpers.validate_date_range_fields(socket.assigns.filter_errors, date_from, date_to)
 
@@ -730,8 +748,8 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketTab do
       |> filters_to_url_params()
       |> Map.merge(%{
         "time_range" => "custom",
-        "date_from" => date_from,
-        "date_to" => date_to
+        "date_from" => picked_from,
+        "date_to" => picked_to
       })
 
     notify_parent({:url_params_changed, url_params})
@@ -1029,6 +1047,7 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketTab do
     |> assign(:ws_window_to_id, to_date && UUIDv7.upper_bound(to_date))
     |> put_row_ids(Enum.map(sessions, &to_string(&1.id)))
     |> assign(:scan_capped_from, scan_capped_from)
+    |> assign(:scan_capped_to, ScanCap.searched_to(to_date))
     |> assign(:scan_cap_limit, scan_cap_limit)
     |> stream(:websocket_sessions, sessions, reset: true)
     |> sync_expanded_rows(sessions)
@@ -1124,15 +1143,23 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketTab do
   # While paused the anchor pins both ends, so a reload of the frozen view
   # cannot pull in sessions recorded after the pause.
   defp resolve_ws_date_range(:custom, socket, timezone) do
+    paused_at = socket.assigns[:paused_at]
+
     :custom
     |> calculate_date_range(socket.assigns[:date_from], socket.assigns[:date_to], timezone)
-    |> FrozenWindow.cap_range(socket.assigns[:paused_at])
+    |> RangeLimit.window(:custom, socket.assigns.range_limit, timezone, paused_at)
+    |> case do
+      # Neither date reads: the last hour, as the other tabs.
+      {nil, nil} -> FrozenWindow.relative_range(60, paused_at)
+      range -> FrozenWindow.cap_range(range, paused_at)
+    end
   end
 
   # The current window is left open above, so live sessions keep arriving; an
   # earlier one the range's ‹ › stepped back to is closed at both ends.
   defp resolve_ws_date_range(range, socket, timezone) do
     paused_at = socket.assigns[:paused_at]
+    range = RangeLimit.range(range, socket.assigns.range_limit)
 
     case socket.assigns[:time_anchor] do
       nil ->

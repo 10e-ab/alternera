@@ -816,8 +816,8 @@ Fields: [Storage](reference-settings.md#storage).
 The [**Monitor and search**](app:/tenants/{tenant}?tenants_tab=display)
 card on the **Display** page has two fields. **Max scan rows** (1,000 to 10,000,000; default
 1,000,000): whenever a monitor tab has a filter set, the query scans newest-first
-and stops at this many rows, showing "Filtered search limited to most
-recent N rows" with a link to the
+and stops at this many rows, showing the times it searched ("Searched
+12:03:10 to 12:03:43, the newest N rows") with a link to the
 [search page](search.md#simple-search). It applies to the HTTP,
 WebSocket sessions, WebSocket messages, SSL errors and pipeline executions
 tabs, and caps the API's and MCP's reads of the same tables. The HTTP

@@ -209,7 +209,8 @@ On the [**Tenants**](app:/admin?admin_tab=tenants) page click **New
 Tenant**. The dialog asks for a **Tenant Name**, unique across the
 installation ("has already been taken"), and, with the
 `advanced_retention` feature, a **Partition Interval** — **Weekly
-(default)**, **Daily (high-traffic tenants)** or **Monthly (low-traffic
+(default)**, **Hourly (very high-traffic tenants)**, **Daily
+(high-traffic tenants)** or **Monthly (low-traffic
 tenants)** — which decides how the tenant's recorded traffic is
 partitioned for [retention and cleanup](storage-and-retention.md#partitions).
 Without the feature traffic is partitioned weekly and the dialog says

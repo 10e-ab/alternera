@@ -31,6 +31,9 @@ defmodule Alternera.Accounts.Hooks do
   @doc "Carries a flip of `Tenant.disabled`, already committed, into the proxy's caches."
   @callback tenant_disabled_changed(tenant :: %{id: String.t(), disabled: boolean()}) :: :ok
 
+  @doc "Creates the missing partitions of a disabled tenant about to be enabled; failures are logged."
+  @callback tenant_enabling(tenant_id :: String.t()) :: :ok
+
   @doc "`SSL.TenantCaProvisioner.provision_default_ca/2`."
   @callback provision_default_ca(tenant_id :: String.t(), tenant_name :: String.t()) ::
               {:ok, term()} | {:error, term()}
@@ -77,6 +80,9 @@ defmodule Alternera.Accounts.Hooks do
 
   @doc "See `c:tenant_disabled_changed/1`."
   def tenant_disabled_changed(tenant), do: impl().tenant_disabled_changed(tenant)
+
+  @doc "See `c:tenant_enabling/1`."
+  def tenant_enabling(tenant_id), do: impl().tenant_enabling(tenant_id)
 
   @doc "See `c:provision_default_ca/2`."
   def provision_default_ca(tenant_id, tenant_name),

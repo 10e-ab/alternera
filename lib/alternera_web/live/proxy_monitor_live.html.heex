@@ -102,6 +102,11 @@
   <%!-- data-place-private: recorded traffic; the assistant's place keeps
        what it reads here from a tenant that does not let it read traffic. --%>
   <div id="monitor-container" data-place-private>
+    <.range_limit_notice
+      notice={@range_notice}
+      limit={@range_limit}
+      search_path={range_search_path(@active_tab, @range_notice, @current_tenant_id)}
+    />
     <%!-- HTTP Traffic Tab --%>
     <.live_component
       :if={@active_tab == "http"}
@@ -124,6 +129,7 @@
       mask_headers={@mask_headers}
       mask_query_params={@mask_query_params}
       initial_filters={@filters}
+      range_limit={@range_limit}
       initial_time_range={@time_range}
       initial_time_anchor={@time_anchor}
       initial_date_from={@date_from}
@@ -159,6 +165,7 @@
       initial_sort_by={Map.get(@url_params, "pt_sort")}
       initial_sort_order={Map.get(@url_params, "pt_sort_dir")}
       initial_page={Map.get(@url_params, "pt_page")}
+      range_limit={@range_limit}
       initial_time_range={@time_range}
       initial_time_anchor={@time_anchor}
       initial_date_from={@date_from}
@@ -179,6 +186,7 @@
       timezone={@timezone}
       stats_collapsed={@stats_collapsed}
       filters_collapsed={@filters_collapsed}
+      range_limit={@range_limit}
       initial_time_range={@time_range}
       initial_time_anchor={@time_anchor}
       initial_date_from={@date_from}
@@ -217,6 +225,7 @@
           "inbound_connection_id" => Map.get(@url_params, "inbound_connection_id", "")
         })
       }
+      range_limit={@range_limit}
       initial_time_range={@time_range}
       initial_time_anchor={@time_anchor}
       initial_date_from={@date_from}
@@ -240,6 +249,7 @@
       timezone={@timezone}
       filters_collapsed={@filters_collapsed}
       initial_ws_message_filters={@ws_message_filters}
+      range_limit={@range_limit}
       initial_time_range={@time_range}
       initial_time_anchor={@time_anchor}
       initial_date_from={@date_from}
@@ -271,6 +281,7 @@
           "inbound_connection_id" => Map.get(@url_params, "inbound_connection_id", "")
         })
       }
+      range_limit={@range_limit}
       initial_time_range={@time_range}
       initial_time_anchor={@time_anchor}
       initial_date_from={@date_from}
@@ -293,6 +304,7 @@
       timezone={@timezone}
       filters_collapsed={@filters_collapsed}
       stats_collapsed={@stats_collapsed}
+      range_limit={@range_limit}
       initial_time_range={@time_range}
       initial_time_anchor={@time_anchor}
       initial_date_from={@date_from}

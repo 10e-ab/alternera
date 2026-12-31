@@ -27,6 +27,7 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketMessagesTab do
   alias AlterneraWeb.ProxyMonitor.PaginationHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.InitialLoad
+  alias AlterneraWeb.ProxyMonitor.Shared.RangeLimit
   alias AlterneraWeb.ProxyMonitor.Shared.RowExpansion
   alias AlterneraWeb.ProxyMonitor.Shared.ScanCap
   alias AlterneraWeb.ProxyMonitor.Shared.TabVisit
@@ -80,6 +81,7 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketMessagesTab do
      |> assign(:auto_pause_enabled, false)
      |> assign(:auto_paused, false)
      |> assign(:scan_capped_from, nil)
+     |> assign(:scan_capped_to, nil)
      |> assign(:scan_cap_limit, nil)
      |> assign(:filter_errors, %{})
      |> stream(:ws_messages_stream, [])}
@@ -236,6 +238,7 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketMessagesTab do
       |> assign(:tenant_id, assigns.tenant_id)
       |> assign(:current_user, assigns[:current_user])
       |> assign(:timezone, assigns[:timezone] || "UTC")
+      |> assign(:range_limit, assigns[:range_limit] || RangeLimit.default_minutes())
       |> assign(:filters_collapsed, Map.get(assigns, :filters_collapsed, true))
       # Parent tracks paused and pending_updates globally
       |> assign(:paused, assigns[:initial_paused] || false)
@@ -279,7 +282,13 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketMessagesTab do
 
       {initial_date_from, initial_date_to} =
         if initial_time_range == :custom do
-          FilterHelpers.default_custom_date_range(initial_date_from, initial_date_to, timezone)
+          RangeLimit.default_dates(
+            initial_date_from,
+            initial_date_to,
+            assigns[:range_limit],
+            timezone,
+            assigns[:paused_at]
+          )
         else
           {initial_date_from, initial_date_to}
         end
@@ -914,7 +923,17 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketMessagesTab do
     String.contains?(String.downcase(session_id_str), String.downcase(session_filter))
   end
 
-  defp apply_filters_immediately(socket, filters) do
+  defp apply_filters_immediately(socket, picked_filters) do
+    # The URL is sent the range as it was picked, so the page can say that it
+    # shortened it; the tab shows and reads the shortened one.
+    {filters, _limited} =
+      RangeLimit.params(
+        picked_filters,
+        socket.assigns.range_limit,
+        socket.assigns.timezone,
+        socket.assigns[:paused_at]
+      )
+
     filter_errors =
       validate_ws_message_filters(filters)
       |> then(fn errors ->
@@ -950,7 +969,7 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketMessagesTab do
 
     # A range picked has to say so: `time_at` is gone from the filters, and
     # the parent only drops an anchor it is told to.
-    params = filters_to_url_params(filters)
+    params = filters_to_url_params(picked_filters)
     params = if filters["time_at"], do: params, else: Map.put(params, "time_at", "")
     notify_parent({:url_params_changed, params})
 
@@ -1111,13 +1130,13 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketMessagesTab do
     timezone = socket.assigns[:timezone] || "UTC"
 
     # Get time range from filters
-    {cutoff, time_range_desc} = calculate_time_cutoff(filters, socket, timezone)
+    {cutoff, to_date, time_range_desc} = calculate_time_cutoff(filters, socket, timezone)
 
     # When column filters are active, cap the scan window to prevent slow scans
     {cutoff, scan_capped_from, scan_cap_limit} =
       ScanCap.maybe_tighten_date_range(
         cutoff,
-        nil,
+        to_date,
         [
           table: "websocket_messages",
           active_filter_count: count_active_filters(filters)
@@ -1166,6 +1185,7 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketMessagesTab do
         current_user: current_user,
         time_range_desc: time_range_desc,
         scan_capped_from: scan_capped_from,
+        scan_capped_to: ScanCap.searched_to(to_date),
         scan_cap_limit: scan_cap_limit
       })
     end
@@ -1210,6 +1230,7 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketMessagesTab do
       |> assign(:ws_messages_per_page, per_page)
       |> assign(:expanded_message_cache, %{})
       |> assign(:scan_capped_from, scan_capped_from)
+      |> assign(:scan_capped_to, load.scan_capped_to)
       |> assign(:scan_cap_limit, scan_cap_limit)
       |> stream(:ws_messages_stream, [], reset: true)
       |> sync_expanded_rows([])
@@ -1238,6 +1259,7 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketMessagesTab do
       |> assign(:expanded_rows, cleaned_expanded_rows)
       |> assign(:expanded_message_cache, expanded_cache)
       |> assign(:scan_capped_from, scan_capped_from)
+      |> assign(:scan_capped_to, load.scan_capped_to)
       |> assign(:scan_cap_limit, scan_cap_limit)
       |> stream(:ws_messages_stream, messages, reset: true)
       |> sync_expanded_rows(messages)
@@ -1270,31 +1292,40 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketMessagesTab do
     |> update(:expanded_message_cache, &Map.take(&1, MapSet.to_list(expanded)))
   end
 
-  # `now` is the pause anchor while frozen, so the lower bound stops sliding;
-  # the upper bound is closed by FrozenWindow.apply_ceiling/2 on the query.
+  # The window's start, its end — which the scan cap counts back from, `nil`
+  # while the window runs up to now — and its name in the log. `now` is the
+  # pause anchor while frozen, so the lower bound stops sliding; the query
+  # closes its own upper bound (FrozenWindow.apply_ceiling/2).
   defp calculate_time_cutoff(filters, socket, timezone) do
-    now = FrozenWindow.now(socket.assigns[:paused_at])
+    paused_at = socket.assigns[:paused_at]
+    now = FrozenWindow.now(paused_at)
 
     case filters["time_range"] do
       "custom" ->
         date_from = filters["date_from"] || socket.assigns[:date_from]
         date_to = filters["date_to"] || socket.assigns[:date_to]
 
-        {from_date, _to_date} = calculate_date_range(:custom, date_from, date_to, timezone)
-        {from_date || DateTime.add(now, -5 * 60, :second), "custom"}
+        {from_date, to_date} =
+          :custom
+          |> calculate_date_range(date_from, date_to, timezone)
+          |> RangeLimit.window(:custom, socket.assigns.range_limit, timezone, paused_at)
+
+        from_date = from_date || DateTime.add(now, -5 * 60, :second)
+        {from_date, FrozenWindow.cap(to_date, paused_at), "custom"}
 
       time_range when is_binary(time_range) and time_range != "" ->
-        {from, _to} = range_window(filters, socket.assigns[:paused_at], timezone)
-        {from, time_range}
+        {from, to} = range_window(filters, paused_at, timezone)
+        {from, FrozenWindow.cap(to, paused_at), time_range}
 
       _ ->
         minutes = 1440
-        {DateTime.add(now, -minutes * 60, :second), "#{minutes} minutes (default)"}
+        from = DateTime.add(now, -minutes * 60, :second)
+        {from, FrozenWindow.cap(nil, paused_at), "#{minutes} minutes (default)"}
     end
   rescue
     _ ->
       now = FrozenWindow.now(socket.assigns[:paused_at])
-      {DateTime.add(now, -1440 * 60, :second), "1440 minutes (default)"}
+      {DateTime.add(now, -1440 * 60, :second), nil, "1440 minutes (default)"}
   end
 
   # `search_scope` is what the payload filter matches under: the tenant (the

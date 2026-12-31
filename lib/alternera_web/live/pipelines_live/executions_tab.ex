@@ -82,6 +82,7 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
      |> assign(:date_from, "")
      |> assign(:date_to, "")
      |> assign(:scan_capped_from, nil)
+     |> assign(:scan_capped_to, nil)
      |> assign(:scan_cap_limit, nil)
      |> assign(:recount_scheduled, false)
      # The tenant's environments, for the Environment filter and the rows'
@@ -959,7 +960,9 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
     if last_page && last_page < page do
       socket |> assign(:pipelines_page, last_page) |> load_pipeline_executions()
     else
-      finish_load(socket, executions, has_next_page, scan_capped_from, scan_cap_limit)
+      socket
+      |> assign(:scan_capped_to, ScanCap.searched_to(to_date))
+      |> finish_load(executions, has_next_page, scan_capped_from, scan_cap_limit)
     end
   end
 

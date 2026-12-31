@@ -18,6 +18,7 @@ defmodule AlterneraWeb.Components.PassthroughStatsComponent do
   attr :time_anchor, :any, default: nil, doc: "An earlier window the range's ‹ › stepped to"
   attr :date_from, :string, default: nil
   attr :date_to, :string, default: nil
+  attr :range_limit, :integer, default: nil
   attr :streams, :map, required: true
   attr :passthrough_hosts_stream, :any, default: nil
   attr :paused, :boolean, default: false
@@ -156,6 +157,7 @@ defmodule AlterneraWeb.Components.PassthroughStatsComponent do
         time_anchor={@time_anchor}
         date_from={@date_from}
         date_to={@date_to}
+        range_limit={@range_limit}
         paused={@paused}
         pending_updates={@pending_updates}
         new_hosts_count={@new_hosts_count}

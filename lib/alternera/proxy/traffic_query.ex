@@ -28,10 +28,11 @@ defmodule Alternera.Proxy.TrafficQuery do
   configured retention period.
 
   Retention is configured as a number of partition intervals
-  (`Tenant.partition_interval`, one of `:day`, `:week`, `:month`), so "one
-  unit" means a day for a daily tenant, a week for a weekly one, a month for
-  a monthly one — never "all history", and never a window that outlives what
-  retention keeps.
+  (`Tenant.partition_interval`, one of `:hour`, `:day`, `:week`, `:month`), so
+  "one unit" means a day for a daily tenant, a week for a weekly one, a month
+  for a monthly one — never "all history". An hourly tenant gets a day too
+  (`default_window_start/2`): the hour is there to keep a partition small, and
+  a lookup that finds nothing older than an hour would seem to have lost rows.
 
   This is the window a lookup falls back to when the caller gave no time range
   of their own. An unknown or unreadable tenant falls back to a week, the
@@ -45,8 +46,17 @@ defmodule Alternera.Proxy.TrafficQuery do
   """
   @spec default_lookback_start(String.t() | nil, DateTime.t()) :: DateTime.t()
   def default_lookback_start(tenant_id, now \\ DateTime.utc_now()) do
-    window_start(partition_interval(tenant_id), 1, now)
+    tenant_id |> partition_interval() |> default_window_start(now)
   end
+
+  @doc """
+  Start of the default lookback window for a partition interval: one interval
+  back, and a day for `:hour`. For callers that already hold the tenant.
+  """
+  @spec default_window_start(atom(), DateTime.t()) :: DateTime.t()
+  def default_window_start(interval, now \\ DateTime.utc_now())
+  def default_window_start(:hour, now), do: window_start(:hour, 24, now)
+  def default_window_start(interval, now), do: window_start(interval, 1, now)
 
   @doc """
   Start of the window in which a tenant's rows can still EXIST: its retention
@@ -77,7 +87,7 @@ defmodule Alternera.Proxy.TrafficQuery do
   end
 
   @doc """
-  Start of a window `count` partition intervals wide. The pure core of the two
+  Start of a window `count` partition intervals wide. The pure core of the
   functions above, for callers that already hold the tenant's settings.
   """
   @spec window_start(atom(), pos_integer(), DateTime.t()) :: DateTime.t()
@@ -86,6 +96,7 @@ defmodule Alternera.Proxy.TrafficQuery do
     DateTime.shift(now, lookback_shift(interval, count))
   end
 
+  defp lookback_shift(:hour, count), do: [hour: -count]
   defp lookback_shift(:day, count), do: [day: -count]
   defp lookback_shift(:month, count), do: [month: -count]
   defp lookback_shift(_week, count), do: [week: -count]
@@ -98,7 +109,7 @@ defmodule Alternera.Proxy.TrafficQuery do
   # The tenant row, not the settings cache — see default_lookback_start/2.
   defp partition_interval(tenant_id) when is_binary(tenant_id) do
     case Ash.get(Alternera.Accounts.Tenant, tenant_id, actor: Alternera.SystemActor.new()) do
-      {:ok, %{partition_interval: interval}} when interval in [:day, :week, :month] ->
+      {:ok, %{partition_interval: interval}} when interval in [:hour, :day, :week, :month] ->
         interval
 
       _ ->

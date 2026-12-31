@@ -17,6 +17,7 @@ defmodule Alternera.Partition.Naming do
 
   Partition names follow the format:
   - Tenant partition: `{prefix}_tenant_{short_id}`
+  - Hour partition:   `{prefix}_tenant_{short_id}_h{YYYYMMDDHH}` (UTC)
   - Day partition:    `{prefix}_tenant_{short_id}_d{YYYYMMDD}`
   - Week partition:   `{prefix}_tenant_{short_id}_{YYYY}w{WW}`
   - Month partition:  `{prefix}_tenant_{short_id}_m{YYYYMM}`
@@ -112,6 +113,17 @@ defmodule Alternera.Partition.Naming do
     }
   }
 
+  # The tables a tenant on hour partitions has by the hour: those that get at
+  # least one row per request, message or connection. See `table_interval/2`.
+  @hourly_table_types [
+    :http_exchanges,
+    :websocket_sessions,
+    :websocket_messages,
+    :pipeline_executions,
+    :inbound_connections,
+    :outbound_connections
+  ]
+
   # Regex patterns for parsing partition names
   @prefix_to_table_type %{
     "http_exchanges" => :http_exchanges,
@@ -142,6 +154,35 @@ defmodule Alternera.Partition.Naming do
   """
   @spec table_types() :: [table_type()]
   def table_types, do: Map.keys(@table_configs)
+
+  @doc """
+  The interval `table_type` is partitioned by for a tenant whose partition
+  interval is `interval`.
+
+  They are the same, except that a tenant on `:hour` keeps the tables that
+  grow slowly (test runs, statistics, certificate errors, metric snapshots) by
+  the day. Hours would give each of them hundreds of nearly empty partitions,
+  and `test_executions` is read across all its history ("the last run of this
+  test, however old"), which locks every partition it has.
+
+  Retention is still counted in the tenant's interval: a day partition goes
+  once the whole day is past it.
+
+  ## Examples
+
+      iex> Naming.table_interval(:http_exchanges, :hour)
+      :hour
+
+      iex> Naming.table_interval(:test_executions, :hour)
+      :day
+
+      iex> Naming.table_interval(:test_executions, :week)
+      :week
+  """
+  @spec table_interval(table_type(), Period.interval()) :: Period.interval()
+  def table_interval(table_type, :hour) when table_type in @hourly_table_types, do: :hour
+  def table_interval(_table_type, :hour), do: :day
+  def table_interval(_table_type, interval), do: interval
 
   @doc """
   Returns the parent partitioned table name for a given table type.
@@ -364,12 +405,13 @@ defmodule Alternera.Partition.Naming do
     prefixes = Map.keys(@prefix_to_table_type) |> Enum.join("|")
 
     cond do
-      # Day partition format: {prefix}_tenant_{short_id}_d{YYYYMMDD}
+      # Hour and day partition formats: {prefix}_tenant_{short_id}_h{YYYYMMDDHH}
+      # and {prefix}_tenant_{short_id}_d{YYYYMMDD}
       match =
-          Regex.run(~r/^(#{prefixes})_tenant_([a-f0-9]{8})_d(\d{8})$/, name) ->
-        [_, prefix, short_id, date_str] = match
+          Regex.run(~r/^(#{prefixes})_tenant_([a-f0-9]{8})_(h\d{10}|d\d{8})$/, name) ->
+        [_, prefix, short_id, suffix] = match
 
-        case Period.parse_suffix("d" <> date_str) do
+        case Period.parse_suffix(suffix) do
           {:ok, period} ->
             {:ok,
              %{
@@ -534,6 +576,9 @@ defmodule Alternera.Partition.Naming do
   Returns the partition name for a given table type, tenant, and Period.
 
   ## Examples
+
+      iex> Naming.partition_name(:http_exchanges, "88db662f-...", Period.new(:hour, ~U[2026-03-16 05:00:00Z]))
+      "http_exchanges_tenant_88db662f_h2026031605"
 
       iex> Naming.partition_name(:http_exchanges, "88db662f-...", Period.new(:day, ~D[2026-03-16]))
       "http_exchanges_tenant_88db662f_d20260316"

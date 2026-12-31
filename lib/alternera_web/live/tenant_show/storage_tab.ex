@@ -128,6 +128,7 @@ defmodule AlterneraWeb.TenantShow.StorageTab do
   def handle_event("update_retention_form", params, socket) do
     new_interval =
       case params["partition_interval"] do
+        "hour" -> :hour
         "day" -> :day
         "month" -> :month
         _ -> :week
@@ -444,7 +445,7 @@ defmodule AlterneraWeb.TenantShow.StorageTab do
 
   defp maybe_put_partition_interval(update_params, params) do
     case params["partition_interval"] do
-      interval when interval in ["day", "week", "month"] ->
+      interval when interval in ["hour", "day", "week", "month"] ->
         Map.put(update_params, :partition_interval, String.to_existing_atom(interval))
 
       _ ->
@@ -641,11 +642,13 @@ defmodule AlterneraWeb.TenantShow.StorageTab do
     retention_fields =
       retention_table_configs()
       |> Enum.map(fn {key, _label} -> :"#{key}_retention" end)
-      |> Kernel.++([:cleanup_interval_hours, :compiled_versions_to_keep])
 
-    Map.new(retention_fields, fn field ->
-      {to_string(field), to_string(Map.get(tenant, field) || "")}
-    end)
+    settings = Map.take(tenant, [:cleanup_interval_hours, :compiled_versions_to_keep])
+
+    retention_fields
+    |> Map.new(&{&1, Tenant.effective_retention(tenant, &1)})
+    |> Map.merge(settings)
+    |> Map.new(fn {field, value} -> {to_string(field), to_string(value)} end)
   end
 
   defp build_section_form_data("storage_limits", tenant) do
@@ -756,6 +759,9 @@ defmodule AlterneraWeb.TenantShow.StorageTab do
 
   defp format_partition_label(name) do
     case PartitionNaming.parse_partition_name(name) do
+      {:ok, %{period: %Period{interval: :hour, start_at: start_at}}} ->
+        Calendar.strftime(start_at, "%Y-%m-%d %H:00 UTC")
+
       {:ok, %{period: %Period{interval: :day, start_date: date}}} ->
         Calendar.strftime(date, "%Y-%m-%d")
 
@@ -779,8 +785,7 @@ defmodule AlterneraWeb.TenantShow.StorageTab do
   defp partition_droppable?(name, current_week) do
     case partition_period(name) do
       %Period{} = period ->
-        current_period = Period.from_date(period.interval, Date.utc_today())
-        Period.compare(period, current_period) == :lt
+        Period.compare(period, Period.current(period.interval)) == :lt
 
       nil ->
         case partition_week(name) do
@@ -793,8 +798,7 @@ defmodule AlterneraWeb.TenantShow.StorageTab do
   defp partition_truncatable?(name, current_week) do
     case partition_period(name) do
       %Period{} = period ->
-        current_period = Period.from_date(period.interval, Date.utc_today())
-        Period.compare(period, current_period) != :lt
+        Period.compare(period, Period.current(period.interval)) != :lt
 
       nil ->
         case partition_week(name) do
@@ -823,10 +827,16 @@ defmodule AlterneraWeb.TenantShow.StorageTab do
   # whatever the stored value says.
   defp effective_interval(tenant), do: Tenant.effective_partition_interval(tenant)
 
+  defp format_partition_interval(:hour), do: "Hourly"
   defp format_partition_interval(:day), do: "Daily"
   defp format_partition_interval(:week), do: "Weekly"
   defp format_partition_interval(:month), do: "Monthly"
   defp format_partition_interval(_), do: "Weekly"
+
+  defp interval_pill(:hour), do: "alternera-pill-teal"
+  defp interval_pill(:day), do: "alternera-pill-blue"
+  defp interval_pill(:month), do: "alternera-pill-purple"
+  defp interval_pill(_), do: "alternera-pill-gray"
 
   # Derives the banner display strings from a pending interval transition, or
   # nil when no banner should be shown. Single place for the staleness guard
@@ -866,9 +876,13 @@ defmodule AlterneraWeb.TenantShow.StorageTab do
     Calendar.strftime(date, "%b %-d, %Y")
   end
 
+  defp retention_unit(:hour), do: "hours"
   defp retention_unit(:day), do: "days"
   defp retention_unit(:month), do: "months"
   defp retention_unit(_), do: "weeks"
+
+  # Without a licence: the one number, in weeks, that applies to all data.
+  defp free_retention(tenant), do: Tenant.effective_retention(tenant, :http_exchanges_retention)
 
   defp retention_bounds(interval), do: Defaults.retention_bounds(interval)
 
@@ -906,17 +920,21 @@ defmodule AlterneraWeb.TenantShow.StorageTab do
   # Convert a retention value between intervals via days as intermediate unit
   defp convert_retention(value, same, same), do: value
 
+  # 0 is "keep forever" in every unit and must survive the conversion.
+  defp convert_retention(0, _from, _to), do: 0
+
   defp convert_retention(value, from, to) do
     days = to_days(value, from)
     from_days(days, to)
   end
 
+  # Up to whole days, so that no conversion from hours keeps less than before.
+  defp to_days(value, :hour), do: ceil(value / 24)
   defp to_days(value, :day), do: value
   defp to_days(value, :week), do: value * 7
   defp to_days(value, :month), do: value * 30
 
-  # 0 is "keep forever" in every unit and must survive the conversion.
-  defp from_days(0, _unit), do: 0
+  defp from_days(days, :hour), do: max(1, days * 24)
   defp from_days(days, :day), do: max(1, round(days))
   defp from_days(days, :week), do: max(1, round(days / 7))
   defp from_days(days, :month), do: max(1, round(days / 30))

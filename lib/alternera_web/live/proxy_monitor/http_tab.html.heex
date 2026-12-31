@@ -165,6 +165,7 @@
       date_from={@date_from}
       date_to={@date_to}
       timezone={@timezone}
+      limit={@range_limit}
       phx-change="change_http_time_range"
       phx-target={@myself}
     />
@@ -457,6 +458,7 @@
     <:notice>
       <.scan_cap_note
         from={@scan_capped_from}
+        to={@scan_capped_to}
         limit={@scan_cap_limit}
         timezone={@timezone}
         search_path={search_url_from_current_uri(@current_uri)}

@@ -37,6 +37,7 @@ defmodule AlterneraWeb.Filters.RangeSelect do
 
   alias AlterneraWeb.Periods
   alias AlterneraWeb.ProxyMonitor.FilterHelpers
+  alias AlterneraWeb.ProxyMonitor.Shared.RangeLimit
 
   attr :id, :string, required: true, doc: "DOM id of the select; the label hook needs one"
   attr :name, :string, required: true
@@ -53,6 +54,11 @@ defmodule AlterneraWeb.Filters.RangeSelect do
   attr :default, :string, default: "60", doc: "The range that does not highlight the label"
   attr :compact, :boolean, default: false
   attr :options, :list, default: nil, doc: "Defaults to `FilterHelpers.time_range_options/0`"
+
+  attr :limit, :integer,
+    default: nil,
+    doc: "The longest range in minutes (Live's `RangeLimit`): longer ones stay in the list, off"
+
   attr :step_event, :string, default: "step_range"
   attr :step_target, :any, default: nil
   attr :class, :string, default: ""
@@ -103,8 +109,11 @@ defmodule AlterneraWeb.Filters.RangeSelect do
             :for={{label, value} <- @options || FilterHelpers.time_range_options()}
             value={value}
             selected={is_nil(@anchor) and to_string(@range) == value}
+            disabled={too_long?(value, @limit)}
           >
-            {label}
+            {if too_long?(value, @limit),
+              do: "#{label} (max #{RangeLimit.label(@limit)})",
+              else: label}
           </option>
         </select>
         <div class={[
@@ -143,6 +152,9 @@ defmodule AlterneraWeb.Filters.RangeSelect do
   end
 
   defp range_value(range), do: Periods.range_value(range)
+
+  defp too_long?(_value, nil), do: false
+  defp too_long?(value, limit), do: not RangeLimit.fits?(range_value(value), limit)
 
   # One a form or URL carries as a string, named for the range.
   defp normalize_anchor(%{anchor: anchor, range: range, timezone: timezone} = assigns)

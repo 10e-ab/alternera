@@ -231,7 +231,7 @@ defmodule Alternera.Settings.Defaults do
   """
   def compiled_versions_to_keep, do: get(:compiled_versions_to_keep) || 200
 
-  # Partition-based retention (days/weeks/months)
+  # Partition-based retention (hours/days/weeks/months)
   # Configured via environment variables in config/runtime.exs:
   #   RETENTION_MIN_WEEKS, RETENTION_MAX_WEEKS, RETENTION_DEFAULT_WEEKS
 
@@ -343,6 +343,27 @@ defmodule Alternera.Settings.Defaults do
     get_retention_config(:outbound_connections_default_weeks, retention_default())
   end
 
+  # ---- Hourly retention ----
+
+  @doc "Get minimum retention hours allowed. Default: 0"
+  @spec retention_min_hours() :: non_neg_integer()
+  def retention_min_hours, do: get_retention_config(:min_hours, 0)
+
+  @doc """
+  Get maximum retention hours allowed. Default: 336 (14 days)
+
+  Each hour is a partition of its own in six tables, and a query that cannot
+  prune takes a lock on every one of them and on each of its indexes: 14 days of
+  `http_exchanges` are about 3,500 locks, of the 6,400 a PostgreSQL server
+  with default settings has for all its connections together.
+  """
+  @spec retention_max_hours() :: pos_integer()
+  def retention_max_hours, do: get_retention_config(:max_hours, 336)
+
+  @doc "Get default retention hours for new hourly tenants. Default: 168 (7 days)"
+  @spec retention_default_hours() :: pos_integer()
+  def retention_default_hours, do: get_retention_config(:default_hours, 168)
+
   # ---- Daily retention ----
 
   @doc "Get minimum retention days allowed. Default: 0"
@@ -375,11 +396,13 @@ defmodule Alternera.Settings.Defaults do
 
   @doc "Get min/max/default retention for a given interval."
   @spec retention_bounds(atom()) :: {non_neg_integer(), pos_integer()}
+  def retention_bounds(:hour), do: {retention_min_hours(), retention_max_hours()}
   def retention_bounds(:day), do: {retention_min_days(), retention_max_days()}
   def retention_bounds(:month), do: {retention_min_months(), retention_max_months()}
   def retention_bounds(_week), do: {retention_min(), retention_max()}
 
   @spec retention_default_for(atom()) :: pos_integer()
+  def retention_default_for(:hour), do: retention_default_hours()
   def retention_default_for(:day), do: retention_default_days()
   def retention_default_for(:month), do: retention_default_months()
   def retention_default_for(_week), do: retention_default()

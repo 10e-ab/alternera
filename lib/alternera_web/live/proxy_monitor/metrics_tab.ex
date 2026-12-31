@@ -56,6 +56,7 @@ defmodule AlterneraWeb.ProxyMonitor.MetricsTab do
   alias AlterneraWeb.Live.Shared.FrozenWindow
   alias AlterneraWeb.Periods
   alias AlterneraWeb.ProxyMonitor.Shared.DatetimeHelpers
+  alias AlterneraWeb.ProxyMonitor.Shared.RangeLimit
   alias AlterneraWeb.ProxyMonitor.Shared.TabVisit
   alias AlterneraWeb.SafeParams
 
@@ -558,7 +559,7 @@ defmodule AlterneraWeb.ProxyMonitor.MetricsTab do
       |> assign(:custom_range, false)
       |> assign(
         :time_range_minutes,
-        effective_minutes(time_range, nil, nil, socket.assigns.timezone)
+        effective_minutes(socket, time_range, nil, nil)
       )
       |> assign(:filter_errors, %{})
       |> assign(:timeline_cache, %{})
@@ -584,7 +585,7 @@ defmodule AlterneraWeb.ProxyMonitor.MetricsTab do
       |> assign(:date_to, date_to)
       |> assign(
         :time_range_minutes,
-        effective_minutes(:custom, date_from, date_to, socket.assigns.timezone)
+        effective_minutes(socket, :custom, date_from, date_to)
       )
       |> assign(:custom_range, true)
       |> assign(:filter_errors, filter_errors)
@@ -615,6 +616,7 @@ defmodule AlterneraWeb.ProxyMonitor.MetricsTab do
           |> assign(:tenant_id, assigns.tenant_id)
           |> assign(:current_user, assigns.current_user)
           |> assign(:timezone, assigns[:timezone] || "UTC")
+          |> assign(:range_limit, assigns[:range_limit] || RangeLimit.default_minutes())
           |> assign(:stats_collapsed, assigns[:stats_collapsed] || false)
           |> assign(:paused_at, assigns[:paused_at])
           |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
@@ -670,7 +672,13 @@ defmodule AlterneraWeb.ProxyMonitor.MetricsTab do
 
       {initial_date_from, initial_date_to} =
         if initial_time_range == :custom do
-          FilterHelpers.default_custom_date_range(initial_date_from, initial_date_to, timezone)
+          RangeLimit.default_dates(
+            initial_date_from,
+            initial_date_to,
+            assigns[:range_limit],
+            timezone,
+            assigns[:paused_at]
+          )
         else
           {initial_date_from, initial_date_to}
         end
@@ -683,7 +691,7 @@ defmodule AlterneraWeb.ProxyMonitor.MetricsTab do
         end
 
       time_range_minutes =
-        effective_minutes(initial_time_range, initial_date_from, initial_date_to, timezone)
+        effective_minutes(socket, initial_time_range, initial_date_from, initial_date_to)
 
       socket
       |> assign(:initialized, true)
@@ -777,17 +785,18 @@ defmodule AlterneraWeb.ProxyMonitor.MetricsTab do
   defp presence(value) when is_binary(value) and value != "", do: value
   defp presence(_), do: nil
 
-  defp effective_minutes(:custom, date_from, date_to, timezone) do
-    DatetimeHelpers.get_time_range_minutes(:custom, date_from, date_to, timezone, 60)
-  end
+  # A custom range's length, a rolling range's minutes, or how much of Today,
+  # This week or This month has passed.
+  defp effective_minutes(socket, range, date_from, date_to) do
+    %{range_limit: limit, timezone: timezone} = socket.assigns
 
-  defp effective_minutes(minutes, _date_from, _date_to, _timezone) when is_integer(minutes) do
-    minutes
-  end
+    {date_from, date_to} =
+      RangeLimit.dates(date_from, date_to, limit, timezone, socket.assigns[:paused_at])
 
-  # Today, This week and This month so far.
-  defp effective_minutes(period, _date_from, _date_to, timezone),
-    do: DatetimeHelpers.get_time_range_minutes(period, nil, nil, timezone, 60)
+    range
+    |> RangeLimit.range(limit)
+    |> DatetimeHelpers.get_time_range_minutes(date_from, date_to, timezone, 60)
+  end
 
   # ------------------------------------------------------------------
   # Live, node-local state (source badge: "this instance, live")
@@ -1267,7 +1276,7 @@ defmodule AlterneraWeb.ProxyMonitor.MetricsTab do
       |> assign(:time_anchor, nil)
       |> assign(
         :time_range_minutes,
-        effective_minutes(time_range, nil, nil, socket.assigns.timezone)
+        effective_minutes(socket, time_range, nil, nil)
       )
       |> assign(:custom_range, false)
       |> assign(:timeline_cache, %{})
@@ -1608,6 +1617,19 @@ defmodule AlterneraWeb.ProxyMonitor.MetricsTab do
   defp forget_zoom_history_unless(socket, false), do: assign(socket, :zoom_history, [])
 
   defp handle_date_range_change(socket, date_from, date_to) do
+    # The URL is sent the dates as they were picked, so the page can say that
+    # it shortened them; the tab shows and reads the shortened ones.
+    {picked_from, picked_to} = {date_from, date_to}
+
+    {date_from, date_to} =
+      RangeLimit.dates(
+        date_from,
+        date_to,
+        socket.assigns.range_limit,
+        socket.assigns.timezone,
+        socket.assigns[:paused_at]
+      )
+
     filter_errors =
       FilterHelpers.validate_date_range_fields(socket.assigns.filter_errors, date_from, date_to)
 
@@ -1619,8 +1641,7 @@ defmodule AlterneraWeb.ProxyMonitor.MetricsTab do
       |> assign(:filter_errors, filter_errors)
 
     if map_size(filter_errors) == 0 do
-      timezone = socket.assigns.timezone
-      time_range_minutes = effective_minutes(:custom, date_from, date_to, timezone)
+      time_range_minutes = effective_minutes(socket, :custom, date_from, date_to)
 
       socket =
         socket
@@ -1630,7 +1651,7 @@ defmodule AlterneraWeb.ProxyMonitor.MetricsTab do
         |> load_metrics()
         |> load_timeline_data()
 
-      notify_parent({:url_params_changed, %{"date_from" => date_from, "date_to" => date_to}})
+      notify_parent({:url_params_changed, %{"date_from" => picked_from, "date_to" => picked_to}})
 
       {:noreply, socket}
     else
@@ -2579,14 +2600,17 @@ defmodule AlterneraWeb.ProxyMonitor.MetricsTab do
   defp get_timeline_date_range(socket) do
     paused_at = socket.assigns[:paused_at]
 
-    case socket.assigns.time_range do
+    limit = socket.assigns.range_limit
+
+    case RangeLimit.range(socket.assigns.time_range, limit) do
       :custom ->
-        DatetimeHelpers.calculate_date_range(
-          :custom,
+        :custom
+        |> DatetimeHelpers.calculate_date_range(
           socket.assigns.date_from,
           socket.assigns.date_to,
           socket.assigns.timezone
         )
+        |> RangeLimit.window(:custom, limit, socket.assigns.timezone, paused_at)
         |> case do
           {%DateTime{} = from, %DateTime{} = to} ->
             FrozenWindow.cap_range({from, to}, paused_at)

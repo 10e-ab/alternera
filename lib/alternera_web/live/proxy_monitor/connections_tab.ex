@@ -24,6 +24,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
   import AlterneraWeb.ProxyMonitor.Shared.FormatHelpers, only: [format_number: 1]
   alias AlterneraWeb.ProxyMonitor.Shared.InitialLoad
+  alias AlterneraWeb.ProxyMonitor.Shared.RangeLimit
   alias AlterneraWeb.ProxyMonitor.Shared.RowExpansion
   alias AlterneraWeb.ProxyMonitor.Shared.StatsRefresh
   alias AlterneraWeb.ProxyMonitor.Shared.TabVisit
@@ -199,6 +200,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
       # A refused address's note shows the allowlist to the operator only.
       |> assign(:operator, BlockedAddressNote.operator?(assigns.current_user))
       |> assign(:timezone, assigns[:timezone] || "UTC")
+      |> assign(:range_limit, assigns[:range_limit] || RangeLimit.default_minutes())
       |> assign(:filters_collapsed, Map.get(assigns, :filters_collapsed, true))
       |> assign(:stats_collapsed, assigns[:stats_collapsed] || false)
       |> assign(:conn_paused, assigns[:initial_paused] || false)
@@ -227,10 +229,12 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
 
     {date_from, date_to} =
       if initial_params.time_range == :custom do
-        FilterHelpers.default_custom_date_range(
+        RangeLimit.default_dates(
           initial_params.date_from,
           initial_params.date_to,
-          timezone
+          assigns[:range_limit],
+          timezone,
+          assigns[:paused_at]
         )
       else
         {initial_params.date_from, initial_params.date_to}
@@ -870,8 +874,11 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
   # tab now shares — four of them used to work it out separately and three got
   # it wrong the same way.
   defp get_effective_time_range(socket) do
-    DatetimeHelpers.window(
-      socket.assigns.conn_time_range,
+    limit = socket.assigns.range_limit
+    range = RangeLimit.range(socket.assigns.conn_time_range, limit)
+
+    range
+    |> DatetimeHelpers.window(
       socket.assigns.date_from,
       socket.assigns.date_to,
       socket.assigns[:timezone],
@@ -879,9 +886,23 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
       60,
       socket.assigns[:time_anchor]
     )
+    |> RangeLimit.window(range, limit, socket.assigns[:timezone], socket.assigns[:paused_at])
   end
 
   defp handle_date_range_change(socket, date_from, date_to) do
+    # The URL is sent the dates as they were picked, so the page can say that
+    # it shortened them; the tab shows and reads the shortened ones.
+    {picked_from, picked_to} = {date_from, date_to}
+
+    {date_from, date_to} =
+      RangeLimit.dates(
+        date_from,
+        date_to,
+        socket.assigns.range_limit,
+        socket.assigns.timezone,
+        socket.assigns[:paused_at]
+      )
+
     filter_errors =
       FilterHelpers.validate_date_range_fields(socket.assigns.filter_errors, date_from, date_to)
 
@@ -897,7 +918,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
       url_params =
         socket.assigns.conn_filters
         |> conn_filters_to_url_params()
-        |> Map.merge(%{"date_from" => date_from, "date_to" => date_to})
+        |> Map.merge(%{"date_from" => picked_from, "date_to" => picked_to})
 
       notify_parent({:url_params_changed, url_params})
       {:noreply, socket}

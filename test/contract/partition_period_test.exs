@@ -162,24 +162,23 @@ defmodule Alternera.Contract.PartitionPeriodTest do
     end
   end
 
-  describe "date_range/1" do
+  describe "time_range/1" do
     test "returns start and end dates" do
       period = Period.new(:day, ~D[2026-03-16])
-      assert Period.date_range(period) == {~D[2026-03-16], ~D[2026-03-17]}
+      assert Period.time_range(period) == {~U[2026-03-16 00:00:00Z], ~U[2026-03-17 00:00:00Z]}
     end
 
     test "week range is 7 days" do
       period = Period.new(:week, {2026, 11})
-      {start, end_date} = Period.date_range(period)
-      assert Date.diff(end_date, start) == 7
+      {start_at, end_at} = Period.time_range(period)
+      assert DateTime.diff(end_at, start_at, :day) == 7
     end
 
     test "month range matches calendar month" do
       period = Period.new(:month, {2026, 3})
-      {start, end_date} = Period.date_range(period)
-      assert start == ~D[2026-03-01]
-      assert end_date == ~D[2026-04-01]
-      assert Date.diff(end_date, start) == 31
+      {start_at, end_at} = Period.time_range(period)
+      assert start_at == ~U[2026-03-01 00:00:00Z]
+      assert end_at == ~U[2026-04-01 00:00:00Z]
     end
   end
 
@@ -224,9 +223,92 @@ defmodule Alternera.Contract.PartitionPeriodTest do
     end
 
     test "month interval handles year boundary" do
-      # 6 months ago from Jan 2026 = Jul 2025
-      cutoff = Period.retention_cutoff(6, :month)
-      assert cutoff.year <= Date.utc_today().year
+      assert Period.retention_cutoff_at(6, :month, ~U[2026-01-31 13:20:00Z]) ==
+               ~U[2025-07-31 00:00:00Z]
+    end
+  end
+
+  describe "hours" do
+    test "an hour holds the instants from its start up to the next" do
+      for instant <- [
+            ~U[2026-03-16 05:00:00Z],
+            ~U[2026-03-16 05:00:00.000000Z],
+            ~U[2026-03-16 05:59:59.999999Z]
+          ] do
+        period = Period.from_datetime(:hour, instant)
+
+        assert Period.time_range(period) ==
+                 {~U[2026-03-16 05:00:00Z], ~U[2026-03-16 06:00:00Z]}
+      end
+
+      assert Period.from_datetime(:hour, ~U[2026-03-16 06:00:00Z]).start_at ==
+               ~U[2026-03-16 06:00:00Z]
+    end
+
+    test "the last hour of a day ends at midnight and touches only that day" do
+      period = Period.new(:hour, ~U[2026-12-31 23:30:00Z])
+
+      assert period.end_at == ~U[2027-01-01 00:00:00Z]
+      assert period.start_date == ~D[2026-12-31]
+      assert period.end_date == ~D[2027-01-01]
+      assert Period.advance(period, 1).start_at == ~U[2027-01-01 00:00:00Z]
+      assert Period.advance(period, -24).start_at == ~U[2026-12-30 23:00:00Z]
+    end
+
+    test "the suffix names the hour and parses back to it" do
+      for {instant, suffix} <- [
+            {~U[2026-03-16 00:10:00Z], "h2026031600"},
+            {~U[2026-03-16 05:10:00Z], "h2026031605"},
+            {~U[2026-03-16 23:10:00Z], "h2026031623"}
+          ] do
+        period = Period.new(:hour, instant)
+        assert Period.name_suffix(period) == suffix
+        assert Period.parse_suffix(suffix) == {:ok, period}
+      end
+
+      for suffix <- ["h2026031624", "h2026133105", "h20260316", "h20260316xx"] do
+        assert Period.parse_suffix(suffix) == :error
+      end
+    end
+
+    test "an hour expires when it ended the retention's hours before this hour" do
+      now = ~U[2026-03-16 05:42:00Z]
+      assert Period.retention_cutoff_at(3, :hour, now) == ~U[2026-03-16 02:00:00Z]
+
+      current = Period.current(:hour)
+      # Kept for 3 hours: the three whole hours before this one stay.
+      refute Period.expired?(Period.advance(current, -3), 3, :hour)
+      assert Period.expired?(Period.advance(current, -5), 3, :hour)
+    end
+
+    test "two hours of a day are ordered" do
+      five = Period.new(:hour, ~U[2026-03-16 05:00:00Z])
+      assert Period.compare(five, Period.advance(five, 1)) == :lt
+      assert Period.compare(Period.advance(five, 1), five) == :gt
+      assert Period.compare(five, Period.new(:hour, ~U[2026-03-16 05:59:00Z])) == :eq
+    end
+
+    test "48 are created ahead" do
+      assert length(Period.periods_ahead(:hour, Period.default_periods_ahead(:hour))) == 49
+    end
+  end
+
+  describe "fill/2" do
+    test "is hours to midnight, then days, then hours, without a gap" do
+      from = ~U[2026-03-14 22:00:00Z]
+      to = ~U[2026-03-17 02:00:00Z]
+      periods = Period.fill(from, to)
+
+      assert Enum.map(periods, &Period.name_suffix/1) ==
+               ~w(h2026031422 h2026031423 d20260315 d20260316 h2026031700 h2026031701)
+
+      assert hd(periods).start_at == from
+      assert List.last(periods).end_at == to
+    end
+
+    test "is empty when there is nothing between" do
+      at = ~U[2026-03-14 22:00:00Z]
+      assert Period.fill(at, at) == []
     end
   end
 

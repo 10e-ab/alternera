@@ -520,7 +520,7 @@ is fixed at weekly and the cleanup cadence at 1h. The Storage tab shows a single
 "Retention (weeks, 0 = keep forever)" input.
 
 **Pro:** per-table retention overrides, non-week partition intervals
-(day/month), and a tunable `cleanup_interval_hours`.
+(hour/day/month), and a tunable `cleanup_interval_hours`.
 
 `compiled_versions_to_keep` (compiled pipeline/mock/spy versions kept per kind by
 `DataCleanupWorker` → `CompiledVersionPruner`; the active and any
@@ -528,11 +528,17 @@ client-pinned versions are always kept; 0 = keep all) is a storage cap and
 is **not** gated.
 
 Uniformity is enforced by the **worker**, not by forcing all columns equal: when
-`:advanced_retention` is off, `PartitionCleanupWorker.get_retention/3` reads
-`http_exchanges_retention` for every table and ignores the per-table columns —
-so a downgraded pro tenant's leftover per-table values simply never take effect
-(nothing is clamped or dropped; non-destructive). `0` short-circuits cleanup for
-that table (keep forever), and nothing else removes its rows.
+`:advanced_retention` is off, `Tenant.effective_retention/2`, which every
+cleanup reads, gives `http_exchanges_retention` for every table and ignores the
+per-table columns — so a downgraded pro tenant's leftover per-table values simply
+never take effect (nothing is clamped or dropped; non-destructive). The stored
+number is counted in the stored interval, so it is converted to weeks, rounded
+up: 168 hours apply as 1 week. `0` short-circuits cleanup for that table (keep
+forever), and nothing else removes its rows.
+
+A number of weeks saved meanwhile makes the stored interval `:week` as well, and
+converts the other retentions with it (`Accounts.Changes.ConvertRetention`), so
+it is not read as hours when the licence is back.
 
 **Enforcement:**
 - Data layer: `lib/alternera/accounts/tenant.ex` — `ChangingAnyAttribute +
@@ -545,7 +551,7 @@ that table (keep forever), and nothing else removes its rows.
   :update_retention)` strips the gated per-table + cleanup fields (keeps
   `http_exchanges_retention` + `compiled_versions_to_keep`).
 - Runtime: `lib/alternera/workers/partition_cleanup_worker.ex` —
-  `get_retention/3` (canonical value when unlicensed), the `retention_value <= 0`
+  `get_retention/3` (`Tenant.effective_retention/2`), the `retention_value <= 0`
   skip, and `check_cleanup_interval/2` (fixed 1h cadence when unlicensed).
 - UI: `lib/alternera_web/live/tenant_show/storage_tab.{ex,html.heex}` —
   free single-input mode + read-only single value; the save handler writes only

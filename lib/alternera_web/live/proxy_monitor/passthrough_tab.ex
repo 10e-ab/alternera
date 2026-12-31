@@ -17,6 +17,7 @@ defmodule AlterneraWeb.ProxyMonitor.PassthroughTab do
   alias Alternera.Proxy.PassthroughStatsCollector
   alias Alternera.Settings
   alias AlterneraWeb.ProxyMonitor.Shared.DatetimeHelpers
+  alias AlterneraWeb.ProxyMonitor.Shared.RangeLimit
   alias AlterneraWeb.ProxyMonitor.Shared.TabVisit
 
   import AlterneraWeb.Components.PassthroughStatsComponent
@@ -151,6 +152,7 @@ defmodule AlterneraWeb.ProxyMonitor.PassthroughTab do
       |> assign(:tenant_id, assigns.tenant_id)
       |> assign(:current_user, assigns.current_user)
       |> assign(:timezone, assigns[:timezone] || "UTC")
+      |> assign(:range_limit, assigns[:range_limit] || RangeLimit.default_minutes())
       |> assign(:recording_mode, assigns[:recording_mode] || :record_all)
       |> assign(:stats_collapsed, assigns[:stats_collapsed] || false)
       # Parent tracks paused and pending_updates globally
@@ -175,7 +177,7 @@ defmodule AlterneraWeb.ProxyMonitor.PassthroughTab do
     raw_date_to = assigns[:initial_date_to] || ""
 
     {initial_date_from, initial_date_to} =
-      initial_dates(raw_date_from, raw_date_to, initial_time_range, timezone)
+      initial_dates(raw_date_from, raw_date_to, initial_time_range, timezone, socket)
 
     initial_filter_errors =
       initial_date_errors(initial_time_range, initial_date_from, initial_date_to)
@@ -198,11 +200,13 @@ defmodule AlterneraWeb.ProxyMonitor.PassthroughTab do
     if map_size(initial_filter_errors) == 0, do: load_passthrough_data(socket), else: socket
   end
 
-  defp initial_dates(date_from, date_to, :custom, timezone) do
-    FilterHelpers.default_custom_date_range(date_from, date_to, timezone)
+  defp initial_dates(date_from, date_to, :custom, timezone, socket) do
+    %{range_limit: limit, paused_at: paused_at} = socket.assigns
+    RangeLimit.default_dates(date_from, date_to, limit, timezone, paused_at)
   end
 
-  defp initial_dates(date_from, date_to, _time_range, _timezone), do: {date_from, date_to}
+  defp initial_dates(date_from, date_to, _time_range, _timezone, _socket),
+    do: {date_from, date_to}
 
   defp initial_date_errors(:custom, date_from, date_to) do
     FilterHelpers.validate_date_range_fields(%{}, date_from, date_to)
@@ -581,6 +585,19 @@ defmodule AlterneraWeb.ProxyMonitor.PassthroughTab do
   end
 
   defp handle_date_range_change(socket, date_from, date_to) do
+    # The URL is sent the dates as they were picked, so the page can say that
+    # it shortened them; the tab shows and reads the shortened ones.
+    {picked_from, picked_to} = {date_from, date_to}
+
+    {date_from, date_to} =
+      RangeLimit.dates(
+        date_from,
+        date_to,
+        socket.assigns.range_limit,
+        socket.assigns.timezone,
+        socket.assigns[:paused_at]
+      )
+
     filter_errors =
       FilterHelpers.validate_date_range_fields(socket.assigns.filter_errors, date_from, date_to)
 
@@ -603,7 +620,7 @@ defmodule AlterneraWeb.ProxyMonitor.PassthroughTab do
     url_params =
       socket
       |> filter_url_params()
-      |> Map.merge(%{"date_from" => date_from, "date_to" => date_to})
+      |> Map.merge(%{"date_from" => picked_from, "date_to" => picked_to})
 
     notify_parent({:url_params_changed, url_params})
 
@@ -800,8 +817,11 @@ defmodule AlterneraWeb.ProxyMonitor.PassthroughTab do
   # wrong — one of them also shifted a UTC-parsed value INTO the viewer's
   # zone, which moves the instant rather than interpreting it.
   defp effective_date_range(socket) do
-    DatetimeHelpers.window(
-      socket.assigns.time_range,
+    limit = socket.assigns.range_limit
+    range = RangeLimit.range(socket.assigns.time_range, limit)
+
+    range
+    |> DatetimeHelpers.window(
       socket.assigns.date_from,
       socket.assigns.date_to,
       socket.assigns[:timezone],
@@ -809,6 +829,7 @@ defmodule AlterneraWeb.ProxyMonitor.PassthroughTab do
       60,
       socket.assigns[:time_anchor]
     )
+    |> RangeLimit.window(range, limit, socket.assigns[:timezone], socket.assigns[:paused_at])
   end
 
   defp notify_passthrough_error(socket, :invalid_host, ctx) do

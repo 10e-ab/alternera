@@ -22,13 +22,24 @@ defmodule Alternera.Partition.FileCleanup do
   Today's date directory is never deleted: the current period can be
   truncated by hand while the proxy is still recording into it. See
   `period_dates/1`.
+
+  ## Hours
+
+  A day directory holds the files of 24 hour partitions, so an hour cannot
+  take it whole. Its own files are told by their names, which start with the
+  record's id, a UUIDv7 that says when the record began: exactly what decided
+  its partition. Once no other partition of the table touches the day, and the
+  day is over, the directory goes whole, with whatever the names did not tell
+  (a file written after midnight for a record from the day before).
   """
 
   require Logger
 
   alias Alternera.BodyStorage
+  alias Alternera.Partition.Manager
   alias Alternera.Partition.Naming
   alias Alternera.Partition.Period
+  alias Alternera.Partition.UUIDv7
   alias Alternera.StorageUsage
 
   # Date-tree subdirectory per table type (nil = directly under the tenant
@@ -81,7 +92,7 @@ defmodule Alternera.Partition.FileCleanup do
   @doc """
   Deletes all files for a specific table type, tenant, and Period.
 
-  Works with any interval (day, week, month).
+  Works with any interval (hour, day, week, month).
   For table types without file storage, this is a no-op.
   """
   @spec delete_period_files(Naming.table_type(), String.t(), Period.t()) ::
@@ -113,6 +124,11 @@ defmodule Alternera.Partition.FileCleanup do
       :error ->
         :ok
 
+      {:ok, subdir} when period.interval == :hour ->
+        if elapsed?(period),
+          do: delete_hour_files(table_type, tenant_id, period, subdir),
+          else: :ok
+
       {:ok, subdir} ->
         period
         |> period_dates()
@@ -131,6 +147,100 @@ defmodule Alternera.Partition.FileCleanup do
         |> log_date_tree_result(table_type, tenant_id, period)
     end
   end
+
+  defp delete_hour_files(table_type, tenant_id, period, subdir) do
+    dir = BodyStorage.date_dir(tenant_id, period.start_date, subdir)
+
+    cond do
+      not File.dir?(dir) ->
+        :ok
+
+      day_over?(period) and last_of_its_day?(table_type, tenant_id, period) ->
+        case remove_dir(dir, BodyStorage.storage_root()) do
+          :deleted -> log_date_tree_result({1, nil}, table_type, tenant_id, period)
+          :absent -> :ok
+          {:error, reason} -> {:error, reason}
+        end
+
+      true ->
+        delete_files_of_hour(dir, table_type, tenant_id, period)
+    end
+  end
+
+  defp day_over?(%Period{end_date: end_date}),
+    do: not Date.after?(end_date, Date.utc_today())
+
+  # Whether the table has no other partition that touches the hour's day. The
+  # hour's own is gone when it was dropped, and still there when truncated.
+  # When the partitions cannot be listed the answer is no: the hour's own files
+  # go, and the day's directory stays for the hour that finds it alone.
+  defp last_of_its_day?(table_type, tenant_id, period) do
+    case Manager.fetch_periods([table_type], tenant_id) do
+      {:ok, periods} ->
+        Enum.all?(periods, fn {_table_type, other} ->
+          Period.compare(other, period) == :eq or
+            not Date.before?(other.start_date, period.end_date) or
+            not Date.after?(other.end_date, period.start_date)
+        end)
+
+      {:error, _logged} ->
+        false
+    end
+  end
+
+  defp delete_files_of_hour(dir, table_type, tenant_id, period) do
+    case File.ls(dir) do
+      {:ok, names} ->
+        {deleted, error} =
+          names
+          |> Enum.filter(&recorded_in?(&1, period))
+          |> Enum.reduce({0, nil}, fn name, {deleted, error} ->
+            path = Path.join(dir, name)
+
+            case File.rm(path) do
+              :ok ->
+                {deleted + 1, error}
+
+              {:error, :enoent} ->
+                {deleted, error}
+
+              {:error, reason} ->
+                Logger.error("Failed to delete body file #{path}: #{inspect(reason)}")
+                {deleted, error || {reason, path}}
+            end
+          end)
+
+        if deleted > 0 do
+          Logger.info(
+            "Deleted #{deleted} #{table_type} body file(s) for tenant #{tenant_id} " <>
+              Period.name_suffix(period)
+          )
+
+          StorageUsage.measure_soon(tenant_id)
+        end
+
+        if error, do: {:error, error}, else: :ok
+
+      {:error, reason} ->
+        Logger.error("Failed to list body files in #{dir}: #{inspect(reason)}")
+        {:error, {reason, dir}}
+    end
+  end
+
+  # `<id>-request_…`, `<id>-response_…` or `<id>_…`: whether the id is a
+  # UUIDv7 of the period. A file of any other name waits for the directory.
+  defp recorded_in?(<<id::binary-size(36), rest::binary>> = name, period) do
+    with <<_::binary-size(14), "7", _::binary>> <- id,
+         <<separator, _::binary>> when separator in [?-, ?_] <- rest,
+         false <- BodyStorage.held_file?(name),
+         {:ok, at} <- UUIDv7.to_datetime(id) do
+      not DateTime.before?(at, period.start_at) and DateTime.before?(at, period.end_at)
+    else
+      _ -> false
+    end
+  end
+
+  defp recorded_in?(_name, _period), do: false
 
   # Period tree: a single directory for the WHOLE period, so there is no
   # per-day granularity to hold today back with — the only safe move is to
@@ -161,10 +271,9 @@ defmodule Alternera.Partition.FileCleanup do
     end
   end
 
-  # end_date is exclusive, so the period has ended once today has reached it.
-  defp elapsed?(%Period{end_date: end_date}) do
-    Date.compare(end_date, Date.utc_today()) != :gt
-  end
+  # end_at is exclusive, so the period has ended once now has reached it.
+  defp elapsed?(%Period{end_at: end_at}),
+    do: not DateTime.after?(end_at, DateTime.utc_now())
 
   # Days the period covers, up to but NOT including today.
   #
