@@ -57,6 +57,9 @@ defmodule Alternera.Pipelines.ProxyHook do
     do: StepWatchdog.pdict_entries() ++ Engine.instance_pdict_entries()
 
   @impl true
+  defdelegate kill_pending?, to: StepWatchdog
+
+  @impl true
   def stopped_decision(pid, request) do
     case StepWatchdog.verdict(pid) do
       nil ->

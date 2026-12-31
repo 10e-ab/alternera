@@ -21,7 +21,8 @@ defmodule Alternera.Pipelines.StepWatchdog do
   its time left, read once by whoever monitors the process), logs the
   kill and kills the process. The take is atomic, so a step that finished
   a moment before its timer fired is never killed after the fact: either
-  it disarmed first, or it was still running.
+  it disarmed first, or it was still running. A step that finishes between
+  the take and the kill learns of it at its disarm (`kill_pending?/0`).
 
   The runner arms only in a process that may be killed: one that called
   `enable/0`, which the processes that run a decision in a task of their
@@ -53,6 +54,7 @@ defmodule Alternera.Pipelines.StepWatchdog do
   @table :alternera_pipelines_step_watchdog
   @enabled_key {__MODULE__, :enabled}
   @warned_key {__MODULE__, :warned}
+  @kill_pending_key {__MODULE__, :kill_pending}
   @sweep_ms 10_000
   @verdict_ttl_ms 60_000
 
@@ -148,6 +150,18 @@ defmodule Alternera.Pipelines.StepWatchdog do
   end
 
   @doc """
+  Whether a step of this process finished after the watchdog had taken
+  its row (`disarm/1` found none), so that a kill of this process is on
+  its way though the step it was for is done. A process that ends with
+  its phase dies of it at most as it finishes; one that goes on to run
+  other phases (`Proxy.Streaming.PhaseTask.kept/2`) asks, and ends
+  instead, or the kill would land in a phase it was not meant for. Also
+  true, harmlessly, after a restart of the watchdog lost the row.
+  """
+  @spec kill_pending?() :: boolean()
+  def kill_pending?, do: Process.get(@kill_pending_key) == true
+
+  @doc """
   The step a kill of `pid` stopped, read once and gone, or nil when the
   watchdog did not kill it (it exited for another reason, or the kill is
   not written yet: the verdict is written before the kill, so a monitor's
@@ -182,10 +196,17 @@ defmodule Alternera.Pipelines.StepWatchdog do
       :error
   end
 
+  # An empty take means the watchdog took the row first: its kill of this
+  # process is on its way, and the process says so to whoever would use it
+  # again (`kill_pending?/0`). A missing table (the watchdog is down) has
+  # no kill coming.
   defp delete(ref) do
-    :ets.delete(@table, ref)
+    case :ets.take(@table, ref) do
+      [] -> Process.put(@kill_pending_key, true)
+      [_row] -> :ok
+    end
   rescue
-    ArgumentError -> false
+    ArgumentError -> :ok
   end
 
   @impl true

@@ -246,6 +246,29 @@ defmodule Alternera.Pipelines.StepWatchdogTest do
     assert StepWatchdog.verdict(gone) == nil
   end
 
+  test "a step that finishes after the watchdog took its row is told a kill is on its way" do
+    step = %{id: "step", plugin: "test"}
+    refute StepWatchdog.kill_pending?()
+
+    task =
+      Task.async(fn ->
+        StepWatchdog.enable()
+
+        in_time = StepWatchdog.arm(step, :request, %{time_left_ms: 60_000})
+        :ok = StepWatchdog.disarm(in_time)
+        after_in_time = StepWatchdog.kill_pending?()
+
+        # As the watchdog takes the row when the step's timer fires.
+        {ref, _timer} = late = StepWatchdog.arm(step, :request, %{time_left_ms: 60_000})
+        [_row] = :ets.take(StepWatchdog.table(), ref)
+        :ok = StepWatchdog.disarm(late)
+
+        {after_in_time, StepWatchdog.kill_pending?()}
+      end)
+
+    assert {false, true} = Task.await(task)
+  end
+
   test "disarming nil is a no-op and a verdict for an unknown pid is nil" do
     assert :ok = StepWatchdog.disarm(nil)
     assert StepWatchdog.verdict(self()) == nil

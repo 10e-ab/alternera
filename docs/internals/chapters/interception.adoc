@@ -3563,9 +3563,9 @@ its recorded outcome (<<observability>>).
 Where the phases run, so that a kill never takes a client's connection:
 on HTTP/2 the request-phase decision is a task the codec does not wait
 for (<<h2-pending-decision>>) and monitors; on HTTP/1.1
-the connection process starts the decision in a task and waits for it
-(`H1PoolForwarder.decide_in_task/2`), since it has one request in flight
-and nothing to serve meanwhile. It first asks for the decision in its own
+the connection process hands the decision to its phase process and waits
+for it (`H1PoolForwarder.decide_in_task/2`, `PhaseTask.kept/2`), since it
+has one request in flight and nothing to serve meanwhile. It first asks for the decision in its own
 process (`PipelineHook.decide_without_steps/4`): `decide/4` with
 `Engine.no_steps_option/0`, under which `apply_pipelines/3` returns only
 for a request that ends on the host check (no pipeline of the tenant
@@ -3575,7 +3575,38 @@ trigger's given pipelines), which `BodyMatch.decide_without_steps/4` answers as 
 A request to a host no pipeline names runs no step, so there is nothing a
 task would be stopped for, and it is most of a forward proxy's traffic:
 starting the task, copying the request into it and the decision back,
-and its exit cost more than the decision. Only `:steps` starts the task.
+and its exit cost more than the decision. Only `:steps` runs outside the
+connection process.
+
+The HTTP/1.1 connection process keeps one phase process for as long as
+the connection lasts (`PhaseTask.kept/2`), under the same supervisors as
+the tasks, and runs the decision and every response-side phase of each
+exchange in it: a task for each phase was a process started through a
+supervisor and its exit twice or more a request, and in a load run with a
+headers pipeline those starts were most of what a pipeline added to a
+request's CPU. A phase finds the process as it would find a new task.
+Before a phase it is given the caller's settings-cache and engine
+instances, the watchdog's mark and the log metadata, as a task is; after
+it the process dictionary is put back to what it was when the process
+started. The process is used again only if the phase returned and left
+it as it was (`reusable?/1`): an empty mailbox, no link or monitor
+added, exits not trapped and nobody but the connection monitoring it (a
+lock, a registration or a pool slot that is released when its holder
+ends would otherwise be held until the connection closes). Otherwise it
+answers and ends, and the next phase starts another, as after a phase
+that raised, a step's timeout (the watchdog kills the phase process, the
+connection sees its `:DOWN`) and the bound. An ETS table a step created
+is not looked for. The watchdog kills by pid, after it has taken the
+step's row: a step that finishes between the two finds no row at its
+disarm and marks its process (`StepWatchdog.kill_pending?/0`), and a
+phase process with that mark answers and ends too, so the kill never
+lands in a later phase. A process that is kept collects its garbage
+after it has answered, so it holds no body of an exchange that is over,
+and drops whatever message reaches it between two phases (a timer a step
+left, a late reply). It ends with the connection, and hibernates after a
+second without a phase. The HTTP/2 codec
+keeps no such process: it serves many streams and does not wait for
+their phases.
 A task that runs a phase, and the unlinked task that builds a recorded
 row (`Proxy.RecordingTasks.start/1`), first sets its `min_heap_size` to
 4,096 words (`PhaseTask.roomy_heap/0`): from the VM's 233 words it grew
@@ -3595,8 +3626,8 @@ the exchange's owner (`pipeline_owner` on the request), so a flight the
 decision leads, a cache step's or a response cache's, is led by the
 connection and outlives the task. The response-side phases (the response
 head's steps, a held request or response body's steps, On error for an
-upstream failure) run in a task too: on HTTP/1.1 one the connection
-process waits for (`Streaming.PhaseTask.phase/3`), on HTTP/2 one the
+upstream failure) run outside the connection too: on HTTP/1.1 in the
+phase process, waited for (`Streaming.PhaseTask.phase/3`), on HTTP/2 in a task the
 codec does not wait for, with the stream's upstream events queued behind
 it (<<h2-pending-phase>>), except the cases that section lists, which
 the loop waits for or runs itself. An On
