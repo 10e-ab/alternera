@@ -86,6 +86,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowSummaryTest do
     render_hook(view, "select_node", %{"path" => "pipeline"})
     assert has_element?(view, "#pipeline-flow[data-flow-selected=pipeline]")
     assert has_element?(view, "#pipeline-flow-details-column #pipeline-flow-details")
+
+    # Where `detailsOver` (flow_canvas.js) and app.css look for the details:
+    # alone in the column, and with tabs beside a picked step's.
+    body = "#pipeline-flow .alternera-flow-body"
+    assert has_element?(view, "#{body} > .contents > .alternera-flow-details")
+    render_hook(view, "select_node", %{"path" => "implementation/0"})
+    assert has_element?(view, "#{body} > .alternera-flow-details-tabbed")
   end
 
   test "its card leaves Tests and Alerts for the settings", %{conn: conn, tenant: tenant} do

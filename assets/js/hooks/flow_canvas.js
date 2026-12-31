@@ -489,6 +489,7 @@ export default {
     const folded = this.isSummaryFolded();
     rail.toggleAttribute("data-folded", folded);
     const toggle = rail.querySelector("[data-flow-summary-toggle]");
+    if (!toggle) return;
     toggle.setAttribute("aria-expanded", String(!folded));
     const chevron = toggle.querySelector(".alternera-chevron");
     if (chevron) chevron.toggleAttribute("data-open", !folded);
@@ -520,7 +521,8 @@ export default {
     if (!folded) this.reveal();
   },
 
-  // The details where they lie over the canvas, or null.
+  // The details where they lie over the canvas, or null. The two places are
+  // app.css's too; flow_summary_test.exs holds the markup to them.
   detailsOver() {
     if (this.el.dataset.detailsRoom !== "over" || this.detailsFolded) return null;
     const panel = this.el.querySelector(
