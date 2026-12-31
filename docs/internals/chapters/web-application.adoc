@@ -1569,10 +1569,13 @@ the Summary (`PipelinesLive.FlowSummary`): under `FlowSections` in the
 sidebar on the page (`Components.SidebarSummary`), a rail in the Workbench
 tab's flow, whose fold `FlowCanvas` keeps in the browser. It is a component
 for the reason `FlowSections` is, and it keeps what it reads or works out:
-the API definitions (`PipelineStatus.of/3`) once per saved pipeline, read
-again on `:api_definitions_changed` through `refresh/1`, and the possible
+the API definitions (`PipelineStatus.of/3`, a drift report for each
+definition on the host, made by a task so the flow does not wait for it)
+once per saved pipeline, read again on `:api_definitions_changed` through `refresh/1`, and the possible
 responses until the drawn pipeline or those around it change. Its Settings
-card sends the canvas's `select_node` with the path `pipeline`. It is not
+card sends the canvas's `select_node` with the path `pipeline`; on Tests
+and Alerts, which have no place for the settings, that shows Configuration
+first (`FlowTestEditing.open_settings/2`). It is not
 drawn while Parallel or Text is. A folded sidebar has no room for it, so
 `SidebarSummary` draws a button there that opens it over the page; opening
 and closing are attributes the browser sets, which patches keep.

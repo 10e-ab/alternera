@@ -1106,6 +1106,12 @@ defmodule AlterneraWeb.Workbench.PipelineFlowItem do
   end
 
   @impl Phoenix.LiveComponent
+  # The Summary's Settings card (`FlowSummary`), which may change the tab.
+  def handle_event("select_node", %{"path" => "pipeline"}, socket) do
+    state = FlowTestEditing.open_settings(socket.assigns.state, socket.assigns.current_user)
+    {:noreply, socket |> put_state(state) |> run_background()}
+  end
+
   # A step selected As recorded starts the dry run for its editor's
   # template values (`FlowState.take_dry_run/2`).
   def handle_event("select_node", %{"path" => path}, socket) do

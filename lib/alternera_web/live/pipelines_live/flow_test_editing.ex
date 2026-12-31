@@ -176,6 +176,21 @@ defmodule AlterneraWeb.PipelinesLive.FlowTestEditing do
   end
 
   @doc """
+  Opens the pipeline's settings (the Summary's Settings card, `FlowSummary`).
+  Tests and Alerts have no place for them, so Configuration is shown first,
+  unless a test being edited has something to ask before it is left.
+  """
+  @spec open_settings(FlowState.t(), term()) :: FlowState.t()
+  def open_settings(%{details_tab: tab} = state, user) when tab in [:tests, :alerts] do
+    case show_tab(state, "configuration", user) do
+      %{details_tab: ^tab} = stayed -> stayed
+      shown -> open_settings(shown, user)
+    end
+  end
+
+  def open_settings(state, user), do: FlowState.select(state, "pipeline", user)
+
+  @doc """
   Sets the layout. In Tests it says how the test shows, and the pipeline's own
   layout is not touched.
   """

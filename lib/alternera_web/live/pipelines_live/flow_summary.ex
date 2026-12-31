@@ -22,6 +22,8 @@ defmodule AlterneraWeb.PipelinesLive.FlowSummary do
 
   import AlterneraWeb.Components.SidebarSummary, only: [sidebar_summary: 1]
 
+  require Logger
+
   alias Alternera.Pipelines.ApiDefinitions.AccessTable
   alias Alternera.Pipelines.ApiDefinitions.PipelineStatus
   alias Alternera.Pipelines.ContextDeclarations
@@ -64,7 +66,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowSummary do
        assign(socket,
          summary: nil,
          collab: nil,
-         apis: [],
+         apis: nil,
          apis_for: nil,
          api_args: nil,
          statuses: [],
@@ -124,16 +126,35 @@ defmodule AlterneraWeb.PipelinesLive.FlowSummary do
 
       if socket.assigns.apis_for == read_for,
         do: socket,
-        else: socket |> assign(:apis_for, read_for) |> read_apis()
+        else: socket |> keep_apis(read_for) |> assign(:apis_for, read_for) |> read_apis()
     else
-      assign(socket, apis: [], apis_for: nil, api_args: nil)
+      assign(socket, apis: nil, apis_for: nil, api_args: nil)
     end
   end
 
-  defp read_apis(%{assigns: %{api_args: {pipeline, tenant_id, user}}} = socket),
-    do: assign(socket, :apis, PipelineStatus.of(pipeline, tenant_id, user))
+  # The same pipeline saved again shows what it had until the new is read.
+  defp keep_apis(%{assigns: %{apis_for: {id, _before}}} = socket, {id, _now}), do: socket
+  defp keep_apis(socket, _read_for), do: assign(socket, :apis, nil)
+
+  # A drift report for every definition on the pipeline's host, so a task
+  # makes it (none before the page is connected) and the flow does not wait.
+  # The last one asked for is the one whose answer counts (`start_async/3`).
+  defp read_apis(%{assigns: %{api_args: {pipeline, tenant_id, user}, apis_for: of}} = socket),
+    do: start_async(socket, :apis, fn -> {of, PipelineStatus.of(pipeline, tenant_id, user)} end)
 
   defp read_apis(socket), do: socket
+
+  @impl true
+  def handle_async(:apis, {:ok, {of, apis}}, %{assigns: %{apis_for: of}} = socket),
+    do: {:noreply, assign(socket, :apis, apis)}
+
+  # Of a pipeline, or a version of it, that is no longer the one shown.
+  def handle_async(:apis, {:ok, _other}, socket), do: {:noreply, socket}
+
+  def handle_async(:apis, {:exit, reason}, socket) do
+    Logger.error("The API definitions of a flow's Summary were not read: #{inspect(reason)}")
+    {:noreply, assign(socket, :apis, :error)}
+  end
 
   # ---- What it says of the flow's state ------------------------------------
 
@@ -351,10 +372,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowSummary do
     </section>
     <section :if={@summary.api?} id={"#{@id}-api"}>
       <h3 class="alternera-summary-heading">API</h3>
-      <p :if={@apis == []} class="alternera-summary-none">
-        No API definition covers this host and path.
+      <p :if={not is_list(@apis) or @apis == []} class="alternera-summary-none">
+        {no_apis(@apis)}
       </p>
-      <div :for={entry <- @apis} id={"#{@id}-api-#{entry.id}"}>
+      <div :for={entry <- if(is_list(@apis), do: @apis, else: [])} id={"#{@id}-api-#{entry.id}"}>
         <div class="flex items-baseline gap-2">
           <.item_link
             item={ApiDefinitionItem.key(@summary.tenant_id, entry.id)}
@@ -393,6 +414,10 @@ defmodule AlterneraWeb.PipelinesLive.FlowSummary do
     </section>
     """
   end
+
+  defp no_apis(nil), do: "Reading the API definitions…"
+  defp no_apis(:error), do: "The API definitions could not be read."
+  defp no_apis([]), do: "No API definition covers this host and path."
 
   defp api_word(:implements), do: nil
   defp api_word(:wraps), do: "wrapped"

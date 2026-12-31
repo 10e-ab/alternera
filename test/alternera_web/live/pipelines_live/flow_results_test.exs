@@ -106,6 +106,13 @@ defmodule AlterneraWeb.PipelinesLive.FlowResultsTest do
 
       assert has_element?(view, "#{@strip} #pipeline-flow-preview-bar", "Linked exchange")
       assert has_element?(view, "#{@strip} #pipeline-flow-inputs-button:not([disabled])")
+
+      # Pressed again, it opens details that lie folded over the canvas.
+      assert has_element?(
+               view,
+               "#pipeline-flow-inputs-button[data-flow-opens-details=pipeline-flow]"
+             )
+
       assert has_element?(view, "#{@strip} #pipeline-flow-strip-status", "200")
       assert has_element?(view, "#pipeline-flow-strip-summary", "1 step changed the exchange")
 

@@ -255,6 +255,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowFrame do
       id={"#{@id}-inputs-button"}
       phx-click="preview_open_inputs"
       phx-target={@target || "##{@id}"}
+      data-flow-opens-details={@id}
       disabled={@inputs_off != nil}
       title={@inputs_off || "What the preview is given: the request, parameters and context"}
       class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"

@@ -342,7 +342,7 @@ defmodule AlterneraWeb.SimulationLive do
       {:ok, %{results: rows, more?: more?}} ->
         socket
         |> assign(:runs, %{runs | rows: rows, more?: more?, error: nil})
-        |> put_latest_run(page, rows)
+        |> put_latest_run(if(page == 0, do: {:ok, rows}, else: newest_run(socket)))
         |> follow()
 
       {:error, error} ->
@@ -352,7 +352,7 @@ defmodule AlterneraWeb.SimulationLive do
   end
 
   # The strip under the setup shows the newest, whichever page the list is on.
-  defp put_latest_run(socket, 0, rows) do
+  defp put_latest_run(socket, {:ok, rows}) do
     latest = List.first(rows)
     stopping = socket.assigns.stopping
 
@@ -362,15 +362,34 @@ defmodule AlterneraWeb.SimulationLive do
     )
   end
 
-  defp put_latest_run(socket, _older_page, _rows), do: socket
+  # Kept as it was, and read again with the list while it goes.
+  defp put_latest_run(socket, :error), do: socket
 
-  # Read again while one goes, or after a read that failed. One timer at a time.
+  defp newest_run(%{assigns: %{simulation: simulation}} = socket) do
+    query = Ash.Query.select(SimulationRun, [:id, :status, :stop_reason, :started_at, :totals])
+
+    case SimulationRun.list_for(simulation.id, opts(socket) ++ [query: query, page: [limit: 1]]) do
+      {:ok, %{results: rows}} ->
+        {:ok, rows}
+
+      {:error, error} ->
+        Logger.error(
+          "The newest run of simulation #{simulation.id} was not read: #{inspect(error)}"
+        )
+
+        :error
+    end
+  end
+
+  # Read again while one goes, on the list or as the newest, or after a read
+  # that failed. One timer at a time.
   defp follow(socket) do
-    %{runs: runs} = socket.assigns
+    %{runs: runs, latest_run: latest} = socket.assigns
+    going? = Enum.any?([latest | runs.rows], &match?(%{status: :running}, &1))
     if socket.assigns.refresh, do: Process.cancel_timer(socket.assigns.refresh)
 
     timer =
-      if connected?(socket) and (runs.error || Enum.any?(runs.rows, &(&1.status == :running))),
+      if connected?(socket) and (runs.error != nil or going?),
         do: Process.send_after(self(), :refresh_runs, @refresh_ms)
 
     assign(socket, :refresh, timer)

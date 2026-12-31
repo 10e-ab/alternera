@@ -4433,7 +4433,8 @@ it over the page. It is not shown in Parallel and Text.
   deadline, connected exchange and labels, and the **Parameters** and
   **Context** it declares (three names and a count; hover for all). Click
   it for all the settings: also description, body limit, over-the-limit
-  policy, failure logging and body index.
+  policy, failure logging and body index. From Tests and Alerts it takes
+  you to Configuration.
 - **Wrapped by**, **Called by** and **Calls** list the pipelines around
   this one, each a link to its flow, and say which are on the canvas.
 - **Triggers** lists the triggers that run it, **API** the API definitions

@@ -635,6 +635,43 @@ defmodule AlterneraWeb.SimulationLiveTest do
       assert has_element?(view, "#simulation-runs-older[disabled]")
     end
 
+    test "follows the newest run while an older page of its runs is shown", ctx do
+      opts = [actor: SystemActor.new(), tenant: ctx.tenant.id]
+
+      runs =
+        for n <- 1..26 do
+          {:ok, run} =
+            SimulationRun.create(
+              %{
+                tenant_id: ctx.tenant.id,
+                simulation_id: ctx.simulation.id,
+                started_by_id: ctx.developer.id,
+                setup: %{"name" => "setup"},
+                node: "test",
+                started_at: DateTime.add(~U[2026-12-01 10:00:00.000000Z], n, :minute),
+                totals: %{}
+              },
+              opts
+            )
+
+          if n < 26, do: SimulationRun.record!(run, %{status: :finished}, opts), else: run
+        end
+
+      view = open(ctx, ctx.simulation.id)
+      click(view, "#simulation-nav-runs")
+      click(view, "#simulation-runs-older")
+      assert has_element?(view, "#simulation-run-#{hd(runs).id}")
+      assert is_reference(:sys.get_state(view.pid).socket.assigns.refresh)
+
+      SimulationRun.record!(List.last(runs), %{status: :finished}, opts)
+      send(view.pid, :refresh_runs)
+      click(view, "#simulation-nav-setup")
+
+      assert has_element?(view, "#simulation-latest-run", "Latest run")
+      refute has_element?(view, "#simulation-latest-run-stop")
+      assert :sys.get_state(view.pid).socket.assigns.refresh == nil
+    end
+
     test "says why it did not start", ctx do
       view = open(ctx, ctx.simulation.id)
 

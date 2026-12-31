@@ -49,6 +49,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowSummaryTest do
 
   test "the sidebar has it, and its card opens the settings", %{conn: conn, tenant: tenant} do
     view = open(conn, create_pipeline(tenant))
+    render_async(view, 10_000)
 
     assert has_element?(view, "#{@summary}-panel #pipeline-flow-node-pipeline", "Settings")
     assert has_element?(view, "#{@summary} #pipeline-flow-pipeline-enabled-state", "Enabled")
@@ -85,6 +86,29 @@ defmodule AlterneraWeb.PipelinesLive.FlowSummaryTest do
     render_hook(view, "select_node", %{"path" => "pipeline"})
     assert has_element?(view, "#pipeline-flow[data-flow-selected=pipeline]")
     assert has_element?(view, "#pipeline-flow-details-column #pipeline-flow-details")
+  end
+
+  test "its card leaves Tests and Alerts for the settings", %{conn: conn, tenant: tenant} do
+    pipeline = create_pipeline(tenant)
+
+    for tab <- ~w(tests alerts) do
+      view = open(conn, pipeline)
+      render_hook(view, "details_tab", %{"tab" => tab})
+      refute has_element?(view, "#pipeline-flow-pipeline-match")
+
+      view |> element("#pipeline-flow-node-pipeline") |> render_click()
+      assert has_element?(view, "#pipeline-flow-pipeline-match")
+      assert has_element?(view, "#pipeline-flow-node-pipeline[aria-current='true']")
+      assert has_element?(view, "#pipeline-flow-mode-configuration[aria-current]")
+    end
+  end
+
+  test "what opens a part of the flow unfolds details that lie folded", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    view = open(conn, create_pipeline(tenant))
+    assert has_element?(view, "[data-flow-slot][data-flow-opens-details=pipeline-flow]")
   end
 
   test "a switched-off pipeline says so", %{conn: conn, tenant: tenant} do

@@ -674,6 +674,17 @@ defmodule AlterneraWeb.PipelinesLive.Flow do
     {:noreply, push_patch(socket, to: path <> "?" <> URI.encode_query(query), replace: true)}
   end
 
+  # The Summary's Settings card (`FlowSummary`), which may change the tab.
+  def handle_event("select_node", %{"path" => "pipeline"}, socket) do
+    user = socket.assigns.current_user
+
+    {:noreply,
+     socket
+     |> update(:flow, &FlowTestEditing.open_settings(&1, user))
+     |> patch_url_params()
+     |> run_background()}
+  end
+
   # A step selected As recorded starts the dry run for its editor's
   # template values (`FlowState.take_dry_run/2`).
   def handle_event("select_node", %{"path" => path}, socket) do

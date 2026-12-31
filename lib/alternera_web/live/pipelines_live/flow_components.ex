@@ -324,7 +324,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
           target: assigns.target,
           raises: raises_summary(assigns.state),
           responses: responses_summary(assigns.state),
-          raises_source_attrs: raises_source_attrs(assigns.target),
+          raises_source_attrs: raises_source_attrs(assigns.id, assigns.target),
           test_result: FlowTests.shown_run(assigns.state),
           # The steps' Play buttons (`FlowRuns.play_button/1`); nil when
           # the steps cannot be run.
@@ -1585,9 +1585,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
   end
 
   # A step the list names is picked on the canvas, as a click on it does.
-  defp raises_source_attrs(target) do
+  defp raises_source_attrs(id, target) do
     fn source ->
-      ["phx-click": "select_node", "phx-value-path": source.path, "phx-target": target]
+      [
+        "phx-click": "select_node",
+        "phx-value-path": source.path,
+        "phx-target": target,
+        "data-flow-opens-details": id
+      ]
     end
   end
 
@@ -1747,6 +1752,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowComponents do
       phx-value-list={@list}
       phx-value-index={@index}
       phx-target={@ctx.target}
+      data-flow-opens-details={@ctx.id}
       aria-label={@label}
       title="Add a step here, or drop a step here to move it"
     >
