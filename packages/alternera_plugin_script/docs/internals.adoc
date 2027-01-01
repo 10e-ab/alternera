@@ -679,9 +679,10 @@ the end removed last to first. The document cannot grow an array in
 place, so an array that grew, or one with more than 256 edits, is
 written whole at its path, its unchanged parts as their bytes
 (`raw/3`); more than 4,096 edits in all, or a change at the root, give
-the whole body as text. `Plugins.Script.json_edited/4` applies the edits
-in the step's process (`JsonDoc.put_raw/3`, `JsonDoc.remove/2`): the
-edited document is the body write, which `Plugin.Location.write/3` takes
+the whole body as text. `JsonEdits.apply_edits/2` applies the edits in
+the call process (`JsonDoc.put_raw/3`, `JsonDoc.remove/2`), within the
+call's time and memory, since each edit walks the document from its root
+and writes its text again: the edited document is the body write, which `Plugin.Location.write/3` takes
 as `JsonDoc.body/1`, so a body edited over its file stays a document the
 runner writes out after the step, scanning it for a stamped secret
 reference when the exchange holds one. No edits leave the body

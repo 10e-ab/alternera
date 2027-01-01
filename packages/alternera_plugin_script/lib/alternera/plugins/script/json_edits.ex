@@ -61,6 +61,24 @@ defmodule Alternera.Plugins.Script.JsonEdits do
     {:whole_root, ctx_root} -> {:whole, whole(ctx_root.root, ctx_root.span, ctx_root.ctx)}
   end
 
+  @doc """
+  `edits` applied to `doc` in order. Each walks the document from its root
+  and writes its text again, so this runs where the script does, within its
+  time and memory.
+  """
+  @spec apply_edits(JsonDoc.t(), [edit()]) :: {:ok, JsonDoc.t()} | {:error, term()}
+  def apply_edits(doc, edits) do
+    Enum.reduce_while(edits, {:ok, doc}, fn edit, {:ok, doc} ->
+      case apply_edit(doc, edit) do
+        {:ok, doc} -> {:cont, {:ok, doc}}
+        {:error, _reason} = error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp apply_edit(doc, {:put_raw, segments, raw}), do: JsonDoc.put_raw(doc, segments, raw)
+  defp apply_edit(doc, {:remove, segments}), do: JsonDoc.remove(doc, segments)
+
   defp whole(root, span, ctx),
     do: JsonDoc.reading(ctx.doc, fn -> root |> raw(span, ctx) |> IO.iodata_to_binary() end)
 

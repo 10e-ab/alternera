@@ -15,6 +15,7 @@ defmodule Alternera.Pipelines.StorePersistentTest do
   alias Alternera.Pipelines.Store.ReadCache
   alias Alternera.Pipelines.StoreConfig
   alias Alternera.Repo
+  alias Alternera.StepWait
   alias Alternera.TestHelpers
 
   @ref {:named, "kept"}
@@ -71,6 +72,30 @@ defmodule Alternera.Pipelines.StorePersistentTest do
 
       assert rows(tenant) == length(values)
       assert %{entries: 9} = Store.stats(tenant, @ref)
+    end
+
+    test "a step in a connection's process gets the same answers, until its time is up",
+         %{tenant: tenant} do
+      persistent(tenant)
+      opts = [limits: limits(), create_if_missing: true]
+
+      StepWait.within(5_000, fn ->
+        assert :ok = Store.put(tenant, @ref, "k", %{"a" => 1}, limits: limits())
+        assert {:ok, %{"a" => 1}, _meta} = Store.get(tenant, @ref, "k")
+        assert {:ok, 1, %{created: true}} = Store.update(tenant, @ref, "n", {:increment, 1}, opts)
+        assert {:ok, true} = Store.delete(tenant, @ref, "k")
+        assert :miss = Store.get(tenant, @ref, "k")
+        assert :ok = Store.put(tenant, {:named, "local"}, "k", 1, limits: limits())
+      end)
+
+      assert Process.info(self(), :monitors) == {:monitors, []}
+      refute_receive _late, 20
+
+      # Nothing has time to answer; what is in memory needs none.
+      StepWait.within(0, fn ->
+        assert_raise StepWait.TimeoutError, fn -> Store.get(tenant, @ref, "n") end
+        assert {:ok, 1, _meta} = Store.get(tenant, {:named, "local"}, "k")
+      end)
     end
 
     test "put if_absent refuses a live key and replaces an expired one", %{tenant: tenant} do

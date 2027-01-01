@@ -18,6 +18,7 @@ defmodule Alternera.Testing.AuthHostMatcher do
 
   alias Alternera.HostPattern
   alias Alternera.HostPattern.Index
+  alias Alternera.StepWait
   alias Alternera.Testing.AuthProfile
 
   require Logger
@@ -217,7 +218,9 @@ defmodule Alternera.Testing.AuthHostMatcher do
   end
 
   defp load_enabled_profiles(tenant_id) do
-    case AuthProfile.enabled_for_tenant(tenant_id, tenant: tenant_id, authorize?: false) do
+    case StepWait.run(fn ->
+           AuthProfile.enabled_for_tenant(tenant_id, tenant: tenant_id, authorize?: false)
+         end) do
       {:ok, profiles} ->
         {:ok, profiles}
 

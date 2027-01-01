@@ -81,7 +81,8 @@ defmodule Alternera.Plugins.Store do
     name: "Store",
     description:
       "Reads, writes, updates (replace, increment, merge, atomically) or deletes a key in one of the tenant's named stores (a local store's entries are kept in memory on this proxy instance; a synchronized or persistent store's are shared by every instance), or invalidates a cache container's entry; a missing key on get fails with store_key_not_found unless a default is given.",
-    exchange: true
+    exchange: true,
+    inline: true
 
   require Logger
 
@@ -400,6 +401,15 @@ defmodule Alternera.Plugins.Store do
         derived
     end
   end
+
+  @doc """
+  Whether the step may run where nothing can stop it (`inline: true`): a
+  wait for another node or the database ends with its time
+  (`Alternera.StepWait`), but a list copies up to 1,000 values.
+  """
+  @spec inline?(map()) :: boolean()
+  def inline?(%{operation: operation}), do: operation != :list
+  def inline?(_opts), do: false
 
   @impl true
   def call(inputs, opts, context) do

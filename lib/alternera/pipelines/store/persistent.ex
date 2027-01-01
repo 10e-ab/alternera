@@ -51,6 +51,7 @@ defmodule Alternera.Pipelines.Store.Persistent do
   alias Alternera.Pipelines.Store.Scope
   alias Alternera.Pipelines.Store.Table
   alias Alternera.Repo
+  alias Alternera.StepWait
 
   @table "pipeline_store_entries"
   @timeout 2_000
@@ -82,18 +83,21 @@ defmodule Alternera.Pipelines.Store.Persistent do
         token = ReadCache.token(cache_key)
 
         with {:ok, uuid} <- uuid(tenant),
-             {:ok, rows} <-
-               query(
-                 "SELECT value, value_bytes, #{ms("written_at")}, #{ms("expires_at")} " <>
-                   "FROM #{@table} WHERE #{@pk} AND #{@live}",
-                 uuid ++ [name, key],
-                 {tenant, name, "read"}
-               ),
+             {:ok, rows} <- StepWait.run(fn -> read(uuid, tenant, name, key) end),
              {:ok, found} <- found(rows, {tenant, name}) do
           ReadCache.put(cache_key, found, settings.read_cache_ms, token)
           answer(found)
         end
     end
+  end
+
+  defp read(uuid, tenant, name, key) do
+    query(
+      "SELECT value, value_bytes, #{ms("written_at")}, #{ms("expires_at")} " <>
+        "FROM #{@table} WHERE #{@pk} AND #{@live}",
+      uuid ++ [name, key],
+      {tenant, name, "read"}
+    )
   end
 
   defp found([], _store), do: {:ok, :absent}

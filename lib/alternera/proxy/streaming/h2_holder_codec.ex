@@ -2168,7 +2168,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   # window for the stream bounds the queue as it bounds a slow client's; a
   # bridge translator is paused past `@bridge_pause_high_water` as for its
   # send queue. With `@max_pending_phases` phases pending, a phase runs as
-  # it did before, in a task the loop waits for (`PhaseTask.phase/3`), once
+  # it did before, in a task the loop waits for (`PhaseTask.phase/4`), once
   # what other streams have ready for the client is written.
   #
   # The request side's phases before the upstream is dialled go the same

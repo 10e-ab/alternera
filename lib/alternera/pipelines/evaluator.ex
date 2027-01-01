@@ -1183,7 +1183,8 @@ defmodule Alternera.Pipelines.Evaluator do
   # builder's own is compared in full, once per rebuild.
   # `Pipelines.Cache.clear/2` deletes the list's row before the index, so a
   # clear that comes after the check still removes the index.
-  defp keep_host_index(tenant_id, key, index, pipelines) do
+  @doc false
+  def keep_host_index(tenant_id, key, index, pipelines) do
     row = :ets.lookup(:pipelines_cache, {tenant_id, :pipelines})
 
     if row != [] and Pipelines.Engine.cached_pipelines(tenant_id) === pipelines do

@@ -29,13 +29,14 @@ defmodule AlterneraPluginRequest.MixProject do
   defp sdk(app) do
     case System.get_env("ALTERNERA_SDK_PATH") do
       unset when unset in [nil, ""] ->
-        # 0.10.6 refuses a JSON number literal over 400 bytes; 0.10.5 adds ${key_exchange},
-        # with the editor at 0.10.2 suggesting it; 0.10.4 fills a template in one pass;
-        # the UI kit stays at 0.10.1, the resource packages at 0.10.0.
+        # 0.10.7 adds the `inline:` promise and drops the JSON Schema check and the
+        # header catalogue, which the editor has from 0.10.3; 0.10.6 refuses a JSON
+        # number literal over 400 bytes; the UI kit stays at 0.10.1, the resource
+        # packages at 0.10.0.
         requirement =
           case app do
-            :alternera_plugin_sdk -> "~> 0.10.6"
-            :alternera_plugin_editor -> "~> 0.10.2"
+            :alternera_plugin_sdk -> "~> 0.10.7"
+            :alternera_plugin_editor -> "~> 0.10.3"
             :alternera_ui_kit -> "~> 0.10.1"
             _other -> "~> 0.10.0"
           end

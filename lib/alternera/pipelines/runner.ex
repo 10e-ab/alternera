@@ -163,6 +163,7 @@ defmodule Alternera.Pipelines.Runner do
   alias Alternera.Pipelines.OutsideWork
   alias Alternera.Pipelines.OverLimitNotices
   alias Alternera.Pipelines.PathParams
+  alias Alternera.Pipelines.PhasePlace
   alias Alternera.Pipelines.Runner.Error
   alias Alternera.Pipelines.Runner.Fill
   alias Alternera.Pipelines.Runner.Prepare
@@ -206,6 +207,7 @@ defmodule Alternera.Pipelines.Runner do
   alias Alternera.Proxy.TraceContext
   alias Alternera.Settings
   alias Alternera.SettingsCache
+  alias Alternera.StepWait
   alias Alternera.UpstreamUrl
 
   require Body
@@ -814,20 +816,27 @@ defmodule Alternera.Pipelines.Runner do
   """
   @spec steps(map()) :: [prepared_step()]
   def steps(pipeline) do
-    on_error = Map.get(pipeline, :on_error)
-
-    on_error_steps =
-      case on_error do
-        %{request: request, response: response} -> List.wrap(request) ++ List.wrap(response)
-        list when is_list(list) -> list
-        _none -> []
-      end
-
     flow = prepared_flow(pipeline)
-    catches = pivot_catches(pipeline) |> Enum.flat_map(&List.wrap(&1.steps))
 
-    Node.steps_in(flow.request ++ flow.response ++ catches ++ on_error_steps)
+    Node.steps_in(
+      flow.request ++ flow.response ++ catch_nodes(pipeline) ++ on_error_nodes(pipeline)
+    )
   end
+
+  @doc "The prepared nodes of a pipeline's On error, both preparations."
+  @spec on_error_nodes(map()) :: [map()]
+  def on_error_nodes(pipeline) do
+    case Map.get(pipeline, :on_error) do
+      %{request: request, response: response} -> List.wrap(request) ++ List.wrap(response)
+      list when is_list(list) -> list
+      _none -> []
+    end
+  end
+
+  @doc "The prepared nodes of the catches of the Try around a pipeline's pivot."
+  @spec catch_nodes(map()) :: [map()]
+  def catch_nodes(pipeline),
+    do: pipeline |> pivot_catches() |> Enum.flat_map(&List.wrap(&1.steps))
 
   # A prepared pipeline's flow. A pipeline prepared in the shape before the
   # flow (prepared `on_receive` and `on_send` lists, built by hand or
@@ -920,10 +929,12 @@ defmodule Alternera.Pipelines.Runner do
   @spec section_steps(map(), phase()) :: [prepared_step()]
   def section_steps(pipeline, phase), do: pipeline |> section_nodes(phase) |> Node.steps_in()
 
-  defp section_nodes(pipeline, phase) when phase in [:request, :request_body],
+  @doc "`section_steps/2` with the containers, as prepared."
+  @spec section_nodes(map(), phase()) :: [map()]
+  def section_nodes(pipeline, phase) when phase in [:request, :request_body],
     do: prepared_flow(pipeline).request
 
-  defp section_nodes(pipeline, phase) when phase in [:response, :response_body],
+  def section_nodes(pipeline, phase) when phase in [:response, :response_body],
     do: prepared_flow(pipeline).response
 
   defp phase_side(phase) when phase in [:request, :request_body], do: :request
@@ -5443,7 +5454,48 @@ defmodule Alternera.Pipelines.Runner do
     end
   end
 
-  defp run_step_ready(step, context, frame, timeout_ms, time_left_ms, dry_run?) do
+  # The tenant's variables, read before the step's own time starts. They are
+  # most often in memory; in a connection's process a read of the database
+  # ends with the step's time (`Alternera.StepWait`) and comes off it.
+  defp run_step_ready(%{tenant_vars?: true} = step, context, frame, timeout_ms, left_ms, dry_run?) do
+    if PhasePlace.inline?() do
+      started = System.monotonic_time(:microsecond)
+      read = tenant_vars_within(context, step, frame, left_ms)
+      us = System.monotonic_time(:microsecond) - started
+      frame = charge(frame, us)
+
+      case read do
+        {:ok, context} ->
+          [timeout, left] = for ms <- [timeout_ms, left_ms], do: max(ms - div(us, 1000), 1)
+          run_step_told(step, context, frame, timeout, left, dry_run?)
+
+        {:error, message} ->
+          spent = %{us: us, reductions: 0, outside: nil, memory: nil, claimed: nil}
+
+          settle(
+            {:failed, step_error(step, frame, "timeout", message), frame},
+            step,
+            frame,
+            left_ms < timeout_ms,
+            spent
+          )
+      end
+    else
+      context = with_tenant_vars(context, step, frame)
+      run_step_told(step, context, frame, timeout_ms, left_ms, dry_run?)
+    end
+  end
+
+  defp run_step_ready(step, context, frame, timeout_ms, time_left_ms, dry_run?),
+    do: run_step_told(step, context, frame, timeout_ms, time_left_ms, dry_run?)
+
+  defp tenant_vars_within(context, step, frame, left_ms) do
+    {:ok, StepWait.within(left_ms, fn -> with_tenant_vars(context, step, frame) end)}
+  rescue
+    error in StepWait.TimeoutError -> {:error, Exception.message(error)}
+  end
+
+  defp run_step_told(step, context, frame, timeout_ms, time_left_ms, dry_run?) do
     context =
       context
       |> Map.merge(%{
@@ -5478,7 +5530,6 @@ defmodule Alternera.Pipelines.Runner do
       })
       |> with_store_scope(frame.ex)
       |> with_ignore_cache(frame.ex)
-      |> with_tenant_vars(step, frame)
       |> with_recorded_refusal(step, frame, dry_run?)
       |> with_carried(step, frame)
       |> with_one_phase(frame)
@@ -5982,10 +6033,36 @@ defmodule Alternera.Pipelines.Runner do
     heap = heap_limit_words(step, phase, args)
 
     if Map.get(step, :run_in_task?) == true or heap != nil or
-         holds_file?(loaded(step, phase, args)),
+         holds_file?(loaded(step, phase, args)) or unstoppable_here?(step, args, context),
        do: invoke_in_task(step, phase, args, context, heap),
        else: invoke_watched(step, phase, args, context)
   end
+
+  # A phase that runs in the connection's own process reached a step that
+  # did not promise to return in time (`PhasePlace`), or one that did and
+  # gets large values to work on: it gets a task, which its timeout can end.
+  # One that stops itself (`stoppable?`) promises nothing by that: a Script
+  # that calls a pipeline runs it in the process that asked.
+  defp unstoppable_here?(step, args, context) do
+    PhasePlace.inline?() and
+      (Map.get(step, :inline?) != true or PhasePlace.large_values?(context) or
+         filled_unstoppable?(step, args, context))
+  end
+
+  # The step promised on the settings it was prepared with; one whose plugin
+  # decides by them (`inline?/1`) and that a Configuration step has filled in
+  # is asked again on those it runs with.
+  defp filled_unstoppable?(%{fill: %{}, module: module} = step, [_arg, opts, _context], context) do
+    with true <- function_exported?(module, :inline?, 1),
+         {:ok, filled, _adapter} when filled != opts <-
+           Fill.opts(step, opts, Map.get(context, :directives, %{})) do
+      not StepKinds.inline?(module, filled)
+    else
+      _as_prepared -> false
+    end
+  end
+
+  defp filled_unstoppable?(_step, _args, _context), do: false
 
   # An inline step under the watchdog (`Pipelines.StepWatchdog`): armed
   # with its time left before the call and disarmed after, in a process
@@ -5996,14 +6073,18 @@ defmodule Alternera.Pipelines.Runner do
   #
   # A claim on the held-bytes budget it makes waits at most a second and
   # half its time (`BodyClaim.put_inline_wait/1`): this process may carry
-  # other exchanges.
+  # other exchanges. In a connection's process the step's other waits end
+  # with its time (`Alternera.StepWait`).
   defp invoke_watched(step, phase, args, context) do
-    waited = BodyClaim.put_inline_wait(Map.get(context, :time_left_ms, @default_timeout_ms))
+    time_left = Map.get(context, :time_left_ms, @default_timeout_ms)
+    waited = BodyClaim.put_inline_wait(time_left)
 
     try do
       case StepWatchdog.arm(step, phase, context) do
         nil ->
-          run_materialized(step, phase, args)
+          if PhasePlace.inline?(),
+            do: StepWait.within(time_left, fn -> run_materialized(step, phase, args) end),
+            else: run_materialized(step, phase, args)
 
         armed ->
           try do
@@ -6165,6 +6246,7 @@ defmodule Alternera.Pipelines.Runner do
     end
   rescue
     error in UnresolvedVariableError -> {:error, UnresolvedVariableError.type(), error.message}
+    error in StepWait.TimeoutError -> {:error, "timeout", Exception.message(error)}
   end
 
   defp materialize(body) when is_tuple(body), do: Body.read(body)
@@ -7525,8 +7607,6 @@ defmodule Alternera.Pipelines.Runner do
         )
     end
   end
-
-  defp with_tenant_vars(context, _step, _frame), do: context
 
   # The parts of the exchange this step can leave a stamped secret
   # reference in (`SecretParts`): its own references' parts when it runs
@@ -9227,7 +9307,9 @@ defmodule Alternera.Pipelines.Runner do
   # `fresh_scope/2` clears a call's returns by this key's shape.
   defp call_return_key(side, scope), do: "call-return:#{side}:#{scope}"
 
-  defp callee_nodes(callee, side) do
+  @doc "The prepared nodes a call of `callee` runs on `side` of its caller."
+  @spec callee_nodes(map(), :request | :response) :: [map()]
+  def callee_nodes(callee, side) do
     case prepared_flow(callee) do
       %{call: %{^side => nodes}} -> nodes
       flow -> if side == :request, do: flow.request, else: flow.response
@@ -11094,9 +11176,10 @@ defmodule Alternera.Pipelines.Runner do
   # `callees` (the ones its pipeline carries, `CallTargets.with_callees/2`:
   # a test run's pipelines, a preview's drafts; or the run's own), else
   # the tenant's.
-  defp needs_callee(%{opts: %{callee: %{} = callee}}, _callees), do: {:ok, callee}
+  @doc false
+  def needs_callee(%{opts: %{callee: %{} = callee}}, _callees), do: {:ok, callee}
 
-  defp needs_callee(step, callees) do
+  def needs_callee(step, callees) do
     tenant_id =
       step
       |> Map.get(:contexts, %{})

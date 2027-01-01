@@ -87,10 +87,13 @@ defmodule Alternera.Matching do
   that the module still enforces (`Pipelines.Access.live_refusal/2`); 18,
   the Validate API step's prepared operations hold each path's `segments`
   and `names` instead of its `tokens`, without which the step fails on
-  every message it looks an operation up for.
+  every message it looks an operation up for; 19,
+  a prepared step carries `inline?`, without which a phase
+  `Pipelines.PhasePlace` lets run in the connection's process runs each of
+  its steps in a task of its own.
   """
   @spec semantics_version() :: pos_integer()
-  def semantics_version, do: 18
+  def semantics_version, do: 19
 
   @doc """
   The facts a compiled clause head may prove for `conditions` and a

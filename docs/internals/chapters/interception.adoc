@@ -3566,9 +3566,12 @@ its recorded outcome (<<observability>>).
 Where the phases run, so that a kill never takes a client's connection:
 on HTTP/2 the request-phase decision is a task the codec does not wait
 for (<<h2-pending-decision>>) and monitors; on HTTP/1.1
-the connection process hands the decision to its phase process and waits
-for it (`H1PoolForwarder.decide_in_task/2`, `PhaseTask.kept/2`), since it
-has one request in flight and nothing to serve meanwhile. It first asks for the decision in its own
+the connection process makes the decision itself when every step it may
+reach promises to return in time (<<pipeline-phase-place>>), and otherwise
+hands it to its phase process and waits
+for it (`H1PoolForwarder.decide/3`, `PhaseTask.kept/2`), since it
+has one request in flight and nothing to serve meanwhile. Before it hands
+one over it asks for the decision in its own
 process (`PipelineHook.decide_without_steps/4`): `decide/4` with
 `Engine.no_steps_option/0`, under which `apply_pipelines/3` returns only
 for a request that ends on the host check (no pipeline of the tenant
@@ -3582,9 +3585,10 @@ and its exit cost more than the decision. Only `:steps` runs outside the
 connection process.
 
 The HTTP/1.1 connection process keeps one phase process for as long as
-the connection lasts (`PhaseTask.kept/2`), under the same supervisors as
-the tasks, and runs the decision and every response-side phase of each
-exchange in it: a task for each phase was a process started through a
+the connection lasts (`PhaseTask.kept/2`), started by the first phase that
+needs it, under the same supervisors as
+the tasks, and runs in it the decision and every response-side phase
+that may not run inline: a task for each phase was a process started through a
 supervisor and its exit twice or more a request, and in a load run with a
 headers pipeline those starts were most of what a pipeline added to a
 request's CPU. A phase finds the process as it would find a new task.
@@ -3629,8 +3633,9 @@ the exchange's owner (`pipeline_owner` on the request), so a flight the
 decision leads, a cache step's or a response cache's, is led by the
 connection and outlives the task. The response-side phases (the response
 head's steps, a held request or response body's steps, On error for an
-upstream failure) run outside the connection too: on HTTP/1.1 in the
-phase process, waited for (`Streaming.PhaseTask.phase/3`), on HTTP/2 in a task the
+upstream failure) run outside the connection too: on HTTP/1.1, unless they
+may run inline, in the
+phase process, waited for (`Streaming.PhaseTask.phase/4`), on HTTP/2 in a task the
 codec does not wait for, with the stream's upstream events queued behind
 it (<<h2-pending-phase>>), except the cases that section lists, which
 the loop waits for or runs itself. An On
@@ -3648,6 +3653,91 @@ measured. The watchdog is also enabled in a pipeline test run's task
 the editor's own process is not armed, and there a step's overrun is
 discarded after the fact (`overrun/6`). The `stoppable?` flag does not
 decide whether the editor shows the Timeout field: every step has one.
+
+[[pipeline-phase-place]]
+===== Where a phase runs on HTTP/1.1
+
+Handing a phase to the phase process and getting its result back (two
+messages, each copied, and two waits for a scheduler) costs more CPU than
+a phase of a few small steps does. So a plugin may promise that its steps
+return in time and leave nothing in their process (`inline: true` on `use
+Alternera.Plugin`, with `inline?/1` where the settings decide,
+xref:plugins.adoc#plugin-sdk-call-shape[The call shape]), and
+`Pipelines.PhasePlace` lets a phase run in the connection's own process
+(`PhaseTask.inline/1`) when every step it may reach made the promise or
+runs in a task of its own (`run_in_task?`). `Runner.Prepare` keeps the
+answer on the prepared step (`inline?`), false for a plugin that says
+nothing. A step a Configuration step has filled in, whose plugin decides by
+settings, is asked again when it runs, on the settings it got.
+
+A step whose answer is mostly in memory keeps its promise through
+`Alternera.StepWait`: Store (but not its `list`, which may copy 1,000
+values), Authorize, Pass client identity and Resource lookup. The runner sets
+the step's time around an inline call (`StepWait.within/2`), and the code
+that may wait goes through it. A call to another process or node
+(`StepWait.call/3`, `erpc/5`: a store's writer or the owner of a synchronized
+key, the token cache) waits no longer than the step has left. A database read
+or write (`StepWait.run/1`: a persistent store's entries, the store settings,
+the auth profiles and variables, the signing key, a resource record) runs in
+a task that is killed then. The tenant variables a step refers to are read before
+it, within its time and off it (`run_step_ready/6`). Either way the step fails with `timeout`. A value
+found in memory passes neither, and outside an inline step both only run what
+they are given.
+
+What a phase may reach (`PhasePlace.needs_process?/2`): the steps of its
+side with a context for the phase, in a Choice's branches and a Try's
+catches too, the catches around the pivot, On error, and every step of a
+pipeline a Call runs, at any depth. The response head phase of more than
+one pipeline counts their body steps too, since an answer an inner
+pipeline makes there gets the outer ones' body steps in the same phase. A callee that is not found, any other
+construct (For each, Async), any other container (a cache, a Throttle, a
+Circuit breaker) and a response cache around the Upstream keep the phase
+process. A Close follows the step it closes: a Circuit breaker step's needs
+no process, a Throttle's or a Response cache's does. So does a body phase whose body is coded, held in a file or over
+the inline threshold (`BodyStorage.inline_threshold/0`), and any later
+phase of an exchange that keeps its request body in a file: what such a
+phase leaves as garbage would be the connection's.
+
+The later phases ask this of the applied pipelines
+(`PhasePlace.phase_inline?/4`). Before the decision nothing has matched, so
+`PhasePlace.decision/3` looks the request's host up in an index of the
+hosts of the pipelines that need the process, kept in `:pipelines_cache`
+under `{tenant_id, :host_has_pipelines, :process_index}`, which every
+change of the tenant's pipelines removes with the other host entries. A
+pipeline that goes on to the next and has a step that may write the URL
+(`writes_url?`, or a Call) is in the index too as soon as any pipeline needs
+the process, since the cascade then matches the pipelines of the new host. A
+request that finds no index is decided in the phase process, and a task
+builds it from the engine's list (`PhasePlace.learn_later/1`), one at a
+time and no request waiting; an index that could not be kept is not tried
+again for a second. The index holds for one evaluation mode. A compiled
+tenant's requests run the module, not that list, so the build (which may
+read the database there) compares the revisions of the two
+(`pipelines_metadata/0`), and after a save every host needs the process
+until the tenant is compiled again. Only Live is
+indexed: a draft, an environment with a set of its own, a trigger's given
+pipelines, a pinned version and a simulated call are decided in the phase
+process.
+
+An inline phase runs with the caller's process dictionary, which is put
+back after it, log metadata included (the random state goes on), and
+answers a raise, a throw or an
+exit as the phase process does. The step watchdog is not armed in it, and
+the decision bound does not apply: a step that breaks its promise holds
+its client's connection until it returns, and its late result is then
+discarded as a `timeout` (`overrun/6`), under the step's policy. A step
+that made no promise can still be reached inline, when a save comes
+between the question and the run: `Runner.invoke/4` then runs it in a task
+its time left kills, a `timeout` under the step's own policy rather than
+the end of the decision. So does a step that promised but whose variables,
+earlier outputs, inputs, context and error are together over the inline
+threshold (`PhasePlace.large_values?/1`). A connection whose heap is over
+65,536 words after an inline phase is collected, as the phase process is
+after every phase.
+
+`config :alternera, :inline_pipeline_phases, false` (default true) keeps
+every phase in the phase process. HTTP/2 runs no phase inline this way:
+its codec serves other streams meanwhile.
 
 [[pipeline-calls]]
 ==== Pipeline calls

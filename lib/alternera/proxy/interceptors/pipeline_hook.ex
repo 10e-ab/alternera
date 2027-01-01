@@ -38,6 +38,11 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
   @callback max_call_depth() :: pos_integer()
   @callback max_step_timeout_ms() :: pos_integer()
   @callback decision_pdict_entries() :: [{term(), term()}]
+  @callback inline_pdict_entries() :: [{term(), term()}]
+  @callback decision_place(map(), String.t() | nil, keyword()) :: :inline | :process | :unknown
+  @callback learn_decision_place(String.t()) :: :ok
+  @callback phase_inline?([map()], phase(), term(), exchange() | nil) :: boolean()
+  @callback small_body?(term()) :: boolean()
   @callback kill_pending?() :: boolean()
   @callback stopped_decision(pid(), map()) :: {:ok, map()} | :none
   @callback decision_failed(map(), String.t(), String.t()) :: map()
@@ -195,6 +200,35 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
   (`Pipelines.StepWatchdog`), and a test's own engine instance.
   """
   def decision_pdict_entries, do: impl().decision_pdict_entries()
+
+  @doc """
+  `decision_pdict_entries/0` for a phase that runs in the connection's own
+  process (`Proxy.Streaming.PhaseTask.inline/1`): in place of the mark that
+  lets a timeout stop the process, the one that says nothing may.
+  """
+  def inline_pdict_entries, do: impl().inline_pdict_entries()
+
+  @doc """
+  Whether the decision for `request` may be made in the connection's own
+  process (`Pipelines.PhasePlace.decision/3`): `:inline`, `:process`, or
+  `:unknown`, which is `:process` with `learn_decision_place/1` after it.
+  """
+  def decision_place(request, tenant_id, opts),
+    do: impl().decision_place(request, tenant_id, opts)
+
+  @doc "Works out what `decision_place/3` answers for the tenant's next requests."
+  def learn_decision_place(tenant_id), do: impl().learn_decision_place(tenant_id)
+
+  @doc """
+  Whether `phase` of the applied pipelines may run in the connection's own
+  process, on `body` (`{body, content_encoding}`, nil for a head phase)
+  within `exchange` (`Pipelines.PhasePlace.phase_inline?/4`).
+  """
+  def phase_inline?(pipelines, phase, body, exchange),
+    do: impl().phase_inline?(pipelines, phase, body, exchange)
+
+  @doc "Whether a body is small enough to work on in the connection's own process."
+  def small_body?(body), do: impl().small_body?(body)
 
   @doc """
   Whether a step's timeout is about to kill the calling process for a

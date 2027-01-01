@@ -664,7 +664,7 @@ Option A, with these decisions taken while building:
   process the connection keeps for all its phases, `PhaseTask.kept/2`;
   the internals guide has the detail.)
 - **The response side on both doors** runs each phase in a task the
-  codec *waits for* (`Streaming.PhaseTask.phase/3`): the response head's
+  codec *waits for* (`Streaming.PhaseTask.phase/4`): the response head's
   steps, a held request or response body's steps, and On error for an
   upstream failure. This departs from the plan above, which had the
   HTTP/2 response head phase as a task the loop does not wait for, with
@@ -836,3 +836,16 @@ the loop. The test's
 `Sleeper` returned `{:ok, message, %{}}` from its head callbacks, which
 is not a step result and only passed under `policy: :continue`; it
 returns `{:cont, message}` now.
+
+## Steps that promise to return in time (2027-01-01)
+
+Handing each HTTP/1.1 phase to the kept phase process costs about 27 µs of
+CPU, which for a pipeline of a few small steps is most of what the phase
+costs. A plugin can now promise that its steps return in time (`inline:
+true`), and a phase made only of such steps runs in the connection's own
+process, where the watchdog is not armed and a broken promise holds that
+client's connection. Every other phase is enforced as above, and a step
+that made no promise is stopped even when an inline phase reaches it. The
+promise is opt-in so that a plugin whose author says nothing is always
+stopped. The mechanism is described in the internals guide, "Where a
+phase runs on HTTP/1.1".

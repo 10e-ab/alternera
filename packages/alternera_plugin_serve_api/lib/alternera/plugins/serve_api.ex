@@ -42,7 +42,8 @@ defmodule Alternera.Plugins.ServeApi do
     name: "Serve API definition",
     description:
       "Answers the request with an API definition from the APIs tab, its whole OpenAPI document as JSON or YAML, with the schemas it refers to. Put it in a pipeline at a path such as /openapi.json. Before only.",
-    settings: :cast
+    settings: :cast,
+    inline: true
 
   require Logger
 

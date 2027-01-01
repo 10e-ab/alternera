@@ -52,7 +52,8 @@ defmodule Alternera.Plugins.Respond do
       "Answers the exchange with a status, headers and a body. In Before: answers early, the upstream is not contacted. In the Implementation's own steps: the response the pipeline makes. In After: replaces the response that came back. In a catch or On error: answers the error.",
     directional: true,
     any_phase: true,
-    exchange: true
+    exchange: true,
+    inline: true
 
   @behaviour Alternera.Plugin.Provisional.Analysis
 

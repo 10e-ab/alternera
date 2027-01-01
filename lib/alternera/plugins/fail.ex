@@ -32,7 +32,8 @@ defmodule Alternera.Plugins.Fail do
       "Raises an error of a chosen type, with a message and optionally a status, for a try's catch or On error to handle.",
     any_phase: true,
     exchange: true,
-    settings: :cast
+    settings: :cast,
+    inline: true
 
   @behaviour Alternera.Plugin.Provisional.Analysis
 

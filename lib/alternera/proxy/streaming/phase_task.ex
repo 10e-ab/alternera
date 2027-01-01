@@ -6,13 +6,15 @@ defmodule Alternera.Proxy.Streaming.PhaseTask do
   phase that hangs ends at the bound (`bound_ms/0`) with an answer instead
   of a held socket (`docs/design/STEP_TIMEOUT_ENFORCEMENT.md`).
 
-  The HTTP/1.1 forwarder runs the request decision (`kept/2`) and every
-  response-side phase (`phase/3`) in one process it keeps for the
-  connection, and waits: its connection process serves one exchange at a
-  time, so the phases of an exchange and of the next ones on the
-  connection share that process, which each phase finds as a task would
-  be (`kept/2`). The HTTP/2 codec serves every stream of a
-  connection, so it waits (`run/2`) only for the rules on a body that went
+  The HTTP/1.1 forwarder runs a phase whose every step promises to return
+  in time in its own process (`inline/1`, `Pipelines.PhasePlace`), since
+  handing it over costs more than such a phase does. It runs any other
+  request decision (`kept/2`) and later phase (`phase/4`) in one process it
+  keeps for the connection, and waits: its connection process serves one
+  exchange at a time, so the phases of an exchange and of the next ones on
+  the connection share that process, which each phase finds as a task would
+  be (`kept/2`). The HTTP/2 codec serves every stream of a connection, so
+  it waits (`run/2`) only for the rules on a body that went
   over its hold and when `H2HolderCodec`'s cap on phases pending is
   reached; otherwise it starts a phase with `start/1` and goes on serving
   the other streams, and turns what comes back (the task's
@@ -141,6 +143,38 @@ defmodule Alternera.Proxy.Streaming.PhaseTask do
   """
   @spec run((-> term()), label()) :: result()
   def run(fun, label), do: run_in_task(fun, label)
+
+  @doc """
+  `fun` in the calling process, for a phase whose steps all promise to
+  return in time: nothing can stop it here. Answers as `kept/2` does,
+  `{:ok, result}` or `{:raised, kind, reason, stacktrace}`. The phase finds
+  the caller's process dictionary with the mark of an inline phase
+  (`PipelineHook.inline_pdict_entries/0`), and the caller finds its own,
+  log metadata included, as it was, except for the random state, which goes
+  on from where the phase left it. A phase that left a large heap is
+  collected after, as the kept process is after every phase: the connection
+  may be idle next, for as long as the client keeps it open.
+  """
+  @spec inline((-> term())) :: result()
+  def inline(fun) do
+    saved = Process.get()
+    Enum.each(PipelineHook.inline_pdict_entries(), fn {key, value} -> Process.put(key, value) end)
+    result = caught(fun)
+    seed = Process.get(:rand_seed)
+    reset_pdict(saved)
+    if seed, do: Process.put(:rand_seed, seed)
+    collect_large()
+    result
+  end
+
+  # 512 KiB on a 64-bit VM: what a phase of a few small steps never reaches.
+  @large_heap_words 65_536
+
+  defp collect_large do
+    {:total_heap_size, words} = Process.info(self(), :total_heap_size)
+    if words > @large_heap_words, do: :erlang.garbage_collect()
+    :ok
+  end
 
   # The caller's kept process, in its process dictionary: the handle is
   # this module's own, read and written here only, and a connection
@@ -374,20 +408,24 @@ defmodule Alternera.Proxy.Streaming.PhaseTask do
 
   @doc """
   A phase on `exchange` (the response head's steps, a held body's, On
-  error for an upstream failure) through `kept/2`: `{:ok, result}` is what
+  error for an upstream failure) through `inline/1` when `inline?`, else
+  through `kept/2`: `{:ok, result}` is what
   `phase` returned, or re-raised here when it raised, so the caller's own
   handling applies; `{:stopped, exchange}` the exchange with the stop a
   phase that could not run leaves (a step's timeout killed the task, it
   died, or it ran past the bound), which the caller serves as a stop its
   steps made (`PipelineHook.stop/1`).
   """
-  @spec phase(PipelineHook.exchange() | nil, label(), (-> term())) ::
+  @spec phase(PipelineHook.exchange() | nil, label(), (-> term()), boolean()) ::
           {:ok, term()} | {:stopped, PipelineHook.exchange()}
-  def phase(exchange, label, phase), do: settle(kept(phase, label), exchange, label)
+  def phase(exchange, label, phase, inline? \\ false) do
+    result = if inline?, do: inline(phase), else: kept(phase, label)
+    settle(result, exchange, label)
+  end
 
   @doc """
   What a phase's task came back with (`run/2`'s result, or the answer,
-  `:DOWN` or bound of a `start/1` task) as `phase/3` answers it: `{:ok,
+  `:DOWN` or bound of a `start/1` task) as `phase/4` answers it: `{:ok,
   result}`, re-raised when the phase raised, or `{:stopped, exchange}`.
   """
   @spec settle(result(), PipelineHook.exchange() | nil, label()) ::

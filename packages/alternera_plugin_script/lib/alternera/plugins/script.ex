@@ -97,7 +97,8 @@ defmodule Alternera.Plugins.Script do
     name: "Script",
     description:
       "Runs a Lua script on the body as a string and sends on the string it returns: for a change Transform's actions cannot express, on JSON, XML or any other body. It can also set named values in its outputs table, each written where its To row says.",
-    settings: :cast
+    settings: :cast,
+    inline: true
 
   require Logger
 
@@ -524,6 +525,21 @@ defmodule Alternera.Plugins.Script do
   def stream_hold(%{records: true}), do: nil
   def stream_hold(_opts), do: "Full body mode: the script runs on the whole body"
 
+  @doc """
+  Whether a step returns in time wherever it runs (`use Alternera.Plugin`'s
+  `inline:`): the script runs in a process of its own that its time left
+  ends, but a pipeline it calls runs in the process that asked
+  (`Script.Sandbox.run_with_calls/5`), so a source that names `pipeline` at
+  all does not. One that does not name it gets no `pipeline.call`
+  (`calls/3`), so a name it computes cannot reach one.
+  """
+  @spec inline?(map()) :: boolean()
+  def inline?(%{source: source}) when is_binary(source), do: not names_pipeline?(source)
+
+  def inline?(_opts), do: true
+
+  defp names_pipeline?(source), do: String.contains?(source, "pipeline")
+
   @impl true
   def call(_inputs, %{source: nil}, _context), do: {:skip, :no_script}
 
@@ -659,42 +675,14 @@ defmodule Alternera.Plugins.Script do
     end
   end
 
-  # A returned `json` table's edits (`Script.JsonEdits`) applied to the
-  # body's document in this process: the edited document is the body to
-  # write (`Plugin.Location.write/3` takes it as `JsonDoc.body/1`, a body
-  # edited over its file staying a document the host writes out); no
-  # edits leave the body as it came, unwritten.
-  defp json_edited({:ok, {:json_edits, []}, content_type}, _doc, body, _context),
-    do: {:ok, body, content_type}
-
-  defp json_edited({:ok, {:json_edits, edits}, content_type}, %JsonDoc{} = doc, _body, context) do
-    case apply_edits(doc, edits) do
-      {:ok, edited} ->
-        {:ok, edited, content_type}
-
-      {:error, reason} ->
-        Logger.error(
-          "Script step #{inspect(Map.get(context, :step_id))}: could not write json back: " <>
-            inspect(reason)
-        )
-
-        {:error, {:result, "json could not be written back to the body: #{reason}"}}
-    end
-  end
-
-  defp json_edited(result, _doc, _body, _context), do: result
-
-  defp apply_edits(doc, edits) do
-    Enum.reduce_while(edits, {:ok, doc}, fn edit, {:ok, doc} ->
-      case apply_edit(doc, edit) do
-        {:ok, doc} -> {:cont, {:ok, doc}}
-        {:error, _reason} = error -> {:halt, error}
-      end
-    end)
-  end
-
-  defp apply_edit(doc, {:put_raw, segments, raw}), do: JsonDoc.put_raw(doc, segments, raw)
-  defp apply_edit(doc, {:remove, segments}), do: JsonDoc.remove(doc, segments)
+  # A returned `json` table with nothing changed leaves the body as it came,
+  # unwritten. One with changes comes as the edited document
+  # (`Script.Lua` applied the edits in the script's own process, within its
+  # time and memory), which is the body to write (`Plugin.Location.write/3`
+  # takes it as `JsonDoc.body/1`, a body edited over its file staying a
+  # document the host writes out).
+  defp json_edited({:ok, :json_unchanged, content_type}, body), do: {:ok, body, content_type}
+  defp json_edited(result, _body), do: result
 
   # What the script returned, as the step's `body` output: a body edited
   # through its document is that body's text when it is in memory, and
@@ -807,7 +795,7 @@ defmodule Alternera.Plugins.Script do
     {secret_read?, result} = split_secret_read(result)
     {values, result} = split_outputs(result)
     {result, counts} = record_counts(result)
-    result = json_edited(result, Map.get(docs, :own), body, context)
+    result = json_edited(result, body)
 
     result
     |> encoded_type(body)
@@ -1052,7 +1040,7 @@ defmodule Alternera.Plugins.Script do
     do: settle_failure(failure, limits, context)
 
   # The write of what the script returned, to its place (`settle/6`).
-  # A body edited through `json` (`json_edited/4`) is written here even
+  # A body edited through `json` (`json_edited/2`) is written here even
   # under a target row: its `body` output is none for a body held in a
   # file (`returned_value/1`), so the row would have nothing to write, and
   # the SDK skips a row whose place the step wrote itself.
@@ -1170,10 +1158,8 @@ defmodule Alternera.Plugins.Script do
   # on the script's own edits to its tables; the script then reads what
   # the call left. Nil when the runner offers none (a test, a preview).
   defp calls(context, opts, mode) do
-    case Calls.start(context) do
-      nil -> nil
-      handle -> calls(handle, context, opts, mode)
-    end
+    handle = if names_pipeline?(opts.source), do: Calls.start(context)
+    if handle, do: calls(handle, context, opts, mode)
   end
 
   defp calls(handle, context, opts, mode) do

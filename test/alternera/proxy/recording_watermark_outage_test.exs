@@ -125,6 +125,9 @@ defmodule Alternera.Proxy.RecordingWatermarkOutageTest do
     on_exit(fn -> :telemetry.detach(handler) end)
 
     assert RecordingWatermark.hold(ctx.spec, "t") == :shed
-    assert_receive {:event, %{wait_ms: 0}, %{reason: :high_water, shed: true}}
+    # Measured, so a busy machine may make it a few milliseconds; a wait for
+    # the flusher, of which there is none here, would not end.
+    assert_receive {:event, %{wait_ms: wait_ms}, %{reason: :high_water, shed: true}}
+    assert wait_ms < 100
   end
 end

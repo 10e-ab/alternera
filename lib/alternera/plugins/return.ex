@@ -33,7 +33,8 @@ defmodule Alternera.Plugins.Return do
       "Ends a called pipeline's flow: its value (a template, or a place it reads) is the result of the Call step that ran the pipeline. Outside a call it ends the current side's steps.",
     any_phase: true,
     exchange: true,
-    settings: :cast
+    settings: :cast,
+    inline: true
 
   alias Alternera.Plugin.Inputs
   alias Alternera.Plugin.Location

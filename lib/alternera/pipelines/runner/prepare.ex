@@ -1722,6 +1722,9 @@ defmodule Alternera.Pipelines.Runner.Prepare do
             follows?: follows?,
             stoppable?: optional_flag.(:stoppable?),
             run_in_task?: optional_flag.(:run_in_task?),
+            # It may run in the connection's own process, where nothing can
+            # stop it (`Pipelines.PhasePlace`).
+            inline?: StepKinds.inline?(module, opts),
             # The codec runs the step's body phase for a body it could not
             # hold, for the step to fail (the `body_required: true` trait).
             body_required?: optional_flag.(:body_required?),

@@ -2038,7 +2038,7 @@ defmodule Alternera.Plugins.Script.Lua do
        when is_binary(content_type) or is_nil(content_type) do
     if :luerl.get_private(@body_target, st) == true and
          json_root(st, :luerl.get_private(@own, st)) == {:scalar, value},
-       do: {:ok, {:json_edits, []}, content_type},
+       do: {:ok, :json_unchanged, content_type},
        else: result(value, content_type, st, markers)
   end
 
@@ -2081,8 +2081,11 @@ defmodule Alternera.Plugins.Script.Lua do
 
   defp json_result(root, own, content_type, st, markers) do
     case JsonEdits.edits(root, own, st, markers, Limits.cap(st)) do
+      {:edits, []} ->
+        {:ok, :json_unchanged, content_type}
+
       {:edits, edits} ->
-        {:ok, {:json_edits, edits}, content_type}
+        edited(JsonEdits.apply_edits(json_doc(st, own), edits), content_type)
 
       {:whole, text} ->
         case Limits.check(byte_size(text), st) do
@@ -2095,6 +2098,13 @@ defmodule Alternera.Plugins.Script.Lua do
       {:error, {:result, "json cannot be written as JSON: #{Exception.message(error)}"}}
   catch
     {:too_large, _cap} -> :memory_limit
+  end
+
+  defp edited({:ok, doc}, content_type), do: {:ok, doc, content_type}
+
+  defp edited({:error, reason}, _content_type) do
+    Logger.error("A script's json could not be written back: #{inspect(reason)}")
+    {:error, {:result, "json could not be written back to the body: #{reason}"}}
   end
 
   defp not_a_string(value, markers) do
