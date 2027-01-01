@@ -819,9 +819,6 @@ defmodule Alternera.JsonSchema do
   @containers ~w(properties patternProperties additionalProperties items prefixItems
                  items_as_prefix additionalItems unevaluatedProperties unevaluatedItems)a
 
-  # `JSV` flattens only the top-level list: a branch's errors (allOf's
-  # `invalidated`, if's `after_errors`) are a deep list when the branch
-  # failed in more than one place.
   # A failure `RefOnce` kept stands in the errors once for each way to it
   # and is listed the first time it is met: a later one gives `:listed`,
   # which keeps the keyword around it from adding a message of its own.
@@ -835,6 +832,9 @@ defmodule Alternera.JsonSchema do
     end
   end
 
+  # `JSV` flattens only the top-level list: a branch's errors (allOf's
+  # `invalidated`, if's `after_errors`) are a deep list when the branch
+  # failed in more than one place.
   defp jsv_errors(errors), do: errors |> :lists.flatten() |> Enum.flat_map(&jsv_error/1)
 
   defp jsv_error({RefOnce, number, errors}) do
