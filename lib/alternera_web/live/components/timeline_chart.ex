@@ -496,20 +496,27 @@ defmodule AlterneraWeb.Components.TimelineChart do
                 />
                 <.legend_button
                   series="1"
+                  color="border-[#56B4E9]"
+                  dash="border-solid"
+                  label="Connections"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="2"
                   color="border-[#E69F00]"
                   dash="border-solid"
                   label="WebSocket messages"
                   chart_id={@id}
                 />
                 <.legend_button
-                  series="2"
+                  series="3"
                   color="border-[#009E73]"
                   dash="border-solid"
                   label="WebSocket sessions"
                   chart_id={@id}
                 />
                 <.legend_button
-                  series="3"
+                  series="4"
                   color="border-[#CC79A7]"
                   dash="border-solid"
                   label="Test executions"

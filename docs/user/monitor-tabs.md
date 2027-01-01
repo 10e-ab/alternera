@@ -649,8 +649,9 @@ The cards, top to bottom:
   error counts for the HTTP exchange, connection, WebSocket message,
   WebSocket session and test execution buffers, installation-wide, a **Database
   Queue Time** card and **DB Queue Timeouts** tiles for the traffic and
-  main pools, and a **Current minute** block. There is no drop counter,
-  because recording applies backpressure and never drops rows.
+  main pools, and a **Current minute** block. There is no drop counter:
+  a full buffer makes traffic wait, unless the database is away and the
+  tenant's **Database outage** setting says otherwise.
 
 ### The timeline
 

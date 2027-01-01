@@ -1936,8 +1936,8 @@
           <h3 class="text-lg font-medium text-gray-900 dark:text-white">Recording Pipeline</h3>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
             The recording buffers are shared by every tenant, so everything here is the whole
-            installation's — not this tenant's. Buffer depth is sampled once a second. Recording
-            never drops — a rising depth means writes are falling behind traffic
+            installation's — not this tenant's. Buffer depth is sampled once a second. A full
+            buffer makes traffic wait — a rising depth means writes are falling behind traffic
           </p>
         </div>
         <div class="flex items-center gap-2">
