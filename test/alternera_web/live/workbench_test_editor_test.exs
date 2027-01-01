@@ -121,10 +121,19 @@ defmodule AlterneraWeb.WorkbenchTestEditorTest do
   defp session_key(tenant, "test:" <> id), do: Sessions.key(tenant.id, :test, id)
 
   defp participants(tenant, key) do
+    ask_session(tenant, key, [], &Session.snapshot(&1).participants)
+  end
+
+  # What `ask` gets from the tab's session, `none` when it has none. One that
+  # nobody is in any more stops after `:editing_idle_ms` (100 ms in tests), so
+  # it can end between the lookup and the call; one that crashed still fails.
+  defp ask_session(tenant, key, none, ask) do
     case Sessions.lookup(session_key(tenant, key)) do
-      nil -> []
-      pid -> Session.snapshot(pid).participants
+      nil -> none
+      pid -> ask.(pid)
     end
+  catch
+    :exit, {reason, _call} when reason in [:noproc, :normal] -> none
   end
 
   defp draft(tenant, key) do
@@ -135,7 +144,7 @@ defmodule AlterneraWeb.WorkbenchTestEditorTest do
   # The session has applied what the editor sent, and the Workbench has
   # handled what the editor told it.
   defp settle(view, tenant, key) do
-    if pid = Sessions.lookup(session_key(tenant, key)), do: :sys.get_state(pid)
+    _ = ask_session(tenant, key, nil, &:sys.get_state/1)
     _ = render(view)
     :ok
   end
