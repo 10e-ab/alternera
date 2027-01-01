@@ -2277,9 +2277,10 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
   # A hold waits in the held-bytes budget's line (this process carries one
   # exchange), and leaves it when the client hangs up meanwhile
-  # (`Streaming.PeerClosed`).
-  defp claim_wait(state),
-    do: [wait: true, gone?: PeerClosed.check(state.inbound_transport, state.inbound_socket)]
+  # (`Streaming.PeerClosed`). The socket is asked only while the hold waits:
+  # over TLS that is a call to another process.
+  defp claim_wait(%{inbound_transport: transport, inbound_socket: socket}),
+    do: [wait: true, gone?: fn -> PeerClosed.closed?(transport, socket) end]
 
   defp rewrite_request_body(state, parsed, pipelines) do
     # The tenant's cap, or the largest body limit of the pipelines that

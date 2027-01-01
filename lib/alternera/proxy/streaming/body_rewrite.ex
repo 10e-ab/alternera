@@ -315,7 +315,7 @@ defmodule Alternera.Proxy.Streaming.BodyRewrite do
   (`HeldBytesBudget.claim_waiting/3`): an HTTP/1.1 connection's codec,
   whose process carries one exchange at a time, so waiting stalls no
   other. Without it, a codec that carries other streams (HTTP/2) is
-  refused at once. `gone?:` (`Streaming.PeerClosed.check/2`) ends the wait
+  refused at once. `gone?:` (`Streaming.PeerClosed.closed?/2`) ends the wait
   early when the client hangs up; the body is then not held, as when the
   wait runs out.
   """

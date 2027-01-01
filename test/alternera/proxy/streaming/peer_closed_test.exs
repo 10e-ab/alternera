@@ -21,6 +21,37 @@ defmodule Alternera.Proxy.Streaming.PeerClosedTest do
     {client, server}
   end
 
+  defp tls_pair do
+    peer = [key: {:namedCurve, :secp256r1}, digest: :sha256]
+    chain = %{root: peer, intermediates: [], peer: peer}
+
+    %{server_config: config} =
+      :public_key.pkix_test_data(%{server_chain: chain, client_chain: chain})
+
+    {:ok, listen} =
+      :ssl.listen(
+        0,
+        [:binary, active: false, ip: {127, 0, 0, 1}] ++ Keyword.take(config, [:cert, :key])
+      )
+
+    {:ok, {_ip, port}} = :ssl.sockname(listen)
+
+    accepting =
+      Task.async(fn ->
+        {:ok, socket} = :ssl.transport_accept(listen, 5_000)
+        {:ok, server} = :ssl.handshake(socket, 5_000)
+        :ok = :ssl.controlling_process(server, test_process())
+        server
+      end)
+
+    {:ok, client} =
+      :ssl.connect({127, 0, 0, 1}, port, [:binary, active: false, verify: :verify_none], 5_000)
+
+    {client, Task.await(accepting)}
+  end
+
+  defp test_process, do: hd(Process.get(:"$callers"))
+
   defp eventually(fun) do
     Enum.any?(1..100, fn _try -> fun.() or (Process.sleep(5) && false) end)
   end
@@ -28,37 +59,37 @@ defmodule Alternera.Proxy.Streaming.PeerClosedTest do
   @tag skip: @no_tcp_state
   test "a client that closes reads as closed, its bytes still unread" do
     {client, server} = pair()
-    gone? = PeerClosed.check(:tcp, server)
-    assert is_function(gone?, 0)
-    refute gone?.()
+    refute PeerClosed.closed?(:tcp, server)
 
     # Within the receive window: a FIN behind more than that waits for a read.
     :ok = :gen_tcp.send(client, :binary.copy("x", 50_000))
-    refute gone?.()
+    refute PeerClosed.closed?(:tcp, server)
 
     :ok = :gen_tcp.close(client)
-    assert eventually(gone?)
+    assert eventually(fn -> PeerClosed.closed?(:tcp, server) end)
     # The check read nothing: the client's bytes are all there.
     assert {:ok, <<"x", _::binary>>} = :gen_tcp.recv(server, 0, 1_000)
     :gen_tcp.close(server)
   end
 
+  # `:ssl` closes the socket when it sees the FIN, so the state is an error.
   @tag skip: @no_tcp_state
-  test "a client already gone when the check is made reads as closed at once" do
-    {client, server} = pair()
-    :ok = :gen_tcp.close(client)
-    Process.sleep(50)
-    gone? = PeerClosed.check(:tcp, server)
-    assert is_function(gone?, 0)
-    assert gone?.()
-    :gen_tcp.close(server)
+  test "a TLS client that closes reads as closed, its bytes still unread" do
+    {client, server} = tls_pair()
+    :ok = :ssl.send(client, "hello")
+    refute PeerClosed.closed?(:tls, server)
+
+    :ok = :ssl.close(client)
+    assert eventually(fn -> PeerClosed.closed?(:tls, server) end)
+    assert {:ok, "hello"} = :ssl.recv(server, 0, 1_000)
+    :ssl.close(server)
   end
 
-  test "a socket whose state cannot be read gives no check" do
+  @tag skip: @no_tcp_state
+  test "a socket closed on this side reads as closed" do
     {client, server} = pair()
     :gen_tcp.close(server)
-    assert PeerClosed.check(:tcp, server) == nil
-    assert PeerClosed.check(:tcp, :not_a_socket) == nil
+    assert PeerClosed.closed?(:tcp, server)
     :gen_tcp.close(client)
   end
 end

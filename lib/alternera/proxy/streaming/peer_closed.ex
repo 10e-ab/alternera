@@ -18,10 +18,14 @@ defmodule Alternera.Proxy.Streaming.PeerClosed do
 
   The state comes from the `TCP_INFO` socket option on Linux and
   `TCP_CONNECTION_INFO` on macOS, the first byte of each being the state.
-  `check/2` gives no check (`nil`) where it cannot read the state: another
-  system, or a transport that refuses the option. Once the state could be
-  read, any state but ESTABLISHED counts as closed, and so does a socket
-  whose state can no longer be read (closed under it).
+  `closed?/2` answers `false` where the state is not available: another
+  system, or a transport that ignores the option. Any state but ESTABLISHED
+  counts as closed, and so does a socket that refuses the question: that is
+  how one closed under the connection answers, and, over TLS, one whose
+  client has hung up (`:ssl` closes the socket when it sees the FIN).
+
+  Over TLS the question is a call to the connection's own process, so it is
+  asked only while a claim waits, never for one that is granted at once.
 
   A client that only half-closes (shuts its writing side and still reads
   the response) reads as closed too. What that costs is the wait: the
@@ -34,23 +38,23 @@ defmodule Alternera.Proxy.Streaming.PeerClosed do
   @linux {11, 1}
   @darwin {0x106, 4}
 
-  @doc """
-  A function of no arguments that answers `true` once the peer has closed,
-  or `nil` when the state of `socket` cannot be read here.
-  """
-  @spec check(:tcp | :tls, term()) :: (-> boolean()) | nil
-  def check(transport, socket) do
-    with {option, established} <- os_option(),
-         {:ok, _state} <- tcp_state(transport, socket, option) do
-      fn ->
-        case tcp_state(transport, socket, option) do
-          {:ok, ^established} -> false
-          _closed_or_gone -> true
-        end
-      end
-    else
-      _unreadable -> nil
+  @doc "Whether the peer of `socket` has closed its side."
+  @spec closed?(:tcp | :tls, term()) :: boolean()
+  def closed?(transport, socket) do
+    case os_option() do
+      nil -> false
+      {option, established} -> closed?(transport, socket, option, established)
     end
+  end
+
+  defp closed?(transport, socket, option, established) do
+    case getopts(transport, socket, [{:raw, @tcp, option, 1}]) do
+      {:ok, [{:raw, @tcp, ^option, <<state, _::binary>>}]} -> state != established
+      {:ok, _no_state} -> false
+      {:error, _gone} -> true
+    end
+  catch
+    _kind, _reason -> true
   end
 
   defp os_option do
@@ -59,15 +63,6 @@ defmodule Alternera.Proxy.Streaming.PeerClosed do
       {:unix, :darwin} -> @darwin
       _other -> nil
     end
-  end
-
-  defp tcp_state(transport, socket, option) do
-    case getopts(transport, socket, [{:raw, @tcp, option, 1}]) do
-      {:ok, [{:raw, @tcp, ^option, <<state, _::binary>>}]} -> {:ok, state}
-      other -> {:error, other}
-    end
-  catch
-    _kind, reason -> {:error, reason}
   end
 
   defp getopts(:tcp, socket, opts), do: :inet.getopts(socket, opts)
