@@ -760,6 +760,8 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPool do
   # caller and says so (`H1NimbleWorker.terminate_pool/2`). Nobody reads what
   # the caller checked in, so what it left open for the pool is closed here.
   # Only then: a connection the pool did take back may be another caller's.
+  # A pool that was killed gives nothing away: the sockets it owned closed with
+  # it, and one this caller dialed and had not handed over closes with the caller.
   defp close_if_given(left_open, ref, pool_pid) do
     unless running?(pool_pid) do
       monitor = Process.monitor(pool_pid)
