@@ -48,6 +48,12 @@ config :alternera, observatory_seed_local_target: false
 # (`Pipelines.ExchangeCopyRefresh`); its test calls run/0 directly.
 config :alternera, refresh_exchange_copies_on_boot: false
 
+# The metrics aggregator (`Telemetry.PerformanceMetrics`) is off until a test
+# enables it. On, its flush every minute writes through the sandbox
+# connection of whichever serial test runs then, and it exits if that test
+# ends first, failing the next test that calls it.
+config :alternera, performance_metrics_on_boot: false
+
 # And the boot rekeying of client key hashes (`Accounts.ClientKeyRekey`).
 config :alternera, rekey_client_keys_on_boot: false
 
