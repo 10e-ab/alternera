@@ -52,7 +52,8 @@ defmodule Alternera.CallCounts do
   90 of them (`keep_minutes/0`); `Alerts.Live` writes finished minutes of
   the first two kinds to `alert_call_minutes` and prunes. Every node
   counts its own calls; the watcher sums the nodes' rows (`rows/2` over
-  `:erpc`).
+  `:erpc`). A connected node that does not run Alternera has no table, and
+  answers the watcher's reads with nothing.
   """
 
   require Logger
@@ -470,7 +471,7 @@ defmodule Alternera.CallCounts do
   """
   def rows(tenant_id, since) do
     counts =
-      :ets.select(@table, [
+      select([
         {{{tenant_id, :"$1", :"$2", :"$3", :_}, :"$4", :"$5", :"$6", :"$7", :"$8"},
          [{:>=, :"$3", since}],
          [{{{{:"$1", :"$2", :"$3"}}, {{:"$4", :"$5", :"$6", :"$7", :"$8"}}}}]}
@@ -478,7 +479,7 @@ defmodule Alternera.CallCounts do
       |> Enum.reduce(%{}, fn {key, value}, acc -> Map.update(acc, key, value, &add(&1, value)) end)
 
     histograms =
-      :ets.select(@table, [
+      select([
         {{{:h, tenant_id, :"$1", :"$2", :"$3", :_}, :"$4"}, [{:>=, :"$2", since}],
          [{{:"$1", :"$2", :"$3", :"$4"}}]}
       ])
@@ -492,6 +493,16 @@ defmodule Alternera.CallCounts do
       end)
 
     {counts, histograms}
+  end
+
+  # A read for the watcher, which asks every connected node. One that loaded
+  # the code but does not run Alternera (a system test, a script) has no
+  # table and counts nothing. Where Alternera runs, a missing table is a
+  # fault, and the read raises.
+  defp select(spec) do
+    if :ets.whereis(@table) == :undefined and Process.whereis(Alternera.Supervisor) == nil,
+      do: [],
+      else: :ets.select(@table, spec)
   end
 
   @doc "Adds two count tuples."
@@ -599,7 +610,7 @@ defmodule Alternera.CallCounts do
   summed over the shards: `%{{api, client, minute} => {s4xx, refused, s429}}`.
   """
   def refusals(tenant_id, since) do
-    :ets.select(@table, [
+    select([
       {{{:c, tenant_id, :"$1", :"$2", :"$3", :_}, :"$4", :"$5", :"$6"}, [{:>=, :"$3", since}],
        [{{{{:"$1", :"$2", :"$3"}}, {{:"$4", :"$5", :"$6"}}}}]}
     ])
@@ -614,7 +625,7 @@ defmodule Alternera.CallCounts do
   on the last one's subject.
   """
   def uninspected(tenant_id, since) do
-    :ets.select(@table, [
+    select([
       {{{:u, tenant_id, :"$1", :_, :_}, :"$2", :"$3"}, [{:>=, :"$1", since}],
        [{{:"$3", :"$1", :"$2"}}]}
     ])
@@ -625,7 +636,7 @@ defmodule Alternera.CallCounts do
 
   @doc "This node's pipelines in calls that met own rule `rule_id`, with the last minute: `%{pipeline => minute}`."
   def rule_pipelines(tenant_id, rule_id) do
-    :ets.select(@table, [{{{:p, tenant_id, rule_id, :"$1"}, :"$2"}, [], [{{:"$1", :"$2"}}]}])
+    select([{{{:p, tenant_id, rule_id, :"$1"}, :"$2"}, [], [{{:"$1", :"$2"}}]}])
     |> Map.new()
   end
 

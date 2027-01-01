@@ -232,11 +232,13 @@ count of unnamed hosts. Hourly, on the node that leads
 prod set it; test does not, and calls `run_once/2` with `counts:` and
 `history:`). It starts `Alerts.Live` beside it. Every 15 seconds, on the
 leading node only, it takes every node's counts of the last 60 minutes
-with `:erpc.multicall/5` (`CallCounts.rows/2`, summed) and, for every
-tenant, judges each watched rule at each place, a system or an unnamed
-host with calls in that hour, with the numbers `Settings.for_system/2`
-gives (a place that differs, or `:not_watched`), and each own rule that
-is on:
+with `:erpc.multicall/5` (`CallCounts.rows/2`, summed; a connected node
+that does not run Alternera, such as a remote shell or a system test,
+counts nothing, and any other node that fails is logged and left out)
+and, for every tenant, judges each watched rule at each place, a system
+or an unnamed host with calls in that hour, with the numbers
+`Settings.for_system/2` gives (a place that differs, or `:not_watched`),
+and each own rule that is on:
 
 * `failing`: over the last `window` minutes, at least `min_calls` calls
   and more than `share`% of them failed, `counting` refused and 5xx
