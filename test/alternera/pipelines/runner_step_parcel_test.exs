@@ -40,7 +40,9 @@ defmodule Alternera.Pipelines.RunnerStepParcelTest do
   end
 
   # Every step run as a `run_in_task: true` plugin's is.
-  defp in_tasks(%{plugin: _, module: _} = step), do: Map.put(step, :run_in_task?, true)
+  defp in_tasks(%{plugin: _, module: _} = step),
+    do: Map.merge(step, %{run_in_task?: true, inline?: false})
+
   defp in_tasks(%{__struct__: _} = struct), do: struct
   defp in_tasks(%{} = map), do: Map.new(map, fn {key, value} -> {key, in_tasks(value)} end)
   defp in_tasks(list) when is_list(list), do: Enum.map(list, &in_tasks/1)

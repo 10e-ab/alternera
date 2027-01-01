@@ -3504,9 +3504,10 @@ The time left is enforced for every plugin
 (`docs/design/STEP_TIMEOUT_ENFORCEMENT.md` is the decision record), in one of
 three ways. Script stops itself: its sandbox's wall clock is
 `time_left_ms` (`Plugins.Script.Sandbox`). A step whose
-`run_in_task?` flag is true (a plugin that declares `run_in_task: true`:
-Request, JavaScript, Lua 5.4, WASM module, Command, Camel, SQS, Anypoint
-MQ), a body step over the inline
+`run_in_task?` flag is true and that made no promise to return in time
+(a plugin that declares `run_in_task: true`: Request, WASM module, Command,
+Camel, SQS, Anypoint MQ, and JavaScript and Lua 5.4 for a script that names
+`pipeline` or lists a store), a body step over the inline
 threshold and a step on a file-backed body are called in a task of their
 own (`invoke/4` → `invoke_in_task/5`: `Task.Supervisor.async_nolink/2`
 under `Alternera.TaskSupervisor`, awaited for `time_left_ms` by
@@ -3679,7 +3680,13 @@ Alternera.Plugin`, with `inline?/1` where the settings decide,
 xref:plugins.adoc#plugin-sdk-call-shape[The call shape]), and
 `Pipelines.PhasePlace` lets a phase run in the connection's own process
 (`PhaseTask.inline/1`) when every step it may reach made the promise or
-runs in a task of its own (`run_in_task?`). `Runner.Prepare` keeps the
+runs in a task of its own (`run_in_task?`). A step that declares both
+(JavaScript, Lua 5.4) runs without the task when it made the promise, in the
+phase process as in the connection's, and in the task when it did not
+(`task_of_its_own?/3`). Without the task it keeps the task's limits in every
+process: its waits end with its time (`StepWait.within/2`), and a claim on
+the held-bytes budget waits as long as the task's would
+(`BodyClaim.put_step_wait/1`). `Runner.Prepare` keeps the
 answer on the prepared step (`inline?`), false for a plugin that says
 nothing. A step a Configuration step has filled in, whose plugin decides by
 settings, is asked again when it runs, on the settings it got.
@@ -4024,8 +4031,9 @@ time left reports `timeout`, the step's, not `deadline`
 (`call_failure_type/2`), whichever of the two clocks fires first.
 
 A step that runs in a task of its own (a `run_in_task: true` plugin's,
-the JavaScript and Lua 5.4 steps among them, and a step on a file-backed
-body) does not get the
+the JavaScript and Lua 5.4 steps whose script names `pipeline` or lists a
+store among them,
+and a step on a file-backed body) does not get the
 frame: `relayed_calls/3` gives its context a handle that holds
 only a reference and the runner's pid. Its `call/3` sends
 `{ref, :pipeline_call, task, target, time_left_ms}` to the runner and
@@ -10834,7 +10842,8 @@ that finds `HeldBytesBudget.claim_queue_max/0` claims waiting
 exchange's process, which may carry other exchanges, waits at most a
 second and half its time (`BodyClaim.put_inline_wait/1`, set around
 `invoke_watched/4`), and so does a claim in a process the runner set no
-wait for. Each claim the budget grants is noted for the step
+wait for; one that gave up the task its plugin asks for (JavaScript, Lua
+5.4) waits as its task would have. Each claim the budget grants is noted for the step
 (`BodyClaim.take_noted/0`, read around the step as `HeapPeak`'s peak
 is, and handed back from a step's task): the step's outcome gets
 `memory_factor`, `memory_claim_bytes` and, when it waited,

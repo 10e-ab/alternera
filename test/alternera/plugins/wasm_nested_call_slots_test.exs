@@ -6,10 +6,10 @@ defmodule Alternera.Plugins.WasmNestedCallSlotsTest do
   through and waits on it, and under a burst a new guest queues behind
   every request that came after.
 
-  The runner runs each step in a task and serves a step's `pipeline.call`
-  in its own process, so the callee's guest asks from a process of its
-  own: the test traces new processes and keeps the slot calls of its own
-  tenant.
+  The runner runs the caller's step, which may call a pipeline, in a task
+  and serves its `pipeline.call` in its own process, where the callee's step,
+  which may not, runs: the test traces new processes and itself, and keeps
+  the slot calls of its own tenant.
   """
   # async: false — it traces every new process, and a process has one tracer.
   use ExUnit.Case, async: false
@@ -65,13 +65,22 @@ defmodule Alternera.Plugins.WasmNestedCallSlotsTest do
 
     :erlang.trace_pattern({Slots, :acquire, 4}, true, [:local])
     :erlang.trace_pattern({Slots, :resume, 4}, true, [:local])
-    :erlang.trace(:new_processes, true, [:call, {:tracer, self()}])
+    # A process does not trace itself: what this one calls goes through another.
+    test = self()
+    tracer = spawn_link(fn -> forward(test) end)
+    :erlang.trace(:new_processes, true, [:call, {:tracer, tracer}])
+    :erlang.trace(self(), true, [:call, {:tracer, tracer}])
 
     result =
       try do
         Runner.run_body([caller], :request_body, "{}", "application/json", exchange)
       after
         :erlang.trace(:new_processes, false, [:call])
+        :erlang.trace(self(), false, [:call])
+        delivered = :erlang.trace_delivered(:all)
+        assert_receive {:trace_delivered, :all, ^delivered}
+        send(tracer, :stop)
+        assert_receive :forwarded
         :erlang.trace_pattern({Slots, :_, :_}, false, [:local])
       end
 
@@ -84,6 +93,17 @@ defmodule Alternera.Plugins.WasmNestedCallSlotsTest do
     # resuming one, and so does the caller's after its host call.
     assert Enum.count(calls, &(&1 == :acquire)) == 1, inspect(calls)
     assert Enum.count(calls, &(&1 == :resume)) >= 2, inspect(calls)
+  end
+
+  defp forward(test) do
+    receive do
+      :stop ->
+        send(test, :forwarded)
+
+      message ->
+        send(test, message)
+        forward(test)
+    end
   end
 
   defp drain(tenant, calls) do
