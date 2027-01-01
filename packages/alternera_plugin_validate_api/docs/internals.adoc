@@ -107,6 +107,15 @@ becomes a list. A `content` parameter whose media type is JSON is
 The plugin says `checks_head: true`, so such a step runs in its side's
 head phase too, first (`CallAdapter.requirements/3`).
 
+The step's checks run under its time left and promise to return in it as
+Validate JSON's do (xref:plugins.adoc#validate-plugin-schema[The JSON Schema
+checks]). `Check.prepare/1` lists in the definition's `unbounded` the side and
+the check (`{:request, "query"}`) of every schema that is not bounded, and
+`inline?/1` says no only when the step makes one of those checks: one such
+pattern in any operation's request body makes every step that checks request
+bodies against the definition run where it can be killed, and no step that
+checks only its responses.
+
 [[validate-api-plugin-two-runs]]
 === The head run and the body run
 

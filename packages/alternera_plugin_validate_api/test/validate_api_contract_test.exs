@@ -874,4 +874,78 @@ defmodule Alternera.Plugins.ValidateApiContractTest do
   # …}}`, a body phase `{:ok, body, summary, extras}`.
   defp summary({:cont, _head, %{summary: summary}}), do: summary
   defp summary({:ok, _body, summary, _extras}), do: summary
+
+  describe "a step that runs where nothing can stop it" do
+    defp slow_definition(parameters, request, response) do
+      json = &%{"content" => %{"application/json" => &1}}
+
+      %{
+        "name" => "Slow",
+        "base_path" => "/",
+        "operations" => [
+          %{
+            "method" => "POST",
+            "path" => "/a",
+            "parameters" =>
+              for({place, schema} <- parameters, do: %{"name" => "p", "in" => place, "schema" => schema}),
+            "request_body" => json.(request),
+            "responses" => %{"200" => json.(response)}
+          }
+        ]
+      }
+    end
+
+    defp inline?(definition, settings) do
+      settings = Map.merge(%{"direction" => "request", "api_definition" => definition}, settings)
+      Alternera.Plugin.inline?(ValidateApi, PluginTest.prepare!(ValidateApi, settings))
+    end
+
+    test "promises to return in time unless a check it makes has a slow pattern" do
+      fast = %{"type" => "string"}
+      slow = %{"type" => "string", "pattern" => "a+$"}
+      response = %{"direction" => "response"}
+
+      assert inline?(slow_definition([{"query", fast}], fast, fast), %{})
+
+      in_response = slow_definition([], fast, slow)
+      assert inline?(in_response, %{})
+      refute inline?(in_response, response)
+      assert inline?(in_response, Map.put(response, "body", false))
+
+      in_request = slow_definition([], slow, fast)
+      refute inline?(in_request, %{})
+      assert inline?(in_request, %{"body" => false})
+      assert inline?(in_request, response)
+
+      for {place, check} <- [{"query", "query"}, {"header", "headers"}, {"cookie", "cookies"}] do
+        in_parameter = slow_definition([{place, slow}], fast, fast)
+        refute inline?(in_parameter, %{}), place
+        assert inline?(in_parameter, %{check => false}), place
+      end
+    end
+
+    test "fails with timeout when its time is up" do
+      texts = %{"type" => "array", "items" => %{"pattern" => "^(a+)+$"}}
+      definition = slow_definition([], texts, %{})
+      settings = %{"direction" => "request", "api_definition" => definition}
+      opts = PluginTest.prepare!(ValidateApi, settings)
+      body = Jason.encode!(List.duplicate("aaaaaaaaaaaa!", 50_000))
+
+      context =
+        PluginTest.context(%{
+          phase: :request_body,
+          side: :request,
+          time_left_ms: 30,
+          view: %{
+            request: request("POST", "/a", headers: [{"content-type", "application/json"}]),
+            request_body: body
+          }
+        })
+
+      assert {:error, "timeout", message, _extra} =
+               PluginTest.run(ValidateApi, :request_body, body, opts, context)
+
+      assert message == "the check of the request was stopped after 30 ms"
+    end
+  end
 end

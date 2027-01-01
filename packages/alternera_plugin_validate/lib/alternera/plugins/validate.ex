@@ -64,6 +64,7 @@ defmodule Alternera.Plugins.Validate do
     directional: true,
     body_required: true,
     json_doc: true,
+    inline: true,
     settings: :cast
 
   @behaviour Alternera.Plugin.Provisional.Editing
@@ -231,6 +232,19 @@ defmodule Alternera.Plugins.Validate do
   defp own_body(direction),
     do: %{in: Location.own_body(Location.phase_side(direction || :request)), path: nil}
 
+  @doc """
+  Whether a step returns in time wherever it runs (`use Alternera.Plugin`'s
+  `inline:`): the check reads the clock (`JsonSchema.within/2`), which ends it
+  soon after its time is up for every schema but one with a pattern that may
+  take seconds on one text, and one in draft 4 or 6 (`JsonSchema.bounded?/1`).
+  """
+  @spec inline?(map()) :: boolean()
+  def inline?(%{schemas: %{} = by_status}),
+    do: Enum.all?(by_status, fn {_status, schema} -> JsonSchema.bounded?(schema) end)
+
+  def inline?(%{schema: %{} = schema}), do: JsonSchema.bounded?(schema)
+  def inline?(_opts), do: false
+
   # `valid` and `errors` are the step's outputs (`Plugin.StepOutputs`); its
   # To rows write them (`Plugin.Targets`, routed by the SDK). A mismatch
   # that fails gives them to the error, whose `outputs` the rows pick.
@@ -238,8 +252,23 @@ defmodule Alternera.Plugins.Validate do
   def call(inputs, opts, context) do
     side = Location.phase_side(opts.direction)
     status = if side == :request, do: 400, else: 502
+    time_left = Map.get(context, :time_left_ms, :infinity)
+    check = fn -> outcome(inputs, opts, context, Atom.to_string(side)) end
 
-    case outcome(inputs, opts, context, Atom.to_string(side)) do
+    case JsonSchema.within(time_left, check) do
+      {:ok, outcome} -> answer(outcome, opts, context, side, status)
+      :timeout -> timed_out(side, time_left)
+    end
+  end
+
+  defp timed_out(side, time_left) do
+    message = "the check of the #{side} body was stopped after #{time_left} ms"
+    Logger.warning("Validate: #{message}")
+    {:error, "timeout", message, %{}}
+  end
+
+  defp answer(outcome, opts, context, side, status) do
+    case outcome do
       :valid ->
         {:ok, [], %{validated: true}, %{outputs: %{"valid" => true, "errors" => []}}}
 

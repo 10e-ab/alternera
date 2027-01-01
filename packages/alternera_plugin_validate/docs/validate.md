@@ -134,6 +134,13 @@ could never fit, whatever **On mismatch** says.
 A schema's `pattern` and `patternProperties` are regular expressions run
 on the body for every request the step sees. Keep them simple: a pattern
 that backtracks heavily on some input costs time on every such request.
+Start a pattern with `^` where you can, avoid two open repeats in a row
+(`.*\s*`), and give the text a `maxLength`: a pattern that may try many ways
+through a long text can take seconds, and a step with such a pattern costs
+every request a little more. A text over its `maxLength` is refused without
+trying its `pattern`, and only the length is reported. A check
+still running when the step's timeout is up fails the step with `timeout`,
+whatever **On mismatch** says.
 
 ## Acting on the result
 
@@ -147,7 +154,7 @@ written:
 | Output | What it is |
 |--------|------------|
 | Valid  | `true` when the body matched, else `false` |
-| Errors | a list of `{"path": "$.texts[1]", "message": "type must be string"}`, empty when valid; at most 50, each message at most 500 bytes, and one last entry `… and N more` when there were more |
+| Errors | a list of `{"path": "$.texts[1]", "message": "type must be string"}`, empty when valid; at most 50, each message at most 500 bytes and each path at most 64 names deep (then `…`), and one last entry `… and N more` when there were more |
 
 A body that could not be checked (not JSON, not held) is a mismatch with
 one error saying why, its path empty. The errors name where the body

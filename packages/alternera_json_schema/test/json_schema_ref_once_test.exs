@@ -262,6 +262,9 @@ defmodule Alternera.JsonSchemaRefOnceTest do
     error in MatchError -> {:raised, error.__struct__}
   end
 
+  # A kept failure stands for the errors in it.
+  defp told({RefOnce, _number, errors}), do: told(errors)
+
   defp told(%JSV.Validator.Error{args: args} = error) do
     inner =
       for {name, value} <- args do
@@ -284,7 +287,7 @@ defmodule Alternera.JsonSchemaRefOnceTest do
      :propertyNames in List.wrap(error.eval_path), inner}
   end
 
-  defp told(errors) when is_list(errors), do: errors |> List.flatten() |> Enum.map(&told/1)
+  defp told(errors) when is_list(errors), do: errors |> List.flatten() |> Enum.map(&told/1) |> List.flatten()
 
   defp to(name), do: %{"$ref" => "#/$defs/#{name}"}
 

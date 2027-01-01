@@ -28,16 +28,25 @@ defmodule Alternera.JsonSchema.RefOnce do
   without a cycle. The marks are in the errors' paths as well; `path/1`
   takes them out.
 
+  A kept failure is used wherever its reference is met again, and the errors
+  hold it each time, so written out they would double with each level as the
+  work did. It is therefore one entry of the errors, with a number
+  (`t:failure/0`), and whoever lists them lists each number once.
+
   It reads fields of `JSV`'s validation context and of its built root, as
   they are in `JSV` 0.28.
   """
 
   use JSV.Vocabulary, priority: 100
 
+  alias Alternera.JsonSchema.TimeLimit
   alias JSV.Validator
   alias JSV.Vocabulary.V202012.Core
 
   @kept {__MODULE__, :kept}
+
+  @typedoc "A kept failure among `JSV`'s errors: its number and its own errors."
+  @type failure :: {__MODULE__, pos_integer(), [term()]}
 
   @doc "The `:vocabularies` option of `JSV.build/2` that puts this module in."
   @spec vocabularies() :: %{String.t() => module()}
@@ -134,6 +143,8 @@ defmodule Alternera.JsonSchema.RefOnce do
 
   @impl true
   def validate(data, validators, context) do
+    TimeLimit.check!()
+
     case Process.get(@kept) do
       nil ->
         Core.validate(data, validators, context)
@@ -183,7 +194,7 @@ defmodule Alternera.JsonSchema.RefOnce do
                    data_path: marked
                }) do
             {:ok, _data, after_ref} -> {:ok, hd(after_ref.evaluated)}
-            {:error, after_ref} -> {:error, after_ref.errors}
+            {:error, after_ref} -> {:error, [failure(after_ref.errors)]}
           end
 
         # Read again: the references inside this one have been kept since.
@@ -194,6 +205,10 @@ defmodule Alternera.JsonSchema.RefOnce do
         merged(result, data, context)
     end
   end
+
+  # Numbered for the process, not for the check: a check inside another
+  # starts its own state, and its errors may end up in the other's.
+  defp failure(errors), do: {__MODULE__, System.unique_integer([:positive]), errors}
 
   defp merged({:ok, evaluated}, data, context),
     do: {:ok, data, %{context | evaluated: [evaluated | tl(context.evaluated)]}}

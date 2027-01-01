@@ -47,7 +47,10 @@ keyword that holds members (`properties`, `items` and the like) reports
 its members' failures instead of its own; `allOf`, `if` and `then` report
 their members' failures, and `anyOf`, `oneOf` and `not` one failure of
 their own. A member name the body chose is shown as `*` when it is longer
-than 64 bytes or holds a control character.
+than 64 bytes or holds a control character, and a path is written out to its
+first 64 names and indexes (`@max_path_depth`), then `…`: a value nested
+thousands deep that fails at every level would otherwise cost memory that
+grows with the square of its depth.
 
 `{"$ref": "registry:<name>"}` names a schema the tenant stores, which the
 host embeds under the root's `$defs` with that `$id` before the plugin
@@ -64,9 +67,50 @@ invalid schema.
 
 Both libraries compile `pattern` and `patternProperties` with `Regex`
 themselves: they do not go through the proxy's `RegexCache` and its
-`match_limit` of 100,000, but run under the VM's default limit
-(10,000,000) in the calling process, so a tenant's catastrophic pattern
-costs at most that per match, on a body within the tenant's cap.
+`match_limit` of 100,000, but run in the calling process. `JSV` gives each
+match the budget above, and a value it cannot decide is refused ("fails
+indeterminate_pattern"); `JsonXema`, after the trial, runs under the VM's
+default limit (10,000,000).
+
+[[json-schema-time-limit]]
+=== Ending a check in time
+
+`within/2` ends the checks run in it when their time is up, in the process
+that asked, and answers `:timeout`. `JSV` has no deadline, so
+`JsonSchema.TimeLimit` stands in for its `validation` and `applicator`
+vocabularies, as `RefOnce` does for `core`: each sub-schema and each `$ref`
+reads the clock before it is evaluated. Without `within/2` that is a read of
+the process dictionary.
+
+One match of a pattern cannot be interrupted, and `JSV`'s budget counts
+neither the places in the text a match may start at nor the characters
+scanned between two backtracks. Two repeats in a row (`^.*\s*@`), or one that
+may start anywhere (`\s+$`), therefore take time that grows with the square
+of the text: 3.3 and 15 seconds on 64 KiB. So `bounded?/1` says for which
+schemas a check ends soon after its time. `TimeLimit.PatternCost` reads a
+pattern's source and estimates the steps of one match from above, the lengths
+each repeat may have multiplied with those of the repeats before it; a
+pattern that is not held to the text's start (`TimeLimit.anchored?/1`) takes
+them from each place. The longest text is 64 KiB, or the `maxLength` beside
+the pattern. A schema is bounded when
+
+* no `pattern` takes more than 8,000,000 steps (`@most_steps`), some tens of
+  milliseconds: `^[A-Z]{3}-[0-9]+$` and `a$` pass, `^[^@]+@[^@]+$` passes
+  beside a `maxLength` of 254, and `\s+$` beside one of 1,000;
+* the names of each `patternProperties`, all tried on each of an object's
+  members with no clock read between, take at most 400 steps together
+  (`@most_name_steps`), 25 of them for each name's start: about a dozen plain
+  prefixes, and no repeat without end.
+
+A pattern the estimate cannot read (an option, a back reference, a recursion,
+a repeat without end around something that matches in several ways) is not
+bounded. It reads the built schema, so a `$ref` into what is data elsewhere
+counts, and the answer is cached with it. Drafts 4 and 6 are never bounded:
+`JsonXema` has no such hook.
+
+A text over its `maxLength` is refused without trying the `pattern` beside
+it, with or without a time limit, and the pattern's own error is then left
+out.
 
 [[json-schema-recursive]]
 === Recursive schemas
@@ -84,9 +128,11 @@ for one with a dynamic reference or a cast.
 A place is a number, found from the mark the nearest reference above left
 in the validation context's `data_path`, so a lookup costs no more for a
 deep value or a long name; the marks are taken out of the errors' paths.
-Drafts 4 and 6 have no such guard, and a failure below an `allOf` that
-refers back twice is listed once for each way to it, which doubles with
-each level.
+Drafts 4 and 6 have no such guard.
+
+A kept failure stands among the errors once for each way to it, which doubles
+with each level below an `allOf` that refers back twice. It is therefore one
+entry with a number, and `JsonSchema` lists each number once.
 
 [[json-schema-doc]]
 === Checking a body through its document

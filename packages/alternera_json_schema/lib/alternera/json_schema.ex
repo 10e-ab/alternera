@@ -50,12 +50,17 @@ defmodule Alternera.JsonSchema do
   A schema that refers back to itself along two or more ways (the branches
   of a tagged union) is checked in time that grows with the value, in
   every dialect `JSV` reads: each such `$ref` is evaluated once per place
-  in the value (`JsonSchema.RefOnce`). Three cases still double with each
+  in the value (`JsonSchema.RefOnce`). Two cases still double with each
   level of the value, so a caller that checks a client's body needs a
-  deadline: a schema in draft 4 or 6; one with a `$dynamicRef` or a cast;
-  and a value that fails below keywords whose errors are all listed
-  (`allOf` with two references back, say), as its error is then listed
-  once for each way to it.
+  deadline: a schema in draft 4 or 6, and one with a `$dynamicRef` or a cast.
+
+  ## Deadlines
+
+  `within/2` ends the checks run in it when their time is up, in the process
+  that asked, for every dialect `JSV` reads. It cannot interrupt one match of
+  a pattern, so `bounded?/1` says for which schemas it ends soon after:
+  those a caller may check in a process nothing can stop. Any other schema
+  needs a process that can be killed (`JsonSchema.TimeLimit`).
 
   ## Errors
 
@@ -72,6 +77,7 @@ defmodule Alternera.JsonSchema do
 
   alias Alternera.JsonSchema.AnyFormat
   alias Alternera.JsonSchema.RefOnce
+  alias Alternera.JsonSchema.TimeLimit
   alias Alternera.Plugin.JsonDoc
   alias Alternera.Plugin.JsonPath
   alias Alternera.Plugin.Provisional.Cache
@@ -91,6 +97,14 @@ defmodule Alternera.JsonSchema do
   }
 
   @max_path_name 64
+  # The names and indexes of an error's path that are written out: a value
+  # nested thousands deep that fails at every level would otherwise cost
+  # memory that grows with the square of its depth.
+  @max_path_depth 64
+
+  # The numbers of the kept failures listed so far, and the path the errors'
+  # own are under (`listed/2`).
+  @listed {__MODULE__, :listed}
 
   @cache "json_schema"
   # The sub-schemas `validate_doc/3` checks pieces against, kept apart:
@@ -233,6 +247,31 @@ defmodule Alternera.JsonSchema do
   end
 
   @doc """
+  Runs `fun` and gives `{:ok, result}`, or `:timeout` when a check in it was
+  still running `time_left_ms` from now (see "Deadlines"). Checks in draft 4
+  or 6 do not read the clock.
+  """
+  @spec within(non_neg_integer() | :infinity, (-> result)) :: {:ok, result} | :timeout
+        when result: term()
+  defdelegate within(time_left_ms, fun), to: TimeLimit, as: :run
+
+  @doc """
+  Whether every check against `schema` under `within/2` ends soon after its
+  time is up: not for a schema in draft 4 or 6, one that does not build, nor
+  one with a pattern that may take seconds on one text
+  (`JsonSchema.TimeLimit.bounded?/1`).
+  """
+  @spec bounded?(map()) :: boolean()
+  def bounded?(schema) when is_map(schema) do
+    with {:ok, schema} <- with_stand_ins(schema),
+         {:ok, {:jsv, _root, _repeated, bounded?}} <- compiled(schema) do
+      bounded?
+    else
+      _xema_or_invalid -> false
+    end
+  end
+
+  @doc """
   `validate/2` of a body read through its document (`Plugin.JsonDoc`)
   rather than decoded whole, with the same answer, errors and their order
   included: the schema is split where its keywords allow, and each piece
@@ -273,7 +312,7 @@ defmodule Alternera.JsonSchema do
       {:ok, {:xema, _xema, _patterns}} ->
         :whole
 
-      {:ok, {:jsv, _root, _repeated}} ->
+      {:ok, {:jsv, _root, _repeated, _bounded?}} ->
         {:ok, {start, length}} = JsonDoc.locate(doc, [])
 
         with true <- splittable?(schema),
@@ -453,17 +492,10 @@ defmodule Alternera.JsonSchema do
           compiled
       end
 
-    case check_value(compiled, value) do
+    case check_value(compiled, value, path) do
       :ok -> []
-      {:error, errors} -> under(errors, path)
+      {:error, errors} -> errors
     end
-  end
-
-  defp under(errors, []), do: errors
-
-  defp under(errors, path) do
-    prefix = path_text(path)
-    Enum.map(errors, fn %{path: "$" <> rest} = error -> %{error | path: prefix <> rest} end)
   end
 
   # Every `$ref` into the root's `$defs` or `definitions`, by pointer or
@@ -528,14 +560,18 @@ defmodule Alternera.JsonSchema do
     end
   end
 
-  defp check_value({:jsv, root, repeated}, value) do
+  # `under`: the path of `value` in what the errors' paths start from, for a
+  # piece of a document (never one in draft 4 or 6, which are not split).
+  defp check_value(compiled, value, under \\ [])
+
+  defp check_value({:jsv, root, repeated, _bounded?}, value, under) do
     case RefOnce.run(repeated, fn -> JSV.validate(value, root) end) do
       {:ok, _cast} -> :ok
-      {:error, %JSV.ValidationError{errors: errors}} -> {:error, sorted(jsv_errors(errors))}
+      {:error, %JSV.ValidationError{errors: errors}} -> {:error, sorted(listed(errors, under))}
     end
   end
 
-  defp check_value({:xema, xema, patterns}, value) do
+  defp check_value({:xema, xema, patterns}, value, []) do
     with :ok <- patterns_decidable(patterns, value, []) do
       case JsonXema.validate(xema, value) do
         :ok ->
@@ -664,7 +700,7 @@ defmodule Alternera.JsonSchema do
   defp build_jsv(schema) do
     case jsv_root(schema, formats()) do
       {:ok, root} ->
-        {:ok, {:jsv, root, RefOnce.repeated(root)}}
+        {:ok, compiled_root(root)}
 
       # `AnyFormat` claims every format; should `JSV` stop asking it the way
       # it does, the schema is built with formats as annotations rather
@@ -676,7 +712,7 @@ defmodule Alternera.JsonSchema do
         )
 
         case jsv_root(schema, false) do
-          {:ok, root} -> {:ok, {:jsv, root, RefOnce.repeated(root)}}
+          {:ok, root} -> {:ok, compiled_root(root)}
           {:error, error} -> {:error, build_error(error)}
         end
 
@@ -687,11 +723,13 @@ defmodule Alternera.JsonSchema do
     error -> {:error, build_error(error)}
   end
 
+  defp compiled_root(root), do: {:jsv, root, RefOnce.repeated(root), TimeLimit.bounded?(root)}
+
   defp jsv_root(schema, formats) do
     JSV.build(schema,
       default_meta: @draft_07,
       formats: formats,
-      vocabularies: RefOnce.vocabularies()
+      vocabularies: Map.merge(RefOnce.vocabularies(), TimeLimit.vocabularies())
     )
   end
 
@@ -781,10 +819,34 @@ defmodule Alternera.JsonSchema do
   @containers ~w(properties patternProperties additionalProperties items prefixItems
                  items_as_prefix additionalItems unevaluatedProperties unevaluatedItems)a
 
+  # A failure `RefOnce` kept stands in the errors once for each way to it
+  # and is listed the first time it is met: a later one gives `:listed`,
+  # which keeps the keyword around it from adding a message of its own.
+  defp listed(errors, under) do
+    around = Process.put(@listed, {MapSet.new(), under})
+
+    try do
+      errors |> jsv_errors() |> Enum.reject(&(&1 == :listed))
+    after
+      if around, do: Process.put(@listed, around), else: Process.delete(@listed)
+    end
+  end
+
   # `JSV` flattens only the top-level list: a branch's errors (allOf's
   # `invalidated`, if's `after_errors`) are a deep list when the branch
   # failed in more than one place.
   defp jsv_errors(errors), do: errors |> :lists.flatten() |> Enum.flat_map(&jsv_error/1)
+
+  defp jsv_error({RefOnce, number, errors}) do
+    {listed, under} = Process.get(@listed)
+
+    if number in listed do
+      [:listed]
+    else
+      Process.put(@listed, {MapSet.put(listed, number), under})
+      jsv_errors(errors)
+    end
+  end
 
   defp jsv_error(%{kind: kind}) when kind in @containers, do: []
 
@@ -888,9 +950,13 @@ defmodule Alternera.JsonSchema do
     if(sign < 0, do: "-", else: "") <> whole <> "." <> fraction
   end
 
-  # `JSV`'s data path runs from the value up to the root.
-  defp error(reversed_path, message),
-    do: %{path: path_text(Enum.reverse(RefOnce.path(reversed_path))), message: message}
+  # `JSV`'s data path runs from the value up to the root. Only for `listed/2`,
+  # which keeps what this reads while it lists the errors.
+  defp error(reversed_path, message) do
+    TimeLimit.check!()
+    {_listed, under} = Process.get(@listed)
+    %{path: path_text(under ++ Enum.reverse(RefOnce.path(reversed_path))), message: message}
+  end
 
   # `JsonXema`'s reason mirrors the value: `properties` and `items` hold the
   # reasons of members, every other key a constraint that failed here.
@@ -934,10 +1000,15 @@ defmodule Alternera.JsonSchema do
   defp type_text(type), do: to_string(type)
 
   defp path_text(path) do
-    Enum.reduce(path, "$", fn
-      index, acc when is_integer(index) -> acc <> "[#{index}]"
-      name, acc -> acc <> "." <> path_name(to_string(name))
-    end)
+    {shown, deeper} = Enum.split(path, @max_path_depth)
+
+    text =
+      Enum.reduce(shown, "$", fn
+        index, acc when is_integer(index) -> acc <> "[#{index}]"
+        name, acc -> acc <> "." <> path_name(to_string(name))
+      end)
+
+    if deeper == [], do: text, else: text <> "…"
   end
 
   defp path_name(name) do

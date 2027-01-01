@@ -3695,7 +3695,10 @@ the auth profiles and variables, the signing key, a resource record) runs in
 a task that is killed then. The tenant variables a step refers to are read before
 it, within its time and off it (`run_step_ready/6`). Either way the step fails with `timeout`. A value
 found in memory passes neither, and outside an inline step both only run what
-they are given.
+they are given. Validate JSON and Validate API definition wait for nothing
+but may compute for long: their schema checks read the clock
+(xref:plugins.adoc#json-schema-time-limit[Ending a check in time]), and a step
+with a pattern that could outlast it promises nothing.
 
 What a phase may reach (`PhasePlace.needs_process?/2`): the steps of its
 side with a context for the phase, in a Choice's branches and a Try's
