@@ -19,6 +19,7 @@ defmodule Alternera.Proxy.Authenticator do
   require Logger
   alias Alternera.Accounts.Client
   alias Alternera.Accounts.SignInMethods
+  alias Alternera.Accounts.Tenant
   alias Alternera.HeaderUtils
   alias Alternera.Proxy.ApiKeySignIn
   alias Alternera.Proxy.AuthRateLimiter
@@ -720,41 +721,40 @@ defmodule Alternera.Proxy.Authenticator do
   @spec client_status(binary()) ::
           {:active, binary() | nil, [atom()], atom()} | :inactive | :unknown
   defp client_status(client_id) do
-    require Ash.Query
+    import Ecto.Query
 
+    # A plain Ecto query, not an Ash read: it runs on every cache hit, and
+    # building the Ash query took more work than the rest of the connection
+    # and its request together.
+    #
     # `tenant.disabled` rides the same query: a disabled tenant revokes every
     # one of its users' continued right to authenticate, exactly like the user
     # being deactivated. This is also what makes disabling take effect across
     # nodes for cached basic-auth entries — the write-hook invalidation is
     # node-local, but this re-check hits the database on every cached hit.
-    case Client
-         |> Ash.Query.filter(id == ^client_id and active == true and tenant.disabled == false)
-         |> Ash.Query.select([:id, :password_hash, :auth_methods, :auth_match])
-         |> Ash.read(actor: Alternera.SystemActor.new()) do
-      {:ok, [client | _]} ->
-        {:active, password_mark(client), SignInMethods.forward(client.auth_methods),
-         client.auth_match}
+    query =
+      from c in Client,
+        join: t in Tenant,
+        on: c.tenant_id == t.id,
+        where: c.id == ^client_id and c.active == true and t.disabled == false,
+        select: map(c, [:password_hash, :auth_methods, :auth_match])
 
-      {:ok, []} ->
+    case Alternera.Repo.one(query) do
+      nil ->
         :inactive
 
-      {:error, error} ->
-        Logger.error(
-          "Could not confirm whether client #{client_id} is still active " <>
-            "(#{inspect(error)}) — serving the cached credential until its TTL expires; " <>
-            "a revocation made during this outage will lag by up to that TTL"
-        )
-
-        :unknown
+      client ->
+        {:active, password_mark(client), SignInMethods.forward(client.auth_methods),
+         client.auth_match}
     end
   rescue
-    # An unavailable database can raise rather than return {:error, _}
-    # (pool checkout timeouts surface as DBConnection exceptions). Same
-    # verdict: unknown, not revoked.
+    # An unavailable database raises (a pool checkout timeout surfaces as a
+    # DBConnection exception). The verdict is unknown, not revoked.
     e ->
       Logger.error(
         "Could not confirm whether client #{client_id} is still active " <>
-          "(#{Exception.message(e)}) — serving the cached credential until its TTL expires"
+          "(#{Exception.message(e)}) — serving the cached credential until its TTL expires; " <>
+          "a revocation made during this outage will lag by up to that TTL"
       )
 
       :unknown

@@ -920,7 +920,9 @@ authenticate by password, and a lookup the database could not answer all
 run `Bcrypt.no_user_verify/0`, which hashes and answers false, so the time
 a refusal takes does not tell them from a wrong password for a real user.
 
-The re-check has four outcomes. An active client with the same password
+The re-check (`client_status/1`) is a plain Ecto query rather than an Ash
+read, since it runs on every cache hit. `verify_from_cache/2` acts on it in
+one of four ways. An active client with the same password
 serves the cached entry with the methods just read; one whose password or
 password sign-in changed drops it and verifies again; an inactive one drops
 it and refuses; and a database that cannot answer is

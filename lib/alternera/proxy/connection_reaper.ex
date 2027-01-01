@@ -17,6 +17,11 @@ defmodule Alternera.Proxy.ConnectionReaper do
   service its mailbox while parked there. Under connection churn the `:DOWN`
   messages backed up (100+ deep), delaying cleanup. This dedicated process is
   never blocked, so it drains `:DOWN`s immediately.
+
+  The state maps each monitor to its connection id, so a cleanup deletes the
+  connection's rows by key. Finding them by pid
+  (`ConnectionTracker.cleanup_by_pid/1`) scans the tracker's tables, a cost
+  that grows with the open connections and was paid for every closed one.
   """
 
   use GenServer
@@ -28,15 +33,15 @@ defmodule Alternera.Proxy.ConnectionReaper do
   end
 
   @doc """
-  Monitor `handler_pid` so its exit (normal or abnormal) triggers immediate
-  `ConnectionTracker` cleanup.
+  Monitor `handler_pid`, the handler of connection `conn_id`, so its exit
+  (normal or abnormal) triggers immediate `ConnectionTracker` cleanup.
 
   Safe to call from a process that is blocked elsewhere — the monitoring happens
   in this dedicated process, not the caller's.
   """
-  @spec watch(pid()) :: :ok
-  def watch(handler_pid) when is_pid(handler_pid) do
-    GenServer.cast(__MODULE__, {:watch, handler_pid})
+  @spec watch(pid(), term()) :: :ok
+  def watch(handler_pid, conn_id) when is_pid(handler_pid) do
+    GenServer.cast(__MODULE__, {:watch, handler_pid, conn_id})
   catch
     # Reaper not running (degraded mode) — `cleanup_stale/0` is the backstop.
     :exit, _ -> :ok
@@ -48,16 +53,16 @@ defmodule Alternera.Proxy.ConnectionReaper do
   end
 
   @impl true
-  def handle_cast({:watch, handler_pid}, state) do
+  def handle_cast({:watch, handler_pid, conn_id}, state) do
     # Process.monitor on an already-dead pid delivers :DOWN immediately, so the
     # cleanup still runs even if the handler died before this cast was processed.
-    Process.monitor(handler_pid)
-    {:noreply, state}
+    {:noreply, Map.put(state, Process.monitor(handler_pid), conn_id)}
   end
 
   @impl true
-  def handle_info({:DOWN, _ref, :process, pid, _reason}, state) do
-    ConnectionTracker.cleanup_by_pid(pid)
+  def handle_info({:DOWN, ref, :process, _pid, _reason}, state) do
+    {conn_id, state} = Map.pop(state, ref)
+    ConnectionTracker.unregister(conn_id)
     {:noreply, state}
   end
 end

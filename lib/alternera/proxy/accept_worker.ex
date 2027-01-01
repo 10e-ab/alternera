@@ -286,7 +286,7 @@ defmodule Alternera.Proxy.AcceptWorker do
     # most of its life blocked in `:gen_tcp.accept(_, 5000)` and cannot service
     # its mailbox while parked, so monitoring here let `:DOWN`s back up (100+
     # deep) and delayed cleanup. The reaper is never blocked.
-    ConnectionReaper.watch(handler_pid)
+    ConnectionReaper.watch(handler_pid, connection_id)
 
     # Transfer socket ownership to the handler process
     case :gen_tcp.controlling_process(client_socket, handler_pid) do

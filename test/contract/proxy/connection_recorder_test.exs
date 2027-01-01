@@ -611,6 +611,21 @@ defmodule Alternera.Proxy.ConnectionRecorderTest do
       assert :ets.lookup(:connection_recorder_open_writers, id) == []
     end
 
+    test "a close given another tenant than the row's still closes the row", %{tenant: tenant} do
+      id =
+        ConnectionRecorder.record_inbound_open(%{
+          connection_id: "20002",
+          connection_type: :http,
+          client_ip: "10.0.0.11",
+          client_port: 5001,
+          tenant_id: tenant.id
+        })
+
+      ConnectionRecorder.record_inbound_close(id, :normal, %{tenant_id: Ecto.UUID.generate()})
+
+      assert_eventually(fn -> assert %{close_reason: "normal"} = get_inbound(id) end)
+    end
+
     test "a close for a row that never existed is dropped, not retried forever" do
       id = Uniq.UUID.uuid7()
 

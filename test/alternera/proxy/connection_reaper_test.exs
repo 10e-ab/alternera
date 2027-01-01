@@ -20,7 +20,7 @@ defmodule Alternera.Proxy.ConnectionReaperTest do
     ConnectionTracker.register(conn_id, handler)
     assert match?({:ok, _}, ConnectionTracker.get_info(conn_id))
 
-    ConnectionReaper.watch(handler)
+    ConnectionReaper.watch(handler, conn_id)
     Process.exit(handler, :kill)
 
     wait_until(fn -> ConnectionTracker.get_info(conn_id) == :not_found end)
@@ -33,9 +33,42 @@ defmodule Alternera.Proxy.ConnectionReaperTest do
     wait_until(fn -> not Process.alive?(handler) end)
 
     ConnectionTracker.register(conn_id, handler)
-    ConnectionReaper.watch(handler)
+    ConnectionReaper.watch(handler, conn_id)
 
     wait_until(fn -> ConnectionTracker.get_info(conn_id) == :not_found end)
+  end
+
+  test "removes the dead connection's tags and leaves other connections alone" do
+    [dead, open] = for _ <- 1..2, do: :erlang.unique_integer([:positive])
+    handlers = for _ <- 1..2, do: spawn(fn -> Process.sleep(:infinity) end)
+    on_exit(fn -> Enum.each(handlers, &Process.exit(&1, :kill)) end)
+
+    for {conn_id, handler} <- Enum.zip([dead, open], handlers) do
+      ConnectionTracker.register(conn_id, handler)
+      ConnectionTracker.set_tenant(conn_id, "tenant")
+      ConnectionTracker.set_site(conn_id, "site")
+      ConnectionTracker.set_client(conn_id, "client")
+      ConnectionReaper.watch(handler, conn_id)
+    end
+
+    assert tags(dead) == ["tenant", "site", "client"]
+
+    Process.exit(hd(handlers), :kill)
+    wait_until(fn -> ConnectionTracker.get_info(dead) == :not_found end)
+
+    assert tags(dead) == [nil, nil, nil]
+    assert {:ok, _} = ConnectionTracker.get_info(open)
+    assert tags(open) == ["tenant", "site", "client"]
+  end
+
+  defp tags(conn_id) do
+    client =
+      case :ets.lookup(:proxy_connection_clients, conn_id) do
+        [{^conn_id, _pid, client_id}] -> client_id
+        [] -> nil
+      end
+
+    [ConnectionTracker.tenant_of(conn_id), ConnectionTracker.site_of(conn_id), client]
   end
 
   defp wait_until(fun, attempts \\ 100) do
