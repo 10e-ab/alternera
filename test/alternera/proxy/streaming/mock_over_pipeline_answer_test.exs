@@ -17,6 +17,7 @@ defmodule Alternera.Proxy.Streaming.MockOverPipelineAnswerTest do
   use ExUnit.Case, async: false
 
   import Alternera.H2TestClient, only: [connect: 2, send_request: 3, read_response: 2]
+  import Alternera.PipelineExecutionHelpers, only: [await_exchange_row: 1]
 
   alias Alternera.Pipelines
   alias Alternera.Pipelines.Pipeline
@@ -245,7 +246,12 @@ defmodule Alternera.Proxy.Streaming.MockOverPipelineAnswerTest do
   end
 
   # The summaries of the tenant's pipeline executions once `count` exist.
-  defp summaries(tenant_id, count, attempts \\ 150) do
+  defp summaries(tenant_id, count) do
+    await_exchange_row(tenant_id)
+    poll_summaries(tenant_id, count, 150)
+  end
+
+  defp poll_summaries(tenant_id, count, attempts) do
     {:ok, %{rows: rows}} =
       Alternera.Repo.query(
         "SELECT summary FROM pipeline_executions WHERE tenant_id = $1",
@@ -254,7 +260,7 @@ defmodule Alternera.Proxy.Streaming.MockOverPipelineAnswerTest do
 
     cond do
       length(rows) >= count -> Enum.map(rows, &hd/1)
-      attempts > 0 -> Process.sleep(20) && summaries(tenant_id, count, attempts - 1)
+      attempts > 0 -> Process.sleep(20) && poll_summaries(tenant_id, count, attempts - 1)
       true -> flunk("#{length(rows)} pipeline executions, expected #{count}")
     end
   end

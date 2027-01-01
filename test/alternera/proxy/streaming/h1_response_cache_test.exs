@@ -286,7 +286,12 @@ defmodule Alternera.Proxy.Streaming.H1ResponseCacheTest do
   end
 
   # The Upstream entry of each execution, oldest first.
-  defp upstream_entries(tenant_id, attempts \\ 100) do
+  defp upstream_entries(tenant_id) do
+    Alternera.PipelineExecutionHelpers.await_exchange_row(tenant_id)
+    poll_upstream_entries(tenant_id, 100)
+  end
+
+  defp poll_upstream_entries(tenant_id, attempts) do
     {:ok, %{rows: rows}} =
       Alternera.Repo.query(
         "SELECT summary FROM pipeline_executions WHERE tenant_id = $1 ORDER BY id",
@@ -305,7 +310,7 @@ defmodule Alternera.Proxy.Streaming.H1ResponseCacheTest do
 
       attempts > 0 ->
         Process.sleep(30)
-        upstream_entries(tenant_id, attempts - 1)
+        poll_upstream_entries(tenant_id, attempts - 1)
 
       true ->
         flunk("no Upstream entries recorded: #{inspect(rows)}")

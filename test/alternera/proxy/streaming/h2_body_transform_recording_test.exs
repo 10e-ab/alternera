@@ -11,6 +11,7 @@ defmodule Alternera.Proxy.Streaming.H2BodyTransformRecordingTest do
   use ExUnit.Case, async: false
 
   import Alternera.H2TestClient
+  import Alternera.PipelineExecutionHelpers, only: [await_exchange_row: 1]
   import Alternera.PipelineFactory, only: [insert_pipeline: 1]
 
   alias Alternera.Pipelines
@@ -235,7 +236,12 @@ defmodule Alternera.Proxy.Streaming.H2BodyTransformRecordingTest do
 
   # Pipeline executions are written through the `:traffic_repo` app env,
   # which the test config points at the sandboxed `Repo`.
-  defp await_execution_summary(tenant_id, attempts \\ 150) do
+  defp await_execution_summary(tenant_id) do
+    await_exchange_row(tenant_id)
+    poll_execution_summary(tenant_id, 150)
+  end
+
+  defp poll_execution_summary(tenant_id, attempts) do
     result =
       Alternera.Repo.query(
         "SELECT summary FROM pipeline_executions WHERE tenant_id = $1 LIMIT 1",
@@ -248,7 +254,7 @@ defmodule Alternera.Proxy.Streaming.H2BodyTransformRecordingTest do
 
       _ when attempts > 0 ->
         Process.sleep(20)
-        await_execution_summary(tenant_id, attempts - 1)
+        poll_execution_summary(tenant_id, attempts - 1)
 
       other ->
         flunk("no pipeline execution recorded: #{inspect(other)}")
