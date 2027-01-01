@@ -222,6 +222,14 @@ defmodule AlterneraWeb.PipelinesLive.FlowNewTest do
   end
 
   describe "the layouts share the draft" do
+    # A change of layout leaves the session and joins it again. One that nobody
+    # is in stops after `:editing_idle_ms` (100 ms in tests), and a new
+    # pipeline's draft goes with it: on a busy machine the join came later.
+    setup do
+      Alternera.ScopedEnv.put_test_override(:editing_idle_ms, 60_000)
+      :ok
+    end
+
     defp name_in_editor(view, form \\ "#pipeline-editor-form"),
       do: view |> element("#{form} [name='pipeline[name]']") |> render()
 
