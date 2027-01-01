@@ -242,8 +242,8 @@ the migrated table.
 The exchange row goes into a public ETS table. There is no GenServer on
 the ingest path, so ingest can never queue behind database work.
 `ExchangeBuffer` is the *flusher*, on the loop it shares with
-`ConnectionBuffer` (`Proxy.RecordingFlusher`; a buffer gives it the ids to
-pick and the work of one chunk): on a short interval it drains the table
+`ConnectionBuffer` and `Pipelines.ExecutionBuffer` (`Proxy.RecordingFlusher`;
+a buffer gives it the ids to pick and the work of one chunk): on a short interval it drains the table
 in bounded, parallel batches against the `TrafficRepo` pool, drains again
 immediately while a backlog remains, and idles once caught up. It never
 copies the whole table, and it copies no row at all: a pass selects up to
@@ -275,8 +275,8 @@ largest of the watchdog interval, the retry back-off three times over and
 ten flush intervals) it logs the stall at error level and
 restarts the chain. Each pass cancels any other pending tick, so a
 restarted chain never runs beside a surviving one, and an unexpected
-message is logged rather than crashing the flusher. `ExecutionBuffer`
-has the same watchdog. Each buffer also has a `terminate/2` that drains
+message is logged rather than crashing the flusher. The watchdog is part of
+the shared loop, so `ConnectionBuffer` and `ExecutionBuffer` have it too. Each buffer also has a `terminate/2` that drains
 one last time, `ExchangeBuffer`, `ExecutionBuffer` and
 `WebSocketMessageBuffer` until a pass makes no progress and the other two
 a single pass. All five trap exits,
@@ -466,7 +466,8 @@ Four buffers have it, `WebSocketMessageBuffer`, `ExchangeBuffer`,
 measurement rather than by omission. A producer's cost is one
 `:ets.insert` into a public table. The flusher drains in bounded parallel
 batches, drains again immediately while a backlog remains, and backs off
-for a second when a pass makes no progress. `ExchangeBuffer` does not wait
+for a second when a pass makes no progress. The three on the shared loop,
+all but `WebSocketMessageBuffer`, do not wait
 for a pass's slowest batch: each finished batch is a message to the
 flusher, which starts the next one on the free connection and picks more
 rows as long as there are enough for a full batch. Rows are size-bounded before
