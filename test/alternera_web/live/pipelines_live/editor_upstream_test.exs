@@ -694,7 +694,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorUpstreamTest do
       |> LazyHTML.from_fragment()
       |> LazyHTML.text()
 
-    assert source =~ "json.decode(res.body)"
+    assert source =~ "json.decode(res.body, { lazy = false })"
     assert source =~ ~s("total", input.total)
   end
 

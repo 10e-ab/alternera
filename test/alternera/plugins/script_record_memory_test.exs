@@ -95,7 +95,8 @@ defmodule Alternera.Plugins.ScriptRecordMemoryTest do
       ScriptStep.init(%{"direction" => "response", "language" => "lua", "source" => source})
 
     assert opts.auto_stream
-    opts
+    # Per record whatever the body's size.
+    put_in(opts.auto_stream.min_bytes, 0)
   end
 
   defp record(i),

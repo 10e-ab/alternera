@@ -19,7 +19,7 @@ defmodule Alternera.Plugins.Script.Starter do
       naming where it is and what it is sent as, and `head(h)` and
       `tail(t, stats, h)` for the keys around it: the array streams;
     * any other JSON object, and every one in Full body mode, gets a Lua chunk that decodes the body into
-      `input` (`json.decode(res.body)`), rebuilds it as it is into `output`,
+      `input` (`json.decode(res.body, { lazy = false })`), rebuilds it as it is into `output`,
       every key in its place and in its order, and returns
       `json.encode(output)`, with no content type: JSON in, JSON out, the
       header stays as it was (`Plugins.Script`);
@@ -37,7 +37,7 @@ defmodule Alternera.Plugins.Script.Starter do
 
   becomes
 
-      local input = json.decode(res.body)
+      local input = json.decode(res.body, { lazy = false })
       local current_units = input.current_units or {}
 
       local output = obj(
@@ -53,6 +53,14 @@ defmodule Alternera.Plugins.Script.Starter do
       )
 
       return json.encode(output)
+
+  How the body is decoded: a starter reads every object of its sample, and
+  building them all at once (`lazy = false`) then takes less time than
+  building each when it is read: a third less on a 9 KB order. It costs
+  more on a body with a large part the script does not read, one the
+  sample lacked or whose lines were deleted from the script, and that cost
+  grows with the body. So a sample over 100 KiB gets a plain
+  `json.decode(res.body)`, which builds only what is read.
 
   The rules:
 
@@ -149,7 +157,15 @@ defmodule Alternera.Plugins.Script.Starter do
   defp base(:request), do: "req"
   defp base(:response), do: "res"
 
-  defp decode(side), do: "local input = json.decode(#{base(side)}.body)\n"
+  # Every table built at once for a sample up to this size, as needed for a
+  # larger one (the moduledoc's "How the body is decoded").
+  @eager_max_bytes 102_400
+
+  defp decode(side, body) do
+    options = if byte_size(body) <= @eager_max_bytes, do: ", { lazy = false }", else: ""
+    "local input = json.decode(#{base(side)}.body#{options})\n"
+  end
+
   # The options spelled out, so the starter shows what can be left out
   # (`Script.Omit`).
   @omit_options ~s(omit_nulls = "none", omit_empty = false)
@@ -260,7 +276,8 @@ defmodule Alternera.Plugins.Script.Starter do
 
         source =
           case {mode, shape} do
-            {:full_body, {:map, fields}} -> full_array(fields, side)
+            {:full_body, {:map, fields}} -> full_array(fields, decode(side, body))
+            {_mode, {:object, fields}} -> full_object(fields, decode(side, body))
             _other -> render(shape, side, path && {path, json})
           end
 
@@ -617,13 +634,13 @@ defmodule Alternera.Plugins.Script.Starter do
 
   # A root array of objects in a Full body script: decoded whole and
   # mapped.
-  defp full_array(fields, side) do
+  defp full_array(fields, decode) do
     {text, st} = map_call(fields, "input", 0, new_state())
     locals = st.locals |> Enum.reverse() |> Enum.map_join("", &(&1 <> "\n"))
-    decode(side) <> locals_block(locals) <> "local output = " <> text <> "\n" <> return()
+    decode <> locals_block(locals) <> "local output = " <> text <> "\n" <> return()
   end
 
-  defp render({:object, fields}, side) do
+  defp full_object(fields, decode) do
     {body, st} = obj(fields, "input", 0, new_state())
 
     locals =
@@ -632,7 +649,7 @@ defmodule Alternera.Plugins.Script.Starter do
         lines -> Enum.map_join(lines, "", &(&1 <> "\n")) <> "\n"
       end
 
-    decode(side) <> locals_block(locals) <> "local output = " <> body <> "\n" <> return()
+    decode <> locals_block(locals) <> "local output = " <> body <> "\n" <> return()
   end
 
   # A root array of objects: a record script (`each`), called per element

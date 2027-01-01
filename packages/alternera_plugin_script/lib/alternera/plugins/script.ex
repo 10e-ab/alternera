@@ -736,8 +736,11 @@ defmodule Alternera.Plugins.Script do
   end
 
   defp auto_stream(held, docs, whole_body?, opts) do
-    if whole_body? and (is_binary(held) or Body.file?(held)) and not Map.has_key?(docs, :own),
-      do: Map.get(opts, :auto_stream)
+    auto = Map.get(opts, :auto_stream)
+
+    if auto != nil and whole_body? and not Map.has_key?(docs, :own) and
+         (Body.file?(held) or (is_binary(held) and byte_size(held) >= auto.min_bytes)),
+       do: auto
   end
 
   # A record script (`each`) on its own whole body runs per element.

@@ -57,6 +57,8 @@ defmodule Alternera.Plugins.ScriptAutoStreamTest do
   defp both(source, body, extra \\ %{}, context \\ @context) do
     opts = init!(source, extra)
     assert opts.auto_stream, "expected #{inspect(source)} to run per record"
+    # Per record whatever the body's size.
+    opts = put_in(opts.auto_stream.min_bytes, 0)
     auto = body |> ScriptStep.run(opts, context) |> untimed()
     whole = body |> ScriptStep.run(%{opts | auto_stream: nil}, context) |> untimed()
     {auto, whole}
@@ -80,6 +82,78 @@ defmodule Alternera.Plugins.ScriptAutoStreamTest do
                "return json.encode(map(json.decode(req.body), function(r) return r.id end))",
                %{"direction" => "request"}
              ).auto_stream
+    end
+
+    test "encode options that leave out nothing, as the starter writes them, and no others" do
+      with_options = fn options ->
+        """
+        local input = json.decode(res.body, { lazy = false })
+        local output = map(input, function(r)
+          return obj("id", r.id, "gone", r.gone, "tags", r.tags, "o", r.o)
+        end)
+        return json.encode(output, #{options})
+        """
+      end
+
+      source = with_options.(~s({ omit_nulls = "none", omit_empty = false }))
+      assert init!(source).auto_stream
+      assert init!(with_options.("{}")).auto_stream
+
+      body = records(120, fn i -> ~s({"id": #{i}, "gone": null, "tags": [], "o": {}}) end)
+      {auto, whole} = both(source, body)
+      assert auto == whole
+      assert {:ok, ~s([{"id":1,"gone":null,"tags":[],"o":{}},) <> _rest, _summary} = auto
+
+      # The other forms take the same options.
+      omit = ~s({ omit_nulls = "none", omit_empty = false })
+
+      for source <- [
+            "local i = json.decode(res.body)\nreturn json.encode(map(i, function(r) return r end), #{omit})",
+            "return json.encode(map(json.decode(res.body), function(r) return r end), #{omit})",
+            "local i = json.decode(res.body)\nfor _, r in ipairs(i) do r.x = json.null end\n" <>
+              "return json.encode(i, #{omit})"
+          ] do
+        {auto, whole} = both(source, body)
+        assert {:ok, _out, _summary} = auto
+        assert auto == whole
+      end
+
+      for options <- [
+            ~s({ omit_nulls = "all" }),
+            "{ omit_empty = true }",
+            ~s({ omit_nulls = "none", omit_empty = vars.x }),
+            ~s({ omit_nulls = "none", omit_nulls = "all" }),
+            "options"
+          ] do
+        refute init!(with_options.(options)).auto_stream, "expected #{options} to run as written"
+      end
+    end
+
+    test "a script that may write outside the exchange runs as written, one that reads does not" do
+      map = &"return json.encode(map(json.decode(res.body), function(r) #{&1} return r end))"
+
+      for reads <- [
+            ~S|r.x = store.get("s", r.id)|,
+            ~S|r.x = (store.get("s", r.id) or {}).name|,
+            ~S|r.x = store.list("s")[1]|,
+            ~S|r.x = resources.get("finance.currency", r.id).name|,
+            "local store = {} store.put = r.id"
+          ] do
+        assert init!(map.(reads)).auto_stream, "expected #{inspect(reads)} to run per record"
+      end
+
+      for writes <- [
+            ~S|store.put("s", r.id, 1)|,
+            ~S|store.update("s", r.id, {mode = "increment"})|,
+            ~S|store.delete("s", r.id)|,
+            ~S|store["put"]("s", r.id, 1)|,
+            "local s = store",
+            "local put = store.put",
+            "pcall(store.put, 's', r.id, 1)",
+            ~S|resources.run("finance.exchange_rate", "store", {})|
+          ] do
+        refute init!(map.(writes)).auto_stream, "expected #{inspect(writes)} to run as written"
+      end
     end
 
     test "a script that does more, or may carry state between records, runs as written" do

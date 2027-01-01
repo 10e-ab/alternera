@@ -563,7 +563,7 @@ defmodule Alternera.Mcp.PipelineTestsTextTest do
       # The Script step's starter for the recorded JSON body: its keys,
       # never its values; a request without a body gives none.
       assert %{mode: "full_body", source: source} = result.script_starters.response
-      assert source =~ "json.decode(res.body)"
+      assert source =~ "json.decode(res.body, { lazy = false })"
       assert source =~ ~s("partNo", input.partNo)
       refute Map.has_key?(result.script_starters, :request)
       assert result.note =~ "{mode: <its mode>, source: <its source>} from script_starters"
