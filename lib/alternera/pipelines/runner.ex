@@ -5993,7 +5993,8 @@ defmodule Alternera.Pipelines.Runner do
 
   # ── head phases ────────────────────────────────────────────────────────
 
-  # A step that waits on I/O (`run_in_task: true`, the Request step) runs in a
+  # A step that waits on I/O (`run_in_task: true`, the Request step) and makes
+  # no promise to return in time (`task_of_its_own?/3`) runs in a
   # task of its own, so its timeout stops it instead of discarding a late
   # result: at the step's time left the task is killed, and what it held
   # (the call's socket) closes with it. The task is linked to nothing, so a
@@ -6033,10 +6034,19 @@ defmodule Alternera.Pipelines.Runner do
     Process.put(@step_ran_key, true)
     heap = heap_limit_words(step, phase, args)
 
-    if Map.get(step, :run_in_task?) == true or heap != nil or
+    if task_of_its_own?(step, args, context) or heap != nil or
          holds_file?(loaded(step, phase, args)) or unstoppable_here?(step, args, context),
        do: invoke_in_task(step, phase, args, context, heap),
        else: invoke_watched(step, phase, args, context)
+  end
+
+  # A step declared `run_in_task: true` that also promises to return in time
+  # (`inline?`) needs no task to be stopped in: a language step whose script
+  # calls no pipeline and lists no store. Asked again on the settings a Configuration step
+  # filled in, in any process.
+  defp task_of_its_own?(step, args, context) do
+    Map.get(step, :run_in_task?) == true and
+      (Map.get(step, :inline?) != true or filled_unstoppable?(step, args, context))
   end
 
   # A phase that runs in the connection's own process reached a step that
@@ -6076,14 +6086,24 @@ defmodule Alternera.Pipelines.Runner do
   # half its time (`BodyClaim.put_inline_wait/1`): this process may carry
   # other exchanges. In a connection's process the step's other waits end
   # with its time (`Alternera.StepWait`).
+  #
+  # A step that gave up its task (`task_of_its_own?/3`) keeps what the task
+  # gave it, in any process: the time as the limit of its waits, since no
+  # watchdog ends a `stoppable?` step, and the task's longer wait for room,
+  # for which this process would have waited as well.
   defp invoke_watched(step, phase, args, context) do
     time_left = Map.get(context, :time_left_ms, @default_timeout_ms)
-    waited = BodyClaim.put_inline_wait(time_left)
+    was_task? = Map.get(step, :run_in_task?) == true
+
+    waited =
+      if was_task?,
+        do: BodyClaim.put_step_wait(time_left),
+        else: BodyClaim.put_inline_wait(time_left)
 
     try do
       case StepWatchdog.arm(step, phase, context) do
         nil ->
-          if PhasePlace.inline?(),
+          if was_task? or PhasePlace.inline?(),
             do: StepWait.within(time_left, fn -> run_materialized(step, phase, args) end),
             else: run_materialized(step, phase, args)
 
@@ -6328,7 +6348,7 @@ defmodule Alternera.Pipelines.Runner do
         HeapPeak.watch(meter, self())
         Enum.each(pdict, fn {key, value} -> Process.put(key, value) end)
         if heap, do: limit_heap(heap)
-        BodyClaim.put_wait(min(BodyClaim.wait_ms(), div(wait, 2)))
+        BodyClaim.put_step_wait(wait)
         args = StepParcel.unpack(parcel)
         outcome = step |> run_claimed(phase, args) |> packed_outcome(args)
         HeapPeak.done(meter)
@@ -6456,7 +6476,7 @@ defmodule Alternera.Pipelines.Runner do
   # A claim the budget cannot take waits in the budget's line (smaller
   # claims may pass a head during its first second), for up to `BodyClaim.wait_ms/0` of the step's time (at
   # most half of it, set on the task by `invoke_in_task/5` with
-  # `BodyClaim.put_wait/1`, so a claim the plugin host makes for the step
+  # `BodyClaim.put_step_wait/1`, so a claim the plugin host makes for the step
   # waits no longer either), then fails the step as `memory_limit`, the instance's load: 503 with a
   # `Retry-After` on the request side, 502 on the response side. A claim
   # larger than the whole budget never fits and fails at once as the

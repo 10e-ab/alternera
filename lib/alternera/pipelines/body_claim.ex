@@ -46,12 +46,14 @@ defmodule Alternera.Pipelines.BodyClaim do
   largest claim and the waits added up.
 
   The runner gives a step's task the wait it may spend on a claim
-  (`put_wait/1`), at most `wait_ms/0` and half the step's time; a claim
+  (`put_step_wait/1`), at most `wait_ms/0` and half the step's time; a claim
   the plugin host makes for the step (`Plugin.Host.claim_held_bytes/2`)
   waits what is left of it (`wait_left/0`). An inline step, run in the
   exchange's process, waits at most a second and half its time
   (`put_inline_wait/1`), and so does a claim where no wait was set: that
-  process may carry other exchanges, which a wait would stall.
+  process may carry other exchanges, which a wait would stall. A step that
+  runs without the task its plugin asks for keeps the task's wait, for which
+  that process would have waited too.
   """
 
   alias Alternera.BodyStorage
@@ -190,7 +192,20 @@ defmodule Alternera.Pipelines.BodyClaim do
     before
   end
 
-  @doc "Puts back the wait `put_inline_wait/1` replaced."
+  @doc """
+  Sets the wait of a step in a task of its own, or of one that runs without
+  the task its plugin asks for (`run_in_task:` with `inline:`): up to
+  `wait_ms/0` and half its `time_left_ms`. Returns what was set before, for
+  `restore_wait/1`.
+  """
+  @spec put_step_wait(non_neg_integer()) :: integer() | nil
+  def put_step_wait(time_left_ms) do
+    before = Process.get(@wait_key)
+    put_wait(min(wait_ms(), div(time_left_ms, 2)))
+    before
+  end
+
+  @doc "Puts back the wait `put_inline_wait/1` or `put_step_wait/1` replaced."
   @spec restore_wait(integer() | nil) :: :ok
   def restore_wait(nil),
     do:

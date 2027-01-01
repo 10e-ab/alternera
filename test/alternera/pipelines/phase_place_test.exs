@@ -285,8 +285,8 @@ defmodule Alternera.Pipelines.PhasePlaceTest do
           do: module.__plugin__().id
 
     assert Enum.sort(promised) ==
-             ~w(api_docs authorize circuit_breaker configuration fail map
-                pass_client_identity rate_limit resource_lookup respond return rewrite
+             ~w(api_docs authorize circuit_breaker configuration fail javascript
+                lua54 map pass_client_identity rate_limit resource_lookup respond return rewrite
                 script serve_api set store transform validate validate_api)
 
     for module <- PluginRegistry.all(),

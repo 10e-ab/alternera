@@ -23,8 +23,8 @@ defmodule Alternera.StepWaitTest do
     on_exit(fn -> Logger.delete_module_level(StepWait) end)
   end
 
-  defp nothing_left do
-    refute_receive _any, 150
+  defp nothing_left(wait_ms \\ 150) do
+    refute_receive _any, wait_ms
     assert Process.info(self(), :monitors) == {:monitors, []}
   end
 
@@ -75,11 +75,12 @@ defmodule Alternera.StepWaitTest do
 
     capture_log(fn ->
       assert_raise TimeoutError, fn ->
-        StepWait.within(20, fn -> StepWait.call(server, {:after, 80}, 1_000) end)
+        StepWait.within(20, fn -> StepWait.call(server, {:after, 400}, 1_000) end)
       end
     end)
 
-    nothing_left()
+    # Past the answer, which is late by far even on a loaded machine.
+    nothing_left(550)
 
     # The callee's own timeout, when it is the shorter one.
     StepWait.within(1_000, fn ->
