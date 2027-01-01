@@ -5,9 +5,9 @@ defmodule Alternera.Pipelines.ApiDefinitions.ReadWriteOnlyTest do
   """
   use ExUnit.Case, async: true
 
+  alias Alternera.JsonSchema
   alias Alternera.Pipelines.ApiDefinitions.Compile
   alias Alternera.Pipelines.ApiDefinitions.ReadWriteOnly
-  alias Alternera.Plugin.Provisional.JsonSchema
 
   @pet %{
     "type" => "object",

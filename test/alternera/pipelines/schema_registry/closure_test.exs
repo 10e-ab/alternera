@@ -1,8 +1,8 @@
 defmodule Alternera.Pipelines.SchemaRegistry.ClosureTest do
   use ExUnit.Case, async: true
 
+  alias Alternera.JsonSchema
   alias Alternera.Pipelines.SchemaRegistry.Closure
-  alias Alternera.Plugin.Provisional.JsonSchema
 
   @registry %{
     "orders/Order" => %{

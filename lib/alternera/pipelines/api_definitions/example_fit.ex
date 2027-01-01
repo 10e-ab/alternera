@@ -5,7 +5,7 @@ defmodule Alternera.Pipelines.ApiDefinitions.ExampleFit do
   request body's for its media type, and each response's body and headers
   for its status and media type. The schemas are the definition compiled
   as a Validate API step reads it (`ApiDefinitions.Compile`), checked with
-  the code the drift report uses (`Plugin.Provisional.JsonSchema`).
+  the code the drift report uses (`Alternera.JsonSchema`).
 
   A misfit is a warning, never a save refusal: OpenAPI does not require an
   example to fit, and a schema change must not wait on its examples. It is
@@ -18,8 +18,8 @@ defmodule Alternera.Pipelines.ApiDefinitions.ExampleFit do
 
   require Logger
 
+  alias Alternera.JsonSchema
   alias Alternera.Pipelines.ApiDefinitions.Examples
-  alias Alternera.Plugin.Provisional.JsonSchema
 
   @type misfit :: %{at: String.t(), path: String.t(), message: String.t()}
 

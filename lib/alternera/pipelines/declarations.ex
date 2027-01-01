@@ -39,11 +39,11 @@ defmodule Alternera.Pipelines.Declarations do
   the wrapper's Continue.
   """
 
+  alias Alternera.JsonSchema
   alias Alternera.Pipelines.CallInputs
   alias Alternera.Pipelines.Refs.Ref
   alias Alternera.Pipelines.SchemaRegistry.Closure
   alias Alternera.Plugin.Location
-  alias Alternera.Plugin.Provisional.JsonSchema
   alias Alternera.Plugin.ValueType
 
   require Logger

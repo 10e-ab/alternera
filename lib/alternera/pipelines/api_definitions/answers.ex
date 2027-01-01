@@ -56,6 +56,7 @@ defmodule Alternera.Pipelines.ApiDefinitions.Answers do
 
   require Logger
 
+  alias Alternera.JsonSchema
   alias Alternera.Pipelines.ApiDefinitions.Compile
   alias Alternera.Pipelines.ApiDefinitions.Operations
   alias Alternera.Pipelines.ApiDefinitions.ReadWriteOnly
@@ -63,7 +64,6 @@ defmodule Alternera.Pipelines.ApiDefinitions.Answers do
   alias Alternera.Pipelines.Node
   alias Alternera.Pipelines.SchemaRegistry.Closure
   alias Alternera.Pipelines.StepKinds
-  alias Alternera.Plugin.Provisional.JsonSchema
 
   @log "[ApiDefinitions.Answers]"
 

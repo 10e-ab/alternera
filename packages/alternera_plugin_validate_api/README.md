@@ -8,8 +8,8 @@ The step names one of the tenant's API definitions; its `api_definition`
 settings field is marked `api_definition: true`, so the proxy hands
 `init/1` the definition compiled when the pipeline is prepared
 (`Alternera.Plugin.schema_field`). `Alternera.Plugins.ValidateApi.Check`
-finds the operation and checks the message; the SDK's
-`Alternera.Plugin.Provisional.JsonSchema` checks each schema.
+finds the operation and checks the message; `Alternera.JsonSchema`
+(`alternera_json_schema`) checks each schema.
 
 The step editor is `Alternera.Plugins.ValidateApi.Editor`, a
 LiveComponent on `alternera_plugin_editor`, and `editor/0` returns it. It

@@ -3,8 +3,8 @@
 
 `packages/alternera_plugin_validate` holds the Validate JSON step
 (`Plugins.Validate`) and its editor (`Plugins.Validate.Editor`). It
-depends on the SDK and the editor contract alone; its JSON Schema checks
-are the SDK's (<<validate-plugin-schema>>). The step is shown as "Validate
+depends on the SDK, the editor contract and the JSON Schema check
+(<<json-schema>>, <<validate-plugin-schema>>). The step is shown as "Validate
 JSON"; its id, `validate`, and its module name are what stored and compiled
 pipelines name, so neither follows the name it is shown under.
 
@@ -69,8 +69,8 @@ cannot be read.
 [[validate-plugin-schema]]
 === The JSON Schema checks
 
-The step checks a schema with the SDK's `Plugin.Provisional.JsonSchema`
-(<<plugin-sdk-provisional>>), which the proxy's `json_schema` test
+The step checks a schema with `Alternera.JsonSchema`
+(<<json-schema>>), which the proxy's `json_schema` test
 assertions use as well: `check/1` when the step's settings are prepared,
 `validate/2` on the decoded body, and `summary/2` for the first ten errors
 in the failure's message. The plugin says `json_doc: true`

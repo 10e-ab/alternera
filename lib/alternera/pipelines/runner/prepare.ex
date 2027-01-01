@@ -43,6 +43,7 @@ defmodule Alternera.Pipelines.Runner.Prepare do
   """
 
   require Logger
+  alias Alternera.JsonSchema
   alias Alternera.Pipelines.ApiDefinitions.StepSettings
   alias Alternera.Pipelines.Declarations
   alias Alternera.Pipelines.Flow
@@ -64,7 +65,6 @@ defmodule Alternera.Pipelines.Runner.Prepare do
   alias Alternera.Pipelines.TenantVars
   alias Alternera.Pipelines.VarRefs
   alias Alternera.Plugin.CallAdapter
-  alias Alternera.Plugin.Provisional.JsonSchema
   alias Alternera.Plugin.Signature
   alias Alternera.Plugin.StepOutputs
 

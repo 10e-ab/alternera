@@ -43,6 +43,7 @@ defmodule Alternera.Pipelines.ApiDefinitions.TrafficDrift do
   @status_examples 5
   @refused_examples 10
 
+  alias Alternera.JsonSchema
   alias Alternera.MaskToken
   alias Alternera.Matching.PathTemplate
   alias Alternera.Pipelines.ApiDefinitions
@@ -52,7 +53,6 @@ defmodule Alternera.Pipelines.ApiDefinitions.TrafficDrift do
   alias Alternera.Pipelines.ApiDefinitions.PathInference
   alias Alternera.Pipelines.ApiDefinitions.Traffic
   alias Alternera.Pipelines.SchemaRegistry
-  alias Alternera.Plugin.Provisional.JsonSchema
 
   @type example :: %{id: String.t(), at: DateTime.t() | nil}
 

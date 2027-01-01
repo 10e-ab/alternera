@@ -6,8 +6,8 @@ defmodule Alternera.Pipelines.ApiDefinitions.CompileTest do
   """
   use ExUnit.Case, async: true
 
+  alias Alternera.JsonSchema
   alias Alternera.Pipelines.ApiDefinitions.Compile
-  alias Alternera.Plugin.Provisional.JsonSchema
 
   @no_registry &__MODULE__.no_registry/1
   def no_registry(_name), do: :error

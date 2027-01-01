@@ -22,7 +22,8 @@ defmodule AlterneraPluginValidateApi.MixProject do
   defp deps do
     [
       sdk(:alternera_plugin_sdk),
-      sdk(:alternera_plugin_editor)
+      sdk(:alternera_plugin_editor),
+      {:alternera_json_schema, path: "../alternera_json_schema"}
     ]
   end
 

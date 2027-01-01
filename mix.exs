@@ -288,6 +288,8 @@ defmodule Alternera.MixProject do
       {:alternera_plugin_throttle, path: "packages/alternera_plugin_throttle"},
       {:alternera_plugin_circuit_breaker, path: "packages/alternera_plugin_circuit_breaker"},
       {:alternera_plugin_response_cache, path: "packages/alternera_plugin_response_cache"},
+      # The JSON Schema check the proxy and the two Validate plugins share.
+      {:alternera_json_schema, path: "packages/alternera_json_schema"},
       {:alternera_plugin_validate, path: "packages/alternera_plugin_validate"},
       {:alternera_plugin_validate_api, path: "packages/alternera_plugin_validate_api"},
       {:alternera_plugin_serve_api, path: "packages/alternera_plugin_serve_api"},

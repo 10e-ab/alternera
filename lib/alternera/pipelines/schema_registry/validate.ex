@@ -17,10 +17,10 @@ defmodule Alternera.Pipelines.SchemaRegistry.Validate do
 
   use Ash.Resource.Validation
 
+  alias Alternera.JsonSchema
   alias Alternera.Pipelines.Schema
   alias Alternera.Pipelines.SchemaRegistry
   alias Alternera.Pipelines.SchemaRegistry.Closure
-  alias Alternera.Plugin.Provisional.JsonSchema
 
   @xema_dialects [
     "http://json-schema.org/draft-04/schema",

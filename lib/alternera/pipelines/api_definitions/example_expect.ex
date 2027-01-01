@@ -17,7 +17,7 @@ defmodule Alternera.Pipelines.ApiDefinitions.ExampleExpect do
       parameters aside, case aside).
     * **Schema**: the body, as JSON under a JSON media type, validates
       against the operation's schema for that status and content type, with
-      the code the fit check uses (`Plugin.Provisional.JsonSchema`).
+      the code the fit check uses (`Alternera.JsonSchema`).
     * **Value**: how the body differs from the example's value for that
       status and content type, counted by place. Information only, never a
       failure: an example shows one answer, not the only one.
@@ -25,9 +25,9 @@ defmodule Alternera.Pipelines.ApiDefinitions.ExampleExpect do
   A pass or a failure reads in words; the colours are the caller's. Pure.
   """
 
+  alias Alternera.JsonSchema
   alias Alternera.Pipelines.ApiDefinitions.ExampleFit
   alias Alternera.Pipelines.ApiDefinitions.Examples
-  alias Alternera.Plugin.Provisional.JsonSchema
 
   @typedoc "An example's responses and its operation's response schemas."
   @type expected :: %{responses: [map()], schemas: map()}

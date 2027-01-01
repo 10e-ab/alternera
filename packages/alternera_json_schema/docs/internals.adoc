@@ -1,0 +1,121 @@
+[[json-schema]]
+== JSON Schema checks
+
+`packages/alternera_json_schema` holds the JSON Schema check,
+`Alternera.JsonSchema`: no plugin, but a library Validate JSON, Validate
+API definition and the proxy share (the schema registry, a pipeline's
+declared parameters, the API drift report and examples, the `json_schema`
+test assertions), so that all of them read a schema and report a mismatch
+the same way. It depends on the SDK, for `Plugin.JsonDoc`,
+`Plugin.JsonPath` and `Plugin.Provisional.Cache`, and on the two libraries
+that read schemas, `jsv` and `json_xema`. It lives in the proxy's
+repository alone and is not published: nothing outside it uses it.
+
+[[json-schema-dialects]]
+=== Dialects
+
+`$schema` names the dialect, and a schema without one is draft 7: 2020-12
+and draft 7 are read by `JSV`, 2019-09 as 2020-12 (an embedded resource's
+`$schema` too, though not one inside `const`, `enum`, `default` or
+`examples`, which are data), drafts 4 and 6 by `JsonXema` as before `JSV`,
+and any other `$schema` is refused. `JsonXema` reads a match that ran out
+of backtracking as no match, which under `not` or for a
+`patternProperties` member lets a value through, so before it runs every
+pattern of the schema is tried, with `JSV`'s budget (10,000 steps plus 50
+a byte, at most 10,000,000), on every text and member name in the value,
+and one it cannot decide refuses the value (`backtracks too far to check
+against <pattern>`), even where the schema would not have applied that
+pattern.
+
+A known `format` is asserted; an unknown one is ignored
+(`JsonSchema.AnyFormat` claims it and checks nothing, since `JSV` refuses
+a format no validator claims; should `JSV` refuse one anyway, the schema
+is built again with formats as annotations and a warning logged). No
+`$ref` is fetched: `JSV` has no resolver that reaches the network and no
+`:xema` loader is set.
+
+[[json-schema-checking]]
+=== Checking a value
+
+`check/1` builds a schema or says why not; `run/2` checks a value against
+a schema not checked before, answering `{:invalid_schema, reason}` when it
+does not build, with one cache lookup; `validate/2` is `run/2` raising
+`ArgumentError` for such a schema. Each answers one error per failed
+constraint, sorted by path and message, its path written as `$.texts[0]`
+and its message saying what the schema asked for, never the value. A
+keyword that holds members (`properties`, `items` and the like) reports
+its members' failures instead of its own; `allOf`, `if` and `then` report
+their members' failures, and `anyOf`, `oneOf` and `not` one failure of
+their own. A member name the body chose is shown as `*` when it is longer
+than 64 bytes or holds a control character.
+
+`{"$ref": "registry:<name>"}` names a schema the tenant stores, which the
+host embeds under the root's `$defs` with that `$id` before the plugin
+sees a settings field marked `json_schema:`
+(xref:index.adoc#schema-registry[The schema registry]);
+`registry_references/1` and `unresolved_references/1` list such names, and
+`check/1` reads one nothing embeds as a schema that allows everything, so
+a step is checked where no tenant is at hand.
+
+A compiled schema is kept through `Provisional.Cache` under the name
+`json_schema` and the schema as key; a schema that does not build is not
+kept, and a failure of the cache itself raises rather than reading as an
+invalid schema.
+
+Both libraries compile `pattern` and `patternProperties` with `Regex`
+themselves: they do not go through the proxy's `RegexCache` and its
+`match_limit` of 100,000, but run under the VM's default limit
+(10,000,000) in the calling process, so a tenant's catastrophic pattern
+costs at most that per match, on a body within the tenant's cap.
+
+[[json-schema-recursive]]
+=== Recursive schemas
+
+`JSV` evaluates every branch of a union, so a schema whose branches lead
+back to it would double the work at each level of the value.
+`JsonSchema.RefOnce` stands in for `JSV`'s `core` vocabulary and keeps, in
+the process and for one check, the result of each `$ref` by its place in
+the value, where the value is an object or a list that holds another. It
+does so only for a schema with a cycle that branches (a schema on it
+refers twice or more to one that leads into a cycle), found in the built
+schema's reference graph when it is compiled and cached with it, and not
+for one with a dynamic reference or a cast.
+
+A place is a number, found from the mark the nearest reference above left
+in the validation context's `data_path`, so a lookup costs no more for a
+deep value or a long name; the marks are taken out of the errors' paths.
+Drafts 4 and 6 have no such guard, and a failure below an `allOf` that
+refers back twice is listed once for each way to it, which doubles with
+each level.
+
+[[json-schema-doc]]
+=== Checking a body through its document
+
+`validate_doc/2` checks a body through its `JsonDoc` with the same answer
+as `validate/2` of the decoded body, errors and their order included: an
+object whose schema holds only `type`, `properties`,
+`additionalProperties`, `required`, `minProperties`, `maxProperties`,
+`propertyNames`, `dependentRequired`, annotations and keywords of other
+types is checked as its member names (each value `null`, `properties`
+entries `true`) against those keywords, then each member's value against
+its own schema; an array whose schema holds only `type`, one `items`
+schema, `minItems` and `maxItems` (and keywords of other types) is checked
+as its length (the `minItems` or `maxItems` error written as `JSV` words
+it, a whole float limit as the integer, so no list as long as the array is
+built), then each element against `items`. A piece of at most
+`:small_piece_bytes` (4 KiB by default, `@small_piece_bytes`, never more
+than `:max_piece_bytes`), the whole document included, that its schema
+does not pass outright is decoded and checked whole too: walking a small
+record costs a check per member, more than the decode it saves (on 64,000
+records of 139 bytes, 10 MiB, the walk took 390 ms against 187 ms for
+reading, decoding and checking the body whole; with the cutoff, 117 ms).
+Any other piece is decoded and checked whole, its errors' paths put under
+the piece's; a piece over `:max_piece_bytes` (1 MiB by default,
+`@max_piece_bytes`) is not decoded unclaimed, and the answer is `:whole`.
+Each piece schema is checked with the root's `$schema`, `$defs` and
+`definitions` beside it and built once per walk. A schema with a `$ref`
+other than into those definitions (by pointer, or by the `$id` of one of
+their entries, as a registry schema or an embedded OpenAPI component is
+named), an `$id` elsewhere below the root, an anchor or a dynamic
+reference, one in draft 4 or 6, and one that does not split at the root
+answer `:whole`: the caller decodes the body under its own bounds.

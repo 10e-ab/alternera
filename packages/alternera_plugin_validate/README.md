@@ -1,15 +1,15 @@
 # alternera_plugin_validate
 
 The Validate JSON pipeline plugin and its step editor. It builds on
-`alternera_plugin_sdk` and `alternera_plugin_editor` and calls nothing of
-the proxy.
+`alternera_plugin_sdk`, `alternera_plugin_editor` and
+`alternera_json_schema` and calls nothing of the proxy.
 
 The plugin keeps its module name, `Alternera.Plugins.Validate`, which
 compiled pipelines name, and its id, `validate`, which stored pipelines
 name; only its display name says "Validate JSON". It is shipped:
 `PluginRegistry` lists it in `@shipped`.
 
-The SDK's `Alternera.Plugin.Provisional.JsonSchema` builds and checks
+`Alternera.JsonSchema` (`alternera_json_schema`) builds and checks
 a schema (2020-12 and drafts 4, 6 and 7), compiling each distinct schema
 once; the proxy's `json_schema` test assertions use it too.
 The step answers what it writes for the proxy's secret analysis itself

@@ -46,7 +46,7 @@ defmodule Alternera.Testing.Assertions.ResponseBodyAssertion do
         "description" => "User email should match"
       }
 
-      # JSON Schema validation (2020-12 and drafts 7, 6 and 4; Plugin.Provisional.JsonSchema)
+      # JSON Schema validation (2020-12 and drafts 7, 6 and 4; Alternera.JsonSchema)
       %{
         "type" => "response_body",
         "operator" => "json_schema",
@@ -97,7 +97,7 @@ defmodule Alternera.Testing.Assertions.ResponseBodyAssertion do
 
   require Logger
 
-  alias Alternera.Plugin.Provisional.JsonSchema
+  alias Alternera.JsonSchema
   alias Alternera.Testing.Assertions.IgnoreFields
   alias Alternera.Testing.Assertions.SchemaReadiness
   @behaviour Alternera.Testing.Assertions.Assertion
@@ -593,7 +593,7 @@ defmodule Alternera.Testing.Assertions.ResponseBodyAssertion do
     expected_value
   end
 
-  # JSON Schema checks: `Plugin.Provisional.JsonSchema`, shared with the
+  # JSON Schema checks: `Alternera.JsonSchema`, shared with the
   # Validate JSON step and the request body assertion. Its errors name a
   # path and a constraint, never a value from the body.
   defp validate_against_schema(json_data, schema) do

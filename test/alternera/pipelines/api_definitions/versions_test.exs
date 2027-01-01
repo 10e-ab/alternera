@@ -7,6 +7,7 @@ defmodule Alternera.Pipelines.ApiDefinitions.VersionsTest do
 
   use Alternera.DataCase, async: true
 
+  alias Alternera.JsonSchema
   alias Alternera.Pipelines.ApiDefinition
   alias Alternera.Pipelines.ApiDefinitions.StepSettings
   alias Alternera.Pipelines.ApiDefinitions.Versions
@@ -16,7 +17,6 @@ defmodule Alternera.Pipelines.ApiDefinitions.VersionsTest do
   alias Alternera.Pipelines.Schema
   alias Alternera.Pipelines.SchemaRegistry
   alias Alternera.Pipelines.SchemaRegistry.Closure
-  alias Alternera.Plugin.Provisional.JsonSchema
   alias Alternera.Repo
   alias Alternera.SettingsCache
   alias Alternera.TestHelpers

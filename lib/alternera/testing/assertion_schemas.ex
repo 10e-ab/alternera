@@ -27,9 +27,9 @@ defmodule Alternera.Testing.AssertionSchemas do
 
   require Ash.Query
 
+  alias Alternera.JsonSchema
   alias Alternera.Pipelines.SchemaRegistry
   alias Alternera.Pipelines.SchemaRegistry.Closure
-  alias Alternera.Plugin.Provisional.JsonSchema
   alias Alternera.SystemActor
   alias Alternera.Testing.PipelineTest
   alias Alternera.Testing.Test

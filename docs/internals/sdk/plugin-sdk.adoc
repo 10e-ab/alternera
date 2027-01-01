@@ -161,7 +161,7 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
   (<<plugin-sdk-settings-by-match>>), `json_schema` (`:one` or `:by_key`
   on a `:map` field that holds a JSON Schema or names to them, which the
   host resolves registry references in before `init/1`, see
-  `Provisional.JsonSchema` below), `api_definition` (`true`, `:document`
+  <<json-schema>>), `api_definition` (`true`, `:document`
   or `:documents` on a field that names API definitions of the tenant,
   which the host replaces with the definitions before `init/1`). The
   contract kit's `Test.schema_field_problems/1` checks them:
@@ -1043,7 +1043,7 @@ integer and converts a float only to learn that it is in range, and a
 literal over the 400 bytes of `JsonPath.max_number_bytes/0` is not JSON
 to it, as it is not to `JsonPath.decode/1` and `decode_plain/1` (the
 decode of `JSON.decode/1`, objects as maps, with the same bound, which
-`ValueType` and `Provisional.JsonSchema` decode with). The index is one binary (`"JIX1"`, a 40-byte
+`ValueType` and `Alternera.JsonSchema` decode with). The index is one binary (`"JIX1"`, a 40-byte
 header, 32-byte entries sorted by start, then 64-bit checkpoint offsets)
 and records the root value's start and end, an entry for every value of
 at least `min_entry_bytes` (4,096 by default: object, array, string or
@@ -1497,81 +1497,6 @@ callback `Plugin.Host` declares.
   without it the application's default (10) is claimed. It reads only
   fields a Configuration step cannot set, since the runner reads it once
   from the stored settings.
-* `Provisional.JsonSchema` is the JSON Schema check of Validate JSON and the
-  proxy's `json_schema` test assertions. `$schema` names the dialect, and a
-  schema without one is draft 7: 2020-12 and draft 7 are read by `JSV`,
-  2019-09 as 2020-12 (an embedded resource's `$schema` too, though not one
-  inside `const`, `enum`, `default` or `examples`, which are data), drafts
-  4 and 6 by `JsonXema` as before `JSV`, and any other `$schema` is
-  refused. `JsonXema` reads a match that ran out of backtracking as no
-  match, which under `not` or for a `patternProperties` member lets a
-  value through, so before it runs every pattern of the schema is tried,
-  with `JSV`'s budget (10,000 steps plus 50 a byte, at most 10,000,000),
-  on every text and member name in the value, and one it cannot decide
-  refuses the value (`backtracks too far to check against <pattern>`),
-  even where the schema would not have applied that pattern. A known
-  `format` is asserted; an unknown one is ignored (`JsonSchema.AnyFormat`
-  claims it and checks nothing, since `JSV` refuses a format no validator
-  claims; should `JSV` refuse one anyway, the schema is built again with
-  formats as annotations and a warning logged). No `$ref` is fetched: `JSV`
-  has no resolver that reaches the network and no `:xema` loader is set.
-  `check/1` builds a schema or says why not; `run/2` checks a value
-  against a schema not checked before, answering `{:invalid_schema,
-  reason}` when it does not build, with one cache lookup; `validate/2` is
-  `run/2` raising `ArgumentError` for such a schema. Each answers one
-  error per failed constraint, sorted by path and message, its path
-  written as `$.texts[0]` and its message saying what the schema asked
-  for, never the value. A keyword that holds members (`properties`,
-  `items` and the like) reports its members' failures instead of its
-  own; `allOf`, `if` and `then` report their members' failures, and
-  `anyOf`, `oneOf` and `not` one failure of their own. A member name the
-  body chose is shown as `*` when it is longer than 64 bytes or holds a
-  control character. `validate_doc/2` checks a body through its
-  `JsonDoc` with the same answer as `validate/2` of the decoded body,
-  errors and their order included: an object whose schema holds only
-  `type`, `properties`, `additionalProperties`, `required`,
-  `minProperties`, `maxProperties`, `propertyNames`,
-  `dependentRequired`, annotations and keywords of other types is checked
-  as its member names (each value `null`, `properties` entries `true`)
-  against those keywords, then each member's value against its own
-  schema; an array whose schema holds only `type`, one `items` schema,
-  `minItems` and `maxItems` (and keywords of other types) is checked as
-  its length (the `minItems` or `maxItems` error written as `JSV` words
-  it, a whole float limit as the integer, so no list as long as the array
-  is built), then each element against `items`. A piece of at most
-  `:small_piece_bytes` (4 KiB by default, `@small_piece_bytes`, never more
-  than `:max_piece_bytes`), the whole document included, that its
-  schema does not pass outright is decoded and checked whole too: walking
-  a small record costs a check per member, more than the decode it saves
-  (on 64,000 records of 139 bytes, 10 MiB, the walk took 390 ms against
-  187 ms for reading, decoding and checking the body whole; with the
-  cutoff, 117 ms). Any other piece is decoded
-  and checked whole, its errors' paths put under the piece's; a piece over
-  `:max_piece_bytes` (1 MiB by default, `@max_piece_bytes`) is not decoded
-  unclaimed, and the answer is `:whole`. Each piece
-  schema is checked with the root's `$schema`, `$defs` and `definitions`
-  beside it and built once per walk. A schema with a `$ref` other than
-  into those definitions (by pointer, or by the `$id` of one of their
-  entries, as a registry schema or an embedded OpenAPI component is
-  named), an `$id` elsewhere below the root, an anchor or a dynamic
-  reference, one in draft 4 or 6, and one that does not split at the
-  root answer `:whole`: the caller decodes the body under its own
-  bounds. `{"$ref": "registry:<name>"}` names a schema the
-  tenant stores, which the host embeds under the root's `$defs` with that
-  `$id` before the plugin sees a settings field marked `json_schema:`
-  (xref:index.adoc#schema-registry[The schema registry]);
-  `registry_references/1` and `unresolved_references/1` list such names,
-  and `check/1` reads one nothing embeds as a schema that allows
-  everything, so a step is checked where no tenant is at hand. A compiled
-  schema is kept through `Provisional.Cache`
-  under the name `json_schema` and the schema as key; a schema that does
-  not build is not kept, and a failure of the cache itself raises rather
-  than reading as an invalid schema. Both libraries
-  compile `pattern` and `patternProperties` with `Regex` themselves: they
-  do not go through the proxy's `RegexCache` and its `match_limit` of
-  100,000, but run under the VM's default limit (10,000,000) in the
-  calling process, so a tenant's catastrophic pattern costs at most that
-  per match, on a body within the tenant's cap.
 * `Plugin.Inputs.resolve_each/2` resolves a template a step declares
   into its parts, `{:text, text}` and `{:reference, reference, value}`,
   for a step that treats a reference's value apart from the text around

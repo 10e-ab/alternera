@@ -345,7 +345,7 @@ defmodule Alternera.Testing.TestDisplayMasking do
 
   # How the texts start that say what is wrong with an assertion or where a
   # body breaks a schema. A schema's errors name a path and a constraint,
-  # never a value of the body (`Plugin.Provisional.JsonSchema`).
+  # never a value of the body (`Alternera.JsonSchema`).
   @valueless_starts [
     "Schema validation failed: ",
     "Validation failed: ",
