@@ -100,6 +100,8 @@ defmodule Alternera.Monitoring.HealthCheck do
   # The never-drop recording buffer tables (owned by RecordingBufferTables).
   @recording_buffer_tables [
     :exchange_buffer,
+    :connection_buffer,
+    :connection_buffer_changes,
     :websocket_message_buffer,
     :websocket_session_buffer,
     :test_execution_buffer

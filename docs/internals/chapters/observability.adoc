@@ -515,8 +515,8 @@ otherwise overwrite.
 
 | One second
 | Recording-buffer depth, from `RecordingBufferDepth`'s event
-| `exchange_depth_*`, `ws_message_depth_*`, `ws_session_depth_*`,
-  `test_execution_depth_*`
+| `exchange_depth_*`, `connection_depth_*`, `ws_message_depth_*`,
+  `ws_session_depth_*`, `test_execution_depth_*`
 
 | 500 ms
 | Queue depth at each stage
@@ -1040,17 +1040,18 @@ shows the rows about 70 ms later, after the socket connects instead of in the
 HTML.
 
 `Telemetry.RecordingBufferDepth` samples every recording buffer's ETS
-depth and mailbox every second: `ExchangeBuffer`, the two WebSocket
+depth and mailbox every second: `ExchangeBuffer`, `ConnectionBuffer` (its
+rows, not the changes that wait beside them), the two WebSocket
 buffers, and the two execution buffers it gets from
 `PipelineHook.recording_buffer/0` (the pipeline-execution buffer) and
 `TestHook.recording_buffer/0`. It emits
 `[:alternera, :recording_buffer, :depth]` per buffer
-(`PerformanceMetrics` keeps columns for the other four; the
+(`PerformanceMetrics` keeps columns for the other five; the
 pipeline-execution buffer's event has no `@buffer_prefixes` entry and is
 ignored there), tracks
 high-water marks (`stats/0`, cleared by `reset/0`) and logs a warning once
 per excursion past a depth of 5,000. It is deliberately not a control
 mechanism: the watermarks that hold producers are the buffers' own, on
-`WebSocketMessageBuffer`, `ExchangeBuffer` and `Pipelines.ExecutionBuffer`
-(<<recording>>), and its warning is the tripwire for a buffer that falls
+`WebSocketMessageBuffer`, `ExchangeBuffer`, `ConnectionBuffer` and
+`Pipelines.ExecutionBuffer` (<<recording>>), and its warning is the tripwire for a buffer that falls
 behind.

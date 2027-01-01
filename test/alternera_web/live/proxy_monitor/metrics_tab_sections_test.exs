@@ -191,6 +191,7 @@ defmodule AlterneraWeb.ProxyMonitor.MetricsTabSectionsTest do
           exchange_depth_min: 1,
           exchange_depth_avg: 4.0,
           exchange_depth_max: 11,
+          connection_depth_max: 7,
           ws_message_depth_min: 0,
           ws_message_depth_avg: 0.0,
           ws_message_depth_max: 2,
@@ -206,6 +207,7 @@ defmodule AlterneraWeb.ProxyMonitor.MetricsTabSectionsTest do
       # One value per buffer: that buffer's deepest second in the minute. The
       # quiet buffers must NOT dilute the busy one — that was the old fold.
       assert bucket.exchange == 11
+      assert bucket.connection == 7
       assert bucket.ws_message == 2
       assert bucket.ws_session == 5
       assert bucket.test_execution == 9
@@ -248,6 +250,7 @@ defmodule AlterneraWeb.ProxyMonitor.MetricsTabSectionsTest do
 
       assert MetricsTab.peak_depth_by_buffer(live_depth) == %{
                exchange: 11,
+               connection: 0,
                ws_message: 2,
                ws_session: 0,
                test_execution: 0

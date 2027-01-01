@@ -132,6 +132,7 @@ defmodule Alternera.Accounts.TenantDeletion do
 
   @recording_buffers [
     Alternera.Proxy.ExchangeBuffer,
+    Alternera.Proxy.ConnectionBuffer,
     Alternera.Proxy.WebSocketMessageBuffer,
     Alternera.Proxy.WebSocketSessionBuffer,
     Alternera.Testing.TestExecutionBuffer

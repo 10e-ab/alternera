@@ -30,8 +30,9 @@ defmodule Alternera.RecordingBuffers do
 
   @buffers [
     Alternera.Proxy.ExchangeBuffer,
-    Alternera.Proxy.WebsocketMessageBuffer,
-    Alternera.Proxy.WebsocketSessionBuffer,
+    Alternera.Proxy.ConnectionBuffer,
+    Alternera.Proxy.WebSocketMessageBuffer,
+    Alternera.Proxy.WebSocketSessionBuffer,
     Alternera.Pipelines.ExecutionBuffer,
     Alternera.Testing.TestExecutionBuffer
   ]

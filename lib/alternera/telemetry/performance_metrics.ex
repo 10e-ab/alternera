@@ -109,6 +109,7 @@ defmodule Alternera.Telemetry.PerformanceMetrics do
     [:alternera, :accept_worker, :rejected],
     [:alternera, :recording_buffer, :depth],
     [:alternera, :exchange_buffer, :error],
+    [:alternera, :connection_buffer, :error],
     [:alternera, :websocket_message_buffer, :error],
     [:alternera, :websocket_session_buffer, :error],
     [:alternera, :pipeline_execution_buffer, :error]
@@ -182,6 +183,7 @@ defmodule Alternera.Telemetry.PerformanceMetrics do
   # The telemetry label maps to the snapshot column prefix.
   @buffer_prefixes %{
     exchange_buffer: :exchange,
+    connection_buffer: :connection,
     websocket_message_buffer: :ws_message,
     websocket_session_buffer: :ws_session,
     test_execution_buffer: :test_execution
@@ -1976,6 +1978,7 @@ defmodule Alternera.Telemetry.PerformanceMetrics do
   defp classify([:alternera, buffer, :error], _m, _meta)
        when buffer in [
               :exchange_buffer,
+              :connection_buffer,
               :websocket_message_buffer,
               :websocket_session_buffer,
               :pipeline_execution_buffer

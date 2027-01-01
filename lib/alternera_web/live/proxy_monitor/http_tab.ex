@@ -204,6 +204,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
      |> assign(:dropped_messages, 0)
      |> assign(:message_queue_len, 0)
      |> assign(:rate_limit_stats, default_rate_limit_stats())
+     |> assign(:recording_shed, nil)
      |> assign(:loading, false)
      # The first page of rows is read once, on the connected mount, in a task
      # (start_initial_load/1). While it is in flight live rows are held here

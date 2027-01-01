@@ -65,6 +65,7 @@ defmodule Alternera.Proxy.RecordingAndCleanupSupervisor do
       ] ++
         PipelineHook.recording_children() ++
         exchange_buffer_child() ++
+        connection_buffer_child() ++
         websocket_session_buffer_child() ++
         websocket_message_buffer_child() ++
         TestHook.recording_children() ++
@@ -139,6 +140,17 @@ defmodule Alternera.Proxy.RecordingAndCleanupSupervisor do
     if Application.get_env(:alternera, :exchange_buffer_enabled, true) do
       buffer_config = Application.get_env(:alternera, :exchange_buffer, [])
       [{Alternera.Proxy.ExchangeBuffer, buffer_config}]
+    else
+      []
+    end
+  end
+
+  defp connection_buffer_child do
+    # Off leaves ConnectionRecorder writing each row from a process of its own;
+    # the test suite switches it off for the same reason as the exchange buffer.
+    if Application.get_env(:alternera, :connection_buffer_enabled, true) do
+      buffer_config = Application.get_env(:alternera, :connection_buffer, [])
+      [{Alternera.Proxy.ConnectionBuffer, buffer_config}]
     else
       []
     end

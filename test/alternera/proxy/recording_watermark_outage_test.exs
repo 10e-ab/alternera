@@ -52,6 +52,17 @@ defmodule Alternera.Proxy.RecordingWatermarkOutageTest do
   defp set_policy(policies, tenant, policy),
     do: Agent.update(policies, &Map.put(&1, tenant, policy))
 
+  test "a row that was written during the wait is not shed", ctx do
+    fill(ctx.spec.table, 4)
+    set_policy(ctx.policies, "t", :pass)
+    RecordingOutage.database_down(%RuntimeError{message: "away"})
+
+    assert RecordingWatermark.hold(ctx.spec, "t", fn -> false end) == :ok
+    assert RecordingOutage.shed_counts() == %{}
+    assert RecordingWatermark.hold(ctx.spec, "t", fn -> true end) == :shed
+    assert RecordingOutage.shed_counts() == %{{"t", :exchanges} => 1}
+  end
+
   test "below the marks nothing is held or shed, whatever the policy", ctx do
     fill(ctx.spec.table, 1)
     set_policy(ctx.policies, "t", :pass)

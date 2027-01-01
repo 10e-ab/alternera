@@ -74,7 +74,7 @@ const TimelineChart = {
     errors_refusals: ["#D55E00", "#0072B2"],  // Vermillion (5xx), Blue (refusals)
     websocket_throughput: ["#0072B2", "#E69F00"],  // Blue (messages/sec), Orange (bytes/sec)
     // One line per recording buffer, in @recording_buffers order.
-    recording_depth: ["#0072B2", "#E69F00", "#009E73", "#CC79A7"],
+    recording_depth: ["#0072B2", "#56B4E9", "#E69F00", "#009E73", "#CC79A7"],
     // Inbound, outbound H1, outbound H2, then the two database queues. Warm =
     // outbound, cool = inbound and storage; the palette differs from
     // recording_depth's on purpose, since an operator flips between the two.
@@ -566,6 +566,7 @@ const TimelineChart = {
       case "recording_depth":
         return [
           { name: "HTTP exchanges", data: [] },
+          { name: "Connections", data: [] },
           { name: "WebSocket messages", data: [] },
           { name: "WebSocket sessions", data: [] },
           { name: "Test executions", data: [] }
@@ -1912,11 +1913,12 @@ const TimelineChart = {
 
   // Used by metrics_tab; not wired to search graph types.
   // One series per recording buffer — a single backed-up queue has to stay
-  // visible rather than being averaged away by the three quiet ones.
+  // visible rather than being averaged away by the quiet ones.
   transformRecordingDepthData(buckets, mode) {
-    const fields = ["exchange", "ws_message", "ws_session", "test_execution"];
+    const fields = ["exchange", "connection", "ws_message", "ws_session", "test_execution"];
     const names = [
       "HTTP exchanges",
+      "Connections",
       "WebSocket messages",
       "WebSocket sessions",
       "Test executions"

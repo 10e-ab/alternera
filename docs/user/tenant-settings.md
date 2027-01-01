@@ -453,10 +453,13 @@ choices. **Hold traffic** (the default) holds the traffic until the
 database returns, so nothing goes unrecorded. **Pass traffic
 unrecorded** lets the traffic through unrecorded, counts what was shed
 and raises a notification saying how many when the database returns.
-**Refuse traffic** passes nothing: requests are refused with a 503 and a
+**Refuse traffic** passes nothing: requests, and `CONNECT` tunnels to
+hosts that are passed through, are refused with a 503 and a
 `Retry-After` before any upstream is dialled, so clients see a quick
 refusal instead of a stall; what is already in flight is shed as under
-**Pass traffic unrecorded**. Over the API and the MCP tool `update_tenant_recording` the
+**Pass traffic unrecorded**. While it lasts, the monitor's
+[**HTTP**](app:/monitor?monitor_tab=http) tab shows how much has gone
+unrecorded or been refused so far. Over the API and the MCP tool `update_tenant_recording` the
 field is `database_outage_policy` with the values `hold`, `pass` and
 `refuse`; the default is `hold`.
 

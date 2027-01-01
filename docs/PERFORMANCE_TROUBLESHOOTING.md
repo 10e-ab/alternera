@@ -119,7 +119,7 @@ rate that the system cannot keep up. Use `-m 10` for a sustained figure.
 ### Many short connections are slow
 
 Requests on kept connections are fast, new connections are not. Each new
-connection costs a TLS handshake and two writes to `inbound_connections`,
+connection costs a TLS handshake and a row in `inbound_connections`,
 also when recording is paused. On a 4-core server HTTPS gave about 620 new
 connections a second, against 7,831 requests a second on kept ones
 (2026-12-30, small bodies, not recorded). Let clients keep their connections

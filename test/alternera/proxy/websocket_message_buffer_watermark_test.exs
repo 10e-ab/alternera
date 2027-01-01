@@ -11,6 +11,7 @@ defmodule Alternera.Proxy.WebSocketMessageBufferWatermarkTest do
   use ExUnit.Case, async: false
 
   alias Alternera.Proxy.RecordingAndCleanupSupervisor
+  alias Alternera.Proxy.RecordingOutage
   alias Alternera.Proxy.RecordingWatermark
   alias Alternera.Proxy.WebSocketMessageBuffer
 
@@ -80,6 +81,56 @@ defmodule Alternera.Proxy.WebSocketMessageBufferWatermarkTest do
     _pid = start_buffer()
 
     assert Task.await(producer, 2_000) == :ok
+  end
+
+  # The row is in the table before the wait, so a pass may write it first.
+  test "a producer let go in an outage is not shed when its row was written", %{pid: pid} do
+    tenant = Ecto.UUID.generate()
+
+    spec = %{
+      table: @table,
+      tenant_rows: @tenant_rows,
+      high_water: fn -> 3 end,
+      low_water: fn -> 1 end,
+      policy: fn _tenant -> :pass end,
+      label: "[WebSocketMessageBufferWatermarkTest]"
+    }
+
+    :ets.delete_all_objects(:recording_outage_shed)
+
+    on_exit(fn ->
+      :ets.delete_all_objects(:recording_outage_shed)
+      RecordingOutage.database_up()
+    end)
+
+    for written? <- [true, false] do
+      :ets.delete_all_objects(@table)
+      fill(3)
+      RecordingWatermark.put_tenant_row_count(@tenant_rows, tenant, 0)
+      {producer, row_id} = blocked_producer(tenant)
+
+      # What the flusher does with a row it has written, and then with a
+      # chunk that found the database away.
+      if written? do
+        :ets.delete(@table, row_id)
+        RecordingWatermark.count_tenant_row(spec, tenant, -1)
+      end
+
+      :sys.replace_state(pid, fn state ->
+        RecordingOutage.database_down(%RuntimeError{message: "away"})
+        held = RecordingWatermark.release(spec, state.waiters)
+        %{state | waiters: held}
+      end)
+
+      assert Task.await(producer, 1_000) == :ok
+      refute :ets.member(@table, row_id)
+      assert RecordingWatermark.tenant_row_count(@tenant_rows, tenant) == 0
+
+      expected = if written?, do: %{}, else: %{{tenant, :messages} => 1}
+      assert RecordingOutage.shed_counts() == expected
+      :ets.delete_all_objects(:recording_outage_shed)
+      RecordingOutage.database_up()
+    end
   end
 
   # The marks are node-wide and the buffer is shared, so between the two

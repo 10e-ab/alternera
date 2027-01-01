@@ -112,28 +112,41 @@ defmodule Alternera.Proxy.RecordingWatermark do
 
   `:shed` instead of a wait when the database is away and the tenant's
   policy is not to hold (the moduledoc): the caller then leaves its row
-  out, and the shed row is counted (`spec.event` carries `shed: true`).
+  out, and the shed row is counted (`spec.event` carries `shed: true`). One
+  that is held already when the outage is noticed gets that answer too
+  (`release/2`): the first insert can wait ten seconds or more for a
+  connection before it fails, and its flag is what tells an outage.
+
+  A producer whose row is in the table while it waits gives `take_back`,
+  which takes the row out and says whether it was still there. One that the
+  flusher wrote meanwhile is recorded: it is not counted, and the answer is
+  `:ok`.
   """
-  @spec hold(spec(), term()) :: :ok | :shed
-  def hold(spec, tenant) do
+  @spec hold(spec(), term(), (-> boolean())) :: :ok | :shed
+  def hold(spec, tenant, take_back \\ fn -> true end) do
     case reason_to_hold(spec, tenant) do
       nil ->
         :ok
 
       reason ->
-        if shed?(spec, tenant) do
-          RecordingOutage.count_shed(tenant, spec.kind)
+        started = System.monotonic_time(:millisecond)
 
-          :telemetry.execute(spec.event, %{wait_ms: 0}, %{
-            reason: reason,
-            shed: true,
-            tenant: tenant
-          })
+        answer =
+          if shed?(spec, tenant),
+            do: :shed,
+            else: await_capacity(spec, tenant, reason, false)
 
-          :shed
-        else
-          wait(spec, tenant, reason)
-        end
+        answer = if answer == :shed and not take_back.(), do: :ok, else: answer
+
+        if answer == :shed, do: RecordingOutage.count_shed(tenant, spec.kind)
+
+        :telemetry.execute(
+          spec.event,
+          %{wait_ms: System.monotonic_time(:millisecond) - started},
+          %{reason: reason, shed: answer == :shed, tenant: tenant}
+        )
+
+        answer
     end
   end
 
@@ -234,17 +247,6 @@ defmodule Alternera.Proxy.RecordingWatermark do
     end
   end
 
-  defp wait(spec, tenant, reason) do
-    started = System.monotonic_time(:millisecond)
-    await_capacity(spec, tenant, reason, false)
-
-    :telemetry.execute(
-      spec.event,
-      %{wait_ms: System.monotonic_time(:millisecond) - started},
-      %{reason: reason, shed: false, tenant: tenant}
-    )
-  end
-
   defp await_capacity(spec, tenant, reason, logged?) do
     GenServer.call(spec.flusher, {:await_capacity, tenant, reason}, :infinity)
   catch
@@ -310,15 +312,22 @@ defmodule Alternera.Proxy.RecordingWatermark do
   held; the flusher calls it whenever rows have left the table. A producer let go has yet to add its row, so two calls
   close together can count the same room twice: the table passes its mark
   by the rows on their way, a few hundred of 100,000 at 20,000 requests a
-  second, and the next calls find less room. Logs at info level when the episode ends: nobody is held
+  second, and the next calls find less room. With the database away, those
+  whose tenant does not hold traffic are let go with `:shed` first. Logs at info level when the episode ends: nobody is held
   and the table is down to low water.
   """
   @spec release(spec(), held()) :: held()
   def release(_spec, %{producers: [], episode: nil} = held), do: held
 
   def release(spec, held) do
-    {released, producers} = split_producers(spec, held.producers)
-    Enum.each(released, fn {from, _tenant, _reason} -> GenServer.reply(from, :ok) end)
+    {shed, producers} =
+      if RecordingOutage.down?(),
+        do: Enum.split_with(held.producers, fn {_from, tenant, _} -> shed?(spec, tenant) end),
+        else: {[], held.producers}
+
+    reply(shed, :shed)
+    {released, producers} = split_producers(spec, producers)
+    reply(released, :ok)
 
     if producers == [] and at_low_water?(spec) do
       log_episode_end(spec, held.episode)
@@ -327,6 +336,9 @@ defmodule Alternera.Proxy.RecordingWatermark do
       %{held | producers: producers}
     end
   end
+
+  defp reply(producers, answer),
+    do: Enum.each(producers, fn {from, _tenant, _reason} -> GenServer.reply(from, answer) end)
 
   defp log_episode_end(spec, episode) do
     Logger.info(

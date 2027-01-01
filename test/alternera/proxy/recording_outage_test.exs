@@ -144,6 +144,53 @@ defmodule Alternera.Proxy.RecordingOutageTest do
     assert tenant_message =~ "1 exchange unrecorded"
   end
 
+  test "a tenant's counts are announced on its own topic while it sheds, and cleared after" do
+    a = "tenant-a-#{System.unique_integer([:positive])}"
+    b = "tenant-b-#{System.unique_integer([:positive])}"
+    node = node()
+    # Counts left without an outage are nobody's.
+    RecordingOutage.count_shed(a, :exchanges)
+    assert RecordingOutage.shed_counts(a) == %{}
+    assert RecordingOutage.announce_shed([]) == []
+
+    RecordingOutage.subscribe(a)
+    RecordingOutage.database_down(@away)
+    RecordingOutage.count_shed(a, :refused)
+    RecordingOutage.count_shed(b, :messages)
+    assert RecordingOutage.shed_counts(a) == %{exchanges: 1, refused: 1}
+
+    announced = RecordingOutage.announce_shed([])
+    assert Enum.sort(announced) == [a, b]
+    assert_receive {:recording_shed, ^a, ^node, %{exchanges: 1, refused: 1}}
+    # Said again unchanged, so that a subscriber knows the node is alive.
+    assert announced |> RecordingOutage.announce_shed() |> Enum.sort() == [a, b]
+    assert_receive {:recording_shed, ^a, ^node, %{exchanges: 1, refused: 1}}
+
+    :ets.delete_all_objects(:recording_outage_shed)
+    RecordingOutage.database_up()
+    assert RecordingOutage.announce_shed(announced) == []
+    assert_receive {:recording_shed, ^a, ^node, cleared} when cleared == %{}
+    refute_received {:recording_shed, ^b, _node, _counts}
+  end
+
+  test "the summary words every kind" do
+    assert RecordingOutage.shed_summary(%{}) == nil
+
+    assert RecordingOutage.shed_summary(%{exchanges: 1}) ==
+             "1 exchange has gone unrecorded so far"
+
+    assert RecordingOutage.shed_summary(%{refused: 12}) == "12 requests have been refused so far"
+
+    assert RecordingOutage.shed_summary(%{
+             exchanges: 1_234_567,
+             connections: 312,
+             messages: 2,
+             refused: 1
+           }) ==
+             "1,234,567 exchanges, 312 connections and 2 WebSocket messages have gone " <>
+               "unrecorded, and 1 request has been refused so far"
+  end
+
   test "nothing shed, nothing notified" do
     RecordingOutage.database_down(@away)
     RecordingOutage.database_up()

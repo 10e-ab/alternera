@@ -88,6 +88,10 @@ config :alternera, pipeline_tests_after_save: false
 # tests that start the buffer themselves.
 config :alternera, exchange_buffer_enabled: false
 
+# The connection buffer likewise: off, ConnectionRecorder writes each row from a
+# process on the test's sandbox allowance.
+config :alternera, connection_buffer_enabled: false
+
 # The execution buffer likewise: off, Pipelines.Engine writes each exchange's
 # executions from a task on the test's sandbox allowance.
 config :alternera, pipeline_execution_buffer_enabled: false

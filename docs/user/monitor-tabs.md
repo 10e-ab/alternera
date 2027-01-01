@@ -646,8 +646,8 @@ The cards, top to bottom:
   WebSocket recording off still reports sessions and bytes, not message
   counts).
 - **Recording Pipeline** — per-buffer queue depth (min, avg, max) and
-  error counts for the HTTP exchange, WebSocket message, WebSocket
-  session and test execution buffers, installation-wide, a **Database
+  error counts for the HTTP exchange, connection, WebSocket message,
+  WebSocket session and test execution buffers, installation-wide, a **Database
   Queue Time** card and **DB Queue Timeouts** tiles for the traffic and
   main pools, and a **Current minute** block. There is no drop counter,
   because recording applies backpressure and never drops rows.

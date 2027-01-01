@@ -2,15 +2,18 @@ defmodule Alternera.Proxy.ConnectionRecorder do
   @moduledoc """
   Async recording of inbound and outbound proxy connections.
 
-  All database writes happen via `Task.start/1` using `TrafficRepo` so they
-  never block the connection handler or pool operations. Connection volume is
-  orders of magnitude lower than exchange volume, so no buffering/batching
-  is needed.
+  A row and the changes to it are queued in `ConnectionBuffer`, which writes
+  them in batches. Without the buffer (`connection_buffer_enabled: false`, or
+  its flusher gone) each write runs on a process of its own, in order per row
+  (`spawn_followup_writer/3`). Neither blocks the connection handler or pool
+  operations, but for a new client connection while the buffer is past its
+  watermark (`ConnectionBuffer.hold_producer/1`).
   """
 
   require Logger
   import Ecto.Query
 
+  alias Alternera.Proxy.ConnectionBuffer
   alias Alternera.Proxy.RecordingRetry
   alias Alternera.Proxy.RecordingTasks
   alias Alternera.Proxy.Representable
@@ -49,11 +52,26 @@ defmodule Alternera.Proxy.ConnectionRecorder do
   # --- Inbound connections (client → proxy) ---
 
   @doc """
-  Record a new inbound connection. Returns the generated UUID.
-  The INSERT happens asynchronously via Task.start.
+  Record a new inbound connection. Returns the generated UUID, or nil when the
+  database is away, the buffer is full and the tenant's `database_outage_policy`
+  lets its traffic pass unrecorded. The row is written after this returns.
+
+  The caller puts either answer in `auth_info.inbound_connection_id`: a key
+  that is there says the connection has been through here, nil or not, and
+  later steps of the same connection do not record it again
+  (`recorded_inbound/2`).
   """
-  @spec record_inbound_open(map()) :: binary()
+  @spec record_inbound_open(map()) :: binary() | nil
   def record_inbound_open(attrs) do
+    tenant_id = attrs[:tenant_id]
+
+    if is_binary(tenant_id) and ConnectionBuffer.available?() and
+         ConnectionBuffer.hold_producer(tenant_id) == :shed,
+       do: nil,
+       else: do_record_inbound_open(attrs)
+  end
+
+  defp do_record_inbound_open(attrs) do
     attrs = printable(attrs)
     id = Uniq.UUID.uuid7()
     now = DateTime.utc_now()
@@ -97,12 +115,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
       |> maybe_put(:tls_to_proxy, attrs[:tls_to_proxy])
       |> maybe_put(:client_cert_fingerprint, attrs[:client_cert_fingerprint])
 
-    spawn_open_writer(id, "inbound connection insert", fn ->
-      # on_conflict: :nothing — the id is client-generated (UUIDv7), so a retry
-      # after an insert that landed but whose ack was lost must be a no-op, not
-      # a unique_violation misclassified as poison.
-      TrafficRepo.insert_all("inbound_connections", [db_record], on_conflict: :nothing)
-    end)
+    write_open(:inbound, id, db_record, attrs[:tenant_id])
 
     # Broadcast for real-time UI — include all fields the table select expects
     broadcast_inbound_event(
@@ -155,6 +168,17 @@ defmodule Alternera.Proxy.ConnectionRecorder do
   end
 
   @doc """
+  The inbound row of a connection: what an earlier step of it left in
+  `auth_info.inbound_connection_id`, or the answer of `record` when no step
+  has recorded the connection yet. A connection that was shed has the key
+  with nil: recording it again would count it twice, or write a row without
+  the facts of its TLS handshake.
+  """
+  @spec recorded_inbound(map(), (-> binary() | nil)) :: binary() | nil
+  def recorded_inbound(%{inbound_connection_id: id}, _record), do: id
+  def recorded_inbound(_auth_info, record), do: record.()
+
+  @doc """
   Insert a TLS-leg inbound row whose recording was DEFERRED at handshake
   (feature 029): with no client certificate there is no tenant yet, and
   `inbound_connections.tenant_id` is NOT NULL — an insert at handshake would
@@ -198,73 +222,42 @@ defmodule Alternera.Proxy.ConnectionRecorder do
     # Allow callers to pass tenant_id to skip the SELECT query
     known_tenant_id = stats[:tenant_id]
 
-    spawn_followup_writer(id, "inbound connection close", fn ->
-      dumped_id = Ecto.UUID.dump!(id)
+    fields =
+      [
+        disconnected_at: now,
+        close_reason: reason_str,
+        updated_at: now
+      ]
+      |> maybe_add_stat(:total_request_count, stats[:request_count])
+      |> maybe_add_stat(:bytes_sent, stats[:bytes_sent])
+      |> maybe_add_stat(:bytes_received, stats[:bytes_received])
+      |> maybe_add_stat(:streams_refused_count, stats[:streams_refused])
+      |> maybe_add_refusal_reasons(stats[:streams_refused_reasons])
+      # Diagnostics: nil-skipping (not zero-skipping — 0ms is a real value)
+      |> maybe_add_field(:time_to_first_request_ms, stats[:time_to_first_request_ms])
+      |> maybe_add_field(:idle_ms_at_close, stats[:idle_ms_at_close])
+      |> maybe_add_field(:client_max_concurrent_streams, stats[:client_max_concurrent_streams])
+      |> maybe_add_field(:client_initial_window_size, stats[:client_initial_window_size])
+      |> maybe_add_field(:close_initiator, stats[:close_initiator])
+      |> maybe_add_field(:goaway_error_code, stats[:goaway_error_code])
+      # A TLS-leg row is opened at handshake, before the CONNECT names a
+      # target; a tunnel that is refused or fails to dial closes it with
+      # the target it asked for.
+      |> maybe_add_field(:target_host, stats[:target_host])
+      |> maybe_add_field(:target_port, stats[:target_port])
 
-      # Use caller-provided tenant_id if available, otherwise SELECT from DB
-      tenant_id =
-        if known_tenant_id do
-          dump_uuid(known_tenant_id)
-        else
-          from(c in "inbound_connections",
-            where: c.id == ^dumped_id,
-            select: c.tenant_id
-          )
-          |> TrafficRepo.one()
-        end
+    event =
+      {:inbound_close,
+       %{
+         id: id,
+         disconnected_at: now,
+         close_reason: reason_str,
+         total_request_count: stats[:request_count],
+         bytes_sent: stats[:bytes_sent],
+         bytes_received: stats[:bytes_received]
+       }}
 
-      updates =
-        [
-          disconnected_at: now,
-          close_reason: reason_str,
-          updated_at: now
-        ]
-        |> maybe_add_stat(:total_request_count, stats[:request_count])
-        |> maybe_add_stat(:bytes_sent, stats[:bytes_sent])
-        |> maybe_add_stat(:bytes_received, stats[:bytes_received])
-        |> maybe_add_stat(:streams_refused_count, stats[:streams_refused])
-        |> maybe_add_refusal_reasons(stats[:streams_refused_reasons])
-        # Diagnostics: nil-skipping (not zero-skipping — 0ms is a real value)
-        |> maybe_add_field(:time_to_first_request_ms, stats[:time_to_first_request_ms])
-        |> maybe_add_field(:idle_ms_at_close, stats[:idle_ms_at_close])
-        |> maybe_add_field(:client_max_concurrent_streams, stats[:client_max_concurrent_streams])
-        |> maybe_add_field(:client_initial_window_size, stats[:client_initial_window_size])
-        |> maybe_add_field(:close_initiator, stats[:close_initiator])
-        |> maybe_add_field(:goaway_error_code, stats[:goaway_error_code])
-        # A TLS-leg row is opened at handshake, before the CONNECT names a
-        # target; a tunnel that is refused or fails to dial closes it with
-        # the target it asked for.
-        |> maybe_add_field(:target_host, stats[:target_host])
-        |> maybe_add_field(:target_port, stats[:target_port])
-
-      updated = close_row("inbound_connections", dumped_id, tenant_id, updates)
-
-      # This runs AFTER the insert writer finished (spawn_followup_writer/3),
-      # so no row means the row is never coming: its insert was permanently
-      # rejected (already logged) or its partition was dropped under a
-      # long-lived connection. Nothing to retry — say so once and carry on to
-      # the broadcast, which the live Monitor row needs either way.
-      log_missing_row(updated, "inbound_connections", id)
-
-      # Broadcast close event for real-time UI
-      if tenant_id do
-        tenant_id_str = ensure_string_uuid(known_tenant_id, tenant_id)
-
-        broadcast_inbound_event(
-          tenant_id_str,
-          {:inbound_close,
-           %{
-             id: id,
-             disconnected_at: now,
-             close_reason: reason_str,
-             total_request_count: stats[:request_count],
-             bytes_sent: stats[:bytes_sent],
-             bytes_received: stats[:bytes_received]
-           }}
-        )
-      end
-    end)
-
+    write_close(:inbound, id, known_tenant_id, fields, event)
     :ok
   end
 
@@ -282,14 +275,18 @@ defmodule Alternera.Proxy.ConnectionRecorder do
       |> maybe_add_field(:client_initial_window_size, window_size)
 
     if updates != [] do
-      spawn_followup_writer(id, "inbound client-settings flush", fn ->
-        dumped_id = Ecto.UUID.dump!(id)
+      updates = updates ++ [updated_at: DateTime.utc_now()]
 
-        from(c in "inbound_connections",
-          where: c.id == ^dumped_id and is_nil(c.disconnected_at)
-        )
-        |> TrafficRepo.update_all(set: updates ++ [updated_at: DateTime.utc_now()])
-      end)
+      if not buffered?(:inbound, id, {:open_only, Map.new(updates), "inbound settings"}) do
+        spawn_followup_writer(id, "inbound client-settings flush", fn ->
+          dumped_id = Ecto.UUID.dump!(id)
+
+          from(c in "inbound_connections",
+            where: c.id == ^dumped_id and is_nil(c.disconnected_at)
+          )
+          |> TrafficRepo.update_all(set: updates)
+        end)
+      end
     end
 
     :ok
@@ -305,6 +302,19 @@ defmodule Alternera.Proxy.ConnectionRecorder do
   """
   @spec update_inbound_stream_refusals(binary(), non_neg_integer(), map()) :: :ok
   def update_inbound_stream_refusals(id, count, reasons) when is_binary(id) do
+    fields = %{
+      streams_refused_count: count,
+      streams_refused_reasons: reasons,
+      updated_at: DateTime.utc_now()
+    }
+
+    if not buffered?(:inbound, id, {:open_only, fields, "inbound stream refusals"}),
+      do: write_stream_refusals(id, count, fields)
+
+    :ok
+  end
+
+  defp write_stream_refusals(id, count, fields) do
     spawn_followup_writer(id, "inbound stream-refusal flush", fn ->
       dumped_id = Ecto.UUID.dump!(id)
 
@@ -318,16 +328,8 @@ defmodule Alternera.Proxy.ConnectionRecorder do
           c.id == ^dumped_id and is_nil(c.disconnected_at) and
             c.streams_refused_count < ^count
       )
-      |> TrafficRepo.update_all(
-        set: [
-          streams_refused_count: count,
-          streams_refused_reasons: reasons,
-          updated_at: DateTime.utc_now()
-        ]
-      )
+      |> TrafficRepo.update_all(set: Map.to_list(fields))
     end)
-
-    :ok
   end
 
   @doc """
@@ -351,7 +353,10 @@ defmodule Alternera.Proxy.ConnectionRecorder do
       |> maybe_add_field(:auth_method, auth_method)
       |> maybe_add_field(:client_id, dump_uuid(client_id))
 
-    if updates != [] do
+    updates = if updates != [], do: updates ++ [updated_at: DateTime.utc_now()], else: []
+
+    if updates != [] and
+         not buffered?(:inbound, id, {:open_only, Map.new(updates), "inbound auth stamp"}) do
       spawn_followup_writer(id, "inbound auth stamp", fn ->
         dumped_id = Ecto.UUID.dump!(id)
 
@@ -359,7 +364,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
           from(c in "inbound_connections",
             where: c.id == ^dumped_id and is_nil(c.disconnected_at)
           )
-          |> TrafficRepo.update_all(set: updates ++ [updated_at: DateTime.utc_now()])
+          |> TrafficRepo.update_all(set: updates)
 
         # Ordered behind the insert, so zero rows is not a race any more: the
         # row is gone, or already closed. Either way this connection's
@@ -442,11 +447,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
       |> maybe_put(:key_exchange_would_refuse, would_refuse)
       |> maybe_put(:key_exchange_offered, offered)
 
-    spawn_open_writer(id, "outbound connection insert", fn ->
-      # on_conflict: :nothing — same retry-idempotence rationale as the inbound
-      # insert above.
-      TrafficRepo.insert_all("outbound_connections", [db_record], on_conflict: :nothing)
-    end)
+    write_open(:outbound, id, db_record, attrs[:tenant_id])
 
     # Broadcast for real-time UI — include all fields the table select expects
     broadcast_outbound_event(
@@ -498,58 +499,31 @@ defmodule Alternera.Proxy.ConnectionRecorder do
     reason_str = stringify_reason(close_reason)
     known_tenant_id = stats[:tenant_id]
 
-    spawn_followup_writer(id, "outbound connection close", fn ->
-      dumped_id = Ecto.UUID.dump!(id)
+    fields =
+      [
+        disconnected_at: now,
+        close_reason: reason_str,
+        updated_at: now
+      ]
+      |> maybe_add_stat(:total_request_count, stats[:request_count])
+      |> maybe_add_stat(:bytes_sent, stats[:bytes_sent])
+      |> maybe_add_stat(:bytes_received, stats[:bytes_received])
+      |> maybe_add_stat(:connection_reuse_count, stats[:connection_reuse_count])
+      |> maybe_add_field(:goaway_error_code, stats[:goaway_error_code])
 
-      # Use caller-provided tenant_id if available, otherwise SELECT from DB
-      tenant_id =
-        if known_tenant_id do
-          dump_uuid(known_tenant_id)
-        else
-          from(c in "outbound_connections",
-            where: c.id == ^dumped_id,
-            select: c.tenant_id
-          )
-          |> TrafficRepo.one()
-        end
+    event =
+      {:outbound_close,
+       %{
+         id: id,
+         disconnected_at: now,
+         close_reason: reason_str,
+         total_request_count: stats[:request_count],
+         bytes_sent: stats[:bytes_sent],
+         bytes_received: stats[:bytes_received],
+         connection_reuse_count: stats[:connection_reuse_count]
+       }}
 
-      updates =
-        [
-          disconnected_at: now,
-          close_reason: reason_str,
-          updated_at: now
-        ]
-        |> maybe_add_stat(:total_request_count, stats[:request_count])
-        |> maybe_add_stat(:bytes_sent, stats[:bytes_sent])
-        |> maybe_add_stat(:bytes_received, stats[:bytes_received])
-        |> maybe_add_stat(:connection_reuse_count, stats[:connection_reuse_count])
-        |> maybe_add_field(:goaway_error_code, stats[:goaway_error_code])
-
-      updated = close_row("outbound_connections", dumped_id, tenant_id, updates)
-
-      # Ordered behind the insert, as on the inbound side.
-      log_missing_row(updated, "outbound_connections", id)
-
-      # Broadcast close event for real-time UI
-      if tenant_id do
-        tenant_id_str = ensure_string_uuid(known_tenant_id, tenant_id)
-
-        broadcast_outbound_event(
-          tenant_id_str,
-          {:outbound_close,
-           %{
-             id: id,
-             disconnected_at: now,
-             close_reason: reason_str,
-             total_request_count: stats[:request_count],
-             bytes_sent: stats[:bytes_sent],
-             bytes_received: stats[:bytes_received],
-             connection_reuse_count: stats[:connection_reuse_count]
-           }}
-        )
-      end
-    end)
-
+    write_close(:outbound, id, known_tenant_id, fields, event)
     :ok
   end
 
@@ -588,6 +562,65 @@ defmodule Alternera.Proxy.ConnectionRecorder do
   def ets_table_specs do
     [{@open_writer_table, [:named_table, :public, :set, {:write_concurrency, true}]}]
   end
+
+  # A new row: queued in the buffer, or inserted from a process of its own. A
+  # row without a tenant is one the database refuses (the partition key is
+  # NOT NULL), so it is kept out of a batch it would only hold up.
+  defp write_open(table, id, db_record, tenant_id) do
+    queued? =
+      is_binary(db_record.tenant_id) and ConnectionBuffer.available?() and
+        ConnectionBuffer.open(table, db_record, tenant_id) == :ok
+
+    if not queued? do
+      spawn_open_writer(id, "#{table} connection insert", fn ->
+        # on_conflict: :nothing — the id is client-generated (UUIDv7), so a retry
+        # after an insert that landed but whose ack was lost must be a no-op, not
+        # a unique_violation misclassified as poison.
+        TrafficRepo.insert_all(pg_table(table), [db_record], on_conflict: :nothing)
+      end)
+    end
+  end
+
+  # Whether a change to the row of `id` was left to the buffer. A row that
+  # still waits there has its changes there too, flusher or not; one that a
+  # writer of its own is inserting keeps to that path, which waits for it.
+  defp buffered?(table, id, change) do
+    dumped_id = Ecto.UUID.dump!(id)
+
+    (ConnectionBuffer.waiting?(dumped_id) or
+       (ConnectionBuffer.available?() and not open_writer?(id))) and
+      ConnectionBuffer.change(table, dumped_id, change) == :ok
+  end
+
+  defp write_close(table, id, known_tenant_id, fields, event) do
+    fields = Map.new(fields)
+    tenant_id = dump_uuid(known_tenant_id)
+
+    if not buffered?(table, id, {:close, fields, tenant_id, event}) do
+      spawn_followup_writer(id, "#{table} connection close", fn ->
+        dumped_id = Ecto.UUID.dump!(id)
+        tenant_id = tenant_id || read_tenant(table, dumped_id)
+        updated = close_row(pg_table(table), dumped_id, tenant_id, Map.to_list(fields))
+
+        # This runs AFTER the insert writer finished (spawn_followup_writer/3),
+        # so no row means the row is never coming: its insert was permanently
+        # rejected (already logged) or its partition was dropped under a
+        # long-lived connection. Nothing to retry — say so once and carry on to
+        # the broadcast, which the live Monitor row needs either way.
+        log_missing_row(updated, pg_table(table), id)
+        if tenant_id, do: broadcast(table, Ecto.UUID.cast!(tenant_id), event)
+      end)
+    end
+
+    :ok
+  end
+
+  defp read_tenant(table, dumped_id) do
+    TrafficRepo.one(from(c in pg_table(table), where: c.id == ^dumped_id, select: c.tenant_id))
+  end
+
+  defp pg_table(:inbound), do: "inbound_connections"
+  defp pg_table(:outbound), do: "outbound_connections"
 
   # Writes a close on the connection's row and returns how many rows it found.
   # The tables are partitioned by tenant, then by id: an update that names the
@@ -685,6 +718,11 @@ defmodule Alternera.Proxy.ConnectionRecorder do
     :ok
   end
 
+  defp open_writer?(id) do
+    table = open_writer_table()
+    table != nil and :ets.member(table, id)
+  end
+
   defp await_open_writer(id, label) do
     with table when table != nil <- open_writer_table(),
          [{^id, pid}] <- :ets.lookup(table, id) do
@@ -738,20 +776,6 @@ defmodule Alternera.Proxy.ConnectionRecorder do
         nil
     end
   end
-
-  # Converts tenant_id to string UUID for broadcasting.
-  # Two cases:
-  #   known_tenant_id set  → caller passed a string UUID; use it directly.
-  #                          (tenant_id here is the dumped binary from dump_uuid/1,
-  #                          not the original string — so we cannot use it.)
-  #   known_tenant_id nil  → tenant_id is raw binary from the DB; cast it to string.
-  # The byte_size guard additionally rejects accidental 16-byte binary UUIDs from
-  # callers, which would otherwise pass is_binary/1 and silently produce garbage topics.
-  defp ensure_string_uuid(known_tenant_id, _db_tenant_id)
-       when is_binary(known_tenant_id) and byte_size(known_tenant_id) == 36,
-       do: known_tenant_id
-
-  defp ensure_string_uuid(_known, db_tenant_id), do: Ecto.UUID.cast!(db_tenant_id)
 
   # `true` when the key exchange policy for the host is Require in
   # report-only mode and the connection is not post-quantum, else `nil` (no
@@ -921,6 +945,12 @@ defmodule Alternera.Proxy.ConnectionRecorder do
   defp stringify_reason(reason), do: inspect(reason)
 
   # --- StreamBuffer broadcasts ---
+
+  @doc false
+  # The live event of a connection, for the buffer as well.
+  @spec broadcast(:inbound | :outbound, String.t() | nil, tuple()) :: :ok
+  def broadcast(:inbound, tenant_id, event), do: broadcast_inbound_event(tenant_id, event)
+  def broadcast(:outbound, tenant_id, event), do: broadcast_outbound_event(tenant_id, event)
 
   defp broadcast_inbound_event(nil, _message), do: :ok
 

@@ -243,6 +243,7 @@ defmodule AlterneraWeb.ProxyMonitor.MetricsTab do
   # and the live broadcast slice both use.
   @recording_buffers [
     {:exchange, "HTTP exchanges"},
+    {:connection, "Connections"},
     {:ws_message, "WebSocket messages"},
     {:ws_session, "WebSocket sessions"},
     {:test_execution, "Test executions"}

@@ -201,20 +201,16 @@ defmodule Alternera.Proxy.Http2Handler do
     # still be nil (tenant-less / insert failure) — nil is threaded through
     # unchanged rather than substituted, see `dispatch_peeked_headers`.
     inbound_connection_id =
-      case Map.get(auth_info, :inbound_connection_id) do
-        id when is_binary(id) ->
-          id
-
-        _ ->
-          record_inbound_h2_connection(
-            inbound_sock,
-            transport,
-            tenant_id,
-            client_ip,
-            connection_id,
-            Keyword.get(opts, :ip_auth_info, %{})
-          )
-      end
+      ConnectionRecorder.recorded_inbound(auth_info, fn ->
+        record_inbound_h2_connection(
+          inbound_sock,
+          transport,
+          tenant_id,
+          client_ip,
+          connection_id,
+          Keyword.get(opts, :ip_auth_info, %{})
+        )
+      end)
 
     # Send server SETTINGS up-front so the peek loop can answer PINGs
     # inline (RFC 7540 §3.5 forbids non-SETTINGS frames before the

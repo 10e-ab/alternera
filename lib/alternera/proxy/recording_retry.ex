@@ -229,11 +229,24 @@ defmodule Alternera.Proxy.RecordingRetry do
   end
 
   defp insert_once(repo, pg_table, db_records, copy?) do
-    count =
+    attempt(fn ->
       (copy? && copy(repo, pg_table, db_records)) || insert_all(repo, pg_table, db_records)
+    end)
+  end
 
+  @doc """
+  Runs one database write of a recording buffer once, without the ladder of
+  `run_with_retry/2`: `{:ok, result}`, or the error classified as
+  `insert_classified/3` classifies one. Never raises, and keeps the outage
+  flag (`RecordingOutage`) up to date either way.
+  """
+  @spec attempt((-> result)) ::
+          {:ok, result} | {:error, classification(), Exception.t()}
+        when result: term()
+  def attempt(fun) when is_function(fun, 0) do
+    result = fun.()
     RecordingOutage.database_up()
-    {:ok, count}
+    {:ok, result}
   rescue
     e -> {:error, classify(e), e} |> note_outage()
   catch
