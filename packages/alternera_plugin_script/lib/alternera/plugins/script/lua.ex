@@ -2356,19 +2356,30 @@ defmodule Alternera.Plugins.Script.Lua do
     {st, orders, keys, shapes} = Process.get(@decoding)
     {dict, names} = object_dict(entries, :ttdict.new(), [])
 
-    {names, shapes} =
-      case shapes do
-        %{^names => kept} ->
-          {kept, shapes}
-
-        _new ->
-          {names, %{shapes: shapes}} = shared(%{shapes: shapes}, :shapes, Enum.uniq(names))
-          {names, shapes}
-      end
-
+    {order, shapes} = shape_order(names, shapes)
     {tref, st} = store_table(st, empty_array, dict, metatable)
-    Process.put(@decoding, {st, Map.put(orders, tref, names), keys, shapes})
+    Process.put(@decoding, {st, Map.put(orders, tref, order), keys, shapes})
     tref
+  end
+
+  # The key order of an object whose keys came as `names`: each key's
+  # first appearance, as the one list every object of that shape shares
+  # (`shapes`, which holds at most `@max_shared`). A list already there
+  # has no repeats, so finding `names` itself skips the check for them.
+  defp shape_order(names, shapes) do
+    case shapes do
+      %{^names => order} ->
+        {order, shapes}
+
+      _unseen ->
+        order = Enum.uniq(names)
+
+        case shapes do
+          %{^order => kept} -> {kept, shapes}
+          _new when map_size(shapes) >= @max_shared -> {order, shapes}
+          _new -> {order, Map.put(shapes, order, order)}
+        end
+    end
   end
 
   defp object_dict([{key, value} | rest], dict, names),
@@ -3685,16 +3696,15 @@ defmodule Alternera.Plugins.Script.Lua do
     {dict, names} = object_dict(obj_entries(args, markers, st, []), :ttdict.new(), [])
     {tref, st} = store_table(st, empty_array, dict, markers.object_mt)
 
-    # One key order per shape, shared with the objects `json.decode` builds.
-    {order, st} =
-      case shapes do
-        %{^names => order} ->
-          {order, st}
+    # One key order per shape, shared with the objects `json.decode`
+    # builds. The map only grows, so its size tells whether the shape was
+    # new and the shared parts have to be written back.
+    {order, grown} = shape_order(names, shapes)
 
-        _new ->
-          {order, shared} = shared(shared, :shapes, Enum.uniq(names))
-          {order, put_shared(st, shared)}
-      end
+    st =
+      if map_size(grown) == map_size(shapes),
+        do: st,
+        else: put_shared(st, %{shared | shapes: grown})
 
     orders = :luerl.get_private(@order, st)
     {[tref], :luerl.put_private(@order, Map.put(orders, tref, order), st)}
