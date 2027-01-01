@@ -107,6 +107,15 @@ defmodule Alternera.Plugins.Script.SandboxCallTest do
     assert Process.info(self(), :messages) == {:messages, []}
   end
 
+  # The worker is gone, and only a kill ends it. Its `:DOWN` mostly says
+  # `:killed`, but the kill comes from another process than the monitor, and
+  # Erlang orders signals per sender only: a kill that overtakes the monitor
+  # makes it `:noproc`.
+  defp assert_killed(worker, ref) do
+    assert_receive {:DOWN, ^ref, :process, ^worker, reason}, 1_000
+    assert reason in [:killed, :noproc]
+  end
+
   describe "the reaper" do
     setup do
       n = System.unique_integer([:positive])
@@ -137,7 +146,7 @@ defmodule Alternera.Plugins.Script.SandboxCallTest do
       assert :ets.lookup(table, worker) != []
       Process.exit(caller, :kill)
 
-      assert_receive {:DOWN, ^worker_ref, :process, ^worker, :killed}, 1_000
+      assert_killed(worker, worker_ref)
       assert settled?(reaper)
       assert :ets.lookup(table, worker) == []
     end
@@ -168,7 +177,7 @@ defmodule Alternera.Plugins.Script.SandboxCallTest do
       worker_ref = Process.monitor(worker)
 
       :ok = Reaper.watch(caller, worker, later(), reaper, table)
-      assert_receive {:DOWN, ^worker_ref, :process, ^worker, :killed}, 1_000
+      assert_killed(worker, worker_ref)
     end
 
     test "an unexpected message does not take it down", %{reaper: reaper} do
@@ -204,7 +213,7 @@ defmodule Alternera.Plugins.Script.SandboxCallTest do
 
       worker_ref = Process.monitor(worker)
       Process.exit(caller, :kill)
-      assert_receive {:DOWN, ^worker_ref, :process, ^worker, :killed}, 1_000
+      assert_killed(worker, worker_ref)
     end
 
     # A call the reaper does not monitor (lost in a crash before it took
@@ -220,7 +229,7 @@ defmodule Alternera.Plugins.Script.SandboxCallTest do
 
       ExUnit.CaptureLog.capture_log(fn ->
         send(reaper, :sweep)
-        assert_receive {:DOWN, ^worker_ref, :process, ^worker, :killed}, 1_000
+        assert_killed(worker, worker_ref)
       end)
 
       assert :ets.lookup(table, worker) == []
@@ -242,7 +251,7 @@ defmodule Alternera.Plugins.Script.SandboxCallTest do
       assert map_size(callers) == 1
 
       Process.exit(caller, :kill)
-      assert_receive {:DOWN, ^worker_ref, :process, ^worker, :killed}, 1_000
+      assert_killed(worker, worker_ref)
     end
 
     # End to end: a script that never ends, whose request process is killed.
@@ -265,7 +274,7 @@ defmodule Alternera.Plugins.Script.SandboxCallTest do
       worker_ref = Process.monitor(worker)
 
       Process.exit(caller, :kill)
-      assert_receive {:DOWN, ^worker_ref, :process, ^worker, :killed}, 1_000
+      assert_killed(worker, worker_ref)
     end
   end
 
@@ -297,7 +306,7 @@ defmodule Alternera.Plugins.Script.SandboxCallTest do
     end)
 
     Process.exit(caller, :kill)
-    assert_receive {:DOWN, ^worker_ref, :process, ^worker, :killed}, 1_000
+    assert_killed(worker, worker_ref)
   end
 
   test "without a reaper, the guard kills a call past its deadline" do
@@ -309,7 +318,7 @@ defmodule Alternera.Plugins.Script.SandboxCallTest do
       :ok =
         Reaper.watch(caller, worker, System.monotonic_time(:millisecond) - 1_950, :no_such_reaper)
 
-      assert_receive {:DOWN, ^worker_ref, :process, ^worker, :killed}, 1_000
+      assert_killed(worker, worker_ref)
     end)
 
     Process.exit(caller, :kill)
