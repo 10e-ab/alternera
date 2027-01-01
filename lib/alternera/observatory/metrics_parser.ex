@@ -253,10 +253,11 @@ defmodule Alternera.Observatory.MetricsParser do
   defp extract_proxy_node(_proxy), do: []
 
   # The deepest each recording queue got. The exchange queue is always
-  # stored (0 is an answer: recording kept up); the other three only when
+  # stored (0 is an answer: recording kept up); the others only when
   # the run reached them, so an HTTP run does not carry three WebSocket zeros.
   @recording_queues [
     {"exchange_buffer", "node_peak_exchange_queue", :always},
+    {"connection_buffer", "node_peak_connection_queue", :when_used},
     {"websocket_message_buffer", "node_peak_ws_message_queue", :when_used},
     {"websocket_session_buffer", "node_peak_ws_session_queue", :when_used},
     {"test_execution_buffer", "node_peak_test_execution_queue", :when_used}

@@ -22,16 +22,23 @@ defmodule Alternera.Proxy.RecordingOutage do
       traffic goes on unrecorded;
     * `:refuse` — not held either, the row shed the same way, and the
       request is refused at its door with a 503 before any upstream is
-      dialled (`ExchangeBuffer.refusing?/1`), so the tenant's clients see
-      a quick refusal rather than a stall.
+      dialled (`ExchangeBuffer.refusing?/1`), a passthrough `CONNECT` too, so
+      the tenant's clients see a quick refusal rather than a stall.
 
   Shed rows are counted in `:recording_outage_shed` (owned by
   `RecordingBufferTables`, so a buffer restart keeps the counts), keyed by
-  tenant and kind: `:exchanges` and `:messages` shed at a watermark,
+  tenant and kind: `:exchanges`, `:connections` and `:messages` shed at a
+  watermark,
   `:refused` for the requests a refusing tenant's doors turned away. The
   first of a tenant in an outage is logged; when the database returns
   the totals are logged, raised as a system notification for the
   installation and one for each tenant that shed, and reset.
+
+  While it lasts, `announce_shed/1` broadcasts each shedding tenant's counts
+  on that tenant's own topic (`subscribe/1`), which the monitor's HTTP tab
+  shows as a warning. It is called once a second by
+  `Telemetry.RecordingBufferDepth`, never per row, and goes over PubSub
+  because a viewer may be on another node than the one that sheds.
   """
 
   require Logger
@@ -45,10 +52,13 @@ defmodule Alternera.Proxy.RecordingOutage do
   @notification_reference "recording_outage"
 
   @typedoc "What a tenant sheds: rows of a kind, or the requests it refused."
-  @type kind :: :exchanges | :messages | :refused
+  @type kind :: :exchanges | :messages | :connections | :refused
 
   @typedoc "What was shed during an outage, by tenant and kind."
   @type shed :: %{optional({term(), kind()}) => pos_integer()}
+
+  @typedoc "What one tenant shed, by kind."
+  @type counts :: %{optional(kind()) => pos_integer()}
 
   @doc "The ETS table the shed counts live in, for `RecordingBufferTables`."
   @spec ets_table_specs() :: [{atom(), list()}]
@@ -177,6 +187,101 @@ defmodule Alternera.Proxy.RecordingOutage do
     ArgumentError -> %{}
   end
 
+  @doc """
+  What `tenant` has shed on this node in the current outage; empty while the
+  database is up, which costs one atomics read.
+  """
+  @spec shed_counts(term()) :: counts()
+  def shed_counts(tenant), do: Map.get(shed_by_tenant(), tenant, %{})
+
+  @doc """
+  Subscribes the caller to `tenant`'s counts, each node's own, as
+  `{:recording_shed, tenant, node, counts}`. Empty counts mean that the node
+  sheds no more.
+  """
+  @spec subscribe(term()) :: :ok | {:error, term()}
+  def subscribe(tenant), do: Phoenix.PubSub.subscribe(Alternera.PubSub, topic(tenant))
+
+  @doc "Ends `subscribe/1`."
+  @spec unsubscribe(term()) :: :ok
+  def unsubscribe(tenant), do: Phoenix.PubSub.unsubscribe(Alternera.PubSub, topic(tenant))
+
+  @doc """
+  Broadcasts this node's counts to each shedding tenant's subscribers, and
+  empty ones to the tenants in `announced` that shed no more. Answers the
+  tenants to pass as `announced` next time. One process does both, so a
+  count cannot arrive after the message that clears it.
+
+  The counts are sent again when they have not changed: a subscriber drops a
+  node it no longer hears from. With the database up and nothing announced
+  this is one atomics read.
+  """
+  @spec announce_shed([term()]) :: [term()]
+  def announce_shed(announced) do
+    shed = shed_by_tenant()
+    Enum.each(shed, fn {tenant, counts} -> announce(tenant, counts) end)
+    shedding = Map.keys(shed)
+    Enum.each(announced -- shedding, &announce(&1, %{}))
+    shedding
+  end
+
+  defp announce(tenant, counts) do
+    message = {:recording_shed, tenant, node(), counts}
+
+    case Phoenix.PubSub.broadcast(Alternera.PubSub, topic(tenant), message) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning(
+          "[RecordingOutage] could not broadcast tenant #{tenant}'s shed counts: " <>
+            inspect(reason)
+        )
+    end
+  end
+
+  defp topic(tenant), do: "recording_outage:#{tenant}"
+
+  defp shed_by_tenant do
+    if down?() do
+      Enum.reduce(shed_counts(), %{}, fn {{tenant, kind}, count}, acc ->
+        Map.update(acc, tenant, %{kind => count}, &Map.put(&1, kind, count))
+      end)
+    else
+      %{}
+    end
+  end
+
+  @doc """
+  A tenant's counts as a sentence for its viewers: "1,204 exchanges and 312
+  connections have gone unrecorded so far". Nil when there are none.
+  """
+  @spec shed_summary(counts()) :: String.t() | nil
+  def shed_summary(counts) when counts == %{}, do: nil
+
+  def shed_summary(counts) do
+    clauses =
+      for {kinds, outcome} <- [
+            {[:exchanges, :connections, :messages], "gone unrecorded"},
+            {[:refused], "been refused"}
+          ],
+          shed = for(kind <- kinds, n = counts[kind], do: {kind, n}),
+          shed != [],
+          do: "#{listed(shed)} #{have(shed)} #{outcome}"
+
+    Enum.join(clauses, ", and ") <> " so far"
+  end
+
+  defp have([{_kind, 1}]), do: "has"
+  defp have(_kinds), do: "have"
+
+  defp listed(kinds) do
+    case Enum.map(kinds, &counted/1) do
+      [one] -> one
+      several -> Enum.join(Enum.drop(several, -1), ", ") <> " and " <> List.last(several)
+    end
+  end
+
   # The counts, and the table empty again for the next outage. Each row is
   # taken in one step (`:ets.take/2`), so a count a producer bumps between
   # the listing and the take is taken with it, not deleted unreported.
@@ -254,17 +359,24 @@ defmodule Alternera.Proxy.RecordingOutage do
 
   defp first_of(:exchanges), do: "an exchange went unrecorded"
   defp first_of(:messages), do: "a WebSocket message went unrecorded"
+  defp first_of(:connections), do: "a connection went unrecorded"
   defp first_of(:refused), do: "a request was refused with a 503"
 
   defp describe(kinds) do
     kinds
     |> Enum.sort()
     |> Enum.map_join(", ", fn
-      {:exchanges, n} -> "#{n} exchange#{plural(n)} unrecorded"
-      {:messages, n} -> "#{n} WebSocket message#{plural(n)} unrecorded"
-      {:refused, n} -> "#{n} request#{plural(n)} refused"
+      {:refused, _n} = refused -> "#{counted(refused)} refused"
+      unrecorded -> "#{counted(unrecorded)} unrecorded"
     end)
   end
+
+  defp counted({:exchanges, n}), do: "#{delimit(n)} exchange#{plural(n)}"
+  defp counted({:messages, n}), do: "#{delimit(n)} WebSocket message#{plural(n)}"
+  defp counted({:connections, n}), do: "#{delimit(n)} connection#{plural(n)}"
+  defp counted({:refused, n}), do: "#{delimit(n)} request#{plural(n)}"
+
+  defp delimit(n), do: n |> to_string() |> String.replace(~r/\B(?=(\d{3})+$)/, ",")
 
   defp plural(1), do: ""
   defp plural(_n), do: "s"

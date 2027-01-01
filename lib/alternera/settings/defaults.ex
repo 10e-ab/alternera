@@ -692,6 +692,13 @@ defmodule Alternera.Settings.Defaults do
     Keyword.get(config, key, default)
   end
 
+  @doc "Get connection buffer config value"
+  def connection_buffer(key, default \\ nil) do
+    :alternera
+    |> Application.get_env(:connection_buffer, [])
+    |> Keyword.get(key, default)
+  end
+
   # WebSocket message buffer defaults
 
   @doc "Get websocket message buffer config value"

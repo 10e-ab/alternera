@@ -21,6 +21,9 @@ defmodule Alternera.Integration.SecureIngressConnectGuardsTest do
 
   alias Alternera.Proxy.AuthRateLimiter
   alias Alternera.Proxy.ConnectionAdmission
+  alias Alternera.Proxy.ConnectionBuffer
+  alias Alternera.Proxy.RecordingOutage
+  alias Alternera.SettingsCache
   alias Alternera.SSL.ProxyClientCertStore
   alias Alternera.Test.MtlsFixtures
 
@@ -171,6 +174,83 @@ defmodule Alternera.Integration.SecureIngressConnectGuardsTest do
                    "status_code, termination, termination_reason, response_text_body"
                  )
       end)
+    end
+  end
+
+  describe "a full connection buffer while the recording database is away" do
+    setup ctx do
+      previous = Application.get_env(:alternera, :connection_buffer, [])
+      Alternera.RecordingBuffers.suspend()
+      # The test configuration runs without this buffer. Only its first pass
+      # drains it, before the rows below are put in place.
+      start_supervised!({ConnectionBuffer, flush_interval_ms: 60_000})
+      {:ok, _} = ConnectionBuffer.flush()
+      :ets.delete_all_objects(:recording_outage_shed)
+      marks = Keyword.merge(previous, high_water_rows: 3, low_water_rows: 1)
+      Application.put_env(:alternera, :connection_buffer, marks)
+
+      fillers = for n <- 1..4, do: {{:filler, n}, :inbound, %{}, "filler", 0}
+      :ets.insert(:connection_buffer, fillers)
+
+      on_exit(fn ->
+        for {id, _, _, _, _} <- fillers, do: :ets.delete(:connection_buffer, id)
+        Application.put_env(:alternera, :connection_buffer, previous)
+        :ets.delete_all_objects(:recording_outage_shed)
+        RecordingOutage.database_up()
+      end)
+
+      %{tenant_id: ctx.tenant.id}
+    end
+
+    defp in_outage(tenant, policy) do
+      tenant =
+        tenant
+        |> Ash.Changeset.for_update(:update_recording, %{database_outage_policy: policy},
+          authorize?: false
+        )
+        |> Ash.update!(authorize?: false)
+
+      :ok = SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+      RecordingOutage.database_down(%RuntimeError{message: "away"})
+    end
+
+    test "a refusing tenant's tunnels are answered 503 on both legs", ctx do
+      in_outage(ctx.tenant, :refuse)
+      authority = "127.0.0.1:#{ctx.target_port}"
+
+      assert {:ok, sock} = MtlsFixtures.mtls_client(ctx.port, identity: :client)
+      response = connect_response(sock, authority)
+      assert response =~ "HTTP/1.1 503"
+      assert response =~ "Retry-After"
+      :ssl.close(sock)
+
+      auth = basic_auth_header(ctx.client.username, ctx.password)
+      {:ok, plain} = :gen_tcp.connect(~c"127.0.0.1", ctx.port, [:binary, active: false])
+
+      :ok =
+        :gen_tcp.send(
+          plain,
+          "CONNECT #{authority} HTTP/1.1\r\nHost: #{authority}\r\n#{auth}\r\n\r\n"
+        )
+
+      assert {:ok, "HTTP/1.1 503" <> _} = :gen_tcp.recv(plain, 0, 5_000)
+      :gen_tcp.close(plain)
+
+      assert %{{ctx.tenant_id, :refused} => 2, {ctx.tenant_id, :connections} => 1} ==
+               RecordingOutage.shed_counts()
+    end
+
+    test "a shed TLS connection is counted once, whatever it then asks for", ctx do
+      in_outage(ctx.tenant, :pass)
+      upstream = start_plain_upstream!("shed-once")
+
+      assert {:ok, sock} =
+               MtlsFixtures.mtls_client(ctx.port, identity: :client, alpn: ["http/1.1"])
+
+      assert request!(sock, absolute_get(upstream.port, "/shed")) =~ "HTTP/1.1 200"
+      :ssl.close(sock)
+
+      assert RecordingOutage.shed_counts() == %{{ctx.tenant_id, :connections} => 1}
     end
   end
 

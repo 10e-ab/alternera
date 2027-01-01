@@ -311,7 +311,12 @@ defmodule Alternera.Testing.Simulator.Registry do
 
   # A buffer that holds a connection back until the database catches up
   # (`Proxy.RecordingWatermark`) slows the run, so its result says so.
-  @buffers [:exchange_buffer, :websocket_message_buffer, :pipeline_execution_buffer]
+  @buffers [
+    :exchange_buffer,
+    :connection_buffer,
+    :websocket_message_buffer,
+    :pipeline_execution_buffer
+  ]
 
   defp watch_recorder do
     :telemetry.detach(__MODULE__)

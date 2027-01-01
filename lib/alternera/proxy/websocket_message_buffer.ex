@@ -274,13 +274,10 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
       # The row is already in the table, so the wait sheds nothing; it
       # only keeps this process from producing the next one. Shed (the
       # database away, the tenant's policy not to hold), the row comes
-      # out again.
+      # out again, unless a pass wrote it during the wait.
       RecordingWatermark.count_tenant_row(watermark(), tenant, 1)
 
-      case RecordingWatermark.hold(watermark(), tenant) do
-        :ok -> :ok
-        :shed -> delete_row(db_record.id, message_attrs)
-      end
+      RecordingWatermark.hold(watermark(), tenant, fn -> take_row(db_record.id, message_attrs) end)
     end
 
     :ok
@@ -289,11 +286,16 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
   defp release_waiters(state),
     do: %{state | waiters: RecordingWatermark.release(watermark(), state.waiters)}
 
-  # A row that has left the buffer table.
-  defp delete_row(id, message_attrs) do
-    :ets.delete(@buffer_table, id)
-    RecordingWatermark.count_tenant_row(watermark(), Map.get(message_attrs, :tenant_id), -1)
-    :ok
+  # Takes a row out of the buffer table and says whether it was there. The
+  # flusher and a shed producer can both reach for one row, and only the one
+  # that took it counts it down.
+  defp take_row(id, message_attrs) do
+    taken? = :ets.select_delete(@buffer_table, [{{id, :_}, [], [true]}]) == 1
+
+    if taken?,
+      do: RecordingWatermark.count_tenant_row(watermark(), Map.get(message_attrs, :tenant_id), -1)
+
+    taken?
   end
 
   defp insert_row(db_record, message_attrs) do
@@ -410,7 +412,7 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
     case insert_result do
       {:ok, _inserted} ->
         Enum.each(batch, fn {id, {_db_record, message_attrs, _ts}} ->
-          delete_row(id, message_attrs)
+          take_row(id, message_attrs)
           broadcast_message_created(message_attrs)
         end)
 
@@ -435,12 +437,12 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
       log_prefix: "[WebSocketMessageBuffer]",
       durable: fn id ->
         {_db_record, message_attrs, _ts} = Map.fetch!(by_id, id)
-        delete_row(id, message_attrs)
+        take_row(id, message_attrs)
         broadcast_message_created(message_attrs)
       end,
       discard: fn id ->
         {_db_record, message_attrs, _ts} = Map.fetch!(by_id, id)
-        delete_row(id, message_attrs)
+        take_row(id, message_attrs)
       end,
       telemetry: &emit_error_telemetry/1
     }

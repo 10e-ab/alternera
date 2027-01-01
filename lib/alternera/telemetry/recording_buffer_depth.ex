@@ -18,6 +18,9 @@ defmodule Alternera.Telemetry.RecordingBufferDepth do
   (query via tidewave/remote shell during or after a load test); `reset/0`
   clears the maxima to bracket a test run.
 
+  The same tick has `RecordingOutage.announce_shed/1` tell the monitor what
+  this node's tenants shed while the recording database is away.
+
   Deliberately NOT a control mechanism — it observes and reports only.
   """
 
@@ -25,6 +28,7 @@ defmodule Alternera.Telemetry.RecordingBufferDepth do
 
   alias Alternera.Proxy.Interceptors.PipelineHook
   alias Alternera.Proxy.Interceptors.TestHook
+  alias Alternera.Proxy.RecordingOutage
   require Logger
 
   @sample_interval_ms 1_000
@@ -37,6 +41,7 @@ defmodule Alternera.Telemetry.RecordingBufferDepth do
   # the tests' executions come from their hooks (`buffers/0`).
   @buffers [
     {:exchange_buffer, Alternera.Proxy.ExchangeBuffer, :exchange_buffer},
+    {:connection_buffer, Alternera.Proxy.ConnectionBuffer, :connection_buffer},
     {:websocket_message_buffer, Alternera.Proxy.WebSocketMessageBuffer,
      :websocket_message_buffer},
     {:websocket_session_buffer, Alternera.Proxy.WebSocketSessionBuffer, :websocket_session_buffer}
@@ -95,7 +100,7 @@ defmodule Alternera.Telemetry.RecordingBufferDepth do
   @impl true
   def init(_opts) do
     schedule_sample()
-    {:ok, %{maxima: %{}, alerted: MapSet.new()}}
+    {:ok, %{maxima: %{}, alerted: MapSet.new(), announced: []}}
   end
 
   @impl true
@@ -128,7 +133,7 @@ defmodule Alternera.Telemetry.RecordingBufferDepth do
       end)
 
     schedule_sample()
-    {:noreply, state}
+    {:noreply, %{state | announced: RecordingOutage.announce_shed(state.announced)}}
   end
 
   defp track_max(state, label, queued, mailbox, depth) do

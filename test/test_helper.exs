@@ -164,6 +164,7 @@ if Process.whereis(Alternera.Repo) do
         # test tenant, so nothing legitimate is lost.
         for module <- [
               Alternera.Proxy.ExchangeBuffer,
+              Alternera.Proxy.ConnectionBuffer,
               Alternera.Proxy.WebSocketMessageBuffer,
               Alternera.Proxy.WebSocketSessionBuffer,
               Alternera.Testing.TestExecutionBuffer

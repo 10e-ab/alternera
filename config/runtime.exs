@@ -303,6 +303,11 @@ if env = System.get_env("EXCHANGE_BUFFER_ENABLED") do
   config :alternera, exchange_buffer_enabled: env == "true"
 end
 
+# The same switch for the connection rows (ConnectionBuffer, on by default).
+if env = System.get_env("CONNECTION_BUFFER_ENABLED") do
+  config :alternera, connection_buffer_enabled: env == "true"
+end
+
 # EXCHANGE_BUFFER_BATCH_SIZE: Most exchanges one insert saves (default 500).
 # At most 800: a statement takes 65,535 parameters, and a row binds up to one
 # for each column of http_exchanges.

@@ -33,6 +33,7 @@ defmodule Alternera.Telemetry.SubscribedEventsTest do
     [:alternera, :accept_worker, :rejected],
     [:alternera, :recording_buffer, :depth],
     [:alternera, :exchange_buffer, :error],
+    [:alternera, :connection_buffer, :error],
     [:alternera, :websocket_message_buffer, :error],
     [:alternera, :websocket_session_buffer, :error],
     [:alternera, :pipeline_execution_buffer, :error]

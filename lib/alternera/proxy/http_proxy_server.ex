@@ -2059,8 +2059,9 @@ defmodule Alternera.Proxy.HttpProxyServer do
         # this call http_exchange.inbound_connection_id stays nil for
         # every exchange (FR-033a).
         inbound_connection_id =
-          Map.get(auth_info, :inbound_connection_id) ||
+          ConnectionRecorder.recorded_inbound(auth_info, fn ->
             record_inbound_for_streaming(socket, real_client_ip, tenant_id, auth_info)
+          end)
 
         streaming_auth_info =
           auth_info

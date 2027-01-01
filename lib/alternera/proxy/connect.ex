@@ -24,12 +24,14 @@ defmodule Alternera.Proxy.Connect do
   alias Alternera.Proxy.ConnectionRecorder
   alias Alternera.Proxy.ConnectionTracker
   alias Alternera.Proxy.DraftCall
+  alias Alternera.Proxy.ExchangeBuffer
   alias Alternera.Proxy.Http2Handler
   alias Alternera.Proxy.HttpExchangeRecorder
   alias Alternera.Proxy.Interceptors.PipelineHook
   alias Alternera.Proxy.Interceptors.TestHook
   alias Alternera.Proxy.PassthroughStatsCollector
   alias Alternera.Proxy.ProxyHelpers
+  alias Alternera.Proxy.RecordingOutage
   alias Alternera.Proxy.Response
   alias Alternera.Proxy.Streaming.Forwarder
   alias Alternera.Proxy.Streaming.H1Grammar
@@ -328,6 +330,18 @@ defmodule Alternera.Proxy.Connect do
   end
 
   defp handle_passthrough_connect(socket, host, port, user_id, auth_info, request_data) do
+    case refuse_in_outage(Map.get(auth_info, :tenant_id)) do
+      {:refuse, response} ->
+        ProxyHelpers.send_to_socket(socket, response)
+        :gen_tcp.close(socket)
+        :error
+
+      :ok ->
+        open_passthrough_tunnel(socket, host, port, user_id, auth_info, request_data)
+    end
+  end
+
+  defp open_passthrough_tunnel(socket, host, port, user_id, auth_info, request_data) do
     tenant_id = Map.get(auth_info, :tenant_id)
     # The address resolved at the door: behind a PROXY protocol front the
     # socket's own is the load balancer's.
@@ -520,6 +534,27 @@ defmodule Alternera.Proxy.Connect do
         )
 
         {:error, {:ssrf_blocked, reason}}
+    end
+  end
+
+  @doc """
+  Whether a passthrough CONNECT of `tenant_id` is refused because the
+  recording database is away (`ExchangeBuffer.refusing?/1`), with the 503 to
+  answer. A tunnel's requests are never read, so no codec asks for it: both
+  front doors ask here, before the dial. The refusal is counted against the
+  tenant, as a refused request is.
+  """
+  @spec refuse_in_outage(String.t() | nil) :: :ok | {:refuse, String.t()}
+  def refuse_in_outage(tenant_id) do
+    if ExchangeBuffer.refusing?(tenant_id) do
+      RecordingOutage.count_shed(tenant_id, :refused)
+
+      {:refuse,
+       "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\nRetry-After: 2\r\n" <>
+         "Connection: close\r\n\r\nThe proxy's recording database is unreachable and this " <>
+         "tenant refuses traffic until it returns\n"}
+    else
+      :ok
     end
   end
 

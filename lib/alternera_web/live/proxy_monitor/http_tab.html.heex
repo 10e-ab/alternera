@@ -48,6 +48,9 @@
       />
     </:stat>
     <:alerts>
+      <.callout :if={@recording_shed} kind={:warning} icon="hero-circle-stack">
+        <strong>Recording database unreachable</strong> - {@recording_shed}
+      </.callout>
       <.callout
         :if={@rate_limit_stats.http_mode == :passthrough}
         kind={:warning}

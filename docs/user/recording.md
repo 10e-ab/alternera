@@ -151,6 +151,9 @@ abnormal:
   than 1000 updates it has not processed.
 - "N rows not shown in the live list (high load) - they are still
   recorded" while the buffer is dropping rows from the live list.
+- **Recording database unreachable**, with how much has gone unrecorded or
+  been refused so far, when the tenant's **Database outage** choice is not to
+  hold traffic. It clears when the database is back.
 
 What traffic does while the recording database is unreachable is the
 tenant's **Database outage** choice

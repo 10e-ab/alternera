@@ -973,13 +973,15 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
     end
   end
 
-  defp handle_connection_close(socket, %{id: id}) do
+  defp handle_connection_close(socket, %{id: id} = close) do
     case fetch_connection_by_id(socket.assigns.subtab, id, socket.assigns.tenant_id) do
+      # The database refused the row, so the one on screen from the open event
+      # is no recorded connection, and a reload would not show it.
       nil ->
-        socket
+        stream_delete_by_dom_id(socket, :connections, "connections-#{id}")
 
       conn ->
-        conn = name_client(conn, socket)
+        conn = conn |> with_close(close) |> name_client(socket)
 
         # Gate on the IMMUTABLE filters only: a row that never matched the
         # filtered view must not be inserted by its close event, but status
@@ -1001,6 +1003,15 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
       Logger.error("Failed to handle connection close for #{id}: #{inspect(error)}")
       socket
   end
+
+  # A row the database refused the close of still reads as open; the event
+  # knows better.
+  defp with_close(%{disconnected_at: nil} = conn, close) do
+    told = close |> Map.take(Map.keys(conn)) |> Map.reject(fn {_field, v} -> is_nil(v) end)
+    Map.merge(conn, told)
+  end
+
+  defp with_close(conn, _close), do: conn
 
   defp connection_passes_filters?(conn, subtab, filters, window) do
     connection_passes_immutable_filters?(conn, subtab, filters, window) and

@@ -241,7 +241,9 @@ the migrated table.
 
 The exchange row goes into a public ETS table. There is no GenServer on
 the ingest path, so ingest can never queue behind database work.
-`ExchangeBuffer` is the *flusher*: on a short interval it drains the table
+`ExchangeBuffer` is the *flusher*, on the loop it shares with
+`ConnectionBuffer` (`Proxy.RecordingFlusher`; a buffer gives it the ids to
+pick and the work of one chunk): on a short interval it drains the table
 in bounded, parallel batches against the `TrafficRepo` pool, drains again
 immediately while a backlog remains, and idles once caught up. It never
 copies the whole table, and it copies no row at all: a pass selects up to
@@ -458,8 +460,8 @@ serially, in the buffer process.
 [[recording-backpressure]]
 === Backpressure
 
-Three buffers have it, `WebSocketMessageBuffer`, `ExchangeBuffer` and
-`Pipelines.ExecutionBuffer`, on one mechanism, `Proxy.RecordingWatermark`;
+Four buffers have it, `WebSocketMessageBuffer`, `ExchangeBuffer`,
+`ConnectionBuffer` and `Pipelines.ExecutionBuffer`, on one mechanism, `Proxy.RecordingWatermark`;
 `WebSocketSessionBuffer` and `TestExecutionBuffer` have none, by
 measurement rather than by omission. A producer's cost is one
 `:ets.insert` into a public table. The flusher drains in bounded parallel
@@ -478,7 +480,7 @@ a blocking `GenServer.call(buffer, {:await_capacity, tenant, reason},
 :infinity)` that the
 flusher answers when there is room for one more row under the mark
 (`RecordingWatermark.await/5` and `release/2`, the flusher keeping the
-held producers in its state). `ExchangeBuffer` lets producers go after
+held producers in its state). `ExchangeBuffer` and `ConnectionBuffer` let producers go after
 every batch, the other two after every drain pass, each time as many as
 there is room for. Producers of tenants within their share (below) go
 first, so a tenant whose flood fills the buffer does not take every free
@@ -515,6 +517,14 @@ reports `held_producers`. Who the producer is differs:
   a codec that has stopped reading its connection; on HTTP/2 that is the
   whole connection. The marks sit under the message buffer's because an
   exchange row carries its headers and a preview of each body.
+* `ConnectionBuffer`: the process of a new client connection, before its row
+  is queued (`ConnectionBuffer.hold_producer/1`, called by
+  `ConnectionRecorder.record_inbound_open/1`; 200,000 and 100,000 rows,
+  `config :alternera, :connection_buffer`). A connection to an upstream
+  counts towards the marks and is not held, because one process serves many
+  requests there; nor is a change to a connection that is recorded already. A
+  connection that waits with its close takes about 3.3 KB, so the high mark is
+  some 650 MB.
 * `Pipelines.ExecutionBuffer`: whoever calls `enqueue/1`, after its
   insert, which in the normal path is the `ExchangeBuffer` flush task
   whose chunk made the exchange rows durable; a held task keeps its place
@@ -547,7 +557,8 @@ until there is room. One tenant's flood is therefore held from low water while
 the other tenants keep recording, and a tenant alone, whose share is the
 whole high mark, sees the two marks and nothing else. `ExchangeBuffer`
 counts its rows per tenant the same way (`:exchange_buffer_tenant_rows`,
-counted up as the row is queued and down as it leaves); the execution
+counted up as the row is queued and down as it leaves), and so does
+`ConnectionBuffer` (`:connection_buffer_tenant_rows`); the execution
 buffer has the two marks and no share, since its producer is the
 exchange buffer's flusher, not a tenant's connection.
 
@@ -562,7 +573,8 @@ the trigger for giving it the same watermark.
 The consequence for those two is that a database outage costs memory,
 not traffic: inserts fail transiently, the flusher keeps the rows and
 retries, the tables grow at the ingest rate, and everything drains when
-the database returns. For messages, exchanges and executions an outage
+the database returns. For messages, exchanges,
+connections and executions an outage
 costs memory up to the high mark and, by default, traffic after it: the
 relays and connections that record are held until the database returns.
 Nothing is dropped either way; the only removal path is quarantine of a
@@ -596,18 +608,38 @@ tenant at the watermark, always holds):
   `:recording_outage_shed` (owned by `RecordingBufferTables`, keyed by
   tenant and kind). `ExchangeBuffer.hold_producer/1` passes `:shed` to
   the recorder, which then starts no recording task;
-  `WebSocketMessageBuffer` takes the row it just inserted out again.
+  `ConnectionRecorder.record_inbound_open/1` answers nil, so the connection
+  has no row and its exchanges name none. The nil is put in
+  `auth_info.inbound_connection_id` as an id would be, and the key being
+  there keeps a later step of the same connection (the request inside a TLS
+  handshake that is recorded already) from recording it again
+  (`ConnectionRecorder.recorded_inbound/2`).
+  `WebSocketMessageBuffer` takes the row it just inserted out again; one
+  that a pass wrote while its producer was held is recorded, and is not
+  counted as shed.
 * `:refuse`: shed the same way, and the request is refused at its door.
   Both codecs ask `ExchangeBuffer.refusing?/1` before anything is
   matched or dialled (`H1PoolForwarder.forward_parsed_request/2`,
   `H2HolderCodec.dispatch_valid_stream/5`): true when the database is
-  away, the policy is `:refuse` and the buffer is where the tenant would
-  be held (`RecordingWatermark.reason_to_hold/2`). HTTP/1.1 answers 503
+  away, the policy is `:refuse` and the exchange buffer or the connection
+  buffer is where the tenant would be held
+  (`RecordingWatermark.reason_to_hold/2`), since either one full leaves
+  something of the request unrecorded. A passthrough `CONNECT` has no
+  request for a codec to ask about, so both front doors ask before its
+  tunnel is dialled (`Connect.refuse_in_outage/1`) and answer 503 with
+  `Retry-After: 2`; a tunnel that is open already is left alone. HTTP/1.1 answers 503
   with `Retry-After: 2` and closes the connection with the body unread;
   HTTP/2 answers 503 with `Retry-After` on the stream and follows it
   with `RST_STREAM(NO_ERROR)` when the client was still sending. The
   refusal is not recorded (the row would be shed at the same mark) but
   counted, kind `:refused`.
+
+An outage is noticed when an insert fails, and with every connection of the
+pool gone the first insert waits for one, about 12 seconds with the
+pool's `queue_target` and `queue_interval`, before it does. A producer
+held in that time is not left there: when the chunk answers, the flusher
+lets those go with `:shed` whose tenant does not hold traffic
+(`RecordingWatermark.release/2`).
 
 Below the marks the policy never applies: a row the database will take
 when it returns is kept, whatever the tenant chose, so a short outage
@@ -621,13 +653,33 @@ database return. The setting itself must be readable while the
 database is away, which is why `SettingsCache` keeps its table through
 a failed load (<<tenancy-and-auth.adoc#settings-cache,the settings cache>>).
 
+While the outage lasts the monitor's HTTP tab shows the tenant's counts in
+a warning. `Telemetry.RecordingBufferDepth` calls
+`RecordingOutage.announce_shed/1` on its tick, once a second, and that
+broadcasts the node's counts on each shedding tenant's own PubSub topic,
+`recording_outage:<tenant>`, as
+`{:recording_shed, tenant, node, counts}`. It goes by PubSub because a
+viewer may be on another node than the one that sheds, and by a tick
+because a broadcast per shed row would cost most exactly when the node is
+under load. Nothing in it reads the database; with the database up the
+tick costs one atomics read. The first tick after the database returns
+sends the same tenants empty counts, from the same process, so a count
+cannot arrive after the message that clears it. The monitor keeps the
+last counts per node and shows their sum
+(`ProxyMonitor.Shared.RecordingShed`). A node that stops without clearing
+its counts drops out once they are 10 s old, at the page's next 5-second
+health tick; that is why a node sends its counts again when they have not
+changed. A page opened during the outage starts from its own node's
+counts.
+
 The direct writers are the weaker path, and deliberately so. A writer with
 no buffer table behind it holds the only copy of its row in its own
 process, so it retries in place through `RecordingRetry.insert_with_retry/3`
 on a bounded ladder of four sleeps totalling 1.6 seconds (`[50, 150, 400,
 1000]` ms, `config :alternera, :recording_retry, direct_backoffs_ms`).
 An unbounded ladder there would pin one sleeping process per unrecorded
-row for the length of an outage. `ConnectionRecorder`,
+row for the length of an outage. `ConnectionRecorder` when its buffer is
+not running,
 `CertificateErrorRecorder`, pipeline executions when their buffer is not
 running, and an exchange that falls
 back from the buffer run off a spawned writer and take the whole ladder.
@@ -2078,10 +2130,29 @@ close path, which snapshots the same counters and then deletes them.
 
 === Other recorders
 
-* `ConnectionRecorder` writes inbound and outbound connection rows through
-  `TrafficRepo` from short-lived spawned writers; connection volume does
-  not justify a buffer. Open, close, the auth stamp and the mid-life
-  flushes are independent spawns, so the recorder keeps a per-row registry
+* `ConnectionRecorder` queues inbound and outbound connection rows in
+  `ConnectionBuffer`, which writes them in batches on `ExchangeBuffer`'s loop:
+  a client that opens a connection per request makes as many connection rows
+  as exchanges. Every later change to a connection (the auth stamp, a
+  client's HTTP/2 settings, refused streams, the close) is queued beside the
+  row in `:connection_buffer_changes`, never written into it: a change that
+  came between the flusher's read of a row and its delete would be lost with
+  it. A connection that closes before its row is written, within about
+  100 ms, is one complete insert. The changes of a row that is in the
+  database go as one `UPDATE … FROM unnest(…)` per table, by tenant and id.
+  One task at a time has a connection's id, so its changes land in order. An
+  insert that skips a row because it is there already (an earlier one landed
+  and its answer was lost) leaves the changes queued, and they are an update
+  in the next pass. A close always lands; the other changes are for an open
+  connection only. The live event of a close goes out when the close is
+  durable, since the Connections tab answers it by reading the row, or when
+  the database has refused it for good. The tab then shows the closing from
+  the event, or takes a row off the list that was never written.
++
+`CONNECTION_BUFFER_ENABLED=false` turns the buffer off without a rebuild. The
+recorder then writes each row from a short-lived spawned process, as it does
+when no flusher is there. Open, close, the auth stamp and the mid-life
+flushes are then independent spawns, so the recorder keeps a per-row registry
   of writer pids in an ETS table (owned, like the buffer tables, by
   `RecordingBufferTables`): the caller registers the insert writer before
   releasing it, and every follow-up writer waits for that writer to finish

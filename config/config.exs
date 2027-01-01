@@ -434,6 +434,14 @@ config :alternera,
     flush_interval_ms: 100,
     flush_batch_size: 500
   ],
+  # Connection rows through the ConnectionBuffer: opens and closes batched.
+  # Off writes each from a process of its own (the test suite).
+  connection_buffer_enabled: true,
+  connection_buffer: [
+    flush_interval_ms: 100,
+    flush_batch_size: 500,
+    flush_concurrency: 4
+  ],
   # Pipeline executions through Pipelines.ExecutionBuffer: batched inserts
   # across exchanges, parked in crash-surviving ETS until durable. Off writes
   # each exchange's executions from a task of their own (the test suite).

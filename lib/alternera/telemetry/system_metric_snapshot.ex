@@ -84,6 +84,9 @@ defmodule Alternera.Telemetry.SystemMetricSnapshot do
         :exchange_depth_min,
         :exchange_depth_avg,
         :exchange_depth_max,
+        :connection_depth_min,
+        :connection_depth_avg,
+        :connection_depth_max,
         :ws_message_depth_min,
         :ws_message_depth_avg,
         :ws_message_depth_max,
@@ -317,6 +320,10 @@ defmodule Alternera.Telemetry.SystemMetricSnapshot do
     attribute :exchange_depth_min, :integer, default: 0, public?: true, constraints: [min: 0]
     attribute :exchange_depth_avg, :float, default: 0.0, public?: true, constraints: [min: 0]
     attribute :exchange_depth_max, :integer, default: 0, public?: true, constraints: [min: 0]
+
+    attribute :connection_depth_min, :integer, default: 0, public?: true, constraints: [min: 0]
+    attribute :connection_depth_avg, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :connection_depth_max, :integer, default: 0, public?: true, constraints: [min: 0]
 
     attribute :ws_message_depth_min, :integer,
       default: 0,

@@ -1093,14 +1093,14 @@ before its own `inbound_tunnel_idle_timeout_ms` (ten minutes) would have
 closed it, and one that keeps relaying lives until the tunnel timeout or
 either side closes.
 
-`ConnectionRecorder` writes the inbound and outbound connection rows
-through `TrafficRepo` in a spawned writer process per write, never on the
-connection's own process. These writes are not buffered or batched the way
-exchanges are, on the assumption that connection volume is far below
-exchange volume. That holds for keep-alive and HTTP/2 clients; a client
-that opens one `CONNECT` per request produces as many connection rows as
-exchanges, each an insert and a close update of its own. The close update
-names the connection's tenant as well as its id, because the tables are
+`ConnectionRecorder` queues the inbound and outbound connection rows in
+`ConnectionBuffer`, which writes them in batches (<<recording>>), never on
+the connection's own process. A client that opens one `CONNECT` per request
+produces as many connection rows as exchanges, and most of those connections
+are over before their row is written: they cost one row in a batch. When the
+buffer is past its high mark, the process of a new client connection is held
+where it records the connection. The close of a connection whose row is
+written already is an update, which names the connection's tenant as well as its id, because the tables are
 partitioned by tenant and then by id, and an update by id alone looks in a
 partition of every tenant. When that tenant has no such row, the id alone decides.
 

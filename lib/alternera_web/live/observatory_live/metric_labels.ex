@@ -62,6 +62,7 @@ defmodule AlterneraWeb.ObservatoryLive.MetricLabels do
     "node_peak_connections" => "Peak connections",
     "node_peak_process_count" => "Peak process count",
     "node_peak_exchange_queue" => "Peak recording queue",
+    "node_peak_connection_queue" => "Peak connection queue",
     "node_peak_ws_message_queue" => "Peak WebSocket message queue",
     "node_peak_ws_session_queue" => "Peak WebSocket session queue",
     "node_peak_test_execution_queue" => "Peak test execution queue"
@@ -87,6 +88,7 @@ defmodule AlterneraWeb.ObservatoryLive.MetricLabels do
     node_max_process_memory
     node_peak_run_queue
     node_peak_exchange_queue
+    node_peak_connection_queue
     node_peak_ws_message_queue
     node_peak_ws_session_queue
     node_peak_test_execution_queue
@@ -118,7 +120,7 @@ defmodule AlterneraWeb.ObservatoryLive.MetricLabels do
     {"Memory",
      ~w(node_memory_peak_growth node_binary_peak_growth node_memory_settled_growth node_memory_peak_total node_max_process_memory)},
     {"Queues and load",
-     ~w(node_max_mailbox node_peak_run_queue node_peak_connections node_peak_process_count node_peak_exchange_queue node_peak_ws_message_queue node_peak_ws_session_queue node_peak_test_execution_queue)}
+     ~w(node_max_mailbox node_peak_run_queue node_peak_connections node_peak_process_count node_peak_exchange_queue node_peak_connection_queue node_peak_ws_message_queue node_peak_ws_session_queue node_peak_test_execution_queue)}
   ]
 
   @node_prefix "node_"

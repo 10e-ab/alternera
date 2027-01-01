@@ -13,14 +13,15 @@ defmodule Alternera.Proxy.ExchangeBufferWatchdogTest do
   import ExUnit.CaptureLog
 
   alias Alternera.Proxy.ExchangeBuffer
+  alias Alternera.Proxy.RecordingFlusher
 
   @watchdog_ms 100
 
   setup do
     # The suite logs nothing (`config :logger, level: :none`); this module's
     # warnings and errors are what the tests read.
-    Logger.put_module_level(ExchangeBuffer, :warning)
-    on_exit(fn -> Logger.delete_module_level(ExchangeBuffer) end)
+    Logger.put_module_level(RecordingFlusher, :warning)
+    on_exit(fn -> Logger.delete_module_level(RecordingFlusher) end)
 
     pid =
       start_supervised!({ExchangeBuffer, flush_interval: 10, watchdog_interval: @watchdog_ms})

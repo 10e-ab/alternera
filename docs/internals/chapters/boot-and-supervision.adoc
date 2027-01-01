@@ -451,13 +451,13 @@ Its children:
   with `StreamBuffer` or with its `:pg` scope, which the application
   supervisor starts just before PubSub, and rebuilds its joins on restart.
 
-| `Pipelines.ExecutionBuffer`, `ExchangeBuffer`, `WebSocketSessionBuffer`,
-  `WebSocketMessageBuffer`, `Testing.TestExecutionBuffer`
+| `Pipelines.ExecutionBuffer`, `ExchangeBuffer`, `ConnectionBuffer`,
+  `WebSocketSessionBuffer`, `WebSocketMessageBuffer`, `Testing.TestExecutionBuffer`
 | The recording buffers (<<recording>>): ETS tables with a flusher each,
-  for pipeline executions, exchanges, WebSocket sessions and messages, and
+  for pipeline executions, exchanges, connections, WebSocket sessions and messages, and
   test executions. Their tables are owned by `RecordingBufferTables`. The
-  first two are behind flags, `:pipeline_execution_buffer_enabled` and
-  `:exchange_buffer_enabled`, on by default and off in the test suite so
+  first three are behind flags, `:pipeline_execution_buffer_enabled`,
+  `:exchange_buffer_enabled` and `:connection_buffer_enabled`, on by default and off in the test suite so
   recorder writes stay on the test's sandbox connection. The execution
   buffer starts first so it stops last: the executions `ExchangeBuffer`
   queues while it drains at shutdown are still written.

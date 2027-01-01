@@ -12,6 +12,7 @@ defmodule AlterneraWeb.ProxyMonitorLive do
   require Logger
 
   alias Alternera.Proxy.PassthroughStatsCollector
+  alias Alternera.Proxy.RecordingOutage
   alias Alternera.RateLimiting.RateLimitChecker
   alias Alternera.RateLimiting.RateLimitManager
   alias Alternera.Settings
@@ -29,6 +30,7 @@ defmodule AlterneraWeb.ProxyMonitorLive do
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.RangeLimit
   alias AlterneraWeb.ProxyMonitor.Shared.RateLimitHelpers
+  alias AlterneraWeb.ProxyMonitor.Shared.RecordingShed
   alias AlterneraWeb.ProxyMonitor.Shared.SubscriptionHelpers
   alias AlterneraWeb.ProxyMonitor.UrlHelpers
   alias AlterneraWeb.SystemsLive.Components, as: SystemsComponents
@@ -430,6 +432,18 @@ defmodule AlterneraWeb.ProxyMonitorLive do
       |> notify_info("Streaming reconnected after temporary interruption")
 
     {:noreply, socket}
+  end
+
+  # What a node sheds for this tenant while the recording database is away
+  # (`RecordingOutage.announce_shed/1`). One still in the mailbox from before
+  # a tenant switch is another tenant's, and is dropped.
+  def handle_info({:recording_shed, tenant_id, node, counts}, socket) do
+    if tenant_id == socket.assigns.current_tenant_id do
+      shed = RecordingShed.put(socket.assigns.recording_shed, node, counts)
+      {:noreply, put_recording_shed(socket, shed)}
+    else
+      {:noreply, socket}
+    end
   end
 
   def handle_info({:passthrough_stats_update, %{current: _stats, timestamp: _timestamp}}, socket) do
@@ -927,12 +941,25 @@ defmodule AlterneraWeb.ProxyMonitorLive do
         message_queue_len: stats.queue_len,
         dropped_messages: socket.assigns.dropped_messages,
         pending_updates: socket.assigns.pending_updates,
-        rate_limit_stats: stats.rate_limit_stats
+        rate_limit_stats: stats.rate_limit_stats,
+        # Said again on this tick so that a node gone silent drops out.
+        recording_shed: RecordingShed.summary(socket.assigns.recording_shed)
       }
     )
   end
 
   defp maybe_notify_http_tab(_socket, _stats), do: :ok
+
+  defp put_recording_shed(socket, shed) do
+    if socket.assigns.active_tab == "http" do
+      send_update(AlterneraWeb.ProxyMonitor.HttpTab,
+        id: "http-tab",
+        stats_update: %{recording_shed: RecordingShed.summary(shed)}
+      )
+    end
+
+    assign(socket, :recording_shed, shed)
+  end
 
   # WebSocket session helpers
   defp should_handle_ws_session?(socket, session) do
@@ -1860,6 +1887,7 @@ defmodule AlterneraWeb.ProxyMonitorLive do
     |> assign(:mount_time, now)
     |> assign(:last_health_check_time, now)
     |> assign(:dropped_messages, 0)
+    |> assign(:recording_shed, %{})
     |> assign(:ignore_dropped_for_streams, MapSet.new())
     |> assign(:drop_notification_state, %{})
     |> assign(:message_queue_len, 0)
@@ -2135,6 +2163,7 @@ defmodule AlterneraWeb.ProxyMonitorLive do
             # Unsubscribe from old tenant's streams if connected
             if connected?(socket) and current_tenant_id do
               Alternera.StreamBuffer.unsubscribe(self())
+              RecordingOutage.unsubscribe(current_tenant_id)
             end
 
             # Load new tenant settings
@@ -2225,6 +2254,7 @@ defmodule AlterneraWeb.ProxyMonitorLive do
     socket
     |> assign(:stream_buffer_ref, stream_buffer_ref)
     |> assign(:ignore_dropped_for_streams, MapSet.new(tenant_streams))
+    |> put_recording_shed(RecordingShed.subscribe(tenant_id))
   end
 
   # Detect reconnect and emit telemetry
