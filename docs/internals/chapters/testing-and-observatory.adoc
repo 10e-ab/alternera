@@ -954,7 +954,7 @@ flowchart TD
     TW -->|"queue_gate: one run at a time,<br/>the rest stay pending, marked queued"| RUN["runner bundle:<br/>system_test / load_test /<br/>conformance / download_test"]
     RUN --> TR["TestRun + TestResult rows<br/>LiveOutput streamed to the UI"]
     ABORT["RunAbort<br/>row cancelled · queued jobs cancelled<br/>running worker signalled, process group killed"] -.-> RUN
-    STUCK["StuckRunCleanupWorker<br/>every 5 min: fail stuck runs<br/>(queued runs exempt while one executes)"] -.-> TR
+    STUCK["StuckRunCleanupWorker<br/>every 5 min: fail stuck runs<br/>(queued runs exempt while one executes<br/>and 5 min after)"] -.-> TR
 ....
 endif::[]
 
@@ -1041,8 +1041,10 @@ endif::[]
   timeout that kills the process tree first (the system suite itself
   takes about 80 minutes at 3,000 tests). A
   pending run marked as queued is exempt, but only while
-  another run is actually executing; a queued run with nothing running is
-  stuck after all. It also fails a load sub-run still `:running` more than
+  another run is executing and for five minutes after one ended: a waiting
+  run asks for the free slot every 15 seconds, so between two runs there is
+  a gap in which nothing is running. A queued run that leaves a free slot
+  unused for longer is stuck after all. It also fails a load sub-run still `:running` more than
   five minutes after its parent (`config["parent_run_id"]`) finished,
   without waiting for the 130 minutes: a batch completes its parent only
   after every sub-run has returned, so such a row lost its completion. The

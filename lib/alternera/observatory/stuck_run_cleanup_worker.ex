@@ -17,9 +17,12 @@ defmodule Alternera.Observatory.StuckRunCleanupWorker do
   stamps `config["queued"]`. Failing those after five minutes would kill
   exactly the runs the queue is working through.
 
-  The exemption is deliberately narrow: it applies only while another run is
-  actually executing. A run marked queued with nothing running is not waiting
-  for anything — it is stuck, and gets failed like any other.
+  The exemption is deliberately narrow: it applies while another run is
+  executing, and for 5 minutes after one ended. A waiting run asks for the
+  free slot only when its job's snooze ends, so right after a run there is a
+  gap in which nothing is running and the next one is still `:pending`. A run
+  marked queued that leaves a free slot unused for longer is stuck, and gets
+  failed like any other.
 
   Additionally cancels stale Oban jobs executing for more than 135 minutes
   (intentionally staggered beyond the running timeout to allow normal cleanup first).
@@ -44,6 +47,10 @@ defmodule Alternera.Observatory.StuckRunCleanupWorker do
   # orphaned: an abort cancels the parent first and kills the sub-run's
   # process a moment later.
   @orphan_grace_minutes 5
+  # How long after a run ended a queued one may still be about to claim the
+  # slot. TestWorker asks every 15 seconds; the rest covers a restart between
+  # the two runs.
+  @free_slot_grace_minutes 5
 
   @impl Oban.Worker
   def perform(%Oban.Job{}) do
@@ -83,7 +90,7 @@ defmodule Alternera.Observatory.StuckRunCleanupWorker do
   defp fail_runs([], _orphan_parents, _actor), do: :ok
 
   defp fail_runs(candidates, orphan_parents, actor) do
-    waiting_for_a_slot? = run_executing?(actor)
+    waiting_for_a_slot? = slot_in_use?(actor)
     stuck_runs = Enum.reject(candidates, &queued?(&1, waiting_for_a_slot?))
 
     Logger.warning(
@@ -180,17 +187,26 @@ defmodule Alternera.Observatory.StuckRunCleanupWorker do
   # is what keeps this precise: jobs legitimately waiting behind a long run on
   # a live instance's queue belong to runs that are NOT stuck, so they are
   # never touched.
-  # A pending run that said it is waiting its turn, while something really is
-  # executing, is QUEUED — not stuck. Running runs are judged on their own
-  # timeout and are never excused this way.
+  # A pending run that said it is waiting its turn, while the slot is taken or
+  # has just come free, is QUEUED — not stuck. Running runs are judged on their
+  # own timeout and are never excused this way.
   defp queued?(%TestRun{status: :pending, config: config}, true) when is_map(config),
     do: Map.get(config, "queued") == true
 
-  defp queued?(%TestRun{}, _executing?), do: false
+  defp queued?(%TestRun{}, _slot_in_use?), do: false
 
-  defp run_executing?(actor) do
+  # True while a run executes and for @free_slot_grace_minutes after one ended.
+  # A run that never started never held the slot, so failing one here does not
+  # count. `updated_at` and not `finished_at`: a run closed because its result
+  # could not be recorded has no `finished_at`.
+  defp slot_in_use?(actor) do
+    freed_cutoff = DateTime.add(DateTime.utc_now(), -@free_slot_grace_minutes, :minute)
+
     case TestRun
-         |> Ash.Query.filter(status == :running)
+         |> Ash.Query.filter(
+           status == :running or
+             (status != :pending and not is_nil(started_at) and updated_at > ^freed_cutoff)
+         )
          |> Ash.Query.limit(1)
          |> Ash.read(actor: actor) do
       {:ok, [_ | _]} ->

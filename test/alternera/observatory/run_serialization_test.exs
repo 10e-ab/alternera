@@ -281,6 +281,52 @@ defmodule Alternera.Observatory.RunSerializationTest do
       assert Ash.get!(TestRun, queued.id, actor: @actor).status == :failed
     end
 
+    test "a queued run is spared in the gap after another run finished", %{long_ago: long_ago} do
+      # The slot is free, but the waiting job asks again only when its snooze
+      # ends. Closed without a `finished_at`, as a run is when its result
+      # could not be recorded.
+      finished = create_run(:conformance, :running)
+      queued = create_run(:load, :pending) |> age_run(long_ago)
+      TestRun.mark_queued!(queued.id, %{}, actor: @actor)
+      TestRun.complete!(finished.id, %{status: :error}, actor: @actor)
+
+      Oban.Testing.with_testing_mode(:manual, fn -> perform_job(StuckRunCleanupWorker, %{}) end)
+
+      assert Ash.get!(TestRun, queued.id, actor: @actor).status == :pending
+      assert :claimed = TestRun.claim(queued.id)
+    end
+
+    test "a queued run that leaves a free slot unused is failed", %{long_ago: long_ago} do
+      finished = create_run(:conformance, :running)
+      queued = create_run(:load, :pending) |> age_run(long_ago)
+      TestRun.mark_queued!(queued.id, %{}, actor: @actor)
+      TestRun.complete!(finished.id, %{status: :passed}, actor: @actor)
+
+      Alternera.Repo.update_all(
+        from(r in "observatory_test_runs",
+          where: r.id == type(^finished.id, Ecto.UUID),
+          update: [set: [updated_at: ^DateTime.add(DateTime.utc_now(), -6, :minute)]]
+        ),
+        []
+      )
+
+      Oban.Testing.with_testing_mode(:manual, fn -> perform_job(StuckRunCleanupWorker, %{}) end)
+
+      assert Ash.get!(TestRun, queued.id, actor: @actor).status == :failed
+    end
+
+    test "failing a run that never started does not spare a queued one", %{long_ago: long_ago} do
+      # It never held the slot, so the slot did not just come free.
+      never_started = create_run(:download, :pending)
+      TestRun.fail_stuck!(never_started.id, %{}, actor: @actor)
+      queued = create_run(:load, :pending) |> age_run(long_ago)
+      TestRun.mark_queued!(queued.id, %{}, actor: @actor)
+
+      Oban.Testing.with_testing_mode(:manual, fn -> perform_job(StuckRunCleanupWorker, %{}) end)
+
+      assert Ash.get!(TestRun, queued.id, actor: @actor).status == :failed
+    end
+
     test "an ordinary stale pending run is still failed", %{long_ago: long_ago} do
       orphan = create_run(:download, :pending) |> age_run(long_ago)
 
