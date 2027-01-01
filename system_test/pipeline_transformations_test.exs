@@ -160,7 +160,7 @@ defmodule Alternera.SystemTest.PipelineTransformationsTest do
     end)
   end
 
-  defp wait_for_pipeline_propagation, do: Process.sleep(200)
+  defp wait_for_pipeline_propagation, do: SystemTestHelper.wait_for_pipeline_engine()
 
   defp test_server_url(path) do
     TestServer.url(path)

@@ -937,9 +937,7 @@ defmodule Alternera.SystemTest.PipelineConditionsTest do
     TestServer.url(path)
   end
 
-  defp wait_for_pipeline_propagation do
-    Process.sleep(500)
-  end
+  defp wait_for_pipeline_propagation, do: SystemTestHelper.wait_for_pipeline_engine()
 
   defp echo_headers(conn) do
     headers_map =

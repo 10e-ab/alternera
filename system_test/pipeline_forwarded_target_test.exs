@@ -347,8 +347,7 @@ defmodule Alternera.SystemTest.PipelineForwardedTargetTest do
       end
     end
 
-    SystemTestHelper.invalidate_pipelines_cache(tenant_id)
-    Process.sleep(400)
+    SystemTestHelper.settle_pipelines(tenant_id)
   end
 
   defp sweep(tenant_id, api_key, compiled?) do

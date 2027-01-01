@@ -16,6 +16,9 @@ defmodule Alternera.SystemTest.Bootstrap do
   require Logger
 
   alias Alternera.SystemTest.TestIdentity
+  alias AlterneraWeb.Plugs.DevServerChecks
+
+  @recompile_timeout :timer.minutes(5)
 
   @system_test_tenant_id "b2512db0-3bef-42ec-a13f-02925c297063"
   @system_test_2_tenant_id "c3623ec1-4cf0-53fd-b24a-13a36d3a8174"
@@ -87,6 +90,8 @@ defmodule Alternera.SystemTest.Bootstrap do
     # would be silently inert.
     configure_exunit_tag_filters()
 
+    skip_dev_server_checks()
+
     # Reset the system test tenant to known defaults before each test file.
     # This prevents state from a previous test file (rate limits, protocol settings,
     # passthrough mode, SSL skip hosts, etc.) from bleeding into the current file.
@@ -142,6 +147,53 @@ defmodule Alternera.SystemTest.Bootstrap do
       Logger.info("[SystemTest] ExUnit tag filters: exclude=#{inspect(excludes)} include=#{inspect(includes)}")
     end
   end
+
+  # A development server recompiles and checks migrations before every
+  # request, about 200 ms each (`AlterneraWeb.Plugs.DevServerChecks`). One
+  # plain call lets it do that for this file; every later `Req` call of this
+  # VM carries the user-agent that skips it. That call is the only one to see
+  # a compile error or a pending migration, so either of them stops the file,
+  # and it waits for as long as a recompile may take.
+  defp skip_dev_server_checks do
+    base =
+      System.get_env("API_BASE_URL") ||
+        "http://127.0.0.1:#{System.get_env("PHOENIX_PORT", "4000")}"
+
+    case Req.get("#{base}/api/test/exchanges",
+           retry: false,
+           redirect: false,
+           receive_timeout: @recompile_timeout
+         ) do
+      {:ok, %{status: status, body: body}} when status >= 500 ->
+        raise "#{base} answered #{status} before the first test, so its code or " <>
+                "its database is not ready:\n\n#{error_text(body)}"
+
+      {:ok, _response} ->
+        :ok
+
+      # Nothing listens there: no stale code to test, and some files need
+      # only the proxy.
+      {:error, %{reason: :econnrefused}} ->
+        Logger.warning("[SystemTest] No server at #{base}")
+
+      {:error, error} ->
+        raise "no answer from #{base} before the first test: #{inspect(error)}"
+    end
+
+    Req.default_options(user_agent: DevServerChecks.system_test_agent())
+  end
+
+  # The code reloader answers with an HTML page; its text is the compiler's
+  # output.
+  defp error_text(body) when is_binary(body) do
+    body
+    |> String.replace(~r{<(style|script|head)\b.*?</\1>}s, "")
+    |> String.replace(~r{<[^>]+>}, "")
+    |> String.trim()
+    |> String.slice(0, 4_000)
+  end
+
+  defp error_text(body), do: inspect(body)
 
   defp reset_tenant_defaults do
     alias Alternera.SystemTest.SystemTestHelper

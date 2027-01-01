@@ -656,8 +656,7 @@ defmodule Alternera.SystemTest.PipelineCompiledParityTest do
       {:error, reason} -> flunk("compile_and_activate failed: #{inspect(reason)}")
     end
 
-    SystemTestHelper.invalidate_pipelines_cache(tenant_id)
-    Process.sleep(300)
+    SystemTestHelper.settle_pipelines(tenant_id)
     {:ok, mode} = SystemTestHelper.get_evaluation_mode_via_api(tenant_id)
     assert String.starts_with?(mode, "compiled"), "expected compiled mode, got #{inspect(mode)}"
 
@@ -861,8 +860,7 @@ defmodule Alternera.SystemTest.PipelineCompiledParityTest do
   end
 
   defp propagate(tenant_id) do
-    SystemTestHelper.invalidate_pipelines_cache(tenant_id)
-    Process.sleep(400)
+    SystemTestHelper.settle_pipelines(tenant_id)
   end
 
   defp use_interpreted(tenant_id) do

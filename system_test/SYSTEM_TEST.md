@@ -165,6 +165,13 @@ source .env.test
 | `--skip-loopback` | Skip tests requiring loopback aliases |
 | `--help` | Show help message |
 
+The runner exits with 1 when a file fails, when a file runs no tests, and, before
+it runs anything, when a file named on the command line does not exist.
+
+On a Mac, 85 files (every pipeline file plus the HTTP/1.1 ones, 2,327 tests) took
+about 20 minutes on 2027-01-01. The body files take the most: they move up to
+100 MB per test, and `--quick` leaves those cases out.
+
 ## Test Reports
 
 Test output is automatically saved to timestamped files:
@@ -254,6 +261,22 @@ Use unique test IDs to find specific exchanges:
 {response, test_id} = make_proxy_request(opts)
 exchange = wait_for_exchange_by_test_id(tenant_id, test_id)
 ```
+
+### Never Sleep for a Pipeline Change
+
+`PipelineScenarioHelper.create_pipeline!/4` and `propagate/1` return when the
+proxy uses the change. Elsewhere, call `SystemTestHelper.settle_pipelines/1`
+after a create, update or delete, not `Process.sleep/1`. It clears the
+pipeline caches itself, so a test of the clear that a save makes calls
+`SystemTestHelper.wait_for_pipeline_engine/0` instead, which only waits. A file
+creates pipelines again for every matrix row, so a fixed sleep adds up to most
+of a run.
+
+Make API calls with `Req`. The bootstrap gives those calls a `user-agent` for
+which a development server skips its checks before each request (recompile,
+migrations), about 200 ms a call. Its own first call goes without that name: a
+compile error or a pending migration on the server stops the file there, with
+the error text.
 
 ### Never Use 127.0.0.1
 
