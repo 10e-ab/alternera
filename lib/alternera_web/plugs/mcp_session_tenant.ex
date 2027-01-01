@@ -26,6 +26,7 @@ defmodule AlterneraWeb.Plugs.McpSessionTenant do
   alias Alternera.Accounts.EffectiveRole
   alias Alternera.Accounts.TenantCache
   alias Alternera.Mcp.SessionStore
+  alias Alternera.Proxy.DatabaseHealth
 
   @impl true
   def init(opts), do: opts
@@ -36,7 +37,9 @@ defmodule AlterneraWeb.Plugs.McpSessionTenant do
   def call(conn, _opts) do
     actor = Ash.PlugHelpers.get_actor(conn)
 
-    if is_nil(actor) do
+    # Without the database no tool runs (`McpNormalizeInput`), so there is no
+    # tenant to settle.
+    if is_nil(actor) or DatabaseHealth.offline?() do
       conn
     else
       session_id = get_session_id(conn)

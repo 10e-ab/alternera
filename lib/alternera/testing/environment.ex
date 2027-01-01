@@ -198,6 +198,7 @@ defmodule Alternera.Testing.Environment do
       change fn changeset, _context ->
         Ash.Changeset.after_transaction(changeset, fn
           _changeset, {:ok, environment} = result ->
+            EnvironmentSettings.forget(environment.id)
             AccessTable.forget_environments(to_string(environment.tenant_id))
             result
 
@@ -226,6 +227,19 @@ defmodule Alternera.Testing.Environment do
                :description,
                "Runs the pipelines as saved, before a release makes them live."
              )
+
+      # The copy clients sign in from in an outage learns of it
+      # (`Proxy.SignInCopy`), as of every other environment.
+      change fn changeset, _context ->
+        Ash.Changeset.after_transaction(changeset, fn
+          _changeset, {:ok, environment} = result ->
+            EnvironmentSettings.forget(environment.id)
+            result
+
+          _changeset, result ->
+            result
+        end)
+      end
     end
 
     update :update do

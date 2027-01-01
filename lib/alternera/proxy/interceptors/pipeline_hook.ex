@@ -128,6 +128,10 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
   # client limits' rate shares (`ClientLimits.Rate`).
   @callback ring_owner({String.t(), String.t(), String.t()}) :: node()
 
+  # Reads what a tenant's requests look up first into this node's caches, for
+  # it and each of its environments (`{id, source}`): `SignInCopy.Loader`.
+  @callback warm(binary(), [{String.t(), String.t()}]) :: :ok
+
   # What runs under the proxy's supervisors, at the place each list is asked for.
   @callback runtime_children() :: [Supervisor.child_spec() | module() | {module(), term()}]
   @callback service_children() :: [Supervisor.child_spec() | module() | {module(), term()}]
@@ -140,6 +144,10 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
   @doc "Registers the implementation (`Proxy.Interceptors.load!/0`)."
   @spec register(module()) :: :ok
   def register(module), do: :persistent_term.put(__MODULE__, module)
+
+  @doc "Reads the pipelines of a tenant and its environments into this node's caches."
+  @spec warm(binary(), [{String.t(), String.t()}]) :: :ok
+  def warm(tenant_id, environments), do: impl().warm(tenant_id, environments)
 
   @doc "What ended the exchange's steps, if anything did."
   @spec stop(term()) :: map() | nil

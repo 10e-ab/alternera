@@ -6134,7 +6134,8 @@ take no part: the database serialises a key.
   (`sweep_persistent: false`), since the sweeper has no sandbox
   connection.
 * Every statement has a 2 000 ms timeout. An error is logged and answered
-  `:store_unavailable`.
+  `:store_unavailable`. While `DatabaseHealth.offline?/0` is true that is
+  the answer at once (<<recording-spool>>).
 * `lookup/3` asks `Store.ReadCache` first: an ETS copy on each node,
   `{key, entry | :absent, valid_until}`, kept for the store's
   `read_cache_ms` (0 disables it) and never served past the entry's own

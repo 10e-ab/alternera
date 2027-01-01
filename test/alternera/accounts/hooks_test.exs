@@ -62,6 +62,7 @@ defmodule Alternera.Accounts.HooksTest do
              "settings cache",
              "tenant cache",
              "proxy auth cache",
+             "sign-in copy",
              "rate limits",
              "rule evaluator",
              "pipelines cache",

@@ -21,7 +21,8 @@ defmodule Alternera.Proxy.ClientNetworks do
   (`Authenticator.invalidate_client_cache/1`, which every change to a
   client reaches). A failed read is logged and refuses the request as
   `{:unavailable, detail}`: the proxy could not check the address, and an
-  unchecked restriction must not let the request through.
+  unchecked restriction must not let the request through. With the Database
+  offline mode on, `Proxy.SignInCopy` answers while the database is away.
   """
 
   require Logger
@@ -29,6 +30,7 @@ defmodule Alternera.Proxy.ClientNetworks do
 
   alias Alternera.Accounts.Client
   alias Alternera.IpBlock
+  alias Alternera.Proxy.SignInCopy
   alias Alternera.Proxy.TtlCache
   alias Alternera.Settings.Defaults
 
@@ -124,7 +126,12 @@ defmodule Alternera.Proxy.ClientNetworks do
       :auth_methods,
       :auth_match
     ])
-    |> Ash.read(actor: Alternera.SystemActor.new(), authorize?: false)
+    |> then(fn query ->
+      SignInCopy.read(
+        fn -> Ash.read(query, actor: Alternera.SystemActor.new(), authorize?: false) end,
+        fn -> {:ok, List.wrap(SignInCopy.client(client_id))} end
+      )
+    end)
     |> case do
       {:ok, users} ->
         entry =

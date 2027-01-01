@@ -49,6 +49,7 @@ defmodule Alternera.Application.AccountsHooks do
   alias Alternera.Proxy.Authenticator
   alias Alternera.Proxy.ConnectionTracker
   alias Alternera.Proxy.JwtSignIn
+  alias Alternera.Proxy.SignInCopy
   alias Alternera.Proxy.SiteCache
   alias Alternera.RateLimiting.RateLimitManager
   alias Alternera.SettingsCache
@@ -69,6 +70,7 @@ defmodule Alternera.Application.AccountsHooks do
       {"tenant cache", fn -> TenantCache.invalidate(tenant_id) end},
       {"proxy auth cache",
        fn -> Enum.each(client_ids, &Authenticator.invalidate_client_cache/1) end},
+      {"sign-in copy", fn -> SignInCopy.changed({:deleted_tenant, tenant_id}) end},
       {"rate limits", fn -> RateLimitManager.reset_tenant_all(tenant_id) end},
       {"rule evaluator",
        fn ->
@@ -201,7 +203,13 @@ defmodule Alternera.Application.AccountsHooks do
   end
 
   @impl true
-  def membership_changed(user_id), do: Access.forget(user_id)
+  def membership_changed(user_id) do
+    Access.forget(user_id)
+    SignInCopy.changed({:user, user_id})
+  end
+
+  @impl true
+  def user_access_changed(user_id), do: SignInCopy.changed({:user, user_id})
 
   # Saved always (a failure is logged there, and the tenant stands without
   # it). The conventions are off in the test environment

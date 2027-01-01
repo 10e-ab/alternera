@@ -25,7 +25,9 @@ defmodule Alternera.Plugins.RaiseAlert do
   it closes the alert ("0 orders").
 
   It writes nothing and never fails the exchange: an alert that cannot be
-  raised is logged and the step passes. A dry run, a preview and a
+  raised is logged and the step passes. While the database is offline
+  (`Proxy.DatabaseHealth`) none can be, and the step does not wait to find
+  out: the log and the step's summary say so. A dry run, a preview and a
   pipeline test raise nothing (`previews: :skip`), and a draft's run (a
   token's call, a send from the app) neither raises nor ends one, in the
   pipelines it calls or is wrapped by too: the step's summary says so.
@@ -49,12 +51,15 @@ defmodule Alternera.Plugins.RaiseAlert do
   alias Alternera.Landscape.Systems
   alias Alternera.Pipelines.OutboundCall
   alias Alternera.Plugin.Inputs
+  alias Alternera.Proxy.DatabaseHealth
+  alias Alternera.Proxy.DatabaseHealth.Waiting
   alias Alternera.Proxy.Simulated
   alias Alternera.SystemActor
   alias Alternera.TenantFeatures
 
   @target %{in: :upstream, name: "url"}
   @draft "nothing raised or ended: a draft ran"
+  @offline "nothing raised or ended: the database is offline"
 
   @impl true
   def settings_opts(%{values: values}) do
@@ -115,8 +120,26 @@ defmodule Alternera.Plugins.RaiseAlert do
       # Nor does a simulated exchange: nothing is wrong with the system.
       simulated?(context) -> {:ok, []}
       OutboundCall.draft_run?(context) -> {:ok, [], %{reason: @draft}}
-      true -> act_on(inputs, opts, context)
+      DatabaseHealth.offline?() -> database_offline(opts, context)
+      true -> act_or_leave(inputs, opts, context)
     end
+  end
+
+  # In the seconds before the database is known to be offline.
+  defp act_or_leave(inputs, opts, context) do
+    case Waiting.ask_patiently(fn -> act_on(inputs, opts, context) end) do
+      {:answer, answer} -> answer
+      {:failed, reason} -> database_offline(opts, context, ": " <> reason)
+    end
+  end
+
+  defp database_offline(opts, context, why \\ "") do
+    Logger.error(
+      "Raise an alert: the database is offline, so pipeline #{context[:pipeline_name]} could not " <>
+        "#{if opts.action == "end", do: "end", else: "raise"} its alert#{why}"
+    )
+
+    {:ok, [], %{reason: @offline}}
   end
 
   defp simulated?(%{exchange_request: %{auth_info: auth_info}}),

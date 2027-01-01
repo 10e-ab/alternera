@@ -29,6 +29,7 @@ defmodule Alternera.Pipelines.Store.Limits do
   alias Alternera.Licensing
   alias Alternera.Pipelines.Store.Scope
   alias Alternera.Pipelines.StoreConfig
+  alias Alternera.Proxy.DatabaseHealth.Waiting
   alias Alternera.Settings
   alias Alternera.Settings.Defaults
   alias Alternera.StepWait
@@ -247,7 +248,18 @@ defmodule Alternera.Pipelines.Store.Limits do
   defp load(tenant_id, now, previous) do
     rows =
       StepWait.run(fn ->
-        StoreConfig.list_for_tenant(tenant_id, authorize?: false, tenant: tenant_id)
+        read = fn ->
+          StoreConfig.list_for_tenant(tenant_id, authorize?: false, tenant: tenant_id)
+        end
+
+        # With a copy to go on with, nobody waits for a database that is away.
+        case if(is_map(previous),
+               do: Waiting.ask_patiently(read, 0),
+               else: Waiting.ask_patiently(read)
+             ) do
+          {:answer, answer} -> answer
+          {:failed, reason} -> {:error, reason}
+        end
       end)
 
     case rows do

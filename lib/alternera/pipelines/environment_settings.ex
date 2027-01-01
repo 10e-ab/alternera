@@ -46,6 +46,7 @@ defmodule Alternera.Pipelines.EnvironmentSettings do
   alias Alternera.Pipelines.Runner
   alias Alternera.Pipelines.SettingOverrides
   alias Alternera.Pipelines.TenantVars
+  alias Alternera.Proxy.SignInCopy
   alias Alternera.Proxy.TtlCache
   alias Alternera.Settings.Defaults
 
@@ -134,7 +135,10 @@ defmodule Alternera.Pipelines.EnvironmentSettings do
 
   @doc "Drops the cached settings of one environment."
   @spec forget(String.t()) :: :ok
-  def forget(environment_id), do: TtlCache.delete(@table, environment_id)
+  def forget(environment_id) do
+    TtlCache.delete(@table, environment_id)
+    SignInCopy.changed({:environment, environment_id})
+  end
 
   @doc "Drops every cached entry."
   @spec clear() :: :ok
@@ -145,10 +149,14 @@ defmodule Alternera.Pipelines.EnvironmentSettings do
   defp load(environment_id) do
     case Ecto.UUID.dump(environment_id) do
       {:ok, raw} ->
-        case Alternera.Repo.query(
-               "SELECT settings, source, builtin FROM environments WHERE id = $1",
-               [raw]
-             ) do
+        from_database = fn ->
+          Alternera.Repo.query(
+            "SELECT settings, source, builtin FROM environments WHERE id = $1",
+            [raw]
+          )
+        end
+
+        case SignInCopy.read(from_database, fn -> {:ok, %{rows: copied(environment_id)}} end) do
           {:ok, %{rows: [[settings, source, builtin]]}} ->
             {:ok,
              %{
@@ -169,6 +177,13 @@ defmodule Alternera.Pipelines.EnvironmentSettings do
     end
   rescue
     error -> unread(environment_id, Exception.message(error))
+  end
+
+  defp copied(environment_id) do
+    case SignInCopy.environment(environment_id) do
+      nil -> []
+      row -> [[row.settings, row.source, row.builtin]]
+    end
   end
 
   defp source_of("saves"), do: :saves

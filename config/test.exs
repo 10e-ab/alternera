@@ -127,6 +127,15 @@ config :alternera, Alternera.Proxy.WebSocketSessionStatsSweeper, sweep_interval_
 # Store.Persistent.sweep_expired/0 themselves.
 config :alternera, Alternera.Pipelines.Store.Sweeper, sweep_persistent: false
 
+# The sign-in copy's loader reads no tenant's pipelines ahead: its process
+# would use the sandbox past the end of a test.
+config :alternera, :sign_in_copy_warms_tenants, false
+
+# A test turns the Database offline mode on in this node's snapshot only. The
+# re-read each minute would find it off in the database, and turn it off under
+# the test.
+config :alternera, :database_offline_mode_reload_interval_ms, 86_400_000
+
 # Same rationale again for the 029 endpoint-certificate boot provisioner: a
 # boot-time Task calling EndpointCertificateProvisioner.ensure_provisioned/1
 # would commit OUTSIDE the ExUnit sandbox and leak a row into the test DB —

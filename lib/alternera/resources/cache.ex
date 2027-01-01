@@ -9,7 +9,12 @@ defmodule Alternera.Resources.Cache do
   **Caching is the resource's choice.** A resource with `cache` on keeps
   this node's copy in ETS, keyed `{tenant, resource, key}`, for the
   resource's `ttl_ms`; a key with no record is remembered as `:not_found`
-  too. A resource without it reads the database on every lookup.
+  too. A resource without it reads the database on every lookup. When the
+  read fails, a copy that has expired but is still here is answered (and the
+  failure logged): a rate from before an outage is better than none. While the
+  database is offline (`Repo.waits_for_connection?/0`) such a copy is answered
+  without a read, and without one the lookup fails at once, unless the resources
+  have a database of their own.
 
   **Invalidation.** Every committed write of a cached resource reaches
   `changed/3` (through `Alternera.Resources.Host`), which drops the key
@@ -32,6 +37,8 @@ defmodule Alternera.Resources.Cache do
 
   require Logger
 
+  alias Alternera.Repo
+  alias Alternera.Resource.Repo, as: ResourceRepo
   alias Alternera.Resources.Records
   alias Alternera.Resources.Registry
   alias Alternera.StepWait
@@ -93,13 +100,44 @@ defmodule Alternera.Resources.Cache do
       [{^cache_key, value, expires}] when expires > now ->
         value
 
-      _none_or_expired ->
-        token = generation({tenant_id, entry.name})
-        value = read(entry, tenant_id, key)
-        if value_to_keep?(value), do: put(cache_key, value, now + ttl, token)
-        value
+      none_or_expired ->
+        if Repo.waits_for_connection?(),
+          do: read_and_keep(entry, cache_key, ttl, none_or_expired),
+          else: offline(entry, cache_key, ttl, none_or_expired)
     end
   end
+
+  defp offline(entry, {tenant_id, name, key} = cache_key, ttl, none_or_expired) do
+    case {own_database?(), none_or_expired} do
+      {true, _none_or_expired} ->
+        read_and_keep(entry, cache_key, ttl, none_or_expired)
+
+      {false, [{_key, value, _expires}]} ->
+        value
+
+      {false, []} ->
+        Logger.error(
+          "Resource lookup of #{name} #{inspect(key)} in tenant #{tenant_id} failed: the database is offline"
+        )
+
+        {:error, :database_offline}
+    end
+  end
+
+  defp own_database? do
+    place = &(&1.config() |> Keyword.take([:hostname, :port, :database]) |> Enum.sort())
+    ResourceRepo.get_dynamic_repo() == ResourceRepo and place.(ResourceRepo) != place.(Repo)
+  end
+
+  defp read_and_keep(entry, {tenant_id, _name, key} = cache_key, ttl, none_or_expired) do
+    token = generation({tenant_id, entry.name})
+    value = read(entry, tenant_id, key)
+    if value_to_keep?(value), do: put(cache_key, value, now_ms() + ttl, token)
+    value_or_expired(value, none_or_expired)
+  end
+
+  defp value_or_expired({:error, _reason}, [{_key, value, _expires}]), do: value
+  defp value_or_expired(value, _none), do: value
 
   # A load error is not remembered: the next lookup tries again.
   defp value_to_keep?({:error, _}), do: false

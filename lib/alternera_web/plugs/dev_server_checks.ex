@@ -12,12 +12,17 @@ defmodule AlterneraWeb.Plugs.DevServerChecks do
   (`system_test_agent/0`) and skip the checks. Their bootstrap makes one call
   without that name first, so each test file still runs against the code as it
   is on disk when the file starts.
+
+  While the health check finds the database away (`Proxy.DatabaseHealth`) the
+  check for unapplied migrations is left out: it waits ten seconds for a
+  connection, before a request that may need none.
   """
 
   @behaviour Plug
 
   import Plug.Conn, only: [get_req_header: 2]
 
+  alias Alternera.Proxy.DatabaseHealth
   alias AshPhoenix.Plug.CheckCodegenStatus
   alias Phoenix.Ecto.CheckRepoStatus
 
@@ -39,7 +44,13 @@ defmodule AlterneraWeb.Plugs.DevServerChecks do
   def call(conn, checks) do
     if get_req_header(conn, "user-agent") == [@system_test_agent],
       do: conn,
-      else: run(checks, conn)
+      else: checks |> without_database() |> run(conn)
+  end
+
+  defp without_database(checks) do
+    if DatabaseHealth.readable?(),
+      do: checks,
+      else: List.keydelete(checks, CheckRepoStatus, 0)
   end
 
   defp run([], conn), do: conn

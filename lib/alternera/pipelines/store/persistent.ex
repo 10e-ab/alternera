@@ -41,7 +41,12 @@ defmodule Alternera.Pipelines.Store.Persistent do
   memory and do not apply: these rows are not in memory.
 
   Every statement has a #{2_000} ms timeout. A failure is logged and
-  answers `:store_unavailable`.
+  answers `:store_unavailable`. While the database is offline
+  (`Proxy.DatabaseHealth.offline?/0`) that is the answer at once, with
+  nothing waited for, and in the seconds before that is known a statement is
+  given up after #{2_000} ms (`DatabaseHealth.Waiting`). A value the read cache still holds is answered as
+  before, and no longer than before: an older one could be a counter or a lock
+  that has moved on.
   """
 
   require Logger
@@ -50,6 +55,8 @@ defmodule Alternera.Pipelines.Store.Persistent do
   alias Alternera.Pipelines.Store.ReadCache
   alias Alternera.Pipelines.Store.Scope
   alias Alternera.Pipelines.Store.Table
+  alias Alternera.Proxy.DatabaseHealth
+  alias Alternera.Proxy.DatabaseHealth.Waiting
   alias Alternera.Repo
   alias Alternera.StepWait
 
@@ -649,7 +656,25 @@ defmodule Alternera.Pipelines.Store.Persistent do
 
   defp ms(column), do: "(extract(epoch from #{column}) * 1000)::bigint"
 
-  defp query(sql, params, what) do
+  defp query(sql, params, what), do: unless_offline(what, fn -> do_query(sql, params, what) end)
+
+  defp execute(sql, params, what),
+    do: unless_offline(what, fn -> do_execute(sql, params, what) end)
+
+  defp unless_offline(what, fun) do
+    if DatabaseHealth.offline?(),
+      do: unavailable(what, %RuntimeError{message: "the database is offline"}),
+      else: ask(what, fun)
+  end
+
+  defp ask(what, fun) do
+    case Waiting.ask_patiently(fun) do
+      {:answer, answer} -> answer
+      {:failed, reason} -> unavailable(what, %RuntimeError{message: reason})
+    end
+  end
+
+  defp do_query(sql, params, what) do
     case Repo.query(sql, params, timeout: @timeout) do
       {:ok, %{rows: rows}} -> {:ok, rows}
       {:error, error} -> unavailable(what, error)
@@ -660,7 +685,7 @@ defmodule Alternera.Pipelines.Store.Persistent do
     :exit, reason -> unavailable(what, reason)
   end
 
-  defp execute(sql, params, what) do
+  defp do_execute(sql, params, what) do
     case Repo.query(sql, params, timeout: @timeout) do
       {:ok, %{num_rows: count}} -> {:ok, count}
       {:error, error} -> unavailable(what, error)
@@ -673,7 +698,10 @@ defmodule Alternera.Pipelines.Store.Persistent do
 
   defp query!(sql, params), do: Repo.query!(sql, params, timeout: @timeout).rows
 
-  defp transaction({tenant, name}, what, fun) do
+  defp transaction({tenant, name}, what, fun),
+    do: unless_offline({tenant, name, what}, fn -> do_transaction({tenant, name}, what, fun) end)
+
+  defp do_transaction({tenant, name}, what, fun) do
     Repo.transaction(fun, timeout: @timeout)
   rescue
     error -> unavailable({tenant, name, what}, error)

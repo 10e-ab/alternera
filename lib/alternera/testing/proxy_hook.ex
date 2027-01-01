@@ -16,6 +16,7 @@ defmodule Alternera.Testing.ProxyHook do
 
   require Logger
 
+  alias Alternera.Proxy.SignInCopy
   alias Alternera.TenantFeatures
   alias Alternera.Testing.AuthHostMatcher
   alias Alternera.Testing.AuthProfile
@@ -29,8 +30,19 @@ defmodule Alternera.Testing.ProxyHook do
   alias Alternera.Testing.TestExecutor
   alias Alternera.Testing.TestMatcher
   alias Alternera.Testing.TestsRuntime
+  alias Alternera.Testing.VariableSubstitutor
 
   @no_match {{:error, :no_match}, 0, :no_host_tests}
+
+  @impl true
+  def warm(tenant_id, environments) do
+    unless off?(tenant_id), do: TestMatcher.warm(tenant_id)
+
+    for environment_id <- [nil | Enum.map(environments, &elem(&1, 0))],
+        do: VariableSubstitutor.load_variables(tenant_id, environment_id)
+
+    :ok
+  end
 
   @impl true
   def decide(request, tenant_id, body?) do
@@ -190,12 +202,20 @@ defmodule Alternera.Testing.ProxyHook do
   # the secret never appears in an error.
   @impl true
   def client_credentials(tenant_id, profile_id) do
-    with {:ok, %AuthProfile{} = profile} <-
-           Ash.get(AuthProfile, profile_id,
-             tenant: tenant_id,
-             authorize?: false,
-             not_found_error?: false
-           ),
+    from_database = fn ->
+      Ash.get(AuthProfile, profile_id,
+        tenant: tenant_id,
+        authorize?: false,
+        not_found_error?: false
+      )
+    end
+
+    from_copy = fn ->
+      profile = SignInCopy.auth_profile(tenant_id, profile_id)
+      {:ok, profile && struct(AuthProfile, profile)}
+    end
+
+    with {:ok, %AuthProfile{} = profile} <- SignInCopy.read(from_database, from_copy),
          {:ok, secret} when is_binary(secret) and secret != "" <-
            AuthProfile.get_decrypted_client_secret(profile),
          id when is_binary(id) and id != "" <- profile.client_id do

@@ -113,8 +113,9 @@ bounds the lag only while the database cannot answer. IP authentication
 is not an exception. It is served from a per-node table that is reloaded
 once it is older than `auth_cache_ttl_ms` (five minutes by default), and
 the write hook that reloads it on a change, a tenant disable included,
-runs only on the node that made the write. A client admitted by source
-address therefore keeps being served by the other nodes until their table
+runs only on the node that made the write, unless the offline mode is on,
+which sends every sign-in change to all nodes (<<sign-in-copy>>). Without it, a client admitted by source
+address keeps being served by the other nodes until their table
 ages out. A change made on one node is live there before the write returns
 and on the others within the window. Disabling a tenant also closes its
 established connections, but `ConnectionTracker` is node-local, so the

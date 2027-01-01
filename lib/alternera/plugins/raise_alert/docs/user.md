@@ -58,3 +58,5 @@ passes without it and the error log says why. A dry run, a preview and a pipelin
 test raise nothing. A request's draft or unsaved changes, sent from the app or
 called with a draft token, neither raise nor end an alert, in the pipelines
 they call too: the step's run says "nothing raised or ended: a draft ran".
+Nor does the step while the database is away in
+[Database offline mode](database-offline-mode.md#pipelines), and its run says that.

@@ -43,6 +43,8 @@ defmodule AlterneraWeb.TenantAccess do
   require Logger
 
   alias Alternera.Accounts.{ApiKey, TenantCache, UserTenantMembership}
+  alias Alternera.Checks.ActorRoles
+  alias Alternera.Proxy.SignInCopy
 
   @typedoc """
   Which of the three rules let the actor in. `{:membership, membership}`
@@ -114,7 +116,7 @@ defmodule AlterneraWeb.TenantAccess do
   @spec tenant_enabled(String.t(), String.t()) ::
           :ok | {:error, :tenant_disabled | :tenant_not_found | :tenant_unreadable}
   def tenant_enabled(tenant_id, where) when is_binary(tenant_id) do
-    case TenantCache.fetch(tenant_id) do
+    case fetch_tenant(tenant_id) do
       {:ok, %{disabled: true}} ->
         Logger.warning("[TenantAccess] Refused #{where}: tenant #{tenant_id} is disabled")
 
@@ -125,6 +127,15 @@ defmodule AlterneraWeb.TenantAccess do
 
       {:error, error} ->
         refuse_unreadable_tenant(tenant_id, where, error)
+    end
+  end
+
+  # From the copy in memory while the database is away. A tenant it does not
+  # have is read as before, and so refused as one that cannot be read.
+  defp fetch_tenant(tenant_id) do
+    case SignInCopy.answers?() && SignInCopy.tenant(tenant_id) do
+      %{} = tenant -> {:ok, tenant}
+      _none -> TenantCache.fetch(tenant_id)
     end
   end
 
@@ -160,15 +171,7 @@ defmodule AlterneraWeb.TenantAccess do
   defp user_allows?(actor, tenant_id), do: membership_allows?(actor, tenant_id)
 
   defp membership_allows?(actor, tenant_id) do
-    query =
-      UserTenantMembership
-      |> Ash.Query.for_read(:enabled_for_user_and_tenant, %{
-        user_id: actor.id,
-        tenant_id: tenant_id
-      })
-      |> Ash.Query.limit(1)
-
-    case Ash.read(query, actor: actor) do
+    case membership(actor, tenant_id) do
       {:ok, [membership | _]} ->
         {:ok, {:membership, membership}}
 
@@ -184,6 +187,24 @@ defmodule AlterneraWeb.TenantAccess do
         Logger.error("[TenantAccess] Error checking tenant membership: #{inspect(error)}")
 
         {:error, :forbidden}
+    end
+  end
+
+  # An actor signed in from the copy in memory (`Proxy.SignInCopy`) carries
+  # its enabled memberships.
+  defp membership(actor, tenant_id) do
+    case ActorRoles.memberships(actor) do
+      nil ->
+        UserTenantMembership
+        |> Ash.Query.for_read(:enabled_for_user_and_tenant, %{
+          user_id: actor.id,
+          tenant_id: tenant_id
+        })
+        |> Ash.Query.limit(1)
+        |> Ash.read(actor: actor)
+
+      memberships ->
+        {:ok, Enum.filter(memberships, &(&1.tenant_id == tenant_id))}
     end
   end
 end

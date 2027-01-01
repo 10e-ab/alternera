@@ -66,7 +66,10 @@ defmodule Alternera.Proxy.RecordingAndCleanupSupervisor do
         # shutdown with the database away goes to the spool, and the health
         # check is what tells them that it is away.
         Alternera.Proxy.RecordingSpool,
-        Alternera.Proxy.DatabaseHealth
+        Alternera.Proxy.DatabaseHealth,
+        # What signs clients in while the database is away. After the health
+        # check, which it asks before it reads.
+        Alternera.Proxy.SignInCopy.Loader
       ] ++
         PipelineHook.recording_children() ++
         exchange_buffer_child() ++

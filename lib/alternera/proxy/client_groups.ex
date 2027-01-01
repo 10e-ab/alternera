@@ -18,12 +18,14 @@ defmodule Alternera.Proxy.ClientGroups do
   their authentication decisions.
 
   A failed read is logged and gives no groups for that request; nothing is
-  cached, so the next request reads again.
+  cached, so the next request reads again. With the Database offline mode on,
+  `Proxy.SignInCopy` answers while the database is away.
   """
 
   require Logger
 
   alias Alternera.Accounts.Client
+  alias Alternera.Proxy.SignInCopy
   alias Alternera.Proxy.TtlCache
   alias Alternera.Settings.Defaults
 
@@ -84,11 +86,15 @@ defmodule Alternera.Proxy.ClientGroups do
   end
 
   defp load(client_id) do
-    case Ash.get(Client, client_id,
-           actor: Alternera.SystemActor.new(),
-           authorize?: false,
-           not_found_error?: false
-         ) do
+    from_database = fn ->
+      Ash.get(Client, client_id,
+        actor: Alternera.SystemActor.new(),
+        authorize?: false,
+        not_found_error?: false
+      )
+    end
+
+    case SignInCopy.read(from_database, fn -> {:ok, SignInCopy.client(client_id)} end) do
       {:ok, %Client{groups: groups}} ->
         {:ok, groups}
 

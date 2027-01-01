@@ -895,6 +895,21 @@ defmodule Alternera.Pipelines.Engine do
     do_apply_pipelines_direct(request, tenant_id, start_time, opts)
   end
 
+  @doc """
+  Reads the tenant's pipelines, and each environment's (`{id, source}`), into
+  the cache unless they are there. A failed read is logged where it happens.
+  """
+  @spec warm(String.t(), [{String.t(), String.t()}]) :: :ok
+  def warm(tenant_id, environments) do
+    read_tenant_pipelines(tenant_id)
+
+    for {id, source} <- environments do
+      if source == "saves", do: saved_set(tenant_id, id), else: environment_set(tenant_id, id)
+    end
+
+    :ok
+  end
+
   # An environment's prepared set, with the compiled version its activation
   # records (`%{pipelines: prepared, compiled_version: version | nil}`),
   # kept in `:pipelines_cache` under

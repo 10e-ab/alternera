@@ -327,7 +327,7 @@ flowchart TB
     end
     subgraph ISLAND["RecordingAndCleanupSupervisor · one_for_one"]
         direction LR
-        I1["StreamBuffer<br/>StreamBuffer.ClusterRelay<br/>RecordingSpool<br/>DatabaseHealth"] ~~~ I2["ExecutionBuffer<br/>ExchangeBuffer<br/>WebSocket buffers<br/>TestExecutionBuffer"] ~~~ I3["StreamBufferMetrics<br/>PerformanceMetrics<br/>RecordingBufferDepth"] ~~~ I4["SocketMonitor<br/>PassthroughStatsCollector"] ~~~ I5["WebSocketRecorder<br/>SessionStatsSweeper<br/>SessionCleanupWorker"] ~~~ I6["ConnectionCleanupWorker<br/>RecordingSpool.Replayer<br/>TempFileCleanup<br/>RecordingDrainBarrier"]
+        I1["StreamBuffer<br/>StreamBuffer.ClusterRelay<br/>RecordingSpool<br/>DatabaseHealth<br/>SignInCopy.Loader"] ~~~ I2["ExecutionBuffer<br/>ExchangeBuffer<br/>WebSocket buffers<br/>TestExecutionBuffer"] ~~~ I3["StreamBufferMetrics<br/>PerformanceMetrics<br/>RecordingBufferDepth"] ~~~ I4["SocketMonitor<br/>PassthroughStatsCollector"] ~~~ I5["WebSocketRecorder<br/>SessionStatsSweeper<br/>SessionCleanupWorker"] ~~~ I6["ConnectionCleanupWorker<br/>RecordingSpool.Replayer<br/>TempFileCleanup<br/>RecordingDrainBarrier"]
     end
     PS -.->|"a crash in the island restarts one child; only an exhausted 30-in-10 s budget escalates into the row above"| ISLAND
 ....
@@ -455,6 +455,10 @@ Its children:
 | The writer of the recordings on disk, and the check that says whether the
   database is there (<<recording-spool>>). Before the buffers, so that they
   stop after them: what a buffer cannot save at a shutdown goes to disk.
+
+| `SignInCopy.Loader`
+| Keeps the copy that sign-ins are answered from while the database is away
+  (<<sign-in-copy>>). After `DatabaseHealth`, which it asks.
 
 | `Pipelines.ExecutionBuffer`, `ExchangeBuffer`, `ConnectionBuffer`,
   `WebSocketSessionBuffer`, `WebSocketMessageBuffer`, `Testing.TestExecutionBuffer`

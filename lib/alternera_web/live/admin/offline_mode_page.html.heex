@@ -15,7 +15,8 @@
       <:help_links><.help_link topic={:admin_offline_mode} /></:help_links>
       <:description>
         <span id="offline-mode-intro">
-          Every node checks the database every two seconds. Tenants that chose Spool to disk have
+          Every node checks the database every two seconds. When it does not answer, clients sign in
+          from a copy in each node's memory. Tenants that chose Spool to disk have
           their recordings written to disk, encrypted, when memory is full, and stored when the
           database is back.
         </span>
@@ -54,9 +55,8 @@
               stored.
             </p>
             <p>
-              Only recordings are protected. Signing in, API tokens and changes to the configuration
-              still need the database, and WebSocket messages are not written to disk: they wait in
-              memory.
+              Signing in here and changes to the configuration still need the database, and
+              WebSocket messages are not written to disk: they wait in memory.
             </p>
           </:more>
         </.setting_row>

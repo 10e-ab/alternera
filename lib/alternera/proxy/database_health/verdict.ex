@@ -6,6 +6,7 @@ defmodule Alternera.Proxy.DatabaseHealth.Verdict do
   """
 
   @in_a_row 3
+  @just_saved_ms 2_000
   @trial_rows 200
   @least_trial_rows 10
   @trial_wait_ms 10_000
@@ -18,6 +19,7 @@ defmodule Alternera.Proxy.DatabaseHealth.Verdict do
           since: DateTime.t() | nil,
           reason: String.t() | nil,
           failures: non_neg_integer(),
+          answered?: boolean(),
           answers: non_neg_integer(),
           failed_writes: non_neg_integer(),
           last_failed_write: integer() | nil,
@@ -44,6 +46,7 @@ defmodule Alternera.Proxy.DatabaseHealth.Verdict do
             since: nil,
             reason: nil,
             failures: 0,
+            answered?: true,
             answers: 0,
             failed_writes: 0,
             last_failed_write: nil,
@@ -66,10 +69,20 @@ defmodule Alternera.Proxy.DatabaseHealth.Verdict do
   def slow?(%DBConnection.ConnectionError{reason: :queue_timeout}), do: true
   def slow?(_exception), do: false
 
-  @doc "Whether the pool is asked as well when the probe fails: it makes, or keeps, it offline."
-  @spec ask_pool?(t()) :: boolean()
-  def ask_pool?(verdict),
-    do: verdict.state == :offline or verdict.failures + 1 >= @in_a_row
+  @doc "Whether the last check was answered: a read is worth trying."
+  @spec readable?(t()) :: boolean()
+  def readable?(verdict), do: verdict.state != :offline and verdict.answered?
+
+  @doc """
+  Whether the pool is asked as well when the probe fails: when this failure
+  makes, or keeps, it offline, and when something was saved a moment ago
+  (`last_ok`), so that it may be the probe alone that has no connection.
+  """
+  @spec ask_pool?(t(), integer(), integer()) :: boolean()
+  def ask_pool?(verdict, last_ok, at),
+    do: verdict.state == :offline or verdict.failures + 1 >= @in_a_row or just_saved?(last_ok, at)
+
+  defp just_saved?(last_ok, at), do: at - last_ok < @just_saved_ms
 
   @doc "Whether this round completes the answers and writes that a trial batch waits for."
   @spec trial_due?(t(), map()) :: boolean()
@@ -86,13 +99,24 @@ defmodule Alternera.Proxy.DatabaseHealth.Verdict do
   def checked(verdict, result), do: verdict |> probe(result) |> write(result) |> trial(result)
 
   defp probe(verdict, %{probe: {:error, reason}} = result) do
-    verdict = %{verdict | answers: 0, writes: 0, failures: verdict.failures + 1}
+    verdict = %{
+      verdict
+      | answered?: false,
+        answers: 0,
+        writes: 0,
+        failures: verdict.failures + 1
+    }
 
     cond do
       # Something was saved since the failures began.
-      result.at - result.last_ok < 2_000 and verdict.state == :online -> %{verdict | failures: 0}
-      verdict.failures >= @in_a_row -> go(verdict, :offline, reason)
-      true -> verdict
+      just_saved?(result.last_ok, result.at) and verdict.state == :online ->
+        %{verdict | failures: 0}
+
+      verdict.failures >= @in_a_row ->
+        go(verdict, :offline, reason)
+
+      true ->
+        verdict
     end
   end
 
@@ -105,7 +129,7 @@ defmodule Alternera.Proxy.DatabaseHealth.Verdict do
   defp probe(verdict, %{probe: :writable}), do: answered(verdict)
 
   defp answered(verdict) do
-    verdict = %{verdict | failures: 0, answers: verdict.answers + 1}
+    verdict = %{verdict | failures: 0, answered?: true, answers: verdict.answers + 1}
 
     if verdict.state == :offline and verdict.answers >= @in_a_row,
       do: go(verdict, :cannot_save, "it answers again, and has not saved yet"),
