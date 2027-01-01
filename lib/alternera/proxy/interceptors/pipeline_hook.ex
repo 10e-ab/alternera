@@ -84,6 +84,8 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
 
   # The response cache's copy of the bytes passing through.
   @callback response_fills(exchange() | nil) :: [term()]
+  # Not called for an exchange whose `decisions` are empty: the fills, body
+  # observers and holds it gives up are all kept there.
   @callback abandon_response_fills(exchange() | nil) :: term()
   @callback store_local_fills(exchange() | nil, term()) :: exchange() | nil
   @callback open_fill(nonempty_list(), map()) :: fill()

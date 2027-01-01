@@ -2844,7 +2844,9 @@ nothing:
   as `:not_sent`. It also aborts every body observer still in the
   exchange's `decisions` with `"abandoned"` (`ResponseFill.abandon/2`);
   one a door already finished or aborted is not called again
-  (<<response-fill-observers>>).
+  (<<response-fill-observers>>). `PipelineHook` answers it without asking
+  the runner for an exchange whose `decisions` are empty, since everything
+  it gives up is kept there.
 
 A turn whose owner exits is given back on its `:DOWN`, so a connection
 that closes ends what it held.
