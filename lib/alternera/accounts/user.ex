@@ -1611,6 +1611,9 @@ defmodule Alternera.Accounts.User do
 
     # And the links mailed to an address whenever the address changes.
     change Alternera.Accounts.Changes.RevokeLinksOnEmailChange, on: [:update]
+
+    # And what signs users in while the database is away.
+    change Alternera.Accounts.Changes.TellOfUser, on: [:create, :update, :destroy]
   end
 
   attributes do

@@ -35,6 +35,8 @@ defmodule Alternera.ErrorMessage do
 
   @denied "You don't have permission to perform this action"
   @unexpected "An unexpected error occurred — see the server logs for details"
+  @read_only "the database is read-only"
+  @no_answer "the database is not answering"
 
   @doc "One sentence for a flash message; inner errors carry their field name."
   @spec human(term()) :: String.t()
@@ -142,7 +144,7 @@ defmodule Alternera.ErrorMessage do
   # policy breakdown, so this clause deliberately comes before the class one.
   defp render(%Ash.Error.Forbidden{}, _style), do: @denied
 
-  defp render(%Ash.Error.Unknown{}, _style), do: @unexpected
+  defp render(%Ash.Error.Unknown{} = error, _style), do: database(error) || @unexpected
 
   defp render(%{errors: [_ | _] = errors}, style) do
     Enum.map_join(errors, separator(style), &render(&1, style))
@@ -154,6 +156,18 @@ defmodule Alternera.ErrorMessage do
 
   defp render(error, _style) when is_binary(error), do: error
   defp render(error, _style), do: inspect(error)
+
+  # The two errors an outage gives a save, which are not worth a look in the
+  # logs. Ash has turned them into a string by now.
+  defp database(%{errors: errors}) when is_list(errors) do
+    Enum.find_value(errors, fn
+      %{error: "** (Postgrex.Error) ERROR 25006 " <> _} -> @read_only
+      %{error: "** (DBConnection.ConnectionError) " <> _} -> @no_answer
+      _other -> nil
+    end)
+  end
+
+  defp database(_error), do: nil
 
   defp separator(:human), do: ", "
   defp separator(:detailed), do: "; "

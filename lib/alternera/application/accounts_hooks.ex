@@ -211,6 +211,9 @@ defmodule Alternera.Application.AccountsHooks do
   @impl true
   def user_access_changed(user_id), do: SignInCopy.changed({:user, user_id})
 
+  @impl true
+  def user_sessions_changed(user_id), do: SignInCopy.changed({:sessions, user_id})
+
   # Saved always (a failure is logged there, and the tenant stands without
   # it). The conventions are off in the test environment
   # (`:seed_default_conventions`), where a fixture tenant would otherwise

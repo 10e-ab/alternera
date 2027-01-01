@@ -20,12 +20,22 @@ defmodule AlterneraWeb.SessionUser do
       failed): `AlterneraWeb.AccessUnreadableError`, a 503. Nobody is let in,
       and the session keeps its token for the next request. A LiveView's
       client joins again by itself.
+
+  ## While the database is away
+
+  With the installation's Database offline mode on, the copy in memory answers
+  instead (`AlterneraWeb.OfflineSignIn`), from the first check the database
+  misses, and also for a read that fails before that. A session the copy does
+  not know is let in nowhere, but its token stays: the copy may be a few
+  seconds behind, and the database has the last word when it is back.
   """
 
   require Logger
 
   alias Alternera.Accounts.{Token, User}
+  alias Alternera.Proxy.SignInCopy
   alias AlterneraWeb.AccessUnreadableError
+  alias AlterneraWeb.OfflineSignIn
   alias AshAuthentication.{Jwt, TokenResource}
   alias AshAuthentication.Plug.Helpers
 
@@ -42,10 +52,47 @@ defmodule AlterneraWeb.SessionUser do
   def load(conn) do
     conn = Plug.Conn.fetch_session(conn)
     token = Plug.Conn.get_session(conn, @session_key)
+
+    if OfflineSignIn.active?(),
+      do: Plug.Conn.assign(conn, :current_user, OfflineSignIn.user(token)),
+      else: load(conn, token)
+  end
+
+  defp load(conn, token) do
+    with_token = conn
     conn = Helpers.retrieve_from_session(conn, :alternera)
 
-    if is_nil(conn.assigns[:current_user]), do: refuse_unreadable!(token)
-    conn
+    if is_nil(conn.assigns[:current_user]) do
+      case found_unreadable(token) do
+        :ended -> conn
+        %User{} = user -> Plug.Conn.assign(with_token, :current_user, user)
+      end
+    else
+      conn
+    end
+  end
+
+  @doc """
+  The user of a LiveView session in which the first read found none: from the
+  copy when the database is away, or nil for a session that ended. Raises as
+  `refuse_unreadable!/1` does.
+  """
+  @spec recover(map()) :: User.t() | nil
+  def recover(%{} = session) do
+    case found_unreadable(session[@session_key]) do
+      :ended -> nil
+      user -> user
+    end
+  end
+
+  # The health check may notice an outage after the read that failed for it.
+  defp found_unreadable(token) do
+    refuse_unreadable!(token)
+    :ended
+  rescue
+    error in AccessUnreadableError ->
+      user = if SignInCopy.loaded?(), do: OfflineSignIn.user(token)
+      user || reraise(error, __STACKTRACE__)
   end
 
   @doc """
@@ -77,27 +124,17 @@ defmodule AlterneraWeb.SessionUser do
   # revocation and answers a failed read as it does a bad signature. Revoking
   # a token overwrites its row (the `jti` is the key), so a row with the
   # purpose "user" is of a token not revoked, and the rest of the check
-  # (`verify/1`) needs no database.
+  # (`OfflineSignIn.claims/1`) needs no
+  # database.
   defp ended?(token) do
     with {:ok, %{"jti" => jti}} <- Jwt.peek(token),
          {:ok, [_row]} <-
            TokenResource.Actions.get_token(Token, %{"jti" => jti, "purpose" => "user"}),
-         {:ok, %{"sub" => subject} = claims} when not is_map_key(claims, "act") <-
-           verify(token) do
+         {:ok, %{"sub" => subject}} <- OfflineSignIn.claims(token) do
       user_gone?(subject)
     else
       {:error, %{class: class} = error} when class != :invalid -> {:error, error}
       _ended -> true
-    end
-  end
-
-  # `Jwt.verify/2` without its look for a revocation.
-  defp verify(token) do
-    with {:ok, User} <- Jwt.token_to_resource(token, :alternera),
-         {:ok, claims} <- Joken.verify(token, Jwt.Config.token_signer(User)) do
-      User |> Jwt.Config.default_claims() |> Map.delete("jti") |> Joken.validate(claims, User)
-    else
-      _not_ours -> :error
     end
   end
 

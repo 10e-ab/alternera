@@ -70,7 +70,10 @@ While the database is offline with the offline mode on
 for a connection. A route with `private: %{works_offline: true}` is let
 through: `/api/system/health`, `/pool-stats` and
 `/tenant-connection-stats/:tenant_id`, which read memory only, their key
-checked against the copy of <<sign-in-copy>>. On `/mcp`, `initialize`, `ping`
+checked against the copy of <<sign-in-copy>>. In the state `:cannot_save`
+every method but `GET`, `HEAD` and `OPTIONS` gets the same answer with a
+sentence that says the database is read-only, unless the route saves nothing
+(`private: %{saves_nothing: true}`, the two that build or check an export). On `/mcp`, `initialize`, `ping`
 and notifications are answered as usual, a `tools/call` with a tool error that
 says the database is offline, and any other method with a JSON-RPC error
 (`Plugs.McpNormalizeInput`).

@@ -172,6 +172,13 @@ defmodule AlterneraWeb.UserDocs.Coverage do
     ),
     page.(:admin, AlterneraWeb.AdminLive, "/admin", :admin, "admin_live.html.heex"),
     page.(
+      :database_outage,
+      AlterneraWeb.DatabaseOutageLive,
+      "/database-outage",
+      :database_outage,
+      "database_outage_live.ex"
+    ),
+    page.(
       :resources,
       AlterneraWeb.ResourcesLive,
       "/resources, /resources/:resource and /resources/:package/pages/:page",

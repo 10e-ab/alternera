@@ -17,6 +17,12 @@ defmodule AlterneraWeb.Admin.OfflineModePage do
   browser tab is in view. This node's own is there from the first
   render. It is drawn by `node_states/1`.
 
+  **Planned maintenance** declares the database offline
+  (`DatabaseHealth.Declaration`) and ends that, which needs no database. Who
+  does it is looked up again first (`SuperAdminNow`). The settings are the
+  database's: while it is away the form shows what this node holds and a save
+  is refused.
+
   The page edits in place like its neighbours: `AdminLive` is told the count
   of unsaved changes (`{:admin_page_dirty, count}`), and every message is a
   `notify_*` toast, since a component's own flash is dropped.
@@ -34,10 +40,16 @@ defmodule AlterneraWeb.Admin.OfflineModePage do
 
   alias Alternera.DatabaseOfflineMode
   alias Alternera.ErrorMessage
+  alias Alternera.Proxy.DatabaseHealth
+  alias Alternera.Proxy.DatabaseHealth.Declaration
   alias Alternera.Proxy.DatabaseHealth.Nodes
+  alias Alternera.Proxy.SignInCopy
   alias Alternera.StorageLimits
   alias Alternera.SystemSettings
+  alias AlterneraWeb.Components.DatabaseBanner
   alias AlterneraWeb.Components.TrustedRoots
+  alias AlterneraWeb.OfflineGuard
+  alias AlterneraWeb.SuperAdminNow
 
   @refresh_ms 3_000
   @gb 1_073_741_824
@@ -63,6 +75,7 @@ defmodule AlterneraWeb.Admin.OfflineModePage do
       |> assign(:leave_to, assigns[:leave_to])
       |> assign(:timezone, assigns[:timezone] || "Etc/UTC")
       |> assign(:tab_hidden, assigns[:tab_hidden] || false)
+      |> assign_health()
 
     socket =
       if socket.assigns.initialized do
@@ -99,7 +112,7 @@ defmodule AlterneraWeb.Admin.OfflineModePage do
 
     case result do
       {:ok, nodes} ->
-        {:noreply, assign(socket, :nodes, nodes)}
+        {:noreply, socket |> assign(:nodes, nodes) |> assign_health()}
 
       {:exit, reason} ->
         Logger.error(
@@ -136,11 +149,54 @@ defmodule AlterneraWeb.Admin.OfflineModePage do
     end
   end
 
+  def handle_event("declare", _params, socket) do
+    with {:ok, user} <- SuperAdminNow.fetch(socket.assigns.current_user),
+         :ok <- Declaration.declare(by_name(user)) do
+      {:noreply, socket |> assign_health() |> notify_success("The database is declared offline")}
+    else
+      :error ->
+        {:noreply, notify_error(socket, "Only an administrator of the installation can do this")}
+
+      {:error, :mode_off} ->
+        Logger.warning("[Admin.OfflineModePage] not declared offline: the mode is off")
+
+        {:noreply,
+         socket |> assign_health() |> notify_error("Turn on Database offline mode first")}
+    end
+  end
+
+  def handle_event("withdraw", _params, socket) do
+    case SuperAdminNow.fetch(socket.assigns.current_user) do
+      {:ok, user} ->
+        :ok = Declaration.withdraw(by_name(user))
+
+        {:noreply,
+         socket |> assign_health() |> notify_success("Alternera uses the database again")}
+
+      :error ->
+        {:noreply, notify_error(socket, "Only an administrator of the installation can do this")}
+    end
+  end
+
   def handle_event("discard", _params, socket) do
     {:noreply, socket |> assign_saved(socket.assigns.saved) |> report_dirty()}
   end
 
+  defp by_name(%{name: name}) when is_binary(name) and name != "", do: name
+  defp by_name(%{email: email}), do: to_string(email)
+
+  defp assign_health(socket), do: assign(socket, :health, DatabaseHealth.status())
+
   defp save(socket, settings) do
+    if SignInCopy.away?() do
+      Logger.warning("[Admin.OfflineModePage] not saved: the database is away")
+      {:noreply, socket |> report_dirty() |> notify_error(OfflineGuard.nothing_changed())}
+    else
+      store(socket, settings)
+    end
+  end
+
+  defp store(socket, settings) do
     user_id = socket.assigns.current_user.id
 
     case SystemSettings.put_database_offline_mode(settings) do
@@ -179,26 +235,33 @@ defmodule AlterneraWeb.Admin.OfflineModePage do
 
   # Read from the database, not the snapshot, so that the form shows what is
   # stored. When the read fails (`read_database_offline_mode/0` logs it) the
-  # form shows the snapshot and the page says so.
+  # form shows the snapshot and the page says so. While the database is away it
+  # shows the snapshot too, which the banner explains.
   defp load(socket) do
     {saved, read_error?} =
-      case SystemSettings.read_database_offline_mode() do
-        {:ok, settings} ->
-          {settings, false}
-
-        :error ->
-          Logger.error(
-            "[Admin.OfflineModePage] the saved setting could not be read; showing this " <>
-              "node's snapshot"
-          )
-
-          {DatabaseOfflineMode.settings(), true}
-      end
+      if SignInCopy.away?(),
+        do: {DatabaseOfflineMode.settings(), false},
+        else: read_saved()
 
     socket
     |> assign(:public_key?, DatabaseOfflineMode.public_key?())
     |> assign(:read_error?, read_error?)
     |> assign_saved(saved)
+  end
+
+  defp read_saved do
+    case SystemSettings.read_database_offline_mode() do
+      {:ok, settings} ->
+        {settings, false}
+
+      :error ->
+        Logger.error(
+          "[Admin.OfflineModePage] the saved setting could not be read; showing this " <>
+            "node's snapshot"
+        )
+
+        {DatabaseOfflineMode.settings(), true}
+    end
   end
 
   defp assign_saved(socket, saved) do
@@ -271,6 +334,12 @@ defmodule AlterneraWeb.Admin.OfflineModePage do
       socket
     end
   end
+
+  defp answers_words(:no, _user), do: "The database does not answer."
+  defp answers_words(:all_along, _user), do: "The database answers."
+
+  defp answers_words({:since, at}, user),
+    do: "The database answers again since #{DatabaseBanner.clock(at, user)}."
 
   # -- the nodes' state --------------------------------------------------------
 

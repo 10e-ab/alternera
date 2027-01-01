@@ -1,6 +1,7 @@
 <div id="websocket-tab">
   <%!-- WebSocket Statistics --%>
   <.statistics_panel
+    :if={not Offline.statistics_wait?(assigns, @ws_stats, default_stats())}
     id="websocket_stats"
     title="WebSocket Statistics"
     subtitle="Sessions in the selected time range and filters"
@@ -44,7 +45,7 @@
   <.alternera_filter_panel
     id="ws-session-filter-form"
     active_filter_count={@ws_session_active_filter_count}
-    displayed_count={@ws_displayed_count}
+    displayed_count={Offline.count(assigns, @ws_displayed_count)}
     item_type="sessions"
     filter_description="Filter WebSocket sessions"
     clear_event="clear_ws_session_filters"
@@ -157,7 +158,9 @@
     <.websocket_session_table
       stream={@streams.websocket_sessions}
       empty_message={
-        if @loading, do: "Loading WebSocket sessions...", else: "No WebSocket sessions found"
+        if @loading,
+          do: "Loading WebSocket sessions...",
+          else: Offline.empty_message(assigns, "No WebSocket sessions found")
       }
       timezone={@timezone}
       target={@myself}

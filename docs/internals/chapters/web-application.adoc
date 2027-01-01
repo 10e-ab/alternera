@@ -4993,6 +4993,58 @@ The links' addresses are calls over `@current_uri` in the template, not
 assigns: a function component's derived assigns are re-sent on every
 render of the page, and the sidebar is re-rendered with each.
 
+[[web-offline]]
+=== Pages without the database
+
+With the Database offline mode on (<<recording-spool>>) no page hangs or
+crashes while the database is away. `use AlterneraWeb, :live_view` and
+`:live_component` wrap the callbacks a module has in `OfflineGuard`
+(`OfflineWrap`, a `@before_compile`), and `OfflineGuard` is the first
+`on_mount` of the router's live sessions. A hook that is compiled later, as
+`PaletteAction`, wraps a callback in its turn: a clause it only added would
+come after one that takes everything.
+
+While `SignInCopy.away?/0` (the database cannot be read and the copy is
+loaded), a page that is opened is not mounted. `OfflineNotice` draws a notice
+in its frame, named after its address, and the page is loaded again at that
+address when the database can be read. So is a page whose mount, or first
+`handle_params/3`, fails because the database has just gone. A LiveView inside
+another has no address: it ends its process, and the browser joins it again.
+A page with `@works_offline true` is mounted as ever and leaves out what it
+cannot read: Live, Database outage (`DatabaseOutageLive`), Admin with its
+Offline mode section, and the guide. `LiveUserAuth` takes memberships and
+tenants from <<sign-in-copy>> then, and the chosen tenant counts for that page
+only.
+
+An open page stays. A callback that fails while the database cannot be read is
+logged and leaves the socket as it was. After an event or a result the user is
+told that nothing was changed, and so they are for an event that fails while
+the database is read-only. After new parameters, such as another tab's, they
+are told that no data could be read, and the page goes there when the database
+can be read. A message is sent again
+after 5 seconds, and from then on when the database can be read, at most 100
+different ones for a page. A component's `update/2` is done again when the
+database can be read; one that has drawn nothing yet shows a small notice until
+then. At any other time the failure is raised as it was.
+
+Many callbacks log the error of a read and go on with an empty list, which
+would say that there is nothing. So a callback whose query was refused, or got
+no connection while the database was offline, counts as failed too: `Repo` notes
+it in the process that asked (`Repo.asked_in_vain?/0`, from the query's
+telemetry, which is listened to only meanwhile). An error for want of a
+connection counts as well before the health check has missed an answer
+(`OfflineGuard.lost?/1`). A query in a task is not noted for the page,
+so Search and a tenant's page call `OfflineGuard.needs_database!/0` before they
+start one. A page with
+`@works_offline true` answers for its own callbacks, not for its components'.
+
+`Layouts.app` draws `DatabaseBanner`, for which the guard stamps the state on
+`current_user`; a page that shows the state has a `database_health_changed/1`.
+On Live each list's load goes through `ProxyMonitor.Shared.Offline.load/5`:
+the rows stay and new traffic comes in from the stream, a changed filter
+starts an empty list, and turning a page or opening a row is refused with a
+message.
+
 [[web-user-guide]]
 === The user guide
 

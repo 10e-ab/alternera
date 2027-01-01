@@ -56,6 +56,7 @@ defmodule AlterneraWeb.ProxyMonitor.MetricsTab do
   alias AlterneraWeb.Live.Shared.FrozenWindow
   alias AlterneraWeb.Periods
   alias AlterneraWeb.ProxyMonitor.Shared.DatetimeHelpers
+  alias AlterneraWeb.ProxyMonitor.Shared.Offline
   alias AlterneraWeb.ProxyMonitor.Shared.RangeLimit
   alias AlterneraWeb.ProxyMonitor.Shared.TabVisit
   alias AlterneraWeb.SafeParams
@@ -394,6 +395,7 @@ defmodule AlterneraWeb.ProxyMonitor.MetricsTab do
     {:ok,
      socket
      |> assign(:initialized, false)
+     |> assign(:away?, false)
      |> assign(:pool_stats, %{pool_count: 0, pools: []})
      |> assign(:pools_sampled_at, nil)
      |> assign(:memory_pressure, initial_memory_pressure())
@@ -471,6 +473,7 @@ defmodule AlterneraWeb.ProxyMonitor.MetricsTab do
     # time range instead of collapsing to the current minute.
     socket =
       socket
+      |> assign(:away?, Offline.away?())
       |> assign_live_pools(stats)
       |> assign(
         :memory_pressure,
@@ -508,7 +511,8 @@ defmodule AlterneraWeb.ProxyMonitor.MetricsTab do
     graph_type = socket.assigns.timeline_graph
 
     socket =
-      if live_window?(socket) and graph_type not in @system_timeline_graphs do
+      if live_window?(socket) and graph_type not in @system_timeline_graphs and
+           not Offline.away?() do
         start_flushed_append(socket, graph_type, snapshot_data)
       else
         socket
@@ -907,7 +911,40 @@ defmodule AlterneraWeb.ProxyMonitor.MetricsTab do
   # Aggregated metrics (source badge: "aggregated")
   # ------------------------------------------------------------------
 
+  # What was measured is in the database. While that is away the page keeps
+  # what it shows, and the parts about this instance follow the ticks.
   defp load_metrics(socket) do
+    socket = assign(socket, :away?, Offline.away?())
+
+    if socket.assigns.away? do
+      socket
+      |> forget_other_figures()
+      |> host_summary_failed()
+      |> assign(:pipeline_rows_loaded?, true)
+    else
+      socket = read_metrics(socket)
+      put_private(socket, :figures_of, figures_of(socket))
+    end
+  end
+
+  # Figures of another node or time range have no place under the new one.
+  defp forget_other_figures(socket) do
+    if socket.private[:figures_of] in [nil, figures_of(socket)] do
+      socket
+    else
+      socket
+      |> put_private(:figures_of, nil)
+      |> assign(:perf_metrics, PerformanceMetrics.empty_aggregated_metrics())
+      |> assign(:system_metrics, PerformanceMetrics.empty_system_metrics())
+      |> assign(:host_summary, [])
+      |> assign(:pipeline_rows, [])
+    end
+  end
+
+  defp figures_of(%{assigns: assigns}),
+    do: Map.take(assigns, [:metrics_node, :time_range, :time_anchor, :date_from, :date_to])
+
+  defp read_metrics(socket) do
     {from, to} = get_timeline_date_range(socket)
 
     # Read the node list FIRST: a node that stopped writing during the window
@@ -2285,12 +2322,15 @@ defmodule AlterneraWeb.ProxyMonitor.MetricsTab do
   end
 
   attr :message, :string, default: "Nothing has been recorded in this window yet."
+  attr :waits, :boolean, default: false, doc: "what is recorded, while the database is away"
 
   @doc "Explicit no-data body, rendered INSTEAD of a grid of zeros."
   def section_empty(assigns) do
     ~H"""
     <div class="rounded-lg border border-dashed border-gray-300 dark:border-gray-600 py-6 text-center">
-      <p class="text-sm text-gray-500 dark:text-gray-300">{@message}</p>
+      <p class="text-sm text-gray-500 dark:text-gray-300">
+        {if @waits, do: "These figures wait for the database.", else: @message}
+      </p>
     </div>
     """
   end
@@ -2541,6 +2581,13 @@ defmodule AlterneraWeb.ProxyMonitor.MetricsTab do
   # ------------------------------------------------------------------
   # Timeline
   # ------------------------------------------------------------------
+
+  # The chart of a window or graph that was never read is not the one on screen.
+  defp load_timeline_data(%{assigns: %{away?: true}} = socket) do
+    if is_map_key(socket.assigns.timeline_cache, socket.assigns.timeline_graph),
+      do: socket,
+      else: assign(socket, timeline_has_data: false, timeline_total_count: 0)
+  end
 
   defp load_timeline_data(socket) do
     tenant_id = socket.assigns.tenant_id

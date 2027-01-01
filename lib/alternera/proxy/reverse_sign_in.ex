@@ -69,6 +69,7 @@ defmodule Alternera.Proxy.ReverseSignIn do
   alias Alternera.Proxy.ClientNetworks
   alias Alternera.Proxy.JwtSignIn
   alias Alternera.Proxy.ReverseHeaders
+  alias Alternera.Proxy.SignInCopy
   alias Alternera.SSL.ProxyClientCertStore
 
   @methods [:api_key, :client_secret, :jwt, :tenant_token, :client_certificate, :client_address]
@@ -476,7 +477,7 @@ defmodule Alternera.Proxy.ReverseSignIn do
   defp pair_drop(reverse), do: Tuple.to_list(ApiKeySignIn.pair_headers(reverse))
 
   defp certificate(der, site_id, tenant_id) do
-    case ProxyClientCertStore.match_at_reverse_site(der, site_id) do
+    case SignInCopy.certificate(ProxyClientCertStore.match_at_reverse_site(der, site_id)) do
       {:ok, %{tenant_id: ^tenant_id} = entry} ->
         {:ok,
          %{

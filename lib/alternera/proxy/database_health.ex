@@ -38,6 +38,17 @@ defmodule Alternera.Proxy.DatabaseHealth do
   comes after ten seconds, then twenty, up to five minutes, each half the
   size. Only when it is saved is the database `:online`.
 
+  ## Declared offline
+
+  An administrator can declare the database offline before they stop it
+  (`DatabaseHealth.Declaration`). The state is then `:offline`, whatever the
+  check finds, and the probe's question is all that is asked of the database:
+  no heartbeat and no batch, and every query is refused (`Repo.refuse/1`), since
+  what is saved now may be lost to whoever moves the database. What it answers
+  is in `status/0`, so that whoever ends it can see that the database is back.
+  On a node that starts meanwhile it takes effect once the copy of the sign-ins
+  has been read (`SignInCopy.loaded?/0`).
+
   ## Who follows it
 
   The state drives the flag the recording buffers read
@@ -58,9 +69,11 @@ defmodule Alternera.Proxy.DatabaseHealth do
 
   alias Alternera.DatabaseOfflineMode
   alias Alternera.InstanceIdentity
+  alias Alternera.Proxy.DatabaseHealth.Declaration
   alias Alternera.Proxy.DatabaseHealth.Verdict
   alias Alternera.Proxy.RecordingOutage
   alias Alternera.Proxy.RecordingSpool.Replayer
+  alias Alternera.Proxy.SignInCopy
   alias Alternera.Repo
 
   @interval_ms 2_000
@@ -78,8 +91,17 @@ defmodule Alternera.Proxy.DatabaseHealth do
           active: boolean(),
           state: Verdict.state(),
           since: DateTime.t() | nil,
-          reason: String.t() | nil
+          reason: String.t() | nil,
+          declared: %{by: String.t(), at: DateTime.t(), answers: answers()} | nil
         }
+
+  @typedoc """
+  What a database declared offline answers: it has answered all the time, it
+  does not, or it does again since then.
+  """
+  @type answers :: :all_along | :no | {:since, DateTime.t()}
+
+  @local_topic "database_health:local:"
 
   @doc "Whether recordings can be written now, as far as this node knows. One read of an atomic."
   @spec up?() :: boolean()
@@ -117,6 +139,10 @@ defmodule Alternera.Proxy.DatabaseHealth do
   @spec offline?() :: boolean()
   def offline?, do: not readable?() and status().state == :offline
 
+  @doc "Whether the database answers and takes no changes."
+  @spec cannot_save?() :: boolean()
+  def cannot_save?, do: not up?() and status().state == :cannot_save
+
   @doc "The state, since when, and why. `active: false` with the mode off."
   @spec status() :: status()
   def status do
@@ -125,7 +151,22 @@ defmodule Alternera.Proxy.DatabaseHealth do
       else: %{online() | active: false}
   end
 
-  defp online, do: %{active: true, state: :online, since: nil, reason: nil}
+  defp online, do: %{active: true, state: :online, since: nil, reason: nil, declared: nil}
+
+  @doc """
+  Subscribes the caller to `{:database_health, status}`, sent when this node's
+  `status/0` changes, and when `readable?/0` is true again.
+  """
+  @spec subscribe_local() :: :ok | {:error, term()}
+  def subscribe_local, do: Phoenix.PubSub.subscribe(Alternera.PubSub, local_topic())
+
+  defp local_topic, do: @local_topic <> Atom.to_string(node())
+
+  @doc "Takes up what `Declaration` holds now. Answers when it is in effect."
+  @spec follow_declaration() :: :ok
+  def follow_declaration do
+    if Process.whereis(__MODULE__), do: GenServer.call(__MODULE__, :follow_declaration), else: :ok
+  end
 
   @doc "A recording was saved."
   @spec write_ok() :: :ok
@@ -172,6 +213,8 @@ defmodule Alternera.Proxy.DatabaseHealth do
 
     state = %{
       verdict: nil,
+      declared: nil,
+      answers: :all_along,
       connection: nil,
       task: nil,
       timer: nil,
@@ -184,13 +227,18 @@ defmodule Alternera.Proxy.DatabaseHealth do
   end
 
   @impl true
+  def handle_call(:follow_declaration, _from, state) do
+    {:reply, :ok, publish(state, follow(state))}
+  end
+
+  @impl true
   def handle_info({:database_offline_mode, _settings}, state), do: {:noreply, follow_mode(state)}
 
   def handle_info(:check, %{verdict: nil} = state), do: {:noreply, state}
 
   def handle_info(:check, %{task: nil} = state) do
     verdict = state.verdict
-    ask = %{probe: state.connection, pool: state.pool}
+    ask = %{probe: state.connection, pool: state.pool, only_ask?: state.declared != nil}
     task = Task.async(fn -> check(ask, verdict) end)
     {:noreply, %{state | task: task, timer: nil}}
   end
@@ -200,7 +248,10 @@ defmodule Alternera.Proxy.DatabaseHealth do
 
   def handle_info({ref, result}, %{task: %{ref: ref}} = state) do
     Process.demonitor(ref, [:flush])
-    {:noreply, %{state | task: nil} |> judge(&Verdict.checked(&1, result)) |> schedule()}
+    verdict = Verdict.checked(state.verdict, result)
+    checked = %{state | task: nil, answers: answers(state, result.probe), verdict: verdict}
+    checked = if state.declared, do: checked, else: follow(checked)
+    {:noreply, state |> publish(checked) |> schedule()}
   end
 
   def handle_info({:DOWN, ref, :process, _pid, reason}, %{task: %{ref: ref}} = state) do
@@ -246,12 +297,14 @@ defmodule Alternera.Proxy.DatabaseHealth do
         # Begins as the buffers last saw it: the switch may be turned on in an
         # outage.
         verdict = Verdict.new(RecordingOutage.down?())
-        :persistent_term.put(@status_key, described(verdict))
-        publish_readable(Verdict.readable?(verdict))
-        Repo.wait_for_connection(verdict.state != :offline)
+
+        begun = follow(%{state | verdict: verdict})
+
+        :persistent_term.put(@status_key, online())
         :atomics.put(words, @active, 1)
+        begun = publish(state, begun)
         Logger.info("[DatabaseHealth] checking the database every #{state.interval} ms")
-        schedule(%{state | verdict: verdict, connection: open(state)}, 0)
+        schedule(%{begun | connection: open(begun)}, 0)
 
       {false, %{}} ->
         :atomics.put(:persistent_term.get(@key), @active, 0)
@@ -277,6 +330,8 @@ defmodule Alternera.Proxy.DatabaseHealth do
     :atomics.put(:persistent_term.get(@key), @active, 0)
     publish_readable(true)
     Repo.wait_for_connection(true)
+    Repo.refuse(nil)
+    tell(status())
     %{state | verdict: nil, connection: nil, task: nil, timer: nil}
   end
 
@@ -290,44 +345,99 @@ defmodule Alternera.Proxy.DatabaseHealth do
 
   # -- the verdict -------------------------------------------------------------
 
-  defp judge(%{verdict: nil} = state, _judge), do: state
+  defp judge(state, judge), do: publish(state, %{state | verdict: judge.(state.verdict)})
 
-  defp judge(state, judge) do
-    before = state.verdict
-    verdict = judge.(before)
-    if verdict.state != before.state, do: changed(before, verdict)
-    publish_readable(Verdict.readable?(verdict))
-    %{state | verdict: verdict}
+  # Puts in force what `state` says where it differs from `before`.
+  defp publish(_before, %{verdict: nil} = state), do: state
+
+  defp publish(before, state) do
+    was = effective(before)
+    now = effective(state)
+    described = described(state)
+    told = :persistent_term.get(@status_key, nil)
+    if described != told, do: :persistent_term.put(@status_key, described)
+    back? = publish_queries(state, now)
+    if now != was, do: changed(was, now, described.reason)
+    # A check that was missed is not told of, but whoever did without a read
+    # meanwhile is told that it can be made.
+    if described != told or back?, do: tell(described)
+    state
+  end
+
+  # A node that starts during the declared outage has no copy to sign anybody in
+  # from, not even who is to end it. The declaration waits until it has been
+  # read, which it is if the database answers.
+  defp follow(state) do
+    declared = if SignInCopy.loaded?(), do: Declaration.current()
+    answers = if declared, do: answers_now(state.verdict), else: :all_along
+    %{state | declared: declared, answers: answers}
+  end
+
+  defp effective(%{verdict: nil}), do: :online
+  defp effective(%{declared: %{}}), do: :offline
+  defp effective(%{verdict: verdict}), do: verdict.state
+
+  defp answers_now(%{answered?: true}), do: :all_along
+  defp answers_now(_verdict), do: :no
+
+  defp answers(%{declared: nil}, _probe), do: :all_along
+  defp answers(_state, {:error, _reason}), do: :no
+  defp answers(%{answers: :no}, _answered), do: {:since, DateTime.utc_now()}
+  defp answers(%{answers: answers}, _answered), do: answers
+
+  defp tell(status) do
+    Phoenix.PubSub.local_broadcast(Alternera.PubSub, local_topic(), {:database_health, status})
+  end
+
+  # Before the change is told of: what follows it writes to the database. True
+  # when the database can be read again.
+  defp publish_queries(state, now) do
+    could? = readable?()
+    can? = state.declared == nil and Verdict.readable?(state.verdict)
+    Repo.refuse(if state.declared, do: "the database is declared offline")
+
+    if Repo.waits_for_connection?() != (now != :offline),
+      do: Repo.wait_for_connection(now != :offline)
+
+    publish_readable(can?)
+    can? and not could?
   end
 
   defp publish_readable(readable?),
     do: :atomics.put(:persistent_term.get(@key), @unanswered, if(readable?, do: 0, else: 1))
 
-  defp changed(before, verdict) do
-    :persistent_term.put(@status_key, described(verdict))
-    Repo.wait_for_connection(verdict.state != :offline)
-
+  defp changed(was, now, reason) do
     :telemetry.execute([:alternera, :database_health, :changed], %{}, %{
-      from: before.state,
-      to: verdict.state
+      from: was,
+      to: now
     })
 
-    case verdict.state do
+    case now do
       :online ->
         Logger.info("[DatabaseHealth] the database is back and can save")
         RecordingOutage.database_up()
 
       state ->
-        Logger.error("[DatabaseHealth] the database is #{said(state)}: #{verdict.reason}")
-        RecordingOutage.database_down(%RuntimeError{message: verdict.reason || said(state)})
+        Logger.error("[DatabaseHealth] the database is #{said(state)}: #{reason}")
+        RecordingOutage.database_down(%RuntimeError{message: reason || said(state)})
     end
   end
 
   defp said(:offline), do: "offline"
   defp said(:cannot_save), do: "reachable but cannot save"
 
-  defp described(verdict),
-    do: %{active: true, state: verdict.state, since: verdict.since, reason: verdict.reason}
+  defp described(%{declared: %{by: by, at: at}, answers: answers}) do
+    %{
+      active: true,
+      state: :offline,
+      since: at,
+      reason: "declared offline by #{by}",
+      declared: %{by: by, at: at, answers: answers}
+    }
+  end
+
+  defp described(%{verdict: verdict}),
+    do: %{online() | state: verdict.state, since: verdict.since, reason: verdict.reason}
 
   # -- asking ------------------------------------------------------------------
 
@@ -335,23 +445,13 @@ defmodule Alternera.Proxy.DatabaseHealth do
   defp check(ask, verdict) do
     last_ok = :atomics.get(:persistent_term.get(@key), @last_ok)
 
-    # A server that has no connection left for the probe still answers the ones
-    # the pool holds; the heartbeat then goes there too.
-    {probe, connection} =
-      case probe(ask.probe) do
-        {:error, _reason} = error ->
-          if Verdict.ask_pool?(verdict, last_ok, now_ms()),
-            do: {pool_or(probe(ask.pool), error), ask.pool},
-            else: {error, ask.probe}
-
-        answer ->
-          {answer, ask.probe}
-      end
+    {probe, connection} = probe_either(ask, verdict, last_ok)
 
     write =
-      if probe == :writable and (verdict.state != :online or now_ms() - last_ok >= @quiet_ms),
-        do: heartbeat(connection),
-        else: :not_asked
+      if probe == :writable and not ask.only_ask? and
+           (verdict.state != :online or now_ms() - last_ok >= @quiet_ms),
+         do: heartbeat(connection),
+         else: :not_asked
 
     if write == :ok and verdict.state == :online,
       do: :atomics.put(:persistent_term.get(@key), @last_ok, now_ms())
@@ -359,11 +459,25 @@ defmodule Alternera.Proxy.DatabaseHealth do
     result = %{probe: probe, write: write, last_ok: last_ok, at: now_ms()}
 
     trial =
-      if Verdict.trial_due?(verdict, result),
+      if not ask.only_ask? and Verdict.trial_due?(verdict, result),
         do: Replayer.trial(verdict.trial_rows),
         else: :not_asked
 
     Map.put(result, :trial, trial)
+  end
+
+  # A server that has no connection left for the probe still answers the ones
+  # the pool holds; the heartbeat then goes there too.
+  defp probe_either(ask, verdict, last_ok) do
+    case probe(ask.probe) do
+      {:error, _reason} = error ->
+        if Verdict.ask_pool?(verdict, last_ok, now_ms()),
+          do: {pool_or(probe(ask.pool), error), ask.pool},
+          else: {error, ask.probe}
+
+      answer ->
+        {answer, ask.probe}
+    end
   end
 
   defp pool_or({:error, _reason}, error), do: error

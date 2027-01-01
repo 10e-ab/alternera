@@ -1039,6 +1039,58 @@ hook). Those caches keep their last copy when a read fails, but hold nothing
 of a tenant that has had no traffic on the node, and its requests would be
 refused with `pipelines_unavailable`.
 
+[[offline-people]]
+===== People, and what is decided meanwhile
+
+The copy also holds each user's password hash and the sessions that are good:
+the rows of `tokens` whose purpose is `user`, by their token id. A session
+made, revoked or ended tells the copy of it (`Accounts.Changes.TellOfSession`),
+and so does a user whose address, password or access is changed
+(`TellOfUser`). `AlterneraWeb.OfflineSignIn` answers from it while
+`SignInCopy.answers?/0`: `SessionUser` and `LiveSessionAuth` ask it who a
+session's token is for. A good signature is not enough there either, the
+token's id has to be one the copy knows.
+
+A sign-in goes this way while the database is away and also in the state
+`:cannot_save` (`SignInCopy.keeps_decisions?/0`), since it has to write a
+session. The sign-in page checks the password against the copy, under the same
+throttle as always, and posts a code to `/sign-in/offline`: encrypted, good for
+60 seconds and for one use on all nodes. A guest, and a user who has to choose
+a password first, cannot sign in, since both need a write.
+
+What is decided about sign-ins is kept in `SignInCopy.Pending` until it can be
+written: a session begun, a session ended, and access taken away. An entry is
+sent to every node as it is made, and all of them to a node that joins,
+encrypted with `Alternera.Vault`. Each node also has its entries in an
+encrypted file, `offline/<instance>.sign_ins` in the spool's directory. Once
+the state is `:online` each node that holds entries writes them, every second
+until none is left, in the order they were made, and tells the others. Until
+then the copy goes on answering (`SignInCopy.answers?/0`): the database does
+not know a session begun in the outage, and would take one that was ended for
+a good one. An entry of a session says which password it was begun with (a hash
+of the password's hash). A node that had lost both the database and the others
+can have signed somebody in with a password that was changed meanwhile, which
+ends every session the database knows: the session counts no more once the copy
+has the new password, and is written as revoked when the user has another
+password, is blocked or is gone. Only sign-ins are answered so; a page asks `SignInCopy.away?/0`,
+and reads from a database that can be read.
+
+Nobody can be given access while the database is away, but a super admin can
+take it: block a user, revoke an API key or a client's key, turn off a client
+(`SignInCopy.take_access/3`, `SignInCopy.TakenAccess`). Who asks is looked up
+in the copy, and nobody can block themselves. From then on the copy answers
+with that row turned off, and each node, as it learns of it, drops the row
+from its sign-in caches, closes the connections the client signed in
+(<<tenancy-and-auth>>) and the pages the user has open. A client certificate is
+matched in a table that does not know of it, so both doors pass its answer
+through `SignInCopy.certificate/1`. When the database is back the ordinary
+action is run in the name of who decided, so the history shows it as any other;
+should the action refuse the row, its field is set without it. An installation
+notification says who took what from whom (`taken_access:<entry>`). A row in
+`tokens` with the purpose `offline_decision` and the entry's id says for 90
+days that it was written, so that a node that comes back with an old file does
+not take away again what has been given back since.
+
 `Proxy.ClientGroups`, `Proxy.GrantedClients`, `Proxy.ClientNetworks`,
 `Proxy.ApiKeySignIn` and `Proxy.JwtSignIn` keep their entries in
 `Proxy.TtlCache`, one named ETS table each, rows `{key, value,

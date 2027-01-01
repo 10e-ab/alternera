@@ -46,6 +46,7 @@ defmodule Alternera.Proxy.ClientUse.Flusher do
   require Logger
 
   alias Alternera.Proxy.ClientUse
+  alias Alternera.Proxy.DatabaseHealth
   alias Alternera.Repo
 
   @sweep_every_ms 3_600_000
@@ -123,7 +124,11 @@ defmodule Alternera.Proxy.ClientUse.Flusher do
 
   defp schedule(state), do: Process.send_after(self(), :tick, state.flush_ms)
 
-  defp run(state, now, calls_up_to \\ :finished) do
+  # Kept while the database is away, as `ClientLimits.Flusher` does.
+  defp run(state, now, calls_up_to \\ :finished),
+    do: if(DatabaseHealth.readable?(), do: write_out(state, now, calls_up_to), else: state)
+
+  defp write_out(state, now, calls_up_to) do
     started = System.monotonic_time()
     state = note_full(state)
     {calls, refusals, unknown, keys} = ClientUse.tables()

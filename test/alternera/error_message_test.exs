@@ -100,6 +100,19 @@ defmodule Alternera.ErrorMessageTest do
       refute message =~ "Postgrex"
     end
 
+    test "says that the database is read-only or not answering, for people and for clients" do
+      for {error, said} <- [
+            {"** (Postgrex.Error) ERROR 25006 (read_only_sql_transaction) cannot execute UPDATE",
+             "the database is read-only"},
+            {"** (DBConnection.ConnectionError) tcp connect: connection refused",
+             "the database is not answering"}
+          ] do
+        unknown = Ash.Error.to_error_class([UnknownError.exception(error: error)])
+        assert ErrorMessage.human(unknown) == said
+        assert ErrorMessage.detailed(unknown) == said
+      end
+    end
+
     test "passes strings through and strips bread crumbs from a bare exception" do
       assert ErrorMessage.human("plain message") == "plain message"
 

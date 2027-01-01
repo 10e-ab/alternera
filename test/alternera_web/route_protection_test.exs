@@ -111,6 +111,7 @@ defmodule AlterneraWeb.RouteProtectionTest do
                     {:get, "/observatory/runs/:id"},
                     {:get, "/observatory/compare"},
                     {:get, "/docs"},
+                    {:get, "/database-outage"},
                     {:get, "/docs/:slug"},
                     # Signed-in but deliberately outside the must_change_password
                     # gate (LiveUserAuth :live_password_change)
@@ -266,6 +267,9 @@ defmodule AlterneraWeb.RouteProtectionTest do
     # :live_no_user). Once the installation is claimed it redirects to
     # /sign-in, so the reachable answer depends on installation state.
     {:get, "/setup"},
+    # Ends a sign-in made while the database is away: the code the sign-in
+    # page gave is the payload, and without one it leads back to /sign-in.
+    {:post, "/sign-in/offline"},
     # A tenant's token endpoint: clients call it with no session, and their
     # credentials are in the form (TokenController). An empty anonymous
     # request is answered 400 invalid_request, never 401 or 403.

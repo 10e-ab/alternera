@@ -1,6 +1,7 @@
 <div id="connections-tab">
   <%!-- Statistics Cards --%>
   <.statistics_panel
+    :if={not Offline.statistics_wait?(assigns, @conn_stats, default_stats())}
     id="connection_stats"
     title="Connection Statistics"
     subtitle={
@@ -56,7 +57,7 @@
     id="conn-filter-form"
     collapsed={@filters_collapsed}
     active_filter_count={@conn_active_filter_count}
-    displayed_count={@conn_displayed_count}
+    displayed_count={Offline.count(assigns, @conn_displayed_count)}
     item_type="connections"
     filter_description="Filter connections"
     clear_event="clear_conn_filters"
@@ -227,7 +228,9 @@
       <.inbound_connection_table
         stream={@streams.connections}
         empty_message={
-          if @loading, do: "Loading connections...", else: "No inbound connections found."
+          if @loading,
+            do: "Loading connections...",
+            else: Offline.empty_message(assigns, "No inbound connections found.")
         }
         timezone={@timezone}
         displayed_count={@conn_displayed_count}
@@ -239,7 +242,9 @@
       <.outbound_connection_table
         stream={@streams.connections}
         empty_message={
-          if @loading, do: "Loading connections...", else: "No outbound connections found."
+          if @loading,
+            do: "Loading connections...",
+            else: Offline.empty_message(assigns, "No outbound connections found.")
         }
         timezone={@timezone}
         displayed_count={@conn_displayed_count}

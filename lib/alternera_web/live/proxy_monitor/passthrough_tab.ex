@@ -17,6 +17,7 @@ defmodule AlterneraWeb.ProxyMonitor.PassthroughTab do
   alias Alternera.Proxy.PassthroughStatsCollector
   alias Alternera.Settings
   alias AlterneraWeb.ProxyMonitor.Shared.DatetimeHelpers
+  alias AlterneraWeb.ProxyMonitor.Shared.Offline
   alias AlterneraWeb.ProxyMonitor.Shared.RangeLimit
   alias AlterneraWeb.ProxyMonitor.Shared.TabVisit
 
@@ -58,6 +59,7 @@ defmodule AlterneraWeb.ProxyMonitor.PassthroughTab do
      |> assign(:passthrough_stats, default_stats())
      |> assign(:hosts_data, empty_hosts_data())
      |> assign(:hosts_loading, false)
+     |> assign(:hosts_left_out, false)
      |> assign(:hosts_page, 1)
      |> assign(:hosts_per_page, @page_size)
      |> assign(:new_hosts_count, 0)
@@ -576,7 +578,8 @@ defmodule AlterneraWeb.ProxyMonitor.PassthroughTab do
   defp empty_hosts_data do
     %{
       hosts: [],
-      total: 0,
+      total_count: 0,
+      total_pages: 1,
       page: 1,
       per_page: @page_size,
       sort_by: :connection_count,
@@ -691,10 +694,12 @@ defmodule AlterneraWeb.ProxyMonitor.PassthroughTab do
 
   # Data loading functions
 
+  # The totals and the list of hosts are both added up from the database, so
+  # while it is away the tab keeps what it shows.
   defp load_passthrough_data(socket) do
     tenant_id = socket.assigns.tenant_id
 
-    if tenant_id do
+    if tenant_id && not Offline.away?() do
       {from_date, to_date} = effective_date_range(socket)
 
       # The summary cards have to cover the SAME window as the host list below
@@ -712,14 +717,14 @@ defmodule AlterneraWeb.ProxyMonitor.PassthroughTab do
       |> assign(:passthrough_stats, stats)
       |> load_hosts_data()
     else
-      socket
+      assign(socket, :hosts_left_out, Offline.away?())
     end
   end
 
   defp load_hosts_data(socket) do
     tenant_id = socket.assigns.tenant_id
 
-    if tenant_id do
+    if tenant_id && not Offline.away?() do
       opts = build_hosts_query_opts(socket)
       hosts_data = PassthroughStatsCollector.get_all_hosts(tenant_id, opts)
 
@@ -745,12 +750,12 @@ defmodule AlterneraWeb.ProxyMonitor.PassthroughTab do
       else
         socket
         |> assign(:hosts_data, hosts_data)
-        |> assign(:hosts_loading, false)
+        |> assign(hosts_loading: false, hosts_left_out: false)
         |> stream(:passthrough_hosts, hosts_data.hosts || [], reset: true)
         |> publish_page()
       end
     else
-      assign(socket, :hosts_loading, false)
+      assign(socket, hosts_loading: false, hosts_left_out: Offline.away?())
     end
   end
 

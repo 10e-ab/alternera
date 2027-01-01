@@ -265,6 +265,7 @@ defmodule AlterneraWeb.Router do
     live_session :authenticated_routes,
                  AlterneraWeb.LiveSessionAuth.opts(
                    on_mount: [
+                     {AlterneraWeb.OfflineGuard, :default},
                      {AlterneraWeb.StaticVersion, :default},
                      {AlterneraWeb.AlertsCount, :default},
                      {AlterneraWeb.FeatureGate, :default}
@@ -377,6 +378,9 @@ defmodule AlterneraWeb.Router do
 
       # What a page of a feature the tenant turned off shows (FeatureGate)
       live "/turned-off/:feature", TurnedOffLive, :show
+
+      # What works while the database is away
+      live "/database-outage", DatabaseOutageLive, :index
 
       # User guide
       live "/docs", DocsLive, :index
@@ -943,20 +947,30 @@ defmodule AlterneraWeb.Router do
   scope "/api/system", AlterneraWeb do
     pipe_through [:tenant_api]
 
-    post "/refresh-settings", SystemController, :refresh_settings
+    post "/refresh-settings", SystemController, :refresh_settings, private: %{saves_nothing: true}
     get "/health", SystemController, :health, private: %{works_offline: true}
     get "/pool-stats", SystemController, :pool_stats, private: %{works_offline: true}
     patch "/tenants/:id", SystemController, :update_tenant
 
     # Cache invalidation endpoints (used by system tests)
-    post "/invalidate-pipelines-cache", SystemController, :invalidate_pipelines_cache
-    post "/invalidate-tests-cache", SystemController, :invalidate_tests_cache
-    post "/invalidate-all-caches", SystemController, :invalidate_all_caches
+    post "/invalidate-pipelines-cache", SystemController, :invalidate_pipelines_cache,
+      private: %{saves_nothing: true}
+
+    post "/invalidate-tests-cache", SystemController, :invalidate_tests_cache,
+      private: %{saves_nothing: true}
+
+    post "/invalidate-all-caches", SystemController, :invalidate_all_caches,
+      private: %{saves_nothing: true}
 
     # Tenant-specific operations
-    post "/invalidate-settings-cache", SystemController, :invalidate_settings_cache
-    post "/reset-rate-limits", SystemController, :reset_rate_limits
-    post "/reset-connection-count", SystemController, :reset_connection_count
+    post "/invalidate-settings-cache", SystemController, :invalidate_settings_cache,
+      private: %{saves_nothing: true}
+
+    post "/reset-rate-limits", SystemController, :reset_rate_limits,
+      private: %{saves_nothing: true}
+
+    post "/reset-connection-count", SystemController, :reset_connection_count,
+      private: %{saves_nothing: true}
 
     get "/tenant-connection-stats/:tenant_id", SystemController, :tenant_connection_stats,
       private: %{works_offline: true}
@@ -998,7 +1012,7 @@ defmodule AlterneraWeb.Router do
     get "/tests/export", ExportController, :export_tests
     get "/pipelines/export", ExportController, :export_pipelines
     get "/settings/export", ExportController, :export_settings
-    post "/export/selection", ExportController, :export_selection
+    post "/export/selection", ExportController, :export_selection, private: %{saves_nothing: true}
 
     # One record, `:id` its id or its name
     for {path, kind} <- [
@@ -1017,7 +1031,7 @@ defmodule AlterneraWeb.Router do
 
     # Import
     get "/import/groups", ImportController, :groups
-    post "/import/validate", ImportController, :validate
+    post "/import/validate", ImportController, :validate, private: %{saves_nothing: true}
     post "/import/apply", ImportController, :apply_import
   end
 
@@ -1088,6 +1102,7 @@ defmodule AlterneraWeb.Router do
 
     auth_routes AuthController, Alternera.Accounts.User, path: "/auth"
     sign_out_route AuthController
+    post "/sign-in/offline", AuthController, :sign_in_offline
 
     # Remove these if you'd like to use your own authentication views
     # Note: register_path is intentionally omitted to hide registration link
@@ -1135,7 +1150,10 @@ defmodule AlterneraWeb.Router do
     # in, which accepts its invitation signed in as itself (`WelcomeLive`).
     live_session :guest_way_in,
                  AlterneraWeb.LiveSessionAuth.opts(
-                   on_mount: [{AlterneraWeb.StaticVersion, :default}]
+                   on_mount: [
+                     {AlterneraWeb.OfflineGuard, :default},
+                     {AlterneraWeb.StaticVersion, :default}
+                   ]
                  ) do
       # Each page mounts `{LiveUserAuth, :live_user_optional}` itself: named
       # here, inside a call the router makes while compiling, it would be a
@@ -1152,7 +1170,10 @@ defmodule AlterneraWeb.Router do
 
     live_session :guest_routes,
                  AlterneraWeb.LiveSessionAuth.opts(
-                   on_mount: [{AlterneraWeb.StaticVersion, :default}]
+                   on_mount: [
+                     {AlterneraWeb.OfflineGuard, :default},
+                     {AlterneraWeb.StaticVersion, :default}
+                   ]
                  ) do
       live "/guest", GuestLive.Home, :index
       live "/guest/systems/:key", GuestLive.System, :show

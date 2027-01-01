@@ -11,6 +11,10 @@ defmodule AlterneraWeb.Plugs.DatabaseOffline do
   of its connections). Its API key is then checked against the copy in memory
   (`Plugs.CachedApiKeyAuth`).
 
+  A database that answers but cannot save (`:cannot_save`) is asked for what is
+  read, and any other method is answered with 503 too, unless its route saves
+  nothing and carries `private: %{saves_nothing: true}`.
+
   `/mcp` is not behind this plug: a session stays up, and each call is
   answered in the protocol's own terms (`Plugs.McpNormalizeInput`).
   """
@@ -24,6 +28,7 @@ defmodule AlterneraWeb.Plugs.DatabaseOffline do
   alias Alternera.Proxy.DatabaseHealth
 
   @message "The database is offline. Try again when it is back: only the status endpoints answer until then."
+  @read_only "The database is read-only: everything can be read, but no changes can be saved. Try again later."
   @retry_after_s "30"
 
   @impl Plug
@@ -33,16 +38,23 @@ defmodule AlterneraWeb.Plugs.DatabaseOffline do
   def call(%{private: %{works_offline: true}} = conn, _opts), do: conn
 
   def call(conn, _opts) do
-    if DatabaseHealth.offline?() do
-      Logger.warning("[API] #{conn.method} #{conn.request_path} answered 503: database offline")
-
-      conn
-      |> put_resp_header("retry-after", @retry_after_s)
-      |> put_resp_content_type("application/json")
-      |> send_resp(503, Jason.encode!(%{error: @message}))
-      |> halt()
-    else
-      conn
+    cond do
+      DatabaseHealth.offline?() -> refuse(conn, @message)
+      saves?(conn) and DatabaseHealth.cannot_save?() -> refuse(conn, @read_only)
+      true -> conn
     end
+  end
+
+  defp saves?(%{private: %{saves_nothing: true}}), do: false
+  defp saves?(conn), do: conn.method not in ["GET", "HEAD", "OPTIONS"]
+
+  defp refuse(conn, message) do
+    Logger.warning("[API] #{conn.method} #{conn.request_path} answered 503: #{message}")
+
+    conn
+    |> put_resp_header("retry-after", @retry_after_s)
+    |> put_resp_content_type("application/json")
+    |> send_resp(503, Jason.encode!(%{error: message}))
+    |> halt()
   end
 end

@@ -11,6 +11,12 @@ defmodule AlterneraWeb.LiveUserAuth do
   assistant sidebar's hooks (`AlterneraWeb.Live.Hooks.AssistantHook`)
   and Save as test on a pipeline execution
   (`AlterneraWeb.Live.Hooks.SaveExecutionTestHook`).
+
+  While the database is away (`SignInCopy.away?/0`) the user's tenant and
+  memberships come from the copy in memory, and `current_user` carries the
+  memberships, so that every check of a role made later on the page answers
+  from them too, without a query and as the database would. Notifications are
+  left out, and a user whose tenant is gone gets another for this page only.
   """
 
   import Phoenix.Component
@@ -22,9 +28,12 @@ defmodule AlterneraWeb.LiveUserAuth do
   alias Alternera.Accounts.{GuestLogins, Notification, UserTenantMembership}
   alias Alternera.Accounts.TenantCache
   alias Alternera.Monitoring.SystemNotifications
+  alias Alternera.Proxy.SignInCopy
   alias AlterneraWeb.AccessUnreadableError
   alias AlterneraWeb.Live.Hooks.AssistantHook
   alias AlterneraWeb.Live.Hooks.SaveExecutionTestHook
+  alias AlterneraWeb.NotificationHelpers
+  alias AlterneraWeb.OfflineGuard
   alias AshAuthentication.Phoenix.LiveSession
 
   # This is used for nested liveviews to fetch the current user.
@@ -112,6 +121,7 @@ defmodule AlterneraWeb.LiveUserAuth do
     # `resolve_tenant_from_params/2` per switch precisely so a mid-session
     # revocation lands.
     memberships = load_enabled_memberships(user)
+    user = carry_memberships(user, memberships)
 
     # A guest (plan 072 phase 9) has a membership with the role `:guest`,
     # which every membership read leaves out (`Preparations.LeaveOutGuests`):
@@ -134,8 +144,22 @@ defmodule AlterneraWeb.LiveUserAuth do
   defp guest_pages?(%{is_super_admin: true}, _memberships), do: false
   defp guest_pages?(_user, [_ | _]), do: false
 
+  # A guest does not sign in from the copy (`OfflineSignIn`); one whose session
+  # is older is shown the notice of the guest pages.
   defp guest_pages?(user, []) do
-    with {:ok, rows} <- GuestLogins.guest_memberships(user.id), do: rows != []
+    if SignInCopy.away?() do
+      SignInCopy.guest_only?(user)
+    else
+      with {:ok, rows} <- GuestLogins.guest_memberships(user.id), do: rows != []
+    end
+  end
+
+  # Only while the copy answers: with the database a check reads the row again,
+  # which is how it sees what has changed since the mount.
+  defp carry_memberships(user, memberships) do
+    if SignInCopy.away?(),
+      do: Ash.Resource.set_metadata(user, %{memberships: memberships, opened_offline: true}),
+      else: user
   end
 
   defp mount_member(params, socket, user, memberships) do
@@ -341,6 +365,12 @@ defmodule AlterneraWeb.LiveUserAuth do
   # next render recovers. Fail-closed is the right direction here; it is just
   # a blunter closure than before.
   defp load_enabled_memberships(current_user) do
+    if SignInCopy.away?(),
+      do: SignInCopy.memberships(current_user.id),
+      else: read_enabled_memberships(current_user)
+  end
+
+  defp read_enabled_memberships(current_user) do
     query =
       UserTenantMembership
       |> Ash.Query.for_read(:enabled_for_user, %{user_id: current_user.id})
@@ -571,6 +601,10 @@ defmodule AlterneraWeb.LiveUserAuth do
   defp handle_user_status_info(_message, socket), do: {:cont, socket}
 
   defp load_pending_notifications(tenant_id) do
+    if SignInCopy.away?(), do: [], else: read_pending_notifications(tenant_id)
+  end
+
+  defp read_pending_notifications(tenant_id) do
     actor = Alternera.SystemActor.new()
 
     case Ash.read(
@@ -592,6 +626,16 @@ defmodule AlterneraWeb.LiveUserAuth do
          %{"id" => notification_id},
          socket
        ) do
+    if SignInCopy.away?(),
+      do: {:halt, NotificationHelpers.notify_error(socket, OfflineGuard.nothing_changed())},
+      else: acknowledge(notification_id, socket)
+  end
+
+  defp handle_notification_event(_event, _params, socket) do
+    {:cont, socket}
+  end
+
+  defp acknowledge(notification_id, socket) do
     user_id = socket.assigns.current_user.id
     actor = Alternera.SystemActor.new()
 
@@ -621,10 +665,6 @@ defmodule AlterneraWeb.LiveUserAuth do
         Logger.error("Failed to find notification #{notification_id}: #{inspect(error)}")
         {:halt, socket}
     end
-  end
-
-  defp handle_notification_event(_event, _params, socket) do
-    {:cont, socket}
   end
 
   # A user may only silence what they can see: their current tenant's rows,
@@ -679,6 +719,10 @@ defmodule AlterneraWeb.LiveUserAuth do
   # walk. Gating on `is_super_admin` is what authorizes this — see
   # `installation_scope?/1`.
   defp load_installation_notifications(only_category \\ nil) do
+    if SignInCopy.away?(), do: [], else: read_installation_notifications(only_category)
+  end
+
+  defp read_installation_notifications(only_category) do
     query =
       Notification
       |> Ash.Query.filter(is_nil(tenant_id) and acknowledged == false and is_nil(resolved_at))
@@ -703,7 +747,10 @@ defmodule AlterneraWeb.LiveUserAuth do
   defp handle_notification_info({:notifications_updated, scope}, socket) do
     tenant_id = effective_tenant_id(socket)
 
-    {:halt, socket |> assign_notifications(tenant_id, scope) |> bump_revision()}
+    # What is shown stays while there is nowhere to read it again.
+    if SignInCopy.away?(),
+      do: {:halt, socket},
+      else: {:halt, socket |> assign_notifications(tenant_id, scope) |> bump_revision()}
   end
 
   defp handle_notification_info(_msg, socket) do
@@ -712,7 +759,16 @@ defmodule AlterneraWeb.LiveUserAuth do
 
   # Tenant resolution helpers
 
-  defp get_tenant(tenant_id), do: TenantCache.fetch(tenant_id)
+  defp get_tenant(tenant_id) do
+    if SignInCopy.away?(), do: copied_tenant(tenant_id), else: TenantCache.fetch(tenant_id)
+  end
+
+  defp copied_tenant(tenant_id) do
+    case SignInCopy.tenant(tenant_id) do
+      nil -> {:error, :not_found}
+      tenant -> {:ok, tenant}
+    end
+  end
 
   # A get by primary key rather than `Ash.load(user, :current_tenant)`: the
   # load re-reads the user row first (`id, current_tenant_id`), a query per
@@ -725,10 +781,7 @@ defmodule AlterneraWeb.LiveUserAuth do
         %{user | current_tenant: nil}
 
       %Ash.NotLoaded{} ->
-        case Ash.get(Alternera.Accounts.Tenant, user.current_tenant_id,
-               actor: Alternera.SystemActor.new(),
-               not_found_error?: false
-             ) do
+        case read_tenant(user.current_tenant_id) do
           {:ok, tenant} ->
             %{user | current_tenant: tenant}
 
@@ -751,6 +804,17 @@ defmodule AlterneraWeb.LiveUserAuth do
 
       _ ->
         user
+    end
+  end
+
+  defp read_tenant(tenant_id) do
+    if SignInCopy.away?() do
+      {:ok, SignInCopy.tenant(tenant_id)}
+    else
+      Ash.get(Alternera.Accounts.Tenant, tenant_id,
+        actor: Alternera.SystemActor.new(),
+        not_found_error?: false
+      )
     end
   end
 
@@ -881,6 +945,22 @@ defmodule AlterneraWeb.LiveUserAuth do
   defp tenant_unknown?(_), do: false
 
   defp set_user_tenant(socket, user, tenant_id) do
+    if SignInCopy.keeps_decisions?(),
+      do: work_in(socket, user, SignInCopy.tenant(tenant_id)),
+      else: save_user_tenant(socket, user, tenant_id)
+  end
+
+  # For this page only: there is nowhere to save the choice.
+  defp work_in(socket, user, nil), do: refuse_tenant_context(socket, user)
+
+  defp work_in(socket, user, tenant) do
+    socket
+    |> assign(:current_user, %{user | current_tenant: tenant, current_tenant_id: tenant.id})
+    |> assign(:current_tenant, tenant)
+    |> assign(:current_tenant_id, tenant.id)
+  end
+
+  defp save_user_tenant(socket, user, tenant_id) do
     case Ash.update(user, %{current_tenant_id: tenant_id},
            action: :set_current_tenant,
            actor: Alternera.SystemActor.new()

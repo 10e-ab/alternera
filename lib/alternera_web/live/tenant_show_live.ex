@@ -69,6 +69,7 @@ defmodule AlterneraWeb.TenantShowLive do
   alias AlterneraWeb.Live.Hooks.VisibilityHook
   alias AlterneraWeb.Live.Shared.AdminReturn
   alias AlterneraWeb.Live.Shared.ViewerModalParam
+  alias AlterneraWeb.OfflineGuard
   import AlterneraWeb.NotificationHelpers
   require Ash.Query
 
@@ -88,6 +89,7 @@ defmodule AlterneraWeb.TenantShowLive do
 
   # Memory check interval (5 seconds)
   @memory_check_interval 30_000
+  @read_again_ms 5_000
 
   # The navigation's labels, for the question asked before leaving a settings
   # page with unsaved changes. The navigation itself is in the template.
@@ -493,7 +495,7 @@ defmodule AlterneraWeb.TenantShowLive do
 
       {:error, error} ->
         Logger.error("Failed to load tenant users: #{inspect(error)}")
-        []
+        unless_lost(error, [])
     end
   end
 
@@ -619,7 +621,9 @@ defmodule AlterneraWeb.TenantShowLive do
         |> Ash.Query.new()
         |> Ash.count!(actor: current_user, tenant: tenant.id)
       rescue
-        _ -> 0
+        error ->
+          Logger.error("Failed to count for the tenant's cards: #{Exception.message(error)}")
+          unless_lost(error, 0)
       end
 
     client_count =
@@ -628,7 +632,9 @@ defmodule AlterneraWeb.TenantShowLive do
         |> Ash.Query.filter(tenant_id == ^tenant.id)
         |> Ash.count!(actor: current_user, tenant: tenant.id)
       rescue
-        _ -> 0
+        error ->
+          Logger.error("Failed to count for the tenant's cards: #{Exception.message(error)}")
+          unless_lost(error, 0)
       end
 
     # The figure the Storage tab shows (`RowCounts`), so the card and the tab
@@ -639,6 +645,13 @@ defmodule AlterneraWeb.TenantShowLive do
       exchange_count: estimated_exchange_count(tenant),
       mock_count: mock_count
     }
+  end
+
+  # The task fails when the database is gone, and its handler has it done again.
+  defp unless_lost(error, otherwise) do
+    if OfflineGuard.lost?(error),
+      do: raise(DBConnection.ConnectionError, OfflineGuard.nothing_read()),
+      else: otherwise
   end
 
   defp estimated_exchange_count(tenant) do
@@ -653,7 +666,7 @@ defmodule AlterneraWeb.TenantShowLive do
 
       {:error, error} ->
         Logger.warning("Failed to estimate exchange count for stat card: #{inspect(error)}")
-        0
+        unless_lost(error, 0)
     end
   end
 
@@ -1062,6 +1075,7 @@ defmodule AlterneraWeb.TenantShowLive do
   end
 
   def handle_info({:load_tenant_data, tenant, _active_tab}, socket) do
+    OfflineGuard.needs_database!()
     current_user = socket.assigns.current_user
 
     # Only fetch data the parent template actually uses: members + stats
@@ -1361,6 +1375,8 @@ defmodule AlterneraWeb.TenantShowLive do
   end
 
   defp load_storage_tab_data(socket, tenant_id, opts) do
+    AlterneraWeb.OfflineGuard.needs_database!()
+
     if socket.assigns.tenant.id == tenant_id do
       liveview_pid = self()
       tenant = socket.assigns.tenant
@@ -1465,6 +1481,13 @@ defmodule AlterneraWeb.TenantShowLive do
 
   def handle_async(load, {:exit, reason}, socket) do
     Logger.error("Tenant page: loading #{load} failed: #{inspect(reason)}")
+
+    with true <- load in [:members, :stats],
+         {%DBConnection.ConnectionError{}, _stacktrace} <- reason do
+      message = {:load_tenant_data, socket.assigns.tenant, socket.assigns.active_tab}
+      Process.send_after(self(), message, @read_again_ms)
+    end
+
     {:noreply, update(socket, :pending_loads, &(&1 - 1))}
   end
 

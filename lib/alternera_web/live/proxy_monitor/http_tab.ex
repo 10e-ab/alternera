@@ -52,6 +52,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   alias AlterneraWeb.ProxyMonitor.PaginationHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
+  alias AlterneraWeb.ProxyMonitor.Shared.Offline
   alias AlterneraWeb.ProxyMonitor.Shared.RangeLimit
   alias AlterneraWeb.ProxyMonitor.Shared.RowExpansion
   alias AlterneraWeb.ProxyMonitor.Shared.ScanCap
@@ -366,15 +367,14 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   end
 
   def update(%{expand_row: row_id}, socket) do
-    expanded_rows = MapSet.put(socket.assigns.expanded_rows, row_id)
-    RowExpansion.notify(@expanded_param, expanded_rows)
+    if Offline.away?() do
+      {:ok, Offline.refuse_details(socket, row_id)}
+    else
+      expanded_rows = MapSet.put(socket.assigns.expanded_rows, row_id)
+      RowExpansion.notify(@expanded_param, expanded_rows)
 
-    socket =
-      socket
-      |> assign(:expanded_rows, expanded_rows)
-      |> render_expanded_row(row_id)
-
-    {:ok, socket}
+      {:ok, socket |> assign(:expanded_rows, expanded_rows) |> render_expanded_row(row_id)}
+    end
   end
 
   def update(%{collapse_row: row_id}, socket) do
@@ -512,9 +512,10 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
          Map.has_key?(socket.assigns, :environments) do
       socket
     else
-      socket
-      |> assign(:environments_tenant_id, tenant_id)
-      |> assign(:environments, EnvironmentTag.stages(tenant_id, current_user))
+      environments =
+        if Offline.away?(), do: [], else: EnvironmentTag.stages(tenant_id, current_user)
+
+      assign(socket, environments_tenant_id: tenant_id, environments: environments)
     end
   end
 
@@ -642,7 +643,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   # before.
   defp start_initial_load(socket) do
     cond do
-      is_nil(socket.assigns.tenant_id) ->
+      is_nil(socket.assigns.tenant_id) or Offline.away?() ->
         load_http_data(socket)
 
       not connected?(socket) ->
@@ -660,6 +661,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
         pdict = SettingsCache.instance_pdict_entries()
 
         socket
+        |> Offline.reads(filters, socket.assigns.http_page)
         |> assign(:loading, true)
         |> assign(:initial_load_pending, true)
         |> start_async(:initial_list, fn ->
@@ -988,40 +990,11 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   # HTTP exchange table events - forward to parent for now since they involve
   # complex interactions (modals, downloads, etc.)
   def handle_event("toggle_expand", %{"id" => row_id}, socket) do
-    expanded_rows = socket.assigns.expanded_rows
-    is_expanding = not MapSet.member?(expanded_rows, row_id)
-
-    updated_rows =
-      if is_expanding do
-        MapSet.put(expanded_rows, row_id)
-      else
-        MapSet.delete(expanded_rows, row_id)
-      end
-
-    RowExpansion.notify(@expanded_param, updated_rows)
-
-    # Track the most-recently expanded row so the palette "Copy URL" button always
-    # surfaces the exchange the user just looked at, not an arbitrary set member.
-    last_expanded =
-      if is_expanding, do: row_id, else: socket.assigns[:last_expanded_exchange_id]
-
-    socket =
-      socket
-      |> assign(:expanded_rows, updated_rows)
-      |> assign(:last_expanded_exchange_id, last_expanded)
-      |> then(fn s ->
-        if is_expanding do
-          render_expanded_row(s, row_id)
-        else
-          # What was peeked at in the row goes with its panel.
-          s |> MaskingReveal.forget_row(row_id) |> force_restream_exchange(row_id)
-        end
-      end)
-
-    track_expanded_exchange(is_expanding, row_id, updated_rows, last_expanded)
-    maybe_auto_pause(socket.assigns, is_expanding, updated_rows)
-
-    {:noreply, socket}
+    if Offline.away?() and not MapSet.member?(socket.assigns.expanded_rows, row_id) do
+      {:noreply, Offline.refuse_details(socket, row_id)}
+    else
+      toggle_expand(row_id, socket)
+    end
   end
 
   def handle_event("add_host_to_ignore", %{"url" => url}, socket) do
@@ -2733,12 +2706,78 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     send(self(), {:http_tab, msg})
   end
 
+  defp toggle_expand(row_id, socket) do
+    expanded_rows = socket.assigns.expanded_rows
+    is_expanding = not MapSet.member?(expanded_rows, row_id)
+
+    updated_rows =
+      if is_expanding do
+        MapSet.put(expanded_rows, row_id)
+      else
+        MapSet.delete(expanded_rows, row_id)
+      end
+
+    RowExpansion.notify(@expanded_param, updated_rows)
+
+    # Track the most-recently expanded row so the palette "Copy URL" button always
+    # surfaces the exchange the user just looked at, not an arbitrary set member.
+    last_expanded =
+      if is_expanding, do: row_id, else: socket.assigns[:last_expanded_exchange_id]
+
+    socket =
+      socket
+      |> assign(:expanded_rows, updated_rows)
+      |> assign(:last_expanded_exchange_id, last_expanded)
+      |> then(fn s ->
+        if is_expanding do
+          render_expanded_row(s, row_id)
+        else
+          # What was peeked at in the row goes with its panel.
+          s |> MaskingReveal.forget_row(row_id) |> force_restream_exchange(row_id)
+        end
+      end)
+
+    track_expanded_exchange(is_expanding, row_id, updated_rows, last_expanded)
+    maybe_auto_pause(socket.assigns, is_expanding, updated_rows)
+
+    {:noreply, socket}
+  end
+
   # Data loading functions
+
+  @empty_list [
+    displayed_count: 0,
+    expanded_rows: MapSet.new(),
+    expanded_exchange_cache: %{},
+    pending_ids: MapSet.new()
+  ]
 
   # `opts[:stats]` says what the load does with the statistics panel: `:read`
   # (the default) reads the figures again, `:keep` leaves them as they are.
   # See load_http_stats/4.
   defp load_http_data(socket, opts \\ []) do
+    %{filters: filters, http_page: page} = socket.assigns
+    list = %{stream: :http_exchanges, page: :http_page, empty: @empty_list}
+
+    case Offline.load(socket, list, filters, page, &read_http_data(&1, opts)) do
+      %{assigns: %{left_out: true}} = socket -> without_reading(socket)
+      socket -> socket
+    end
+  end
+
+  # While the database is away. A page turn has closed the rows that are still
+  # open on the screen.
+  defp without_reading(socket) do
+    open = MapSet.new(Map.keys(socket.assigns.expanded_exchange_cache))
+
+    socket
+    |> update(:expanded_rows, &MapSet.union(&1, open))
+    |> show_in_flight()
+    |> publish_counts()
+    |> end_initial_load(:just_read)
+  end
+
+  defp read_http_data(socket, opts) do
     # The viewer asked for a page of rows: their permission is read again
     # before the query is built, and the rows are drawn masked, whatever was
     # peeked at in the rows they replace.
@@ -2949,7 +2988,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   # those entries are handed over. The scan-cap budget and the masked-search
   # gating read that cache, and so does Ash when it runs the query.
   defp start_http_stats_read(socket, window_fun) do
-    if connected?(socket) do
+    if connected?(socket) and not Offline.away?() do
       context = %{
         tenant_id: socket.assigns.tenant_id,
         filters: socket.assigns.filters,
@@ -3275,7 +3314,11 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     """
   end
 
-  defp simulation_run_label(%{run_id: id, tenant_id: tenant_id} = assigns) do
+  defp simulation_run_label(assigns) do
+    if Offline.away?(), do: "Open the simulation run", else: read_simulation_run_label(assigns)
+  end
+
+  defp read_simulation_run_label(%{run_id: id, tenant_id: tenant_id} = assigns) do
     opts = [actor: assigns.current_user, tenant: tenant_id, load: [:simulation], error?: false]
 
     case Ash.get(SimulationRun, id, opts) do
@@ -3955,9 +3998,10 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     tenant_id = socket.assigns[:tenant_id]
 
     # Validate UUID format before querying
-    case Ecto.UUID.cast(exchange_id) do
-      {:ok, _uuid} -> fetch_exchange_by_id(socket, exchange_id, current_user, tenant_id)
-      :error -> socket
+    with false <- Offline.away?(), {:ok, _uuid} <- Ecto.UUID.cast(exchange_id) do
+      fetch_exchange_by_id(socket, exchange_id, current_user, tenant_id)
+    else
+      _not_to_be_read -> socket
     end
   end
 

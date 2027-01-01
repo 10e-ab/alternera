@@ -161,7 +161,8 @@ The children, in start order:
   `Workers.HourlyPartitionBoot` (creates the partitions ahead of tenants
   with hour partitions in its `init` and leaves no process), the resource repo and
   `Resources.Cache` (above), `SsrfAllowlist.Loader`,
-  `SSL.TrustStore.Loader`, Oban and `DNSCluster`.
+  `SSL.TrustStore.Loader`, Oban, `DatabaseHealth.JobPause` and
+  `DNSCluster`.
 * Sessions: `LiveViewRegistry` (LiveView pause states), the
   `Editing.SessionRegistry`, `Review.SessionRegistry` and
   `Editing.SessionWatchRegistry` registries, `Editing.SessionCrashes`

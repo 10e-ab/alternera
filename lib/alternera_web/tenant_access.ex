@@ -133,7 +133,7 @@ defmodule AlterneraWeb.TenantAccess do
   # From the copy in memory while the database is away. A tenant it does not
   # have is read as before, and so refused as one that cannot be read.
   defp fetch_tenant(tenant_id) do
-    case SignInCopy.answers?() && SignInCopy.tenant(tenant_id) do
+    case SignInCopy.away?() && SignInCopy.tenant(tenant_id) do
       %{} = tenant -> {:ok, tenant}
       _none -> TenantCache.fetch(tenant_id)
     end

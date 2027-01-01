@@ -88,8 +88,14 @@ defmodule AlterneraWeb.Live.Hooks.AssistantHook do
 
   @component_id "assistant-sidebar"
 
-  @doc "Whether the sidebar is offered to `user` now, in their current tenant."
+  @doc """
+  Whether the sidebar is offered to `user` now, in their current tenant. Not on
+  a page opened while the database is away: a conversation is kept there. On
+  one that was open before it stays, with what is typed in it.
+  """
   @spec offered?(term()) :: boolean()
+  def offered?(%{__metadata__: %{opened_offline: true}}), do: false
+
   def offered?(%{id: _, current_tenant_id: tenant_id} = user),
     do: Access.offered?(user, tenant_id)
 

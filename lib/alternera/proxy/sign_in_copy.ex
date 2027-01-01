@@ -32,6 +32,13 @@ defmodule Alternera.Proxy.SignInCopy do
   (`changed/1`), which every other node is sent as well. A node that has lost
   the database while the others have it so still learns that a client was
   turned off. A node that has lost both keeps what it had.
+
+  ## People
+
+  It also holds users' password hashes and their sessions, for signing in to
+  Alternera itself (`AlterneraWeb.OfflineSignIn`). What is decided about a
+  session while the database is away is kept in `SignInCopy.Pending` until it
+  can be written.
   """
 
   require Logger
@@ -39,14 +46,20 @@ defmodule Alternera.Proxy.SignInCopy do
   alias Alternera.Accounts.ApiKey
   alias Alternera.Accounts.Client
   alias Alternera.Accounts.User
+  alias Alternera.HeaderUtils
   alias Alternera.Proxy.DatabaseHealth
   alias Alternera.Proxy.DatabaseHealth.Waiting
   alias Alternera.Proxy.SignInCopy.Loader
+  alias Alternera.Proxy.SignInCopy.Pending
   alias Alternera.Proxy.SignInCopy.Rows
+  alias Alternera.Proxy.SignInCopy.TakenAccess
 
   @table :proxy_sign_in_copy
   @loaded {__MODULE__, :loaded}
   @wait_ms 2_000
+
+  # What access can be taken from while the database is away.
+  @access_kinds [:user, :api_key, :client, :client_key]
 
   @doc "Creates the table if it does not exist. Called with `Authenticator.init_cache/0`."
   @spec init_cache() :: :ok
@@ -64,9 +77,28 @@ defmodule Alternera.Proxy.SignInCopy do
   @spec loaded?() :: boolean()
   def loaded?, do: :persistent_term.get(@loaded, false)
 
-  @doc "Whether an answer comes from the copy now, and not from the database."
+  @doc """
+  Whether an answer comes from the copy now, and not from the database: that is
+  away, or does not have yet what was decided while it was (`Pending.any?/0`).
+  """
   @spec answers?() :: boolean()
-  def answers?, do: not DatabaseHealth.readable?() and loaded?()
+  def answers?, do: loaded?() and (not DatabaseHealth.readable?() or Pending.any?())
+
+  @doc """
+  Whether the database cannot be read, and this copy can. A page asks this, not
+  `answers?/0`: with a decision that still waits, as after a sign-in to a
+  database that cannot save, everything but sign-ins is read as usual.
+  """
+  @spec away?() :: boolean()
+  def away?, do: loaded?() and not DatabaseHealth.readable?()
+
+  @doc """
+  Whether what is decided about sign-ins is kept until it can be written
+  (`SignInCopy.Pending`): the database is away, or answers and cannot save. A
+  sign-in has to write a session.
+  """
+  @spec keeps_decisions?() :: boolean()
+  def keeps_decisions?, do: loaded?() and (answers?() or not DatabaseHealth.up?())
 
   @doc """
   `from_database.()`, or `from_copy.()` while the database is away
@@ -78,7 +110,7 @@ defmodule Alternera.Proxy.SignInCopy do
   def read(from_database, from_copy) do
     cond do
       not loaded?() -> from_database.()
-      not DatabaseHealth.readable?() -> from_copy.()
+      answers?() -> from_copy.()
       true -> ask(from_database, from_copy)
     end
   end
@@ -263,7 +295,7 @@ defmodule Alternera.Proxy.SignInCopy do
          true <- Plug.Crypto.secure_compare(hash, key.api_key_hash),
          true <- usable?(key),
          %{disabled: disabled} = user when disabled != true <- row(:user, key.user_id),
-         {:ok, memberships} <- memberships(user.id) do
+         {:ok, memberships} <- api_memberships(user.id) do
       {:ok,
        Ash.Resource.set_metadata(user, %{
          api_key: key,
@@ -280,18 +312,254 @@ defmodule Alternera.Proxy.SignInCopy do
       (key.tenant_id == nil or match?(%{disabled: false}, tenant(key.tenant_id)))
   end
 
-  defp memberships(user_id) do
-    all =
-      [{{{:membership, :_}, %{user_id: user_id}}, [], [{:element, 2, :"$_"}]}]
-      |> select()
-      |> Enum.map(&struct(Rows.schema(:membership), &1))
-
-    {guest, member} = Enum.split_with(all, &(&1.role == :guest))
+  defp api_memberships(user_id) do
+    {guest, member} = all_memberships(user_id)
 
     if guest != [] and member == [],
       do: :error,
       else: {:ok, Enum.reject(member, & &1.disabled)}
   end
+
+  defp all_memberships(user_id) do
+    [{{{:membership, :_}, %{user_id: user_id}}, [], [{:element, 2, :"$_"}]}]
+    |> select()
+    |> Enum.map(&struct(Rows.schema(:membership), &1))
+    |> Enum.split_with(&(&1.role == :guest))
+  end
+
+  # -- people ------------------------------------------------------------------
+
+  @doc "The user `id`, or nil."
+  @spec user(String.t()) :: User.t() | nil
+  def user(id), do: row(:user, id)
+
+  @doc "The user with this address, whatever its case, or nil."
+  @spec user_by_email(String.t()) :: User.t() | nil
+  def user_by_email(email), do: user(found(:email, HeaderUtils.lower_value(email)))
+
+  @doc "The super admin that `admin` signs in as (`Alternera.Admin.super_admin/0`), or nil."
+  @spec super_admin() :: User.t() | nil
+  def super_admin do
+    [{{{:user, :_}, %{is_super_admin: true, disabled: false}}, [], [{:element, 2, :"$_"}]}]
+    |> select()
+    |> Enum.reject(&Pending.taken(:user, &1.id))
+    |> Enum.min_by(&{DateTime.to_unix(&1.inserted_at, :microsecond), &1.id}, fn -> nil end)
+    |> case do
+      nil -> nil
+      user -> row(:user, user.id)
+    end
+  end
+
+  @doc "The addresses of the installation's administrators who are not turned off."
+  @spec administrators() :: [String.t()]
+  def administrators do
+    for user <-
+          select([
+            {{{:user, :_}, %{is_super_admin: true, disabled: false}}, [], [{:element, 2, :"$_"}]}
+          ]),
+        Pending.taken(:user, user.id) == nil,
+        do: to_string(user.email)
+  end
+
+  @doc "A user's enabled memberships in enabled tenants, each with its `tenant`. A guest's are left out."
+  @spec memberships(String.t()) :: [struct()]
+  def memberships(user_id) do
+    {_guest, member} = all_memberships(user_id)
+
+    for %{disabled: false} = membership <- member,
+        %{disabled: false} = tenant <- [tenant(membership.tenant_id)],
+        do: %{membership | tenant: tenant}
+  end
+
+  @doc "Whether the user has memberships, and is a guest in all of them."
+  @spec guest_only?(User.t()) :: boolean()
+  def guest_only?(%{is_super_admin: true}), do: false
+  def guest_only?(%{id: id}), do: match?({[_ | _], []}, all_memberships(id))
+
+  @doc "How a token names the user `user_id`."
+  @spec subject(String.t()) :: String.t()
+  defdelegate subject(user_id), to: Rows
+
+  @doc "Whether the session of `user_id` with this token id is a good one."
+  @spec session?(String.t(), String.t()) :: boolean()
+  def session?(jti, user_id) do
+    case Pending.session(jti) do
+      :ended -> false
+      {:begun, password} -> password?(user_id, password)
+      nil -> field(raw(:session, jti), :subject) == subject(user_id)
+    end
+  end
+
+  # Another node may have sent a new password since.
+  defp password?(user_id, mark) do
+    case user(user_id) do
+      %{hashed_password: hash} when is_binary(hash) -> Pending.password_mark(hash) == mark
+      _nobody -> false
+    end
+  end
+
+  @doc "Puts what `Pending` has written in the copy, ahead of the next read."
+  @spec note(Pending.entry()) :: :ok
+  def note(%{kind: :session} = entry) do
+    row = %{id: entry.jti, subject: subject(entry.user_id), expires_at: entry.expires_at}
+
+    if loaded?() and password?(entry.user_id, entry.password),
+      do: :ets.insert(@table, Rows.objects(:session, row))
+
+    :ok
+  end
+
+  def note(%{kind: :signed_out} = entry) do
+    :ets.delete(@table, {:session, entry.jti})
+    :ok
+  end
+
+  def note(%{kind: :taken, of: {kind, id}}) do
+    if row = value({kind, id}),
+      do: :ets.insert(@table, {{kind, id}, TakenAccess.turned_off(kind, row)})
+
+    :ok
+  end
+
+  # -- taking access away --------------------------------------------------------
+
+  @typedoc """
+  Something that signs in. `of` is a key's user or client, and `taken` says who
+  took its access during this outage.
+  """
+  @type access :: %{
+          kind: TakenAccess.kind(),
+          id: String.t(),
+          name: String.t(),
+          of: String.t() | nil,
+          tenants: [String.t()],
+          taken: nil | %{by: String.t(), at: DateTime.t()}
+        }
+
+  @doc """
+  The users, API keys, clients and clients' keys that sign in and whose name,
+  address or owner has `text` in it, whatever its case, and those whose access
+  was taken during the outage. At most `limit`, by name.
+  """
+  @spec find_access(String.t(), pos_integer()) :: [access()]
+  def find_access(text, limit) do
+    text = text |> String.trim() |> HeaderUtils.lower_value()
+
+    if text == "" do
+      []
+    else
+      @access_kinds
+      |> Enum.flat_map(&accesses/1)
+      |> Enum.filter(&(HeaderUtils.lower_value("#{&1.name} #{&1.of}") =~ text))
+      |> Enum.sort_by(&{HeaderUtils.lower_value(&1.name), &1.kind, &1.id})
+      |> Enum.take(limit)
+    end
+  end
+
+  # As they are in the database: one that was off before has nothing to take.
+  defp accesses(kind) do
+    off = if kind in [:user, :api_key], do: %{disabled: true}, else: %{active: false}
+
+    for row <- select([{{{kind, :_}, :"$1"}, [], [:"$1"]}]),
+        not match_off?(row, off),
+        access = access(kind, row),
+        do: access
+  end
+
+  defp match_off?(row, off), do: Enum.all?(off, fn {field, value} -> row[field] == value end)
+
+  defp access(:user, user) do
+    tenants = for membership <- memberships(user.id), do: membership.tenant.name
+    access(:user, user, user.name || to_string(user.email), to_string(user.email), tenants)
+  end
+
+  # The assistant's own, which end with its conversation.
+  defp access(:api_key, %{conversation_id: id}) when id != nil, do: nil
+
+  defp access(:api_key, key) do
+    owner = raw(:user, key.user_id)
+    access(:api_key, key, key.name, owner && to_string(owner.email), tenant_names(key.tenant_id))
+  end
+
+  defp access(:client, client) do
+    name = client.display_name || client.username
+    access(:client, client, name, client.username, tenant_names(client.tenant_id))
+  end
+
+  defp access(:client_key, key) do
+    client = raw(:client, key.client_id)
+    # A node that runs older code during a deploy sends rows without the name.
+    name = key[:name] || "Key"
+    of = client && (client.display_name || client.username)
+    access(:client_key, key, name, of, tenant_names(key.tenant_id))
+  end
+
+  defp access(kind, row, name, of, tenants) do
+    taken = Pending.taken(kind, row.id)
+
+    %{
+      kind: kind,
+      id: row.id,
+      name: name || "",
+      of: of,
+      tenants: tenants,
+      taken: taken && Map.take(taken, [:by, :at])
+    }
+  end
+
+  defp tenant_names(nil), do: []
+  defp tenant_names(id), do: for(%{name: name} <- [tenant(id)], do: name)
+
+  @doc """
+  Takes a user's, a key's or a client's access away on every node, in the name
+  of `by`, a super admin who is not that user. For while the database is away:
+  with it, the ordinary pages do this. In effect on this node when it answers.
+  """
+  @spec take_access(TakenAccess.kind(), String.t(), User.t()) :: :ok | {:error, String.t()}
+  def take_access(kind, id, by) when kind in @access_kinds and is_binary(id) do
+    row = raw(kind, id)
+
+    cond do
+      not keeps_decisions?() ->
+        {:error, "The database is back: use the ordinary pages."}
+
+      not match?(%{is_super_admin: true, disabled: false}, raw(:user, by.id)) ->
+        {:error, "Only an administrator of the installation can do this."}
+
+      kind == :user and id == by.id ->
+        {:error, "You cannot block yourself."}
+
+      row == nil ->
+        {:error, "It does not exist any more."}
+
+      true ->
+        by_name = by.name || to_string(by.email)
+        Logger.warning("[SignInCopy] #{by_name} takes access from the #{kind} #{id}")
+
+        Pending.add(:taken, %{
+          of: {kind, id},
+          name: (access(kind, row) || %{name: id}).name,
+          owner: owner(kind, row),
+          by_id: by.id,
+          by: by_name
+        })
+    end
+  end
+
+  defp owner(:api_key, key), do: key.user_id
+  defp owner(:client_key, key), do: key.client_id
+  defp owner(_kind, row), do: row.id
+
+  @doc """
+  What a client certificate matched, unless its client was turned off during
+  the outage, which the store of certificates does not know.
+  """
+  @spec certificate(result) :: result | {:error, :user_inactive} when result: term()
+  def certificate({:ok, %{client_id: client_id}} = matched) do
+    if Pending.taken(:client, client_id), do: {:error, :user_inactive}, else: matched
+  end
+
+  def certificate(refused), do: refused
 
   # -- the table ---------------------------------------------------------------
 
@@ -389,6 +657,12 @@ defmodule Alternera.Proxy.SignInCopy do
       nil -> nil
       row -> struct(Rows.schema(kind), row)
     end
+  end
+
+  # As the database will have it when what was decided is written.
+  defp raw(kind, id) when kind in @access_kinds do
+    row = value({kind, id})
+    if row && Pending.taken(kind, id), do: TakenAccess.turned_off(kind, row), else: row
   end
 
   defp raw(kind, id), do: value({kind, id})

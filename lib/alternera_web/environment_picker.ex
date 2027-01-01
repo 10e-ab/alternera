@@ -21,12 +21,14 @@ defmodule AlterneraWeb.EnvironmentPicker do
   `handle_params`; otherwise both are nil and the header shows no picker.
   The tenant's environments are read once per mount (a tenant switch
   navigates, which mounts again) and again when the Environments tab
-  changes them.
+  changes them. While the database is away the page shows no picker, or the
+  one it had.
   """
 
   import Phoenix.Component, only: [assign: 3]
   import Phoenix.LiveView, only: [attach_hook: 4, connected?: 1]
 
+  alias Alternera.Proxy.SignInCopy
   alias AlterneraWeb.Components.EnvironmentTag
 
   @none "none"
@@ -75,8 +77,11 @@ defmodule AlterneraWeb.EnvironmentPicker do
       socket
       |> follow_params()
       |> attach_hook(:environment_picker_reload, :handle_info, fn
-        {:environments_tab_notify, {:success, _message}}, socket -> {:cont, load(socket)}
-        _message, socket -> {:cont, socket}
+        {:environments_tab_notify, {:success, _message}}, socket ->
+          {:cont, if(SignInCopy.away?(), do: socket, else: load(socket))}
+
+        _message, socket ->
+          {:cont, socket}
       end)
     else
       socket
@@ -118,7 +123,7 @@ defmodule AlterneraWeb.EnvironmentPicker do
     user = socket.assigns[:current_user]
     tenant_id = socket.assigns[:current_tenant_id]
 
-    if user && tenant_id do
+    if user && tenant_id && not SignInCopy.away?() do
       tenant_id
       |> EnvironmentTag.stages(user)
       |> Enum.map(&Map.take(&1, [:id, :name, :color, :source]))

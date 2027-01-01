@@ -102,6 +102,9 @@ defmodule AlterneraWeb do
     quote do
       use Phoenix.LiveView
 
+      # What the page does while the database is away
+      @before_compile {AlterneraWeb.OfflineWrap, :live_view}
+
       # Safe parameter parsing utilities
       alias AlterneraWeb.SafeParams
 
@@ -112,6 +115,8 @@ defmodule AlterneraWeb do
   def live_component do
     quote do
       use Phoenix.LiveComponent
+
+      @before_compile {AlterneraWeb.OfflineWrap, :live_component}
 
       # Safe parameter parsing utilities
       alias AlterneraWeb.SafeParams

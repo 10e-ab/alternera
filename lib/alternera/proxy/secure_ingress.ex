@@ -55,6 +55,7 @@ defmodule Alternera.Proxy.SecureIngress do
   alias Alternera.Proxy.SecureIngress.Preamble
   alias Alternera.Proxy.SecureIngress.SessionTickets
   alias Alternera.Proxy.SecureIngress.TlsInTls
+  alias Alternera.Proxy.SignInCopy
   alias Alternera.Proxy.Streaming.H1Grammar
   alias Alternera.SSL.EndpointCertificateProvisioner
   alias Alternera.SSL.KeyExchangePolicy
@@ -520,7 +521,7 @@ defmodule Alternera.Proxy.SecureIngress do
       {:ok, peer_der} ->
         fingerprint = X509.fingerprint(peer_der)
 
-        case ProxyClientCertStore.match(peer_der) do
+        case SignInCopy.certificate(ProxyClientCertStore.match(peer_der)) do
           {:ok, entry} ->
             # Unified auth model: with auth_match :all and :ip among the
             # user's methods, the source IP must ALSO be on the user's

@@ -9,6 +9,7 @@ defmodule AlterneraWeb.Layouts do
   import AlterneraWeb.Components.CommandPalette
   import AlterneraWeb.Components.Sidebar
 
+  alias Alternera.Proxy.SignInCopy
   alias AlterneraWeb.Live.Hooks.AssistantHook
   alias AlterneraWeb.ProxyMonitor.UrlHelpers
 
@@ -23,7 +24,8 @@ defmodule AlterneraWeb.Layouts do
   rendered only when the feature is on, a user is signed in and the page is
   a LiveView of the `:authenticated_routes` live_session, the pages it
   outlives navigations between. Nothing otherwise, which is the page as it
-  was before the Workbench.
+  was before the Workbench, and nothing while the database is away: every
+  item in it is read from there.
 
   A root LiveView next to the page's, not nested in it: a live navigation
   replaces only the page's LiveView, so this one is kept. `live_render/3`
@@ -40,7 +42,8 @@ defmodule AlterneraWeb.Layouts do
 
   defp workbench?(%Plug.Conn{assigns: %{current_user: user}, private: private})
        when not is_nil(user) do
-    match?({_view, _opts, %{name: :authenticated_routes}}, private[:phoenix_live_view])
+    match?({_view, _opts, %{name: :authenticated_routes}}, private[:phoenix_live_view]) and
+      not SignInCopy.away?()
   end
 
   defp workbench?(_conn), do: false
@@ -335,6 +338,10 @@ defmodule AlterneraWeb.Layouts do
           id="layout-banners"
           class={assistant_sidebar_open?(@current_user) && "sm:mr-[28rem]"}
         >
+          <AlterneraWeb.Components.DatabaseBanner.banner
+            current_user={@current_user}
+            link={@current_uri != "/database-outage"}
+          />
           <div
             :for={notification <- Enum.take(@persistent_notifications, persistent_banner_cap())}
             data-persistent-notification={notification.severity}
@@ -735,6 +742,7 @@ defmodule AlterneraWeb.Layouts do
         </:group>
       </.actions_menu>
     </header>
+    <AlterneraWeb.Components.DatabaseBanner.banner current_user={@current_user} link={false} />
     <main class="px-4 sm:px-6 lg:px-8 py-6 max-w-5xl mx-auto">
       {render_slot(@inner_block)}
     </main>

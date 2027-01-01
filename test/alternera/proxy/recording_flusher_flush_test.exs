@@ -77,7 +77,9 @@ defmodule Alternera.Proxy.RecordingFlusherFlushTest do
   test "ends while rows keep arriving", %{pid: pid} do
     for id <- 1..25, do: EndlessBuffer.put(id)
 
-    assert GenServer.call(pid, :flush, 2_000) == {:ok, 25}
+    # A tick of the flusher's may have written some of those that came meanwhile.
+    assert {:ok, flushed} = GenServer.call(pid, :flush, 2_000)
+    assert flushed >= 25
     refute Enum.any?(1..25, &EndlessBuffer.waiting?/1)
     assert EndlessBuffer.buffered_count() == 25
 

@@ -44,6 +44,7 @@ defmodule Alternera.Proxy.RecordingAndCleanupSupervisor do
   """
   use Supervisor
 
+  alias Alternera.Proxy.DatabaseHealth.OutageMail
   alias Alternera.Proxy.Interceptors.PipelineHook
   alias Alternera.Proxy.Interceptors.TestHook
 
@@ -66,10 +67,15 @@ defmodule Alternera.Proxy.RecordingAndCleanupSupervisor do
         # shutdown with the database away goes to the spool, and the health
         # check is what tells them that it is away.
         Alternera.Proxy.RecordingSpool,
+        Alternera.Proxy.DatabaseHealth.Declaration,
         Alternera.Proxy.DatabaseHealth,
         # What signs clients in while the database is away. After the health
         # check, which it asks before it reads.
-        Alternera.Proxy.SignInCopy.Loader
+        Alternera.Proxy.SignInCopy.Loader,
+        Alternera.Proxy.SignInCopy.Pending,
+        # Tells the administrators of an outage, from what the ones above hold.
+        OutageMail.group_child(),
+        OutageMail
       ] ++
         PipelineHook.recording_children() ++
         exchange_buffer_child() ++

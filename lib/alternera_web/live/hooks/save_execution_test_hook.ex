@@ -28,6 +28,7 @@ defmodule AlterneraWeb.Live.Hooks.SaveExecutionTestHook do
   require Logger
 
   alias AlterneraWeb.Components.SavePipelineTest
+  alias AlterneraWeb.OfflineGuard
 
   @event "save_execution_test"
 
@@ -51,8 +52,14 @@ defmodule AlterneraWeb.Live.Hooks.SaveExecutionTestHook do
     user = socket.assigns[:current_user]
     source = "SaveExecutionTest #{inspect(socket.view)}"
 
-    {:halt,
-     SavePipelineTest.save(socket, exchange_id, pipeline_id, user, tenant_id, source: source)}
+    save = fn ->
+      {:noreply,
+       SavePipelineTest.save(socket, exchange_id, pipeline_id, user, tenant_id, source: source)}
+    end
+
+    # A hook runs outside the page's own `handle_event/3`, and its guard.
+    {:noreply, socket} = OfflineGuard.event(socket, save)
+    {:halt, socket}
   end
 
   defp handle_event(@event, params, socket) do

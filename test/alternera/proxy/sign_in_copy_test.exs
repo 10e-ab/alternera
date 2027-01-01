@@ -7,8 +7,8 @@ defmodule Alternera.Proxy.SignInCopyTest do
   # health check and copy are global.
   use AlterneraWeb.ConnCase, async: false
 
-  import Alternera.SpoolHelpers, only: [key: 0, replace_spool: 0]
   import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
+  import Alternera.OutageHelpers
   import Alternera.TestHelpers
   import ExUnit.CaptureLog
 
@@ -23,8 +23,6 @@ defmodule Alternera.Proxy.SignInCopyTest do
   alias Alternera.Proxy.DatabaseHealth
   alias Alternera.Proxy.DatabaseHealth.Waiting
   alias Alternera.Proxy.GrantedClients
-  alias Alternera.Proxy.RecordingAndCleanupSupervisor
-  alias Alternera.Proxy.RecordingOutage
   alias Alternera.Proxy.RequestEnvironment
   alias Alternera.Proxy.ReverseSignIn
   alias Alternera.Proxy.SignInCopy
@@ -34,63 +32,14 @@ defmodule Alternera.Proxy.SignInCopyTest do
   alias Alternera.Testing.TestsStorage
   alias Alternera.Vault
 
-  @on %{enabled: true, spool_max_bytes: 1_073_741_824}
-  @gone {:error, %RuntimeError{message: "connection refused"}}
-
   setup do
-    vault = Application.get_env(:alternera, Vault)
-
-    Application.put_env(:alternera, Vault,
-      ciphers: [default: {Cloak.Ciphers.AES.GCM, tag: "T", key: key(), iv_length: 12}]
-    )
-
-    Alternera.RecordingBuffers.suspend()
-    # Another test, or a slow insert of one, may have left it set.
-    RecordingOutage.database_up()
-    :ok = Supervisor.terminate_child(RecordingAndCleanupSupervisor, DatabaseHealth)
-    replace_spool()
-    answers = start_supervised!({Agent, fn -> {:ok, %{rows: [[false]]}} end})
-    ask = fn _sql, _params -> Agent.get(answers, & &1) end
-    start_supervised!({DatabaseHealth, interval: 5, connect: fn -> {:ok, ask} end, pool: ask})
-
-    on_exit(fn ->
-      DatabaseOfflineMode.clear()
-      # The loader hears of it from the topic; the next test must not find rows.
-      DatabaseOfflineMode.put(DatabaseOfflineMode.defaults())
-      Loader.settle()
-      Application.put_env(:alternera, Vault, vault)
-      {:ok, _pid} = Supervisor.restart_child(RecordingAndCleanupSupervisor, DatabaseHealth)
-      RecordingOutage.database_up()
-    end)
-
+    answers = start_health_check()
     raise_module_level(SignInCopy, :error)
     raise_module_level(Loader, :error)
     raise_module_level(Persistent, :error)
     raise_module_level(RaiseAlert, :error)
     tenant = create_tenant()
     %{tenant: tenant, answers: answers}
-  end
-
-  defp turn_on do
-    DatabaseOfflineMode.put(@on)
-    assert_eventually(fn -> assert SignInCopy.loaded?() and DatabaseHealth.active?() end)
-  end
-
-  # From the first check without an answer the copy signs clients in.
-  defp go_away(ctx) do
-    Loader.settle()
-    Agent.update(ctx.answers, fn _ -> @gone end)
-    assert_eventually(fn -> assert SignInCopy.answers?() end, timeout: 3_000)
-  end
-
-  defp go_offline(ctx) do
-    go_away(ctx)
-    assert_eventually(fn -> assert DatabaseHealth.offline?() end, timeout: 3_000)
-  end
-
-  defp come_back(ctx) do
-    Agent.update(ctx.answers, fn _ -> {:ok, %{rows: [[false]]}} end)
-    assert_eventually(fn -> assert DatabaseHealth.readable?() end, timeout: 3_000)
   end
 
   # What `fun` answers, having asked the database nothing.
@@ -526,6 +475,25 @@ defmodule Alternera.Proxy.SignInCopyTest do
             assert [_seconds] = get_resp_header(conn, "retry-after")
           end
         end)
+      end)
+    end
+
+    test "the API of a read-only database reads, and refuses a save with a reason", ctx do
+      turn_on()
+      make_read_only(ctx)
+
+      capture_log(fn ->
+        refute (ctx.conn |> with_key(ctx.key) |> get("/api/json/clients")).status == 503
+        conn = ctx.conn |> with_key(ctx.key) |> delete("/api/json/clients/#{Ash.UUID.generate()}")
+        assert %{"error" => "The database is read-only" <> _} = json_response(conn, 503)
+
+        # What is reset is in this node's memory.
+        conn =
+          ctx.conn
+          |> with_key(ctx.key)
+          |> post("/api/system/reset-rate-limits", %{"tenant_id" => Ash.UUID.generate()})
+
+        refute conn.status == 503
       end)
     end
 

@@ -74,6 +74,9 @@ defmodule Alternera.Accounts.Hooks do
   """
   @callback user_access_changed(user_id :: String.t()) :: term()
 
+  @doc "Tells that a session of the user was begun or ended, once it is saved."
+  @callback user_sessions_changed(user_id :: String.t()) :: term()
+
   @doc "`MaskedSearch.pattern_problems/1`: the mask patterns that cannot be saved, with why."
   @callback mask_pattern_problems(patterns :: [String.t()]) :: [{String.t(), String.t()}]
 
@@ -115,6 +118,9 @@ defmodule Alternera.Accounts.Hooks do
 
   @doc "See `c:user_access_changed/1`."
   def user_access_changed(user_id), do: impl().user_access_changed(user_id)
+
+  @doc "See `c:user_sessions_changed/1`."
+  def user_sessions_changed(user_id), do: impl().user_sessions_changed(user_id)
 
   @doc "See `c:mask_pattern_problems/1`."
   def mask_pattern_problems(patterns), do: impl().mask_pattern_problems(patterns)
