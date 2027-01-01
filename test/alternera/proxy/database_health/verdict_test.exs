@@ -35,9 +35,29 @@ defmodule Alternera.Proxy.DatabaseHealth.VerdictTest do
     assert %{state: :offline, reason: "refused", since: %DateTime{}} = offline
   end
 
+  test "one check without an answer is enough to read elsewhere, whatever was just saved" do
+    online = Verdict.new(false)
+    assert Verdict.readable?(online)
+    refute Verdict.readable?(rounds(online, [Map.put(@no_answer, :last_ok, 99_900)]))
+    assert Verdict.readable?(rounds(online, [@no_answer, @answers]))
+    assert Verdict.readable?(rounds(online, [@full, @full, @full]))
+
+    offline = rounds(online, [@no_answer, @no_answer, @no_answer])
+    refute Verdict.readable?(rounds(offline, [@answers]))
+    assert Verdict.readable?(rounds(offline, [@answers, @answers, @answers]))
+  end
+
   test "a recording that was saved just now outweighs the probe" do
     saved = Map.put(@no_answer, :last_ok, 103_900)
     assert rounds(Verdict.new(false), [@no_answer, @no_answer, saved]).state == :online
+  end
+
+  test "the pool is asked when it may be the probe alone that fails" do
+    online = Verdict.new(false)
+    assert Verdict.ask_pool?(online, 99_000, 100_000)
+    refute Verdict.ask_pool?(online, 90_000, 100_000)
+    assert Verdict.ask_pool?(rounds(online, [@no_answer, @no_answer]), 90_000, 100_000)
+    assert Verdict.ask_pool?(Verdict.new(true), 90_000, 100_000)
   end
 
   test "three writes the server fails are cannot save, when it answers" do

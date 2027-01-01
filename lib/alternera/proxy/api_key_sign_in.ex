@@ -27,6 +27,8 @@ defmodule Alternera.Proxy.ApiKeySignIn do
   A failed read is logged and refuses the request as `{:unavailable,
   detail}`: the proxy could not check the key, which is not the client's
   failure, so `Proxy.ReverseSignIn` does not count it against the address.
+  With the Database offline mode on, `Proxy.SignInCopy` answers while the
+  database is away.
 
   Each attempt at a site, with a key or a token minted from one
   (`key_by_id/4`), is counted for the client's page (`Proxy.ClientUse`): a
@@ -62,6 +64,7 @@ defmodule Alternera.Proxy.ApiKeySignIn do
   alias Alternera.HeaderUtils
   alias Alternera.Proxy.ClientUse
   alias Alternera.Proxy.ReverseHeaders
+  alias Alternera.Proxy.SignInCopy
   alias Alternera.Proxy.TtlCache
   alias Alternera.Settings.Defaults
 
@@ -262,7 +265,10 @@ defmodule Alternera.Proxy.ApiKeySignIn do
     key = {:pairs, tenant_id}
 
     case TtlCache.fetch(@table, key, Defaults.client_api_key_cache_ttl_ms(), fn ->
-           load_pairs(tenant_id)
+           SignInCopy.read(
+             fn -> load_pairs(tenant_id) end,
+             fn -> {:ok, SignInCopy.pair_hashes(tenant_id)} end
+           )
          end) do
       {:ok, hashes} ->
         {:ok, hashes}
@@ -532,12 +538,18 @@ defmodule Alternera.Proxy.ApiKeySignIn do
   defp key_query({:key_id, id}), do: Ash.Query.filter(ClientApiKey, id == ^id)
   defp key_query({:hashes, hashes}), do: Ash.Query.filter(ClientApiKey, key_hash in ^hashes)
 
+  defp copied({:key_id, id}), do: List.wrap(SignInCopy.client_key(id))
+  defp copied({:hashes, hashes}), do: SignInCopy.client_keys(hashes)
+
   defp load(named) do
-    named
-    |> key_query()
-    |> Ash.Query.load(client: [:tenant])
-    |> Ash.read(actor: Alternera.SystemActor.new(), authorize?: false)
-    |> case do
+    from_database = fn ->
+      named
+      |> key_query()
+      |> Ash.Query.load(client: [:tenant])
+      |> Ash.read(actor: Alternera.SystemActor.new(), authorize?: false)
+    end
+
+    case SignInCopy.read(from_database, fn -> {:ok, copied(named)} end) do
       {:ok, []} ->
         {:error, "unknown key"}
 

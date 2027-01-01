@@ -50,6 +50,7 @@ defmodule Alternera.Proxy.AccessToken do
   alias Alternera.Proxy.ClientIdentityToken
   alias Alternera.Proxy.ClientNetworks
   alias Alternera.Proxy.JwtSignIn
+  alias Alternera.Proxy.SignInCopy
   alias Alternera.Proxy.SiteCache
 
   @typ "at+jwt"
@@ -221,7 +222,11 @@ defmodule Alternera.Proxy.AccessToken do
   defp port_part(_uri), do: ""
 
   defp lifetime(tenant_id) do
-    case Ash.get(Tenant, tenant_id, authorize?: false, not_found_error?: false) do
+    from_database = fn ->
+      Ash.get(Tenant, tenant_id, authorize?: false, not_found_error?: false)
+    end
+
+    case SignInCopy.read(from_database, fn -> {:ok, SignInCopy.tenant(tenant_id)} end) do
       {:ok, %Tenant{access_token_lifetime_s: lifetime_s}} ->
         {:ok, lifetime_s}
 

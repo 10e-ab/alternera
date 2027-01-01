@@ -36,12 +36,23 @@ defmodule AlterneraWeb.Plugs.CachedApiKeyAuth do
   therefore carries the key's tenant there, in memory only, as `LiveUserAuth`
   does for a tab's `?tenant_id=`. The policies still ask for the membership and
   the key's role. A key bound to no tenant keeps the user's default.
+
+  ## While the database is away
+
+  The key is checked against the copy in memory (`Proxy.SignInCopy`), with the
+  installation's Database offline mode on. The cache is then neither read nor
+  written: a subject from the copy carries its memberships, which an entry from
+  before does not, and every role check would otherwise ask the database.
+
+  `cache?: false` leaves the cache out always (the `:tenant_api` pipeline), and
+  then the actor keeps its own default tenant.
   """
 
   @behaviour Plug
 
   alias Alternera.Accounts.ApiKey
   alias Alternera.Accounts.ApiKeyCache
+  alias Alternera.Proxy.SignInCopy
   alias AshAuthentication.Strategy.ApiKey.Plug, as: ApiKeyPlug
 
   @impl true
@@ -49,11 +60,29 @@ defmodule AlterneraWeb.Plugs.CachedApiKeyAuth do
     inner_opts = ApiKeyPlug.init(opts)
     # Note: plug init/1 runs at compile time in router pipelines, so we cannot
     # read runtime config here. TTL is read in call/2 via persistent_term instead.
-    %{inner_opts: inner_opts}
+    %{inner_opts: inner_opts, cache?: Keyword.get(opts, :cache?, true)}
   end
 
   @impl true
-  def call(conn, %{inner_opts: inner_opts}) do
+  def call(conn, %{inner_opts: inner_opts, cache?: cache?}) do
+    cond do
+      SignInCopy.answers?() -> from_copy(conn, inner_opts, cache?)
+      cache? -> cached(conn, inner_opts)
+      true -> ApiKeyPlug.call(conn, inner_opts)
+    end
+  end
+
+  defp from_copy(conn, inner_opts, key_tenant?) do
+    with {:ok, api_key} <- extract_api_key(conn, inner_opts.header_prefix),
+         {:ok, user} <- SignInCopy.api_user(api_key) do
+      conn = conn |> Ash.PlugHelpers.set_actor(user) |> Plug.Conn.assign(inner_opts.assign, user)
+      if key_tenant?, do: act_in_key_tenant(conn, inner_opts.assign), else: conn
+    else
+      :error -> inner_opts.on_error.(conn, :invalid_api_key)
+    end
+  end
+
+  defp cached(conn, inner_opts) do
     ttl_ms = ApiKeyCache.ttl_ms()
     ApiKeyCache.ensure_table()
 

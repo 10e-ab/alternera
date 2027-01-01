@@ -8,7 +8,9 @@ defmodule Alternera.Resources.CacheTest do
   # async: false — the cache's ETS tables are the node's.
   use Alternera.DataCase, async: false
 
+  import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
   import Alternera.TestHelpers
+  import ExUnit.CaptureLog
 
   alias Alternera.Resources.Cache
   alias Alternera.Resources.Records
@@ -142,6 +144,92 @@ defmodule Alternera.Resources.CacheTest do
 
     assert {{:ok, _}, n} = queries(fn -> Cache.lookup(tenant_id, "finance.currency", "SEK") end)
     assert n > 0
+  end
+
+  test "a read that fails answers the copy that has expired, and nothing without one", %{
+    tenant_id: tenant_id,
+    ctx: ctx
+  } do
+    currency!(ctx, "SEK")
+    currency!(ctx, "NOK")
+    assert {:ok, sek} = Cache.lookup(tenant_id, "finance.currency", "SEK")
+
+    key = {tenant_id, "finance.currency", "SEK"}
+    :ets.update_element(@entries, key, {3, System.monotonic_time(:millisecond) - 1})
+
+    # Every read of it fails; the test's transaction takes this back.
+    Alternera.Repo.query!("ALTER TABLE resources_finance.currencies RENAME TO currencies_gone")
+
+    raise_module_level(Cache, :error)
+
+    log =
+      capture_log(fn ->
+        assert Cache.lookup(tenant_id, "finance.currency", "SEK") == {:ok, sek}
+        assert {:error, _} = Cache.lookup(tenant_id, "finance.currency", "NOK")
+      end)
+
+    assert log =~ "Resource lookup of finance.currency"
+  end
+
+  test "offline, a copy that has expired answers without a read, and nothing else does", %{
+    tenant_id: tenant_id,
+    ctx: ctx
+  } do
+    currency!(ctx, "SEK")
+    currency!(ctx, "NOK")
+    assert {:ok, sek} = Cache.lookup(tenant_id, "finance.currency", "SEK")
+    key = {tenant_id, "finance.currency", "SEK"}
+    :ets.update_element(@entries, key, {3, System.monotonic_time(:millisecond) - 1})
+
+    Alternera.Repo.wait_for_connection(false)
+    on_exit(fn -> Alternera.Repo.wait_for_connection(true) end)
+
+    assert queries(fn -> Cache.lookup(tenant_id, "finance.currency", "SEK") end) ==
+             {{:ok, sek}, 0}
+
+    raise_module_level(Cache, :error)
+
+    log =
+      capture_log(fn ->
+        assert queries(fn -> Cache.lookup(tenant_id, "finance.currency", "NOK") end) ==
+                 {{:error, :database_offline}, 0}
+      end)
+
+    assert log =~ "the database is offline"
+  end
+
+  test "offline, resources with a database of their own are still read", %{
+    tenant_id: tenant_id,
+    ctx: ctx
+  } do
+    currency!(ctx, "SEK")
+    assert {:ok, _sek} = Cache.lookup(tenant_id, "finance.currency", "SEK")
+    key = {tenant_id, "finance.currency", "SEK"}
+    :ets.update_element(@entries, key, {3, System.monotonic_time(:millisecond) - 1})
+
+    # Its own repo, which is not started here: the error shows that it was asked.
+    repo = Alternera.Resource.Repo
+    config = Application.get_env(:alternera_resource_sdk, repo)
+    shared = repo.put_dynamic_repo(repo)
+
+    Application.put_env(
+      :alternera_resource_sdk,
+      repo,
+      Keyword.put(config, :database, "elsewhere")
+    )
+
+    Alternera.Repo.wait_for_connection(false)
+
+    on_exit(fn ->
+      Application.put_env(:alternera_resource_sdk, repo, config)
+      Alternera.Repo.wait_for_connection(true)
+    end)
+
+    assert_raise Ash.Error.Unknown, ~r/Alternera.Resource.Repo because it was not started/, fn ->
+      Cache.lookup(tenant_id, "finance.currency", "SEK")
+    end
+
+    repo.put_dynamic_repo(shared)
   end
 
   test "a resource with cache off is never kept, and every lookup reads the database", %{

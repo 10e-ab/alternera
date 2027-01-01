@@ -26,8 +26,8 @@ defmodule Alternera.Pipelines.Store.Sweeper do
     * While the `persistent_store` licence is on, it deletes the expired
       rows of persistent stores (`Store.Persistent.sweep_expired/0`), and
       once at start and every #{60} minutes the rows of environments that
-      no longer exist (`Store.Persistent.sweep_deleted_environments/0`). Every
-      node does; two at once only race on rows both would delete. The test
+      no longer exist (`Store.Persistent.sweep_deleted_environments/0`), but
+      not while the database is offline (`Proxy.DatabaseHealth`). Every node does; two at once only race on rows both would delete. The test
       suite turns this off (`sweep_persistent: false`): the sweeper's
       process has no sandbox connection.
   """
@@ -44,6 +44,7 @@ defmodule Alternera.Pipelines.Store.Sweeper do
   alias Alternera.Pipelines.Store.Ring
   alias Alternera.Pipelines.Store.Scope
   alias Alternera.Pipelines.Store.Table
+  alias Alternera.Proxy.DatabaseHealth
 
   @interval_ms 10_000
   @batch 1_000
@@ -258,7 +259,8 @@ defmodule Alternera.Pipelines.Store.Sweeper do
     config = Application.get_env(:alternera, __MODULE__, [])
 
     if Keyword.get(config, :sweep_persistent, true) and
-         Licensing.feature_enabled?(:persistent_store) do
+         Licensing.feature_enabled?(:persistent_store) and
+         not DatabaseHealth.offline?() do
       # An error is logged where it happens.
       Persistent.sweep_expired()
       sweep_orphans(state)

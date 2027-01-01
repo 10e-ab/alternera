@@ -199,10 +199,10 @@ defmodule Alternera.Accounts.ApiKey do
 
   changes do
     # Disabling, re-roling or deleting a key must take effect on the next
-    # request, not up to api_key_cache_ttl_ms later. :create is excluded — a
-    # brand-new key cannot already be cached.
+    # request, not up to api_key_cache_ttl_ms later. A new key is in no cache,
+    # but the copy that answers while the database is away has to learn of it.
     change Alternera.Accounts.Changes.InvalidateApiKeyCache,
-      on: [:update, :destroy]
+      on: [:create, :update, :destroy]
   end
 
   multitenancy do
@@ -420,6 +420,26 @@ defmodule Alternera.Accounts.ApiKey do
   def role_weight(:developer), do: 2
   def role_weight(:log_viewer), do: 1
   def role_weight(_), do: 0
+
+  @doc """
+  The id of the key that `api_key` names and the hash its row has when it is
+  that key: what the API key strategy looks up and compares
+  (`GenerateApiKey` writes them), for a caller that has the row already
+  (`Proxy.SignInCopy`). `:error` for text that is no key.
+  """
+  @spec parse(String.t()) :: {:ok, String.t(), binary()} | :error
+  def parse(api_key) when is_binary(api_key) do
+    # 48 bytes are at most 65 characters in base 62, and a CRC32 at most 6.
+    with [_prefix, middle, crc32] when byte_size(middle) <= 65 and byte_size(crc32) <= 6 <-
+           String.split(api_key, "_", parts: 3),
+         {:ok, <<random::binary-size(32), id::binary-size(16)>> = token} <-
+           AshAuthentication.Base.bindecode62(middle),
+         true <- AshAuthentication.Base.encode62(:erlang.crc32(token)) == crc32 do
+      {:ok, Ecto.UUID.load!(id), :crypto.hash(:sha256, random <> id)}
+    else
+      _not_a_key -> :error
+    end
+  end
 
   @doc """
   The API key an actor authenticated with, or `nil` when it did not come from

@@ -55,14 +55,25 @@ checks it varies, and the difference is observable. `/mcp` and the
 JSON:API scopes use `Plugs.CachedApiKeyAuth`, which caches a successful
 authentication in ETS for a short TTL and drops a user's entries when a
 key is revoked, because the MCP protocol makes many rapid requests;
-`/api/system`, `/api/test` and the export/import API use the stock
-API-key plug and hit the database every time; `Plugs.RequireEnabledKeyTenant`
+`/api/system`, `/api/test` and the export/import API use the same plug with
+`cache?: false` and hit the database every time; `Plugs.RequireEnabledKeyTenant`
 follows it and refuses a key bound to a disabled tenant. JSON:API additionally
 accepts a session bearer token, since its pipeline loads one before it
 looks for a key. And the browser-facing downloads, `/export/*`,
 `/api/certificates/*` and the mock response bodies, are
 session-authenticated, not key-authenticated: they exist for a signed-in
 user clicking a link.
+
+While the database is offline with the offline mode on
+(<<recording-spool>>), `Plugs.DatabaseOffline` answers the API routes with a
+503, `retry-after: 30` and a sentence that says so, rather than let each wait
+for a connection. A route with `private: %{works_offline: true}` is let
+through: `/api/system/health`, `/pool-stats` and
+`/tenant-connection-stats/:tenant_id`, which read memory only, their key
+checked against the copy of <<sign-in-copy>>. On `/mcp`, `initialize`, `ping`
+and notifications are answered as usual, a `tools/call` with a tool error that
+says the database is offline, and any other method with a JSON-RPC error
+(`Plugs.McpNormalizeInput`).
 
 === JSON:API
 

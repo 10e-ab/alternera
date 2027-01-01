@@ -360,6 +360,24 @@ defmodule Alternera.Testing.TestMatcher do
     end
   end
 
+  @doc """
+  Reads the tenant's enabled tests and their compilation status into the caches
+  unless they are there. A failure is logged.
+  """
+  @spec warm(String.t()) :: :ok
+  def warm(tenant_id) do
+    TestsStorage.compiled_enabled?(tenant_id)
+    load_test_list(tenant_id)
+    :ok
+  rescue
+    error ->
+      Logger.error(
+        "[TestMatcher] Could not read the tests of tenant #{tenant_id} ahead: #{inspect(error)}"
+      )
+
+      :ok
+  end
+
   # The tenant's host index, loading the list first when it is not cached.
   # Only the index is copied out of ETS.
   defp load_host_index(tenant_id) do

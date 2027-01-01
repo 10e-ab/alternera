@@ -36,6 +36,10 @@ defmodule AlterneraWeb.Plugs.McpNormalizeInput do
   A tool that was renamed still answers a client's own key under its old name
   (`Assistant.RenamedTools`).
 
+  While the database is away (`Proxy.DatabaseHealth`) a session is opened and
+  kept, and every tool call and list is answered at once with an error that
+  says so (`answer_offline/3`).
+
   `DELETE /mcp` ends a session: its entry in `Alternera.Mcp.SessionStore`
   is removed when it is the calling key's user's, and the answer is 200, or
   400 without an `Mcp-Session-Id`.
@@ -60,6 +64,7 @@ defmodule AlterneraWeb.Plugs.McpNormalizeInput do
   alias Alternera.Mcp.SessionStore
   alias Alternera.Pipelines.PluginRegistry
   alias Alternera.Pipelines.PluginTools
+  alias Alternera.Proxy.DatabaseHealth
   alias Alternera.Proxy.Preparations.HideAssistantTraffic
   alias Alternera.Resources.Registry, as: ResourceRegistry
   alias Alternera.Settings
@@ -76,6 +81,45 @@ defmodule AlterneraWeb.Plugs.McpNormalizeInput do
   plug(:dispatch)
 
   post "/" do
+    if DatabaseHealth.offline?(),
+      do: answer_offline(conn, conn.params, get_mcp_session_id(conn)),
+      else: answer(conn)
+  end
+
+  @offline "The database is offline. No tool can read or change anything until it is back; " <>
+             "traffic goes on through the proxy. Try again later."
+
+  # What opens a session and keeps it needs no database.
+  @session_methods ["initialize", "ping", "notifications/initialized", "notifications/cancelled"]
+
+  defp answer_offline(conn, %{"method" => method} = params, session_id)
+       when method in @session_methods do
+    opts = Keyword.put(conn.assigns.router_opts, :tools, [])
+    Server.handle_post(conn, params, session_id, opts)
+  end
+
+  defp answer_offline(conn, %{"method" => "tools/call"} = params, _session_id) do
+    Logger.warning("[McpNormalizeInput] Refused a tool call: the database is offline")
+    tool_error(conn, params, @offline)
+  end
+
+  defp answer_offline(conn, params, _session_id) do
+    Logger.warning(
+      "[McpNormalizeInput] Refused #{inspect(params["method"])}: the database is offline"
+    )
+
+    body = %{
+      "jsonrpc" => "2.0",
+      "id" => params["id"],
+      "error" => %{"code" => -32_603, "message" => @offline}
+    }
+
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(200, Jason.encode!(body))
+  end
+
+  defp answer(conn) do
     session_id = get_mcp_session_id(conn)
     key = ApiKey.from_actor(Ash.PlugHelpers.get_actor(conn))
     params = conn.params |> normalize_params() |> current_name(key)

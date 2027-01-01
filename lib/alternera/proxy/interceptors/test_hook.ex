@@ -76,6 +76,10 @@ defmodule Alternera.Proxy.Interceptors.TestHook do
               {:ok, %{name: String.t(), client_id: String.t(), client_secret: String.t()}}
               | {:error, String.t()}
 
+  # Reads what a tenant's requests look up first into this node's caches, for
+  # it and each of its environments (`{id, source}`): `SignInCopy.Loader`.
+  @callback warm(binary(), [{String.t(), String.t()}]) :: :ok
+
   # What runs under the proxy's supervisors, at the place each list is asked for.
   @callback runtime_children() :: [Supervisor.child_spec() | module() | {module(), term()}]
   @callback service_children() :: [Supervisor.child_spec() | module() | {module(), term()}]
@@ -88,6 +92,10 @@ defmodule Alternera.Proxy.Interceptors.TestHook do
   @doc "Registers the implementation (`Proxy.Interceptors.load!/0`)."
   @spec register(module()) :: :ok
   def register(module), do: :persistent_term.put(__MODULE__, module)
+
+  @doc "Reads the tests and variables of a tenant and its environments into this node's caches."
+  @spec warm(binary(), [{String.t(), String.t()}]) :: :ok
+  def warm(tenant_id, environments), do: impl().warm(tenant_id, environments)
 
   @doc "Marks a request whose body was not read: body conditions do not match."
   @spec unavailable(map()) :: map()

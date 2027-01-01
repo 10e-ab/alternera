@@ -7,6 +7,7 @@ defmodule Alternera.Pipelines.ProxyHook do
 
   @behaviour Alternera.Proxy.Interceptors.PipelineHook
 
+  alias Alternera.Pipelines.ApiDefinitions.AccessTable
   alias Alternera.Pipelines.BodyMatch
   alias Alternera.Pipelines.CompilationSupervisor
   alias Alternera.Pipelines.Engine
@@ -24,6 +25,7 @@ defmodule Alternera.Pipelines.ProxyHook do
   alias Alternera.Pipelines.StepWatchdog
   alias Alternera.Pipelines.Store
   alias Alternera.Pipelines.Store.Flight
+  alias Alternera.Pipelines.Store.Limits
   alias Alternera.Pipelines.Store.ResponseFill
   alias Alternera.Pipelines.WireSecrets
   alias Alternera.Proxy.DraftCall
@@ -295,6 +297,21 @@ defmodule Alternera.Pipelines.ProxyHook do
 
         %{}
     end
+  end
+
+  @impl true
+  def warm(tenant_id, environments) do
+    Evaluator.get_evaluation_mode(tenant_id)
+    Engine.warm(tenant_id, environments)
+    AccessTable.entries(tenant_id, :live)
+    # Reads all of the tenant's stores' settings, whichever is asked for.
+    Limits.mode(tenant_id, {:named, ""})
+
+    for {id, source} <- environments do
+      AccessTable.entries(tenant_id, if(source == "saves", do: :saved, else: {:environment, id}))
+    end
+
+    :ok
   end
 
   @impl true

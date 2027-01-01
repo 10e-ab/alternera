@@ -300,7 +300,9 @@ What to expect:
 - The limits (entries, memory) hold for the whole store, not per
   instance.
 - If the database does not answer, a step that uses the store fails with
-  `store_unavailable`, which a try or On error can catch.
+  `store_unavailable`, which a try or On error can catch. With
+  [Database offline mode](database-offline-mode.md#pipelines) on it does
+  so at once, without waiting.
 - A cached response's body that is kept in a file cannot be stored;
   cache containers and the response cache keep their entries per
   instance, in memory, even in a persistent store.

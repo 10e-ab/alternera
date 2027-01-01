@@ -438,9 +438,11 @@ defmodule Alternera.Accounts.Client do
 
     # Disabling, deleting, regenerating a password or editing a client must
     # take effect on the next request, not up to auth_cache_ttl_ms later.
-    # :regenerate is an update action, so it is covered by :update.
+    # :regenerate is an update action, so it is covered by :update. A new
+    # client is in no cache, but the copy that signs clients in while the
+    # database is away has to learn of it (`Proxy.SignInCopy`).
     change {Alternera.Accounts.Changes.InvalidateClientAuthCache, field: :id},
-      on: [:update, :destroy]
+      on: [:create, :update, :destroy]
 
     # ProxyClientCertStore entries denormalize `active`, `auth_methods`, and
     # `auth_match` (feature 029, data-model.md §4), so a deactivated/deleted

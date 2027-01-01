@@ -55,6 +55,7 @@ defmodule Alternera.Proxy.JwtSignIn do
   alias Alternera.HeaderUtils
   alias Alternera.Proxy.IntrospectionCache
   alias Alternera.Proxy.JwksCache
+  alias Alternera.Proxy.SignInCopy
   alias Alternera.Proxy.TtlCache
   alias Alternera.Settings.Defaults
 
@@ -484,9 +485,19 @@ defmodule Alternera.Proxy.JwtSignIn do
 
   # ── cache ──────────────────────────────────────────────────────────
 
-  @doc "Drops one issuer's cached settings, mapped subjects and key set."
+  @doc """
+  Drops one issuer's cached settings, mapped subjects and key set after a
+  change to it, and has `Proxy.SignInCopy` take the change.
+  """
   @spec forget_issuer(String.t()) :: :ok
   def forget_issuer(issuer_id) do
+    forget_issuer_here(issuer_id)
+    SignInCopy.changed({:issuer, issuer_id})
+  end
+
+  @doc "Drops what this node has cached of one issuer."
+  @spec forget_issuer_here(String.t()) :: :ok
+  def forget_issuer_here(issuer_id) do
     TtlCache.delete(@table, {:issuer, issuer_id})
     TtlCache.match_delete(@table, {{:subject, issuer_id, :_}, :_, :_})
 
@@ -521,7 +532,11 @@ defmodule Alternera.Proxy.JwtSignIn do
 
   defp issuer(id) do
     cached({:issuer, id}, fn ->
-      case Ash.get(TrustedIssuer, id, authorize?: false, not_found_error?: false) do
+      from_database = fn ->
+        Ash.get(TrustedIssuer, id, authorize?: false, not_found_error?: false)
+      end
+
+      case SignInCopy.read(from_database, fn -> {:ok, SignInCopy.issuer(id)} end) do
         {:ok, nil} -> {:ok, nil}
         {:ok, issuer} -> {:ok, issuer_entry(issuer)}
         {:error, error} -> {:error, error}
@@ -554,11 +569,16 @@ defmodule Alternera.Proxy.JwtSignIn do
 
   defp mapped_subject(issuer_id, subject) do
     cached({:subject, issuer_id, subject}, fn ->
-      ClientJwtSubject
-      |> Ash.Query.filter(trusted_issuer_id == ^issuer_id and subject == ^subject)
-      |> Ash.Query.load(client: [:tenant])
-      |> Ash.read(authorize?: false)
-      |> case do
+      from_database = fn ->
+        ClientJwtSubject
+        |> Ash.Query.filter(trusted_issuer_id == ^issuer_id and subject == ^subject)
+        |> Ash.Query.load(client: [:tenant])
+        |> Ash.read(authorize?: false)
+      end
+
+      from_copy = fn -> {:ok, SignInCopy.subjects(issuer_id, subject)} end
+
+      case SignInCopy.read(from_database, from_copy) do
         {:ok, [mapping]} -> {:ok, user_entry(mapping.client)}
         {:ok, []} -> {:ok, nil}
         {:error, error} -> {:error, error}

@@ -87,7 +87,6 @@ defmodule Alternera.Proxy.ForwardCall do
 
   require Logger
 
-  alias Alternera.Accounts.Client
   alias Alternera.HeaderUtils
   alias Alternera.Plugin.Body
   alias Alternera.Proxy.BodySpool
@@ -421,7 +420,7 @@ defmodule Alternera.Proxy.ForwardCall do
   # read from the exchange; a plugin's call never carries it
   # (`Pipelines.OutboundCall.request/3` builds its own).
   defp granted_user(%{as_own_user: true} = call) do
-    case Client.fetch_active_client(call.tenant_id, call.as_client_id) do
+    case GrantedClients.fetch_active(call.tenant_id, call.as_client_id) do
       {:ok, user} ->
         {:ok, user}
 

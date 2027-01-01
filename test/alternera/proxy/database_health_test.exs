@@ -28,6 +28,8 @@ defmodule Alternera.Proxy.DatabaseHealthTest do
     )
 
     Alternera.RecordingBuffers.suspend()
+    # Another test, or a slow insert of one, may have left it set.
+    RecordingOutage.database_up()
     :ok = Supervisor.terminate_child(RecordingAndCleanupSupervisor, DatabaseHealth)
     replace_spool()
 

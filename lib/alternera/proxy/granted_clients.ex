@@ -17,10 +17,12 @@ defmodule Alternera.Proxy.GrantedClients do
   or enabled, so either applies on the next call on this node; a read in
   flight when the change commits is not stored (`TtlCache`). Other nodes
   keep their entry until the TTL runs out, as they keep their
-  authentication decisions.
+  authentication decisions. While the database is away the grant is read from
+  `Proxy.SignInCopy`, if the Database offline mode is on.
   """
 
   alias Alternera.Accounts.Client
+  alias Alternera.Proxy.SignInCopy
   alias Alternera.Proxy.TtlCache
   alias Alternera.Settings.Defaults
 
@@ -34,12 +36,46 @@ defmodule Alternera.Proxy.GrantedClients do
   @spec fetch(binary() | nil, binary() | nil) :: {:ok, Client.t()} | {:error, :not_found}
   def fetch(tenant_id, client_id) when is_binary(tenant_id) and is_binary(client_id) do
     TtlCache.fetch(@table, {tenant_id, client_id}, Defaults.auth_cache_ttl_ms(), fn ->
-      Client.fetch_granted_client(tenant_id, client_id)
+      asked(
+        fn -> Client.fetch_granted_client(tenant_id, client_id) end,
+        fn -> granted(active(tenant_id, client_id)) end
+      )
     end)
   end
 
   def fetch(tenant_id, client_id),
     do: Client.fetch_granted_client(tenant_id, client_id)
+
+  defp granted({:ok, %{pipelines_may_act_as: true}} = granted), do: granted
+  defp granted(_not_granted), do: {:error, :not_found}
+
+  @doc "`Client.fetch_active_client/2`, from the copy while the database is away."
+  @spec fetch_active(binary() | nil, binary() | nil) :: {:ok, Client.t()} | {:error, :not_found}
+  def fetch_active(tenant_id, client_id) do
+    asked(
+      fn -> Client.fetch_active_client(tenant_id, client_id) end,
+      fn -> active(tenant_id, client_id) end
+    )
+  end
+
+  # Both reads answer a failure as a client that is not there, so a refusal
+  # counts only if the database still answers.
+  defp asked(from_database, from_copy) do
+    with false <- SignInCopy.answers?(),
+         {:error, :not_found} = refused <- from_database.() do
+      if SignInCopy.answers?(), do: from_copy.(), else: refused
+    else
+      true -> from_copy.()
+      {:ok, client} -> {:ok, client}
+    end
+  end
+
+  defp active(tenant_id, client_id) do
+    case SignInCopy.active(SignInCopy.client(client_id)) do
+      %{tenant_id: ^tenant_id} = client -> {:ok, client}
+      _none -> {:error, :not_found}
+    end
+  end
 
   @doc "Drops the cached grant of one client, in whichever tenant."
   @spec forget(String.t()) :: :ok

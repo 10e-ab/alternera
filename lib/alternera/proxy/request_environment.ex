@@ -31,6 +31,7 @@ defmodule Alternera.Proxy.RequestEnvironment do
 
   alias Alternera.Licensing
   alias Alternera.Proxy.DraftCall
+  alias Alternera.Proxy.SignInCopy
   alias Alternera.Proxy.TtlCache
   alias Alternera.Settings.Defaults
 
@@ -150,9 +151,16 @@ defmodule Alternera.Proxy.RequestEnvironment do
   @spec forget_user(String.t()) :: :ok
   def forget_user(client_id), do: TtlCache.delete(@table, {:clients, client_id})
 
-  @doc "Drops the cached environment of one reverse site."
+  @doc "Drops the cached environment of one reverse site after a change to it."
   @spec forget_site(String.t()) :: :ok
-  def forget_site(site_id), do: TtlCache.delete(@table, {:reverse_sites, site_id})
+  def forget_site(site_id) do
+    forget_site_here(site_id)
+    SignInCopy.changed({:site, site_id})
+  end
+
+  @doc "Drops what this node has cached of one reverse site."
+  @spec forget_site_here(String.t()) :: :ok
+  def forget_site_here(site_id), do: TtlCache.delete(@table, {:reverse_sites, site_id})
 
   @doc "Drops every cached entry."
   @spec clear() :: :ok
@@ -185,7 +193,10 @@ defmodule Alternera.Proxy.RequestEnvironment do
   defp load(table, id) when table in [:clients, :reverse_sites, :environments] do
     case Ecto.UUID.dump(id) do
       {:ok, raw} ->
-        case Alternera.Repo.query(query(table), [raw]) do
+        case SignInCopy.read(
+               fn -> Alternera.Repo.query(query(table), [raw]) end,
+               fn -> {:ok, %{rows: copied(table, id)}} end
+             ) do
           {:ok, %{rows: [[nil, _builtin]]}} -> {:ok, nil}
           {:ok, %{rows: [[env, builtin]]}} -> {:ok, {Ecto.UUID.load!(env), builtin == true}}
           {:ok, %{rows: []}} -> {:ok, nil}
@@ -197,6 +208,23 @@ defmodule Alternera.Proxy.RequestEnvironment do
     end
   rescue
     error -> unread(table, id, Exception.message(error))
+  end
+
+  # The row `query/1` reads, from the copy.
+  defp copied(:environments, id), do: environment_row(id)
+
+  defp copied(table, id) do
+    case SignInCopy.environment_id(table, id) do
+      nil -> [[nil, nil]]
+      environment_id -> environment_row(environment_id)
+    end
+  end
+
+  defp environment_row(id) do
+    case SignInCopy.environment(id) do
+      nil -> []
+      %{builtin: builtin} -> [[Ecto.UUID.dump!(id), builtin]]
+    end
   end
 
   defp query(:environments), do: "SELECT id, builtin FROM environments WHERE id = $1"

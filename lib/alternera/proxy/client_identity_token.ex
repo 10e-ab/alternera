@@ -57,6 +57,7 @@ defmodule Alternera.Proxy.ClientIdentityToken do
 
   alias Alternera.Accounts.TokenSigningKey
   alias Alternera.EndpointConfig
+  alias Alternera.Proxy.SignInCopy
   alias Alternera.Settings.Defaults
   alias Alternera.StepWait
   alias Alternera.Vault
@@ -224,11 +225,24 @@ defmodule Alternera.Proxy.ClientIdentityToken do
   defp read_key_set(tenant_id) do
     cutoff = DateTime.add(DateTime.utc_now(), -@retired_key_ttl_s, :second)
 
-    TokenSigningKey
-    |> Ash.Query.filter(tenant_id == ^tenant_id and (is_nil(retired_at) or retired_at > ^cutoff))
-    |> Ash.Query.sort(inserted_at: :desc)
-    |> Ash.read(actor: @system_actor)
-    |> case do
+    from_database = fn ->
+      TokenSigningKey
+      |> Ash.Query.filter(
+        tenant_id == ^tenant_id and (is_nil(retired_at) or retired_at > ^cutoff)
+      )
+      |> Ash.Query.sort(inserted_at: :desc)
+      |> Ash.read(actor: @system_actor)
+    end
+
+    from_copy = fn ->
+      {:ok,
+       Enum.filter(
+         SignInCopy.signing_keys(tenant_id),
+         &(is_nil(&1.retired_at) or DateTime.after?(&1.retired_at, cutoff))
+       )}
+    end
+
+    case SignInCopy.read(from_database, from_copy) do
       {:ok, keys} ->
         {:ok, %{"keys" => Enum.map(keys, & &1.public_jwk)}}
 
@@ -317,9 +331,16 @@ defmodule Alternera.Proxy.ClientIdentityToken do
     end
   end
 
-  @doc "Drops the tenant's cached signing key and key set on this node."
+  @doc "Drops the tenant's cached signing key and key set after a change to them."
   @spec forget(String.t()) :: :ok
   def forget(tenant_id) do
+    forget_here(tenant_id)
+    SignInCopy.changed({:signing_keys, tenant_id})
+  end
+
+  @doc "Drops what this node has cached of the tenant's keys."
+  @spec forget_here(String.t()) :: :ok
+  def forget_here(tenant_id) do
     if :ets.whereis(@table) != :undefined do
       :ets.delete(@table, tenant_id)
       :ets.delete(@table, {:key_set, tenant_id})
@@ -373,14 +394,23 @@ defmodule Alternera.Proxy.ClientIdentityToken do
   defp active_or_new(tenant_id) do
     case read_active(tenant_id) do
       {:ok, nil} ->
-        case create_key(tenant_id) do
-          {:ok, key} -> {:ok, key}
-          {:error, _conflict} -> read_existing(tenant_id)
+        case create_unless_away(tenant_id) do
+          {:ok, key} ->
+            SignInCopy.changed({:signing_keys, tenant_id})
+            {:ok, key}
+
+          {:error, _conflict} ->
+            read_existing(tenant_id)
         end
 
       other ->
         other
     end
+  end
+
+  # Without the database nothing is made, and nothing waits for it.
+  defp create_unless_away(tenant_id) do
+    if SignInCopy.answers?(), do: {:error, :database_offline}, else: create_key(tenant_id)
   end
 
   defp read_existing(tenant_id) do
@@ -391,9 +421,17 @@ defmodule Alternera.Proxy.ClientIdentityToken do
   end
 
   defp read_active(tenant_id) do
-    TokenSigningKey
-    |> Ash.Query.filter(tenant_id == ^tenant_id and is_nil(retired_at))
-    |> Ash.read_one(actor: @system_actor)
+    from_database = fn ->
+      TokenSigningKey
+      |> Ash.Query.filter(tenant_id == ^tenant_id and is_nil(retired_at))
+      |> Ash.read_one(actor: @system_actor)
+    end
+
+    from_copy = fn ->
+      {:ok, Enum.find(SignInCopy.signing_keys(tenant_id), &is_nil(&1.retired_at))}
+    end
+
+    SignInCopy.read(from_database, from_copy)
   end
 
   defp retire(nil), do: :ok

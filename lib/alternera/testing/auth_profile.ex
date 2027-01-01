@@ -32,6 +32,7 @@ defmodule Alternera.Testing.AuthProfile do
 
   require Logger
 
+  alias Alternera.Proxy.SignInCopy
   alias Alternera.Testing.AuthHostMatcher
   alias Alternera.Testing.AuthTokenCache
 
@@ -609,6 +610,8 @@ defmodule Alternera.Testing.AuthProfile do
     AuthTokenCache.invalidate_profile(record.id)
     AuthHostMatcher.invalidate(record.tenant_id)
     AuthTokenCache.broadcast_changed(record.tenant_id, record.id)
+    # A trusted issuer may be asked about tokens with it.
+    SignInCopy.changed({:auth_profile, record.id})
   end
 
   # Exact host or `*.suffix`, without a port.

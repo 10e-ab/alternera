@@ -45,6 +45,11 @@ defmodule Alternera.Proxy.DatabaseHealth do
   (`up?/0`): each attempt would wait ten seconds or more for a connection.
   With the mode off this process asks nothing, and the flag follows the
   buffers' own inserts as it did before.
+
+  Readers ask `readable?/0`, false from the first check that is not answered.
+  And while the database is `:offline`, a query of `Alternera.Repo` does not
+  wait for a connection (`Repo.wait_for_connection/1`): what a request looks up
+  through a cache is answered from the cache's last copy at once.
   """
 
   use GenServer
@@ -56,6 +61,7 @@ defmodule Alternera.Proxy.DatabaseHealth do
   alias Alternera.Proxy.DatabaseHealth.Verdict
   alias Alternera.Proxy.RecordingOutage
   alias Alternera.Proxy.RecordingSpool.Replayer
+  alias Alternera.Repo
 
   @interval_ms 2_000
   @timeout_ms 2_000
@@ -65,6 +71,7 @@ defmodule Alternera.Proxy.DatabaseHealth do
   # The words readers share with the process.
   @active 1
   @last_ok 2
+  @unanswered 3
   @status_key {__MODULE__, :status}
 
   @type status :: %{
@@ -90,6 +97,25 @@ defmodule Alternera.Proxy.DatabaseHealth do
       words -> :atomics.get(words, @active) == 1
     end
   end
+
+  @doc """
+  Whether the database is worth asking: false from the first check it did not
+  answer, before three of them make it `:offline`, until it answers again. A
+  sign-in is then answered from the copy in memory (`SignInCopy`), which is
+  current, so a single missed check costs nothing. Always true with the mode
+  off. One read of an atomic.
+  """
+  @spec readable?() :: boolean()
+  def readable? do
+    case :persistent_term.get(@key, nil) do
+      nil -> true
+      words -> :atomics.get(words, @unanswered) == 0
+    end
+  end
+
+  @doc "Whether the database is `:offline`: it does not answer."
+  @spec offline?() :: boolean()
+  def offline?, do: not readable?() and status().state == :offline
 
   @doc "The state, since when, and why. `active: false` with the mode off."
   @spec status() :: status()
@@ -138,9 +164,11 @@ defmodule Alternera.Proxy.DatabaseHealth do
     :ok = DatabaseOfflineMode.subscribe_local()
 
     if :persistent_term.get(@key, nil) == nil,
-      do: :persistent_term.put(@key, :atomics.new(2, signed: true))
+      do: :persistent_term.put(@key, :atomics.new(3, signed: true))
 
     :atomics.put(:persistent_term.get(@key), @active, 0)
+    publish_readable(true)
+    Repo.wait_for_connection(true)
 
     state = %{
       verdict: nil,
@@ -219,6 +247,8 @@ defmodule Alternera.Proxy.DatabaseHealth do
         # outage.
         verdict = Verdict.new(RecordingOutage.down?())
         :persistent_term.put(@status_key, described(verdict))
+        publish_readable(Verdict.readable?(verdict))
+        Repo.wait_for_connection(verdict.state != :offline)
         :atomics.put(words, @active, 1)
         Logger.info("[DatabaseHealth] checking the database every #{state.interval} ms")
         schedule(%{state | verdict: verdict, connection: open(state)}, 0)
@@ -245,6 +275,8 @@ defmodule Alternera.Proxy.DatabaseHealth do
     end
 
     :atomics.put(:persistent_term.get(@key), @active, 0)
+    publish_readable(true)
+    Repo.wait_for_connection(true)
     %{state | verdict: nil, connection: nil, task: nil, timer: nil}
   end
 
@@ -264,11 +296,16 @@ defmodule Alternera.Proxy.DatabaseHealth do
     before = state.verdict
     verdict = judge.(before)
     if verdict.state != before.state, do: changed(before, verdict)
+    publish_readable(Verdict.readable?(verdict))
     %{state | verdict: verdict}
   end
 
+  defp publish_readable(readable?),
+    do: :atomics.put(:persistent_term.get(@key), @unanswered, if(readable?, do: 0, else: 1))
+
   defp changed(before, verdict) do
     :persistent_term.put(@status_key, described(verdict))
+    Repo.wait_for_connection(verdict.state != :offline)
 
     :telemetry.execute([:alternera, :database_health, :changed], %{}, %{
       from: before.state,
@@ -303,7 +340,7 @@ defmodule Alternera.Proxy.DatabaseHealth do
     {probe, connection} =
       case probe(ask.probe) do
         {:error, _reason} = error ->
-          if Verdict.ask_pool?(verdict),
+          if Verdict.ask_pool?(verdict, last_ok, now_ms()),
             do: {pool_or(probe(ask.pool), error), ask.pool},
             else: {error, ask.probe}
 
@@ -359,7 +396,7 @@ defmodule Alternera.Proxy.DatabaseHealth do
   # A query's timeout does not count its wait for a connection, which is up to
   # 15 s with the server away.
   defp ask_pool(sql, params) do
-    task = Task.async(fn -> Alternera.Repo.query(sql, params, timeout: @timeout_ms) end)
+    task = Task.async(fn -> Repo.query(sql, params, timeout: @timeout_ms) end)
 
     case Task.yield(task, @timeout_ms) || Task.shutdown(task, :brutal_kill) do
       {:ok, answer} -> answer

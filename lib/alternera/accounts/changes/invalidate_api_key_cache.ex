@@ -19,7 +19,9 @@ defmodule Alternera.Accounts.Changes.InvalidateApiKeyCache do
   sites, and in `after_transaction` so the cache is cleared only once the write
   has committed.
 
-  Attached to `ApiKey` for `[:update, :destroy]`, and to `User` for its destroy
+  Attached to `ApiKey` for its creation, updates and removal (a new key is in
+  no cache, but what answers while the database is away is told of it:
+  `Accounts.Hooks.user_access_changed/1`), and to `User` for its destroy
   and `:update_admin_status` — the action that carries `disabled`. Disabling a
   person is a bigger hammer than revoking one key, and without it their cached
   keys stayed valid for the rest of the TTL. Also on `:console_reset_password`
@@ -33,6 +35,7 @@ defmodule Alternera.Accounts.Changes.InvalidateApiKeyCache do
   use Ash.Resource.Change
 
   alias Alternera.Accounts.ApiKeyCache
+  alias Alternera.Accounts.Hooks
 
   # Contributes no attribute changes, only a hook, so the actions carrying it
   # stay atomic rather than each needing `require_atomic? false`.
@@ -50,7 +53,8 @@ defmodule Alternera.Accounts.Changes.InvalidateApiKeyCache do
         # update, and data is present for destroy where the result may be
         # stripped.
         user_id = get_in_record(changeset.data, field) || get_in_record(record, field)
-        ApiKeyCache.invalidate_user(user_id)
+        if changeset.action_type != :create, do: ApiKeyCache.invalidate_user(user_id)
+        if user_id, do: Hooks.user_access_changed(user_id)
         result
 
       _changeset, result ->

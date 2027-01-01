@@ -23,11 +23,13 @@ defmodule AlterneraWeb.Router do
   # API key authentication for system/admin operations
   pipeline :tenant_api do
     plug :accepts, ["json"]
+    plug AlterneraWeb.Plugs.DatabaseOffline
 
-    plug AshAuthentication.Strategy.ApiKey.Plug,
+    plug AlterneraWeb.Plugs.CachedApiKeyAuth,
       resource: Alternera.Accounts.User,
       strategy: :api_key,
-      required?: true
+      required?: true,
+      cache?: false
 
     plug :refuse_pending_password_change
     plug AlterneraWeb.Plugs.RefuseConversationKey
@@ -79,8 +81,15 @@ defmodule AlterneraWeb.Router do
     plug AlterneraWeb.Plugs.HealthToken
   end
 
+  # A call that is answered from the database, and has no other pipeline that
+  # says so.
+  pipeline :needs_database do
+    plug AlterneraWeb.Plugs.DatabaseOffline
+  end
+
   pipeline :api do
     plug :accepts, ["json"]
+    plug AlterneraWeb.Plugs.DatabaseOffline
     plug :load_from_bearer
     plug :set_actor, :user
 
@@ -923,6 +932,8 @@ defmodule AlterneraWeb.Router do
   # raw message on, authenticated by the installation's shared secret in the
   # Alternera-Mail-Secret header, not by a session or key (MailInboundController).
   scope "/api/mail", AlterneraWeb do
+    pipe_through [:needs_database]
+
     post "/inbound", MailInboundController, :create
   end
 
@@ -933,8 +944,8 @@ defmodule AlterneraWeb.Router do
     pipe_through [:tenant_api]
 
     post "/refresh-settings", SystemController, :refresh_settings
-    get "/health", SystemController, :health
-    get "/pool-stats", SystemController, :pool_stats
+    get "/health", SystemController, :health, private: %{works_offline: true}
+    get "/pool-stats", SystemController, :pool_stats, private: %{works_offline: true}
     patch "/tenants/:id", SystemController, :update_tenant
 
     # Cache invalidation endpoints (used by system tests)
@@ -946,14 +957,16 @@ defmodule AlterneraWeb.Router do
     post "/invalidate-settings-cache", SystemController, :invalidate_settings_cache
     post "/reset-rate-limits", SystemController, :reset_rate_limits
     post "/reset-connection-count", SystemController, :reset_connection_count
-    get "/tenant-connection-stats/:tenant_id", SystemController, :tenant_connection_stats
+
+    get "/tenant-connection-stats/:tenant_id", SystemController, :tenant_connection_stats,
+      private: %{works_offline: true}
   end
 
   # Trades an email and password for an API key: the command-line client's
   # `login` (ApiKeySignInController). No session, no key: the sign-in is the
   # credential, throttled as the web form is.
   scope "/api/auth", AlterneraWeb do
-    pipe_through [:api_public]
+    pipe_through [:api_public, :needs_database]
 
     post "/api-keys", ApiKeySignInController, :create
   end

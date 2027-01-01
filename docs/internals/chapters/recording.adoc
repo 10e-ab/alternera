@@ -703,6 +703,31 @@ busy counts as no failure. Three good rounds in a row, and a trial batch
 from the spool when it holds something, make it `:online` again. In any
 state but `:online` the flushers start no insert (`hold_writes?/0`).
 
+Readers ask another question, `readable?/0`: false from the first probe that
+is not answered, and true in `:cannot_save`. A failed probe asks the pool as
+well when a recording was saved in the last 2 seconds, so that a server with
+no connection left for the probe is not taken for unreadable. While it is
+false, sign-ins are answered from a copy (<<sign-in-copy>>).
+
+Steps that have no copy are not refused by one missed probe. Until the third,
+a persistent store and Raise an alert give up after 2 seconds, and only if a
+probe has gone unanswered (`DatabaseHealth.Waiting`): a query already queued
+for a connection would wait for up to 15 seconds. A read of the stores'
+settings that has a last copy to go on with leaves at the first missed probe.
+In the state `:offline` a
+persistent store fails its step with `store_unavailable` at once, unless the
+store's read cache still holds the entry; Raise an alert passes, raises
+nothing and says so in its summary and the error log; a resource lookup
+answers from a copy that has expired, and fails at once without one unless the
+resources have a database of their own. The HTTP API answers 503
+(<<programmatic-surfaces>>), and a query of `Alternera.Repo` that finds no
+free connection fails at once instead of after ten seconds
+(`Repo.wait_for_connection/1`, `queue: false` through `default_options/1`).
+Everything a request looks up through a cache with a time limit then goes on
+with the cache's last copy without a wait: the stores' settings, the
+pipelines' and tests' evaluation mode, the tenant's settings. Raw SQL
+(`Repo.query/3`) is not covered.
+
 Rows go to disk from a buffer's flusher in two cases: its table is at the
 high mark, or a producer of a spooling tenant is held. The database need not
 be away for it; one that is too slow fills the table as well. Only rows of
@@ -759,8 +784,10 @@ tenant get a notification (`recording_spool_stored:<instance>`, with the
 tenant's id after it for a tenant), and above 80 % of the room the installation
 gets `recording_spool_filling:<instance>`. The replay goes on when the mode is turned off.
 
-Only recordings are covered. A caller whose sign-in is not cached is still
-looked up in the database, and is refused or waits while it is away.
+The notification counts rows: requests, connections, and the runs of pipelines
+and tests. It says "The database is back" only when the health check found it
+`:offline` while something was on disk, since rows go to disk when the
+database is merely slow or its disk is full too (`Replayer.told/2`).
 
 The direct writers are the weaker path, and deliberately so. A writer with
 no buffer table behind it holds the only copy of its row in its own

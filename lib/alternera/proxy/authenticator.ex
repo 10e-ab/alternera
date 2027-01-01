@@ -30,6 +30,7 @@ defmodule Alternera.Proxy.Authenticator do
   alias Alternera.Proxy.InternalAuth
   alias Alternera.Proxy.JwtSignIn
   alias Alternera.Proxy.RequestEnvironment
+  alias Alternera.Proxy.SignInCopy
   alias Alternera.Settings.Defaults
 
   defp cache_ttl_ms, do: Defaults.auth_cache_ttl_ms()
@@ -98,6 +99,7 @@ defmodule Alternera.Proxy.Authenticator do
     ClientNetworks.init_cache()
     JwtSignIn.init_cache()
     ClientIdentityToken.init_cache()
+    SignInCopy.init_cache()
     RequestEnvironment.init_cache()
 
     # Don't pre-load IP addresses during init - they'll be loaded on first auth attempt
@@ -739,7 +741,9 @@ defmodule Alternera.Proxy.Authenticator do
         where: c.id == ^client_id and c.active == true and t.disabled == false,
         select: map(c, [:password_hash, :auth_methods, :auth_match])
 
-    case Alternera.Repo.one(query) do
+    from_copy = fn -> SignInCopy.active(SignInCopy.client(client_id)) end
+
+    case SignInCopy.read(fn -> Alternera.Repo.one(query) end, from_copy) do
       nil ->
         :inactive
 
@@ -786,11 +790,17 @@ defmodule Alternera.Proxy.Authenticator do
     # Looks the user up by username, with two extra gates folded into the
     # query: the user must be active and their tenant must not be disabled —
     # a disabled tenant's users cannot authenticate by any method.
-    case Client
-         |> Ash.Query.filter(
-           username == ^username and active == true and tenant.disabled == false
-         )
-         |> Ash.read(actor: Alternera.SystemActor.new()) do
+    from_database = fn ->
+      Client
+      |> Ash.Query.filter(username == ^username and active == true and tenant.disabled == false)
+      |> Ash.read(actor: Alternera.SystemActor.new())
+    end
+
+    from_copy = fn ->
+      {:ok, List.wrap(SignInCopy.active(SignInCopy.client_by_username(username)))}
+    end
+
+    case SignInCopy.read(from_database, from_copy) do
       {:ok, [client | _]} ->
         # A user without the :password method has no usable password —
         # their password_hash is the "not_used" placeholder, which must
@@ -1014,6 +1024,12 @@ defmodule Alternera.Proxy.Authenticator do
       }
   end
 
+  # The rows of `query`, or the copy's of the same scope while the database is
+  # away (`Proxy.SignInCopy`).
+  defp active_ips(query, scope),
+    do:
+      SignInCopy.read(fn -> Alternera.Repo.all(query) end, fn -> SignInCopy.addresses(scope) end)
+
   defp insert_ip_entry(ip_table, ip_data, expiry) do
     methods = parse_auth_methods(ip_data.client_auth_methods)
     match = parse_auth_match(ip_data.client_auth_match)
@@ -1039,7 +1055,7 @@ defmodule Alternera.Proxy.Authenticator do
     expiry = System.monotonic_time(:millisecond) + cache_ttl_ms()
 
     query
-    |> Alternera.Repo.all()
+    |> active_ips({:client, client_id})
     |> Enum.each(&insert_ip_entry(ip_table, &1, expiry))
 
     :ok
@@ -1072,7 +1088,7 @@ defmodule Alternera.Proxy.Authenticator do
     cold_start? = :ets.lookup(ip_table, :last_refresh) == []
 
     try do
-      case Alternera.Repo.all(query) do
+      case active_ips(query, :all) do
         ip_addresses when is_list(ip_addresses) ->
           current_time = System.monotonic_time(:millisecond)
           expiry = current_time + cache_ttl_ms()
@@ -1242,7 +1258,10 @@ defmodule Alternera.Proxy.Authenticator do
     if table_exists?(ip_table) do
       query = from [ip, _pu] in active_ip_query(), where: ip.ip_address == ^ip_address
 
-      case Alternera.Repo.all(query) do
+      case SignInCopy.read(
+             fn -> Alternera.Repo.all(query) end,
+             fn -> SignInCopy.address(ip_address) end
+           ) do
         [ip_data | _] ->
           insert_ip_entry(ip_table, ip_data, System.monotonic_time(:millisecond) + cache_ttl_ms())
           {:ok, ip_data.client_id, ip_data.tenant_id}
@@ -1266,8 +1285,18 @@ defmodule Alternera.Proxy.Authenticator do
   (`ClientGroups`), pipeline grant (`GrantedClients`), API keys
   (`ApiKeySignIn`) and JWT subjects (`JwtSignIn`) included.
   Forces re-authentication on next request to pick up version changes.
+
+  With the Database offline mode on, every other node drops the client as well
+  and takes the change (`Proxy.SignInCopy`).
   """
   def invalidate_client_cache(client_id) do
+    forget_client(client_id)
+    SignInCopy.changed({:client, client_id})
+  end
+
+  @doc "`invalidate_client_cache/1` for this node alone."
+  @spec forget_client(String.t()) :: :ok
+  def forget_client(client_id) do
     # Clear IP cache entries for this user
     ip_table = ip_table_name()
 
@@ -1409,9 +1438,17 @@ defmodule Alternera.Proxy.Authenticator do
   rate-limit blocked — until the TTL expires.
 
   Node-local, like `invalidate_client_cache/1`; other nodes reconcile via
-  the basic-auth per-request DB re-check (immediate) and the IP cache TTL.
+  the basic-auth per-request DB re-check (immediate) and the IP cache TTL, or
+  at once with the Database offline mode on (`Proxy.SignInCopy`).
   """
   def invalidate_tenant_cache(tenant_id) do
+    forget_tenant(tenant_id)
+    SignInCopy.changed({:tenant, tenant_id})
+  end
+
+  @doc "`invalidate_tenant_cache/1` for this node alone."
+  @spec forget_tenant(String.t()) :: :ok
+  def forget_tenant(tenant_id) do
     GrantedClients.forget_tenant(tenant_id)
     ApiKeySignIn.forget_tenant(tenant_id)
     JwtSignIn.forget_tenant(tenant_id)
@@ -1450,7 +1487,7 @@ defmodule Alternera.Proxy.Authenticator do
     expiry = System.monotonic_time(:millisecond) + cache_ttl_ms()
 
     query
-    |> Alternera.Repo.all()
+    |> active_ips({:tenant, tenant_id})
     |> Enum.each(&insert_ip_entry(ip_table, &1, expiry))
 
     :ok

@@ -927,7 +927,9 @@ serves the cached entry with the methods just read; one whose password or
 password sign-in changed drops it and verifies again; an inactive one drops
 it and refuses; and a database that cannot answer is
 treated as no evidence either way and serves the cached entry. A transient
-database failure must not lock out every authenticated client at once.
+database failure must not lock out every authenticated client at once. With
+the offline mode on, the copy below answers in the database's place, so a
+client that was not in the cache is let in as well.
 
 For the same reason, re-enabling a tenant *reloads* its IP rows rather than
 deleting them. The miss path declines to reload while the last refresh is
@@ -988,6 +990,54 @@ case differs per cache:
 | `settings_refresh_ms`, five minutes by default, plus the forward
   listener's thirty-second sweep. See below.
 |===
+
+[[sign-in-copy]]
+==== Signing in while the database is away
+
+With the offline mode on (<<recording-spool>>), `Proxy.SignInCopy` holds in
+ETS (`:proxy_sign_in_copy`) what a sign-in asks the database for: clients with
+their password hash, addresses, groups and key hashes, tenants, trusted
+issuers and subjects, environments, the users behind API keys with their
+memberships, and the keys client assertions are signed with. Passwords and
+keys are there as the hashes the database holds, and secrets encrypted as
+they are stored. With the mode off the table is empty.
+
+The caches above ask through `SignInCopy.read/2`, which takes one function
+for the database and one for the copy. While `DatabaseHealth.readable?/0` is
+true the database is asked, in a task; the copy answers when that read fails,
+takes over two seconds, or is under way when the database is found away. From
+the first probe that is not answered the copy is asked at once. There is no limit to how
+long it may answer, but what has a date of its own, a key's or a
+membership's, is refused when that has passed. In the state `:cannot_save`
+the database still reads, and is asked.
+
+`SignInCopy.Loader` reads everything when the mode is turned on and every 60
+seconds (`:sign_in_copy_reload_interval_ms`), and keeps the copy it has when
+a read fails. Between those reads the write hooks tell it what changed
+(`SignInCopy.changed/1`): it collects the changes for 200 ms, reads those rows
+and sends them to every node over PubSub, encrypted with `Alternera.Vault`.
+Each node puts them in its copy and drops them from its own sign-in caches,
+so with the mode on a change is not left to the lags above. A changed client,
+tenant, issuer or user that cannot be read is taken out of the copy on every
+node: a revocation must not be lost because the database went away just after
+it. The first full read after that puts the row back and drops what the
+sign-in caches answered meanwhile. The rows of a change are read once more
+after 5 seconds, for a write that had not been committed at the first read.
+When that second read fails, a change told of from inside a transaction counts
+as one that could not be read, as above; any other was settled by the first
+read, and the failure is only logged. A deleted tenant is a change of its own
+(`{:deleted_tenant, id}`): every row with its `tenant_id` leaves the copy on
+every node.
+A client ID and secret pair that goes with its client stays in the copy as a
+removed one, so that it is still refused and not passed on to an upstream
+that checks such pairs.
+
+After each full read the loader has every enabled tenant's pipelines, access
+checks, tests and variables read into the caches that requests use
+(`Loader.warm_tenants/0`, the `warm/2` callback of the pipeline and the test
+hook). Those caches keep their last copy when a read fails, but hold nothing
+of a tenant that has had no traffic on the node, and its requests would be
+refused with `pipelines_unavailable`.
 
 `Proxy.ClientGroups`, `Proxy.GrantedClients`, `Proxy.ClientNetworks`,
 `Proxy.ApiKeySignIn` and `Proxy.JwtSignIn` keep their entries in
@@ -1564,7 +1614,9 @@ keyed on a SHA-256 of the key (`cache_key/1`; the table is public, so it
 never holds a key as written), and the database holds a different hash of
 it, so a revoked key cannot be located from its record, and every cached
 key for that user is dropped and re-verified. A cached entry is also
-refused once its key's `expires_at` has passed. It hangs off `ApiKey` updates and destroys, and
+refused once its key's `expires_at` has passed. While the database is away the
+plug asks the copy of <<sign-in-copy>> instead and caches nothing. The
+invalidation hangs off `ApiKey` updates and destroys, and
 off the `User` destroy, `update_admin_status`, the action that carries
 `disabled`, `console_reset_password` and `admin_set_password`, and
 deliberately not off `record_sign_in` or preference
@@ -2016,4 +2068,5 @@ above `Accounts`; `TenantDeletion.invalidate_caches/2` runs each under that
 same guard. They run on the node that deleted the tenant; the other nodes'
 caches converge through their TTLs and reloads, except the pipeline list a node
 keeps to fall back on, which only a newer list replaces, so
-`Engine.announce_tenant_deleted/1` tells them to drop it.
+`Engine.announce_tenant_deleted/1` tells them to drop it, and the sign-in
+copy, whose loader sends the removal to them.

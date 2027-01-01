@@ -110,6 +110,8 @@ defmodule Alternera.Proxy.RecordingSpool.Replayer do
       tenants: %{},
       cpu: nil,
       episode: nil,
+      # Whether the database was offline while something was on disk.
+      outage?: false,
       # nil until the warning an earlier run left is known to be right or gone.
       warned?: nil,
       # How often the frame it is at has failed with an unknown error.
@@ -150,6 +152,8 @@ defmodule Alternera.Proxy.RecordingSpool.Replayer do
     if state.reading == nil and RecordingSpool.empty?(state.spool) do
       {@wait_ms, finish(state)}
     else
+      state = %{state | outage?: state.outage? or DatabaseHealth.offline?()}
+
       case state.ready.(state.cpu) do
         {nil, cpu} -> store_next(%{state | cpu: cpu})
         {reason, cpu} -> {@wait_ms, show(%{state | cpu: cpu}, {:waiting, reason})}
@@ -357,17 +361,16 @@ defmodule Alternera.Proxy.RecordingSpool.Replayer do
       episode.instances |> MapSet.to_list() |> InstanceHeartbeat.register_gone()
     end)
 
-    guarded("tell what was stored", fn -> tell(episode, seconds) end)
-    show(%{state | episode: nil, tenants: %{}}, :idle)
+    guarded("tell what was stored", fn -> tell(episode, state.outage?) end)
+    show(%{state | episode: nil, tenants: %{}, outage?: false}, :idle)
   end
 
-  defp tell(episode, seconds) do
+  defp tell(episode, outage?) do
     notify(
       reference(@stored_reference),
       :info,
       "Recordings from disk have been stored",
-      "#{said(episode.counts)}, in #{seconds} s on #{node()}. They were written to disk while " <>
-        "the database could not take them.",
+      told(episode.counts, outage?),
       category: :system
     )
 
@@ -379,8 +382,7 @@ defmodule Alternera.Proxy.RecordingSpool.Replayer do
         "#{reference(@stored_reference)}:#{id}",
         :info,
         "Recordings from disk have been stored",
-        "#{said(counts)}. They were written to disk while the database could not take them, " <>
-          "and are in search and history now.",
+        told(counts, outage?),
         tenant_id: id,
         category: :system,
         link: "/tenants/#{id}?tenants_tab=settings",
@@ -397,6 +399,31 @@ defmodule Alternera.Proxy.RecordingSpool.Replayer do
 
   # Each instance has its own.
   defp reference(name), do: "#{name}:#{InstanceIdentity.id()}"
+
+  @doc """
+  What a notification says of `counts`. Rows go to disk when the database is
+  merely slow or its disk is full too, so only after an outage is it "back". A
+  row is a request, a connection, or a pipeline's or a test's run.
+  """
+  @spec told(Store.counts(), boolean()) :: String.t()
+  def told(counts, outage?) do
+    {back, while} =
+      if outage?,
+        do: {"The database is back. ", "during the outage"},
+        else: {"", "while the database could not take more"}
+
+    {records, are} = if counts.stored == 1, do: {"record", "is"}, else: {"records", "are"}
+
+    left_out =
+      for {count, why} <- [
+            {counts.expired, "past their retention or of a deleted tenant"},
+            {counts.refused, "refused by the database"}
+          ],
+          count > 0,
+          do: " Not stored: #{count} #{why}."
+
+    "#{back}#{counts.stored} #{records} saved to disk #{while} #{are} now in the database.#{left_out}"
+  end
 
   defp said(counts) do
     [

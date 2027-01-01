@@ -41,7 +41,9 @@ or the other: saving refuses a step that writes nowhere.
 A key with no record, or one that resolves to nothing, is a miss. Without
 a default the step fails with `resource_not_found`, which a
 [try](pipelines.md#choice-and-try) can catch by name. Any other failure,
-such as a database that did not answer, fails with `resource_error`.
+such as a database that did not answer, fails with `resource_error`,
+unless there is a copy from an earlier lookup: that one is answered, even
+when its time has passed.
 Records are the current tenant's own.
 
 When the licence does not include resources, the step still saves, and
