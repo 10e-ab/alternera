@@ -53,7 +53,8 @@ defmodule Mix.Tasks.Test.Changed do
   aliases), which creates and migrates the database and runs `ash.setup`
   first. A selection with 20 or more
   `async: false` files runs as `--parallel` partitions (default 4), each a
-  BEAM with a database of its own, because the serial modules run one at
+  BEAM with a database of its own that no other run is using
+  (`Mix.Tasks.Test.Changed.Databases`), because the serial modules run one at
   a time and dominate a large selection's wall time (see
   `Mix.Tasks.Test.Changed.Partitions`); a smaller one runs in this BEAM.
 
@@ -76,6 +77,7 @@ defmodule Mix.Tasks.Test.Changed do
 
   use Mix.Task
 
+  alias Mix.Tasks.Test.Changed.Databases
   alias Mix.Tasks.Test.Changed.Graph
   alias Mix.Tasks.Test.Changed.Partitions
   alias Mix.Tasks.Test.Changed.Refs
@@ -201,7 +203,14 @@ defmodule Mix.Tasks.Test.Changed do
           {record_run(selected, passthrough), []}
 
         n ->
-          {recorded, failed, dir} = Partitions.run(selected, n, passthrough, Timings.read())
+          # Loads config/runtime.exs, where DB_HOST and the like are applied.
+          Mix.Task.run("app.config", [])
+
+          {recorded, failed, dir} =
+            Databases.with_free_base(System.get_env("MIX_TEST_PARTITION", ""), n, fn base ->
+              Partitions.run(selected, n, passthrough, Timings.read(), base: base)
+            end)
+
           {recorded, Enum.map(failed, &{&1, dir})}
       end
 

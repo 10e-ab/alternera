@@ -127,6 +127,22 @@ it), whose four pools of 30 stay inside the server's `max_connections`,
 which a dev server shares. On the 18-core development machine four BEAMs
 of four schedulers ran the suite in 114 s against 129 s with three.
 
+Every checkout names the same databases, `alternera_test1` to
+`alternera_test4`, so a partitioned run (this one, or a `mix test.changed`
+selection large enough to split) first claims them
+(`Mix.Tasks.Test.Changed.Databases`): it takes a session-level advisory
+lock in the server's `postgres` database and checks that no client is
+connected to any of them. If either fails, it tries
+`alternera_test_run2_1` and its siblings, then `_run3_`, up to five sets,
+and stops with an error when all are taken. Two runs on one set used to
+fail each other's tests, since one's `CREATE TABLE … PARTITION OF` and the
+other's inserts waited for each other's locks. The lock goes with the
+connection, so a killed run leaves none behind; the check for clients
+covers partitions such a run left running, and checkouts that do not take
+the lock. Sets are kept and reused. With `MIX_TEST_PARTITION` set, its
+value takes the place of the empty base. A run in one BEAM claims nothing:
+plain `mix test` uses `alternera_test` in every checkout.
+
 For one change, `mix test.changed` runs the test files that reference
 what changed instead of the suite: a Monitor tab edit runs the files
 that visit the Monitor page in about half a minute, a change to a pure

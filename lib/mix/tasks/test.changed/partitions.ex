@@ -24,15 +24,17 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
   which then ran twice as long as the others.
 
   Each partition is a `mix test.changed.worker` process on its database,
-  `alternera_test<MIX_TEST_PARTITION><i>`, which runs its files through the
+  `alternera_test<base><i>`, which runs its files through the
   `test` alias (so the database is created and migrated, as for any
   `mix test`), records the references as an in-BEAM run does and writes
-  them to a file this module reads back. There are never more partitions
+  them to a file this module reads back. The base is `MIX_TEST_PARTITION`,
+  or another one while a run elsewhere uses those databases
+  (`Mix.Tasks.Test.Changed.Databases`). There are never more partitions
   than files: `mix test` given no file runs the whole suite. Every BEAM
   gets `+S 4` (`+S 3` on a machine with fewer than 16 cores; `SCHEDULERS`
   sets it) and the scheduler busy-wait flags, added to any
   `ELIXIR_ERL_OPTIONS` already set, and reverse-proxy ports of its own (a slot per
-  `MIX_TEST_PARTITION` base, so two runs on different bases do not clash).
+  database base, so two runs on different bases do not clash).
   Four BEAMs of four schedulers kept the 18-core development machine
   about 13 cores busy where three kept it 12, and ran the suite in 114 s
   where three took 129 s; five BEAMs of three took 145 s. Each BEAM's
@@ -60,7 +62,7 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
   # Per BEAM: four where four partitions of four fit the cores, else three.
   @schedulers 4
   @schedulers_small 3
-  # Reverse-proxy ports: a slot per `MIX_TEST_PARTITION` base, so runs on
+  # Reverse-proxy ports: a slot per database base, so runs on
   # different bases (two worktrees) do not bind the same ports, and one port
   # per partition inside it.
   @http_port_base 20_000
@@ -95,11 +97,16 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
   Runs `selected` as `n` partitions, balanced by `times`, and returns what
   each file referenced and how long it took, the indexes of the partitions
   that failed or stopped before finishing, and the output directory.
-  `mix` is the executable each partition starts (tests pass a stand-in).
+
+  Options: `:base`, the database base the caller has claimed (default
+  `MIX_TEST_PARTITION`), and `:mix`, the executable each partition starts
+  (tests pass a stand-in).
   """
-  @spec run([Path.t()], pos_integer(), [String.t()], Timings.t(), Path.t()) ::
+  @spec run([Path.t()], pos_integer(), [String.t()], Timings.t(), keyword()) ::
           {{%{Path.t() => [module()]}, Timings.t()}, [pos_integer()], Path.t()}
-  def run(selected, n, passthrough, times, mix \\ mix!()) do
+  def run(selected, n, passthrough, times, opts \\ []) do
+    mix = opts[:mix] || mix!()
+    base = opts[:base] || System.get_env("MIX_TEST_PARTITION", "")
     dir = output_dir!()
     groups = split(selected, n, times)
     n = length(groups)
@@ -114,7 +121,7 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
     results =
       groups
       |> Enum.with_index(1)
-      |> Task.async_stream(&run_partition(&1, dir, passthrough, mix),
+      |> Task.async_stream(&run_partition(&1, dir, passthrough, mix, base),
         timeout: :infinity,
         max_concurrency: n,
         ordered: true
@@ -141,7 +148,7 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
     dir
   end
 
-  defp run_partition({files, i}, dir, passthrough, mix) do
+  defp run_partition({files, i}, dir, passthrough, mix, base) do
     files_file = Path.join(dir, "files_#{i}.txt")
     record_file = Path.join(dir, "refs_#{i}.bin")
     output_file = Path.join(dir, "partition_#{i}.txt")
@@ -149,7 +156,7 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
 
     {_, status} =
       System.cmd(mix, ["test.changed.worker", files_file, record_file | passthrough],
-        env: env(i),
+        env: env(base, i),
         stderr_to_stdout: true,
         into: File.stream!(output_file)
       )
@@ -195,13 +202,14 @@ defmodule Mix.Tasks.Test.Changed.Partitions do
     end
   end
 
-  defp env(i) do
-    base = System.get_env("MIX_TEST_PARTITION", "")
+  defp env(base, i) do
     {http_port, tls_port} = ports(base, i)
 
     [
       {"MIX_ENV", "test"},
       {"MIX_TEST_PARTITION", "#{base}#{i}"},
+      # It would name one database for every partition (config/runtime.exs).
+      {"DB_NAME", nil},
       {"ELIXIR_ERL_OPTIONS", erl_options()},
       {"ALTERNERA_REVERSE_PROXY_HTTP_PORT", to_string(http_port)},
       {"ALTERNERA_REVERSE_PROXY_TLS_PORT", to_string(tls_port)}
