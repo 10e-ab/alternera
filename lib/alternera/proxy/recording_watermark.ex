@@ -1,7 +1,8 @@
 defmodule Alternera.Proxy.RecordingWatermark do
   @moduledoc """
   The watermark a recording buffer holds its producers at, shared by
-  `WebSocketMessageBuffer`, `ExchangeBuffer` and `Pipelines.ExecutionBuffer`.
+  `WebSocketMessageBuffer`, `ExchangeBuffer`, `ConnectionBuffer` and
+  `Pipelines.ExecutionBuffer`.
 
   A buffer's table is bounded by holding its producers, not by shedding
   rows (`docs/design/WS_RECORDER_DROP_RETHINK.md` §L4): a producer that finds the

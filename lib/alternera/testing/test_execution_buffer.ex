@@ -1,33 +1,38 @@
 defmodule Alternera.Testing.TestExecutionBuffer do
   @moduledoc """
-  Batches test execution inserts to reduce DB pool pressure under high load.
+  Buffer for test execution inserts, drained by the same flusher as
+  `Proxy.ExchangeBuffer` (`Proxy.RecordingFlusher`).
 
-  Instead of spawning a Task + DB insert per mock hit, execution data is
-  buffered in ETS and flushed periodically in bulk. Broadcasts happen
-  after successful insert, just like ExchangeBuffer.
+  Instead of one task and one insert per mock hit, an execution waits in ETS
+  and each chunk's task (`flush_chunk/1`) writes many in one insert. The
+  broadcast of an execution runs once its row is durable. It holds no
+  producers (`watermark/0` is nil).
 
-  ## Configuration
+  ## Configuration (`config :alternera, :test_execution_buffer`)
 
-  - `flush_interval`: Ms between flushes (default: 200)
-  - `flush_batch_size`: Max records per flush (default: 50)
+  - `flush_interval`: ms between drain passes when idle (default: 200)
+  - `flush_batch_size`: rows per `insert_all` (default: 50)
+  - `flush_concurrency`: concurrent inserts (default: 2)
+  - `max_rows_per_tick`: ids picked at a time (default: 5000)
   """
 
-  use GenServer
+  @behaviour Alternera.Proxy.RecordingFlusher
+
   require Logger
 
   alias Alternera.Proxy.RecordingBufferTables
+  alias Alternera.Proxy.RecordingFlusher
   alias Alternera.Proxy.RecordingRetry
   alias Alternera.Testing.TestExecutionRecorder
 
   @buffer_table :test_execution_buffer
-  @default_flush_interval 200
-  @default_flush_batch_size 50
 
   @doc false
   # Consumed by RecordingBufferTables, which creates (and owns) this table
-  # before this buffer starts so buffered rows survive a crash of this process.
+  # before this buffer starts so buffered rows survive a crash of the flusher.
   def ets_table_specs do
     [
+      # Buffer table: {id, {db_record, execution_data, broadcast_fn, captured_at}}
       {@buffer_table,
        [:named_table, :public, :set, {:write_concurrency, true}, {:read_concurrency, true}]}
     ]
@@ -36,33 +41,33 @@ defmodule Alternera.Testing.TestExecutionBuffer do
   # Client API
 
   def start_link(opts \\ []) do
-    GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+    RecordingFlusher.start_link(__MODULE__, %{
+      flush_interval: Keyword.get(opts, :flush_interval, 200),
+      flush_batch_size: Keyword.get(opts, :flush_batch_size, 50),
+      flush_concurrency: Keyword.get(opts, :flush_concurrency, 2),
+      max_rows_per_tick: Keyword.get(opts, :max_rows_per_tick, 5_000)
+    })
   end
 
   @doc false
-  # `terminate/2` drains the buffer table to the DB, so this needs the shared
-  # recording-buffer shutdown budget rather than the 5000ms `use GenServer`
-  # default — see `RecordingBufferTables.draining_child_spec/2`, which also
-  # names the other half of the contract (trapping exits in `init/1`).
+  # The flusher drains when it stops, so it needs the recording buffers' shutdown budget.
   def child_spec(opts), do: RecordingBufferTables.draining_child_spec(__MODULE__, opts)
 
   @doc """
   Buffers an execution for async batch insert.
 
   `execution_data` is the map that would be passed to `TestExecutionRecorder.create/1`.
-  `broadcast_fn` is a 1-arity function called with the record_id after successful insert.
+  `broadcast_fn` is a 2-arity function called with the record id and
+  `execution_data` after a successful insert.
   """
   def record_async(execution_data, broadcast_fn) do
-    # Caller-side write into the RecordingBufferTables-owned buffer table —
-    # survives a restart of this GenServer (the periodic flusher drains
-    # whatever is in the table). The cast only maintains a stats counter.
+    # Caller-side write into the RecordingBufferTables-owned buffer table, so it
+    # survives a restart of the flusher, which drains whatever is in the table.
     {record_id, db_record} = TestExecutionRecorder.build_db_record(execution_data)
     # Capture time (wall clock) — gates the live-tail broadcast at flush so a
     # backlog draining late doesn't stream stale "test executed" events as new.
     ts = DateTime.utc_now()
     :ets.insert(@buffer_table, {record_id, {db_record, execution_data, broadcast_fn, ts}})
-
-    GenServer.cast(__MODULE__, :note_recorded)
     :ok
   rescue
     ArgumentError ->
@@ -73,110 +78,32 @@ defmodule Alternera.Testing.TestExecutionBuffer do
       :ok
   end
 
-  @doc """
-  Forces an immediate flush of the buffer. Useful in tests.
-  """
-  def flush do
-    GenServer.call(__MODULE__, :flush, 30_000)
-  end
+  @doc "Drains the buffer to the database now. Returns `{:ok, flushed_count}`."
+  def flush, do: RecordingFlusher.flush(__MODULE__)
 
-  @doc """
-  Returns current buffer statistics.
-  """
-  def stats do
-    GenServer.call(__MODULE__, :stats)
-  end
+  @doc "Current buffer statistics."
+  def stats, do: RecordingFlusher.stats(__MODULE__)
 
-  # Server Implementation
+  # The buffer's side of the flusher (`RecordingFlusher`)
 
-  @impl true
-  def init(opts) do
-    # Without this the supervisor's `:shutdown` exit signal kills the process
-    # outright and `terminate/2` never runs — rows still in the ETS table at
-    # a clean SIGTERM were lost, and the flush-on-shutdown below was dead
-    # code. Trapping turns the signal into the parent-EXIT message that
-    # GenServer routes to `terminate/2`.
-    Process.flag(:trap_exit, true)
-    RecordingBufferTables.ensure_tables!(__MODULE__)
+  @impl RecordingFlusher
+  def watermark, do: nil
 
-    config = %{
-      flush_interval: Keyword.get(opts, :flush_interval, @default_flush_interval),
-      flush_batch_size: Keyword.get(opts, :flush_batch_size, @default_flush_batch_size)
-    }
+  @impl RecordingFlusher
+  def event_prefix, do: [:alternera, :test_execution_buffer]
 
-    schedule_flush(config.flush_interval)
+  @impl RecordingFlusher
+  def buffered_count, do: RecordingFlusher.count_rows(@buffer_table)
 
-    Logger.info(
-      "[TestExecutionBuffer] Started with flush_interval=#{config.flush_interval}ms, " <>
-        "batch_size=#{config.flush_batch_size}"
-    )
+  @impl RecordingFlusher
+  def select_ids(max), do: RecordingFlusher.ids(__MODULE__, @buffer_table, max)
 
-    {:ok, %{config: config, stats: %{total: 0, flushed: 0, flushes: 0}}}
-  end
+  # One chunk, in its task.
+  @impl RecordingFlusher
+  def flush_chunk(ids) do
+    batch = RecordingFlusher.rows(__MODULE__, @buffer_table, ids)
+    db_records = Enum.map(batch, fn {_id, {db_record, _data, _fn, _ts}} -> db_record end)
 
-  @impl true
-  def handle_cast(:note_recorded, state) do
-    # Row already inserted caller-side in record_async/2; this only counts it.
-    {:noreply, put_in(state, [:stats, :total], state.stats.total + 1)}
-  end
-
-  @impl true
-  def handle_call(:flush, _from, state) do
-    {flushed, state} = do_flush(state)
-    {:reply, {:ok, flushed}, state}
-  end
-
-  @impl true
-  def handle_call(:stats, _from, state) do
-    buffer_size = :ets.info(@buffer_table, :size)
-    {:reply, Map.put(state.stats, :buffer_size, buffer_size), state}
-  end
-
-  @impl true
-  def handle_info(:flush_timer, state) do
-    {_flushed, state} = do_flush(state)
-    schedule_flush(state.config.flush_interval)
-    {:noreply, state}
-  end
-
-  @impl true
-  def terminate(_reason, state) do
-    {flushed, _state} = do_flush(state)
-
-    if flushed > 0 do
-      Logger.info("[TestExecutionBuffer] Flushed #{flushed} records on shutdown")
-    end
-
-    :ok
-  end
-
-  # Private
-
-  defp do_flush(state) do
-    records = :ets.tab2list(@buffer_table)
-
-    if Enum.empty?(records) do
-      {0, state}
-    else
-      records
-      |> Enum.chunk_every(state.config.flush_batch_size)
-      |> Enum.reduce({0, state}, fn batch, {total_flushed, acc_state} ->
-        {flushed, acc_state} = flush_batch(batch, acc_state)
-        {total_flushed + flushed, acc_state}
-      end)
-    end
-  end
-
-  defp flush_batch(batch, state) do
-    batch_size = length(batch)
-
-    db_records =
-      Enum.map(batch, fn {_id, {db_record, _data, _broadcast_fn, _ts}} -> db_record end)
-
-    # Rows are only ever removed from the buffer table when they are durable
-    # in the DB or individually quarantined as poison — never deleted
-    # wholesale on failure (docs/design/WS_RECORDER_DROP_RETHINK.md). Transient
-    # failures leave the rows for the next flush tick (always scheduled).
     case RecordingRetry.insert_classified("test_executions", db_records) do
       {:ok, _inserted} ->
         Enum.each(batch, fn {record_id, {_db_record, execution_data, broadcast_fn, ts}} ->
@@ -184,26 +111,13 @@ defmodule Alternera.Testing.TestExecutionBuffer do
           run_broadcast(broadcast_fn, record_id, execution_data, ts)
         end)
 
-        state = put_in(state, [:stats, :flushed], state.stats.flushed + batch_size)
-        state = put_in(state, [:stats, :flushes], state.stats.flushes + 1)
-        {batch_size, state}
+        {:flushed, length(batch)}
 
       {:error, class, e} ->
         # The retry/salvage/quarantine policy is shared by every recording
         # buffer — see RecordingRetry.handle_failed_batch/4.
-        durable =
-          RecordingRetry.handle_failed_batch(class, e, retry_rows(batch), retry_ctx(batch))
-
-        state =
-          if durable > 0 do
-            state
-            |> put_in([:stats, :flushed], state.stats.flushed + durable)
-            |> put_in([:stats, :flushes], state.stats.flushes + 1)
-          else
-            state
-          end
-
-        {durable, state}
+        {:flushed,
+         RecordingRetry.handle_failed_batch(class, e, retry_rows(batch), retry_ctx(batch))}
     end
   end
 
@@ -239,9 +153,5 @@ defmodule Alternera.Testing.TestExecutionBuffer do
   rescue
     error ->
       Logger.error("[TestExecutionBuffer] Broadcast failed: #{inspect(error)}")
-  end
-
-  defp schedule_flush(interval) do
-    Process.send_after(self(), :flush_timer, interval)
   end
 end

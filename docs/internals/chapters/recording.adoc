@@ -17,9 +17,8 @@ chapter describes how each is closed.
   buffer or, failing that, to a direct insert.
 
 | `Proxy.ExchangeBuffer`, `Pipelines.ExecutionBuffer`, `Proxy.WebSocketMessageBuffer`, `Proxy.WebSocketSessionBuffer`, `Testing.TestExecutionBuffer`
-| ETS buffers with a flusher each. The first three drain in bounded,
-  parallel batches; the session buffer switches to batching by rate, and
-  the test buffer flushes its whole table sequentially.
+| ETS buffers with a flusher each, all on one loop (`Proxy.RecordingFlusher`),
+  which drains in bounded, parallel batches.
 
 | `Proxy.RecordingBufferTables`
 | Owns every buffer's ETS table so parked rows survive a flusher crash.
@@ -241,8 +240,8 @@ the migrated table.
 
 The exchange row goes into a public ETS table. There is no GenServer on
 the ingest path, so ingest can never queue behind database work.
-`ExchangeBuffer` is the *flusher*, on the loop it shares with
-`ConnectionBuffer` and `Pipelines.ExecutionBuffer` (`Proxy.RecordingFlusher`;
+The process under `ExchangeBuffer`'s name is the *flusher*, on the loop that
+every recording buffer shares (`Proxy.RecordingFlusher`;
 a buffer gives it the ids to pick and the work of one chunk): on a short interval it drains the table
 in bounded, parallel batches against the `TrafficRepo` pool, drains again
 immediately while a backlog remains, and idles once caught up. It never
@@ -276,12 +275,10 @@ ten flush intervals) it logs the stall at error level and
 restarts the chain. Each pass cancels any other pending tick, so a
 restarted chain never runs beside a surviving one, and an unexpected
 message is logged rather than crashing the flusher. The watchdog is part of
-the shared loop, so `ConnectionBuffer` and `ExecutionBuffer` have it too. Each buffer also has a `terminate/2` that drains
-one last time, `ExchangeBuffer`, `ExecutionBuffer` and
-`WebSocketMessageBuffer` until a pass makes no progress and the other two
-a single pass. All five trap exits,
+the shared loop, so every buffer has it. So is the `terminate/2` that drains
+one last time, until a pass makes no progress. The flusher traps exits,
 which is what lets a supervisor `:shutdown` reach that callback at all,
-and each declares a child spec whose `shutdown:` is the shared
+and each buffer declares a child spec whose `shutdown:` is the shared
 `RecordingBufferTables.shutdown_budget_ms/0` (30 seconds by default,
 `:recording_buffer_shutdown_ms`) rather than the five-second `use
 GenServer` default, so the supervisor does not `:brutal_kill` a flush
@@ -307,18 +304,23 @@ policy about what the pipeline does, not durability across a hard kill.
 |===
 | Buffer | Idle interval | Rows per insert | Concurrent inserts | Rows per pass
 
-| `ExchangeBuffer` | 100 ms | 100 | 10 | 5000
+| `ExchangeBuffer` | 100 ms | 500 | 10 | 5000
+| `ConnectionBuffer` | 100 ms | 500 | 4 | 5000
 | `ExecutionBuffer` | 100 ms | 100 | 4 | 5000
 | `WebSocketMessageBuffer` | 50 ms | 200 | 10 | 5000
-| `TestExecutionBuffer` | 200 ms | 50 | | 
+| `WebSocketSessionBuffer` | 50 ms | 50 | 2 | 5000
+| `TestExecutionBuffer` | 200 ms | 50 | 2 | 5000
 |===
 
-`WebSocketSessionBuffer` is adaptive instead: single inserts for immediate
-visibility at normal rates, switching to buffering when the insert rate
-exceeds a threshold (100 per second by default over a five-second window)
-and back only once it falls below a lower cooldown threshold (50 per
-second), so a session rate hovering near the limit does not flap between
-modes.
+A session's row is changed soon after it is queued: the answer to the
+upgrade updates it, and when the row is not in the database yet
+`WebSocketRecorder` has to flush the buffer and update again. So a session
+that finds `WebSocketSessionBuffer` empty wakes the flusher
+(`RecordingFlusher.wake/1`) and is written at once. Those that come while it
+writes go with the next batch or tick. A flush (`RecordingFlusher.flush/1`, for
+every buffer) writes the rows that wait when it is called and leaves later ones
+to the next pass, so a steady stream of sessions does not keep the recorder
+waiting; only the drain at shutdown goes on until nothing is left.
 
 Broadcasts of the *completed* exchange to the monitor happen after the
 durable insert, not before, so what the monitor shows as recorded is
@@ -466,8 +468,7 @@ Four buffers have it, `WebSocketMessageBuffer`, `ExchangeBuffer`,
 measurement rather than by omission. A producer's cost is one
 `:ets.insert` into a public table. The flusher drains in bounded parallel
 batches, drains again immediately while a backlog remains, and backs off
-for a second when a pass makes no progress. The three on the shared loop,
-all but `WebSocketMessageBuffer`, do not wait
+for a second when a pass makes no progress. It does not wait
 for a pass's slowest batch: each finished batch is a message to the
 flusher, which starts the next one on the free connection and picks more
 rows as long as there are enough for a full batch. Rows are size-bounded before
@@ -481,9 +482,8 @@ a blocking `GenServer.call(buffer, {:await_capacity, tenant, reason},
 :infinity)` that the
 flusher answers when there is room for one more row under the mark
 (`RecordingWatermark.await/5` and `release/2`, the flusher keeping the
-held producers in its state). `ExchangeBuffer` and `ConnectionBuffer` let producers go after
-every batch, the other two after every drain pass, each time as many as
-there is room for. Producers of tenants within their share (below) go
+held producers in its state). Producers are let go after
+every batch, each time as many as there is room for. Producers of tenants within their share (below) go
 first, so a tenant whose flood fills the buffer does not take every free
 place before the others; among equals the longest held goes first, and a
 producer that arrives while others are held waits for the next release. A buffer at its mark thus admits

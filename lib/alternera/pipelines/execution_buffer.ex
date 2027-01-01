@@ -170,29 +170,15 @@ defmodule Alternera.Pipelines.ExecutionBuffer do
   # The buffer's side of the flusher (`RecordingFlusher`)
 
   @impl RecordingFlusher
-  def buffered_count do
-    case :ets.info(@buffer_table, :size) do
-      n when is_integer(n) -> n
-      _missing -> 0
-    end
-  end
+  def buffered_count, do: RecordingFlusher.count_rows(@buffer_table)
 
   @impl RecordingFlusher
-  def select_ids(max) do
-    case :ets.select(@buffer_table, [{{:"$1", :_}, [], [:"$1"]}], max) do
-      {ids, _continuation} -> ids
-      :"$end_of_table" -> []
-    end
-  rescue
-    ArgumentError ->
-      Logger.error("[ExecutionBuffer] buffer table missing on select_ids; returning no ids")
-      []
-  end
+  def select_ids(max), do: RecordingFlusher.ids(__MODULE__, @buffer_table, max)
 
   # One chunk, in its task. A quarantined row counts as done: it is gone.
   @impl RecordingFlusher
   def flush_chunk(ids) do
-    rows = Enum.flat_map(ids, &:ets.lookup(@buffer_table, &1))
+    rows = RecordingFlusher.rows(__MODULE__, @buffer_table, ids)
     {batch, malformed} = Enum.split_with(rows, &match?({_id, {%{}, _at, _mono}}, &1))
 
     Enum.each(malformed, &quarantine/1)
