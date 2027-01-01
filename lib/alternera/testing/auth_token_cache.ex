@@ -30,6 +30,7 @@ defmodule Alternera.Testing.AuthTokenCache do
 
   require Logger
 
+  alias Alternera.StepWait
   alias Alternera.Testing.AuthHeaderWriter
   alias Alternera.Testing.AuthHostMatcher
   alias Alternera.Testing.AuthProfile
@@ -199,7 +200,7 @@ defmodule Alternera.Testing.AuthTokenCache do
   # probes turn it into an auth-failure execution record (FR-019) and
   # LiveViews into a flash, neither of which happens if the caller crashes.
   defp call_refresh(request) do
-    GenServer.call(__MODULE__, request, @call_timeout)
+    StepWait.call(__MODULE__, request, @call_timeout)
   catch
     :exit, reason ->
       Logger.error("[AuthTokenCache] token refresh call failed: #{inspect(reason)}")

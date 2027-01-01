@@ -13,6 +13,7 @@ defmodule Alternera.Plugins.CircuitBreaker.GateTest do
   # async: false: the timing assertions want the machine to themselves.
   use ExUnit.Case, async: false
 
+  alias Alternera.Plugins.CircuitBreaker
   alias Alternera.Plugins.CircuitBreaker.Gate
   alias Alternera.Plugins.CircuitBreaker.Server
 
@@ -104,6 +105,65 @@ defmodule Alternera.Plugins.CircuitBreaker.GateTest do
       attempt(guard, :not_sent)
       attempt(guard, {:response, 429, []})
       assert state(guard).state == :closed
+    end
+
+    test "a breaker too busy to answer lets the call through, and a trial it gives late goes back" do
+      guard = breaker(%{failures: 1, open_ms: 100})
+      attempt(guard, {:response, 500, []})
+      Process.sleep(120)
+
+      {:ok, pid} = Gate.whereis({@tenant, nil, guard.name})
+      :sys.suspend(pid)
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:ok, [pass]} = Gate.enter([guard], 1_000, hold?: true, answer_ms: 20)
+        assert Gate.leave([pass], {:response, 500, []}) == :ok
+      end)
+
+      :sys.resume(pid)
+      # This process, the pass's owner, lives on, and the trial is free again.
+      assert %{state: :half_open, trials: 0} = state(guard)
+      assert {:ok, [_trial]} = Gate.enter([guard], 1_000, hold?: true)
+      refute_receive _late, 50
+    end
+
+    test "a step whose breaker is too busy is let through within its time" do
+      name = unique("slow")
+      guard = %{breaker(%{}) | name: name}
+      {:ok, pid} = Gate.whereis({@tenant, nil, name})
+      :sys.suspend(pid)
+
+      context = %{tenant_id: @tenant, owner: self(), time_left_ms: 200}
+      opts = %{kind: :circuit_breaker, name: name, settings: guard.settings}
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        {us, result} = :timer.tc(fn -> CircuitBreaker.call(nil, opts, context) end)
+        assert {:hold, [{:circuit_breaker, nil, _ref}], %{held: 1}} = result
+        assert us < 200_000
+      end)
+
+      :sys.resume(pid)
+    end
+
+    test "a breaker that cannot start in time lets the call through" do
+      guard = breaker(%{})
+      supervisor = Process.whereis(Alternera.Plugins.CircuitBreaker.Supervisor)
+      :sys.suspend(supervisor)
+
+      try do
+        ExUnit.CaptureLog.capture_log(fn ->
+          {us, result} = :timer.tc(fn -> Gate.enter([guard], 1_000, answer_ms: 30) end)
+          assert {:ok, [{:circuit_breaker, nil, _ref}]} = result
+          assert us < 1_000_000
+        end)
+      after
+        :sys.resume(supervisor)
+      end
+
+      # The start goes on, and nothing of it reaches this process.
+      refute_receive _late, 50
+      assert attempt(guard, {:response, 200, []}) == :sent
+      assert Process.info(self(), :monitors) == {:monitors, []}
     end
 
     test "on decides what counts" do

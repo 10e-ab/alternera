@@ -96,6 +96,7 @@ defmodule Alternera.Pipelines.Store do
   alias Alternera.Pipelines.Store.Table
   alias Alternera.Pipelines.Store.Writer
   alias Alternera.Settings
+  alias Alternera.StepWait
 
   @writers Alternera.Pipelines.Store.Writers
   @max_key_bytes 1024
@@ -302,16 +303,20 @@ defmodule Alternera.Pipelines.Store do
       # (`kept_here/4` refuses a value holding one outside a local store).
       case {kind, persistent(tenant, store_ref, key)} do
         {:value, {:persistent, name, settings}} ->
-          Persistent.put(
-            tenant,
-            name,
-            elem(ets_key, 2),
-            readable,
-            value,
-            write_opts,
-            limits,
-            settings
-          )
+          stored = elem(ets_key, 2)
+
+          StepWait.run(fn ->
+            Persistent.put(
+              tenant,
+              name,
+              stored,
+              readable,
+              value,
+              write_opts,
+              limits,
+              settings
+            )
+          end)
 
         {:value, :memory} ->
           on_owner(tenant, store_ref, key, :call, [tenant, message])
@@ -354,7 +359,10 @@ defmodule Alternera.Pipelines.Store do
       case persistent(tenant, store_ref, key) do
         {:persistent, name, settings} ->
           {_t, _r, stored} = ets_key
-          Persistent.update(tenant, name, stored, readable, mode, write_opts, limits, settings)
+
+          StepWait.run(fn ->
+            Persistent.update(tenant, name, stored, readable, mode, write_opts, limits, settings)
+          end)
 
         :memory ->
           message = {:update, ets_key, mode, write_opts, limits, {readable, :value}}
@@ -396,8 +404,11 @@ defmodule Alternera.Pipelines.Store do
   def delete(tenant, store_ref, key) do
     with {:ok, {_t, _r, stored} = ets_key, _readable} <- key_parts(tenant, store_ref, key) do
       case persistent(tenant, store_ref, key) do
-        {:persistent, name, _settings} -> Persistent.delete(tenant, name, stored)
-        :memory -> on_owner(tenant, store_ref, key, :call, [tenant, {:delete, ets_key}])
+        {:persistent, name, _settings} ->
+          StepWait.run(fn -> Persistent.delete(tenant, name, stored) end)
+
+        :memory ->
+          on_owner(tenant, store_ref, key, :call, [tenant, {:delete, ets_key}])
       end
     end
   end
@@ -625,8 +636,11 @@ defmodule Alternera.Pipelines.Store do
       when is_binary(tenant) and is_binary(prefix) and prefix != "" do
     with :ok <- valid_ref(store_ref) do
       case persistent(tenant, store_ref, prefix) do
-        {:persistent, name, _settings} -> Persistent.delete_prefix(tenant, name, prefix)
-        :memory -> call(tenant, {:delete_prefix, tenant, store_ref, prefix})
+        {:persistent, name, _settings} ->
+          StepWait.run(fn -> Persistent.delete_prefix(tenant, name, prefix) end)
+
+        :memory ->
+          call(tenant, {:delete_prefix, tenant, store_ref, prefix})
       end
     end
   end
@@ -791,8 +805,11 @@ defmodule Alternera.Pipelines.Store do
   def lifetime_ms(tenant, store_ref, key) do
     with {:ok, {_t, _r, stored} = ets_key} <- ets_key(tenant, store_ref, key) do
       case persistent(tenant, store_ref, key) do
-        {:persistent, name, _settings} -> Persistent.lifetime_ms(tenant, name, stored)
-        :memory -> on_owner(tenant, store_ref, key, :lifetime_here, [ets_key])
+        {:persistent, name, _settings} ->
+          StepWait.run(fn -> Persistent.lifetime_ms(tenant, name, stored) end)
+
+        :memory ->
+          on_owner(tenant, store_ref, key, :lifetime_here, [ets_key])
       end
     end
   end
@@ -842,7 +859,7 @@ defmodule Alternera.Pipelines.Store do
         match?({:persistent, _name, _settings}, persistent_store(tenant, store_ref)) ->
           {:named, name} = store_ref
           Table.bump({tenant, store_ref}, hits: 1)
-          Persistent.entries(tenant, name, prefix, limit)
+          StepWait.run(fn -> Persistent.entries(tenant, name, prefix, limit) end)
 
         true ->
           tenant
@@ -995,7 +1012,10 @@ defmodule Alternera.Pipelines.Store do
   # applied twice would count twice. An exception, a throw or an exit
   # raised on a healthy owner is that call's failure, not the owner's.
   defp remote(owner, fun, args, on_unavailable) do
-    :erpc.call(owner, __MODULE__, fun, args, @call_timeout)
+    StepWait.erpc(owner, __MODULE__, fun, args, @call_timeout)
+  rescue
+    # The step's own time was up: its owner may be well.
+    error in StepWait.TimeoutError -> reraise error, __STACKTRACE__
   catch
     :error, {:erpc, reason} when reason in [:noconnection, :notsup] ->
       Ring.mark_unreachable(owner)
@@ -1051,26 +1071,28 @@ defmodule Alternera.Pipelines.Store do
     {here, others} = Enum.split_with(calls, fn {n, _args} -> n == node() end)
     local = for {n, args} <- here, do: {n, apply(__MODULE__, fun, args)}
 
-    remote =
-      others
-      |> Enum.map(fn {n, args} -> {n, :erpc.send_request(n, __MODULE__, fun, args)} end)
-      |> Enum.flat_map(fn {n, request} ->
-        try do
-          [{n, :erpc.receive_response(request, @call_timeout)}]
-        catch
-          class, reason ->
-            if transport_failure?(class, reason), do: Ring.mark_unreachable(n)
-
-            Logger.error(
-              "Pipeline store: node #{n} did not answer #{fun}, left out: " <>
-                Exception.format_banner(class, reason)
-            )
-
-            []
-        end
-      end)
-
+    remote = if others == [], do: [], else: StepWait.run(fn -> on_others(others, fun) end)
     local ++ remote
+  end
+
+  defp on_others(others, fun) do
+    others
+    |> Enum.map(fn {n, args} -> {n, :erpc.send_request(n, __MODULE__, fun, args)} end)
+    |> Enum.flat_map(fn {n, request} ->
+      try do
+        [{n, :erpc.receive_response(request, @call_timeout)}]
+      catch
+        class, reason ->
+          if transport_failure?(class, reason), do: Ring.mark_unreachable(n)
+
+          Logger.error(
+            "Pipeline store: node #{n} did not answer #{fun}, left out: " <>
+              Exception.format_banner(class, reason)
+          )
+
+          []
+      end
+    end)
   end
 
   defp transport_failure?(:error, {:erpc, reason}),
@@ -1093,7 +1115,7 @@ defmodule Alternera.Pipelines.Store do
   # A call to this node's writer of `tenant`; the owner side of a
   # synchronized write.
   def call(tenant, message) do
-    GenServer.call({:via, PartitionSupervisor, {@writers, tenant}}, message, @call_timeout)
+    StepWait.call({:via, PartitionSupervisor, {@writers, tenant}}, message, @call_timeout)
   catch
     :exit, reason ->
       Logger.error(

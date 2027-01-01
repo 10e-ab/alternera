@@ -17,6 +17,8 @@ defmodule Alternera.Proxy.Streaming.H1InlinePhaseTest do
   alias Alternera.Pipelines.Runner
   alias Alternera.Proxy.Streaming.H1PoolForwarder
   alias Alternera.Proxy.Streaming.PhaseTask
+  alias Alternera.StepWait
+  alias Alternera.Testing.VariableSubstitutor
 
   @hang_ms 2_000
 
@@ -74,12 +76,41 @@ defmodule Alternera.Proxy.Streaming.H1InlinePhaseTest do
     def describe(_settings), do: "reader"
   end
 
+  defmodule Decides do
+    use Alternera.Plugin,
+      id: "h1_inline_decides",
+      name: "Decides",
+      description: "Says which process ran it, and promises by its pace.",
+      directional: true,
+      inline: true
+
+    def init(settings), do: {:ok, settings}
+    def inline?(opts), do: opts["pace"] != "slow"
+
+    def call(_inputs, opts, context) do
+      send(opts["test"], {:ran, opts["pace"], self()})
+      {:ok, [], %{}, %{directives: directives(opts, context)}}
+    end
+
+    defp directives(%{"fills" => pace}, _context),
+      do: %{plugin_settings: %{"h1_inline_decides" => %{"pace" => pace}}}
+
+    defp directives(_opts, _context), do: %{}
+
+    def settings_schema,
+      do: [%{key: "pace", type: :string, required: false, description: "How fast."}]
+
+    def editor, do: __MODULE__
+    def describe(_settings), do: "decides"
+  end
+
   def act(opts, context) do
     send(opts["test"], {:ran, context.phase, self()})
 
     case opts["do"] do
       :hang -> Process.sleep(opts["hang_ms"])
       :raise -> raise "no"
+      :wait -> StepWait.run(fn -> Process.sleep(opts["hang_ms"]) end)
       _nothing -> :ok
     end
 
@@ -287,6 +318,88 @@ defmodule Alternera.Proxy.Streaming.H1InlinePhaseTest do
     assert took_ms < @hang_ms
   end
 
+  test "a step is judged again on the settings a step before it filled in", ctx do
+    for {filled, same?} <- [{"fast", true}, {"slow", false}] do
+      put_step(ctx, Decides, %{"sides" => [:request], "pace" => "first", "fills" => filled})
+      add_step(ctx, Decides, %{"test" => self(), "direction" => "request"})
+
+      {_status, connection, _took} = get(ctx.tenant, "/")
+      assert_receive {:ran, "first", ^connection}
+      assert_receive {:ran, ^filled, ran_in}
+      assert ran_in == connection == same?
+    end
+  end
+
+  # One more step after the request side's others.
+  defp add_step(ctx, module, settings) do
+    identity = %{tenant_id: ctx.tenant.id, pipeline_id: ctx.pipeline.id, pipeline_name: "inline"}
+
+    cached =
+      for entry <- Pipelines.Engine.cached_pipelines(ctx.tenant.id) do
+        steps = Enum.reject(entry.flow.request, &(Map.get(&1, :id) == "more"))
+        step = Runner.prepare_with(module, settings, "flow/9", identity, "more", [])
+        put_in(entry.flow.request, steps ++ [step])
+      end
+
+    :ets.insert(:pipelines_cache, {{ctx.tenant.id, :pipelines}, cached})
+    Pipelines.Evaluator.invalidate_host_pipelines_cache(ctx.tenant.id)
+    Pipelines.PhasePlace.learn(ctx.tenant.id)
+  end
+
+  @tag :capture_log
+  test "a promised step's wait in the connection's process ends with its time", ctx do
+    put_step(ctx, Promises, %{"do" => :wait, "sides" => [:request]},
+      policy: :fail,
+      timeout_ms: 50
+    )
+
+    {status_line, connection, took_ms} = get(ctx.tenant, "/")
+    assert_receive {:ran, :request, ^connection}
+    assert status_line =~ "504"
+    assert took_ms < @hang_ms
+    refute_receive {:upstream_request, _head}, 100
+  end
+
+  @tag :capture_log
+  test "a read of the tenant's variables ends with the step's time", ctx do
+    put_step(ctx, Promises, %{"sides" => [:request]}, policy: :fail, timeout_ms: 50)
+
+    cached =
+      for entry <- Pipelines.Engine.cached_pipelines(ctx.tenant.id) do
+        steps = Enum.map(entry.flow.request, &Map.put(&1, :tenant_vars?, &1[:id] == "step"))
+        put_in(entry.flow.request, steps)
+      end
+
+    :ets.insert(:pipelines_cache, {{ctx.tenant.id, :pipelines}, cached})
+
+    # What else a request reads is in memory after the first.
+    assert {"HTTP/1.1 200 OK", connection, _took} = get(ctx.tenant, "/")
+    assert_receive {:ran, :request, ^connection}
+
+    VariableSubstitutor.invalidate_cache(ctx.tenant.id)
+    test = self()
+
+    # Holds the sandbox's one connection, so the read waits for it.
+    holder =
+      Task.async(fn ->
+        Alternera.Repo.transaction(fn ->
+          send(test, :held)
+          receive do: (:release -> :ok)
+        end)
+      end)
+
+    assert_receive :held, 1_000
+    timer = Process.send_after(holder.pid, :release, @hang_ms)
+    {status_line, _connection, took_ms} = get(ctx.tenant, "/")
+    Process.cancel_timer(timer)
+    send(holder.pid, :release)
+    Task.await(holder)
+
+    assert status_line =~ "504"
+    assert took_ms < @hang_ms
+    refute_received {:ran, :request, _pid}
+  end
+
   # The tenant's live list as the engine would hold it, with `pipelines` added.
   defp add_pipelines(ctx, pipelines) do
     cached = Pipelines.Engine.cached_pipelines(ctx.tenant.id)
@@ -334,7 +447,7 @@ defmodule Alternera.Proxy.Streaming.H1InlinePhaseTest do
     store = %{
       "id" => "store",
       "plugin" => "store",
-      "settings" => %{"operation" => "get", "store" => "s", "key" => "k"}
+      "settings" => %{"operation" => "list", "store" => "s"}
     }
 
     upstream = [%{"id" => "up", "type" => "upstream"}]

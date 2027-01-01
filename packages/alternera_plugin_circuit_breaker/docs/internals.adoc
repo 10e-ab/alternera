@@ -83,8 +83,8 @@ refusing an unknown key by name, and its `settings_opts/1` builds
 adapter's, taken off before. `call/3` builds the guard, named as a
 container's (`"<pipeline id>/<step id>"` when it has no name), and enters
 it with `owner:` the context's `owner` (the request's `pipeline_owner`
-for a step, the door's process, since the step runs in a decision task
-that exits; `Hold.owner/1`), in `time_left_ms`, and `hold?: true` for a
+for a step, the door's process, since the step may run in a decision task
+that exits; `Hold.owner/1`), and `hold?: true` for a
 step but false around one outbound call (`per_call?` in the context),
 answering `{:hold, passes, %{held: count}}` or the gate's refusal as
 `{:refuse, …}`. A Circuit breaker step in Before so holds its pass for the
@@ -94,6 +94,17 @@ test and the preview of a refused exchange are the adapter's (`previews:
 :skip`): it enters nothing, or refuses again from the recording. A held
 pass is kept even while closed, with its owner monitored, so its
 first report counts and any later one is a no-op.
+
+The step may run in the connection's own process (`inline: true`), so it
+waits for the breaker no longer than nine tenths of its `time_left_ms`
+(`answer_ms`, at most 5 seconds): the start of one that is not running,
+asked for in a process of its own since the supervisor takes no timeout, the
+answer, and a second try when it stopped meanwhile, all together. A breaker
+that has not answered by then lets the call through, in the time that is
+left, since the runner discards what a step answers after its time. The
+pass it may still give is given back at once (a `:not_sent` report sent
+after the request), since its owner, a connection, may live long after the
+exchange.
 
 It exports `exchange_opener/0` (`Plugin.Provisional.Analysis`) with rank
 1, before a Throttle's 2, so the proxy's save warns about a breaker after

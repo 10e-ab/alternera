@@ -171,15 +171,13 @@ defmodule Alternera.Pipelines.StepKinds do
 
   @doc """
   Whether a step promises to return in time wherever it runs
-  (`Plugin.inline?/2`); a construct never does. A step a Configuration step
-  may still fill in (`fill`, `Runner.Fill`) has not got the settings it runs
-  on, so one whose plugin decides by them (`inline?/1`) does not either.
+  (`Plugin.inline?/2`) on `opts`; a construct never does. One a
+  Configuration step fills in is asked again on the settings it got
+  (`Runner`'s `filled_unstoppable?/3`).
   """
-  @spec inline?(module(), term(), term()) :: boolean()
-  def inline?(module, opts, fill) do
-    not Constructs.module?(module) and Plugin.inline?(module, opts) and
-      (is_nil(fill) or not function_exported?(module, :inline?, 1))
-  end
+  @spec inline?(module(), term()) :: boolean()
+  def inline?(module, opts),
+    do: not Constructs.module?(module) and Plugin.inline?(module, opts)
 
   @doc "Whether a step streams its body (`Plugin.streams/2`); a construct never does."
   @spec streams(module(), term()) :: true | {:holds, String.t()}

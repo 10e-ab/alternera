@@ -37,7 +37,8 @@ defmodule Alternera.Plugins.ResourceLookup do
     directional: true,
     name: "Resource lookup",
     description:
-      "Reads one record of a resource (a VAT code, a currency) by its lookup key and writes it as a map; a key with no record fails with resource_not_found unless a default is given."
+      "Reads one record of a resource (a VAT code, a currency) by its lookup key and writes it as a map; a key with no record fails with resource_not_found unless a default is given.",
+    inline: true
 
   @behaviour Alternera.Plugin.Provisional.Checks
 

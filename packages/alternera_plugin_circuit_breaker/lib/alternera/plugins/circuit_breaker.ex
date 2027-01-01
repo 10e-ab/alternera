@@ -36,7 +36,8 @@ defmodule Alternera.Plugins.CircuitBreaker do
     guide: "../../../docs/guide.md",
     recipes: "../../../docs/recipes.md",
     refuses: %{"circuit_open" => 503},
-    settings: :cast
+    settings: :cast,
+    inline: true
 
   @behaviour Alternera.Plugin.Provisional.Analysis
   @behaviour Alternera.Plugin.Provisional.Editing
@@ -130,7 +131,13 @@ defmodule Alternera.Plugins.CircuitBreaker do
 
     hold? = Map.get(context, :per_call?) != true
 
-    case Gate.enter([guard], context.time_left_ms, owner: context.owner, hold?: hold?) do
+    # The breaker answers from memory; one too busy to lets the call through,
+    # which must be said before the step's time is up (`inline: true`): the
+    # runner discards what a step answers later.
+    answer_ms = max(div(context.time_left_ms * 9, 10), 1)
+    opts = [owner: context.owner, hold?: hold?, answer_ms: answer_ms]
+
+    case Gate.enter([guard], context.time_left_ms, opts) do
       {:ok, passes} -> {:hold, passes, %{held: length(passes)}}
       {:error, type, message, retry_in_ms} -> {:refuse, type, message, retry_in_ms}
     end

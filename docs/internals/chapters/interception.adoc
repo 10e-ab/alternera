@@ -3667,8 +3667,22 @@ xref:plugins.adoc#plugin-sdk-call-shape[The call shape]), and
 (`PhaseTask.inline/1`) when every step it may reach made the promise or
 runs in a task of its own (`run_in_task?`). `Runner.Prepare` keeps the
 answer on the prepared step (`inline?`), false for a plugin that says
-nothing and for a step a Configuration step may still fill in when the
-plugin decides by settings.
+nothing. A step a Configuration step has filled in, whose plugin decides by
+settings, is asked again when it runs, on the settings it got.
+
+A step whose answer is mostly in memory keeps its promise through
+`Alternera.StepWait`: Store (but not its `list`, which may copy 1,000
+values), Authorize, Pass client identity and Resource lookup. The runner sets
+the step's time around an inline call (`StepWait.within/2`), and the code
+that may wait goes through it. A call to another process or node
+(`StepWait.call/3`, `erpc/5`: a store's writer or the owner of a synchronized
+key, the token cache) waits no longer than the step has left. A database read
+or write (`StepWait.run/1`: a persistent store's entries, the store settings,
+the auth profiles and variables, the signing key, a resource record) runs in
+a task that is killed then. The tenant variables a step refers to are read before
+it, within its time and off it (`run_step_ready/6`). Either way the step fails with `timeout`. A value
+found in memory passes neither, and outside an inline step both only run what
+they are given.
 
 What a phase may reach (`PhasePlace.needs_process?/2`): the steps of its
 side with a context for the phase, in a Choice's branches and a Try's
@@ -3678,7 +3692,8 @@ one pipeline counts their body steps too, since an answer an inner
 pipeline makes there gets the outer ones' body steps in the same phase. A callee that is not found, any other
 construct (For each, Async), any other container (a cache, a Throttle, a
 Circuit breaker) and a response cache around the Upstream keep the phase
-process. So does a body phase whose body is coded, held in a file or over
+process. A Close follows the step it closes: a Circuit breaker step's needs
+no process, a Throttle's or a Response cache's does. So does a body phase whose body is coded, held in a file or over
 the inline threshold (`BodyStorage.inline_threshold/0`), and any later
 phase of an exchange that keeps its request body in a file: what such a
 phase leaves as garbage would be the connection's.

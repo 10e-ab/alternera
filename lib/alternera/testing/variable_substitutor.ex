@@ -25,6 +25,7 @@ defmodule Alternera.Testing.VariableSubstitutor do
   Cache is invalidated when variables are created, updated, or deleted.
   """
 
+  alias Alternera.StepWait
   alias Alternera.Testing.Variable
 
   require Ash.Query
@@ -120,7 +121,7 @@ defmodule Alternera.Testing.VariableSubstitutor do
         # variables", and until 2026-11-02 the empty result stood until the
         # tenant's next variable write. The request runs without variables
         # once; the next one asks again.
-        case do_load_variables_with_secrets(tenant_id, environment_id) do
+        case read_variables_with_secrets(tenant_id, environment_id) do
           {:ok, result} ->
             cache_put(cache_key, result)
             result
@@ -148,7 +149,7 @@ defmodule Alternera.Testing.VariableSubstitutor do
         {:ok, cached}
 
       :miss ->
-        with {:ok, result} <- do_load_variables_with_secrets(tenant_id, environment_id) do
+        with {:ok, result} <- read_variables_with_secrets(tenant_id, environment_id) do
           cache_put(cache_key, result)
           {:ok, result}
         end
@@ -183,6 +184,9 @@ defmodule Alternera.Testing.VariableSubstitutor do
       _ -> :ets.insert(@cache_table, {cache_key, result})
     end
   end
+
+  defp read_variables_with_secrets(tenant_id, environment_id),
+    do: StepWait.run(fn -> do_load_variables_with_secrets(tenant_id, environment_id) end)
 
   defp do_load_variables_with_secrets(tenant_id, environment_id) do
     with {:ok, global_vars} <- load_global_variables(tenant_id),

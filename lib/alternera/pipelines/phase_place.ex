@@ -8,6 +8,8 @@ defmodule Alternera.Pipelines.PhasePlace do
   only when every step it may reach promises to return in time and to leave
   nothing behind (`Plugin.inline?/2`, kept on the prepared step as
   `inline?`), or has a task of its own the runner kills (`run_in_task?`).
+  A promise covers the step's Close too. What such a step may have to wait for
+  ends with its time through `Alternera.StepWait`.
   Every step means the phase's own, those of a Choice's branches and a Try's
   catches, On error's, and those of the pipelines a Call runs. Any other
   container and any other construct (a cache, a Throttle, a For each) keeps
@@ -339,8 +341,20 @@ defmodule Alternera.Pipelines.PhasePlace do
   @spec needs_process?(map(), phase()) :: boolean()
   def needs_process?(pipeline, phase) do
     nodes = Runner.section_nodes(pipeline, phase) ++ error_nodes(pipeline)
+    nodes = Enum.reject(nodes, &harmless_close?(&1, pipeline))
     waits_at_pivot?(pipeline) or blocks?(nodes, phase, Map.get(pipeline, :callees), 0)
   end
+
+  # A Close, which stands at After's top level, runs its opening step's
+  # `leave/3`, so that step's promise is its own.
+  defp harmless_close?(%{construct: :close, opts: %{of: of}}, pipeline) do
+    case Enum.filter(Runner.steps(pipeline), &(Map.get(&1, :id) == of)) do
+      [] -> false
+      openers -> Enum.all?(openers, &(Map.get(&1, :inline?) == true))
+    end
+  end
+
+  defp harmless_close?(_node, _pipeline), do: false
 
   # A response cache around the Upstream waits for another request's answer
   # and keeps this one's.

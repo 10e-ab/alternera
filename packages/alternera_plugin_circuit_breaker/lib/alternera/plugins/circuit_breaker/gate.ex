@@ -170,7 +170,9 @@ defmodule Alternera.Plugins.CircuitBreaker.Gate do
       back (default the caller);
     * `hold?`: the passes may be reported more than once, from more than
       one place, and only the first report counts (a breaker keeps even a
-      closed pass, `CircuitBreaker.Server`).
+      closed pass, `CircuitBreaker.Server`);
+    * `answer_ms`: how long each breaker may take to start and answer, at
+      most and by default 5 seconds. One that does not lets the call through.
   """
   @spec enter([guard()], non_neg_integer(), keyword()) ::
           {:ok, list()} | {:error, String.t(), String.t(), pos_integer() | nil}
@@ -178,14 +180,14 @@ defmodule Alternera.Plugins.CircuitBreaker.Gate do
   def enter([], _timeout_ms, _opts), do: {:ok, []}
 
   def enter(guards, _timeout_ms, opts),
-    do: permit(guards, Keyword.get(opts, :owner, self()), Keyword.get(opts, :hold?, false), [])
+    do: permit(guards, opts, [])
 
-  defp permit([], _owner, _hold?, passes), do: {:ok, passes}
+  defp permit([], _opts, passes), do: {:ok, passes}
 
-  defp permit([guard | rest], owner, hold?, passes) do
-    case Server.permit(guard, owner, hold?) do
+  defp permit([guard | rest], opts, passes) do
+    case Server.permit(guard, opts) do
       {:ok, pass} ->
-        permit(rest, owner, hold?, [pass | passes])
+        permit(rest, opts, [pass | passes])
 
       {:error, :open, retry_in_ms} ->
         leave(passes, :not_sent)
@@ -248,18 +250,39 @@ defmodule Alternera.Plugins.CircuitBreaker.Gate do
 
   def failure?({:error, type}, on), do: type in on
 
-  @doc "The process of a breaker's state, started on first use."
-  @spec whereis({String.t() | nil, String.t() | nil, String.t()}) :: pid()
-  def whereis(key) do
+  @doc """
+  The process of a breaker's state, started on first use. The supervisor takes
+  no time limit, so the start is asked for in a process of its own, waited for
+  at most `wait_ms`: one that takes longer goes on, for the next call.
+  """
+  @spec whereis({String.t() | nil, String.t() | nil, String.t()}, non_neg_integer()) ::
+          {:ok, pid()} | {:error, term()}
+  def whereis(key, wait_ms \\ 5_000) do
     case Registry.lookup(@registry, key) do
-      [{pid, _value}] ->
-        pid
+      [{pid, _value}] -> {:ok, pid}
+      [] -> start(key, wait_ms)
+    end
+  end
 
-      [] ->
-        case DynamicSupervisor.start_child(@supervisor, {Server, key}) do
-          {:ok, pid} -> pid
-          {:error, {:already_started, pid}} -> pid
-        end
+  defp start(key, wait_ms) do
+    {starter, monitor} =
+      spawn_monitor(fn ->
+        exit({:started, DynamicSupervisor.start_child(@supervisor, {Server, key})})
+      end)
+
+    receive do
+      {:DOWN, ^monitor, :process, ^starter, {:started, {:ok, pid}}} ->
+        {:ok, pid}
+
+      {:DOWN, ^monitor, :process, ^starter, {:started, {:error, {:already_started, pid}}}} ->
+        {:ok, pid}
+
+      {:DOWN, ^monitor, :process, ^starter, reason} ->
+        {:error, reason}
+    after
+      wait_ms ->
+        Process.demonitor(monitor, [:flush])
+        {:error, :start_timeout}
     end
   end
 

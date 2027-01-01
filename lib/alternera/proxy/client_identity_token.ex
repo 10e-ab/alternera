@@ -58,6 +58,7 @@ defmodule Alternera.Proxy.ClientIdentityToken do
   alias Alternera.Accounts.TokenSigningKey
   alias Alternera.EndpointConfig
   alias Alternera.Settings.Defaults
+  alias Alternera.StepWait
   alias Alternera.Vault
 
   @table :proxy_token_signing_keys
@@ -339,7 +340,7 @@ defmodule Alternera.Proxy.ClientIdentityToken do
 
     case cached(@table, tenant_id, now) do
       {:ok, entry} -> {:ok, entry}
-      :miss -> load_signing_key(tenant_id, now)
+      :miss -> StepWait.run(fn -> load_signing_key(tenant_id, now) end)
     end
   end
 

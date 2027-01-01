@@ -28,10 +28,11 @@ defmodule Alternera.Pipelines.PhasePlaceTest do
     "plugin" => "validate",
     "settings" => %{"schema" => %{"type" => "object"}}
   }
-  @store %{
-    "id" => "store",
+  # A list may copy many values, so it promises nothing.
+  @list %{
+    "id" => "list",
     "plugin" => "store",
-    "settings" => %{"operation" => "get", "store" => "s", "key" => "k"}
+    "settings" => %{"operation" => "list", "store" => "s"}
   }
 
   defp pipeline(sections, more \\ %{}) do
@@ -73,8 +74,58 @@ defmodule Alternera.Pipelines.PhasePlaceTest do
       refute needs?(p, :request)
     end
 
+    test "a step that mostly answers from memory needs none" do
+      steps = [
+        %{
+          "id" => "get",
+          "plugin" => "store",
+          "settings" => %{"operation" => "get", "store" => "s", "key" => "k"}
+        },
+        %{"id" => "auth", "plugin" => "authorize", "settings" => %{}},
+        %{
+          "id" => "who",
+          "plugin" => "pass_client_identity",
+          "settings" => %{"audience" => "api"}
+        },
+        %{
+          "id" => "look",
+          "plugin" => "resource_lookup",
+          "settings" => %{
+            "resource" => "finance.currency",
+            "key" => "SEK",
+            "target" => %{"in" => "vars", "name" => "currency"}
+          }
+        }
+      ]
+
+      for step <- steps, do: refute(needs?(pipeline(%{before: [step]}), :request), step["id"])
+    end
+
+    test "a Close needs one when the step it closes does" do
+      closed = fn plugin, settings ->
+        pipeline(%{
+          before: [%{"id" => "guard", "plugin" => plugin, "settings" => settings}],
+          after: [
+            @set,
+            %{"id" => "shut", "plugin" => "close", "settings" => %{"of" => "guard"}}
+          ]
+        })
+      end
+
+      breaker = closed.("circuit_breaker", %{})
+      for phase <- [:request, :response], do: refute(needs?(breaker, phase))
+
+      throttle = closed.("throttle", %{"max_concurrent" => 1})
+      for phase <- [:request, :response], do: assert(needs?(throttle, phase))
+
+      lone =
+        pipeline(%{after: [%{"id" => "x", "plugin" => "close", "settings" => %{"of" => "gone"}}]})
+
+      assert needs?(lone, :response)
+    end
+
     test "a step turned off needs none" do
-      p = pipeline(%{before: [Map.put(@store, "enabled", false)]})
+      p = pipeline(%{before: [Map.put(@list, "enabled", false)]})
       refute needs?(p, :request)
     end
 
@@ -85,7 +136,7 @@ defmodule Alternera.Pipelines.PhasePlaceTest do
         "branches" => [
           %{
             "conditions" => [%{"type" => "path", "operator" => "equals", "pattern" => "/a"}],
-            "steps" => [@store]
+            "steps" => [@list]
           }
         ],
         "otherwise" => [@set]
@@ -95,7 +146,7 @@ defmodule Alternera.Pipelines.PhasePlaceTest do
         "id" => "y",
         "type" => "try",
         "steps" => [@fail],
-        "catches" => [%{"errors" => ["no"], "steps" => [@store]}]
+        "catches" => [%{"errors" => ["no"], "steps" => [@list]}]
       }
 
       assert needs?(pipeline(%{before: [choice]}), :request)
@@ -106,7 +157,7 @@ defmodule Alternera.Pipelines.PhasePlaceTest do
     end
 
     test "a step of On error counts, in any phase that may fail into it" do
-      p = pipeline(%{before: [@set], on_error: [@store]})
+      p = pipeline(%{before: [@set], on_error: [@list]})
       assert needs?(p, :request)
       assert needs?(p, :response)
       refute needs?(pipeline(%{before: [@set], on_error: [@set]}), :request)
@@ -125,7 +176,7 @@ defmodule Alternera.Pipelines.PhasePlaceTest do
       end
 
       refute PhasePlace.needs_process?(caller.([@set]), :request)
-      assert PhasePlace.needs_process?(caller.([@store]), :request)
+      assert PhasePlace.needs_process?(caller.([@list]), :request)
 
       assert PhasePlace.needs_process?(
                pipeline(%{before: [call]}, %{callees: %{targets: %{"callee" => :off}}}),
@@ -227,8 +278,9 @@ defmodule Alternera.Pipelines.PhasePlaceTest do
           do: module.__plugin__().id
 
     assert Enum.sort(promised) ==
-             ~w(api_docs configuration fail map rate_limit respond return rewrite script
-                serve_api set transform)
+             ~w(api_docs authorize circuit_breaker configuration fail map
+                pass_client_identity rate_limit resource_lookup respond return rewrite
+                script serve_api set store transform)
 
     for module <- PluginRegistry.all(),
         module.__plugin__().id in promised,

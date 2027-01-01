@@ -34,6 +34,7 @@ defmodule Alternera.Resources.Cache do
 
   alias Alternera.Resources.Records
   alias Alternera.Resources.Registry
+  alias Alternera.StepWait
 
   @entries :alternera_resource_cache
   @generations :alternera_resource_cache_generations
@@ -57,7 +58,7 @@ defmodule Alternera.Resources.Cache do
       key = to_string(key)
 
       case entry.cache do
-        nil -> load(entry, tenant_id, key)
+        nil -> read(entry, tenant_id, key)
         %{ttl_ms: ttl} -> cached(entry, tenant_id, key, ttl)
       end
     end
@@ -94,7 +95,7 @@ defmodule Alternera.Resources.Cache do
 
       _none_or_expired ->
         token = generation({tenant_id, entry.name})
-        value = load(entry, tenant_id, key)
+        value = read(entry, tenant_id, key)
         if value_to_keep?(value), do: put(cache_key, value, now + ttl, token)
         value
     end
@@ -103,6 +104,8 @@ defmodule Alternera.Resources.Cache do
   # A load error is not remembered: the next lookup tries again.
   defp value_to_keep?({:error, _}), do: false
   defp value_to_keep?(_value), do: true
+
+  defp read(entry, tenant_id, key), do: StepWait.run(fn -> load(entry, tenant_id, key) end)
 
   defp load(entry, tenant_id, key) do
     case Records.get(entry, %{tenant_id: tenant_id, actor: @system}, {:key, key}) do

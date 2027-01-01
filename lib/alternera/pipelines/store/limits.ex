@@ -31,6 +31,7 @@ defmodule Alternera.Pipelines.Store.Limits do
   alias Alternera.Pipelines.StoreConfig
   alias Alternera.Settings
   alias Alternera.Settings.Defaults
+  alias Alternera.StepWait
 
   @table :pipeline_store_limits
   @config_ttl_ms 30_000
@@ -244,7 +245,12 @@ defmodule Alternera.Pipelines.Store.Limits do
   # Either way the failure is remembered for #{@failure_ttl_ms} ms, so an
   # outage does not send every write to the database and the log.
   defp load(tenant_id, now, previous) do
-    case StoreConfig.list_for_tenant(tenant_id, authorize?: false, tenant: tenant_id) do
+    rows =
+      StepWait.run(fn ->
+        StoreConfig.list_for_tenant(tenant_id, authorize?: false, tenant: tenant_id)
+      end)
+
+    case rows do
       {:ok, rows} ->
         configs = Map.new(rows, &{&1.name, &1})
         :ets.insert(@table, {tenant_id, configs, now})

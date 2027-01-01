@@ -35,7 +35,8 @@ defmodule Alternera.Plugins.PassClientIdentity do
     name: "Pass client identity",
     description:
       "Adds a short-lived JWT the tenant signs, naming the signed-in client (client or token subject, groups, scopes), for an upstream to check against the tenant's key set; fails with unauthenticated for an anonymous client unless told to skip.",
-    settings: :cast
+    settings: :cast,
+    inline: true
 
   alias Alternera.Plugin.Location
   alias Alternera.Plugin.Provisional.Identity

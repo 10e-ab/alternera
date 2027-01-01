@@ -29,6 +29,7 @@ defmodule Alternera.Plugins.CircuitBreaker.Server do
 
   alias Alternera.Plugins.CircuitBreaker.Gate
 
+  @answer_ms 5_000
   @idle_ms 60_000
   @trials_out_retry_ms 1_000
 
@@ -45,10 +46,14 @@ defmodule Alternera.Plugins.CircuitBreaker.Server do
   a Circuit breaker step's) is kept even while closed, so a second
   report of it counts nothing.
   """
-  @spec permit(Gate.guard(), pid(), boolean()) ::
+  @spec permit(Gate.guard(), keyword()) ::
           {:ok, tuple()} | {:error, :open | :half_open, pos_integer()}
-  def permit(guard, owner \\ self(), hold? \\ false),
-    do: call(guard, {:permit, guard.settings, owner, hold?})
+  def permit(guard, opts \\ []) do
+    owner = Keyword.get(opts, :owner, self())
+    hold? = Keyword.get(opts, :hold?, false)
+    wait = min(Keyword.get(opts, :answer_ms, @answer_ms), @answer_ms)
+    call(guard, {:permit, guard.settings, owner, hold?, make_ref()}, now() + wait)
+  end
 
   @doc "Reports what a permitted call came back with."
   @spec report(tuple(), Gate.outcome()) :: :ok
@@ -64,22 +69,43 @@ defmodule Alternera.Plugins.CircuitBreaker.Server do
     :exit, _reason -> :gone
   end
 
-  defp call(guard, message, retried? \\ false) do
-    pid = Gate.whereis({guard.tenant_id, Map.get(guard, :environment_id), guard.name})
-    GenServer.call(pid, message, 5_000)
-  catch
-    :exit, {reason, _call} when reason in [:noproc, :normal] and not retried? ->
-      call(guard, message, true)
+  # `until`, in monotonic ms, ends the start of a breaker that is not running,
+  # the wait for its answer and the second try together.
+  defp call(guard, {:permit, _settings, _owner, _hold?, ref} = message, until, retried? \\ false) do
+    key = {guard.tenant_id, Map.get(guard, :environment_id), guard.name}
 
-    # A breaker that cannot be asked lets the call through: it guards the
-    # partner, and failing every call because of it would be worse.
-    :exit, reason ->
-      Logger.error(
-        "[CircuitBreaker] #{guard.name} did not answer, letting the call through: #{inspect(reason)}"
-      )
+    case Gate.whereis(key, left(until)) do
+      {:ok, pid} ->
+        try do
+          GenServer.call(pid, message, left(until))
+        catch
+          :exit, {reason, _call} when reason in [:noproc, :normal] and not retried? ->
+            call(guard, message, until, true)
 
-      {:ok, {:circuit_breaker, nil, make_ref()}}
+          # It may still take the message later, for an owner that lives on (a
+          # connection): the pass it then gives is given back at once, or a
+          # trial would keep its place until the owner exits.
+          :exit, reason ->
+            report({:circuit_breaker, pid, ref}, :not_sent)
+            let_through(guard, ref, reason)
+        end
+
+      {:error, reason} ->
+        let_through(guard, ref, reason)
+    end
   end
+
+  # A breaker that cannot be asked lets the call through: it guards the
+  # partner, and failing every call because of it would be worse.
+  defp let_through(guard, ref, reason) do
+    Logger.error(
+      "[CircuitBreaker] #{guard.name} did not answer, letting the call through: #{inspect(reason)}"
+    )
+
+    {:ok, {:circuit_breaker, nil, ref}}
+  end
+
+  defp left(until), do: max(until - now(), 0)
 
   ## Server
 
@@ -100,14 +126,13 @@ defmodule Alternera.Plugins.CircuitBreaker.Server do
   end
 
   @impl true
-  def handle_call({:permit, settings, pid, hold?}, _from, state) do
+  def handle_call({:permit, settings, pid, hold?, ref}, _from, state) do
     state = %{state | settings: settings} |> half_open_when_due(now())
 
     case state.state do
       # A held closed pass is kept, so that only its first report counts,
       # until its owner exits.
       :closed when hold? ->
-        ref = make_ref()
         state = %{state | trials: Map.put(state.trials, ref, Process.monitor(pid))}
         reply({:reply, {:ok, {:circuit_breaker, self(), ref}}, put_pass(state, ref, :held)})
 
@@ -118,7 +143,6 @@ defmodule Alternera.Plugins.CircuitBreaker.Server do
 
       :half_open ->
         if trial_count(state) < settings.trial_calls do
-          ref = make_ref()
           monitor = Process.monitor(pid)
           state = %{state | trials: Map.put(state.trials, ref, monitor)}
           reply({:reply, {:ok, {:circuit_breaker, self(), ref}}, put_pass(state, ref, :trial)})
