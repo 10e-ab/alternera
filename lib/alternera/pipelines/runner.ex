@@ -172,6 +172,7 @@ defmodule Alternera.Pipelines.Runner do
   alias Alternera.Pipelines.SecretParts
   alias Alternera.Pipelines.StepAnalysis
   alias Alternera.Pipelines.StepKinds
+  alias Alternera.Pipelines.StepParcel
   alias Alternera.Pipelines.StepWatchdog
   alias Alternera.Pipelines.Store
   alias Alternera.Pipelines.Store.CacheKey
@@ -6319,6 +6320,8 @@ defmodule Alternera.Pipelines.Runner do
     # on a small exchange is not; a Script's sandbox meters itself.
     meter = if heap, do: HeapPeak.start()
     {args, relay} = relayed_calls(args, step, heap)
+    # Each part once (`StepParcel`): the send copies a shared one per place.
+    parcel = StepParcel.pack(args)
 
     task =
       Task.Supervisor.async_nolink(Alternera.TaskSupervisor, fn ->
@@ -6326,7 +6329,8 @@ defmodule Alternera.Pipelines.Runner do
         Enum.each(pdict, fn {key, value} -> Process.put(key, value) end)
         if heap, do: limit_heap(heap)
         BodyClaim.put_wait(min(BodyClaim.wait_ms(), div(wait, 2)))
-        outcome = run_claimed(step, phase, args)
+        args = StepParcel.unpack(parcel)
+        outcome = step |> run_claimed(phase, args) |> packed_outcome(args)
         HeapPeak.done(meter)
         # The step's reductions were spent here, and a Script's sandbox
         # reported its own to this process, not to the one measuring; so
@@ -6359,7 +6363,7 @@ defmodule Alternera.Pipelines.Runner do
         HeapPeak.note(noted)
         BodyClaim.note(claimed)
         Enum.each(built, fn {kind, doc} -> JsonDoc.note_built(kind, doc) end)
-        adopt_relayed(result, relay)
+        result |> StepParcel.unpack_result(args) |> adopt_relayed(relay)
 
       {:exit, :killed} when heap != nil ->
         bytes = heap * :erlang.system_info(:wordsize)
@@ -6387,6 +6391,11 @@ defmodule Alternera.Pipelines.Runner do
         {:error, "timeout", "the step was stopped after #{wait} ms"}
     end
   end
+
+  defp packed_outcome({:returned, result}, args),
+    do: {:returned, StepParcel.pack_result(result, args)}
+
+  defp packed_outcome(raised, _args), do: raised
 
   # `Task.yield/2` that also answers the step's relayed `pipeline.call`s
   # (`relayed_calls/3`) until the step's time is up: `{yielded, relay}`,
