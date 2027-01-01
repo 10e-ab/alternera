@@ -237,9 +237,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
         |> maybe_add_field(:target_host, stats[:target_host])
         |> maybe_add_field(:target_port, stats[:target_port])
 
-      {updated, _} =
-        from(c in "inbound_connections", where: c.id == ^dumped_id)
-        |> TrafficRepo.update_all(set: updates)
+      updated = close_row("inbound_connections", dumped_id, tenant_id, updates)
 
       # This runs AFTER the insert writer finished (spawn_followup_writer/3),
       # so no row means the row is never coming: its insert was permanently
@@ -527,9 +525,7 @@ defmodule Alternera.Proxy.ConnectionRecorder do
         |> maybe_add_stat(:connection_reuse_count, stats[:connection_reuse_count])
         |> maybe_add_field(:goaway_error_code, stats[:goaway_error_code])
 
-      {updated, _} =
-        from(c in "outbound_connections", where: c.id == ^dumped_id)
-        |> TrafficRepo.update_all(set: updates)
+      updated = close_row("outbound_connections", dumped_id, tenant_id, updates)
 
       # Ordered behind the insert, as on the inbound side.
       log_missing_row(updated, "outbound_connections", id)
@@ -591,6 +587,24 @@ defmodule Alternera.Proxy.ConnectionRecorder do
   @spec ets_table_specs() :: [{atom(), list()}]
   def ets_table_specs do
     [{@open_writer_table, [:named_table, :public, :set, {:write_concurrency, true}]}]
+  end
+
+  # Writes a close on the connection's row and returns how many rows it found.
+  # The tables are partitioned by tenant, then by id: an update that names the
+  # tenant goes to one partition, one by id alone to a partition of every
+  # tenant. The id alone still decides when the caller's tenant finds no row.
+  defp close_row(table, id, nil, updates) do
+    {updated, _} = TrafficRepo.update_all(from(c in table, where: c.id == ^id), set: updates)
+    updated
+  end
+
+  defp close_row(table, id, tenant_id, updates) do
+    query = from(c in table, where: c.id == ^id and c.tenant_id == ^tenant_id)
+
+    case TrafficRepo.update_all(query, set: updates) do
+      {0, _} -> close_row(table, id, nil, updates)
+      {updated, _} -> updated
+    end
   end
 
   # A follow-up writer runs after its insert writer, so a zero-row UPDATE is

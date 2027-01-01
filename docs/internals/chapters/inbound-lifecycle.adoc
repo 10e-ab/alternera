@@ -128,7 +128,10 @@ socket on every exit path.
 handler links to per-connection sub-processes such as an `Http2Handler`, and
 an abnormal exit of one of those kills the handler through the link without
 running `after`. The reaper is a process that is never blocked, so it sees
-the `:DOWN` immediately and cleans the tracker row. The accept workers used
+the `:DOWN` immediately and cleans the tracker row. It keeps the connection
+id of each handler it monitors and deletes the rows by that key: finding
+them by pid would scan the tracker's tables, every open connection, on every
+close. The accept workers used
 to do this monitoring themselves and could not keep up, because a process
 parked in `accept/2` cannot service its mailbox.
 
@@ -1096,7 +1099,10 @@ connection's own process. These writes are not buffered or batched the way
 exchanges are, on the assumption that connection volume is far below
 exchange volume. That holds for keep-alive and HTTP/2 clients; a client
 that opens one `CONNECT` per request produces as many connection rows as
-exchanges, each an insert and a close update of its own.
+exchanges, each an insert and a close update of its own. The close update
+names the connection's tenant as well as its id, because the tables are
+partitioned by tenant and then by id, and an update by id alone looks in a
+partition of every tenant. When that tenant has no such row, the id alone decides.
 
 === Where a timeout comes from
 

@@ -944,7 +944,8 @@ defmodule Alternera.Telemetry.PerformanceMetrics do
     # Respect the operator's persisted enable/disable across restarts: this
     # process lives in a one_for_one supervisor, so a crash-restart is
     # invisible (no listener blip) and must not silently re-enable metrics
-    # an operator explicitly turned off. Defaults to enabled.
+    # an operator explicitly turned off. Defaults to enabled, except in tests
+    # (`:performance_metrics_on_boot`).
     enabled = persisted_enabled?()
 
     if enabled, do: attach_handlers()
@@ -3897,7 +3898,10 @@ defmodule Alternera.Telemetry.PerformanceMetrics do
   end
 
   defp persisted_enabled? do
-    :persistent_term.get(@enabled_key, true)
+    :persistent_term.get(
+      @enabled_key,
+      Application.get_env(:alternera, :performance_metrics_on_boot, true)
+    )
   end
 
   defp schedule_flush do

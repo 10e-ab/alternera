@@ -280,6 +280,8 @@ defmodule Alternera.Accounts.ClientAuthCacheInvalidationTest do
       client = create_client(tenant, %{auth_methods: [:password], auth_match: :any})
       headers = basic(client, client.__metadata__[:plaintext_password])
       assert {:ok, _, _} = Authenticator.authenticate(headers, "203.0.113.9")
+      # Without the entry, a refusal below would say nothing about the re-check.
+      assert auth_cached?(client.id)
       %{client: client, headers: headers}
     end
 
@@ -289,6 +291,29 @@ defmodule Alternera.Accounts.ClientAuthCacheInvalidationTest do
 
       assert {:ok, _, _} =
                Authenticator.authenticate(basic(client, "another password"), "203.0.113.9")
+    end
+
+    test "a deactivated client is refused at once", %{client: client, headers: headers} do
+      elsewhere!(client, active: false)
+      assert {:error, _} = Authenticator.authenticate(headers, "203.0.113.9")
+    end
+
+    test "a deleted client is refused at once", %{client: client, headers: headers} do
+      Alternera.Repo.query!("DELETE FROM clients WHERE id = $1", [Ecto.UUID.dump!(client.id)])
+      assert {:error, _} = Authenticator.authenticate(headers, "203.0.113.9")
+    end
+
+    test "a client of a disabled tenant is refused at once", %{tenant: tenant, headers: headers} do
+      Alternera.Repo.query!("UPDATE tenants SET disabled = true WHERE id = $1", [
+        Ecto.UUID.dump!(tenant.id)
+      ])
+
+      assert {:error, _} = Authenticator.authenticate(headers, "203.0.113.9")
+    end
+
+    test "a sign-in that now needs more than the password is refused at once", ctx do
+      elsewhere!(ctx.client, auth_methods: [:password, :client_cert], auth_match: :all)
+      assert {:error, _} = Authenticator.authenticate(ctx.headers, "203.0.113.9")
     end
 
     test "a password sign-in switched off stops at once", %{client: client, headers: headers} do
