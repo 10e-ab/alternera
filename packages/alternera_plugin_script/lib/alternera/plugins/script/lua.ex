@@ -2257,9 +2257,13 @@ defmodule Alternera.Plugins.Script.Lua do
   # A table is still the record `luerl_heap` keeps (`{:table, array, dict,
   # meta}`), written with `:luerl_heap.set_table/3` over an empty one, so a
   # script edits it as any other. `:json` threads no state through its
-  # callbacks but the containers' own, so the Lua state they allocate in
-  # rides in the process dictionary for the length of the call, and is
-  # taken back out whether the text parses or not.
+  # callbacks but the containers' own (and keeps each open container's
+  # parent, so state carried there would hold every earlier Lua state
+  # until the outermost closes), so the Lua state the tables are allocated
+  # in, the key orders and what is shared ride in the process dictionary
+  # for the length of the call, as one tuple: read for each key, written
+  # only when a table is stored or a key name is new, and taken back out
+  # whether the text parses or not.
   #
   # With `max_depth` a text nested deeper answers `{:error, :too_deep}`. A
   # container's entries carry its depth at their head for that: the
@@ -2267,27 +2271,33 @@ defmodule Alternera.Plugins.Script.Lua do
   @spec decode_to_lua(binary(), tuple(), markers(), pos_integer() | :infinity) ::
           {:ok, term(), tuple()} | {:error, String.t() | :too_deep}
   def decode_to_lua(text, st, markers, max_depth \\ :infinity) do
-    Process.put(
-      @decoding,
-      Map.merge(shared_of(st), %{st: st, orders: :luerl.get_private(@order, st), markers: markers})
-    )
+    %{keys: keys, shapes: shapes, empty_array: empty_array} = shared_of(st)
+    %{array_mt: array_mt, object_mt: object_mt} = markers
+    Process.put(@decoding, {st, :luerl.get_private(@order, st), keys, shapes})
 
     decoders = %{
       null: markers.null,
       array_start: &deeper(&1, max_depth),
       array_push: fn value, [depth | values] -> [depth, value | values] end,
-      array_finish: fn [_depth | values], parent -> {decoded_array(values), parent} end,
+      array_finish: fn [_depth | values], parent ->
+        {decoded_array(values, array_mt), parent}
+      end,
       object_start: &deeper(&1, max_depth),
       object_push: fn key, value, [depth | entries] ->
         [depth, {shared_key(key), value} | entries]
       end,
-      object_finish: fn [_depth | entries], parent -> {decoded_object(entries), parent} end
+      object_finish: fn [_depth | entries], parent ->
+        {decoded_object(entries, empty_array, object_mt), parent}
+      end
     }
 
     try do
-      with {:ok, value} <- parse_json(text, decoders) do
-        %{st: st, orders: orders} = decoding = Process.get(@decoding)
-        st = :luerl.put_private(@shared, Map.take(decoding, [:keys, :shapes, :empty_array]), st)
+      with {:ok, value, :ok} <- parse_json(text, :ok, decoders) do
+        {st, orders, keys, shapes} = Process.get(@decoding)
+
+        st =
+          :luerl.put_private(@shared, %{keys: keys, shapes: shapes, empty_array: empty_array}, st)
+
         {:ok, value, :luerl.put_private(@order, orders, st)}
       end
     catch
@@ -2305,10 +2315,10 @@ defmodule Alternera.Plugins.Script.Lua do
   # The text through `:json` with `decoders`: `{:ok, value}`, or the error
   # `json.decode` reports. Text after the value is an error, as Jason made
   # it.
-  defp parse_json(text, decoders) do
-    {value, :ok, rest} = :json.decode(text, :ok, decoders)
+  defp parse_json(text, acc, decoders) do
+    {value, acc, rest} = :json.decode(text, acc, decoders)
 
-    with :ok <- trailing(rest), do: {:ok, value}
+    with :ok <- trailing(rest), do: {:ok, value, acc}
   rescue
     # A number the VM cannot hold (`1e400`).
     error in ArgumentError -> {:error, "invalid number (#{Exception.message(error)})"}
@@ -2329,45 +2339,104 @@ defmodule Alternera.Plugins.Script.Lua do
 
   # An array's values, newest first, as a table of 1..n; index 0, which Lua
   # never uses, holds the default.
-  defp decoded_array(values) do
-    decoding = Process.get(@decoding)
+  defp decoded_array(values, metatable) do
+    {st, orders, keys, shapes} = Process.get(@decoding)
     array = :array.from_list([nil | :lists.reverse(values)], nil)
-    store_table(decoding, array, :ttdict.new(), decoding.markers.array_mt, nil)
+    {tref, st} = store_table(st, array, :ttdict.new(), metatable)
+    Process.put(@decoding, {st, orders, keys, shapes})
+    tref
   end
 
   # An object's entries, newest first: stored in that order, the first of a
   # repeated key is stored last and kept. The order recorded is the keys'
-  # first appearances.
-  defp decoded_object(entries) do
-    decoding = Process.get(@decoding)
+  # first appearances: the one list every object of that shape shares,
+  # found by the keys as they stand, so only a shape's first object (and
+  # one that repeats a key) pays for the check for repeats.
+  defp decoded_object(entries, empty_array, metatable) do
+    {st, orders, keys, shapes} = Process.get(@decoding)
+    {dict, names} = object_dict(entries, :ttdict.new(), [])
 
-    dict =
-      :lists.foldl(
-        fn {key, value}, dict -> :ttdict.store(key, value, dict) end,
-        :ttdict.new(),
-        entries
-      )
-
-    keys = :lists.foldl(fn {key, _value}, keys -> [key | keys] end, [], entries) |> Enum.uniq()
-    {keys, decoding} = shared(decoding, :shapes, keys)
-    store_table(decoding, decoding.empty_array, dict, decoding.markers.object_mt, keys)
+    {order, shapes} = shape_order(names, shapes)
+    {tref, st} = store_table(st, empty_array, dict, metatable)
+    Process.put(@decoding, {st, Map.put(orders, tref, order), keys, shapes})
+    tref
   end
 
-  defp store_table(decoding, array, dict, metatable, keys) do
-    {tref, st} = :luerl_heap.alloc_table([], decoding.st)
-    st = :luerl_heap.set_table(tref, {:table, array, dict, metatable}, st)
-    orders = if keys, do: Map.put(decoding.orders, tref, keys), else: decoding.orders
-    Process.put(@decoding, %{decoding | st: st, orders: orders})
-    tref
+  # The key order of an object whose keys came as `names`: each key's
+  # first appearance, as the one list every object of that shape shares
+  # (`shapes`, which holds at most `@max_shared`). A list already there
+  # has no repeats, so finding `names` itself skips the check for them.
+  defp shape_order(names, shapes) do
+    case shapes do
+      %{^names => order} ->
+        {order, shapes}
+
+      _unseen ->
+        order = Enum.uniq(names)
+
+        case shapes do
+          %{^order => kept} -> {kept, shapes}
+          _new when map_size(shapes) >= @max_shared -> {order, shapes}
+          _new -> {order, Map.put(shapes, order, order)}
+        end
+    end
+  end
+
+  defp object_dict([{key, value} | rest], dict, names),
+    do: object_dict(rest, :ttdict.store(key, value, dict), [key | names])
+
+  defp object_dict([], dict, names), do: {dict, names}
+
+  # A finished table put in the Lua state with one write to its table
+  # store, as `luerl_heap`'s `alloc_tstruct` does it (the free list first,
+  # then the next index). `:luerl_heap.alloc_table/2` takes entries only,
+  # not a table: it builds an empty array and tree first, stores that, and
+  # a `set_table/3` then stores the real one over it. The store's type is
+  # a compile-time choice of Luerl's; for any but a map the table goes in
+  # through those two calls.
+  defp store_table(
+         luerl(tabs: tstruct(data: data, free: free, next: next) = tabs) = st,
+         array,
+         dict,
+         metatable
+       )
+       when is_map(data) do
+    table = {:table, array, dict, metatable}
+
+    case free do
+      [] ->
+        {{:tref, next},
+         luerl(st, tabs: tstruct(tabs, data: Map.put(data, next, table), next: next + 1))}
+
+      [index | free] ->
+        {{:tref, index},
+         luerl(st, tabs: tstruct(tabs, data: Map.put(data, index, table), free: free))}
+    end
+  end
+
+  defp store_table(st, array, dict, metatable) do
+    {tref, st} = :luerl_heap.alloc_table([], st)
+    {tref, :luerl_heap.set_table(tref, {:table, array, dict, metatable}, st)}
   end
 
   # The one binary for a key name: a copy of its own, not a part of the
   # text, which a key held in the shared map would otherwise keep (and,
   # past the cap, a copy anyway, so a key never holds the text).
   defp shared_key(key) do
-    {key, decoding} = shared(Process.get(@decoding), :keys, key)
-    Process.put(@decoding, decoding)
-    key
+    {st, orders, keys, shapes} = Process.get(@decoding)
+
+    case keys do
+      %{^key => kept} ->
+        kept
+
+      _new when map_size(keys) >= @max_shared ->
+        :binary.copy(key)
+
+      _new ->
+        kept = :binary.copy(key)
+        Process.put(@decoding, {st, orders, Map.put(keys, kept, kept), shapes})
+        kept
+    end
   end
 
   defp shared(decoding, kind, term) do
@@ -2458,7 +2527,7 @@ defmodule Alternera.Plugins.Script.Lua do
       object_finish: fn _acc, parent -> {nil, parent} end
     }
 
-    with {:ok, _nothing} <- parse_json(text, decoders), do: :ok
+    with {:ok, _nothing, :ok} <- parse_json(text, :ok, decoders), do: :ok
   end
 
   defp put_shared(st, shared), do: :luerl.put_private(@shared, shared, st)
@@ -3361,13 +3430,7 @@ defmodule Alternera.Plugins.Script.Lua do
   defp object_entries(tref, indexed, keyed, dict, ctx) do
     order = Map.get(ctx.orders, tref, [])
 
-    ordered =
-      Enum.flat_map(order, fn key ->
-        case :ttdict.find(key, dict) do
-          {:ok, value} -> [{key, value}]
-          :error -> []
-        end
-      end)
+    ordered = ordered_entries(order, dict)
 
     if length(ordered) == length(indexed) + length(keyed) do
       ordered
@@ -3376,6 +3439,15 @@ defmodule Alternera.Plugins.Script.Lua do
       ordered ++ Enum.reject(indexed ++ keyed, fn {key, _value} -> MapSet.member?(known, key) end)
     end
   end
+
+  defp ordered_entries([key | rest], dict) do
+    case :ttdict.find(key, dict) do
+      {:ok, value} -> [{key, value} | ordered_entries(rest, dict)]
+      :error -> ordered_entries(rest, dict)
+    end
+  end
+
+  defp ordered_entries([], _dict), do: []
 
   @doc false
   # `json.encode`'s text straight from the Lua value, as `from_lua/4` and
@@ -3475,7 +3547,23 @@ defmodule Alternera.Plugins.Script.Lua do
     write_lua(value, ctx, depth, budget, <<write_scalar(key, acc)::binary, ?:>>)
   end
 
+  # A string of printable ASCII with nothing to escape, which most keys
+  # and values are, is written between its quotes as it stands: the bytes
+  # `JsonPath.scalar_text/1` gives, without its pass and its copy.
+  defp write_scalar(value, acc) when is_binary(value) do
+    if plain_text?(value),
+      do: <<acc::binary, ?", value::binary, ?">>,
+      else: <<acc::binary, JsonPath.scalar_text(value)::binary>>
+  end
+
   defp write_scalar(value, acc), do: <<acc::binary, JsonPath.scalar_text(value)::binary>>
+
+  defp plain_text?(<<byte, rest::binary>>)
+       when byte >= 0x20 and byte < 0x7F and byte != ?" and byte != ?\\,
+       do: plain_text?(rest)
+
+  defp plain_text?(<<>>), do: true
+  defp plain_text?(_other), do: false
 
   defp object_key(key) when is_binary(key), do: key
   defp object_key(key) when is_integer(key), do: Integer.to_string(key)
@@ -3601,51 +3689,40 @@ defmodule Alternera.Plugins.Script.Lua do
   @doc false
   def lua_obj(args, st) do
     markers = :luerl.get_private(@markers, st)
-    {entries, keys} = obj_entries(args, markers, st, [], [])
+    %{shapes: shapes, empty_array: empty_array} = shared = shared_of(st)
 
-    # Reversed entries again: a repeated key keeps its first value.
-    {tref, st} = :luerl_heap.alloc_table(entries, st)
-    st = :luerl_heap.set_metatable(tref, markers.object_mt, st)
-    # One key order per shape, as `json.decode` shares them: the keys as
-    # given, last first, find the order they make.
-    shared = shared_of(st)
+    # Stored newest first, as `json.decode` stores an object's entries: a
+    # repeated key keeps its first value. `names` is the keys as given.
+    {dict, names} = object_dict(obj_entries(args, markers, st, []), :ttdict.new(), [])
+    {tref, st} = store_table(st, empty_array, dict, markers.object_mt)
 
-    {order, shared} =
-      case shared.shapes do
-        %{{:obj, ^keys} => order} ->
-          {order, shared}
+    # One key order per shape, shared with the objects `json.decode`
+    # builds. The map only grows, so its size tells whether the shape was
+    # new and the shared parts have to be written back.
+    {order, grown} = shape_order(names, shapes)
 
-        shapes when map_size(shapes) >= @max_shared ->
-          {keys |> Enum.reverse() |> Enum.uniq(), shared}
-
-        shapes ->
-          order = keys |> Enum.reverse() |> Enum.uniq()
-          {order, %{shared | shapes: Map.put(shapes, {:obj, keys}, order)}}
-      end
+    st =
+      if map_size(grown) == map_size(shapes),
+        do: st,
+        else: put_shared(st, %{shared | shapes: grown})
 
     orders = :luerl.get_private(@order, st)
-    st = put_shared(st, shared)
     {[tref], :luerl.put_private(@order, Map.put(orders, tref, order), st)}
   end
 
-  defp obj_entries([], _markers, _st, entries, keys), do: {entries, keys}
+  defp obj_entries([], _markers, _st, entries), do: entries
 
-  defp obj_entries([key, value | rest], markers, st, entries, keys) do
+  defp obj_entries([key, value | rest], markers, st, entries) do
     key = helper_key(key, st)
 
     cond do
-      value == markers.omit ->
-        obj_entries(rest, markers, st, entries, keys)
-
-      value == nil ->
-        obj_entries(rest, markers, st, [{key, markers.null} | entries], [key | keys])
-
-      true ->
-        obj_entries(rest, markers, st, [{key, value} | entries], [key | keys])
+      value == markers.omit -> obj_entries(rest, markers, st, entries)
+      value == nil -> obj_entries(rest, markers, st, [{key, markers.null} | entries])
+      true -> obj_entries(rest, markers, st, [{key, value} | entries])
     end
   end
 
-  defp obj_entries([_odd], _markers, st, _entries, _keys),
+  defp obj_entries([_odd], _markers, st, _entries),
     do: lua_error("obj: keys and values must come in pairs (an odd number of arguments)", st)
 
   defp helper_key(key, _st) when is_binary(key), do: key
@@ -3757,26 +3834,31 @@ defmodule Alternera.Plugins.Script.Lua do
   def lua_arr(args, st) do
     markers = :luerl.get_private(@markers, st)
 
-    entries =
-      args
-      |> Enum.reject(&(&1 == markers.omit))
-      |> Enum.with_index(1)
-      |> Enum.map(fn
-        {nil, index} -> {index, markers.null}
-        {value, index} -> {index, value}
-      end)
-
-    {tref, st} = :luerl_heap.alloc_table(entries, st)
-    {[tref], :luerl_heap.set_metatable(tref, markers.array_mt, st)}
+    {tref, st} = store_array(arr_values(args, markers), st, markers)
+    {[tref], st}
   end
+
+  defp arr_values([], _markers), do: []
+
+  defp arr_values([value | rest], markers) do
+    cond do
+      value == markers.omit -> arr_values(rest, markers)
+      value == nil -> [markers.null | arr_values(rest, markers)]
+      true -> [value | arr_values(rest, markers)]
+    end
+  end
+
+  # `values` (none of them nil) as a new array table of 1..n, as
+  # `json.decode` builds one.
+  defp store_array(values, st, markers),
+    do: store_table(st, :array.from_list([nil | values], nil), :ttdict.new(), markers.array_mt)
 
   @doc false
   def lua_map([{:tref, _index} = list, fun | _rest], st) do
     markers = :luerl.get_private(@markers, st)
     {values, st} = map_from(list, fun, 1, st, [])
-    entries = values |> Enum.reverse() |> Enum.with_index(1) |> Enum.map(fn {v, i} -> {i, v} end)
-    {tref, st} = :luerl_heap.alloc_table(entries, st)
-    {[tref], :luerl_heap.set_metatable(tref, markers.array_mt, st)}
+    {tref, st} = store_array(:lists.reverse(values), st, markers)
+    {[tref], st}
   end
 
   def lua_map(_args, st), do: lua_error("map: expects a table and a function", st)
