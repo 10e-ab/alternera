@@ -456,16 +456,10 @@ config :alternera,
     flush_interval_ms: 50,
     flush_batch_size: 200
   ],
-  # WebSocket session buffer - batches WS session updates. The only buffer that
-  # still switches between direct and bulk inserts by rate, so it is the only
-  # one that reads buffer_threshold/cooldown_threshold/rate_window_s; the two
-  # above always batch and ignored those keys.
+  # WebSocket session buffer - batches WS session inserts
   websocket_session_buffer: [
-    buffer_threshold: 100,
     flush_interval_ms: 50,
-    flush_batch_size: 50,
-    rate_window_s: 5,
-    cooldown_threshold: 50
+    flush_batch_size: 50
   ],
   # Monitoring & cleanup intervals
   monitoring: [

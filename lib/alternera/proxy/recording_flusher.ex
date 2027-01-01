@@ -1,8 +1,9 @@
 defmodule Alternera.Proxy.RecordingFlusher do
   @moduledoc """
   The process that drains a recording buffer's ETS table to the database,
-  shared by `ExchangeBuffer`, `ConnectionBuffer` and
-  `Pipelines.ExecutionBuffer`.
+  shared by every recording buffer: `ExchangeBuffer`, `ConnectionBuffer`,
+  `WebSocketSessionBuffer`, `WebSocketMessageBuffer`,
+  `Pipelines.ExecutionBuffer` and `Testing.TestExecutionBuffer`.
 
   A buffer is a module with this behaviour: it owns the shape of its rows,
   how they are queued and how a chunk of them is written. This process,
@@ -69,8 +70,8 @@ defmodule Alternera.Proxy.RecordingFlusher do
           optional(:watchdog_interval) => pos_integer()
         }
 
-  @doc "The buffer's watermark, whose label and flusher name this process uses too."
-  @callback watermark() :: RecordingWatermark.spec()
+  @doc "The watermark the buffer holds its producers at, nil when it holds none."
+  @callback watermark() :: RecordingWatermark.spec() | nil
 
   @doc "The telemetry prefix of the buffer's `:buffer_size` and `:error` events."
   @callback event_prefix() :: [atom(), ...]
@@ -78,7 +79,7 @@ defmodule Alternera.Proxy.RecordingFlusher do
   @doc "How many rows wait in the buffer, 0 when its table is missing."
   @callback buffered_count() :: non_neg_integer()
 
-  @doc "Up to `max` ids of waiting rows, never the whole table; the rows stay in it."
+  @doc "Up to `max` ids of waiting rows, never more; the rows stay in the table."
   @callback select_ids(max :: pos_integer()) :: [term()]
 
   @doc """
@@ -94,6 +95,10 @@ defmodule Alternera.Proxy.RecordingFlusher do
 
   @default_watchdog_interval_ms 5_000
 
+  # What `flush/1` asks `c:select_ids/1` for. Not the count of rows: with others
+  # arriving, that many could leave out one that was waiting.
+  @every_row 1_000_000_000
+
   # Client API
 
   @doc "Starts the flusher of `buffer`, registered under the buffer's name."
@@ -107,9 +112,62 @@ defmodule Alternera.Proxy.RecordingFlusher do
   @spec stats(module()) :: map()
   def stats(buffer), do: GenServer.call(buffer, :stats)
 
-  @doc "Drains `buffer` to the database now. Returns `{:ok, flushed_count}`."
+  @doc """
+  Writes the rows that wait in `buffer` now and returns `{:ok, flushed_count}`;
+  those the database does not take yet stay. Rows that arrive meanwhile are left to the next pass:
+  draining until nothing is left would keep the caller for as long as rows keep
+  coming, and one caller (`WebSocketRecorder`) serves every tenant.
+  """
   @spec flush(module()) :: {:ok, non_neg_integer()}
   def flush(buffer), do: GenServer.call(buffer, :flush, 30_000)
+
+  @doc """
+  Has `buffer` pick rows now rather than at its next tick, for a row that
+  something waits for. Does nothing while the flusher is restarting: it starts
+  with a tick.
+  """
+  @spec wake(module()) :: :ok
+  def wake(buffer) do
+    if pid = Process.whereis(buffer), do: send(pid, :flush_tick)
+    :ok
+  end
+
+  # What the buffers' callbacks share
+
+  @doc "The rows in `table`, 0 when it is missing (`c:buffered_count/0`)."
+  @spec count_rows(atom()) :: non_neg_integer()
+  def count_rows(table) do
+    case :ets.info(table, :size) do
+      n when is_integer(n) -> n
+      # `:undefined`, which is greater than any number.
+      _missing -> 0
+    end
+  end
+
+  @doc """
+  Up to `max` ids of a table of `{id, value}` rows (`c:select_ids/1`).
+  """
+  @spec ids(module(), atom(), pos_integer()) :: [term()]
+  def ids(buffer, table, max) do
+    case :ets.select(table, [{{:"$1", :_}, [], [:"$1"]}], max) do
+      {ids, _continuation} -> ids
+      :"$end_of_table" -> []
+    end
+  rescue
+    ArgumentError ->
+      Logger.error("#{label(buffer)} buffer table missing on select_ids; returning no ids")
+      []
+  end
+
+  @doc "The rows of `ids` that are still in `table`, for a chunk's task."
+  @spec rows(module(), atom(), [term()]) :: [tuple()]
+  def rows(buffer, table, ids) do
+    Enum.flat_map(ids, &:ets.lookup(table, &1))
+  rescue
+    ArgumentError ->
+      Logger.error("#{label(buffer)} buffer table missing on lookup; chunk skipped")
+      []
+  end
 
   # How long without a pass counts as stopped: well past the slowest normal
   # cadence (the retry back-off), and never under one watchdog interval.
@@ -151,7 +209,7 @@ defmodule Alternera.Proxy.RecordingFlusher do
 
   @impl true
   def handle_call(:flush, _from, state) do
-    {total, state} = drain_until_stalled(state, 0)
+    {total, state} = drain_waiting(state)
     {:reply, {:ok, total}, release_waiters(state)}
   end
 
@@ -325,7 +383,7 @@ defmodule Alternera.Proxy.RecordingFlusher do
   end
 
   defp end_pass(%{pass: %{drained: drained}} = state) do
-    RecordingWatermark.resync_tenant_rows(state.buffer.watermark())
+    if watermark = state.buffer.watermark(), do: RecordingWatermark.resync_tenant_rows(watermark)
     state = release_waiters(%{state | pass: nil})
     emit_size(state.buffer)
 
@@ -339,9 +397,41 @@ defmodule Alternera.Proxy.RecordingFlusher do
     reschedule(state, delay)
   end
 
+  # Drains the ids that wait now, waited for here (`flush/1`). The running
+  # chunks of a pass that is going are finished first, and the rows it had not
+  # started are among those picked after it.
+  defp drain_waiting(%{pass: nil} = state) do
+    ids = state.buffer.select_ids(@every_row)
+    drain_ids(state, ids, MapSet.new(ids), 0)
+  end
+
+  defp drain_waiting(%{pass: pass} = state) do
+    state = %{state | pass: %{pass | chunks: [], refill?: false}}
+    {before, state} = finish_pass(continue_pass(state), pass.drained)
+    {n, state} = drain_waiting(state)
+    {before + n, state}
+  end
+
+  # Pass after pass over `waiting` alone, until none of it is left or a pass
+  # makes no progress: an id can need two, as a connection does whose close came
+  # while its row was being written. Without ids it is an empty pass, which puts
+  # the next tick a full interval away as any other does.
+  defp drain_ids(state, ids, waiting, acc) do
+    chunks = Enum.chunk_every(ids, state.config.flush_batch_size)
+    state = %{state | pass: %{chunks: chunks, running: %{}, drained: 0, refill?: false}}
+    {n, state} = finish_pass(continue_pass(state), 0)
+
+    if n > 0 do
+      left = @every_row |> state.buffer.select_ids() |> Enum.filter(&MapSet.member?(waiting, &1))
+      drain_ids(state, left, waiting, acc + n)
+    else
+      {acc, state}
+    end
+  end
+
   # Drain repeatedly until a pass makes no progress (buffer empty, or only
-  # transient-failing rows remain), waiting for each chunk here; used by
-  # flush/1 + shutdown. A pass that is going is finished first, and says
+  # transient-failing rows remain), waiting for each chunk here; used at
+  # shutdown, when no more rows come. A pass that is going is finished first, and says
   # nothing about the rows that came after it began: whatever it saved, a
   # pass of its own follows.
   defp drain_until_stalled(state, acc) do
@@ -372,7 +462,10 @@ defmodule Alternera.Proxy.RecordingFlusher do
   # ── helpers ─────────────────────────────────────────────────────────────
 
   defp release_waiters(state) do
-    %{state | waiters: RecordingWatermark.release(state.buffer.watermark(), state.waiters)}
+    case state.buffer.watermark() do
+      nil -> state
+      watermark -> %{state | waiters: RecordingWatermark.release(watermark, state.waiters)}
+    end
   end
 
   defp schedule_flush(interval), do: Process.send_after(self(), :flush_tick, interval)
@@ -388,7 +481,7 @@ defmodule Alternera.Proxy.RecordingFlusher do
     }
   end
 
-  defp label(buffer), do: buffer.watermark().label
+  defp label(buffer), do: "[#{buffer |> Module.split() |> List.last()}]"
 
   defp emit_error(buffer, error_type) do
     :telemetry.execute(buffer.event_prefix() ++ [:error], %{count: 1}, %{error_type: error_type})

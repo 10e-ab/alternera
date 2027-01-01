@@ -611,7 +611,9 @@ each drain with `flush_concurrency` parallel inserts, 10 by default, and
 together that equals the default `TrafficRepo` pool of 20
 (`TRAFFIC_POOL_SIZE`), leaving no share for any other writer. Either the
 pool is raised or the per-flusher concurrency is lowered.
-`Pipelines.ExecutionBuffer` adds up to 4 more (its `flush_concurrency`);
+`Pipelines.ExecutionBuffer` and `ConnectionBuffer` add up to 4 more each
+(their `flush_concurrency`), `WebSocketSessionBuffer` and
+`Testing.TestExecutionBuffer` up to 2 each;
 with `pipeline_execution_buffer_enabled` off, each exchange's executions
 are written from a task of their own (`Pipelines.Engine`), one
 connection each.

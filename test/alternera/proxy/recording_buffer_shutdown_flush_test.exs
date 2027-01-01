@@ -1,6 +1,6 @@
 defmodule Alternera.Proxy.RecordingBufferShutdownFlushTest do
   @moduledoc """
-  The four recording buffers flush their ETS tables in `terminate/2`. That
+  The recording buffers flush their ETS tables in `terminate/2`. That
   callback only runs for a supervisor `:shutdown` if the process traps exits;
   none of them did, so a clean SIGTERM lost whatever was still buffered and
   the "flush on shutdown" code was unreachable.

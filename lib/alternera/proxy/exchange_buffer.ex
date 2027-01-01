@@ -253,12 +253,7 @@ defmodule Alternera.Proxy.ExchangeBuffer do
   def event_prefix, do: [:alternera, :exchange_buffer]
 
   @impl RecordingFlusher
-  def buffered_count do
-    case :ets.info(@buffer_table, :size) do
-      n when is_integer(n) -> n
-      _ -> 0
-    end
-  end
+  def buffered_count, do: RecordingFlusher.count_rows(@buffer_table)
 
   # Private
 
@@ -345,19 +340,8 @@ defmodule Alternera.Proxy.ExchangeBuffer do
     end
   end
 
-  # Up to `max_rows` ids, bounded, never the whole table; the rows stay in it
-  # until a chunk's task reads them (`lookup_rows/1`).
   @impl RecordingFlusher
-  def select_ids(max_rows) do
-    case :ets.select(@buffer_table, [{{:"$1", :_}, [], [:"$1"]}], max_rows) do
-      {ids, _continuation} -> ids
-      :"$end_of_table" -> []
-    end
-  rescue
-    ArgumentError ->
-      Logger.error("[ExchangeBuffer] buffer table missing on select_ids; returning no ids")
-      []
-  end
+  def select_ids(max), do: RecordingFlusher.ids(__MODULE__, @buffer_table, max)
 
   # An exchange's execution records, built in its chunk's task once its row
   # is durable (`Pipelines.Engine.build_execution_records/3`: redaction, ids);

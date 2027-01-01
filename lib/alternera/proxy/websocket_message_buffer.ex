@@ -1,28 +1,26 @@
 defmodule Alternera.Proxy.WebSocketMessageBuffer do
   @moduledoc """
-  Decoupled buffer + flusher for WebSocket message inserts.
+  Buffer for WebSocket message inserts, drained by the same flusher as
+  `ExchangeBuffer` (`RecordingFlusher`).
 
   Producers (the relay/recorder) write each prepared row DIRECTLY into a public
-  ETS buffer table via `record_message_async/2` — there is no GenServer hop on
-  the ingest path, so message ingest can never queue behind DB work. This
-  GenServer is the FLUSHER: on a short interval it drains the buffer in BOUNDED,
-  parallel batches (`flush_concurrency` chunks of `flush_batch_size` rows against
-  the TrafficRepo pool), then drains again immediately while a backlog remains
-  and idles at `flush_interval` once caught up. It never copies the whole table
-  and never blocks ingest.
+  ETS buffer table via `record_message_async/2`: there is no GenServer hop on
+  the ingest path, so message ingest can never queue behind DB work. The
+  flusher hands out chunks of ids, and each chunk's task (`flush_chunk/1`)
+  reads its rows, writes them in one insert and broadcasts them.
 
   Never-drop (`docs/design/WS_RECORDER_DROP_RETHINK.md`): a row leaves the buffer table
   only when it is durably inserted or individually quarantined as poison. A
   transient DB error keeps the rows for the next pass. The buffer table is owned
-  by `RecordingBufferTables`, so parked rows survive a crash of this process.
+  by `RecordingBufferTables`, so parked rows survive a crash of the flusher.
 
   ## The watermark
 
   The table is bounded by holding its producers, not by shedding rows
   (`docs/design/WS_RECORDER_DROP_RETHINK.md` §L4, `Proxy.RecordingWatermark`). A
   producer inserts its row and reads the table's size; above
-  `high_water_rows` it calls this process and waits its turn, until a drain
-  pass has made room for it under the mark. The producer is the relay
+  `high_water_rows` it calls the flusher and waits its turn, until the drain
+  has made room for it under the mark. The producer is the relay
   process, so a held producer is a relay that has stopped reading its
   sockets, and the peers' TCP windows fill: the clients slow down to the
   rate the database takes rows at. Every queued row is size-bounded before
@@ -36,20 +34,22 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
   - `flush_interval`: ms between drain passes when idle (default: 50)
   - `flush_batch_size`: rows per `insert_all` round-trip (default: 200)
   - `flush_concurrency`: concurrent inserts per drain pass (default: 10)
-  - `max_rows_per_tick`: rows drained per pass before yielding (default: 5000)
+  - `max_rows_per_tick`: ids picked at a time (default: 5000)
   - `high_water_rows`: depth above which producers are held (default: 200000)
   - `low_water_rows`: depth above which a tenant over its share of
     `high_water_rows` is held (default: 100000)
 
   The two marks are read from `config :alternera,
   :websocket_message_buffer` each time they are used, by the producers as
-  well as by this process.
+  well as by the flusher.
   """
 
-  use GenServer
+  @behaviour Alternera.Proxy.RecordingFlusher
+
   require Logger
 
   alias Alternera.Proxy.RecordingBufferTables
+  alias Alternera.Proxy.RecordingFlusher
   alias Alternera.Proxy.RecordingRetry
   alias Alternera.Proxy.RecordingWatermark
   alias Alternera.Settings
@@ -61,10 +61,6 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
   # Buffered rows per tenant: `{tenant_id, count}`, counted up by the
   # producer and down by the flusher as rows leave the buffer table.
   @tenant_rows_table :websocket_message_buffer_tenant_rows
-
-  # When a drain pass makes no progress but rows remain (transient DB error),
-  # back off this long before retrying instead of hot-spinning.
-  @retry_interval_ms 1_000
 
   defp default_flush_interval, do: Defaults.websocket_message_buffer(:flush_interval_ms, 50)
   defp default_flush_batch_size, do: Defaults.websocket_message_buffer(:flush_batch_size, 200)
@@ -91,7 +87,8 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
   end
 
   # This buffer as the shared watermark sees it (`RecordingWatermark`).
-  defp watermark do
+  @impl RecordingFlusher
+  def watermark do
     %{
       flusher: __MODULE__,
       table: @buffer_table,
@@ -108,14 +105,16 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
   # Client API
 
   def start_link(opts \\ []) do
-    GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+    RecordingFlusher.start_link(__MODULE__, %{
+      flush_interval: Keyword.get(opts, :flush_interval, default_flush_interval()),
+      flush_batch_size: Keyword.get(opts, :flush_batch_size, default_flush_batch_size()),
+      flush_concurrency: Keyword.get(opts, :flush_concurrency, default_flush_concurrency()),
+      max_rows_per_tick: Keyword.get(opts, :max_rows_per_tick, default_max_rows_per_tick())
+    })
   end
 
   @doc false
-  # `terminate/2` drains the buffer table to the DB, so this needs the shared
-  # recording-buffer shutdown budget rather than the 5000ms `use GenServer`
-  # default — see `RecordingBufferTables.draining_child_spec/2`, which also
-  # names the other half of the contract (trapping exits in `init/1`).
+  # The flusher drains when it stops, so it needs the recording buffers' shutdown budget.
   def child_spec(opts), do: RecordingBufferTables.draining_child_spec(__MODULE__, opts)
 
   @doc """
@@ -134,14 +133,10 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
   end
 
   @doc "Current buffer statistics."
-  def stats do
-    GenServer.call(__MODULE__, :stats)
-  end
+  def stats, do: RecordingFlusher.stats(__MODULE__)
 
   @doc "Force a drain of the buffer to the DB. Returns `{:ok, flushed_count}`."
-  def flush do
-    GenServer.call(__MODULE__, :flush, 30_000)
-  end
+  def flush, do: RecordingFlusher.flush(__MODULE__)
 
   @doc "Compatibility shim: this buffer always batches now."
   def buffering_active?, do: true
@@ -159,110 +154,25 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
     ]
   end
 
-  # Server (the flusher)
+  # The buffer's side of the flusher (`RecordingFlusher`)
 
-  @impl true
-  def init(opts) do
-    # Without this the supervisor's `:shutdown` exit signal kills the process
-    # outright and `terminate/2` never runs — rows still in the ETS table at
-    # a clean SIGTERM were lost, and the flush-on-shutdown below was dead
-    # code. Trapping turns the signal into the parent-EXIT message that
-    # GenServer routes to `terminate/2`.
-    Process.flag(:trap_exit, true)
-    RecordingBufferTables.ensure_tables!(__MODULE__)
+  @impl RecordingFlusher
+  def event_prefix, do: [:alternera, :websocket_message_buffer]
 
-    config = %{
-      flush_interval: Keyword.get(opts, :flush_interval, default_flush_interval()),
-      flush_batch_size: Keyword.get(opts, :flush_batch_size, default_flush_batch_size()),
-      flush_concurrency: Keyword.get(opts, :flush_concurrency, default_flush_concurrency()),
-      max_rows_per_tick: Keyword.get(opts, :max_rows_per_tick, default_max_rows_per_tick())
-    }
+  @impl RecordingFlusher
+  def buffered_count, do: RecordingFlusher.count_rows(@buffer_table)
 
-    Logger.info(
-      "[WebSocketMessageBuffer] Started (decoupled flusher): flush_interval=#{config.flush_interval}ms, " <>
-        "batch_size=#{config.flush_batch_size}, concurrency=#{config.flush_concurrency}, " <>
-        "max_rows_per_tick=#{config.max_rows_per_tick}"
-    )
+  @impl RecordingFlusher
+  def select_ids(max), do: RecordingFlusher.ids(__MODULE__, @buffer_table, max)
 
-    state = %{
-      config: config,
-      flush_timer: schedule_flush(0),
-      flushes: 0,
-      waiters: RecordingWatermark.none_held()
-    }
-
-    {:ok, state}
-  end
-
-  @impl true
-  def handle_call(:flush, _from, state) do
-    {total, state} = drain_until_stalled(state, 0)
-    {:reply, {:ok, total}, release_waiters(state)}
-  end
-
-  @impl true
-  def handle_call(:stats, _from, state) do
-    stats = %{
-      buffer_size: :ets.info(@buffer_table, :size),
-      flushes: state.flushes,
-      held_producers: RecordingWatermark.held_count(state.waiters)
-    }
-
-    {:reply, stats, state}
-  end
-
-  # A producer that is held: `:high_water` because the table is above the
-  # high mark, `:tenant_share` because its tenant holds more than its share
-  # above the low mark. It is answered here when there is room for it,
-  # and otherwise by `release_waiters/1` after the drain pass that ends it.
-  @impl true
-  def handle_call({:await_capacity, tenant, reason}, from, state) do
-    case RecordingWatermark.await(watermark(), state.waiters, from, tenant, reason) do
-      {:reply, :ok, waiters} -> {:reply, :ok, %{state | waiters: waiters}}
-      {:noreply, waiters} -> {:noreply, %{state | waiters: waiters}}
-    end
-  end
-
-  @impl true
-  def handle_info(:flush_tick, state) do
-    max_rows = Map.get(state.config, :max_rows_per_tick, default_max_rows_per_tick())
-    {drained, state} = drain(state, max_rows)
-    RecordingWatermark.resync_tenant_rows(watermark())
-    state = release_waiters(state)
-
-    emit_buffer_telemetry()
-    # :ets.info/2 returns the atom :undefined if the table is missing, and
-    # `:undefined > 0` is TRUE under Erlang term ordering (atom > integer) —
-    # guard so a missing table falls to the normal idle cadence instead of
-    # pinning the flusher in the retry branch forever.
-    remaining =
-      case :ets.info(@buffer_table, :size) do
-        n when is_integer(n) -> n
-        _ -> 0
-      end
-
-    delay =
-      cond do
-        # Made progress and more remains — keep draining immediately.
-        drained > 0 and remaining > 0 -> 0
-        # Rows remain but none flushed (transient DB error) — back off, don't spin.
-        remaining > 0 -> @retry_interval_ms
-        # Caught up — idle tick.
-        true -> state.config.flush_interval
-      end
-
-    {:noreply, %{state | flush_timer: schedule_flush(delay)}}
-  end
-
-  @impl true
-  def terminate(_reason, state) do
-    {flushed, _state} = drain_until_stalled(state, 0)
-
-    if flushed > 0 do
-      Logger.info("[WebSocketMessageBuffer] Flushed #{flushed} records on shutdown")
-    end
-
-    :ok
+  # One chunk, in its task. A row that is gone was taken out by its shed
+  # producer and is done. One that is not a buffered message (only ever from a
+  # bug or a test fixture) is left in place, and its batchmates are written.
+  @impl RecordingFlusher
+  def flush_chunk(ids) do
+    rows = RecordingFlusher.rows(__MODULE__, @buffer_table, ids)
+    batch = Enum.filter(rows, &match?({_id, {_db_record, _attrs, _ts}}, &1))
+    {:flushed, length(ids) - length(rows) + insert(batch)}
   end
 
   # Private
@@ -282,9 +192,6 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
 
     :ok
   end
-
-  defp release_waiters(state),
-    do: %{state | waiters: RecordingWatermark.release(watermark(), state.waiters)}
 
   # Takes a row out of the buffer table and says whether it was there. The
   # flusher and a shed producer can both reach for one row, and only the one
@@ -316,116 +223,36 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
       :error
   end
 
-  # Drain up to `max_rows` from the buffer in bounded parallel batches. Only the
-  # DB round-trips run in Tasks; all ETS row deletes / broadcasts / stats /
-  # salvage stay in this process so the never-drop accounting is race-free. Rows
-  # leave the buffer table ONLY on durable success; a failed or crashed chunk
-  # leaves its rows for the next pass.
-  defp drain(state, max_rows) do
-    # Skip any row that isn't the expected `{id, {db_record, attrs, ts}}` shape.
-    # A malformed row (only ever from a bug or a test fixture) must never crash a
-    # flush task or block the rest of its batch — leave it in place (never delete)
-    # and flush everything valid around it.
-    rows = Enum.filter(select_batch(max_rows), &match?({_, {_, _, _}}, &1))
+  defp insert([]), do: 0
 
-    case rows do
-      [] ->
-        {0, state}
+  defp insert(batch) do
+    start = System.monotonic_time(:microsecond)
+    db_records = Enum.map(batch, fn {_id, {db_record, _attrs, _ts}} -> db_record end)
 
-      rows ->
-        concurrency =
-          max(Map.get(state.config, :flush_concurrency, default_flush_concurrency()), 1)
-
-        results =
-          rows
-          |> Enum.chunk_every(state.config.flush_batch_size)
-          |> Task.async_stream(
-            fn batch ->
-              start = System.monotonic_time(:microsecond)
-              db_records = Enum.map(batch, fn {_id, {db_record, _a, _t}} -> db_record end)
-              result = RecordingRetry.insert_classified("websocket_messages", db_records)
-              {batch, result, System.monotonic_time(:microsecond) - start}
-            end,
-            max_concurrency: concurrency,
-            ordered: false,
-            timeout: :infinity
-          )
-          |> Enum.to_list()
-
-        Enum.reduce(results, {0, state}, fn
-          {:ok, {batch, result, duration}}, {total, acc} ->
-            {flushed, acc} = apply_flush_result(batch, result, duration, acc)
-            {total + flushed, acc}
-
-          {:exit, reason}, {total, acc} ->
-            Logger.error(
-              "[WebSocketMessageBuffer] flush task exited (#{inspect(reason)}); rows kept for retry"
-            )
-
-            emit_error_telemetry(:bulk_insert_retrying)
-            {total, acc}
-        end)
-    end
-  end
-
-  # Drain repeatedly until a pass makes no progress (buffer empty, or only
-  # transient-failing rows remain). Bounded per pass; used by flush/0 + shutdown.
-  defp drain_until_stalled(state, acc) do
-    {n, state} =
-      drain(state, Map.get(state.config, :max_rows_per_tick, default_max_rows_per_tick()))
-
-    if n > 0 do
-      drain_until_stalled(state, acc + n)
-    else
-      {acc, state}
-    end
-  end
-
-  # Select up to `max_rows` `{id, value}` objects — bounded, never the whole table.
-  defp select_batch(max_rows) do
-    case :ets.select(@buffer_table, [{{:"$1", :"$2"}, [], [{{:"$1", :"$2"}}]}], max_rows) do
-      {rows, _continuation} -> rows
-      :"$end_of_table" -> []
-    end
-  rescue
-    ArgumentError ->
-      Logger.error(
-        "[WebSocketMessageBuffer] buffer table missing on select_batch — nothing to flush"
-      )
-
-      []
-  end
-
-  # Apply one chunk's insert RESULT — the DB round-trip already ran in the Task.
-  # Rows leave the buffer table only when durably inserted or quarantined.
-  defp apply_flush_result(batch, insert_result, duration, state) do
-    batch_size = length(batch)
-
-    buffer_latencies =
-      Enum.map(batch, fn {_id, {_db_record, _message_attrs, ts}} ->
-        System.monotonic_time(:millisecond) - ts
-      end)
-
-    avg_buffer_latency = Enum.sum(buffer_latencies) / max(batch_size, 1)
-    max_buffer_latency = Enum.max(buffer_latencies, fn -> 0 end)
-
-    case insert_result do
+    case RecordingRetry.insert_classified("websocket_messages", db_records) do
       {:ok, _inserted} ->
-        Enum.each(batch, fn {id, {_db_record, message_attrs, _ts}} ->
-          take_row(id, message_attrs)
-          broadcast_message_created(message_attrs)
-        end)
-
-        emit_insert_telemetry(:bulk, batch_size, duration)
-        emit_flush_telemetry(batch_size, avg_buffer_latency, max_buffer_latency)
-
-        {batch_size, %{state | flushes: state.flushes + 1}}
+        flushed(batch, System.monotonic_time(:microsecond) - start)
 
       {:error, class, e} ->
         # The retry/salvage/quarantine policy is shared by every recording
         # buffer — see RecordingRetry.handle_failed_batch/4.
-        {RecordingRetry.handle_failed_batch(class, e, retry_rows(batch), retry_ctx(batch)), state}
+        RecordingRetry.handle_failed_batch(class, e, retry_rows(batch), retry_ctx(batch))
     end
+  end
+
+  defp flushed(batch, duration) do
+    batch_size = length(batch)
+    now = System.monotonic_time(:millisecond)
+    waits = Enum.map(batch, fn {_id, {_db_record, _attrs, ts}} -> now - ts end)
+
+    Enum.each(batch, fn {id, {_db_record, message_attrs, _ts}} ->
+      take_row(id, message_attrs)
+      broadcast_message_created(message_attrs)
+    end)
+
+    emit_insert_telemetry(:bulk, batch_size, duration)
+    emit_flush_telemetry(batch_size, Enum.sum(waits) / batch_size, Enum.max(waits))
+    batch_size
   end
 
   # Rows leave the buffer table only when durably inserted or discarded.
@@ -493,10 +320,6 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
     )
   end
 
-  defp schedule_flush(interval) do
-    Process.send_after(self(), :flush_tick, interval)
-  end
-
   defp emit_insert_telemetry(mode, count, duration_us) do
     :telemetry.execute(
       [:alternera, :websocket_message_buffer, :insert],
@@ -522,14 +345,6 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
       [:alternera, :websocket_message_buffer, :error],
       %{count: 1},
       %{error_type: error_type}
-    )
-  end
-
-  defp emit_buffer_telemetry do
-    :telemetry.execute(
-      [:alternera, :websocket_message_buffer, :buffer_size],
-      %{size: :ets.info(@buffer_table, :size)},
-      %{}
     )
   end
 end
