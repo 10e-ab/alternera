@@ -140,6 +140,22 @@ defmodule Alternera.Plugins.ScriptHeldBytesTest do
     assert [%{"id" => 1, "seen" => true} | _] = Jason.decode!(out)
   end
 
+  test "a mapping script runs per record from 384 KiB on, as written below it" do
+    # Room for 6 times the body, not 22, so only a run per record fits.
+    HeldBytesBudget.set_limit(HeldBytesBudget.stats().held_bytes + 9 * 384 * 1024)
+    list = records(9_000)
+    pad = &(list <> String.duplicate(" ", &1 - byte_size(list)))
+    assert byte_size(list) < 384 * 1024
+
+    assert {:ok, _out, _summary, _extras} =
+             run("response", pad.(384 * 1024), :response_body, @mapping)
+
+    capture_log(fn ->
+      assert {:error, "body_too_large", _message, %{status: 502}} =
+               run("response", pad.(384 * 1024 - 1), :response_body, @mapping)
+    end)
+  end
+
   test "a mapping script on a body that is no array claims its decoding factor again" do
     body = Jason.encode!(%{"pad" => :binary.copy("x", 1_000_000)})
     # Room for the per-record run's claim, not for the script as written.

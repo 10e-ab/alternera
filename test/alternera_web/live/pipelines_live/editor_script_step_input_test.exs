@@ -104,7 +104,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorScriptStepInputTest do
   end
 
   @renamed """
-  local input = json.decode(req.body)
+  local input = json.decode(req.body, { lazy = false })
   local buyer = input.buyer or {}
 
   local output = obj(
@@ -149,7 +149,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorScriptStepInputTest do
     add_script_to(view, :response)
 
     assert source(view, :response, 0) ==
-             "local input = json.decode(res.body)\n\nlocal output = obj(\n  \"ok\", input.ok\n)\n" <>
+             "local input = json.decode(res.body, { lazy = false })\n\nlocal output = obj(\n  \"ok\", input.ok\n)\n" <>
                "\nreturn json.encode(output, { omit_nulls = \"none\", omit_empty = false })\n"
   end
 

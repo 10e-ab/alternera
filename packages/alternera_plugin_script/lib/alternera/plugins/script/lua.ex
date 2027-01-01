@@ -197,6 +197,10 @@ defmodule Alternera.Plugins.Script.Lua do
   # Deeper than this, a table is taken to contain itself.
   @max_depth 512
 
+  # How deep `json.decode(s, {lazy = false})` builds tables; half of the
+  # above, so a script can put what it read inside tables of its own.
+  @eager_max_depth 256
+
   # The `xml` table: `Script.Xml` does the parsing and writing.
   @xml_helpers [
     {"decode", &__MODULE__.lua_xml_decode/2},
@@ -2256,9 +2260,13 @@ defmodule Alternera.Plugins.Script.Lua do
   # callbacks but the containers' own, so the Lua state they allocate in
   # rides in the process dictionary for the length of the call, and is
   # taken back out whether the text parses or not.
-  @spec decode_to_lua(binary(), tuple(), markers()) ::
-          {:ok, term(), tuple()} | {:error, String.t()}
-  def decode_to_lua(text, st, markers) do
+  #
+  # With `max_depth` a text nested deeper answers `{:error, :too_deep}`. A
+  # container's entries carry its depth at their head for that: the
+  # parser gives a container's start only what its parent has so far.
+  @spec decode_to_lua(binary(), tuple(), markers(), pos_integer() | :infinity) ::
+          {:ok, term(), tuple()} | {:error, String.t() | :too_deep}
+  def decode_to_lua(text, st, markers, max_depth \\ :infinity) do
     Process.put(
       @decoding,
       Map.merge(shared_of(st), %{st: st, orders: :luerl.get_private(@order, st), markers: markers})
@@ -2266,12 +2274,14 @@ defmodule Alternera.Plugins.Script.Lua do
 
     decoders = %{
       null: markers.null,
-      array_start: fn _parent -> [] end,
-      array_push: fn value, values -> [value | values] end,
-      array_finish: fn values, parent -> {decoded_array(values), parent} end,
-      object_start: fn _parent -> [] end,
-      object_push: fn key, value, entries -> [{shared_key(key), value} | entries] end,
-      object_finish: fn entries, parent -> {decoded_object(entries), parent} end
+      array_start: &deeper(&1, max_depth),
+      array_push: fn value, [depth | values] -> [depth, value | values] end,
+      array_finish: fn [_depth | values], parent -> {decoded_array(values), parent} end,
+      object_start: &deeper(&1, max_depth),
+      object_push: fn key, value, [depth | entries] ->
+        [depth, {shared_key(key), value} | entries]
+      end,
+      object_finish: fn [_depth | entries], parent -> {decoded_object(entries), parent} end
     }
 
     try do
@@ -2280,10 +2290,17 @@ defmodule Alternera.Plugins.Script.Lua do
         st = :luerl.put_private(@shared, Map.take(decoding, [:keys, :shapes, :empty_array]), st)
         {:ok, value, :luerl.put_private(@order, orders, st)}
       end
+    catch
+      :too_deep -> {:error, :too_deep}
     after
       Process.delete(@decoding)
     end
   end
+
+  # A new container's entries: its depth, and none yet.
+  defp deeper([depth | _entries], max_depth) when depth < max_depth, do: [depth + 1]
+  defp deeper([_depth | _entries], _max_depth), do: throw(:too_deep)
+  defp deeper(:ok, _max_depth), do: [1]
 
   # The text through `:json` with `decoders`: `{:ok, value}`, or the error
   # `json.decode` reports. Text after the value is an error, as Jason made
@@ -3787,12 +3804,15 @@ defmodule Alternera.Plugins.Script.Lua do
   # `json.decode(s)` builds a table when the script first touches it
   # (`decode_lazy/3`); `json.decode(s, {lazy = false})` builds them all at
   # once (`decode_to_lua/3`), for a script that reads all of the body and
-  # would rather not pay for the level scans.
+  # would rather not pay for the level scans. A text nested deeper than
+  # `@eager_max_depth` is decoded lazily all the same: `json.encode` refuses
+  # tables deeper than `@max_depth`, and a part left as its text has no
+  # such limit.
   def lua_json_decode([text | rest], st) when is_binary(text) do
     decode =
       case option(rest, "lazy", "json.decode", st) do
         lazy when lazy in [nil, true] -> &decode_lazy/3
-        false -> &decode_to_lua/3
+        false -> &decode_eager/3
         _other -> lua_error("json.decode: lazy must be true or false", st)
       end
 
@@ -3803,6 +3823,11 @@ defmodule Alternera.Plugins.Script.Lua do
   end
 
   def lua_json_decode(_args, st), do: lua_error("json.decode: expects a string", st)
+
+  defp decode_eager(text, st, markers) do
+    with {:error, :too_deep} <- decode_to_lua(text, st, markers, @eager_max_depth),
+         do: decode_lazy(text, st, markers)
+  end
 
   @doc false
   # `json.encode(value, {omit_nulls = "objects", omit_empty = true})`: what

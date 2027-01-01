@@ -96,7 +96,7 @@ defmodule Alternera.Plugins.Script.Settings do
           hooks: [String.t()],
           keep_head: boolean(),
           mode: :stream | :full_body,
-          auto_stream: nil | %{source: String.t(), hash: String.t()}
+          auto_stream: nil | %{source: String.t(), hash: String.t(), min_bytes: non_neg_integer()}
         }
 
   @doc "The directions and languages a step can have."
@@ -188,7 +188,7 @@ defmodule Alternera.Plugins.Script.Settings do
 
   # A Full body script that only maps the records of its own whole body
   # runs per record (`Script.AutoStream`): the source it runs then, and
-  # its hash.
+  # its hash, and the size from which a body in memory is run so.
   defp auto_stream(:full_body, {source, parsed} = read, target, [], direction)
        when is_binary(source) do
     base = base(direction)
@@ -196,7 +196,7 @@ defmodule Alternera.Plugins.Script.Settings do
     with true <- target == %{in: own_body(direction), path: nil},
          false <- Reads.calls_pipeline?(parsed),
          {:ok, derived} <- AutoStream.derive(read, base) do
-      %{source: derived, hash: hash(derived)}
+      %{source: derived, hash: hash(derived), min_bytes: AutoStream.min_body_bytes()}
     else
       _other -> nil
     end

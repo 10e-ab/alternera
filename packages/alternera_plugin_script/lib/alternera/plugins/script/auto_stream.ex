@@ -24,14 +24,17 @@ defmodule Alternera.Plugins.Script.AutoStream do
       for _, r in ipairs(input) do … end
       return json.encode(input)
 
-  and nothing else at the top level. The loop's body is taken as the
+  and nothing else at the top level. The encode may name the options that
+  leave out nothing, `{ omit_nulls = "none", omit_empty = false }`, as the
+  starter does. The loop's body is taken as the
   function of its record; it must leave the loop only at its end (no
   `break`, no `return` outside a function of its own) and never assign
   the record's name, and the index is not given to it. The function takes one parameter
   (`map` also passes the index, which `each` does not get) and must not
   carry anything from one record to the next or read the body: it may name
   only its own locals and the helpers and libraries in `@free_names`, and
-  it assigns only to its own locals or to fields of them. A name it does
+  it assigns only to its own locals or to fields of them. Of `store`
+  and `resources` it may call only what reads (`@read_calls`). A name it does
   not declare and that is not one of those (`input`, `res`, `vars`,
   `steps`, `outputs`, `pipeline`, a global of its own) leaves the script
   as it is.
@@ -52,9 +55,21 @@ defmodule Alternera.Plugins.Script.AutoStream do
   # What the record function may name without declaring it: the Script
   # helpers and the standard libraries, none of which keeps state between
   # records unless assigned to, which is refused.
-  @free_names ~w(obj arr map merge blank omit_blank fail json xml tenant store resources
+  # `store` and `resources` are not among them: see `@read_calls`.
+  @free_names ~w(obj arr map merge blank omit_blank fail json xml tenant
                  string table math utf8 os tostring tonumber type pairs ipairs next select
                  error assert pcall xpcall unpack rawlen setmetatable getmetatable)
+
+  # What the record function may call of the tables that can write. A run
+  # per record can stop half way and run the script again as written
+  # (`Script.Lua`'s skips), so a write would be made twice; the table named
+  # any other way could hold one.
+  @read_calls %{"store" => ~w(get list), "resources" => ~w(get)}
+
+  # A body in memory smaller than this runs the script as written: on
+  # lists of small records, a run per record was the slower one up to
+  # about 300 KB and two to three times the faster at 800 KB.
+  @min_body_bytes 384 * 1024
 
   # One line, so the original's lines keep their numbers.
   @prelude "local __alternera_map, __alternera_json, __alternera_each = map, json; " <>
@@ -81,6 +96,10 @@ defmodule Alternera.Plugins.Script.AutoStream do
                    "if t == rows then out = t[1]; return \"\" end " <>
                    "return __alternera_json.encode(t, ...) end}, {__index = __alternera_json}); " <>
                    "__alternera_script(); json = __alternera_json; return out end\n"
+
+  @doc "The size from which a body held in memory is run per record."
+  @spec min_body_bytes() :: pos_integer()
+  def min_body_bytes, do: @min_body_bytes
 
   @doc """
   The per-record source of a mapping script on its own body, `base` being
@@ -203,11 +222,25 @@ defmodule Alternera.Plugins.Script.AutoStream do
   # `json.encode(<value>)`: the value.
   defp encoded(
          {:., _l, {:NAME, _jl, "json"},
-          {:., _el, {:NAME, _nl, "encode"}, {:functioncall, _fl, [value]}}}
-       ),
-       do: {:ok, value}
+          {:., _el, {:NAME, _nl, "encode"}, {:functioncall, _fl, [value | options]}}}
+       ) do
+    if options == [] or default_options?(options), do: {:ok, value}, else: :none
+  end
 
   defp encoded(_value), do: :none
+
+  # The options the starter spells out (`Script.Starter`), which leave out
+  # nothing, as no options do. Any other table may, and a record's `each`
+  # would encode without it.
+  defp default_options?([{:table, _line, fields}]) do
+    Enum.all?(fields, fn
+      {:name_field, _fl, {:NAME, _nl, "omit_nulls"}, {:LITERALSTRING, _vl, "none"}} -> true
+      {:name_field, _fl, {:NAME, _nl, "omit_empty"}, {false, _vl}} -> true
+      _other -> false
+    end)
+  end
+
+  defp default_options?(_options), do: false
 
   # `json.decode(<base>.body)` or `json.decode(<base>.body, {…})`.
   defp decoded?(
@@ -350,6 +383,13 @@ defmodule Alternera.Plugins.Script.AutoStream do
     end
   end
 
+  defp expr({:., _line, {:NAME, _l, table}, suffix}, scope)
+       when is_map_key(@read_calls, table) do
+    if local?(scope, table) or called(suffix) in @read_calls[table],
+      do: suffix(suffix, scope),
+      else: :refused
+  end
+
   defp expr({:., _line, prefix, suffix}, scope) do
     with :ok <- expr(prefix, scope), do: suffix(suffix, scope)
   end
@@ -359,6 +399,14 @@ defmodule Alternera.Plugins.Script.AutoStream do
   defp expr(node, scope) when is_tuple(node), do: node |> Tuple.to_list() |> exprs(scope)
   defp expr(nodes, scope) when is_list(nodes), do: exprs(nodes, scope)
   defp expr(_leaf, _scope), do: :ok
+
+  # The function a chain calls first (`get` of `store.get(…).name`), or nil.
+  defp called({:., _line, {:NAME, _l, name}, {:functioncall, _c, _args}}), do: name
+
+  defp called({:., _line, {:NAME, _l, name}, {:., _r, {:functioncall, _c, _args}, _rest}}),
+    do: name
+
+  defp called(_suffix), do: nil
 
   # A table constructor's field: `name = v` names no variable.
   defp field({:name_field, _line, {:NAME, _l, _key}, value}, scope), do: expr(value, scope)

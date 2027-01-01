@@ -31,7 +31,8 @@ A Script step has a **mode**, chosen at the top of its configuration:
 - **Full body**: the whole body is read first, up to the tenant's limit,
   and the script runs once on `res.body` (`req.body` on the request).
   A script that only maps the records of its own JSON array, as the
-  starter writes it, runs per record instead, with the same result
+  starter writes it, runs per record instead on a large body, with the
+  same result
   ([Full body scripts that map records](#full-body-scripts-that-map-records)).
 - **Stream**: the body is never held whole. The script defines
   `each(item)`, called for every element of a JSON array as it arrives
@@ -403,7 +404,13 @@ touches it, and one it never touches goes back out through
 reads a few fields of a large body uses little more memory than the body
 itself; one that reads every record builds them all, as it must. For
 such a script `json.decode(s, {lazy = false})` builds every table at
-once, which takes less time when all of them are read anyway.
+once, which takes less time when all of them are read anyway. The
+starter writes it that way for a sample up to 100 KiB, since it reads
+every field. Take `{ lazy = false }` out when your script ends up reading
+only a small part of a large body, or when real bodies carry much that
+the sample did not, and add it to a starter made from a larger sample
+when the script keeps reading all of it. A body nested deeper than 256
+levels is built a part at a time either way.
 
 ### The body as tables: `req.json` and `res.json`
 
@@ -775,7 +782,8 @@ gets.
 ### Full body scripts that map records
 
 A Full body script of this shape, the one the starter writes for an
-array body, runs per record on its own, as a record script does:
+array body, runs per record on its own, as a record script does, when
+the body is 384 KiB or larger (a smaller one is faster run once):
 
 ```lua
 local input = json.decode(res.body)
@@ -786,7 +794,10 @@ return json.encode(output)
 ```
 
 It may also return `json.encode(map(input, …))` directly, or decode
-inside the `map`. A loop that edits each record in place and encodes
+inside the `map`. The options the starter writes do not change that:
+`{ lazy = false }` on the decode, which has no effect on a run per
+record, and `{ omit_nulls = "none", omit_empty = false }` on the encode.
+An encode that leaves values out does. A loop that edits each record in place and encodes
 the same array runs per record too:
 
 ```lua
@@ -826,8 +837,11 @@ and calls no pipeline, and the function takes one parameter (no index)
 and uses only its own locals, the helpers and the standard libraries.
 A function that reads `input`, `res`, `vars` or a variable of the
 script's outside it, or sets a global, runs the script as written. So
-does a body that is not a JSON array, and one whose records average
-more than 1 KiB, where decoding only what the script reads is cheaper.
+does one that may write outside the exchange (`store.put`,
+`store.update`, `store.delete`, `resources.run`), so that no write is
+made twice, a body that is not a JSON array, and one whose records
+average more than 1 KiB, where `json.decode` without `{ lazy = false }`
+builds only what the script reads.
 A record that changes something every record shares (a field of
 `string`, or of a `null` value in its record) is noticed at the next
 reset, and the script then runs as written too.

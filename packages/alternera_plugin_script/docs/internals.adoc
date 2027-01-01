@@ -37,7 +37,9 @@ whole body runs on the same held path (`Script.AutoStream`).
 `Settings.opts/1` recognises it by its parse tree: `local input =
 json.decode(res.body)` (any options table), a `map(input, function(r)
 … end)` into a `local output` or straight into the encode, and `return
-json.encode(…)`, or the decode inlined into the `map`; or the loop form,
+json.encode(…)`, with no options or those that leave out nothing
+(`{ omit_nulls = "none", omit_empty = false }`, which the starter spells
+out), or the decode inlined into the `map`; or the loop form,
 the same decode, `for _, r in ipairs(input) do … end` and `return
 json.encode(input)` (`AutoStream.loop_shape/2`), whose body is taken as
 the function of `r` and must hold no `break`, no `return` outside a
@@ -46,11 +48,16 @@ function of its own and no assignment to `r` itself
 at the top level (`;` aside) and no `pipeline.call`, on a step whose
 target is its own whole body and that has no To rows. The function takes
 exactly one parameter and is walked with its scopes: it names only its
-own locals and the helpers and libraries in `@free_names`, and assigns
+own locals, the helpers and libraries in `@free_names` and the calls of
+`store` and `resources` that only read (`@read_calls`: a run that stops
+half way runs the script again, which would make a write twice), and assigns
 only to its own locals or to fields of them, so it reads neither the body
 nor the exchange and keeps nothing from one record to the next; a global
 `function`, a `goto` or a node the walk does not know refuses it. The
-settings then carry `auto_stream: %{source, hash}`, a source that runs
+settings then carry `auto_stream: %{source, hash, min_bytes}`: the size
+from which a body in memory is run so (`AutoStream.min_body_bytes/0`,
+384 KiB; on lists of small records the run per record was the slower one
+up to about 300 KB), a body held in a file always being, and a source that runs
 the original inside a local function with `map` and `json` standing in
 (the decode gives an empty table, `map` keeps its function, the encode
 gives an empty string) and then sets that function as `each`. The loop
@@ -699,7 +706,10 @@ clears the roots: after a call the messages carry no `json`, and a
 fails as any table returned to a body does).
 
 `json.decode(s, {lazy = false})` and `merge` use the eager decode
-(`decode_to_lua/3`), which parses the text with Erlang's `:json` and
+(`decode_to_lua/4`; a text given to `json.decode` that is nested deeper
+than `@eager_max_depth`, 256 levels, is decoded lazily instead, since
+`json.encode` refuses tables deeper than 512 and copies a part left as
+its text), which parses the text with Erlang's `:json` and
 builds each Luerl table in the parser's callbacks as its object or array closes, so the decoded value
 never exists as an Elixir term beside its tables (decoding with Jason
 first and converting makes a term about six times the text, alive while
@@ -1014,11 +1024,15 @@ body's array of objects (the body itself, or the one array of objects
 inside an object, with a `stream` line naming it), or a template
 returning each element as it is when there is none. In Full body mode,
 for a JSON object or array, it is a chunk that decodes the body into
-`local input = json.decode(res.body)`, rebuilds it into `local output`
+`local input = json.decode(res.body, { lazy = false })`, rebuilds it into `local output`
 and returns `json.encode(output, { omit_nulls = "none", omit_empty =
 false })`, the options spelled out at their defaults, so a
 sample body comes back
-unchanged, built from its shape alone (key names, never values). An
+unchanged, built from its shape alone (key names, never values). The
+decode is eager because the script reads every object of the sample, which
+then takes less time than building each on its first read; a sample over
+100 KiB (`@eager_max_bytes`) gets a plain `json.decode(res.body)`, since a
+part of the body the script does not read costs more the larger it is. An
 object is `obj(...)` with its keys in
 order; a key that is not a Lua name is read with brackets and every key is
 written as an escaped Lua string literal; a nested object is read once

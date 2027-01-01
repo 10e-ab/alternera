@@ -536,7 +536,7 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepChangesTest do
             |> hd()
             |> get_in(["settings", "source"])
 
-          assert source =~ "json.decode(req.body)"
+          assert source =~ "json.decode(req.body, { lazy = false })"
           assert source =~ "count"
         end,
         timeout: 5_000

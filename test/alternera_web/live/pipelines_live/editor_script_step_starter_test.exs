@@ -134,7 +134,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorScriptStepStarterTest do
 
     test "Generate from the recorded response body: its shape, on the step's own side", ctx do
       view = open(ctx.conn, ctx.pipeline)
-      assert source(view) =~ "json.decode(req.body)"
+      assert source(view) =~ "json.decode(req.body, { lazy = false })"
 
       view
       |> element("#pipeline-step-before-0-generate-source")
@@ -155,7 +155,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorScriptStepStarterTest do
       assert source(view) == ctx.starter
       assert source(view) =~ ~s("customer", obj()
       assert source(view) =~ "map(input.lines or {}, function(item)"
-      assert source(view) =~ ~r/\Alocal input = json.decode\(req.body\)\n/
+      assert source(view) =~ ~r/\Alocal input = json.decode\(req.body, { lazy = false }\)\n/
       assert has_element?(view, "#pipeline-step-before-0-mode-full_body[aria-checked=true]")
       # Key names only: no value of the body is in the script.
       refute source(view) =~ "\"x\""

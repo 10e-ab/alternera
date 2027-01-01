@@ -352,6 +352,7 @@ defmodule Alternera.Plugins.Script.StoreSecretTest do
 
       opts = records_opts(source)
       assert opts.auto_stream
+      opts = put_in(opts.auto_stream.min_bytes, 0)
       count = Lua.records_per_reset() + 5
       body = "[" <> Enum.map_join(1..count, ",", &~s({"id":#{&1}})) <> "]"
       context = Map.put(@records_context, :tenant_id, t)
