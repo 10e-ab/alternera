@@ -19,6 +19,9 @@ defmodule Alternera.JsonSchema.TimeLimit do
   A text over its schema's `maxLength` is refused without trying the
   `pattern` beside it, with or without a time limit, and the error for the
   pattern is then left out. So a short `maxLength` bounds most patterns.
+
+  `bounded?/1` reads the validators of a built root, as they are in `JSV`
+  0.28. A pattern in a shape it does not know makes the schema not bounded.
   """
 
   alias Alternera.JsonSchema.TimeLimit.PatternCost
