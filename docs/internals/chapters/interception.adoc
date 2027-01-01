@@ -3532,6 +3532,19 @@ swapped for a relayed one (`relayed_calls/3`, below). Before both, each
 Request step of a pipeline test's called pipeline copied 7 to 20 MB,
 growing with every step before it.
 
+What is left is sent with each part in it once (`Pipelines.StepParcel`). A
+message loses sharing, so the request, which the runner holds as one term
+in the message, in `view.request` and in `exchange_request`, would arrive
+three times, and the variables four times in the request phase. `pack/1`
+puts a marker where a part is equal to one already sent and `unpack/1`
+puts it back before the step is called. The result comes home the same way
+(`pack_result/2`, `unpack_result/2`): a message the step handed back as it
+came is a marker, and the views of a scratch (the exchange before each
+write, which the Changes record is made from) are the parts each write
+changed, the variables or the request whole.
+Both are exact, so the step and the runner see the terms they would have
+seen without it.
+
 Every other plugin runs inline in the process that runs the decision,
 under `Pipelines.StepWatchdog` (`invoke_watched/4`): before the call the
 runner writes a row to the watchdog's ETS table and starts a BIF timer
