@@ -666,6 +666,9 @@ defmodule Alternera.Plugins.Script.Starter do
   # that maps a root array runs per record when its function names
   # nothing of the script's outside it (`Script.AutoStream`), and a local
   # `obj` would be just that.
+  #
+  # `map(` is looked for in the script's text, so a key of the sample
+  # that holds those characters names `map` too: a local nobody calls.
   defp helpers(body) do
     names = if String.contains?(body, "map("), do: "obj, map", else: "obj"
     "local #{names} = #{names} -- locals are quicker to reach than globals\n"

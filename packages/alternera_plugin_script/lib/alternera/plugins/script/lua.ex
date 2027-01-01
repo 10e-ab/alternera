@@ -3613,6 +3613,8 @@ defmodule Alternera.Plugins.Script.Lua do
 
   defp write_scalar(value, acc), do: <<acc::binary, JsonPath.scalar_text(value)::binary>>
 
+  # Whether a string is written between quotes as it is: printable
+  # ASCII with no quote and no backslash.
   #
   # Seven bytes are tested at a time, as one integer that stays a small
   # one: a byte's top bit comes out set where the byte is 0x7F or more

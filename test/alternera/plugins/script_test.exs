@@ -1267,6 +1267,14 @@ defmodule Alternera.Plugins.ScriptTest do
       assert Sandbox.presized_words(2_097_152) == 1_048_576
       assert Sandbox.presized_words(4_000_000) == 1_048_576
       assert Sandbox.presized_words(10_000_000) == 2_500_000
+
+      # No step down where one rule hands over to the next: at the floor
+      # (2,730 bytes), at 8 KB and at 2 MB and 4 MB.
+      for edge <- [2_730, 8_192, 2_097_152, 4_194_304], bytes <- (edge - 2)..(edge + 2) do
+        assert Sandbox.presized_words(bytes + 1) >= Sandbox.presized_words(bytes)
+        assert Sandbox.presized_words(bytes + 1) - Sandbox.presized_words(bytes) <= 12
+      end
+
       assert Sandbox.min_heap_words(10, 40_000) == 20_000
     end
   end

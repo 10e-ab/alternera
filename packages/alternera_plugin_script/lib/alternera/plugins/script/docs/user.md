@@ -410,10 +410,11 @@ anyway; `{lazy = true}` builds a part at a time whatever the size. The
 starter writes it that way for a sample up to 100 KiB, since it reads
 every field. A starter for an object also begins with `local obj, map =
 obj, map`: the script then reaches the two helpers a little faster, and
-you can delete the line without changing what the script does. Take `{ lazy = false }` out when your script ends up reading
-only a small part of a large body, or when real bodies carry much that
-the sample did not, and add it to a starter made from a larger sample
-when the script keeps reading all of it. A body nested deeper than 256
+you can delete the line without changing what the script does. Take
+`{ lazy = false }` out when your script ends up reading only a small
+part of a large body, or when real bodies carry much that the sample did
+not, and add it to a starter made from a larger sample when the script
+keeps reading all of it. A body nested deeper than 256
 levels is built a part at a time either way.
 
 ### The body as tables: `req.json` and `res.json`
@@ -803,8 +804,9 @@ inside the `map`. The options the starter writes do not change that:
 record, and `{ omit_nulls = "none", omit_empty = false }` on the encode.
 An encode that leaves values out does, and so does any other line at
 the top of the script: the `local obj, map = obj, map` that a starter
-for an object begins with belongs in no script of this shape. A loop that edits each record in place and encodes
-the same array runs per record too:
+for an object begins with belongs in no script of this shape. A loop
+that edits each record in place and encodes the same array runs per
+record too:
 
 ```lua
 local records = json.decode(res.body)
