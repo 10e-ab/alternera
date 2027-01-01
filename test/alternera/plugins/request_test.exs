@@ -1050,17 +1050,22 @@ defmodule Alternera.Plugins.RequestTest do
     test "the delays count against the step's timeout" do
       script([{:ok, 503, ""}, {:ok, 503, ""}, {:ok, 503, ""}])
 
-      retry = %{"max_attempts" => 3, "delay_ms" => 400, "backoff" => "linear", "on" => ["5xx"]}
+      # The first delay fits with room for a late wake-up; the second, twice as
+      # long, is more than what is left and is not waited for.
+      retry = %{"max_attempts" => 3, "delay_ms" => 350, "backoff" => "linear", "on" => ["5xx"]}
       started = System.monotonic_time(:millisecond)
 
       result =
         Runner.run_request(
           pipeline(:on_receive, settings(%{"retry" => retry}))
-          |> put_in([:flow, :request, Access.at(0), :timeout_ms], 500),
+          |> put_in([:flow, :request, Access.at(0), :timeout_ms], 1_000),
           @request
         )
 
       assert %Result{status: :error, error: %Error{type: "http_status"}} = result
+      assert_received {:called, _}
+      assert_received {:called, _}
+      refute_received {:called, _}
       assert System.monotonic_time(:millisecond) - started < 1_000
     end
 
