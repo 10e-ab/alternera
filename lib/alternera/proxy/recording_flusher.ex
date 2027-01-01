@@ -42,6 +42,18 @@ defmodule Alternera.Proxy.RecordingFlusher do
   2026-12-01 under a 20,000+ req/s cached GET load, the exchange buffer's
   process was busy half the time doing that alone while the database waited.
 
+  ## To disk
+
+  With the Database offline mode on, rows of tenants that chose Spool to disk
+  leave the table for the spool (`RecordingSpool`) when the table is at its
+  high mark or a producer of such a tenant is held, until it is a tenth below
+  the mark and none is. Those chunks run beside the pass, on ids that it does
+  not have, since a database that is slow still takes its share. While
+  `DatabaseHealth.hold_writes?/0` no pass writes to the database at all.
+
+  When this process stops and rows are left, because the database is away,
+  every tenant's go to disk, if the mode is on.
+
   ## The watchdog
 
   Every `:flush_tick` schedules the next, so a tick that never comes stops
@@ -58,7 +70,9 @@ defmodule Alternera.Proxy.RecordingFlusher do
   use GenServer
   require Logger
 
+  alias Alternera.Proxy.DatabaseHealth
   alias Alternera.Proxy.RecordingBufferTables
+  alias Alternera.Proxy.RecordingSpool
   alias Alternera.Proxy.RecordingWatermark
 
   @typedoc "How a buffer is drained; `watchdog_interval` may be left out."
@@ -89,6 +103,31 @@ defmodule Alternera.Proxy.RecordingFlusher do
   """
   @callback flush_chunk(ids :: [term()]) :: {:flushed, non_neg_integer()}
 
+  @doc """
+  Up to `max` ids of waiting rows that may go to disk, by tenant as the table
+  has it, of those `accept?` says yes to (`pick/4`).
+  """
+  @callback spoolable(max :: pos_integer(), accept? :: (term() -> boolean())) ::
+              [{tenant :: term(), id :: term()}]
+
+  @doc """
+  Writes the rows of `ids`, all of `tenant`, to `RecordingSpool` with `opts`, in
+  the task started for it, and removes those that are on disk from the table.
+  """
+  @callback spool_chunk(tenant :: term(), ids :: [term()], opts :: keyword()) ::
+              {:flushed, non_neg_integer()}
+
+  # A buffer without these two keeps its rows in memory for as long as the
+  # database is away.
+  @optional_callbacks spoolable: 2, spool_chunk: 3
+
+  # Chunks on their way to disk at a time: encryption and compression, no waiting.
+  @spool_concurrency 4
+  # How long a search for rows to spool that found none is not repeated.
+  @spool_pause_ms 1_000
+  @stop_drain_ms 10_000
+  @give_up_check_ms 100
+
   # When a drain pass makes no progress but rows remain (transient DB error),
   # back off this long before retrying instead of hot-spinning.
   @retry_interval_ms 1_000
@@ -114,7 +153,8 @@ defmodule Alternera.Proxy.RecordingFlusher do
 
   @doc """
   Writes the rows that wait in `buffer` now and returns `{:ok, flushed_count}`;
-  those the database does not take yet stay. Rows that arrive meanwhile are left to the next pass:
+  those the database does not take yet stay, and so do those on their way to
+  disk. Rows that arrive meanwhile are left to the next pass:
   draining until nothing is left would keep the caller for as long as rows keep
   coming, and one caller (`WebSocketRecorder`) serves every tenant.
   """
@@ -169,6 +209,33 @@ defmodule Alternera.Proxy.RecordingFlusher do
       []
   end
 
+  @doc """
+  Up to `max` `{tenant, id}` of `table` whose tenant `accept?` takes; `row` is the
+  match pattern with the id as `:"$1"` and the tenant as `:"$2"`. Each tenant
+  is asked about once.
+  """
+  @spec pick(atom(), tuple(), pos_integer(), (term() -> boolean())) :: [{term(), term()}]
+  def pick(table, row, max, accept?) do
+    table
+    |> :ets.select([{row, [], [{{:"$2", :"$1"}}]}], 1_000)
+    |> pick_more(max, accept?, %{}, [])
+  rescue
+    ArgumentError -> []
+  end
+
+  defp pick_more(:"$end_of_table", _max, _accept?, _asked, acc), do: acc
+  defp pick_more(_more, max, _accept?, _asked, acc) when max <= 0, do: acc
+
+  defp pick_more({rows, continuation}, max, accept?, asked, acc) do
+    asked =
+      Enum.reduce(rows, asked, fn {tenant, _id}, asked ->
+        Map.put_new_lazy(asked, tenant, fn -> accept?.(tenant) end)
+      end)
+
+    taken = rows |> Enum.filter(fn {tenant, _id} -> asked[tenant] end) |> Enum.take(max)
+    continuation |> :ets.select() |> pick_more(max - length(taken), accept?, asked, taken ++ acc)
+  end
+
   # How long without a pass counts as stopped: well past the slowest normal
   # cadence (the retry back-off), and never under one watchdog interval.
   @doc false
@@ -203,7 +270,9 @@ defmodule Alternera.Proxy.RecordingFlusher do
        flushes: 0,
        last_tick_mono: System.monotonic_time(:millisecond),
        waiters: RecordingWatermark.none_held(),
-       pass: nil
+       pass: nil,
+       stop_by: nil,
+       spool: %{chunks: [], running: %{}, not_before: nil}
      }}
   end
 
@@ -243,8 +312,21 @@ defmodule Alternera.Proxy.RecordingFlusher do
   # is going: with one slow chunk out, nothing else would before it ends.
   @impl true
   def handle_info(:flush_tick, state) do
-    state = if state.pass, do: state, else: start_pass(state)
-    {:noreply, state |> reschedule(state.config.flush_interval) |> continue_pass(1)}
+    state = continue_spool(state)
+
+    cond do
+      state.pass != nil ->
+        {:noreply, state |> reschedule(state.config.flush_interval) |> continue_pass(1)}
+
+      # No pass: who is held may have to go for another reason than room, a
+      # spool that is full.
+      DatabaseHealth.hold_writes?() ->
+        {:noreply, state |> release_waiters() |> reschedule(state.config.flush_interval)}
+
+      true ->
+        {:noreply,
+         state |> start_pass() |> reschedule(state.config.flush_interval) |> continue_pass(1)}
+    end
   end
 
   # A chunk's task has answered, or died: its place goes to the next chunk.
@@ -290,11 +372,17 @@ defmodule Alternera.Proxy.RecordingFlusher do
 
   @impl true
   def terminate(_reason, state) do
-    {flushed, _state} = drain_until_stalled(state, 0)
+    # Chunks picked for the disk and not started are in the table, as nobody's:
+    # left here they would count as taken, and neither the drain nor the spool
+    # below would see their rows.
+    state = put_in(state.spool.chunks, [])
+    {flushed, state} = drain_until_stalled(%{state | stop_by: stop_by(state)}, 0)
 
     if flushed > 0 do
       Logger.info("#{label(state.buffer)} Flushed #{flushed} records on shutdown")
     end
+
+    spool_the_rest(state)
 
     :ok
   end
@@ -307,14 +395,17 @@ defmodule Alternera.Proxy.RecordingFlusher do
   # Starts chunks up to the concurrency; ends the pass when none is running
   # and none is left. `at_least`: the rows worth picking while others run.
   defp continue_pass(state, at_least \\ nil) do
-    state = state |> refill_pass(at_least || state.config.flush_batch_size) |> start_chunks()
+    state =
+      if DatabaseHealth.hold_writes?(),
+        do: %{state | pass: %{state.pass | chunks: [], refill?: false}},
+        else: state |> refill_pass(at_least || state.config.flush_batch_size) |> start_chunks()
 
     if map_size(state.pass.running) == 0, do: end_pass(state), else: state
   end
 
   defp refill_pass(%{pass: %{chunks: [], refill?: true} = pass} = state, at_least) do
     emit_size(state.buffer)
-    taken = pass.running |> Map.values() |> Enum.concat() |> MapSet.new()
+    taken = taken(state)
 
     # The rows of running chunks are still in the table: asked for on top,
     # and left out.
@@ -333,6 +424,13 @@ defmodule Alternera.Proxy.RecordingFlusher do
 
   defp refill_pass(state, _at_least), do: state
 
+  # The ids a task has or is about to get, in the pass or on the way to disk.
+  defp taken(%{pass: pass, spool: spool}) do
+    in_pass = if pass, do: Map.values(pass.running) ++ pass.chunks, else: []
+    to_disk = Map.values(spool.running) ++ Enum.map(spool.chunks, fn {_tenant, ids} -> ids end)
+    (in_pass ++ to_disk) |> Enum.concat() |> MapSet.new()
+  end
+
   defp start_chunks(%{pass: %{chunks: [ids | rest], running: running} = pass} = state) do
     if map_size(running) < max(state.config.flush_concurrency, 1) do
       buffer = state.buffer
@@ -348,8 +446,14 @@ defmodule Alternera.Proxy.RecordingFlusher do
 
   defp chunk_message(ref, message, state) do
     case state.pass do
-      %{running: %{^ref => _ids}} -> {:noreply, state |> finish_chunk(message) |> continue_pass()}
-      _other -> ignore_message(message, state)
+      %{running: %{^ref => _ids}} ->
+        {:noreply, state |> finish_chunk(message) |> continue_pass()}
+
+      _other when is_map_key(state.spool.running, ref) ->
+        {:noreply, state |> finish_spool_chunk(message) |> continue_spool()}
+
+      _other ->
+        ignore_message(message, state)
     end
   end
 
@@ -400,8 +504,12 @@ defmodule Alternera.Proxy.RecordingFlusher do
   # Drains the ids that wait now, waited for here (`flush/1`). The running
   # chunks of a pass that is going are finished first, and the rows it had not
   # started are among those picked after it.
+  # Rows picked for the disk are written here unless their task has started:
+  # one in both would be written twice.
   defp drain_waiting(%{pass: nil} = state) do
-    ids = state.buffer.select_ids(@every_row)
+    state = put_in(state.spool.chunks, [])
+    taken = taken(state)
+    ids = @every_row |> state.buffer.select_ids() |> Enum.reject(&MapSet.member?(taken, &1))
     drain_ids(state, ids, MapSet.new(ids), 0)
   end
 
@@ -439,8 +547,22 @@ defmodule Alternera.Proxy.RecordingFlusher do
     state = if going?, do: state, else: start_pass(state)
     {n, state} = finish_pass(continue_pass(state), state.pass.drained)
 
-    if n > 0 or going?, do: drain_until_stalled(state, acc + n), else: {acc, state}
+    if (n > 0 or going?) and not give_up?(state),
+      do: drain_until_stalled(state, acc + n),
+      else: {acc + n, state}
   end
+
+  # With the disk to go to, a shutdown waits neither for a database that is
+  # away (an insert waits 15 s for a connection) nor so long for a slow one
+  # that the supervisor's budget runs out before the rows are on disk.
+  defp stop_by(state) do
+    if to_disk?(state), do: System.monotonic_time(:millisecond) + @stop_drain_ms
+  end
+
+  defp give_up?(%{stop_by: nil}), do: false
+
+  defp give_up?(%{stop_by: stop_by}),
+    do: DatabaseHealth.hold_writes?() or System.monotonic_time(:millisecond) >= stop_by
 
   defp finish_pass(%{pass: nil} = state, drained), do: {drained, state}
 
@@ -451,12 +573,143 @@ defmodule Alternera.Proxy.RecordingFlusher do
 
       {:DOWN, ref, :process, _pid, _reason} = message when is_map_key(running, ref) ->
         finish_waited(state, message)
+    after
+      if(state.stop_by, do: @give_up_check_ms, else: :infinity) ->
+        # The running chunks' rows go to disk as well: should one of them be
+        # saved after all, the replay stores it only once.
+        if give_up?(state),
+          do: {state.pass.drained, %{state | pass: nil}},
+          else: finish_pass(state, state.pass.drained)
     end
   end
 
   defp finish_waited(state, message) do
     state = finish_chunk(state, message)
     finish_pass(continue_pass(state), state.pass.drained)
+  end
+
+  # ── to disk ─────────────────────────────────────────────────────────────
+
+  defp continue_spool(%{spool: %{chunks: [], not_before: not_before}} = state) do
+    now = System.monotonic_time(:millisecond)
+
+    if (not_before == nil or now >= not_before) and spool_now?(state) do
+      case spool_chunks(state, &RecordingSpool.spools?/1) do
+        [] when state.spool.running == %{} -> pause_spool(state)
+        chunks -> start_spool_chunks(put_in(state.spool.chunks, chunks))
+      end
+    else
+      state
+    end
+  end
+
+  # No more than is needed: a chunk picked for a full table is left in it when
+  # the table no longer is.
+  defp continue_spool(state) do
+    if spool_now?(state),
+      do: start_spool_chunks(state),
+      else: put_in(state.spool.chunks, [])
+  end
+
+  # Whether this buffer's rows may go to disk.
+  defp to_disk?(%{buffer: buffer}),
+    do: function_exported?(buffer, :spool_chunk, 3) and RecordingSpool.enabled?()
+
+  defp spool_now?(state), do: to_disk?(state) and enough_to_spool?(state)
+
+  defp enough_to_spool?(state) do
+    spec = state.buffer.watermark()
+    size = RecordingWatermark.size(spec)
+    high = spec.high_water.()
+    going? = state.spool.running != %{}
+
+    size > 0 and
+      (size >= high or (going? and size > high * 0.9) or
+         Enum.any?(RecordingWatermark.held_tenants(state.waiters), &RecordingSpool.spools?/1))
+  end
+
+  defp spool_chunks(state, accept?) do
+    taken = taken(state)
+
+    (state.config.max_rows_per_tick + MapSet.size(taken))
+    |> state.buffer.spoolable(accept?)
+    |> Enum.reject(fn {_tenant, id} -> MapSet.member?(taken, id) end)
+    |> Enum.group_by(fn {tenant, _id} -> tenant end, fn {_tenant, id} -> id end)
+    |> Enum.flat_map(fn {tenant, ids} ->
+      ids |> Enum.chunk_every(state.config.flush_batch_size) |> Enum.map(&{tenant, &1})
+    end)
+  end
+
+  defp start_spool_chunks(%{spool: %{chunks: [{tenant, ids} | rest], running: running}} = state)
+       when map_size(running) < @spool_concurrency do
+    buffer = state.buffer
+    task = Task.async(fn -> buffer.spool_chunk(tenant, ids, []) end)
+    spool = %{state.spool | chunks: rest, running: Map.put(running, task.ref, ids)}
+    start_spool_chunks(%{state | spool: spool})
+  end
+
+  defp start_spool_chunks(state), do: state
+
+  defp finish_spool_chunk(state, message) do
+    {ref, count} =
+      case message do
+        {ref, {:flushed, count}} when is_reference(ref) ->
+          Process.demonitor(ref, [:flush])
+          {ref, count}
+
+        {:DOWN, ref, :process, _pid, reason} ->
+          Logger.error(
+            "#{label(state.buffer)} a chunk for the spool crashed (#{inspect(reason)}); " <>
+              "its rows are kept"
+          )
+
+          emit_error(state.buffer, :spool_failed)
+          {ref, 0}
+      end
+
+    {_ids, running} = Map.pop!(state.spool.running, ref)
+    state = put_in(state.spool.running, running)
+    release_waiters(if count == 0, do: pause_spool(state), else: state)
+  end
+
+  # Nothing to take, or the spool did not take it.
+  defp pause_spool(state) do
+    not_before = System.monotonic_time(:millisecond) + @spool_pause_ms
+    %{state | spool: %{state.spool | chunks: [], not_before: not_before}}
+  end
+
+  # At the end of the process, one chunk after the other.
+  defp spool_the_rest(state) do
+    state = finish_spooling(state)
+
+    if state.buffer.buffered_count() > 0 and to_disk?(state) do
+      buffer = state.buffer
+
+      spooled =
+        state
+        |> spool_chunks(fn _tenant -> true end)
+        |> Enum.sum_by(fn {tenant, ids} ->
+          {:flushed, count} = buffer.spool_chunk(tenant, ids, force: true)
+          count
+        end)
+
+      if spooled > 0 do
+        Logger.info("#{label(buffer)} #{spooled} records went to disk on shutdown")
+        spool_the_rest(state)
+      end
+    end
+  end
+
+  defp finish_spooling(%{spool: %{running: running}} = state) when running == %{}, do: state
+
+  defp finish_spooling(%{spool: %{running: running}} = state) do
+    receive do
+      {ref, _result} = message when is_map_key(running, ref) ->
+        state |> finish_spool_chunk(message) |> finish_spooling()
+
+      {:DOWN, ref, :process, _pid, _reason} = message when is_map_key(running, ref) ->
+        state |> finish_spool_chunk(message) |> finish_spooling()
+    end
   end
 
   # ── helpers ─────────────────────────────────────────────────────────────

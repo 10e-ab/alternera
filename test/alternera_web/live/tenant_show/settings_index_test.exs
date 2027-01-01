@@ -68,12 +68,14 @@ defmodule AlterneraWeb.TenantShow.SettingsIndexTest do
         {field, {card, label}}
       end)
 
-    # The two recording lists and the bridge list are drawn one at a time.
+    # The two recording lists, the bridge list and what a full disk does are
+    # drawn one at a time.
     first = Enum.flat_map(SettingsTab.pages(), &drawn(doc(conn, tenant, &1)))
 
     tenant =
       update!(tenant, %{
         recording_mode: :record_selected,
+        database_outage_policy: :spool,
         protocol_bridging: :explicit,
         allowed_protocol_bridges: [:h2_h2]
       })

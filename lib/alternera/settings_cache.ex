@@ -937,6 +937,7 @@ defmodule Alternera.SettingsCache do
       # Read at the recording buffers' watermark while the database is
       # away (`Proxy.RecordingWatermark`, `Proxy.RecordingOutage`).
       database_outage_policy: tenant.database_outage_policy || :hold,
+      spool_full_policy: tenant.spool_full_policy || :hold,
       enable_response_decompression: tenant.enable_response_decompression != false
     }
   end

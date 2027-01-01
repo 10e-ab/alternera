@@ -296,7 +296,8 @@ for 15 seconds by default, `:recording_task_drain_ms`; its child spec's
 `shutdown:` is that budget plus one second). The writers' rows then reach
 the buffer tables before the buffers drain them; a writer still running
 at the deadline is logged at error level, since its rows are lost. Rows
-are still only in ETS until a flush lands them, so a `SIGKILL` or a VM
+are still only in ETS until a flush lands them or they go to disk
+(<<recording-spool>>), so a `SIGKILL` or a VM
 crash loses them; never-drop is a
 policy about what the pipeline does, not durability across a hard kill.
 
@@ -586,10 +587,12 @@ row the database itself rejects, and what a tenant chooses below.
 
 `Proxy.RecordingOutage` keeps one flag for the node: whether the
 recording database is reachable, as the buffers last saw it.
-`RecordingRetry.insert_classified/3`, which every buffer's flush goes
+With the offline mode on, `Proxy.DatabaseHealth` sets and clears it
+(<<recording-spool>>), and what follows about single inserts does not apply.
+With it off, `RecordingRetry.insert_classified/3`, which every buffer's flush goes
 through, sets it on a bulk insert that fails with a known-transient
 error (`known_transient?/1`: the connection is gone, the pool checkout
-timed out, the server is restarting) and clears it on the next insert
+timed out, the server is restarting or takes no writes) and clears it on the next insert
 that lands. A database that is merely too slow to take a checkout flips
 it too, for as long as that lasts. The transitions are logged, once
 each, and emit `[:alternera, :recording_outage, :down]` and
@@ -598,8 +601,9 @@ each, and emit `[:alternera, :recording_outage, :down]` and
 
 While the flag is set, a producer that `RecordingWatermark.hold/2`
 would hold is treated by its tenant's `database_outage_policy` instead,
-read off the settings cache through `Settings.get_database_outage_policy/1`
-(the spec's `policy` function; the execution buffer, whose rows carry no
+read off the settings cache through `RecordingSpool.outage_policy/1`
+(the spec's `policy` function, which turns `:spool` into one of the three
+below; the execution buffer, whose rows carry no
 tenant at the watermark, always holds):
 
 * `:hold`, the default: held as under any other load. The policy's
@@ -634,8 +638,12 @@ tenant at the watermark, always holds):
   with `RST_STREAM(NO_ERROR)` when the client was still sending. The
   refusal is not recorded (the row would be shed at the same mark) but
   counted, kind `:refused`.
+* `:spool`: the rows go to disk, so the producer is let go because there is
+  room (<<recording-spool>>). It is treated as `:hold` while the offline mode
+  is off, and by the tenant's `spool_full_policy` (`:hold`, `:pass` or
+  `:refuse`) while the spool has no room for it.
 
-An outage is noticed when an insert fails, and with every connection of the
+With the offline mode off an outage is noticed when an insert fails, and with every connection of the
 pool gone the first insert waits for one, about 12 seconds with the
 pool's `queue_target` and `queue_interval`, before it does. A producer
 held in that time is not left there: when the chunk answers, the flusher
@@ -672,6 +680,87 @@ its counts drops out once they are 10 s old, at the page's next 5-second
 health tick; that is why a node sends its counts again when they have not
 changed. A page opened during the outage starts from its own node's
 counts.
+
+[[recording-spool]]
+==== Recordings on disk
+
+The offline mode is an installation setting (`Alternera.DatabaseOfflineMode`,
+columns on `installation_settings`, off by default), with the most disk space
+a node may use: 10 GiB by default, at least 100 MiB. Its snapshot is a
+persistent term, so it is readable with the database away. It is refused, and
+off whatever is stored, while the installation's key is the public one of the
+repository.
+
+`Proxy.DatabaseHealth` asks the database every 2 seconds, over a
+connection of its own, whether it answers and is a primary, and writes the
+node's heartbeat. The state is decided by `DatabaseHealth.Verdict`, a module
+without a process: three failed probes in a row make it `:offline`, three
+failed writes in a row (the heartbeat's or a buffer's) with a server that
+answers make it `:cannot_save`. Before the third probe counts, the pool is
+asked as well, so that a server with no connection left for the probe is not
+taken for one that is gone. A checkout that timed out because the pool was
+busy counts as no failure. Three good rounds in a row, and a trial batch
+from the spool when it holds something, make it `:online` again. In any
+state but `:online` the flushers start no insert (`hold_writes?/0`).
+
+Rows go to disk from a buffer's flusher in two cases: its table is at the
+high mark, or a producer of a spooling tenant is held. The database need not
+be away for it; one that is too slow fills the table as well. Only rows of
+tenants that spool are taken (`spoolable/2`), until the table is at 90 % of
+the mark, at most 4 chunks at a time. A chunk leaves the table when
+`RecordingSpool.append/4` has answered. An exchange takes its
+pipeline and test executions with it; their ids are derived from the
+exchange's (`PipelineHook.put_ids/3`), so that they are stored once however
+often they are built. A connection's row goes as it opened, with its changes
+behind it. Its id is kept in `:connection_buffer_on_disk` with the number of
+its entries on disk, and while there is one its later changes go to disk as
+well, so that none is applied before its row or before an older one.
+`WebSocketSessionBuffer`, `WebSocketMessageBuffer` and `TestExecutionBuffer` have no such step:
+their rows wait in memory.
+
+At a shutdown with the mode on, every tenant's rows are saved, whatever it
+chose. A buffer stops draining to the database when the health check says it
+is away, or after 10 seconds, and puts the rest on disk; the rows of an insert
+that is still going as well, since a row that arrives twice is stored once.
+
+`RecordingSpool` is the one writer. The tasks that call `append/4` do the
+work: entries are `term_to_binary`, zstd and AES-256-GCM
+(`RecordingSpool.Segment`). Each file has a key of its own, derived with HKDF
+from `CLOAK_KEY` and a salt in the file, and a frame's sequence number is its
+nonce. The header names the key, so files written before a rotation are read
+with `RETIRED_CLOAK_KEY`. `append/4` returns when the operating system has the bytes, which
+a crash of the node survives; `fsync` runs once a second, which bounds what a
+power failure takes. A file is closed at 64 MB and never written again.
+
+The files are under `ALTERNERA_RECORDING_SPOOL_DIR`, by default
+`recording_spool` beside the body files, one directory per run of an
+instance, so that two nodes never write to the same one. The writer touches
+the `alive` file in it every 5 seconds and removes it when it stops. The
+files of an earlier run of the same instance are taken over at once after a
+stop, and after a kill when its `alive` file has stood still for 30 seconds;
+those of another instance on the same disk after 10 minutes. There is no room when the files reach the limit, when the disk
+has less than `StorageLimits.min_free_disk_bytes/0` free, or for 10 seconds
+after a failed write; above half the limit a tenant also has none past its
+share, the limit divided by the tenants in the spool.
+
+`RecordingSpool.Replayer` stores the oldest frame first, one at a time and at
+most 5,000 rows a second (`:recording_spool_rows_per_second`). Before each it
+waits while the database is away, a buffer is above its low mark, the pool has
+no free connection or the processor is above 85 %. `RecordingSpool.Store`
+writes a frame with the buffers' own idempotent inserts, leaves out rows past
+the tenant's retention and those of a deleted tenant, and sets a row the
+database rejects aside as the buffers do. A frame that fails ten times with an
+error that is not known to be the database's is stored row by row, without
+the rows that fail again. A file is removed when all of it is
+stored; one that cannot be read is renamed to `.unreadable` and kept. When the
+spool is empty, connections of other instances that it held are left to the
+orphan sweep (`InstanceHeartbeat.register_gone/1`), the installation and each
+tenant get a notification (`recording_spool_stored:<instance>`, with the
+tenant's id after it for a tenant), and above 80 % of the room the installation
+gets `recording_spool_filling:<instance>`. The replay goes on when the mode is turned off.
+
+Only recordings are covered. A caller whose sign-in is not cached is still
+looked up in the database, and is refused or waits while it is away.
 
 The direct writers are the weaker path, and deliberately so. A writer with
 no buffer table behind it holds the only copy of its row in its own

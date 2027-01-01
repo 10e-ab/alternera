@@ -262,6 +262,15 @@ defmodule Alternera.Pipelines.ProxyHook do
   defdelegate build_execution_records(rows, exchange_id, tenant_id, redaction), to: Engine
   @impl true
   defdelegate save_execution_records(records, exchange_id), to: Engine
+
+  @impl true
+  def execution_records_written(records, show?) do
+    Enum.each(records, fn record ->
+      Engine.execution_written(record)
+      if show?, do: Engine.broadcast_execution(record)
+    end)
+  end
+
   @impl true
   defdelegate applied_revisions(pipelines), to: Revisions, as: :applied
   @impl true

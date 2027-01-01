@@ -330,14 +330,31 @@ defmodule Alternera.Settings do
   What a tenant's traffic does when the recording database is away and
   a recording buffer is above its high mark (`Proxy.RecordingOutage`):
   `:hold` (the default) holds it as under any load, `:pass` passes it
-  unrecorded, `:refuse` refuses it with a 503. `:hold` for a `nil` tenant,
-  a settings-cache miss or a value the cache does not know.
+  unrecorded, `:refuse` refuses it with a 503 and `:spool` writes the
+  recordings to disk. `:hold` for a `nil` tenant, a settings-cache miss or
+  a value the cache does not know. This is the stored choice; what applies
+  now, with the offline mode off or the disk full, is
+  `Proxy.RecordingSpool.outage_policy/1`.
   """
-  @spec get_database_outage_policy(String.t() | nil) :: :hold | :pass | :refuse
+  @spec get_database_outage_policy(String.t() | nil) :: :hold | :pass | :refuse | :spool
   def get_database_outage_policy(nil), do: :hold
 
   def get_database_outage_policy(tenant_id) do
     case SettingsCache.get_setting(tenant_id, :database_outage_policy, :hold) do
+      policy when policy in [:hold, :pass, :refuse, :spool] -> policy
+      _unknown -> :hold
+    end
+  end
+
+  @doc """
+  What the traffic of a tenant that spools does when the spool has no more
+  room for it: `:hold` (the default), `:pass` or `:refuse`.
+  """
+  @spec get_spool_full_policy(String.t() | nil) :: :hold | :pass | :refuse
+  def get_spool_full_policy(nil), do: :hold
+
+  def get_spool_full_policy(tenant_id) do
+    case SettingsCache.get_setting(tenant_id, :spool_full_policy, :hold) do
       policy when policy in [:hold, :pass, :refuse] -> policy
       _unknown -> :hold
     end

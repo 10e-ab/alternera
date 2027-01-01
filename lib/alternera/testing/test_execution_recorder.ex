@@ -50,7 +50,7 @@ defmodule Alternera.Testing.TestExecutionRecorder do
   logged (docs/design/WS_RECORDER_DROP_RETHINK.md).
   """
   def create(attrs, opts \\ []) when is_map(attrs) do
-    record_id = Uniq.UUID.uuid7()
+    record_id = attrs[:id] || Uniq.UUID.uuid7()
     now = DateTime.utc_now()
 
     db_record = attrs_to_db_record(attrs, record_id, now)
@@ -87,7 +87,7 @@ defmodule Alternera.Testing.TestExecutionRecorder do
   Returns `{record_id, db_record}` for use in bulk inserts.
   """
   def build_db_record(attrs) when is_map(attrs) do
-    record_id = Uniq.UUID.uuid7()
+    record_id = attrs[:id] || Uniq.UUID.uuid7()
     now = DateTime.utc_now()
     db_record = attrs_to_db_record(attrs, record_id, now)
     {record_id, db_record}

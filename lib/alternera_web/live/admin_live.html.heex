@@ -120,6 +120,13 @@
         count={if @installation_notifications != [], do: length(@installation_notifications)}
       />
       <:tab
+        :if={"offline_mode" in @shown_pages}
+        id="offline_mode"
+        label="Offline mode"
+        group="Installation"
+        icon="hero-circle-stack"
+      />
+      <:tab
         :if={"plugins" in @shown_pages}
         id="plugins"
         label="Plugins"
@@ -232,8 +239,8 @@
       <% end %>
 
       <%!-- The System pages: installation-wide settings, edited in place. Email
-       and Allowed addresses need :multi_user, the Assistant its gate (see
-       AdminLive's moduledoc). --%>
+       and Allowed addresses need :multi_user, the Assistant its gate, Offline mode
+       none (see AdminLive's moduledoc). --%>
       <%= if @active_tab == "email" and "email" in @shown_pages do %>
         <.live_component
           module={AlterneraWeb.Admin.EmailPage}
@@ -258,6 +265,17 @@
           id="system-assistant"
           current_user={@current_user}
           multi_user?={@multi_user?}
+          leave_to={@leave_to}
+        />
+      <% end %>
+
+      <%= if @active_tab == "offline_mode" and "offline_mode" in @shown_pages do %>
+        <.live_component
+          module={AlterneraWeb.Admin.OfflineModePage}
+          id="offline-mode-page"
+          current_user={@current_user}
+          timezone={@timezone}
+          tab_hidden={@tab_hidden}
           leave_to={@leave_to}
         />
       <% end %>

@@ -593,7 +593,7 @@
           changed={@changed}
           not_default={@not_default}
           label="Database outage"
-          default="Hold traffic"
+          default="Back pressure"
         >
           <div role="radiogroup" aria-label="Database outage" class="space-y-2">
             <label class="flex items-start gap-2 cursor-pointer">
@@ -606,7 +606,7 @@
                 class="alternera-radio mt-0.5"
               />
               <span class="text-sm text-gray-700 dark:text-gray-300">
-                <span class="font-medium">Hold traffic</span>
+                <span class="font-medium">Back pressure</span>
                 — it waits until the database is back; nothing goes unrecorded
               </span>
             </label>
@@ -638,9 +638,95 @@
                 — requests get a 503 with Retry-After until the database is back
               </span>
             </label>
+            <label class="flex items-start gap-2 cursor-pointer">
+              <input
+                type="radio"
+                id="tenant-settings-database-outage-policy-spool"
+                name="form[database_outage_policy]"
+                value="spool"
+                checked={@form_data["database_outage_policy"] == "spool"}
+                class="alternera-radio mt-0.5"
+              />
+              <span class="text-sm text-gray-700 dark:text-gray-300">
+                <span class="font-medium">Spool to disk</span>
+                — traffic flows; recordings are written to disk, encrypted, and stored when the database is back
+                <span
+                  :if={not @offline_mode?}
+                  id="tenant-settings-database-outage-policy-offline-note"
+                  class="block text-xs text-gray-600 dark:text-gray-300"
+                >
+                  Works as Back pressure until a system admin turns on
+                  <.link
+                    :if={@offline_mode_link?}
+                    navigate={~p"/admin?admin_tab=offline_mode"}
+                    id="tenant-settings-offline-mode-link"
+                    class="font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                  >Offline mode</.link><span :if={not @offline_mode_link?}>Offline mode</span>.
+                </span>
+              </span>
+            </label>
           </div>
           <:help>
-            Applies only while the recording database is unreachable and a recording buffer is above its high mark.
+            Applies only while the recording database is unreachable and a recording buffer is above its high mark. Spool to disk also takes what a slow database cannot keep up with.
+          </:help>
+        </.setting_row>
+
+        <.setting_row
+          :if={@form_data["database_outage_policy"] == "spool"}
+          id="tenant-settings-spool-full-policy"
+          field="spool_full_policy"
+          changed={@changed}
+          not_default={@not_default}
+          label="If the disk fills"
+          default="Back pressure"
+          class="ml-6"
+        >
+          <div role="radiogroup" aria-label="If the disk fills" class="space-y-2">
+            <label class="flex items-start gap-2 cursor-pointer">
+              <input
+                type="radio"
+                id="tenant-settings-spool-full-policy-hold"
+                name="form[spool_full_policy]"
+                value="hold"
+                checked={@form_data["spool_full_policy"] == "hold"}
+                class="alternera-radio mt-0.5"
+              />
+              <span class="text-sm text-gray-700 dark:text-gray-300">
+                <span class="font-medium">Back pressure</span>
+                — traffic waits until there is room again; nothing goes unrecorded
+              </span>
+            </label>
+            <label class="flex items-start gap-2 cursor-pointer">
+              <input
+                type="radio"
+                id="tenant-settings-spool-full-policy-pass"
+                name="form[spool_full_policy]"
+                value="pass"
+                checked={@form_data["spool_full_policy"] == "pass"}
+                class="alternera-radio mt-0.5"
+              />
+              <span class="text-sm text-gray-700 dark:text-gray-300">
+                <span class="font-medium">Pass traffic unrecorded</span>
+                — recordings are shed and counted, and a notification says how many
+              </span>
+            </label>
+            <label class="flex items-start gap-2 cursor-pointer">
+              <input
+                type="radio"
+                id="tenant-settings-spool-full-policy-refuse"
+                name="form[spool_full_policy]"
+                value="refuse"
+                checked={@form_data["spool_full_policy"] == "refuse"}
+                class="alternera-radio mt-0.5"
+              />
+              <span class="text-sm text-gray-700 dark:text-gray-300">
+                <span class="font-medium">Refuse traffic</span>
+                — requests get a 503 with Retry-After until there is room again
+              </span>
+            </label>
+          </div>
+          <:help>
+            Applies when the recordings on disk reach the installation's limit, or the disk is short of space.
           </:help>
         </.setting_row>
 

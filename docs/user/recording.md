@@ -152,12 +152,15 @@ abnormal:
 - "N rows not shown in the live list (high load) - they are still
   recorded" while the buffer is dropping rows from the live list.
 - **Recording database unreachable**, with how much has gone unrecorded or
-  been refused so far, when the tenant's **Database outage** choice is not to
-  hold traffic. It clears when the database is back.
+  been refused so far, when the tenant's **Database outage** choice lets
+  traffic pass unrecorded or refuses it. It clears when the database is back.
 
 What traffic does while the recording database is unreachable is the
-tenant's **Database outage** choice
-([tenant settings](tenant-settings.md#recording)).
+tenant's **Database outage** choice: **Back pressure**, **Pass traffic
+unrecorded**, **Refuse traffic** or **Spool to disk**
+([tenant settings](tenant-settings.md#recording)). Exchanges spooled to
+disk are in the list and in search once the database is back and has
+stored them.
 
 **Pause** freezes the list at the moment you press it. The pause is
 stored in the URL as a timestamp, so every query the page runs while

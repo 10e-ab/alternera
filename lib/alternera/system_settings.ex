@@ -3,7 +3,9 @@ defmodule Alternera.SystemSettings do
   Persistence facade for installation-wide settings that are NOT the licence
   key — outbound email (SMTP), the assistant's switch and retention, and the
   SSRF allowlist saved on Admin → Allowed addresses (`put_ssrf_allowlist/1`; the dial
-  path reads its snapshot, `Alternera.SsrfAllowlist`). Mirrors
+  path reads its snapshot, `Alternera.SsrfAllowlist`), and the Database offline
+  mode (`put_database_offline_mode/1`; read as `Alternera.DatabaseOfflineMode`'s
+  snapshot). Mirrors
   `Alternera.Licensing.Store`: wraps the singleton
   `Alternera.Accounts.InstallationSettings` row so callers never touch
   that resource, its actor, or its policy bypass directly. Every read and
@@ -75,6 +77,7 @@ defmodule Alternera.SystemSettings do
   require Logger
 
   alias Alternera.Accounts.InstallationSettings
+  alias Alternera.DatabaseOfflineMode
   alias Alternera.SsrfAllowlist
   alias Alternera.SystemActor
   alias Alternera.Vault
@@ -455,6 +458,89 @@ defmodule Alternera.SystemSettings do
       {:error, reason} ->
         Logger.warning(
           "[SystemSettings] SSRF allowlist saved, but announcing it to the other nodes " <>
+            "failed: #{inspect(reason)}"
+        )
+    end
+  end
+
+  @doc """
+  The Database offline mode as stored. The running node reads its snapshot
+  (`Alternera.DatabaseOfflineMode`), which its loader fills from here.
+  `:error` (logged) when the row cannot be read; a missing row is the default.
+  """
+  @spec read_database_offline_mode() :: {:ok, DatabaseOfflineMode.settings()} | :error
+  def read_database_offline_mode do
+    case Ash.read(InstallationSettings, actor: actor(), authorize?: false) do
+      {:ok, [row | _]} ->
+        {:ok, offline_mode(row)}
+
+      {:ok, []} ->
+        {:ok, DatabaseOfflineMode.defaults()}
+
+      {:error, error} ->
+        Logger.error("[SystemSettings] failed to read the offline mode: #{inspect(error)}")
+        :error
+    end
+  rescue
+    error ->
+      Logger.error("[SystemSettings] failed to read the offline mode: #{inspect(error)}")
+      :error
+  catch
+    :exit, reason ->
+      Logger.error("[SystemSettings] failed to read the offline mode: #{inspect(reason)}")
+      :error
+  end
+
+  @doc """
+  Saves the Database offline mode and applies it here, then announces it to
+  the other nodes. `{:error, :public_key}` when it is switched on while the
+  installation's key is the public one. Every error is logged.
+  """
+  @spec put_database_offline_mode(%{enabled: boolean(), spool_max_bytes: pos_integer()}) ::
+          {:ok, DatabaseOfflineMode.settings()} | {:error, term()}
+  def put_database_offline_mode(%{enabled: enabled, spool_max_bytes: max_bytes}) do
+    attrs = %{database_offline_mode_enabled: enabled, recording_spool_max_bytes: max_bytes}
+
+    with false <- enabled and DatabaseOfflineMode.public_key?(),
+         {:ok, row} <-
+           InstallationSettings.set_database_offline_mode(attrs,
+             actor: actor(),
+             authorize?: false
+           ) do
+      settings = offline_mode(row)
+      :ok = DatabaseOfflineMode.put(settings)
+      announce_offline_mode(settings)
+      {:ok, settings}
+    else
+      true ->
+        Logger.warning(
+          "[SystemSettings] refused to turn on the offline mode: CLOAK_KEY is missing or public"
+        )
+
+        {:error, :public_key}
+
+      {:error, error} = result ->
+        Logger.error("[SystemSettings] failed to save the offline mode: #{inspect(error)}")
+        result
+    end
+  end
+
+  defp offline_mode(row) do
+    %{
+      enabled: row.database_offline_mode_enabled,
+      spool_max_bytes: row.recording_spool_max_bytes
+    }
+  end
+
+  # Saved and applied here already; the other nodes re-read it every minute.
+  defp announce_offline_mode(settings) do
+    case DatabaseOfflineMode.broadcast_change() do
+      :ok ->
+        Logger.info("[SystemSettings] offline mode saved: #{inspect(settings)}")
+
+      {:error, reason} ->
+        Logger.warning(
+          "[SystemSettings] offline mode saved, but announcing it to the other nodes " <>
             "failed: #{inspect(reason)}"
         )
     end

@@ -11,7 +11,9 @@ defmodule Alternera.Proxy.RecordingOutage do
   first buffer to hit the outage and the first to recover from it. A
   database that is merely slow flips it too, for as long as a checkout
   times out; the policies below apply only above a buffer's high mark,
-  which a slow database reaches as an absent one does.
+  which a slow database reaches as an absent one does. With the offline mode
+  on, `DatabaseHealth` decides instead, and single inserts only tell it how
+  they went.
 
   While the flag is set, a producer that `Proxy.RecordingWatermark` would
   hold is treated by its tenant's `database_outage_policy`:
@@ -24,6 +26,9 @@ defmodule Alternera.Proxy.RecordingOutage do
       request is refused at its door with a 503 before any upstream is
       dialled (`ExchangeBuffer.refusing?/1`), a passthrough `CONNECT` too, so
       the tenant's clients see a quick refusal rather than a stall.
+
+  `:spool` is none of these: the rows go to disk and the producer finds room.
+  `RecordingSpool.outage_policy/1` turns it into one of them while it cannot.
 
   Shed rows are counted in `:recording_outage_shed` (owned by
   `RecordingBufferTables`, so a buffer restart keeps the counts), keyed by

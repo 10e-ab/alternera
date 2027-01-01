@@ -36,6 +36,8 @@ tenant has its own page. The sidebar lists its pages in groups:
 - **Installation:**
   [**Notifications**](app:/admin?admin_tab=notifications), with the
   number of pending ones beside it,
+  [**Offline mode**](app:/admin?admin_tab=offline_mode)
+  ([recordings on disk while the database is away](database-offline-mode.md)),
   [**Resource packages**](app:/admin?admin_tab=resource_packages)
   ([packages that left the build](resources.md#packages-that-left-the-build))
   and [**License**](app:/admin?admin_tab=license).
@@ -45,7 +47,8 @@ assistant's, and License exists only in an installation that can hold a
 licence key. The line under the page title counts the tenants, the users
 and the pending installation notifications and names the licence state;
 each opens its page. A link to the old **System** tab opens Email, or
-the first of Allowed addresses and Assistant the installation has.
+the first of Allowed addresses, Assistant and Offline mode the
+installation has.
 
 The page opens only for a super admin on an installation with the
 `super_admin_bypass` feature; anyone else is sent to the monitor with

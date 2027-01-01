@@ -61,7 +61,12 @@ defmodule Alternera.Proxy.RecordingAndCleanupSupervisor do
         Alternera.StreamBuffer,
         # Carries those batches to nodes with a watcher. After the buffer, which
         # it subscribes to from init and stops with.
-        Alternera.StreamBuffer.ClusterRelay
+        Alternera.StreamBuffer.ClusterRelay,
+        # Before the buffers, so that they stop first: what they drain at a
+        # shutdown with the database away goes to the spool, and the health
+        # check is what tells them that it is away.
+        Alternera.Proxy.RecordingSpool,
+        Alternera.Proxy.DatabaseHealth
       ] ++
         PipelineHook.recording_children() ++
         exchange_buffer_child() ++
@@ -101,6 +106,9 @@ defmodule Alternera.Proxy.RecordingAndCleanupSupervisor do
           # Connection cleanup worker: closes orphaned connection rows on boot
           # (before the listener starts accepting) and periodically thereafter
           Alternera.Proxy.ConnectionCleanupWorker,
+          # Stores what the spool holds when the database keeps up. After the
+          # clean-up worker, which it asks for another sweep.
+          Alternera.Proxy.RecordingSpool.Replayer,
           # Temp file cleanup worker for removing orphaned streaming body files
           Alternera.TempFileCleanup,
           # LAST on purpose, and its moduledoc says why: children terminate in

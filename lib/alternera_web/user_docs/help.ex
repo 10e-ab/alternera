@@ -29,6 +29,7 @@ defmodule AlterneraWeb.UserDocs.Help do
     assistant: {"assistant", nil},
     admin_system_assistant: {"admin-users-and-tenants", "assistant"},
     admin_system_ssrf_allowlist: {"admin-users-and-tenants", "allowed-upstream-addresses"},
+    admin_offline_mode: {"database-offline-mode", nil},
     admin_trusted_roots: {"admin-users-and-tenants", "trusted-roots"},
     pipelines: {"pipelines", nil},
     resources: {"resources", nil},

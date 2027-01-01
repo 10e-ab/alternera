@@ -77,6 +77,22 @@ defmodule Alternera.Proxy.ConnectionCleanupWorker do
   end
 
   @doc """
+  Sweeps once more: an earlier run's connections have come into the table after
+  this boot's sweep, from disk (`RecordingSpool.Replayer`).
+  """
+  @spec sweep_again() :: :ok
+  def sweep_again do
+    :persistent_term.erase(@swept_key)
+    GenServer.cast(__MODULE__, :sweep)
+  end
+
+  @impl true
+  def handle_cast(:sweep, state) do
+    cleanup_orphaned_connections()
+    {:noreply, state}
+  end
+
+  @doc """
   Closes all connections inserted before the current boot that still have
   disconnected_at IS NULL. Runs at most once successfully per boot; retried
   by the periodic tick until it succeeds.

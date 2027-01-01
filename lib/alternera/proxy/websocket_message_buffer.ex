@@ -51,8 +51,8 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
   alias Alternera.Proxy.RecordingBufferTables
   alias Alternera.Proxy.RecordingFlusher
   alias Alternera.Proxy.RecordingRetry
+  alias Alternera.Proxy.RecordingSpool
   alias Alternera.Proxy.RecordingWatermark
-  alias Alternera.Settings
   alias Alternera.Settings.Defaults
   alias Alternera.StreamBuffer
 
@@ -95,7 +95,7 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
       tenant_rows: @tenant_rows_table,
       high_water: &high_water_rows/0,
       low_water: &low_water_rows/0,
-      policy: &Settings.get_database_outage_policy/1,
+      policy: &RecordingSpool.outage_policy/1,
       kind: :messages,
       event: [:alternera, :websocket_message_buffer, :backpressure],
       label: "[WebSocketMessageBuffer]"

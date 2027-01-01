@@ -448,8 +448,8 @@ recording off for them (**Record exchange**).
 **Database outage**, the radio group on the **Resilience** card of the
 **Settings** page, decides what the tenant's traffic does while
 the recording database is unreachable and a recording buffer is above
-its high mark; below the high mark nothing differs between the three
-choices. **Hold traffic** (the default) holds the traffic until the
+its high mark; below the high mark nothing differs between the four
+choices. **Back pressure** (the default) holds the traffic until the
 database returns, so nothing goes unrecorded. **Pass traffic
 unrecorded** lets the traffic through unrecorded, counts what was shed
 and raises a notification saying how many when the database returns.
@@ -459,9 +459,23 @@ hosts that are passed through, are refused with a 503 and a
 refusal instead of a stall; what is already in flight is shed as under
 **Pass traffic unrecorded**. While it lasts, the monitor's
 [**HTTP**](app:/monitor?monitor_tab=http) tab shows how much has gone
-unrecorded or been refused so far. Over the API and the MCP tool `update_tenant_recording` the
-field is `database_outage_policy` with the values `hold`, `pass` and
-`refuse`; the default is `hold`.
+unrecorded or been refused so far.
+
+**Spool to disk** lets the traffic go on and writes its recordings to
+disk, encrypted; they are stored when the database is back. It also takes
+what a database that is only slow cannot keep up with. It needs the
+installation's [Database offline mode](database-offline-mode.md), which a
+super admin turns on; until then it works as **Back pressure**, and the
+option says so. WebSocket messages are not written to disk: they wait in
+memory, and their traffic is held when it is full. With **Spool to disk**
+chosen, **If the disk fills** asks what the traffic does when the disk
+takes no more: **Back pressure** (the default), **Pass traffic
+unrecorded** or **Refuse traffic**, which mean the same as above.
+
+Over the API and the MCP tool `update_tenant_recording` the
+fields are `database_outage_policy` with the values `hold` (Back
+pressure), `pass`, `refuse` and `spool`, and `spool_full_policy` with
+`hold`, `pass` and `refuse`; the default of both is `hold`.
 
 **Close a WebSocket session when its recording stops**, the checkbox
 below the host list on the **Recording** card (off by default),

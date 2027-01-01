@@ -3026,7 +3026,8 @@ them; a disabled one answers 421 to everything and is left out) add 401,
 anonymous usage plan, or for any signing site, and 404 for a site with
 no upstream unless the pipeline's own steps answer. 403 for an access
 block (<<pipeline-access>>); 503 when the tenant's
-`database_outage_policy` is `refuse`. The editor reads the
+`database_outage_policy` is `refuse`, or `spool` with a `spool_full_policy`
+of `refuse`. The editor reads the
 outer pipelines' and the proxy's once, with the tenant's pipelines
 (`Editor`'s `assign_other_pipelines`, `FlowState.build/3`, which hands
 `Responses.wrapped/1` the wrappers it found); its own from the draft on

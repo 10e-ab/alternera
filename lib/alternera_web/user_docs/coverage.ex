@@ -1040,6 +1040,14 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       "admin/assistant_card.html.heex"
     ),
     tab.(
+      :admin_offline_mode,
+      @admin_bar,
+      "offline_mode",
+      "/admin?admin_tab=offline_mode",
+      :admin_offline_mode,
+      "admin/offline_mode_page.html.heex"
+    ),
+    tab.(
       :admin_plugins,
       @admin_bar,
       "plugins",

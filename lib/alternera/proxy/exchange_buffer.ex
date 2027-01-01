@@ -57,6 +57,7 @@ defmodule Alternera.Proxy.ExchangeBuffer do
 
   require Logger
 
+  alias Alternera.Partition.UUIDv7
   alias Alternera.Proxy.ConnectionBuffer
   alias Alternera.Proxy.HttpExchangeRecorder
   alias Alternera.Proxy.Interceptors.PipelineHook
@@ -64,8 +65,8 @@ defmodule Alternera.Proxy.ExchangeBuffer do
   alias Alternera.Proxy.RecordingFlusher
   alias Alternera.Proxy.RecordingOutage
   alias Alternera.Proxy.RecordingRetry
+  alias Alternera.Proxy.RecordingSpool
   alias Alternera.Proxy.RecordingWatermark
-  alias Alternera.Settings
   alias Alternera.Settings.Defaults
   alias Alternera.StreamBuffer
   alias Alternera.StreamTypes
@@ -116,7 +117,7 @@ defmodule Alternera.Proxy.ExchangeBuffer do
       tenant_rows: @tenant_rows_table,
       high_water: &high_water_rows/0,
       low_water: &low_water_rows/0,
-      policy: &Settings.get_database_outage_policy/1,
+      policy: &RecordingSpool.outage_policy/1,
       kind: :exchanges,
       event: [:alternera, :exchange_buffer, :backpressure],
       label: "[ExchangeBuffer]"
@@ -189,7 +190,8 @@ defmodule Alternera.Proxy.ExchangeBuffer do
 
   @doc """
   Whether a request of `tenant_id` is refused at its door right now: the
-  database is away, the tenant's `database_outage_policy` is `:refuse`,
+  database is away, the tenant's `database_outage_policy` is `:refuse` (or
+  `:spool` with a full disk and `spool_full_policy` `:refuse`),
   and this buffer or `ConnectionBuffer` is where `hold_producer/1` would
   hold the tenant: the exchange or its connection would go unrecorded. The
   codecs ask before a request is matched or dialled, and a passthrough
@@ -201,7 +203,7 @@ defmodule Alternera.Proxy.ExchangeBuffer do
   def refusing?(nil), do: false
 
   def refusing?(tenant_id) do
-    RecordingOutage.down?() and Settings.get_database_outage_policy(tenant_id) == :refuse and
+    RecordingOutage.down?() and RecordingSpool.outage_policy(tenant_id) == :refuse and
       (RecordingWatermark.reason_to_hold(watermark(), tenant_id) != nil or
          RecordingWatermark.reason_to_hold(ConnectionBuffer.watermark(), tenant_id) != nil)
   end
@@ -343,11 +345,90 @@ defmodule Alternera.Proxy.ExchangeBuffer do
   @impl RecordingFlusher
   def select_ids(max), do: RecordingFlusher.ids(__MODULE__, @buffer_table, max)
 
+  # To disk (`RecordingSpool`): each row with what would have been written once
+  # it was durable, its pipeline executions and its test execution, since the
+  # replay knows nothing of pipelines and tests.
+  @impl RecordingFlusher
+  def spoolable(max, accept?) do
+    RecordingFlusher.pick(@buffer_table, {:"$1", {:_, %{tenant_id: :"$2"}, :_, :_}}, max, accept?)
+  end
+
+  @impl RecordingFlusher
+  def spool_chunk(tenant_id, ids, opts), do: spool_chunk(tenant_id, ids, opts, 0)
+
+  defp spool_chunk(tenant_id, ids, opts, spooled) do
+    case take_rows(ids) do
+      {[], _none} ->
+        {:flushed, spooled}
+
+      {batch, rest} ->
+        rows =
+          Enum.map(batch, fn {id, {row, exchange, row_opts, ts}} ->
+            executions = execution_records(exchange, row_opts, ts) || []
+            {id, row, exchange, executions, test_execution(exchange, row_opts, ts)}
+          end)
+
+        entries =
+          for {table, [_ | _] = records} <- [
+                {"http_exchanges", Enum.map(rows, &elem(&1, 1))},
+                {"pipeline_executions", Enum.flat_map(rows, &elem(&1, 3))},
+                {"test_executions", for({_, _, _, _, {record, _data}} <- rows, do: record)}
+              ],
+              do: {:rows, table, records}
+
+        count = Enum.sum_by(entries, fn {:rows, _table, records} -> length(records) end)
+
+        case RecordingSpool.append(tenant_id, count, entries, opts) do
+          :ok ->
+            Enum.each(rows, &spooled/1)
+            spool_chunk(tenant_id, rest, opts, spooled + length(rows))
+
+          {:error, _reason} ->
+            {:flushed, spooled}
+        end
+    end
+  end
+
+  defp spooled({id, db_record, exchange, executions, test_execution}) do
+    delete_row(id, exchange)
+    broadcast_complete_exchange(db_record, exchange, exchange.tenant_id)
+    PipelineHook.execution_records_written(executions, fresh?(exchange))
+
+    with {record, data} <- test_execution,
+         do: HttpExchangeRecorder.broadcast_test_execution(record, data)
+  end
+
+  defp test_execution(exchange, opts, ts) do
+    case Keyword.get(opts, :test_result) do
+      %{test_executed: true} = result ->
+        result |> with_test_ids(exchange, ts) |> HttpExchangeRecorder.test_execution_record()
+
+      _none ->
+        nil
+    end
+  end
+
+  # The execution's id follows from the exchange, as `PipelineHook.put_ids/3`
+  # gives a pipeline execution its own.
+  defp with_test_ids(result, exchange, ts) do
+    id = UUIDv7.derived(recorded_at_ms(ts), [exchange.id, ":test"])
+
+    Map.merge(result, %{
+      exchange_id: exchange.id,
+      tenant_id: exchange.tenant_id,
+      test_execution_id: Ecto.UUID.load!(id)
+    })
+  end
+
+  # The same for a row whenever it is asked: the offset is fixed at the start of
+  # the node (no time warp).
+  defp recorded_at_ms(ts), do: ts + System.time_offset(:millisecond)
+
   # An exchange's execution records, built in its chunk's task once its row
   # is durable (`Pipelines.Engine.build_execution_records/3`: redaction, ids);
   # nil when no pipeline ran. A row the salvage finds durable has its records
   # built in a task of their own (`Pipelines.Engine.save_pipeline_executions/4`).
-  defp execution_records(exchange, opts) do
+  defp execution_records(exchange, opts, ts) do
     case Keyword.get(opts, :matching_pipelines, []) do
       [] ->
         nil
@@ -360,6 +441,7 @@ defmodule Alternera.Proxy.ExchangeBuffer do
           Keyword.get(opts, :redaction)
         )
         |> PipelineHook.put_exchange_outcome(exchange)
+        |> PipelineHook.put_ids(exchange.id, recorded_at_ms(ts))
     end
   end
 
@@ -374,9 +456,9 @@ defmodule Alternera.Proxy.ExchangeBuffer do
         {sum + (now - ts), max(max, now - ts)}
       end)
 
-    Enum.each(batch, fn {id, {db_record, exchange, opts, _ts}} ->
+    Enum.each(batch, fn {id, {db_record, exchange, opts, ts}} ->
       delete_row(id, exchange)
-      handle_post_insert(db_record, exchange, opts, execution_records(exchange, opts))
+      handle_post_insert(db_record, exchange, opts, ts, execution_records(exchange, opts, ts))
     end)
 
     emit_insert_telemetry(:bulk, batch_size, duration)
@@ -392,9 +474,9 @@ defmodule Alternera.Proxy.ExchangeBuffer do
       table: "http_exchanges",
       log_prefix: "[ExchangeBuffer]",
       durable: fn id ->
-        {db_record, exchange, opts, _ts} = Map.fetch!(by_id, id)
+        {db_record, exchange, opts, ts} = Map.fetch!(by_id, id)
         delete_row(id, exchange)
-        handle_post_insert(db_record, exchange, opts, nil)
+        handle_post_insert(db_record, exchange, opts, ts, nil)
       end,
       discard: fn id ->
         {_db_record, exchange, _opts, _ts} = Map.fetch!(by_id, id)
@@ -417,17 +499,17 @@ defmodule Alternera.Proxy.ExchangeBuffer do
 
   # `executions`: the exchange's execution records when its chunk built
   # them, nil when they are still to build.
-  defp handle_post_insert(db_record, exchange, opts, executions) do
+  defp handle_post_insert(db_record, exchange, opts, ts, executions) do
     tenant_id = exchange.tenant_id
 
     # Broadcast completed exchange
     broadcast_complete_exchange(db_record, exchange, tenant_id)
 
     # Handle test execution if present
-    maybe_create_test_execution(exchange, opts)
+    maybe_create_test_execution(exchange, opts, ts)
 
     # Save pipeline executions if present
-    maybe_save_pipeline_executions(exchange, opts, executions)
+    maybe_save_pipeline_executions(exchange, opts, ts, executions)
   end
 
   # Live-tail freshness gate — see StreamBuffer.fresh?/1: exchanges landing long
@@ -438,8 +520,7 @@ defmodule Alternera.Proxy.ExchangeBuffer do
   defp broadcast_complete_exchange(db_record, exchange, tenant_id) do
     stream_type = tenant_id |> StreamTypes.normalize_tenant_id() |> StreamTypes.http_exchanges()
 
-    if StreamBuffer.watched?(stream_type) and
-         StreamBuffer.fresh?(Map.get(exchange, :responded_at) || Map.get(exchange, :requested_at)) do
+    if StreamBuffer.watched?(stream_type) and fresh?(exchange) do
       db_record
       |> HttpExchangeRecorder.live_exchange(exchange)
       |> do_broadcast_complete_exchange(tenant_id, stream_type)
@@ -447,6 +528,9 @@ defmodule Alternera.Proxy.ExchangeBuffer do
       :ok
     end
   end
+
+  defp fresh?(exchange),
+    do: StreamBuffer.fresh?(Map.get(exchange, :responded_at) || Map.get(exchange, :requested_at))
 
   defp do_broadcast_complete_exchange(exchange, tenant_id, stream_type) do
     broadcast_exchange = %{
@@ -546,23 +630,20 @@ defmodule Alternera.Proxy.ExchangeBuffer do
     )
   end
 
-  defp maybe_create_test_execution(exchange, opts) do
+  defp maybe_create_test_execution(exchange, opts, ts) do
     test_result = Keyword.get(opts, :test_result)
 
     if test_result && test_result.test_executed do
-      test_result_with_ids =
-        test_result
-        |> Map.put(:exchange_id, exchange.id)
-        |> Map.put(:tenant_id, exchange.tenant_id)
-
-      HttpExchangeRecorder.create_test_execution_from_result(test_result_with_ids)
+      test_result
+      |> with_test_ids(exchange, ts)
+      |> HttpExchangeRecorder.create_test_execution_from_result()
     end
   end
 
-  defp maybe_save_pipeline_executions(exchange, _opts, [_ | _] = records),
+  defp maybe_save_pipeline_executions(exchange, _opts, _ts, [_ | _] = records),
     do: PipelineHook.save_execution_records(records, exchange.id)
 
-  defp maybe_save_pipeline_executions(exchange, opts, _unbuilt) do
+  defp maybe_save_pipeline_executions(exchange, opts, ts, _unbuilt) do
     matching_pipelines = Keyword.get(opts, :matching_pipelines, [])
     tenant_id = exchange.tenant_id
 
@@ -572,7 +653,8 @@ defmodule Alternera.Proxy.ExchangeBuffer do
       PipelineHook.save_pipeline_executions(matching_pipelines, exchange.id, tenant_id,
         unstamped: true,
         redaction: Keyword.get(opts, :redaction),
-        outcome: PipelineHook.exchange_outcome(exchange)
+        outcome: PipelineHook.exchange_outcome(exchange),
+        recorded_at_ms: recorded_at_ms(ts)
       )
     end
   end

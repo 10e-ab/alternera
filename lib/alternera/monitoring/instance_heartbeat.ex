@@ -77,6 +77,39 @@ defmodule Alternera.Monitoring.InstanceHeartbeat do
     {:noreply, state}
   end
 
+  @doc """
+  Names instances that connections were recorded for and that may be gone for
+  good, so that the orphan sweep closes those connections: it goes by the
+  registry, and a dead instance leaves that after an hour. One that is
+  registered keeps its row, and with it its heartbeat.
+  """
+  @spec register_gone([String.t()]) :: :ok
+  def register_gone([]), do: :ok
+
+  def register_gone(instance_ids) do
+    never = ~N[1970-01-01 00:00:00.000000]
+
+    rows =
+      for id <- instance_ids do
+        %{
+          id: Ecto.UUID.bingenerate(),
+          instance_id: id,
+          node_name: id,
+          started_at: never,
+          last_heartbeat_at: never,
+          inserted_at: never,
+          updated_at: never
+        }
+      end
+
+    Alternera.Repo.insert_all("instance_registry", rows,
+      on_conflict: :nothing,
+      conflict_target: [:instance_id]
+    )
+
+    :ok
+  end
+
   defp schedule(interval), do: Process.send_after(self(), :heartbeat, interval)
 
   defp write_heartbeat(state) do
