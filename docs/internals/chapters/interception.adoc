@@ -12634,7 +12634,7 @@ loads itself; one that loses that claim to another waiter goes on waiting
 against the same 500 ms deadline.
 
 The HTTP/1.1 codec asks one question before any of this, for a request
-whose pipelines are done: `TestHook.no_tests?/2`. It is true when the
+whose pipelines are done: `TestHook.skip_matching?/2`. It is true when the
 tenant's cached row holds an empty index and no compiled mock or spy
 version is active (`TestMatcher.no_tests?/2`), and then the request map the
 matcher reads is not built and the matcher is not asked. It reads the same

@@ -1,7 +1,7 @@
 defmodule Alternera.Proxy.Streaming.H1NoTestsTest do
   @moduledoc """
   A request of a tenant with no enabled mock or spy is not built for the
-  matcher (`TestHook.no_tests?/2`). What that must not cost: a mock takes
+  matcher (`TestHook.skip_matching?/2`). What that must not cost: a mock takes
   effect on the very next request, also on a connection already open, and
   whatever could still match is asked for.
   """
@@ -63,58 +63,58 @@ defmodule Alternera.Proxy.Streaming.H1NoTestsTest do
     )
   end
 
-  describe "no_tests?/2" do
+  describe "skip_matching?/2" do
     test "is false until the list is known, then true for a tenant without tests", %{
       tenant: tenant
     } do
-      refute TestHook.no_tests?(nil, tenant.id)
+      refute TestHook.skip_matching?(nil, tenant.id)
       warm(tenant)
-      assert TestHook.no_tests?(nil, tenant.id)
-      assert TestHook.no_tests?(%{client_id: Ecto.UUID.generate()}, tenant.id)
+      assert TestHook.skip_matching?(nil, tenant.id)
+      assert TestHook.skip_matching?(%{client_id: Ecto.UUID.generate()}, tenant.id)
     end
 
     test "every write of a test is seen at once", %{tenant: tenant} do
       warm(tenant)
-      assert TestHook.no_tests?(nil, tenant.id)
+      assert TestHook.skip_matching?(nil, tenant.id)
 
       test = create_test(tenant)
-      refute TestHook.no_tests?(nil, tenant.id)
+      refute TestHook.skip_matching?(nil, tenant.id)
       warm(tenant)
-      refute TestHook.no_tests?(nil, tenant.id)
+      refute TestHook.skip_matching?(nil, tenant.id)
 
       test = update_test(test, tenant, %{enabled: false})
       warm(tenant)
-      assert TestHook.no_tests?(nil, tenant.id)
+      assert TestHook.skip_matching?(nil, tenant.id)
 
       test = update_test(test, tenant, %{enabled: true})
-      refute TestHook.no_tests?(nil, tenant.id)
+      refute TestHook.skip_matching?(nil, tenant.id)
       warm(tenant)
-      refute TestHook.no_tests?(nil, tenant.id)
+      refute TestHook.skip_matching?(nil, tenant.id)
 
       Ash.destroy!(test, authorize?: false, tenant: tenant.id)
       warm(tenant)
-      assert TestHook.no_tests?(nil, tenant.id)
+      assert TestHook.skip_matching?(nil, tenant.id)
     end
 
     test "a spy counts as a mock does", %{tenant: tenant} do
       create_test(tenant, %{type: :spy, name: "spy"})
       warm(tenant)
-      refute TestHook.no_tests?(nil, tenant.id)
+      refute TestHook.skip_matching?(nil, tenant.id)
     end
 
     test "an active compiled version is asked, from the moment it is activated", %{
       tenant: tenant
     } do
       warm(tenant)
-      assert TestHook.no_tests?(nil, tenant.id)
+      assert TestHook.skip_matching?(nil, tenant.id)
 
       for type <- [:mock, :spy] do
         {:ok, _} = TestsStorage.set_active_version_by_type(tenant.id, type, 1)
-        refute TestHook.no_tests?(nil, tenant.id)
+        refute TestHook.skip_matching?(nil, tenant.id)
         {:ok, _} = TestsStorage.set_active_version_by_type(tenant.id, type, nil)
         # An activation drops the list as well; the next request loads it.
         warm(tenant)
-        assert TestHook.no_tests?(nil, tenant.id)
+        assert TestHook.skip_matching?(nil, tenant.id)
       end
     end
 
@@ -129,7 +129,7 @@ defmodule Alternera.Proxy.Streaming.H1NoTestsTest do
             %{simulation: %{run_id: "r"}},
             %{redact_credentials: true}
           ] do
-        refute TestHook.no_tests?(auth_info, tenant.id), inspect(auth_info)
+        refute TestHook.skip_matching?(auth_info, tenant.id), inspect(auth_info)
       end
     end
 
@@ -152,7 +152,7 @@ defmodule Alternera.Proxy.Streaming.H1NoTestsTest do
 
       warm(tenant)
       assert_receive {:matching, asked, asked_metadata}
-      assert TestHook.no_tests?(nil, tenant.id)
+      assert TestHook.skip_matching?(nil, tenant.id)
       assert_receive {:matching, skipped, ^asked_metadata}
       assert Map.keys(skipped) == Map.keys(asked)
     end
@@ -164,7 +164,7 @@ defmodule Alternera.Proxy.Streaming.H1NoTestsTest do
 
     # The first request loads the list; the second finds it empty.
     for _ <- 1..2, do: assert(get(client, port) =~ "upstream")
-    assert TestHook.no_tests?(nil, tenant.id)
+    assert TestHook.skip_matching?(nil, tenant.id)
 
     test = create_test(tenant)
     assert get(client, port) =~ "mocked"

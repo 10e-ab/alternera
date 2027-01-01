@@ -1207,7 +1207,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
       # Nothing to match: the request the matcher reads is not built. The
       # request records the miss the matcher would have answered.
-      TestHook.no_tests?(state.auth_info, state.tenant_id) ->
+      TestHook.skip_matching?(state.auth_info, state.tenant_id) ->
         forward_after_mock_check(state, add_test_matching(parsed, 0, :no_host_tests))
 
       true ->

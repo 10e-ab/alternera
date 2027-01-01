@@ -148,6 +148,8 @@ defmodule Alternera.Proxy.Streaming.H1GrammarSameAnswersTest do
           "X: a:b:c",
           "h",
           "h:",
+          "h:/x",
+          "Api.Example:/x",
           "h:80",
           "h:0",
           "h:00080",
@@ -190,6 +192,7 @@ defmodule Alternera.Proxy.Streaming.H1GrammarSameAnswersTest do
   test "an everyday authority is read without the full check" do
     assert H1Grammar.plain_authority("Api.example:8080/x?y") == {:ok, "Api.example", 8080, "/x?y"}
     assert H1Grammar.plain_authority("127.0.0.1") == {:ok, "127.0.0.1", nil, ""}
+    assert H1Grammar.plain_authority("h:/x") == {:ok, "h", nil, "/x"}
     assert H1Grammar.plain_authority("h:?q") == {:ok, "h", nil, "?q"}
     assert H1Grammar.plain_authority("user@h/") == :error
     assert H1Grammar.plain_authority("[::1]:80") == :error

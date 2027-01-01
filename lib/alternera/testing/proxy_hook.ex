@@ -44,7 +44,7 @@ defmodule Alternera.Testing.ProxyHook do
   end
 
   @impl true
-  def no_tests?(auth_info, tenant_id) do
+  def skip_matching?(auth_info, tenant_id) do
     cond do
       # As `decide/3`: a tenant with the feature off reports no matching.
       off?(tenant_id) ->
