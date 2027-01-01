@@ -972,7 +972,9 @@ session must stick to one node.
 * `SystemController` under `/api/system` serves the system tests and
   maintenance scripts: pool statistics, cache invalidation, rate-limit and
   connection-count resets, and `PATCH /api/system/tenants/:id`, which
-  writes tenant settings with `authorize?: false`. No policy stands behind
+  writes tenant settings with `authorize?: false`. The `PATCH` answers 503
+  when the row is saved but the settings cache did not take it, since a
+  caller sends traffic on a 200. No policy stands behind
   these actions, so `AlterneraWeb.OperationalApiAccess`, shared with
   `TestController`, is the whole check. The tenant's licence policies do
   not run either, so the `PATCH` gates itself: it passes its parameters

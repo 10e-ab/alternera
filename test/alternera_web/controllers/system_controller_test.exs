@@ -120,6 +120,32 @@ defmodule AlterneraWeb.SystemControllerTest do
 
       assert patch_ignored_hosts(conn, tenant_a).status == 403
     end
+
+    # A caller sends traffic on a 200, so it must not get one while the proxy
+    # still runs on the old settings. The save itself stands.
+    test "answers 503 when the settings cache does not take the change", %{
+      conn: conn,
+      tenant_a: tenant_a
+    } do
+      conn = with_key(conn, tenant_a, :tenant_admin)
+      {gone, ref} = spawn_monitor(fn -> :ok end)
+      assert_receive {:DOWN, ^ref, :process, ^gone, _reason}
+
+      # This process's cache server, as `SettingsCache.start_test_instance/2`
+      # sets it, is one that is gone: every call to it exits at once.
+      Process.put(:settings_cache_server, gone)
+      response = patch_ignored_hosts(conn, tenant_a)
+      Process.delete(:settings_cache_server)
+
+      assert response.status == 503
+      assert %{"status" => "error", "tenant_id" => id} = Jason.decode!(response.resp_body)
+      assert id == tenant_a.id
+      assert reload(tenant_a).ignored_hosts == ["x.example.com"]
+
+      # Sent again once the cache answers, it goes through.
+      assert patch_ignored_hosts(conn, tenant_a).status == 200
+      assert SettingsCache.get_settings(tenant_a.id)[:ignored_hosts] == ["x.example.com"]
+    end
   end
 
   describe "PATCH /api/system/tenants/:id in another tenant" do

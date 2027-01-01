@@ -834,6 +834,7 @@ defmodule Alternera.SystemTest.SystemTestHelper do
       Keyword.get_lazy(opts, :display_name, fn ->
         "Test Client #{Base.encode16(:crypto.strong_rand_bytes(4), case: :lower)}"
       end)
+
     test_control_headers = Keyword.get(opts, :test_control_headers, false)
 
     {:ok, client} =
@@ -1467,9 +1468,10 @@ defmodule Alternera.SystemTest.SystemTestHelper do
         Logger.debug("Successfully updated tenant #{tenant_id} via API")
         {:ok, response_body}
 
-      {:ok, %{status: 500, body: resp_body}} when retries > 0 ->
+      # 503: saved, but the proxy has not taken the settings yet.
+      {:ok, %{status: status, body: resp_body}} when status in [500, 503] and retries > 0 ->
         Logger.warning(
-          "Transient 500 updating tenant via API (#{retries} retries left): #{inspect(String.slice(to_string(resp_body), 0, 200))}"
+          "Transient #{status} updating tenant via API (#{retries} retries left): #{inspect(String.slice(to_string(resp_body), 0, 200))}"
         )
 
         Process.sleep(1000)
@@ -2742,10 +2744,16 @@ defmodule Alternera.SystemTest.SystemTestHelper do
   """
   def with_sections(attrs) when is_map(attrs) do
     sectioned? =
-      Enum.any?([:before, :implementation, :after], &(Map.has_key?(attrs, &1) or Map.has_key?(attrs, Atom.to_string(&1))))
+      Enum.any?(
+        [:before, :implementation, :after],
+        &(Map.has_key?(attrs, &1) or Map.has_key?(attrs, Atom.to_string(&1)))
+      )
 
     legacy? =
-      Enum.any?(@flow_legacy_keys, &(Map.has_key?(attrs, &1) or Map.has_key?(attrs, Atom.to_string(&1))))
+      Enum.any?(
+        @flow_legacy_keys,
+        &(Map.has_key?(attrs, &1) or Map.has_key?(attrs, Atom.to_string(&1)))
+      )
 
     if legacy? and not sectioned? do
       sections = Flow.from_legacy(attrs, true)
@@ -3083,6 +3091,14 @@ defmodule Alternera.SystemTest.SystemTestHelper do
   - rate_limit_enabled → false, all rate limit thresholds → nil
   - read_timeout_ms → nil
   - redaction_enabled → false, redact_* lists → []
+  - pipeline_error_detail → :none, and the body and bridge settings the
+    pipeline files change → what the suite expects
+
+  A setting that any file changes belongs here, even when the file puts the
+  old value back on exit: a run killed inside the file never gets there, and
+  every later run then reads the left-over value as the one to put back. A
+  server restart on 2026-12-30 left `pipeline_error_detail: :pipeline` that
+  way, and two files failed in every run after it.
 
   Resets protocol fields to full access:
   - allowed_inbound_protocols → all 6 protocols
@@ -3122,7 +3138,23 @@ defmodule Alternera.SystemTest.SystemTestHelper do
       redaction_enabled: false,
       redact_headers: [],
       redact_query_params: [],
-      redact_body_patterns: []
+      redact_body_patterns: [],
+      pipeline_error_detail: :none,
+      # Off, though a new tenant has it on: a file that needs body steps
+      # turns them on itself.
+      body_transformations_enabled: false,
+      body_matching_enabled: false,
+      body_match_max_bytes: 65_536,
+      body_inspect_max_bytes: 1_048_576,
+      streaming_bridge_h1_to_h2: :auto,
+      streaming_bridge_h2_to_h1: :auto,
+      bridge_refusal_action: :error,
+      ssl_verification_mode: :verify_peer,
+      enable_response_decompression: true,
+      max_concurrent_connections: nil,
+      ignored_diff_patterns: %{},
+      streaming_h1_pool_size: nil,
+      http2_max_connections_per_host: nil
     }
 
     case update_tenant_via_api(tenant_id, params) do
