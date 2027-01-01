@@ -9,7 +9,7 @@ defmodule Alternera.Plugins.Lua54ConformanceTest do
   `\\z` escape, `goto`), the step compiles the language as it is and is held
   to 5.4's answer.
 
-  Of the 288 cases, 254 pass, 3 differ on purpose and 31 use what the step
+  Of the 288 cases, 256 pass, 3 differ on purpose and 29 use what the step
   does not offer; the two lists below name them. A case in neither list
   must pass; a case that differs must fail as it says, and one not offered
   must fail for want of what it uses (its error names the missing
@@ -31,7 +31,6 @@ defmodule Alternera.Plugins.Lua54ConformanceTest do
   # guide page, and Script's record mode (`each`, `stream`), which the step
   # does not have.
   @not_offered %{
-    "json" => %{"omit nulls" => :encode_options, "omit empty" => :encode_options},
     "xml" => :xml,
     "time and random" => %{
       "seeded random repeats" => :random_seed,
@@ -93,7 +92,7 @@ defmodule Alternera.Plugins.Lua54ConformanceTest do
     all = for {group, cases} <- ScriptConformance.groups(), c <- cases, do: listed(group, c.id)
 
     assert {length(all), Enum.count(all, &match?({:differs, _}, &1)),
-            Enum.count(all, &match?({:not_offered, _}, &1))} == {288, 3, 31}
+            Enum.count(all, &match?({:not_offered, _}, &1))} == {288, 3, 29}
   end
 
   # Whether `result` is the failure of a script that reaches for what the
@@ -108,7 +107,6 @@ defmodule Alternera.Plugins.Lua54ConformanceTest do
   defp missing_pattern(:xml), do: ~r/global 'xml'/
   defp missing_pattern(:os), do: ~r/global 'os'|to 'pairs' \(table expected, got nil\)/
   defp missing_pattern(:random_seed), do: ~r/field 'seed'/
-  defp missing_pattern(:encode_options), do: ~r/json\.encode: options are not available/
   defp missing_pattern(:records), do: ~r/global 'stream'/
 
   # The cases where Script's native engine copies a Luerl refusal at save
