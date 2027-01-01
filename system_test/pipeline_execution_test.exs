@@ -239,6 +239,44 @@ defmodule Alternera.SystemTest.PipelineExecutionTest do
   # ============================================================================
 
   describe "cache invalidation - interpreted mode" do
+    test "cache is invalidated when pipeline is created", %{tenant: tenant, api_key: api_key} do
+      # This request fills the caches with "no pipelines here"; on cold caches
+      # the test would pass without the clear.
+      TestServer.add("/create-test1", via: :get, to: &echo_headers/1)
+
+      {response1, _test_id1} =
+        SystemTestHelper.make_proxy_request(to: test_server_url("/create-test1"))
+
+      assert Jason.decode!(response1.body)["x-create-test"] == nil
+
+      {:ok, pipeline} =
+        create_pipeline(
+          tenant.id,
+          %{
+            name: "Test: Create invalidation",
+            enabled: true,
+            host_pattern: "*",
+            priority: 1,
+            request_transformations: [
+              %{"type" => "headers", "add" => %{"X-Create-Test" => "exists"}}
+            ]
+          },
+          api_key
+        )
+
+      # Not settle_pipelines/1: the create has to clear the caches itself.
+      SystemTestHelper.wait_for_pipeline_engine()
+
+      TestServer.add("/create-test2", via: :get, to: &echo_headers/1)
+
+      {response2, _test_id2} =
+        SystemTestHelper.make_proxy_request(to: test_server_url("/create-test2"))
+
+      assert Jason.decode!(response2.body)["x-create-test"] == "exists"
+
+      delete_pipeline(tenant.id, pipeline.id, api_key)
+    end
+
     test "cache is invalidated when pipeline is updated", %{tenant: tenant, api_key: api_key} do
       # Create initial pipeline
       {:ok, pipeline} =
@@ -390,8 +428,7 @@ defmodule Alternera.SystemTest.PipelineExecutionTest do
       assert exchange1.method == "GET"
 
       # Clear cache via API
-      SystemTestHelper.invalidate_pipelines_cache(tenant.id)
-      Process.sleep(200)
+      SystemTestHelper.settle_pipelines(tenant.id)
 
       TestServer.add("/clear-test2", via: :get, to: &echo_headers/1)
 
@@ -1195,9 +1232,7 @@ defmodule Alternera.SystemTest.PipelineExecutionTest do
     TestServer.url(path)
   end
 
-  defp wait_for_pipeline_propagation do
-    Process.sleep(500)
-  end
+  defp wait_for_pipeline_propagation, do: SystemTestHelper.wait_for_pipeline_engine()
 
   defp echo_headers(conn) do
     headers_map =

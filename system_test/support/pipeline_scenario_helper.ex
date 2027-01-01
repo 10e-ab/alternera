@@ -327,8 +327,7 @@ defmodule Alternera.SystemTest.PipelineScenarioHelper do
       end
     end
 
-    SystemTestHelper.invalidate_pipelines_cache(ctx.tenant.id)
-    Process.sleep(400)
+    SystemTestHelper.settle_pipelines(ctx.tenant.id)
   end
 
   @doc """

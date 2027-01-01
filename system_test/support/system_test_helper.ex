@@ -1567,6 +1567,36 @@ defmodule Alternera.SystemTest.SystemTestHelper do
   end
 
   @doc """
+  Makes the running proxy use the tenant's pipelines as they are now (the
+  System Test tenant's by default).
+
+  Clears the pipeline caches (`invalidate_pipelines_cache/1`), then waits for
+  the engine process. The clear is a cast to that process; the engine's stats
+  are read by it too, so their answer means the clear has run. A fixed sleep
+  did this before, 400 ms after every pipeline a file created.
+
+  It clears the caches itself, so a test that uses it cannot notice that a
+  save failed to. Use `wait_for_pipeline_engine/0` where the proxy's own clear
+  is enough.
+  """
+  def settle_pipelines(tenant_id \\ @system_test_tenant_id) do
+    :ok = invalidate_pipelines_cache(tenant_id)
+    wait_for_pipeline_engine()
+  end
+
+  @doc """
+  Waits until the running proxy's engine process has handled every message it
+  had queued, and clears nothing. A create, update or delete clears the caches
+  by itself: after this call the next request shows whether it did.
+  """
+  def wait_for_pipeline_engine do
+    case get_routing_engine_stats() do
+      {:ok, _stats} -> :ok
+      {:error, reason} -> raise "the pipeline engine did not answer: #{inspect(reason)}"
+    end
+  end
+
+  @doc """
   Invalidate the tests (mocks/spies) cache on the running proxy server via HTTP API.
   Used by system tests to ensure newly created mocks/spies are picked up immediately.
 

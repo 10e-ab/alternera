@@ -194,9 +194,7 @@ defmodule Alternera.SystemTest.PipelinesTest do
   end
 
   # Give the proxy a moment to pick up the new pipeline
-  defp wait_for_pipeline_propagation do
-    Process.sleep(500)
-  end
+  defp wait_for_pipeline_propagation, do: SystemTestHelper.wait_for_pipeline_engine()
 
   describe "pipeline matching by host pattern" do
     test "matches requests by host pattern regex", %{tenant: tenant, api_key: api_key} do

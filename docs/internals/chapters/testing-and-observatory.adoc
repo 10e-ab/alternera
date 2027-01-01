@@ -328,6 +328,23 @@ sweeps are slow and are never run casually; the affected files plus one
 or two related ones are the norm. The `system-load-testing` skill holds
 the runbook.
 
+The suite spends most of its time in API calls, not in proxied requests: a
+matrix row creates its pipelines, recompiles the tenant after each and
+deletes them again. A development server makes three checks before every web
+request (recompile, pending Ash migrations, unapplied migrations; about
+200 ms, and the recompile check takes one request at a time), so
+`AlterneraWeb.Plugs.DevServerChecks` skips them for a request whose
+`user-agent` is `alternera-system-test`. The bootstrap makes one call
+without that name, so a file runs against the code as it was when the file
+started, and then sets the name for every `Req` call of its VM. That call
+waits up to five minutes for a recompile, and the file stops when the answer
+is a 5xx (a compile error, a pending migration) or none comes. A pipeline
+change is waited for with `SystemTestHelper.settle_pipelines/1`, which
+clears the caches and asks the engine process for its stats: the answer
+comes after the clear, which is a cast to the same process. Files that rely
+on the clear a save makes use `wait_for_pipeline_engine/0`, which asks for the
+stats and clears nothing.
+
 ==== The pipeline matrix
 
 A pipeline behaves the same whether the request came through the forward

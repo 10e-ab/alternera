@@ -200,16 +200,18 @@ if [ "$RUN_ALL" = true ] || [ ${#TEST_FILES[@]} -eq 0 ]; then
   echo "Found ${#TEST_FILES[@]} test files (excluding ${#EXCLUDED_FILES[@]} debug files)"
 fi
 
-# Validate that all specified test files exist
-VALID_TEST_FILES=()
+# A misspelled name stops the run: skipping it ended in "All tests passed!"
+# and exit code 0 with nothing run.
+MISSING_FILE=false
 for file in "${TEST_FILES[@]}"; do
-  if [ -f "$file" ]; then
-    VALID_TEST_FILES+=("$file")
-  else
-    echo "⚠ Skipping non-existent file: $file"
+  if [ ! -f "$file" ]; then
+    echo "Error: no such test file: $file"
+    MISSING_FILE=true
   fi
 done
-TEST_FILES=("${VALID_TEST_FILES[@]}")
+if [ "$MISSING_FILE" = true ]; then
+  exit 1
+fi
 
 # Generate report filename with timestamp
 TIMESTAMP=$(date +"%Y%m%d_%H%M%S")
@@ -298,11 +300,11 @@ for test_file in "${TEST_FILES[@]}"; do
   FILE_FAILURES=0
   FILE_SKIPPED=0
   FILE_NO_SUMMARY=false
-  # Elixir 1.20's counts leave skipped tests out ("Result: 1 passed, 1
-  # skipped", "Result: 0 tests, 5 skipped"); the pre-1.20 "N tests" count
-  # holds them. The skipped are added to a 1.20 count below, so that
+  # Elixir 1.20's counts leave skipped and invalid tests out ("Result: 1
+  # passed, 1 skipped", "Result: 0 tests, 5 invalid"); the pre-1.20 "N tests"
+  # count holds them. Both are added to a 1.20 count below, so that
   # passed = total - failures - skipped holds for both.
-  FILE_COUNT_HAS_SKIPPED=false
+  FILE_COUNT_HAS_ALL=false
 
   # Last summary-shaped line wins: test files print their own "Result: …"
   # progress lines, and ExUnit's summary is the final one.
@@ -320,7 +322,7 @@ for test_file in "${TEST_FILES[@]}"; do
   elif [[ "$TEST_OUTPUT" =~ ([0-9]+)\ tests?,\ ([0-9]+)\ failures? ]]; then
     FILE_TESTS="${BASH_REMATCH[1]}"
     FILE_FAILURES="${BASH_REMATCH[2]}"
-    FILE_COUNT_HAS_SKIPPED=true
+    FILE_COUNT_HAS_ALL=true
     # Pre-1.20 counts sit in the summary block, not on one line.
     SUMMARY_LINE="$TEST_OUTPUT"
   else
@@ -342,14 +344,18 @@ for test_file in "${TEST_FILES[@]}"; do
   if [ "$FILE_NO_SUMMARY" = false ]; then
     if [[ "$SUMMARY_LINE" =~ ([0-9]+)\ skipped ]]; then
       FILE_SKIPPED="${BASH_REMATCH[1]}"
-      if [ "$FILE_COUNT_HAS_SKIPPED" = false ]; then
+      if [ "$FILE_COUNT_HAS_ALL" = false ]; then
         FILE_TESTS=$((FILE_TESTS + FILE_SKIPPED))
       fi
     fi
 
     # Invalid tests (setup_all failures) count as failures for reporting.
     if [[ "$SUMMARY_LINE" =~ ([0-9]+)\ invalid ]]; then
-      FILE_FAILURES=$((FILE_FAILURES + BASH_REMATCH[1]))
+      FILE_INVALID="${BASH_REMATCH[1]}"
+      FILE_FAILURES=$((FILE_FAILURES + FILE_INVALID))
+      if [ "$FILE_COUNT_HAS_ALL" = false ]; then
+        FILE_TESTS=$((FILE_TESTS + FILE_INVALID))
+      fi
     fi
   fi
 
