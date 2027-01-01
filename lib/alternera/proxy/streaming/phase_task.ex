@@ -10,11 +10,11 @@ defmodule Alternera.Proxy.Streaming.PhaseTask do
   in time in its own process (`inline/1`, `Pipelines.PhasePlace`), since
   handing it over costs more than such a phase does. It runs any other
   request decision (`kept/2`) and later phase (`phase/4`) in one process it
-  keeps for the connection, and waits: its connection process serves one exchange at a
-  time, so the phases of an exchange and of the next ones on the
-  connection share that process, which each phase finds as a task would
-  be (`kept/2`). The HTTP/2 codec serves every stream of a
-  connection, so it waits (`run/2`) only for the rules on a body that went
+  keeps for the connection, and waits: its connection process serves one
+  exchange at a time, so the phases of an exchange and of the next ones on
+  the connection share that process, which each phase finds as a task would
+  be (`kept/2`). The HTTP/2 codec serves every stream of a connection, so
+  it waits (`run/2`) only for the rules on a body that went
   over its hold and when `H2HolderCodec`'s cap on phases pending is
   reached; otherwise it starts a phase with `start/1` and goes on serving
   the other streams, and turns what comes back (the task's
