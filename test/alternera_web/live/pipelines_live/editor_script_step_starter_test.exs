@@ -155,7 +155,10 @@ defmodule AlterneraWeb.PipelinesLive.EditorScriptStepStarterTest do
       assert source(view) == ctx.starter
       assert source(view) =~ ~s("customer", obj()
       assert source(view) =~ "map(input.lines or {}, function(item)"
-      assert source(view) =~ ~r/\Alocal input = json.decode\(req.body, { lazy = false }\)\n/
+
+      assert source(view) =~
+               ~r/\Alocal obj, map = obj, map[^\n]*\nlocal input = json.decode\(req.body, { lazy = false }\)\n/
+
       assert has_element?(view, "#pipeline-step-before-0-mode-full_body[aria-checked=true]")
       # Key names only: no value of the body is in the script.
       refute source(view) =~ "\"x\""

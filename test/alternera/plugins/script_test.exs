@@ -45,10 +45,18 @@ defmodule Alternera.Plugins.ScriptTest do
   defp run(source, body \\ "{}", limits \\ []),
     do: ScriptStep.run(body, init!(source), @json_context, limits)
 
-  # The new body the script returns.
+  # The new body the script returns. A `json.decode(s)` builds a small
+  # text at once, and these bodies are small: the script runs again with
+  # every such call asking for the lazy decode, which must give the same.
   defp result(source, body \\ "{}") do
     assert {:ok, out, %{time_us: time}} = run(source, body)
     assert is_integer(time) and time >= 0
+
+    case Alternera.ScriptConformance.lazy_form(source) do
+      ^source -> :ok
+      lazy -> assert {:ok, ^out, _summary} = run(lazy, body)
+    end
+
     out
   end
 
@@ -85,8 +93,21 @@ defmodule Alternera.Plugins.ScriptTest do
                hooks: [],
                keep_head: false,
                mode: :full_body,
-               auto_stream: nil
+               auto_stream: nil,
+               # What a run's limits take from the source, found here once.
+               source_claim_factor: 6,
+               source_presize: false
              }
+
+      assert %{source_claim_factor: 22, source_presize: true} =
+               init!("return json.encode(json.decode(req.body, {lazy = false}))", "request")
+
+      assert %{source_claim_factor: 52, source_presize: false} =
+               init!("return string.upper(req.body)", "request")
+
+      # A plain `json.decode` builds a small body at once: sized then only.
+      assert %{source_claim_factor: 22, source_presize: :small_body} =
+               init!("return json.encode(json.decode(req.body))", "request")
 
       assert ScriptStep.requirements(opts) == [:request_body]
       assert ScriptStep.requirements(init!("return res.body", "response")) == [:response_body]
@@ -847,12 +868,14 @@ defmodule Alternera.Plugins.ScriptTest do
     test "a lazy table is read whole by os.time and as options, and counted as a built one" do
       pad = String.duplicate(" ", 1_024)
       date = ~s({"year": 2026, "month": 11, "day": 20, "hour": 0#{pad}})
-      assert result("return tostring(os.time(json.decode(res.body)))", date) == "1795132800"
+
+      assert result("return tostring(os.time(json.decode(res.body, {lazy = true})))", date) ==
+               "1795132800"
 
       opts = ~s({"omit_nulls": "objects", "omit_empty": true#{pad}})
 
       source = """
-      local opts = json.decode(res.body)
+      local opts = json.decode(res.body, {lazy = true})
       return json.encode(obj("a", json.null, "b", obj()), opts)
       """
 
@@ -861,7 +884,7 @@ defmodule Alternera.Plugins.ScriptTest do
       assert {:error, :script_error, "line 1: json.decode: the option lazy cannot be a table"} =
                capture(fn ->
                  run(
-                   "return json.decode('[1]', json.decode(res.body))",
+                   "return json.decode('[1]', json.decode(res.body, {lazy = true}))",
                    ~s({"lazy": [1, 2#{pad}]})
                  )
                end)
@@ -1231,9 +1254,28 @@ defmodule Alternera.Plugins.ScriptTest do
 
       assert StepHeap.max_words(0) == 16 * 1024 * 1024
       assert StepHeap.max_words(2_000_000) == 32_000_000
-      assert Sandbox.min_heap_words(10, 1_000_000) == 4_096
-      assert Sandbox.min_heap_words(100_000, 1_000_000) == 25_000
+      assert Sandbox.min_heap_words(10, 1_000_000) == 32_768
+      assert Sandbox.min_heap_words(400_000, 1_000_000) == 100_000
       assert Sandbox.min_heap_words(10_000_000, 1_000_000) == 500_000
+      # Built up front: a word per two bytes between the floor and
+      # 1,048,576 words, a word per four bytes once that is more.
+      # A small body: twelve words per byte between the two floors.
+      assert Sandbox.presized_words(10) == 32_768
+      assert Sandbox.presized_words(5_000) == 60_000
+      assert Sandbox.presized_words(9_000) == 98_304
+      assert Sandbox.presized_words(500_000) == 250_000
+      assert Sandbox.presized_words(2_097_152) == 1_048_576
+      assert Sandbox.presized_words(4_000_000) == 1_048_576
+      assert Sandbox.presized_words(10_000_000) == 2_500_000
+
+      # No step down where one rule hands over to the next: at the floor
+      # (2,730 bytes), at 8 KB and at 2 MB and 4 MB.
+      for edge <- [2_730, 8_192, 2_097_152, 4_194_304], bytes <- (edge - 2)..(edge + 2) do
+        assert Sandbox.presized_words(bytes + 1) >= Sandbox.presized_words(bytes)
+        assert Sandbox.presized_words(bytes + 1) - Sandbox.presized_words(bytes) <= 12
+      end
+
+      assert Sandbox.min_heap_words(10, 40_000) == 20_000
     end
   end
 

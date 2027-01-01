@@ -397,19 +397,24 @@ order through `json.encode`; keys the script adds come after the
 original ones. A table a script builds itself is an array when its keys
 are exactly 1..n and an object otherwise, and an empty one is an object.
 
-`json.decode` builds the tables a part at a time, as the script reads
-them: an object or array stays as its text until the script first
+`json.decode` builds every table of a small text, up to 32 KiB, at
+once. A larger one it builds a part at a time, as the script reads
+it: an object or array stays as its text until the script first
 touches it, and one it never touches goes back out through
 `json.encode` as it came, written again in compact form. A script that
 reads a few fields of a large body uses little more memory than the body
 itself; one that reads every record builds them all, as it must. For
 such a script `json.decode(s, {lazy = false})` builds every table at
-once, which takes less time when all of them are read anyway. The
+once whatever the size, which takes less time when all of them are read
+anyway; `{lazy = true}` builds a part at a time whatever the size. The
 starter writes it that way for a sample up to 100 KiB, since it reads
-every field. Take `{ lazy = false }` out when your script ends up reading
-only a small part of a large body, or when real bodies carry much that
-the sample did not, and add it to a starter made from a larger sample
-when the script keeps reading all of it. A body nested deeper than 256
+every field. A starter for an object also begins with `local obj, map =
+obj, map`: the script then reaches the two helpers a little faster, and
+you can delete the line without changing what the script does. Take
+`{ lazy = false }` out when your script ends up reading only a small
+part of a large body, or when real bodies carry much that the sample did
+not, and add it to a starter made from a larger sample when the script
+keeps reading all of it. A body nested deeper than 256
 levels is built a part at a time either way.
 
 ### The body as tables: `req.json` and `res.json`
@@ -494,7 +499,7 @@ gets helpers:
 | `recorded` | In a simulation's run, on a response step: `recorded.res`, the answer that was recorded for the request, with `status`, `headers`, `body` and `json`. Nil anywhere else |
 | `json.null` | JSON null |
 | `json.decode(s)`, `json.encode(v)` | A JSON string to Lua values, and Lua values to a JSON string |
-| `json.decode(s, { lazy = false })` | The same, every table built at once instead of when the script first reads it |
+| `json.decode(s, { lazy = false })` | The same, every table built at once instead of when the script first reads it, which a text over 32 KiB is otherwise; `{ lazy = true }` for the opposite on a smaller one |
 | `json.encode(v, { omit_nulls = "objects", omit_empty = true })` | The same, leaving things out. `omit_nulls` says where a null is dropped: `"none"` (as when left out) keeps every null, `"objects"` drops an object key whose value is null, `"arrays"` a null element of an array, `"all"` both. `omit_empty = true` then also drops an object or array left empty (or empty to begin with), innermost first, so `{"status": "UP", "error": {"type": null}}` with both becomes `{"status": "UP"}`. The value itself always stays, `{}` at worst. A starter writes both options with their defaults, so they are in view |
 
 A mapping that turns each element of the `resultSet1` array into an
@@ -797,8 +802,11 @@ It may also return `json.encode(map(input, …))` directly, or decode
 inside the `map`. The options the starter writes do not change that:
 `{ lazy = false }` on the decode, which has no effect on a run per
 record, and `{ omit_nulls = "none", omit_empty = false }` on the encode.
-An encode that leaves values out does. A loop that edits each record in place and encodes
-the same array runs per record too:
+An encode that leaves values out does, and so does any other line at
+the top of the script: the `local obj, map = obj, map` that a starter
+for an object begins with belongs in no script of this shape. A loop
+that edits each record in place and encodes the same array runs per
+record too:
 
 ```lua
 local records = json.decode(res.body)
