@@ -230,31 +230,16 @@ defmodule AlterneraWeb.SystemController do
       {:ok, tenant} ->
         case Tenant.update(tenant, update_params, authorize?: false) do
           {:ok, updated_tenant} ->
-            # Synchronously update the settings cache for this tenant
-            # Using sync version ensures cache is updated before we return
-            SettingsCache.update_tenant_settings_sync(tenant_id, updated_tenant)
             Authenticator.init_cache()
 
             Logger.info(
               "[SystemController] Updated tenant #{tenant_id} via API: #{inspect(Map.keys(update_params))}"
             )
 
-            json(conn, %{
-              status: "ok",
-              tenant: %{
-                id: updated_tenant.id,
-                name: updated_tenant.name,
-                # Legacy fields (kept during transition)
-                inbound_protocol_preference: updated_tenant.inbound_protocol_preference,
-                outbound_protocol_preference: updated_tenant.outbound_protocol_preference,
-                websocket_enabled: updated_tenant.websocket_enabled,
-                # New protocol control fields
-                allowed_inbound_protocols: updated_tenant.allowed_inbound_protocols,
-                allowed_outbound_protocols: updated_tenant.allowed_outbound_protocols,
-                protocol_bridging: updated_tenant.protocol_bridging,
-                allowed_protocol_bridges: updated_tenant.allowed_protocol_bridges
-              }
-            })
+            case refresh_cached_settings(tenant_id) do
+              :ok -> tenant_updated(conn, updated_tenant)
+              {:error, _reason} -> settings_not_refreshed(conn, tenant_id)
+            end
 
           {:error, error} ->
             Logger.error(
@@ -273,6 +258,62 @@ defmodule AlterneraWeb.SystemController do
         |> put_status(:not_found)
         |> json(%{status: "error", message: "Tenant not found", error: inspect(error)})
     end
+  end
+
+  defp tenant_updated(conn, tenant) do
+    json(conn, %{
+      status: "ok",
+      tenant: %{
+        id: tenant.id,
+        name: tenant.name,
+        # Legacy fields (kept during transition)
+        inbound_protocol_preference: tenant.inbound_protocol_preference,
+        outbound_protocol_preference: tenant.outbound_protocol_preference,
+        websocket_enabled: tenant.websocket_enabled,
+        # New protocol control fields
+        allowed_inbound_protocols: tenant.allowed_inbound_protocols,
+        allowed_outbound_protocols: tenant.allowed_outbound_protocols,
+        protocol_bridging: tenant.protocol_bridging,
+        allowed_protocol_bridges: tenant.allowed_protocol_bridges
+      }
+    })
+  end
+
+  # 503 and not an ok: the row is saved, but the proxy still runs on the old
+  # settings. Sending the same PATCH again is safe.
+  defp settings_not_refreshed(conn, tenant_id) do
+    conn
+    |> put_status(:service_unavailable)
+    |> json(%{
+      status: "error",
+      message: "The tenant was updated, but the proxy has not taken the new settings; try again",
+      tenant_id: tenant_id
+    })
+  end
+
+  # The update's own `RefreshSettingsCache` change writes the cache too, but
+  # only logs a failure, and a caller sends traffic on this answer. The row is
+  # read again: the update's struct may lack what someone else saved meanwhile.
+  defp refresh_cached_settings(tenant_id) do
+    case Tenant.get_by_id(%{id: tenant_id}, authorize?: false) do
+      {:ok, tenant} ->
+        SettingsCache.update_tenant_settings_sync(tenant_id, tenant)
+
+      {:error, reason} ->
+        log_refresh_failure(tenant_id, reason)
+        {:error, reason}
+    end
+  catch
+    :exit, reason ->
+      log_refresh_failure(tenant_id, reason)
+      {:error, reason}
+  end
+
+  defp log_refresh_failure(tenant_id, reason) do
+    Logger.error(
+      "[SystemController] Updated tenant #{tenant_id}, but its settings cache did not " <>
+        "refresh: #{inspect(reason)}"
+    )
   end
 
   @doc """

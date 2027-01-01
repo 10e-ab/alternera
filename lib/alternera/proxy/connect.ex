@@ -2064,7 +2064,7 @@ defmodule Alternera.Proxy.Connect do
         touch_connection_activity()
 
         Logger.info(
-          "🎭 MOCKED HTTPS REQUEST: #{request_data.method} #{LogSafe.url(to_string(request_data.uri))} (using mock ID: #{mock_mock_id})"
+          "🎭 MOCKED HTTPS REQUEST: #{request_data.method} #{LogSafe.url(request_data.uri)} (using mock ID: #{mock_mock_id})"
         )
 
         # Always use the mock request ID from the CONNECT header

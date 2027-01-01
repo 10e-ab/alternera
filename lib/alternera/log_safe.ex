@@ -22,6 +22,12 @@ defmodule Alternera.LogSafe do
       "https://example.com/cb?…"
       iex> Alternera.LogSafe.url("/a")
       "/a"
+
+  A request target as `:erlang.decode_packet/3` and a socket in an HTTP
+  packet mode give it is taken too, and is not a string:
+
+      iex> Alternera.LogSafe.url({:abs_path, "/a?token=s3cret"})
+      "/a?…"
   """
   @spec url(term()) :: String.t()
   def url(url) when is_binary(url) do
@@ -31,6 +37,8 @@ defmodule Alternera.LogSafe do
     end
   end
 
+  def url({:abs_path, path}), do: url(path)
+  def url({:absoluteURI, _scheme, _host, _port, path}), do: url(path)
   def url(_other), do: "-"
 
   @doc "A stacktrace as text, each call by its arity in place of its arguments."

@@ -9,6 +9,12 @@ defmodule Alternera.Accounts.Changes.RefreshSettingsCache do
   `Streaming.PathSelector` (and every other consumer of `SettingsCache`)
   reads pre-update values for an unbounded window.
 
+  The cache takes the row as the database has it after the write, not the
+  struct the action returns. That struct is the caller's with this change
+  on it, and a page holds one from when it loaded: caching it put back
+  every setting someone else had changed since, for live traffic, until the
+  next periodic refresh.
+
   Uses the synchronous cache update so that callers (system tests, API
   controllers, LiveView forms) observe a consistent cache immediately
   after their Ash action returns.
@@ -28,6 +34,8 @@ defmodule Alternera.Accounts.Changes.RefreshSettingsCache do
   use Ash.Resource.Change
 
   require Logger
+
+  alias Alternera.Accounts.Tenant
 
   @impl true
   def change(changeset, _opts, _context) do
@@ -52,7 +60,7 @@ defmodule Alternera.Accounts.Changes.RefreshSettingsCache do
 
       _pid ->
         try do
-          Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+          Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, current_row(tenant))
         catch
           kind, reason ->
             Logger.error(
@@ -60,6 +68,24 @@ defmodule Alternera.Accounts.Changes.RefreshSettingsCache do
                 "#{inspect(kind)} #{inspect(reason)}"
             )
         end
+    end
+  end
+
+  # Read here and not in the cache's process, which has no sandbox
+  # connection in an async test. If the row cannot be read, the struct in
+  # hand at least carries this change; the periodic refresh corrects the rest.
+  defp current_row(tenant) do
+    case Ash.get(Tenant, tenant.id, actor: Alternera.SystemActor.new()) do
+      {:ok, row} ->
+        row
+
+      {:error, reason} ->
+        Logger.error(
+          "[RefreshSettingsCache] could not read tenant #{inspect(tenant.id)} back, caching " <>
+            "the struct that was saved: #{inspect(reason)}"
+        )
+
+        tenant
     end
   end
 end

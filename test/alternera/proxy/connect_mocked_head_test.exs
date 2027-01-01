@@ -79,6 +79,23 @@ defmodule Alternera.Proxy.ConnectMockedHeadTest do
     :ssl.close(client)
   end
 
+  # The line that names the request is built only when info is logged, which
+  # no test does by default: it once raised on the request target, and every
+  # mocked tunnel of an installation that logs at info was closed unanswered.
+  test "a request is answered when info is logged" do
+    Logger.put_module_level(Connect, :info)
+    on_exit(fn -> Logger.delete_module_level(Connect) end)
+
+    {server, client} = tls_pair()
+    serve_mocked(server, Ecto.UUID.generate(), %{})
+
+    :ok = :ssl.send(client, "GET /served?token=s3cret HTTP/1.1\r\nHost: mocked.example\r\n\r\n")
+    {status, _headers, _rest} = read_head(client, "")
+    assert status =~ ~r/^HTTP\/1\.1 404/
+
+    :ssl.close(client)
+  end
+
   # Answers the tunnel's requests from `test_id`'s mock in a process of its
   # own, allowed this test's database connection.
   defp serve_mocked(server, test_id, auth_info) do
