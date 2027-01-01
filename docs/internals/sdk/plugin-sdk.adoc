@@ -995,9 +995,7 @@ rule and the failed-call body cap, which `Runner.Error` delegates to),
 `Input`, `ValueType`, `JsonPath`, `JsonIndex` and `JsonDoc`
 (<<plugin-sdk-json-index>>), `Template`,
 `Variables`, the template language `HttpUtils.resolve_variables/2`
-delegates to, `HeaderCatalogue`, the common request and response headers
-an editor suggests (<<plugin-sdk-header-suggestions>>),
-`CallAdapter`, `Signature` and `Inputs`, the plugin model
+delegates to, `CallAdapter`, `Signature` and `Inputs`, the plugin model
 (<<plugin-sdk-adapters>>), and `Test` with
 `Test.Contract`, the kit a plugin's own suite checks the contract with (a
 context, `run/5` the way the runner calls a phase, `step!/2` and
@@ -1724,15 +1722,15 @@ picker and the rows draw a note, `types/1` answers `[]` and
 its two lists through it.
 
 [[plugin-sdk-header-suggestions]]
-Header fields suggest from `Plugin.HeaderCatalogue`, data compiled into
-the SDK with no LiveView in it: per side (`:request`, `:response`) the
+Header fields suggest from `Plugin.Editor.HeaderCatalogue`, data compiled
+into the editor package with no LiveView in it: per side (`:request`, `:response`) the
 common header names, spelled as documentation spells them
 (`Content-Type`) and sorted ignoring case, each with a description and
 its typical values, each value with a description too. The framing
 headers (`Content-Length`, `Transfer-Encoding`, `Connection`, `TE`,
 `Upgrade`, `Keep-Alive`) are left out. `values/2` finds a header's
 values by a name in any case and with blanks around it, `[]` for one
-it does not know. The editor package's `Editor.HeaderSuggestions` turns
+it does not know. `Editor.HeaderSuggestions` turns
 it into the entries `SuggestInput` reads: `names/2` puts the recorded
 names first (a list of names, or the `{name, value}` pairs of
 `PipelinesLive.NameHints`), described as `In the source exchange`, then
