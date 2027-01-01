@@ -14,7 +14,10 @@ defmodule Alternera.StepWait do
   that waits serves every other caller as before.
 
   A wait that passes the time raises `StepWait.TimeoutError`, which the runner
-  turns into the step's `timeout`, as it does for a step it kills.
+  turns into the step's `timeout`, as it does for a step it kills. What was
+  waited for may be half done then: a database transaction is rolled back
+  with the task it ran in, and a server that was called may still do what it
+  was asked.
   """
 
   alias Alternera.Plugin.Provisional.Reductions
@@ -25,10 +28,15 @@ defmodule Alternera.StepWait do
 
   @key {__MODULE__, :until}
 
-  @doc "Runs `fun` with every wait in it ended `time_left_ms` from now."
+  @doc """
+  Runs `fun` with every wait in it ended `time_left_ms` from now, or when the
+  `within/2` around this one ends its own, if that is sooner.
+  """
   @spec within(non_neg_integer(), (-> result)) :: result when result: term()
   def within(time_left_ms, fun) do
-    before = Process.put(@key, {now() + time_left_ms, time_left_ms})
+    before = Process.get(@key)
+    until = {now() + time_left_ms, time_left_ms}
+    Process.put(@key, if(before, do: min(before, until), else: until))
 
     try do
       fun.()
@@ -51,10 +59,7 @@ defmodule Alternera.StepWait do
     end
   end
 
-  @doc """
-  `GenServer.call/3`, which waits no longer than the step has left. The
-  server may still do what it was asked.
-  """
+  @doc "`GenServer.call/3`, which waits no longer than the step has left."
   @spec call(GenServer.server(), term(), timeout()) :: term()
   def call(server, message, timeout),
     do: capped(timeout, &GenServer.call(server, message, &1), &match?({:exit, {:timeout, _}}, &1))

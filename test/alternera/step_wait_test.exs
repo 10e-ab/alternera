@@ -97,6 +97,18 @@ defmodule Alternera.StepWaitTest do
     nothing_left()
   end
 
+  test "a step inside another waits no longer than the outer one has left" do
+    capture_log(fn ->
+      assert_raise TimeoutError, "the step was stopped after 20 ms", fn ->
+        StepWait.within(20, fn ->
+          StepWait.within(5_000, fn -> StepWait.run(fn -> Process.sleep(2_000) end) end)
+        end)
+      end
+    end)
+
+    nothing_left()
+  end
+
   test "the time is the innermost step's, and ends with it" do
     StepWait.within(1_000, fn ->
       capture_log(fn ->
