@@ -19,7 +19,9 @@ defmodule AlterneraWeb.Plugs.ApiSessionAuth do
   A request without the token, or with one from another session, is refused
   with 403. So is a guest's session (plan 072 phase 9): a guest has their
   pages under `/guest` and no API, and a few creates are open to any
-  signed-in user (a saved search, an API key of one's own). Tests built with `Phoenix.ConnTest` skip the check, as they skip
+  signed-in user (a saved search, an API key of one's own). A session that
+  could not be read is a 503 and keeps its user (`AlterneraWeb.SessionUser`).
+  Tests built with `Phoenix.ConnTest` skip the check, as they skip
   Plug's own (`:plug_skip_csrf_protection`).
   """
 
@@ -28,7 +30,7 @@ defmodule AlterneraWeb.Plugs.ApiSessionAuth do
   require Logger
 
   alias Alternera.Accounts.GuestLogins
-  alias AshAuthentication.Plug.Helpers
+  alias AlterneraWeb.SessionUser
 
   @impl Plug
   def init(opts), do: opts
@@ -43,10 +45,7 @@ defmodule AlterneraWeb.Plugs.ApiSessionAuth do
   end
 
   defp load_session_user(conn) do
-    conn =
-      conn
-      |> Plug.Conn.fetch_session()
-      |> Helpers.retrieve_from_session(:alternera)
+    conn = SessionUser.load(conn)
 
     cond do
       is_nil(conn.assigns[:current_user]) -> conn

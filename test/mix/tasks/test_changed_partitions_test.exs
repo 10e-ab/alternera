@@ -159,6 +159,7 @@ defmodule Mix.Tasks.Test.Changed.PartitionsTest do
       File.write!(mix, """
       #!/bin/sh
       #{if Keyword.get(opts, :record, true), do: ~s(cp "#{record}" "$3")}
+      echo "partition $MIX_TEST_PARTITION, database name ${DB_NAME:-unset}"
       cat "#{printed}"
       exit #{Keyword.get(opts, :status, 0)}
       """)
@@ -178,7 +179,9 @@ defmodule Mix.Tasks.Test.Changed.PartitionsTest do
     end
 
     defp run_capturing_stderr(files, args, mix) do
-      {result, errors} = with_io(:stderr, fn -> Partitions.run(files, 1, args, %{}, mix) end)
+      {result, errors} =
+        with_io(:stderr, fn -> Partitions.run(files, 1, args, %{}, mix: mix, base: "_stub") end)
+
       {errors, result}
     end
 
@@ -188,6 +191,13 @@ defmodule Mix.Tasks.Test.Changed.PartitionsTest do
       assert run.failed == []
       assert run.recorded == {%{"a_test.exs" => [Enum]}, %{"a_test.exs" => 5}}
       assert run.shown =~ "partition 1 (1 files): Finished in 0.1 seconds Result: 3 passed"
+    end
+
+    test "a partition's database is named after the claimed base", %{tmp_dir: dir} do
+      run = run_stub(dir, "Result: 1 passed\n")
+
+      assert File.read!(Path.join(run.dir, "partition_1.txt")) =~
+               "partition _stub1, database name unset"
     end
 
     test "one that exits with 0 in the middle of its tests fails and is not recorded",

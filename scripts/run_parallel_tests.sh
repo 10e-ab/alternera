@@ -19,6 +19,10 @@
 #
 #   4 partitions x (Repo max_cases+4 = 12, Traffic 12, Search 2, Oban 4) = 120
 #
+# A run in another worktree may be using those databases; this one then
+# takes a set of its own, `alternera_test_run2_<i>` and so on, and says so
+# (Mix.Tasks.Test.Changed.Databases).
+#
 # Oversubscribing the cores makes tests that wait on a timeout miss it.
 set -euo pipefail
 

@@ -113,7 +113,15 @@ defmodule Alternera.Editing.SessionWatchTest do
     [{watcher, _value}] =
       Registry.lookup(Alternera.Editing.SessionWatchRegistry, {participant, pid, :editing})
 
+    # The monitor is a signal, ordered only with this process's other signals to
+    # the watcher. On a loaded machine the participant's exit, and the
+    # watcher's after it, overtook it, and the monitor then answered
+    # `:noproc`. `Process.info/2` is such a signal: once it has answered, the
+    # monitor is in place.
     ref = Process.monitor(watcher)
+    assert {:monitored_by, monitors} = Process.info(watcher, :monitored_by)
+    assert self() in monitors
+
     send(participant, :done)
     assert_receive {:DOWN, ^ref, :process, ^watcher, :normal}
 

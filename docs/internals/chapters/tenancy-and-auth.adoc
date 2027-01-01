@@ -263,7 +263,7 @@ password-free sign-in for whoever received a mistyped address.
 that revokes that token and stores nothing, and sends the browser to
 Settings. Before that, the confirm POST (`POST /auth/user/confirm_change`)
 runs only in the owner's session: `Plugs.EmailChangeByOwner`, last in the
-`:browser` pipeline after `:load_from_session`, compares the token's
+`:browser` pipeline after `Plugs.LoadSessionUser`, compares the token's
 `sub` (`AshAuthentication.Jwt.peek/1`) with
 `AshAuthentication.user_to_subject/1` of the session's user, and otherwise
 halts with a redirect to the sign-in page, `:return_to` set to the

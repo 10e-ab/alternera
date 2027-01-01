@@ -13,7 +13,7 @@ defmodule Alternera.Proxy.Streaming.H1ResponseBodyTransformTest do
   import Alternera.H1ResponseBodyTransformHelpers
 
   import Alternera.PipelineExecutionHelpers,
-    only: [await_body_outcome: 2, await_termination: 1]
+    only: [await_body_outcome: 2, await_exchange_row: 1, await_termination: 1]
 
   @moduletag :use_traffic_repo
 
@@ -55,7 +55,12 @@ defmodule Alternera.Proxy.Streaming.H1ResponseBodyTransformTest do
   # Pipeline executions are written from an unlinked Task through the
   # `:traffic_repo` app env, which the test config points at the sandboxed
   # `Repo` (`Pipelines.Engine.traffic_repo/0`).
-  defp await_execution_steps(tenant_id, attempts \\ 150) do
+  defp await_execution_steps(tenant_id) do
+    await_exchange_row(tenant_id)
+    poll_execution_steps(tenant_id, 150)
+  end
+
+  defp poll_execution_steps(tenant_id, attempts) do
     result =
       Alternera.Repo.query(
         "SELECT summary, success FROM pipeline_executions WHERE tenant_id = $1 LIMIT 1",
@@ -68,7 +73,7 @@ defmodule Alternera.Proxy.Streaming.H1ResponseBodyTransformTest do
 
       _ when attempts > 0 ->
         Process.sleep(20)
-        await_execution_steps(tenant_id, attempts - 1)
+        poll_execution_steps(tenant_id, attempts - 1)
 
       other ->
         flunk("no pipeline execution recorded: #{inspect(other)}")

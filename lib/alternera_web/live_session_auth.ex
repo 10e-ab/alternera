@@ -6,20 +6,26 @@ defmodule AlterneraWeb.LiveSessionAuth do
   AshAuthentication's `on_mount` verifies the session token against the token
   table (two queries) on every mount. On the connected mount that is the only
   check there is. On the dead render it repeats what the `:browser`
-  pipeline's `:load_from_session` plug did a moment earlier in the same
+  pipeline's `Plugs.LoadSessionUser` did a moment earlier in the same
   request: that plug verified the same token, assigned `current_user` (or nil,
   dropping the session key, when the token is gone) and the user it found is
   in the conn's assigns. So the dead render takes `current_user` from there
   via `assign_new/3`, and the connected mount still runs the full check.
 
   This relies on every route in the `live_session` being behind
-  `:load_from_session`. A route that is not finds no `current_user` in the
+  `Plugs.LoadSessionUser`. A route that is not finds no `current_user` in the
   conn, gets nil and is sent to sign-in by
   `AlterneraWeb.LiveUserAuth`: missing the plug fails closed.
+
+  A connected mount that finds no user because the database could not be read
+  raises `AlterneraWeb.AccessUnreadableError` (`AlterneraWeb.SessionUser`):
+  the client joins again, where a redirect to sign-in would take the
+  signed-in user off the page.
   """
 
   import Phoenix.Component, only: [assign_new: 3]
 
+  alias AlterneraWeb.SessionUser
   alias AshAuthentication.Phoenix.LiveSession
 
   @doc """
@@ -40,7 +46,9 @@ defmodule AlterneraWeb.LiveSessionAuth do
 
   def on_mount(:default, params, session, socket) do
     if Phoenix.LiveView.connected?(socket) do
-      LiveSession.on_mount(:default, params, session, socket)
+      {:cont, socket} = LiveSession.on_mount(:default, params, session, socket)
+      if is_nil(socket.assigns[:current_user]), do: SessionUser.refuse_unreadable!(session)
+      {:cont, socket}
     else
       {:cont, socket |> assign_tenant(session) |> assign_new(:current_user, fn -> nil end)}
     end

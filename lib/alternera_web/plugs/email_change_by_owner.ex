@@ -10,7 +10,7 @@ defmodule AlterneraWeb.Plugs.EmailChangeByOwner do
   (`POST /auth/user/confirm_change`) runs only when the session's user is
   the token's subject; any other browser is sent to sign in, and comes back
   to the confirmation page afterwards (`:return_to`). Every other request
-  passes untouched. Runs after `:load_from_session` in the `:browser`
+  passes untouched. Runs after `Plugs.LoadSessionUser` in the `:browser`
   pipeline.
   """
 

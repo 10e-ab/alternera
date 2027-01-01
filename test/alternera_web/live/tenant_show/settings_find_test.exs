@@ -118,6 +118,12 @@ defmodule AlterneraWeb.TenantShow.SettingsFindTest do
       view = page(conn, tenant, "performance")
       change(view, %{"read_timeout_ms" => "61000"})
       render_patch(view, ~p"/tenants/#{tenant.id}?tenants_tab=#{tab}")
+
+      # Key exchange reads the recorded connections in a task, which the click
+      # below cancels with its page. A task killed inside a query takes the
+      # test's one sandbox connection with it, and the next mount cannot read
+      # its session.
+      render_async(view, 10_000)
       find(view, "read timeout")
 
       row = "#setting-result-pool_tuning-read_timeout_ms"
