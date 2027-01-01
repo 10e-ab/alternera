@@ -132,8 +132,8 @@ defmodule Alternera.Proxy.Streaming.H1Dialer do
   defp do_dial(conn, pool_pid) do
     case H1Connection.connect(conn) do
       {:ok, connected} ->
-        case H1Connection.transfer_to(connected, pool_pid) do
-          :ok ->
+        case H1Connection.hand_to(connected, pool_pid) do
+          {:ok, connected} ->
             {:ok, connected}
 
           {:error, reason} ->

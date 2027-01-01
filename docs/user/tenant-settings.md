@@ -826,9 +826,10 @@ no longer shown, exported or read.
 Saving a change to this card recreates the pools, as its **More** says:
 requests arriving after the save use pools created with the new values,
 the existing pools finish the requests they carry and close once idle,
-and a pool still busy after 30 seconds is closed anyway, failing the
-requests in flight on it. **Apply now**, at the bottom of the card,
-asks first and then closes every pool at once, without the wait. Change these only with a measured reason.
+and a pool still busy after 30 seconds is closed anyway. HTTP/2 requests
+in flight on it then fail; HTTP/1.1 requests keep their connection and
+finish. **Apply now**, at the bottom of the card, asks first and then
+closes every pool at once, without the wait. Change these only with a measured reason.
 Fields: [Connection pool](reference-settings.md#connection-pool).
 
 ## Storage

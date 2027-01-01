@@ -72,6 +72,11 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
     # the codec puts it on the exchange before the response steps.
     :key_exchange,
     request_count: 0,
+    # The process that owns the socket (`hand_to/2`), nil before the dial. A
+    # pooled connection's owner is its pool, also while a caller uses it.
+    socket_owner: nil,
+    # Whether the idle socket is set to tell its owner of a close (`watch/1`).
+    watched?: false,
     # Last-known kernel byte counters ({bytes_sent, bytes_received} map),
     # refreshed at pool checkin. close/1 falls back to this when the socket
     # is already dead at close time (upstream closed first) — otherwise
@@ -564,9 +569,24 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
   end
 
   @doc """
-  Transfer the upstream socket's controlling process to `pid`. Used by
-  `NimblePool` callbacks to flip ownership between the pool process
-  (idle) and the codec process (during checkout).
+  Makes `pid` the owner of the socket: the process whose end closes it and
+  that hears of a close while the connection is watched. Only the owner can
+  give it away. Nothing to do for a socket `pid` owns, or before the dial.
+
+  Owning is not using: any process may send on and read from a passive
+  socket, so a caller uses a pooled connection while its pool owns it.
+  """
+  @spec hand_to(t(), pid()) :: {:ok, t()} | {:error, term()}
+  def hand_to(%__MODULE__{socket: nil} = conn, _pid), do: {:ok, conn}
+  def hand_to(%__MODULE__{socket_owner: pid} = conn, pid), do: {:ok, conn}
+
+  def hand_to(%__MODULE__{} = conn, pid) do
+    with :ok <- transfer_to(conn, pid), do: {:ok, %{conn | socket_owner: pid}}
+  end
+
+  @doc """
+  Transfer the upstream socket's controlling process to `pid`, without
+  noting it in the conn (`hand_to/2` does).
   """
   @spec transfer_to(t(), pid()) :: :ok | {:error, term()}
   def transfer_to(%__MODULE__{socket: nil}, _pid), do: :ok
@@ -595,8 +615,75 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
     do: :ssl.setopts(s, [{:active, mode}])
 
   @doc """
+  Sets the idle socket to tell its owner of a close, or of bytes nobody
+  asked for (`{:active, :once}`, `close_message?/2`).
+  """
+  @spec watch(t()) :: {:ok, t()} | {:error, term()}
+  def watch(%__MODULE__{socket: nil} = conn), do: {:ok, conn}
+  def watch(%__MODULE__{watched?: true} = conn), do: {:ok, conn}
+
+  def watch(%__MODULE__{} = conn) do
+    with :ok <- set_active(conn, :once), do: {:ok, %{conn | watched?: true}}
+  end
+
+  @doc """
+  Makes a watched socket passive again, which fails for a closed one and for
+  one the upstream sent bytes on. Called by the socket's owner.
+  """
+  @spec unwatch(t()) :: {:ok, t()} | {:error, term()}
+  def unwatch(%__MODULE__{watched?: false} = conn), do: {:ok, conn}
+
+  # Bytes that arrived just before may wait in the owner's mailbox as a
+  # message, where no read would find them.
+  def unwatch(%__MODULE__{socket: socket} = conn) do
+    with :ok <- set_active(conn, false) do
+      receive do
+        {tag, ^socket, bytes} when tag in [:tcp, :ssl] ->
+          {:error, {:unread_bytes, byte_size(bytes)}}
+      after
+        0 -> {:ok, %{conn | watched?: false}}
+      end
+    end
+  end
+
+  @doc """
+  Whether a connection taken from the pool may carry a request: a read that
+  does not wait must find nothing. It finds a close the pool was not told
+  of, and bytes the upstream sent after its last response, which the next
+  client would otherwise be given as the head of its own. `:ok` for one not
+  dialed yet.
+  """
+  @spec check_reuse(t()) :: :ok | {:error, term()}
+  def check_reuse(%__MODULE__{socket: nil}), do: :ok
+
+  def check_reuse(%__MODULE__{} = conn) do
+    case do_recv_raw(conn, 0, 0) do
+      {:error, :timeout} -> check_open(conn)
+      {:ok, bytes} -> {:error, {:unread_bytes, byte_size(bytes)}}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # A TLS connection process that saw its TCP connection close while nobody
+  # read keeps that to itself: it ends at the next read that waits, and a read
+  # with no time to wait times out instead (OTP 29). Its TCP socket is closed
+  # by then, which the counters show without a call to that process.
+  defp check_open(%__MODULE__{transport: :tcp}), do: :ok
+  defp check_open(%__MODULE__{} = conn), do: if(open?(conn), do: :ok, else: {:error, :closed})
+
+  @doc "Whether this side still has the socket open."
+  @spec open?(t()) :: boolean()
+  def open?(%__MODULE__{socket: nil}), do: false
+
+  def open?(%__MODULE__{socket: socket, transport: :tcp}),
+    do: match?({:ok, _}, :inet.getstat(socket, [:recv_cnt]))
+
+  def open?(%__MODULE__{socket: socket, transport: :tls}),
+    do: match?({:ok, _}, :ssl.getstat(socket, [:recv_cnt]))
+
+  @doc """
   Stamp the connection as just returned to the pool (idle as of now).
-  Called by the NimblePool worker on checkin.
+  Called by the caller that returns it (`H1ConnectionPool`).
   """
   @spec mark_returned_to_pool(t()) :: t()
   def mark_returned_to_pool(%__MODULE__{} = conn) do
@@ -696,6 +783,7 @@ defmodule Alternera.Proxy.Streaming.H1Connection do
          %{
            conn
            | socket: sock,
+             socket_owner: self(),
              transport: transport,
              outbound_record_id: record_id,
              key_exchange: KeyExchange.condition_value(sock),

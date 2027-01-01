@@ -19,8 +19,9 @@ defmodule Alternera.Proxy.PoolManager do
       `GOAWAY(NO_ERROR)`.
 
   The manager polls every `:poll_interval_ms` until every old pool is
-  gone, and after `:drain_timeout_ms` terminates whatever is still busy —
-  the requests in flight on those fail. Both defaults come from the
+  gone, and after `:drain_timeout_ms` terminates whatever is still busy:
+  the streams in flight on a holder fail, an HTTP/1.1 request in flight
+  keeps its connection and finishes. Both defaults come from the
   `:pool_internals` config (`drain_timeout_ms`, 30 s; `drain_poll_interval_ms`,
   100 ms). Only one recreation runs per tenant at a time.
 

@@ -266,7 +266,9 @@ defmodule Alternera.MixProject do
       # that also pulled in mint_web_socket is gone -- the streaming WS path
       # (WebSocketRelay) is Mint.WebSocket-free -- so that dep was dropped.
       {:mint, "~> 1.12"},
-      {:nimble_pool, "~> 1.0"},
+      # 1.2 has `cast_after/3`. Not 1.3 without a look: `H1NimbleWorker.terminate_pool/2`
+      # reads the pool's own state and its mailbox messages.
+      {:nimble_pool, "~> 1.2.0"},
       {:castore, "~> 1.0"},
       {:telemetry_metrics, "~> 1.0"},
       {:telemetry_poller, "~> 1.0"},
