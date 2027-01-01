@@ -950,7 +950,8 @@ defmodule Alternera.JsonSchema do
     if(sign < 0, do: "-", else: "") <> whole <> "." <> fraction
   end
 
-  # `JSV`'s data path runs from the value up to the root.
+  # `JSV`'s data path runs from the value up to the root. Only for `listed/2`,
+  # which keeps what this reads while it lists the errors.
   defp error(reversed_path, message) do
     TimeLimit.check!()
     {_listed, under} = Process.get(@listed)

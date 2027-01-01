@@ -154,7 +154,7 @@ written:
 | Output | What it is |
 |--------|------------|
 | Valid  | `true` when the body matched, else `false` |
-| Errors | a list of `{"path": "$.texts[1]", "message": "type must be string"}`, empty when valid; at most 50, each message at most 500 bytes, and one last entry `… and N more` when there were more |
+| Errors | a list of `{"path": "$.texts[1]", "message": "type must be string"}`, empty when valid; at most 50, each message at most 500 bytes and each path at most 64 names deep (then `…`), and one last entry `… and N more` when there were more |
 
 A body that could not be checked (not JSON, not held) is a mismatch with
 one error saying why, its path empty. The errors name where the body

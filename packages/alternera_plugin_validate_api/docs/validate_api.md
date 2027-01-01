@@ -219,7 +219,7 @@ Validate JSON's:
 | Output | What it is |
 |--------|------------|
 | Valid  | `true` when the message matched, else `false`; under `skip_head` or `skip_body`, the part that was checked |
-| Errors | a list of `{"path": "query page", "message": "type must be integer"}`, empty when valid; `path` is `path <name>`, `query <name>`, `cookie <name>`, `header <name>` in lower case (`header content-type` for a media type the definition does not list), `status`, `operation` or `body` followed by where in the body; at most 50, and one last entry `… and N more` when there were more |
+| Errors | a list of `{"path": "query page", "message": "type must be integer"}`, empty when valid; `path` is `path <name>`, `query <name>`, `cookie <name>`, `header <name>` in lower case (`header content-type` for a media type the definition does not list), `status`, `operation` or `body` followed by where in the body, at most 64 names deep (then `…`); at most 50, and one last entry `… and N more` when there were more |
 
 ```yaml
 - plugin: validate_api

@@ -187,6 +187,17 @@ defmodule Alternera.JsonSchemaTimeLimitTest do
       refute JsonSchema.bounded?(%{"patternProperties" => %{"^x-" => true}, "additionalProperties" => pattern("a+$")})
     end
 
+    # `bounded?/1` reads what `JSV` builds: should a later one keep a pattern
+    # where it does not look for one, no schema with a pattern is bounded.
+    test "a built schema that holds a pattern in a shape it does not know is not" do
+      assert {:ok, root} = JSV.build(%{"type" => "string"})
+      assert TimeLimit.bounded?(root)
+
+      for shape <- [~r/^a/, %{pattern: ~r/^a/}, [{:pattern, {"^a", ~r/^a/}}]] do
+        refute TimeLimit.bounded?(%{root | validators: %{root: shape}}), inspect(shape)
+      end
+    end
+
     test "not in draft 4 or 6, nor for a schema that does not build" do
       for draft <- [@draft_04, @draft_06] do
         refute JsonSchema.bounded?(%{"$schema" => draft, "type" => "object"})
