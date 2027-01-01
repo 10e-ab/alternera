@@ -127,6 +127,21 @@ defmodule Alternera.EditingSessionHelpers do
   end
 
   @doc """
+  What `ask` gets from the session of `key`, or `none` when there is none.
+  One that nobody is in any more stops after `:editing_idle_ms` (100 ms in
+  tests), so it can end between the lookup and the call, which is `none` too;
+  one that crashed still fails the test.
+  """
+  def ask_session(key, none, ask) do
+    case Sessions.lookup(key) do
+      nil -> none
+      pid -> ask.(pid)
+    end
+  catch
+    :exit, {reason, _call} when reason in [:noproc, :normal] -> none
+  end
+
+  @doc """
   Runs `fun` with the session's warnings let through and captured. The
   level is held with `Alternera.LogLevelHelpers` because async files raise
   it side by side.

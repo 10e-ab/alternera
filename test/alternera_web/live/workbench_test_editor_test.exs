@@ -18,6 +18,7 @@ defmodule AlterneraWeb.WorkbenchTestEditorTest do
   import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
+  import Alternera.EditingSessionHelpers, only: [ask_session: 3]
   import Alternera.ListFixtures, only: [create_http_exchange: 2]
   import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
 
@@ -121,19 +122,7 @@ defmodule AlterneraWeb.WorkbenchTestEditorTest do
   defp session_key(tenant, "test:" <> id), do: Sessions.key(tenant.id, :test, id)
 
   defp participants(tenant, key) do
-    ask_session(tenant, key, [], &Session.snapshot(&1).participants)
-  end
-
-  # What `ask` gets from the tab's session, `none` when it has none. One that
-  # nobody is in any more stops after `:editing_idle_ms` (100 ms in tests), so
-  # it can end between the lookup and the call; one that crashed still fails.
-  defp ask_session(tenant, key, none, ask) do
-    case Sessions.lookup(session_key(tenant, key)) do
-      nil -> none
-      pid -> ask.(pid)
-    end
-  catch
-    :exit, {reason, _call} when reason in [:noproc, :normal] -> none
+    ask_session(session_key(tenant, key), [], &Session.snapshot(&1).participants)
   end
 
   defp draft(tenant, key) do
@@ -144,7 +133,7 @@ defmodule AlterneraWeb.WorkbenchTestEditorTest do
   # The session has applied what the editor sent, and the Workbench has
   # handled what the editor told it.
   defp settle(view, tenant, key) do
-    _ = ask_session(tenant, key, nil, &:sys.get_state/1)
+    _ = ask_session(session_key(tenant, key), nil, &:sys.get_state/1)
     _ = render(view)
     :ok
   end

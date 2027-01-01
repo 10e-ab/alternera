@@ -27,6 +27,7 @@ defmodule AlterneraWeb.WorkbenchSameKindTest do
   use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
+  import Alternera.EditingSessionHelpers, only: [ask_session: 3]
   import Alternera.ListFixtures, only: [create_http_exchange: 2]
   import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
 
@@ -192,10 +193,7 @@ defmodule AlterneraWeb.WorkbenchSameKindTest do
   defp session_key(tenant, "test:" <> id), do: Sessions.key(tenant.id, :test, id)
 
   defp participants(tenant, key) do
-    case Sessions.lookup(session_key(tenant, key)) do
-      nil -> []
-      pid -> Session.snapshot(pid).participants
-    end
+    ask_session(session_key(tenant, key), [], &Session.snapshot(&1).participants)
   end
 
   defp draft(tenant, key) do
@@ -203,16 +201,9 @@ defmodule AlterneraWeb.WorkbenchSameKindTest do
     draft
   end
 
-  # A session that a close is ending may stop between the lookup and the
-  # call: one that is gone has nothing left to settle.
   defp settle(view, tenant, keys) do
-    for key <- List.wrap(keys), pid = Sessions.lookup(session_key(tenant, key)) do
-      try do
-        :sys.get_state(pid)
-      catch
-        :exit, {:noproc, _} -> :gone
-      end
-    end
+    for key <- List.wrap(keys),
+        do: ask_session(session_key(tenant, key), nil, &:sys.get_state/1)
 
     _ = render(view)
     :ok
