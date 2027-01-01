@@ -12497,7 +12497,7 @@ settings have, kept in the stored metadata as `plugin_sdk_version`;
 the running code's as `:stale_semantics`, the same way, and the
 `stale_module` event carries the SDK pair as `stored_sdk`/`current_sdk`
 (the status rows do not record it, so `needs_recompile?` follows the
-matching stamp alone). The number is 13 since the product rename
+matching stamp alone). It went to 13 with the product rename
 (`docs/RENAME_TO_ALTERNERA.md`): a module built under 12 or earlier
 carries the old module prefix in its own name and in every call it makes,
 so `:code.load_binary/3` refuses it as `:badfile` before the stamp is

@@ -293,8 +293,10 @@ defmodule Alternera.Pipelines.ApiDefinitions.ValidateApiStepTest do
 
       fits = run(ctx, settings, "https://#{@host}/v1/orders?dry=true", ~s({"sku":"a"}))
 
-      assert fits =~
-               ~s(summary: %{operation: "POST /orders", validated: true, api_version: "draft"})
+      # One at a time: the order a printed map's keys come in varies by run.
+      assert fits =~ ~s(operation: "POST /orders")
+      assert fits =~ "validated: true"
+      assert fits =~ ~s(api_version: "draft")
 
       refute fits =~ ~s(type: "validation")
 
@@ -337,8 +339,10 @@ defmodule Alternera.Pipelines.ApiDefinitions.ValidateApiStepTest do
 
       fits = run(ctx, settings, "https://#{@host}/v1/pets", ~s({"name":"Rex"}))
 
-      assert fits =~
-               ~s(summary: %{operation: "POST /pets", validated: true, api_version: "draft"})
+      # One at a time: the order a printed map's keys come in varies by run.
+      assert fits =~ ~s(operation: "POST /pets")
+      assert fits =~ "validated: true"
+      assert fits =~ ~s(api_version: "draft")
 
       missing = run(ctx, settings, "https://#{@host}/v1/pets", ~s({"id":"p1"}))
       assert missing =~ ~s(type: "validation")

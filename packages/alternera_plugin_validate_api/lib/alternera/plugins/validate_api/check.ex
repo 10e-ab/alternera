@@ -146,7 +146,8 @@ defmodule Alternera.Plugins.ValidateApi.Check do
       key: "#{operation["method"]} #{operation["path"]}",
       method: operation["method"],
       path: operation["path"],
-      tokens: tokens,
+      names: names,
+      segments: segments(tokens),
       params: length(names),
       literal: Enum.sum(for {:lit, text} <- tokens, do: String.length(text)),
       parameters: List.wrap(operation["parameters"]),
@@ -168,30 +169,85 @@ defmodule Alternera.Plugins.ValidateApi.Check do
     end)
   end
 
-  # The values of the parameters when `path` matches `tokens`, else nil: a
-  # parameter takes one or more characters other than `/`, the shortest
-  # that lets the rest match first.
-  defp match([], "", acc), do: Enum.reverse(acc)
-  defp match([], _rest, _acc), do: nil
+  # The tokens cut at each `/` of their literal text: one list of tokens
+  # per segment of the path, since a parameter never takes a `/`.
+  defp segments(tokens) do
+    {last, done} =
+      Enum.reduce(tokens, {[], []}, fn
+        {:param, _name} = param, {current, done} ->
+          {[param | current], done}
 
-  defp match([{:lit, text} | tokens], path, acc) do
-    if String.starts_with?(path, text),
-      do:
-        match(tokens, binary_part(path, byte_size(text), byte_size(path) - byte_size(text)), acc),
-      else: nil
+        {:lit, text}, {current, done} ->
+          [first | rest] = String.split(text, "/")
+
+          Enum.reduce(rest, {literal(first, current), done}, fn part, {current, done} ->
+            {literal(part, []), [Enum.reverse(current) | done]}
+          end)
+      end)
+
+    Enum.reverse([Enum.reverse(last) | done])
   end
 
-  defp match([{:param, _name} | tokens], path, acc) do
-    segment = path |> String.split("/", parts: 2) |> hd()
+  defp literal("", tokens), do: tokens
+  defp literal(text, tokens), do: [{:lit, text} | tokens]
 
-    Enum.find_value(1..max(byte_size(segment), 1)//1, fn length ->
-      if length <= byte_size(segment) do
-        value = binary_part(segment, 0, length)
-        rest = binary_part(path, length, byte_size(path) - length)
-        match(tokens, rest, [value | acc])
-      end
-    end)
+  # The values of the parameters when the path's `parts` (the path split at
+  # `/`) match `segments`, else nil: a parameter takes one or more
+  # characters other than `/`, the shortest that lets the rest match first.
+  # Each segment is matched on its own and read once from the left
+  # (`match_segment/2`), so the time grows with the path, never with the
+  # ways to share a segment among its parameters.
+  defp match([], [], acc), do: Enum.reverse(acc)
+
+  defp match([segment | segments], [part | parts], acc) do
+    case match_segment(segment, part, acc) do
+      nil -> nil
+      acc -> match(segments, parts, acc)
+    end
   end
+
+  defp match(_segments, _parts, _acc), do: nil
+
+  # A parameter ends at the first place its following literal is found: an
+  # earlier end leaves the most text for the rest, so a later one matches
+  # nothing an earlier one does not. A literal that starts or ends the
+  # segment is held to that end, and the parameter before an ending one
+  # takes what is between.
+  defp match_segment([], "", acc), do: acc
+  defp match_segment([{:lit, text}], text, acc), do: acc
+  defp match_segment([{:param, _name}], part, acc) when part != "", do: [part | acc]
+
+  defp match_segment([{:lit, text} | tokens], part, acc) do
+    if String.starts_with?(part, text),
+      do: match_segment(tokens, drop(part, byte_size(text)), acc)
+  end
+
+  defp match_segment([{:param, _name}, {:lit, text}], part, acc) do
+    length = byte_size(part) - byte_size(text)
+
+    if length > 0 and String.ends_with?(part, text),
+      do: [binary_part(part, 0, length) | acc]
+  end
+
+  defp match_segment([{:param, _name}, {:lit, text} | tokens], part, acc)
+       when byte_size(part) > 1 do
+    case :binary.match(part, text, scope: {1, byte_size(part) - 1}) do
+      {at, length} ->
+        match_segment(tokens, drop(part, at + length), [binary_part(part, 0, at) | acc])
+
+      :nomatch ->
+        nil
+    end
+  end
+
+  # Two parameters with nothing between them: the first takes one byte.
+  defp match_segment([{:param, _name}, {:param, _next} = next | tokens], part, acc)
+       when byte_size(part) > 1,
+       do: match_segment([next | tokens], drop(part, 1), [binary_part(part, 0, 1) | acc])
+
+  defp match_segment(_tokens, _part, _acc), do: nil
+
+  defp drop(part, length), do: binary_part(part, length, byte_size(part) - length)
 
   # ---- Finding the operation -------------------------------------------------------
 
@@ -221,9 +277,11 @@ defmodule Alternera.Plugins.ValidateApi.Check do
   # The operations whose path matches, the most concrete first; a path
   # with a trailing slash none matches is tried without it.
   defp matching(operations, relative) do
+    parts = String.split(relative, "/")
+
     found =
       for operation <- operations,
-          captures = match(operation.tokens, relative, []),
+          captures = match(operation.segments, parts, []),
           captures != nil,
           do: {operation, captures}
 
@@ -238,7 +296,7 @@ defmodule Alternera.Plugins.ValidateApi.Check do
   # it was sent.
   defp readable(path) do
     path
-    |> String.split(~r/%2f/i)
+    |> String.split(["%2F", "%2f"])
     |> Enum.map_join("%2F", fn part ->
       try do
         URI.decode(part)
@@ -270,8 +328,7 @@ defmodule Alternera.Plugins.ValidateApi.Check do
 
     case found do
       {operation, captures} ->
-        names = for {:param, name} <- operation.tokens, do: name
-        {:ok, operation, Map.new(Enum.zip(names, Enum.map(captures, &decode/1)))}
+        {:ok, operation, Map.new(Enum.zip(operation.names, Enum.map(captures, &decode/1)))}
 
       _none ->
         methods = Enum.map_join(at_path, ", ", fn {operation, _} -> operation.method end)
@@ -449,6 +506,7 @@ defmodule Alternera.Plugins.ValidateApi.Check do
         [name, value] -> add_value(acc, decode("query", name), value)
       end
     end)
+    |> in_order()
   end
 
   # The `Cookie` header's pairs (`name=value`, split on `;`, every `Cookie`
@@ -466,9 +524,15 @@ defmodule Alternera.Plugins.ValidateApi.Check do
         _no_pair -> acc
       end
     end)
+    |> in_order()
   end
 
-  defp add_value(values, name, value), do: Map.update(values, name, [value], &(&1 ++ [value]))
+  # A name's values are gathered last first, so that a name repeated many
+  # times costs no copy of its list each time, and turned once at the end.
+  defp add_value(values, name, value), do: Map.update(values, name, [value], &[value | &1])
+
+  defp in_order(values),
+    do: Map.new(values, fn {name, values} -> {name, Enum.reverse(values)} end)
 
   defp unquote_cookie(<<?", rest::binary>> = value) when byte_size(rest) > 0 do
     if String.ends_with?(rest, "\""), do: binary_part(rest, 0, byte_size(rest) - 1), else: value
