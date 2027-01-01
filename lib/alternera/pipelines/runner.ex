@@ -163,6 +163,7 @@ defmodule Alternera.Pipelines.Runner do
   alias Alternera.Pipelines.OutsideWork
   alias Alternera.Pipelines.OverLimitNotices
   alias Alternera.Pipelines.PathParams
+  alias Alternera.Pipelines.PhasePlace
   alias Alternera.Pipelines.Runner.Error
   alias Alternera.Pipelines.Runner.Fill
   alias Alternera.Pipelines.Runner.Prepare
@@ -814,20 +815,27 @@ defmodule Alternera.Pipelines.Runner do
   """
   @spec steps(map()) :: [prepared_step()]
   def steps(pipeline) do
-    on_error = Map.get(pipeline, :on_error)
-
-    on_error_steps =
-      case on_error do
-        %{request: request, response: response} -> List.wrap(request) ++ List.wrap(response)
-        list when is_list(list) -> list
-        _none -> []
-      end
-
     flow = prepared_flow(pipeline)
-    catches = pivot_catches(pipeline) |> Enum.flat_map(&List.wrap(&1.steps))
 
-    Node.steps_in(flow.request ++ flow.response ++ catches ++ on_error_steps)
+    Node.steps_in(
+      flow.request ++ flow.response ++ catch_nodes(pipeline) ++ on_error_nodes(pipeline)
+    )
   end
+
+  @doc "The prepared nodes of a pipeline's On error, both preparations."
+  @spec on_error_nodes(map()) :: [map()]
+  def on_error_nodes(pipeline) do
+    case Map.get(pipeline, :on_error) do
+      %{request: request, response: response} -> List.wrap(request) ++ List.wrap(response)
+      list when is_list(list) -> list
+      _none -> []
+    end
+  end
+
+  @doc "The prepared nodes of the catches of the Try around a pipeline's pivot."
+  @spec catch_nodes(map()) :: [map()]
+  def catch_nodes(pipeline),
+    do: pipeline |> pivot_catches() |> Enum.flat_map(&List.wrap(&1.steps))
 
   # A prepared pipeline's flow. A pipeline prepared in the shape before the
   # flow (prepared `on_receive` and `on_send` lists, built by hand or
@@ -920,10 +928,12 @@ defmodule Alternera.Pipelines.Runner do
   @spec section_steps(map(), phase()) :: [prepared_step()]
   def section_steps(pipeline, phase), do: pipeline |> section_nodes(phase) |> Node.steps_in()
 
-  defp section_nodes(pipeline, phase) when phase in [:request, :request_body],
+  @doc "`section_steps/2` with the containers, as prepared."
+  @spec section_nodes(map(), phase()) :: [map()]
+  def section_nodes(pipeline, phase) when phase in [:request, :request_body],
     do: prepared_flow(pipeline).request
 
-  defp section_nodes(pipeline, phase) when phase in [:response, :response_body],
+  def section_nodes(pipeline, phase) when phase in [:response, :response_body],
     do: prepared_flow(pipeline).response
 
   defp phase_side(phase) when phase in [:request, :request_body], do: :request
@@ -5982,9 +5992,19 @@ defmodule Alternera.Pipelines.Runner do
     heap = heap_limit_words(step, phase, args)
 
     if Map.get(step, :run_in_task?) == true or heap != nil or
-         holds_file?(loaded(step, phase, args)),
+         holds_file?(loaded(step, phase, args)) or unstoppable_here?(step, context),
        do: invoke_in_task(step, phase, args, context, heap),
        else: invoke_watched(step, phase, args, context)
+  end
+
+  # A phase that runs in the connection's own process reached a step that
+  # did not promise to return in time (`PhasePlace`), or one that did and
+  # gets large values to work on: it gets a task, which its timeout can end.
+  # One that stops itself (`stoppable?`) promises nothing by that: a Script
+  # that calls a pipeline runs it in the process that asked.
+  defp unstoppable_here?(step, context) do
+    PhasePlace.inline?() and
+      (Map.get(step, :inline?) != true or PhasePlace.large_values?(context))
   end
 
   # An inline step under the watchdog (`Pipelines.StepWatchdog`): armed
@@ -9227,7 +9247,9 @@ defmodule Alternera.Pipelines.Runner do
   # `fresh_scope/2` clears a call's returns by this key's shape.
   defp call_return_key(side, scope), do: "call-return:#{side}:#{scope}"
 
-  defp callee_nodes(callee, side) do
+  @doc "The prepared nodes a call of `callee` runs on `side` of its caller."
+  @spec callee_nodes(map(), :request | :response) :: [map()]
+  def callee_nodes(callee, side) do
     case prepared_flow(callee) do
       %{call: %{^side => nodes}} -> nodes
       flow -> if side == :request, do: flow.request, else: flow.response
@@ -11094,9 +11116,10 @@ defmodule Alternera.Pipelines.Runner do
   # `callees` (the ones its pipeline carries, `CallTargets.with_callees/2`:
   # a test run's pipelines, a preview's drafts; or the run's own), else
   # the tenant's.
-  defp needs_callee(%{opts: %{callee: %{} = callee}}, _callees), do: {:ok, callee}
+  @doc false
+  def needs_callee(%{opts: %{callee: %{} = callee}}, _callees), do: {:ok, callee}
 
-  defp needs_callee(step, callees) do
+  def needs_callee(step, callees) do
     tenant_id =
       step
       |> Map.get(:contexts, %{})

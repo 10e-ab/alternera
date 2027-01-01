@@ -90,7 +90,8 @@ defmodule Alternera.Plugins.Transform do
     name: "Transform",
     description:
       "Changes the body of the request before it is forwarded, or of the response before it is returned.",
-    settings: :cast
+    settings: :cast,
+    inline: true
 
   require Logger
 
@@ -417,6 +418,22 @@ defmodule Alternera.Plugins.Transform do
   @spec json_doc?(map()) :: boolean()
   def json_doc?(%{in_place?: true, actions: [_ | _] = actions}), do: Body.json_only?(actions)
   def json_doc?(_opts), do: false
+
+  @max_inline_actions 16
+
+  @doc """
+  Whether a step returns in time wherever it runs (`use Alternera.Plugin`'s
+  `inline:`): not one with a `regex_replace`, whose pattern a user wrote and
+  can backtrack for seconds, nor one with more than #{@max_inline_actions}
+  actions, since each may walk and write the whole body.
+  """
+  @spec inline?(map()) :: boolean()
+  def inline?(%{actions: actions}) do
+    length(actions) <= @max_inline_actions and
+      not Enum.any?(actions, &(Body.action_name(&1) == "regex_replace"))
+  end
+
+  def inline?(_opts), do: false
 
   # The actions through the body's document (`Inputs.edit_json/3`), the
   # one the steps before kept when there is one; a body that is not JSON

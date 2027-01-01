@@ -40,7 +40,8 @@ defmodule Alternera.Plugins.Map do
     json_doc: true,
     name: "Map",
     description:
-      "Maps a JSON body to a new shape with a list of fields: renames, projects and restructures without code."
+      "Maps a JSON body to a new shape with a list of fields: renames, projects and restructures without code.",
+    inline: true
 
   require Logger
 
@@ -78,6 +79,17 @@ defmodule Alternera.Plugins.Map do
 
   @impl true
   def init(settings), do: Settings.init(settings)
+
+  @max_inline_fields 16
+
+  @doc """
+  Whether a step returns in time wherever it runs (`use Alternera.Plugin`'s
+  `inline:`): one with at most #{@max_inline_fields} fields, since each is
+  read and written for every element of the body.
+  """
+  @spec inline?(map()) :: boolean()
+  def inline?(%{fields: fields}), do: fields <= @max_inline_fields
+  def inline?(_opts), do: false
 
   # `each` over the root array streams (`Alternera.Plugin.BodyFilter`):
   # `Plugins.Map.Filter` maps each element as it completes, so the body is

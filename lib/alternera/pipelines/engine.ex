@@ -513,6 +513,13 @@ defmodule Alternera.Pipelines.Engine do
     end
   end
 
+  @doc """
+  Whether `request` runs the tenant's live pipelines: no draft, and no
+  environment with a set of its own.
+  """
+  @spec serves_live?(map()) :: boolean()
+  def serves_live?(request), do: served(request) == :default
+
   # Pipelines are off for the tenant: the request goes on as it came, with
   # none run. One that an access check guards is refused (503), whoever
   # sends it: the check is part of what is off, and letting the request

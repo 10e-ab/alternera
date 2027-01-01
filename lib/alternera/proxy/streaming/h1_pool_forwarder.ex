@@ -1842,16 +1842,18 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  # On error in a task of its own (`phase_in_task/3`). A handler stopped
+  # On error, outside this process unless its steps may run here
+  # (`PhaseTask.phase/4`). A handler stopped
   # at a step's timeout answers nothing: the proxy's own answer to the
   # upstream failure stands, as when no handler answers, and the kill is
   # logged (`Pipelines.StepWatchdog`).
   defp upstream_failure_phase(parsed, applied, type, message, status) do
     exchange = meta_of(parsed).exchange
 
-    case phase_in_task(exchange, phase_label("On error", parsed), fn ->
-           PipelineHook.upstream_failure(applied, type, message, status, exchange)
-         end) do
+    handle = fn -> PipelineHook.upstream_failure(applied, type, message, status, exchange) end
+    inline? = PipelineHook.phase_inline?(applied, :response, nil, exchange)
+
+    case PhaseTask.phase(exchange, phase_label("On error", parsed), handle, inline?) do
       {:ok, result} -> result
       {:stopped, _stopped} -> false
     end
@@ -2362,10 +2364,14 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       BodyRewrite.rewrite(entity, encoding, hold, pipelines, :request, content_type, exchange)
     end
 
-    case phase_in_task(
+    inline? =
+      PipelineHook.phase_inline?(pipelines, :request_body, {entity, encoding}, exchange)
+
+    case PhaseTask.phase(
            exchange,
            phase_label("the request body steps", parsed),
-           rewrite
+           rewrite,
+           inline?
          ) do
       {:stopped, stopped} ->
         put_exchange(parsed, stopped)
@@ -3935,19 +3941,22 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     tenant_id = state.tenant_id
     opts = pipeline_opts(state)
 
-    # A request to a host no pipeline names runs no step, so its decision
-    # needs no task to be stopped in: it is made here
-    # (`PipelineHook.decide_without_steps/4`). A raise there is handled as
-    # one in the task is, by the `rescue` below.
-    decided =
-      case PipelineHook.decide_without_steps(pipeline_request, tenant_id, body?, opts) do
-        {:ok, _decision} = decided ->
-          decided
+    decide = fn -> PipelineHook.decide(pipeline_request, tenant_id, body?, opts) end
 
-        :steps ->
-          decide_in_task(pipeline_request, fn ->
-            PipelineHook.decide(pipeline_request, tenant_id, body?, opts)
-          end)
+    decided =
+      case PipelineHook.decision_place(pipeline_request, tenant_id, opts) do
+        :inline ->
+          decide(pipeline_request, decide, :inline)
+
+        # A request to a host no pipeline names runs no step, so its decision
+        # needs no process to be stopped in: it is made here
+        # (`PipelineHook.decide_without_steps/4`). A raise there is handled
+        # as one in the process is, by the `rescue` below.
+        place ->
+          case PipelineHook.decide_without_steps(pipeline_request, tenant_id, body?, opts) do
+            {:ok, _decision} = decided -> decided
+            :steps -> decide(pipeline_request, decide, place)
+          end
       end
 
     case decided do
@@ -3968,15 +3977,28 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     tenant_id = state.tenant_id
     opts = pipeline_opts(state)
 
-    case decide_in_task(pipeline_request, fn ->
-           PipelineHook.with_body(pipeline_request, tenant_id, match_body, opts)
-         end) do
+    decide = fn -> PipelineHook.with_body(pipeline_request, tenant_id, match_body, opts) end
+
+    case decide(pipeline_request, decide, body_decision_place(pipeline_request, match_body, opts)) do
       {:ok, decision} -> handle_pipeline_decision(state, parsed, decision)
       {:failed, tracked} -> {:unchanged, put_engine_outcome(parsed, tracked, [])}
       :error -> decision_errored(parsed, pipeline_request)
     end
   rescue
     e -> engine_error(state, parsed, e, __STACKTRACE__)
+  end
+
+  # A body over the inline threshold is matched outside this process.
+  defp body_decision_place(request, match_body, opts) do
+    small? =
+      case match_body do
+        {:ok, decoded} -> PipelineHook.small_body?({decoded, nil})
+        :unavailable -> true
+      end
+
+    if small?,
+      do: PipelineHook.decision_place(request, Map.get(request, :tenant_id), opts),
+      else: :process
   end
 
   # A decision that raised: the request goes on as if no pipeline matched,
@@ -4016,8 +4038,9 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   defp decision_request(state, parsed),
     do: state |> build_pipeline_request(parsed) |> Map.put(:pipeline_owner, self())
 
-  # The decision in the connection's phase process (`PhaseTask.kept/2`),
-  # not in this one, so a step that runs past its timeout is stopped with
+  # The decision: here (`PhaseTask.inline/1`) when `place` is `:inline`,
+  # every step it may run having promised to return in time. Otherwise in
+  # the connection's phase process (`PhaseTask.kept/2`), so a step that runs past its timeout is stopped with
   # that process (`Pipelines.StepWatchdog`) and never with this connection, and a decision that hangs ends at the
   # bound with an answer instead of a held socket. This process has one
   # request in flight and nothing to serve meanwhile, so it waits.
@@ -4028,13 +4051,13 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # the request's path serves as a pipeline's own failure; `:error` a
   # decision that raised, logged, after which the request goes on as if
   # no pipeline matched, as it did when the decision ran inline.
-  defp decide_in_task(request, decide) do
+  defp decide(request, decide, place) do
     # Built only when the decision fails (`PhaseTask.label/0`).
     label = fn ->
       "[H1PoolForwarder] the pipeline decision of exchange #{inspect(Map.get(request, :id))}"
     end
 
-    case PhaseTask.kept(decide, label) do
+    case run_decision(decide, label, place, Map.get(request, :tenant_id)) do
       {:ok, result} ->
         {:ok, result}
 
@@ -4059,9 +4082,17 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  # A response-side phase in the same process, for the same reason
-  # (`PhaseTask.phase/3`), labelled for its log lines (`phase_label/2`).
-  defp phase_in_task(exchange, label, phase), do: PhaseTask.phase(exchange, label, phase)
+  defp run_decision(decide, _label, :inline, _tenant_id), do: PhaseTask.inline(decide)
+  defp run_decision(decide, label, :process, _tenant_id), do: PhaseTask.kept(decide, label)
+
+  # Nobody has asked yet which of the tenant's hosts decide inline since its
+  # pipelines changed: a task works it out, which this request does not wait
+  # for, and the next ones go by the answer.
+  defp run_decision(decide, label, :unknown, tenant_id) do
+    decision = PhaseTask.kept(decide, label)
+    PipelineHook.learn_decision_place(tenant_id)
+    decision
+  end
 
   # The task died before it answered: a step's timeout killed it, and the
   # request fails closed naming the step; any other death is logged and
@@ -4659,8 +4690,9 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  # The response head's steps in a task of their own (`phase_in_task/3`),
-  # when a matched pipeline has any; none is a call that returns at once.
+  # The response head's steps, when a matched pipeline has any, in this
+  # process if they all may run here and in the phase process otherwise
+  # (`PhaseTask.phase/4`); none is a call that returns at once.
   defp response_head_phase(parsed, status, resp_headers) do
     applied = meta_of(parsed).pipelines
     exchange = exchange_of(parsed)
@@ -4676,7 +4708,13 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
     if applied == [],
       do: {:ok, run.()},
-      else: phase_in_task(exchange, phase_label("the response steps", parsed), run)
+      else:
+        PhaseTask.phase(
+          exchange,
+          phase_label("the response steps", parsed),
+          run,
+          PipelineHook.phase_inline?(applied, :response, nil, exchange)
+        )
   end
 
   # A phase's name for its log lines, as a function: the text is built
@@ -12115,10 +12153,14 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
           BodyRewrite.rewrite(body, encoding, hold, pipelines, :response, content_type, exchange)
         end
 
-        case phase_in_task(
+        inline? =
+          PipelineHook.phase_inline?(pipelines, :response_body, {body, encoding}, exchange)
+
+        case PhaseTask.phase(
                exchange,
                phase_label("the response body steps", parsed),
-               rewrite
+               rewrite,
+               inline?
              ) do
           {:stopped, stopped} ->
             {:as_is, put_exchange(parsed, stopped)}

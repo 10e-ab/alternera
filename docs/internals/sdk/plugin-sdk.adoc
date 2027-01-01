@@ -545,7 +545,7 @@ so a read of an earlier step's output makes it follow that step; one that
 touches nothing is not.
 From `use`: `templates/1`, `exchange_templates/1`, `writes/2` and
 `secret_references?/1` (the signature's `secret_references`; what a
-step resolves is in `templates/1`), and the twelve trait options, each a literal `true` or
+step resolves is in `templates/1`), and the thirteen trait options, each a literal `true` or
 `false` that defaults to `false` (anything else raises `ArgumentError`
 at compile time), kept in `__call__/0`'s `traits` when true
 (`Plugin.trait_options/0`):
@@ -563,6 +563,18 @@ at compile time), kept in `__call__/0`'s `traits` when true
   the step watchdog does not arm for it (Request, Script, Call, For each);
 * `run_in_task: true` (`run_in_task?`): the runner runs the step in a
   task it kills (Request);
+* `inline: true` (`inline?`): every step of the plugin promises to return
+  within its time left and to leave nothing in its process (no late
+  message, link, monitor or exit trapping), so a phase made only of such
+  steps may run in the HTTP/1.1 connection's own process, where nothing
+  can stop it (`Pipelines.PhasePlace`, xref:index.adoc#pipeline-phase-place[Where a phase runs]). A plugin whose settings
+  decide defines `inline?/1` on its prepared settings, and
+  `Plugin.inline?/2` holds when the option is set and that function, when
+  there is one, answers `true` (Transform with at most 16 actions and no
+  `regex_replace`, Map with at most 16 fields, Script without `pipeline`);
+  one that raises is logged and counts as no promise. Asked once, when the step is prepared. Set by
+  Configuration, Fail, Map, Rate limit, Respond, Return, Rewrite, Script,
+  Serve API definition, Serve API docs, Set and Transform;
 * `body_handles: true` (`body_handles?`): the runner passes a body held in
   a file as its handle, never read into memory, and `Inputs.read/2` of the
   whole body answers the handle (`Location.read/2`); a read by a JSON

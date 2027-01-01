@@ -7,12 +7,80 @@ defmodule Alternera.Proxy.Streaming.PhaseTaskTest do
 
   use ExUnit.Case, async: true
 
+  alias Alternera.Pipelines.PhasePlace
   alias Alternera.Pipelines.StepWatchdog
   alias Alternera.Proxy.Streaming.PhaseTask
 
   defp phase_pid, do: ok(PhaseTask.kept(fn -> self() end, "a phase"))
 
   defp ok({:ok, value}), do: value
+
+  describe "inline/1" do
+    test "runs the phase in the caller's process, which no timeout may stop" do
+      assert {:ok, {pid, true, false}} =
+               PhaseTask.inline(fn ->
+                 {self(), PhasePlace.inline?(), StepWatchdog.enabled?()}
+               end)
+
+      assert pid == self()
+      refute PhasePlace.inline?()
+    end
+
+    test "leaves the caller's process dictionary and log metadata as they were" do
+      Logger.metadata(request_id: "mine")
+      Process.put(:kept_entry, 1)
+      before = Enum.sort(Process.get())
+
+      assert {:ok, {1, "mine"}} =
+               PhaseTask.inline(fn ->
+                 seen = {Process.get(:kept_entry), Logger.metadata()[:request_id]}
+                 Process.put(:kept_entry, 2)
+                 Process.put(:left_behind, 1)
+                 Logger.metadata(request_id: "step", step: "s")
+                 seen
+               end)
+
+      assert Enum.sort(Process.get()) == before
+    end
+
+    test "lets the random state go on from phase to phase" do
+      :rand.seed(:exsss, {1, 2, 3})
+      draws = for _n <- 1..3, do: PhaseTask.inline(fn -> :rand.uniform(1_000_000) end)
+      assert length(Enum.uniq(draws)) == 3
+    end
+
+    test "gives back a large heap the phase left" do
+      words = fn -> self() |> Process.info(:total_heap_size) |> elem(1) end
+
+      Task.async(fn ->
+        {:ok, grown} = PhaseTask.inline(fn -> {Enum.to_list(1..200_000), words.()} |> elem(1) end)
+        assert grown > 200_000
+        assert words.() < 65_536
+      end)
+      |> Task.await()
+    end
+
+    test "answers a raise, a throw and an exit as the kept process does" do
+      assert {:raised, :error, %RuntimeError{message: "no"}, [_ | _]} =
+               PhaseTask.inline(fn -> raise "no" end)
+
+      assert {:raised, :throw, :out, _stacktrace} = PhaseTask.inline(fn -> throw(:out) end)
+      assert {:raised, :exit, :gone, _stacktrace} = PhaseTask.inline(fn -> exit(:gone) end)
+      refute PhasePlace.inline?()
+    end
+
+    test "phase/4 picks the process, and re-raises what an inline phase raised" do
+      assert {:ok, pid} = PhaseTask.phase(nil, "a phase", fn -> self() end, true)
+      assert pid == self()
+
+      assert {:ok, other} = PhaseTask.phase(nil, "a phase", fn -> self() end)
+      assert other != self()
+
+      assert_raise RuntimeError, "no", fn ->
+        PhaseTask.phase(nil, "a phase", fn -> raise "no" end, true)
+      end
+    end
+  end
 
   describe "kept/2" do
     test "runs the phases of one caller in one process, not the caller's" do

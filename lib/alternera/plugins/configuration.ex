@@ -39,7 +39,8 @@ defmodule Alternera.Plugins.Configuration do
     id: "configuration",
     name: "Configuration",
     description:
-      "Replaces the tenant's retry policy, read timeout, upstream protocol, spool threshold, large-body recording, recording, response decompression, pipeline call traceparent or error answer detail, adds to its redaction, or replaces a reverse site's Server-Timing, for the requests the pipeline matches, and sets other plugins' settings."
+      "Replaces the tenant's retry policy, read timeout, upstream protocol, spool threshold, large-body recording, recording, response decompression, pipeline call traceparent or error answer detail, adds to its redaction, or replaces a reverse site's Server-Timing, for the requests the pipeline matches, and sets other plugins' settings.",
+    inline: true
 
   alias Alternera.Pipelines.SettingOverrides
   alias Alternera.Plugins.Configuration.PluginSettings

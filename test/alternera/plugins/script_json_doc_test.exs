@@ -11,6 +11,7 @@ defmodule Alternera.Plugins.ScriptJsonDocTest do
   alias Alternera.Plugin.JsonDoc
   alias Alternera.Plugin.Location
   alias Alternera.Plugin.Provisional.HeapPeak
+  alias Alternera.Plugins.Script
   alias Alternera.Plugins.Script.Reads
   alias Alternera.Plugins.Script.Sandbox
   alias Alternera.ScriptStep
@@ -194,6 +195,32 @@ defmodule Alternera.Plugins.ScriptJsonDocTest do
 
       assert result.error == nil
       assert Jason.decode!(text(result.body))["order"]["id"] == 8
+    end
+
+    test "many edits are written within the step's time, in the script's process" do
+      body = "{" <> Enum.map_join(1..4_000, ",", &~s("k#{&1}":1)) <> "}"
+
+      source =
+        "local v = string.rep('x', 2000) " <>
+          "for i = 1, 4000 do res.json['k' .. i] = v end return res.json"
+
+      started = System.monotonic_time(:millisecond)
+      result = ScriptStep.run(body, init!(source), Map.put(@context, :time_left_ms, 300))
+      took = System.monotonic_time(:millisecond) - started
+
+      assert {:error, :timeout, _message} = result
+      assert took < 3_000
+    end
+
+    test "a pipeline is not reached by a name the source computes" do
+      source = "return _G['pipe' .. 'line'].call('other')"
+      assert Script.inline?(init!(source))
+
+      context =
+        Map.put(@context, :call_pipeline, %{state: nil, run: fn _, _, _ -> flunk("ran") end})
+
+      assert {:error, _type, message} = ScriptStep.run("{}", init!(source), context)
+      assert message =~ "not available" or message =~ "nil"
     end
 
     test "a changed root kind or a returned json of another table is handled" do

@@ -38,7 +38,8 @@ defmodule Alternera.Plugins.RateLimit do
     refuses: %{"rate_limited" => 429},
     previews: :skip,
     exchange: true,
-    settings: :cast
+    settings: :cast,
+    inline: true
 
   alias Alternera.Plugin.CallAdapter
   alias Alternera.Plugin.Inputs

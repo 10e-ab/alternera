@@ -14,6 +14,7 @@ defmodule Alternera.Pipelines.ProxyHook do
   alias Alternera.Pipelines.Evaluator
   alias Alternera.Pipelines.ExecutionBuffer
   alias Alternera.Pipelines.OverLimitNotices
+  alias Alternera.Pipelines.PhasePlace
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Revisions
   alias Alternera.Pipelines.Runner
@@ -55,6 +56,19 @@ defmodule Alternera.Pipelines.ProxyHook do
   @impl true
   def decision_pdict_entries,
     do: StepWatchdog.pdict_entries() ++ Engine.instance_pdict_entries()
+
+  @impl true
+  def inline_pdict_entries,
+    do: PhasePlace.pdict_entries() ++ Engine.instance_pdict_entries()
+
+  @impl true
+  defdelegate decision_place(request, tenant_id, opts), to: PhasePlace, as: :decision
+  @impl true
+  defdelegate learn_decision_place(tenant_id), to: PhasePlace, as: :learn_later
+  @impl true
+  defdelegate phase_inline?(pipelines, phase, body, exchange), to: PhasePlace
+  @impl true
+  defdelegate small_body?(body), to: PhasePlace, as: :small?
 
   @impl true
   defdelegate kill_pending?, to: StepWatchdog

@@ -29,7 +29,9 @@ defmodule Alternera.Pipelines.StepWatchdog do
   own do (the HTTP/2 and HTTP/1.1 codecs' decision tasks, a pipeline test
   run, a background preview). A decision that runs in a codec's loop, a
   connection process or a LiveView is never armed, since a kill there
-  would take the client's connection or the page.
+  would take the client's connection or the page. An HTTP/1.1 connection
+  runs only phases whose every step promises to return in time
+  (`Pipelines.PhasePlace`).
 
   A plugin that stops itself at its time left and keeps its policy
   (`stoppable: true`: Script, whose sandbox the step's own process kills;
