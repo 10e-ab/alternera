@@ -202,6 +202,8 @@ defmodule Alternera.Proxy.ConnectionBufferTest do
 
   test "a close is not lost to a row whose first insert landed unanswered", %{tenant: tenant} do
     start_buffer()
+    stream = StreamTypes.inbound_connections(tenant.id)
+    StreamBuffer.subscribe([stream], self(), active_tab: "connections", paused: false)
     id = open_inbound(tenant)
     waiting = :ets.tab2list(:connection_buffer)
     {:ok, 1} = ConnectionBuffer.flush()
@@ -213,6 +215,11 @@ defmodule Alternera.Proxy.ConnectionBufferTest do
 
     assert %{close_reason: "normal"} = inbound(id)
     assert ConnectionBuffer.buffered_count() == 0
+
+    # The insert leaves the close to the update, and only that one tells it.
+    assert_closed_event(stream, id)
+    ConnectionBuffer.flush()
+    refute_receive {:stream_batch, ^stream, _batch}, 1_200
   end
 
   test "only a close changes a closed row, and refusals never go down", %{tenant: tenant} do
@@ -407,8 +414,10 @@ defmodule Alternera.Proxy.ConnectionBufferTest do
   defp assert_closed_event(stream, id) do
     assert_receive {:stream_batch, ^stream, %{messages: messages}}, 5_000
 
-    unless Enum.any?(messages, &match?({:inbound_close, %{id: ^id, close_reason: "normal"}}, &1)),
-      do: assert_closed_event(stream, id)
+    case Enum.filter(messages, &match?({:inbound_close, %{id: ^id}}, &1)) do
+      [] -> assert_closed_event(stream, id)
+      closes -> assert [{:inbound_close, %{close_reason: "normal"}}] = closes
+    end
   end
 
   defp pass_traffic(tenant), do: set_policy(tenant, :pass)
