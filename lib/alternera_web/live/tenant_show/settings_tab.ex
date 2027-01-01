@@ -51,6 +51,7 @@ defmodule AlterneraWeb.TenantShow.SettingsTab do
 
   alias Alternera.Accounts.EffectiveRole
   alias Alternera.Accounts.Tenant
+  alias Alternera.DatabaseOfflineMode
   alias Alternera.MaskedSearch
   alias Alternera.Pipelines.BodySteps
   alias Alternera.Pipelines.Pipeline
@@ -58,6 +59,7 @@ defmodule AlterneraWeb.TenantShow.SettingsTab do
   alias Alternera.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder}
   alias Alternera.Settings
   alias Alternera.Settings.Defaults
+  alias AlterneraWeb.AdminLive
   alias AlterneraWeb.TenantShow.Groups
   alias AlterneraWeb.TenantShow.SettingsIndex
   alias Ash.Resource.Info, as: ResourceInfo
@@ -335,6 +337,9 @@ defmodule AlterneraWeb.TenantShow.SettingsTab do
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
       |> assign(:can_edit_slug, can_edit_slug?(current_user))
+      # Spool to disk says what it does while the installation's mode is off.
+      |> assign(:offline_mode?, DatabaseOfflineMode.enabled?())
+      |> assign(:offline_mode_link?, AdminLive.system_pages_open?(current_user))
       |> assign(:leave_to, assigns[:leave_to])
       |> assign(:show, assigns[:show] || :all)
       |> assign(:lapsed_gates, lapsed_gates(tenant))
@@ -1142,6 +1147,7 @@ defmodule AlterneraWeb.TenantShow.SettingsTab do
     %{
       "recording_mode" => to_string(tenant.recording_mode || :record_all),
       "database_outage_policy" => to_string(tenant.database_outage_policy),
+      "spool_full_policy" => to_string(tenant.spool_full_policy),
       "ignored_hosts" => Enum.join(tenant.ignored_hosts || [], "\n"),
       "recorded_hosts" => Enum.join(tenant.recorded_hosts || [], "\n"),
       "websocket_close_on_recording_stop" =>
@@ -1299,6 +1305,7 @@ defmodule AlterneraWeb.TenantShow.SettingsTab do
       # A form saved before the radios existed sends nothing; the attribute
       # refuses nil, so the default stands in.
       database_outage_policy: safe_to_existing_atom(params["database_outage_policy"]) || :hold,
+      spool_full_policy: safe_to_existing_atom(params["spool_full_policy"]) || :hold,
       ignored_hosts: parse_list_field(params["ignored_hosts"]),
       recorded_hosts: parse_list_field(params["recorded_hosts"]),
       # An unticked box submits nothing, which reads as off.

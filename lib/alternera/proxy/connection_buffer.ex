@@ -22,6 +22,14 @@ defmodule Alternera.Proxy.ConnectionBuffer do
   the changes alone when the row is in the database already. So the changes of a
   connection are applied in the order they were queued.
 
+  ## To disk
+
+  A row that goes to the recording spool takes its changes with it. Changes that
+  come after it follow it there for as long as the row is on disk
+  (`:connection_buffer_on_disk`): in the database they would find no row, and
+  be dropped. `RecordingSpool.Store` applies them in that order with
+  `store_changes/2`.
+
   ## What a change may do
 
   A close is always written. Any other change is for an open connection only,
@@ -60,8 +68,8 @@ defmodule Alternera.Proxy.ConnectionBuffer do
   alias Alternera.Proxy.RecordingBufferTables
   alias Alternera.Proxy.RecordingFlusher
   alias Alternera.Proxy.RecordingRetry
+  alias Alternera.Proxy.RecordingSpool
   alias Alternera.Proxy.RecordingWatermark
-  alias Alternera.Settings
   alias Alternera.Settings.Defaults
   alias Alternera.TrafficRepo
 
@@ -81,6 +89,9 @@ defmodule Alternera.Proxy.ConnectionBuffer do
   @rows :connection_buffer
   @changes :connection_buffer_changes
   @tenant_rows :connection_buffer_tenant_rows
+  # `{id, tenant_id}` of each connection whose row is on disk and not yet in the
+  # database: its later changes go to disk after it.
+  @on_disk :connection_buffer_on_disk
 
   # The columns a change can set, with their types. `disconnected_at`,
   # `streams_refused_count` and its reasons have rules of their own in the
@@ -131,7 +142,7 @@ defmodule Alternera.Proxy.ConnectionBuffer do
       tenant_rows: @tenant_rows,
       high_water: &high_water_rows/0,
       low_water: &low_water_rows/0,
-      policy: &Settings.get_database_outage_policy/1,
+      policy: &RecordingSpool.outage_policy/1,
       kind: :connections,
       event: [:alternera, :connection_buffer, :backpressure],
       label: "[ConnectionBuffer]"
@@ -166,7 +177,8 @@ defmodule Alternera.Proxy.ConnectionBuffer do
       {@rows, [:set | options]},
       # {id, table, change, queued_mono_ms}: an id's changes in the order they came
       {@changes, [:duplicate_bag | options]},
-      {@tenant_rows, [:set | options]}
+      {@tenant_rows, [:set | options]},
+      {@on_disk, [:set | options]}
     ]
   end
 
@@ -262,6 +274,8 @@ defmodule Alternera.Proxy.ConnectionBuffer do
   # Every id of the chunk is this task's alone until it answers.
   @impl RecordingFlusher
   def flush_chunk(ids) do
+    {on_disk, ids} = Enum.split_with(ids, &follows_row?/1)
+
     {rows, updates} =
       ids
       |> Enum.map(fn id -> {:ets.lookup(@rows, id), :ets.lookup(@changes, id)} end)
@@ -282,7 +296,183 @@ defmodule Alternera.Proxy.ConnectionBuffer do
 
     # An id with neither is done: nothing of it is left to write.
     empty = Enum.count(updates, fn {[], changes} -> changes == [] end)
-    {:flushed, inserted + updated + empty}
+    {:flushed, inserted + updated + empty + follow_rows(on_disk)}
+  end
+
+  # ── to disk ─────────────────────────────────────────────────────────────
+
+  @impl RecordingFlusher
+  def spoolable(max, accept?) do
+    rows = RecordingFlusher.pick(@rows, {:"$1", :_, :_, :"$2", :_}, max, accept?)
+    rows ++ spoolable_changes(max - length(rows), accept?)
+  end
+
+  # Those of connections without a row here. Only a close may know its tenant;
+  # a change that knows none is taken when the node stops (`accept?.(nil)`).
+  defp spoolable_changes(max, accept?) do
+    closes =
+      RecordingFlusher.pick(
+        @changes,
+        {:"$1", :_, {:close, :_, :"$2", :_}, :_},
+        max,
+        &accept?.(tenant_string(&1))
+      )
+
+    others =
+      if accept?.(nil),
+        do:
+          RecordingFlusher.pick(@changes, {:"$1", :_, {:open_only, :_, :"$2"}, :_}, max, fn _ ->
+            true
+          end),
+        else: []
+
+    (Enum.map(closes, fn {tenant, id} -> {tenant_string(tenant), id} end) ++
+       Enum.map(others, fn {_label, id} -> {nil, id} end))
+    |> Enum.uniq_by(fn {_tenant, id} -> id end)
+    |> Enum.reject(fn {_tenant, id} -> waiting?(id) end)
+  end
+
+  @impl RecordingFlusher
+  def spool_chunk(tenant_id, ids, opts) do
+    rows = Enum.flat_map(ids, &:ets.lookup(@rows, &1))
+    # A row goes as it opened and its changes after it: when an insert whose
+    # answer was lost has put the row in the table already, the one from disk is
+    # skipped, and changes folded into it would be skipped with it.
+    changes = change_entries(ids)
+
+    by_table =
+      Enum.group_by(rows, &pg_table(elem(&1, 1)), fn {_id, _table, record, _, _} -> record end)
+
+    spooled =
+      for({table, records} <- by_table, do: {:rows, table, records}) ++
+        on_disk(changes, tenant_id)
+
+    written = Enum.map(rows, &elem(&1, 0)) ++ Enum.map(changes, & &1.id)
+
+    case append_marked(tenant_id, written, spooled, opts) do
+      :ok ->
+        Enum.each(rows, fn {id, _table, _record, tenant_id, _at} ->
+          forget_row(%{id: id, tenant_id: tenant_id})
+        end)
+
+        Enum.each(changes, &settled(&1.changes, tenant_id))
+        {:flushed, length(ids)}
+
+      {:error, _reason} ->
+        {:flushed, 0}
+    end
+  end
+
+  # Marked before they are written: the replay may have read them back, and
+  # taken the marks off, before `append/4` answers.
+  defp append_marked(tenant_id, ids, entries, opts) do
+    Enum.each(ids, &:ets.update_counter(@on_disk, &1, {3, 1}, {&1, tenant_id, 0}))
+
+    with {:error, _reason} = error <-
+           RecordingSpool.append(tenant_id, length(ids), entries, opts) do
+      stored(ids)
+      error
+    end
+  end
+
+  defp change_entries(ids),
+    do:
+      for(id <- ids, [_ | _] = changes <- [:ets.lookup(@changes, id)], do: update_entry(changes))
+
+  # The changes as `store_changes/2` takes them.
+  defp on_disk(entries, tenant_id) do
+    frame_tenant = tenant_id && Ecto.UUID.dump!(tenant_id)
+
+    entries
+    |> Enum.group_by(& &1.table, &{&1.id, &1.fields, &1.tenant_id || frame_tenant})
+    |> Enum.map(fn {table, changes} -> {:connection_changes, table, changes} end)
+  end
+
+  defp follows_row?(id), do: not waiting?(id) and :ets.member(@on_disk, id)
+
+  # The changes of connections whose rows are on disk. Whatever the spool's
+  # room: without them the rows there would read as open. Those it does not
+  # take wait here until the rows are in the database.
+  defp follow_rows(ids) do
+    ids
+    |> Enum.flat_map(&:ets.lookup(@on_disk, &1))
+    |> Enum.group_by(fn {_id, tenant_id, _n} -> tenant_id end, fn {id, _, _} -> id end)
+    |> Enum.sum_by(fn {tenant_id, ids} ->
+      entries = change_entries(ids)
+      spooled = on_disk(entries, tenant_id)
+
+      case append_marked(tenant_id, Enum.map(entries, & &1.id), spooled, force: true) do
+        :ok ->
+          Enum.each(entries, &settled(&1.changes, tenant_id))
+          length(ids)
+
+        {:error, _reason} ->
+          0
+      end
+    end)
+  end
+
+  @doc """
+  These have come from disk into the database: an id for each row and each
+  entry of changes. An id of which nothing is left on disk has its next changes
+  written to the database again, and not before: they would be overtaken by
+  the older ones.
+  """
+  @spec stored([binary()]) :: :ok
+  def stored(ids) do
+    Enum.each(ids, fn id ->
+      if :ets.member(@on_disk, id) and :ets.update_counter(@on_disk, id, {3, -1}) <= 0,
+        do: :ets.select_delete(@on_disk, [{{id, :_, :"$1"}, [{:"=<", :"$1", 0}], [true]}])
+    end)
+  rescue
+    ArgumentError -> :ok
+  end
+
+  @doc """
+  Applies changes that were on disk, `{id, fields, tenant_id}` with both ids
+  dumped and the tenant nil when it is not known, to rows in the database. One
+  whose row is gone is left out. An error is the server's, and the changes are
+  to be applied again; on the last try one that is not known to be is the
+  changes' own, which are then left out (logged).
+  """
+  @spec store_changes(table(), [{binary(), map(), binary() | nil}], boolean()) ::
+          :ok | {:error, Exception.t()}
+  def store_changes(table, changes, last_try? \\ false) do
+    entries =
+      Enum.map(changes, fn {id, fields, tenant_id} ->
+        %{id: id, fields: fields, tenant_id: tenant_id}
+      end)
+
+    case RecordingRetry.attempt(fn -> update_rows(table, entries) end) do
+      {:ok, _outcomes} ->
+        :ok
+
+      {:error, :retriable, error} ->
+        if last_try? and not RecordingRetry.known_transient?(error),
+          do: store_one_by_one(table, entries, error, last_try?),
+          else: {:error, error}
+
+      {:error, :poison, error} ->
+        store_one_by_one(table, entries, error, last_try?)
+    end
+  end
+
+  defp store_one_by_one(table, [%{id: id}], error, _last_try?) do
+    Logger.error(
+      "[ConnectionBuffer] the changes of #{pg_table(table)} row #{Ecto.UUID.cast!(id)} were " <>
+        "refused and are not recorded: #{Exception.message(error)}"
+    )
+
+    :ok
+  end
+
+  defp store_one_by_one(table, entries, _error, last_try?) do
+    Enum.reduce_while(entries, :ok, fn entry, :ok ->
+      case store_changes(table, [{entry.id, entry.fields, entry.tenant_id}], last_try?) do
+        :ok -> {:cont, :ok}
+        {:error, _error} = error -> {:halt, error}
+      end
+    end)
   end
 
   # ── rows that are not in the database yet ───────────────────────────────

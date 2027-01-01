@@ -640,7 +640,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
         } = result
       ) do
     create_test_execution_for_assertion(
-      spy_test_info,
+      with_execution_id(spy_test_info, result),
       exchange_id,
       tenant_id,
       headers,
@@ -650,6 +650,10 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   end
 
   def create_test_execution_from_result(_), do: nil
+
+  # The id the buffer gave the execution (`ExchangeBuffer`).
+  defp with_execution_id(%{} = info, %{test_execution_id: id}), do: Map.put(info, :record_id, id)
+  defp with_execution_id(info, _result), do: info
 
   # Private functions
 
@@ -2231,7 +2235,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
     end)
   end
 
-  defp do_create_test_execution_for_assertion(
+  defp test_execution_data(
          spy_test_info,
          exchange_id,
          tenant_id,
@@ -2259,6 +2263,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
 
       true ->
         execution_attrs = %{
+          id: spy_test_info[:record_id],
           tenant_id: tenant_id,
           test_id: test_id,
           http_exchange_id: exchange_id,
@@ -2282,35 +2287,67 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
         }
 
         # Once, for the row and the broadcast.
-        execution_data = TestHook.redact_execution(execution_attrs)
-
-        # Reached from ExchangeBuffer's flush loop as well as from the async
-        # recording task: `create_test_execution_from_result/1` runs in that
-        # GenServer, not in its insert Task, so this must never sleep — a
-        # retry here would stall the draining of every other buffered
-        # exchange. create/2 attempts once by default.
-        case TestHook.create_execution(execution_data) do
-          {:ok, execution_id} ->
-            Logger.info(
-              "[HttpExchangeRecorder] Created test execution #{execution_id} for exchange #{exchange_id}"
-            )
-
-            # Broadcast to BOTH the tests-list badge and the live Executions
-            # tab. This used to send only the PubSub badge message, so spy
-            # executions never appeared in the Executions tab until a refresh.
-            TestHook.broadcast_execution(execution_data, execution_id, tenant_id)
-
-            execution_id
-
-          {:error, error} ->
-            Logger.error(
-              "[HttpExchangeRecorder] Failed to create test execution: #{inspect(error)}"
-            )
-
-            nil
-        end
+        TestHook.redact_execution(execution_attrs)
     end
   end
+
+  defp do_create_test_execution_for_assertion(info, exchange_id, tenant_id, headers, redaction) do
+    with %{} = execution_data <-
+           test_execution_data(info, exchange_id, tenant_id, headers, redaction) do
+      # Reached from ExchangeBuffer's flush loop as well as from the async
+      # recording task: `create_test_execution_from_result/1` runs in that
+      # GenServer, not in its insert Task, so this must never sleep — a
+      # retry here would stall the draining of every other buffered
+      # exchange. create/2 attempts once by default.
+      case TestHook.create_execution(execution_data) do
+        {:ok, execution_id} ->
+          Logger.info(
+            "[HttpExchangeRecorder] Created test execution #{execution_id} for exchange #{exchange_id}"
+          )
+
+          # Broadcast to BOTH the tests-list badge and the live Executions
+          # tab. This used to send only the PubSub badge message, so spy
+          # executions never appeared in the Executions tab until a refresh.
+          TestHook.broadcast_execution(execution_data, execution_id, tenant_id)
+
+          execution_id
+
+        {:error, error} ->
+          Logger.error(
+            "[HttpExchangeRecorder] Failed to create test execution: #{inspect(error)}"
+          )
+
+          nil
+      end
+    end
+  end
+
+  @doc """
+  The `test_executions` row of a buffered test result and the redacted data it
+  was made from, for an exchange that goes to disk (`RecordingSpool`). Nil
+  when `create_test_execution_from_result/1` would save none.
+  """
+  @spec test_execution_record(map()) :: {map(), map()} | nil
+  def test_execution_record(
+        %{test_executed: true, spy_test_info: info, headers: headers} = result
+      ) do
+    with %{} = data <-
+           test_execution_data(
+             with_execution_id(info, result),
+             result.exchange_id,
+             result.tenant_id,
+             headers,
+             Map.get(result, :redaction)
+           ),
+         do: {TestHook.execution_record(data), data}
+  end
+
+  def test_execution_record(_result), do: nil
+
+  @doc "Tells the tests list and the Executions tab of a row `test_execution_record/1` made."
+  @spec broadcast_test_execution(map(), map()) :: term()
+  def broadcast_test_execution(record, data),
+    do: TestHook.broadcast_execution(data, Ecto.UUID.cast!(record.id), data.tenant_id)
 
   # The `http_exchanges` columns with a database default (`column_default`
   # in information_schema; a test keeps the list in step with the

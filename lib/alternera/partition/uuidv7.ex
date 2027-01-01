@@ -76,6 +76,17 @@ defmodule Alternera.Partition.UUIDv7 do
   end
 
   @doc """
+  The id, as raw bytes, that `seed` has at a millisecond: the same each time it
+  is asked. For a record that may be built more than once from what it is made
+  of, and is to be stored once. The bits after the time are the seed's hash.
+  """
+  @spec derived(integer(), iodata()) :: binary()
+  def derived(ms, seed) do
+    <<a::12, b::62, _::bitstring>> = :crypto.hash(:sha256, seed)
+    <<ms::big-48, 7::4, a::12, 2::2, b::62>>
+  end
+
+  @doc """
   Extracts the DateTime from a UUIDv7 string.
 
   ## Examples

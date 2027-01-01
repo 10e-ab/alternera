@@ -63,6 +63,7 @@ defmodule Alternera.Proxy.Interceptors.TestHook do
   # The recording.
   @callback match_context_map(term()) :: map()
   @callback redact_execution(map()) :: map()
+  @callback execution_record(map()) :: map()
   @callback create_execution(map()) :: {:ok, term()} | {:error, term()}
   @callback broadcast_execution(map(), term(), binary() | nil) :: term()
 
@@ -170,6 +171,7 @@ defmodule Alternera.Proxy.Interceptors.TestHook do
 
   def match_context_map(source), do: impl().match_context_map(source)
   def redact_execution(attrs), do: impl().redact_execution(attrs)
+  def execution_record(attrs), do: impl().execution_record(attrs)
   def create_execution(attrs), do: impl().create_execution(attrs)
 
   def broadcast_execution(attrs, execution_id, tenant_id),

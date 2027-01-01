@@ -139,7 +139,7 @@ defmodule Alternera.Mcp.SettingsTools do
       Update recording mode and host settings.
 
       Fields: recording_mode ("record_all" or "record_selected"),
-      database_outage_policy ("hold", "pass" or "refuse"), recorded_hosts (array),
+      database_outage_policy, spool_full_policy, recorded_hosts (array),
       ignored_hosts (array), save_large_payload_to_file_domains (array),
       websocket_close_on_recording_stop (boolean), pipeline_calls_send_traceparent (boolean),
       correlation_header (string, null for none).
@@ -151,7 +151,12 @@ defmodule Alternera.Mcp.SettingsTools do
       end
 
       argument :database_outage_policy, :atom do
-        description "What traffic does while the recording database is unreachable and a recording buffer is above its high mark: hold (default; traffic waits until the database returns, nothing goes unrecorded), pass (traffic goes through unrecorded, the shed recordings are counted and a notification says how many when the database returns) or refuse (requests get a 503 with Retry-After before any upstream is dialled; what is already in flight is shed as under pass). Below the high mark the three behave the same."
+        description "What traffic does while the recording database is unreachable and a recording buffer is above its high mark: hold (default; it waits), pass (it goes on unrecorded; a notification says how many), refuse (503 with Retry-After before any upstream is dialled; what is in flight goes as under pass) or spool (recordings go to disk and are stored later; hold while the installation's Database offline mode is off)."
+        constraints one_of: [:hold, :pass, :refuse, :spool]
+      end
+
+      argument :spool_full_policy, :atom do
+        description "With spool: what traffic does when the disk space for it is used up, as above; default hold."
         constraints one_of: [:hold, :pass, :refuse]
       end
 

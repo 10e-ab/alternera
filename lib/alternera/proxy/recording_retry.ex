@@ -59,8 +59,8 @@ defmodule Alternera.Proxy.RecordingRetry do
 
   require Logger
 
+  alias Alternera.Proxy.DatabaseHealth
   alias Alternera.Proxy.RecordingCopy
-  alias Alternera.Proxy.RecordingOutage
   alias Alternera.Proxy.RecordingRetry.PoolExitError
   alias Alternera.Proxy.Representable
   alias Alternera.TrafficRepo
@@ -133,7 +133,7 @@ defmodule Alternera.Proxy.RecordingRetry do
   True when `exception` means the database never got a chance to judge the
   row — the pool is unavailable, the checkout exited, or the server reported
   a connectivity/resource/internal condition (SQLSTATE 08, 40, 53, 57, 58,
-  XX).
+  XX), or that it only reads (25006).
 
   These rows are retried indefinitely: the bytes are not the problem, so
   quarantining them would delete good recordings because of an outage. Every
@@ -143,6 +143,10 @@ defmodule Alternera.Proxy.RecordingRetry do
   @spec known_transient?(Exception.t()) :: boolean()
   def known_transient?(%DBConnection.ConnectionError{}), do: true
   def known_transient?(%PoolExitError{}), do: true
+
+  # A read-only transaction: the server is a standby, or was made read-only. Every
+  # row is refused alike, so it is the server's state and not the row.
+  def known_transient?(%Postgrex.Error{postgres: %{pg_code: "25006"}}), do: true
 
   def known_transient?(%Postgrex.Error{postgres: %{pg_code: <<class::binary-size(2)>> <> _}}),
     do: class in ~w(08 40 53 57 58 XX)
@@ -238,14 +242,14 @@ defmodule Alternera.Proxy.RecordingRetry do
   Runs one database write of a recording buffer once, without the ladder of
   `run_with_retry/2`: `{:ok, result}`, or the error classified as
   `insert_classified/3` classifies one. Never raises, and keeps the outage
-  flag (`RecordingOutage`) up to date either way.
+  flag (`RecordingOutage`) up to date either way, through `DatabaseHealth`.
   """
   @spec attempt((-> result)) ::
           {:ok, result} | {:error, classification(), Exception.t()}
         when result: term()
   def attempt(fun) when is_function(fun, 0) do
     result = fun.()
-    RecordingOutage.database_up()
+    DatabaseHealth.write_ok()
     {:ok, result}
   rescue
     e -> {:error, classify(e), e} |> note_outage()
@@ -298,7 +302,7 @@ defmodule Alternera.Proxy.RecordingRetry do
   # A known-transient failure is the database being away (or too slow to
   # take a checkout): the outage flag follows it (`RecordingOutage`).
   defp note_outage({:error, :retriable, exception} = result) do
-    if known_transient?(exception), do: RecordingOutage.database_down(exception)
+    if known_transient?(exception), do: DatabaseHealth.write_failed(exception)
     result
   end
 
@@ -558,6 +562,8 @@ defmodule Alternera.Proxy.RecordingRetry do
   # without one) inside a jsonb field. It raises this, not the `:json` error
   # above, and as an unknown exception it kept its batch for the retry window.
   def classify(%Protocol.UndefinedError{}), do: :poison
+
+  def classify(%Postgrex.Error{postgres: %{pg_code: "25006"}}), do: :retriable
 
   def classify(%Postgrex.Error{postgres: %{pg_code: <<class::binary-size(2)>> <> _}})
       when class in ~w(08 40 53 57 58 XX),

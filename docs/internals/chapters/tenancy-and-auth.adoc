@@ -1909,7 +1909,7 @@ A read that returns an error is such a failed load, not an empty tenant
 list: a refresh deletes every cached tenant the list does not name, so an
 error read as `%{}` would empty the cache at the first refresh of an
 outage (`SettingsCache.load_tenant_settings/1`). The
-recording buffers read `database_outage_policy` off this cache while
+recording buffers read `database_outage_policy` and `spool_full_policy` off this cache while
 the database is away (<<recording.adoc#recording-outage-policy,a
 database outage, per tenant>>), which only works because the table
 survives the outage. A

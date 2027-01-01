@@ -1,0 +1,116 @@
+<div id="offline-mode-card" class="space-y-6">
+  <.form
+    for={@form}
+    id="offline-mode-form"
+    phx-change="validate"
+    phx-submit="save"
+    phx-target={@myself}
+    class="space-y-6"
+  >
+    <.settings_section
+      id="offline-mode-settings"
+      title="Database offline mode"
+      data-palette-section="Database offline mode"
+    >
+      <:help_links><.help_link topic={:admin_offline_mode} /></:help_links>
+      <:description>
+        <span id="offline-mode-intro">
+          Every node checks the database every two seconds. Tenants that chose Spool to disk have
+          their recordings written to disk, encrypted, when memory is full, and stored when the
+          database is back.
+        </span>
+      </:description>
+      <div class="max-w-2xl space-y-5">
+        <.callout :if={@public_key?} id="offline-mode-public-key" kind={:warning} size={:sm}>
+          <:title>Set CLOAK_KEY first</:title>
+          Recordings on disk are encrypted with the installation's key, and this installation has
+          none of its own. Set <code class="font-mono">CLOAK_KEY</code>
+          and restart to turn offline mode on.
+          <span :if={@saved.enabled} id="offline-mode-stored-on">
+            It was turned on before and stays off until then; saving here turns it off.
+          </span>
+        </.callout>
+        <.callout :if={@read_error?} id="offline-mode-read-error" kind={:error} size={:sm}>
+          The saved setting could not be read. The fields show what this node last loaded; saving
+          replaces what is stored.
+        </.callout>
+
+        <.setting_row id="offline-mode-enabled-row" field="enabled" changed={@changed}>
+          <.enabled_switch
+            id="offline-mode-enabled"
+            name="offline_mode[enabled]"
+            checked={@enabled?}
+            read_only={@public_key?}
+          >
+            <span class="text-sm">Database offline mode</span>
+          </.enabled_switch>
+          <:help>
+            Off: a tenant that chose Spool to disk is treated as under Back pressure.
+          </:help>
+          <:more>
+            <p>
+              Which tenants use the disk is each tenant's choice, under Database outage in its
+              settings. Turning the mode off writes nothing more to disk; what is there is still
+              stored.
+            </p>
+            <p>
+              Only recordings are protected. Signing in, API tokens and changes to the configuration
+              still need the database, and WebSocket messages are not written to disk: they wait in
+              memory.
+            </p>
+          </:more>
+        </.setting_row>
+
+        <.setting_row
+          id="offline-mode-size-row"
+          field="spool_max_gb"
+          changed={@changed}
+          label="Most disk space per node (GB)"
+          for="offline-mode-size"
+          default="10"
+        >
+          <%!-- type="text", not "number": a number input swallows phx-change --%>
+          <input
+            type="text"
+            inputmode="decimal"
+            id="offline-mode-size"
+            name={@form[:spool_max_gb].name}
+            value={@form[:spool_max_gb].value}
+            autocomplete="off"
+            aria-invalid={to_string(match?({:error, _}, @size))}
+            aria-describedby={match?({:error, _}, @size) && "offline-mode-size-error"}
+            class={["alternera-input w-32", match?({:error, _}, @size) && "alternera-input-error"]}
+          />
+          <p
+            :if={match?({:error, _}, @size)}
+            id="offline-mode-size-error"
+            class="mt-1 text-sm text-red-600 dark:text-red-400"
+          >
+            {elem(@size, 1)}
+          </p>
+          <:help>
+            At least {least_size()}. What a tenant's traffic does when it is used up is the tenant's choice.
+          </:help>
+        </.setting_row>
+
+        <p id="offline-mode-key-note" class="text-sm text-gray-700 dark:text-gray-300">
+          Keep a copy of <code class="font-mono">CLOAK_KEY</code>
+          apart from this machine: without it the files on disk cannot be read.
+        </p>
+      </div>
+    </.settings_section>
+
+    <.settings_section id="offline-mode-status" title="Status">
+      <.node_states nodes={@nodes} timezone={@timezone} />
+    </.settings_section>
+
+    <.save_bar
+      prefix="offline-mode"
+      changed={length(@changed)}
+      leave_to={@leave_to}
+      discard="discard"
+      target={@myself}
+      guard_message="Offline mode has unsaved changes. Leave anyway?"
+    />
+  </.form>
+</div>

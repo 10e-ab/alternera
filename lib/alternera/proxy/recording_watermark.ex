@@ -436,6 +436,19 @@ defmodule Alternera.Proxy.RecordingWatermark do
       else: min(high_room, tenant_share(spec) - tenant_rows(spec, tenant))
   end
 
+  @doc "Whether the buffer holds more rows than its low mark."
+  @spec above_low_water?(spec()) :: boolean()
+  def above_low_water?(spec), do: not at_low_water?(spec)
+
+  @doc "How many rows the buffer's table holds."
+  @spec size(spec()) :: non_neg_integer()
+  def size(spec), do: buffer_size(spec)
+
+  @doc "The tenants whose producers are held now."
+  @spec held_tenants(held()) :: [term()]
+  def held_tenants(held),
+    do: held.producers |> Enum.map(fn {_from, tenant, _reason} -> tenant end) |> Enum.uniq()
+
   defp at_low_water?(spec), do: buffer_size(spec) <= spec.low_water.()
 
   # A tenant's share of the high mark: the mark divided by the tenants that

@@ -271,6 +271,9 @@ defmodule Alternera.Application do
       # path. After the licence loader, which has waited for the database,
       # and ahead of the proxy listeners, so the first dial sees it.
       Alternera.SsrfAllowlist.Loader,
+      # Whether the installation prepares for its database going away
+      # (Admin → Offline mode). Ahead of the recording buffers, which ask.
+      Alternera.DatabaseOfflineMode.Loader,
       # The plugins turned off, for the installation and per tenant
       # (Pipelines.PluginSwitches), snapshotted ahead of the listeners so the
       # first request's steps see them.

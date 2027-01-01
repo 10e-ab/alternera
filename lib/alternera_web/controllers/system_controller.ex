@@ -602,6 +602,7 @@ defmodule AlterneraWeb.SystemController do
       "outbound_protocol_preference",
       "recording_mode",
       "database_outage_policy",
+      "spool_full_policy",
       "retry_policy",
       "ssl_verification_mode",
       "protocol_bridging",

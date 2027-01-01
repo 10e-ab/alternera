@@ -139,6 +139,7 @@ Paths are relative to the working directory unless set otherwise:
 | `CA_CERT_FILE` | `priv/ssl/ca-cert.pem` | Only its directory is used: tenant CAs, the certificates minted for intercepted hosts and the endpoint certificate are written under it. No file is written at the path itself |
 | `SSL_CERTS_DIR` | `priv/ssl/certs` | Reverse proxy server certificates and keys, in its `reverse/` subdirectory |
 | `BODY_STORAGE_DIR` | `priv/body_storage` | Recorded bodies too large to keep in the database row |
+| `ALTERNERA_RECORDING_SPOOL_DIR` | `recording_spool` beside `BODY_STORAGE_DIR` | Recordings waiting for the database, in [Database offline mode](database-offline-mode.md) |
 | `MCP_EXPORT_DIR` | `priv/mcp_exports` | Files the MCP tools save |
 | `ASSISTANT_DIR` | `priv/assistant` | The assistant's working files |
 

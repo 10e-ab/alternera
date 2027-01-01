@@ -176,7 +176,8 @@ config :alternera, :user_hash_provider, Alternera.Test.MemoHashProvider
 # shared with the dev server and never emptied, they had grown to 2,700
 # tenant folders, and a scan of every tenant's spool grew with them.
 config :alternera, :storage_paths,
-  body_storage_dir: "tmp/test_body_storage#{System.get_env("MIX_TEST_PARTITION")}"
+  body_storage_dir: "tmp/test_body_storage#{System.get_env("MIX_TEST_PARTITION")}",
+  recording_spool_dir: "tmp/test_recording_spool#{System.get_env("MIX_TEST_PARTITION")}"
 
 # A developer's or a runner's disk may have less free than an installation
 # keeps, which would cut every spilled body short.

@@ -48,7 +48,7 @@ defmodule Alternera.Assistant.UiForms do
     {"redaction", "Data redaction",
      ~w(redaction_enabled redact_headers redact_query_params redact_body_patterns)},
     {"proxy", "Proxy settings",
-     ~w(recording_mode database_outage_policy ignored_hosts recorded_hosts
+     ~w(recording_mode database_outage_policy spool_full_policy ignored_hosts recorded_hosts
         websocket_close_on_recording_stop
         pipeline_calls_send_traceparent correlation_header allowed_inbound_protocols allowed_outbound_protocols
         protocol_bridging allowed_protocol_bridges

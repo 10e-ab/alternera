@@ -122,7 +122,10 @@ defmodule AlterneraWeb.TenantShow.SettingsIndex do
     {"proxy", "settings-card-resilience", "Resilience",
      [
        {"retry_policy", "HTTP retry policy", "again failed idempotent"},
-       {"database_outage_policy", "Database outage", "down unavailable hold pass refuse"},
+       {"database_outage_policy", "Database outage",
+        "down unavailable offline hold back pressure pass refuse spool disk"},
+       {"spool_full_policy", "If the disk fills",
+        "database outage offline spool full hold back pressure pass refuse"},
        {"enable_response_decompression", "Decompress responses", "gzip brotli encoding"},
        {"protocol_bridging", "Protocol bridging", "http version translate"},
        {"allowed_protocol_bridges", "Allowed protocol bridges", "http version translate"},
@@ -237,6 +240,8 @@ defmodule AlterneraWeb.TenantShow.SettingsIndex do
     "ignored_hosts" => {"recording_mode", "record_all", "Used while everything is recorded"},
     "recorded_hosts" =>
       {"recording_mode", "record_selected", "Used while only selected hosts are recorded"},
+    "spool_full_policy" =>
+      {"database_outage_policy", "spool", "Used while recordings are spooled to disk"},
     "allowed_protocol_bridges" =>
       {"protocol_bridging", "explicit", "Used with an explicit bridge list"}
   }
@@ -260,7 +265,13 @@ defmodule AlterneraWeb.TenantShow.SettingsIndex do
       "all_methods" => "All methods"
     },
     "database_outage_policy" => %{
-      "hold" => "Hold traffic",
+      "hold" => "Back pressure",
+      "pass" => "Pass traffic unrecorded",
+      "refuse" => "Refuse traffic",
+      "spool" => "Spool to disk"
+    },
+    "spool_full_policy" => %{
+      "hold" => "Back pressure",
       "pass" => "Pass traffic unrecorded",
       "refuse" => "Refuse traffic"
     },

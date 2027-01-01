@@ -44,6 +44,7 @@ defmodule Alternera.Accounts.Tenant do
   @recording_fields [
     :recording_mode,
     :database_outage_policy,
+    :spool_full_policy,
     :recorded_hosts,
     :ignored_hosts,
     :save_large_payload_to_file_domains,
@@ -963,7 +964,15 @@ defmodule Alternera.Accounts.Tenant do
     end
 
     attribute :database_outage_policy, :atom do
-      description "What this tenant's traffic does while the recording database is unreachable and a recording buffer is above its high mark: hold (default; traffic waits until the database returns, so nothing goes unrecorded), pass (traffic goes through unrecorded, the shed recordings are counted and a notification says how many when the database returns) or refuse (requests get a 503 with Retry-After before any upstream is dialled, so clients see a quick refusal instead of a stall; what is already in flight is shed as under pass). Below the high mark the three behave the same."
+      description "What this tenant's traffic does while the recording database is unreachable and a recording buffer is above its high mark: hold (default; traffic waits until the database returns, so nothing goes unrecorded), pass (traffic goes through unrecorded, the shed recordings are counted and a notification says how many when the database returns) or refuse (requests get a 503 with Retry-After before any upstream is dialled, so clients see a quick refusal instead of a stall; what is already in flight is shed as under pass) or spool (the recordings are written to encrypted files on disk and stored when the database keeps up again, so traffic flows and nothing goes unrecorded; needs the installation's Database offline mode, and is hold while that is off). spool also takes the overflow of a database that is only slow. Below the high mark the four behave the same."
+      default :hold
+      allow_nil? false
+      public? true
+      constraints one_of: [:hold, :pass, :refuse, :spool]
+    end
+
+    attribute :spool_full_policy, :atom do
+      description "What this tenant's traffic does when database_outage_policy is spool and the spool on disk has no more room for it: hold (default), pass or refuse, as database_outage_policy describes them. Ignored under the other policies."
       default :hold
       allow_nil? false
       public? true

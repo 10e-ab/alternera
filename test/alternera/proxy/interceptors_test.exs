@@ -91,6 +91,7 @@ defmodule Alternera.Proxy.InterceptorsTest do
              key: 1,
              exchange_outcome: 1,
              put_exchange_outcome: 2,
+             put_ids: 3,
              secret_owner: 2
            ]},
           {TestHook,

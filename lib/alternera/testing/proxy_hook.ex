@@ -166,6 +166,12 @@ defmodule Alternera.Testing.ProxyHook do
   @impl true
   defdelegate redact_execution(attrs), to: TestExecutionRecorder, as: :redact
   @impl true
+  def execution_record(attrs) do
+    {_id, record} = TestExecutionRecorder.build_db_record(attrs)
+    record
+  end
+
+  @impl true
   defdelegate create_execution(attrs), to: TestExecutionRecorder, as: :create
 
   @impl true

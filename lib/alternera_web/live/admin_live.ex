@@ -18,7 +18,8 @@ defmodule AlterneraWeb.AdminLive do
     * **Installation:** Notifications (`NotificationsTab`: `Notification`
       rows with a `nil` tenant_id, which belong to no tenant and so never
       appear on a tenant's own Notifications page; the side navigation counts
-      the pending ones), Resource packages
+      the pending ones), Offline mode (`OfflineModePage`: the Database offline
+      mode, `Alternera.DatabaseOfflineMode`), Resource packages
       (`ResourcePackagesTab`: resource packages that left the build with
       their data still in the database, `Alternera.Resources.Orphans`)
       and License
@@ -37,15 +38,16 @@ defmodule AlterneraWeb.AdminLive do
   `:multi_user` (which is also what the settings facade checks before
   writing), the Assistant its gate (`assistant_page?/0`; spec 059 dropped D5's
   "and a coding agent was found", since an installation without the CLI can
-  still run the assistant on an API backend). Those three are the System
-  pages (`system_pages/0`), the old System tab split in three; `@system_tab?`
-  is whether any of them shows. A page id that does not show, or one this
+  still run the assistant on an API backend). Those three, the old System tab
+  split in three, and Offline mode, which needs no gate, are the System pages
+  (`system_pages/0`); `@system_tab?` is whether any of them shows. A page id that does not show, or one this
   page does not know, lands on the first page that does.
 
   ## Old links
 
   `?admin_tab=system`, the old System tab's id, opens the first System page
-  the installation shows (Email, else Allowed addresses, else Assistant).
+  the installation shows (Email, else Allowed addresses, else Assistant, else
+  Offline mode).
   Every resolved id replaces the URL's, so the address bar names the page
   shown.
 
@@ -69,7 +71,7 @@ defmodule AlterneraWeb.AdminLive do
 
   ## Unsaved changes
 
-  Email, Allowed addresses and Assistant edit in place with a save bar
+  Email, Allowed addresses, Assistant and Offline mode edit in place with a save bar
   (`AlterneraWeb.Components.SaveBar`). Each reports its count of unsaved
   changes with `{:admin_page_dirty, count}`; picking another entry in the side
   navigation while it is above zero asks first in that bar (`@leave_to`), and
@@ -108,6 +110,7 @@ defmodule AlterneraWeb.AdminLive do
     {"email", "Email", "Services"},
     {"assistant", "Assistant", "Services"},
     {"notifications", "Notifications", "Installation"},
+    {"offline_mode", "Offline mode", "Installation"},
     {"plugins", "Plugins", "Installation"},
     {"resource_packages", "Resource packages", "Installation"},
     {"license", "License", "Installation"}
@@ -115,14 +118,15 @@ defmodule AlterneraWeb.AdminLive do
 
   @page_labels Map.new(@pages, fn {id, label, _group} -> {id, label} end)
 
-  # The old System tab's three cards, each a page of its own now.
-  @system_pages ~w(email allowed_addresses assistant)
+  # The installation's settings: the old System tab's three cards, each a page
+  # of its own now, and the offline mode.
+  @system_pages ~w(email allowed_addresses assistant offline_mode)
 
   @doc "The pages as `{id, label, group}`, in the side navigation's order."
   @spec pages() :: [{String.t(), String.t(), String.t()}]
   def pages, do: @pages
 
-  @doc "The pages the old System tab held; `?admin_tab=system` opens the first one shown."
+  @doc "The installation's settings pages; `?admin_tab=system` opens the first one shown."
   @spec system_pages() :: [String.t()]
   def system_pages, do: @system_pages
 
@@ -139,6 +143,16 @@ defmodule AlterneraWeb.AdminLive do
       Alternera.Licensing.feature_enabled?(:multi_user) and
       not Alternera.Licensing.feature_enabled?(:super_admin_bypass) and
       assistant_page?()
+  end
+
+  @doc """
+  Whether `user` may open the System pages here, by either way in: what a link
+  to one of them on another page asks first.
+  """
+  @spec system_pages_open?(map()) :: boolean()
+  def system_pages_open?(user) do
+    user.is_super_admin == true and
+      (Alternera.Licensing.feature_enabled?(:super_admin_bypass) or system_only_offered?(user))
   end
 
   @impl true
@@ -477,6 +491,7 @@ defmodule AlterneraWeb.AdminLive do
       "email" -> multi_user?
       "allowed_addresses" -> multi_user?
       "assistant" -> assistant_page?()
+      "offline_mode" -> true
       "license" -> Alternera.Licensing.pro_edition?() and not system_only?
       _list_page -> not system_only?
     end

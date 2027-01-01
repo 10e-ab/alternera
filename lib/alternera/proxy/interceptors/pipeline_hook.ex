@@ -15,6 +15,7 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
   @type phase_us :: map()
   @type outcome :: map()
   @type stream_failure :: map()
+  alias Alternera.Partition.UUIDv7
   alias Alternera.Proxy.RequestEnvironment
 
   @type token :: String.t() | nil
@@ -118,6 +119,7 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
   @callback save_pipeline_executions(term(), term(), binary() | nil, keyword()) :: term()
   @callback build_execution_records(list(), term(), binary() | nil, term()) :: list()
   @callback save_execution_records(list(), term()) :: term()
+  @callback execution_records_written(list(), boolean()) :: :ok
   @callback applied_revisions(list()) :: term()
   @callback record_exchanges?(binary()) :: boolean()
   @callback pipeline_names(binary(), [term()]) :: map()
@@ -398,6 +400,28 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
 
   def build_execution_records(rows, exchange_id, tenant_id, redaction),
     do: impl().build_execution_records(rows, exchange_id, tenant_id, redaction)
+
+  @doc """
+  Execution records that were written without `save_execution_records/2`: they
+  are counted, and shown live when `show?`.
+  """
+  @spec execution_records_written([map()], boolean()) :: :ok
+  def execution_records_written([], _show?), do: :ok
+
+  def execution_records_written(records, show?),
+    do: impl().execution_records_written(records, show?)
+
+  @doc """
+  Gives an exchange's execution records ids that follow from the exchange, the
+  record's place among them and `at_ms`, when the exchange was recorded.
+  The records may be built twice, for the disk and for the database, and are
+  then still stored once.
+  """
+  @spec put_ids([map()], String.t(), integer()) :: [map()]
+  def put_ids(records, exchange_id, at_ms) do
+    for {record, n} <- Enum.with_index(records),
+        do: %{record | id: UUIDv7.derived(at_ms, [exchange_id, ":", Integer.to_string(n)])}
+  end
 
   def save_execution_records(records, exchange_id),
     do: impl().save_execution_records(records, exchange_id)

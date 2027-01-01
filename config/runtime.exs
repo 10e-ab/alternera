@@ -203,6 +203,10 @@ storage_paths = [
   body_storage_dir:
     System.get_env("BODY_STORAGE_DIR") ||
       Application.get_env(:alternera, :storage_paths)[:body_storage_dir],
+  # Recordings on disk while the database is away; beside the body files when unset.
+  recording_spool_dir:
+    System.get_env("ALTERNERA_RECORDING_SPOOL_DIR") ||
+      Application.get_env(:alternera, :storage_paths)[:recording_spool_dir],
   mcp_export_dir:
     System.get_env("MCP_EXPORT_DIR") ||
       Application.get_env(:alternera, :storage_paths)[:mcp_export_dir],

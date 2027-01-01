@@ -75,6 +75,7 @@ defmodule Alternera.Accounts.InstallationSettings do
     define :set_email_settings
     define :set_assistant_settings
     define :set_ssrf_allowlist
+    define :set_database_offline_mode
     define :set_trusted_roots_dropped_policy
     define :set_trusted_roots_removed_list
     define :set_trusted_roots_check_interval
@@ -272,6 +273,21 @@ defmodule Alternera.Accounts.InstallationSettings do
           end
         end)
       end
+    end
+
+    create :set_database_offline_mode do
+      description """
+      Upsert the database offline mode: the switch and the room its recording
+      spool may take. Called only from
+      `Alternera.SystemSettings.put_database_offline_mode/1`; the upsert
+      touches those columns alone.
+      """
+
+      upsert? true
+      upsert_identity :primary_key
+      upsert_fields [:database_offline_mode_enabled, :recording_spool_max_bytes]
+      accept [:database_offline_mode_enabled, :recording_spool_max_bytes]
+      change set_attribute(:id, "installation")
     end
 
     create :set_trusted_roots_dropped_policy do
@@ -719,6 +735,30 @@ defmodule Alternera.Accounts.InstallationSettings do
       `:ssrf_connect_allowlist` list. Only counts while the `:multi_user`
       licensing gate is on. Read and written only through
       `Alternera.SystemSettings`.
+      """
+    end
+
+    attribute :database_offline_mode_enabled, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description """
+      Whether the installation prepares for its database going away: a health
+      check of its own, and tenants may have recordings spooled to disk.
+      Read through the snapshot `Alternera.DatabaseOfflineMode`.
+      """
+    end
+
+    attribute :recording_spool_max_bytes, :integer do
+      allow_nil? false
+      default 10_737_418_240
+      public? true
+      constraints min: 104_857_600
+
+      description """
+      The room the recording spool may take on each node's disk, in bytes:
+      10 GiB unless changed, at least 100 MiB.
       """
     end
 

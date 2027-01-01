@@ -384,9 +384,23 @@ defmodule Alternera.Pipelines.Responses do
   defp outage(nil), do: []
 
   defp outage(tenant_id) do
-    if Settings.get_database_outage_policy(tenant_id) == :refuse,
-      do: [%{status: "503", reason: "the database is down and the tenant refuses then"}],
-      else: []
+    case {Settings.get_database_outage_policy(tenant_id),
+          Settings.get_spool_full_policy(tenant_id)} do
+      {:refuse, _unused} ->
+        [%{status: "503", reason: "the database is down and the tenant refuses then"}]
+
+      {:spool, :refuse} ->
+        [
+          %{
+            status: "503",
+            reason:
+              "the database is down, the disk for recordings is full and the tenant refuses then"
+          }
+        ]
+
+      _served ->
+        []
+    end
   end
 
   # Statuses in number order; a text that starts with none ("upstream …")

@@ -28,6 +28,7 @@ defmodule Alternera.Pipelines.Engine do
   alias Alternera.Pipelines.VariableReaders
   alias Alternera.Pipelines.WireSecrets
   alias Alternera.Proxy.ClientGroups
+  alias Alternera.Proxy.Interceptors.PipelineHook
   alias Alternera.Proxy.RecordingRetry
   alias Alternera.Proxy.RecordingTasks
   alias Alternera.Proxy.ReverseSignIn
@@ -2275,12 +2276,14 @@ defmodule Alternera.Pipelines.Engine do
     rows = execution_rows(matching_pipelines, opts)
     redaction = Keyword.get(opts, :redaction)
     outcome = Keyword.get(opts, :outcome, %{})
+    recorded_at_ms = Keyword.get(opts, :recorded_at_ms)
 
     RecordingTasks.start(fn ->
       records =
         rows
         |> build_execution_records(exchange_id, tenant_id, redaction)
         |> Enum.map(&Map.merge(&1, outcome))
+        |> put_ids(exchange_id, recorded_at_ms)
 
       with true <- Pipelines.ExecutionBuffer.available?(),
            :ok <- Pipelines.ExecutionBuffer.enqueue(records) do
@@ -2292,6 +2295,9 @@ defmodule Alternera.Pipelines.Engine do
   end
 
   def save_pipeline_executions(_, _, _, _), do: :ok
+
+  defp put_ids(records, _exchange_id, nil), do: records
+  defp put_ids(records, exchange_id, at_ms), do: PipelineHook.put_ids(records, exchange_id, at_ms)
 
   @doc """
   Writes one exchange's execution records (`build_execution_records/3`).

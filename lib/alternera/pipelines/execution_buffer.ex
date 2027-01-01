@@ -59,6 +59,7 @@ defmodule Alternera.Pipelines.ExecutionBuffer do
   alias Alternera.Proxy.RecordingBufferTables
   alias Alternera.Proxy.RecordingFlusher
   alias Alternera.Proxy.RecordingRetry
+  alias Alternera.Proxy.RecordingSpool
   alias Alternera.Proxy.RecordingWatermark
   alias Alternera.StreamBuffer
 
@@ -174,6 +175,32 @@ defmodule Alternera.Pipelines.ExecutionBuffer do
 
   @impl RecordingFlusher
   def select_ids(max), do: RecordingFlusher.ids(__MODULE__, @buffer_table, max)
+
+  @impl RecordingFlusher
+  def spoolable(max, accept?) do
+    RecordingFlusher.pick(
+      @buffer_table,
+      {:"$1", {%{tenant_id: :"$2"}, :_, :_}},
+      max,
+      &accept?.(Ecto.UUID.load!(&1))
+    )
+  end
+
+  @impl RecordingFlusher
+  def spool_chunk(tenant, ids, opts) do
+    rows = Enum.flat_map(ids, &:ets.lookup(@buffer_table, &1))
+    records = Enum.map(rows, fn {_id, {record, _at, _mono}} -> record end)
+    entries = [{:rows, "pipeline_executions", records}]
+
+    case RecordingSpool.append(Ecto.UUID.load!(tenant), length(records), entries, opts) do
+      :ok ->
+        Enum.each(rows, fn {id, {record, at, _mono}} -> durable(id, record, at) end)
+        {:flushed, length(rows)}
+
+      {:error, _reason} ->
+        {:flushed, 0}
+    end
+  end
 
   # One chunk, in its task. A quarantined row counts as done: it is gone.
   @impl RecordingFlusher
