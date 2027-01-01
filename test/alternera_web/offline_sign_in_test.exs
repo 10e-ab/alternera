@@ -305,7 +305,7 @@ defmodule AlterneraWeb.OfflineSignInTest do
       go_away(ctx)
       {_user, token} = offline_session(ctx.email)
       [entry] = Pending.all()
-      sealed = [entry] |> :erlang.term_to_binary() |> Alternera.Vault.encrypt!()
+      sealed = sealed(entry)
       Pending.forget_all()
       assert OfflineSignIn.user(token) == nil
 
@@ -314,6 +314,43 @@ defmodule AlterneraWeb.OfflineSignInTest do
 
       send_as_other({:written, :other@host, [entry.id]})
       refute Pending.any?()
+    end
+
+    test "ends here when it was ended on another node", ctx do
+      turn_on()
+      go_away(ctx)
+      {user, token} = offline_session(ctx.email)
+      [begun] = Pending.all()
+
+      :ok =
+        Pending.add(:signed_out, %{
+          jti: begun.jti,
+          user_id: user.id,
+          expires_at: begun.expires_at
+        })
+
+      ended = Enum.find(Pending.all(), &(&1.kind == :signed_out))
+      Pending.forget_all()
+
+      # This node knows the session, and then hears that it has ended.
+      send_as_other({:entries, :other@host, sealed(begun)})
+      assert OfflineSignIn.user(token).id == user.id
+      send_as_other({:entries, :other@host, sealed(ended)})
+      assert OfflineSignIn.user(token) == nil
+    end
+
+    test "does not begin with a code that was used on another node", ctx do
+      turn_on()
+      go_away(ctx)
+      :ok = Phoenix.PubSub.subscribe(Alternera.PubSub, @topic)
+      {:ok, code} = OfflineSignIn.sign_in(ctx.email, @password, nil)
+      assert {:ok, _user, _token} = OfflineSignIn.exchange(code)
+      assert_receive {:used, _node, id, until}
+
+      # This node has not seen it, until the other tells.
+      :ets.delete(:proxy_sign_in_used, id)
+      send_as_other({:used, :other@host, id, until})
+      assert OfflineSignIn.exchange(code) == :error
     end
 
     test "is written by itself once the database takes writes", ctx do
@@ -325,6 +362,8 @@ defmodule AlterneraWeb.OfflineSignInTest do
       assert purpose(token) == "user"
     end
   end
+
+  defp sealed(entry), do: [entry] |> :erlang.term_to_binary() |> Alternera.Vault.encrypt!()
 
   defp send_as_other(message) do
     Phoenix.PubSub.broadcast(Alternera.PubSub, @topic, message)
