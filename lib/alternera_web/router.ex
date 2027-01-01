@@ -43,7 +43,7 @@ defmodule AlterneraWeb.Router do
     plug :protect_from_forgery
     plug :put_secure_browser_headers
     plug AlterneraWeb.Plugs.PutCspHeaders
-    plug :load_from_session
+    plug AlterneraWeb.Plugs.LoadSessionUser
     plug :require_password_changed
     plug AlterneraWeb.Plugs.EmailChangeByOwner
   end
@@ -111,7 +111,7 @@ defmodule AlterneraWeb.Router do
     plug :protect_from_forgery
     plug :put_secure_browser_headers
     plug AlterneraWeb.Plugs.PutCspHeaders
-    plug :load_from_session
+    plug AlterneraWeb.Plugs.LoadSessionUser
     plug AlterneraWeb.Plugs.RequireAuthenticatedUser
     plug :require_password_changed
     plug AlterneraWeb.Plugs.FeatureDownloads
@@ -126,7 +126,7 @@ defmodule AlterneraWeb.Router do
     plug :protect_from_forgery
     plug :put_secure_browser_headers
     plug AlterneraWeb.Plugs.PutCspHeaders
-    plug :load_from_session
+    plug AlterneraWeb.Plugs.LoadSessionUser
     plug AlterneraWeb.Plugs.RequireSuperAdmin
     plug :require_password_changed
   end
@@ -142,7 +142,7 @@ defmodule AlterneraWeb.Router do
     plug :protect_from_forgery
     plug :put_secure_browser_headers
     plug AlterneraWeb.Plugs.PutCspHeaders
-    plug :load_from_session
+    plug AlterneraWeb.Plugs.LoadSessionUser
     plug AlterneraWeb.Plugs.RequireOperator
     plug :require_password_changed
   end
@@ -251,7 +251,7 @@ defmodule AlterneraWeb.Router do
     pipe_through :browser
 
     # `ash_authentication_live_session`, but the dead render takes the user
-    # `:load_from_session` already verified instead of checking the token
+    # `Plugs.LoadSessionUser` already verified instead of checking the token
     # again (AlterneraWeb.LiveSessionAuth).
     live_session :authenticated_routes,
                  AlterneraWeb.LiveSessionAuth.opts(

@@ -4,7 +4,7 @@ defmodule AlterneraWeb.PageMountQueryCountTest do
   pinned per render on the three busiest pages.
 
   * **Tokens**: the dead render's token is checked once, by the `:browser`
-    pipeline's `:load_from_session`. AshAuthentication's live-session hook
+    pipeline's `Plugs.LoadSessionUser`. AshAuthentication's live-session hook
     used to check it a second time in the same request;
     `AlterneraWeb.LiveSessionAuth` runs that check on the connected
     mount only, where it is the only one.
@@ -74,7 +74,7 @@ defmodule AlterneraWeb.PageMountQueryCountTest do
       dead = drain()
 
       assert dead["tokens"] == 2,
-             "the dead render's token is checked by `:load_from_session` alone " <>
+             "the dead render's token is checked by `Plugs.LoadSessionUser` alone " <>
                "(two queries); got #{dead["tokens"]}"
 
       assert dead["users"] == 1

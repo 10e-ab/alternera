@@ -42,11 +42,24 @@ with the options `AlterneraWeb.LiveSessionAuth.opts/1` builds:
 AshAuthentication's own, with its `on_mount` hook swapped for
 `LiveSessionAuth`. That hook runs AshAuthentication's token check on the
 connected mount only. On the dead render the pipeline's
-`:load_from_session` has just verified the same token in the same
+`Plugs.LoadSessionUser` has just verified the same token in the same
 request, so the hook takes `current_user` from the conn's assigns instead
 of checking it a second time (two queries); a route outside that
-pipeline would find no user there and be sent to sign-in. The pipeline
-loads the session and runs one gate of its own, `require_password_changed`, which redirects the dead render to
+pipeline would find no user there and be sent to sign-in.
+
+AshAuthentication reports a session it could not read as no session, and
+its plug then deletes the token, so one failed query signed the user out.
+Both places therefore go through `AlterneraWeb.SessionUser`: when
+AshAuthentication finds no user for a session that holds a token, the token
+is read again, and only a token that is gone, expired, revoked or not ours,
+or whose user is gone, ends the session. A failed read raises
+`AlterneraWeb.AccessUnreadableError`: a request is answered 503 and its
+session keeps the token, and a connected mount fails, on which the
+LiveView client joins again. `Plugs.ApiSessionAuth` reads the session the
+same way.
+
+The pipeline loads the session and runs one gate of its own,
+`require_password_changed`, which redirects the dead render to
 `/change-password`, exempting only `/change-password`, `/auth`, `/sign-in`
 and `/sign-out` by exact path or true sub-path so a future
 `/sign-in-history` cannot slip through a prefix match. The live session
