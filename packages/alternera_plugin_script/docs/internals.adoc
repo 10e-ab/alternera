@@ -558,8 +558,15 @@ immutable term. Every call runs on the prepared one and drops what it
 leaves, so a global one call sets is not there for the next, and one
 tenant's data is never in another's state.
 
-`json.decode` (`Script.Lua.lua_json_decode/2`, `decode_lazy/3`) builds
-the tables as the script touches them. `:json` reads the whole text first
+`json.decode` (`Script.Lua.lua_json_decode/2`) builds a text of at most
+32,768 bytes (`eager_default_bytes/0`) at once, with the eager decode
+below, unless it is given `{lazy = true}`: on a 9 KB order the lazy
+decode is the dearer one whatever the script does with it (mapped field
+by field 392 microseconds against 172, two fields changed 169 against
+110, three fields read 58 against 62), and it starts to pay for a script
+that reads little between 26 KB (three fields read 123 against 142) and
+51 KB (221 against 313). A longer text (`decode_lazy/3`) is built
+as the script touches it. `:json` reads the whole text first
 with decoders that keep nothing, so a malformed body is refused at the
 call as before. An object or array then comes back as an empty table with
 a lazy metatable, named `json.object` or `json.array` like the marker,
@@ -706,7 +713,7 @@ clears the roots: after a call the messages carry no `json`, and a
 fails as any table returned to a body does).
 
 `json.decode(s, {lazy = false})` and `merge` use the eager decode
-(`decode_to_lua/4`; a text given to `json.decode` that is nested deeper
+(`decode_to_lua/5`; a text given to `json.decode` that is nested deeper
 than `@eager_max_depth`, 256 levels, is decoded lazily instead, since
 `json.encode` refuses tables deeper than 512 and copies a part left as
 its text), which parses the text with Erlang's `:json` and
@@ -720,11 +727,21 @@ call and taken back out whether the text parses or not. Text after the
 value is an error, as Jason made it. What a body of records repeats is
 shared rather than copied per table: the empty array part of an object's
 table (Luerl's `alloc_table/2` gives each a fresh one, 27 words; the
-table is written with `:luerl_heap.set_table/3` instead), each key name,
+table is written into the table store once, with that array, by
+`store_table/4`), each key name,
 and each key order, one list for all objects with the same keys in the
 same order. At most 4,096 of each are shared, so a body whose keys are
 data does not grow the maps without end; a key past the cap is still
-copied out of the text. The shared parts are kept in the Lua state's
+copied out of the text. The eager `json.decode` of a text of
+at most `@own_keys_max_bytes`, 65,536, leaves the key names as the
+parser gives them, pieces of the text, and copies only the names of a
+new key order: looking every key up to share it was a quarter of the
+decode of a 9 KB order, and saves next to nothing at that size. A
+longer text decodes 30 to 45 % faster without sharing too, but a whole
+mapping step with the limit at 1 MB was 20 % slower at 204 and 543 KB
+(5 to 15 % faster at 100 and 136 KB): the names not shared are more
+live words for the mapping that follows. The
+shared parts are kept in the Lua state's
 private `json_shared` map, for both decodes and every level the lazy one
 builds, and go with the call's state; `obj` shares its key orders in the
 same map, keyed by the keys as it was given them, so a script that
@@ -799,7 +816,10 @@ the application's memory for what the call takes in
 and `context`) through `Plugin.Host.claim_held_bytes/2`, in the request
 process, and gives it back when the call ends, at the Script's own
 memory factor (`Script.memory_factor/1`, passed as the `:claim_factor`
-limit), measured with `Plugin.Provisional.HeapPeak` in the sandbox on
+limit; found once when the step is prepared, with whether the source
+builds its body up front, and kept in the step's options as
+`source_claim_factor` and `source_presize`, since both search the
+whole source), measured with `Plugin.Provisional.HeapPeak` in the sandbox on
 9.6 MB of JSON records: 6 times the bytes for a source that hands the
 body on as a string, slices, finds, matches or rewrites it with `gsub`
 and a string (1 to 5); 22 for one that decodes it (`json.decode`, the
@@ -863,13 +883,26 @@ with:
   strings: one over 64 bytes is a reference-counted binary off the
   process heap, and without the flag `s = s .. s` grows without the
   limit ever seeing it.
-* `min_heap_size` of a word per four body bytes, at least 4,096 words
-  and at most half the limit, for a call that builds the whole body as
+* `min_heap_size` of a word per two body bytes, from 98,304 words to
+  1,048,576 (a body of 2 MB; a larger one gets that or a word per four
+  bytes, whichever is more; a body under 8 KB gets twelve words per
+  byte, at least the 32,768 of any call; `Sandbox.presized_words/1`) and at most
+  half the limit, for a call that builds the whole body as
   Lua values up front (the `:presize_heap` limit, which `Plugins.Script`
   sets for a source that calls the `xml` table or
   `json.decode(s, {lazy = false})`, and for a call whose body reaches it
-  as values); any other call, a lazy `json.decode` included, gets the
-  floor. A fresh process
+  as values; for a source with any other `json.decode` it sets
+  `:small_body`, which sizes the heap when the call takes in at most
+  the 32,768 bytes such a decode builds at once); any other call, a
+  lazy `json.decode` included, gets 32,768 words. A call grows to about 18,000 words whatever its script
+  does, and a 9 KB order decoded, mapped and encoded again to 53,000 to
+  75,000: from 4,096 words that mapping collected garbage 17 times (32
+  with a lazy decode), a tenth to a sixth of its time. Against a word
+  per four bytes, a word per two bytes took 7 % off that mapping at
+  9 KB, 13 % at 200 KB, 8 % at 540 KB and 36 % at 1 MB (61 ms to 39),
+  and the call ended at 11 to 20 times the body, within the 22 the step
+  claims; a word per byte took off more (18, 21 and 53 %) but ended at
+  30 to 45 times a body of 200 to 540 KB. A fresh process
   otherwise starts small and collects garbage again and again while the
   Lua tables grow, and the size is memory the process holds from the
   start: on 9.6 MB of JSON decoded and encoded again, a word per byte
@@ -1024,7 +1057,12 @@ body's array of objects (the body itself, or the one array of objects
 inside an object, with a `stream` line naming it), or a template
 returning each element as it is when there is none. In Full body mode,
 for a JSON object or array, it is a chunk that decodes the body into
-`local input = json.decode(res.body, { lazy = false })`, rebuilds it into `local output`
+`local input = json.decode(res.body, { lazy = false })` (after a first
+line, `local obj, map = obj, map`, in an object's starter: the helpers
+it calls as locals, which a call reaches without the lookup among the
+globals, 4 % of the step on a 9 KB order; a root array's starter has
+none, since its function must name nothing of the script's outside it
+to run per record), rebuilds it into `local output`
 and returns `json.encode(output, { omit_nulls = "none", omit_empty =
 false })`, the options spelled out at their defaults, so a
 sample body comes back

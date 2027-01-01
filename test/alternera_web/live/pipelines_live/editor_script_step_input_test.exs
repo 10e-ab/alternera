@@ -104,6 +104,7 @@ defmodule AlterneraWeb.PipelinesLive.EditorScriptStepInputTest do
   end
 
   @renamed """
+  local obj = obj -- locals are quicker to reach than globals
   local input = json.decode(req.body, { lazy = false })
   local buyer = input.buyer or {}
 
@@ -149,7 +150,8 @@ defmodule AlterneraWeb.PipelinesLive.EditorScriptStepInputTest do
     add_script_to(view, :response)
 
     assert source(view, :response, 0) ==
-             "local input = json.decode(res.body, { lazy = false })\n\nlocal output = obj(\n  \"ok\", input.ok\n)\n" <>
+             "local obj = obj -- locals are quicker to reach than globals\n" <>
+               "local input = json.decode(res.body, { lazy = false })\n\nlocal output = obj(\n  \"ok\", input.ok\n)\n" <>
                "\nreturn json.encode(output, { omit_nulls = \"none\", omit_empty = false })\n"
   end
 

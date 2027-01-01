@@ -221,16 +221,32 @@ defmodule Alternera.Plugins.Script do
 
   # A call whose body reaches the script as Lua values (a target that is
   # not a string) is decoded by the sandbox whatever the source says.
-  defp claim_factor(_source, :value), do: @decoding_factor
-  defp claim_factor(source, _mode), do: memory_factor(%{"source" => source})
+  defp claim_factor(_opts, :value), do: @decoding_factor
+
+  defp claim_factor(opts, _mode),
+    do:
+      Map.get_lazy(opts, :source_claim_factor, fn -> memory_factor(%{"source" => opts.source}) end)
 
   # Only a call that builds the whole body as Lua values up front gets a
   # heap sized for it (`Script.Sandbox`): one that parses XML, or whose
   # body reaches it as values. `json.decode` builds only what the script
-  # touches (`Lua.decode_lazy/3`) unless it is given `{lazy = false}`, and
-  # a call that keeps the body a string needs none.
-  defp presize_heap?(_source, :value), do: true
-  defp presize_heap?(source, _mode), do: String.contains?(source, "xml.") or eager_decode?(source)
+  # touches (`Lua.decode_lazy/3`) unless it is given `{lazy = false}` or
+  # the text is small, and a call that keeps the body a string needs none.
+  defp presize_heap(_opts, :value), do: true
+
+  defp presize_heap(opts, _mode),
+    do: Map.get_lazy(opts, :source_presize, fn -> source_presize(opts.source) end)
+
+  # `:small_body` for a source with a `json.decode` that leaves the choice
+  # to the size: the sandbox sizes the heap when the call takes in no more
+  # than `Lua.eager_default_bytes/0`, which such a decode builds at once.
+  defp source_presize(source) do
+    cond do
+      String.contains?(source, "xml.") or eager_decode?(source) -> true
+      String.contains?(source, "json.decode") -> :small_body
+      true -> false
+    end
+  end
 
   # `json.decode(s, {lazy = false})`, which builds every table up front,
   # written in the call; options passed in a variable are not seen, and
@@ -357,7 +373,21 @@ defmodule Alternera.Plugins.Script do
   end
 
   @impl true
-  def settings_opts(cast), do: Settings.opts(cast)
+  def settings_opts(cast), do: cast |> Settings.opts() |> with_source_facts()
+
+  # What a run's limits take from the source alone, found once when the
+  # step is prepared: both are searches of the whole source, two of them
+  # regular expressions, and cost a 2 KB script about 14 microseconds on
+  # every call.
+  defp with_source_facts({:ok, %{source: source} = opts}) when is_binary(source) do
+    {:ok,
+     Map.merge(opts, %{
+       source_claim_factor: memory_factor(%{"source" => source}),
+       source_presize: source_presize(source)
+     })}
+  end
+
+  defp with_source_facts(result), do: result
 
   @impl true
   def outputs, do: Settings.outputs()
@@ -757,11 +787,11 @@ defmodule Alternera.Plugins.Script do
       else: env
   end
 
-  defp run_limits(context, source, env) do
+  defp run_limits(context, opts, env) do
     context
     |> Map.get(:script_limits, [])
-    |> Keyword.put_new(:claim_factor, claim_factor(source, env.mode))
-    |> Keyword.put_new(:presize_heap, presize_heap?(source, env.mode))
+    |> Keyword.put_new(:claim_factor, claim_factor(opts, env.mode))
+    |> Keyword.put_new(:presize_heap, presize_heap(opts, env.mode))
     # The tenant's script cache keeps the state.
     |> Keyword.put_new(:tenant_id, Map.get(context, :tenant_id))
     |> then(fn limits ->
@@ -789,7 +819,7 @@ defmodule Alternera.Plugins.Script do
       |> with_docs(docs, opts.direction, whole_body?)
       |> with_records(opts, whole_body?)
 
-    limits = run_limits(context, source, env)
+    limits = run_limits(context, opts, env)
     calls = calls(context, opts, env.mode)
     started = System.monotonic_time(:microsecond)
     {result, calls} = run_source({source, hash}, auto, env, limits, calls, context)

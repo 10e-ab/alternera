@@ -41,10 +41,71 @@ defmodule Alternera.ScriptConformance do
     content_type: "application/json"
   }
 
-  @doc "The engines every case runs on: the one that ships."
-  def engines, do: [:luerl]
+  @doc """
+  The engines every case runs on: the one that ships, as the case is
+  written and again with every `json.decode(s)` asking for the lazy
+  decode (`lazy_form/1`). Without the option a text up to
+  `Script.Lua.eager_default_bytes/0` is built at once, and every case's
+  body is that small: the second run holds the lazy decode to the same
+  expectations.
+  """
+  def engines, do: [:luerl, :luerl_lazy]
+
+  @doc """
+  `source` with `{lazy = true}` added to every `json.decode` call that
+  has one argument, on the same line.
+  """
+  @spec lazy_form(String.t()) :: String.t()
+  def lazy_form(source), do: lazy_form(source, [])
+
+  @call "json.decode("
+
+  defp lazy_form(@call <> rest, done) do
+    case one_argument(rest, 0, nil, []) do
+      {:ok, argument, rest} ->
+        lazy_form(rest, [")", "{lazy = true}", ", ", lazy_form(argument), @call | done])
+
+      :other ->
+        lazy_form(rest, [@call | done])
+    end
+  end
+
+  defp lazy_form(<<byte, rest::binary>>, done), do: lazy_form(rest, [<<byte>> | done])
+  defp lazy_form(<<>>, done), do: done |> Enum.reverse() |> IO.iodata_to_binary()
+
+  # The text up to the call's closing bracket, when no comma stands
+  # outside brackets and quotes in it: `{:ok, argument, rest}`.
+  defp one_argument(<<?\\, byte, rest::binary>>, depth, quote, seen) when quote != nil,
+    do: one_argument(rest, depth, quote, [byte, ?\\ | seen])
+
+  defp one_argument(<<quote, rest::binary>>, depth, quote, seen),
+    do: one_argument(rest, depth, nil, [quote | seen])
+
+  defp one_argument(<<byte, rest::binary>>, depth, quote, seen) when quote != nil,
+    do: one_argument(rest, depth, quote, [byte | seen])
+
+  defp one_argument(<<byte, rest::binary>>, depth, nil, seen) when byte in [?', ?"],
+    do: one_argument(rest, depth, byte, [byte | seen])
+
+  defp one_argument(<<byte, rest::binary>>, depth, nil, seen) when byte in [?(, ?{, ?[],
+    do: one_argument(rest, depth + 1, nil, [byte | seen])
+
+  defp one_argument(<<?), rest::binary>>, 0, nil, seen),
+    do: {:ok, seen |> Enum.reverse() |> IO.iodata_to_binary(), rest}
+
+  defp one_argument(<<byte, rest::binary>>, depth, nil, seen) when byte in [?), ?}, ?]],
+    do: one_argument(rest, depth - 1, nil, [byte | seen])
+
+  defp one_argument(<<?,, _rest::binary>>, 0, nil, _seen), do: :other
+
+  defp one_argument(<<byte, rest::binary>>, depth, nil, seen),
+    do: one_argument(rest, depth, nil, [byte | seen])
+
+  defp one_argument(<<>>, _depth, _quote, _seen), do: :other
 
   @doc "Runs one case on `engine`; the normalised result."
+  def run(c, :luerl_lazy), do: run(%{c | source: lazy_form(c.source)}, :luerl)
+
   def run(%{source: source} = c, engine) do
     settings =
       Map.merge(
@@ -79,7 +140,7 @@ defmodule Alternera.ScriptConformance do
   `pairs` order, what save refuses) or to a result of its own
   (`native:`, where the host rewrites 5.4's text: error positions).
   """
-  def expect(c, :luerl), do: c.expect
+  def expect(c, engine) when engine in [:luerl, :luerl_lazy], do: c.expect
   def expect(%{native: :luerl} = c, :native), do: c.expect
 
   def expect(c, :native) do

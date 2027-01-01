@@ -12,9 +12,11 @@ defmodule Alternera.Plugins.Script.Sandbox do
       flag a doubling string (`s = s .. s`) grows without the limit ever
       seeing it. `error_logger: false` keeps a kill out of the crash log;
       it is logged by the plugin instead, once, without the body.
-    * gets a `min_heap_size` scaled to the body (a word per four bytes,
-      within a floor and half the maximum) when the script builds it as
-      Lua values up front (`:presize_heap`, which `Plugins.Script` sets for
+    * gets a `min_heap_size` of 32,768 words, or one scaled to the body
+      (a word per two bytes from 98,304 words to 1,048,576, a word per
+      four bytes past that, twelve words per byte under 8 KB, at most
+      half the maximum; `presized_words/1`)
+      when the script builds it as Lua values up front (`:presize_heap`, which `Plugins.Script` sets for
       a source that calls the `xml` table or `json.decode(s, {lazy =
       false})`, and for a value target; a lazy `json.decode` builds only
       what the script touches). A fresh process otherwise starts small and
@@ -24,8 +26,7 @@ defmodule Alternera.Plugins.Script.Sandbox do
       at 24 times the body in 0.6 s, a word per four bytes at 17 in 1.0 s,
       none at 16 in 1.4 s (at two words per byte, before `json.decode`
       shared what a body of records repeats, it was 49). A script that
-      hands the body on as a string gets the floor and peaks near the
-      body's own size.
+      hands the body on as a string gets the lower floor.
     * fetches or prepares the script's state (`Script.Cache`), runs it on
       the exchange it gets (`Script.Lua.run/3`, which never decodes a body;
       a script that calls `json.decode` does that inside the limits too),
@@ -100,7 +101,32 @@ defmodule Alternera.Plugins.Script.Sandbox do
   require Logger
 
   @timeout_ms 10_000
-  @min_heap_floor_words 4_096
+  # The heap a call starts with at least, in words. A call grows to about
+  # 18,000 words whatever its script does (the run's own bookkeeping), and a
+  # 9 KB JSON body decoded, mapped and encoded again to 53,000 to 75,000. From
+  # 4,096 words that mapping collected garbage 17 times (32 times with a
+  # lazy decode), a tenth to a sixth of its time; from these it does so
+  # twice, or not at all when the body is built up front.
+  @min_heap_floor_words 32_768
+
+  # A call that builds the body up front starts with a word per two body
+  # bytes, from 98,304 words to 1,048,576 (8 MB, a body of 2 MB); a larger
+  # body gets that or a word per four bytes, whichever is more. On an
+  # order mapped field by field that took, against a word per four bytes,
+  # 7 % off the time at 9 KB, 13 % at 200 KB, 8 % at 540 KB and 36 % at
+  # 1 MB (61 ms to 39), and the call ended at 11 to 20 times the body,
+  # within the 22 the step claims (`Plugins.Script.memory_factor/1`). A
+  # word per byte took off 18, 21 and 53 % but ended at 30 to 45 times a
+  # body of 200 to 540 KB.
+  #
+  # A body under 8 KB gets twelve words per byte instead, and never less
+  # than any call's floor: the 98,304 words that serve a 9 KB order are
+  # memory a body of a few hundred bytes never fills, held by every call
+  # that is running at once.
+  @presized_floor_words 98_304
+  @presized_small_words_per_byte 12
+  @presized_bytes_per_word 2
+  @presized_max_words 1_048_576
   @min_heap_bytes_per_word 4
   @poll_ms 10
 
@@ -192,7 +218,7 @@ defmodule Alternera.Plugins.Script.Sandbox do
         error_logger: false,
         include_shared_binaries: true
       },
-      min_heap_size: min_heap_words(presized_bytes(limits, body_bytes), max_heap)
+      min_heap_size: start_heap_words(limits, body_bytes, max_heap)
     ]
 
     caller = self()
@@ -707,10 +733,39 @@ defmodule Alternera.Plugins.Script.Sandbox do
     end
   end
 
-  # The bytes the heap is sized for up front: the body's, for a call that
-  # decodes it (`:presize_heap`, true unless the caller says otherwise).
-  defp presized_bytes(limits, body_bytes),
-    do: if(Keyword.get(limits, :presize_heap, true), do: body_bytes, else: 0)
+  # The heap a call starts with, in words: sized for the body when the
+  # caller says the call builds it up front (`:presize_heap`; with
+  # `:small_body` only when it takes in what a plain `json.decode` builds
+  # at once), else the floor. A caller that says nothing gets the floor.
+  defp start_heap_words(limits, body_bytes, max_heap) do
+    presize? =
+      case Keyword.get(limits, :presize_heap, false) do
+        :small_body -> body_bytes <= Lua.eager_default_bytes()
+        presize? -> presize?
+      end
+
+    if presize?,
+      do: min(presized_words(body_bytes), div(max_heap, 2)),
+      else: min_heap_words(0, max_heap)
+  end
+
+  @doc false
+  # The heap a call that builds its body up front starts with, before the
+  # limit's half caps it.
+  @spec presized_words(non_neg_integer()) :: pos_integer()
+  def presized_words(body_bytes) do
+    by_two = div(body_bytes, @presized_bytes_per_word)
+
+    if by_two <= @presized_max_words,
+      do: max(by_two, small_body_words(body_bytes)),
+      else: max(div(body_bytes, @min_heap_bytes_per_word), @presized_max_words)
+  end
+
+  defp small_body_words(body_bytes) do
+    (body_bytes * @presized_small_words_per_byte)
+    |> max(@min_heap_floor_words)
+    |> min(@presized_floor_words)
+  end
 
   @doc false
   # A word per four body bytes, at least the floor, at most half the

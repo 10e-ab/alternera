@@ -79,6 +79,7 @@ defmodule Alternera.Plugins.ScriptStarterTest do
       ~s({"latitude": 1.5, "current_units": {"time": "x"}, "items": [{"id": 1, "name": "a"}]})
 
     assert starter!(body) == """
+           local obj, map = obj, map -- locals are quicker to reach than globals
            local input = json.decode(res.body, { lazy = false })
            local current_units = input.current_units or {}
 
@@ -104,9 +105,14 @@ defmodule Alternera.Plugins.ScriptStarterTest do
   test "a sample over 100 KiB is decoded as it is read, a smaller one at once" do
     eager = "local input = json.decode(res.body, { lazy = false })\n"
     plain = "local input = json.decode(res.body)\n"
+    # An object's starter holds its helpers in locals first; an array's,
+    # which runs per record, does not.
+    helpers = "local obj = obj -- locals are quicker to reach than globals\n"
 
-    for {open, close} <- [{~s({"a": "), ~s("})}, {~s([{"a": "), ~s("}])}] do
+    for {open, close, first} <- [{~s({"a": "), ~s("}), helpers}, {~s([{"a": "), ~s("}]), ""}] do
       fill = 102_400 - byte_size(open <> close)
+      eager = first <> eager
+      plain = first <> plain
       assert {:ok, ^eager <> _rest} = source(open <> String.duplicate("x", fill) <> close)
       assert {:ok, ^plain <> _rest} = source(open <> String.duplicate("x", fill + 1) <> close)
     end
@@ -291,7 +297,8 @@ defmodule Alternera.Plugins.ScriptStarterTest do
     source = starter!(~s({"a": 1}))
 
     assert source ==
-             "local input = json.decode(res.body, { lazy = false })\n\nlocal output = obj(\n  \"a\", input.a\n)\n" <>
+             "local obj = obj -- locals are quicker to reach than globals\n" <>
+               "local input = json.decode(res.body, { lazy = false })\n\nlocal output = obj(\n  \"a\", input.a\n)\n" <>
                "\nreturn json.encode(output, { omit_nulls = \"none\", omit_empty = false })\n"
   end
 
@@ -307,8 +314,7 @@ defmodule Alternera.Plugins.ScriptStarterTest do
   end
 
   test "the JSON starter for JSON, return res.body for any other body" do
-    assert {:ok, "local input = json.decode(res.body, { lazy = false })" <> _rest} =
-             source(~s({"a": {"b": 1}}))
+    assert {:ok, "local obj = obj" <> _rest} = source(~s({"a": {"b": 1}}))
 
     for body <- ["not json", "a=1&b=2", "42", ~s("text"), "null", <<0, 255, 254>>] do
       assert source(body) == {:ok, "return res.body\n"}
@@ -509,8 +515,7 @@ defmodule Alternera.Plugins.ScriptStarterTest do
     end
 
     test "JSON first; a body that is not XML is return res.body" do
-      assert {:ok, "local input = json.decode(res.body, { lazy = false })" <> _rest} =
-               source(~s({"a": 1}))
+      assert {:ok, "local obj = obj" <> _rest} = source(~s({"a": 1}))
 
       assert Starter.from_xml("not xml") == :error
       assert Starter.from_xml("<!DOCTYPE a><a/>") == :error

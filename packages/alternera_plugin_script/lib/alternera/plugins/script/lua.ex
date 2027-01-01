@@ -2237,6 +2237,13 @@ defmodule Alternera.Plugins.Script.Lua do
   # whose keys are data (an object keyed by ids) would only grow the maps.
   @max_shared 4_096
 
+  # The longest text the eager `json.decode` reads without sharing its
+  # key names (`decode_to_lua/5`). A longer one decodes 30 to 45 % faster
+  # without sharing too, but the mapping that follows then has more live
+  # words to carry: with the limit at 1 MB a whole mapping step was 5 to
+  # 15 % faster at 100 and 136 KB and 20 % slower at 204 and 543 KB.
+  @own_keys_max_bytes 65_536
+
   @doc false
   # `json.decode`: the text parsed by Erlang's `:json` straight into Luerl
   # tables, each built as its object or array closes, so the decoded value
@@ -2268,12 +2275,36 @@ defmodule Alternera.Plugins.Script.Lua do
   # With `max_depth` a text nested deeper answers `{:error, :too_deep}`. A
   # container's entries carry its depth at their head for that: the
   # parser gives a container's start only what its parent has so far.
-  @spec decode_to_lua(binary(), tuple(), markers(), pos_integer() | :infinity) ::
-          {:ok, term(), tuple()} | {:error, String.t() | :too_deep}
-  def decode_to_lua(text, st, markers, max_depth \\ :infinity) do
+  #
+  # With `keys` as `:as_read` a key name is left as the parser gives it, a
+  # piece of `text`, and only a new key order's names are copied (the
+  # orders outlive the call in a worker that runs a script per record, and
+  # would hold each record's text). Looking every key up to share it is a
+  # quarter of the time on a small text, where it saves next to nothing:
+  # `decode_eager/3` asks for it up to `@own_keys_max_bytes`.
+  @spec decode_to_lua(
+          binary(),
+          tuple(),
+          markers(),
+          pos_integer() | :infinity,
+          :shared | :as_read
+        ) :: {:ok, term(), tuple()} | {:error, String.t() | :too_deep}
+  def decode_to_lua(text, st, markers, max_depth \\ :infinity, keys \\ :shared)
+
+  def decode_to_lua(text, st, markers, max_depth, key_names) do
     %{keys: keys, shapes: shapes, empty_array: empty_array} = shared_of(st)
     %{array_mt: array_mt, object_mt: object_mt} = markers
     Process.put(@decoding, {st, :luerl.get_private(@order, st), keys, shapes})
+    copy_order? = key_names == :as_read
+
+    object_push =
+      case key_names do
+        :shared ->
+          fn key, value, [depth | entries] -> [depth, {shared_key(key), value} | entries] end
+
+        :as_read ->
+          fn key, value, [depth | entries] -> [depth, {key, value} | entries] end
+      end
 
     decoders = %{
       null: markers.null,
@@ -2283,11 +2314,9 @@ defmodule Alternera.Plugins.Script.Lua do
         {decoded_array(values, array_mt), parent}
       end,
       object_start: &deeper(&1, max_depth),
-      object_push: fn key, value, [depth | entries] ->
-        [depth, {shared_key(key), value} | entries]
-      end,
+      object_push: object_push,
       object_finish: fn [_depth | entries], parent ->
-        {decoded_object(entries, empty_array, object_mt), parent}
+        {decoded_object(entries, empty_array, object_mt, copy_order?), parent}
       end
     }
 
@@ -2352,11 +2381,11 @@ defmodule Alternera.Plugins.Script.Lua do
   # first appearances: the one list every object of that shape shares,
   # found by the keys as they stand, so only a shape's first object (and
   # one that repeats a key) pays for the check for repeats.
-  defp decoded_object(entries, empty_array, metatable) do
+  defp decoded_object(entries, empty_array, metatable, copy_order?) do
     {st, orders, keys, shapes} = Process.get(@decoding)
     {dict, names} = object_dict(entries, :ttdict.new(), [])
 
-    {order, shapes} = shape_order(names, shapes)
+    {order, shapes} = shape_order(names, shapes, copy_order?)
     {tref, st} = store_table(st, empty_array, dict, metatable)
     Process.put(@decoding, {st, Map.put(orders, tref, order), keys, shapes})
     tref
@@ -2366,7 +2395,10 @@ defmodule Alternera.Plugins.Script.Lua do
   # first appearance, as the one list every object of that shape shares
   # (`shapes`, which holds at most `@max_shared`). A list already there
   # has no repeats, so finding `names` itself skips the check for them.
-  defp shape_order(names, shapes) do
+  #
+  # With `copy?` a list that is kept gets names of its own: they came as
+  # pieces of the text being decoded, which the kept list would hold.
+  defp shape_order(names, shapes, copy? \\ false) do
     case shapes do
       %{^names => order} ->
         {order, shapes}
@@ -2375,9 +2407,15 @@ defmodule Alternera.Plugins.Script.Lua do
         order = Enum.uniq(names)
 
         case shapes do
-          %{^order => kept} -> {kept, shapes}
-          _new when map_size(shapes) >= @max_shared -> {order, shapes}
-          _new -> {order, Map.put(shapes, order, order)}
+          %{^order => kept} ->
+            {kept, shapes}
+
+          _new when map_size(shapes) >= @max_shared ->
+            {order, shapes}
+
+          _new ->
+            order = if copy?, do: Enum.map(order, &:binary.copy/1), else: order
+            {order, Map.put(shapes, order, order)}
         end
     end
   end
@@ -3384,8 +3422,25 @@ defmodule Alternera.Plugins.Script.Lua do
 
   # A table as JSON reads it: an array's values, 1..n, or an object's
   # entries in their recorded order and then the keys the script added.
-  defp table_entries(tref, ctx) do
-    table(a: array, d: dict, meta: meta) = :luerl_heap.get_table(tref, ctx.st)
+  #
+  # An object as `json.decode` and `obj` leave it, its keys all in its
+  # recorded order and nothing at an index, is read by that order alone,
+  # without the two lists of everything the table holds.
+  defp table_entries(tref, %{markers: %{object_mt: object_mt}} = ctx) do
+    case :luerl_heap.get_table(tref, ctx.st) do
+      table(a: array, d: dict, meta: ^object_mt) = table ->
+        ordered = ordered_entries(Map.get(ctx.orders, tref, []), dict)
+
+        if :array.sparse_size(array) == 0 and length(ordered) == :ttdict.size(dict),
+          do: {:object, ordered},
+          else: any_table_entries(tref, table, ctx)
+
+      table ->
+        any_table_entries(tref, table, ctx)
+    end
+  end
+
+  defp any_table_entries(tref, table(a: array, d: dict, meta: meta), ctx) do
     indexed = :array.sparse_to_orddict(array)
     keyed = :ttdict.to_list(dict)
 
@@ -3558,12 +3613,37 @@ defmodule Alternera.Plugins.Script.Lua do
 
   defp write_scalar(value, acc), do: <<acc::binary, JsonPath.scalar_text(value)::binary>>
 
-  defp plain_text?(<<byte, rest::binary>>)
-       when byte >= 0x20 and byte < 0x7F and byte != ?" and byte != ?\\,
-       do: plain_text?(rest)
+  #
+  # Seven bytes are tested at a time, as one integer that stays a small
+  # one: a byte's top bit comes out set where the byte is 0x7F or more
+  # (adding one), under 0x20 (taking 0x20 away), or a quote or backslash
+  # (zero after an exclusive or, taking one away). A borrow can only come
+  # from a byte that is itself a hit, so "none" is exact.
+  @ones 0x01010101010101
+  @tops 0x80808080808080
 
-  defp plain_text?(<<>>), do: true
-  defp plain_text?(_other), do: false
+  defp plain_text?(<<word::56, rest::binary>>) do
+    quotes = Bitwise.bxor(word, ?" * @ones)
+    slashes = Bitwise.bxor(word, ?\\ * @ones)
+
+    hits =
+      (word + @ones)
+      |> Bitwise.bor(word)
+      |> Bitwise.bor(Bitwise.band(word - 0x20 * @ones, Bitwise.bnot(word)))
+      |> Bitwise.bor(Bitwise.band(quotes - @ones, Bitwise.bnot(quotes)))
+      |> Bitwise.bor(Bitwise.band(slashes - @ones, Bitwise.bnot(slashes)))
+
+    Bitwise.band(hits, @tops) == 0 and plain_text?(rest)
+  end
+
+  defp plain_text?(rest), do: plain_bytes?(rest)
+
+  defp plain_bytes?(<<byte, rest::binary>>)
+       when byte >= 0x20 and byte < 0x7F and byte != ?" and byte != ?\\,
+       do: plain_bytes?(rest)
+
+  defp plain_bytes?(<<>>), do: true
+  defp plain_bytes?(_other), do: false
 
   defp object_key(key) when is_binary(key), do: key
   defp object_key(key) when is_integer(key), do: Integer.to_string(key)
@@ -3884,18 +3964,28 @@ defmodule Alternera.Plugins.Script.Lua do
 
   @doc false
   # `json.decode(s)` builds a table when the script first touches it
-  # (`decode_lazy/3`); `json.decode(s, {lazy = false})` builds them all at
-  # once (`decode_to_lua/3`), for a script that reads all of the body and
-  # would rather not pay for the level scans. A text nested deeper than
+  # (`decode_lazy/3`), unless the text is at most `eager_default_bytes/0`,
+  # which is built at once; `json.decode(s, {lazy = false})` builds them
+  # all at once whatever the size (`decode_to_lua/5`), for a script that
+  # reads all of the body and would rather not pay for the level scans,
+  # and `{lazy = true}` builds none. A text nested deeper than
   # `@eager_max_depth` is decoded lazily all the same: `json.encode` refuses
   # tables deeper than `@max_depth`, and a part left as its text has no
   # such limit.
   def lua_json_decode([text | rest], st) when is_binary(text) do
     decode =
       case option(rest, "lazy", "json.decode", st) do
-        lazy when lazy in [nil, true] -> &decode_lazy/3
-        false -> &decode_eager/3
-        _other -> lua_error("json.decode: lazy must be true or false", st)
+        nil ->
+          if byte_size(text) <= eager_default_bytes(), do: &decode_eager/3, else: &decode_lazy/3
+
+        true ->
+          &decode_lazy/3
+
+        false ->
+          &decode_eager/3
+
+        _other ->
+          lua_error("json.decode: lazy must be true or false", st)
       end
 
     case decode.(text, st, :luerl.get_private(@markers, st)) do
@@ -3906,8 +3996,19 @@ defmodule Alternera.Plugins.Script.Lua do
 
   def lua_json_decode(_args, st), do: lua_error("json.decode: expects a string", st)
 
+  @doc false
+  # The longest text a `json.decode(s)` without the option builds at once.
+  # On an order of 9 KB the lazy decode is the dearer one whatever the
+  # script does with it: mapped field by field 392 microseconds against
+  # 172, two fields changed 169 against 110, three fields read 58 against
+  # 62. At 26 KB three fields read cost 142 against 123 and the mapping
+  # 547 against 942; at 51 KB 313 against 221.
+  def eager_default_bytes, do: 32_768
+
   defp decode_eager(text, st, markers) do
-    with {:error, :too_deep} <- decode_to_lua(text, st, markers, @eager_max_depth),
+    keys = if byte_size(text) <= @own_keys_max_bytes, do: :as_read, else: :shared
+
+    with {:error, :too_deep} <- decode_to_lua(text, st, markers, @eager_max_depth, keys),
          do: decode_lazy(text, st, markers)
   end
 
