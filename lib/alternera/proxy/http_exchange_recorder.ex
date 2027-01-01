@@ -792,7 +792,9 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   # work after the insert, and what the row does not hold as the monitor
   # reads it (atoms, and what has no column). The rest of a live row is read
   # off the database row when somebody watches (`live_exchange/2`), so that
-  # the table holds the headers once.
+  # the table holds the headers once. Read strictly: both attrs builders
+  # (`build_exchange_attrs/7`, `build_failed_exchange_attrs/6`) set every key
+  # here, and a new one must, or its exchanges are logged and not recorded.
   defp buffered_exchange(attrs, record_id, environment_id) do
     %{
       id: record_id,
