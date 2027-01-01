@@ -136,7 +136,8 @@ defmodule Alternera.Proxy.SignInCopy.Pending do
 
   @doc """
   Takes the one use of a code that is good for `ttl_ms`: true the first time.
-  The other nodes are told, so a code is used up on all of them.
+  The other nodes are told, so a code is used up on all of them, but for the
+  moment that takes: two nodes given the same code at once can both take it.
   """
   @spec use_once(String.t(), pos_integer()) :: boolean()
   def use_once(id, ttl_ms) do
