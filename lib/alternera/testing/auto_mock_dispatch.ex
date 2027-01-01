@@ -114,7 +114,9 @@ defmodule Alternera.Testing.AutoMockDispatch do
         :ok
 
       client_may_mutate?(reverse, auth_info, tenant_id) ->
-        dispatch_mutation(exchange_view, headers_map, tenant_id, request_data, opts[:only])
+        # Built here, for the few requests that ask for a mock.
+        view = if is_function(exchange_view, 0), do: exchange_view.(), else: exchange_view
+        dispatch_mutation(view, headers_map, tenant_id, request_data, opts[:only])
 
       true ->
         Logger.info(

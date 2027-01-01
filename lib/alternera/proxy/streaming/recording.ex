@@ -1040,7 +1040,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
     scope = DataRedactor.scope(ctx.tenant_id, acc.directives)
 
     # Field-for-field what `ProxyMonitorLive.HttpTab.build_pending_exchange/1`
-    # reads off the broadcast. Redacted with the same calls `do_emit/2` uses so
+    # reads off the broadcast. Redacted with the same calls `do_emit/3` uses so
     # the pending row can never show a header or query param the completed row
     # would mask.
     pending = %{
@@ -1093,9 +1093,13 @@ defmodule Alternera.Proxy.Streaming.Recording do
   No-op when `ctx.tenant_id` is `nil` (matches the legacy guard).
   Wrapped in `try/rescue` so a recorder failure can never affect
   forwarding.
+
+  `view: :lazy` in `opts` returns the view as a function that builds it.
   """
-  @spec emit(Accumulator.t(), ctx()) :: {:ok, map()} | :noop
-  def emit(%Accumulator{} = acc, %{tenant_id: nil}) do
+  @spec emit(Accumulator.t(), ctx(), keyword()) :: {:ok, map() | (-> map())} | :noop
+  def emit(acc, ctx, opts \\ [])
+
+  def emit(%Accumulator{} = acc, %{tenant_id: nil}, _opts) do
     acc = discard_cache_fill(acc, "aborted")
     finish_response_decompressor(acc)
     :noop
@@ -1104,14 +1108,14 @@ defmodule Alternera.Proxy.Streaming.Recording do
   # Internal-token replays that opted out of recording: skip the row AND the
   # throughput telemetry, so a throwaway replay is fully invisible. Normal
   # traffic never sets this key (absent ⇒ record).
-  def emit(%Accumulator{} = acc, %{record_exchange: false} = ctx) do
+  def emit(%Accumulator{} = acc, %{record_exchange: false} = ctx, _opts) do
     acc = discard_cache_fill(acc, "aborted")
     count_simulated(acc, ctx)
     finish_response_decompressor(acc)
     :noop
   end
 
-  def emit(%Accumulator{} = acc, ctx) when is_map(ctx) do
+  def emit(%Accumulator{} = acc, ctx, opts) when is_map(ctx) do
     # A response cache's copy the door did not store by now is given up:
     # the body did not end cleanly (`finish_cache_fill/1`).
     acc = discard_cache_fill(acc, "aborted")
@@ -1164,7 +1168,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
     try do
       case recording_gate(acc, ctx) do
         :admit ->
-          do_emit(acc, ctx)
+          do_emit(acc, ctx, opts)
 
         :rate_limited ->
           count_rate_limited_passthrough(acc, ctx)
@@ -1183,7 +1187,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
         :head_only ->
           # Declined to the caller, as above: a view without its bodies would
           # make an empty mock of the exchange.
-          {:ok, _view} = acc |> without_bodies() |> do_emit(head_only(ctx))
+          {:ok, _view} = acc |> without_bodies() |> do_emit(head_only(ctx), opts)
           :noop
       end
     rescue
@@ -1747,7 +1751,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
 
   ## ── internals ──────────────────────────────────────────────────────────
 
-  defp do_emit(acc, ctx) do
+  defp do_emit(acc, ctx, opts) do
     %{
       method: method,
       scheme: scheme,
@@ -1783,10 +1787,9 @@ defmodule Alternera.Proxy.Streaming.Recording do
     {_resp_pseudo, resp_regular} =
       Enum.split_with(acc.response_headers, fn {k, _} -> match?(<<?:, _::binary>>, k) end)
 
-    # Redacted here too: the async commit path re-redacts (idempotent), but
-    # the synchronous thin view handed to auto-mock creation consumes this
-    # map directly and would otherwise persist unredacted response headers
-    # into mocks.
+    # The only redaction the response headers get: the recorder leaves them
+    # alone (`headers_redacted` in `build_response_struct`), and the view a
+    # mock is made from takes this map as it is.
     response_headers_map =
       resp_regular
       |> headers_to_map(acc.response_names)
@@ -2018,7 +2021,9 @@ defmodule Alternera.Proxy.Streaming.Recording do
     case HttpExchangeRecorder.build_and_record_async(
            prepared_request,
            response_struct,
-           response_time_us
+           response_time_us,
+           0,
+           opts
          ) do
       {:ok, view} -> {:ok, view}
       {:error, _} -> :noop
@@ -2123,6 +2128,9 @@ defmodule Alternera.Proxy.Streaming.Recording do
         # `is_truncated` had to be dropped so the recorder could redact. See
         # `realize_body_if_needed/4`.
         body_truncated: response_body_truncated?,
+        # The recorder redacts them no second time. Not for a token fetch:
+        # what `CredentialRedaction` put in them goes through it again.
+        headers_redacted: Map.get(ctx, :redact_credentials) != true,
         # Feature 038: who ended the exchange, where and why. The byte pair
         # is filled in by the second step of the feature.
         termination: termination,
@@ -2311,7 +2319,7 @@ defmodule Alternera.Proxy.Streaming.Recording do
   defp maybe_put(map, key, value), do: Map.put(map, key, value)
 
   # Only a TRUE truncation is worth recording; clauses rather than `|| nil` so
-  # `do_emit/2` keeps its branch count down.
+  # `do_emit/3` keeps its branch count down.
   defp put_when_truncated(map, true), do: Map.put(map, :body_truncated, true)
   defp put_when_truncated(map, _), do: map
 

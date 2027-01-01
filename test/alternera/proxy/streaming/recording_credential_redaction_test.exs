@@ -13,6 +13,7 @@ defmodule Alternera.Proxy.Streaming.RecordingCredentialRedactionTest do
 
   alias Alternera.DataRedactor
   alias Alternera.Proxy.Streaming.Recording
+  alias Alternera.SettingsCache
   alias Alternera.TrafficRepo
 
   @moduletag :use_traffic_repo
@@ -24,7 +25,7 @@ defmodule Alternera.Proxy.Streaming.RecordingCredentialRedactionTest do
     %{tenant: create_tenant()}
   end
 
-  defp record(tenant_id, ctx_extra) do
+  defp record(tenant_id, ctx_extra, response_headers \\ []) do
     Recording.start_stream(
       request_headers: [
         {":method", "POST"},
@@ -42,6 +43,7 @@ defmodule Alternera.Proxy.Streaming.RecordingCredentialRedactionTest do
     |> Recording.capture_response_headers([
       {":status", "200"},
       {"content-type", "application/json"}
+      | response_headers
     ])
     |> Recording.capture_response_data(@response_body)
     |> Recording.emit(
@@ -95,6 +97,31 @@ defmodule Alternera.Proxy.Streaming.RecordingCredentialRedactionTest do
     # The view auto-mock creation reads is redacted as well.
     refute inspect(view) =~ "s3cret-value"
     refute inspect(view) =~ "at-value"
+  end
+
+  test "a credential exchange's response headers are redacted, its own and the tenant's" do
+    tenant = create_tenant(%{redaction_enabled: true, redact_headers: ["x-api-key"]})
+    SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+    assert {:ok, view} =
+             record(tenant.id, %{redact_credentials: true}, [
+               {"authorization", "Bearer echoed"},
+               {"x-api-key", "k1"},
+               {"x-request-id", "r1"}
+             ])
+
+    wait_for_row(view.id)
+
+    %{rows: [[stored]]} =
+      TrafficRepo.query!("SELECT response_headers FROM http_exchanges WHERE id = $1", [
+        Ecto.UUID.dump!(view.id)
+      ])
+
+    for headers <- [stored, view.response_headers] do
+      assert header(headers, "authorization") == DataRedactor.redacted_value()
+      assert header(headers, "x-api-key") == DataRedactor.redacted_value()
+      assert header(headers, "x-request-id") == "r1"
+    end
   end
 
   test "an ordinary exchange is stored as captured", %{tenant: tenant} do

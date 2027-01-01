@@ -2896,7 +2896,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # request as it was before forwarding.
   defp emit_exchange(acc, ctx, parsed) do
     tell_redaction(parsed)
-    result = Recording.emit(acc, ctx)
+    result = Recording.emit(acc, ctx, view: :lazy)
     release_held_bodies(parsed)
     result
   end

@@ -91,7 +91,10 @@ timing fields, and the connection-level context, and
 `HttpExchangeRecorder.build_and_record_async/4` builds the row
 (`record_exchange_async/4` is the same commit for the WebSocket-upgrade
 exchange); both first hold the codec's process at `ExchangeBuffer`'s
-watermark (<<recording-backpressure>>). Building includes redaction (below) and deciding where each
+watermark (<<recording-backpressure>>). The codecs ask for the view of the
+exchange that a mock, a spy or a pipeline test is made from as a function
+(`view: :lazy`), which `AutoMockDispatch.dispatch/7` calls for the few
+requests that carry such a header. Building includes redaction (below) and deciding where each
 body lives. The row's `url` and `Host` are the client's on every path;
 where a pipeline sent the request goes into `forwarded_url` and
 `forwarded_host`, nil unless a pipeline moved it (<<interception>>). The
@@ -247,7 +250,14 @@ once they are durable, deletes them, broadcasts them and queues their
 executions. The chunks hold disjoint ids, so no two tasks touch one row;
 a chunk that fails is salvaged in its own task, so the flusher keeps
 starting chunks and letting producers go meanwhile.
-The flusher selects ids only because a row is about 17 KB: a flusher that
+Beside the database row the table keeps twenty fields of the exchange: its
+ids and times for the work after the insert, and what the row does not hold
+as the monitor reads it (atoms, and the names that have no column). The
+live row is built from the two after the insert
+(`HttpExchangeRecorder.live_exchange/2`), and only when
+`StreamBuffer.watched?/1` says that somebody watches the tenant's stream.
+
+The flusher selects ids only because a row is several kilobytes: a flusher that
 selects the rows copies each one twice, out of the table and into a task,
 and one that does the post-insert work does it for every row in one
 process. Under a cached GET load of over 20,000 requests a second on one
@@ -1018,10 +1028,15 @@ tenant's settings as they then are and the handshake's body directives,
 which travel in the session context (`redaction`).
 `HttpExchangeRecorder` redacts the response's headers and both bodies
 itself, but takes the request's headers and query parameters as already
-redacted, so whoever builds the prepared request redacts those.
+redacted, so whoever builds the prepared request redacts those. It leaves
+the response's headers alone when `Streaming.Recording` has redacted them
+with the same scope and says so (`headers_redacted` in the response's
+`private`). The mark is not set for a token fetch, and it is dropped when
+a secret's token had to be taken out of the headers; they are then redacted
+in the recorder as well.
 A redacted query parameter is redacted wherever the recording holds a
 URL: `query_params`, the exchange's `url`, its `forwarded_url` and the
-`url` of its `original_request` (`Streaming.Recording.do_emit/2`), and a
+`url` of its `original_request` (`Streaming.Recording.do_emit/3`), and a
 WebSocket session's `upstream_url`. A handshake is stored twice, as the
 upgrade's exchange and as the session; `WebSocketUpgrade` redacts the
 headers and query parameters of both with the handshake's scope, and
