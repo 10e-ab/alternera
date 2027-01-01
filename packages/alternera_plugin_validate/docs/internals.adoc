@@ -85,6 +85,14 @@ a refused claim fails the step as the application answers its own
 (`Host.claim_refusal/2`), the heap limit with `memory_limit`. A body in
 memory is decoded as before.
 
+The check runs under the step's time left (`JsonSchema.within/2`) and fails
+the step with `timeout` when it is up, whatever On mismatch says. The plugin
+says `inline: true`, and `inline?/1` keeps the promise for a step whose
+schema, or every schema of `schemas`, is bounded
+(<<json-schema-time-limit>>): a step with a `pattern` that may take long on
+one text, with many `patternProperties`, or in draft 4 or 6, runs where it
+can be killed.
+
 [[validate-plugin-editor]]
 === The editor
 

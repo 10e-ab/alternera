@@ -154,4 +154,41 @@ defmodule Alternera.Plugins.ValidateContractTest do
                Validate.init(%{"direction" => "request", "schemas" => %{"200" => @schema}})
     end
   end
+
+  describe "a step that runs where nothing can stop it" do
+    test "promises to return in time unless a schema has a slow pattern or is in draft 4 or 6" do
+      inline? = fn settings ->
+        opts = PluginTest.prepare!(Validate, Map.put_new(settings, "direction", "response"))
+        Alternera.Plugin.inline?(Validate, opts)
+      end
+
+      slow = %{"properties" => %{"a" => %{"pattern" => "a+$"}}}
+
+      assert inline?.(%{"schema" => @schema})
+      assert inline?.(%{"schemas" => %{"200" => @schema, "default" => %{"pattern" => "^a+$"}}})
+      refute inline?.(%{"schema" => slow})
+      refute inline?.(%{"schemas" => %{"200" => @schema, "default" => slow}})
+
+      refute inline?.(%{
+               "schema" => %{"$schema" => "http://json-schema.org/draft-04/schema#"}
+             })
+    end
+
+    test "fails with timeout when its time is up, whatever a mismatch does" do
+      settings = %{
+        "direction" => "request",
+        "schema" => %{"items" => %{"pattern" => "^(a+)+$"}},
+        "on_invalid" => "continue"
+      }
+
+      opts = PluginTest.prepare!(Validate, settings)
+      body = Jason.encode!(List.duplicate("aaaaaaaaaaaa!", 50_000))
+      context = PluginTest.context(%{phase: :request_body, side: :request, time_left_ms: 30})
+
+      assert {:error, "timeout", message, _extra} =
+               PluginTest.run(Validate, :request_body, body, opts, context)
+
+      assert message == "the check of the request body was stopped after 30 ms"
+    end
+  end
 end

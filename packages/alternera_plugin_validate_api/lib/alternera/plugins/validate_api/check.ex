@@ -72,13 +72,15 @@ defmodule Alternera.Plugins.ValidateApi.Check do
   @doc """
   The definition compiled by the host, prepared for `run_request/3` and
   `run_response/3`: each operation's path as a pattern, each schema
-  checked. `{:ok, definition}` or `{:error, [message]}`.
+  checked. `{:ok, definition}` or `{:error, [message]}`. The definition's
+  `unbounded` holds `{side, check}` for each check (`"query"`, `"body"`, ...)
+  that has a schema whose check may pass its time (`JsonSchema.bounded?/1`).
   """
   @spec prepare(map()) :: {:ok, map()} | {:error, [String.t()]}
   def prepare(%{"operations" => operations} = definition) when is_list(operations) do
     errors =
       for operation <- operations,
-          {where, schema} <- schemas(operation),
+          {_side, _check, where, schema} <- schemas(operation),
           {:error, reason} <- [JsonSchema.check(schema)],
           do:
             "#{operation["method"]} #{operation["path"]}: #{where}: the schema is not valid: #{reason}"
@@ -91,6 +93,7 @@ defmodule Alternera.Plugins.ValidateApi.Check do
            revision: definition["revision"],
            version: definition["version"],
            base_path: definition["base_path"],
+           unbounded: unbounded(operations),
            operations:
              operations
              |> Enum.map(&prepare_operation/1)
@@ -104,15 +107,27 @@ defmodule Alternera.Plugins.ValidateApi.Check do
 
   def prepare(_definition), do: {:error, ["the API definition has no operations list"]}
 
+  defp unbounded(operations) do
+    for operation <- operations,
+        {side, check, _where, schema} <- schemas(operation),
+        not JsonSchema.bounded?(schema),
+        uniq: true,
+        do: {side, check}
+  end
+
+  # Every schema of an operation, with the side and the check that uses it.
   defp schemas(operation) do
     parameters =
       for %{"schema" => %{} = schema} = parameter <- List.wrap(operation["parameters"]),
-          do: {"#{parameter["in"]} parameter #{parameter["name"]}", schema}
+          do:
+            {:request, place_check(parameter["in"]),
+             "#{parameter["in"]} parameter #{parameter["name"]}", schema}
 
     body =
       case operation["request_body"] do
         %{"content" => %{} = content} ->
-          for {type, %{} = schema} <- content, do: {"request body #{type}", schema}
+          for {type, %{} = schema} <- content,
+              do: {:request, "body", "request body #{type}", schema}
 
         _none ->
           []
@@ -120,18 +135,23 @@ defmodule Alternera.Plugins.ValidateApi.Check do
 
     responses =
       for {status, response} <- Map.get(operation, "responses") || %{},
-          {where, schema} <- response_schemas(response),
-          do: {"response #{status} #{where}", schema}
+          {check, where, schema} <- response_schemas(response),
+          do: {:response, check, "response #{status} #{where}", schema}
 
     parameters ++ body ++ responses
   end
 
+  # A parameter's place as the check that reads it names it.
+  defp place_check("header"), do: "headers"
+  defp place_check("cookie"), do: "cookies"
+  defp place_check(place), do: place
+
   defp response_schemas(%{} = response) do
-    content = for {type, %{} = schema} <- response["content"] || %{}, do: {type, schema}
+    content = for {type, %{} = schema} <- response["content"] || %{}, do: {"body", type, schema}
 
     headers =
       for %{"schema" => %{} = schema} = header <- List.wrap(response["headers"]),
-          do: {"header #{header["name"]}", schema}
+          do: {"headers", "header #{header["name"]}", schema}
 
     content ++ headers
   end

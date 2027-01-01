@@ -23,10 +23,11 @@ defmodule Alternera.Pipelines.PhasePlaceTest do
     "plugin" => "fail",
     "settings" => %{"type" => "no", "message" => "no"}
   }
+  # A pattern that may start anywhere in the text may take seconds.
   @validate %{
     "id" => "validate",
     "plugin" => "validate",
-    "settings" => %{"schema" => %{"type" => "object"}}
+    "settings" => %{"schema" => %{"properties" => %{"a" => %{"pattern" => "a+$"}}}}
   }
   # A list may copy many values, so it promises nothing.
   @list %{
@@ -198,6 +199,12 @@ defmodule Alternera.Pipelines.PhasePlaceTest do
       assert needs?(pipeline(%{after: [transform(regex)]}), :response_body)
     end
 
+    test "Validate needs one only with a pattern that may take seconds" do
+      fast = put_in(@validate, ["settings", "schema"], %{"pattern" => "^a+$"})
+      refute needs?(pipeline(%{after: [fast]}), :response_body)
+      assert needs?(pipeline(%{after: [@validate]}), :response_body)
+    end
+
     test "Script needs one only when it may call a pipeline" do
       refute needs?(pipeline(%{after: [script("return res.body")]}), :response_body)
 
@@ -280,7 +287,7 @@ defmodule Alternera.Pipelines.PhasePlaceTest do
     assert Enum.sort(promised) ==
              ~w(api_docs authorize circuit_breaker configuration fail map
                 pass_client_identity rate_limit resource_lookup respond return rewrite
-                script serve_api set store transform)
+                script serve_api set store transform validate validate_api)
 
     for module <- PluginRegistry.all(),
         module.__plugin__().id in promised,

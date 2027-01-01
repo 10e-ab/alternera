@@ -106,10 +106,12 @@ defmodule Alternera.Plugins.ValidateApi do
     runs_bodiless: true,
     checks_head: true,
     json_doc: true,
+    inline: true,
     settings: :cast
 
   require Logger
 
+  alias Alternera.JsonSchema
   alias Alternera.Plugin.Host
   alias Alternera.Plugin.Inputs
   alias Alternera.Plugin.JsonDoc
@@ -265,8 +267,40 @@ defmodule Alternera.Plugins.ValidateApi do
 
   defp own_body(side), do: %{in: Location.own_body(side), path: nil}
 
+  @doc """
+  Whether a step returns in time wherever it runs (`use Alternera.Plugin`'s
+  `inline:`): its checks read the clock (`JsonSchema.within/2`), which ends
+  them soon after its time is up unless a schema they use has a pattern that
+  may take seconds on one text, or is in draft 4 or 6. The definition lists
+  the checks that have such a schema (`Check.prepare/1`); only the ones the
+  step makes count.
+  """
+  @spec inline?(map()) :: boolean()
+  def inline?(%{definition: %{unbounded: unbounded}, checks: checks, direction: direction}) do
+    side = Location.phase_side(direction)
+    not Enum.any?(unbounded, fn {of, check} -> of == side and check in checks end)
+  end
+
+  def inline?(_opts), do: false
+
   @impl true
   def call(inputs, opts, context) do
+    time_left = Map.get(context, :time_left_ms, :infinity)
+
+    case JsonSchema.within(time_left, fn -> checked(inputs, opts, context) end) do
+      {:ok, answer} -> answer
+      :timeout -> timed_out(opts, time_left)
+    end
+  end
+
+  defp timed_out(opts, time_left) do
+    side = Location.phase_side(opts.direction)
+    message = "the check of the #{side} was stopped after #{time_left} ms"
+    Logger.warning("Validate API definition #{definition_name(opts)}: #{message}")
+    {:error, "timeout", message, %{}}
+  end
+
+  defp checked(inputs, opts, context) do
     side = Location.phase_side(opts.direction)
 
     case run(opts, context) do
