@@ -12,10 +12,9 @@ defmodule AlterneraWeb.Features.FeatureCaseTest do
     session = conn |> log_in_user(user) |> visit("/monitor?monitor_tab=websocket_messages")
     %{proxy: {ref, topic, _}, pid: pid} = session.view
 
-    send(
-      pid,
-      {:row_expansion, {:expansion_changed, %{"ws_messages_page" => "2"}}}
-    )
+    # A key of another tab: this one publishes its own page after each load, so
+    # a load that ends late would take `ws_messages_page` out of the URL again.
+    send(pid, {:row_expansion, {:expansion_changed, %{"http_page" => "2"}}})
 
     _ = :sys.get_state(pid)
     _ = Phoenix.LiveViewTest.render(session.view)
@@ -29,7 +28,7 @@ defmodule AlterneraWeb.Features.FeatureCaseTest do
         "time_range" => "60",
         "stats_collapsed" => "false",
         "monitor_filters_collapsed" => "true",
-        "ws_messages_page" => "2"
+        "http_page" => "2"
       }
     )
   end

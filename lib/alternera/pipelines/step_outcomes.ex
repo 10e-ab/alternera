@@ -6,7 +6,9 @@ defmodule Alternera.Pipelines.StepOutcomes do
   recorder writes.
 
   `Pipelines.Engine` builds each applied pipeline's `execution_data` when
-  the request phase has run: `summary.steps` (format 2) holds one entry
+  the request phase has run, all but the steps' entries, which are built
+  when the exchange is recorded (below). As recorded, `summary.steps`
+  (format 2) holds one entry
   per node the request phase visited, keyed by its `path`, and
   `success`/`error_message` come from the request phase. The response
   and the bodies arrive later, in the forwarder's or codec's process, so
@@ -24,6 +26,19 @@ defmodule Alternera.Pipelines.StepOutcomes do
 
   `record_stop/2` records a later phase's answer or uncaught failure
   (`Pipelines.Runner.stop/1`).
+
+  The entries are built only for an exchange that is recorded. Until then
+  the execution data is deferred (`defer/1`): `summary.steps` is empty,
+  the request phase's outcomes stay where the runner left them
+  (`step_outcomes` on the pipeline) and each later phase's are kept beside
+  it, large values cut as an entry's are, since a response can stream for
+  hours after the step that wrote one. `build/1` makes the entries from
+  them, once, where the recording takes the pipelines
+  (`record_body_index/2`, `Engine.execution_rows/2`);
+  an exchange nobody records, with recording paused or declined, never
+  pays for them. What is read of every exchange is there without them: the
+  failure marks are set as each phase is recorded, and `costs/1` and
+  `timeouts/1` read deferred outcomes as they read entries.
   """
 
   alias Alternera.Pipelines.Runner
@@ -58,6 +73,10 @@ defmodule Alternera.Pipelines.StepOutcomes do
     :call_request
   ]
 
+  # What a step holds of the exchange's values: an entry keeps them cut
+  # (`StepVars.cut/1`).
+  @value_keys [:vars, :outputs, :inputs, :context, :call_context]
+
   @doc """
   Records `outcomes` (pipeline key → that pipeline's outcomes for `phase`,
   as `Pipelines.Runner` returns them) on the matching pipelines. A pipeline
@@ -69,12 +88,9 @@ defmodule Alternera.Pipelines.StepOutcomes do
   def record(pipelines, phase, outcomes) when is_list(pipelines) do
     Enum.map(pipelines, fn pipeline ->
       with [_ | _] = pipeline_outcomes <- Map.get(outcomes, key(pipeline)),
-           %{summary: %{steps: steps} = summary} = data <- Map.get(pipeline, :execution_data) do
-        steps = Enum.reduce(pipeline_outcomes, steps, &put_outcome(&2, phase, &1))
-
+           %{summary: %{steps: _}} = data <- Map.get(pipeline, :execution_data) do
         data =
-          %{data | summary: %{summary | steps: steps}}
-          |> mark_failure(phase, pipeline_outcomes)
+          data |> put_outcomes(phase, pipeline_outcomes) |> mark_failure(phase, pipeline_outcomes)
 
         Map.put(pipeline, :execution_data, data)
       else
@@ -82,6 +98,77 @@ defmodule Alternera.Pipelines.StepOutcomes do
       end
     end)
   end
+
+  # Deferred: the outcomes wait for `build/1`, the latest phase's first.
+  defp put_outcomes(%{deferred: later} = data, phase, outcomes),
+    do: %{data | deferred: [{phase, Enum.map(outcomes, &cut_values/1)} | later]}
+
+  defp put_outcomes(%{summary: %{steps: steps} = summary} = data, phase, outcomes),
+    do: %{data | summary: %{summary | steps: fold(steps, phase, outcomes)}}
+
+  defp fold(steps, phase, outcomes),
+    do: Enum.reduce(outcomes, steps, &put_outcome(&2, phase, &1))
+
+  # The values `summary/1` cuts, cut on the outcome itself (its calls' too).
+  # What is cut passes `StepVars.cut/1` again as it is.
+  defp cut_values(outcome) do
+    outcome =
+      Enum.reduce(@value_keys, outcome, fn key, outcome ->
+        case outcome do
+          %{^key => %{} = values} -> %{outcome | key => StepVars.cut(values)}
+          _none -> outcome
+        end
+      end)
+
+    case outcome do
+      %{calls: calls} when is_list(calls) -> %{outcome | calls: Enum.map(calls, &cut_values/1)}
+      _outcome -> outcome
+    end
+  end
+
+  @doc """
+  Marks execution data whose `summary.steps` is not built: the entries come
+  from the pipeline's `step_outcomes` and what `record/3` adds, when
+  `build/1` is asked for them.
+
+  Until then `summary.steps` reads as `[]`, with no sign that a step ran: a
+  reader of the entries calls `build/1` first (it returns built data as it
+  is), or takes the rows from `Engine.execution_rows/2`.
+  """
+  @spec defer(map()) :: map()
+  def defer(execution_data), do: Map.put(execution_data, :deferred, [])
+
+  @doc """
+  The pipelines with the entries of deferred execution data (`defer/1`)
+  built. Execution data that is built, or a pipeline without any, is
+  returned as it was.
+  """
+  @spec build([map()]) :: [map()]
+  def build(pipelines) when is_list(pipelines), do: Enum.map(pipelines, &build_one/1)
+
+  defp build_one(%{execution_data: %{deferred: later, summary: summary} = data} = pipeline) do
+    steps = pipeline |> Map.get(:step_outcomes, []) |> Enum.map(&summary/1)
+
+    steps =
+      later
+      |> Enum.reverse()
+      |> Enum.reduce(steps, fn {phase, outcomes}, steps -> fold(steps, phase, outcomes) end)
+
+    data = data |> Map.delete(:deferred) |> Map.put(:summary, %{summary | steps: steps})
+    %{pipeline | execution_data: data}
+  end
+
+  defp build_one(pipeline), do: pipeline
+
+  # What `costs/1` and `timeouts/1` walk: the entries, or the outcomes they
+  # would be built from.
+  defp entries(%{execution_data: %{deferred: later}} = pipeline) do
+    Map.get(pipeline, :step_outcomes, []) ++
+      Enum.reduce(later, [], fn {_phase, outcomes}, acc -> outcomes ++ acc end)
+  end
+
+  defp entries(%{execution_data: %{summary: %{steps: steps}}}), do: steps
+  defp entries(_pipeline), do: []
 
   @doc """
   Records the stop a later phase left (`Pipelines.Runner.stop/1`): an
@@ -126,10 +213,13 @@ defmodule Alternera.Pipelines.StepOutcomes do
   request without one, a HEAD, 204 or 304 response: the skip reason
   `summary.body.<side>` holds, `Unheld` kind `:absent`), else `"skipped"`
   (a bypass, a body the proxy did not hold). `exchange` is the runner's,
-  whose body phases noted theirs (`:body_index`).
+  whose body phases noted theirs (`:body_index`). It is the recording's
+  first step with the pipelines (`Streaming.Recording.exchange_fields/1`),
+  so it builds deferred entries too (`build/1`).
   """
   @spec record_body_index([map()], map() | nil) :: [map()]
   def record_body_index(pipelines, exchange) when is_list(pipelines) do
+    pipelines = build(pipelines)
     noted = (is_map(exchange) && Map.get(exchange, :body_index)) || %{}
 
     body_index =
@@ -307,12 +397,7 @@ defmodule Alternera.Pipelines.StepOutcomes do
     # outputs (`Plugin.StepOutputs`) are cut alike.
     # A Call step's inputs (spec 059) and a step's context writes (spec 063)
     # are values like the variables.
-    base
-    |> put_cut(outcome, :vars)
-    |> put_cut(outcome, :outputs)
-    |> put_cut(outcome, :inputs)
-    |> put_cut(outcome, :context)
-    |> put_cut(outcome, :call_context)
+    Enum.reduce(@value_keys, base, &put_cut(&2, outcome, &1))
   end
 
   defp put_cut(base, outcome, key) do
@@ -359,8 +444,8 @@ defmodule Alternera.Pipelines.StepOutcomes do
   def costs(pipelines) when is_list(pipelines) do
     {request, request_body, response, response_body, outbound, reductions, outside_us,
      outside_kinds} =
-      for %{execution_data: %{summary: %{steps: steps}}} <- pipelines,
-          step <- steps,
+      for pipeline <- pipelines,
+          step <- entries(pipeline),
           reduce: {0, 0, 0, 0, 0, 0, 0, []},
           do: (acc -> walk(step, acc))
 
@@ -399,8 +484,8 @@ defmodule Alternera.Pipelines.StepOutcomes do
           %{step_id: String.t() | nil, plugin: String.t() | nil, phase: atom()}
         ]
   def timeouts(pipelines) when is_list(pipelines) do
-    for %{execution_data: %{summary: %{steps: steps}}} <- pipelines,
-        %{} = entry <- steps,
+    for pipeline <- pipelines,
+        %{} = entry <- entries(pipeline),
         outcome <- [
           entry | for(key <- @later_phases, %{} = later <- [Map.get(entry, key)], do: later)
         ],

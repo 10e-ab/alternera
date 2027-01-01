@@ -9,6 +9,7 @@ defmodule Alternera.Pipelines.StepOutcomesTest do
   """
   use ExUnit.Case, async: true
 
+  alias Alternera.Pipelines.Engine
   alias Alternera.Pipelines.StepOutcomes
 
   defp pipeline(id, steps, success \\ true, error \\ nil) do
@@ -63,6 +64,188 @@ defmodule Alternera.Pipelines.StepOutcomesTest do
 
     test "a pipeline without execution data is left as it is" do
       assert StepOutcomes.record_body_index([%{id: "a"}], nil) == [%{id: "a"}]
+    end
+  end
+
+  describe "deferred execution data" do
+    # A request phase of three steps: one that ran, one that waits for the
+    # body, and a call; then a body phase and a response phase.
+    @request_outcomes [
+      %{
+        id: "a",
+        path: "before/0",
+        plugin: "rewrite",
+        phase: :request,
+        outcome: :applied,
+        summary: %{},
+        error: nil,
+        time_us: 10,
+        reductions: 100,
+        description: "not recorded"
+      },
+      %{id: "b", path: "before/1", plugin: "transform", phase: :request, outcome: :skipped},
+      %{
+        id: "c",
+        path: "before/2",
+        plugin: "call",
+        phase: :request,
+        outcome: :called,
+        time_us: 0,
+        summary: %{outbound_us: 7},
+        calls: [
+          %{path: "before/0", phase: :request, outcome: :applied, time_us: 5, reductions: 50}
+        ]
+      }
+    ]
+    @body_outcomes [
+      %{
+        id: "b",
+        path: "before/1",
+        plugin: "transform",
+        phase: :request_body,
+        outcome: :failed,
+        error: "too slow",
+        error_type: "timeout",
+        time_us: 30,
+        reductions: 300,
+        outside_us: 4,
+        outside: ["wasm"]
+      }
+    ]
+    @response_outcomes [
+      %{
+        id: "d",
+        path: "after/0",
+        plugin: "rewrite",
+        phase: :response,
+        outcome: :applied,
+        time_us: 20,
+        reductions: 200,
+        vars: %{"v" => %{"k" => 1}}
+      }
+    ]
+
+    defp through_phases(pipeline) do
+      [pipeline]
+      |> StepOutcomes.record(:request_body, %{"p" => @body_outcomes})
+      |> StepOutcomes.record(:response, %{"p" => @response_outcomes})
+    end
+
+    defp deferred do
+      pipeline = "p" |> pipeline([]) |> Map.put(:step_outcomes, @request_outcomes)
+      through_phases(%{pipeline | execution_data: StepOutcomes.defer(pipeline.execution_data)})
+    end
+
+    defp built do
+      "p"
+      |> pipeline(Enum.map(@request_outcomes, &StepOutcomes.summary/1))
+      |> Map.put(:step_outcomes, @request_outcomes)
+      |> through_phases()
+    end
+
+    test "builds the entries that recording each phase at once gives" do
+      assert [%{execution_data: %{summary: %{steps: []}}}] = deferred()
+      assert StepOutcomes.build(deferred()) == built()
+
+      assert [
+               %{id: "a"},
+               %{id: "b", outcome: :failed, request_body: %{error_type: "timeout"}},
+               %{id: "c", calls: [_call]},
+               %{id: "d", vars: %{"v" => %{"k" => 1}}}
+             ] = hd(StepOutcomes.build(deferred())).execution_data.summary.steps
+    end
+
+    test "holds a later phase's large values cut, as an entry does" do
+      large = %{"v" => String.duplicate("x", 200_000)}
+      call = %{path: "before/0", phase: :request_body, outcome: :applied, outputs: large}
+      outcome = %{path: "before/1", plugin: "script", phase: :request_body, outcome: :applied}
+      outcome = Map.merge(outcome, %{vars: large, calls: [call]})
+
+      pipeline = pipeline("p", [])
+      data = StepOutcomes.defer(pipeline.execution_data)
+      outcomes = %{"p" => [outcome]}
+
+      [held] =
+        StepOutcomes.record([%{pipeline | execution_data: data}], :request_body, outcomes)
+
+      assert [{:request_body, [%{vars: vars, calls: [%{outputs: outputs}]}]}] =
+               held.execution_data.deferred
+
+      assert %{"v" => %{"$cut" => true, "bytes" => 200_000}} = vars
+      assert %{"v" => %{"$cut" => true}} = outputs
+
+      assert StepOutcomes.build([held]) ==
+               StepOutcomes.record([pipeline], :request_body, outcomes)
+    end
+
+    test "is built once, by the recording's first step with the pipelines" do
+      assert StepOutcomes.build(built()) == built()
+
+      assert StepOutcomes.record_body_index(deferred(), nil) ==
+               StepOutcomes.record_body_index(built(), nil)
+
+      assert [%{id: "p", execution_data: data}] = Engine.execution_rows(deferred())
+      assert data == hd(built()).execution_data
+    end
+
+    test "gives the metrics what the entries give, and marks a failure at once" do
+      assert StepOutcomes.costs(deferred()) == StepOutcomes.costs(built())
+
+      assert %{
+               time: %{request: 15, request_body: 30, response: 20},
+               outbound: 7,
+               reductions: 650,
+               outside: %{us: 4, kinds: ["wasm"]}
+             } = StepOutcomes.costs(deferred())
+
+      assert StepOutcomes.timeouts(deferred()) == [
+               %{step_id: "b", plugin: "transform", phase: :request_body}
+             ]
+
+      assert StepOutcomes.timeouts(built()) == StepOutcomes.timeouts(deferred())
+
+      assert [%{execution_data: %{success: false, error_message: "step b (transform, " <> _}}] =
+               deferred()
+    end
+
+    test "gives the metrics what the entries give for a Choice and a Try the body phase ran" do
+      # The head phase leaves both as placeholders; the body phase decides
+      # them and runs the steps in them, one of which times out.
+      head =
+        for {path, type} <- [{"before/0", :choice}, {"before/1", :try}] do
+          %{path: path, type: type, plugin: nil, phase: :request, outcome: :skipped, summary: %{}}
+        end
+
+      step = %{plugin: "script", phase: :request_body, summary: %{outbound_us: 3}}
+
+      body = [
+        %{path: "before/0", type: :choice, plugin: nil, phase: :request_body, outcome: :applied}
+        |> Map.merge(%{branch: 1, branch_name: "large"}),
+        Map.merge(step, %{id: "in", path: "before/0/1/0", outcome: :applied})
+        |> Map.merge(%{time_us: 40, reductions: 400}),
+        %{path: "before/1", type: :try, plugin: nil, phase: :request_body, outcome: :applied}
+        |> Map.put(:caught, "timeout"),
+        Map.merge(step, %{id: "slow", path: "before/1/try/0", outcome: :failed})
+        |> Map.merge(%{error: "too slow", error_type: "timeout", time_us: 60, reductions: 600})
+      ]
+
+      record = &StepOutcomes.record([&1], :request_body, %{"p" => body})
+      pipeline = "p" |> pipeline([]) |> Map.put(:step_outcomes, head)
+      deferred = record.(Map.update!(pipeline, :execution_data, &StepOutcomes.defer/1))
+      steps = Enum.map(head, &StepOutcomes.summary/1)
+      built = record.(put_in(pipeline.execution_data.summary.steps, steps))
+
+      assert StepOutcomes.build(deferred) == built
+      assert StepOutcomes.costs(deferred) == StepOutcomes.costs(built)
+      assert StepOutcomes.timeouts(deferred) == StepOutcomes.timeouts(built)
+
+      assert %{time: %{request_body: 100}, outbound: 6, reductions: 1000} =
+               StepOutcomes.costs(deferred)
+
+      assert [%{step_id: "slow", phase: :request_body}] = StepOutcomes.timeouts(deferred)
+
+      assert [%{outcome: :applied, branch: 1}, %{outcome: :applied, caught: "timeout"} | _] =
+               hd(built).execution_data.summary.steps
     end
   end
 

@@ -456,12 +456,14 @@ defmodule Alternera.Pipelines.ContinueCascadeTest do
       # Check execution data
       assert length(applied_pipelines) == 2
 
-      first_execution = hd(applied_pipelines).execution_data
+      # As the recorder takes them: the steps' entries built.
+      rows = Pipelines.Engine.execution_rows(applied_pipelines)
+      first_execution = hd(rows).execution_data
       assert first_execution.pipeline_id == pipeline1.id
       assert first_execution.summary.cascaded == true
       assert first_execution.summary.pipeline_order == 0
 
-      second_execution = List.last(applied_pipelines).execution_data
+      second_execution = List.last(rows).execution_data
       assert second_execution.pipeline_id == pipeline2.id
       assert second_execution.summary.cascaded == true
       assert second_execution.summary.pipeline_order == 1
