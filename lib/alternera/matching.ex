@@ -84,10 +84,13 @@ defmodule Alternera.Matching do
   reads as `access_clients` now, and its conditions and steps under the
   old type and plugin names; 17, `match_definitions/0` carries each
   pipeline's access block, without which a call with a draft token passes one
-  that the module still enforces (`Pipelines.Access.live_refusal/2`).
+  that the module still enforces (`Pipelines.Access.live_refusal/2`); 18,
+  the Validate API step's prepared operations hold each path's `segments`
+  and `names` instead of its `tokens`, without which the step fails on
+  every message it looks an operation up for.
   """
   @spec semantics_version() :: pos_integer()
-  def semantics_version, do: 17
+  def semantics_version, do: 18
 
   @doc """
   The facts a compiled clause head may prove for `conditions` and a

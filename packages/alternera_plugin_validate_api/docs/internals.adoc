@@ -62,11 +62,17 @@ a boolean, an `on_invalid` other than `fail` or `continue`, a `request_check` or
 `Targets.parse/3` refuses. Given the name (a save's checks, the editor) it
 keeps `{:name, name}`; given the compiled definition it runs
 `Check.prepare/1`, which builds every schema with `JsonSchema.check/1`,
-splits each operation's path into tokens (`{:lit, text}` and `{:param,
-name}`, plain data as the prepared settings must be; `Check.find/3`
-matches them with backtracking, a parameter taking one or more
-characters other than `/`, the shortest that lets the rest match first) and orders the operations by parameter count,
-then by literal length, longest first. A step that runs with a name the host did not
+splits each operation's path into segments, each a list of tokens
+(`{:lit, text}` and `{:param, name}`, plain data as the prepared settings
+must be), and orders the operations by parameter count, then by literal
+length, longest first. `Check.find/3` splits the request's path at `/`
+once and matches it segment by segment. A parameter takes one or more
+characters other than `/`, the shortest that lets the rest match first:
+it ends at the first place its following literal is found, and a literal
+that starts or ends the segment is held to that end. No split is tried
+twice, so a path with several parameters in one segment
+(`/files/{a}-{b}-{c}`) is matched or refused in time that grows with its
+length. A step that runs with a name the host did not
 replace logs an error and fails with `validation`.
 
 `signature/2` reads the method and the URL's path on either side, the

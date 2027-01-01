@@ -12,6 +12,7 @@ defmodule Alternera.Plugins.ValidateApiContractTest do
   alias Alternera.Plugin.Location
   alias Alternera.Plugin.Test, as: PluginTest
   alias Alternera.Plugins.ValidateApi
+  alias Alternera.Plugins.ValidateApi.Check
 
   @order %{
     "$schema" => "https://json-schema.org/draft/2020-12/schema",
@@ -367,6 +368,104 @@ defmodule Alternera.Plugins.ValidateApiContractTest do
 
     assert %{operation: "GET /orders/latest"} =
              summary(run(settings, request("GET", "/v1/orders/latest")))
+  end
+
+  describe "a path with several parameters in one segment" do
+    test "gives each parameter the shortest text that lets the rest match" do
+      assert found("/f/{a}-{b}", "/f/1-2-3") == %{"a" => "1", "b" => "2-3"}
+      assert found("/f/{a}-{b}-{c}", "/f/1-2-3-4") == %{"a" => "1", "b" => "2", "c" => "3-4"}
+      assert found("/f/{a}-{b}.json", "/f/1-2.json.json") == %{"a" => "1", "b" => "2.json"}
+      assert found("/f/{a}{b}", "/f/123") == %{"a" => "1", "b" => "23"}
+      assert found("/f/v{a}-{b}/{c}", "/f/v1-2/3") == %{"a" => "1", "b" => "2", "c" => "3"}
+
+      # A parameter takes one character at least, so the first dash is its text.
+      assert found("/f/{a}-{b}", "/f/--2") == %{"a" => "-", "b" => "2"}
+    end
+
+    test "refuses a path that leaves a parameter empty or crosses a segment" do
+      for path <- ["/f/1", "/f/-2", "/f/1-", "/f/1/2-3", "/f/1-2/3", "/f/"] do
+        assert {:error, 404, _message} = find("/f/{a}-{b}", path)
+      end
+
+      assert {:error, 404, _message} = find("/f/{a}-{b}.json", "/f/1-.json")
+      assert {:error, 404, _message} = find("/f/{a}{b}", "/f/1")
+    end
+
+    # Trying every way to share the segment took 1 s at 512 bytes and grew
+    # with the cube of the length; these take well under a millisecond.
+    test "is refused in time that grows with the path, not with the ways to split it" do
+      dashes = String.duplicate("-", 32_000)
+
+      for {template, path} <- [
+            {"/f/{a}-{b}-{c}", "/f/" <> dashes <> "/y"},
+            {"/f/{a}-{b}-{c}/x", "/f/" <> dashes <> "/y"},
+            {"/f/{a}-{b}-{c}.json", "/f/" <> dashes}
+          ] do
+        {:ok, definition} = prepare(template)
+        check = Task.async(fn -> Check.find(definition, "GET", path) end)
+        result = Task.yield(check, 2_000) || Task.shutdown(check, :brutal_kill)
+
+        assert {:ok, {:error, 404, _message}} = result
+      end
+    end
+
+    defp found(template, path) do
+      assert {:ok, _operation, params} = find(template, path)
+      params
+    end
+
+    defp find(template, path) do
+      {:ok, definition} = prepare(template)
+      Check.find(definition, "GET", path)
+    end
+
+    defp prepare(template),
+      do: Check.prepare(%{"operations" => [%{"method" => "GET", "path" => template}]})
+  end
+
+  # Each repeat copied the values before it: 64 KB took 1.5 s and four times
+  # the length sixteen times that.
+  test "a query or cookie name sent many times is read in order and in time that grows with it" do
+    parameter = fn place ->
+      %{
+        "name" => "a",
+        "in" => place,
+        "style" => "form",
+        "explode" => true,
+        "schema" => %{"type" => "array", "items" => %{"enum" => ["1"]}}
+      }
+    end
+
+    {:ok, definition} =
+      Check.prepare(%{
+        "operations" => [
+          %{
+            "method" => "GET",
+            "path" => "/f",
+            "parameters" => [parameter.("query"), parameter.("cookie")]
+          }
+        ]
+      })
+
+    {:ok, operation, %{}} = Check.find(definition, "GET", "/f")
+
+    read = fn query, cookie ->
+      request = %{query: query, headers: %{"cookie" => cookie}, path_params: %{}, body: nil}
+      checks = MapSet.new(["query", "cookies"])
+      task = Task.async(fn -> Check.request_errors(operation, checks, request) end)
+      Task.yield(task, 5_000) || Task.shutdown(task, :brutal_kill)
+    end
+
+    assert {:ok, errors} = read.("a=1&a=2&a=1", "a=1; a=1; a=2")
+    assert [in_query, in_cookie] = Enum.map(errors, &inspect/1)
+    assert in_query =~ "[1]"
+    assert in_cookie =~ "[2]"
+
+    assert {:ok, []} =
+             read.(
+               Enum.map_join(1..100_000, "&", fn _ -> "a=1" end),
+               Enum.map_join(1..100_000, ";", fn _ -> "a=1" end)
+             )
   end
 
   test "no path is 404, no method at the path is 405, outside the base path is 404" do
