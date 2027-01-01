@@ -418,9 +418,8 @@ generation, read from `PoolManager` on every acquisition; how it changes
 is described under <<applying-pool-settings>>.
 
 The last element is the shard. A `NimblePool` is one process, and every
-checkout and checkin of its connections passes through it: at a checkout
-it takes the socket out of `{:active, :once}` and makes the caller its
-owner, one request at a time. With one process per origin, an origin
+checkout and checkin of its connections passes through it, one request at
+a time. With one process per origin, an origin
 topped out at about 20,000 requests a second on an 18-core machine whose
 other cores were idle (a load run of 2026-12-30). So the connections of
 one origin are split over several pool processes, each a `NimblePool`
@@ -462,20 +461,26 @@ shard's count (`forget_caller/1`).
 `list_pools/0`, the inventory behind the Metrics tab and the system API,
 reports an origin's shards as one pool.
 
-A connection goes back to its shard ready to idle, and the caller makes it
-so before it checks in (`return_to_pool/2`): it stamps the idle clock and
-the byte counts, makes the pool process the socket's owner, and then sets
-`{:active, :once}`, so that the pool hears of a close while the connection
-idles and drops it. The ownership goes first, so a close that arrives
-after `{:active, :once}` reaches the pool and not the mailbox of a caller
-that has gone on to its next request. A close that reaches the pool before
-the checkin does is dropped, since the pool does not hold the connection
-yet; the next checkout then fails to take the socket out of
-`{:active, :once}` and the pool dials a new connection in its place. When either step fails, the upstream
-closed during the exchange: the caller closes the connection and checks it
-in as closed. The pool process itself does nothing at a checkin but put
-the connection back. It did all of this once, and that was about half of
-what it did per request.
+The pool process owns the socket of every pooled connection, also while a
+caller uses it: any process may send on and read from a passive socket, so
+a checkout hands over the conn and leaves the ownership alone. Only the
+caller that dialed a connection gives it away, once, when it first returns
+it. Changing the owner at every checkout and checkin, and the socket's
+mode with it, cost more than the rest of the pool's work on a request.
+
+The caller makes a connection ready to idle before it checks in
+(`return_to_pool/2`): it stamps the idle clock and the byte counts, and
+makes the pool the owner if it dialed the connection itself. When that
+fails, the upstream closed during the exchange or the pool has stopped:
+the caller closes the connection and checks it in as closed. The pool
+process does nothing at a checkin but put the connection back.
+
+A pool that is stopped gives each connection in use to the caller using it
+(`H1NimbleWorker.terminate_pool/2`), because a socket closes with its
+owner, so the request in flight finishes. The pool leaves `H1PoolRegistry`
+first: a caller that is done finds it gone there and closes the
+connection. Only a pool that crashes or is killed takes the connections in
+use with it.
 
 A forward pool's worker count is the tenant's `streaming_h1_pool_size`
 (default 16, `Settings.Defaults.streaming_h1_pool_size/0`), read when the
@@ -597,9 +602,25 @@ nothing for a worker dialed during that checkout. That is also what
 happens when the fun exits or raises: the conn is lost with it, the
 socket closes when the caller process exits, and the row stays open.
 
-A pooled connection is not assumed live. On check-in the socket is armed
-`{:active, :once}` so a real `FIN` or `RST` while the worker sits idle
-removes it from the pool before anyone checks it out. A worker that has
+A pooled connection is not assumed live. Before a caller uses one it reads
+from it without waiting (`H1Connection.check_reuse/1`), and only a
+connection with nothing to read carries a request. A close shows there,
+and so do bytes the upstream sent after its last response, a late 408 for
+example, which would otherwise be read as the answer to the next client's
+request. Over TLS such a read does not show a close, so the check also
+asks for the TCP socket's counters, which a closed socket does not have.
+The caller closes an unusable connection and dials a new one in its place
+in the same checkout: it keeps its turn, and it spends no retry, since
+nothing was sent. An upstream that closes after the
+check is left to the first write, below.
+
+A connection that idles is watched: once a second the pool sets the
+sockets of the connections idle for a second or more to
+`{:active, :once}`, so that a `FIN`, an `RST` or unexpected bytes remove
+the worker from the pool before anyone asks for it, and its
+`outbound_connections` row is closed. A checkout makes a watched socket
+passive again. A connection in steady use is never watched, which spares
+it two socket calls per request. A worker that has
 been idle longer than the tenant's `http1_idle_timeout_ms` is discarded at
 checkout instead of used, because a middlebox that silently reaps an idle
 keep-alive flow leaves the socket looking open and the next request would
@@ -715,7 +736,8 @@ checkout counting as in flight, and asks each stale holder to
 `GOAWAY(NO_ERROR)` the moment its last stream is released. The manager
 polls every `drain_poll_interval_ms` (100 ms) and, after
 `drain_timeout_ms` (30 s, both under `:pool_internals`), terminates
-whatever is still busy; only the requests in flight on those fail. A
+whatever is still busy: the streams in flight on a holder fail, and an
+HTTP/1.1 request in flight keeps its connection and finishes. A
 caller that acquired an old pool just before it was terminated sees the
 checkout fail with `:noproc` and re-acquires, as described above. One
 recreation runs per tenant at a time. A retirement for a trust change

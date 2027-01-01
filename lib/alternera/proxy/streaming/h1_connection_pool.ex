@@ -28,17 +28,16 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPool do
   ## Shards
 
   A `NimblePool` is one process, and every checkout and checkin of its
-  connections passes through it: it takes the socket out of
-  `{:active, :once}` and hands its ownership to the caller, one request at
-  a time. One process per origin capped an origin at about 20,000 requests
-  a second on an 18-core machine that was otherwise idle (measured
-  2026-12-30). So the connections of one origin are split over up to
-  `@max_shards` pool processes, the shards, each a `NimblePool` of its own
-  under a key that ends in the shard's index. `shard_sizes/1` gives the
-  split: the size is divided as evenly as it goes, a shard has at least
-  `@min_shard_size` connections, and the shards' sizes add up to the size,
-  so an origin is never dialed more often than its size allows. A size
-  under twice `@min_shard_size` is one shard.
+  connections passes through it, one request at a time. One process per
+  origin capped an origin at about 20,000 requests a second on an 18-core
+  machine that was otherwise idle (measured 2026-12-30). So the connections
+  of one origin are split over up to `@max_shards` pool processes, the
+  shards, each a `NimblePool` of its own under a key that ends in the
+  shard's index. `shard_sizes/1` gives the split: the size is divided as
+  evenly as it goes, a shard has at least `@min_shard_size` connections, and
+  the shards' sizes add up to the size, so an origin is never dialed more
+  often than its size allows. A size under twice `@min_shard_size` is one
+  shard.
 
   A caller prefers the shard its pid hashes to, so a keep-alive client
   stays with one shard. Each shard counts its callers in flight (an
@@ -349,8 +348,9 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPool do
   @doc """
   Forcibly terminate every H1 pool for `tenant_id`, whatever its
   generation. Behind the tenant page's "Force Apply Pools" and the protocol
-  settings save — requests in flight on the pools fail. Returns the count
-  of pools terminated.
+  settings save. A request in flight keeps its connection and finishes
+  (`H1NimbleWorker.terminate_pool/2`); one still queued for a connection gets
+  `:noproc`. Returns the count of pools terminated.
   """
   @spec stop_tenant(binary() | nil) :: non_neg_integer()
   def stop_tenant(tenant_id) do
@@ -651,16 +651,19 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPool do
     queued_at = System.monotonic_time(:microsecond)
 
     try do
-      result =
+      {result, left_open, ref} =
         NimblePool.checkout!(
           pool_pid,
           :checkout,
-          fn _from, %H1Connection{} = conn ->
+          fn {_pool, ref} = from, %H1Connection{} = conn ->
             emit_checkout_wait(meta, System.monotonic_time(:microsecond) - queued_at)
-            run_checked_out(fun, conn, pool_pid)
+            {result, left_open, checkin} = run_checked_out(fun, usable(conn, from), from)
+            {{result, left_open, ref}, checkin}
           end,
           checkout_timeout_ms
         )
+
+      close_if_given(left_open, ref, pool_pid)
 
       H1PoolSweeper.mark_activity(pool_pid)
 
@@ -721,53 +724,108 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPool do
     end
   end
 
-  # The checkin for a conn the fun wants kept: the conn, ready to idle in the
-  # pool, or `:closed` for one that could not be made so.
-  defp keep(%H1Connection{} = conn, pool_pid) do
-    case return_to_pool(conn, pool_pid) do
-      {:ok, idle_conn} ->
-        {:ok, idle_conn}
+  # The checked-out conn, or a new one to dial in its place when it cannot
+  # carry a request (`H1Connection.check_reuse/1`). The caller keeps its
+  # checkout: one that went back to the queue would wait behind the others,
+  # and could draw a closed connection every time.
+  defp usable(conn, from) do
+    case H1Connection.check_reuse(conn) do
+      :ok ->
+        conn
 
       {:error, reason} ->
-        # The upstream closed while the answer was read, most often. The
-        # exchange is done; only the connection is not kept.
+        log_unusable(conn, reason)
+        :ok = H1Connection.close(conn)
+        fresh = H1Connection.new(conn.connect_opts)
+        NimblePool.update(from, {:replaced, fresh})
+        fresh
+    end
+  end
+
+  defp log_unusable(conn, {:unread_bytes, size}) do
+    Logger.warning(
+      "[H1ConnectionPool] #{conn.host}:#{conn.port} sent #{size} bytes after its last " <>
+        "response; closing the pooled connection"
+    )
+  end
+
+  defp log_unusable(conn, reason) do
+    Logger.debug(
+      "[H1ConnectionPool] #{conn.host}:#{conn.port} closed its pooled connection " <>
+        "(#{inspect(reason)}); dialing another"
+    )
+  end
+
+  # A pool that stopped while the caller had the connection gave it to the
+  # caller and says so (`H1NimbleWorker.terminate_pool/2`). Nobody reads what
+  # the caller checked in, so what it left open for the pool is closed here.
+  # Only then: a connection the pool did take back may be another caller's.
+  defp close_if_given(left_open, ref, pool_pid) do
+    unless running?(pool_pid) do
+      monitor = Process.monitor(pool_pid)
+      receive do: ({:DOWN, ^monitor, _, _, _} -> :ok)
+
+      receive do
+        {H1NimbleWorker, :given, ^ref} -> left_open && H1Connection.close(left_open)
+      after
+        0 -> :ok
+      end
+    end
+
+    :ok
+  end
+
+  # The checkin for a conn the fun wants kept: the conn, ready to idle in the
+  # pool, or `:closed` for one that could not be made so. Before it, the conn
+  # left open.
+  defp keep(%H1Connection{} = conn, from) do
+    case return_to_pool(H1Connection.mark_returned_to_pool(conn), from) do
+      {:ok, idle_conn} ->
+        {idle_conn, {:ok, idle_conn}}
+
+      {:error, reason} ->
+        # The pool stopped meanwhile, or the upstream closed while the answer
+        # was read. The exchange is done; only the connection is not kept.
         Logger.debug(
           "[H1ConnectionPool] #{conn.host}:#{conn.port} not returned to its pool " <>
             "(#{inspect(reason)}); closing the connection"
         )
 
         :ok = H1Connection.close(conn)
-        :closed
+        {nil, :closed}
     end
   end
 
   # Everything a connection needs before it idles in its pool, done here in
   # the caller so that the pool process, which every caller of the shard
-  # waits on, does none of it: the idle stamp and the byte counts, the
-  # socket's ownership, and `{:active, :once}`, which makes the socket tell
-  # the pool when the upstream closes it idle.
+  # waits on, does none of it: the idle stamp, the byte counts and, for a
+  # connection this caller dialed, the socket's ownership. The pool owns every
+  # other one already, so a reused connection costs no ownership change.
   #
-  # The ownership goes first. The pool does not know the connection is back
-  # until this caller checks it in, so nobody else can be using it yet; and
-  # a close that arrives after `{:active, :once}` must reach the pool, not
-  # the mailbox of a caller that has moved on to its next request.
+  # The socket is left passive: the pool watches it for a close only once it
+  # has idled a while (`H1NimbleWorker`), and the next caller checks it before
+  # it sends anything (`H1Connection.check_reuse/1`).
   #
-  # Accepted: a close that reaches the pool between `{:active, :once}` here
-  # and the checkin is not acted on. NimblePool offers a message to its idle
-  # workers only, and this one is still checked out, so the closed socket
-  # idles in the pool. The next checkout finds it: `handle_checkout/4` cannot
-  # take a closed socket out of `{:active, :once}`, removes the worker and
-  # NimblePool dials another for the same caller, before anything was sent.
-  # Setting `{:active, :once}` in `handle_checkin/4` would close the window
-  # and put a socket call per request back into the pool process.
-  defp return_to_pool(%H1Connection{} = conn, pool_pid) do
-    conn = H1Connection.mark_returned_to_pool(conn)
+  # The pool learns of a connection this caller dialed before it owns the
+  # socket, so that it closes it should the caller be killed in between.
+  defp return_to_pool(%H1Connection{socket: nil} = conn, _from), do: {:ok, conn}
 
-    with :ok <- H1Connection.transfer_to(conn, pool_pid),
-         :ok <- H1Connection.set_active(conn, :once) do
-      {:ok, conn}
+  defp return_to_pool(%H1Connection{socket_owner: pool_pid} = conn, {pool_pid, _ref}),
+    do: {:ok, conn}
+
+  defp return_to_pool(%H1Connection{} = conn, {pool_pid, _ref} = from) do
+    if running?(pool_pid) do
+      NimblePool.update(from, {:dialed, conn})
+      H1Connection.hand_to(conn, pool_pid)
+    else
+      {:error, :pool_gone}
     end
   end
+
+  # A pool leaves the registry as it stops, before it ends; one that was
+  # killed is still listed for a moment.
+  defp running?(pool_pid),
+    do: Process.alive?(pool_pid) and Registry.keys(H1PoolRegistry, pool_pid) != []
 
   # The checkout after a `{:retry, _}`: its timeout still counts, its wait
   # is not a sample of its own.
@@ -792,8 +850,9 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPool do
   end
 
   # The NimblePool checkout callback: runs `fun` on the checked-out conn and
-  # maps its result to NimblePool's `{result, worker_instruction}` shape.
-  defp run_checked_out(fun, conn, pool_pid) do
+  # maps its result to NimblePool's `{result, worker_instruction}` shape, with
+  # the conn this leaves open for the pool, nil for none, in between.
+  defp run_checked_out(fun, conn, from) do
     # An exit from inside `fun` (a dead GenServer it called, a
     # `GenServer.call` timeout, …) is turned into the error shape
     # HERE so it can never be mistaken for a pool-level exit in
@@ -806,12 +865,7 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPool do
         :exit, reason -> {:error, reason}
       end
 
-    # Before handing back to the pool, transfer socket
-    # ownership to the pool process. Required for the next
-    # checkout to be able to use the socket — passive recv
-    # from a non-owner returns :einval.
-    #
-    # Only matters when keeping the conn (`:ok` shape). For
+    # A kept conn (`:ok` shape) is made ready to idle first (`keep/2`). For
     # `:close`/`:retry`/`:error`, the worker is dropped and
     # the socket gets closed by NimblePool's terminate — except a result
     # that carries the conn, which is closed here and checked in as
@@ -820,31 +874,32 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPool do
     # closed with this process, and its row is left open.
     case fun_result do
       {:ok, result, %H1Connection{} = updated_conn} ->
-        {{:ok, result}, keep(updated_conn, pool_pid)}
+        {left_open, checkin} = keep(updated_conn, from)
+        {{:ok, result}, left_open, checkin}
 
       {:close, result, %H1Connection{} = updated_conn} ->
         :ok = H1Connection.close(updated_conn)
-        {{:ok, result}, :closed}
+        {{:ok, result}, nil, :closed}
 
       {:close, result} ->
-        {{:ok, result}, :close}
+        {{:ok, result}, conn, :close}
 
       {:retry, reason, %H1Connection{} = updated_conn} ->
         :ok = H1Connection.close(updated_conn)
-        {{:retry, reason}, :closed}
+        {{:retry, reason}, nil, :closed}
 
       {:retry, reason} ->
-        {{:retry, reason}, :close}
+        {{:retry, reason}, conn, :close}
 
       {:error, reason, %H1Connection{} = updated_conn} ->
         :ok = H1Connection.close(updated_conn)
-        {{:error, reason}, :closed}
+        {{:error, reason}, nil, :closed}
 
       {:error, reason} ->
-        {{:error, reason}, :close}
+        {{:error, reason}, conn, :close}
 
       other ->
-        {{:error, {:unexpected_fun_result, other}}, :close}
+        {{:error, {:unexpected_fun_result, other}}, conn, :close}
     end
   end
 

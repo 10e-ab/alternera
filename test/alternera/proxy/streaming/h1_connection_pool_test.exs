@@ -5,7 +5,7 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPoolTest do
   # holds it or asks for it twice.
   use ExUnit.Case, async: false
 
-  import Alternera.TestHelpers, only: [assert_eventually: 1]
+  import Alternera.TestHelpers, only: [assert_eventually: 1, assert_eventually: 2]
 
   alias Alternera.Proxy.PoolManager
   alias Alternera.Proxy.Streaming.{H1Connection, H1ConnectionPool, H1PoolRegistry, H1PoolSweeper}
@@ -1029,7 +1029,7 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPoolTest do
   end
 
   describe "returning a connection" do
-    test "the caller hands the socket to the pool, set to tell it of a close" do
+    test "the caller hands the socket to the pool, which watches it once it has idled" do
       {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
       {:ok, port} = :inet.port(listener)
 
@@ -1044,29 +1044,60 @@ defmodule Alternera.Proxy.Streaming.H1ConnectionPoolTest do
                end)
 
       assert {:connected, ^pool} = :erlang.port_info(socket, :connected)
-      assert {:ok, [active: :once]} = :inet.getopts(socket, [:active])
+      assert {:ok, [active: false]} = :inet.getopts(socket, [:active])
+
+      # A connection that has not idled long is left alone.
+      send(pool, :watch_idle)
+      :sys.get_state(pool)
+      assert {:ok, [active: false]} = :inet.getopts(socket, [:active])
+
+      assert_eventually(
+        fn -> assert {:ok, [active: :once]} = :inet.getopts(socket, [:active]) end,
+        timeout: 5_000
+      )
 
       # The upstream closes the idle connection: the pool hears of it and
-      # drops the worker, so the next checkout dials instead of reusing it.
+      # drops the worker, before anybody asks for it.
       :ok = :gen_tcp.close(upstream_sock)
+      assert_eventually(fn -> assert :erlang.port_info(socket) == :undefined end)
 
-      assert_eventually(fn ->
-        assert {:ok, nil} =
-                 H1ConnectionPool.transaction(pool, fn conn -> {:ok, conn.socket, conn} end)
-      end)
+      assert {:ok, nil} =
+               H1ConnectionPool.transaction(pool, fn conn -> {:ok, conn.socket, conn} end)
     end
 
-    test "a close that reaches the pool before the checkin does not keep the connection" do
+    test "a watched connection is passive again for its next caller" do
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, port} = :inet.port(listener)
+
+      {:ok, pool} =
+        H1ConnectionPool.acquire("tenant-return-watched", "127.0.0.1", port, :http, size: 1)
+
+      {:ok, socket} =
+        H1ConnectionPool.transaction(pool, fn conn ->
+          {:ok, conn} = H1Connection.connect(conn)
+          {:ok, conn.socket, conn}
+        end)
+
+      assert_eventually(
+        fn -> assert {:ok, [active: :once]} = :inet.getopts(socket, [:active]) end,
+        timeout: 5_000
+      )
+
+      assert {:ok, {^socket, {:ok, [active: false]}}} =
+               H1ConnectionPool.transaction(pool, fn conn ->
+                 {:ok, {conn.socket, :inet.getopts(conn.socket, [:active])}, conn}
+               end)
+    end
+
+    test "a connection the upstream closed just before or after the checkin is not reused" do
       {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
       {:ok, port} = :inet.port(listener)
 
       {:ok, pool} =
         H1ConnectionPool.acquire("tenant-return-race", "127.0.0.1", port, :http, size: 1)
 
-      # The upstream's close is waiting on the socket when the caller sets
-      # `{:active, :once}`: the pool is told of it while the connection is
-      # still checked out, and it drops a message for a worker it does not
-      # hold. The checkout after it finds the socket closed and dials.
+      # Nobody tells the pool of the close: it does not watch the connection
+      # yet. The checkout after it finds the socket closed and dials.
       assert {:ok, :done} =
                H1ConnectionPool.transaction(pool, fn conn ->
                  {:ok, conn} = H1Connection.connect(conn)

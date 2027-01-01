@@ -20,27 +20,38 @@ defmodule Alternera.Proxy.Streaming.H1NimbleWorker do
       the synchronized `pool_full` 503 bursts on the H2→H1 bridge. If the
       eager dial fails, the worker falls back to `socket: nil` and the
       first caller dials inline (pre-async semantics, real error surfaced).
-    * `handle_checkout/4` — transfers the socket's `controlling_process`
-      to the caller, hands the conn struct over.
+    * `handle_checkout/4` — hands the conn struct over. The pool process
+      stays the socket's owner: a passive socket is used by any process.
     * `handle_checkin/4` — caller returns `{:ok, conn}` to keep the
-      worker, or `:close` to drop it. Before it checks in, the caller
-      transfers the socket's ownership back to the pool process, so
-      subsequent checkouts can transfer it onward, and sets
-      `{:active, :once}`.
+      worker, or `:close` to drop it. A caller that dialed the connection
+      has made the pool process the socket's owner before it checks in.
+    * `handle_pool_cast/2` and `handle_info/2` — every `@watch_interval_ms`
+      the pool sets the connections that have idled that long to tell it of
+      a close (`{:active, :once}`), and drops those that do. Not at the
+      checkin: a busy connection would be set and unset for every request.
+      What a connection not watched yet has missed, the caller finds before
+      it uses it (`H1Connection.check_reuse/1`).
     * `terminate_worker/3` — closes the socket cleanly.
+    * `terminate_pool/2` — gives each connection in use to the caller using
+      it, so a request in flight outlives its pool.
   """
 
   @behaviour NimblePool
 
   require Logger
 
-  alias Alternera.Proxy.Streaming.{H1Connection, H1Dialer}
+  alias Alternera.Proxy.Streaming.{H1Connection, H1Dialer, H1PoolRegistry}
   alias Alternera.Settings
+
+  # How often the pool looks for idle connections to watch, and how long one
+  # has idled before it is: a close is heard of within two of these.
+  @watch_interval_ms 1_000
 
   ## ── NimblePool callbacks ──────────────────────────────────────────────
 
   @impl true
   def init_pool(connect_opts) do
+    NimblePool.cast_after(self(), :watch_idle, @watch_interval_ms)
     {:ok, connect_opts}
   end
 
@@ -152,8 +163,8 @@ defmodule Alternera.Proxy.Streaming.H1NimbleWorker do
     Alternera.ScopedEnv.adopt_callers(Alternera.ScopedEnv.callers_of(caller_pid))
 
     # Refuse to reuse a connection that has been idle longer than the
-    # tenant's `http1_idle_timeout_ms`. The `{:active, :once}` close
-    # detection (handle_info) only fires on a real FIN/RST — a middlebox /
+    # tenant's `http1_idle_timeout_ms`. The close detection of a watched
+    # connection (handle_info) only fires on a real FIN/RST — a middlebox /
     # load balancer that silently drops an idle keep-alive flow leaves the
     # socket looking open, so without this guard we'd send the request into
     # a half-open connection and block until the full `read_timeout_ms`
@@ -167,20 +178,20 @@ defmodule Alternera.Proxy.Streaming.H1NimbleWorker do
 
       {:remove, :idle_reuse_expired, pool_state}
     else
-      # 1. Take socket out of `{:active, :once}` mode (which we put it in
-      #    on checkin so we'd get notified about idle-side closes).
-      # 2. Transfer ownership to the caller (passive recv from a non-owner
-      #    returns :einval).
-      # 3. First-time checkout: socket may be `nil` (lazy connect deferred
-      #    to first I/O); both setops + transfer are no-ops for nil.
-      with :ok <- H1Connection.set_active(conn, false),
-           :ok <- H1Connection.transfer_to(conn, caller_pid) do
-        {:ok, conn, conn, pool_state}
-      else
+      # The caller reads the socket itself, so it must be passive. Only one
+      # that idled long enough to be watched is not, so this is no socket
+      # call for a busy connection. The pool stays the socket's owner.
+      case H1Connection.unwatch(conn) do
+        {:ok, conn} ->
+          {:ok, conn, conn, pool_state}
+
         {:error, reason} ->
-          # Likely the previous owner already closed the socket, or
-          # set_active raced with a kernel-level close. Drop the worker.
-          {:remove, {:checkout_transfer_failed, reason}, pool_state}
+          # The upstream closed it: drop the worker.
+          Logger.debug(
+            "[H1NimbleWorker] #{conn.host}:#{conn.port} closed while idle (#{inspect(reason)})"
+          )
+
+          {:remove, {:checkout_closed, reason}, pool_state}
       end
     end
   end
@@ -207,11 +218,8 @@ defmodule Alternera.Proxy.Streaming.H1NimbleWorker do
     # The caller did everything the connection needs to idle here before
     # it checked in (`H1ConnectionPool.return_to_pool/2`): stamped the idle
     # clock the next checkout's `http1_idle_timeout_ms` staleness guard
-    # reads, made this process the socket's owner and set
-    # `{:active, :once}`, so the BEAM delivers `{:tcp_closed, _}` /
-    # `{:ssl_closed, _}` here if the upstream closes the keep-alive idle.
-    # `handle_info/2` below picks them up and removes the worker. None of it
-    # is done here: this process serves one caller at a time.
+    # reads, and made this process the socket's owner. None of it is done
+    # here: this process serves one caller at a time.
     {:ok, conn, pool_state}
   end
 
@@ -232,10 +240,51 @@ defmodule Alternera.Proxy.Streaming.H1NimbleWorker do
     {:remove, {:caller_error, reason}, pool_state}
   end
 
+  # The caller has the connection still: it closed the one it was given and
+  # will dial another, or it dialed this one and is about to return it.
   @impl true
+  def handle_update({:replaced, %H1Connection{} = conn}, _closed, pool_state) do
+    emit_worker_event(:terminate, pool_state, %{reason: :not_reusable})
+    emit_worker_event(:init, pool_state, %{})
+    {:ok, conn, pool_state}
+  end
+
+  def handle_update({:dialed, %H1Connection{} = conn}, _undialed, pool_state),
+    do: {:ok, conn, pool_state}
+
+  # A cast reaches the pool once, a message every idle worker: the cast keeps
+  # the time and sends the message. NimblePool's own `worker_idle_timeout` is
+  # not used, because it restarts a worker's clock at every message the pool
+  # gets, and a caller that closes a connection sends it one.
+  @impl true
+  def handle_pool_cast(:watch_idle, pool_state) do
+    NimblePool.cast_after(self(), :watch_idle, @watch_interval_ms)
+    send(self(), :watch_idle)
+    {:noreply, pool_state}
+  end
+
+  @impl true
+  def handle_info(:watch_idle, %H1Connection{} = conn) do
+    if (H1Connection.idle_ms(conn) || 0) >= @watch_interval_ms do
+      case H1Connection.watch(conn) do
+        {:ok, conn} ->
+          {:ok, conn}
+
+        {:error, reason} ->
+          Logger.debug(
+            "[H1NimbleWorker] #{conn.host}:#{conn.port} closed while idle (#{inspect(reason)})"
+          )
+
+          {:remove, :upstream_closed}
+      end
+    else
+      {:ok, conn}
+    end
+  end
+
   def handle_info(message, %H1Connection{} = conn) do
     # NimblePool delivers messages-the-worker-might-care-about here.
-    # When the worker is IDLE (`{:active, :once}` from handle_checkin)
+    # When the worker is watched (`{:active, :once}`, above)
     # the BEAM forwards transport-close events to the pool process.
     # We pattern-match for THIS conn's socket and remove the worker
     # proactively — next checkout gets a fresh worker instead of
@@ -278,6 +327,73 @@ defmodule Alternera.Proxy.Streaming.H1NimbleWorker do
   def terminate_worker(reason, _other, pool_state) do
     emit_worker_event(:terminate, pool_state, %{reason: reason})
     {:ok, pool_state}
+  end
+
+  # The pool is going, its idle workers closed already. It owns the sockets
+  # of the connections in use, and a socket closes with its owner, so each is
+  # given to the caller using it, which is told and closes it when it is done
+  # (`H1ConnectionPool.close_if_given/3`).
+  #
+  # The pool leaves the registry first, which is where a caller that is done
+  # looks. What callers sent before that is in the mailbox, and counts.
+  #
+  # NimblePool passes its whole state here, not the pool state its docs name;
+  # the connections in use are only in the former.
+  @impl true
+  def terminate_pool(reason, %{requests: requests, state: pool_state}) do
+    for key <- Registry.keys(H1PoolRegistry, self()),
+        do: Registry.unregister(H1PoolRegistry, key)
+
+    for {ref, {caller, _monitor, :state, conn}} <- requests do
+      conn = last_update(ref, conn)
+
+      receive do
+        {NimblePool, :checkin, ^ref, returned} ->
+          end_returned(returned, conn, reason, pool_state)
+
+        {NimblePool, :cancel, ^ref, why} ->
+          terminate_worker(why, conn, pool_state)
+      after
+        0 -> give_to_caller(conn, {caller, ref}, reason, pool_state)
+      end
+    end
+
+    :ok
+  end
+
+  defp last_update(ref, conn) do
+    receive do
+      {NimblePool, :update, ^ref, {_what, conn}} -> last_update(ref, conn)
+    after
+      0 -> conn
+    end
+  end
+
+  defp end_returned(returned, conn, reason, pool_state) do
+    case handle_checkin(returned, nil, conn, pool_state) do
+      {:ok, idle_conn, _} -> terminate_worker(reason, idle_conn, pool_state)
+      {:remove, why, _} -> terminate_worker(why, conn, pool_state)
+    end
+  end
+
+  defp give_to_caller(conn, {caller, ref}, reason, pool_state) do
+    case H1Connection.transfer_to(conn, caller) do
+      :ok ->
+        send(caller, {__MODULE__, :given, ref})
+
+      # Its caller dialed it and had not made the pool the owner yet.
+      {:error, _not_owner} when conn.socket_owner == caller ->
+        :ok
+
+      {:error, why} ->
+        # The caller died, or the connection is closed already.
+        Logger.warning(
+          "[H1NimbleWorker] connection to #{conn.host}:#{conn.port} not given to its " <>
+            "caller as its pool stopped (#{inspect(why)}); closing it"
+        )
+
+        terminate_worker(reason, conn, pool_state)
+    end
   end
 
   ## ── telemetry ─────────────────────────────────────────────────────────
