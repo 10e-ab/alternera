@@ -882,7 +882,9 @@ than capture time. Without the earlier gate, a recording buffer working
 through a post-burst backlog would broadcast minutes-old traffic to the live
 tail as though it were happening now. The rows still land in the database;
 they are simply not announced as news. A missing or non-timestamp value
-broadcasts, which is the safe default.
+broadcasts, which is the safe default. While the database is away
+(`RecordingOutage.down?/0`) exchanges, WebSocket sessions and messages are
+broadcast as they are buffered instead, and not again when they are stored.
 
 Buffers are created per tenant and per stream type on demand, so an idle one
 is a leak waiting to happen: a cleanup pass runs every minute and reaps any

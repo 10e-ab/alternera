@@ -55,6 +55,7 @@ defmodule AlterneraWeb.SignInLive do
   alias Alternera.Accounts.SignInThrottle
   alias Alternera.Accounts.User
   alias Alternera.TrustedProxies
+  alias AlterneraWeb.OfflineSignIn
   alias AshAuthentication.Info
   alias AshAuthentication.Phoenix.Components
   alias AshPhoenix.Form
@@ -63,7 +64,9 @@ defmodule AlterneraWeb.SignInLive do
 
   @impl true
   def mount(_params, session, socket) do
-    if Alternera.Admin.setup_pending?() do
+    # Asked of the database, and a copy is held only of an installation that
+    # is set up.
+    if not OfflineSignIn.active?() and Alternera.Admin.setup_pending?() do
       # Fresh installation: no password exists yet — first-run setup claims
       # the install by setting one.
       {:ok, redirect(socket, to: ~p"/setup")}
@@ -102,7 +105,13 @@ defmodule AlterneraWeb.SignInLive do
       |> assign(:auth_routes_prefix, session["auth_routes_prefix"])
       |> assign(:gettext_fn, session["gettext_fn"])
       |> assign(:free_mode?, free_mode?)
-      |> assign(:link?, not free_mode? and Alternera.SystemSettings.email_enabled?())
+      # A link's token is stored before it is mailed: with the database away
+      # there is the password only.
+      |> assign(
+        :link?,
+        not free_mode? and not OfflineSignIn.signs_in?() and
+          Alternera.SystemSettings.email_enabled?()
+      )
       |> assign(:link_sent, nil)
       |> assign(:link_expired?, false)
 
@@ -245,6 +254,12 @@ defmodule AlterneraWeb.SignInLive do
        assign(socket, link_sent: nil, link_expired?: false, password?: not socket.assigns.link?)}
 
   def handle_event("submit", %{"user" => params}, socket) do
+    if OfflineSignIn.signs_in?(),
+      do: {:noreply, sign_in_offline(socket, params)},
+      else: sign_in(socket, params)
+  end
+
+  defp sign_in(socket, params) do
     case Form.submit(socket.assigns.form, params: params, read_one?: true) do
       # The token goes to the exchange in a POST body, through the hidden
       # form below, never in a URL (the strategy sets sign_in_token_via_post?).
@@ -255,7 +270,34 @@ defmodule AlterneraWeb.SignInLive do
         {:noreply, fail_sign_in(socket, params, nil)}
 
       {:error, form} ->
-        {:noreply, fail_sign_in(socket, params, throttle_message(form))}
+        # The database may be what failed, and the health check knows by now.
+        if OfflineSignIn.signs_in?(),
+          do: {:noreply, sign_in_offline(socket, params)},
+          else: {:noreply, fail_sign_in(socket, params, throttle_message(form))}
+    end
+  end
+
+  defp sign_in_offline(socket, params) do
+    ip = Map.get(socket.assigns[:context] || %{}, :sign_in_client_ip)
+
+    case OfflineSignIn.sign_in(params["email"], params["password"], ip) do
+      {:ok, code} ->
+        assign(socket, sign_in_with_token_action: ~p"/sign-in/offline", sign_in_token: code)
+
+      {:error, :refused} ->
+        fail_sign_in(socket, params, nil)
+
+      {:error, :password_change} ->
+        fail_sign_in(
+          socket,
+          params,
+          "You have to choose a new password first, and the database is offline. " <>
+            "Sign in when it is back."
+        )
+
+      {:error, {:throttled, retry_after_ms}} ->
+        message = Exception.message(SignInThrottled.exception(retry_after_ms: retry_after_ms))
+        fail_sign_in(socket, params, message)
     end
   end
 

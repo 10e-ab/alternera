@@ -42,6 +42,7 @@ defmodule AlterneraWeb.SettingsLive do
   alias Alternera.Accounts.ApiKey
   alias Alternera.Accounts.TenantRole
   alias Alternera.Policies.SuperAdminCheck
+  alias Alternera.Proxy.SignInCopy
   alias AlterneraWeb.Live.Hooks.VisibilityHook
   alias AlterneraWeb.Settings.Shared.TimezoneHelpers
   alias AlterneraWeb.Settings.UserTab
@@ -259,7 +260,12 @@ defmodule AlterneraWeb.SettingsLive do
     tenant = socket.assigns[:current_tenant]
 
     socket
-    |> assign(:api_key_count, api_key_count(user))
+    # What was counted stays while the database is away: a count that fails
+    # would keep the page from going to another section.
+    |> assign(
+      :api_key_count,
+      if(SignInCopy.away?(), do: socket.assigns[:api_key_count], else: api_key_count(user))
+    )
     |> assign(:tenant_count, tenant_count(socket.assigns[:user_tenants]))
     |> assign(
       :tenant_page_id,

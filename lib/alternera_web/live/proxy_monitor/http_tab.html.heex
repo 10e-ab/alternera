@@ -102,7 +102,7 @@
     id="filter-form"
     collapsed={@filters_collapsed}
     active_filter_count={@active_filter_count}
-    displayed_count={@displayed_count}
+    displayed_count={Offline.count(assigns, @displayed_count)}
     item_type="exchanges"
     filter_description="Filter HTTP exchanges"
     target={@myself}
@@ -496,7 +496,7 @@
           cond do
             @error_message -> @error_message
             @loading -> "Loading exchanges..."
-            true -> "No HTTP exchanges found"
+            true -> Offline.empty_message(assigns, "No HTTP exchanges found")
           end
         }
         show_ignore_buttons={true}

@@ -4,7 +4,7 @@
     id="ws-message-filter-form"
     collapsed={@filters_collapsed}
     active_filter_count={@ws_active_filter_count}
-    displayed_count={@ws_messages_displayed_count}
+    displayed_count={Offline.count(assigns, @ws_messages_displayed_count)}
     item_type="messages"
     filter_description="Filter WebSocket messages"
     toggle_event="toggle_filters"
@@ -132,7 +132,8 @@
       empty_message={
         if @loading,
           do: "Loading WebSocket messages...",
-          else: "No WebSocket messages found matching your filters."
+          else:
+            Offline.empty_message(assigns, "No WebSocket messages found matching your filters.")
       }
       timezone={@timezone}
       displayed_count={@ws_messages_displayed_count}

@@ -7,7 +7,8 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
   ETS buffer table via `record_message_async/2`: there is no GenServer hop on
   the ingest path, so message ingest can never queue behind DB work. The
   flusher hands out chunks of ids, and each chunk's task (`flush_chunk/1`)
-  reads its rows, writes them in one insert and broadcasts them.
+  reads its rows, writes them in one insert and broadcasts them. While the
+  database is away a row is broadcast as it comes.
 
   Never-drop (`docs/design/WS_RECORDER_DROP_RETHINK.md`): a row leaves the buffer table
   only when it is durably inserted or individually quarantined as poison. A
@@ -50,6 +51,7 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
 
   alias Alternera.Proxy.RecordingBufferTables
   alias Alternera.Proxy.RecordingFlusher
+  alias Alternera.Proxy.RecordingOutage
   alias Alternera.Proxy.RecordingRetry
   alias Alternera.Proxy.RecordingSpool
   alias Alternera.Proxy.RecordingWatermark
@@ -206,6 +208,8 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
   end
 
   defp insert_row(db_record, message_attrs) do
+    message_attrs = tell_early(message_attrs)
+
     :ets.insert(
       @buffer_table,
       {db_record.id, {db_record, message_attrs, System.monotonic_time(:millisecond)}}
@@ -279,9 +283,22 @@ defmodule Alternera.Proxy.WebSocketMessageBuffer do
     Enum.map(batch, fn {id, {db_record, _message_attrs, ts}} -> {id, db_record, ts} end)
   end
 
+  # With the database away the row may be durable hours from now, and the
+  # monitor is open.
+  defp tell_early(message_attrs) do
+    if RecordingOutage.down?() do
+      broadcast_message_created(message_attrs)
+      Map.put(message_attrs, :told, true)
+    else
+      message_attrs
+    end
+  end
+
   # Skip the LIVE-tail broadcast for rows landing long after capture (a backlog
   # draining after a burst) — they're recorded and appear in history views, but
   # streaming minutes-old messages into the monitor as "new" is noise.
+  defp broadcast_message_created(%{told: true}), do: :ok
+
   defp broadcast_message_created(message_attrs) do
     if StreamBuffer.fresh?(message_attrs.timestamp) do
       do_broadcast_message_created(message_attrs)

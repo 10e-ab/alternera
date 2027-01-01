@@ -70,6 +70,7 @@ defmodule AlterneraWeb.Components.PassthroughHostsTable do
 
   attr :hosts_data, :map, required: true
   attr :loading, :boolean, default: false
+  attr :left_out, :boolean, default: false, doc: "The database is away"
   attr :streams, :map, required: true
   attr :passthrough_hosts_stream, :any, default: nil
   attr :time_range, :any, default: 60
@@ -94,9 +95,11 @@ defmodule AlterneraWeb.Components.PassthroughHostsTable do
       id="passthrough-hosts-filter-form"
       active_filter_count={active_filter_count(@hosts_data)}
       displayed_count={
-        if counted?,
-          do: min(@hosts_data.page * @hosts_data.per_page, @hosts_data.total_count),
-          else: 0
+        cond do
+          counted? -> min(@hosts_data.page * @hosts_data.per_page, @hosts_data.total_count)
+          @left_out -> nil
+          true -> 0
+        end
       }
       total_count={if counted?, do: @hosts_data.total_count}
       item_type="hosts"
@@ -195,7 +198,9 @@ defmodule AlterneraWeb.Components.PassthroughHostsTable do
       <.alternera_simple_table
         id="passthrough-hosts-table"
         rows={@passthrough_hosts_stream || []}
-        empty_message="No passthrough hosts found"
+        empty_message={
+          if @left_out, do: "The hosts wait for the database.", else: "No passthrough hosts found"
+        }
         timezone={@timezone}
         sort_field={@hosts_data[:sort_by]}
         sort_direction={@hosts_data[:sort_order]}

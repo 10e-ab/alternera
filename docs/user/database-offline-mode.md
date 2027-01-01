@@ -2,7 +2,7 @@
 title: Database offline mode
 section: Installation administration
 order: 44
-summary: How traffic goes on while the database is away, with clients signing in from a copy and recordings going to disk, how to turn that on, what the status says, and what still needs the database.
+summary: How traffic goes on while the database is away, with clients signing in from a copy and recordings going to disk, how to turn that on, what works in Alternera itself meanwhile, how to take the database down for maintenance, and what still needs the database.
 verified: "0.9.0"
 licensed: super_admin_bypass
 ---
@@ -106,6 +106,10 @@ the same API keys. Every other API request is answered with the status
 503 and a message that says the database is offline. An MCP client stays
 connected, and its tool calls get that message.
 
+When the database answers and cannot save, what only reads is answered as
+usual, and a request that would save gets a 503 that says the database is
+read-only.
+
 ### When the disk fills
 
 A node writes no more to disk when the files reach the limit, when the
@@ -116,6 +120,79 @@ than its share, which is the limit divided by the tenants that have
 something on disk. The tenant's **If the disk fills** setting then decides
 what its traffic does. A notification warns when the files take more than
 80 % of the limit.
+
+## Alternera itself during an outage
+
+You sign in with your usual password, and a session from before the outage
+goes on. Every page has a banner that says since when the database is
+offline. It goes away by itself when the database is back. When the database
+answers and cannot save, the banner says that it is read-only: everything can
+be looked at, and changes cannot be saved.
+
+These pages open during an outage:
+
+- [**Live**](app:/monitor), with the traffic as it passes from the moment you
+  open it. Its statistics, what passed earlier and the details of a
+  request wait for the database.
+- [**Database outage**](app:/database-outage), which the banner's **See what
+  works** opens.
+- [**Admin → Offline mode**](app:/admin?admin_tab=offline_mode), for a super
+  admin. Its settings cannot be saved until the database is back.
+- This guide.
+
+Every other page says that no data could be read, and opens by itself when
+the database is back.
+
+A page that was open when the outage began stays as it was, with what you
+have typed in it. A tab you open on it then says that the database is offline,
+and opens when the database is back. A change you try to save is refused with "The database is
+offline. Nothing was changed." Leave the page open and save again when the
+banner is gone.
+
+### Take access away
+
+A super admin can stop one user, API key, client or client's key while the
+database is away. Open [**Database outage**](app:/database-outage), type part
+of the name or address under **Take access away**, and choose **Block** for a
+user, **Revoke** for a key or **Turn off** for a client. It applies at once on
+every node and is written to the database when that is back. You cannot block
+yourself. Giving access back is done on the ordinary pages, once the database
+is there. An installation [notification](system-notifications.md) then says
+who took what away.
+
+The same page shows a super admin the state of each node.
+
+### Mails to administrators
+
+Super admins get a mail when the database has been offline or read-only for a
+minute, when it is back, and when recordings on a node's disk reach 80 % of
+its limit. One node sends for all of them, with the installation's mail
+settings as they were before the outage.
+
+Each kind is sent at most once an hour, and a mail says how many others were
+held back. When the database goes and comes three times within an hour, one
+mail says that it is unstable, and the next comes an hour later if that goes
+on.
+
+## Planned maintenance
+
+Before you stop the database, open
+[**Admin → Offline mode**](app:/admin?admin_tab=offline_mode) and choose
+**Declare the database offline…** under **Planned maintenance**. Every node
+then stops using the database at once, so nothing has to find out by waiting
+for it. The banner says who declared it and when.
+
+It stays so until somebody chooses **Use the database again**, also if the
+database answers before that, and also if a node is restarted. The page says
+whether the database answers. Turning Database offline mode off ends it too.
+
+Background jobs wait meanwhile, and go on afterwards. If you are going to move
+the database, stop its server before you copy it: a background job that had
+already begun can still save something until then.
+
+A node that is restarted while the database still answers reads the sign-ins
+from it first, which takes a few seconds, and then leaves it alone again.
+With the mode off the button cannot be used.
 
 ## The status
 
@@ -139,8 +216,12 @@ more to disk, and what is there is still stored.
 
 While the database is away:
 
-- nobody can sign in to the web application;
-- settings, pipelines and other configuration cannot be changed;
+- search, and everything recorded before, cannot be looked up;
+- settings, pipelines, tests, users and other configuration cannot be
+  changed;
+- schedules, triggers and alerts wait;
+- a guest cannot sign in, and neither can a user who has to choose a new
+  password first;
 - WebSocket messages are not written to disk. They wait in memory, and
   when memory is full their traffic is held as under **Back pressure**, or
   treated by **If the disk fills** once the disk has no room either.

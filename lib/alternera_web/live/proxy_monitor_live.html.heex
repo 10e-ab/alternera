@@ -107,6 +107,10 @@
       limit={@range_limit}
       search_path={range_search_path(@active_tab, @range_notice, @current_tenant_id)}
     />
+    <.callout :if={@database_away} id="monitor-database-away" class="mb-4">
+      <:title>{away_title(@active_tab)}</:title>
+      {away_text(@active_tab)}
+    </.callout>
     <%!-- HTTP Traffic Tab --%>
     <.live_component
       :if={@active_tab == "http"}

@@ -260,6 +260,8 @@ defmodule Alternera.Proxy.ExchangeBuffer do
   # Private
 
   defp buffer_insert(db_record, exchange, opts) do
+    opts = tell_early(db_record, exchange, opts)
+
     :ets.insert(
       @buffer_table,
       {db_record.id, {db_record, exchange, opts, System.monotonic_time(:millisecond)}}
@@ -275,6 +277,23 @@ defmodule Alternera.Proxy.ExchangeBuffer do
     ArgumentError ->
       Logger.error("[ExchangeBuffer] buffer table missing on insert — exchange not buffered")
       :error
+  end
+
+  # A row is broadcast once it is durable. With the database away that may be
+  # hours off, and the monitor is open now.
+  defp tell_early(db_record, exchange, opts) do
+    if RecordingOutage.down?() do
+      broadcast_complete_exchange(db_record, exchange, exchange.tenant_id)
+      Keyword.put(opts, :told, true)
+    else
+      opts
+    end
+  end
+
+  defp tell(db_record, exchange, opts) do
+    if opts[:told],
+      do: :ok,
+      else: broadcast_complete_exchange(db_record, exchange, exchange.tenant_id)
   end
 
   # One chunk, in its task: `{:flushed, count}` with the rows that are durable
@@ -365,14 +384,15 @@ defmodule Alternera.Proxy.ExchangeBuffer do
         rows =
           Enum.map(batch, fn {id, {row, exchange, row_opts, ts}} ->
             executions = execution_records(exchange, row_opts, ts) || []
-            {id, row, exchange, executions, test_execution(exchange, row_opts, ts)}
+            test = test_execution(exchange, row_opts, ts)
+            {id, row, exchange, executions, test, row_opts}
           end)
 
         entries =
           for {table, [_ | _] = records} <- [
                 {"http_exchanges", Enum.map(rows, &elem(&1, 1))},
                 {"pipeline_executions", Enum.flat_map(rows, &elem(&1, 3))},
-                {"test_executions", for({_, _, _, _, {record, _data}} <- rows, do: record)}
+                {"test_executions", for({_, _, _, _, {record, _data}, _} <- rows, do: record)}
               ],
               do: {:rows, table, records}
 
@@ -389,9 +409,9 @@ defmodule Alternera.Proxy.ExchangeBuffer do
     end
   end
 
-  defp spooled({id, db_record, exchange, executions, test_execution}) do
+  defp spooled({id, db_record, exchange, executions, test_execution, opts}) do
     delete_row(id, exchange)
-    broadcast_complete_exchange(db_record, exchange, exchange.tenant_id)
+    tell(db_record, exchange, opts)
     PipelineHook.execution_records_written(executions, fresh?(exchange))
 
     with {record, data} <- test_execution,
@@ -500,10 +520,8 @@ defmodule Alternera.Proxy.ExchangeBuffer do
   # `executions`: the exchange's execution records when its chunk built
   # them, nil when they are still to build.
   defp handle_post_insert(db_record, exchange, opts, ts, executions) do
-    tenant_id = exchange.tenant_id
-
     # Broadcast completed exchange
-    broadcast_complete_exchange(db_record, exchange, tenant_id)
+    tell(db_record, exchange, opts)
 
     # Handle test execution if present
     maybe_create_test_execution(exchange, opts, ts)

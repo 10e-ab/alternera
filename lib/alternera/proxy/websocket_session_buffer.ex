@@ -6,7 +6,8 @@ defmodule Alternera.Proxy.WebSocketSessionBuffer do
   `record_session_async/2` writes the row into a public ETS table from the
   caller's process. The flusher hands out chunks of ids, and each chunk's task
   (`flush_chunk/1`) reads its rows, writes them in one insert and broadcasts
-  them: a session is announced once its row is durable. A row leaves the table
+  them: a session is announced once its row is durable, or at once while the
+  database is away. A row leaves the table
   only then, or when the database has refused it for good
   (`RecordingRetry.handle_failed_batch/4`). The table is owned by
   `RecordingBufferTables`, so waiting rows survive a crash of the flusher.
@@ -33,6 +34,7 @@ defmodule Alternera.Proxy.WebSocketSessionBuffer do
 
   alias Alternera.Proxy.RecordingBufferTables
   alias Alternera.Proxy.RecordingFlusher
+  alias Alternera.Proxy.RecordingOutage
   alias Alternera.Proxy.RecordingRetry
   alias Alternera.Proxy.WebSocketRecorder
   alias Alternera.Settings.Defaults
@@ -64,6 +66,8 @@ defmodule Alternera.Proxy.WebSocketSessionBuffer do
   Fire-and-forget: the row survives a restart of the flusher.
   """
   def record_session_async(db_record, session_attrs) do
+    session_attrs = tell_early(session_attrs)
+
     :ets.insert(
       @buffer_table,
       {db_record.id, {db_record, session_attrs, System.monotonic_time(:millisecond)}}
@@ -169,9 +173,22 @@ defmodule Alternera.Proxy.WebSocketSessionBuffer do
     Enum.map(batch, fn {id, {db_record, _session_attrs, ts}} -> {id, db_record, ts} end)
   end
 
+  # With the database away the row may be durable hours from now, and the
+  # monitor is open.
+  defp tell_early(session_attrs) do
+    if RecordingOutage.down?() do
+      broadcast_session_created(session_attrs)
+      Map.put(session_attrs, :told, true)
+    else
+      session_attrs
+    end
+  end
+
   # Live-tail freshness gate — see WebSocketMessageBuffer's twin and
   # StreamBuffer.fresh?/1: late-landing rows (backlog drain) are recorded
   # but not broadcast as news.
+  defp broadcast_session_created(%{told: true}), do: :ok
+
   defp broadcast_session_created(session_attrs) do
     if StreamBuffer.fresh?(session_attrs[:connected_at]) do
       do_broadcast_session_created(session_attrs)

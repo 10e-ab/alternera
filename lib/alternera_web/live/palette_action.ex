@@ -30,6 +30,11 @@ defmodule AlterneraWeb.PaletteAction do
   above the corresponding `handle_event` implementations so that allowed events
   and handlers stay co-located. The ordering constraint is only enforced at
   compile time, so a missing or misplaced attribute will raise a `CompileError`.
+
+  The clauses go around the LiveView's own `handle_event/3`, not after it:
+  `AlterneraWeb.OfflineWrap`, whose hook has run before this one, has made that
+  a single clause which takes every event, and one added after it would never be
+  reached. The event itself goes through that guard like any other.
   """
 
   defmacro __using__(_opts) do
@@ -51,6 +56,8 @@ defmodule AlterneraWeb.PaletteAction do
     end
 
     quote do
+      defoverridable handle_event: 3
+
       def handle_event(
             "palette_action",
             %{"event" => event, "params" => params_json},
@@ -89,6 +96,8 @@ defmodule AlterneraWeb.PaletteAction do
         Logger.warning("palette_action: received call with missing or invalid params")
         {:noreply, socket}
       end
+
+      def handle_event(event, params, socket), do: super(event, params, socket)
     end
   end
 end

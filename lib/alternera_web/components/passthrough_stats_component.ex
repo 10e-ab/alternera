@@ -14,6 +14,8 @@ defmodule AlterneraWeb.Components.PassthroughStatsComponent do
   attr :tenant_id, :string, required: true
   attr :hosts_data, :map, default: nil
   attr :hosts_loading, :boolean, default: false
+  attr :hosts_left_out, :boolean, default: false, doc: "The database is away"
+  attr :statistics_wait, :boolean, default: false, doc: "They were never read: nothing to show"
   attr :time_range, :any, default: 60
   attr :time_anchor, :any, default: nil, doc: "An earlier window the range's ‹ › stepped to"
   attr :date_from, :string, default: nil
@@ -37,6 +39,7 @@ defmodule AlterneraWeb.Components.PassthroughStatsComponent do
     <div>
       <%!-- Statistics Cards --%>
       <.statistics_panel
+        :if={not @statistics_wait}
         id="passthrough_stats"
         title="Passthrough Traffic Statistics"
         subtitle="Monitor HTTPS passthrough, HTTP passthrough, fallback, and rate limited traffic"
@@ -151,6 +154,7 @@ defmodule AlterneraWeb.Components.PassthroughStatsComponent do
       <.passthrough_hosts_table
         hosts_data={@hosts_data}
         loading={@hosts_loading}
+        left_out={@hosts_left_out}
         streams={@streams}
         passthrough_hosts_stream={@passthrough_hosts_stream}
         time_range={@time_range}

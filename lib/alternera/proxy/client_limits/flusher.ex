@@ -26,6 +26,7 @@ defmodule Alternera.Proxy.ClientLimits.Flusher do
   require Logger
 
   alias Alternera.Proxy.ClientLimits.Quota
+  alias Alternera.Proxy.DatabaseHealth
   alias Alternera.Repo
 
   @sweep_every_ms 3_600_000
@@ -79,7 +80,11 @@ defmodule Alternera.Proxy.ClientLimits.Flusher do
 
   defp schedule(state), do: Process.send_after(self(), :tick, state.flush_ms)
 
-  defp run(state) do
+  # Kept while the database is away. One that is declared offline may still
+  # answer, and what is written to it now can be lost when it is moved.
+  defp run(state), do: if(DatabaseHealth.readable?(), do: write_out(state), else: state)
+
+  defp write_out(state) do
     started = System.monotonic_time()
     now = state.clock.()
     rows = Quota.rows(state.table)

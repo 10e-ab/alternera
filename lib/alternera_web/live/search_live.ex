@@ -19,6 +19,7 @@ defmodule AlterneraWeb.SearchLive do
   require Ash.Query
   require Ash.Sort
   alias Alternera.Partition.UUIDv7
+  alias Alternera.Proxy.DatabaseHealth
 
   alias Alternera.Search.{QueryBuilder, QueryEncoder, QueryHelper, SavedSearch, Timeline}
 
@@ -41,6 +42,7 @@ defmodule AlterneraWeb.SearchLive do
   alias AlterneraWeb.Live.Shared.MaskingReveal
   alias AlterneraWeb.Live.Shared.TreePaths
   alias AlterneraWeb.Live.Shared.ViewerModalParam
+  alias AlterneraWeb.OfflineGuard
   alias AlterneraWeb.Periods
   alias AlterneraWeb.PipelinesLive.FlowComponents
   alias AlterneraWeb.PipelineWriteAccess
@@ -728,6 +730,29 @@ defmodule AlterneraWeb.SearchLive do
 
   defp maybe_load_data(socket) do
     if connected?(socket), do: load_and_filter_data(socket), else: socket
+  end
+
+  @doc """
+  Called by `AlterneraWeb.OfflineGuard`: a page without results says why there
+  are none to come, not that none were found.
+  """
+  def database_health_changed(%{assigns: assigns} = socket) do
+    said = OfflineGuard.nothing_read()
+
+    cond do
+      assigns.error_message == said and DatabaseHealth.readable?() ->
+        socket = assign(socket, :error_message, nil)
+        if socket.private[:search_lost], do: load_and_filter_data(socket), else: socket
+
+      DatabaseHealth.offline?() and assigns.displayed_count == 0 and
+          assigns.error_message != said ->
+        # A search the outage cut short is made again when it is over.
+        lost? = assigns.search_loading or assigns.error_message != nil
+        socket |> put_private(:search_lost, lost?) |> assign(:error_message, said)
+
+      true ->
+        socket
+    end
   end
 
   @impl true
@@ -3310,7 +3335,7 @@ defmodule AlterneraWeb.SearchLive do
     assigns = socket.assigns
 
     wanted? =
-      connected?(socket) and assigns.chunked_search_active and
+      connected?(socket) and DatabaseHealth.readable?() and assigns.chunked_search_active and
         is_nil(assigns.range_within_sort_threshold) and is_nil(assigns.range_lookup) and
         is_nil(assigns.count_within_sort_threshold) and not assigns.scan_exhausted and
         assigns.chunked_date_range != {nil, nil} and get_tenant_id(assigns) != nil
@@ -3743,6 +3768,11 @@ defmodule AlterneraWeb.SearchLive do
   end
 
   defp load_and_filter_data(socket, opts \\ []) do
+    OfflineGuard.needs_database!()
+    do_load_and_filter_data(socket, opts)
+  end
+
+  defp do_load_and_filter_data(socket, opts) do
     # The viewer's permission is read again as a search starts. When it
     # changed, the rows held were matched under the other permission, so a
     # sort or page change that would re-cut them becomes a search of its
@@ -5820,6 +5850,8 @@ defmodule AlterneraWeb.SearchLive do
   #   compete with the results query for the SearchRepo pool and disk; the results table
   #   fills first, then start_pending_timeline/1 runs the stats.
   defp load_timeline_data(socket, tenant_id, {from, to}, graph_type, opts) do
+    OfflineGuard.needs_database!()
+
     # Build an Ecto query with all current filters applied
     # This ensures timeline matches the search results exactly
     base_query = build_timeline_query(socket, tenant_id, from, to)

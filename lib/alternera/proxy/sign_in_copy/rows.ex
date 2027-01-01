@@ -19,10 +19,12 @@ defmodule Alternera.Proxy.SignInCopy.Rows do
   alias Alternera.Accounts.ProxyIpAddress
   alias Alternera.Accounts.RemovedClientApiKey
   alias Alternera.Accounts.Tenant
+  alias Alternera.Accounts.Token
   alias Alternera.Accounts.TokenSigningKey
   alias Alternera.Accounts.TrustedIssuer
   alias Alternera.Accounts.User
   alias Alternera.Accounts.UserTenantMembership
+  alias Alternera.HeaderUtils
   alias Alternera.Repo
 
   @typedoc """
@@ -37,6 +39,7 @@ defmodule Alternera.Proxy.SignInCopy.Rows do
              | :deleted_tenant
              | :issuer
              | :user
+             | :sessions
              | :signing_keys
              | :site
              | :environment
@@ -48,7 +51,7 @@ defmodule Alternera.Proxy.SignInCopy.Rows do
   @read_timeout_ms 15_000
 
   @fields %{
-    tenant: {Tenant, [:id, :disabled, :access_token_lifetime_s]},
+    tenant: {Tenant, [:id, :name, :slug, :disabled, :access_token_lifetime_s]},
     client:
       {Client,
        [
@@ -74,7 +77,7 @@ defmodule Alternera.Proxy.SignInCopy.Rows do
        ]},
     client_key:
       {ClientApiKey,
-       [:id, :tenant_id, :client_id, :key_hash, :existing_client_id, :active, :expires_at]},
+       [:id, :tenant_id, :client_id, :name, :key_hash, :existing_client_id, :active, :expires_at]},
     removed_key: {RemovedClientApiKey, [:id, :tenant_id, :key_hash, :existing_pair]},
     address: {ProxyIpAddress, [:id, :tenant_id, :client_id, :ip_address, :active]},
     subject: {ClientJwtSubject, [:id, :tenant_id, :client_id, :trusted_issuer_id, :subject]},
@@ -132,10 +135,20 @@ defmodule Alternera.Proxy.SignInCopy.Rows do
          :is_super_admin,
          :disabled,
          :must_change_password,
-         :current_tenant_id
+         :current_tenant_id,
+         # For signing in to Alternera itself, and for its pages.
+         :hashed_password,
+         :setup_pending,
+         :made_for_guest,
+         :inserted_at,
+         :timezone,
+         :auto_pause_on_expand,
+         :pause_on_focus_lost,
+         :default_editor_layout
        ]},
     membership:
-      {UserTenantMembership, [:id, :user_id, :tenant_id, :role, :disabled, :view_unmasked]}
+      {UserTenantMembership,
+       [:id, :user_id, :tenant_id, :role, :disabled, :view_unmasked, :assistant_allowed]}
   }
 
   @doc "The schema the rows of `kind` are structs of."
@@ -157,7 +170,12 @@ defmodule Alternera.Proxy.SignInCopy.Rows do
 
   defp queries(:all) do
     for(kind <- Map.keys(@fields), do: {kind, select_of(kind)}) ++
-      [site: sites(), environment: environments(), auth_profile: auth_profiles()]
+      [
+        site: sites(),
+        environment: environments(),
+        auth_profile: auth_profiles(),
+        session: sessions()
+      ]
   end
 
   # The pairs removed from the tenant come with a client's change: taking a
@@ -202,8 +220,11 @@ defmodule Alternera.Proxy.SignInCopy.Rows do
       user: where(select_of(:user), [r], r.id == ^id),
       membership: where(select_of(:membership), [r], r.user_id == ^id),
       api_key: where(select_of(:api_key), [r], r.user_id == ^id)
-    ]
+    ] ++ queries({:sessions, id})
   end
+
+  defp queries({:sessions, user_id}),
+    do: [session: where(sessions(), [r], r.subject == ^subject(user_id))]
 
   defp queries({:signing_keys, tenant_id}),
     do: [signing_key: where(select_of(:signing_key), [r], r.tenant_id == ^tenant_id)]
@@ -220,6 +241,19 @@ defmodule Alternera.Proxy.SignInCopy.Rows do
     {schema, fields} = Map.fetch!(@fields, kind)
     from(r in schema, select: map(r, ^fields))
   end
+
+  # The sessions that are good: an ended one's row has another purpose, and a
+  # token made for one thing only (a password reset) names it as its `act`.
+  defp sessions do
+    from r in Token,
+      where: r.purpose == "user" and r.expires_at > ^DateTime.utc_now(),
+      where: is_nil(r.extra_data) or is_nil(fragment("?->>'act'", r.extra_data)),
+      select: %{id: r.jti, subject: r.subject, expires_at: r.expires_at}
+  end
+
+  @doc "How a token names the user `user_id`."
+  @spec subject(String.t()) :: String.t()
+  def subject(user_id), do: "user?id=" <> user_id
 
   # By their tables: the schemas belong to parts that stand above this one.
   defp sites do
@@ -264,6 +298,10 @@ defmodule Alternera.Proxy.SignInCopy.Rows do
   defp found_by(:client, %{username: username} = row) when is_binary(username),
     do: [{{:by, :username, username}, row.id}]
 
+  # The address is compared without regard to case, as the column is.
+  defp found_by(:user, row),
+    do: [{{:by, :email, row.email |> to_string() |> HeaderUtils.lower_value()}, row.id}]
+
   defp found_by(:client_key, row), do: [{{:by, :key_hash, row.key_hash}, row.id}]
   defp found_by(:address, row), do: [{{:by, :address, row.ip_address}, row.id}]
 
@@ -288,8 +326,11 @@ defmodule Alternera.Proxy.SignInCopy.Rows do
     do: [{{:issuer, id}, :_}, {{:subject, :_}, %{trusted_issuer_id: id}}]
 
   def held({:user, id}) do
-    [{{:user, id}, :_}] ++ for kind <- [:membership, :api_key], do: {{kind, :_}, %{user_id: id}}
+    [{{:user, id}, :_} | held({:sessions, id})] ++
+      for kind <- [:membership, :api_key], do: {{kind, :_}, %{user_id: id}}
   end
+
+  def held({:sessions, user_id}), do: [{{:session, :_}, %{subject: subject(user_id)}}]
 
   def held({:signing_keys, tenant_id}), do: [{{:signing_key, :_}, %{tenant_id: tenant_id}}]
   def held({kind, id}), do: [{{kind, id}, :_}]

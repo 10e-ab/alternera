@@ -7,6 +7,8 @@ defmodule AlterneraWeb.NotificationHelpers do
 
   import Phoenix.LiveView
 
+  alias Alternera.Proxy.DatabaseHealth
+
   @doc """
   Show a success notification with green styling.
   """
@@ -20,9 +22,13 @@ defmodule AlterneraWeb.NotificationHelpers do
   end
 
   @doc """
-  Show an error notification with red styling.
+  Show an error notification with red styling. While the database is offline or
+  read-only, a message that something failed is followed by that reason, which
+  the caller may not know.
   """
   def notify_error(socket, message) do
+    message = with_database(message)
+
     socket
     |> put_flash(:error, message)
     |> push_event("notification", %{
@@ -30,6 +36,18 @@ defmodule AlterneraWeb.NotificationHelpers do
       message: message
     })
   end
+
+  defp with_database(message) when is_binary(message) do
+    cond do
+      message =~ "database is" -> message
+      not (message =~ ~r/failed|could not|cannot|unable|was not/i) -> message
+      DatabaseHealth.offline?() -> message <> " (the database is offline)"
+      DatabaseHealth.cannot_save?() -> message <> " (the database is read-only)"
+      true -> message
+    end
+  end
+
+  defp with_database(message), do: message
 
   @doc """
   Show an info notification with blue styling.

@@ -76,6 +76,14 @@ defmodule AlterneraWeb.AdminLive do
   changes with `{:admin_page_dirty, count}`; picking another entry in the side
   navigation while it is above zero asks first in that bar (`@leave_to`), and
   **Discard and leave** goes on.
+
+  ## While the database is away
+
+  The page opens then too (`AlterneraWeb.OfflineGuard`), on Offline mode when no
+  other is asked for. That one works; each of the others is a notice
+  (`@tab_waits?`), and nothing is counted. It is loaded again when the
+  database is back. A page that was open keeps the section it shows, with what
+  was typed there, and the others are the same notice until then.
   """
 
   use AlterneraWeb, :live_view
@@ -87,12 +95,15 @@ defmodule AlterneraWeb.AdminLive do
 
   alias Alternera.Accounts.{Tenant, User}
   alias Alternera.Assistant.Availability
+  alias Alternera.Proxy.SignInCopy
   alias AlterneraWeb.Admin.{TenantsTab, UsersTab}
   alias AlterneraWeb.Components.LicenseCard
   alias AlterneraWeb.Live.Hooks.VisibilityHook
   alias AlterneraWeb.Live.Shared.AdminReturn
   alias AlterneraWeb.Live.Shared.Pagination
   alias AlterneraWeb.Settings.Shared.TimezoneHelpers
+
+  @works_offline true
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
 
@@ -189,6 +200,8 @@ defmodule AlterneraWeb.AdminLive do
         |> assign(:page_title, "Admin")
         |> assign(:active_tab, nil)
         |> assign(:system_only?, system_only?)
+        |> assign(:opened_offline?, SignInCopy.away?())
+        |> assign(:tab_waits?, SignInCopy.away?())
         |> assign_shown_pages()
         |> assign(:page_dirty, 0)
         |> assign(:pending_tab, nil)
@@ -232,7 +245,8 @@ defmodule AlterneraWeb.AdminLive do
       # Which pages show is re-read per navigation, like the licence status:
       # a key saved or removed on this page changes it without a remount.
       socket = assign_shown_pages(socket)
-      requested = params["admin_tab"] || socket.assigns.active_tab || @default_tab
+      default = if socket.assigns.opened_offline?, do: "offline_mode", else: @default_tab
+      requested = params["admin_tab"] || socket.assigns.active_tab || default
       tab = resolve_tab(requested, socket.assigns.shown_pages)
 
       user_search = Map.get(params, "user", "")
@@ -256,6 +270,7 @@ defmodule AlterneraWeb.AdminLive do
         socket
         |> assign(:active_tab, tab)
         |> forget_dirty_on_page_change(previous_tab)
+        |> assign_tab_waits(previous_tab)
         |> refresh_counts(previous_tab)
         |> assign(:current_uri, current_uri)
         |> assign(:query_string, query_string)
@@ -531,13 +546,28 @@ defmodule AlterneraWeb.AdminLive do
     |> assign(:leave_to, nil)
   end
 
+  # A section that is opened now would have nothing to show; the one on screen
+  # stays as it is.
+  defp assign_tab_waits(%{assigns: %{active_tab: tab}} = socket, tab), do: socket
+  defp assign_tab_waits(socket, _tab), do: assign(socket, :tab_waits?, SignInCopy.away?())
+
+  @doc "Called by `AlterneraWeb.OfflineGuard`: a section that waited is opened now."
+  def database_health_changed(%{assigns: %{tab_waits?: true, opened_offline?: false}} = socket) do
+    if SignInCopy.away?(),
+      do: socket,
+      else: socket |> assign(:tab_waits?, false) |> assign_counts()
+  end
+
+  def database_health_changed(socket), do: socket
+
   # The header's counts: read on mount and again whenever the page changes,
   # not on every search keystroke or sort.
   defp refresh_counts(socket, previous_tab) do
     if socket.assigns.active_tab == previous_tab, do: socket, else: assign_counts(socket)
   end
 
-  defp assign_counts(%{assigns: %{system_only?: true}} = socket) do
+  defp assign_counts(%{assigns: assigns} = socket)
+       when assigns.system_only? or assigns.tab_waits? do
     socket
     |> assign(:tenant_count, nil)
     |> assign(:user_count, nil)

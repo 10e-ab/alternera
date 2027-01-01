@@ -98,13 +98,10 @@ defmodule AlterneraWeb.ProxyMonitor.FrozenPauseTest do
     # so this is the reload that used to leak the newer row onto the page.
     view |> element("#monitor-tabs [phx-value-tab='connections']") |> render_click()
     view |> element("#monitor-tabs [phx-value-tab='http']") |> render_click()
-    # The re-created tab reads its first page in a task again.
-    render_async(view, 5_000)
-
-    html = render(view)
-
-    assert html =~ @before_url
-    refute html =~ @during_url
+    # The re-created tab reads its first page in a task again, which may not have
+    # been started yet when the click is answered.
+    assert_eventually(fn -> assert render(view) =~ @before_url end, timeout: 5_000)
+    refute render(view) =~ @during_url
   end
 
   test "resuming reveals the traffic hidden by the anchor", %{conn: conn, anchor: anchor} do

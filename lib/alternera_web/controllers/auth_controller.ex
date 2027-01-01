@@ -6,6 +6,8 @@ defmodule AlterneraWeb.AuthController do
   alias Alternera.Accounts.Errors.SignInThrottled
   alias Alternera.Accounts.{GuestLogins, SignInThrottle}
   alias Alternera.Accounts.User
+  alias Alternera.DatabaseOfflineMode
+  alias AlterneraWeb.OfflineSignIn
   alias AlterneraWeb.Plugs.ReturnTo
   alias AshAuthentication.{Info, TokenResource}
 
@@ -64,17 +66,48 @@ defmodule AlterneraWeb.AuthController do
     conn
     |> forget_return_to(user)
     |> store_in_session(user)
-    # The id this session's LiveView sockets share, so that sign-out can
-    # disconnect them (`sign_out/2`). One per sign-in, not per user: signing
-    # out in one browser leaves the user's other sessions connected.
-    |> put_session(
-      :live_socket_id,
-      "users_sessions:" <> Base.url_encode64(:crypto.strong_rand_bytes(16), padding: false)
-    )
+    |> put_live_socket_id()
     # If your resource has a different name, update the assign name here (i.e :current_admin)
     |> assign(:current_user, user)
     |> put_flash(:info, message)
     |> redirect(to: return_to)
+  end
+
+  @doc """
+  Ends a sign-in made while the database is away: takes the code the sign-in
+  page was given (`AlterneraWeb.OfflineSignIn`) and begins the session.
+  """
+  def sign_in_offline(conn, params) do
+    case OfflineSignIn.exchange(params["token"]) do
+      {:ok, user, token} ->
+        return_to = ReturnTo.after_sign_in(conn, false)
+
+        conn
+        # As `store_in_session/2` does: the id of a session from before the
+        # sign-in is not the one after it.
+        |> configure_session(renew: true)
+        |> forget_return_to(user)
+        |> put_session(:user_token, token)
+        |> put_live_socket_id()
+        |> put_flash(:info, "You are now signed in")
+        |> redirect(to: return_to)
+
+      :error ->
+        conn
+        |> put_flash(:error, "Your sign-in took too long. Try again.")
+        |> redirect(to: ~p"/sign-in")
+    end
+  end
+
+  # The id this session's LiveView sockets share, so that sign-out can
+  # disconnect them (`sign_out/2`). One per sign-in, not per user: signing
+  # out in one browser leaves the user's other sessions connected.
+  defp put_live_socket_id(conn) do
+    put_session(
+      conn,
+      :live_socket_id,
+      "users_sessions:" <> Base.url_encode64(:crypto.strong_rand_bytes(16), padding: false)
+    )
   end
 
   # A temporary password is changed before any page opens, and the change ends
@@ -208,18 +241,24 @@ defmodule AlterneraWeb.AuthController do
 
     case get_session(conn, "#{subject_name}_token") do
       token when is_binary(token) ->
-        token_resource = Info.authentication_tokens_token_resource!(User)
-
-        case TokenResource.Actions.revoke(token_resource, token) do
-          :ok ->
-            :ok
-
-          {:error, error} ->
-            Logger.error("Failed to revoke the session token on sign-out: #{inspect(error)}")
-        end
+        if OfflineSignIn.signs_in?(), do: OfflineSignIn.sign_out(token), else: revoke(token)
 
       _none ->
         :ok
+    end
+  end
+
+  defp revoke(token) do
+    token_resource = Info.authentication_tokens_token_resource!(User)
+
+    case TokenResource.Actions.revoke(token_resource, token) do
+      :ok ->
+        :ok
+
+      {:error, error} ->
+        Logger.error("Failed to revoke the session token on sign-out: #{inspect(error)}")
+        # Lost with the database: it is written when that is back.
+        if DatabaseOfflineMode.enabled?(), do: OfflineSignIn.sign_out(token)
     end
   end
 end

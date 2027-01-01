@@ -43,10 +43,10 @@ defmodule Alternera.Proxy.SignInCopy.Loader do
   alias Alternera.Proxy.Interceptors.TestHook
   alias Alternera.Proxy.JwtSignIn
   alias Alternera.Proxy.RequestEnvironment
+  alias Alternera.Proxy.SealedTerm
   alias Alternera.Proxy.SignInCopy
   alias Alternera.Proxy.SignInCopy.Rows
   alias Alternera.Repo
-  alias Alternera.Vault
 
   @topic "proxy:sign_in_copy"
   @retry_ms 5_000
@@ -114,7 +114,7 @@ defmodule Alternera.Proxy.SignInCopy.Loader do
 
   def handle_info({:sign_in_copy, origin, scope, sealed}, state) do
     if DatabaseOfflineMode.enabled?() and SignInCopy.loaded?() do
-      case unseal(sealed) do
+      case SealedTerm.unseal(sealed) do
         {:ok, objects} ->
           SignInCopy.put(scope, objects)
           forget(scope)
@@ -270,7 +270,8 @@ defmodule Alternera.Proxy.SignInCopy.Loader do
     forget(scope)
   end
 
-  defp takes_access?({kind, _id}), do: kind in [:client, :tenant, :deleted_tenant, :issuer, :user]
+  defp takes_access?({kind, _id}),
+    do: kind in [:client, :tenant, :deleted_tenant, :issuer, :user, :sessions]
 
   defp removal_note(scope) do
     if takes_access?(scope),
@@ -280,7 +281,7 @@ defmodule Alternera.Proxy.SignInCopy.Loader do
 
   defp send_to_others(scope, objects) do
     if Node.list() != [] do
-      message = {:sign_in_copy, node(), scope, seal(objects)}
+      message = {:sign_in_copy, node(), scope, SealedTerm.seal(objects)}
 
       case Phoenix.PubSub.broadcast(Alternera.PubSub, @topic, message) do
         :ok ->
@@ -293,15 +294,6 @@ defmodule Alternera.Proxy.SignInCopy.Loader do
           )
       end
     end
-  end
-
-  defp seal(objects), do: objects |> :erlang.term_to_binary() |> Vault.encrypt!()
-
-  defp unseal(sealed) do
-    with {:ok, binary} <- Vault.safe_decrypt(sealed),
-         do: {:ok, Plug.Crypto.non_executable_binary_to_term(binary, [:safe])}
-  rescue
-    error -> {:error, Exception.message(error)}
   end
 
   # What this node's caches hold of it. The node that made the change has
@@ -318,6 +310,7 @@ defmodule Alternera.Proxy.SignInCopy.Loader do
 
   defp forget({:issuer, id}), do: JwtSignIn.forget_issuer_here(id)
   defp forget({:user, id}), do: ApiKeyCache.invalidate_local(id)
+  defp forget({:sessions, _user_id}), do: :ok
   defp forget({:signing_keys, tenant_id}), do: ClientIdentityToken.forget_here(tenant_id)
   defp forget({:site, id}), do: RequestEnvironment.forget_site_here(id)
   defp forget({:environment, _id}), do: RequestEnvironment.clear()

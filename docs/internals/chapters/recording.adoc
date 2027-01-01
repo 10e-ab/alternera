@@ -709,6 +709,38 @@ well when a recording was saved in the last 2 seconds, so that a server with
 no connection left for the probe is not taken for unreadable. While it is
 false, sign-ins are answered from a copy (<<sign-in-copy>>).
 
+A super admin can declare the database offline before it is stopped
+(`DatabaseHealth.Declaration`). The state is then `:offline` whatever the
+probe finds, until somebody ends it, and every query of `Alternera.Repo`
+raises a `DBConnection.ConnectionError` at once (`Repo.refuse/1`): what is
+saved after that moment could be missing from the database that comes back.
+Raw SQL is not refused; the two that write counts by it on a timer,
+`ClientLimits.Flusher` and `ClientUse.Flusher`, keep them while `readable?/0`
+is false. `DatabaseHealth.JobPause` pauses the node's Oban queues, which would
+otherwise go on handing out jobs that fail until their attempts are used up,
+and resumes the ones it paused. Only the probe goes on, so that `status/0` can say whether the database
+answers. The latest decision counts on every node, is sent to one that joins,
+and is kept in the encrypted file `offline/<instance>.declared` in the spool's
+directory, also when it is that the outage is over: a node that was down then
+still has the declaration in its file, and learns that a later decision ended
+it. Turning the mode off ends it too. On a node that starts while the database
+is declared offline the declaration takes effect once the copy of the sign-ins
+is read (<<sign-in-copy>>), or nobody could sign in there to end it.
+
+`DatabaseHealth.OutageMail` mails the installation's super admins when the
+database goes offline or cannot save, when a spool is 80 % full, and when the
+database is back. Of the nodes that run it, the first by name looks at all of
+them every 10 seconds and sends, directly and not through a job, with the mail
+settings it last read from the database (every minute). A node that has read
+none yet is not among them. When a mail is due is
+decided by `OutageMail.Rules`, a module without a process: a state is told of
+when it has lasted a minute, each kind at most once an hour with the ones held
+back counted in the next, the return only when the outage was told of, and the
+spool again only after it has been under 70 %. At the third time within an
+hour that the database goes or comes back, one mail says that it is unstable,
+and then one an hour until nothing has changed for an hour. What was sent is
+told to the other nodes and kept in `offline/<instance>.mails`.
+
 Steps that have no copy are not refused by one missed probe. Until the third,
 a persistent store and Raise an alert give up after 2 seconds, and only if a
 probe has gone unanswered (`DatabaseHealth.Waiting`): a query already queued

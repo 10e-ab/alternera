@@ -27,6 +27,7 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketMessagesTab do
   alias AlterneraWeb.ProxyMonitor.PaginationHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.InitialLoad
+  alias AlterneraWeb.ProxyMonitor.Shared.Offline
   alias AlterneraWeb.ProxyMonitor.Shared.RangeLimit
   alias AlterneraWeb.ProxyMonitor.Shared.RowExpansion
   alias AlterneraWeb.ProxyMonitor.Shared.ScanCap
@@ -113,15 +114,14 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketMessagesTab do
   end
 
   def update(%{expand_row: row_id}, socket) do
-    expanded_rows = MapSet.put(socket.assigns.expanded_rows, row_id)
-    RowExpansion.notify(@expanded_param, expanded_rows)
+    if Offline.away?() do
+      {:ok, Offline.refuse_details(socket, row_id)}
+    else
+      expanded_rows = MapSet.put(socket.assigns.expanded_rows, row_id)
+      RowExpansion.notify(@expanded_param, expanded_rows)
 
-    socket =
-      socket
-      |> assign(:expanded_rows, expanded_rows)
-      |> fetch_or_mark_expanded(row_id)
-
-    {:ok, socket}
+      {:ok, socket |> assign(:expanded_rows, expanded_rows) |> fetch_or_mark_expanded(row_id)}
+    end
   end
 
   def update(%{collapse_row: row_id}, socket) do
@@ -439,47 +439,11 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketMessagesTab do
   end
 
   def handle_event("toggle_expand", %{"id" => row_id}, socket) do
-    expanded_rows = socket.assigns.expanded_rows
-    is_expanding = not MapSet.member?(expanded_rows, row_id)
-    Logger.debug("[WS Messages] toggle_expand: id=#{row_id}, expanding=#{is_expanding}")
-
-    updated_rows =
-      if is_expanding do
-        MapSet.put(expanded_rows, row_id)
-      else
-        MapSet.delete(expanded_rows, row_id)
-      end
-
-    socket = assign(socket, :expanded_rows, updated_rows)
-    RowExpansion.notify(@expanded_param, updated_rows)
-
-    # When expanding, fetch full details from database
-    # When collapsing, re-insert into stream to force DOM update
-    socket =
-      if is_expanding do
-        fetch_or_mark_expanded(socket, row_id)
-      else
-        # What was peeked at in the row goes with its panel.
-        socket
-        |> MaskingReveal.forget_row(row_id)
-        |> force_restream_message(row_id)
-      end
-
-    # Auto-pause when expanding rows if enabled
-    if socket.assigns.auto_pause_enabled do
-      cond do
-        is_expanding and not socket.assigns.paused ->
-          send(self(), {:websocket_messages_tab, {:auto_pause_on_expand, true}})
-
-        not is_expanding and socket.assigns.auto_paused and MapSet.size(updated_rows) == 0 ->
-          send(self(), {:websocket_messages_tab, {:auto_pause_on_expand, false}})
-
-        true ->
-          :ok
-      end
+    if Offline.away?() and not MapSet.member?(socket.assigns.expanded_rows, row_id) do
+      {:noreply, Offline.refuse_details(socket, row_id)}
+    else
+      toggle_expand(row_id, socket)
     end
-
-    {:noreply, socket}
   end
 
   # The peek button beside a masked value: the stored value of that one
@@ -1046,11 +1010,80 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketMessagesTab do
     send(self(), {:websocket_messages_tab, msg})
   end
 
+  defp toggle_expand(row_id, socket) do
+    expanded_rows = socket.assigns.expanded_rows
+    is_expanding = not MapSet.member?(expanded_rows, row_id)
+    Logger.debug("[WS Messages] toggle_expand: id=#{row_id}, expanding=#{is_expanding}")
+
+    updated_rows =
+      if is_expanding do
+        MapSet.put(expanded_rows, row_id)
+      else
+        MapSet.delete(expanded_rows, row_id)
+      end
+
+    socket = assign(socket, :expanded_rows, updated_rows)
+    RowExpansion.notify(@expanded_param, updated_rows)
+
+    # When expanding, fetch full details from database
+    # When collapsing, re-insert into stream to force DOM update
+    socket =
+      if is_expanding do
+        fetch_or_mark_expanded(socket, row_id)
+      else
+        # What was peeked at in the row goes with its panel.
+        socket
+        |> MaskingReveal.forget_row(row_id)
+        |> force_restream_message(row_id)
+      end
+
+    # Auto-pause when expanding rows if enabled
+    if socket.assigns.auto_pause_enabled do
+      cond do
+        is_expanding and not socket.assigns.paused ->
+          send(self(), {:websocket_messages_tab, {:auto_pause_on_expand, true}})
+
+        not is_expanding and socket.assigns.auto_paused and MapSet.size(updated_rows) == 0 ->
+          send(self(), {:websocket_messages_tab, {:auto_pause_on_expand, false}})
+
+        true ->
+          :ok
+      end
+    end
+
+    {:noreply, socket}
+  end
+
   # Data loading functions
+
+  @list %{
+    stream: :ws_messages_stream,
+    page: :ws_messages_page,
+    empty: [
+      ws_messages_displayed_count: 0,
+      expanded_rows: MapSet.new(),
+      expanded_message_cache: %{}
+    ]
+  }
 
   defp load_websocket_messages(socket) do
     # This read answers the tab, so a first read still due is not needed.
     socket = InitialLoad.forget(socket)
+    filters = Map.drop(socket.assigns[:ws_message_filters] || %{}, ~w(time_range time_at))
+    page = socket.assigns[:ws_messages_page] || 1
+
+    case Offline.load(socket, @list, filters, page, &read_websocket_messages/1) do
+      %{assigns: %{left_out: true}} = socket ->
+        # A page turn has closed the rows that are still open on the screen.
+        open = MapSet.new(Map.keys(socket.assigns.expanded_message_cache))
+        update(socket, :expanded_rows, &MapSet.union(&1, open))
+
+      socket ->
+        socket
+    end
+  end
+
+  defp read_websocket_messages(socket) do
     # The viewer asked for a page of rows: their permission is read again
     # before the query is built and the rows are masked.
     socket =

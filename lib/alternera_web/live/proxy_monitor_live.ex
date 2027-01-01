@@ -28,6 +28,7 @@ defmodule AlterneraWeb.ProxyMonitorLive do
   alias AlterneraWeb.ProxyMonitor.FilterHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
+  alias AlterneraWeb.ProxyMonitor.Shared.Offline
   alias AlterneraWeb.ProxyMonitor.Shared.RangeLimit
   alias AlterneraWeb.ProxyMonitor.Shared.RateLimitHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.RecordingShed
@@ -37,6 +38,8 @@ defmodule AlterneraWeb.ProxyMonitorLive do
   alias AlterneraWeb.TestWriteAccess
 
   import AlterneraWeb.NotificationHelpers
+
+  @works_offline true
 
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
 
@@ -83,6 +86,7 @@ defmodule AlterneraWeb.ProxyMonitorLive do
     socket =
       socket
       |> assign(range_limit: range_limit, range_notice: range_notice)
+      |> assign(:database_away, Offline.away?())
       |> assign_base_settings(current_user, user_prefs, tenant_settings)
       |> assign_url_state(mount_params)
       |> assign_stream_state()
@@ -95,6 +99,20 @@ defmodule AlterneraWeb.ProxyMonitorLive do
       |> maybe_subscribe_on_connect(tenant_settings.tenant_id)
 
     {:ok, socket}
+  end
+
+  @doc """
+  The database went away or is back, for a page that was open
+  (`AlterneraWeb.OfflineGuard`): the tab on screen reads what it left out. That
+  may also be after a check or two that were missed, which nobody was told of.
+  """
+  def database_health_changed(socket) do
+    away? = Offline.away?()
+
+    if not away?,
+      do: refresh_active_tab(socket.assigns.active_tab, socket.assigns.paused_at)
+
+    assign(socket, :database_away, away?)
   end
 
   @impl true
@@ -452,7 +470,7 @@ defmodule AlterneraWeb.ProxyMonitorLive do
     # end now, and would overwrite the ones the tab read for that window.
     if socket.assigns.active_tab == "passthrough" and
          not is_nil(socket.assigns.current_tenant_id) and
-         is_nil(socket.assigns.time_anchor) do
+         is_nil(socket.assigns.time_anchor) and not Offline.away?() do
       # Calculate time_range_minutes from custom dates if applicable
       time_range_minutes =
         DatetimeHelpers.get_time_range_minutes(
@@ -1642,6 +1660,22 @@ defmodule AlterneraWeb.ProxyMonitorLive do
       pause_on_focus_lost: current_user.pause_on_focus_lost != false,
       timezone: TimezoneHelpers.user_timezone(current_user)
     }
+  end
+
+  # What the tab on screen can show while the database is away.
+  defp away_title("passthrough"), do: "Passthrough waits for the database"
+  defp away_title("metrics"), do: "Only this instance, as it is now"
+  defp away_title(_tab), do: "Only the traffic as it passes"
+
+  defp away_text("passthrough"),
+    do: "The hosts and their totals are added up from the database."
+
+  defp away_text("metrics"),
+    do: "The pools are shown live. What was measured over time waits for the database."
+
+  defp away_text(_tab) do
+    "New traffic is shown here. Statistics, what passed earlier and the details of a row " <>
+      "wait for the database."
   end
 
   defp load_tenant_settings(nil) do

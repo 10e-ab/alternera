@@ -12,12 +12,16 @@ defmodule AlterneraWeb.AlertsCount do
   itself. An assign, not a list of the views: the router depends on this
   module at compile time, and naming a LiveView here would put the router
   in a compile cycle through it.
+
+  While the database is away the count stays as it was, and a page opened
+  then has none.
   """
 
   import Phoenix.Component
   import Phoenix.LiveView
 
   alias Alternera.Alerts.Book
+  alias Alternera.Proxy.SignInCopy
   alias Alternera.TenantFeatures
 
   def on_mount(:default, _params, _session, socket) do
@@ -32,13 +36,14 @@ defmodule AlterneraWeb.AlertsCount do
 
         {:cont,
          socket
-         |> assign(:alerts_count, count(tenant_id))
+         |> assign(:alerts_count, count(tenant_id, 0))
          |> attach_hook(:alerts_count, :handle_info, &changed/2)}
     end
   end
 
   defp changed({:alert, _id}, socket) do
-    socket = assign(socket, :alerts_count, count(tenant_id(socket)))
+    count = count(tenant_id(socket), socket.assigns[:alerts_count])
+    socket = assign(socket, :alerts_count, count)
     if socket.assigns[:handles_alert_messages], do: {:cont, socket}, else: {:halt, socket}
   end
 
@@ -46,8 +51,13 @@ defmodule AlterneraWeb.AlertsCount do
 
   # None is read for a tenant that does not use Alerts: its header has no
   # Alerts to put the count beside.
-  defp count(tenant_id),
-    do: if(TenantFeatures.off?(tenant_id, :alerts), do: 0, else: Book.unattended_count(tenant_id))
+  defp count(tenant_id, known) do
+    cond do
+      SignInCopy.away?() -> known
+      TenantFeatures.off?(tenant_id, :alerts) -> 0
+      true -> Book.unattended_count(tenant_id)
+    end
+  end
 
   defp tenant_id(socket) do
     case socket.assigns[:current_user] do

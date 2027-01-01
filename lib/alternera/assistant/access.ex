@@ -45,6 +45,7 @@ defmodule Alternera.Assistant.Access do
   alias Alternera.Assistant.Availability
   alias Alternera.Assistant.Backends
   alias Alternera.Assistant.TenantConfig
+  alias Alternera.Proxy.SignInCopy
   alias Alternera.RecordCache
   alias Alternera.SystemSettings
 
@@ -273,30 +274,45 @@ defmodule Alternera.Assistant.Access do
         standing
 
       :miss ->
-        UserTenantMembership
-        |> Ash.Query.for_read(:enabled_for_user_and_tenant, %{
-          user_id: user_id,
-          tenant_id: tenant_id
-        })
-        |> Ash.read(authorize?: false)
-        |> case do
-          {:ok, [membership | _]} ->
-            RecordCache.put(
-              key,
-              %{role: membership.role, assistant_allowed: membership.assistant_allowed},
-              @ttl_ms
-            )
+        if SignInCopy.away?(),
+          do: copied_standing(user_id, tenant_id),
+          else: read_standing(key, user_id, tenant_id)
+    end
+  end
 
-          {:ok, []} ->
-            RecordCache.put(key, nil, @ttl_ms)
+  # A sidebar that is open when the database goes away stays, with what is
+  # typed in it.
+  defp copied_standing(user_id, tenant_id) do
+    Enum.find_value(SignInCopy.memberships(user_id), fn membership ->
+      membership.tenant_id == tenant_id and
+        %{role: membership.role, assistant_allowed: membership.assistant_allowed}
+    end)
+  end
 
-          {:error, error} ->
-            Logger.error(
-              "[Assistant] membership of user #{user_id} in tenant #{tenant_id} not read: #{inspect(error)}"
-            )
+  defp read_standing(key, user_id, tenant_id) do
+    UserTenantMembership
+    |> Ash.Query.for_read(:enabled_for_user_and_tenant, %{
+      user_id: user_id,
+      tenant_id: tenant_id
+    })
+    |> Ash.read(authorize?: false)
+    |> case do
+      {:ok, [membership | _]} ->
+        RecordCache.put(
+          key,
+          %{role: membership.role, assistant_allowed: membership.assistant_allowed},
+          @ttl_ms
+        )
 
-            nil
-        end
+      {:ok, []} ->
+        RecordCache.put(key, nil, @ttl_ms)
+
+      {:error, error} ->
+        Logger.error(
+          "[Assistant] membership of user #{user_id} in tenant #{tenant_id} not read: #{inspect(error)}"
+        )
+
+        nil
     end
   end
 

@@ -25,6 +25,7 @@ defmodule AlterneraWeb.ProxyMonitor.SSLErrorsTab do
   alias AlterneraWeb.ProxyMonitor.PaginationHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.InitialLoad
+  alias AlterneraWeb.ProxyMonitor.Shared.Offline
   alias AlterneraWeb.ProxyMonitor.Shared.RangeLimit
   alias AlterneraWeb.ProxyMonitor.Shared.RowExpansion
   alias AlterneraWeb.ProxyMonitor.Shared.ScanCap
@@ -269,31 +270,11 @@ defmodule AlterneraWeb.ProxyMonitor.SSLErrorsTab do
   # changes, so the row has to be re-inserted on both expand and collapse for
   # the details panel to appear or disappear.
   def handle_event("toggle_expand", %{"id" => row_id}, socket) do
-    expanded_rows = socket.assigns.expanded_rows
-
-    expanded_rows =
-      if MapSet.member?(expanded_rows, row_id) do
-        MapSet.delete(expanded_rows, row_id)
-      else
-        MapSet.put(expanded_rows, row_id)
-      end
-
-    RowExpansion.notify(@expanded_param, expanded_rows)
-
-    socket =
-      case fetch_error_for_row(row_id, socket) do
-        {:ok, error} ->
-          stream_insert(socket, :error_exchanges, error)
-
-        {:error, reason} ->
-          Logger.error(
-            "[SSL Errors] Failed to reload error #{row_id} for row expansion: #{inspect(reason)}"
-          )
-
-          socket
-      end
-
-    {:noreply, assign(socket, :expanded_rows, expanded_rows)}
+    if Offline.away?() do
+      {:noreply, Offline.refuse_details(socket, row_id)}
+    else
+      toggle_expand(row_id, socket)
+    end
   end
 
   def handle_event("toggle_errors_pause", _params, socket) do
@@ -544,9 +525,48 @@ defmodule AlterneraWeb.ProxyMonitor.SSLErrorsTab do
     }
   end
 
+  defp toggle_expand(row_id, socket) do
+    expanded_rows = socket.assigns.expanded_rows
+
+    expanded_rows =
+      if MapSet.member?(expanded_rows, row_id) do
+        MapSet.delete(expanded_rows, row_id)
+      else
+        MapSet.put(expanded_rows, row_id)
+      end
+
+    RowExpansion.notify(@expanded_param, expanded_rows)
+
+    socket =
+      case fetch_error_for_row(row_id, socket) do
+        {:ok, error} ->
+          stream_insert(socket, :error_exchanges, error)
+
+        {:error, reason} ->
+          Logger.error(
+            "[SSL Errors] Failed to reload error #{row_id} for row expansion: #{inspect(reason)}"
+          )
+
+          socket
+      end
+
+    {:noreply, assign(socket, :expanded_rows, expanded_rows)}
+  end
+
+  @list %{
+    stream: :error_exchanges,
+    page: :errors_page,
+    empty: [errors_displayed_count: 0, expanded_rows: MapSet.new()]
+  }
+
   defp load_errors(socket) do
     # This read answers the tab, so a first read still due is not needed.
     socket = InitialLoad.forget(socket)
+    %{error_filters: filters, errors_page: page} = socket.assigns
+    Offline.load(socket, @list, filters, page, &read_errors/1)
+  end
+
+  defp read_errors(socket) do
     socket = assign(socket, :loading, true)
     filters = socket.assigns.error_filters
     page = socket.assigns.errors_page

@@ -13,6 +13,7 @@ defmodule AlterneraWeb.PageTypesTest do
     list: [
       Web.AlertRulesLive,
       Web.AlertsLive,
+      Web.DatabaseOutageLive,
       Web.HomeLive,
       Web.MigrationsLive,
       Web.ObservatoryLive,

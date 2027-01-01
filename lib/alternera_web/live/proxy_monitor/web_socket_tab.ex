@@ -31,6 +31,7 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketTab do
   alias AlterneraWeb.ProxyMonitor.PaginationHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias AlterneraWeb.ProxyMonitor.Shared.InitialLoad
+  alias AlterneraWeb.ProxyMonitor.Shared.Offline
   alias AlterneraWeb.ProxyMonitor.Shared.RangeLimit
   alias AlterneraWeb.ProxyMonitor.Shared.RowExpansion
   alias AlterneraWeb.ProxyMonitor.Shared.ScanCap
@@ -303,24 +304,12 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketTab do
   # changes, so the row has to be re-inserted on both expand and collapse for
   # the details panel to appear or disappear.
   def handle_event("toggle_expand", %{"id" => row_id}, socket) do
-    expanded_rows = socket.assigns.expanded_rows
-
-    expanded_rows =
-      if MapSet.member?(expanded_rows, row_id) do
-        MapSet.delete(expanded_rows, row_id)
-      else
-        MapSet.put(expanded_rows, row_id)
-      end
-
-    RowExpansion.notify(@expanded_param, expanded_rows)
-
-    socket =
-      socket
-      # What was peeked at in the row goes with its panel.
-      |> MaskingReveal.forget_row(row_id)
-      |> redraw_row(row_id)
-
-    {:noreply, assign(socket, :expanded_rows, expanded_rows)}
+    if Offline.away?() and
+         not Enum.any?(socket.assigns.loaded_rows, &(to_string(&1.id) == row_id)) do
+      {:noreply, Offline.refuse_details(socket, row_id)}
+    else
+      toggle_expand(row_id, socket)
+    end
   end
 
   # The peek button beside a masked value: the stored value of that one
@@ -890,11 +879,44 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketTab do
     end)
   end
 
+  defp toggle_expand(row_id, socket) do
+    expanded_rows = socket.assigns.expanded_rows
+
+    expanded_rows =
+      if MapSet.member?(expanded_rows, row_id) do
+        MapSet.delete(expanded_rows, row_id)
+      else
+        MapSet.put(expanded_rows, row_id)
+      end
+
+    RowExpansion.notify(@expanded_param, expanded_rows)
+
+    socket =
+      socket
+      # What was peeked at in the row goes with its panel.
+      |> MaskingReveal.forget_row(row_id)
+      |> redraw_row(row_id)
+
+    {:noreply, assign(socket, :expanded_rows, expanded_rows)}
+  end
+
   # Data loading functions
+
+  @list %{
+    stream: :websocket_sessions,
+    page: :ws_page,
+    empty: [ws_sessions_empty: true, ws_row_ids: [], loaded_rows: [], expanded_rows: MapSet.new()]
+  }
 
   defp load_websocket_data(socket) do
     # This read answers the tab, so a first read still due is not needed.
     socket = InitialLoad.forget(socket)
+    filters = socket.assigns[:ws_session_filters] || %{}
+    page = socket.assigns[:ws_page] || 1
+    Offline.load(socket, @list, filters, page, &read_websocket_data/1)
+  end
+
+  defp read_websocket_data(socket) do
     # The viewer asked for a page of rows: their permission is read again,
     # and the rows are drawn masked, whatever was peeked at in the rows they
     # replace.
@@ -1079,7 +1101,7 @@ defmodule AlterneraWeb.ProxyMonitor.WebSocketTab do
        ) do
     assigns = socket.assigns
 
-    if assigns.tenant_id && map_size(assigns.filter_errors) == 0 &&
+    if assigns.tenant_id && map_size(assigns.filter_errors) == 0 && not Offline.away?() &&
          StatsRefresh.due?(now_ms, assigns.ws_stats_read_at, assigns.ws_stats_read_ms) do
       tenant_id = assigns.tenant_id
 

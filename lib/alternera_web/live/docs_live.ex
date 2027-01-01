@@ -31,6 +31,8 @@ defmodule AlterneraWeb.DocsLive do
   alias AlterneraWeb.UserDocs
   alias AlterneraWeb.UserDocs.{Builder, Page, Search}
 
+  @works_offline true
+
   on_mount {AlterneraWeb.LiveUserAuth, :live_user_required}
 
   @impl true

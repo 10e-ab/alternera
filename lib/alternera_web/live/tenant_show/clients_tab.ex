@@ -20,6 +20,7 @@ defmodule AlterneraWeb.TenantShow.ClientsTab do
   alias Alternera.SSL.ProxyClientCertificate
   alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.Live.Shared.Pagination
+  alias AlterneraWeb.OfflineGuard
   alias AlterneraWeb.TenantShow.{ClientAccess, ClientForm, ClientUsage}
   alias AlterneraWeb.Workbench.ClientItem
 
@@ -31,6 +32,8 @@ defmodule AlterneraWeb.TenantShow.ClientsTab do
       get_client: 3,
       lapsed_version_pins: 2
     ]
+
+  @read_again_ms 5_000
 
   @impl true
   def mount(socket) do
@@ -66,7 +69,17 @@ defmodule AlterneraWeb.TenantShow.ClientsTab do
   # version change) re-reads the list anyway. Staying on the current page keeps
   # an edit from throwing the operator back to page 1; `assign_page/4` clamps a
   # page that no longer exists.
-  def update(%{__async_clients__: clients}, socket) do
+  def update(%{__async_clients__: {:error, error}}, socket) do
+    if OfflineGuard.lost?(error) do
+      # Not an empty list: it is read again, by the guard once the outage is known.
+      send_update_after(socket.assigns.myself, %{reload_clients: true}, @read_again_ms)
+      {:ok, socket}
+    else
+      {:ok, assign(socket, :loading, false)}
+    end
+  end
+
+  def update(%{__async_clients__: {:ok, clients}}, socket) do
     socket =
       socket
       |> assign(:all_clients, clients)
@@ -306,6 +319,8 @@ defmodule AlterneraWeb.TenantShow.ClientsTab do
 
   # Async loading using send_update to avoid blocking UI
   defp load_clients_async(socket) do
+    OfflineGuard.needs_database!()
+
     component_module = __MODULE__
     component_id = socket.assigns.id
     tenant = socket.assigns.tenant
@@ -371,7 +386,8 @@ defmodule AlterneraWeb.TenantShow.ClientsTab do
         environments = EnvironmentTag.load(tenant.id, current_user)
 
         # Merge stats into clients
-        Enum.map(results, fn user ->
+        results
+        |> Enum.map(fn user ->
           user_stats = Map.get(stats, user.id, %{total_requests: 0, last_used_at: nil})
 
           user
@@ -385,10 +401,11 @@ defmodule AlterneraWeb.TenantShow.ClientsTab do
             EnvironmentTag.stored_label(environments, user.environment_id)
           )
         end)
+        |> then(&{:ok, &1})
 
       {:error, error} ->
         Logger.error("Failed to load clients: #{inspect(error)}")
-        []
+        {:error, error}
     end
   end
 

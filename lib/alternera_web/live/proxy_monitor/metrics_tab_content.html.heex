@@ -134,7 +134,11 @@
     graph_types={__MODULE__.timeline_graphs()}
     caption={__MODULE__.timeline_caption(@timeline_graph)}
     scope={__MODULE__.timeline_scope(@timeline_graph)}
-    empty_message="No metrics in this window. Metrics are saved every minute."
+    empty_message={
+      if @away?,
+        do: "The timeline waits for the database.",
+        else: "No metrics in this window. Metrics are saved every minute."
+    }
     target={@myself}
     can_unzoom={@zoom_history != []}
   />
@@ -164,6 +168,7 @@
 
       <.section_empty
         :if={@states.traffic == :no_data}
+        waits={@away?}
         message="No requests have been recorded in this window yet."
       />
 
@@ -292,12 +297,13 @@
       />
 
       <.section_empty
-        :if={@hosts_state == :empty}
+        :if={@hosts_state == :empty or (@hosts_state == :failed and @away?)}
+        waits={@away?}
         message="No connections have been recorded in this window."
       />
 
       <div
-        :if={@hosts_state == :failed}
+        :if={@hosts_state == :failed and not @away?}
         data-host-summary-error
         class="rounded-lg border border-dashed border-red-300 dark:border-red-700 py-6 text-center"
       >
@@ -429,6 +435,7 @@
 
       <.section_empty
         :if={@states.speed == :no_data}
+        waits={@away?}
         message="No latency samples have been recorded in this window yet."
       />
 
@@ -528,6 +535,7 @@
 
       <.section_empty
         :if={@states.pipelines == :no_data}
+        waits={@away?}
         message="No pipeline activity has been recorded in this window yet."
       />
 
@@ -635,7 +643,10 @@
           </div>
 
           <div :if={@pipeline_rows_loaded? and @pipeline_rows == []} data-pipelines-empty>
-            <.section_empty message="No pipeline applied to an exchange in this window." />
+            <.section_empty
+              waits={@away?}
+              message="No pipeline applied to an exchange in this window."
+            />
           </div>
 
           <div :if={@pipeline_rows != []}>
@@ -919,6 +930,7 @@
 
       <.section_empty
         :if={@states.front_doors == :no_data}
+        waits={@away?}
         message="No front-door activity has been recorded in this window yet."
       />
 
@@ -1124,6 +1136,7 @@
 
       <.section_empty
         :if={@states.outbound == :no_data}
+        waits={@away?}
         message="No outbound connection activity has been recorded in this window yet."
       />
 
@@ -1856,6 +1869,7 @@
 
       <.section_empty
         :if={@states.websocket == :no_data}
+        waits={@away?}
         message="No WebSocket activity has been recorded in this window yet."
       />
 
@@ -1948,6 +1962,7 @@
 
       <.section_empty
         :if={@states.recording == :no_data}
+        waits={@away?}
         message="No recording-pipeline samples exist for this window yet."
       />
 

@@ -24,6 +24,7 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
   import AlterneraWeb.ProxyMonitor.Shared.FormatHelpers, only: [format_number: 1]
   alias AlterneraWeb.ProxyMonitor.Shared.InitialLoad
+  alias AlterneraWeb.ProxyMonitor.Shared.Offline
   alias AlterneraWeb.ProxyMonitor.Shared.RangeLimit
   alias AlterneraWeb.ProxyMonitor.Shared.RowExpansion
   alias AlterneraWeb.ProxyMonitor.Shared.StatsRefresh
@@ -383,38 +384,12 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
   # changes, so the row has to be re-inserted on both expand and collapse for
   # the details panel to appear or disappear.
   def handle_event("toggle_expand", %{"id" => row_id}, socket) do
-    expanded_rows = socket.assigns.expanded_rows
-
-    expanded_rows =
-      if MapSet.member?(expanded_rows, row_id) do
-        MapSet.delete(expanded_rows, row_id)
-      else
-        MapSet.put(expanded_rows, row_id)
-      end
-
-    RowExpansion.notify(expanded_param(socket.assigns.subtab), expanded_rows)
-
-    socket =
-      case Enum.find(socket.assigns.loaded_rows, &(to_string(&1.id) == row_id)) do
-        nil ->
-          # Live-inserted rows never enter loaded_rows — fall back to the DB
-          # so the toggle still re-renders the row (panel visibility is
-          # server-rendered inline style).
-          case fetch_connection_by_id(socket.assigns.subtab, row_id, socket.assigns.tenant_id) do
-            nil ->
-              Logger.warning("[Connections] Connection #{row_id} not found for expansion toggle")
-
-              socket
-
-            conn ->
-              stream_insert(socket, :connections, name_client(conn, socket))
-          end
-
-        row ->
-          stream_insert(socket, :connections, row)
-      end
-
-    {:noreply, assign(socket, :expanded_rows, expanded_rows)}
+    if Offline.away?() and
+         not Enum.any?(socket.assigns.loaded_rows, &(to_string(&1.id) == row_id)) do
+      {:noreply, Offline.refuse_details(socket, row_id)}
+    else
+      toggle_expand(row_id, socket)
+    end
   end
 
   def handle_event("switch_subtab", %{"subtab" => subtab}, socket)
@@ -704,10 +679,49 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
 
   defp name_client(row, _socket), do: Map.delete(row, :client_display_name)
 
+  defp toggle_expand(row_id, socket) do
+    expanded_rows = socket.assigns.expanded_rows
+
+    expanded_rows =
+      if MapSet.member?(expanded_rows, row_id) do
+        MapSet.delete(expanded_rows, row_id)
+      else
+        MapSet.put(expanded_rows, row_id)
+      end
+
+    RowExpansion.notify(expanded_param(socket.assigns.subtab), expanded_rows)
+
+    socket =
+      case Enum.find(socket.assigns.loaded_rows, &(to_string(&1.id) == row_id)) do
+        nil ->
+          # Live-inserted rows never enter loaded_rows — fall back to the DB
+          # so the toggle still re-renders the row (panel visibility is
+          # server-rendered inline style).
+          case fetch_connection_by_id(socket.assigns.subtab, row_id, socket.assigns.tenant_id) do
+            nil ->
+              Logger.warning("[Connections] Connection #{row_id} not found for expansion toggle")
+
+              socket
+
+            conn ->
+              stream_insert(socket, :connections, name_client(conn, socket))
+          end
+
+        row ->
+          stream_insert(socket, :connections, row)
+      end
+
+    {:noreply, assign(socket, :expanded_rows, expanded_rows)}
+  end
+
   defp load_client_options(nil, _current_user), do: []
   defp load_client_options(_tenant_id, nil), do: []
 
   defp load_client_options(tenant_id, current_user) do
+    if Offline.away?(), do: [], else: read_client_options(tenant_id, current_user)
+  end
+
+  defp read_client_options(tenant_id, current_user) do
     case Client.read(actor: current_user, tenant: tenant_id) do
       {:ok, users} ->
         users
@@ -733,6 +747,12 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
     }
   end
 
+  @list %{
+    stream: :connections,
+    page: :conn_page,
+    empty: [conn_displayed_count: 0, loaded_rows: [], expanded_rows: MapSet.new()]
+  }
+
   # Every reload starts over on page 1 but the first, which lands on the page
   # the URL names. That page may point past the end once connections have aged
   # out of the window or a link was shared. The list has no total count, so
@@ -741,6 +761,11 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
   defp load_connections(socket, page \\ 1) do
     # This read answers the tab, so a first read still due is not needed.
     socket = InitialLoad.forget(socket)
+    filters = {socket.assigns.subtab, socket.assigns.conn_filters}
+    Offline.load(socket, @list, filters, page, &read_connections(&1, page))
+  end
+
+  defp read_connections(socket, page) do
     socket = assign(socket, :loading, true)
     time_range = get_effective_time_range(socket)
     filters = socket.assigns.conn_filters
@@ -1712,6 +1737,10 @@ defmodule AlterneraWeb.ProxyMonitor.ConnectionsTab do
   end
 
   defp read_connection_stats(socket, time_range, filters) do
+    if Offline.away?(), do: socket, else: do_read_connection_stats(socket, time_range, filters)
+  end
+
+  defp do_read_connection_stats(socket, time_range, filters) do
     {stats, finished_at, duration_ms} =
       StatsRefresh.timed(fn ->
         load_connection_stats(

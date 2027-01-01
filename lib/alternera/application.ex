@@ -283,6 +283,8 @@ defmodule Alternera.Application do
       # first dial sees the operator's choices.
       Alternera.SSL.TrustStore.Loader,
       {Oban, Application.fetch_env!(:alternera, Oban)},
+      # Its queues wait while the database is declared offline.
+      Alternera.Proxy.DatabaseHealth.JobPause,
       {DNSCluster, query: Application.get_env(:alternera, :dns_cluster_query) || :ignore},
       # Registry to track LiveView pause states
       {Registry, keys: :duplicate, name: Alternera.LiveViewRegistry},

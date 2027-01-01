@@ -21,7 +21,7 @@
     <p>Settings for the whole installation; each tenant has its own page</p>
     <%!-- The counts as ways to their pages. A System-only visit (see the
          LiveView's moduledoc) has none of those pages, so no counts. --%>
-    <.stat_line :if={not @system_only?} id="admin-stats" class="mt-1">
+    <.stat_line :if={not @system_only? and not @tab_waits?} id="admin-stats" class="mt-1">
       <:item :if={@tenant_count} id="admin-stats-tenants" click="switch_tab" value="tenants">
         {count_label(@tenant_count, "tenant", "tenants")}
       </:item>
@@ -41,7 +41,7 @@
   <%!-- The dialogs these open are the tabs' own, so the click goes to them. --%>
   <:actions>
     <button
-      :if={@active_tab == "tenants" and "tenants" in @shown_pages}
+      :if={@active_tab == "tenants" and "tenants" in @shown_pages and not @tab_waits?}
       type="button"
       id="new-tenant"
       phx-click="show_create_tenant_modal"
@@ -54,7 +54,10 @@
       <span class="alternera-bar-label ml-1">New tenant</span>
     </button>
     <button
-      :if={@active_tab == "users" and "users" in @shown_pages and @multi_user?}
+      :if={
+        @active_tab == "users" and "users" in @shown_pages and @multi_user? and
+          not @tab_waits?
+      }
       type="button"
       id="new-user"
       phx-click="show_create_user_modal"
@@ -153,7 +156,10 @@
   <div>
     <%!-- Which pages show: AdminLive's moduledoc (Gating). --%>
 
-    <div class="min-w-0">
+    <%!-- A page opened while the database is away: only Offline mode works. --%>
+    <AlterneraWeb.OfflineNotice.offline_card :if={@tab_waits? and @active_tab != "offline_mode"} />
+
+    <div :if={not @tab_waits? or @active_tab == "offline_mode"} class="min-w-0">
       <%!-- Users Tab --%>
       <%= if @active_tab == "users" and "users" in @shown_pages do %>
         <.live_component

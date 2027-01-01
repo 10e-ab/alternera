@@ -12,12 +12,16 @@ defmodule Alternera.Accounts.TenantRole do
   Super-admin bypasses and licensing gates stay at the call site — this
   module is about the membership row only. A disabled membership never
   counts.
+
+  A user who carries their memberships (`Checks.ActorRoles.memberships/1`) is
+  answered from them, as `EffectiveRole` does.
   """
 
   require Logger
 
   alias Alternera.Accounts.EffectiveRole
   alias Alternera.Accounts.UserTenantMembership
+  alias Alternera.Checks.ActorRoles
 
   @doc """
   `{:ok, true}` when the user holds an enabled `:tenant_admin` membership in
@@ -38,6 +42,13 @@ defmodule Alternera.Accounts.TenantRole do
   end
 
   def tenant_admin(user, tenant_id, nil) do
+    case ActorRoles.memberships(user) do
+      nil -> read_tenant_admin(user, tenant_id)
+      memberships -> tenant_admin(user, tenant_id, memberships)
+    end
+  end
+
+  defp read_tenant_admin(user, tenant_id) do
     case UserTenantMembership.by_user_and_tenant(user.id, tenant_id, actor: user) do
       {:ok, [membership | _]} ->
         # The same rule the list branch applies; the read already narrowed to

@@ -55,8 +55,9 @@
               stored.
             </p>
             <p>
-              Signing in here and changes to the configuration still need the database, and
-              WebSocket messages are not written to disk: they wait in memory.
+              Signing in here works from the copy too, and so does Live with the traffic as it
+              passes. Changes need the database, and WebSocket messages are not written to disk:
+              they wait in memory.
             </p>
           </:more>
         </.setting_row>
@@ -96,6 +97,55 @@
         <p id="offline-mode-key-note" class="text-sm text-gray-700 dark:text-gray-300">
           Keep a copy of <code class="font-mono">CLOAK_KEY</code>
           apart from this machine: without it the files on disk cannot be read.
+        </p>
+      </div>
+    </.settings_section>
+
+    <.settings_section
+      id="offline-mode-maintenance"
+      title="Planned maintenance"
+      data-palette-section="Planned maintenance"
+    >
+      <:description>
+        Declare the database offline before you stop it. Alternera then stops using it at once, and
+        nothing waits for it. It stays so until you end it here, also if the database answers.
+      </:description>
+      <div :if={@health.declared} class="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          id="offline-mode-withdraw"
+          phx-click="withdraw"
+          phx-target={@myself}
+          class="alternera-btn alternera-btn-primary"
+        >
+          Use the database again
+        </button>
+        <span id="offline-mode-declared" class="text-sm text-gray-700 dark:text-gray-300">
+          Declared offline by {@health.declared.by} at {DatabaseBanner.clock(
+            @health.declared.at,
+            @current_user
+          )}. {answers_words(@health.declared.answers, @current_user)}
+        </span>
+      </div>
+      <div :if={!@health.declared}>
+        <button
+          type="button"
+          id="offline-mode-declare"
+          phx-click="declare"
+          phx-target={@myself}
+          data-confirm="Declare the database offline? Traffic goes on, but nothing can be changed or looked up on any node until you end it here."
+          disabled={not @health.active}
+          aria-describedby={not @health.active && "offline-mode-declare-off"}
+          class="alternera-btn alternera-btn-secondary"
+        >
+          Declare the database offline…
+        </button>
+        <p
+          :if={not @health.active}
+          id="offline-mode-declare-off"
+          class="mt-2 text-sm text-gray-500 dark:text-gray-300"
+        >
+          Turn on Database offline mode and save first. Without it everything waits for the database.
         </p>
       </div>
     </.settings_section>

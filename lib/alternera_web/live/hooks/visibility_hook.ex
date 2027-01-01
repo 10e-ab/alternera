@@ -59,6 +59,7 @@ defmodule AlterneraWeb.Live.Hooks.VisibilityHook do
   import Phoenix.Component, only: [assign: 3]
 
   alias Alternera.Settings.Defaults
+  alias AlterneraWeb.OfflineGuard
 
   require Logger
 
@@ -230,7 +231,9 @@ defmodule AlterneraWeb.Live.Hooks.VisibilityHook do
   end
 
   defp maybe_call_callback(socket, nil), do: socket
-  defp maybe_call_callback(socket, callback) when is_function(callback, 1), do: callback.(socket)
+
+  defp maybe_call_callback(socket, callback) when is_function(callback, 1),
+    do: OfflineGuard.keep(socket, fn -> callback.(socket) end)
 
   defp cancel_hibernate_timer(nil), do: false
 

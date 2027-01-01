@@ -46,6 +46,7 @@ defmodule Alternera.Accounts.Token do
       argument :token, :string, allow_nil?: false, sensitive?: true
 
       change AshAuthentication.TokenResource.RevokeTokenChange
+      change Alternera.Accounts.Changes.TellOfSession
     end
 
     create :revoke_jti do
@@ -55,6 +56,7 @@ defmodule Alternera.Accounts.Token do
       argument :jti, :string, allow_nil?: false, sensitive?: true
 
       change AshAuthentication.TokenResource.RevokeJtiChange
+      change Alternera.Accounts.Changes.TellOfSession
     end
 
     create :store_token do
@@ -63,6 +65,7 @@ defmodule Alternera.Accounts.Token do
       argument :token, :string, allow_nil?: false, sensitive?: true
       change AshAuthentication.TokenResource.StoreTokenChange
       change Alternera.Accounts.Changes.KeepTokenAct
+      change Alternera.Accounts.Changes.TellOfSession
     end
 
     destroy :expunge_expired do
@@ -75,6 +78,7 @@ defmodule Alternera.Accounts.Token do
       accept [:extra_data]
       argument :subject, :string, allow_nil?: false, sensitive?: true
       change AshAuthentication.TokenResource.RevokeAllStoredForSubjectChange
+      change Alternera.Accounts.Changes.TellOfSession
     end
   end
 

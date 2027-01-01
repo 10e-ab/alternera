@@ -20,11 +20,13 @@ defmodule AlterneraWeb.LiveSessionAuth do
   A connected mount that finds no user because the database could not be read
   raises `AlterneraWeb.AccessUnreadableError` (`AlterneraWeb.SessionUser`):
   the client joins again, where a redirect to sign-in would take the
-  signed-in user off the page.
+  signed-in user off the page. With the Database offline mode on the copy in
+  memory knows the user, and the mount goes on (`AlterneraWeb.OfflineSignIn`).
   """
 
-  import Phoenix.Component, only: [assign_new: 3]
+  import Phoenix.Component, only: [assign: 3, assign_new: 3]
 
+  alias AlterneraWeb.OfflineSignIn
   alias AlterneraWeb.SessionUser
   alias AshAuthentication.Phoenix.LiveSession
 
@@ -45,12 +47,20 @@ defmodule AlterneraWeb.LiveSessionAuth do
   end
 
   def on_mount(:default, params, session, socket) do
-    if Phoenix.LiveView.connected?(socket) do
-      {:cont, socket} = LiveSession.on_mount(:default, params, session, socket)
-      if is_nil(socket.assigns[:current_user]), do: SessionUser.refuse_unreadable!(session)
-      {:cont, socket}
-    else
-      {:cont, socket |> assign_tenant(session) |> assign_new(:current_user, fn -> nil end)}
+    cond do
+      not Phoenix.LiveView.connected?(socket) ->
+        {:cont, socket |> assign_tenant(session) |> assign_new(:current_user, fn -> nil end)}
+
+      OfflineSignIn.active?() ->
+        user = OfflineSignIn.user(session["user_token"])
+        {:cont, socket |> assign_tenant(session) |> assign(:current_user, user)}
+
+      true ->
+        {:cont, socket} = LiveSession.on_mount(:default, params, session, socket)
+
+        if is_nil(socket.assigns[:current_user]),
+          do: {:cont, assign(socket, :current_user, SessionUser.recover(session))},
+          else: {:cont, socket}
     end
   end
 

@@ -36,6 +36,7 @@ defmodule Alternera.Repo do
   end
 
   @wait {__MODULE__, :wait_for_connection}
+  @in_vain {__MODULE__, :asked_in_vain}
 
   @doc """
   Whether a query waits for a connection when none is free, which it does
@@ -47,15 +48,61 @@ defmodule Alternera.Repo do
   options are its caller's.
   """
   @spec wait_for_connection(boolean()) :: :ok
-  def wait_for_connection(wait?) when is_boolean(wait?),
-    do: :persistent_term.put(@wait, wait?)
+  def wait_for_connection(wait?) when is_boolean(wait?) do
+    :persistent_term.put(@wait, wait?)
+
+    # Only meanwhile: it runs after every query.
+    if wait? do
+      :telemetry.detach(@in_vain)
+    else
+      :telemetry.attach(@in_vain, [:alternera, :repo, :query], &__MODULE__.note_failure/4, nil)
+    end
+
+    :ok
+  end
+
+  @doc false
+  # In the process that asked.
+  def note_failure(_event, _measured, %{result: {:error, %DBConnection.ConnectionError{}}}, _),
+    do: Process.put(@in_vain, true)
+
+  def note_failure(_event, _measured, _query, _config), do: :ok
 
   @doc "Whether a query waits for a connection (`wait_for_connection/1`): false while the database is offline."
   @spec waits_for_connection?() :: boolean()
   def waits_for_connection?, do: :persistent_term.get(@wait, true)
 
+  @refuse {__MODULE__, :refused}
+
+  @doc """
+  Has every query raise a `DBConnection.ConnectionError` with this message, as
+  one does without a database; nil ends it. For a database that is declared
+  offline while it still answers: nothing may be saved in it from then on. Raw
+  SQL is not refused, for the same reason as above.
+  """
+  @spec refuse(String.t() | nil) :: :ok
+  def refuse(message) when is_binary(message) or is_nil(message) do
+    # Every write of a term makes each process look for it: only a change.
+    if :persistent_term.get(@refuse, nil) != message, do: :persistent_term.put(@refuse, message)
+    :ok
+  end
+
   @impl true
   def default_options(_operation) do
+    if refused = :persistent_term.get(@refuse, nil) do
+      Process.put(@in_vain, true)
+      raise DBConnection.ConnectionError, refused
+    end
+
     if waits_for_connection?(), do: [], else: [queue: false]
   end
+
+  @doc """
+  Whether a query of this process was refused, or got no connection while the
+  database was offline, since it was last asked this, and forgets it. Many a caller logs the error and
+  goes on with nothing, which then looks like an empty list; a page tells the
+  two apart by this.
+  """
+  @spec asked_in_vain?() :: boolean()
+  def asked_in_vain?, do: Process.delete(@in_vain) == true
 end

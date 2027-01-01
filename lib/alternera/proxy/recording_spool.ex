@@ -58,6 +58,7 @@ defmodule Alternera.Proxy.RecordingSpool do
   alias Alternera.DatabaseOfflineMode
   alias Alternera.InstanceIdentity
   alias Alternera.Proxy.RecordingSpool.Segment
+  alias Alternera.Proxy.SealedTerm
   alias Alternera.Settings
   alias Alternera.StorageLimits
 
@@ -638,6 +639,8 @@ defmodule Alternera.Proxy.RecordingSpool do
       others =
         for dir <- state.root |> Path.join("*") |> Path.wildcard(),
             dir != state.dir and File.dir?(dir),
+            # No node's recordings: what the nodes decided while the database was away.
+            Path.basename(dir) != SealedTerm.directory(),
             do: dir
 
       state = %{state | adopted_at: now, seen: Map.take(state.seen, others)}
