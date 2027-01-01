@@ -40,6 +40,32 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   alias Alternera.Settings
   alias Alternera.Settings.Defaults
 
+  # Ids, as the 16 bytes a schemaless insert takes.
+  @uuid_columns ~w(tenant_id client_id executed_test_id test_execution_id
+                   inbound_connection_id outbound_connection_id reverse_site_id
+                   simulation_run_id usage_plan_id parent_exchange_id trace_id)a
+
+  # Atoms in the attrs, text in the table.
+  @atom_columns ~w(pipeline_evaluation_mode test_matching_mode request_storage_type
+                   response_storage_type termination termination_phase
+                   termination_reason)a
+
+  @body_columns ~w(request_text_body request_binary_body response_text_body
+                   response_binary_body)a
+
+  # What a live row reads that its database row may leave out, as the column's
+  # default has it. A failed exchange names no upstream protocol; one that is
+  # nil in the row stays nil: no upstream was contacted.
+  @left_out_of_row %{
+    client_ip: nil,
+    upstream_protocol: "HTTP/1.1",
+    request_headers: %{},
+    response_headers: %{},
+    query_params: %{},
+    request_content_type: nil,
+    response_content_type: nil
+  }
+
   @doc """
   Broadcast a request without inserting it into the database.
   Returns request data that will be needed when recording the response.
@@ -245,7 +271,8 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   build failure. The `exchange_view` shape is identical to what
   `build_exchange_from_attrs/3` produces — same keys an `Ash.get(
   HttpExchange, _, ...)` row would carry after the recorder finished
-  its work.
+  its work. With `view: :lazy` in `opts` it is a function that builds it:
+  only a request that asks for a mock, a spy or a pipeline test needs one.
 
   The body-storage helpers short-circuit on prepared_request /
   response that already carry `body_storage: {:ok, _}` (the streaming
@@ -253,7 +280,13 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   map-builder for that caller. Legacy callers should keep using
   `record_exchange_async/4`.
   """
-  def build_and_record_async(prepared_request, response, response_time_us, retry_count \\ 0) do
+  def build_and_record_async(
+        prepared_request,
+        response,
+        response_time_us,
+        retry_count \\ 0,
+        opts \\ []
+      ) do
     # Build the in-memory view synchronously, but ONLY from the raw
     # `prepared_request` + `response` fields — no `store_request_body`
     # / `store_response_body` calls on the caller's process. Those run
@@ -276,9 +309,11 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
     # kept as the settings write them (`Pipelines.WireSecrets`): the view,
     # the row and a mock made from them never hold the token. An exchange
     # whose metadata says no step left one is not searched for one.
-    {prepared_request, response} = PipelineHook.unstamp_exchange(prepared_request, response)
+    {prepared_request, response} = unstamp_exchange(prepared_request, response)
     record_id = prepared_request.record_id
-    exchange = build_thin_view(prepared_request, response, response_time_us, retry_count)
+
+    view = fn -> build_thin_view(prepared_request, response, response_time_us, retry_count) end
+    view = if Keyword.get(opts, :view) == :lazy, do: view, else: view.()
 
     scenario_execution_id = scenario_execution_id(prepared_request)
 
@@ -290,9 +325,12 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
 
           request_storage = store_request_body(prepared_request, record_id, tenant_id, tenant)
 
+          response_headers = stored_response_headers(response, redaction(prepared_request))
+
           response_storage =
             store_response_body(
               response,
+              response_headers,
               record_id,
               tenant_id,
               prepared_request.url,
@@ -305,6 +343,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
             |> build_exchange_attrs(
               request_storage,
               response,
+              response_headers.redacted,
               response_storage,
               response_time_us,
               retry_count
@@ -346,9 +385,8 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
 
           now = DateTime.utc_now()
           db_record = attrs_to_db_record(attrs, record_id, now)
-          full_exchange = build_exchange_from_attrs(attrs, record_id, now)
 
-          route_exchange(db_record, full_exchange, prepared_request, attrs,
+          route_exchange(db_record, record_id, now, prepared_request, attrs,
             inline?: scenario_execution_id != nil
           )
         rescue
@@ -369,12 +407,24 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
       :ok -> RecordingTasks.start(commit_fn)
     end
 
-    {:ok, exchange}
+    {:ok, view}
   rescue
     error ->
       Logger.error("Failed to build HTTP exchange view: #{inspect(error)}")
       Logger.error("Stacktrace: #{LogSafe.stacktrace(__STACKTRACE__)}")
       {:error, error}
+  end
+
+  # Headers that held a token were redacted with it in them, so the mark that
+  # they need no more redacting goes with it.
+  defp unstamp_exchange(prepared_request, response) do
+    {prepared_request, unstamped} = PipelineHook.unstamp_exchange(prepared_request, response)
+
+    if unstamped.headers === response.headers,
+      do: {prepared_request, unstamped},
+      else:
+        {prepared_request,
+         %{unstamped | private: Map.delete(unstamped.private, :headers_redacted)}}
   end
 
   # Minimal exchange map shaped like `build_exchange_from_attrs/3`
@@ -642,9 +692,12 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
     request_storage = store_request_body(prepared_request, record_id, tenant_id, tenant)
 
     # Handle response body storage
+    response_headers = stored_response_headers(response, redaction(prepared_request))
+
     response_storage =
       store_response_body(
         response,
+        response_headers,
         record_id,
         tenant_id,
         prepared_request.url,
@@ -658,6 +711,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
         prepared_request,
         request_storage,
         response,
+        response_headers.redacted,
         response_storage,
         response_time_us,
         retry_count
@@ -667,10 +721,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
     now = DateTime.utc_now()
     db_record = attrs_to_db_record(attrs, record_id, now)
 
-    # Build exchange map for downstream use (broadcasts, pipeline executions, etc.)
-    exchange = build_exchange_from_attrs(attrs, record_id, now)
-
-    route_exchange(db_record, exchange, prepared_request, attrs, inline?: inline?)
+    route_exchange(db_record, record_id, now, prepared_request, attrs, inline?: inline?)
   rescue
     error ->
       Logger.error("Failed to record HTTP exchange: #{inspect(error)}")
@@ -695,59 +746,120 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   # most contended — worth naming separately in the logs). `:inline?` says the
   # caller is a connection process, which forbids sleeping; see
   # `do_direct_insert/5`.
-  defp route_exchange(db_record, exchange, prepared_request, attrs, opts) do
+  defp route_exchange(db_record, record_id, now, prepared_request, attrs, opts) do
     # The environment the request ran in (`RequestEnvironment`), stamped
     # here so every row the three commit paths write carries it; the
     # execution rows copy it from the exchange.
-    {db_record, exchange} = stamp_environment(db_record, exchange, prepared_request)
-
-    # Built once and threaded into BOTH routes: the buffer broadcasts from it
-    # after the flush, and the direct path broadcasts from it inline. They are
-    # normally mutually exclusive, but the table can vanish between
-    # `available?/0` and the write, and rebuilding it there would repeat the
-    # Map.drop and both body previews for the same exchange.
-    broadcast_exchange = build_exchange_for_broadcast(exchange, attrs)
+    environment_id = environment_id(attrs, prepared_request)
+    db_record = put_environment(db_record, environment_id)
 
     if exchange_buffer_enabled?() and ExchangeBuffer.available?() do
-      buffer_opts = build_buffer_opts(prepared_request, attrs)
-
-      case ExchangeBuffer.record_exchange_async(db_record, broadcast_exchange, buffer_opts) do
+      case ExchangeBuffer.record_exchange_async(
+             db_record,
+             buffered_exchange(attrs, record_id, environment_id),
+             build_buffer_opts(prepared_request, attrs)
+           ) do
         :ok ->
           :ok
 
         :error ->
-          do_direct_insert(db_record, exchange, broadcast_exchange, prepared_request, opts)
+          insert_directly(
+            db_record,
+            record_id,
+            now,
+            environment_id,
+            prepared_request,
+            attrs,
+            opts
+          )
       end
     else
-      do_direct_insert(db_record, exchange, broadcast_exchange, prepared_request, opts)
+      insert_directly(db_record, record_id, now, environment_id, prepared_request, attrs, opts)
     end
+  end
+
+  defp insert_directly(db_record, record_id, now, environment_id, prepared_request, attrs, opts) do
+    exchange =
+      attrs
+      |> build_exchange_from_attrs(record_id, now)
+      |> Map.put(:environment_id, environment_id)
+
+    broadcast_exchange = build_exchange_for_broadcast(exchange, attrs)
+    do_direct_insert(db_record, exchange, broadcast_exchange, prepared_request, opts)
+  end
+
+  # What the buffer keeps of an exchange beside its row: who it is, for the
+  # work after the insert, and what the row does not hold as the monitor
+  # reads it (atoms, and what has no column). The rest of a live row is read
+  # off the database row when somebody watches (`live_exchange/2`), so that
+  # the table holds the headers once.
+  defp buffered_exchange(attrs, record_id, environment_id) do
+    %{
+      id: record_id,
+      tenant_id: attrs.tenant_id,
+      environment_id: environment_id,
+      requested_at: attrs.requested_at,
+      responded_at: attrs.responded_at,
+      status_code: attrs.status_code,
+      response_time_us: attrs.response_time_us,
+      client_ref: attrs.client_ref,
+      client_name: attrs.client_name,
+      usage_plan_id: attrs.usage_plan_id,
+      direction: attrs.direction,
+      termination: attrs.termination,
+      termination_phase: attrs.termination_phase,
+      termination_reason: attrs.termination_reason,
+      request_storage_type: attrs.request_storage_type,
+      response_storage_type: attrs.response_storage_type,
+      pipeline_evaluation_mode: attrs.pipeline_evaluation_mode,
+      test_matching_mode: attrs.test_matching_mode,
+      pipelines_applied: attrs.pipelines_applied,
+      test_executed: attrs.test_executed
+    }
+  end
+
+  @doc """
+  The live form of a buffered exchange: its database row with the ids as
+  text, a preview of each body in place of the body, and what the buffer
+  kept beside the row (`buffered_exchange/3`). Built by `ExchangeBuffer` once
+  the row is durable, and only when somebody watches the tenant's stream.
+  """
+  @spec live_exchange(map(), map()) :: map()
+  def live_exchange(db_record, buffered) do
+    {bodies, row} = Map.split(db_record, @body_columns)
+
+    row =
+      Map.new(row, fn
+        {key, <<_::128>> = id} when key in @uuid_columns -> {key, Ecto.UUID.load!(id)}
+        {:applied_pipeline_ids, ids} -> {:applied_pipeline_ids, Enum.map(ids, &Ecto.UUID.load!/1)}
+        other -> other
+      end)
+
+    # What the row's defaults left out of the row and a live row names.
+    @left_out_of_row
+    |> Map.merge(row)
+    |> Map.put(:request_body_preview, body_preview(bodies[:request_text_body]))
+    |> Map.put(:response_body_preview, body_preview(bodies[:response_text_body]))
+    |> Map.merge(buffered)
   end
 
   # The codecs pass the environment the request ran in, which its pipelines
   # read their variables in; a path that does not is resolved here from
   # the row's client and site.
-  defp stamp_environment(db_record, exchange, prepared_request) do
-    environment_id =
-      case Map.fetch(prepared_request, :environment_id) do
-        {:ok, environment_id} ->
-          environment_id
+  defp environment_id(attrs, prepared_request) do
+    case Map.fetch(prepared_request, :environment_id) do
+      {:ok, environment_id} ->
+        environment_id
 
-        :error ->
-          RequestEnvironment.resolve(
-            Map.get(exchange, :client_id),
-            Map.get(exchange, :reverse_site_id)
-          )
-      end
-
-    case environment_id do
-      nil ->
-        {db_record, Map.put(exchange, :environment_id, nil)}
-
-      environment_id ->
-        {Map.put(db_record, :environment_id, Ecto.UUID.dump!(environment_id)),
-         Map.put(exchange, :environment_id, environment_id)}
+      :error ->
+        RequestEnvironment.resolve(Map.get(attrs, :client_id), Map.get(attrs, :reverse_site_id))
     end
   end
+
+  defp put_environment(db_record, nil), do: db_record
+
+  defp put_environment(db_record, environment_id),
+    do: Map.put(db_record, :environment_id, Ecto.UUID.dump!(environment_id))
 
   # Direct insert path, used when the ExchangeBuffer cannot take the row. It
   # used to have only a `{1, _}` clause, so any failed insert raised
@@ -997,14 +1109,12 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
     now = DateTime.utc_now()
     db_record = attrs_to_db_record(attrs, record_id, now)
 
-    exchange = build_exchange_from_attrs(attrs, record_id, now)
-
     # Same routing as a successful exchange (record_exchange/4). Always reached
     # from record_failed_exchange_async/6's Task, so the ladder is free here.
     # inline?: false is explicit, not a default: this is only ever reached from
     # record_failed_exchange_async/6's Task. If failure recording is ever made
     # synchronous for scenario requests, this must change with it.
-    route_exchange(db_record, exchange, prepared_request, attrs,
+    route_exchange(db_record, record_id, now, prepared_request, attrs,
       kind: "failed-exchange",
       inline?: false
     )
@@ -1016,7 +1126,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
 
   defp store_request_body(prepared_request, record_id, tenant_id, tenant) do
     # Mirror the response-side `body_storage` short-circuit (see
-    # store_response_body/6). Byte-faithful paths build the
+    # store_response_body/7). Byte-faithful paths build the
     # storage_result themselves via BodyTee — file spills are already on
     # disk at the canonical path, truncated inline bodies already carry
     # the is_truncated flag — so we use the prebuilt result verbatim
@@ -1177,18 +1287,30 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
     withheld?
   end
 
-  defp store_response_body(response, record_id, tenant_id, url, tenant, redaction) do
-    normalized_headers = normalize_response_headers(response.headers)
-    redacted_headers = DataRedactor.redact_headers(normalized_headers, redaction)
+  # The response headers as they are stored: each value a text (`set-cookie`
+  # a list), and redacted. `normalized` is what they were before redaction,
+  # which the body's coding is read from. Headers `Streaming.Recording`
+  # redacted with the same scope are not gone through again.
+  defp stored_response_headers(%{headers: headers} = response, redaction) do
+    normalized = normalize_response_headers(headers)
 
+    redacted =
+      if get_in(response.private, [:headers_redacted]) == true,
+        do: normalized,
+        else: DataRedactor.redact_headers(normalized, redaction)
+
+    %{normalized: normalized, redacted: redacted}
+  end
+
+  defp store_response_body(response, headers, record_id, tenant_id, url, tenant, redaction) do
     storage_context = %{
       record_id: record_id,
       tenant_id: tenant_id,
       redaction: redaction,
       url: url,
       tenant: tenant,
-      headers: redacted_headers,
-      normalized_headers: normalized_headers,
+      headers: headers.redacted,
+      normalized_headers: headers.normalized,
       # Streaming path stashes the original (wire) body size on
       # `response.private.original_body_size` so we can recover it
       # when `body: <<>>` (the discard-tee shape) — see
@@ -1490,16 +1612,13 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
          prepared_request,
          request_storage,
          response,
+         redacted_response_headers,
          response_storage,
          response_time_us,
          retry_count
        ) do
     # What this exchange redacts
     redaction = redaction(prepared_request)
-
-    # Normalize and redact response headers
-    normalized_headers = normalize_response_headers(response.headers)
-    redacted_response_headers = DataRedactor.redact_headers(normalized_headers, redaction)
 
     # Extract protocol information from response
     protocol_info = extract_protocol_info(response)
@@ -2222,7 +2341,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
 
   # Convert attrs map to a database-ready record for TrafficRepo.insert_all:
   # ids dumped, atoms as text, and only the columns that carry a value
-  # (`drop_defaults/1`). `insert_all` takes rows whose keys differ: a column
+  # (`column/2`, in one pass). `insert_all` takes rows whose keys differ: a column
   # one row of the batch lacks gets DEFAULT there. Leaving out a typical
   # exchange's ~25 empty columns saved 29% of the reductions per row and as
   # much of the batch's wall time (2026-10-15, a recorded 100-row batch):
@@ -2230,44 +2349,45 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
   # Public for the recorder tests only.
   @doc false
   def attrs_to_db_record(attrs, record_id, now) do
-    attrs
-    |> Map.drop(@derived_exchange_keys)
-    |> Map.put(:id, Ecto.UUID.dump!(record_id))
-    |> Map.put(:created_at, now)
-    |> Map.update(:tenant_id, nil, &dump_uuid/1)
-    |> Map.update(:client_id, nil, &dump_uuid/1)
-    |> Map.update(:executed_test_id, nil, &dump_uuid/1)
-    |> Map.update(:test_execution_id, nil, &dump_uuid/1)
-    |> Map.update(:inbound_connection_id, nil, &dump_uuid/1)
-    |> Map.update(:outbound_connection_id, nil, &dump_uuid/1)
-    |> Map.update(:applied_pipeline_ids, [], &dump_uuid_list/1)
-    |> Map.update(:pipeline_evaluation_mode, nil, &atom_to_string/1)
-    |> Map.update(:test_matching_mode, nil, &atom_to_string/1)
-    |> Map.update(:request_storage_type, nil, &atom_to_string/1)
-    |> Map.update(:response_storage_type, nil, &atom_to_string/1)
-    # Traffic direction (feature 026): a NOT NULL text column (default
-    # 'forward'); builders that predate the field omit it.
-    |> Map.update(:direction, "forward", &direction_to_string/1)
-    |> Map.update(:reverse_site_id, nil, &dump_uuid/1)
-    |> Map.update(:simulation_run_id, nil, &dump_uuid/1)
-    |> Map.update(:usage_plan_id, nil, &dump_uuid/1)
-    # Feature 038: nullable text columns; atoms from the streaming ctx.
-    |> Map.update(:termination, nil, &atom_to_string/1)
-    |> Map.update(:termination_phase, nil, &atom_to_string/1)
-    |> Map.update(:termination_reason, nil, &atom_to_string/1)
-    # A uuid column in a schemaless insert_all: dumped like the other ids.
-    |> Map.update(:parent_exchange_id, nil, &dump_uuid/1)
-    |> Map.update(:trace_id, nil, &dump_uuid/1)
-    |> drop_defaults()
+    columns =
+      :maps.fold(
+        fn key, value, columns ->
+          case column(key, value) do
+            :default -> columns
+            value -> [{key, value} | columns]
+          end
+        end,
+        [],
+        attrs
+      )
+
+    # NOT NULL columns a builder may leave out.
+    columns =
+      if is_map_key(attrs, :direction), do: columns, else: [{:direction, "forward"} | columns]
+
+    columns =
+      if is_map_key(attrs, :applied_pipeline_ids),
+        do: columns,
+        else: [{:applied_pipeline_ids, []} | columns]
+
+    :maps.from_list([{:id, Ecto.UUID.dump!(record_id)}, {:created_at, now} | columns])
   end
 
-  defp drop_defaults(record) do
-    Map.reject(record, fn
-      {column, nil} -> column not in @columns_with_default
-      {column, empty} when empty == %{} -> column in @empty_object_columns
-      _ -> false
-    end)
-  end
+  # One attribute as its column holds it, or `:default` to leave it out.
+  defp column(key, _value) when key in @derived_exchange_keys, do: :default
+  # The caller's id and time are the row's.
+  defp column(key, _value) when key in [:id, :created_at], do: :default
+  defp column(:direction, value), do: direction_to_string(value)
+  defp column(:applied_pipeline_ids, value), do: dump_uuid_list(value)
+  defp column(key, nil) when key in @columns_with_default, do: nil
+  defp column(_key, nil), do: :default
+
+  defp column(key, empty) when empty == %{} and key in @empty_object_columns,
+    do: :default
+
+  defp column(key, value) when key in @uuid_columns, do: Ecto.UUID.dump!(value)
+  defp column(key, value) when key in @atom_columns, do: atom_to_string(value)
+  defp column(_key, value), do: value
 
   # The bodies a pipeline rewrote (`prepared_request.rewritten_bodies`,
   # decoded), stored next to the originals (`RewrittenBodies.store/4`): a
@@ -2340,7 +2460,6 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
     Enum.map(uuids, &dump_uuid/1)
   end
 
-  defp atom_to_string(nil), do: nil
   defp atom_to_string(atom) when is_atom(atom), do: Atom.to_string(atom)
   defp atom_to_string(str) when is_binary(str), do: str
 end

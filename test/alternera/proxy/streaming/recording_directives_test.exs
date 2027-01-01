@@ -369,6 +369,24 @@ defmodule Alternera.Proxy.Streaming.RecordingDirectivesTest do
       assert row.request_headers["authorization"] == @marker
     end
 
+    # `Recording` redacts them and the recorder does not go through them again.
+    test "the tenant's own list applies to the response headers", %{tenant: tenant} do
+      tenant
+      |> Ash.Changeset.for_update(
+        :update,
+        %{redaction_enabled: true, redact_headers: ["x-api-key"]},
+        authorize?: false
+      )
+      |> Ash.update!(authorize?: false)
+      |> then(&SettingsCache.update_tenant_settings_sync(tenant.id, &1))
+
+      acc = acc() |> served()
+      assert {:ok, view} = Recording.emit(acc, ctx(tenant, %{}))
+
+      assert view.response_headers["x-api-key"] == @marker
+      assert row(acc.record_id).response_headers["x-api-key"] == @marker
+    end
+
     test "body patterns apply by side", %{tenant: tenant} do
       body = ~s({"user":"u","password":"p1"})
       pattern = ~S("password"\s*:\s*"[^"]*")

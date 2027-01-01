@@ -114,6 +114,22 @@ defmodule Alternera.Testing.AutoMockDispatchTest do
       assert test_exists?(ctx)
     end
 
+    test "builds a lazy view for a client that is opted in, and for no other", ctx do
+      test = self()
+
+      view = fn ->
+        send(test, :built)
+        %{}
+      end
+
+      AutoMockDispatch.dispatch(view, @delete_headers, ctx.tenant.id, nil, nil, ctx.plain)
+      AutoMockDispatch.dispatch(view, [], ctx.tenant.id, nil, nil, ctx.opted_in)
+      refute_received :built
+
+      AutoMockDispatch.dispatch(view, @delete_headers, ctx.tenant.id, nil, nil, ctx.opted_in)
+      assert_received :built
+    end
+
     test "ignores the header on a reverse site", ctx do
       assert :ok =
                AutoMockDispatch.dispatch(

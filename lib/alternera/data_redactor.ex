@@ -70,6 +70,8 @@ defmodule Alternera.DataRedactor do
   """
   def redact_headers(headers, tenant_id \\ nil)
 
+  def redact_headers(headers, _scope) when headers == %{}, do: headers
+
   def redact_headers(headers, scope) when is_map(headers) do
     # The assistant's own model call keeps its key out of the recording,
     # whatever the tenant's lists say (`Alternera.AssistantTraffic`).

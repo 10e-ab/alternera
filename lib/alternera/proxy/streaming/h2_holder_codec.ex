@@ -11720,7 +11720,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
         _ -> ctx
       end
 
-    Recording.emit(acc, ctx)
+    Recording.emit(acc, ctx, view: :lazy)
   end
 
   # Feature 026 (FR-024): stamp `direction: :reverse` + `reverse_site_id`
@@ -14866,7 +14866,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   defp emit_recording(state, sid, %{rec: rec} = stream, opts) do
     ctx = build_h2_recording_ctx(state, sid, stream, opts)
 
-    case Recording.emit(rec, ctx) do
+    case Recording.emit(rec, ctx, view: :lazy) do
       # A pipeline's answer is not the upstream's: no mock or spy capture,
       # but a pipeline test may be captured from it (spec 067 FR-050).
       {:ok, view} = result when is_map_key(stream, :pipeline_stop) ->

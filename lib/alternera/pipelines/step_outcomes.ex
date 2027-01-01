@@ -218,6 +218,8 @@ defmodule Alternera.Pipelines.StepOutcomes do
   so it builds deferred entries too (`build/1`).
   """
   @spec record_body_index([map()], map() | nil) :: [map()]
+  def record_body_index([], _exchange), do: []
+
   def record_body_index(pipelines, exchange) when is_list(pipelines) do
     pipelines = build(pipelines)
     noted = (is_map(exchange) && Map.get(exchange, :body_index)) || %{}

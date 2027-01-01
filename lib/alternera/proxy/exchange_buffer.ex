@@ -77,6 +77,7 @@ defmodule Alternera.Proxy.ExchangeBuffer do
   alias Alternera.Settings
   alias Alternera.Settings.Defaults
   alias Alternera.StreamBuffer
+  alias Alternera.StreamTypes
 
   @buffer_table :exchange_buffer
 
@@ -409,7 +410,7 @@ defmodule Alternera.Proxy.ExchangeBuffer do
   #
   # Why the tasks do the row work: with this process selecting the rows and
   # handing each chunk to its task, every pass copied up to `max_rows_per_tick`
-  # rows of about 17 KB twice (out of the table, then into the tasks) and ran
+  # rows of several KB twice (out of the table, then into the tasks) and ran
   # every row's broadcast and execution enqueue one after another. Sampled
   # 2026-12-01 under a 20,000+ req/s cached GET load, this process was busy
   # half the time doing that alone while the database waited.
@@ -644,9 +645,9 @@ defmodule Alternera.Proxy.ExchangeBuffer do
         {sum + (now - ts), max(max, now - ts)}
       end)
 
-    Enum.each(batch, fn {id, {_db_record, exchange, opts, _ts}} ->
+    Enum.each(batch, fn {id, {db_record, exchange, opts, _ts}} ->
       delete_row(id, exchange)
-      handle_post_insert(exchange, opts, execution_records(exchange, opts))
+      handle_post_insert(db_record, exchange, opts, execution_records(exchange, opts))
     end)
 
     emit_insert_telemetry(:bulk, batch_size, duration)
@@ -662,9 +663,9 @@ defmodule Alternera.Proxy.ExchangeBuffer do
       table: "http_exchanges",
       log_prefix: "[ExchangeBuffer]",
       durable: fn id ->
-        {_db_record, exchange, opts, _ts} = Map.fetch!(by_id, id)
+        {db_record, exchange, opts, _ts} = Map.fetch!(by_id, id)
         delete_row(id, exchange)
-        handle_post_insert(exchange, opts, nil)
+        handle_post_insert(db_record, exchange, opts, nil)
       end,
       discard: fn id ->
         {_db_record, exchange, _opts, _ts} = Map.fetch!(by_id, id)
@@ -703,11 +704,11 @@ defmodule Alternera.Proxy.ExchangeBuffer do
 
   # `executions`: the exchange's execution records when its chunk built
   # them, nil when they are still to build.
-  defp handle_post_insert(exchange, opts, executions) do
+  defp handle_post_insert(db_record, exchange, opts, executions) do
     tenant_id = exchange.tenant_id
 
     # Broadcast completed exchange
-    broadcast_complete_exchange(exchange, tenant_id)
+    broadcast_complete_exchange(db_record, exchange, tenant_id)
 
     # Handle test execution if present
     maybe_create_test_execution(exchange, opts)
@@ -718,15 +719,23 @@ defmodule Alternera.Proxy.ExchangeBuffer do
 
   # Live-tail freshness gate — see StreamBuffer.fresh?/1: exchanges landing long
   # after they completed (backlog drain) are recorded but not broadcast as news.
-  defp broadcast_complete_exchange(exchange, tenant_id) do
-    if StreamBuffer.fresh?(Map.get(exchange, :responded_at) || Map.get(exchange, :requested_at)) do
-      do_broadcast_complete_exchange(exchange, tenant_id)
+  #
+  # Built only when somebody watches: a live row is some seventy fields, and
+  # `StreamBuffer.add_message/3` would drop it unread.
+  defp broadcast_complete_exchange(db_record, exchange, tenant_id) do
+    stream_type = tenant_id |> StreamTypes.normalize_tenant_id() |> StreamTypes.http_exchanges()
+
+    if StreamBuffer.watched?(stream_type) and
+         StreamBuffer.fresh?(Map.get(exchange, :responded_at) || Map.get(exchange, :requested_at)) do
+      db_record
+      |> HttpExchangeRecorder.live_exchange(exchange)
+      |> do_broadcast_complete_exchange(tenant_id, stream_type)
     else
       :ok
     end
   end
 
-  defp do_broadcast_complete_exchange(exchange, tenant_id) do
+  defp do_broadcast_complete_exchange(exchange, tenant_id, stream_type) do
     broadcast_exchange = %{
       id: exchange.id,
       method: exchange.method,
@@ -817,13 +826,10 @@ defmodule Alternera.Proxy.ExchangeBuffer do
       response_advertised_bytes: Map.get(exchange, :response_advertised_bytes)
     }
 
-    tenant_id_str = Alternera.StreamTypes.normalize_tenant_id(tenant_id)
-    stream_type = Alternera.StreamTypes.http_exchanges(tenant_id_str)
-
     StreamBuffer.add_message(
       stream_type,
       {:new_exchange, broadcast_exchange},
-      %{tenant_id: tenant_id_str}
+      %{tenant_id: StreamTypes.normalize_tenant_id(tenant_id)}
     )
   end
 
