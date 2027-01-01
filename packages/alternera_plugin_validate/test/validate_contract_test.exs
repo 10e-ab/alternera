@@ -8,8 +8,8 @@ defmodule Alternera.Plugins.ValidateContractTest do
   use ExUnit.Case, async: true
   use Alternera.Plugin.Test.Contract
 
+  alias Alternera.JsonSchema
   alias Alternera.Plugin.Location
-  alias Alternera.Plugin.Provisional.JsonSchema
   alias Alternera.Plugin.Test, as: PluginTest
   alias Alternera.Plugins.Validate
 

@@ -82,7 +82,7 @@ defmodule Alternera.Testing.Assertions.RequestBodyAssertion do
 
   require Logger
 
-  alias Alternera.Plugin.Provisional.JsonSchema
+  alias Alternera.JsonSchema
   alias Alternera.RegexCache
   alias Alternera.Testing.Assertions.IgnoreFields
   alias Alternera.Testing.Assertions.SchemaReadiness
@@ -391,7 +391,7 @@ defmodule Alternera.Testing.Assertions.RequestBodyAssertion do
     end
   end
 
-  # Validate body against JSON Schema: `Plugin.Provisional.JsonSchema`,
+  # Validate body against JSON Schema: `Alternera.JsonSchema`,
   # shared with the Validate JSON step and the response body assertion. Its
   # errors name a path and a constraint, never a value from the body.
   defp validate_against_schema(body, schema) do

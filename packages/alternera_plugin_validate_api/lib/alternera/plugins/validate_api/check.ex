@@ -65,7 +65,7 @@ defmodule Alternera.Plugins.ValidateApi.Check do
   or a body the definition leaves out).
   """
 
-  alias Alternera.Plugin.Provisional.JsonSchema
+  alias Alternera.JsonSchema
 
   @type error :: %{String.t() => String.t()}
 

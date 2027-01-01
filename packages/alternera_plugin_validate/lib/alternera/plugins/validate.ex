@@ -1,7 +1,7 @@
 defmodule Alternera.Plugins.Validate do
   @moduledoc """
   Checks the body of its section's message against a JSON Schema (2020-12
-  and drafts 4, 6 and 7, `Plugin.Provisional.JsonSchema`) and fails with
+  and drafts 4, 6 and 7, `Alternera.JsonSchema`) and fails with
   type `validation` when it does not hold (FR-091). The error's `status` is 400 for a
   request body and 502 for a response body (the upstream's), and 502 on
   either side for a body the host did not hold or could not read. The client
@@ -70,11 +70,11 @@ defmodule Alternera.Plugins.Validate do
 
   require Logger
 
+  alias Alternera.JsonSchema
   alias Alternera.Plugin.Host
   alias Alternera.Plugin.Inputs
   alias Alternera.Plugin.JsonDoc
   alias Alternera.Plugin.Location
-  alias Alternera.Plugin.Provisional.JsonSchema
   alias Alternera.Plugin.SettingError
   alias Alternera.Plugin.Targets
 

@@ -1,4 +1,4 @@
-defmodule Alternera.Plugin.Provisional.JsonSchemaDocTest do
+defmodule Alternera.JsonSchemaDocTest do
   @moduledoc """
   `JsonSchema.validate_doc/2`: a body checked through its document, piece
   by piece, answers as `validate/2` of the decoded body does, errors and
@@ -9,8 +9,8 @@ defmodule Alternera.Plugin.Provisional.JsonSchemaDocTest do
   use ExUnit.Case, async: false
   use ExUnitProperties
 
+  alias Alternera.JsonSchema
   alias Alternera.Plugin.JsonDoc
-  alias Alternera.Plugin.Provisional.JsonSchema
 
   @walks [[], [small_piece_bytes: 0]]
 

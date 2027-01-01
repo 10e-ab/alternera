@@ -69,8 +69,12 @@ jobs:
         PR: ${{ github.event.pull_request.number }}
         # The packages with tests of their own, in the order they run.
         PACKAGES: >-
-          map throttle circuit_breaker response_cache validate validate_api
-          serve_api set rewrite transform script request
+          alternera_json_schema alternera_plugin_map alternera_plugin_throttle
+          alternera_plugin_circuit_breaker alternera_plugin_response_cache
+          alternera_plugin_validate alternera_plugin_validate_api
+          alternera_plugin_serve_api alternera_plugin_set
+          alternera_plugin_rewrite alternera_plugin_transform
+          alternera_plugin_script alternera_plugin_request
       run: |
         build=true packages="$PACKAGES" plugins_file=true
         case "$EVENT" in
@@ -80,7 +84,12 @@ jobs:
             if ! changed '^\.github/workflows/elixir\.yml$'; then
               selected=""
               for name in $PACKAGES; do
-                if changed "^packages/alternera_plugin_$name/"; then
+                # The Validate packages run on the JSON Schema check.
+                case "$name" in
+                  alternera_plugin_validate*) paths="($name|alternera_json_schema)" ;;
+                  *) paths="$name" ;;
+                esac
+                if changed "^packages/$paths/"; then
                   selected="$selected $name"
                 fi
               done
@@ -321,8 +330,8 @@ jobs:
       run: |
         status=0
         for name in $PACKAGES; do
-          echo "::group::alternera_plugin_$name"
-          runuser -u ci -- sh -c "cd packages/alternera_plugin_$name && mix deps.get && mix test --warnings-as-errors" || status=1
+          echo "::group::$name"
+          runuser -u ci -- sh -c "cd packages/$name && mix deps.get && mix test --warnings-as-errors" || status=1
           echo "::endgroup::"
         done
         exit $status

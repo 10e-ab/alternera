@@ -32,6 +32,7 @@ defmodule Alternera.Pipelines.SchemaRegistry do
 
   require Logger
 
+  alias Alternera.JsonSchema
   alias Alternera.Pipelines.ApiDefinitions
   alias Alternera.Pipelines.ApiDefinitions.Versions
   alias Alternera.Pipelines.Changes.ClearCacheAfterChange
@@ -42,7 +43,6 @@ defmodule Alternera.Pipelines.SchemaRegistry do
   alias Alternera.Pipelines.SchemaRegistry.Closure
   alias Alternera.Pipelines.SchemaRegistry.UsedBy
   alias Alternera.Pipelines.Semver
-  alias Alternera.Plugin.Provisional.JsonSchema
   alias Alternera.Repo
   alias Alternera.SystemActor
   alias Ecto.Adapters.SQL

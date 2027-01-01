@@ -70,6 +70,7 @@ defmodule Alternera.Pipelines.Changes.ValidateDeclarations do
   require Logger
   require Ash.Query
 
+  alias Alternera.JsonSchema
   alias Alternera.Pipelines.Callers
   alias Alternera.Pipelines.CallInputs
   alias Alternera.Pipelines.Changes.ValidateSections
@@ -83,7 +84,6 @@ defmodule Alternera.Pipelines.Changes.ValidateDeclarations do
   alias Alternera.Pipelines.Runner
   alias Alternera.Pipelines.SchemaRegistry
   alias Alternera.Pipelines.SchemaRegistry.Closure
-  alias Alternera.Plugin.Provisional.JsonSchema
 
   # The tenant's other pipelines, once read in this save.
   @others_key :validate_declarations_others

@@ -1,0 +1,57 @@
+defmodule AlterneraJsonSchema.MixProject do
+  use Mix.Project
+
+  def project do
+    [
+      app: :alternera_json_schema,
+      version: "0.9.0",
+      elixir: "~> 1.19",
+      start_permanent: Mix.env() == :prod,
+      deps: deps()
+    ]
+  end
+
+  def application do
+    [extra_applications: [:logger]]
+  end
+
+  defp deps do
+    [
+      sdk(:alternera_plugin_sdk),
+      # JSON Schema 2020-12 and draft 7.
+      {:jsv, "~> 0.28.3"},
+      # JSON Schema drafts 4 and 6.
+      {:json_xema, "~> 0.6"}
+    ]
+  end
+
+  # The SDK's packages from Hex (their source is github.com/10e-ab/alternera-sdk),
+  # or from a checkout of that repository when ALTERNERA_SDK_PATH names one,
+  # while a contract and this code change together. Overridden: in a checkout
+  # the SDK's packages name each other by path.
+  defp sdk(app) do
+    case System.get_env("ALTERNERA_SDK_PATH") do
+      unset when unset in [nil, ""] ->
+        # 0.10.6 refuses a JSON number literal over 400 bytes; 0.10.5 adds ${key_exchange},
+        # with the editor at 0.10.2 suggesting it; 0.10.4 fills a template in one pass;
+        # the UI kit stays at 0.10.1, the resource packages at 0.10.0.
+        requirement =
+          case app do
+            :alternera_plugin_sdk -> "~> 0.10.6"
+            :alternera_plugin_editor -> "~> 0.10.2"
+            :alternera_ui_kit -> "~> 0.10.1"
+            _other -> "~> 0.10.0"
+          end
+
+        {app, requirement, override: true}
+
+      checkout ->
+        # Absolute only: Mix evaluates a package's mix.exs from that package's
+        # directory, where a relative path names somewhere else.
+        if Path.type(checkout) != :absolute,
+          do: Mix.raise("ALTERNERA_SDK_PATH must be an absolute path, got: #{checkout}")
+
+        {app, path: Path.join(checkout, Atom.to_string(app)), override: true}
+    end
+  end
+end

@@ -8897,7 +8897,7 @@ for its own name) and whose closure builds. A pipeline save checks the same
 for each step whose schema fields refer to the registry
 (`SchemaRegistry.step_errors/2`, from `Changes.ValidateSections`, an
 import's too). The save-time checks of the plugin itself run where no
-tenant is at hand (`FlowCheck`, the editor), so `Provisional.JsonSchema.check/1`
+tenant is at hand (`FlowCheck`, the editor), so `Alternera.JsonSchema.check/1`
 reads a reference nothing embeds as a schema that allows everything; the
 value checks never do. A delete is refused while a stored step or
 parameter, another stored schema, an API definition, a test or a pipeline
@@ -8929,7 +8929,7 @@ preview refuses a test whose assertions name a schema neither the tenant
 nor the file holds, the file's schemas lent as to its pipelines. A schema that does not resolve
 sets `"schema_error"` on the assertion (logged), and the assertion fails
 with it; one that reaches the evaluator still unresolved fails too
-(`Assertions.SchemaReadiness`), where `Provisional.JsonSchema` would
+(`Assertions.SchemaReadiness`), where `Alternera.JsonSchema` would
 otherwise read it as allowing everything.
 
 A `json` pipeline parameter (`Pipelines.Declarations`) may carry a
@@ -9225,7 +9225,7 @@ structured value under a non-JSON type. The host and scheme are the
 caller's; none leaves `<host>`. `ApiDefinitions.ExampleFit.check/2`
 checks an example's values against the definition compiled as a
 Validate API step reads it (`Compile.compile/2`, the newest registry
-schemas) with `Plugin.Provisional.JsonSchema`: each path, query and
+schemas) with `Alternera.JsonSchema`: each path, query and
 header parameter's schema, the request body's for its media type, each
 response's content and headers for its status (exact, then `NXX`, then
 `default`). A misfit is never a save refusal, and is worked out when
@@ -9345,7 +9345,7 @@ responses and the operation's response schemas, so the Replay holds no
 definition; `compare/2` runs on each answer, its body inflated first, and
 gives a check per status (exact, then `NXX`, then `default`), content
 type (parameters and case aside), schema (`ExampleFit.response_for/2`
-and `Plugin.Provisional.JsonSchema`, JSON media types only) and value. A
+and `Alternera.JsonSchema`, JSON media types only) and value. A
 check with nothing to hold the response against is left out; the value
 check, the places the body differs from the example's value (the first
 three named), is information only.
@@ -9742,7 +9742,7 @@ operation with traffic the report gives the statuses its responses do not
 list (exact, `NXX` or `default`) with the newest five exchanges of each
 (`status_examples`), the request and response bodies checked
 against their `application/json` (else first `+json`) schema with
-`Provisional.JsonSchema.run/2`, the refusals counted, the first one's
+`Alternera.JsonSchema.run/2`, the refusals counted, the first one's
 `JsonSchema.summary/2` kept (paths and constraints, no value) and the
 newest ten refused exchanges each with its own summary (`refused`, which
 the Drift tab links to the exchange tabs and puts, ids and summaries, in
@@ -10060,8 +10060,8 @@ masks that stop's answer as it masks a head stop's.
 
 A Validate JSON step's outputs and its error list are its package's
 (xref:plugins.adoc#validate-plugin[Validate JSON]); its JSON Schema checks
-are the SDK's `Plugin.Provisional.JsonSchema`
-(xref:plugins.adoc#plugin-sdk-provisional[The provisional modules]),
+are `Alternera.JsonSchema`'s
+(xref:plugins.adoc#json-schema[JSON Schema checks]),
 which the `json_schema` test assertions (`Testing.Assertions.RequestBodyAssertion`,
 `ResponseBodyAssertion`) use too. A step's schema that names the registry
 reaches the step resolved (<<schema-registry>>). A compiled schema is kept through

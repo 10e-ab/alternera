@@ -427,6 +427,10 @@ against the checksums the Hex package ships. Their tests that need the
 proxy stay here (Lua 5.4 against Script, uploads, export and import, the
 load profiles): run them against a change there before it is released.
 
+`packages/alternera_json_schema` is a library, not a plugin: the JSON Schema
+check (`Alternera.JsonSchema`) the two Validate packages and the proxy
+share. It lives here only and is not on Hex.
+
 `packages/alternera_plugin_map` is built the same way, on the SDK and the
 editor alone. The contract's behavioural tests stay in `test/`, and `mix
 test.changed` does not map a change there to tests, so run them by hand; a

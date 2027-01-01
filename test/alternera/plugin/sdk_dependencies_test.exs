@@ -8,10 +8,11 @@ defmodule Alternera.Plugin.SdkDependenciesTest do
   plugin packages built on the two (Map, Throttle, Circuit breaker,
   Response cache, Validate JSON, Validate API definition, Set, Transform,
   Script) or on the SDK alone (Rewrite, Request); none of them depends on
-  another. The one shared package besides the SDK and the editor is the
+  another. Two shared packages besides the SDK and the editor hold no
+  plugin, and hold the same rule: the JSON Schema check,
+  `alternera_json_schema`, which the two Validate packages use, and the
   plugin hosts' runtime, `alternera_plugin_hosts` (from the alternera-camel
-  repository), which holds no plugin: Camel and Command are built on it,
-  and it holds the same rule.
+  repository), which Camel and Command are built on.
   """
   use ExUnit.Case, async: true
 
@@ -193,17 +194,26 @@ defmodule Alternera.Plugin.SdkDependenciesTest do
            |> Map.filter(fn {_module, calls} -> calls != [] end) == %{}
   end
 
-  test "the Validate JSON package calls only itself, the SDK and the editor contract" do
-    own = modules(:alternera_plugin_validate)
+  test "the JSON Schema check calls only itself and the SDK" do
+    own = modules(:alternera_json_schema)
 
     assert Map.new(own, &{&1, forbidden_calls(&1, own)})
            |> Map.filter(fn {_module, calls} -> calls != [] end) == %{}
   end
 
-  test "the Validate API definition package calls only itself, the SDK and the editor contract" do
-    own = modules(:alternera_plugin_validate_api)
+  test "the Validate JSON package calls only itself, the schema check, the SDK and the editor" do
+    own = modules(:alternera_plugin_validate)
+    shared = modules(:alternera_json_schema)
 
-    assert Map.new(own, &{&1, forbidden_calls(&1, own)})
+    assert Map.new(own, &{&1, forbidden_calls(&1, own ++ shared)})
+           |> Map.filter(fn {_module, calls} -> calls != [] end) == %{}
+  end
+
+  test "the Validate API definition package calls only itself, the schema check, the SDK and the editor" do
+    own = modules(:alternera_plugin_validate_api)
+    shared = modules(:alternera_json_schema)
+
+    assert Map.new(own, &{&1, forbidden_calls(&1, own ++ shared)})
            |> Map.filter(fn {_module, calls} -> calls != [] end) == %{}
   end
 

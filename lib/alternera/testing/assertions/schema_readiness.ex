@@ -5,11 +5,11 @@ defmodule Alternera.Testing.Assertions.SchemaReadiness do
   this boundary, by the caller that knows the tenant
   (`Testing.AssertionSchemas.resolve/3`), and embedded before the
   assertion runs. One that was not read would match anything
-  (`Plugin.Provisional.JsonSchema` stands in for it), so the assertion
+  (`Alternera.JsonSchema` stands in for it), so the assertion
   fails instead, naming the schema, never a value.
   """
 
-  alias Alternera.Plugin.Provisional.JsonSchema
+  alias Alternera.JsonSchema
 
   @doc """
   The reason `config`'s schema cannot run, or nil: the read error the

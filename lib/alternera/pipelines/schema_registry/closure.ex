@@ -19,8 +19,8 @@ defmodule Alternera.Pipelines.SchemaRegistry.Closure do
   no `$id` of this form.
   """
 
+  alias Alternera.JsonSchema
   alias Alternera.Pipelines.Semver
-  alias Alternera.Plugin.Provisional.JsonSchema
 
   @prefix "registry:"
   @max_schemas 100

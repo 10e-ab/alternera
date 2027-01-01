@@ -1,6 +1,6 @@
-defmodule Alternera.Plugin.Provisional.JsonSchemaTest do
+defmodule Alternera.JsonSchemaTest do
   @moduledoc """
-  `Plugin.Provisional.JsonSchema`, the JSON Schema checks shared by Validate
+  `Alternera.JsonSchema`, the JSON Schema checks shared by Validate
   JSON and the `json_schema` test assertions: the dialect `$schema` names,
   errors that never show a value, and the compiled-schema cache.
   """
@@ -8,7 +8,7 @@ defmodule Alternera.Plugin.Provisional.JsonSchemaTest do
   # table, and the bound test fills and empties it.
   use ExUnit.Case, async: false
 
-  alias Alternera.Plugin.Provisional.JsonSchema
+  alias Alternera.JsonSchema
 
   defp cached_schemas do
     :ets.match(:pipelines_cache, {{:plugin_cache, "json_schema", :_}, :"$1", :_}) |> length()
