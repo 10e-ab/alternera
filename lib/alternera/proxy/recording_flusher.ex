@@ -1,7 +1,8 @@
 defmodule Alternera.Proxy.RecordingFlusher do
   @moduledoc """
   The process that drains a recording buffer's ETS table to the database,
-  shared by `ExchangeBuffer` and `ConnectionBuffer`.
+  shared by `ExchangeBuffer`, `ConnectionBuffer` and
+  `Pipelines.ExecutionBuffer`.
 
   A buffer is a module with this behaviour: it owns the shape of its rows,
   how they are queued and how a chunk of them is written. This process,

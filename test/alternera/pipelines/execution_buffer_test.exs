@@ -13,7 +13,7 @@ defmodule Alternera.Pipelines.ExecutionBufferTest do
 
   import ExUnit.CaptureLog
   import Ecto.Query
-  import Alternera.TestHelpers, only: [create_tenant: 1]
+  import Alternera.TestHelpers, only: [create_tenant: 1, assert_eventually: 2]
 
   alias Alternera.PipelineFactory
   alias Alternera.Pipelines.Engine
@@ -116,6 +116,54 @@ defmodule Alternera.Pipelines.ExecutionBufferTest do
 
     assert execution_count(exchange_id) == 2
     assert queued([exchange_id]) == 0
+  end
+
+  # The loop is `RecordingFlusher`'s, whose own tests run it with the exchange
+  # buffer: this one is that the executions are on it.
+  test "executions that arrive behind a slow chunk are written while it runs", ctx do
+    GenServer.stop(ctx.buffer)
+    test_pid = self()
+    id = "execution-buffer-slow-#{System.unique_integer([:positive])}"
+    first? = :atomics.new(1, [])
+
+    :telemetry.attach(
+      id,
+      [:alternera, :pipeline_execution_buffer, :insert],
+      fn _event, _measurements, _meta, _ ->
+        if :atomics.add_get(first?, 1, 1) == 1 do
+          send(test_pid, {:stopped, self()})
+          receive do: (:go_on -> :ok)
+        end
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(id) end)
+
+    {:ok, pid} =
+      ExecutionBuffer.start_link(flush_interval_ms: 10, flush_batch_size: 1, flush_concurrency: 2)
+
+    on_exit(fn -> if Process.alive?(pid), do: Process.exit(pid, :kill) end)
+
+    save = fn ->
+      exchange_id = insert_exchange!(ctx.tenant.id)
+      records = [matching_pipeline(ctx.pipeline)]
+      await_task(Engine.save_pipeline_executions(records, exchange_id, ctx.tenant.id))
+      exchange_id
+    end
+
+    save.()
+    assert_receive {:stopped, task}, 5_000
+
+    rest = for _ <- 1..3, do: save.()
+
+    assert_eventually(fn -> assert Enum.map(rest, &execution_count/1) == [1, 1, 1] end,
+      timeout: 5_000
+    )
+
+    assert Process.alive?(task), "the slow chunk ended before the others were written"
+    send(task, :go_on)
+    GenServer.stop(pid)
   end
 
   test "a parent's :shutdown drains the table before the buffer exits", ctx do
