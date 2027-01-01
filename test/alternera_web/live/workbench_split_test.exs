@@ -18,6 +18,7 @@ defmodule AlterneraWeb.WorkbenchSplitTest do
   use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
+  import Alternera.EditingSessionHelpers, only: [ask_session: 3]
   import Alternera.ListFixtures, only: [create_http_exchange: 2]
   import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
   import Alternera.PipelineFactory, only: [insert_pipeline: 1]
@@ -154,10 +155,7 @@ defmodule AlterneraWeb.WorkbenchSplitTest do
   defp session_key(tenant, "pipeline-flow:" <> id), do: Sessions.key(tenant.id, :pipeline, id)
 
   defp participants(tenant, key) do
-    case Sessions.lookup(session_key(tenant, key)) do
-      nil -> []
-      pid -> Session.snapshot(pid).participants
-    end
+    ask_session(session_key(tenant, key), [], &Session.snapshot(&1).participants)
   end
 
   defp draft(tenant, key) do
@@ -167,8 +165,7 @@ defmodule AlterneraWeb.WorkbenchSplitTest do
 
   defp settle(view, tenant, keys) do
     for key <- List.wrap(keys),
-        pid = Sessions.lookup(session_key(tenant, key)),
-        do: :sys.get_state(pid)
+        do: ask_session(session_key(tenant, key), nil, &:sys.get_state/1)
 
     _ = render(view)
     :ok

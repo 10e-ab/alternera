@@ -239,6 +239,9 @@ defmodule AlterneraWeb.EditingCuesInLayoutsTest do
     end
 
     test "a tab keeps showing the draft when the page it was opened from leaves", ctx do
+      # A session stops `:editing_idle_ms` (100 ms in tests) after its last
+      # participant leaves: on a busy machine the tab joined later than that.
+      Alternera.ScopedEnv.put_test_override(:editing_idle_ms, 60_000)
       {:ok, page, _html} = live(ctx.conn, ~p"/pipelines/#{ctx.pipeline}/flow")
       render(page)
       session = Sessions.lookup(ctx.key)

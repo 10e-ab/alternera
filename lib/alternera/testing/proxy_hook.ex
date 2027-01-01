@@ -44,6 +44,31 @@ defmodule Alternera.Testing.ProxyHook do
   end
 
   @impl true
+  def skip_matching?(auth_info, tenant_id) do
+    cond do
+      # As `decide/3`: a tenant with the feature off reports no matching.
+      off?(tenant_id) ->
+        true
+
+      TestMatcher.no_tests?(auth_info, tenant_id) ->
+        TestExecutor.emit_no_tests(tenant_id)
+        true
+
+      true ->
+        false
+    end
+  rescue
+    # The matcher is asked instead, whose own failure the codec handles.
+    error ->
+      Logger.warning(
+        "[Testing.ProxyHook] could not tell whether tenant #{tenant_id} has tests: " <>
+          Exception.format(:error, error, __STACKTRACE__)
+      )
+
+      false
+  end
+
+  @impl true
   def find_match_measured(request, tenant_id) do
     if off?(tenant_id),
       do: @no_match,

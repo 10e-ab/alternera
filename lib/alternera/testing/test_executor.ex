@@ -172,6 +172,20 @@ defmodule Alternera.Testing.TestExecutor do
     {result, lookup_us, mode}
   end
 
+  @doc """
+  The matching event of a request no test was asked for, since the tenant has
+  none (`TestMatcher.no_tests?/2`): the miss `find_match_measured/3` emits.
+  """
+  @spec emit_no_tests(binary()) :: :ok
+  def emit_no_tests(tenant_id) do
+    emit_matching_telemetry(
+      {:error, :no_match},
+      lookup_timing(0),
+      tenant_id,
+      System.monotonic_time(:microsecond)
+    )
+  end
+
   defp lookup_timing(lookup_us),
     do: %{lookup_us: lookup_us, match_us: 0, execute_us: 0, tests_checked: 0}
 

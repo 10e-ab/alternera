@@ -71,6 +71,7 @@ defmodule Alternera.Testing.TestMatcher do
     ConditionEvaluator,
     TestHost,
     TestsRuntime,
+    TestsStorage,
     VariableSubstitutor
   }
 
@@ -376,6 +377,35 @@ defmodule Alternera.Testing.TestMatcher do
     # A row of another shape (a hot reload over the old `{tenant, tests}`).
     ArgumentError -> nil
   end
+
+  @doc """
+  Whether no enabled mock or spy of the tenant exists for a client's request
+  to match: its cached test list is empty and it runs no compiled version.
+
+  Read from the row `load_host_index/1` reads, which every write of a test
+  deletes (`invalidate_for_tenant/1`), and from the cached active versions,
+  so a test made a moment ago is asked for by the next request. False when
+  that is not known: a list that is not cached (the matcher then loads it),
+  a client pinned to a version of its own, a simulated request (its mocks
+  come from its run) and one that carries credentials.
+  """
+  @spec no_tests?(map() | nil, binary()) :: boolean()
+  def no_tests?(%{simulation: %{}}, _tenant_id), do: false
+  def no_tests?(%{redact_credentials: true}, _tenant_id), do: false
+  def no_tests?(%{mock_version: version}, _tenant_id) when version != nil, do: false
+  def no_tests?(%{spy_version: version}, _tenant_id) when version != nil, do: false
+
+  def no_tests?(_auth_info, tenant_id) do
+    case cached_host_index(tenant_id) do
+      nil -> false
+      index -> Index.empty?(index) and no_compiled_tests?(tenant_id)
+    end
+  end
+
+  defp no_compiled_tests?(tenant_id),
+    do:
+      TestsStorage.get_active_version_by_type(tenant_id, :mock) == {:ok, nil} and
+        TestsStorage.get_active_version_by_type(tenant_id, :spy) == {:ok, nil}
 
   # Load the test list and its host index with thundering herd protection.
   # Only one process per tenant queries the DB (it claims `{:loading,

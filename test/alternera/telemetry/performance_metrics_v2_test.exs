@@ -1255,19 +1255,30 @@ defmodule Alternera.Telemetry.PerformanceMetricsV2Test do
   end
 
   defp park_queue_sampler do
-    :sys.replace_state(PerformanceMetrics, fn state ->
-      if state.queue_sample_timer, do: Process.cancel_timer(state.queue_sample_timer)
-
-      %{
-        state
-        | queue_sample_timer: Process.send_after(PerformanceMetrics, :sample_queues, 60_000)
-      }
-    end)
+    :sys.replace_state(PerformanceMetrics, &park_queue_timer/1)
   end
 
+  # Runs in the server, so a tick that is already in its mailbox is taken out.
+  defp park_queue_timer(state) do
+    if state.queue_sample_timer, do: Process.cancel_timer(state.queue_sample_timer)
+
+    receive do
+      :sample_queues -> :ok
+    after
+      0 -> :ok
+    end
+
+    %{state | queue_sample_timer: Process.send_after(self(), :sample_queues, 60_000)}
+  end
+
+  # Every tick arms the next one 500ms on, so a test process that stalled
+  # that long after its own tick got a live one as well. The tick runs in the
+  # server here, and the timer it armed is parked before anything else can.
   defp tick_queue_sample do
-    send(PerformanceMetrics, :sample_queues)
-    sync()
+    :sys.replace_state(PerformanceMetrics, fn state ->
+      {:noreply, state} = PerformanceMetrics.handle_info(:sample_queues, state)
+      park_queue_timer(state)
+    end)
   end
 
   defp tick_pool_stats do

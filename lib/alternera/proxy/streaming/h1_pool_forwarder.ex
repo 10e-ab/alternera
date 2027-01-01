@@ -1205,6 +1205,11 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       is_nil(state.tenant_id) ->
         dispatch_url_header_mock(state, parsed)
 
+      # Nothing to match: the request the matcher reads is not built. The
+      # request records the miss the matcher would have answered.
+      TestHook.skip_matching?(state.auth_info, state.tenant_id) ->
+        forward_after_mock_check(state, add_test_matching(parsed, 0, :no_host_tests))
+
       true ->
         head_match = head_match(state, parsed)
         dispatch_head_match(state, put_head_match_timing(parsed, head_match), head_match)
@@ -5800,7 +5805,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     case :binary.split(raw, HeaderUtils.crlf()) do
       [request_line, rest] ->
         with {:ok, method, target, version} <- parse_request_line(request_line),
-             :ok <- validate_request_line_syntax(request_line, method, target),
+             :ok <- validate_request_line_syntax(request_line, method, target, version),
              # Split once: the parse, the limits and the field syntax all read
              # the same lines.
              lines = Http1Head.header_lines(rest),
@@ -5884,7 +5889,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # absolute-form target by its authority and ignores Host entirely (N2), so
   # the two doors are not making the same decision about that field and
   # sharing the guard would need its own call.
-  defp validate_request_line_syntax(request_line, method, target) do
+  defp validate_request_line_syntax(request_line, method, target, version) do
     cond do
       # RFC 9110 §9.1: `method = token`. The line is split on SP only, so a
       # tab, a bare CR or a separator stayed inside the method and went to the
@@ -5897,7 +5902,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       # RFC 9112 §2.3: `HTTP-version = "HTTP/" DIGIT "." DIGIT`. Read the RAW
       # line — `parse_request_line/1` matches a bare `"HTTP/" <> v` prefix, so
       # `HTTP/1`, `HTTP/ 1.1` and `HTTP/01.01` all reach here intact.
-      malformed_version_token?(request_line) ->
+      not plain_version?(version) and malformed_version_token?(request_line) ->
         {:error, :invalid_http_version}
 
       # A well-formed version whose MAJOR is not 1 gets `505`, which is what
@@ -5906,7 +5911,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       # a bare `PRI * HTTP/2.0` that is not followed by the rest of the HTTP/2
       # preface (a real one never reaches here; `H2PrefaceDetector` takes it
       # 24 bytes earlier).
-      unsupported_version_major?(request_line) ->
+      not plain_version?(version) and unsupported_version_major?(request_line) ->
         {:error, :unsupported_http_version}
 
       # RFC 9112 §3.1: the request-target is visible US-ASCII. A raw UTF-8
@@ -5931,6 +5936,11 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
+  # What nearly every request says, seen without cutting the line again:
+  # `version` is all that follows the line's second space.
+  defp plain_version?(<<"HTTP/1.", minor>>) when minor in ?0..?9, do: true
+  defp plain_version?(_version), do: false
+
   defp malformed_version_token?(request_line) do
     case H1Grammar.version_token(request_line) do
       nil -> true
@@ -5946,9 +5956,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp ascii_request_target?(target) when is_binary(target) do
-    for(<<c <- target>>, c < 0x21 or c > 0x7E, do: c) == []
-  end
+  defp ascii_request_target?(target) when is_binary(target), do: H1Grammar.visible_ascii?(target)
 
   defp ascii_request_target?(_), do: false
 
@@ -5958,7 +5966,10 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
   # The authority ends at the first `/`, `?` or `#`; userinfo, which the
   # dial never reads, ends at the last `@` before that.
-  defp authority_port?(rest) do
+  defp authority_port?(rest),
+    do: H1Grammar.plain_authority(rest) != :error or full_authority_port?(rest)
+
+  defp full_authority_port?(rest) do
     [authority | _] = :binary.split(rest, ["/", "?", "#"])
     host_port = authority |> :binary.split("@", [:global]) |> List.last()
     H1Grammar.valid_authority_port?(host_port)
@@ -6565,7 +6576,10 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
 
     if String.starts_with?(target, "http://") or String.starts_with?(target, "https://") do
       # Absolute-form (proxy-style request line).
-      case URI.parse(target) do
+      case absolute_authority(target) do
+        {:ok, host, port, _rest} ->
+          {host, port || default_port_for_uri(target)}
+
         %URI{host: host, port: port} when is_binary(host) ->
           {host, port || default_port_for_uri(target)}
 
@@ -6575,6 +6589,16 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     else
       host_from_value(host_header, default_port)
     end
+  end
+
+  # The authority of an absolute-form target: a plain `host[:port]`, nearly
+  # every one, without the two regexes of `URI.parse/1`; any other form
+  # (userinfo, an IPv6 literal, an empty host) as `URI.parse/1` reads it.
+  defp absolute_authority("http://" <> rest = target), do: absolute_authority(rest, target)
+  defp absolute_authority("https://" <> rest = target), do: absolute_authority(rest, target)
+
+  defp absolute_authority(rest, target) do
+    with :error <- H1Grammar.plain_authority(rest), do: URI.parse(target)
   end
 
   defp host_from_value(nil, _default_port), do: {"", 0}

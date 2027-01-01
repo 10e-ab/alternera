@@ -18,6 +18,7 @@ defmodule AlterneraWeb.WorkbenchTestEditorTest do
   import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
+  import Alternera.EditingSessionHelpers, only: [ask_session: 3]
   import Alternera.ListFixtures, only: [create_http_exchange: 2]
   import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
 
@@ -121,10 +122,7 @@ defmodule AlterneraWeb.WorkbenchTestEditorTest do
   defp session_key(tenant, "test:" <> id), do: Sessions.key(tenant.id, :test, id)
 
   defp participants(tenant, key) do
-    case Sessions.lookup(session_key(tenant, key)) do
-      nil -> []
-      pid -> Session.snapshot(pid).participants
-    end
+    ask_session(session_key(tenant, key), [], &Session.snapshot(&1).participants)
   end
 
   defp draft(tenant, key) do
@@ -135,7 +133,7 @@ defmodule AlterneraWeb.WorkbenchTestEditorTest do
   # The session has applied what the editor sent, and the Workbench has
   # handled what the editor told it.
   defp settle(view, tenant, key) do
-    if pid = Sessions.lookup(session_key(tenant, key)), do: :sys.get_state(pid)
+    _ = ask_session(session_key(tenant, key), nil, &:sys.get_state/1)
     _ = render(view)
     :ok
   end
