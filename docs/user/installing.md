@@ -61,7 +61,8 @@ them, and that includes `bin/migrate` and `bin/seed`.
 | `TOKEN_SIGNING_SECRET` | Signs every sign-in, API bearer, password-reset and confirmation token. An empty value, or a placeholder from an example file (`generate_with_…`, `change_me…`), stops the start; one under 32 bytes starts, with a warning in the log and an installation notification | `openssl rand -base64 48` |
 | `CLOAK_KEY` | Encrypts the secrets stored in the database. A Base64-encoded 32-byte key | `openssl rand -base64 32` |
 
-Keep `CLOAK_KEY` with the database backups. It must be the same at every
+Keep a copy of `CLOAK_KEY` away from the server, and
+[apart from the backups](#encrypting-stored-data). It must be the same at every
 start: a value encrypted under another key cannot be read again.
 Changing it is a procedure of its own (`CLOAK_TAG`, `RETIRED_CLOAK_KEY`
 and `RETIRED_CLOAK_TAG`, in `docs/CLOAK_KEY_MIGRATION_RUNBOOK.md`), never
@@ -189,7 +190,10 @@ on the installation:
   and a copied body file is the body as recorded, whatever the disk they
   came from.
 - **Keep `CLOAK_KEY` apart from the backups**, so that a stolen backup
-  does not carry the key to its own secrets.
+  does not carry the key to its own secrets. With
+  [Database offline mode](database-offline-mode.md) on, each node also has
+  files encrypted with it in `ALTERNERA_RECORDING_SPOOL_DIR`: a copy of that
+  directory is a backup in this sense too.
 - **Limit who can query the database.** Storage encryption protects
   against a stolen disk or snapshot; anyone who can connect to the
   database reads the recordings in plain text.

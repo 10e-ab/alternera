@@ -30,6 +30,7 @@ defmodule Alternera.Proxy.WebSocketSessionCleanup do
 
   ## Options
   - `:stale_after_minutes` - Number of minutes after which a connected session is considered stale (default: 5)
+  - `:stale_before` - In place of it, a `DateTime`: a session not updated since is stale
   - `:tenant_id` - Specific tenant to clean up (if not provided, cleans all tenants)
   - `:lookback` - How far back to look for sessions to close. The bound is
     required: `websocket_sessions` sub-partitions are `RANGE (id)`, so a sweep
@@ -57,15 +58,16 @@ defmodule Alternera.Proxy.WebSocketSessionCleanup do
   - `{:error, reason}` - Error details
   """
   def cleanup_stale_sessions(opts \\ []) do
-    stale_after_minutes = Keyword.get(opts, :stale_after_minutes, 5)
+    minutes = Keyword.get(opts, :stale_after_minutes, 5)
+    stale_cutoff = opts[:stale_before] || DateTime.add(DateTime.utc_now(), -minutes, :minute)
     tenant_id = Keyword.get(opts, :tenant_id)
     instance_id = Keyword.get(opts, :instance_id)
     lookback = Keyword.get(opts, :lookback, :default)
 
     if tenant_id do
-      cleanup_for_tenant(tenant_id, stale_after_minutes, instance_id, lookback)
+      cleanup_for_tenant(tenant_id, stale_cutoff, instance_id, lookback)
     else
-      cleanup_all_tenants(stale_after_minutes, instance_id, lookback)
+      cleanup_all_tenants(stale_cutoff, instance_id, lookback)
     end
   end
 
@@ -74,14 +76,14 @@ defmodule Alternera.Proxy.WebSocketSessionCleanup do
   # narrower than a tenant's own would drop that tenant from the list before
   # its (wider) window was ever applied. The tenants table is small, and each
   # per-tenant read below is id-pruned.
-  defp cleanup_all_tenants(stale_after_minutes, instance_id, lookback) do
+  defp cleanup_all_tenants(stale_cutoff, instance_id, lookback) do
     query = Ash.Query.select(Tenant, [:id, :partition_interval, :websocket_sessions_retention])
 
     case Ash.read(query, actor: Alternera.SystemActor.new()) do
       {:ok, tenants} ->
         results =
           Enum.map(tenants, fn tenant ->
-            cleanup_for_tenant(tenant.id, stale_after_minutes, instance_id, lookback, tenant)
+            cleanup_for_tenant(tenant.id, stale_cutoff, instance_id, lookback, tenant)
           end)
 
         total_cleaned =
@@ -98,9 +100,8 @@ defmodule Alternera.Proxy.WebSocketSessionCleanup do
     end
   end
 
-  defp cleanup_for_tenant(tenant_id, stale_after_minutes, instance_id, lookback, tenant \\ nil) do
+  defp cleanup_for_tenant(tenant_id, stale_cutoff, instance_id, lookback, tenant \\ nil) do
     now = DateTime.utc_now()
-    stale_cutoff = DateTime.add(now, -stale_after_minutes, :minute)
 
     # Convert binary UUID to string for logging
     tenant_id_str = if is_binary(tenant_id), do: Ecto.UUID.cast!(tenant_id), else: tenant_id

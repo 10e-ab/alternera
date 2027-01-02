@@ -70,6 +70,7 @@ defmodule Alternera.SSL.TrustStore do
   require Logger
 
   alias Alternera.Accounts.{InstallationSettings, Tenant}
+  alias Alternera.KeptReads
   alias Alternera.Monitoring.SystemNotifications
   alias Alternera.Repo
   alias Alternera.SSL.{BlockedCertificate, MozillaRemovedRoots, RootCertificate}
@@ -202,7 +203,9 @@ defmodule Alternera.SSL.TrustStore do
   (logged) when the database cannot be read.
   """
   @spec load() :: {:ok, snapshot()} | :error
-  def load do
+  def load, do: KeptReads.read({:trust_store}, &load_from_database/0)
+
+  defp load_from_database do
     with {:ok, roots} <- read_query(TrustedRoot, "trusted roots"),
          {:ok, blocked} <- read_query(BlockedCertificate, "blocked certificates"),
          {:ok, distrusts} <- read_query(TenantCertificateDistrust, "tenant distrusts") do
@@ -1532,7 +1535,12 @@ defmodule Alternera.SSL.TrustStore do
   ## ── database helpers ────────────────────────────────────────────────
 
   defp read_settings do
-    case Ash.read(InstallationSettings, actor: actor(), authorize?: false) do
+    row =
+      KeptReads.read({:installation_settings}, fn ->
+        Ash.read(InstallationSettings, actor: actor(), authorize?: false)
+      end)
+
+    case row do
       {:ok, [row | _]} ->
         {:ok, row}
 

@@ -26,6 +26,7 @@ defmodule Alternera.Testing.TestsStorage do
   """
 
   require Logger
+  alias Alternera.KeptReads
   alias Alternera.Testing.{CompiledTestModule, TestCompilationStatus}
   alias Alternera.Testing.TestMatcher
 
@@ -192,10 +193,12 @@ defmodule Alternera.Testing.TestsStorage do
   # queue (seconds), so it gets `@fallback_read_ms` and is then given up.
   defp fetch_and_cache_status(tenant_id, stale, bounded?) do
     read = fn ->
-      TestCompilationStatus.by_tenant(tenant_id,
-        actor: Alternera.SystemActor.new(),
-        tenant: tenant_id
-      )
+      KeptReads.read({:compiled_tests, tenant_id}, fn ->
+        TestCompilationStatus.by_tenant(tenant_id,
+          actor: Alternera.SystemActor.new(),
+          tenant: tenant_id
+        )
+      end)
     end
 
     result =

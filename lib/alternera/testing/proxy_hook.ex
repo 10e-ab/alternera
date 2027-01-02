@@ -16,6 +16,7 @@ defmodule Alternera.Testing.ProxyHook do
 
   require Logger
 
+  alias Alternera.KeptReads
   alias Alternera.Proxy.SignInCopy
   alias Alternera.TenantFeatures
   alias Alternera.Testing.AuthHostMatcher
@@ -30,18 +31,31 @@ defmodule Alternera.Testing.ProxyHook do
   alias Alternera.Testing.TestExecutor
   alias Alternera.Testing.TestMatcher
   alias Alternera.Testing.TestsRuntime
+  alias Alternera.Testing.TestsStorage
   alias Alternera.Testing.VariableSubstitutor
 
   @no_match {{:error, :no_match}, 0, :no_host_tests}
 
   @impl true
-  def warm(tenant_id, environments) do
-    unless off?(tenant_id), do: TestMatcher.warm(tenant_id)
-
-    for environment_id <- [nil | Enum.map(environments, &elem(&1, 0))],
-        do: VariableSubstitutor.load_variables(tenant_id, environment_id)
-
+  def forget(tenant_id) do
+    VariableSubstitutor.invalidate_cache(tenant_id)
+    TestMatcher.invalidate_for_tenant(tenant_id)
+    TestsStorage.invalidate_cache(tenant_id)
+    AuthHostMatcher.invalidate_all()
     :ok
+  end
+
+  @impl true
+  def warm(tenant_id, environments) do
+    unless off?(tenant_id) do
+      TestMatcher.warm(tenant_id)
+      TestsRuntime.warm(tenant_id)
+    end
+
+    environments = [nil | Enum.map(environments, &elem(&1, 0))]
+    Enum.each(environments, &VariableSubstitutor.load_variables(tenant_id, &1))
+    KeptReads.retain(:variables, tenant_id, Enum.map(environments, &[&1]))
+    AuthHostMatcher.warm(tenant_id)
   end
 
   @impl true

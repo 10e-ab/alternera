@@ -7,6 +7,7 @@ defmodule Alternera.Pipelines.Evaluator do
   require Logger
 
   alias Alternera.HostPattern
+  alias Alternera.KeptReads
   alias Alternera.Matching
   alias Alternera.Pipelines
   alias Alternera.Pipelines.CallTargets
@@ -399,12 +400,38 @@ defmodule Alternera.Pipelines.Evaluator do
   # The distinction matters: only `{:ok, _}` is cached. Collapsing a failed
   # read into `:interpreted` (as this used to) cached a guess, silently
   # dropping a tenant off its compiled pipelines for the whole TTL.
+  @doc """
+  Reads the tenant's mode ahead, and keeps the code of its compiled module and
+  of its environments' (`versions`) for a start without the database, and of no
+  other version.
+  """
+  @spec warm(String.t(), [integer()]) :: :ok
+  def warm(tenant_id, versions) do
+    versions =
+      case get_evaluation_mode(tenant_id) do
+        {:compiled, _module, version} -> Enum.uniq([version | versions])
+        _interpreted -> versions
+      end
+
+    for version <- versions do
+      KeptReads.have({:compiled_pipelines, tenant_id, version}, fn ->
+        Storage.get_bytecode(tenant_id, version)
+      end)
+    end
+
+    KeptReads.retain(:compiled_pipelines, tenant_id, Enum.map(versions, &[&1]))
+  end
+
   defp fetch_evaluation_mode(tenant_id) do
+    read = fn ->
+      CompilationStatus.get_compilation_status_by_tenant(tenant_id,
+        actor: Alternera.SystemActor.new(),
+        tenant: tenant_id
+      )
+    end
+
     # Check compilation status for this tenant
-    case CompilationStatus.get_compilation_status_by_tenant(tenant_id,
-           actor: Alternera.SystemActor.new(),
-           tenant: tenant_id
-         ) do
+    case KeptReads.read({:compiled_pipelines, tenant_id}, read) do
       {:ok, [%{active_version: nil} | _]} ->
         # User explicitly selected "None (Use Interpreted)"
         {:ok, :interpreted}

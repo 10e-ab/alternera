@@ -42,11 +42,16 @@ defmodule Alternera.Proxy.SignInCopy.Loader do
   alias Alternera.Proxy.Interceptors.PipelineHook
   alias Alternera.Proxy.Interceptors.TestHook
   alias Alternera.Proxy.JwtSignIn
+  alias Alternera.Proxy.NodeSnapshot
+  alias Alternera.Proxy.NodeSnapshot.Certificates
+  alias Alternera.Proxy.NodeSnapshot.Expiring
   alias Alternera.Proxy.RequestEnvironment
   alias Alternera.Proxy.SealedTerm
   alias Alternera.Proxy.SignInCopy
   alias Alternera.Proxy.SignInCopy.Rows
   alias Alternera.Repo
+  alias Alternera.SettingsCache
+  alias Alternera.SSL.CertificateVerifier
 
   @topic "proxy:sign_in_copy"
   @retry_ms 5_000
@@ -205,12 +210,35 @@ defmodule Alternera.Proxy.SignInCopy.Loader do
   """
   @spec warm_tenants() :: :ok
   def warm_tenants do
-    for {tenant_id, environments} <- SignInCopy.tenants(), DatabaseHealth.readable?() do
+    tenants = SignInCopy.tenants()
+    # What was read while the offline mode was off is in the caches, and its rows
+    # were not kept for the file.
+    first? = not NodeSnapshot.warmed?()
+
+    for {tenant_id, environments} <- tenants, DatabaseHealth.readable?() do
+      if first?, do: forget_caches(tenant_id)
       PipelineHook.warm(tenant_id, environments)
       TestHook.warm(tenant_id, environments)
+      Certificates.warm(tenant_id)
+    end
+
+    if DatabaseHealth.readable?() do
+      SettingsCache.keep_rows()
+      Expiring.keep()
+      NodeSnapshot.warmed(Enum.map(tenants, &elem(&1, 0)))
     end
 
     :ok
+  end
+
+  @doc "Has the caches of every tenant read from the database again at their next use."
+  @spec forget_tenants() :: :ok
+  def forget_tenants, do: Enum.each(SignInCopy.tenants(), &forget_caches(elem(&1, 0)))
+
+  defp forget_caches(tenant_id) do
+    PipelineHook.forget(tenant_id)
+    TestHook.forget(tenant_id)
+    CertificateVerifier.invalidate_ca_cache(tenant_id)
   end
 
   defp again(state, delay) do

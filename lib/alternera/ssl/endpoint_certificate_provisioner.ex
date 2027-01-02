@@ -61,6 +61,7 @@ defmodule Alternera.SSL.EndpointCertificateProvisioner do
 
   require Logger
 
+  alias Alternera.KeptReads
   alias Alternera.SSL.EndpointCertificate
   alias Alternera.SSL.X509, as: X509Helper
   alias X509.Certificate
@@ -535,7 +536,9 @@ defmodule Alternera.SSL.EndpointCertificateProvisioner do
   # two here so callers can log a genuine read failure instead of silently
   # treating a DB outage as "there is no certificate".
   defp get_active do
-    case EndpointCertificate.get_active(actor: system_actor()) do
+    case KeptReads.read({:endpoint_certificate}, fn ->
+           EndpointCertificate.get_active(actor: system_actor())
+         end) do
       {:ok, %EndpointCertificate{} = cert} ->
         {:ok, cert}
 

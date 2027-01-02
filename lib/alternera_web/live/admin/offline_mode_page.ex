@@ -347,8 +347,9 @@ defmodule AlterneraWeb.Admin.OfflineModePage do
   attr :timezone, :string, default: "Etc/UTC"
 
   @doc """
-  What each node says: its database, its spool and the replay. A node where the
-  mode is off says so, and its spool only while something is on disk.
+  What each node says: its database, its spool, the replay, and the file it can
+  start from without the database (`Alternera.Proxy.NodeSnapshot`). A node where
+  the mode is off says so, and its spool only while something is on disk.
   """
   def node_states(assigns) do
     ~H"""
@@ -360,6 +361,7 @@ defmodule AlterneraWeb.Admin.OfflineModePage do
             <th>Database</th>
             <th>Recordings on disk</th>
             <th>Storing them</th>
+            <th>File to start from</th>
           </tr>
         </thead>
         <tbody>
@@ -367,7 +369,7 @@ defmodule AlterneraWeb.Admin.OfflineModePage do
             <td class="font-mono">{node_name(state)}</td>
             <%= case state do %>
               <% {_node, :no_answer} -> %>
-                <td colspan="3" data-no-answer>This node did not answer.</td>
+                <td colspan="4" data-no-answer>This node did not answer.</td>
               <% %{database: database, spool: spool, replay: replay} -> %>
                 <td data-database={if database.active, do: database.state, else: "off"}>
                   <%= if database.active do %>
@@ -417,10 +419,52 @@ defmodule AlterneraWeb.Admin.OfflineModePage do
                   <td>—</td>
                   <td>—</td>
                 <% end %>
+                <td data-start-file>
+                  <.start_file start={state[:start]} database={database} timezone={@timezone} />
+                </td>
             <% end %>
           </tr>
         </tbody>
       </table>
+    </div>
+    """
+  end
+
+  attr :start, :map, default: nil, doc: "nil from a node of a version that has no such file"
+  attr :database, :map, required: true
+  attr :timezone, :string, required: true
+
+  defp start_file(%{start: start, database: %{active: active}} = assigns)
+       when start == nil or not active,
+       do: ~H"—"
+
+  defp start_file(assigns) do
+    ~H"""
+    <%= if @start.saved_at do %>
+      <div class="whitespace-nowrap">
+        As of {TrustedRoots.format_time(@start.saved_at, @timezone)}
+      </div>
+      <div class="text-xs text-gray-600 dark:text-gray-300">
+        {StorageLimits.said(@start.bytes)}, encrypted
+      </div>
+    <% else %>
+      <div>None yet</div>
+      <div class="text-xs text-gray-600 dark:text-gray-300">
+        It is written when everything has been read.
+      </div>
+    <% end %>
+    <div
+      :if={@database.state != :online and match?({:snapshot, _at}, @start.source)}
+      data-started-from-file
+      class="mt-1 flex items-start gap-1 text-xs font-medium text-orange-700 dark:text-orange-300"
+    >
+      <.icon name="hero-exclamation-triangle" class="h-4 w-4 flex-shrink-0" />
+      <span>
+        Started without the database, from its file as of {TrustedRoots.format_time(
+          elem(@start.source, 1),
+          @timezone
+        )}
+      </span>
     </div>
     """
   end

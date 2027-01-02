@@ -131,6 +131,11 @@ config :alternera, Alternera.Pipelines.Store.Sweeper, sweep_persistent: false
 # would use the sandbox past the end of a test.
 config :alternera, :sign_in_copy_warms_tenants, false
 
+# The rows behind the caches are kept (`Alternera.KeptReads`) only by a test
+# that turns the offline mode on: they are of the whole node, and another
+# test's rows would answer for this one's.
+config :alternera, :keep_reads_at_first, false
+
 # A test turns the Database offline mode on in this node's snapshot only. The
 # re-read each minute would find it off in the database, and turn it off under
 # the test.

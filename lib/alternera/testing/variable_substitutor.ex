@@ -25,6 +25,7 @@ defmodule Alternera.Testing.VariableSubstitutor do
   Cache is invalidated when variables are created, updated, or deleted.
   """
 
+  alias Alternera.KeptReads
   alias Alternera.StepWait
   alias Alternera.Testing.Variable
 
@@ -189,6 +190,12 @@ defmodule Alternera.Testing.VariableSubstitutor do
     do: StepWait.run(fn -> do_load_variables_with_secrets(tenant_id, environment_id) end)
 
   defp do_load_variables_with_secrets(tenant_id, environment_id) do
+    KeptReads.read({:variables, tenant_id, environment_id}, fn ->
+      read_variables(tenant_id, environment_id)
+    end)
+  end
+
+  defp read_variables(tenant_id, environment_id) do
     with {:ok, global_vars} <- load_global_variables(tenant_id),
          {:ok, env_vars} <- load_environment_variables(tenant_id, environment_id) do
       {:ok, build_variables(tenant_id, global_vars, env_vars)}

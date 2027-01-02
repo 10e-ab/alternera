@@ -56,9 +56,10 @@ defmodule Alternera.Proxy.DatabaseHealth.Verdict do
             next_trial: nil
 
   @doc "The state to begin with; `down?` when the buffers have already noticed an outage."
-  @spec new(boolean()) :: t()
-  def new(false), do: %__MODULE__{}
-  def new(true), do: go(%__MODULE__{}, :offline, "the recordings could not be written")
+  @spec new(boolean(), String.t()) :: t()
+  def new(down?, reason \\ "the recordings could not be written")
+  def new(false, _reason), do: %__MODULE__{}
+  def new(true, reason), do: go(%__MODULE__{}, :offline, reason)
 
   @doc """
   Whether a failed write says only that the database is slow: every

@@ -78,6 +78,7 @@ defmodule Alternera.SystemSettings do
 
   alias Alternera.Accounts.InstallationSettings
   alias Alternera.DatabaseOfflineMode
+  alias Alternera.KeptReads
   alias Alternera.SsrfAllowlist
   alias Alternera.SystemActor
   alias Alternera.Vault
@@ -301,7 +302,7 @@ defmodule Alternera.SystemSettings do
   end
 
   defp stored_api_key(column, backend) do
-    case Ash.read(InstallationSettings, actor: actor(), authorize?: false) do
+    case stored_row() do
       {:ok, [%InstallationSettings{} = row | _]} ->
         {key, _set?} = decrypt_secret(Map.get(row, column), "#{backend} API key")
         key
@@ -391,7 +392,7 @@ defmodule Alternera.SystemSettings do
   """
   @spec read_ssrf_allowlist() :: {:ok, [String.t()]} | :error
   def read_ssrf_allowlist do
-    case Ash.read(InstallationSettings, actor: actor(), authorize?: false) do
+    case stored_row() do
       {:ok, [%InstallationSettings{ssrf_allowlist: hosts} | _]} ->
         {:ok, hosts || []}
 
@@ -470,7 +471,7 @@ defmodule Alternera.SystemSettings do
   """
   @spec read_database_offline_mode() :: {:ok, DatabaseOfflineMode.settings()} | :error
   def read_database_offline_mode do
-    case Ash.read(InstallationSettings, actor: actor(), authorize?: false) do
+    case stored_row() do
       {:ok, [row | _]} ->
         {:ok, offline_mode(row)}
 
@@ -601,7 +602,7 @@ defmodule Alternera.SystemSettings do
   end
 
   defp fetch_assistant do
-    case Ash.read(InstallationSettings, actor: actor(), authorize?: false) do
+    case stored_row() do
       {:ok, [%InstallationSettings{} = row | _]} ->
         {:ok, assistant_from_row(row)}
 
@@ -801,8 +802,15 @@ defmodule Alternera.SystemSettings do
 
   defp actor, do: SystemActor.new()
 
+  # One row holds them all, so every read of it is the same one.
+  defp stored_row do
+    KeptReads.read({:installation_settings}, fn ->
+      Ash.read(InstallationSettings, actor: actor(), authorize?: false)
+    end)
+  end
+
   defp fetch_from_store do
-    case Ash.read(InstallationSettings, actor: actor(), authorize?: false) do
+    case stored_row() do
       {:ok, [%InstallationSettings{} = row | _]} ->
         from_row(row)
 

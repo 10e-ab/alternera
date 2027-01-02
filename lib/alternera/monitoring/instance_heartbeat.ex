@@ -60,7 +60,9 @@ defmodule Alternera.Monitoring.InstanceHeartbeat do
 
     # Write the first heartbeat immediately so the registry row exists as soon
     # as the node is up (before the first ~15s tick), then tick periodically.
-    write_heartbeat(state)
+    # Not without the database, where it would hold up the start:
+    # `Proxy.DatabaseHealth` writes the row when that is back.
+    if Alternera.Repo.waits_for_connection?(), do: write_heartbeat(state)
     schedule(interval)
 
     Logger.info(

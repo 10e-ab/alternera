@@ -63,6 +63,8 @@ Tables and state created here, in order:
   `RecordingTasks` in-flight counter. `RecordingOutage.init/0`
   and `HostPattern.init_report_counter/0` put their counters in
   `:persistent_term`.
+* `KeptReads.init/0` creates the table of the rows behind the caches
+  (<<start-without-database>>), which the first children already read through.
 * `ConnectionCleanupWorker.record_boot_time/0` stores the cutoff the
   connection sweeper uses.
 * The SSRF allowlist saved on Admin → Allowed addresses is not read here either:
@@ -114,7 +116,7 @@ flowchart LR
     subgraph infra["1. Infrastructure"]
         direction LR
         A1["Telemetry<br/>Repo · TrafficRepo<br/>ObanRepo · SearchRepo"]
-        A2["Vault · assistant stored path<br/>Email.OAuthToken · ClusterRelay :pg<br/>PubSub · StorageUsage<br/>SSL.CertificateManager<br/>Licensing.Loader · HourlyPartitionBoot<br/>Resource.Repo (when a package) · Resources.Cache<br/>SsrfAllowlist.Loader · TrustStore.Loader<br/>Oban · DNSCluster"]
+        A2["Vault · Email.OAuthToken<br/>ClusterRelay :pg · PubSub<br/>assistant stored path · StorageUsage<br/>SSL.CertificateManager<br/>Licensing.Loader · HourlyPartitionBoot<br/>Resource.Repo (when a package) · Resources.Cache<br/>SsrfAllowlist.Loader · TrustStore.Loader<br/>Oban · DNSCluster"]
         A3["LiveViewRegistry<br/>Editing / Review registries<br/>Editing.SessionSupervisor · EndedDrafts<br/>Assistant registry and supervisor<br/>TaskSupervisor · ProxyMonitorMetrics"]
         A4["Monitoring.<br/>InstanceHeartbeat"]
         A1 ~~~ A2 ~~~ A3 ~~~ A4
@@ -125,9 +127,9 @@ flowchart LR
         CIS["SSL.ClientIdentityStore"] ~~~ PCS["SSL.ProxyClientCertStore"] ~~~ JWK["Proxy.JwksCache<br/>Proxy.IntrospectionCache"] ~~~ ECR["SSL.EndpointCertificate<br/>Reconciler"] ~~~ MCC["Testing.<br/>MockCompressionCache"] ~~~ MCL["Testing.<br/>MockConcurrency"] ~~~ SCR["Plugins.Script.Cache<br/>ReaperTable · Reaper"] ~~~ SWD["Pipelines.<br/>StepWatchdog"] ~~~ SIT["Accounts.SignInThrottle"]
     end
 
-    subgraph proxy["3. Proxy.Supervisor"]
+    subgraph proxy["3. Proxy"]
         direction LR
-        PX["rest_for_one, 10 restarts / 10 s<br/>forward-proxy tree, see next diagram"]
+        PX["rest_for_one, 10 restarts / 10 s<br/>forward-proxy tree, see next diagram"] ~~~ NS["Proxy.NodeSnapshot"]
     end
 
     subgraph web["4. Web"]
@@ -151,17 +153,20 @@ endif::[]
 The children, in start order:
 
 * Infrastructure: `AlterneraWeb.Telemetry`, the four repos (`Repo`,
-  `TrafficRepo`, `ObanRepo`, `SearchRepo`), `Vault`, a one-shot `Task`
+  `TrafficRepo`, `ObanRepo`, `SearchRepo`), `Vault`, `Email.OAuthToken`,
+  the `:pg` scope `StreamBuffer.ClusterRelay` joins
+  (`ClusterRelay.pg_child_spec/0`), `Phoenix.PubSub`, the decision whether this
+  node starts from the database or from its own file
+  (`NodeSnapshot.take_up_spec/0`, no process, <<start-without-database>>), a one-shot `Task`
   that runs `Assistant.Availability.apply_stored_path/0` (a coding-agent
   path a super admin stored replaces what boot detection found, which
-  could read only the configuration and the `PATH`), `Email.OAuthToken`,
-  the `:pg` scope `StreamBuffer.ClusterRelay` joins
-  (`ClusterRelay.pg_child_spec/0`), `Phoenix.PubSub`,
+  could read only the configuration and the `PATH`),
   `SSL.CertificateManager`, `Licensing.Loader`,
   `Workers.HourlyPartitionBoot` (creates the partitions ahead of tenants
   with hour partitions in its `init` and leaves no process), the resource repo and
   `Resources.Cache` (above), `SsrfAllowlist.Loader`,
-  `SSL.TrustStore.Loader`, Oban, `DatabaseHealth.JobPause` and
+  `SSL.TrustStore.Loader`, Oban (not in a start without the database),
+  `DatabaseHealth.JobPause` and
   `DNSCluster`.
 * Sessions: `LiveViewRegistry` (LiveView pause states), the
   `Editing.SessionRegistry`, `Review.SessionRegistry` and
@@ -189,7 +194,9 @@ The children, in start order:
   `Testing.MockConcurrency`, `Plugins.Script.Cache`,
   `Plugins.Script.ReaperTable`, `Plugins.Script.Reaper`,
   `Pipelines.StepWatchdog` and `Accounts.SignInThrottle`.
-* `Proxy.Supervisor`.
+* `Proxy.Supervisor`, and after it `Proxy.NodeSnapshot`, which writes the file
+  a node can start from and starts what such a start left out
+  (<<start-without-database>>).
 * Web: the `AlterneraWeb.WorkbenchRegistry` registry (each browser
   tab's Workbench, by its socket's transport pid) and the
   `AlterneraWeb.SavedWorkbenchHolders` registry (which Workbench
@@ -292,6 +299,73 @@ side's dial reaches them
 `:sign_in_throttle`, the failed web sign-in counters the sign-in action
 reads before it verifies a password (<<tenancy-and-auth>>), so it starts
 before the `Endpoint` can serve a sign-in.
+
+[[start-without-database]]
+=== Starting without the database
+
+With the offline mode on (<<recording-spool>>) a node can start while the
+database is away. What it needs is in an encrypted file on its own disk,
+`offline/<instance>.start` in the spool's directory, which holds the rows
+behind its caches and the copy of the sign-ins (<<sign-in-copy>>), and no
+recorded traffic.
+
+`KeptReads` keeps those rows. A cache that reads the database does so inside
+`KeptReads.read(scope, fun)`, which runs `fun` and records the answer of every
+query it makes: `Repo` passes its queries through `KeptReads.through/2`, and a
+cache's raw `SELECT` goes by `Repo.read_sql/2` for the same reason. While the
+database is away `fun` is run again and its queries are answered from the
+record, so a cache is filled by the same code from the same rows, and nothing
+of its own form is stored. A read in which a query failed replaces nothing, and
+of other processes only the tasks the read itself waits for are part of it. A query is known by a digest of its SQL's words and
+its parameters, sorted, with times left out: the order of columns and
+conditions follows map order, which is not the same in every run of the VM. Two
+queries of one scope that only their order tells apart are marked as ambiguous
+when their answers differ, and refused at replay. A query that was not made
+while the database was there fails as it does without a database. With the mode
+off nothing is kept.
+
+`Proxy.NodeSnapshot` writes the file: two seconds after something in it
+changed, once every tenant has been read (`Loader.warm_tenants/0`), and when
+the node stops. Every five minutes without a change its modification time is
+moved up, which is the age the Offline mode page shows. In an outage it is
+written only when access is taken away, and keeps its time. Turning the mode
+off removes it. A write that failed is tried again after ten seconds, and the
+time of the old file stays as it was.
+
+Most of the rows are kept as the caches read them again after a change. Three
+things change without that and are read by `warm_tenants/0` every minute: the
+tenants' settings (`SettingsCache.keep_rows/0`, also a second after a save on
+this node), which compiled tests are switched on, and the code of the versions
+that environments run and clients are set to.
+
+`NodeSnapshot.take_up/1` runs before the first child that reads the database.
+Without a file it does nothing, and the node waits for the database. With one
+it asks the database for at most five seconds. When that answers, the file is
+left aside; when it does not, or the database is declared offline, `KeptReads`
+and `SignInCopy` are filled from the file and `DatabaseHealth.begin_offline/1`
+has every query fail at once. A file written by another version is not used,
+since its rows may lack a column this version reads. There is no limit to its
+age.
+
+Such a start leaves out Oban, which does not start without its tables
+(`Application.WithoutDatabase.oban_spec/0` answers `:ignore`), the partitions
+ahead, the heartbeat's first write, and `Application.AfterStart`: the clean-up
+after this node's last run and the other one-time work that follows a start.
+A node that is stopped while the database is away pauses its job queues first
+(`WithoutDatabase.stopping/0`, from `prep_stop/1`), and `ObanRepo` no longer
+waits for a connection. Each queue would otherwise retry its question for jobs
+five times before it stopped, 20 to 30 seconds in all.
+
+`NodeSnapshot` calls `WithoutDatabase.back/1` once the state is `:online`, and
+again every ten seconds until Oban has started: it
+has every cache read the database again, creates the partitions, starts Oban
+and runs `AfterStart`, with the time of the boot, so that what this run has
+opened meanwhile is left alone.
+
+Not in the file: what the persistent stores hold, the counters of rate limits
+and of clients' quotas, and the records of resource lookups.
+`NodeSnapshot.Expiring` keeps the dates of certificates with the other rows, so
+that the outage page and mail can name those that end within 14 days.
 
 === The proxy tree
 

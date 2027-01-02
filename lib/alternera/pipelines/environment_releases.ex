@@ -260,8 +260,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   """
   @spec been_live_in(String.t()) :: {:ok, %{String.t() => MapSet.t(String.t())}} | :error
   def been_live_in(tenant_id) do
-    case SQL.query(
-           Repo,
+    case Repo.read_sql(
            "SELECT DISTINCT release_id::text, environment_id::text " <>
              "FROM pipeline_release_activations WHERE tenant_id = $1",
            [Ecto.UUID.dump!(tenant_id)]
@@ -459,8 +458,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   defp named_written(_tenant_id, []), do: {:ok, %{}}
 
   defp named_written(tenant_id, _environments) do
-    case SQL.query(
-           Repo,
+    case Repo.read_sql(
            """
            SELECT DISTINCT ON (branch) branch, release_id::text, commit, activated_at,
              array_agg(commit) OVER (PARTITION BY branch) FROM (
@@ -513,8 +511,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   @spec branch_baselines(String.t(), String.t() | nil) ::
           {:ok, %{String.t() => %{String.t() => pos_integer()}}} | {:error, term()}
   def branch_baselines(tenant_id, environment_id \\ nil) do
-    case SQL.query(
-           Repo,
+    case Repo.read_sql(
            """
            WITH held AS (
              SELECT e.id AS environment_id, r.selection FROM environments e
@@ -563,8 +560,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   defp source_atom(_releases), do: :releases
 
   defp newest_activations(tenant_id) do
-    case SQL.query(
-           Repo,
+    case Repo.read_sql(
            "SELECT DISTINCT ON (environment_id) environment_id::text, release_id::text, " <>
              "items, activated_at, compile_state, compiled_version, compile_error, " <>
              "git_state, git_branch, git_commit, git_error, write_back_state, " <>
@@ -948,8 +944,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   """
   @spec never_live(String.t()) :: :ok | {:error, term()}
   def never_live(release_id) do
-    case SQL.query(
-           Repo,
+    case Repo.read_sql(
            "SELECT 1 FROM pipeline_release_activations WHERE release_id = $1 LIMIT 1",
            [Ecto.UUID.dump!(release_id)]
          ) do
@@ -982,8 +977,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   end
 
   defp environment_source(tenant_id, environment_id) do
-    case SQL.query(
-           Repo,
+    case Repo.read_sql(
            "SELECT source, location FROM environments WHERE id = $1 AND tenant_id = $2",
            [Ecto.UUID.dump!(environment_id), Ecto.UUID.dump!(tenant_id)]
          ) do
@@ -1130,8 +1124,7 @@ defmodule Alternera.Pipelines.EnvironmentReleases do
   end
 
   defp pipeline_rows(tenant_id) do
-    case SQL.query(
-           Repo,
+    case Repo.read_sql(
            "SELECT id::text, revision, released_revision FROM pipelines WHERE tenant_id = $1",
            [Ecto.UUID.dump!(tenant_id)]
          ) do

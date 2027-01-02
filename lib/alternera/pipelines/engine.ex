@@ -9,6 +9,7 @@ defmodule Alternera.Pipelines.Engine do
   require Logger
 
   alias Alternera.HttpUtils
+  alias Alternera.KeptReads
   alias Alternera.Pipelines
   alias Alternera.Pipelines.ApiDefinitions
   alias Alternera.Pipelines.ApiDefinitions.ApiVersions
@@ -898,16 +899,23 @@ defmodule Alternera.Pipelines.Engine do
   @doc """
   Reads the tenant's pipelines, and each environment's (`{id, source}`), into
   the cache unless they are there. A failed read is logged where it happens.
+  Answers the compiled versions that the environments run.
   """
-  @spec warm(String.t(), [{String.t(), String.t()}]) :: :ok
+  @spec warm(String.t(), [{String.t(), String.t()}]) :: [integer()]
   def warm(tenant_id, environments) do
     read_tenant_pipelines(tenant_id)
 
-    for {id, source} <- environments do
-      if source == "saves", do: saved_set(tenant_id, id), else: environment_set(tenant_id, id)
-    end
+    sets =
+      for {id, source} <- environments,
+          do:
+            if(source == "saves",
+              do: saved_set(tenant_id, id),
+              else: environment_set(tenant_id, id)
+            )
 
-    :ok
+    for {:ok, %{compiled_version: version}} when is_integer(version) <- sets,
+        uniq: true,
+        do: version
   end
 
   # An environment's prepared set, with the compiled version its activation
@@ -976,7 +984,7 @@ defmodule Alternera.Pipelines.Engine do
         mark = {:reading, make_ref()}
         :ets.insert(:pipelines_cache, {key, mark})
 
-        with {:ok, set} <- read.() do
+        with {:ok, set} <- kept_read(key, read) do
           :ets.select_replace(:pipelines_cache, [
             {{key, mark}, [], [{:const, {key, {:set, set}}}]}
           ])
@@ -984,6 +992,11 @@ defmodule Alternera.Pipelines.Engine do
           {:ok, set}
         end
     end
+  end
+
+  defp kept_read(key, read) do
+    [tenant_id, kind | rest] = Tuple.to_list(key)
+    KeptReads.read({:pipelines, tenant_id, kind, rest}, read)
   end
 
   # The version a compile recorded on the activation, while it is compiled.
@@ -1544,6 +1557,12 @@ defmodule Alternera.Pipelines.Engine do
   end
 
   defp read_now(tenant_id, environment_id \\ nil) do
+    KeptReads.read({:pipelines, tenant_id, :live, environment_id}, fn ->
+      prepare_now(tenant_id, environment_id)
+    end)
+  end
+
+  defp prepare_now(tenant_id, environment_id) do
     with {:ok, pipelines} <- fetch_pipelines_inline(tenant_id, environment_id) do
       # The registry's bodies read once for the whole list, and only when a
       # step names one (`SchemaRegistry.with_snapshot/3`).

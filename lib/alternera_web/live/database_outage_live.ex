@@ -4,7 +4,8 @@ defmodule AlterneraWeb.DatabaseOutageLive do
   where the banner (`Components.DatabaseBanner`) leads. For every signed-in
   user, and it opens without the database (`AlterneraWeb.OfflineGuard`).
 
-  A super admin also sees each node's state, and can take access away from a
+  A super admin also sees each node's state and the certificates that end soon,
+  which cannot be renewed meanwhile, and can take access away from a
   user, an API key, a client or a client's key
   (`Alternera.Proxy.SignInCopy.take_access/3`), for the time the ordinary
   pages cannot: also while it answers and cannot save. Who does that is looked
@@ -20,9 +21,11 @@ defmodule AlterneraWeb.DatabaseOutageLive do
 
   alias Alternera.Proxy.DatabaseHealth
   alias Alternera.Proxy.DatabaseHealth.Nodes
+  alias Alternera.Proxy.NodeSnapshot.Expiring
   alias Alternera.Proxy.SignInCopy
   alias AlterneraWeb.Admin.OfflineModePage
   alias AlterneraWeb.Components.DatabaseBanner
+  alias AlterneraWeb.Components.TrustedRoots
   alias AlterneraWeb.Settings.Shared.TimezoneHelpers
   alias AlterneraWeb.SuperAdminNow
 
@@ -118,7 +121,15 @@ defmodule AlterneraWeb.DatabaseOutageLive do
     socket
     |> assign(:state, state(DatabaseHealth.status()))
     |> assign(:may_take?, socket.assigns.admin? and SignInCopy.keeps_decisions?())
+    |> assign_ending()
   end
+
+  # Names of every tenant: for an administrator of the installation. With the
+  # database there, notifications tell of them in time to renew them.
+  defp assign_ending(%{assigns: %{admin?: true, state: state}} = socket) when state != :online,
+    do: assign(socket, :ending, Expiring.soon())
+
+  defp assign_ending(socket), do: assign(socket, :ending, [])
 
   # From the first check without an answer, which is before it is `:offline`.
   defp state(%{state: :online}),
@@ -196,6 +207,42 @@ defmodule AlterneraWeb.DatabaseOutageLive do
 
         <.settings_section :if={@admin?} id="database-outage-nodes" title="Nodes">
           <OfflineModePage.node_states nodes={@nodes} timezone={@timezone} />
+        </.settings_section>
+
+        <.settings_section
+          :if={@ending != []}
+          id="database-outage-certificates"
+          title="Certificates that end soon"
+        >
+          <:description>
+            None can be renewed until the database is back. These end within {Expiring.days()} days,
+            or ended in the last {Expiring.ended_days()}.
+          </:description>
+          <div class="overflow-x-auto">
+            <table class="alternera-table alternera-table-compact text-sm">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>What it is</th>
+                  <th>Tenant</th>
+                  <th>Ends</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr :for={certificate <- @ending}>
+                  <td>{certificate.name}</td>
+                  <td>{certificate_word(certificate.kind)}</td>
+                  <td>{certificate.tenant || "The installation"}</td>
+                  <td class="whitespace-nowrap">
+                    <span :if={DateTime.before?(certificate.ends_at, DateTime.utc_now())}>
+                      Ended
+                    </span>
+                    {TrustedRoots.format_time(certificate.ends_at, @timezone)}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </.settings_section>
 
         <.settings_section :if={@may_take?} id="database-outage-access" title="Take access away">
@@ -296,6 +343,13 @@ defmodule AlterneraWeb.DatabaseOutageLive do
   end
 
   defp most_found, do: @found
+
+  defp certificate_word("tenant_cert"), do: "Tenant certificate"
+  defp certificate_word("upstream_ca_cert"), do: "Upstream CA certificate"
+  defp certificate_word("upstream_client_cert"), do: "Upstream client certificate"
+  defp certificate_word("proxy_client_cert"), do: "Access certificate"
+  defp certificate_word("server_cert"), do: "Server certificate"
+  defp certificate_word("endpoint_cert"), do: "Endpoint certificate"
 
   defp what(%{kind: :user}), do: "User"
   defp what(%{kind: :client}), do: "Client"

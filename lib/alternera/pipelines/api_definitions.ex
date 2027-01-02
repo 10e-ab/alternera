@@ -279,8 +279,7 @@ defmodule Alternera.Pipelines.ApiDefinitions do
   def schema_names(_tenant_id, nil), do: []
 
   def schema_names(tenant_id, namespace) do
-    case SQL.query(
-           Repo,
+    case Repo.read_sql(
            "SELECT name FROM pipeline_schemas WHERE tenant_id = $1 AND starts_with(name, $2)",
            [Ecto.UUID.dump!(tenant_id), namespace <> "/"]
          ) do
@@ -635,8 +634,7 @@ defmodule Alternera.Pipelines.ApiDefinitions do
   """
   @spec current_revisions(String.t()) :: {:ok, %{String.t() => pos_integer()}} | {:error, term()}
   def current_revisions(tenant_id) do
-    case SQL.query(
-           Repo,
+    case Repo.read_sql(
            "SELECT id, revision FROM api_definitions WHERE tenant_id = $1",
            [Ecto.UUID.dump!(tenant_id)]
          ) do
@@ -696,8 +694,7 @@ defmodule Alternera.Pipelines.ApiDefinitions do
   """
   @spec revision_snapshot(String.t(), String.t(), pos_integer()) :: {:ok, map()} | :error
   def revision_snapshot(tenant_id, id, revision) do
-    case SQL.query(
-           Repo,
+    case Repo.read_sql(
            """
            SELECT changes FROM api_definitions_versions
            WHERE tenant_id = $1 AND version_source_id = $2
@@ -775,8 +772,7 @@ defmodule Alternera.Pipelines.ApiDefinitions do
     ids = Enum.map(pairs, fn {id, _revision} -> Ecto.UUID.dump!(id) end)
     revisions = Enum.map(pairs, fn {_id, revision} -> revision end)
 
-    case SQL.query(
-           Repo,
+    case Repo.read_sql(
            """
            SELECT DISTINCT ON (v.version_source_id, p.revision)
                   v.version_source_id, p.revision, #{column}

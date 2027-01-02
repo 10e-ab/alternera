@@ -39,6 +39,7 @@ defmodule Alternera.SSL.ClientIdentityStore do
   require Logger
 
   alias Alternera.HostPattern
+  alias Alternera.KeptReads
   alias Alternera.SSL.HostnameMatcher
   alias Alternera.SSL.UpstreamClientCertificate
 
@@ -246,9 +247,11 @@ defmodule Alternera.SSL.ClientIdentityStore do
     import Ecto.Query, only: [from: 2]
 
     tenant_ids =
-      Alternera.Repo.all(
-        from(c in "upstream_client_certificates", distinct: true, select: c.tenant_id)
-      )
+      KeptReads.read({:client_identities}, fn ->
+        Alternera.Repo.all(
+          from(c in "upstream_client_certificates", distinct: true, select: c.tenant_id)
+        )
+      end)
 
     Enum.each(tenant_ids, fn raw_id ->
       case Ecto.UUID.load(raw_id) do
@@ -264,13 +267,11 @@ defmodule Alternera.SSL.ClientIdentityStore do
   ## ── loading ────────────────────────────────────────────────────────
 
   defp load_entries(tenant_id) do
-    UpstreamClientCertificate
-    |> Ash.Query.filter(active == true)
-    |> Ash.read(
-      tenant: tenant_id,
-      actor: Alternera.SystemActor.new()
-    )
-    |> case do
+    query = Ash.Query.filter(UpstreamClientCertificate, active == true)
+
+    read = fn -> Ash.read(query, tenant: tenant_id, actor: Alternera.SystemActor.new()) end
+
+    case KeptReads.read({:client_identities, tenant_id}, read) do
       {:ok, certs} -> {:ok, Enum.map(certs, &to_entry/1)}
       {:error, reason} -> {:error, reason}
     end

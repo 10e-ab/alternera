@@ -24,6 +24,7 @@ defmodule Alternera.Pipelines.Runtime do
   use GenServer
   require Logger
 
+  alias Alternera.KeptReads
   alias Alternera.Pipelines
   alias Alternera.Pipelines.Storage
   # Client API
@@ -140,7 +141,9 @@ defmodule Alternera.Pipelines.Runtime do
       Logger.debug("Module #{module_name} already loaded for tenant #{tenant_id}")
       {:ok, state}
     else
-      case Storage.get_bytecode(tenant_id, version) do
+      case KeptReads.read({:compiled_pipelines, tenant_id, version}, fn ->
+             Storage.get_bytecode(tenant_id, version)
+           end) do
         {:ok, bytecode} ->
           # Simply load the new module - let Erlang handle version management
           case load_module_safe(module_name, bytecode) do

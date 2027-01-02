@@ -535,8 +535,7 @@ defmodule Alternera.Pipelines.ApiDefinitions.Versions do
   """
   @spec index(String.t()) :: {:ok, [entry()]} | :error
   def index(tenant_id) do
-    case SQL.query(
-           Repo,
+    case Repo.read_sql(
            """
            SELECT id, api_definition_id, name, namespace, version, inserted_at
            FROM api_definition_releases WHERE tenant_id = $1
@@ -655,8 +654,7 @@ defmodule Alternera.Pipelines.ApiDefinitions.Versions do
   end
 
   defp active_cutoff(tenant_id) do
-    case SQL.query(
-           Repo,
+    case Repo.read_sql(
            """
            SELECT coalesce(api_releases_as_of, inserted_at) FROM pipeline_releases
            WHERE tenant_id = $1 AND activated_at IS NOT NULL
@@ -737,8 +735,7 @@ defmodule Alternera.Pipelines.ApiDefinitions.Versions do
   """
   @spec schema_body(String.t(), String.t(), String.t()) :: {:ok, map()} | :error
   def schema_body(tenant_id, release_id, name) do
-    case SQL.query(
-           Repo,
+    case Repo.read_sql(
            "SELECT schemas -> $3 -> 'body' FROM api_definition_releases " <>
              "WHERE tenant_id = $1 AND id = $2",
            [Ecto.UUID.dump!(tenant_id), Ecto.UUID.dump!(release_id), name]

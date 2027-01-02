@@ -16,6 +16,7 @@ defmodule Alternera.Licensing.Store do
   require Logger
 
   alias Alternera.Accounts.InstallationSettings
+  alias Alternera.KeptReads
   alias Alternera.SystemActor
 
   @doc """
@@ -24,7 +25,12 @@ defmodule Alternera.Licensing.Store do
   """
   @spec fetch_key() :: {:ok, String.t() | nil} | {:error, term()}
   def fetch_key do
-    case Ash.read(InstallationSettings, actor: actor(), authorize?: false) do
+    row =
+      KeptReads.read({:installation_settings}, fn ->
+        Ash.read(InstallationSettings, actor: actor(), authorize?: false)
+      end)
+
+    case row do
       {:ok, [%InstallationSettings{license_key: key} | _]} ->
         {:ok, key}
 

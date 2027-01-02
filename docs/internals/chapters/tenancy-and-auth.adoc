@@ -1037,7 +1037,11 @@ checks, tests and variables read into the caches that requests use
 (`Loader.warm_tenants/0`, the `warm/2` callback of the pipeline and the test
 hook). Those caches keep their last copy when a read fails, but hold nothing
 of a tenant that has had no traffic on the node, and its requests would be
-refused with `pipelines_unavailable`.
+refused with `pipelines_unavailable`. The first time after the mode was turned
+on each tenant's caches are emptied before (`forget/1` of the two hooks): what
+was read with the mode off was not kept for the node's file. That file also
+holds this copy, and a node that starts without the database takes both up
+from it (<<start-without-database>>).
 
 [[offline-people]]
 ===== People, and what is decided meanwhile

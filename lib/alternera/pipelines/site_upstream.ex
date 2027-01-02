@@ -98,7 +98,7 @@ defmodule Alternera.Pipelines.SiteUpstream do
      WHERE h.tenant_id = $1
     """
 
-    case repo.query(sql, [Ecto.UUID.dump!(tenant_id)]) do
+    case repo.read_sql(sql, [Ecto.UUID.dump!(tenant_id)]) do
       {:ok, %{rows: rows}} ->
         {:ok, Enum.map(rows, fn [hostname, wildcard?, up?] -> {hostname, wildcard?, up?} end)}
 
@@ -126,7 +126,7 @@ defmodule Alternera.Pipelines.SiteUpstream do
      ORDER BY hostname
     """
 
-    case repo.query(sql, [Ecto.UUID.dump!(tenant_id), Ecto.UUID.dump!(site_id)]) do
+    case repo.read_sql(sql, [Ecto.UUID.dump!(tenant_id), Ecto.UUID.dump!(site_id)]) do
       {:ok, %{rows: rows}} ->
         {:ok, Enum.map(rows, fn [hostname] -> hostname end)}
 
@@ -175,7 +175,7 @@ defmodule Alternera.Pipelines.SiteUpstream do
      WHERE h.tenant_id = $1
     """
 
-    case repo.query(sql, [Ecto.UUID.dump!(tenant_id)]) do
+    case repo.read_sql(sql, [Ecto.UUID.dump!(tenant_id)]) do
       {:ok, %{rows: rows}} ->
         rows
         |> Enum.filter(fn [hostname, wildcard? | _site] ->

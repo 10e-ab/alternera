@@ -57,6 +57,7 @@ defmodule Alternera.Proxy.SiteCache do
 
   alias Alternera.Accounts.Tenant
   alias Alternera.HostPattern
+  alias Alternera.KeptReads
   alias Alternera.Proxy.ConnectionTracker
   alias Alternera.Proxy.ReverseSite
   alias Alternera.Proxy.ReverseSiteHostname
@@ -432,6 +433,7 @@ defmodule Alternera.Proxy.SiteCache do
       store_pool_sizes(rows)
 
       close_unserved_connections(rows)
+      keep_certificates(rows)
       :ok
     else
       Logger.error(
@@ -439,6 +441,26 @@ defmodule Alternera.Proxy.SiteCache do
       )
 
       {:error, :vhosts_table_missing}
+    end
+  end
+
+  # What the sites are served with, for a start without the database: one is
+  # otherwise read at the first connection to its site. A certificate's row
+  # does not change but for its name.
+  defp keep_certificates(rows) do
+    served =
+      for {_host, %{cert_id: id, tenant_id: tenant}} when id != nil <- rows, do: {tenant, id}
+
+    served = Enum.group_by(served, &elem(&1, 0), &[elem(&1, 1)])
+
+    for {tenant_id, ids} <- served do
+      for [id] <- Enum.uniq(ids),
+          do:
+            KeptReads.have({:server_certificate, tenant_id, id}, fn ->
+              load_certificate(id, tenant_id)
+            end)
+
+      KeptReads.retain(:server_certificate, tenant_id, ids)
     end
   end
 
@@ -506,7 +528,10 @@ defmodule Alternera.Proxy.SiteCache do
       {:error, error}
   end
 
-  defp load_rows_from_db(installation_enabled) do
+  defp load_rows_from_db(installation_enabled),
+    do: KeptReads.read({:sites}, fn -> read_rows(installation_enabled) end)
+
+  defp read_rows(installation_enabled) do
     tenant_enabled_by_id =
       Tenant
       |> Ash.read!(authorize?: false)
@@ -755,7 +780,9 @@ defmodule Alternera.Proxy.SiteCache do
   end
 
   defp load_certificate(cert_id, tenant_id) do
-    case Ash.get(ServerCertificate, cert_id, authorize?: false, tenant: tenant_id) do
+    read = fn -> Ash.get(ServerCertificate, cert_id, authorize?: false, tenant: tenant_id) end
+
+    case KeptReads.read({:server_certificate, tenant_id, cert_id}, read) do
       {:ok, certificate} ->
         {:ok, certificate}
 

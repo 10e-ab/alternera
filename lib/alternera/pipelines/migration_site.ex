@@ -38,7 +38,6 @@ defmodule Alternera.Pipelines.MigrationSite do
   alias Alternera.Pipelines.MigrationUnit
   alias Alternera.Pipelines.Validations
   alias Alternera.Repo
-  alias Ecto.Adapters.SQL
 
   postgres do
     table "migration_sites"
@@ -266,8 +265,7 @@ defmodule Alternera.Pipelines.MigrationSite do
   """
   @spec environments(String.t()) :: {:ok, %{String.t() => environment()}} | :error
   def environments(tenant_id) do
-    case SQL.query(
-           Repo,
+    case Repo.read_sql(
            "SELECT id::text, name, color FROM environments WHERE tenant_id = $1 AND (builtin OR $2)",
            [Ecto.UUID.dump!(tenant_id), Licensing.feature_enabled?(:environments)]
          ) do

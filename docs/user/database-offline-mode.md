@@ -14,7 +14,8 @@ its traffic does then. With Database offline mode on, a tenant can choose
 **Spool to disk**: its recordings are written to the node's disk and
 stored later, so that its traffic goes on and nothing goes unrecorded.
 The mode also keeps a copy of what is needed to let clients in, so that
-new connections work while the database is away.
+new connections work while the database is away, and so that a node can be
+restarted meanwhile.
 
 ## Turning it on
 
@@ -39,8 +40,10 @@ The files are encrypted with a key made from the installation's
 in the public source code, so the switch is disabled there and the page
 says so: set `CLOAK_KEY` and restart first.
 
-Keep a copy of `CLOAK_KEY` apart from the machine. Without it the files
-on disk cannot be read, and the recordings in them are lost.
+Keep a copy of `CLOAK_KEY` away from the server. Without it the files
+on disk cannot be read, and the recordings in them are lost. Keep it apart
+from the backups of the database and of these files too: whoever has both
+can read the secrets in them.
 
 ## What happens when the database goes away
 
@@ -80,7 +83,34 @@ a second.
   that a node could not read in time removes that client, or that
   tenant's clients, from the copy: they are refused until the database is
   back.
-- A node that is started while the database is away has no copy.
+- A node that is started while the database is away takes its copy from
+  [its own disk](#restarting-a-node-during-an-outage).
+
+### Restarting a node during an outage
+
+Each node keeps what it needs to start in an encrypted file on its own disk,
+in the same directory as the recordings: settings, pipelines, tests, sites,
+certificates, clients and users, and no recorded traffic. Most changes are in
+the file within seconds, and all of them within a minute or so.
+
+A node that starts asks the database first. When it has no answer within five
+seconds, or the database is [declared offline](#planned-maintenance), the node
+starts from its file and serves clients. When the database is back it reads
+everything again and starts what it left out: schedules, triggers and other
+background jobs.
+
+- The file has no age limit. A node that was stopped for a month starts with
+  what was so a month ago, and clients removed since are let in until the
+  database is back. **Status** says how old the file is.
+- A file written by another version of Alternera is not used. Upgrade while
+  the database is there.
+- Without a file, as on a new node, the start waits for the database.
+- Request rate limits and clients' quotas count from zero after such a start.
+- The [**Resource lookup**](resources.md) step has no copies then, and fails
+  until the database is back.
+
+The file is removed when Database offline mode is turned off. Delete it from
+the disk of a server you take out of use.
 
 ### Pipelines
 
@@ -160,13 +190,16 @@ yourself. Giving access back is done on the ordinary pages, once the database
 is there. An installation [notification](system-notifications.md) then says
 who took what away.
 
-The same page shows a super admin the state of each node.
+The same page shows a super admin the state of each node, and the
+certificates that end within 14 days or ended in the last 30: no certificate can be
+renewed until the database is back.
 
 ### Mails to administrators
 
 Super admins get a mail when the database has been offline or read-only for a
 minute, when it is back, and when recordings on a node's disk reach 80 % of
-its limit. One node sends for all of them, with the installation's mail
+its limit. The mail about an outage also names the certificates that end
+within 14 days. One node sends for all of them, with the installation's mail
 settings as they were before the outage.
 
 Each kind is sent at most once an hour, and a mail says how many others were
@@ -207,6 +240,9 @@ seconds:
 - **Storing them** says whether rows are being stored now or what that
   waits for, and how many have been stored, were past their retention, or
   were refused by the database.
+- **File to start from** says when the node's
+  [file](#restarting-a-node-during-an-outage) was last as the database is, and
+  its size. In an outage it also says when the node was started from it.
 
 When the mode is off the database is not checked, and a node shows its
 files only while it still has some: turning the mode off writes nothing

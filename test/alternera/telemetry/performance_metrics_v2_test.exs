@@ -1129,8 +1129,8 @@ defmodule Alternera.Telemetry.PerformanceMetricsV2Test do
       tick_pool_stats()
 
       # Walking Port.list/0 to classify sockets is O(ports); it rides the 5s
-      # tick, not the 500ms one.
-      assert system_window().socket_ports.count == 1
+      # tick, not the 500ms one. The process's own tick may come in between.
+      assert system_window().socket_ports.count in 1..2
 
       sample = PerformanceMetrics.instance_health()
 

@@ -45,7 +45,6 @@ defmodule Alternera.Pipelines.SchemaRegistry do
   alias Alternera.Pipelines.Semver
   alias Alternera.Repo
   alias Alternera.SystemActor
-  alias Ecto.Adapters.SQL
 
   require Ash.Query
 
@@ -348,8 +347,7 @@ defmodule Alternera.Pipelines.SchemaRegistry do
   @spec newest_sources(String.t()) ::
           {:ok, %{String.t() => %{body: map(), source: String.t()}}} | :error
   def newest_sources(tenant_id) do
-    case SQL.query(
-           Repo,
+    case Repo.read_sql(
            "SELECT name, body, source FROM pipeline_schemas WHERE tenant_id = $1",
            [Ecto.UUID.dump!(tenant_id)]
          ) do
@@ -364,8 +362,7 @@ defmodule Alternera.Pipelines.SchemaRegistry do
   end
 
   defp newest_bodies(tenant_id) do
-    case SQL.query(
-           Repo,
+    case Repo.read_sql(
            "SELECT name, body FROM pipeline_schemas WHERE tenant_id = $1",
            [Ecto.UUID.dump!(tenant_id)]
          ) do
@@ -384,8 +381,7 @@ defmodule Alternera.Pipelines.SchemaRegistry do
   defp pinned_bodies(tenant_id, pins) do
     {names, revisions} = pins |> Enum.to_list() |> Enum.unzip()
 
-    case SQL.query(
-           Repo,
+    case Repo.read_sql(
            """
            SELECT DISTINCT ON (p.name) p.name, v.changes -> 'body'
            FROM unnest($2::text[], $3::bigint[]) AS p(name, revision)
@@ -531,8 +527,7 @@ defmodule Alternera.Pipelines.SchemaRegistry do
   def revision_snapshots(tenant_id, pins, as_of) do
     {names, revisions} = Enum.unzip(pins)
 
-    case SQL.query(
-           Repo,
+    case Repo.read_sql(
            """
            SELECT DISTINCT ON (p.name) p.name, v.changes
            FROM unnest($2::text[], $3::bigint[]) AS p(name, revision)
@@ -559,8 +554,7 @@ defmodule Alternera.Pipelines.SchemaRegistry do
   defp naive(%NaiveDateTime{} = at), do: at
 
   defp revision_field(tenant_id, name, revision, field) do
-    case SQL.query(
-           Repo,
+    case Repo.read_sql(
            """
            SELECT changes -> $4 FROM pipeline_schemas_versions
            WHERE tenant_id = $1 AND changes ->> 'name' = $2
@@ -599,8 +593,7 @@ defmodule Alternera.Pipelines.SchemaRegistry do
   """
   @spec current_revisions(String.t()) :: {:ok, %{String.t() => pos_integer()}} | {:error, term()}
   def current_revisions(tenant_id) do
-    case SQL.query(
-           Repo,
+    case Repo.read_sql(
            "SELECT name, revision FROM pipeline_schemas WHERE tenant_id = $1",
            [Ecto.UUID.dump!(tenant_id)]
          ) do
@@ -621,8 +614,7 @@ defmodule Alternera.Pipelines.SchemaRegistry do
   """
   @spec first_revision(String.t(), String.t()) :: pos_integer()
   def first_revision(tenant_id, name) do
-    case SQL.query(
-           Repo,
+    case Repo.read_sql(
            """
            SELECT max((changes ->> 'revision')::bigint) FROM pipeline_schemas_versions
            WHERE tenant_id = $1 AND changes ->> 'name' = $2

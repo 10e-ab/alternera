@@ -33,7 +33,8 @@ defmodule Alternera.Workers.HourlyPartitionBoot do
 
   @impl true
   def init(:ok) do
-    unless sandbox?(), do: run()
+    # A node that starts without the database does it when that is back.
+    unless sandbox?() or not Repo.waits_for_connection?(), do: run()
     :ignore
   end
 

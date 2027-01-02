@@ -62,6 +62,7 @@ defmodule Alternera.Testing.TestMatcher do
   alias Alternera.HostPattern
   alias Alternera.HostPattern.Index
   alias Alternera.HttpUtils
+  alias Alternera.KeptReads
   alias Alternera.Matching
   alias Alternera.Proxy.Interceptors.TestHook
   alias Alternera.SingleFlight
@@ -497,10 +498,15 @@ defmodule Alternera.Testing.TestMatcher do
   end
 
   defp fetch_test_list(tenant_id) do
-    tests =
+    read = fn ->
       Alternera.Testing.Test
       |> Ash.Query.for_read(:list_enabled, %{}, actor: Alternera.SystemActor.new())
       |> Ash.read!(tenant: tenant_id)
+    end
+
+    tests =
+      {:tests, tenant_id}
+      |> KeptReads.read(read)
       |> Enum.reject(fn test -> test.type == :probe end)
 
     {tests, build_host_index(tests)}

@@ -10,12 +10,14 @@ defmodule AlterneraWeb.OfflinePagesTest do
 
   import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
   import Alternera.OutageHelpers
+  import Alternera.ReverseProxyTestHelpers, only: [create_server_certificate!: 2]
   import Alternera.TestHelpers
   import Phoenix.LiveViewTest
 
   alias Alternera.Proxy.DatabaseHealth
   alias Alternera.Proxy.DatabaseHealth.Declaration
   alias Alternera.Proxy.SignInCopy
+  alias Alternera.Proxy.SignInCopy.Loader
 
   @nothing_changed "The database is offline. Nothing was changed."
 
@@ -244,6 +246,29 @@ defmodule AlterneraWeb.OfflinePagesTest do
       assert has_element?(view, "#database-outage-nodes")
       assert has_element?(view, "#database-outage-access")
       assert queries_of(view.pid) == []
+    end
+
+    test "names the certificates that end soon, to an administrator only", ctx do
+      turn_on()
+      {certificate, _files} = create_server_certificate!(ctx.tenant, name: "Shop front")
+      soon = DateTime.add(DateTime.utc_now(), 3, :day)
+
+      Alternera.Repo.query!("UPDATE server_certificates SET not_after = $1 WHERE id = $2", [
+        soon,
+        Ecto.UUID.dump!(certificate.id)
+      ])
+
+      {:ok, view, _html} = live(ctx.admin_conn, "/database-outage")
+      refute has_element?(view, "#database-outage-certificates")
+
+      Loader.warm_tenants()
+      go_offline(ctx)
+      {:ok, view, _html} = live(ctx.admin_conn, "/database-outage")
+      assert has_element?(view, "#database-outage-certificates tr", "Shop front")
+      assert has_element?(view, "#database-outage-certificates tr", "Server certificate")
+
+      {:ok, view, _html} = live(ctx.conn, "/database-outage")
+      refute has_element?(view, "#database-outage-certificates")
     end
 
     test "says that the database is there", ctx do

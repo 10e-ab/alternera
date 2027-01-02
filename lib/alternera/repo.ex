@@ -2,6 +2,9 @@ defmodule Alternera.Repo do
   use AshPostgres.Repo,
     otp_app: :alternera
 
+  alias Alternera.KeptReads
+  alias Ecto.Adapters.SQL
+
   @impl true
   def installed_extensions do
     # Add extensions here, and the migration generator will install them.
@@ -45,7 +48,7 @@ defmodule Alternera.Repo do
   seconds, and whoever asked goes on with what it has, a cache's last value
   or an error. A query whose connection is there runs as always, so the first
   ones after an outage need no signal. Not for raw SQL (`query/3`), whose
-  options are its caller's.
+  options are its caller's; `read_sql/2` is for a read.
   """
   @spec wait_for_connection(boolean()) :: :ok
   def wait_for_connection(wait?) when is_boolean(wait?) do
@@ -89,7 +92,9 @@ defmodule Alternera.Repo do
 
   @impl true
   def default_options(_operation) do
-    if refused = :persistent_term.get(@refuse, nil) do
+    refused = :persistent_term.get(@refuse, nil)
+
+    if refused do
       Process.put(@in_vain, true)
       raise DBConnection.ConnectionError, refused
     end
@@ -105,4 +110,39 @@ defmodule Alternera.Repo do
   """
   @spec asked_in_vain?() :: boolean()
   def asked_in_vain?, do: Process.delete(@in_vain) == true
+
+  # What a cache reads is kept for a start without the database
+  # (`Alternera.KeptReads`).
+  defoverridable all: 1, all: 2, one: 1, one: 2, exists?: 1, exists?: 2
+
+  @impl true
+  def all(queryable, opts \\ []),
+    do: KeptReads.through(key(:all, queryable, opts), fn -> super(queryable, opts) end)
+
+  @impl true
+  def one(queryable, opts \\ []),
+    do: KeptReads.through(key(:one, queryable, opts), fn -> super(queryable, opts) end)
+
+  @impl true
+  def exists?(queryable, opts \\ []),
+    do: KeptReads.through(key(:exists?, queryable, opts), fn -> super(queryable, opts) end)
+
+  @doc """
+  `query/2` for a SELECT that a cache makes: kept as the other reads are, and
+  answered at once with an error while the database is offline, where `query/2`
+  waits ten seconds for a connection.
+  """
+  @spec read_sql(iodata(), [term()]) :: {:ok, Postgrex.Result.t()} | {:error, Exception.t()}
+  def read_sql(sql, params) do
+    KeptReads.through(fn -> {:query, nil, {sql, params}} end, fn ->
+      query(sql, params, default_options(:query))
+    end)
+  rescue
+    error in DBConnection.ConnectionError -> {:error, error}
+  end
+
+  # Only called for within a read that is kept.
+  defp key(way, queryable, opts) do
+    fn -> {way, opts[:prefix], SQL.to_sql(:all, __MODULE__, queryable)} end
+  end
 end
