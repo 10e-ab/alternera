@@ -131,6 +131,7 @@ defmodule Alternera.Plugins.Script do
   alias Alternera.Plugins.Script.Sandbox
   alias Alternera.Plugins.Script.Settings
   alias Alternera.Plugins.Script.Starter
+  alias Alternera.Plugins.Script.StartingHeap
 
   @behaviour Alternera.Plugin.Provisional.Analysis
   @behaviour Alternera.Plugin.Provisional.Editing
@@ -589,7 +590,7 @@ defmodule Alternera.Plugins.Script do
       context = Map.put(context, :view, view(inputs, opts))
       state = Filter.new(opts, env(nil, opts, context, :value), context)
 
-      # No room now for what the step's Memory limit would reserve: said
+      # No room now for what the step's Memory limit or Starting heap would reserve: said
       # here, before the head goes out, the runner holds the body and runs
       # the step on it, which waits for room as any held step does and can
       # fail with a status. A worker that finds none later cuts the body.
@@ -811,6 +812,7 @@ defmodule Alternera.Plugins.Script do
     |> Keyword.put_new(:claim_factor, claim_factor(opts, env.mode))
     |> Keyword.put_new(:presize_heap, presize_heap(opts, env.mode))
     |> Keyword.put_new(:memory_limit, Map.get(opts, :memory_limit))
+    |> Keyword.put_new(:starting_heap_kib, Map.get(opts, :starting_heap_kib))
     # The tenant's script cache keeps the state.
     |> Keyword.put_new(:tenant_id, Map.get(context, :tenant_id))
     |> then(fn limits ->
@@ -1436,6 +1438,7 @@ defmodule Alternera.Plugins.Script do
           "`stream`: a record script, whose `each` is called per element of the body's array as it arrives, so the body is never held whole; `full_body`: the script runs once on the whole body, held for it. Absent, the source's: `stream` when it defines `each`. A source that does not match its mode is refused."
       },
       MemoryLimit.schema_field(),
+      StartingHeap.schema_field(),
       %{
         key: "outputs",
         configurable: false,

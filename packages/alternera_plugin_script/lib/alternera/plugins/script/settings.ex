@@ -31,7 +31,8 @@ defmodule Alternera.Plugins.Script.Settings do
   "description"}`, checked here, read by the editor and the proxy's
   analysis only, never at run time.
   `memory_limit` is the most memory a call may use (`Script.MemoryLimit`),
-  the automatic limit when absent.
+  the automatic limit when absent, and `starting_heap_kib` the heap each
+  call starts with (`Script.StartingHeap`), the automatic one when absent.
   Absent, the mode is the source's: `stream` when it defines `each`,
   `full_body` otherwise, so a step saved before the setting keeps working.
   A Stream script that reads its whole body (`res.body` / `req.body`, or
@@ -55,6 +56,7 @@ defmodule Alternera.Plugins.Script.Settings do
   locals for `each`). The prepared form is plain data,
   `%{direction, source, hash, target, target_row?, outputs, reads, records,
   records_at, records_as, hooks, keep_head, mode, memory_limit,
+  starting_heap_kib,
   auto_stream}`
   (`auto_stream` the per-record source and its hash of a Full body script
   that only maps its body's records, `Script.AutoStream`, else nil;
@@ -79,6 +81,7 @@ defmodule Alternera.Plugins.Script.Settings do
   alias Alternera.Plugins.Script.MemoryLimit
   alias Alternera.Plugins.Script.Omit
   alias Alternera.Plugins.Script.Reads
+  alias Alternera.Plugins.Script.StartingHeap
 
   @directions ~w(request response)
   @languages ~w(lua)
@@ -101,6 +104,7 @@ defmodule Alternera.Plugins.Script.Settings do
           keep_head: boolean(),
           mode: :stream | :full_body,
           memory_limit: MemoryLimit.t(),
+          starting_heap_kib: StartingHeap.t(),
           auto_stream: nil | %{source: String.t(), hash: String.t(), min_bytes: non_neg_integer()}
         }
 
@@ -181,6 +185,7 @@ defmodule Alternera.Plugins.Script.Settings do
          keep_head: keep_head?(parsed, hooks),
          mode: mode,
          memory_limit: memory_limit,
+         starting_heap_kib: values["starting_heap_kib"],
          auto_stream: auto_stream(mode, {source, parsed}, target, output_rows, direction)
        }}
     end

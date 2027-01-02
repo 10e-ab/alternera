@@ -15,7 +15,7 @@ defmodule Alternera.Plugins.Script.Sandbox do
     * gets a `min_heap_size` of 32,768 words, or one scaled to the body
       (a word per two bytes from 98,304 words to 1,048,576, a word per
       four bytes past that, twelve words per byte under 8 KB, at most
-      half the maximum; `presized_words/1`)
+      an eighth of the maximum; `presized_words/1`)
       when the script builds it as Lua values up front (`:presize_heap`, which `Plugins.Script` sets for
       a source that calls the `xml` table or `json.decode(s, {lazy =
       false})`, and for a value target; a lazy `json.decode` builds only
@@ -26,7 +26,9 @@ defmodule Alternera.Plugins.Script.Sandbox do
       at 24 times the body in 0.6 s, a word per four bytes at 17 in 1.0 s,
       none at 16 in 1.4 s (at two words per byte, before `json.decode`
       shared what a body of records repeats, it was 49). A script that
-      hands the body on as a string gets the lower floor.
+      hands the body on as a string gets the lower floor. A step may set
+      its own (`:starting_heap_kib`, `Script.StartingHeap`), at most
+      1/32 of the maximum.
     * fetches or prepares the script's state (`Script.Cache`), runs it on
       the exchange it gets (`Script.Lua.run/3`, which never decodes a body;
       a script that calls `json.decode` does that inside the limits too),
@@ -102,6 +104,7 @@ defmodule Alternera.Plugins.Script.Sandbox do
   alias Alternera.Plugins.Script.MemoryLimit
   alias Alternera.Plugins.Script.Reaper
   alias Alternera.Plugins.Script.ReaperTable
+  alias Alternera.Plugins.Script.StartingHeap
 
   require Logger
 
@@ -155,7 +158,8 @@ defmodule Alternera.Plugins.Script.Sandbox do
   `:memory_limit` (`Script.MemoryLimit`, nil for the automatic one; it goes
   before `:max_heap_words`), `:held_body_bytes` (the most of its own body
   the run holds at once, for a run per record on a body held in a file,
-  which a Body × limit then raises only by what it multiplies that to), `:cache` (the
+  which a Body × limit then raises only by what it multiplies that to),
+  `:starting_heap_kib` (`Script.StartingHeap`, nil for the automatic one), `:cache` (the
   `Script.Cache` to use), `:tenant_id` (whose entries in it keep the
   state; none for a call outside a tenant), `:reaper` (the
   `Script.Reaper`) and `:reaper_table` (its `Script.ReaperTable`).
@@ -265,7 +269,8 @@ defmodule Alternera.Plugins.Script.Sandbox do
   # size: a script run per record on a body held in a file claims a fixed
   # working set (`Plugins.Script`), noted as a factor of 1. A step with a
   # Memory limit of its own claims no more of that than the limit, and on
-  # top whatever the limit allows above the automatic one.
+  # top whatever the limit allows above the automatic one. A Starting heap
+  # larger than all that is claimed in its place: the call takes it at once.
   defp claim(body_bytes, max_heap, limits) do
     {bytes, factor} =
       case Keyword.fetch(limits, :claim_bytes) do
@@ -273,23 +278,25 @@ defmodule Alternera.Plugins.Script.Sandbox do
         :error -> {body_bytes, Keyword.get(limits, :claim_factor)}
       end
 
-    case Keyword.get(limits, :memory_limit) do
-      nil -> Host.claim_held_bytes(bytes, factor)
-      limit -> claim_set(limit, {bytes, factor}, max_heap, automatic_words(body_bytes, limits))
-    end
-  end
-
-  defp claim_set(limit, {bytes, factor}, max_heap, automatic) do
+    limit = Keyword.get(limits, :memory_limit)
     max_bytes = max_heap * :erlang.system_info(:wordsize)
-    raised = raised_bytes(max_heap, automatic)
+    raised = if limit, do: raised_bytes(max_heap, automatic_words(body_bytes, limits)), else: 0
     base = if bytes > Host.inline_threshold_bytes(), do: bytes * (factor || 1), else: 0
+    lowered? = limit != nil and base > max_bytes
+    reserved = if(lowered?, do: max_bytes, else: base) + raised
+    start = start_bytes(limits, max_heap)
 
     cond do
-      raised > 0 -> claim_raised(limit, min(base, max_bytes) + raised, max_bytes)
-      base > max_bytes -> Host.claim_held_bytes(max_bytes, 1)
+      start > reserved -> claim_start(limits, start)
+      raised > 0 -> claim_raised(limit, reserved, max_bytes)
+      lowered? -> Host.claim_held_bytes(max_bytes, 1)
       true -> Host.claim_held_bytes(bytes, factor)
     end
   end
+
+  # What a step's own Starting heap takes before the script runs.
+  defp start_bytes(limits, max_heap),
+    do: limits |> Keyword.get(:starting_heap_kib) |> StartingHeap.reserved_bytes(max_heap)
 
   defp raised_bytes(max_heap, automatic),
     do: max(max_heap - automatic, 0) * :erlang.system_info(:wordsize)
@@ -298,19 +305,32 @@ defmodule Alternera.Plugins.Script.Sandbox do
   # the body's size: `:limit`. The host's message counts body bytes, which
   # most of this claim is not, so it says the setting instead.
   defp claim_raised(limit, bytes, max_bytes) do
+    claim_setting(
+      bytes,
+      "the step's Memory limit (#{MemoryLimit.describe(limit)}) lets the script use " <>
+        "#{MemoryLimit.mib_up(max_bytes)} MiB, for which #{MemoryLimit.mib_up(bytes)} MiB " <>
+        "of the proxy's memory must be reserved"
+    )
+  end
+
+  defp claim_start(limits, bytes) do
+    claim_setting(
+      bytes,
+      "the step's Starting heap (#{Keyword.get(limits, :starting_heap_kib)} KiB) needs " <>
+        "#{MemoryLimit.mib_up(bytes)} MiB of the proxy's memory reserved"
+    )
+  end
+
+  defp claim_setting(bytes, what) do
     case Host.claim_held_bytes(bytes, 1) do
       {:ok, claim} ->
         {:ok, claim}
 
-      {:error, kind, _message} ->
-        what =
-          "the step's Memory limit (#{MemoryLimit.describe(limit)}) lets the script use " <>
-            "#{MemoryLimit.mib_up(max_bytes)} MiB, for which #{MemoryLimit.mib_up(bytes)} MiB " <>
-            "of the proxy's memory must be reserved"
+      {:error, :size, _message} ->
+        {:error, :limit, what <> ", more than it has set aside for pipelines"}
 
-        if kind == :size,
-          do: {:error, :limit, what <> ", more than it has set aside for pipelines"},
-          else: {:error, kind, what <> ", and there was no room for it now"}
+      {:error, kind, _message} ->
+        {:error, kind, what <> ", and there was no room for it now"}
     end
   end
 
@@ -345,8 +365,13 @@ defmodule Alternera.Plugins.Script.Sandbox do
     # reductions, which count toward the step's (`Plugin.Provisional.Reductions`).
     # Its peak is metered from this process (`Plugin.Provisional.HeapPeak`),
     # so a call killed at its limit still leaves one: a call that takes in
-    # more than the inline threshold, as the runner meters a step.
-    peak_meter = if body_bytes > Host.inline_threshold_bytes(), do: HeapPeak.start()
+    # more than the inline threshold, as the runner meters a step, and any
+    # call of a step with a Starting heap, which is set by that peak.
+    metered? =
+      body_bytes > Host.inline_threshold_bytes() or
+        Keyword.get(limits, :starting_heap_kib) != nil
+
+    peak_meter = if metered?, do: HeapPeak.start()
 
     {worker, monitor} =
       :erlang.spawn_opt(
@@ -583,7 +608,8 @@ defmodule Alternera.Plugins.Script.Sandbox do
   `StepHeap.floor_words/0`: a record's size is not known up front), the
   step's `:memory_limit` in its place (Flat only; what it allows above
   that is claimed from the application's memory by the watchdog, until
-  the worker is gone),
+  the worker is gone), its `:starting_heap_kib` (`Script.StartingHeap`,
+  claimed there too when larger),
   `:idle_ms` (default #{@records_idle_ms}) after which a worker that got
   no batch exits, `:cache`, `:tenant_id`.
 
@@ -604,7 +630,7 @@ defmodule Alternera.Plugins.Script.Sandbox do
           | :memory_limit
   def start_records(source, hash, env, limits \\ []) do
     timeout = Keyword.get(limits, :timeout_ms, @timeout_ms)
-    {max_heap, raised} = records_heap(limits)
+    {max_heap, reserve} = records_heap(limits)
     idle_ms = Keyword.get(limits, :idle_ms, @records_idle_ms)
     cache = {Keyword.get(limits, :cache, Cache), Keyword.get(limits, :tenant_id)}
     max_bytes = max_heap * :erlang.system_info(:wordsize)
@@ -617,7 +643,7 @@ defmodule Alternera.Plugins.Script.Sandbox do
         error_logger: false,
         include_shared_binaries: true
       },
-      min_heap_size: min_heap_words(0, max_heap)
+      min_heap_size: start_heap_words(limits, 0, max_heap)
     ]
 
     caller = self()
@@ -629,7 +655,7 @@ defmodule Alternera.Plugins.Script.Sandbox do
 
     {watchdog, monitor} =
       spawn_monitor(fn ->
-        records_claimed(raised, caller, ref, fn ->
+        records_claimed(reserve, caller, ref, fn ->
           records_watch(caller, ref, job, spawn_opts, max_bytes)
         end)
       end)
@@ -678,27 +704,31 @@ defmodule Alternera.Plugins.Script.Sandbox do
       {_max_heap, nil} ->
         :ok
 
-      {_max_heap, {limit, bytes, max_heap}} ->
-        with {:ok, claim} <-
-               claim_raised(limit, bytes, max_heap * :erlang.system_info(:wordsize)),
-             do: Host.release_held_bytes(claim)
+      {_max_heap, reserve} ->
+        with {:ok, claim} <- reserve.(), do: Host.release_held_bytes(claim)
     end
   end
 
-  # A record worker's limit in words, and what the step's Memory limit
-  # raises it by: `{limit, bytes}`, nil when nothing is to be claimed.
+  # A record worker's limit in words, and the claim of what the step's
+  # Memory limit raises it by or of its Starting heap, whichever is larger:
+  # a function that makes it, nil when nothing is to be claimed.
   defp records_heap(limits) do
     automatic = Keyword.get(limits, :max_heap_words, StepHeap.floor_words())
 
-    case Keyword.get(limits, :memory_limit) do
-      nil ->
-        {automatic, nil}
+    wordsize = :erlang.system_info(:wordsize)
+    limit = Keyword.get(limits, :memory_limit)
+    max_heap = if limit, do: div(MemoryLimit.bytes(limit, 0), wordsize), else: automatic
+    raised = raised_bytes(max_heap, automatic)
+    start = start_bytes(limits, max_heap)
 
-      limit ->
-        max_heap = div(MemoryLimit.bytes(limit, 0), :erlang.system_info(:wordsize))
-        raised = raised_bytes(max_heap, automatic)
-        {max_heap, if(raised > 0, do: {limit, raised, max_heap})}
-    end
+    reserve =
+      cond do
+        start > raised -> fn -> claim_start(limits, start) end
+        raised > 0 -> fn -> claim_raised(limit, raised, max_heap * wordsize) end
+        true -> nil
+      end
+
+    {max_heap, reserve}
   end
 
   # The watchdog claims, since it lives as long as the worker, which may
@@ -706,8 +736,8 @@ defmodule Alternera.Plugins.Script.Sandbox do
   # claim given back by the budget.
   defp records_claimed(nil, _caller, _ref, watch), do: watch.()
 
-  defp records_claimed({limit, bytes, max_heap}, caller, ref, watch) do
-    case claim_raised(limit, bytes, max_heap * :erlang.system_info(:wordsize)) do
+  defp records_claimed(reserve, caller, ref, watch) do
+    case reserve.() do
       {:ok, claim} ->
         try do
           watch.()
@@ -915,11 +945,19 @@ defmodule Alternera.Plugins.Script.Sandbox do
     end
   end
 
-  # The heap a call starts with, in words: sized for the body when the
+  # The heap a call starts with, in words: the step's own
+  # (`:starting_heap_kib`, `Script.StartingHeap`), or sized for the body when the
   # caller says the call builds it up front (`:presize_heap`; with
   # `:small_body` only when it takes in what a plain `json.decode` builds
   # at once), else the floor. A caller that says nothing gets the floor.
   defp start_heap_words(limits, body_bytes, max_heap) do
+    case Keyword.get(limits, :starting_heap_kib) do
+      nil -> automatic_start_words(limits, body_bytes, max_heap)
+      kib -> StartingHeap.words(kib, max_heap)
+    end
+  end
+
+  defp automatic_start_words(limits, body_bytes, max_heap) do
     presize? =
       case Keyword.get(limits, :presize_heap, false) do
         :small_body -> body_bytes <= Lua.eager_default_bytes()
@@ -927,13 +965,13 @@ defmodule Alternera.Plugins.Script.Sandbox do
       end
 
     if presize?,
-      do: min(presized_words(body_bytes), div(max_heap, 2)),
+      do: min(presized_words(body_bytes), StartingHeap.most_words(max_heap)),
       else: min_heap_words(0, max_heap)
   end
 
   @doc false
   # The heap a call that builds its body up front starts with, before the
-  # limit's half caps it.
+  # limit caps it (`StartingHeap.most_words/1`).
   @spec presized_words(non_neg_integer()) :: pos_integer()
   def presized_words(body_bytes) do
     by_two = div(body_bytes, @presized_bytes_per_word)
@@ -950,13 +988,13 @@ defmodule Alternera.Plugins.Script.Sandbox do
   end
 
   @doc false
-  # A word per four body bytes, at least the floor, at most half the
-  # maximum.
+  # A word per four body bytes, at least the floor, at most what the
+  # limit allows (`StartingHeap.most_words/1`).
   @spec min_heap_words(non_neg_integer(), pos_integer()) :: pos_integer()
   def min_heap_words(body_bytes, max_heap) do
     div(body_bytes, @min_heap_bytes_per_word)
     |> max(@min_heap_floor_words)
-    |> min(div(max_heap, 2))
+    |> min(StartingHeap.most_words(max_heap))
   end
 
   # The heap and the reference-counted binaries the worker holds, in

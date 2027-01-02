@@ -899,9 +899,25 @@ the claim of a watchdog that dies. The watchdog waits a second at most
 and a refusal there ends a body whose head is out. So the step's start
 asks for the same room first and gives it back (`Sandbox.records_room/1`):
 refused, the start fails, `Runner.plan_body/4` holds the body, and the
-step runs on it held, with a held step's wait and status. The setting sizes no heap up front:
-`min_heap_size` is found as below and only capped at half the limit.
-Mock response scripts have no setting and run on the automatic limit.
+step runs on it held, with a held step's wait and status. The limit sizes no heap up front:
+`min_heap_size` is found as below and only capped by the limit.
+
+The step's `starting_heap_kib` setting (`Script.StartingHeap`, 32 to
+262,144) replaces that `min_heap_size`, for a single call, a run per
+record and a record worker alike, at most 1/32 of the limit: a
+collection copies the heap, the VM counts the copies, and a heap grows in
+larger steps from a larger start, so from an eighth a script held up to
+31 % fewer table rows before its limit and a record worker was stopped at
+limits the automatic start got through. The automatic start is capped at
+an eighth. A call with the setting is metered whatever it takes in, so the
+step's line shows the peak the setting is chosen by. The call
+holds it from its first instruction, so one over 1 MiB is claimed when it
+is more than the rest of the call's claim, in its place and at factor 1,
+with the same refusals as a raised limit; up to 1 MiB it is near the
+automatic start of a small body, which is not claimed either.
+The VM rounds `min_heap_size` up to its next heap size (at most 62 % more
+under 8 MiB, 20 % above); the claim is of the number set.
+Mock response scripts have neither setting and run on the automatic ones.
 
 `Script.Sandbox.run/4` runs each call in a process of its own, spawned
 with:
@@ -921,11 +937,11 @@ with:
   strings: one over 64 bytes is a reference-counted binary off the
   process heap, and without the flag `s = s .. s` grows without the
   limit ever seeing it.
-* `min_heap_size` of a word per two body bytes, from 98,304 words to
+* `min_heap_size` of the step's `starting_heap_kib`, or without one of a word per two body bytes, from 98,304 words to
   1,048,576 (a body of 2 MB; a larger one gets that or a word per four
   bytes, whichever is more; a body under 8 KB gets twelve words per
   byte, at least the 32,768 of any call; `Sandbox.presized_words/1`) and at most
-  half the limit, for a call that builds the whole body as
+  an eighth of the limit, for a call that builds the whole body as
   Lua values up front (the `:presize_heap` limit, which `Plugins.Script`
   sets for a source that calls the `xml` table or
   `json.decode(s, {lazy = false})`, and for a call whose body reaches it

@@ -93,8 +93,8 @@ defmodule Alternera.Plugins.Script.Editor do
   `"lua_editor:set"` event. Without JavaScript, or until the bundle has
   loaded, the textarea is shown and used as it is.
 
-  **Memory limit** (`advanced/1`) is the one setting drawn outside this
-  component: the pipeline editor puts it in the step card's **Advanced**
+  **Memory limit** and **Starting heap** (`advanced/1`) are the settings
+  drawn outside this component: the pipeline editor puts them in the step card's **Advanced**
   section, beside On failure and Timeout (the proxy's `Editor.StepBodies`,
   which asks an editor for `advanced/1` and the setting keys it shows,
   `advanced_keys/0`). Its events come here (`phx-target` names this
@@ -104,7 +104,9 @@ defmodule Alternera.Plugins.Script.Editor do
   no setting under Automatic, and the text as typed when it is no whole
   number, so the save refuses it by name. Body × is off in Stream mode,
   which holds no body, and switching to Stream takes it back to
-  Automatic. The setting's refusals show under it alone.
+  Automatic. Under it is **Starting heap** (`starting_heap_value`), a
+  number of KiB stored as `starting_heap_kib` (`Script.StartingHeap`),
+  no setting while it is empty. Each one's refusals show under it alone.
 
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
   which every DOM id and input name here starts with), `node_key`,
@@ -133,6 +135,7 @@ defmodule Alternera.Plugins.Script.Editor do
   alias Alternera.Plugins.Script.MemoryLimit
   alias Alternera.Plugins.Script.Reads
   alias Alternera.Plugins.Script.Starter
+  alias Alternera.Plugins.Script.StartingHeap
   alias Phoenix.LiveView.JS
 
   @impl true
@@ -376,6 +379,22 @@ defmodule Alternera.Plugins.Script.Editor do
       _other ->
         Logger.warning(
           "ScriptEditor: ignored a memory limit change: #{inspect(Map.keys(params))}"
+        )
+
+        {:noreply, socket}
+    end
+  end
+
+  # The Starting heap, as typed; empty is the automatic one.
+  def handle_event("starting_heap_value", params, socket) do
+    case Map.get(params, "#{socket.assigns.prefix}-starting-heap") do
+      value when is_binary(value) ->
+        settings = settings(socket.assigns.settings)
+        report(socket, put_number(settings, "starting_heap_kib", value))
+
+      _none ->
+        Logger.warning(
+          "ScriptEditor: ignored a starting heap change: #{inspect(Map.keys(params))}"
         )
 
         {:noreply, socket}
@@ -646,6 +665,12 @@ defmodule Alternera.Plugins.Script.Editor do
         _automatic -> base
       end
 
+    base =
+      case settings do
+        %{"starting_heap_kib" => kib} when kib != nil -> Map.put(base, "starting_heap_kib", kib)
+        _automatic -> base
+      end
+
     case settings do
       %{"targets" => rows} when is_list(rows) -> Map.put(base, "targets", rows)
       %{"target" => %{} = target} -> Map.put(base, "target", target)
@@ -806,6 +831,7 @@ defmodule Alternera.Plugins.Script.Editor do
   defp to_error?(%SettingError{key: [key | _]}), do: key in ["targets", "target"]
 
   defp memory_error?(error), do: SettingError.at?(error, ["memory_limit"])
+  defp heap_error?(error), do: SettingError.at?(error, ["starting_heap_kib"])
 
   defp to_words(message, rows) do
     message
@@ -886,13 +912,14 @@ defmodule Alternera.Plugins.Script.Editor do
 
   @doc "The setting keys `advanced/1` shows, so their refusal opens the section."
   @spec advanced_keys() :: [String.t()]
-  def advanced_keys, do: ["memory_limit"]
+  def advanced_keys, do: ["memory_limit", "starting_heap_kib"]
 
   @doc """
-  The step's Memory limit, for the step card's Advanced section: the mode
-  (Automatic, Flat, Body ×), its number, what it comes to, and what is
-  refused in it, as it is edited and after a refused save. `target` is
-  where its events go, this editor's component.
+  The step's Memory limit and Starting heap, for the step card's Advanced
+  section: the limit's mode (Automatic, Flat, Body ×) and number, the
+  heap's KiB, what each comes to, and what is refused in them, as they are
+  edited and after a refused save. `target` is where their events go, this
+  editor's component.
   """
   attr :prefix, :string, required: true
   attr :settings, :map, required: true
@@ -909,7 +936,11 @@ defmodule Alternera.Plugins.Script.Editor do
         number: if(is_map(limit), do: memory_number(limit, mode)),
         stream?: stream?(settings),
         messages: memory_messages(settings),
-        note: memory_note(mode, limit)
+        note: memory_note(mode, limit),
+        heap: settings["starting_heap_kib"],
+        heap_range: StartingHeap.range(),
+        heap_messages: heap_messages(settings),
+        heap_note: heap_note(settings["starting_heap_kib"], limit)
       )
 
     ~H"""
@@ -994,6 +1025,39 @@ defmodule Alternera.Plugins.Script.Editor do
         <li :for={message <- @messages}>{message}</li>
       </ul>
     </div>
+    <div id={"#{@prefix}-heap"} class="mt-3 space-y-1">
+      <label
+        for={"#{@prefix}-starting-heap"}
+        class="block text-xs font-medium text-gray-600 dark:text-gray-300"
+      >
+        Starting heap (KiB)
+      </label>
+      <input
+        type="number"
+        id={"#{@prefix}-starting-heap"}
+        name={"#{@prefix}-starting-heap"}
+        value={@heap}
+        min={elem(@heap_range, 0)}
+        max={elem(@heap_range, 1)}
+        step="1"
+        placeholder="Automatic"
+        aria-describedby={"#{@prefix}-heap-note"}
+        aria-invalid={@heap_messages != [] && "true"}
+        phx-change={JS.push("starting_heap_value", target: @target)}
+        phx-debounce="500"
+        class={["alternera-input-sm w-28", @heap_messages != [] && "alternera-input-error"]}
+      />
+      <p id={"#{@prefix}-heap-note"} class="text-xs text-gray-600 dark:text-gray-300">
+        {@heap_note}
+      </p>
+      <ul
+        :if={@heap_messages != []}
+        id={"#{@prefix}-heap-error"}
+        class="text-xs text-red-600 dark:text-red-400 space-y-1"
+      >
+        <li :for={message <- @heap_messages}>{message}</li>
+      </ul>
+    </div>
     """
   end
 
@@ -1012,6 +1076,31 @@ defmodule Alternera.Plugins.Script.Editor do
   end
 
   defp memory_messages(_automatic), do: []
+
+  # In the field's words, not the setting key's.
+  defp heap_messages(%{"starting_heap_kib" => _kib} = settings) do
+    for error <- Settings.errors(Script, settings), heap_error?(error) do
+      String.replace_prefix(error.message, "starting_heap_kib", "Starting heap")
+    end
+  end
+
+  defp heap_messages(_automatic), do: []
+
+  defp heap_note(nil, _limit) do
+    "The memory each call starts with: 256 KiB, or more when the script turns the whole body " <>
+      "into tables. A larger one can speed up a script that builds a lot."
+  end
+
+  # What a Flat limit allows is known here; the others follow the body.
+  defp heap_note(kib, %{"mode" => "flat", "mib" => mib})
+       when is_integer(kib) and is_integer(mib) and kib > mib * 32 do
+    "Held to #{mib * 32} KiB, 1/32 of the Memory limit."
+  end
+
+  defp heap_note(_kib, _limit) do
+    "Every call takes this at once, up to 1/32 of its memory limit. " <>
+      "Over 1024 KiB it is reserved before the script runs."
+  end
 
   defp memory_note("automatic", _limit) do
     "128 MiB for one call, or 128 × what the script takes in when that is more."
@@ -1050,11 +1139,14 @@ defmodule Alternera.Plugins.Script.Editor do
     each? = Reads.each?(parsed)
 
     rows = rows(settings)
-    # The Memory limit's stand under it, in Advanced (`advanced/1`).
-    {memory_keyed, keyed} = assigns |> keyed(settings) |> Enum.split_with(&memory_error?/1)
+    # The Memory limit's and the Starting heap's stand under them, in
+    # Advanced (`advanced/1`).
+    {advanced_keyed, keyed} =
+      assigns |> keyed(settings) |> Enum.split_with(&(memory_error?(&1) or heap_error?(&1)))
+
     # A save error the plugin does not key (one about the whole pipeline)
     # stays with the script's.
-    plain = if keyed == [] and memory_keyed == [], do: assigns.errors, else: []
+    plain = if keyed == [] and advanced_keyed == [], do: assigns.errors, else: []
     messages = Enum.map(keyed, &Settings.message(Script, &1)) ++ plain
     {error_line, error_message} = error_marker(messages)
     {to_keyed, source_keyed} = Enum.split_with(keyed, &to_error?/1)

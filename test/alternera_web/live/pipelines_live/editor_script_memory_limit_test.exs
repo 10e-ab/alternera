@@ -92,6 +92,37 @@ defmodule AlterneraWeb.PipelinesLive.EditorScriptMemoryLimitTest do
     assert stored_steps(ctx.pipeline, ctx.tenant) == []
   end
 
+  test "Starting heap takes KiB, empty is automatic, and a refusal shows under it", ctx do
+    view = open(ctx.conn, ctx.pipeline)
+    field = "#{@card}-starting-heap"
+    assert has_element?(view, "##{@card}-advanced-fields ##{field}[placeholder='Automatic']")
+    assert has_element?(view, ~s(##{field}[phx-change*='"target":"#pipeline-step-']))
+
+    type_into(view, field, "4096")
+    assert has_element?(view, "##{@card}-heap-note", "reserved before the script runs")
+
+    pick(view, "flat")
+    type_into(view, "#{@card}-memory-mib", "4")
+    assert has_element?(view, "##{@card}-heap-note", "Held to 128 KiB")
+    save(view, ctx.pipeline)
+    [%{"settings" => settings}] = stored_steps(ctx.pipeline, ctx.tenant)
+    assert settings["starting_heap_kib"] == 4096
+
+    capture_log(fn ->
+      type_into(view, field, "9")
+      assert has_element?(view, "##{@card}-heap-error", "Starting heap must be")
+      refute has_element?(view, "##{@card}-memory-error")
+      save(view, ctx.pipeline)
+    end)
+
+    assert has_element?(view, "##{@card}-advanced-toggle[aria-expanded='true']")
+
+    type_into(view, field, "")
+    save(view, ctx.pipeline)
+    [%{"settings" => settings}] = stored_steps(ctx.pipeline, ctx.tenant)
+    refute Map.has_key?(settings, "starting_heap_kib")
+  end
+
   test "switching to Stream drops Body × and turns it off", ctx do
     view = open(ctx.conn, ctx.pipeline)
     pick(view, "body")

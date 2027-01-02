@@ -10825,7 +10825,8 @@ that ran under a heap limit gets `memory_peak_bytes` and
 `memory_limit_bytes`, kept on the
 recorded step entry (`StepOutcomes`) and shown on the step's line beside
 its time. A Script call that takes in more than the inline threshold
-(`Plugin.Host.inline_threshold_bytes/0`) and a JSON path read of a
+(`Plugin.Host.inline_threshold_bytes/0`), or whose step sets a Starting
+heap, and a JSON path read of a
 spooled body are metered the same way, in their own processes, and their peak, noted in the process
 that waited for them (`HeapPeak.note/2`), reaches the step's outcome as
 a sandbox's reductions do; a step that holds both keeps the larger. A

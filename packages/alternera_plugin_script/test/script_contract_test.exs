@@ -47,7 +47,8 @@ defmodule Alternera.Plugins.ScriptContractTest do
         "direction" => "response",
         "language" => "lua",
         "source" => "return res.body",
-        "memory_limit" => %{"mode" => "body", "factor" => 32}
+        "memory_limit" => %{"mode" => "body", "factor" => 32},
+        "starting_heap_kib" => 2048
       },
       %{
         "direction" => "request",

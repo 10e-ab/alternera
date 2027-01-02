@@ -6,7 +6,8 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepBodies do
     * a plugin step (`step_body/1`): its plugin's editor (`step_editor/1`
       maps the plugin's `editor/0` to the LiveComponent), or why it has
       none, then its error policy and timeout behind Advanced, with what
-      its editor adds there (`advanced/1`, a Script step's Memory limit); on the
+      its editor adds there (`advanced/1`, a Script step's Memory limit
+      and Starting heap); on the
       pivot, the call (`NodeCard.upstream_node/1`) and, on a bare Upstream,
       "Cache its response";
     * a choice (`choice_body/1`): its branches, each with its When

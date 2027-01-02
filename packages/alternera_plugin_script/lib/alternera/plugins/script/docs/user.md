@@ -964,6 +964,42 @@ The setting covers this step's script. A pipeline it
 [calls](#calling-another-pipeline-from-a-script) runs its own steps under
 their own limits.
 
+### Starting heap
+
+**Starting heap (KiB)**, also under **Advanced**, sets how much memory
+each call of the script starts with. Left empty it is automatic: 256 KiB,
+or more when the script turns the whole body into tables (with `xml`,
+with `{lazy = false}`, or a small body with `json.decode`). Most scripts
+need no change.
+
+A script that outgrows what it starts with is paused to clear out unused
+memory and grow, again and again. Starting larger saves those pauses, so
+try it on a script that builds a lot from a small body:
+
+1. Set **Starting heap** to 256, the usual start. The step's line in an
+   execution now shows its peak memory for bodies of any size; without
+   the setting it does so only when the script takes in more than 64 KiB.
+   A [script per record](#a-script-per-record) in Stream mode shows none.
+2. Set it near that peak, and compare the step's time before and after.
+   The peak is never under the starting size, so a larger number than the
+   script needs shows as its peak.
+
+- Every call takes this memory at once, used or not. Over 1024 KiB it is
+  reserved from the proxy's [memory bound](pipelines.md#body-size) before
+  the script runs, as part of what the step reserves anyway when that is
+  more. Without room the step waits, and then fails with `memory_limit`.
+- It is never more than 1/32 of the call's [memory limit](#memory-limit):
+  4096 KiB at the default 128 MiB, 512 KiB at a **Flat** limit of 16 MiB.
+- A script close to its memory limit may reach it a little sooner with a
+  larger start, since the memory then grows in larger steps. Under a
+  limit of 8 MiB the difference can be a third.
+- It takes 32 to 262144 KiB, and is rounded up to the next size the
+  runtime has: by up to about 60 % for a small one (4096 KiB becomes
+  about 6500), by 20 % at most for a large one.
+
+In the step's settings it is `"starting_heap_kib": 2048`. A script per
+record takes it too, for the one process that maps the whole body.
+
 ## The error a script handles
 
 In a catch or On error a script reads the error it handles as `err`:

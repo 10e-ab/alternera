@@ -120,7 +120,7 @@ defmodule Alternera.Plugins.Script.MemoryLimit do
         }
       ],
       description:
-        ~s[The most memory one call of the script may use: {"mode": "flat", "mib": #{@default_mib}}, or {"mode": "body", "factor": #{@default_factor}}, a multiple of the bodies the script gets, at least #{@floor_mib} MiB (not in Stream mode). Absent: 128 MiB, or 128 times what the script takes in when that is more. At most #{ceiling_mib()} MiB on this node (Body ×: or the automatic limit when that is more); what is above the automatic limit is reserved from the proxy's memory before the script runs.]
+        ~s[The most memory one call of the script may use: {"mode": "flat", "mib": #{@default_mib}}, or {"mode": "body", "factor": #{@default_factor}}, a multiple of the bodies the script gets, at least #{@floor_mib} MiB (not in Stream mode). Absent: 128 MiB, or 128 times what the script takes in if more. At most #{ceiling_mib()} MiB on this node.]
     }
   end
 

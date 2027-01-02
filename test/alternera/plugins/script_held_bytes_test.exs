@@ -316,6 +316,68 @@ defmodule Alternera.Plugins.ScriptHeldBytesTest do
       end)
     end
 
+    test "a Starting heap over 1 MiB is reserved, in place of a smaller claim" do
+      start = fn kib, limit ->
+        settings = %{
+          "direction" => "response",
+          "source" => "return res.body",
+          "starting_heap_kib" => kib
+        }
+
+        settings = if limit, do: Map.put(settings, "memory_limit", limit), else: settings
+
+        ScriptStep.run(
+          "{}",
+          ScriptStep.init!(settings),
+          Map.put(@context, :phase, :response_body),
+          []
+        )
+      end
+
+      base = HeldBytesBudget.stats().held_bytes
+      room(5 * @mib)
+      assert elem(start.(4 * 1024, nil), 0) == :ok
+      assert elem(start.(4 * 1024, nil), 0) == :ok
+      assert HeldBytesBudget.stats().held_bytes == base
+      # 1/32 of 64 MiB: 2 are reserved, not 64.
+      room(3 * @mib)
+      assert elem(start.(64 * 1024, flat(64)), 0) == :ok
+
+      capture_log(fn ->
+        assert {:error, :memory_limit, message} = start.(4 * 1024, nil)
+        assert message =~ "Starting heap (4096 KiB) needs 4 MiB"
+      end)
+
+      HeldBytesBudget.set_limit(1)
+      assert elem(start.(1024, nil), 0) == :ok
+    end
+
+    test "a Stream step's Starting heap is reserved for its worker" do
+      opts =
+        ScriptStep.init!(%{
+          "direction" => "response",
+          "source" => "function each(r) return r end",
+          "starting_heap_kib" => 4 * 1024
+        })
+
+      base = HeldBytesBudget.stats().held_bytes
+      room(5 * @mib)
+      context = Map.put(@context, :phase, :response_body)
+      assert {:ok, [], {filter, state}} = ScriptStep.stream_init(opts, context)
+      assert {:ok, _out, state} = filter.chunk(~s([{"id": 1},), state)
+      assert HeldBytesBudget.stats().held_bytes == base + 4 * @mib
+
+      {:min_heap_size, words} =
+        state.worker.worker
+        |> Process.info(:garbage_collection)
+        |> elem(1)
+        |> List.keyfind(:min_heap_size, 0)
+
+      assert words * 8 >= 4 * @mib
+      filter.abort(:closed, state)
+      assert eventually(fn -> HeldBytesBudget.stats().held_bytes == base end)
+    end
+
     test "the node's ceiling is the installation's max_memory_mib" do
       before = Application.fetch_env(:alternera_plugin_script, :max_memory_mib)
       Application.put_env(:alternera_plugin_script, :max_memory_mib, 32)

@@ -4631,7 +4631,8 @@ sits under a **Help** toggle, `PipelinesLive.Editor.StepFields.disclosure/1`, th
 component the step card's Id & description toggle uses too.
 
 A plugin's editor may also export `advanced/1`, a function component for
-settings few steps change (the Script step's Memory limit is the only one).
+settings few steps change (the Script step's Memory limit and Starting heap
+are the only ones).
 `Editor.StepBodies` draws it in the card's Advanced section, outside the
 editor's LiveComponent, and `FlowStepEditor` in an Advanced group under it.
 It gets the editor's props, and its controls name the editor's root element

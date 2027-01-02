@@ -66,7 +66,11 @@ defmodule Alternera.Plugins.Script.Filter do
     %{
       opts: opts,
       env: env,
-      limits: [memory_limit: Map.get(opts, :memory_limit)] ++ stream_limits(context),
+      limits:
+        [
+          memory_limit: Map.get(opts, :memory_limit),
+          starting_heap_kib: Map.get(opts, :starting_heap_kib)
+        ] ++ stream_limits(context),
       deadline: System.monotonic_time(:millisecond) + stream_total_ms(context),
       scan: scan,
       mode: mode,
