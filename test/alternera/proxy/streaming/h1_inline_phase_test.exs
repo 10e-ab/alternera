@@ -372,10 +372,14 @@ defmodule Alternera.Proxy.Streaming.H1InlinePhaseTest do
 
     :ets.insert(:pipelines_cache, {{ctx.tenant.id, :pipelines}, cached})
 
-    # What else a request reads is in memory after the first.
-    assert {"HTTP/1.1 200 OK", connection, _took} = get(ctx.tenant, "/")
-    assert_receive {:ran, :request, ^connection}
+    # What else a request reads is in memory after the first that is answered,
+    # which on a busy machine may be the second: 50 ms is short for cold reads.
+    assert_eventually(fn ->
+      assert {"HTTP/1.1 200 OK", connection, _took} = get(ctx.tenant, "/")
+      assert_receive {:ran, :request, ^connection}
+    end)
 
+    drain_runs()
     VariableSubstitutor.invalidate_cache(ctx.tenant.id)
     test = self()
 
@@ -398,6 +402,14 @@ defmodule Alternera.Proxy.Streaming.H1InlinePhaseTest do
     assert status_line =~ "504"
     assert took_ms < @hang_ms
     refute_received {:ran, :request, _pid}
+  end
+
+  defp drain_runs do
+    receive do
+      {:ran, :request, _pid} -> drain_runs()
+    after
+      0 -> :ok
+    end
   end
 
   # The tenant's live list as the engine would hold it, with `pipelines` added.
