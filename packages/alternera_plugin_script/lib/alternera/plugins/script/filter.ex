@@ -37,6 +37,7 @@ defmodule Alternera.Plugins.Script.Filter do
   alias Alternera.Plugin.Provisional.Reads, as: ProxyReads
   alias Alternera.Plugins.Script.JsonPathSeek
   alias Alternera.Plugins.Script.Lua
+  alias Alternera.Plugins.Script.MemoryLimit
   alias Alternera.Plugins.Script.Sandbox
   alias Alternera.Plugins.Script.XmlRecordStream
 
@@ -65,7 +66,7 @@ defmodule Alternera.Plugins.Script.Filter do
     %{
       opts: opts,
       env: env,
-      limits: stream_limits(context),
+      limits: [memory_limit: Map.get(opts, :memory_limit)] ++ stream_limits(context),
       deadline: System.monotonic_time(:millisecond) + stream_total_ms(context),
       scan: scan,
       mode: mode,
@@ -88,6 +89,10 @@ defmodule Alternera.Plugins.Script.Filter do
       dropped: 0
     }
   end
+
+  @doc "Whether there is room now for what its worker would reserve (`Sandbox.records_room/1`)."
+  @spec room(map()) :: :ok | {:error, :busy | :limit, String.t()}
+  def room(%{limits: limits}), do: Sandbox.records_room(limits)
 
   @impl true
   def chunk(bytes, state), do: bytes |> chunk_bytes(state) |> typed()
@@ -315,7 +320,7 @@ defmodule Alternera.Plugins.Script.Filter do
 
         other ->
           stop_worker(state)
-          {:error, stream_error(other)}
+          {:error, stream_error(other, state)}
       end
     end
   end
@@ -371,7 +376,7 @@ defmodule Alternera.Plugins.Script.Filter do
         # the worker here, so no path that leaves it alive can leak it.
         other ->
           stop_worker(state)
-          {:error, stream_error(other)}
+          {:error, stream_error(other, state)}
       end
     end
   end
@@ -452,7 +457,7 @@ defmodule Alternera.Plugins.Script.Filter do
   defp ensure_worker(%{worker: nil} = state) do
     case Sandbox.start_records(state.opts.source, state.opts.hash, state.env, state.limits) do
       {:ok, worker} -> {:ok, %{state | worker: worker}}
-      other -> {:error, stream_error(other)}
+      other -> {:error, stream_error(other, state)}
     end
   end
 
@@ -480,6 +485,22 @@ defmodule Alternera.Plugins.Script.Filter do
   defp stop_worker(%{worker: nil}), do: :ok
   defp stop_worker(%{worker: worker}), do: Sandbox.stop_records(worker)
 
+  # What stopped the record worker, as the step's error: the memory limit
+  # it had under the step's setting, a limit whose reservation found no
+  # room (the head is on its way by then, so no status goes with it), or
+  # what `stream_error/1` words.
+  defp stream_error(:memory_limit, %{limits: limits}) do
+    message =
+      limits
+      |> Keyword.get(:memory_limit)
+      |> MemoryLimit.stopped(Sandbox.records_limit_bytes(limits), :stream)
+
+    {:script_error, message}
+  end
+
+  defp stream_error({:claim_refused, _kind, message}, _state), do: {:memory_limit, message}
+  defp stream_error(other, _state), do: stream_error(other)
+
   defp stream_error({:error, {:lua, message}}), do: {:script_error, message}
   defp stream_error({:error, {:crash, message}}), do: {:script_error, message}
   defp stream_error({:error, {:result, message}}), do: {:invalid_result, message}
@@ -494,7 +515,6 @@ defmodule Alternera.Plugins.Script.Filter do
   defp stream_error({:error, {:script_fail, type, message, _status}}), do: {type, message}
 
   defp stream_error(:timeout), do: :timeout
-  defp stream_error(:memory_limit), do: :memory_limit
 
   # The step's error for a filter that cannot go on, typed as the held
   # path types it (`settle/7`); bytes it cannot read are the body's
@@ -504,9 +524,6 @@ defmodule Alternera.Plugins.Script.Filter do
 
   defp typed({:error, :timeout}),
     do: {:error, :timeout, "the script ran past its time and was stopped"}
-
-  defp typed({:error, :memory_limit}),
-    do: {:error, :script_error, "the script went over its memory limit and was stopped"}
 
   defp typed({:error, {:not_json, reason}}),
     do: {:error, :malformed_body, "the body stopped being a JSON array (#{reason})"}

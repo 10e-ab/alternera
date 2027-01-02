@@ -5,7 +5,8 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepBodies do
 
     * a plugin step (`step_body/1`): its plugin's editor (`step_editor/1`
       maps the plugin's `editor/0` to the LiveComponent), or why it has
-      none, then its error policy and timeout behind Advanced; on the
+      none, then its error policy and timeout behind Advanced, with what
+      its editor adds there (`advanced/1`, a Script step's Memory limit); on the
       pivot, the call (`NodeCard.upstream_node/1`) and, on a bare Upstream,
       "Cache its response";
     * a choice (`choice_body/1`): its branches, each with its When
@@ -59,6 +60,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepBodies do
   alias AlterneraWeb.PipelinesLive.Plugins.ReturnEditor
   alias AlterneraWeb.PipelinesLive.Plugins.StoreEditor
   alias AlterneraWeb.PipelinesLive.Plugins.TransformEditor
+  alias Phoenix.LiveView.TagEngine
 
   # The fields each subsection of a card holds, as `data-editing-field`
   # marks them inside it: who is in one of them shows on the subsection's
@@ -100,6 +102,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepBodies do
       })
       |> assign(:advanced_fields, @advanced_fields)
       |> assign(:state, step_state(node.plugin))
+      |> assign_advanced_editor()
 
     # Only a plugin step's editor shows what Configuration steps set.
     assigns =
@@ -171,7 +174,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepBodies do
           />
           <.live_component
             module={step_editor(plugin)}
-            id={"#{@dom_prefix}pipeline-step-editor-#{@node.key}"}
+            id={@editor_id}
             prefix={@dom}
             node_key={@node.key}
             plugin={@node.plugin}
@@ -203,13 +206,7 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepBodies do
             }
             configured={ConfiguredByList.configured(@configured_by, @settings, @node.plugin)}
             pair={Map.get(@ctx.pairs, @node.key)}
-            setting_errors={
-              StepFields.setting_errors(
-                plugin,
-                @settings,
-                StepFields.settings_errors(@ctx.step_errors, @node.key)
-              )
-            }
+            setting_errors={@setting_errors}
             plugin_module={plugin}
             notify={@ctx.myself}
           />
@@ -241,7 +238,10 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepBodies do
       id={"#{@dom}-advanced"}
       label="Advanced"
       fold="advanced"
-      error?={not is_nil(StepFields.field_error(@ctx.field_errors, @node.key, :timeout_ms))}
+      error?={
+        not is_nil(StepFields.field_error(@ctx.field_errors, @node.key, :timeout_ms)) or
+          advanced_refused?(@advanced_editor, @setting_errors)
+      }
       class="mt-2"
       node={@node_id}
       fields={@advanced_fields}
@@ -306,7 +306,78 @@ defmodule AlterneraWeb.PipelinesLive.Editor.StepBodies do
           />
         </div>
       </div>
+      <%!-- Part of the plugin's settings, the one field they travel as. --%>
+      <div
+        :if={@advanced_editor}
+        id={"#{@dom}-advanced-settings"}
+        data-editing-node={@node_id}
+        data-editing-field="settings"
+        class="mt-3"
+      >
+        <.advanced_settings
+          editor={@advanced_editor}
+          editor_id={@editor_id}
+          prefix={@dom}
+          settings={@settings}
+        />
+      </div>
     </StepFields.disclosure>
+    """
+  end
+
+  # The plugin step's editor: its DOM id, its module when it has settings
+  # for the Advanced section, and what the save refused in the settings.
+  defp assign_advanced_editor(%{state: {:ok, plugin}} = assigns)
+       when plugin not in [Constructs.Continue, Constructs.Upstream] do
+    errors = StepFields.settings_errors(assigns.ctx.step_errors, assigns.node.key)
+
+    assign(assigns,
+      editor_id: "#{assigns.dom_prefix}pipeline-step-editor-#{assigns.node.key}",
+      advanced_editor: advanced_editor(step_editor(plugin)),
+      setting_errors: StepFields.setting_errors(plugin, assigns.settings, errors)
+    )
+  end
+
+  defp assign_advanced_editor(assigns),
+    do: assign(assigns, editor_id: nil, advanced_editor: nil, setting_errors: [])
+
+  @doc """
+  `editor`, a step editor's module, when it has settings of its own for the
+  Advanced section, else nil: it then exports `advanced/1`, a function
+  component given `prefix`, `settings` and `target` (where its events go),
+  and `advanced_keys/0`, the keys of the settings that shows.
+  """
+  @spec advanced_editor(module() | nil) :: module() | nil
+  def advanced_editor(nil), do: nil
+
+  def advanced_editor(editor) do
+    if Code.ensure_loaded?(editor) and function_exported?(editor, :advanced, 1), do: editor
+  end
+
+  @doc "Whether `errors` (`StepFields.setting_errors/3`) hold one in those settings: the section then opens."
+  @spec advanced_refused?(module() | nil, [Alternera.Plugin.SettingError.t()]) :: boolean()
+  def advanced_refused?(nil, _errors), do: false
+
+  def advanced_refused?(editor, errors),
+    do: Enum.any?(errors, &(List.first(&1.key) in editor.advanced_keys()))
+
+  @doc """
+  What a step editor draws in the Advanced section (`advanced_editor/1`).
+  Its events go to the editor's own component, whose root element has
+  `editor_id`, which lays them over the settings as they stand.
+  """
+  attr :editor, :atom, required: true
+  attr :editor_id, :string, required: true
+  attr :prefix, :string, required: true
+  attr :settings, :map, required: true
+
+  def advanced_settings(assigns) do
+    ~H"""
+    {TagEngine.component(
+      Function.capture(@editor, :advanced, 1),
+      [prefix: @prefix, settings: @settings, target: "##{@editor_id}"],
+      {__MODULE__, __ENV__.function, __ENV__.file, __ENV__.line}
+    )}
     """
   end
 

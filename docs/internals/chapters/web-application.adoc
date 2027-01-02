@@ -4630,6 +4630,17 @@ hook remembers a step editor's help (`pipelineEditor.help.script`), which
 sits under a **Help** toggle, `PipelinesLive.Editor.StepFields.disclosure/1`, the
 component the step card's Id & description toggle uses too.
 
+A plugin's editor may also export `advanced/1`, a function component for
+settings few steps change (the Script step's Memory limit is the only one).
+`Editor.StepBodies` draws it in the card's Advanced section, outside the
+editor's LiveComponent, and `FlowStepEditor` in an Advanced group under it.
+It gets the editor's props, and its controls name the editor's root element
+in `phx-target`, so their events reach that component, which alone holds
+the settings as typed; an input gives the target in its `JS.push/2`
+instead, since the client sends a plain `phx-change` to the target of the
+input's form. A refused save keyed at one of the editor's
+`advanced_keys/0` opens the section.
+
 The step cards' folds are remembered apart, per pipeline, by the
 `PipelineFolds` hook (`assets/js/hooks/pipeline_folds.js`, its logic in
 `pipeline_folds_state.js`) on `#pipeline-steps`: one `localStorage`

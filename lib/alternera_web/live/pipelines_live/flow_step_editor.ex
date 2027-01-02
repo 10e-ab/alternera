@@ -495,6 +495,33 @@ defmodule AlterneraWeb.PipelinesLive.FlowStepEditor do
                 pair={pair(@node, @flow.flow)}
                 notify={@myself}
               />
+              <%!-- On failure and the timeout are in the flow's details;
+                   here only what the plugin's editor has for Advanced. --%>
+              <StepFields.disclosure
+                :if={StepBodies.advanced_editor(module)}
+                id={"#{@id}-#{@generation}-advanced"}
+                label="Advanced"
+                error?={
+                  StepBodies.advanced_refused?(
+                    module,
+                    StepFields.setting_errors(
+                      @plugin_module,
+                      @latest || Draft.editor_settings(@node.plugin, @node.settings, @node.side),
+                      @errors
+                    )
+                  )
+                }
+                class="mt-2"
+              >
+                <StepBodies.advanced_settings
+                  editor={module}
+                  editor_id={"#{@id}-plugin-#{@generation}"}
+                  prefix={"#{@id}-#{@generation}"}
+                  settings={
+                    @latest || Draft.editor_settings(@node.plugin, @node.settings, @node.side)
+                  }
+                />
+              </StepFields.disclosure>
             </fieldset>
             <ConfiguredByList.configured_by
               id={"#{@id}-configured-by"}

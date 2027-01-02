@@ -179,7 +179,10 @@ defmodule Alternera.Mcp.PipelineGuide do
     """,
     "script" => """
     settings: {"language": "lua", "source": "<Lua>", "target": <location>,
-    "mode": "stream" | "full_body"}
+    "mode": "stream" | "full_body",
+    "memory_limit": {"mode": "flat", "mib": 64} | {"mode": "body", "factor": 64}}
+    memory_limit is the most memory one call may use; leave it out unless
+    a script fails on its memory limit or should be held to less.
     mode stream: the source defines each(item), called per element as the
     body arrives (never held whole); full_body: the script runs once on
     the whole body. A source that does not fit its mode is refused, and

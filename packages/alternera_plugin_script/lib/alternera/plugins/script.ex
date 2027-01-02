@@ -69,7 +69,8 @@ defmodule Alternera.Plugins.Script do
   time left (`time_left_ms` in its context: its `timeout_ms`, default
   10 s, or the pipeline's budget left, whichever is less). What a limit or
   an error stops is the step's failure: `timeout` for the wall clock,
-  `script_error` for the memory limit and an error in the script
+  `script_error` for the memory limit (the step's `memory_limit`,
+  `Script.MemoryLimit`) and an error in the script
   (`"line N: …"`); each is logged with the tenant, the pipeline and the
   step, never the body, and the step's error policy decides what follows
   (a stored step migrated to `continue` goes on as it always did).
@@ -123,6 +124,7 @@ defmodule Alternera.Plugins.Script do
   alias Alternera.Plugins.Script.LinkNames
   alias Alternera.Plugins.Script.LogText
   alias Alternera.Plugins.Script.Lua
+  alias Alternera.Plugins.Script.MemoryLimit
   alias Alternera.Plugins.Script.Omit
   alias Alternera.Plugins.Script.Reads
   alias Alternera.Plugins.Script.Rename
@@ -200,6 +202,10 @@ defmodule Alternera.Plugins.Script do
   @file_working_set 3 * Lua.file_chunk_bytes() +
                       (Lua.reset_bytes() + Lua.record_allowance_bytes()) *
                         Lua.record_worst_factor()
+
+  # The most of a body held in a file that run holds at once: a chunk read,
+  # a reset window of records and one record up to the ceiling.
+  @file_window_bytes Lua.file_chunk_bytes() + Lua.reset_bytes() + Lua.record_ceiling_bytes()
 
   @decoding ["json.decode", "xml.", "req.json", "res.json"]
   @char_list ~r/\b(upper|lower|reverse)\s*\(|gsub\s*\([^\n]*\bfunction\b/
@@ -581,8 +587,20 @@ defmodule Alternera.Plugins.Script do
 
     if phase in [:request_body, :response_body] and Map.get(context, :body_held?) != true do
       context = Map.put(context, :view, view(inputs, opts))
-      env = env(nil, opts, context, :value)
-      {:stream, [], {Filter, Filter.new(opts, env, context)}, []}
+      state = Filter.new(opts, env(nil, opts, context, :value), context)
+
+      # No room now for what the step's Memory limit would reserve: said
+      # here, before the head goes out, the runner holds the body and runs
+      # the step on it, which waits for room as any held step does and can
+      # fail with a status. A worker that finds none later cuts the body.
+      case Filter.room(state) do
+        :ok ->
+          {:stream, [], {Filter, state}, []}
+
+        {:error, _kind, message} ->
+          warn(context, "does not stream: #{message}")
+          {:error, :memory_limit, message}
+      end
     else
       run(inputs, opts, context)
     end
@@ -792,6 +810,7 @@ defmodule Alternera.Plugins.Script do
     |> Map.get(:script_limits, [])
     |> Keyword.put_new(:claim_factor, claim_factor(opts, env.mode))
     |> Keyword.put_new(:presize_heap, presize_heap(opts, env.mode))
+    |> Keyword.put_new(:memory_limit, Map.get(opts, :memory_limit))
     # The tenant's script cache keeps the state.
     |> Keyword.put_new(:tenant_id, Map.get(context, :tenant_id))
     |> then(fn limits ->
@@ -856,7 +875,7 @@ defmodule Alternera.Plugins.Script do
   defp run_source(original, auto, env, limits, calls, context \\ %{})
 
   defp run_source({source, hash}, nil, env, limits, calls, _context),
-    do: Sandbox.run_with_calls(source, hash, env, limits, calls)
+    do: source |> Sandbox.run_with_calls(hash, env, limits, calls) |> at_limit(env, limits)
 
   defp run_source(original, %{source: source, hash: hash}, env, limits, calls, context) do
     own = Map.get(env, env.own) || %{}
@@ -866,7 +885,12 @@ defmodule Alternera.Plugins.Script do
     {records_env, auto_limits, spool} =
       records_run(env, file, limits, Map.get(context, :body_spool))
 
-    case Sandbox.run_with_calls(source, hash, records_env, auto_limits, calls) do
+    ran =
+      source
+      |> Sandbox.run_with_calls(hash, records_env, auto_limits, calls)
+      |> at_limit(records_env, auto_limits)
+
+    case ran do
       {{:skip, _reason}, calls} ->
         spent = System.monotonic_time(:millisecond) - started
         body = if Body.file?(file), do: Body.read(file), else: file
@@ -878,6 +902,16 @@ defmodule Alternera.Plugins.Script do
         {without_counts(result), calls}
     end
   end
+
+  # A run stopped at its memory limit, with the limit it had: the step's
+  # error says it, and a run per record and the script as written have
+  # different ones.
+  defp at_limit({:memory_limit, calls}, env, limits),
+    do:
+      {{:memory_limit, Sandbox.limit_bytes(env, limits), Sandbox.automatic_bytes(env, limits)},
+       calls}
+
+  defp at_limit(ran, _env, _limits), do: ran
 
   # The env and limits of a per-record run: on a body in memory at
   # `@record_factor`; on one held in a file with its spool and a fixed
@@ -905,6 +939,7 @@ defmodule Alternera.Plugins.Script do
           limits
           |> Keyword.put(:claim_bytes, file_claim_bytes(size))
           |> Keyword.put_new(:max_heap_words, file_heap_words(env))
+          |> Keyword.put(:held_body_bytes, @file_window_bytes)
 
         {records_env, limits, spool}
 
@@ -927,11 +962,8 @@ defmodule Alternera.Plugins.Script do
   # The heap limit of a run per record on a body held in a file
   # (`StepHeap.max_words/1`): sized by what the call takes in besides that
   # body (variables, step outputs, the other message's body) and the most
-  # of the body it holds at once, a chunk read, a reset window of records
-  # and one record up to the ceiling. Sized by the file instead, a 50 MB
+  # of the body it holds at once (`@file_window_bytes`). Sized by the file instead, a 50 MB
   # body would let one run grow to gigabytes on its fixed claim.
-  @file_window_bytes Lua.file_chunk_bytes() + Lua.reset_bytes() + Lua.record_ceiling_bytes()
-
   defp file_heap_words(env) do
     without_body = Map.update!(env, env.own, &Map.delete(&1, :body))
     StepHeap.max_words(Sandbox.input_bytes(without_body) + @file_window_bytes)
@@ -1069,6 +1101,14 @@ defmodule Alternera.Plugins.Script do
     {:ok, write ++ type_write, summary}
   end
 
+  defp settle({:memory_limit, bytes, automatic}, opts, _place, _elapsed, limits, context) do
+    mib = MemoryLimit.mib_up(bytes)
+    warn(context, "went over its memory limit (#{mib} MiB) and was stopped")
+    limit = Keyword.get(limits, :memory_limit)
+    mode = Map.get(opts, :mode, :full_body)
+    {:error, :script_error, MemoryLimit.stopped(limit, bytes, mode, automatic)}
+  end
+
   defp settle(failure, _opts, _place, _elapsed, limits, context),
     do: settle_failure(failure, limits, context)
 
@@ -1137,7 +1177,14 @@ defmodule Alternera.Plugins.Script do
 
   # The application had no room for what the call takes in
   # (`Plugin.Host.claim_held_bytes/2`): its load now, 503 with a
-  # `Retry-After` for a request, or what the step loads could never fit.
+  # `Retry-After` for a request, or what the step loads could never fit, or
+  # what its Memory limit lets it use could not (`:limit`): the step's own
+  # fault, whatever the body, so no status of a body's or of the load's.
+  defp settle_failure({:claim_refused, :limit, message}, _limits, context) do
+    warn(context, "was not run: #{message}")
+    {:error, :memory_limit, message}
+  end
+
   defp settle_failure({:claim_refused, kind, message}, _limits, context) do
     warn(context, "was not run: #{message}")
     claim_refused(kind, message, Map.get(context, :phase))
@@ -1152,10 +1199,6 @@ defmodule Alternera.Plugins.Script do
         limit = Keyword.get(limits, :timeout_ms, Sandbox.timeout_ms())
         warn(context, "ran past its #{limit} ms limit and was stopped")
         {:error, :timeout, "the script ran past its #{limit} ms limit and was stopped"}
-
-      :memory_limit ->
-        warn(context, "went over its memory limit and was stopped")
-        {:error, :script_error, "the script went over its memory limit and was stopped"}
 
       # The message is the script's own `error()` text: cut and escaped
       # for the log, whole in the step's error.
@@ -1352,6 +1395,9 @@ defmodule Alternera.Plugins.Script do
   def describe(settings), do: Settings.describe(settings)
 
   @impl true
+  def installation_schema, do: [MemoryLimit.installation_field()]
+
+  @impl true
   def settings_schema do
     [
       %{
@@ -1378,7 +1424,7 @@ defmodule Alternera.Plugins.Script do
         required: false,
         max_length: Settings.max_source_bytes(),
         description:
-          "The script, at most #{div(Settings.max_source_bytes(), 1024)} KiB; it must compile. It reads `req`, the request, and in After `res`, the response: each has `headers` (lower-case names), `body` (a string, nil when not held) and `content_type`, and `req` has `query` and the request facts a template reads: `path` (`${path}`, no query, after any earlier Rewrite), `method`, `request_id`, `timestamp` (Unix seconds, a number), `client_ip` and `client_cert` (a reverse site's verified client certificate, a table of `subject`, `issuer`, `common_name`, `sans`, `serial`, `fingerprint` and `not_after`, nil without one) and `caller` (the signed-in caller, a table of `id`, `name`, `method`, `subject`, `issuer`, `groups` and `scopes`, each left out when it has none, nil for an anonymous caller); assigning to any of these changes nothing; `vars` holds this pipeline's variables (each pipeline has its own), and in a catch or On error `err` the error it handles; it may set named values in its global `outputs` table (`outputs.order_id = 42`) for `targets` outputs rows. It returns what goes to `target`: a string for a body, a header or a query parameter, any JSON value for a variable; nil leaves it unchanged, anything else fails the step. A body target is the whole body, never a path in it. For a body target, a second return value, a string, replaces the Content-Type header (`return json.encode(v), \"application/json\"`); without one the header stays, unless the body is exactly what `json.encode` or `xml.encode` returned: it then becomes application/json or application/xml, when the header is not already of that kind; for any other target it is ignored. The bodies the step holds follow from what its text reads. JSON goes through `json.decode(req.body)` and `json.encode(value)`, XML through `xml.decode(res.body)` (an element tree of name, attrs and children; a DOCTYPE is refused) and `xml.encode(tree)`, with `xml.find`, `xml.findall`, `xml.text`, `xml.attr`, `xml.element` and `xml.totable`. `pipeline.call(\"<name>\", inputs)` runs another pipeline of the tenant on the exchange, with `inputs` (an optional table) as its `input`, and returns its result (what its Return step names, or what its last producing step made), or true when it has none; its failure is the step's. In a called pipeline the global `input` holds the inputs its caller passed. Each call has the step's timeout (default 10 s) and a memory limit; an error or a limit fails the step. Without a source the step does nothing."
+          "The script, at most #{div(Settings.max_source_bytes(), 1024)} KiB; it must compile. It reads `req`, the request, and in After `res`, the response: each has `headers` (lower-case names), `body` (a string, nil when not held) and `content_type`, and `req` has `query` and the request facts a template reads: `path` (`${path}`, no query, after any earlier Rewrite), `method`, `request_id`, `timestamp` (Unix seconds, a number), `client_ip` and `client_cert` (a reverse site's verified client certificate, a table of `subject`, `issuer`, `common_name`, `sans`, `serial`, `fingerprint` and `not_after`, nil without one) and `caller` (the signed-in caller, a table of `id`, `name`, `method`, `subject`, `issuer`, `groups` and `scopes`, each left out when it has none, nil for an anonymous caller); assigning to any of these changes nothing; `vars` holds this pipeline's variables (each pipeline has its own), and in a catch or On error `err` the error it handles; it may set named values in its global `outputs` table (`outputs.order_id = 42`) for `targets` outputs rows. It returns what goes to `target`: a string for a body, a header or a query parameter, any JSON value for a variable; nil leaves it unchanged, anything else fails the step. A body target is the whole body, never a path in it. For a body target, a second return value, a string, replaces the Content-Type header (`return json.encode(v), \"application/json\"`); without one the header stays, unless the body is exactly what `json.encode` or `xml.encode` returned: it then becomes application/json or application/xml, when the header is not already of that kind; for any other target it is ignored. The bodies the step holds follow from what its text reads. JSON goes through `json.decode(req.body)` and `json.encode(value)`, XML through `xml.decode(res.body)` (an element tree of name, attrs and children; a DOCTYPE is refused) and `xml.encode(tree)`, with `xml.find`, `xml.findall`, `xml.text`, `xml.attr`, `xml.element` and `xml.totable`. `pipeline.call(\"<name>\", inputs)` runs another pipeline of the tenant on the exchange, with `inputs` (an optional table) as its `input`, and returns its result (what its Return step names, or what its last producing step made), or true when it has none; its failure is the step's. In a called pipeline the global `input` holds the inputs its caller passed. Each call has the step's timeout (default 10 s) and a memory limit (`memory_limit`); an error or a limit fails the step. Without a source the step does nothing."
       },
       %{
         key: "mode",
@@ -1389,6 +1435,7 @@ defmodule Alternera.Plugins.Script do
         description:
           "`stream`: a record script, whose `each` is called per element of the body's array as it arrives, so the body is never held whole; `full_body`: the script runs once on the whole body, held for it. Absent, the source's: `stream` when it defines `each`. A source that does not match its mode is refused."
       },
+      MemoryLimit.schema_field(),
       %{
         key: "outputs",
         configurable: false,

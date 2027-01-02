@@ -14,9 +14,12 @@ defmodule Alternera.Plugins.ScriptHeldBytesTest do
 
   import ExUnit.CaptureLog
 
+  alias Alternera.Pipelines.Runner
   alias Alternera.Plugin.Provisional.HeapPeak
   alias Alternera.Plugin.Provisional.StepHeap
+  alias Alternera.Plugin.Settings
   alias Alternera.Plugins.Script
+  alias Alternera.Plugins.Script.MemoryLimit
   alias Alternera.Proxy.HeldBytesBudget
   alias Alternera.ScriptStep
 
@@ -165,6 +168,183 @@ defmodule Alternera.Plugins.ScriptHeldBytesTest do
       assert {:error, "body_too_large", _message, %{status: 502}} =
                run("response", body, :response_body, @mapping)
     end)
+  end
+
+  describe "a step's Memory limit" do
+    @mib 1_048_576
+
+    defp run_limited(memory_limit, body, source \\ "return res.body", phase \\ :response_body) do
+      direction = if phase == :request_body, do: "request", else: "response"
+
+      opts =
+        ScriptStep.init!(%{
+          "direction" => direction,
+          "language" => "lua",
+          "source" => source,
+          "memory_limit" => memory_limit
+        })
+
+      ScriptStep.run(body, opts, Map.put(@context, :phase, phase), [])
+    end
+
+    defp flat(mib), do: %{"mode" => "flat", "mib" => mib}
+
+    # Leaves `bytes` of room on top of what is held.
+    defp room(bytes), do: HeldBytesBudget.set_limit(HeldBytesBudget.stats().held_bytes + bytes)
+
+    test "above the automatic limit reserves the difference while the script runs" do
+      base = HeldBytesBudget.stats().held_bytes
+
+      # 200 MiB is 72 over the automatic 128. Twice, so it was given back.
+      room(73 * @mib)
+      assert elem(run_limited(flat(200), "{}"), 0) == :ok
+      assert elem(run_limited(flat(200), "{}"), 0) == :ok
+      assert HeldBytesBudget.stats().held_bytes == base
+
+      # Body × over it does the same: 200 MiB against 128.
+      assert elem(run_limited(%{"mode" => "body", "factor" => 200}, large()), 0) == :ok
+    end
+
+    test "within the automatic limit a small call reserves nothing" do
+      HeldBytesBudget.set_limit(1)
+      assert elem(run_limited(flat(128), "{}"), 0) == :ok
+      assert elem(run_limited(flat(16), "{}"), 0) == :ok
+    end
+
+    test "with no room now it fails as memory_limit, 503 for a request, naming the setting" do
+      room(80 * @mib)
+      {:ok, taken} = HeldBytesBudget.claim(20 * @mib)
+      on_exit(fn -> HeldBytesBudget.release(taken) end)
+
+      capture_log(fn ->
+        assert {:error, "memory_limit", message, %{status: 503, retry_after_ms: _}} =
+                 run_limited(flat(200), "{}", "return req.body", :request_body)
+
+        assert message =~ "Memory limit (Flat 200 MiB)"
+        assert message =~ "72 MiB of the proxy's memory"
+        assert message =~ "no room for it now"
+      end)
+    end
+
+    test "one the whole budget could never take is the step's fault, not the body's" do
+      HeldBytesBudget.set_limit(50 * @mib)
+
+      capture_log(fn ->
+        assert {:error, :memory_limit, message} = run_limited(flat(200), "{}")
+        assert message =~ "more than it has set aside for pipelines"
+      end)
+    end
+
+    test "below what the call would reserve, it reserves the limit" do
+      # 22 MB for the decoding script; held to 10 MiB, it fits in 11.
+      source = "local t = json.decode(res.body) return res.body"
+      body = Jason.encode!(%{"pad" => :binary.copy("x", 1_000_000)})
+      room(11 * @mib)
+
+      capture_log(fn ->
+        assert {:error, "body_too_large", _message, _extras} =
+                 run("response", body, :response_body, source)
+      end)
+
+      assert elem(run_limited(flat(10), body, source), 0) == :ok
+    end
+
+    test "in Stream mode the difference is reserved until the stream ends" do
+      opts =
+        ScriptStep.init!(%{
+          "direction" => "response",
+          "language" => "lua",
+          "source" => "function each(r) return r end",
+          "memory_limit" => flat(200)
+        })
+
+      base = HeldBytesBudget.stats().held_bytes
+      room(73 * @mib)
+      context = Map.put(@context, :phase, :response_body)
+      assert {:ok, [], {filter, state}} = ScriptStep.stream_init(opts, context)
+      assert {:ok, [], {_filter, waiting}} = ScriptStep.stream_init(opts, context)
+      # The starts only asked.
+      assert HeldBytesBudget.stats().held_bytes == base
+      assert {:ok, _out, state} = filter.chunk(~s([{"id": 1},), state)
+      assert HeldBytesBudget.stats().held_bytes == base + 72 * @mib
+
+      # A second stream finds no room, and says so before its head is out.
+      capture_log(fn ->
+        assert {:error, :memory_limit, message} = ScriptStep.stream_init(opts, context)
+        assert message =~ "Memory limit (Flat 200 MiB)"
+
+        # One whose room went after its start fails at its first record.
+        assert {:error, :memory_limit, _message} = filter.chunk(~s([{"id": 1},), waiting)
+      end)
+
+      # The client goes away: the worker's claim is given back.
+      filter.abort(:closed, state)
+      assert eventually(fn -> HeldBytesBudget.stats().held_bytes == base end)
+    end
+
+    test "a Stream step that finds no room has its body held, and then fails with a status" do
+      settings = %{
+        "language" => "lua",
+        "source" => "function each(r) return r end",
+        "memory_limit" => flat(200)
+      }
+
+      sections = %{on_receive: [%{"id" => "map", "plugin" => "script", "settings" => settings}]}
+      scope = Map.take(@context, [:tenant_id, :pipeline_id, :pipeline_name])
+
+      pipelines = [
+        Map.merge(
+          %{id: @context.pipeline_id, name: "script", tenant_id: @context.tenant_id},
+          Runner.prepare(sections, scope)
+        )
+      ]
+
+      exchange = Runner.exchange(%{method: "POST", headers: [], url: "http://a.test/"})
+      json = "application/json"
+      plan = fn -> Runner.plan_body(pipelines, :request_body, exchange, json) end
+
+      room(80 * @mib)
+      assert {:stream, _plan} = plan.()
+      {:ok, taken} = HeldBytesBudget.claim(20 * @mib)
+      on_exit(fn -> HeldBytesBudget.release(taken) end)
+
+      capture_log(fn ->
+        assert {:hold, _reason} = plan.()
+
+        result = Runner.run_body(pipelines, :request_body, ~s([{"id": 1}]), json, exchange)
+        assert %{status: :error, error: %{type: "memory_limit"}} = result
+      end)
+    end
+
+    test "the node's ceiling is the installation's max_memory_mib" do
+      before = Application.fetch_env(:alternera_plugin_script, :max_memory_mib)
+      Application.put_env(:alternera_plugin_script, :max_memory_mib, 32)
+
+      on_exit(fn ->
+        case before do
+          {:ok, mib} -> Application.put_env(:alternera_plugin_script, :max_memory_mib, mib)
+          :error -> Application.delete_env(:alternera_plugin_script, :max_memory_mib)
+        end
+      end)
+
+      settings = %{"direction" => "response", "source" => "return res.body"}
+
+      assert {:error, _refused} = Script.init(Map.put(settings, "memory_limit", flat(33)))
+      assert {:ok, _opts} = Script.init(Map.put(settings, "memory_limit", flat(32)))
+
+      # A step saved under a higher ceiling still loads, held to this one.
+      stored = Map.put(settings, "memory_limit", flat(64))
+      assert {:ok, %{memory_limit: limit}, [_skipped]} = Settings.load(Script, stored)
+      assert MemoryLimit.bytes(limit, 0) == 32 * @mib
+    end
+
+    defp eventually(check, tries \\ 100) do
+      cond do
+        check.() -> true
+        tries == 0 -> false
+        true -> Process.sleep(10) && eventually(check, tries - 1)
+      end
+    end
   end
 
   test "the factor follows the source" do

@@ -72,7 +72,11 @@ defmodule Alternera.Plugins.Script.Sandbox do
   The limits are module attributes, not tenant settings: 10 s (a Script
   step passes its own time left, `timeout_ms` or the pipeline's budget,
   `Plugins.Script.run/4`), and a heap of 16 words per body byte, at least
-  16 Mi words (128 MiB on a 64-bit VM).
+  16 Mi words (128 MiB on a 64-bit VM), unless the step sets its own
+  (`:memory_limit`, `Script.MemoryLimit`). What such a limit allows above
+  that is claimed from the application's memory with the rest of the call's
+  claim, and a limit below the claim lowers it: no call reserves more than
+  it may use.
   Measured, a 1.8 MB body of 1,700 objects of 30 fields mapped by a script
   peaks between 15 and 16 Mi words.
 
@@ -95,6 +99,7 @@ defmodule Alternera.Plugins.Script.Sandbox do
   alias Alternera.Plugin.Provisional.StepHeap
   alias Alternera.Plugins.Script.Cache
   alias Alternera.Plugins.Script.Lua
+  alias Alternera.Plugins.Script.MemoryLimit
   alias Alternera.Plugins.Script.Reaper
   alias Alternera.Plugins.Script.ReaperTable
 
@@ -134,7 +139,7 @@ defmodule Alternera.Plugins.Script.Sandbox do
           {:ok, term(), String.t() | nil}
           | {:skip, :no_result}
           | {:error, {:lua | :result | :crash, String.t()}}
-          | {:claim_refused, :busy | :size, String.t()}
+          | {:claim_refused, :busy | :size | :limit, String.t()}
           | :timeout
           | :memory_limit
 
@@ -146,7 +151,11 @@ defmodule Alternera.Plugins.Script.Sandbox do
   Runs the script `source` (hashed `hash`) within `env` (`Script.Lua.env/0`:
   the request and response it reads, the variables, the kind of result),
   in a limited process. `limits` overrides `:timeout_ms` and
-  `:max_heap_words` (tests use small ones), `:cache` (the
+  `:max_heap_words` (tests use small ones), takes the step's
+  `:memory_limit` (`Script.MemoryLimit`, nil for the automatic one; it goes
+  before `:max_heap_words`), `:held_body_bytes` (the most of its own body
+  the run holds at once, for a run per record on a body held in a file,
+  which a Body × limit then raises only by what it multiplies that to), `:cache` (the
   `Script.Cache` to use), `:tenant_id` (whose entries in it keep the
   state; none for a call outside a tenant), `:reaper` (the
   `Script.Reaper`) and `:reaper_table` (its `Script.ReaperTable`).
@@ -177,11 +186,12 @@ defmodule Alternera.Plugins.Script.Sandbox do
     # The memory limit, and the claim on the application's memory
     # (`Plugin.Host.claim_held_bytes/2`), are sized from what the call gets.
     body_bytes = input_bytes(env)
+    max_heap = max_heap_words(env, body_bytes, limits)
 
-    case claim(body_bytes, limits) do
+    case claim(body_bytes, max_heap, limits) do
       {:ok, claim} ->
         try do
-          run_claimed(source, hash, env, limits, calls, body_bytes)
+          run_claimed(source, hash, env, limits, calls, {body_bytes, max_heap})
         after
           Host.release_held_bytes(claim)
         end
@@ -191,22 +201,121 @@ defmodule Alternera.Plugins.Script.Sandbox do
     end
   end
 
-  # `:claim_factor` bytes per byte taken in, or `:claim_bytes` whatever the
-  # size: a script run per record on a body held in a file claims a fixed
-  # working set (`Plugins.Script`), noted as a factor of 1.
-  defp claim(body_bytes, limits) do
-    case Keyword.fetch(limits, :claim_bytes) do
-      {:ok, bytes} -> Host.claim_held_bytes(bytes, 1)
-      :error -> Host.claim_held_bytes(body_bytes, Keyword.get(limits, :claim_factor))
+  @doc """
+  The limit `run_with_calls/5` gives a call in `env` under `limits`, in
+  bytes, for what the step says of a script stopped at it.
+  """
+  @spec limit_bytes(Lua.env(), keyword()) :: pos_integer()
+  def limit_bytes(env, limits),
+    do: max_heap_words(env, input_bytes(env), limits) * :erlang.system_info(:wordsize)
+
+  @doc "What `limit_bytes/2` would be without the step's own limit."
+  @spec automatic_bytes(Lua.env(), keyword()) :: pos_integer()
+  def automatic_bytes(env, limits),
+    do: automatic_words(input_bytes(env), limits) * :erlang.system_info(:wordsize)
+
+  # The step's Memory limit, or the automatic one.
+  defp max_heap_words(env, body_bytes, limits) do
+    case Keyword.get(limits, :memory_limit) do
+      nil -> automatic_words(body_bytes, limits)
+      limit -> set_words(limit, env, automatic_words(body_bytes, limits), limits)
     end
   end
 
-  defp run_claimed(source, hash, env, limits, calls, body_bytes) do
+  defp automatic_words(body_bytes, limits),
+    do:
+      Keyword.get_lazy(limits, :max_heap_words, fn -> MemoryLimit.automatic_words(body_bytes) end)
+
+  # A Body × limit multiplies the bodies the script gets, at their whole
+  # size. A run per record on a body held in a file holds a window of it
+  # (`:held_body_bytes`): the multiple of the whole body may lower its
+  # limit, but only the multiple of the window raises it above the
+  # automatic one, or a large file would reserve what the run never uses.
+  defp set_words(limit, env, automatic, limits) do
+    wordsize = :erlang.system_info(:wordsize)
+    automatic = automatic * wordsize
+    bodies = bodies_bytes(env)
+    whole = MemoryLimit.bytes(limit, bodies, automatic)
+
+    bytes =
+      case {limit, Keyword.get(limits, :held_body_bytes)} do
+        {{:body, _factor}, window} when is_integer(window) ->
+          own = env |> Map.get(Map.get(env, :own)) |> whole_bytes()
+          held = bodies - own + min(own, window)
+          whole |> min(automatic) |> max(MemoryLimit.bytes(limit, held, automatic))
+
+        _whole ->
+          whole
+      end
+
+    div(bytes, wordsize)
+  end
+
+  defp bodies_bytes(env),
+    do: whole_bytes(Map.get(env, :req)) + whole_bytes(Map.get(env, :res))
+
+  # The size of a message's body, also of one read through its document.
+  defp whole_bytes(%{body: body}) when is_binary(body), do: byte_size(body)
+  defp whole_bytes(%{json: %JsonDoc{} = doc}), do: JsonDoc.size(doc)
+
+  defp whole_bytes(%{body: body}), do: if(Body.file?(body), do: Body.size(body), else: 0)
+  defp whole_bytes(_none), do: 0
+
+  # `:claim_factor` bytes per byte taken in, or `:claim_bytes` whatever the
+  # size: a script run per record on a body held in a file claims a fixed
+  # working set (`Plugins.Script`), noted as a factor of 1. A step with a
+  # Memory limit of its own claims no more of that than the limit, and on
+  # top whatever the limit allows above the automatic one.
+  defp claim(body_bytes, max_heap, limits) do
+    {bytes, factor} =
+      case Keyword.fetch(limits, :claim_bytes) do
+        {:ok, bytes} -> {bytes, 1}
+        :error -> {body_bytes, Keyword.get(limits, :claim_factor)}
+      end
+
+    case Keyword.get(limits, :memory_limit) do
+      nil -> Host.claim_held_bytes(bytes, factor)
+      limit -> claim_set(limit, {bytes, factor}, max_heap, automatic_words(body_bytes, limits))
+    end
+  end
+
+  defp claim_set(limit, {bytes, factor}, max_heap, automatic) do
+    max_bytes = max_heap * :erlang.system_info(:wordsize)
+    raised = raised_bytes(max_heap, automatic)
+    base = if bytes > Host.inline_threshold_bytes(), do: bytes * (factor || 1), else: 0
+
+    cond do
+      raised > 0 -> claim_raised(limit, min(base, max_bytes) + raised, max_bytes)
+      base > max_bytes -> Host.claim_held_bytes(max_bytes, 1)
+      true -> Host.claim_held_bytes(bytes, factor)
+    end
+  end
+
+  defp raised_bytes(max_heap, automatic),
+    do: max(max_heap - automatic, 0) * :erlang.system_info(:wordsize)
+
+  # A claim the whole budget could never take is the step's setting, not
+  # the body's size: `:limit`. The host's message counts body bytes, which
+  # most of this claim is not, so it says the setting instead.
+  defp claim_raised(limit, bytes, max_bytes) do
+    case Host.claim_held_bytes(bytes, 1) do
+      {:ok, claim} ->
+        {:ok, claim}
+
+      {:error, kind, _message} ->
+        what =
+          "the step's Memory limit (#{MemoryLimit.describe(limit)}) lets the script use " <>
+            "#{MemoryLimit.mib_up(max_bytes)} MiB, for which #{MemoryLimit.mib_up(bytes)} MiB " <>
+            "of the proxy's memory must be reserved"
+
+        if kind == :size,
+          do: {:error, :limit, what <> ", more than it has set aside for pipelines"},
+          else: {:error, kind, what <> ", and there was no room for it now"}
+    end
+  end
+
+  defp run_claimed(source, hash, env, limits, calls, {body_bytes, max_heap}) do
     timeout = Keyword.get(limits, :timeout_ms, @timeout_ms)
-
-    max_heap =
-      Keyword.get_lazy(limits, :max_heap_words, fn -> StepHeap.max_words(body_bytes) end)
-
     cache = {Keyword.get(limits, :cache, Cache), Keyword.get(limits, :tenant_id)}
     max_bytes = max_heap * :erlang.system_info(:wordsize)
 
@@ -471,7 +580,10 @@ defmodule Alternera.Plugins.Script.Sandbox do
   made of the keys before an array inside the body in that setup
   (`env.head_object`), `:drop` without one. Limits (`limits`): `:timeout_ms` per batch (and for the
   setup; default #{@timeout_ms}), `:max_heap_words` (default
-  `StepHeap.floor_words/0`: a record's size is not known up front),
+  `StepHeap.floor_words/0`: a record's size is not known up front), the
+  step's `:memory_limit` in its place (Flat only; what it allows above
+  that is claimed from the application's memory by the watchdog, until
+  the worker is gone),
   `:idle_ms` (default #{@records_idle_ms}) after which a worker that got
   no batch exits, `:cache`, `:tenant_id`.
 
@@ -485,10 +597,14 @@ defmodule Alternera.Plugins.Script.Sandbox do
   grow without bound.
   """
   @spec start_records(String.t(), String.t(), Lua.env(), keyword()) ::
-          {:ok, records_worker()} | {:error, {atom(), String.t()}} | :timeout | :memory_limit
+          {:ok, records_worker()}
+          | {:error, {atom(), String.t()}}
+          | {:claim_refused, :busy | :limit, String.t()}
+          | :timeout
+          | :memory_limit
   def start_records(source, hash, env, limits \\ []) do
     timeout = Keyword.get(limits, :timeout_ms, @timeout_ms)
-    max_heap = Keyword.get(limits, :max_heap_words, StepHeap.floor_words())
+    {max_heap, raised} = records_heap(limits)
     idle_ms = Keyword.get(limits, :idle_ms, @records_idle_ms)
     cache = {Keyword.get(limits, :cache, Cache), Keyword.get(limits, :tenant_id)}
     max_bytes = max_heap * :erlang.system_info(:wordsize)
@@ -512,7 +628,11 @@ defmodule Alternera.Plugins.Script.Sandbox do
     end
 
     {watchdog, monitor} =
-      spawn_monitor(fn -> records_watch(caller, ref, job, spawn_opts, max_bytes) end)
+      spawn_monitor(fn ->
+        records_claimed(raised, caller, ref, fn ->
+          records_watch(caller, ref, job, spawn_opts, max_bytes)
+        end)
+      end)
 
     receive do
       {^ref, {:ready, worker, head_out, reductions}} ->
@@ -535,6 +655,68 @@ defmodule Alternera.Plugins.Script.Sandbox do
       timeout ->
         stop_setup(watchdog, monitor, ref)
         :timeout
+    end
+  end
+
+  @doc """
+  The limit `start_records/4` gives a record worker under `limits`, in
+  bytes, for what the step says of a script stopped at it.
+  """
+  @spec records_limit_bytes(keyword()) :: pos_integer()
+  def records_limit_bytes(limits),
+    do: elem(records_heap(limits), 0) * :erlang.system_info(:wordsize)
+
+  @doc """
+  Whether there is room now for what `start_records/4` would claim under
+  `limits`: claimed and given back at once. A stream asks before its head
+  goes out, when its step can still fail with a status; the worker claims
+  for itself when it starts.
+  """
+  @spec records_room(keyword()) :: :ok | {:error, :busy | :limit, String.t()}
+  def records_room(limits) do
+    case records_heap(limits) do
+      {_max_heap, nil} ->
+        :ok
+
+      {_max_heap, {limit, bytes, max_heap}} ->
+        with {:ok, claim} <-
+               claim_raised(limit, bytes, max_heap * :erlang.system_info(:wordsize)),
+             do: Host.release_held_bytes(claim)
+    end
+  end
+
+  # A record worker's limit in words, and what the step's Memory limit
+  # raises it by: `{limit, bytes}`, nil when nothing is to be claimed.
+  defp records_heap(limits) do
+    automatic = Keyword.get(limits, :max_heap_words, StepHeap.floor_words())
+
+    case Keyword.get(limits, :memory_limit) do
+      nil ->
+        {automatic, nil}
+
+      limit ->
+        max_heap = div(MemoryLimit.bytes(limit, 0), :erlang.system_info(:wordsize))
+        raised = raised_bytes(max_heap, automatic)
+        {max_heap, if(raised > 0, do: {limit, raised, max_heap})}
+    end
+  end
+
+  # The watchdog claims, since it lives as long as the worker, which may
+  # outlast the process that started it; a watchdog that is killed has its
+  # claim given back by the budget.
+  defp records_claimed(nil, _caller, _ref, watch), do: watch.()
+
+  defp records_claimed({limit, bytes, max_heap}, caller, ref, watch) do
+    case claim_raised(limit, bytes, max_heap * :erlang.system_info(:wordsize)) do
+      {:ok, claim} ->
+        try do
+          watch.()
+        after
+          Host.release_held_bytes(claim)
+        end
+
+      {:error, kind, message} ->
+        send(caller, {ref, {:claim_refused, kind, message}})
     end
   end
 

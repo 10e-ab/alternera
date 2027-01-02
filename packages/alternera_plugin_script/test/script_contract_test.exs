@@ -44,6 +44,12 @@ defmodule Alternera.Plugins.ScriptContractTest do
       %{"direction" => "response", "language" => "lua", "source" => "return res.body"},
       %{"direction" => "response", "language" => "lua", "source" => @each},
       %{
+        "direction" => "response",
+        "language" => "lua",
+        "source" => "return res.body",
+        "memory_limit" => %{"mode" => "body", "factor" => 32}
+      },
+      %{
         "direction" => "request",
         "language" => "lua",
         "source" => ~s|return req.headers["x-user-id"]|,

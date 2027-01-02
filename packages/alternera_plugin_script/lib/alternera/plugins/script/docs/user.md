@@ -771,8 +771,8 @@ gets.
   globals; `tail` gets the counts in `stats`.
 - The step's **Timeout** applies to the records of each piece of the
   body as it arrives; the whole body may take at most the tenant's read
-  timeout. The memory limit applies to the records being mapped, not to
-  the body.
+  timeout. The [memory limit](#memory-limit) applies to the records
+  being mapped, not to the body.
 - A script with `each` cannot call `pipeline.call`: saving one is
   refused.
 - An XML body is split at its root only: records deeper in the document
@@ -873,15 +873,17 @@ gone in the next. A call has limits:
   [timeout](pipelines.md#timeouts-and-the-deadline) (10 seconds unless
   set), or the pipeline's budget left when that is less. A script still
   running then is stopped.
-- **Memory**: sixteen machine words per byte of what it gets (the
-  bodies, the variables, the context, the earlier steps' outputs and the
-  inputs), at least 128 MiB, for everything the call holds. A single
-  string operation (`string.rep`, `table.concat`, `string.format`,
+- **Memory**: the step's [memory limit](#memory-limit), for everything
+  the call holds. Left on **Automatic** it is sixteen machine words (128
+  bytes) per byte of what the script gets (the bodies, the variables,
+  the context, the earlier steps' outputs and the inputs), at least
+  128 MiB. A single string operation (`string.rep`, `table.concat`, `string.format`,
   `string.gsub`, `json.encode`, `xml.encode`) that would build a string
   larger than a quarter of that stops with an error before it starts,
   and so does a returned string that large. The body itself counts once
-  against the limit, and the string limit is at least 32 times the
-  body, so the body and a result several times its size always fit.
+  against the limit. On **Automatic** the string limit is at least 32
+  times the body, so the body and a result several times its size always
+  fit.
 
 A script stopped by its time fails with `timeout`; one stopped by the
 memory limit or by a runtime error (reported with its line, `line 3:
@@ -909,6 +911,58 @@ step's own time in the execution leaves those pipelines out and covers
 preparing the script's input and taking its result. Its reductions
 include the work of the process the script runs in, and leave out the
 pipelines it called too.
+
+### Memory limit
+
+**Memory limit**, under the step's **Advanced**, sets the most memory one
+call of the script may use. Most scripts need no change.
+
+- **Automatic** (the default): 128 MiB, or 128 bytes per byte the script
+  gets when that is more.
+- **Flat**: a number of MiB, whatever the body. Use it to hold a script
+  to less, or to give more to one that builds large tables from a small
+  body.
+- **Body ×**: a multiple of the bodies the script gets, 64 when left
+  empty and never under 8 MiB. Use it when bodies vary in size. A script
+  in After that reads `req` as well gets both bodies, and both count;
+  variables and inputs do not. A [script per record](#a-script-per-record)
+  holds no body, so it takes **Automatic** or **Flat**.
+
+In the step's settings it is `"memory_limit": {"mode": "flat", "mib": 64}`
+or `{"mode": "body", "factor": 64}`; without it the limit is automatic.
+
+A script that goes over is stopped and the step fails with
+`script_error`. The message names the setting and the limit it gave:
+`the script went over its memory limit (Flat 16 MiB) and was stopped`.
+
+One call can be given at most 512 MiB. Whoever runs the proxy changes
+that with `max_memory_mib` in the
+[installation settings](plugins.md#installation-settings). A larger number
+is refused when the pipeline is saved, and a step saved before the number
+was lowered is held to the new one. **Automatic** is not held to it: on a
+body over 4 MiB it gives more than 512 MiB. **Body ×** stops growing at
+that number or at what **Automatic** gives, whichever is higher, so for
+large bodies choose **Automatic** or **Body ×**, not **Flat**.
+
+A large body the proxy keeps in a file, mapped one record at a time, is
+never in memory whole. There **Body ×** can lower the limit, but raises it
+above **Automatic** only by what is held at once.
+
+A limit above what **Automatic** would give takes the difference from the
+proxy's [memory bound](pipelines.md#body-size) while the script runs: a
+**Flat** limit of 200 MiB on a small body reserves 72 MiB. Without room
+for it the script waits, and then fails with `memory_limit`, as for a
+large body, so set no more than the script needs. In a script per record
+the difference is reserved until the body has been sent. When there is no
+room as such a body begins, the step holds the body instead of streaming
+it, and waits for room then. If the room goes between that check and the
+first record, the script waits a second at most and the body is cut
+short, since its start has been sent. A limit below
+**Automatic** never makes the step reserve more than the limit.
+
+The setting covers this step's script. A pipeline it
+[calls](#calling-another-pipeline-from-a-script) runs its own steps under
+their own limits.
 
 ## The error a script handles
 
