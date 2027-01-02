@@ -357,6 +357,9 @@ defmodule Alternera.Pipelines.ProxyHook do
       Store.Ring,
       # This node's copy of persistent stores' recent reads and counts.
       Store.ReadCache,
+      # Its copies of whole persistent stores, for reads from memory and
+      # for an outage of the database.
+      Store.Copies,
       # The cache containers' single flights (a partition per key).
       Flight.child_spec_partitioned(),
       Store.Sweeper,

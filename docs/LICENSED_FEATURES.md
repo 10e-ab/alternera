@@ -130,7 +130,7 @@ Every feature falls into one of three categories:
 | `advanced_retention` | Config surface | Per-table retention, non-week partition intervals, cleanup-cadence tuning | Free: one weekly retention value (0–12, 0 = keep forever) for **all** tables + fixed 1h cleanup; the worker drives every table from it |
 | `masking_access` | Config surface + read path | The `view_unmasked` flag on a membership and on an API key, and the tenant setting `allow_filter_on_masked_data` | Masking works as before and administrators see recorded values; stored flags are kept but ignored; the search setting is ignored and every search matches stored values |
 | `synchronized_store` | Config surface + runtime | A pipeline store's `kind: :synchronized` and its `on_unavailable` (`Pipelines.StoreConfig` policy, Stores tab, MCP `update_store_config`), and the routing of its keys to one owner node (`Store.Limits.mode/2`) | No store can be made synchronized; a stored one can be set back to local. A synchronized store whose licence lapses works as a local one at once: each node keeps its own entries |
-| `persistent_store` | Config surface + runtime | A pipeline store's `kind: :persistent`, its `when_full` and `read_cache_ms` (`Pipelines.StoreConfig` policy, Stores tab, MCP `update_store_config`), the routing of its keys to the database (`Store.Limits.mode/2`) and the sweep of its expired rows | No store can be made persistent; a stored one can be set back to local, which deletes its rows. A persistent store whose licence lapses works as a local one at once; its rows stay unread |
+| `persistent_store` | Config surface + runtime | A pipeline store's `kind: :persistent`, its `when_full`, `reads`, `during_outage` and `read_cache_ms` (`Pipelines.StoreConfig` policy, Stores tab, MCP `update_store_config`), the routing of its keys to the database (`Store.Limits.mode/2`) and the sweep of its expired rows | No store can be made persistent; a stored one can be set back to local, which deletes its rows. A persistent store whose licence lapses works as a local one at once; its rows stay unread |
 | `scheduled_trust_updates` | Runtime | The scheduled download and apply of Mozilla's list of removed roots (`Workers.TrustedRootsUpdateChecker`), which flags or turns off the roots it names; the Daily/Weekly/Monthly choices on Admin → Trusted roots | The check does not run; a stored interval stays stored. Check for update, the removed-root policies, the root switches and the blocklists keep working |
 | `collaborative_editing` | Runtime (per join) | More than one person editing a pipeline or a test, or reviewing a tenant's failing and stale tests, in one live session (`Editing.Session`, `Review.Session`) | One person edits or reviews at a time, with any number of agents and watchers; a second person is offered watching instead |
 | `people_mail` | Runtime | Mail Alternera sends to people other than the administrator: an alert to the people told about its system who have no login (`Alerts.Mail`) | Nobody else is mailed; the alert's timeline says who was not mailed, and they see it when they sign in. Receiving mail (`POST /api/mail/inbound`) is free |
@@ -623,8 +623,8 @@ deleting expired rows while the feature is off.
 **Enforcement:**
 - `lib/alternera/pipelines/store_config.ex` — policy
   `forbid_unless :persistent_store` on a create or update that sets `kind`
-  to `:persistent` (`Policies.ChangingAttributeTo`) or `when_full` or
-  `read_cache_ms` away from its default
+  to `:persistent` (`Policies.ChangingAttributeTo`) or `when_full`, `reads`,
+  `during_outage` or `read_cache_ms` away from its default
 - `lib/alternera/pipelines/store/limits.ex` — `mode/2` answers `:local`
   without the feature
 - `lib/alternera/pipelines/store/sweeper.ex` — expired rows are

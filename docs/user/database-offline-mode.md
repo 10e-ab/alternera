@@ -106,6 +106,9 @@ background jobs.
   the database is there.
 - Without a file, as on a new node, the start waits for the database.
 - Request rate limits and clients' quotas count from zero after such a start.
+- [Persistent stores](caching-and-store.md#during-a-database-outage) that can
+  be read in an outage are in a file of their own beside it, with the writes
+  that wait to be stored.
 - The [**Resource lookup**](resources.md) step has no copies then, and fails
   until the database is back.
 
@@ -115,13 +118,15 @@ the disk of a server you take out of use.
 ### Pipelines
 
 Pipelines go on, with each tenant's pipelines, tests and variables from
-memory. These steps need the database, and answer at once
+memory. These steps use the database, and answer at once
 instead of waiting for it:
 
 - **Store** with a store [kept in the database](caching-and-store.md#persistent-stores):
-  fails with `store_unavailable`, which a try or On error can catch. An
-  entry in the store's read cache is still answered for as long as
-  **Read cache (ms)** says. The other kinds of store are not affected.
+  does what the store's setting
+  [**During a database outage**](caching-and-store.md#during-a-database-outage)
+  says. By default it can be read from memory, and a step that writes fails
+  with `store_unavailable`, which a try or On error can catch. The other kinds
+  of store are not affected.
 - **Raise an alert**: raises and ends nothing, and the request goes on.
   The step's run says so.
 - **Resource lookup**: answers with the last copy it has of the record,
@@ -190,6 +195,18 @@ yourself. Giving access back is done on the ordinary pages, once the database
 is there. An installation [notification](system-notifications.md) then says
 who took what away.
 
+### Persistent stores
+
+[**Database outage**](app:/database-outage) lists the
+[persistent stores](caching-and-store.md#during-a-database-outage) of your
+tenants that stop or can only be read, with the time of the copy that is read
+and the pipelines that use them. A super admin sees those of every tenant. A
+store that takes reads and writes is not in the list. Pipelines are found by
+the store's name in their steps, so one that works the name out while it runs
+is not named.
+
+### Nodes and certificates
+
 The same page shows a super admin the state of each node, and the
 certificates that end within 14 days or ended in the last 30: no certificate can be
 renewed until the database is back.
@@ -211,8 +228,10 @@ on.
 
 Before you stop the database, open
 [**Admin → Offline mode**](app:/admin?admin_tab=offline_mode) and choose
-**Declare the database offline…** under **Planned maintenance**. Every node
-then stops using the database at once, so nothing has to find out by waiting
+**Declare the database offline…** under **Planned maintenance**. The question
+that follows lists the persistent stores, of every tenant, that stop or can
+only be read meanwhile. When you choose **Declare offline**, every node
+stops using the database at once, so nothing has to find out by waiting
 for it. The banner says who declared it and when.
 
 It stays so until somebody chooses **Use the database again**, also if the

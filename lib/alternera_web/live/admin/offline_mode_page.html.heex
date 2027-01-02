@@ -131,9 +131,8 @@
         <button
           type="button"
           id="offline-mode-declare"
-          phx-click="declare"
+          phx-click="ask_declare"
           phx-target={@myself}
-          data-confirm="Declare the database offline? Traffic goes on, but nothing can be changed or looked up on any node until you end it here."
           disabled={not @health.active}
           aria-describedby={not @health.active && "offline-mode-declare-off"}
           class="alternera-btn alternera-btn-secondary"
@@ -163,4 +162,52 @@
       guard_message="Offline mode has unsaved changes. Leave anyway?"
     />
   </.form>
+
+  <.alternera_modal
+    :if={@asked}
+    id="offline-mode-ask"
+    title="Declare the database offline?"
+    size="3xl"
+    on_cancel="cancel_declare"
+    on_cancel_target={@myself}
+  >
+    <:body>
+      <div class="space-y-4 text-sm text-gray-700 dark:text-gray-300">
+        <p>
+          Traffic goes on, but nothing can be changed or looked up on any node until you end it here.
+        </p>
+        <p :if={@asked == []} id="offline-mode-ask-no-stores">
+          No persistent store stops or becomes read-only.
+        </p>
+        <div :if={@asked != []} class="space-y-2">
+          <p>These persistent stores stop or can only be read meanwhile:</p>
+          <StoresInOutage.stores_in_outage
+            id="offline-mode-ask-stores"
+            stores={@asked}
+            timezone={@timezone}
+          />
+        </div>
+      </div>
+    </:body>
+    <:actions>
+      <button
+        type="button"
+        id="offline-mode-ask-cancel"
+        phx-click="cancel_declare"
+        phx-target={@myself}
+        class="alternera-btn alternera-btn-secondary"
+      >
+        Cancel
+      </button>
+      <button
+        type="button"
+        id="offline-mode-ask-declare"
+        phx-click="declare"
+        phx-target={@myself}
+        class="alternera-btn alternera-btn-primary"
+      >
+        Declare offline
+      </button>
+    </:actions>
+  </.alternera_modal>
 </div>

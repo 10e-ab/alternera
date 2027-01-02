@@ -12,7 +12,11 @@ defmodule Alternera.Pipelines.StoreConfig do
   (`Pipelines.Store.Ring`); `on_unavailable` says what a call does while
   that owner cannot be reached. A `:persistent` store keeps its entries in
   the database (`Pipelines.StoreEntry`, `Pipelines.Store.Persistent`);
-  `when_full` and `read_cache_ms` are its own. Making a store synchronized
+  `when_full`, `reads`, `during_outage` and `read_cache_ms` are its own.
+  Reads from memory and the use of a store during a database outage need
+  a copy of the whole store on each instance (`Pipelines.Store.Copies`), so
+  a store too large for one is refused them
+  (`Pipelines.StoreConfig.FitsInMemory`). Making a store synchronized
   needs the `synchronized_store` licence, making it persistent the
   `persistent_store` licence; making it local again never needs either.
 
@@ -42,6 +46,8 @@ defmodule Alternera.Pipelines.StoreConfig do
     :kind,
     :on_unavailable,
     :when_full,
+    :reads,
+    :during_outage,
     :read_cache_ms
   ]
 
@@ -165,7 +171,8 @@ defmodule Alternera.Pipelines.StoreConfig do
 
     policy [
       action_type([:create, :update]),
-      {Alternera.Policies.ChangingAnyAttribute, attributes: [:when_full, :read_cache_ms]}
+      {Alternera.Policies.ChangingAnyAttribute,
+       attributes: [:when_full, :reads, :during_outage, :read_cache_ms]}
     ] do
       forbid_unless {Alternera.Policies.FeatureEnabled, feature: :persistent_store}
       authorize_if always()
@@ -210,6 +217,10 @@ defmodule Alternera.Pipelines.StoreConfig do
                      )
                    )
     end
+  end
+
+  validations do
+    validate {Alternera.Pipelines.StoreConfig.FitsInMemory, []}, on: [:create, :update]
   end
 
   multitenancy do
@@ -288,13 +299,31 @@ defmodule Alternera.Pipelines.StoreConfig do
       description "What a persistent store does with a new key when it holds max_entries or max_bytes: refuse (the write fails with store_full; keys that are there can still be changed) or evict (the entries that expire soonest, then the oldest, are removed first)"
     end
 
+    attribute :reads, :atom do
+      allow_nil? false
+      default :memory
+      public? true
+      constraints one_of: [:memory, :database]
+
+      description "Where a persistent store's reads are answered: memory (from a copy of the whole store on each instance, no database call; a change made on another instance is seen within moments, at most about 30 seconds) or database. Writes and updates always go to the database first. A store over 100,000 entries or 50 MB is read from the database"
+    end
+
+    attribute :during_outage, :atom do
+      allow_nil? false
+      default :read_only
+      public? true
+      constraints one_of: [:refuse, :read_only, :read_write]
+
+      description "What a persistent store does while the database is away and Database offline mode is on: refuse (reads and writes fail with store_unavailable), read_only (reads are answered from the instance's copy, writes fail) or read_write (writes are kept in memory too and stored when the database is back; two instances can both write one key, so not for payments or locks). A store over 100,000 entries or 50 MB refuses"
+    end
+
     attribute :read_cache_ms, :integer do
       allow_nil? false
       default 1_000
       public? true
       constraints min: 0, max: 60_000
 
-      description "How long, in milliseconds, each instance may answer a read of a persistent store from its own copy before asking the database again (0 = always ask). A write elsewhere normally reaches every copy at once; this is the bound when it does not"
+      description "With reads from the database: how long, in milliseconds, each instance may answer a read of a persistent store from what it read last before asking the database again (0 = always ask). A write elsewhere normally reaches every copy at once; this is the bound when it does not"
     end
 
     attribute :description, :string do

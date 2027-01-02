@@ -10,10 +10,15 @@ defmodule AlterneraWeb.OfflinePagesTest do
 
   import Alternera.LogLevelHelpers, only: [raise_module_level: 2]
   import Alternera.OutageHelpers
+  import Alternera.PipelineFactory, only: [insert_pipeline: 1]
   import Alternera.ReverseProxyTestHelpers, only: [create_server_certificate!: 2]
   import Alternera.TestHelpers
   import Phoenix.LiveViewTest
 
+  alias Alternera.Pipelines.Store.Copies
+  alias Alternera.Pipelines.Store.Copies.Rows
+  alias Alternera.Pipelines.Store.Copies.Sync
+  alias Alternera.Pipelines.StoreConfig
   alias Alternera.Proxy.DatabaseHealth
   alias Alternera.Proxy.DatabaseHealth.Declaration
   alias Alternera.Proxy.SignInCopy
@@ -72,6 +77,38 @@ defmodule AlterneraWeb.OfflinePagesTest do
     end
   end
 
+  # One persistent store of each setting, with this node's copies of them, and
+  # a pipeline that reads one.
+  defp stores(%{tenant: tenant}) do
+    features = Map.new(Alternera.Licensing.configured_features())
+    override = Map.merge(features, %{super_admin_bypass: true, multi_user: true})
+    Alternera.Licensing.put_test_override(:features, Map.put(override, :persistent_store, true))
+
+    for {name, during} <- [locks: :refuse, prices: :read_only, counts: :read_write] do
+      attrs = %{kind: :persistent, during_outage: during}
+      opts = [authorize?: false, tenant: tenant.id]
+      {:ok, _config} = StoreConfig.upsert(tenant.id, to_string(name), attrs, opts)
+    end
+
+    insert_pipeline(%{
+      tenant_id: tenant.id,
+      name: "Price lookup",
+      before: [
+        %{
+          "id" => "look",
+          "plugin" => "store",
+          "settings" => %{"operation" => "get", "store" => "prices", "key" => "k"}
+        }
+      ]
+    })
+
+    {:ok, stores} = Rows.stores()
+    own = for {{id, _name}, _settings} = store <- stores, id == tenant.id, do: store
+    :ok = Copies.reconcile(own)
+    for {store, _settings} <- own, do: :ok = Sync.run(store)
+    on_exit(fn -> Copies.reconcile([]) end)
+  end
+
   defp pass(view, stream, messages) do
     send(
       view.pid,
@@ -104,6 +141,30 @@ defmodule AlterneraWeb.OfflinePagesTest do
       pipelines_applied: false,
       applied_pipeline_ids: []
     }
+  end
+
+  describe "persistent stores on Database outage" do
+    test "a user sees those of their tenants, and how old a copy is", ctx do
+      turn_on()
+      stores(ctx)
+      go_offline(ctx)
+
+      {:ok, view, _html} = live(ctx.conn, "/database-outage")
+      table = "#database-outage-stores-table"
+      assert has_element?(view, "#{table} tr[data-store=locks]", "Stops")
+      assert has_element?(view, "#{table} tr[data-store=prices]", "As it was at")
+      refute has_element?(view, "#{table} tr[data-store=counts]")
+      refute has_element?(view, "#database-outage-kept")
+    end
+
+    test "nobody sees those of another tenant", ctx do
+      turn_on()
+      stores(ctx)
+      other = create_user(%{current_tenant_id: create_tenant().id})
+
+      {:ok, view, _html} = live(log_in_user(build_conn(), other), "/database-outage")
+      refute has_element?(view, "#database-outage-stores")
+    end
   end
 
   describe "Live" do
@@ -518,9 +579,19 @@ defmodule AlterneraWeb.OfflinePagesTest do
     test "declares the database offline and ends it", ctx do
       turn_on()
       {:ok, view, _html} = live(ctx.admin_conn, "/admin?admin_tab=offline_mode")
-      assert has_element?(view, "#offline-mode-declare[data-confirm]:not([disabled])")
+      assert has_element?(view, "#offline-mode-declare:not([disabled])")
 
       view |> element("#offline-mode-declare") |> render_click()
+      assert has_element?(view, "#offline-mode-ask-no-stores")
+      assert Declaration.current() == nil
+
+      view |> element("#offline-mode-ask-cancel") |> render_click()
+      refute has_element?(view, "#offline-mode-ask")
+      assert Declaration.current() == nil
+
+      view |> element("#offline-mode-declare") |> render_click()
+      view |> element("#offline-mode-ask-declare") |> render_click()
+      refute has_element?(view, "#offline-mode-ask")
       assert has_element?(view, "#offline-mode-declared", "Declared offline by Ada")
       assert DatabaseHealth.offline?()
 
@@ -532,6 +603,20 @@ defmodule AlterneraWeb.OfflinePagesTest do
       assert has_element?(view, "#offline-mode-declare")
       assert Declaration.current() == nil
       assert_eventually(fn -> refute has_element?(view, "#database-banner") end)
+    end
+
+    test "says first which persistent stores stop or can only be read", ctx do
+      turn_on()
+      stores(ctx)
+      {:ok, view, _html} = live(ctx.admin_conn, "/admin?admin_tab=offline_mode")
+      view |> element("#offline-mode-declare") |> render_click()
+
+      stops = "#offline-mode-ask-stores tr[data-store=locks][data-effect=stops]"
+      assert has_element?(view, stops, ctx.tenant.name)
+      assert has_element?(view, stops, "None found")
+      reads = "#offline-mode-ask-stores tr[data-store=prices][data-effect=read_only]"
+      assert has_element?(view, reads, "Price lookup")
+      refute has_element?(view, "#offline-mode-ask-stores tr[data-store=counts]")
     end
 
     test "cannot declare with the mode off", ctx do
@@ -550,6 +635,7 @@ defmodule AlterneraWeb.OfflinePagesTest do
       Ash.Seed.update!(ctx.admin, %{is_super_admin: false})
 
       view |> element("#offline-mode-declare") |> render_click()
+      view |> element("#offline-mode-ask-declare") |> render_click()
 
       assert_push_event(view, "notification", %{
         message: "Only an administrator of the installation can do this"

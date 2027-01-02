@@ -18,7 +18,9 @@ defmodule AlterneraWeb.Admin.OfflineModePage do
   render. It is drawn by `node_states/1`.
 
   **Planned maintenance** declares the database offline
-  (`DatabaseHealth.Declaration`) and ends that, which needs no database. Who
+  (`DatabaseHealth.Declaration`), after a question that lists the persistent
+  stores that stop or can only be read (`Components.StoresInOutage`), and
+  ends that, which needs no database. Who
   does it is looked up again first (`SuperAdminNow`). The settings are the
   database's: while it is away the form shows what this node holds and a save
   is refused.
@@ -47,6 +49,7 @@ defmodule AlterneraWeb.Admin.OfflineModePage do
   alias Alternera.StorageLimits
   alias Alternera.SystemSettings
   alias AlterneraWeb.Components.DatabaseBanner
+  alias AlterneraWeb.Components.StoresInOutage
   alias AlterneraWeb.Components.TrustedRoots
   alias AlterneraWeb.OfflineGuard
   alias AlterneraWeb.SuperAdminNow
@@ -60,6 +63,7 @@ defmodule AlterneraWeb.Admin.OfflineModePage do
      socket
      |> assign(:initialized, false)
      |> assign(:refreshing?, false)
+     |> assign(:asked, nil)
      |> assign(:reported_dirty, 0)}
   end
 
@@ -149,7 +153,16 @@ defmodule AlterneraWeb.Admin.OfflineModePage do
     end
   end
 
+  # The question before it: what it does to the persistent stores.
+  def handle_event("ask_declare", _params, socket),
+    do: {:noreply, assign(socket, :asked, StoresInOutage.rows())}
+
+  def handle_event("cancel_declare", _params, socket),
+    do: {:noreply, assign(socket, :asked, nil)}
+
   def handle_event("declare", _params, socket) do
+    socket = assign(socket, :asked, nil)
+
     with {:ok, user} <- SuperAdminNow.fetch(socket.assigns.current_user),
          :ok <- Declaration.declare(by_name(user)) do
       {:noreply, socket |> assign_health() |> notify_success("The database is declared offline")}

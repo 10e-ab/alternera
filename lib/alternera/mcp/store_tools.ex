@@ -147,6 +147,14 @@ defmodule Alternera.Mcp.StoreTools do
         description:
           "Persistent store at max_entries or max_bytes: refuse a new key (store_full) or evict those expiring soonest, then the oldest"
 
+      argument :reads, :atom,
+        constraints: [one_of: [:memory, :database]],
+        description: "Persistent store: read from memory or the database"
+
+      argument :during_outage, :atom,
+        constraints: [one_of: [:refuse, :read_only, :read_write]],
+        description: "Persistent store in a database outage"
+
       argument :read_cache_ms, :integer,
         constraints: [min: 0, max: 60_000],
         description:
@@ -331,6 +339,8 @@ defmodule Alternera.Mcp.StoreTools do
     :kind,
     :on_unavailable,
     :when_full,
+    :reads,
+    :during_outage,
     :read_cache_ms
   ]
 
@@ -407,13 +417,21 @@ defmodule Alternera.Mcp.StoreTools do
   # The tools may run as the system actor, which the StoreConfig policy
   # lets through: the licence is checked here too. Setting the defaults
   # back is never gated.
+  @persistent_defaults [
+    when_full: :refuse,
+    reads: :memory,
+    during_outage: :read_only,
+    read_cache_ms: 1_000
+  ]
   defp kind_licensed(arguments) do
     synchronized? =
       arguments[:kind] == :synchronized or arguments[:on_unavailable] not in [nil, :fail]
 
     persistent? =
-      arguments[:kind] == :persistent or arguments[:when_full] not in [nil, :refuse] or
-        arguments[:read_cache_ms] not in [nil, 1_000]
+      arguments[:kind] == :persistent or
+        Enum.any?(@persistent_defaults, fn {field, default} ->
+          arguments[field] not in [nil, default]
+        end)
 
     cond do
       synchronized? and not Licensing.feature_enabled?(:synchronized_store) ->

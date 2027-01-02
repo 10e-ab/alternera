@@ -443,7 +443,12 @@ defmodule Alternera.Proxy.RecordingSpool.Replayer do
 
   # -- the load ----------------------------------------------------------------
 
-  defp reason_to_wait(previous) do
+  @doc """
+  Why what was kept through an outage has to wait now, or nil, and the
+  processor's times for the next question. Pipelines' stores ask it too.
+  """
+  @spec reason_to_wait(map() | nil) :: {wait() | nil, map()}
+  def reason_to_wait(previous) do
     {cpu, reading} = processor(previous)
 
     reason =

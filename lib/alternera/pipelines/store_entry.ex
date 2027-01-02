@@ -34,6 +34,14 @@ defmodule Alternera.Pipelines.StoreEntry do
       reference :tenant, on_delete: :delete
     end
 
+    # Each write of an entry takes the next number (`Store.Persistent`).
+    custom_statements do
+      statement :entry_versions do
+        up "CREATE SEQUENCE pipeline_store_entry_versions START WITH 2"
+        down "DROP SEQUENCE pipeline_store_entry_versions"
+      end
+    end
+
     custom_indexes do
       # The sweeper's expired rows.
       index [:expires_at], where: "expires_at IS NOT NULL", all_tenants?: true
@@ -96,6 +104,14 @@ defmodule Alternera.Pipelines.StoreEntry do
 
     attribute :expires_at, :utc_datetime_usec do
       public? true
+    end
+
+    # The number of the write that made the entry what it is, from a sequence:
+    # of two writes of one key the later has the higher. 1 for an entry from
+    # before there were numbers.
+    attribute :version, :integer do
+      allow_nil? false
+      default 1
     end
   end
 

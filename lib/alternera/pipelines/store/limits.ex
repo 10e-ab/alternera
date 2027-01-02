@@ -28,6 +28,7 @@ defmodule Alternera.Pipelines.Store.Limits do
 
   alias Alternera.KeptReads
   alias Alternera.Licensing
+  alias Alternera.Pipelines.Store.Persistent
   alias Alternera.Pipelines.Store.Scope
   alias Alternera.Pipelines.StoreConfig
   alias Alternera.Proxy.DatabaseHealth.Waiting
@@ -182,7 +183,7 @@ defmodule Alternera.Pipelines.Store.Limits do
   @type mode ::
           :local
           | {:synchronized, :fail | :local}
-          | {:persistent, %{when_full: :refuse | :evict, read_cache_ms: non_neg_integer()}}
+          | {:persistent, Persistent.settings()}
 
   @doc """
   The mode of `store_ref`. Only a named store with a `StoreConfig` row of
@@ -208,7 +209,8 @@ defmodule Alternera.Pipelines.Store.Limits do
         %{kind: :persistent} = config ->
           if Licensing.feature_enabled?(:persistent_store),
             do:
-              {:persistent, %{when_full: config.when_full, read_cache_ms: config.read_cache_ms}},
+              {:persistent,
+               Map.take(config, [:when_full, :reads, :during_outage, :read_cache_ms])},
             else: :local
 
         _local_none_or_unavailable ->

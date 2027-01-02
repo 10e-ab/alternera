@@ -749,8 +749,9 @@ probe has gone unanswered (`DatabaseHealth.Waiting`): a query already queued
 for a connection would wait for up to 15 seconds. A read of the stores'
 settings that has a last copy to go on with leaves at the first missed probe.
 In the state `:offline` a
-persistent store fails its step with `store_unavailable` at once, unless the
-store's read cache still holds the entry; Raise an alert passes, raises
+persistent store does what its `during_outage` says, from the node's copy
+(<<store-copies>>), and otherwise fails its step with `store_unavailable` at
+once, unless the store's read cache still holds the entry; Raise an alert passes, raises
 nothing and says so in its summary and the error log; a resource lookup
 answers from a copy that has expired, and fails at once without one unless the
 resources have a database of their own. The HTTP API answers 503

@@ -591,7 +591,15 @@ defmodule Alternera.Proxy.SignInCopyTest do
       log =
         capture_log(fn ->
           without_queries(fn ->
-            assert Persistent.delete(tenant, "kept", "k") == {:error, :store_unavailable}
+            settings = %{
+              when_full: :refuse,
+              reads: :database,
+              during_outage: :refuse,
+              read_cache_ms: 0
+            }
+
+            assert Persistent.delete(tenant, "kept", "k", %{}, settings) ==
+                     {:error, :store_unavailable}
 
             {:ok, opts} = RaiseAlert.init(%{"title" => "It went wrong"})
             context = %{tenant_id: tenant, pipeline_id: nil, pipeline_name: "orders"}
