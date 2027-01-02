@@ -93,6 +93,21 @@ defmodule Alternera.Plugins.Script.Editor do
   `"lua_editor:set"` event. Without JavaScript, or until the bundle has
   loaded, the textarea is shown and used as it is.
 
+  **Memory limit** and **Starting heap** (`advanced/1`) are the settings
+  drawn outside this component: the pipeline editor puts them in the step card's **Advanced**
+  section, beside On failure and Timeout (the proxy's `Editor.StepBodies`,
+  which asks an editor for `advanced/1` and the setting keys it shows,
+  `advanced_keys/0`). Its events come here (`phx-target` names this
+  component), so a change is laid over the settings as they stand.
+  **Automatic**, **Flat** or **Body ×** (`set_memory_mode`), then the
+  number (`memory_value`), stored as `memory_limit` (`Script.MemoryLimit`):
+  no setting under Automatic, and the text as typed when it is no whole
+  number, so the save refuses it by name. Body × is off in Stream mode,
+  which holds no body, and switching to Stream takes it back to
+  Automatic. Under it is **Starting heap** (`starting_heap_value`), a
+  number of KiB stored as `starting_heap_kib` (`Script.StartingHeap`),
+  no setting while it is empty. Each one's refusals show under it alone.
+
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
   which every DOM id and input name here starts with), `node_key`,
   `settings` (with the section's side in `direction`), `errors`,
@@ -117,8 +132,11 @@ defmodule Alternera.Plugins.Script.Editor do
   alias Alternera.Plugin.Settings
   alias Alternera.Plugins.Script
   alias Alternera.Plugins.Script.DeclaredOutputs
+  alias Alternera.Plugins.Script.MemoryLimit
   alias Alternera.Plugins.Script.Reads
   alias Alternera.Plugins.Script.Starter
+  alias Alternera.Plugins.Script.StartingHeap
+  alias Phoenix.LiveView.JS
 
   @impl true
   def update(assigns, socket) do
@@ -305,7 +323,11 @@ defmodule Alternera.Plugins.Script.Editor do
     settings = socket.assigns.settings |> settings() |> Map.put("mode", mode)
 
     # A stream writes the body it streams: its To list goes back to that.
-    settings = if mode == "stream", do: Map.drop(settings, ["target", "targets"]), else: settings
+    # Nothing of it is held, so a Body × limit has nothing to multiply.
+    settings =
+      if mode == "stream",
+        do: settings |> Map.drop(["target", "targets"]) |> drop_body_limit(),
+        else: settings
 
     cond do
       fits?(settings["source"], mode) ->
@@ -326,6 +348,56 @@ defmodule Alternera.Plugins.Script.Editor do
           Map.put(settings, "source", source)
 
         socket |> assign(check: nil, generate_note: nil) |> report(settings)
+    end
+  end
+
+  # The Memory limit's mode (`advanced/1`).
+  def handle_event("set_memory_mode", %{"mode" => mode}, socket)
+      when mode in ["automatic", "flat", "body"] do
+    settings = settings(socket.assigns.settings)
+
+    case put_memory_mode(settings, mode) do
+      {:ok, settings} ->
+        report(socket, settings)
+
+      {:error, reason} ->
+        Logger.warning("ScriptEditor: set_memory_mode #{mode} refused: #{reason}")
+        {:noreply, socket}
+    end
+  end
+
+  # The number beside it, as typed.
+  def handle_event("memory_value", params, socket) do
+    prefix = socket.assigns.prefix
+
+    with [name] <- Map.get(params, "_target"),
+         {:ok, mode, field} <- memory_field(name, prefix),
+         value when is_binary(value) <- Map.get(params, name) do
+      limit = put_number(%{"mode" => mode}, field, value)
+      report(socket, Map.put(settings(socket.assigns.settings), "memory_limit", limit))
+    else
+      _other ->
+        Logger.warning(
+          "ScriptEditor: ignored a memory limit change: #{inspect(Map.keys(params))}"
+        )
+
+        {:noreply, socket}
+    end
+  end
+
+  # The Starting heap, as typed; empty is the automatic one.
+  def handle_event("starting_heap_value", params, socket) do
+    case Map.get(params, "#{socket.assigns.prefix}-starting-heap") do
+      value when is_binary(value) ->
+        settings = settings(socket.assigns.settings)
+        report(socket, put_number(settings, "starting_heap_kib", value))
+
+      _none ->
+        Logger.warning(
+          "ScriptEditor: ignored a starting heap change: #{inspect(Map.keys(params))}"
+        )
+
+        {:noreply, socket}
     end
   end
 
@@ -587,6 +659,18 @@ defmodule Alternera.Plugins.Script.Editor do
         _none -> base
       end
 
+    base =
+      case settings do
+        %{"memory_limit" => limit} when limit != nil -> Map.put(base, "memory_limit", limit)
+        _automatic -> base
+      end
+
+    base =
+      case settings do
+        %{"starting_heap_kib" => kib} when kib != nil -> Map.put(base, "starting_heap_kib", kib)
+        _automatic -> base
+      end
+
     case settings do
       %{"targets" => rows} when is_list(rows) -> Map.put(base, "targets", rows)
       %{"target" => %{} = target} -> Map.put(base, "target", target)
@@ -652,6 +736,58 @@ defmodule Alternera.Plugins.Script.Editor do
   defp put_declared(settings, []), do: Map.delete(settings, "outputs")
   defp put_declared(settings, list), do: Map.put(settings, "outputs", list)
 
+  defp memory_field(name, prefix) do
+    cond do
+      name == "#{prefix}-memory-mib" -> {:ok, "flat", "mib"}
+      name == "#{prefix}-memory-factor" -> {:ok, "body", "factor"}
+      true -> :error
+    end
+  end
+
+  # The mode already set keeps its number.
+  defp put_memory_mode(settings, mode) do
+    cond do
+      memory_mode(settings) == mode ->
+        {:ok, settings}
+
+      mode == "automatic" ->
+        {:ok, Map.delete(settings, "memory_limit")}
+
+      mode == "flat" ->
+        limit = %{
+          "mode" => "flat",
+          "mib" => min(MemoryLimit.default_mib(), MemoryLimit.ceiling_mib())
+        }
+
+        {:ok, Map.put(settings, "memory_limit", limit)}
+
+      stream?(settings) ->
+        {:error, "Body × needs the step to hold its body"}
+
+      true ->
+        limit = %{"mode" => "body", "factor" => MemoryLimit.default_factor()}
+        {:ok, Map.put(settings, "memory_limit", limit)}
+    end
+  end
+
+  defp memory_mode(settings) do
+    case settings["memory_limit"] do
+      nil -> "automatic"
+      %{"mode" => "body"} -> "body"
+      _flat -> "flat"
+    end
+  end
+
+  defp drop_body_limit(settings) do
+    if memory_mode(settings) == "body", do: Map.delete(settings, "memory_limit"), else: settings
+  end
+
+  defp stream?(settings), do: shown_mode(settings, settings["source"]) == "stream"
+
+  # The mode set, or the source's own.
+  defp shown_mode(settings, source),
+    do: settings["mode"] || if(Reads.each?(source || ""), do: "stream", else: "full_body")
+
   # The names the source assigns that the list does not declare.
   defp undeclared(settings),
     do: Reads.output_names(settings["source"]) -- DeclaredOutputs.names(settings)
@@ -693,6 +829,9 @@ defmodule Alternera.Plugins.Script.Editor do
   # Only the To list's own errors: by their key, under `targets` or
   # `target`.
   defp to_error?(%SettingError{key: [key | _]}), do: key in ["targets", "target"]
+
+  defp memory_error?(error), do: SettingError.at?(error, ["memory_limit"])
+  defp heap_error?(error), do: SettingError.at?(error, ["starting_heap_kib"])
 
   defp to_words(message, rows) do
     message
@@ -771,6 +910,227 @@ defmodule Alternera.Plugins.Script.Editor do
     ]
   end
 
+  @doc "The setting keys `advanced/1` shows, so their refusal opens the section."
+  @spec advanced_keys() :: [String.t()]
+  def advanced_keys, do: ["memory_limit", "starting_heap_kib"]
+
+  @doc """
+  The step's Memory limit and Starting heap, for the step card's Advanced
+  section: the limit's mode (Automatic, Flat, Body ×) and number, the
+  heap's KiB, what each comes to, and what is refused in them, as they are
+  edited and after a refused save. `target` is where their events go, this
+  editor's component.
+  """
+  attr :prefix, :string, required: true
+  attr :settings, :map, required: true
+  attr :target, :any, required: true
+
+  def advanced(assigns) do
+    settings = settings(assigns.settings)
+    limit = settings["memory_limit"]
+    mode = memory_mode(settings)
+
+    assigns =
+      assign(assigns,
+        mode: mode,
+        number: if(is_map(limit), do: memory_number(limit, mode)),
+        stream?: stream?(settings),
+        messages: memory_messages(settings),
+        note: memory_note(mode, limit),
+        heap: settings["starting_heap_kib"],
+        heap_range: StartingHeap.range(),
+        heap_messages: heap_messages(settings),
+        heap_note: heap_note(settings["starting_heap_kib"], limit)
+      )
+
+    ~H"""
+    <div id={"#{@prefix}-memory"} class="space-y-1">
+      <span
+        id={"#{@prefix}-memory-label"}
+        class="block text-xs font-medium text-gray-600 dark:text-gray-300"
+      >
+        Memory limit
+      </span>
+      <div class="flex flex-wrap items-center gap-2">
+        <div
+          id={"#{@prefix}-memory-mode"}
+          role="radiogroup"
+          aria-labelledby={"#{@prefix}-memory-label"}
+          aria-describedby={"#{@prefix}-memory-note"}
+          class="alternera-segmented"
+        >
+          <button
+            :for={{mode, label} <- [{"automatic", "Automatic"}, {"flat", "Flat"}, {"body", "Body ×"}]}
+            type="button"
+            id={"#{@prefix}-memory-mode-#{mode}"}
+            role="radio"
+            aria-checked={to_string(@mode == mode)}
+            phx-click="set_memory_mode"
+            phx-value-mode={mode}
+            phx-target={@target}
+            disabled={mode == "body" and @stream?}
+            title={
+              if mode == "body" and @stream?,
+                do: "Body × needs the step to hold its body, which Stream mode does not"
+            }
+            class="alternera-segment px-3"
+          >
+            {label}
+          </button>
+        </div>
+        <span
+          :if={@mode == "flat"}
+          class="inline-flex items-center gap-1 text-xs text-gray-600 dark:text-gray-300"
+        >
+          <input
+            type="number"
+            id={"#{@prefix}-memory-mib"}
+            name={"#{@prefix}-memory-mib"}
+            value={@number}
+            min="1"
+            max={MemoryLimit.ceiling_mib()}
+            step="1"
+            aria-label="Memory limit in MiB"
+            aria-invalid={@messages != [] && "true"}
+            phx-change={memory_change(@target)}
+            phx-debounce="500"
+            class={["alternera-input-sm w-20", @messages != [] && "alternera-input-error"]}
+          /> MiB
+        </span>
+        <span
+          :if={@mode == "body"}
+          class="inline-flex items-center gap-1 text-xs text-gray-600 dark:text-gray-300"
+        >
+          <input
+            type="number"
+            id={"#{@prefix}-memory-factor"}
+            name={"#{@prefix}-memory-factor"}
+            value={@number}
+            min="1"
+            step="1"
+            aria-label="Memory limit as a multiple of the body"
+            aria-invalid={@messages != [] && "true"}
+            phx-change={memory_change(@target)}
+            phx-debounce="500"
+            class={["alternera-input-sm w-20", @messages != [] && "alternera-input-error"]}
+          /> × the body
+        </span>
+      </div>
+      <p id={"#{@prefix}-memory-note"} class="text-xs text-gray-600 dark:text-gray-300">{@note}</p>
+      <ul
+        :if={@messages != []}
+        id={"#{@prefix}-memory-error"}
+        class="text-xs text-red-600 dark:text-red-400 space-y-1"
+      >
+        <li :for={message <- @messages}>{message}</li>
+      </ul>
+    </div>
+    <div id={"#{@prefix}-heap"} class="mt-3 space-y-1">
+      <label
+        for={"#{@prefix}-starting-heap"}
+        class="block text-xs font-medium text-gray-600 dark:text-gray-300"
+      >
+        Starting heap (KiB)
+      </label>
+      <input
+        type="number"
+        id={"#{@prefix}-starting-heap"}
+        name={"#{@prefix}-starting-heap"}
+        value={@heap}
+        min={elem(@heap_range, 0)}
+        max={elem(@heap_range, 1)}
+        step="1"
+        placeholder="Automatic"
+        aria-describedby={"#{@prefix}-heap-note"}
+        aria-invalid={@heap_messages != [] && "true"}
+        phx-change={JS.push("starting_heap_value", target: @target)}
+        phx-debounce="500"
+        class={["alternera-input-sm w-28", @heap_messages != [] && "alternera-input-error"]}
+      />
+      <p id={"#{@prefix}-heap-note"} class="text-xs text-gray-600 dark:text-gray-300">
+        {@heap_note}
+      </p>
+      <ul
+        :if={@heap_messages != []}
+        id={"#{@prefix}-heap-error"}
+        class="text-xs text-red-600 dark:text-red-400 space-y-1"
+      >
+        <li :for={message <- @heap_messages}>{message}</li>
+      </ul>
+    </div>
+    """
+  end
+
+  # The target goes with the push: the client sends an input's plain
+  # `phx-change` to its form's own target, the pipeline editor, when the
+  # input's is a selector.
+  defp memory_change(target), do: JS.push("memory_value", target: target)
+
+  defp memory_number(limit, "flat"), do: Map.get(limit, "mib", MemoryLimit.default_mib())
+  defp memory_number(limit, _body), do: Map.get(limit, "factor", MemoryLimit.default_factor())
+
+  # Checked only when it is set: the check is the whole step's, and this
+  # is drawn with the card.
+  defp memory_messages(%{"memory_limit" => _limit} = settings) do
+    for error <- Settings.errors(Script, settings), memory_error?(error), do: error.message
+  end
+
+  defp memory_messages(_automatic), do: []
+
+  # In the field's words, not the setting key's.
+  defp heap_messages(%{"starting_heap_kib" => _kib} = settings) do
+    for error <- Settings.errors(Script, settings), heap_error?(error) do
+      String.replace_prefix(error.message, "starting_heap_kib", "Starting heap")
+    end
+  end
+
+  defp heap_messages(_automatic), do: []
+
+  defp heap_note(nil, _limit) do
+    "The memory each call starts with: 256 KiB, or more when the script turns the whole body " <>
+      "into tables. A larger one can speed up a script that builds a lot."
+  end
+
+  # What a Flat limit allows is known here; the others follow the body.
+  defp heap_note(kib, %{"mode" => "flat", "mib" => mib})
+       when is_integer(kib) and is_integer(mib) and kib > mib * 32 do
+    "Held to #{mib * 32} KiB, 1/32 of the Memory limit."
+  end
+
+  defp heap_note(_kib, _limit) do
+    "Every call takes this at once, up to 1/32 of its memory limit. " <>
+      "Over 1024 KiB it is reserved before the script runs."
+  end
+
+  defp memory_note("automatic", _limit) do
+    "128 MiB for one call, or 128 × what the script takes in when that is more."
+  end
+
+  defp memory_note("flat", limit) do
+    most =
+      "At most #{MemoryLimit.ceiling_mib()} MiB per call on this node; on a large body " <>
+        "Automatic may give more."
+
+    case limit do
+      %{"mib" => mib} when is_integer(mib) and mib > 128 ->
+        most <> " What is over the automatic limit is reserved before the script runs."
+
+      _within ->
+        most
+    end
+  end
+
+  defp memory_note("body", limit) do
+    factor =
+      case limit do
+        %{"factor" => factor} when is_integer(factor) -> factor
+        _typed -> MemoryLimit.default_factor()
+      end
+
+    "#{factor} × the bodies the script gets, at least #{MemoryLimit.floor_mib()} MiB and at most " <>
+      "#{MemoryLimit.ceiling_mib()} MiB per call on this node, or what Automatic gives when that is more."
+  end
+
   @impl true
   def render(assigns) do
     settings = settings(assigns.settings)
@@ -779,10 +1139,14 @@ defmodule Alternera.Plugins.Script.Editor do
     each? = Reads.each?(parsed)
 
     rows = rows(settings)
-    keyed = keyed(assigns, settings)
+    # The Memory limit's and the Starting heap's stand under them, in
+    # Advanced (`advanced/1`).
+    {advanced_keyed, keyed} =
+      assigns |> keyed(settings) |> Enum.split_with(&(memory_error?(&1) or heap_error?(&1)))
+
     # A save error the plugin does not key (one about the whole pipeline)
     # stays with the script's.
-    plain = if keyed == [], do: assigns.errors, else: []
+    plain = if keyed == [] and advanced_keyed == [], do: assigns.errors, else: []
     messages = Enum.map(keyed, &Settings.message(Script, &1)) ++ plain
     {error_line, error_message} = error_marker(messages)
     {to_keyed, source_keyed} = Enum.split_with(keyed, &to_error?/1)
@@ -822,7 +1186,7 @@ defmodule Alternera.Plugins.Script.Editor do
           LocationPicker.hints(assigns.name_hints || %{}, assigns.json_paths || %{}),
         reads: Reads.analyse(parsed),
         each?: each?,
-        mode: settings["mode"] || if(each?, do: "stream", else: "full_body"),
+        mode: shown_mode(settings, parsed),
         flow: flow(parsed),
         missing_array:
           Map.get(assigns, :input_as_recorded?, false) &&

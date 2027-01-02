@@ -9,7 +9,8 @@ defmodule Alternera.RecordingBuffers do
   Rows an earlier test left buffered flushed in the middle of the outage
   tests and cleared the outage they had just set; on a loaded runner a
   flush queued behind the test's shared connection set it before the test
-  did. Suspended between callbacks, a buffer has no flush in flight.
+  did. A buffer writes in tasks of its own (`RecordingFlusher`), which go on
+  when it is suspended, so those are waited for as well.
 
   A row written without a buffer (a certificate error, an exchange whose
   buffer is not running) goes through the same insert on a
@@ -47,7 +48,35 @@ defmodule Alternera.RecordingBuffers do
     suspended = for name <- @buffers -- except, pid = Process.whereis(name), do: pid
     Enum.each(suspended, &:sys.suspend/1)
     on_exit(fn -> Enum.each(suspended, &resume/1) end)
+    suspended |> Enum.flat_map(&write_tasks/1) |> Enum.each(&await_end/1)
     :ok
+  end
+
+  @doc "The tasks in which the buffer `pid` is writing now."
+  def write_tasks(pid) do
+    case Process.info(pid, :links) do
+      {:links, links} -> for link <- links, is_pid(link), started_by?(link, pid), do: link
+      nil -> []
+    end
+  end
+
+  # A task names the process that started it first among its callers; the
+  # buffer's supervisor, linked too, names nobody.
+  defp started_by?(task, pid) do
+    case Process.info(task, :dictionary) do
+      {:dictionary, dictionary} -> List.first(dictionary[:"$callers"] || []) == pid
+      nil -> false
+    end
+  end
+
+  defp await_end(task) do
+    ref = Process.monitor(task)
+
+    receive do
+      {:DOWN, ^ref, :process, _pid, _reason} -> :ok
+    after
+      @drain_ms -> Process.demonitor(ref, [:flush])
+    end
   end
 
   # A buffer that stopped meanwhile (its supervisor restarted it) has

@@ -30,6 +30,9 @@ defmodule Alternera.Plugins.Script.Settings do
   (`Script.DeclaredOutputs`): a list of `%{"name", "type",
   "description"}`, checked here, read by the editor and the proxy's
   analysis only, never at run time.
+  `memory_limit` is the most memory a call may use (`Script.MemoryLimit`),
+  the automatic limit when absent, and `starting_heap_kib` the heap each
+  call starts with (`Script.StartingHeap`), the automatic one when absent.
   Absent, the mode is the source's: `stream` when it defines `each`,
   `full_body` otherwise, so a step saved before the setting keeps working.
   A Stream script that reads its whole body (`res.body` / `req.body`, or
@@ -52,7 +55,9 @@ defmodule Alternera.Plugins.Script.Settings do
   refused, and with `as = "$"` `tail` is (`head` may still set
   locals for `each`). The prepared form is plain data,
   `%{direction, source, hash, target, target_row?, outputs, reads, records,
-  records_at, records_as, hooks, keep_head, mode, auto_stream}`
+  records_at, records_as, hooks, keep_head, mode, memory_limit,
+  starting_heap_kib,
+  auto_stream}`
   (`auto_stream` the per-record source and its hash of a Full body script
   that only maps its body's records, `Script.AutoStream`, else nil;
   `records_at` the
@@ -73,8 +78,10 @@ defmodule Alternera.Plugins.Script.Settings do
   alias Alternera.Plugins.Script.DeclaredOutputs
   alias Alternera.Plugins.Script.Lua
   alias Alternera.Plugins.Script.Memo
+  alias Alternera.Plugins.Script.MemoryLimit
   alias Alternera.Plugins.Script.Omit
   alias Alternera.Plugins.Script.Reads
+  alias Alternera.Plugins.Script.StartingHeap
 
   @directions ~w(request response)
   @languages ~w(lua)
@@ -96,6 +103,8 @@ defmodule Alternera.Plugins.Script.Settings do
           hooks: [String.t()],
           keep_head: boolean(),
           mode: :stream | :full_body,
+          memory_limit: MemoryLimit.t(),
+          starting_heap_kib: StartingHeap.t(),
           auto_stream: nil | %{source: String.t(), hash: String.t(), min_bytes: non_neg_integer()}
         }
 
@@ -150,6 +159,7 @@ defmodule Alternera.Plugins.Script.Settings do
          parsed = source && Reads.parsed(source),
          {:ok, records} <- at(["source"], records(parsed)),
          {:ok, mode} <- at(["mode"], mode(values["mode"], records, source)),
+         {:ok, memory_limit} <- memory_limit(memory_limit_setting(cast), mode),
          {:ok, records_at, records_as, omit} <- at(["source"], stream_line(parsed, records)),
          {:ok, hooks} <- at(["source"], hooks(parsed, records, records_at, records_as)),
          {:ok, target, output_rows} <- cast_targets(values, cast, direction, access),
@@ -174,9 +184,30 @@ defmodule Alternera.Plugins.Script.Settings do
          hooks: hooks,
          keep_head: keep_head?(parsed, hooks),
          mode: mode,
+         memory_limit: memory_limit,
+         starting_heap_kib: values["starting_heap_kib"],
          auto_stream: auto_stream(mode, {source, parsed}, target, output_rows, direction)
        }}
     end
+  end
+
+  # A stored Flat number above the node's ceiling, which may have been
+  # lowered since the save, is kept by a lenient load: dropped, the step
+  # would run on Automatic, under no limit of its own. `MemoryLimit.bytes/2`
+  # holds it to the ceiling.
+  defp memory_limit_setting(%Settings{skipped: skipped, raw: raw, values: values}) do
+    with true <- ["memory_limit"] in skipped,
+         %{"mode" => "flat", "mib" => mib} = stored when is_integer(mib) and mib > 0 <-
+           raw["memory_limit"] do
+      stored
+    else
+      _kept -> values["memory_limit"]
+    end
+  end
+
+  defp memory_limit(setting, mode) do
+    with {:error, key, message} <- MemoryLimit.parse(setting, mode),
+         do: {:error, [SettingError.new(["memory_limit" | key], message)]}
   end
 
   # A check's refusal, keyed at the field it is about.

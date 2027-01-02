@@ -105,7 +105,7 @@ keep their whole configuration in files; the switches are the usual way.
 Some packages need settings that belong to the installation rather than to
 a pipeline: the hosts the Camel and Command steps run on, the WebAssembly
 runtime's limits and cache, the upload limits of the WebAssembly module
-step. They are set in one YAML file, named by the
+step, the most memory a Script step may be given. They are set in one YAML file, named by the
 `ALTERNERA_PLUGINS_CONFIG` environment variable and kept outside the
 image. Each top-level key is a package name and holds that package's
 settings:
@@ -124,6 +124,9 @@ alternera_plugin_wasm_framework:
   port_min: 2
   port_max: 16
   cache_dir: /var/cache/alternera/wasm
+
+alternera_plugin_script:
+  max_memory_mib: 1024
 ```
 
 Every section is optional, and most installations need no file. The node

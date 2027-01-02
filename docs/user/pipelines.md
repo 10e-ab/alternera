@@ -3752,8 +3752,9 @@ A card's parts:
   pipeline …"). No step has a direction field: its section sets it.
 - **Advanced**: **On failure**, **on failure: fail** (the default) or
   **on failure: go on** ([when a step fails](#when-a-step-fails)), and
-  **Timeout (ms)** on a Script, Call pipeline or Request step. The
-  card's header is badged **on failure: go on** whenever that is set.
+  **Timeout (ms)** on a Script, Call pipeline or Request step. A Script
+  step also has its [**Memory limit**](plugin-script.md#memory-limit)
+  and [**Starting heap**](plugin-script.md#starting-heap) here. The card's header is badged **on failure: go on** whenever that is set.
 
 A **choice** card holds **Branch 1**, **Branch 2** and so on, each with
 its **When** conditions (as the match conditions, without body

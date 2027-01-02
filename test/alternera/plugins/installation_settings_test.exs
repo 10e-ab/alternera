@@ -193,9 +193,22 @@ defmodule Alternera.Plugins.InstallationSettingsTest do
     # The WebAssembly framework holds no plugin but declares a schema.
     assert packages[:alternera_plugin_wasm_framework] == []
     assert Alternera.Plugins.WasmModule in packages[:alternera_plugin_wasm_module]
+    assert packages[:alternera_plugin_script] == [Alternera.Plugins.Script]
     assert Map.has_key?(packages, :alternera_plugin_camel)
     assert Map.has_key?(packages, :alternera_plugin_command)
     refute Map.has_key?(packages, :alternera)
+  end
+
+  test "the Script package takes the ceiling of its steps' Memory limit", %{dir: dir} do
+    packages = Map.take(InstallationSettings.packages(), [:alternera_plugin_script])
+    load = &InstallationSettings.load(path: &1, packages: packages, env: %{})
+
+    path = write(dir, "alternera_plugin_script:\n  max_memory_mib: 1024\n")
+    assert {:ok, %{config: [alternera_plugin_script: [max_memory_mib: 1024]]}} = load.(path)
+
+    path = write(dir, "alternera_plugin_script:\n  max_memory_mib: 0\n")
+    assert {:error, [problem]} = load.(path)
+    assert problem =~ "alternera_plugin_script.max_memory_mib"
   end
 
   test "a section for a built-in application that takes nothing says so", %{dir: dir} do

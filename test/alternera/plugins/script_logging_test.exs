@@ -126,14 +126,14 @@ defmodule Alternera.Plugins.ScriptLoggingTest do
 
     log =
       capture_log(fn ->
-        assert {:error, :script_error, "the script went over its memory limit and was stopped"} =
+        assert {:error, :script_error, "the script went over its memory limit (Automatic, " <> _} =
                  run("local s = 'x' while true do s = s .. s end", "{}",
                    max_heap_words: 4 * 1024 * 1024,
                    timeout_ms: 30_000
                  )
       end)
 
-    assert log =~ "went over its memory limit and was stopped"
+    assert log =~ "went over its memory limit (32 MiB) and was stopped"
   end
 
   test "a script stops when the process that asked for it goes away" do

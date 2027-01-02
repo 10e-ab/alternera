@@ -93,6 +93,8 @@ defmodule Alternera.Plugins.ScriptTest do
                hooks: [],
                keep_head: false,
                mode: :full_body,
+               memory_limit: nil,
+               starting_heap_kib: nil,
                auto_stream: nil,
                # What a run's limits take from the source, found here once.
                source_claim_factor: 6,
@@ -200,7 +202,7 @@ defmodule Alternera.Plugins.ScriptTest do
       schema = Script.settings_schema()
 
       assert Enum.map(schema, & &1.key) ==
-               ~w(direction language source mode outputs target targets)
+               ~w(direction language source mode memory_limit starting_heap_kib outputs target targets)
 
       by_key = Map.new(schema, &{&1.key, &1})
 
@@ -469,7 +471,7 @@ defmodule Alternera.Plugins.ScriptTest do
       # 3 MiB against a 2 MiB cap (a quarter of 8 MiB).
       source = "local s = string.rep('x', 2^20) return s .. s .. s"
 
-      assert {:error, :script_error, "the script went over its memory limit and was stopped"} =
+      assert {:error, :script_error, "the script went over its memory limit (Automatic, " <> _} =
                capture(fn -> run(source, "{}", max_heap_words: 1024 * 1024) end)
     end
 
@@ -1120,7 +1122,7 @@ defmodule Alternera.Plugins.ScriptTest do
     @bomb_limits [max_heap_words: 4 * 1024 * 1024, timeout_ms: 30_000]
 
     test "a string bomb is killed by the memory limit" do
-      assert {:error, :script_error, "the script went over its memory limit and was stopped"} =
+      assert {:error, :script_error, "the script went over its memory limit (Automatic, " <> _} =
                capture(fn ->
                  run("local s = 'x' while true do s = s .. s end", "{}", @bomb_limits)
                end)
@@ -1129,7 +1131,7 @@ defmodule Alternera.Plugins.ScriptTest do
     test "a table bomb is killed by the memory limit" do
       source = "local t = {} local i = 0 while true do i = i + 1 t[i] = {i, i, i} end"
 
-      assert {:error, :script_error, "the script went over its memory limit and was stopped"} =
+      assert {:error, :script_error, "the script went over its memory limit (Automatic, " <> _} =
                capture(fn -> run(source, "{}", @bomb_limits) end)
     end
 
@@ -1256,7 +1258,7 @@ defmodule Alternera.Plugins.ScriptTest do
       assert StepHeap.max_words(2_000_000) == 32_000_000
       assert Sandbox.min_heap_words(10, 1_000_000) == 32_768
       assert Sandbox.min_heap_words(400_000, 1_000_000) == 100_000
-      assert Sandbox.min_heap_words(10_000_000, 1_000_000) == 500_000
+      assert Sandbox.min_heap_words(10_000_000, 1_000_000) == 125_000
       # Built up front: a word per two bytes between the floor and
       # 1,048,576 words, a word per four bytes once that is more.
       # A small body: twelve words per byte between the two floors.
@@ -1275,7 +1277,7 @@ defmodule Alternera.Plugins.ScriptTest do
         assert Sandbox.presized_words(bytes + 1) - Sandbox.presized_words(bytes) <= 12
       end
 
-      assert Sandbox.min_heap_words(10, 40_000) == 20_000
+      assert Sandbox.min_heap_words(10, 40_000) == 5_000
     end
   end
 

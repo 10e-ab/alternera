@@ -97,6 +97,14 @@ defmodule Alternera.Proxy.ConnectionBufferTest do
     )
   end
 
+  # Whether the row of `id`, or a change to it, is still buffered. Not
+  # `buffered_count/0`: a connection an earlier test left open can close now,
+  # and its change waits in the same tables.
+  defp waits?(id) do
+    id = Ecto.UUID.dump!(id)
+    Enum.any?([:connection_buffer, :connection_buffer_changes], &:ets.member(&1, id))
+  end
+
   # Runs `fun` in the flushing task after the first statement that `match`es.
   defp on_statement(match, fun) do
     first = :atomics.new(1, [])
@@ -154,7 +162,7 @@ defmodule Alternera.Proxy.ConnectionBufferTest do
 
     assert_received {:statement, "INSERT" <> _}
     refute_received {:statement, "UPDATE" <> _}
-    assert ConnectionBuffer.buffered_count() == 0
+    refute waits?(id)
   end
 
   test "changes to written rows are one update per table", %{tenant: tenant} do
@@ -184,7 +192,7 @@ defmodule Alternera.Proxy.ConnectionBufferTest do
                where: c.id == type(^out, :binary_id) and not is_nil(c.disconnected_at)
            )
 
-    assert ConnectionBuffer.buffered_count() == 0
+    refute Enum.any?([out | ids], &waits?/1)
   end
 
   test "a close that comes while its row is being written is not lost", %{tenant: tenant} do
@@ -197,7 +205,7 @@ defmodule Alternera.Proxy.ConnectionBufferTest do
 
     assert {:ok, 2} = ConnectionBuffer.flush()
     assert %{close_reason: "normal"} = inbound(id)
-    assert ConnectionBuffer.buffered_count() == 0
+    refute waits?(id)
   end
 
   test "a close is not lost to a row whose first insert landed unanswered", %{tenant: tenant} do
@@ -214,7 +222,7 @@ defmodule Alternera.Proxy.ConnectionBufferTest do
     ConnectionBuffer.flush()
 
     assert %{close_reason: "normal"} = inbound(id)
-    assert ConnectionBuffer.buffered_count() == 0
+    refute waits?(id)
 
     # The insert leaves the close to the update, and only that one tells it.
     assert_closed_event(stream, id)
@@ -243,7 +251,7 @@ defmodule Alternera.Proxy.ConnectionBufferTest do
       ConnectionBuffer.flush()
 
       assert %{streams_refused_count: 5, auth_method: nil, close_reason: "normal"} = inbound(id)
-      assert ConnectionBuffer.buffered_count() == 0
+      refute waits?(id)
     end
   end
 
@@ -262,7 +270,7 @@ defmodule Alternera.Proxy.ConnectionBufferTest do
     ConnectionBuffer.flush()
     assert %{disconnected_at: nil} = inbound(good)
     assert %{disconnected_at: nil} = inbound(id)
-    assert ConnectionBuffer.buffered_count() == 0
+    refute waits?(good) or waits?(id)
     # Who watches is told all the same: the connection is closed.
     assert_closed_event(stream, id)
   end
@@ -276,26 +284,31 @@ defmodule Alternera.Proxy.ConnectionBufferTest do
 
     ConnectionBuffer.flush()
     assert inbound(id) == nil
-    assert ConnectionBuffer.buffered_count() == 0
+    refute waits?(id)
     assert_closed_event(stream, id)
   end
 
   test "a connection that was shed is not recorded again", %{tenant: tenant} do
-    record = fn -> open_inbound(tenant) end
+    test = self()
+
+    record = fn ->
+      send(test, :recorded)
+      open_inbound(tenant)
+    end
+
     assert ConnectionRecorder.recorded_inbound(%{inbound_connection_id: nil}, record) == nil
     assert ConnectionRecorder.recorded_inbound(%{inbound_connection_id: "id"}, record) == "id"
-    assert ConnectionBuffer.buffered_count() == 0
+    refute_received :recorded
     assert is_binary(ConnectionRecorder.recorded_inbound(%{}, record))
   end
 
   test "a change to a row that was never written is dropped", %{tenant: tenant} do
     start_buffer()
-
-    ConnectionRecorder.record_inbound_close(Ecto.UUID.generate(), :normal, %{tenant_id: tenant.id})
-
-    ConnectionRecorder.record_inbound_close(Ecto.UUID.generate())
+    [known, unknown] = ids = [Ecto.UUID.generate(), Ecto.UUID.generate()]
+    ConnectionRecorder.record_inbound_close(known, :normal, %{tenant_id: tenant.id})
+    ConnectionRecorder.record_inbound_close(unknown)
     assert {:ok, 2} = ConnectionBuffer.flush()
-    assert ConnectionBuffer.buffered_count() == 0
+    refute Enum.any?(ids, &waits?/1)
   end
 
   test "a large batch, closed and open, is written whole", %{tenant: tenant} do
