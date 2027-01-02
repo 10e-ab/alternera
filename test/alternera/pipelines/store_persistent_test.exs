@@ -30,7 +30,16 @@ defmodule Alternera.Pipelines.StorePersistentTest do
   defp persistent(tenant, attrs \\ %{}) do
     {:ok, config} =
       StoreConfig.create(
-        Map.merge(%{tenant_id: tenant, name: "kept", kind: :persistent, read_cache_ms: 0}, attrs),
+        Map.merge(
+          %{
+            tenant_id: tenant,
+            name: "kept",
+            kind: :persistent,
+            reads: :database,
+            read_cache_ms: 0
+          },
+          attrs
+        ),
         authorize?: false,
         tenant: tenant
       )

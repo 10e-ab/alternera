@@ -290,19 +290,20 @@ its entries left in the database unread, until it is set back.
 
 What to expect:
 
-- Each read and write is a database query, which takes longer than an
+- Each write is a database query, which takes longer than an
   in-memory store's. A persistent store suits state that must survive a
-  restart; a counter read on every request is better in a
-  [synchronized](#synchronized-stores) or local store.
+  restart; a counter changed on every request is better in a
+  [synchronized](#synchronized-stores) or local store. What a read costs
+  depends on [where it is answered](#where-reads-are-answered).
 - An increment or a put that refuses an existing key is atomic across
   every instance, as in a synchronized store. Increments of one key wait
   for each other.
 - The limits (entries, memory) hold for the whole store, not per
   instance.
-- If the database does not answer, a step that uses the store fails with
-  `store_unavailable`, which a try or On error can catch. With
-  [Database offline mode](database-offline-mode.md#pipelines) on it does
-  so at once, without waiting.
+- If the database does not answer, a step that needs it fails with
+  `store_unavailable`, which a try or On error can catch. What works
+  without the database is
+  [a setting of the store](#during-a-database-outage).
 - A cached response's body that is kept in a file cannot be stored;
   cache containers and the response cache keep their entries per
   instance, in memory, even in a persistent store.
@@ -317,11 +318,61 @@ entries or bytes:
   find room too: a store of a few entries can be left with only the one
   just written. Writing a key that is already there removes nothing.
 
-**Read cache (ms)** lets each instance answer a read from its own copy of
-an entry for that long (1000 by default; 0 always asks the database). A
-write on any instance normally reaches every copy at once; the setting
-bounds how old a read can be when it does not. Writes, increments and
-puts that refuse an existing key always go to the database.
+### Where reads are answered
+
+**Reads** chooses where an instance answers a read of the store:
+
+- **From memory** (the default for a new store): every instance holds the
+  whole store, and a read makes no database call. An instance sees its own
+  writes at once. A write made on another instance normally arrives within
+  moments; each instance also compares its copy with the database every 30
+  seconds, which bounds how old a read can be when a message was lost.
+- **From the database**: each read asks the database, or answers with what
+  the instance read last for as long as **Read cache (ms)** says (1000 by
+  default; 0 always asks the database). Stores made before this setting
+  existed are set to this.
+
+Writes, increments and puts that refuse an existing key always go to the
+database first while it is there. For a read that must never be old, choose
+**From the database** with **Read cache** 0. Better still, make the check a
+write: a put that refuses an existing key cannot be beaten by another
+instance, and a read followed by a write can.
+
+An instance holds at most 100,000 entries and 50 MB of one store, and the
+copies count against the memory that the tenant's stores may use. A store
+that is too large cannot be read from memory, and its settings say why. One
+that grows too large later is read from the database, and refuses during an
+outage, until it fits again. Its settings and a
+[notification](system-notifications.md) say so.
+
+### During a database outage
+
+**During a database outage** chooses what the store does while the database
+is away. It needs [Database offline mode](database-offline-mode.md), which a
+super admin turns on for the installation; without it the store refuses,
+whatever is chosen here.
+
+- **Refuse reads and writes**: steps that use the store fail with
+  `store_unavailable`. For when an old value is worse than none.
+- **Read only** (the default): reads are answered from the copy in memory,
+  as it was when the outage began. Steps that write fail.
+- **Read and write**: writes are made in memory, sent to the other instances
+  that can be reached, and stored in the database when it is back.
+
+When writes are stored after an outage, the latest write of a key wins,
+whichever instance made it, and a delete counts as a write. Increments are
+added up: two instances that each count 5 add 10 to the number in the
+database.
+
+Do not choose **Read and write** for payments, locks or anything that must
+happen once. Instances that cannot reach each other can both find that a key
+is absent and both write it.
+
+- The first writes of an outage, before the instance knows that the database
+  is away, fail. That takes some seconds.
+- Entries still expire by the clock, and the store's limits hold for the copy.
+- An instance keeps its unsaved writes on disk, encrypted, and has them again
+  after a restart. One that is killed can lose the last ten seconds of them.
 
 Changing a store's kind starts it empty here too: setting a persistent
 store back to local removes its entries from the database.

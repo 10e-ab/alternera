@@ -379,23 +379,23 @@ defmodule Alternera.Pipelines.Store do
   @spec preview_update(tenant(), store_ref(), String.t(), update_mode(), keyword()) ::
           {:ok, term(), %{created: boolean()}} | {:error, error()}
   def preview_update(tenant, store_ref, key, mode, opts \\ []) do
+    ops = %{
+      create_if_missing: Keyword.get(opts, :create_if_missing, false),
+      initial: Keyword.get(opts, :initial)
+    }
+
     with :ok <- valid_mode(mode),
-         {:ok, _ets_key, _readable} <- key_parts(tenant, store_ref, key) do
-      current =
-        case get(tenant, store_ref, key) do
-          {:ok, value, _meta} -> {:ok, value}
-          :miss -> :none
-        end
+         {:ok, _ets_key, _readable} <- key_parts(tenant, store_ref, key),
+         {:ok, current} <- current(tenant, store_ref, key),
+         {:ok, value, created} <- Ops.apply(current, mode, ops),
+         do: {:ok, value, %{created: created}}
+  end
 
-      ops = %{
-        create_if_missing: Keyword.get(opts, :create_if_missing, false),
-        initial: Keyword.get(opts, :initial)
-      }
-
-      case Ops.apply(current, mode, ops) do
-        {:ok, value, created} -> {:ok, value, %{created: created}}
-        {:error, _reason} = error -> error
-      end
+  defp current(tenant, store_ref, key) do
+    case get(tenant, store_ref, key) do
+      {:ok, value, _meta} -> {:ok, {:ok, value}}
+      :miss -> {:ok, :none}
+      {:error, _reason} = error -> error
     end
   end
 
@@ -404,8 +404,9 @@ defmodule Alternera.Pipelines.Store do
   def delete(tenant, store_ref, key) do
     with {:ok, {_t, _r, stored} = ets_key, _readable} <- key_parts(tenant, store_ref, key) do
       case persistent(tenant, store_ref, key) do
-        {:persistent, name, _settings} ->
-          StepWait.run(fn -> Persistent.delete(tenant, name, stored) end)
+        {:persistent, name, settings} ->
+          limits = limits(tenant, store_ref, [])
+          StepWait.run(fn -> Persistent.delete(tenant, name, stored, limits, settings) end)
 
         :memory ->
           on_owner(tenant, store_ref, key, :call, [tenant, {:delete, ets_key}])
@@ -596,8 +597,8 @@ defmodule Alternera.Pipelines.Store do
       # while its ring runs, but not while it restarts).
       |> Enum.reduce(Table.zero_stats(), &add_counts/2)
 
-    with {:persistent, name, _settings} <- persistent_store(tenant, store_ref),
-         {:ok, rows} <- Persistent.stats(tenant, name) do
+    with {:persistent, name, settings} <- persistent_store(tenant, store_ref),
+         {:ok, rows} <- Persistent.stats(tenant, name, settings) do
       add_counts(rows, counters)
     else
       _memory_or_unavailable -> counters
@@ -636,8 +637,9 @@ defmodule Alternera.Pipelines.Store do
       when is_binary(tenant) and is_binary(prefix) and prefix != "" do
     with :ok <- valid_ref(store_ref) do
       case persistent(tenant, store_ref, prefix) do
-        {:persistent, name, _settings} ->
-          StepWait.run(fn -> Persistent.delete_prefix(tenant, name, prefix) end)
+        {:persistent, name, settings} ->
+          limits = limits(tenant, store_ref, [])
+          StepWait.run(fn -> Persistent.delete_prefix(tenant, name, prefix, limits, settings) end)
 
         :memory ->
           call(tenant, {:delete_prefix, tenant, store_ref, prefix})
@@ -668,9 +670,9 @@ defmodule Alternera.Pipelines.Store do
       {:synchronized, _on_unavailable} ->
         list_keys_everywhere(tenant, store_ref, opts[:after], limit)
 
-      {:persistent, _settings} ->
+      {:persistent, settings} ->
         {:named, name} = store_ref
-        Persistent.list_keys(tenant, name, opts[:after], limit)
+        Persistent.list_keys(tenant, name, opts[:after], limit, settings)
     end
   end
 
@@ -805,8 +807,8 @@ defmodule Alternera.Pipelines.Store do
   def lifetime_ms(tenant, store_ref, key) do
     with {:ok, {_t, _r, stored} = ets_key} <- ets_key(tenant, store_ref, key) do
       case persistent(tenant, store_ref, key) do
-        {:persistent, name, _settings} ->
-          StepWait.run(fn -> Persistent.lifetime_ms(tenant, name, stored) end)
+        {:persistent, name, settings} ->
+          StepWait.run(fn -> Persistent.lifetime_ms(tenant, name, stored, settings) end)
 
         :memory ->
           on_owner(tenant, store_ref, key, :lifetime_here, [ets_key])
@@ -852,16 +854,15 @@ defmodule Alternera.Pipelines.Store do
 
     with :ok <- valid_ref(store_ref),
          true <- is_binary(tenant) and is_binary(prefix) do
-      cond do
-        CacheKey.reserved?(prefix) ->
+      case {CacheKey.reserved?(prefix), persistent_store(tenant, store_ref)} do
+        {true, _mode} ->
           tenant |> entries_here(store_ref, prefix, limit) |> readable_entries()
 
-        match?({:persistent, _name, _settings}, persistent_store(tenant, store_ref)) ->
-          {:named, name} = store_ref
+        {false, {:persistent, name, settings}} ->
           Table.bump({tenant, store_ref}, hits: 1)
-          StepWait.run(fn -> Persistent.entries(tenant, name, prefix, limit) end)
+          StepWait.run(fn -> Persistent.entries(tenant, name, prefix, limit, settings) end)
 
-        true ->
+        {false, :memory} ->
           tenant
           |> everywhere(store_ref, :entries_here, [tenant, store_ref, prefix, limit])
           |> merge_entries(limit)

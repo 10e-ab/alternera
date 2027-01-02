@@ -332,6 +332,9 @@ written only when access is taken away, and keeps its time. Turning the mode
 off removes it. A write that failed is tried again after ten seconds, and the
 time of the old file stays as it was.
 
+Persistent stores are not in it: `Store.Copies` writes a file of its own beside
+it (<<store-copies>>).
+
 Most of the rows are kept as the caches read them again after a change. Three
 things change without that and are read by `warm_tenants/0` every minute: the
 tenants' settings (`SettingsCache.keep_rows/0`, also a second after a save on
@@ -398,7 +401,7 @@ ifndef::env-github[]
 flowchart TB
     subgraph PS["Proxy.Supervisor · rest_for_one"]
         direction LR
-        RBT["RecordingBufferTables"] --> ISL["RecordingAndCleanup<br/>Supervisor"] --> INT["PoolManager<br/>Pipelines.Engine<br/>pipeline and test runtimes<br/>RateLimitManager"] --> BUD["Http2HandlerRegistry<br/>MemoryPressure<br/>StreamBudget<br/>HeldBytesBudget<br/>HeldDiskBudget<br/>SettingsCache"] --> ADM["ConnectionAdmission<br/>AuthRateLimiter · ClientLimits<br/>InternalAuth · AuthTokenCache<br/>Store writers · Store.Ring<br/>Store.ReadCache<br/>Store flights · Store.Sweeper<br/>AsyncRuns · Triggers.Supervisor<br/>ConnectionReaper<br/>AcceptWorkerSupervisor"] --> UPS["H2 and H1 registries,<br/>supervisors and sweeper<br/>(H1Dialer pools: off by default)"] --> LSN["HttpProxyServer<br/>:8888"]
+        RBT["RecordingBufferTables"] --> ISL["RecordingAndCleanup<br/>Supervisor"] --> INT["PoolManager<br/>Pipelines.Engine<br/>pipeline and test runtimes<br/>RateLimitManager"] --> BUD["Http2HandlerRegistry<br/>MemoryPressure<br/>StreamBudget<br/>HeldBytesBudget<br/>HeldDiskBudget<br/>SettingsCache"] --> ADM["ConnectionAdmission<br/>AuthRateLimiter · ClientLimits<br/>InternalAuth · AuthTokenCache<br/>Store writers · Store.Ring<br/>Store.ReadCache<br/>Store.Copies<br/>Store flights · Store.Sweeper<br/>AsyncRuns · Triggers.Supervisor<br/>ConnectionReaper<br/>AcceptWorkerSupervisor"] --> UPS["H2 and H1 registries,<br/>supervisors and sweeper<br/>(H1Dialer pools: off by default)"] --> LSN["HttpProxyServer<br/>:8888"]
     end
     subgraph ISLAND["RecordingAndCleanupSupervisor · one_for_one"]
         direction LR
@@ -441,13 +444,15 @@ Reading the children in start order:
   values.
 . The pipeline store's writers (`Pipelines.Store.Writers`, a
   `PartitionSupervisor`), the `:pg` scope `:alternera_store_ring` and
-  `Store.Ring`, `Store.ReadCache` (persistent stores' read copies and
-  counts), the cache containers' flights (`Pipelines.Store.Flights`,
+  `Store.Ring`, `Store.ReadCache` (what was read of persistent stores
+  within their read cache, and counts), `Store.Copies` (whole persistent
+  stores, <<store-copies>>), the cache containers' flights (`Pipelines.Store.Flights`,
   another) and `Store.Sweeper` start before the listener, so the first
   Store step or cache finds them. `Store.Ring` follows the writers so that
   a node joins the synchronized stores' owners only once it can answer.
   `Store.ReadCache` owns its own two tables, so a restart of it starts
-  them empty: reads go to the database until they fill again. The other
+  them empty: reads go to the database until they fill again. So does
+  `Store.Copies`, which takes up its file again when it starts. The other
   tables belong to the application process, so a restart here loses no entries;
   a restarted flight partition loses its flights, and their waiters run
   uncached. The sweeper's start removes

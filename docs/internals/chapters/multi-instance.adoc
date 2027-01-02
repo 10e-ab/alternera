@@ -287,9 +287,11 @@ ring runs, every key is the node's own.
   netsplit each side owns every key it sees, so a limit counts per side.
   Its limits hold per owner node. A persistent store (licensed) keeps its
   entries in the shared database (`Store.Persistent`), so they are the
-  same on every node and outlive restarts; each node may answer a read
-  from its own copy (`Store.ReadCache`) for the store's `read_cache_ms`,
-  and a write drops the copies over PubSub. The stores' settings
+  same on every node and outlive restarts. A node answers reads from a
+  copy of the whole store (`Store.Copies`), to which the other nodes' writes
+  are sent over PubSub, or, for a store read from the database, from what it
+  read within `read_cache_ms` (`Store.ReadCache`), which a write drops over
+  PubSub. The stores' settings
   (`Pipelines.StoreConfig`) are rows, shared; a change reaches every
   connected node's cached copy through PubSub, and an unconnected node's
   when its 30-second copy ages out. A cache container fills

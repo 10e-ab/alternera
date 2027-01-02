@@ -4,6 +4,11 @@ Design note, 2026-11-04. Status: built on `claude/persistent-store`, stacked on 
 kind (#595, `docs/design/SYNCHRONIZED_STORE_DESIGN.md`) and was read against the code on that
 branch.
 
+Changed 2027-01-02: a store can be read from a copy in each node's memory, and
+has a setting for what it does while the database is away. What follows is the
+store as it was first built; the internals guide ("Copies of persistent
+stores") describes it now.
+
 ## The problem
 
 A named store lives in memory: a restart empties it. The synchronized kind

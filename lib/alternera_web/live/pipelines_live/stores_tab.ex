@@ -36,8 +36,11 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
   Persistent), for a synchronized store its `on_unavailable` (Fail / Keep
   locally) and for a persistent one its `when_full` (Refuse / Evict), as
   segmented controls whose buttons set the form's hidden fields
-  (`set_config_choice`), and a persistent store's `read_cache_ms` as a
-  number (0..60000). Synchronized and Keep locally need the
+  (`set_config_choice`). A persistent store also has `reads` and
+  `during_outage`, each a list of radio buttons with a line of what it means,
+  and its `read_cache_ms` as a number (0..60000) while it is read from the
+  database. A store that is too large for a copy on each instance
+  (`Store.Copies.fits?/2`) says so, and is not offered what needs one. Synchronized and Keep locally need the
   `synchronized_store` licence, Persistent and Evict the
   `persistent_store` licence: without one its options show disabled with
   a notice, and a store that already has a licensed kind can still be set
@@ -82,10 +85,12 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
   require Ash.Query
 
   alias Alternera.Accounts.EffectiveRole
+  alias Alternera.DatabaseOfflineMode
   alias Alternera.InstanceIdentity
   alias Alternera.Pipelines.DeletedNames
   alias Alternera.Pipelines.Pipeline
   alias Alternera.Pipelines.Store
+  alias Alternera.Pipelines.Store.Copies
   alias Alternera.Pipelines.Store.Limits
   alias Alternera.Pipelines.Store.Readable
   alias Alternera.Pipelines.Store.Scope
@@ -97,7 +102,7 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
   alias AlterneraWeb.ProxyMonitor.Shared.FormatHelpers
 
   @keys_page 50
-  @config_fields ~w(default_ttl_seconds max_entries max_value_bytes max_bytes secret description kind on_unavailable when_full read_cache_ms)
+  @config_fields ~w(default_ttl_seconds max_entries max_value_bytes max_bytes secret description kind on_unavailable when_full reads during_outage read_cache_ms)
   # The choices of the settings form's segmented controls, by form field:
   # each posted string maps to its atom here, so user input never reaches
   # `String.to_atom/1`. The first of each is the attribute's default, which
@@ -105,7 +110,13 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
   @choices %{
     "kind" => [{"local", :local}, {"synchronized", :synchronized}, {"persistent", :persistent}],
     "on_unavailable" => [{"fail", :fail}, {"local", :local}],
-    "when_full" => [{"refuse", :refuse}, {"evict", :evict}]
+    "when_full" => [{"refuse", :refuse}, {"evict", :evict}],
+    "reads" => [{"memory", :memory}, {"database", :database}],
+    "during_outage" => [
+      {"read_only", :read_only},
+      {"refuse", :refuse},
+      {"read_write", :read_write}
+    ]
   }
   # The licence each non-default choice needs.
   @choice_licences %{
@@ -122,6 +133,8 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
     "kind" => "local",
     "on_unavailable" => "fail",
     "when_full" => "refuse",
+    "reads" => "memory",
+    "during_outage" => "read_only",
     "read_cache_ms" => "1000"
   }
   # Form ids prefix their inputs' DOM ids, which would otherwise be the
@@ -216,6 +229,7 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
     |> assign(:lookup_form, lookup_form(""))
     |> assign(:config_form, nil)
     |> assign(:config_error, nil)
+    |> assign(:too_large, nil)
     |> assign(:keys, [])
     |> assign(:keys_next, nil)
     |> assign(:keys_after, 0)
@@ -365,7 +379,9 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
   end
 
   def handle_event("validate_config", %{"config" => params}, socket) do
-    {:noreply, assign(socket, :config_form, config_form(params))}
+    # What the current kind hides is not posted, and is there when it shows again.
+    held = if form = socket.assigns.config_form, do: form.params, else: %{}
+    {:noreply, assign(socket, :config_form, config_form(Map.merge(held, params)))}
   end
 
   # A segmented control's button: sets one hidden field of the settings
@@ -594,7 +610,7 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
     end
   end
 
-  # `kind`, `on_unavailable` and `when_full`, when the form posts them; a
+  # The `@choices`, when the form posts them; a
   # value outside the choices is refused.
   defp put_choices(attrs, params) do
     Enum.reduce_while(Map.keys(@choices), {:ok, attrs}, fn field, {:ok, acc} ->
@@ -666,6 +682,8 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
   defp choice_label("kind"), do: "Kind"
   defp choice_label("on_unavailable"), do: "When the owner is unreachable"
   defp choice_label("when_full"), do: "When full"
+  defp choice_label("reads"), do: "Reads"
+  defp choice_label("during_outage"), do: "During a database outage"
   defp choice_label(_field), do: "This setting"
 
   defp feature?(feature), do: Alternera.Licensing.feature_enabled?(feature)
@@ -841,20 +859,32 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
     params =
       Map.new(@config_fields, fn field ->
         value = config && Map.get(config, String.to_existing_atom(field))
-
-        case {field, value} do
-          {"secret", value} -> {field, to_string(value == true)}
-          {"kind", nil} -> {field, "local"}
-          {"on_unavailable", nil} -> {field, "fail"}
-          {"when_full", nil} -> {field, "refuse"}
-          {"read_cache_ms", nil} -> {field, "1000"}
-          {_field, nil} -> {field, ""}
-          {_field, value} -> {field, to_string(value)}
-        end
+        {field, shown(field, value)}
       end)
 
-    assign(socket, :config_form, config_form(params))
+    socket
+    |> assign(:config_form, config_form(params))
+    |> assign(:too_large, too_large(config))
   end
+
+  # A setting as its field shows it; a store without a row has the defaults.
+  defp shown("secret", value), do: to_string(value == true)
+  defp shown(field, nil), do: Map.get(@new_store_defaults, field, "")
+  defp shown(_field, value), do: to_string(value)
+
+  # Why the store cannot be held in memory, or nil.
+  defp too_large(%{kind: :persistent} = config) do
+    # The size is asked for only when there is no copy to tell.
+    case Copies.status(config.tenant_id, config.name) do
+      %{state: :ready} -> nil
+      _no_copy -> why_not(Copies.fits?(config.tenant_id, config.name))
+    end
+  end
+
+  defp too_large(_config), do: nil
+
+  defp why_not(:ok), do: nil
+  defp why_not({:error, why}), do: why
 
   defp lookup(store_key, name, key) do
     ref = {:named, name}
@@ -960,6 +990,7 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
   attr :licences, :map, required: true
   attr :synchronized_licensed, :boolean, required: true
   attr :persistent_licensed, :boolean, required: true
+  attr :too_large, :string, default: nil
   attr :myself, :any, required: true
 
   defp kind_fields(assigns) do
@@ -1024,7 +1055,7 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
           <% "synchronized" -> %>
             One value per key across the cluster: each key has one owner instance, and every instance reads and writes it there.
           <% "persistent" -> %>
-            Entries are kept in the database, shared by every instance and kept through restarts. Each read and write is a database query, so it suits state that must survive a restart more than a hot per-request counter.
+            Entries are kept in the database, shared by every instance and kept through restarts. Each write is a database query, so it suits state that must survive a restart more than a hot per-request counter.
           <% _local -> %>
             Each proxy instance keeps its own entries.
         <% end %>
@@ -1071,6 +1102,52 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
         <% end %>
       </p>
     </div>
+    <div :if={@form[:kind].value == "persistent"} class="space-y-4 py-1">
+      <.callout
+        :if={@too_large}
+        id={"#{@prefix}-too-large"}
+        kind={:warning}
+        size={:sm}
+      >
+        <:title>Too large to hold in memory</:title>
+        This store is read from the database, and refuses reads and writes while the database is away: {@too_large}.
+      </.callout>
+      <.choices
+        id={"#{@prefix}-reads"}
+        field={@form[:reads]}
+        label="Reads"
+        disabled={if @too_large, do: ["memory"], else: []}
+      >
+        <:choice value="memory" name="From memory">
+          no database call. Every instance holds the whole store, and sees a change made on another one within moments, at most 30 seconds
+        </:choice>
+        <:choice value="database" name="From the database">
+          each read asks the database, or a copy no older than Read cache. Set that to 0 when a read must never be old
+        </:choice>
+        <:note>Writes and counters always go through the database while it is there.</:note>
+      </.choices>
+      <.choices
+        id={"#{@prefix}-during-outage"}
+        field={@form[:during_outage]}
+        label="During a database outage"
+        disabled={if @too_large, do: ["read_only", "read_write"], else: []}
+      >
+        <:choice value="refuse" name="Refuse reads and writes">
+          steps that use this store fail. For when an old value is worse than none
+        </:choice>
+        <:choice value="read_only" name="Read only">
+          pipelines can read this store. Steps that write to it fail until the database is back
+        </:choice>
+        <:choice value="read_write" name="Read and write">
+          writes are kept in memory and stored when the database is back. Not for payments or locks: two instances can both write the same key
+        </:choice>
+        <:note :if={not DatabaseOfflineMode.enabled?()}>
+          <span id={"#{@prefix}-offline-mode-off"}>
+            The store refuses, whatever is chosen here, until a system admin turns on Offline mode.
+          </span>
+        </:note>
+      </.choices>
+    </div>
     <div
       :if={@form[:kind].value == "persistent"}
       id={"#{@prefix}-persistent-fields"}
@@ -1114,7 +1191,7 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
           <% end %>
         </p>
       </div>
-      <div class="mb-2">
+      <div :if={@form[:reads].value == "database"} class="mb-2">
         <label
           for={@form[:read_cache_ms].id}
           class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
@@ -1129,7 +1206,7 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
           class="alternera-input w-full"
         />
         <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-          How long an instance may answer a read from its own copy; 0 always asks the database.
+          How long an instance may answer a read with what it read last; 0 always asks the database.
         </p>
       </div>
     </div>
@@ -1153,6 +1230,54 @@ defmodule AlterneraWeb.PipelinesLive.StoresTab do
       </span>
       <span :if={@which == "config"}>A store of either kind can still be set back to Local.</span>
     </.callout>
+    """
+  end
+
+  # One of a few, each with a line of what it means.
+  attr :id, :string, required: true
+  attr :field, Phoenix.HTML.FormField, required: true
+  attr :label, :string, required: true
+  attr :disabled, :list, default: []
+
+  slot :choice, required: true do
+    attr :value, :string, required: true
+    attr :name, :string, required: true
+  end
+
+  slot :note
+
+  defp choices(assigns) do
+    ~H"""
+    <div id={@id} role="radiogroup" aria-labelledby={"#{@id}-label"}>
+      <div id={"#{@id}-label"} class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+        {@label}
+      </div>
+      <div class="space-y-1.5">
+        <label
+          :for={choice <- @choice}
+          class={[
+            "flex items-start gap-2",
+            if(choice.value in @disabled, do: "opacity-60", else: "cursor-pointer")
+          ]}
+        >
+          <input
+            type="radio"
+            id={"#{@id}-#{choice.value}"}
+            name={@field.name}
+            value={choice.value}
+            checked={@field.value == choice.value}
+            disabled={choice.value in @disabled}
+            class="alternera-radio mt-0.5 shrink-0"
+          />
+          <span class="text-sm text-gray-700 dark:text-gray-300">
+            <span class="font-medium">{choice.name}</span> — {render_slot(choice)}
+          </span>
+        </label>
+      </div>
+      <p :for={note <- @note} class="text-xs text-gray-500 dark:text-gray-300 mt-1">
+        {render_slot(note)}
+      </p>
+    </div>
     """
   end
 

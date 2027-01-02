@@ -127,6 +127,10 @@ config :alternera, Alternera.Proxy.WebSocketSessionStatsSweeper, sweep_interval_
 # Store.Persistent.sweep_expired/0 themselves.
 config :alternera, Alternera.Pipelines.Store.Sweeper, sweep_persistent: false
 
+# Nor do the copies of persistent stores follow the database by themselves:
+# tests call Store.Copies.Sync and Store.Copies.WriteBack.
+config :alternera, Alternera.Pipelines.Store.Copies, follow: false
+
 # The sign-in copy's loader reads no tenant's pipelines ahead: its process
 # would use the sandbox past the end of a test.
 config :alternera, :sign_in_copy_warms_tenants, false

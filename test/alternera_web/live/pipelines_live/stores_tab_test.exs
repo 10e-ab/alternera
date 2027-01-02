@@ -498,18 +498,30 @@ defmodule AlterneraWeb.PipelinesLive.StoresTabTest do
       assert has_element?(view, "#pipelines-store-config-kind-persistent[aria-checked=true]")
       refute has_element?(view, "#pipelines-store-config-on-unavailable-field")
       assert has_element?(view, "#pipelines-store-config-when-full-refuse[aria-checked=true]")
+      assert has_element?(view, "#pipelines-store-config-reads-memory[checked]")
+      assert has_element?(view, "#pipelines-store-config-during-outage-read_only[checked]")
+      refute has_element?(view, "#pipelines-store-config_read_cache_ms")
+
+      view
+      |> form("#pipelines-store-config-form", config: %{reads: "database"})
+      |> render_change()
+
       assert has_element?(view, "#pipelines-store-config_read_cache_ms[value='1000']")
 
       view |> element("#pipelines-store-config-when-full-evict") |> render_click()
 
       view
-      |> form("#pipelines-store-config-form", config: %{read_cache_ms: "250"})
+      |> form("#pipelines-store-config-form",
+        config: %{read_cache_ms: "250", during_outage: "read_write"}
+      )
       |> render_submit()
 
       config = persisted(ctx.tenant, "durable")
       assert config.kind == :persistent
       assert config.when_full == :evict
       assert config.read_cache_ms == 250
+      assert config.reads == :database
+      assert config.during_outage == :read_write
 
       assert has_element?(view, "#pipelines-store-persistent-#{StoresTab.dom_key("durable")}")
       refute has_element?(view, "#pipelines-store-synchronized-#{StoresTab.dom_key("durable")}")
@@ -522,7 +534,7 @@ defmodule AlterneraWeb.PipelinesLive.StoresTabTest do
       Licensing.put_test_override(:features, %{persistent_store: true})
 
       {:ok, _} =
-        StoreConfig.upsert(ctx.tenant.id, "bounded", %{kind: :persistent},
+        StoreConfig.upsert(ctx.tenant.id, "bounded", %{kind: :persistent, reads: :database},
           authorize?: false,
           tenant: ctx.tenant.id
         )
@@ -536,6 +548,38 @@ defmodule AlterneraWeb.PipelinesLive.StoresTabTest do
 
       assert has_element?(view, "#pipelines-store-config-error", "Read cache")
       assert persisted(ctx.tenant, "bounded").read_cache_ms == 1_000
+    end
+
+    test "too large for memory says so, and is not offered what needs a copy", ctx do
+      Licensing.put_test_override(:features, %{persistent_store: true})
+      opts = [authorize?: false, tenant: ctx.tenant.id]
+      attrs = %{kind: :persistent, reads: :database, during_outage: :refuse}
+      {:ok, _} = StoreConfig.upsert(ctx.tenant.id, "huge", attrs, opts)
+      for key <- ~w(a b c), do: put!(ctx.tenant, "huge", key, 1)
+
+      # The tenant's own memory limit is the smaller one here.
+      tenant =
+        ctx.tenant
+        |> Ash.Changeset.for_update(:update_store, %{store_tenant_max_entries: 2})
+        |> Ash.update!(authorize?: false)
+
+      Alternera.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      open(view, "huge")
+
+      assert has_element?(view, "#pipelines-store-config-too-large", "it has 3 entries")
+      assert has_element?(view, "#pipelines-store-config-reads-memory[disabled]")
+      assert has_element?(view, "#pipelines-store-config-during-outage-read_only[disabled]")
+      assert has_element?(view, "#pipelines-store-config-during-outage-read_write[disabled]")
+      refute has_element?(view, "#pipelines-store-config-during-outage-refuse[disabled]")
+
+      # Its other settings can be changed.
+      view
+      |> form("#pipelines-store-config-form", config: %{description: "Big"})
+      |> render_submit()
+
+      assert persisted(ctx.tenant, "huge").description == "Big"
     end
 
     test "does not say its entries are this instance's", ctx do
@@ -685,6 +729,13 @@ defmodule AlterneraWeb.PipelinesLive.StoresTabTest do
 
       # The name typed before the click stays.
       assert has_element?(view, "#pipelines-store-new_name[value='durable-from-start']")
+      assert has_element?(view, "#pipelines-store-new-reads-memory[checked]")
+      assert has_element?(view, "#pipelines-store-new-during-outage-read_only[checked]")
+
+      view
+      |> form("#pipelines-store-new-form", new_store: %{reads: "database"})
+      |> render_change()
+
       assert has_element?(view, "#pipelines-store-new_read_cache_ms[value='1000']")
 
       view
@@ -707,7 +758,8 @@ defmodule AlterneraWeb.PipelinesLive.StoresTabTest do
 
       view |> element("#pipelines-store-new-kind-persistent") |> render_click()
 
-      assert has_element?(view, "#pipelines-store-new_read_cache_ms[value='1000']")
+      assert has_element?(view, "#pipelines-store-new-reads-memory[checked]")
+      assert has_element?(view, "#pipelines-store-new-during-outage-read_only[checked]")
       assert has_element?(view, "#pipelines-store-new-when-full-refuse[aria-checked=true]")
     end
 

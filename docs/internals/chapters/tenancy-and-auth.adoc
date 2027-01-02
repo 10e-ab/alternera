@@ -1867,8 +1867,9 @@ checks.
   synchronized store works as a local one at once (<<pipeline-store>>).
 
 | `persistent_store`
-| Writing a `StoreConfig` with `kind: :persistent`, or `when_full` or
-  `read_cache_ms` away from `:refuse` and 1000 (policy, through
+| Writing a `StoreConfig` with `kind: :persistent`, or `when_full`, `reads`,
+  `during_outage` or `read_cache_ms` away from `:refuse`, `:memory`,
+  `:read_only` and 1000 (policy, through
   `Policies.ChangingAttributeTo` for the kind; setting the kind back to
   `:local` is never gated); the MCP `update_store_config` tool checks the
   feature itself. Without it `Store.Limits.mode/2` answers `:local`: the

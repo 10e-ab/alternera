@@ -40,17 +40,33 @@ defmodule Alternera.Pipelines.Store.Persistent do
   those that expire soonest and then the oldest. The tenant's caps bound
   memory and do not apply: these rows are not in memory.
 
+  **The copy in memory.** A store whose `reads` is `:memory` is read from this
+  node's copy of it (`Store.Copies`) while that is known to have missed
+  nothing, and from the database otherwise. A write is told to the copies with
+  its number, taken from a sequence inside the statement, when the row is
+  locked: of two writes of a key the later has the higher.
+
+  **While the database is away**, or takes no changes, `during_outage` says what
+  happens: `:refuse` answers `:store_unavailable`, `:read_only` reads from the
+  copy and refuses writes, `:read_write` writes to the copy too, and those
+  writes are stored when the database is back (`Copies.WriteBack`). A key with
+  such a write is stored before the next operation on it. A write that fails
+  in the seconds before the outage is known is not made in the copy: it may
+  have reached the database.
+
   Every statement has a #{2_000} ms timeout. A failure is logged and
   answers `:store_unavailable`. While the database is offline
   (`Proxy.DatabaseHealth.offline?/0`) that is the answer at once, with
   nothing waited for, and in the seconds before that is known a statement is
-  given up after #{2_000} ms (`DatabaseHealth.Waiting`). A value the read cache still holds is answered as
-  before, and no longer than before: an older one could be a counter or a lock
-  that has moved on.
+  given up after #{2_000} ms (`DatabaseHealth.Waiting`). A value the read cache
+  still holds is answered as before, and no longer than before.
   """
 
   require Logger
 
+  alias Alternera.Pipelines.Store.Copies
+  alias Alternera.Pipelines.Store.Copies.Entry
+  alias Alternera.Pipelines.Store.Copies.WriteBack
   alias Alternera.Pipelines.Store.Ops
   alias Alternera.Pipelines.Store.ReadCache
   alias Alternera.Pipelines.Store.Scope
@@ -72,7 +88,19 @@ defmodule Alternera.Pipelines.Store.Persistent do
   @default_environment "00000000-0000-0000-0000-000000000000"
 
   @typedoc "A persistent store's own settings, from its `StoreConfig` row."
-  @type settings :: %{when_full: :refuse | :evict, read_cache_ms: non_neg_integer()}
+  @type settings :: %{
+          when_full: :refuse | :evict,
+          reads: :memory | :database,
+          during_outage: :refuse | :read_only | :read_write,
+          read_cache_ms: non_neg_integer()
+        }
+
+  # A delete made in an outage, for an hour after it was stored: another node
+  # may still have an older write of the key to store (`Entry.settle/3`).
+  @kept_delete "(expires_at BETWEEN now() - interval '#{Entry.long_ago_days()} days 1 hour' " <>
+                 "AND now() - interval '#{Entry.long_ago_days() - 1} days')"
+
+  @number "nextval('pipeline_store_entry_versions')"
 
   # -- reads ----------------------------------------------------------------
 
@@ -80,23 +108,60 @@ defmodule Alternera.Pipelines.Store.Persistent do
   @spec lookup(binary(), String.t(), String.t(), settings()) ::
           {:ok, map()} | :miss | {:error, atom()}
   def lookup(tenant, name, key, settings) do
+    with :none <- held(tenant, name, key, settings),
+         {:error, _reason} = error <- ask_lookup(tenant, name, key, settings) do
+      # The database went away meanwhile.
+      case missed(settings) && Copies.read(tenant, name, key, :any) do
+        none when none in [nil, false, :none] -> error
+        found -> answer(found)
+      end
+    else
+      found -> answer(found)
+    end
+  end
+
+  # What the copy answers: `{:ok, entry}`, `:miss`, or `:none` to ask the database.
+  defp held(tenant, name, key, settings) do
+    cond do
+      outage?(settings) -> Copies.read(tenant, name, key, :any)
+      WriteBack.settle(tenant, name, key) == :error -> Copies.read(tenant, name, key, :any)
+      settings.reads == :memory -> Copies.read(tenant, name, key, :trusted)
+      true -> :none
+    end
+  end
+
+  defp away?, do: DatabaseHealth.offline?() or DatabaseHealth.cannot_save?()
+
+  # Whether an outage is on in which the store is used from the copy.
+  defp outage?(settings), do: settings.during_outage != :refuse and away?()
+
+  # Before three checks have failed the copy is as good as it was.
+  defp missed(settings),
+    do: settings.during_outage != :refuse and not DatabaseHealth.readable?()
+
+  defp ask_lookup(tenant, name, key, settings) do
     cache_key = {tenant, name, key}
 
-    case ReadCache.get(cache_key) do
+    case settings.reads == :database && ReadCache.get(cache_key) do
       {:hit, found} ->
-        answer(found)
+        from_row(found)
 
-      :miss ->
+      _miss_or_not_cached ->
         token = ReadCache.token(cache_key)
 
         with {:ok, uuid} <- uuid(tenant),
              {:ok, rows} <- StepWait.run(fn -> read(uuid, tenant, name, key) end),
              {:ok, found} <- found(rows, {tenant, name}) do
-          ReadCache.put(cache_key, found, settings.read_cache_ms, token)
-          answer(found)
+          if settings.reads == :database,
+            do: ReadCache.put(cache_key, found, settings.read_cache_ms, token)
+
+          from_row(found)
         end
     end
   end
+
+  defp from_row(:absent), do: :miss
+  defp from_row(found), do: {:ok, found}
 
   defp read(uuid, tenant, name, key) do
     query(
@@ -115,17 +180,26 @@ defmodule Alternera.Pipelines.Store.Persistent do
     end
   end
 
-  defp answer(:absent), do: :miss
-
-  defp answer(found),
+  defp answer({:ok, found}),
     do:
       {:ok,
        %{value: found.value, kind: :value, bytes: found.bytes, age_s: age_s(found.written_ms)}}
 
+  defp answer(miss_or_error), do: miss_or_error
+
   @doc "The lifetime `key` was written with, as `Store.lifetime_ms/3` answers it."
-  @spec lifetime_ms(binary(), String.t(), String.t()) ::
+  @spec lifetime_ms(binary(), String.t(), String.t(), settings()) ::
           {:ok, non_neg_integer() | nil} | :miss | {:error, atom()}
-  def lifetime_ms(tenant, name, key) do
+  def lifetime_ms(tenant, name, key, settings) do
+    case held(tenant, name, key, settings) do
+      {:ok, %{expires_ms: nil}} -> {:ok, nil}
+      {:ok, entry} -> {:ok, entry.expires_ms - entry.written_ms}
+      :miss -> :miss
+      :none -> ask_lifetime_ms(tenant, name, key)
+    end
+  end
+
+  defp ask_lifetime_ms(tenant, name, key) do
     with {:ok, uuid} <- uuid(tenant),
          {:ok, rows} <-
            query(
@@ -141,9 +215,45 @@ defmodule Alternera.Pipelines.Store.Persistent do
   end
 
   @doc "The live entries, oldest written first, as `Store.entries/3` answers them."
-  @spec entries(binary(), String.t(), String.t(), pos_integer()) ::
+  @spec entries(binary(), String.t(), String.t(), pos_integer(), settings()) ::
           {:ok, [map()], %{truncated: boolean()}} | {:error, atom()}
-  def entries(tenant, name, prefix, limit) do
+  def entries(tenant, name, prefix, limit, settings) do
+    with :none <- held_entries(tenant, name, settings),
+         {:error, _reason} = error <- ask_entries(tenant, name, prefix, limit),
+         {:ok, held} <- if(missed(settings), do: Copies.entries(tenant, name, :any), else: error) do
+      listed(held, prefix, limit)
+    else
+      {:ok, held} -> listed(held, prefix, limit)
+      :none -> {:error, :store_unavailable}
+      answer -> answer
+    end
+  end
+
+  # The store's entries in the copy, or `:none`. While some of its writes wait
+  # to be stored, only the copy has them all.
+  defp held_entries(tenant, name, settings) do
+    cond do
+      outage?(settings) or Copies.kept?(tenant, name) -> Copies.entries(tenant, name, :any)
+      settings.reads == :memory -> Copies.entries(tenant, name, :trusted)
+      true -> :none
+    end
+  end
+
+  defp listed(held, prefix, limit) do
+    {taken, rest} =
+      held
+      |> Enum.filter(fn {_key, entry} -> String.starts_with?(entry.readable, prefix) end)
+      |> Enum.sort_by(fn {key, entry} -> {entry.written_ms, key} end)
+      |> Enum.split(limit)
+
+    {:ok,
+     for(
+       {_key, entry} <- taken,
+       do: %{key: entry.readable, value: entry.value, age_s: age_s(entry.written_ms)}
+     ), %{truncated: rest != []}}
+  end
+
+  defp ask_entries(tenant, name, prefix, limit) do
     with {:ok, uuid} <- uuid(tenant),
          {:ok, rows} <-
            query(
@@ -171,11 +281,27 @@ defmodule Alternera.Pipelines.Store.Persistent do
   A page of the live keys in key order, as `Store.list_keys/3` answers
   it; `next` is the last key of the page, the `after` of the next.
   """
-  @spec list_keys(binary(), String.t(), String.t() | nil, pos_integer()) ::
+  @spec list_keys(binary(), String.t(), String.t() | nil, pos_integer(), settings()) ::
           %{keys: [map()], next: String.t() | nil}
-  def list_keys(tenant, name, after_key, limit) do
+  def list_keys(tenant, name, after_key, limit, settings) do
     after_key = if is_binary(after_key), do: after_key, else: ""
 
+    case outage?(settings) && Copies.entries(tenant, name, :any) do
+      {:ok, held} ->
+        for({key, entry} <- held, key > after_key, do: {key, entry})
+        |> Enum.sort_by(&elem(&1, 0))
+        |> Enum.take(limit + 1)
+        |> Enum.map(fn {key, entry} ->
+          [key, entry.readable, entry.bytes, entry.written_ms, entry.expires_ms]
+        end)
+        |> page(limit)
+
+      _database ->
+        ask_keys(tenant, name, after_key, limit)
+    end
+  end
+
+  defp ask_keys(tenant, name, after_key, limit) do
     with {:ok, uuid} <- uuid(tenant),
          {:ok, rows} <-
            query(
@@ -185,34 +311,40 @@ defmodule Alternera.Pipelines.Store.Persistent do
              uuid ++ [name, after_key, limit + 1],
              {tenant, name, "list the keys"}
            ) do
-      {taken, rest} = Enum.split(rows, limit)
-      now = now_ms()
-
-      keys =
-        for [key, readable, bytes, written_ms, expires_ms] <- taken do
-          %{
-            key: readable,
-            stored_key: key,
-            kind: :value,
-            bytes: bytes,
-            disk_bytes: 0,
-            age_s: age_s(written_ms),
-            ttl_s: if(expires_ms, do: max(div(expires_ms - now, 1000), 0))
-          }
-        end
-
-      next = if rest != [] and taken != [], do: taken |> List.last() |> hd(), else: nil
-      %{keys: keys, next: next}
+      page(rows, limit)
     else
       {:error, _reason} -> %{keys: [], next: nil}
     end
   end
 
+  defp page(rows, limit) do
+    {taken, rest} = Enum.split(rows, limit)
+    now = now_ms()
+
+    keys =
+      for [key, readable, bytes, written_ms, expires_ms] <- taken do
+        %{
+          key: readable,
+          stored_key: key,
+          kind: :value,
+          bytes: bytes,
+          disk_bytes: 0,
+          age_s: age_s(written_ms),
+          ttl_s: if(expires_ms, do: max(div(expires_ms - now, 1000), 0))
+        }
+      end
+
+    next = if rest != [] and taken != [], do: taken |> List.last() |> hd(), else: nil
+    %{keys: keys, next: next}
+  end
+
   @doc "The store's live entries and their bytes; remembered for the limits."
-  @spec stats(binary(), String.t()) ::
+  @spec stats(binary(), String.t(), settings()) ::
           {:ok, %{entries: integer(), bytes: integer()}} | {:error, atom()}
-  def stats(tenant, name) do
-    with {:ok, uuid} <- uuid(tenant), do: count(uuid, {tenant, name})
+  def stats(tenant, name, settings) do
+    with :none <- if(outage?(settings), do: Copies.stats(tenant, name), else: :none),
+         {:ok, uuid} <- uuid(tenant),
+         do: count(uuid, {tenant, name})
   end
 
   # -- writes ---------------------------------------------------------------
@@ -224,6 +356,30 @@ defmodule Alternera.Pipelines.Store.Persistent do
   @spec put(binary(), String.t(), String.t(), String.t(), term(), map(), map(), settings()) ::
           :ok | {:error, atom()}
   def put(tenant, name, key, readable, value, opts, limits, settings) do
+    write({tenant, name, key}, {:put, readable, value, opts}, limits, settings, fn ->
+      put_in_database(tenant, name, key, readable, value, opts, limits, settings)
+    end)
+  end
+
+  # A write in the database, or in an outage in the copy of a store that
+  # takes it.
+  defp write({tenant, name, key}, operation, limits, settings, in_database) do
+    cond do
+      settings.during_outage == :read_write and away?() ->
+        case Copies.write(tenant, name, key, operation, limits, settings) do
+          :none -> in_database.()
+          answer -> answer
+        end
+
+      WriteBack.settle(tenant, name, key) == :error ->
+        {:error, :store_unavailable}
+
+      true ->
+        in_database.()
+    end
+  end
+
+  defp put_in_database(tenant, name, key, readable, value, opts, limits, settings) do
     bytes = :erlang.external_size(value) + byte_size(key)
     store = {tenant, name}
 
@@ -234,6 +390,8 @@ defmodule Alternera.Pipelines.Store.Persistent do
         name: name,
         key: key,
         readable: readable,
+        value: value,
+        settings: settings,
         bin: :erlang.term_to_binary(value),
         bytes: bytes,
         age_ms: Map.get(opts, :age_ms, 0),
@@ -260,20 +418,36 @@ defmodule Alternera.Pipelines.Store.Persistent do
       ReadCache.drop({tenant, name, key})
 
       case result do
-        {:ok, true} -> ReadCache.count_change(store, 1, bytes)
-        _replaced_or_error -> :ok
-      end
+        {:ok, {new?, written}} ->
+          if new?, do: ReadCache.count_change(store, 1, bytes)
+          tell_copies(row, store, written)
 
-      if match?({:ok, _new?}, result), do: :ok, else: result
+        {:error, _reason} = error ->
+          error
+      end
     end
   end
+
+  # `written` is the row's number, and when it was written and ends.
+  defp tell_copies(row, {tenant, name}, [version, written_ms, expires_ms]) do
+    Copies.wrote(row.settings, tenant, name, row.key, %{
+      version: Entry.version(version),
+      readable: row.readable,
+      value: row.value,
+      bytes: row.bytes,
+      written_ms: written_ms,
+      expires_ms: expires_ms
+    })
+  end
+
+  defp written, do: "version, #{ms("written_at")}, #{ms("expires_at")}"
 
   defp evict_and_put(row, if_absent, store) do
     transaction(store, "write", fn ->
       evict!(row, store)
 
       case upsert(row, if_absent, store) do
-        {:ok, new?} -> new?
+        {:ok, new_and_written} -> new_and_written
         {:error, reason} -> Repo.rollback(reason)
       end
     end)
@@ -284,16 +458,16 @@ defmodule Alternera.Pipelines.Store.Persistent do
   defp upsert(row, if_absent, store) do
     sql =
       "INSERT INTO #{@table} AS e " <>
-        "(tenant_id, environment_id, store, key, readable_key, value, value_bytes, written_at, expires_at) " <>
-        "VALUES ($1, $2, $3, $4, $5, $6, $7, #{written_at(8)}, #{expires_at(8, 9)}) " <>
+        "(tenant_id, environment_id, store, key, readable_key, value, value_bytes, written_at, expires_at, version) " <>
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, #{written_at(8)}, #{expires_at(8, 9)}, #{@number}) " <>
         "ON CONFLICT (tenant_id, environment_id, store, key) DO UPDATE SET readable_key = EXCLUDED.readable_key, " <>
         "value = EXCLUDED.value, value_bytes = EXCLUDED.value_bytes, " <>
-        "written_at = EXCLUDED.written_at, expires_at = EXCLUDED.expires_at " <>
+        "written_at = EXCLUDED.written_at, expires_at = EXCLUDED.expires_at, version = #{@number} " <>
         if(if_absent, do: "WHERE e.expires_at IS NOT NULL AND e.expires_at <= now() ", else: "") <>
-        "RETURNING (xmax = 0)"
+        "RETURNING (e.xmax = 0), #{written()}"
 
     case query(sql, row_params(row), store_what(store, "write")) do
-      {:ok, [[new?]]} -> {:ok, new?}
+      {:ok, [[new? | written]]} -> {:ok, {new?, written}}
       {:ok, []} -> {:error, :store_key_exists}
       {:error, _reason} = error -> error
     end
@@ -317,11 +491,12 @@ defmodule Alternera.Pipelines.Store.Persistent do
   defp put_when_full(row, false, store) do
     sql =
       "UPDATE #{@table} SET readable_key = $5, value = $6, value_bytes = $7, " <>
-        "written_at = #{written_at(8)}, expires_at = #{expires_at(8, 9)} WHERE #{@pk} AND #{@live}"
+        "written_at = #{written_at(8)}, expires_at = #{expires_at(8, 9)}, " <>
+        "version = #{@number} WHERE #{@pk} AND #{@live} RETURNING #{written()}"
 
-    case execute(sql, row_params(row), store_what(store, "write")) do
-      {:ok, 1} -> {:ok, false}
-      {:ok, 0} -> {:error, :store_full}
+    case query(sql, row_params(row), store_what(store, "write")) do
+      {:ok, [written]} -> {:ok, {false, written}}
+      {:ok, []} -> {:error, :store_full}
       error -> error
     end
   end
@@ -333,8 +508,22 @@ defmodule Alternera.Pipelines.Store.Persistent do
   @spec update(binary(), String.t(), String.t(), String.t(), term(), map(), map(), settings()) ::
           {:ok, term(), %{created: boolean()}} | {:error, atom()}
   def update(tenant, name, key, readable, mode, opts, limits, settings) do
+    write({tenant, name, key}, {:update, readable, mode, opts}, limits, settings, fn ->
+      update_in_database(tenant, name, key, readable, mode, opts, limits, settings)
+    end)
+  end
+
+  defp update_in_database(tenant, name, key, readable, mode, opts, limits, settings) do
     with {:ok, uuid} <- uuid(tenant) do
-      args = %{uuid: uuid, name: name, key: key, readable: readable, store: {tenant, name}}
+      args = %{
+        uuid: uuid,
+        name: name,
+        key: key,
+        readable: readable,
+        store: {tenant, name},
+        settings: settings
+      }
+
       result = update_with_retry(args, mode, opts, limits, settings, 2)
       ReadCache.drop({tenant, name, key})
       result
@@ -349,8 +538,10 @@ defmodule Alternera.Pipelines.Store.Persistent do
       {:error, :retry} ->
         {:error, :store_unavailable}
 
-      {:ok, {value, created, new_bytes}} ->
-        count_created(args.store, created, new_bytes, value)
+      {:ok, {row, created, written}} ->
+        ReadCache.drop({elem(args.store, 0), args.name, args.key})
+        tell_copies(row, args.store, written)
+        count_created(args.store, created, row.bytes, row.value)
 
       {:error, _reason} = error ->
         error
@@ -377,14 +568,15 @@ defmodule Alternera.Pipelines.Store.Persistent do
         name: args.name,
         key: args.key,
         readable: args.readable,
+        value: value,
+        settings: settings,
         bin: :erlang.term_to_binary(value),
         bytes: bytes,
         age_ms: 0,
         ttl_ms: lifetime_param(ttl)
       }
 
-      write_update!(state, row, ttl)
-      {value, created_as(state, created), bytes}
+      {row, created_as(state, created), write_update!(state, row, ttl)}
     else
       {:error, reason} -> Repo.rollback(reason)
     end
@@ -435,46 +627,65 @@ defmodule Alternera.Pipelines.Store.Persistent do
   defp write_update!(:missing, row, _ttl) do
     sql =
       "INSERT INTO #{@table} " <>
-        "(tenant_id, environment_id, store, key, readable_key, value, value_bytes, written_at, expires_at) " <>
-        "VALUES ($1, $2, $3, $4, $5, $6, $7, #{written_at(8)}, #{expires_at(8, 9)}) " <>
-        "ON CONFLICT DO NOTHING RETURNING 1"
+        "(tenant_id, environment_id, store, key, readable_key, value, value_bytes, written_at, expires_at, version) " <>
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, #{written_at(8)}, #{expires_at(8, 9)}, #{@number}) " <>
+        "ON CONFLICT DO NOTHING RETURNING #{written()}"
 
-    if query!(sql, row_params(row)) == [], do: Repo.rollback(:retry)
+    case query!(sql, row_params(row)) do
+      [written] -> written
+      [] -> Repo.rollback(:retry)
+    end
   end
 
   # Keeping the expiry leaves the lifetime parameter out: Postgres cannot
   # type a parameter the statement does not use.
   defp write_update!(_there, row, :keep) do
-    query!(
-      "UPDATE #{@table} SET readable_key = $5, value = $6, value_bytes = $7, " <>
-        "written_at = #{written_at(8)} WHERE #{@pk}",
-      Enum.take(row_params(row), 8)
-    )
+    [written] =
+      query!(
+        "UPDATE #{@table} SET readable_key = $5, value = $6, value_bytes = $7, " <>
+          "written_at = #{written_at(8)}, version = #{@number} WHERE #{@pk} " <>
+          "RETURNING #{written()}",
+        Enum.take(row_params(row), 8)
+      )
+
+    written
   end
 
   defp write_update!(_there, row, {:set, _ms}) do
-    query!(
-      "UPDATE #{@table} SET readable_key = $5, value = $6, value_bytes = $7, " <>
-        "written_at = #{written_at(8)}, expires_at = #{expires_at(8, 9)} WHERE #{@pk}",
-      row_params(row)
-    )
+    [written] =
+      query!(
+        "UPDATE #{@table} SET readable_key = $5, value = $6, value_bytes = $7, " <>
+          "written_at = #{written_at(8)}, expires_at = #{expires_at(8, 9)}, " <>
+          "version = #{@number} WHERE #{@pk} RETURNING #{written()}",
+        row_params(row)
+      )
+
+    written
   end
 
   @doc "Removes `key`: `{:ok, true}` when it was there."
-  @spec delete(binary(), String.t(), String.t()) :: {:ok, boolean()} | {:error, atom()}
-  def delete(tenant, name, key) do
+  @spec delete(binary(), String.t(), String.t(), map(), settings()) ::
+          {:ok, boolean()} | {:error, atom()}
+  def delete(tenant, name, key, limits, settings) do
+    write({tenant, name, key}, :delete, limits, settings, fn ->
+      delete_in_database(tenant, name, key, settings)
+    end)
+  end
+
+  defp delete_in_database(tenant, name, key, settings) do
     with {:ok, uuid} <- uuid(tenant),
          {:ok, rows} <-
            query(
-             "DELETE FROM #{@table} WHERE #{@pk} RETURNING value_bytes",
+             "DELETE FROM #{@table} WHERE #{@pk} RETURNING value_bytes, version",
              uuid ++ [name, key],
              {tenant, name, "delete"}
            ) do
       ReadCache.drop({tenant, name, key})
 
       case rows do
-        [[bytes]] ->
+        [[bytes, version]] ->
           ReadCache.count_change({tenant, name}, -1, -bytes)
+          Copies.removed(settings, tenant, name, [{key, version}])
           {:ok, true}
 
         [] ->
@@ -485,32 +696,58 @@ defmodule Alternera.Pipelines.Store.Persistent do
 
   @doc "Removes every entry of the store: `{:ok, count}`."
   @spec clear(binary(), String.t()) :: {:ok, non_neg_integer()} | {:error, atom()}
-  def clear(tenant, name) do
+  def clear(tenant, name), do: delete_all(tenant, name, "", "clear")
+
+  # The writes that are kept for what is deleted go too. Those that are stored
+  # while it is deleted are deleted after it.
+  defp delete_all(tenant, name, prefix, what) do
+    kept? = Copies.kept?(tenant, name)
+
     with {:ok, uuid} <- uuid(tenant),
-         {:ok, count} <-
-           execute(
-             "DELETE FROM #{@table} WHERE tenant_id = $1 AND environment_id = $2 AND store = $3",
-             uuid ++ [name],
-             {tenant, name, "clear"}
-           ) do
+         {:ok, count} <- delete_rows(uuid, {tenant, name, what}, prefix),
+         {:ok, more} <-
+           if(kept?, do: delete_kept(uuid, {tenant, name, what}, prefix), else: {:ok, 0}) do
       ReadCache.drop_store(tenant, name)
-      {:ok, count}
+      Copies.changed(tenant, name)
+      {:ok, count + more}
     end
   end
 
+  defp delete_kept(uuid, {tenant, name, _what} = what, prefix) do
+    for key <- Copies.forget(tenant, name, prefix), do: WriteBack.settle(tenant, name, key)
+    delete_rows(uuid, what, prefix)
+  end
+
+  defp delete_rows(uuid, {_tenant, name, _what} = what, prefix) do
+    execute(
+      "DELETE FROM #{@table} WHERE tenant_id = $1 AND environment_id = $2 AND store = $3 " <>
+        "AND starts_with(readable_key, $4)",
+      uuid ++ [name, prefix],
+      what
+    )
+  end
+
   @doc "Removes the entries whose readable key starts with `prefix`: `{:ok, count}`."
-  @spec delete_prefix(binary(), String.t(), String.t()) ::
+  @spec delete_prefix(binary(), String.t(), String.t(), map(), settings()) ::
           {:ok, non_neg_integer()} | {:error, atom()}
-  def delete_prefix(tenant, name, prefix) do
-    with {:ok, uuid} <- uuid(tenant),
-         {:ok, count} <-
-           execute(
-             "DELETE FROM #{@table} WHERE tenant_id = $1 AND environment_id = $2 AND store = $3 AND starts_with(readable_key, $4)",
-             uuid ++ [name, prefix],
-             {tenant, name, "delete by prefix"}
-           ) do
-      ReadCache.drop_store(tenant, name)
-      {:ok, count}
+  def delete_prefix(tenant, name, prefix, limits, settings) do
+    held =
+      if settings.during_outage == :read_write and away?(),
+        do: Copies.entries(tenant, name, :any),
+        else: :none
+
+    case held do
+      {:ok, held} ->
+        deleted =
+          for {key, entry} <- held,
+              String.starts_with?(entry.readable, prefix),
+              {:ok, true} <- [Copies.write(tenant, name, key, :delete, limits, settings)],
+              do: key
+
+        {:ok, length(deleted)}
+
+      :none ->
+        delete_all(tenant, name, prefix, "delete by prefix")
     end
   end
 
@@ -532,7 +769,8 @@ defmodule Alternera.Pipelines.Store.Persistent do
 
   @doc """
   Deletes expired rows of every store, #{@sweep_batch} at a time and at most
-  #{@sweep_batches} batches a pass (`Store.Sweeper`). Reads already skip them.
+  #{@sweep_batches} batches a pass (`Store.Sweeper`), and the mark that a delete made
+  in an outage left an hour after it was stored. Reads already skip them.
   """
   @spec sweep_expired() :: {:ok, non_neg_integer()} | {:error, atom()}
   def sweep_expired, do: sweep_expired(@sweep_batches, 0)
@@ -542,7 +780,7 @@ defmodule Alternera.Pipelines.Store.Persistent do
   defp sweep_expired(batches, total) do
     sql =
       "DELETE FROM #{@table} WHERE ctid IN (SELECT ctid FROM #{@table} " <>
-        "WHERE expires_at IS NOT NULL AND expires_at <= now() LIMIT #{@sweep_batch})"
+        "WHERE expires_at <= now() AND NOT #{@kept_delete} LIMIT #{@sweep_batch})"
 
     case execute(sql, [], {"*", "*", "remove expired entries"}) do
       {:ok, @sweep_batch} -> sweep_expired(batches - 1, total + @sweep_batch)
@@ -620,21 +858,24 @@ defmodule Alternera.Pipelines.Store.Persistent do
   # Deletes up to #{@evict_batch} rows of the store other than the one being
   # written: those that expire soonest, then the oldest. Raises on a
   # database error (the caller's transaction turns it into an answer).
-  defp evict!(%{uuid: uuid, name: name, key: key}, {tenant, _name} = store) do
+  # The copies find out in the next comparison when the transaction fails.
+  defp evict!(%{uuid: uuid, name: name, key: key} = args, {tenant, _name} = store) do
     rows =
       query!(
         "DELETE FROM #{@table} WHERE tenant_id = $1 AND environment_id = $2 AND store = $3 AND key IN (" <>
           "SELECT key FROM #{@table} WHERE tenant_id = $1 AND environment_id = $2 AND store = $3 AND key <> $4 " <>
           "ORDER BY expires_at ASC NULLS LAST, written_at ASC LIMIT #{@evict_batch} " <>
-          "FOR UPDATE SKIP LOCKED) RETURNING key, value_bytes",
+          "FOR UPDATE SKIP LOCKED) RETURNING key, value_bytes, version",
         uuid ++ [name, key]
       )
 
-    for [evicted, _bytes] <- rows, do: ReadCache.drop({tenant, name, evicted})
+    for [evicted, _bytes, _version] <- rows, do: ReadCache.drop({tenant, name, evicted})
+    evicted = for [evicted, _bytes, version] <- rows, do: {evicted, version}
+    Copies.removed(args.settings, tenant, name, evicted)
 
     if rows != [] do
       Table.bump({tenant, {:named, name}}, evictions: length(rows))
-      ReadCache.count_change(store, -length(rows), -Enum.sum(Enum.map(rows, &List.last/1)))
+      ReadCache.count_change(store, -length(rows), -Enum.sum_by(rows, &Enum.at(&1, 1)))
     end
 
     :ok
@@ -654,7 +895,8 @@ defmodule Alternera.Pipelines.Store.Persistent do
       "CASE WHEN $#{ttl}::bigint IS NULL THEN NULL " <>
         "ELSE now() + ($#{ttl}::bigint - $#{age}::bigint) * interval '1 millisecond' END"
 
-  defp ms(column), do: "(extract(epoch from #{column}) * 1000)::bigint"
+  # The columns have the time zone of the server, which `now()` gives them.
+  defp ms(column), do: "(extract(epoch from #{column}::timestamptz) * 1000)::bigint"
 
   defp query(sql, params, what), do: unless_offline(what, fn -> do_query(sql, params, what) end)
 

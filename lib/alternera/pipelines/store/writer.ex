@@ -26,6 +26,7 @@ defmodule Alternera.Pipelines.Store.Writer do
   use GenServer
 
   alias Alternera.BinarySlice
+  alias Alternera.Pipelines.Store.Copies
   alias Alternera.Pipelines.Store.Ops
   alias Alternera.Pipelines.Store.Table
   alias Alternera.Plugin.Body
@@ -276,7 +277,14 @@ defmodule Alternera.Pipelines.Store.Writer do
 
   defp over_tenant?(tenant, bytes, limits) do
     stats = Table.read_stats({tenant, :tenant})
-    stats.entries + 1 > limits.tenant_max_entries or stats.bytes + bytes > limits.tenant_max_bytes
+    # What the copies of the tenant's persistent stores take counts too, and
+    # cannot be evicted: a quarter of the limit is never theirs.
+    {copied, copied_bytes} = Copies.usage(tenant)
+    entries = limits.tenant_max_entries
+    most_bytes = limits.tenant_max_bytes
+
+    stats.entries + 1 > max(entries - copied, min(entries, div(entries, 4) + 1)) or
+      stats.bytes + bytes > max(most_bytes - copied_bytes, div(most_bytes, 4))
   end
 
   defp evict_while(over?, oldest) do

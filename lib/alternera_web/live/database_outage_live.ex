@@ -4,6 +4,10 @@ defmodule AlterneraWeb.DatabaseOutageLive do
   where the banner (`Components.DatabaseBanner`) leads. For every signed-in
   user, and it opens without the database (`AlterneraWeb.OfflineGuard`).
 
+  The persistent stores that stop or can only be read
+  (`Components.StoresInOutage`) are those of the user's tenants, and of every
+  tenant for a super admin.
+
   A super admin also sees each node's state and the certificates that end soon,
   which cannot be renewed meanwhile, and can take access away from a
   user, an API key, a client or a client's key
@@ -19,12 +23,14 @@ defmodule AlterneraWeb.DatabaseOutageLive do
 
   require Logger
 
+  alias Alternera.Pipelines.Store.Outage
   alias Alternera.Proxy.DatabaseHealth
   alias Alternera.Proxy.DatabaseHealth.Nodes
   alias Alternera.Proxy.NodeSnapshot.Expiring
   alias Alternera.Proxy.SignInCopy
   alias AlterneraWeb.Admin.OfflineModePage
   alias AlterneraWeb.Components.DatabaseBanner
+  alias AlterneraWeb.Components.StoresInOutage
   alias AlterneraWeb.Components.TrustedRoots
   alias AlterneraWeb.Settings.Shared.TimezoneHelpers
   alias AlterneraWeb.SuperAdminNow
@@ -58,6 +64,7 @@ defmodule AlterneraWeb.DatabaseOutageLive do
      |> assign(:text, "")
      |> assign(:found, [])
      |> assign_state()
+     |> assign_stores()
      |> ask_nodes()}
   end
 
@@ -109,7 +116,7 @@ defmodule AlterneraWeb.DatabaseOutageLive do
   end
 
   @doc "Called by `AlterneraWeb.OfflineGuard`."
-  def database_health_changed(socket), do: assign_state(socket)
+  def database_health_changed(socket), do: socket |> assign_state() |> assign_stores()
 
   defp ask_nodes(%{assigns: %{admin?: false}} = socket), do: socket
 
@@ -122,6 +129,7 @@ defmodule AlterneraWeb.DatabaseOutageLive do
     |> assign(:state, state(DatabaseHealth.status()))
     |> assign(:may_take?, socket.assigns.admin? and SignInCopy.keeps_decisions?())
     |> assign_ending()
+    |> assign(:kept, if(socket.assigns.admin?, do: Outage.kept(), else: 0))
   end
 
   # Names of every tenant: for an administrator of the installation. With the
@@ -130,6 +138,16 @@ defmodule AlterneraWeb.DatabaseOutageLive do
     do: assign(socket, :ending, Expiring.soon())
 
   defp assign_ending(socket), do: assign(socket, :ending, [])
+
+  # Goes through the tenants' pipelines, so not with every round of the nodes:
+  # when the page opens, and when the database goes or comes.
+  defp assign_stores(%{assigns: %{admin?: true}} = socket),
+    do: assign(socket, :stores, StoresInOutage.rows())
+
+  defp assign_stores(socket) do
+    ids = for membership <- socket.assigns.user_tenants, do: membership.tenant_id
+    assign(socket, :stores, StoresInOutage.rows(ids))
+  end
 
   # From the first check without an answer, which is before it is `:offline`.
   defp state(%{state: :online}),
@@ -190,6 +208,7 @@ defmodule AlterneraWeb.DatabaseOutageLive do
               <:item>
                 <.link navigate="/monitor" class="underline">Live</.link>, with the traffic as it passes
               </:item>
+              <:item>Persistent stores, as each is set to work in an outage</:item>
             </.points>
           </.settings_section>
           <.settings_section
@@ -200,10 +219,36 @@ defmodule AlterneraWeb.DatabaseOutageLive do
               <:item>Search, and everything recorded before</:item>
               <:item>Changes to settings, pipelines, tests and users</:item>
               <:item>Schedules, triggers and alerts</:item>
-              <:item>Steps that use a saved store</:item>
+              <:item>
+                Persistent stores that are set to refuse, and writes to those that are read only
+              </:item>
             </.points>
           </.settings_section>
         </div>
+
+        <.settings_section
+          :if={@stores != [] or @kept > 0}
+          id="database-outage-stores"
+          title="Persistent stores"
+        >
+          <:description>
+            {if @state == :online, do: "These would stop", else: "These stop"} or can only be read until the database is back. The others take reads and writes.
+          </:description>
+          <p
+            :if={@kept > 0}
+            id="database-outage-kept"
+            class="mb-2 text-sm text-gray-700 dark:text-gray-300"
+          >
+            Writes this node keeps in memory and stores when the database is back: {@kept}
+          </p>
+          <StoresInOutage.stores_in_outage
+            :if={@stores != []}
+            id="database-outage-stores-table"
+            stores={@stores}
+            timezone={@timezone}
+            now?={@state != :online}
+          />
+        </.settings_section>
 
         <.settings_section :if={@admin?} id="database-outage-nodes" title="Nodes">
           <OfflineModePage.node_states nodes={@nodes} timezone={@timezone} />

@@ -6094,7 +6094,7 @@ another node owns, unless that owner failed a call within the last 60 s
 their owner is out. Alone, a node skips this and reads no settings.
 
 *Persistent stores.* `Limits.mode/2` answers `{:persistent, %{when_full,
-read_cache_ms}}` for a named store whose row has `kind: :persistent`
+reads, during_outage, read_cache_ms}}` for a named store whose row has `kind: :persistent`
 while the `persistent_store` licence is on, else `:local`, with the same
 exceptions as above. `Store` then sends every operation on a key that is
 not under `$cache/`, and `clear/2`, `entries/3`, `list_keys/3`,
@@ -6143,8 +6143,10 @@ take no part: the database serialises a key.
   connection.
 * Every statement has a 2 000 ms timeout. An error is logged and answered
   `:store_unavailable`. While `DatabaseHealth.offline?/0` is true that is
-  the answer at once (<<recording-spool>>).
-* `lookup/3` asks `Store.ReadCache` first: an ETS copy on each node,
+  the answer at once (<<recording-spool>>), unless the store is used from the
+  node's copy (<<store-copies>>).
+* A store with `reads: :memory` is read from that copy. For one with
+  `reads: :database`, `lookup/3` asks `Store.ReadCache` first: an ETS copy on each node,
   `{key, entry | :absent, valid_until}`, kept for the store's
   `read_cache_ms` (0 disables it) and never served past the entry's own
   expiry. At most 10 000 entries; when full, the stale ones go, then all.
@@ -6159,6 +6161,78 @@ take no part: the database serialises a key.
   the write's drop.
 * A change of kind empties the store: `Store.clear_on_every_node/2`
   clears every node's rows and deletes the store's database rows.
+
+[[store-copies]]
+*Copies of persistent stores.* `Store.Copies` holds whole persistent stores in
+ETS on each node, one table a store with all its environments. A store has a
+copy when its `reads` is `:memory`, or when its `during_outage` is not
+`:refuse` and the installation's offline mode is on. The database decides every
+write while it is there; the copy answers reads, and in an outage writes too.
+
+Each write takes a number from the sequence `pipeline_store_entry_versions`
+inside its statement, kept in the row's `version`. The row is locked by then, so
+of two writes of one key the later has the higher number, and a copy that gets
+them in the other order keeps the right one. A delete is sent with the number of
+the row it deleted. Rows from before the column have 1, and the sequence starts at
+2: 0 is the copy's word for a key the database never had. A number for each store would have
+made all its writes wait for one row. The writer puts the entry in its own copy
+before it answers, and sends it to the other nodes on
+`"pipeline_store_copies"`. A message that is lost is found in three ways:
+
+* a node numbers its messages, and one that sees a number left out compares its
+  copies with the database;
+* `Copies.Sync` compares each copy every 30 s: the count, the bytes and the
+  sums of the versions and of the times, and only when they differ the keys, of
+  which those that differ are read, 500 at a time;
+* it does so when a node connects again and when the database is back.
+
+Until a copy that may have missed something has been compared, `read/4` with
+`:trusted` answers `:none` and the read goes to the database.
+
+A store may have 100,000 entries and 50 MB in memory, or what the tenant's
+stores may have if that is less, and the copies count in the tenant's total that
+`Store.Writer` evicts by. `Sync` asks for the size before it reads the entries.
+A store over it has no copy, is read from the database and refuses in an outage;
+the notification `pipeline_store_too_large:<tenant>:<name>` says so until it
+fits. The copies cannot be evicted, so `Store.Writer` leaves the tenant's other
+stores at least a quarter of its limit. `StoreConfig.FitsInMemory` refuses such a store the settings that need a
+copy.
+
+*In an outage* (`DatabaseHealth.offline?/0` or `cannot_save?/0`) a
+`:read_only` store is read from the copy, trusted or not, and its writes answer
+`:store_unavailable`. A write of a `:read_write` store goes to the `Copies`
+process, which makes it with the store's limits, sends it to the other nodes and
+keeps it, one kept write for each key: a value, a delete, or the sum of this
+node's increments. At most twice the store's entry limit is kept. A write that
+was already on its way when the database went, in the seconds before the third
+missed probe, fails and is not kept, since the database may have taken it. A node
+that has not yet found the database away holds what the others send it for 30 s
+and applies it when it does.
+
+When the database is back, `Copies.WriteBack` stores what is kept, 100 keys at a
+time, while `RecordingSpool.Replayer.reason_to_wait/1` finds nothing more urgent
+for the database. A key is claimed first, so that it is stored once. Of the kept
+write and the row, the later by the time it was made wins; increments are added
+to the row's value. A write that the database can never take is dropped and
+logged; one that it refuses for another reason of its own stays kept and is tried
+again after 10 s, and the others are stored meanwhile. An operation on a key that is still kept stores that key
+first, and a clear or a delete by prefix drops what is kept for its keys, on
+every node. A delete that is stored leaves a row that ended 36,500 days ago, which
+`Persistent.sweep_expired/0` spares for an hour: another node may have an older
+write of the key still to store. A delete made with the database there leaves no
+such mark, so an older outage write that another node stores after it brings the
+key back.
+
+With the offline mode on, the copies that an outage needs and the kept writes are
+in `offline/<instance>.stores`, encrypted as the node's start file is
+(<<start-without-database>>): written when the database goes away and when the
+node stops, and after a change at most once a minute, or every 10 s while
+writes are kept. A node that is killed in an outage loses what came after.
+
+`Store.Outage.affected/1` lists the stores that stop or are only read, with the
+pipelines that name them (`StoreRefs.refs/1` over `Engine.tenant_pipelines/1`),
+from memory: for the question before the database is declared offline and for
+`/database-outage`.
 
 Hits and misses are counted on the node that answered; `stats/2` adds
 every member's counters to the database's counts.

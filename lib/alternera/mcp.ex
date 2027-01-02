@@ -2030,12 +2030,9 @@ defmodule Alternera.Mcp do
       first), max_value_bytes, secret (values never recorded or shown), description, kind (local:
       each instance keeps its own entries; synchronized: one value per key across the cluster,
       licensed; persistent: in the database, shared and kept through restarts, licensed),
-      on_unavailable (for a synchronized store whose owning instance cannot be reached: fail, or
-      local to keep the key on this instance meanwhile), when_full (for a persistent store at its
-      limits: refuse new keys with store_full, or evict) and read_cache_ms (for a persistent
-      store: how long an instance may answer a read from its own copy, default 1000). Only the arguments
-      passed change; null sets a limit back to the tenant's default. The tenant's own caps
-      (update_tenant_store) bound every store.
+      on_unavailable (synchronized), when_full, reads, during_outage and read_cache_ms
+      (persistent). Only the arguments passed change; null sets a limit back to the tenant's
+      default. The tenant's own caps (update_tenant_store) bound every store.
       """
     end
 
