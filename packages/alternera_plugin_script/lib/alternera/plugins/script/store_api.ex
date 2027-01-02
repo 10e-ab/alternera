@@ -111,7 +111,7 @@ defmodule Alternera.Plugins.Script.StoreApi do
           )
         end
 
-        value = rest |> List.first() |> from_lua(st)
+        value = rest |> List.first() |> from_lua(st, true)
 
         case Store.put(access.tenant_id, @links, key, value, dry_run?: access.dry_run?) do
           :ok -> {[true], st}
@@ -300,7 +300,7 @@ defmodule Alternera.Plugins.Script.StoreApi do
     access = access!(st, "put")
     key = key!(key, st)
     opts = opts!(List.first(rest), st)
-    value = from_lua(value, st)
+    value = from_lua(value, st, true)
 
     result =
       Store.put(access.tenant_id, store, key, value,
@@ -480,7 +480,7 @@ defmodule Alternera.Plugins.Script.StoreApi do
   defp opts!(nil, _st), do: %{}
 
   defp opts!(table, st) do
-    case from_lua(table, st) do
+    case from_lua(table, st, :nested) do
       %{} = map when not is_struct(map) -> map
       _other -> raise_error(:store_invalid_value, "the options must be a table", st)
     end
@@ -518,8 +518,12 @@ defmodule Alternera.Plugins.Script.StoreApi do
   defp number!(n, _st) when is_number(n), do: n
   defp number!(_n, st), do: raise_error(:store_type_mismatch, "by must be a number", st)
 
-  defp from_lua(value, st) do
-    value |> Lua.from_lua(st, Lua.markers(st), Limits.cap(st) || 16_777_216) |> plain()
+  # A value is data: a name written without a value (`{ note = nil }`) is a
+  # null in it. In an options table it is an option not given.
+  defp from_lua(value, st, nulls) do
+    value
+    |> Lua.from_lua(st, Lua.markers(st), Limits.cap(st) || 16_777_216, nulls: nulls)
+    |> plain()
   rescue
     ArgumentError ->
       raise_error(:store_invalid_value, "the value cannot be stored (plain data only)", st)

@@ -232,10 +232,14 @@ defmodule Alternera.Mcp.PipelineGuide do
     (control characters, empty, over 256 bytes) fails the step. The
     bodies a step holds follow from what its text reads: a request
     script that never names req.body holds no request body.
+    A table with fixed names, {id = o.id, note = o.note}, keeps them in
+    written order, and json.encode writes a nil one as null; with a
+    computed key or a list item among them it does not.
     Helpers: obj(k1, v1, ...) (ordered object, nil is null), arr(...),
     blank(v) (nil, json.null or a whitespace-only string), omit_blank(v)
-    (v, or for a blank v a value obj and arr leave out: obj("pushed",
-    omit_blank(b.pushed)) writes the key only when it has a value),
+    (v, or for a blank v a value obj, arr and such a table leave out:
+    {pushed = omit_blank(b.pushed)} writes the key only when it has a
+    value),
     map(list, fn) (nil drops the element), merge(a, b, ...) (a new
     object, a's keys first; later values win, objects merged deep),
     fail(type, message, status) (ends the script and fails the step with

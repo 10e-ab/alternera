@@ -667,11 +667,14 @@ defmodule Alternera.Plugins.ScriptTest do
              ) == "[true,true,true,true,false,false,false,false]"
     end
 
-    test "an omitted value outside obj and arr fails the step, saying so" do
-      assert {:error, :script_error, message} =
-               capture(fn -> run(~s|return json.encode({ a = omit_blank("") })|) end)
+    test "an omitted value outside obj, arr and a written table fails the step, saying so" do
+      for table <- [~s|{ omit_blank("") }|, ~s|{ ["a" .. "b"] = omit_blank("") }|] do
+        assert {:error, :script_error, message} =
+                 capture(fn -> run("return json.encode(#{table})") end)
 
-      assert message =~ "omit_blank(...) leaves a value out of obj(...) or arr(...) only"
+        assert message =~
+                 "omit_blank(...) leaves a value out of obj(...), arr(...) or { name = ... } only"
+      end
     end
 
     test "merge refuses what is not a table" do

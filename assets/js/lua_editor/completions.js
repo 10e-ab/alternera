@@ -128,7 +128,7 @@ const GLOBALS = [
   fn("arr", "(...)", "A JSON array of the arguments."),
   fn("map", "(list, fn)", "An array of fn(element, index); nil results are left out."),
   fn("blank", "(v)", "true for nil, json.null and a string that is empty or only whitespace."),
-  fn("omit_blank", "(v)", "v, or for a blank v a value obj and arr leave out: obj(\"pushed\", omit_blank(b.pushed)) writes the key only when it has a value."),
+  fn("omit_blank", "(v)", "v, or for a blank v a value obj, arr and a table written with names leave out: { pushed = omit_blank(b.pushed) } writes the key only when it has a value."),
   fn("merge", "(a, b, ...)", "A new object: a's keys in order, then the others'; later values win, objects merged deep."),
   fn("now", "(format)", "The time now: \"2026-10-23T18:50:03Z\" (UTC, whole seconds), or with \"ms\" / \"unix\" Unix milliseconds / seconds."),
   fn("uuid", "()", "A random UUID (version 4)."),

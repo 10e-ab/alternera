@@ -474,16 +474,45 @@ body kept in a file that runs into the step's memory limit, which a
 and `json.encode` writes `42`), as Lua 5.3 does; decimal and exponent
 text stays a float.
 
-Plain Lua table constructors lose key order and drop keys whose value is
-`nil`. That is right for Lua and wrong for an API mapping, so the script
-gets helpers:
+A table written with names keeps them in the order you wrote them, and
+`json.encode` writes a name whose value is `nil` as null, so a mapping can
+be plain Lua:
+
+```lua
+return json.encode({
+  id = order.orderId,
+  ["ship-to"] = order.address,
+  discount = order.discount,            -- null when the order has none
+  note = omit_blank(order.note),        -- left out when blank
+})
+```
+
+- A key you add later (`out.total = 5`) comes after the written ones, and
+  several of them in alphabetical order. Setting a key that has a value to
+  `nil` removes it; one written without a value is null again.
+- To everything but JSON a name without a value is not there, as in Lua:
+  `pairs` skips it, and `merge` keeps the value another table has (with
+  none, it is still null in the JSON). An input of `pipeline.call` or
+  `resources.run`, an entry of `outputs`, a header or an option that is
+  nil is not given at all.
+- In data it is null, as in JSON: in a table inside such an input or
+  output (`outputs.order = { id = 1, note = nil }`), in a value put in a
+  store, and in a value the script returns to a variable. A script that
+  reads the value back gets `json.null`, which `blank(v)` is true for.
+  `omit_blank(v)` leaves the name out instead.
+- The table must have only fixed names, each once. With a list item, a
+  computed key (`[name] = v`) or a repeated name among them, all its keys
+  come in alphabetical order and those without a value are dropped. Use
+  `obj(...)` there, or add the computed key afterwards.
+
+The script also gets these helpers:
 
 | Helper | Purpose |
 |--------|---------|
 | `obj("k1", v1, "k2", v2, ...)` | An object with the keys in this order. A `nil` value becomes JSON null and the key is kept; an `omit_blank(...)` value that was blank leaves the key out |
 | `arr(...)`, `arr()` | An array of the arguments (`nil` is null, a blank `omit_blank(...)` is left out); `arr()` is an empty array |
 | `blank(v)` | `true` for `nil`, `json.null`, and a string that is empty or only whitespace; `false` for anything else, `false` and `0` included |
-| `omit_blank(v)` | `v`, or, when `v` is blank, a value that `obj` and `arr` leave out: `"pushed", omit_blank(build.pushed)` writes `pushed` only when it has a value. An argument list takes no `if`, so this is how a key is left out inline. Anywhere else (a plain table, a return value) an omitted value fails the step, saying so |
+| `omit_blank(v)` | `v`, or, when `v` is blank, a value that `obj`, `arr` and a table written with names leave out: `pushed = omit_blank(build.pushed)` writes `pushed` only when it has a value. A table takes no `if`, so this is how a key is left out inline. Anywhere else (a list in braces, a return value) an omitted value fails the step, saying so |
 | `map(list, fn)` | An array of `fn(element, index)` for each element of `list`; an element for which `fn` returns `nil` is left out, so `map` also filters |
 | `merge(a, b, ...)` | A new object: `a`'s keys in order, then the keys of the later tables `a` does not have. On a key both have the later value wins, in the place the key first had, and two objects under one key are merged the same way (deep); arrays and other values are replaced. `nil` arguments are skipped, the tables given are left as they were |
 | `fail(type, message, status)` | Ends the script and fails its step with that error, as a [Fail](plugin-fail.md) step does: see [Failing on purpose](#failing-on-purpose) |
@@ -544,7 +573,7 @@ XML declaration is not part of the tree.
 |--------|---------|
 | `xml.decode(s)` | An XML string to its root element |
 | `xml.encode(node)`, `xml.encode(node, {declaration = true})` | An element to an XML string; with `declaration`, it starts with `<?xml version="1.0" encoding="UTF-8"?>` and a line break |
-| `xml.element(name, attrs, children)` | A new element; `attrs` is an `obj(...)` or `nil`, `children` a table or `nil` |
+| `xml.element(name, attrs, children)` | A new element; `attrs` is an object (`{ id = 1 }` or `obj(...)`) or `nil`, `children` a table or `nil` |
 | `xml.find(node, "a/b")` | The first element at that path of child names below `node`, or `nil`; `*` matches any name |
 | `xml.findall(node, "a/*")` | All the elements at that path, as an array |
 | `xml.text(node)` | The element's text, its descendants' included, concatenated |

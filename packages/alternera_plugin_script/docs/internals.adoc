@@ -477,9 +477,9 @@ Lua 5.4 does); the helpers `obj`, `arr`,
 `map`, `merge` (a new object from its arguments in key order, objects
 under one key merged deep, `@order` written for it as `obj` writes it),
 `blank` and `omit_blank` (a blank value becomes the `omit` marker, a
-table like `json.null` kept in the markers: `obj` drops its pair and
-`arr` its element, and `from_lua/4` raises on it anywhere else, so it
-never becomes a value), `fail` (it checks its arguments as
+table like `json.null` kept in the markers: `obj` and a written table drop
+its key and `arr` its element, and `from_lua/5` raises on it anywhere else,
+so it never becomes a value), `fail` (it checks its arguments as
 `Plugins.Fail` checks a Fail step's settings and raises
 `{:script_fail, type, message, status}` through `:luerl_lib.lua_error/2`,
 which `call/5` and the record calls return as `{:error, {:script_fail,
@@ -713,7 +713,7 @@ clears the roots: after a call the messages carry no `json`, and a
 fails as any table returned to a body does).
 
 `json.decode(s, {lazy = false})` and `merge` use the eager decode
-(`decode_to_lua/5`; a text given to `json.decode` that is nested deeper
+(`decode_to_lua/4`; a text given to `json.decode` that is nested deeper
 than `@eager_max_depth`, 256 levels, is decoded lazily instead, since
 `json.encode` refuses tables deeper than 512 and copies a part left as
 its text), which parses the text with Erlang's `:json` and
@@ -726,28 +726,32 @@ they allocate in is kept in the process dictionary for the length of the
 call and taken back out whether the text parses or not. Text after the
 value is an error, as Jason made it. What a body of records repeats is
 shared rather than copied per table: the empty array part of an object's
-table (Luerl's `alloc_table/2` gives each a fresh one, 27 words; the
-table is written into the table store once, with that array, by
-`store_table/4`), each key name,
-and each key order, one list for all objects with the same keys in the
-same order. At most 4,096 of each are shared, so a body whose keys are
-data does not grow the maps without end; a key past the cap is still
-copied out of the text. The eager `json.decode` of a text of
-at most `@own_keys_max_bytes`, 65,536, leaves the key names as the
-parser gives them, pieces of the text, and copies only the names of a
-new key order: looking every key up to share it was a quarter of the
-decode of a 9 KB order, and saves next to nothing at that size. A
-longer text decodes 30 to 45 % faster without sharing too, but a whole
-mapping step with the limit at 1 MB was 20 % slower at 204 and 543 KB
-(5 to 15 % faster at 100 and 136 KB): the names not shared are more
-live words for the mapping that follows. The
-shared parts are kept in the Lua state's
+table (Luerl's `alloc_table/2` gives each a fresh one, 27 words), each key
+order, one list for all objects with the
+same keys in the same order, and that order's key tree. Luerl's tree
+(`ttdict`) is the same for the same keys stored in the same order,
+whatever the values, so from the third object of a key order on
+(`shaped/5`) an object is that order's tree with its own values put in:
+no key is compared, and the key names are the kept order's, one binary
+each. The first two objects of an order are stored key by key and keep
+the names the parser gives them, pieces of the text, for a tree costs
+about what it saves on a few objects; the kept order copies the names, so
+what is kept never holds the text. An object that repeats a key is always
+stored key by key. At most `@max_shapes`, 256, orders are kept: past that
+the records mostly have keys of their own, and keeping each order costs
+more than it gives. The eager decode shares no other key name; the lazy
+one shares each name by itself (`shared/3`). The shared parts are kept in the Lua state's
 private `json_shared` map, for both decodes and every level the lazy one
-builds, and go with the call's state; `obj` shares its key orders in the
-same map, keyed by the keys as it was given them, so a script that
+builds, and go with the call's state; `obj` shares its key orders and
+trees in the same map, keyed by the keys as it was given them, so a script that
 builds a record per element keeps one order per shape too. On 5,000
 records of ten fields the sharing takes the tables from 13.3 times the
-text to 6.5. An object becomes a table of `{key, value}` entries, an
+text to 6.5. The eager decode numbers its tables as they close
+and puts them, and their key orders, in the Lua state together at the end
+(`store_tables/3`): one merge of maps instead of two writes for each
+table. The first eight key orders that get a tree are also kept in a
+short list that is looked through first, comparing names, where the map
+of all orders hashes every name of every object. An object becomes a table of `{key, value}` entries, an
 array one of `{1, v1}, {2, v2}, …`, null the `json.null` sentinel
 table. Each table gets a marker metatable (`json.object` or `json.array`)
 so `{}` and `[]` survive, and since Lua tables do not keep key order,
@@ -764,10 +768,46 @@ to contain itself. It writes the text straight from the tables
 (`Script.Lua.encode_lua/4`), appending to one binary, so neither a JSON
 term rebuilt from them (about six times the text) nor Jason's iodata
 (about twelve) is built beside them; the output is byte for byte what
-encoding the rebuilt term would give. Strings and numbers are written
+encoding the rebuilt term would give.
+
+A table written `{ name = value, … }` keeps the order of its names.
+Luerl has lost that order once it has built the table, so before the code
+is generated `written_tables/2` turns each constructor whose keys are all
+constant, distinct names into a call of `lua_written/3`, held as a literal
+in the code rather than as a global a script could see. The call carries
+the table's shape: the names in order, a key tree and the key texts, made
+once when the script is compiled, so building the table puts the values in
+the tree and compares no key. The shape is what the table has in Luerl's
+metatable field. Luerl takes anything but a table reference there for no
+metatable, so nothing is recorded per table; `getmetatable` is wrapped to
+answer nil for it, and `setmetatable` to record the order as a decoded
+object's is before it is replaced. A name whose value is nil is not stored
+but is listed in the shape, and one `omit_blank` leaves out is not listed.
+Such shapes are made when first met, one for each set of names without a
+value, and the first 256 are kept in `json_shared`; past those a table is
+stored name by name and its shape has only the names. `merge` records a
+name no table gives a value the same way. `json.encode`, a
+record's output, `head`, `tail` and a value result write the listed names
+as null, and so does a value put in a store. The inputs of
+`pipeline.call` and `resources.run`, `outputs` and the store's options
+table do in the tables inside them only (`nulls: :nested`): a name of the
+table itself is an input not given. Every other reader (`from_lua/5`
+without `nulls`: a response table and XML) takes them for absent. A constructor with a computed or repeated key or a list item
+stays Luerl's own.
+
+A kept tree has its order's
+key texts beside it, `{"id":` and `,"name":`, made once, and what is
+recorded for an object's table is that whole shape rather than the bare
+order: an object that still has just its recorded keys is written from
+the key texts (`write_known/5`), without a list of its entries and
+without checking each key name again. While its tree still has the kept
+tree's form, one walk of both reads all its values; a key set again can
+change the form, and then each value is looked up by its key. An array
+with no missing value is written straight from its values. For any other
+table the entries are listed and written one by one. Strings and numbers are written
 by `:json` (`Plugin.JsonPath.scalar_text/1`), whose text for them is
 Jason's. With `omit_nulls` or `omit_empty`
-it still rebuilds the term (`from_lua/4`), prunes it (`Script.Omit`) and
+it still rebuilds the term (`from_lua/5`), prunes it (`Script.Omit`) and
 writes it with `Plugin.JsonPath.encode!/1`. Runtime errors come back as `:lua_error`, and the message gets
 the line of the innermost Lua frame of `:luerl.get_stacktrace/1`. A call
 of what is not a function (`{:undefined_function, value}`) puts a frame

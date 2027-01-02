@@ -120,7 +120,9 @@ defmodule Alternera.Plugins.Script.ResourcesApi do
   def lua_run(_args, st), do: raise_error("expects resources.run(resource, action, input)", st)
 
   defp input(table, st) do
-    case table |> Lua.from_lua(st, Lua.markers(st), Limits.cap(st) || 16_777_216) |> plain() do
+    max = Limits.cap(st) || 16_777_216
+
+    case table |> Lua.from_lua(st, Lua.markers(st), max, nulls: :nested) |> plain() do
       %{} = map -> map
       [] -> %{}
       _other -> raise_error("resources.run: the input must be a table of argument to value", st)
