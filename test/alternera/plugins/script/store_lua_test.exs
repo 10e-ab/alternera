@@ -64,6 +64,26 @@ defmodule Alternera.Plugins.Script.StoreLuaTest do
     assert plain(stored) == %{"n" => 1, "tags" => ["a", "b"]}
   end
 
+  test "a name written without a value is stored as null, and is an option not given", %{
+    tenant: t
+  } do
+    result =
+      run(t, [
+        script("""
+        store.put("s", "k", { n = 1, gone = nil, o = { x = nil } }, { ttl = nil })
+        store.update("s", "m", { mode = "merge", value = { a = 1, b = nil }, create_if_missing = true, ttl = nil })
+        return tostring(blank(store.get("s", "k").gone))
+        """)
+      ])
+
+    assert result.status == :cont
+    assert out(result) == "true"
+    assert {:ok, stored, _} = Store.get(t, {:named, "s"}, "k")
+    assert plain(stored) == %{"n" => 1, "gone" => nil, "o" => %{"x" => nil}}
+    assert {:ok, merged, _} = Store.get(t, {:named, "s"}, "m")
+    assert plain(merged) == %{"a" => 1, "b" => nil}
+  end
+
   test "a miss is nil, a default is returned and not written", %{tenant: t} do
     result =
       run(t, [
