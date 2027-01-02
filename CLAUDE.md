@@ -368,7 +368,7 @@ LiveView; `alternera_ui_kit`, `alternera_resource_sdk` and
 [10e-ab/alternera-sdk](https://github.com/10e-ab/alternera-sdk) (Apache 2.0),
 with their own CI and an example plugin, and the proxy and every package
 under `packages/` take them through `sdk/1` in their `mix.exs`: from Hex
-(`~> 0.10.7` for `alternera_plugin_sdk`, `~> 0.10.3` for
+(`~> 0.10.8` for `alternera_plugin_sdk`, `~> 0.10.3` for
 `alternera_plugin_editor`, `~> 0.10.1` for `alternera_ui_kit`, `~> 0.10.0`
 for the two resource packages),
 or from a checkout when `ALTERNERA_SDK_PATH` names one (an absolute path;
@@ -420,7 +420,7 @@ The WebAssembly framework and the plugins on it
 `alternera_plugin_wasm_module`) live the same way in
 [10e-ab/alternera-wasm](https://github.com/10e-ab/alternera-wasm) (Apache
 2.0, with their internals chapters), listed in `config/plugin_packages.exs`:
-from Hex (`~> 0.9.9`), or from a checkout when `ALTERNERA_WASM_PATH` names
+from Hex (`~> 0.9.10`), or from a checkout when `ALTERNERA_WASM_PATH` names
 one. Docker, the dev container and CI take the host program from the
 framework's GitHub release with `mix alternera.wasm_host --fetch`, checked
 against the checksums the Hex package ships. Their tests that need the

@@ -42,7 +42,7 @@ defmodule Alternera.Plugins.Script.Settings do
   `$.rows[*]` are read the same), the body itself when absent or `$`;
   `as` the name the array is sent under, its own when absent, `"$"` to
   send the array alone and nothing around it; `omit_nulls` and
-  `omit_empty` (`Script.Omit`, `omit` here) what is left out of what
+  `omit_empty` (`Alternera.Plugin.JsonOmit`, `omit` here) what is left out of what
   `each`, `head` and `tail` return. Without the line the body
   itself is the array. A Stream script whose array is inside the body may
   also define `head(h)` and `tail(t, stats)`, called on the keys
@@ -65,6 +65,8 @@ defmodule Alternera.Plugins.Script.Settings do
   where it runs.
   """
 
+  alias Alternera.Plugin.JsonOmit
+  alias Alternera.Plugin.JsonPathSeek
   alias Alternera.Plugin.Location
   alias Alternera.Plugin.SettingError
   alias Alternera.Plugin.Settings
@@ -73,7 +75,6 @@ defmodule Alternera.Plugins.Script.Settings do
   alias Alternera.Plugins.Script.DeclaredOutputs
   alias Alternera.Plugins.Script.Lua
   alias Alternera.Plugins.Script.Memo
-  alias Alternera.Plugins.Script.Omit
   alias Alternera.Plugins.Script.Reads
 
   @directions ~w(request response)
@@ -92,7 +93,7 @@ defmodule Alternera.Plugins.Script.Settings do
           records: boolean(),
           records_at: [String.t()],
           records_as: nil | String.t() | :root,
-          omit: Omit.t(),
+          omit: JsonOmit.t(),
           hooks: [String.t()],
           keep_head: boolean(),
           mode: :stream | :full_body,
@@ -510,12 +511,12 @@ defmodule Alternera.Plugins.Script.Settings do
 
   # The `stream { from, as }` line: the array's path and the name it is
   # sent under. Only a Stream script (one with `each`) has one.
-  defp stream_line(nil, _records), do: {:ok, [], nil, Omit.none()}
+  defp stream_line(nil, _records), do: {:ok, [], nil, JsonOmit.none()}
 
   defp stream_line(source, records) do
     case {Reads.stream(source), records} do
       {:none, _records} ->
-        {:ok, [], nil, Omit.none()}
+        {:ok, [], nil, JsonOmit.none()}
 
       {{:error, message}, _records} ->
         {:error, message}
@@ -533,7 +534,7 @@ defmodule Alternera.Plugins.Script.Settings do
   end
 
   defp stream_omit(%{omit_nulls: nulls, omit_empty: empty}) do
-    case Omit.parse(nulls, empty) do
+    case JsonOmit.parse(nulls, empty) do
       {:ok, omit} -> {:ok, omit}
       {:error, message} -> {:error, "stream's " <> message}
     end
@@ -542,12 +543,8 @@ defmodule Alternera.Plugins.Script.Settings do
   defp from_path(nil), do: {:ok, []}
 
   defp from_path(from) do
-    keys = records_path(from)
-
-    if Enum.any?(keys, &String.contains?(&1, ["[", "]"])),
-      do:
-        {:error, "stream's from names object keys only (rows, data.items), got #{inspect(from)}"},
-      else: {:ok, keys}
+    with {:error, message} <- JsonPathSeek.keys(from),
+         do: {:error, "stream's from " <> message}
   end
 
   defp as_name(nil, _path), do: {:ok, nil}

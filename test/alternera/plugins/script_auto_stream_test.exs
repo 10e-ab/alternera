@@ -7,9 +7,9 @@ defmodule Alternera.Plugins.ScriptAutoStreamTest do
   """
   use ExUnit.Case, async: true
 
+  alias Alternera.Plugin.JsonOmit
   alias Alternera.Plugins.Script.AutoStream
   alias Alternera.Plugins.Script.Lua
-  alias Alternera.Plugins.Script.Omit
   alias Alternera.Plugins.Script.Sandbox
   alias Alternera.ScriptStep
 
@@ -253,7 +253,7 @@ defmodule Alternera.Plugins.ScriptAutoStreamTest do
       hooks: [],
       keep_head: false,
       records_as: nil,
-      omit: Omit.none(),
+      omit: JsonOmit.none(),
       auto: true
     }
 

@@ -107,6 +107,7 @@ defmodule Alternera.Plugins.Script do
   alias Alternera.Plugin.Host
   alias Alternera.Plugin.Inputs
   alias Alternera.Plugin.JsonDoc
+  alias Alternera.Plugin.JsonOmit
   alias Alternera.Plugin.Location
   alias Alternera.Plugin.MediaType
   alias Alternera.Plugin.Provisional.Analysis
@@ -123,7 +124,6 @@ defmodule Alternera.Plugins.Script do
   alias Alternera.Plugins.Script.LinkNames
   alias Alternera.Plugins.Script.LogText
   alias Alternera.Plugins.Script.Lua
-  alias Alternera.Plugins.Script.Omit
   alias Alternera.Plugins.Script.Reads
   alias Alternera.Plugins.Script.Rename
   alias Alternera.Plugins.Script.Sandbox
@@ -890,7 +890,7 @@ defmodule Alternera.Plugins.Script do
         hooks: [],
         keep_head: false,
         records_as: nil,
-        omit: Omit.none(),
+        omit: JsonOmit.none(),
         auto: true
       })
 

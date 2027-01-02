@@ -2189,7 +2189,8 @@ when you save it.
 
 A Transform step on its own body whose actions are all **Replace**,
 **Append** and **Prepend** works on the body as it passes, and so does a
-[Script with `each`](plugin-script.md#a-script-per-record). When every
+[Script with `each`](plugin-script.md#a-script-per-record) or a
+[Lua 5.4 step in Stream mode](plugin-lua54.md#stream). When every
 body step of a side does so, the proxy does not hold that body: the
 upstream or the client gets it as it arrives, with the values added
 before and after it (or in its place, for Replace), and with its length
@@ -2217,7 +2218,7 @@ stopped; a request's upstream gets a body that ends early, and the
 client, unless it is the one that left, gets the proxy's error. A held
 body is complete before anything is sent.
 
-A streamed step that fails partway (a Script's `each` that raises, or a
+A streamed step that fails partway (a script's `each` that raises, or a
 body that stops being the JSON array or XML document it maps:
 `malformed_body`) ends the body the same way: the response is cut off,
 and a request's client gets `400` when its own body was malformed,

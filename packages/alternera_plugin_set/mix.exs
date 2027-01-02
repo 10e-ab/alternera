@@ -40,7 +40,7 @@ defmodule AlterneraPluginSet.MixProject do
         # packages at 0.10.0.
         requirement =
           case app do
-            :alternera_plugin_sdk -> "~> 0.10.7"
+            :alternera_plugin_sdk -> "~> 0.10.8"
             :alternera_plugin_editor -> "~> 0.10.3"
             :alternera_ui_kit -> "~> 0.10.1"
             _other -> "~> 0.10.0"

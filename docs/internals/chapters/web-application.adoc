@@ -4336,7 +4336,7 @@ from the preview when the pipeline keeps one
 run when the exchange loads and whenever `step_outputs` is read again).
 On a `stream {` line and in `json.encode(v, {` it offers the option keys
 not yet written after `{` or `,`, and their values: the `omit_nulls`
-words (`Script.Omit`), `true`/`false` for `omit_empty`, and for `from`
+words (the SDK's `Plugin.JsonOmit`), `true`/`false` for `omit_empty`, and for `from`
 the field tree's paths of object keys that end at an array, the only
 paths `Settings.records_path/1` accepts. Nothing is offered inside a
 comment, and inside a string only those quoted values (the Lua stream

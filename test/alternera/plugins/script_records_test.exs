@@ -11,8 +11,8 @@ defmodule Alternera.Plugins.ScriptRecordsTest do
 
   alias Alternera.Plugin
   alias Alternera.Plugin.CallAdapter
+  alias Alternera.Plugin.JsonPathSeek
   alias Alternera.Plugins.Script
-  alias Alternera.Plugins.Script.JsonPathSeek
   alias Alternera.Plugins.Script.Lua
   alias Alternera.ScriptStep
 

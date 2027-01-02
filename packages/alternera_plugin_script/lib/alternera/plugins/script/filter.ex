@@ -34,8 +34,8 @@ defmodule Alternera.Plugins.Script.Filter do
 
   alias Alternera.Plugin.JsonArrayStream
   alias Alternera.Plugin.JsonPath
+  alias Alternera.Plugin.JsonPathSeek
   alias Alternera.Plugin.Provisional.Reads, as: ProxyReads
-  alias Alternera.Plugins.Script.JsonPathSeek
   alias Alternera.Plugins.Script.Lua
   alias Alternera.Plugins.Script.Sandbox
   alias Alternera.Plugins.Script.XmlRecordStream
@@ -216,10 +216,10 @@ defmodule Alternera.Plugins.Script.Filter do
       if "head" in hooks do
         with {:ok, state} <- ensure_worker(state),
              {:ok, head} <-
-               framed(Lua.framed(state.worker.head_out, text, path, :head, as), state),
+               framed(Lua.framed(state.worker.head_out, path, :head, as), state),
              do: {:ok, head, state}
       else
-        with {:ok, head} <- framed(Lua.framed(:drop, text, path, :head, as), state),
+        with {:ok, head} <- framed(Lua.framed(:drop, path, :head, as), state),
              do: {:ok, head, state}
       end
     end
@@ -274,7 +274,7 @@ defmodule Alternera.Plugins.Script.Filter do
 
           with {:ok, foot} <-
                  framed(
-                   Lua.framed(:drop, "", path, :tail, Map.get(state.opts, :records_as)),
+                   Lua.framed(:drop, path, :tail, Map.get(state.opts, :records_as)),
                    state
                  ),
                do: {:ok, ["]", foot], state}
@@ -308,7 +308,7 @@ defmodule Alternera.Plugins.Script.Filter do
         {:ok, out} ->
           with {:ok, foot} <-
                  framed(
-                   Lua.framed(out, text, path, :tail, Map.get(state.opts, :records_as)),
+                   Lua.framed(out, path, :tail, Map.get(state.opts, :records_as)),
                    state
                  ),
                do: {:ok, foot, state}

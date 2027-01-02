@@ -593,6 +593,41 @@ defmodule Alternera.Proxy.Streaming.H1RequestBodyTransformTest do
              } = await_termination(tenant.id)
     end
 
+    test "a Lua 5.4 step in Stream mode maps an upload of many pieces", %{tenant: tenant} do
+      source = """
+      stream { from = "$.rows" }
+      function each(r) if r.n % 2 == 0 then return obj("n", r.n) end end
+      function tail(t, stats) return obj("seen", stats.records) end
+      """
+
+      create_pipeline(tenant, [path_condition("/orders")], [], %{
+        steps: [
+          %{
+            "plugin" => "lua54",
+            "settings" => %{"direction" => "request", "mode" => "stream", "source" => source}
+          }
+        ]
+      })
+
+      tenant = allow_transformations(tenant)
+      rows = Enum.map_join(1..4_000, ",", &~s({"n":#{&1},"pad":"#{String.duplicate("x", 60)}"}))
+      body = ~s({"rows":[#{rows}]})
+
+      request(
+        tenant,
+        "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nContent-Type: application/json\r\n" <>
+          "Content-Length: #{byte_size(body)}\r\nConnection: close\r\n\r\n",
+        stream_body: body,
+        timeout: 5_000
+      )
+
+      {head, sent} = split(upstream_request())
+      assert head =~ ~r/transfer-encoding: chunked/i
+
+      assert Jason.decode!(dechunk(sent)) ==
+               %{"rows" => for(n <- 2..4_000//2, do: %{"n" => n}), "seen" => 4_000}
+    end
+
     # The step failed on its own account: the exchange fails closed, as a
     # held body's failure does, and blames the pipeline (D-12).
     test "a record script error mid-body fails closed and records the step failed", %{
